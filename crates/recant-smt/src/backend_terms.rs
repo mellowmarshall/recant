@@ -444,23 +444,29 @@ pub(crate) fn bit_mask(m: u32) -> u32 {
 
 /// Conservative unsigned `(min, max)` interval of canonical term `t` (#490).
 pub fn term_range(t: &T) -> (u32, u32) {
-    let (lo, hi) = term_range_raw(t);
-    let hi = hi.min(crate::backend_terms_bits::raw_possible_bits(t));
-    (lo.min(hi), hi)
+    let (lo, hi, _) = crate::backend_terms_bits::term_bounds(t);
+    (lo, hi)
 }
 
-fn term_range_raw(t: &T) -> (u32, u32) {
+/// Conservative unsigned `(min, max)` interval from arithmetic/bitwise structure
+/// alone, paired with child bounds in `backend_terms_bits::term_bounds`.
+pub(crate) fn term_range_step(t: &T, child: impl Fn(&T) -> (u32, u32, u32)) -> (u32, u32) {
+    let range = |x: &T| {
+        let (lo, hi, _) = child(x);
+        (lo, hi)
+    };
+    let max_of = |x: &T| child(x).1;
     match t {
         T::Const(k) => (*k, *k),
         T::Atom(_) | T::Rot(..) => (0, u32::MAX),
         T::Not(_) => (0, 1),
         T::Shift(_, _, 32..) => (0, 0),
         T::Shift(false, a, k) => {
-            let (lo, hi) = term_range(a);
+            let (lo, hi) = range(a);
             (lo >> k, hi >> k)
         }
         T::Shift(true, a, k) => {
-            let (lo, hi) = term_range(a);
+            let (lo, hi) = range(a);
             let max = u64::from(hi) << k;
             if max <= u64::from(u32::MAX) {
                 (lo << k, max as u32)
@@ -471,18 +477,15 @@ fn term_range_raw(t: &T) -> (u32, u32) {
         T::Xor(k, ts) => {
             let mut hi = ts
                 .iter()
-                .fold(bit_mask(*k), |acc, x| acc | bit_mask(term_max(x)));
-            // the AND-NOT shapes of `bin` (#760): `u ^ (u & v) <=ᵤ u`, and
-            // its instance `u = k`, `k ^ (k & v) <=ᵤ k` (both the Z3 lemma
-            // `x ^ (x & y) <=ᵤ x`, `backend_andn`)
+                .fold(bit_mask(*k), |acc, x| acc | bit_mask(max_of(x)));
             let and_of = |t: &T, u: &T| matches!(t, T::Bin(4, p, q) if **p == *u || **q == *u);
             match (*k, ts.as_slice()) {
                 (0, [u, v]) => {
                     if and_of(v, u) {
-                        hi = hi.min(term_max(u));
+                        hi = hi.min(max_of(u));
                     }
                     if and_of(u, v) {
-                        hi = hi.min(term_max(v));
+                        hi = hi.min(max_of(v));
                     }
                 }
                 (_, [t]) if *k != 0 && and_of(t, &T::Const(*k)) => hi = hi.min(*k),
@@ -494,7 +497,7 @@ fn term_range_raw(t: &T) -> (u32, u32) {
             let (mut pmin, mut pmax) = (0i128, 0i128);
             let (mut nmin, mut nmax) = (0i128, 0i128);
             for (x, c) in ts {
-                let (lo, hi) = term_range(x);
+                let (lo, hi) = range(x);
                 if *c <= i32::MAX as u32 {
                     let w = i128::from(*c);
                     pmin = match pmin.checked_add(w * i128::from(lo)) {
@@ -535,16 +538,16 @@ fn term_range_raw(t: &T) -> (u32, u32) {
             (0, u32::MAX)
         }
         T::Bin(4, a, b) => {
-            let ((_, ma), (_, mb)) = (term_range(a), term_range(b));
+            let ((_, ma), (_, mb)) = (range(a), range(b));
             (0, (bit_mask(ma) & bit_mask(mb)).min(ma).min(mb))
         }
         T::Bin(5, a, b) => {
-            let ((_, ma), (_, mb)) = (term_range(a), term_range(b));
+            let ((_, ma), (_, mb)) = (range(a), range(b));
             (0, bit_mask(ma) | bit_mask(mb))
         }
         T::Bin(6, _, _) => (0, 1),
         T::Bin(7, a, b) => {
-            let ((la, ha), (lb, hb)) = (term_range(a), term_range(b));
+            let ((la, ha), (lb, hb)) = (range(a), range(b));
             let hi = u64::from(ha) * u64::from(hb);
             if hi <= u64::from(u32::MAX) {
                 ((u64::from(la) * u64::from(lb)) as u32, hi as u32)

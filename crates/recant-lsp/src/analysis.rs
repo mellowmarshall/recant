@@ -44,7 +44,7 @@ impl Analysis {
         std::thread::scope(|scope| {
             match std::thread::Builder::new()
                 .stack_size(recant_syntax::parse::PARSE_STACK)
-                .spawn_scoped(scope, || Self::compile(uri, buffers))
+                .spawn_scoped(scope, recant_meter::carry(|| Self::compile(uri, buffers)))
             {
                 Ok(thread) => thread
                     .join()

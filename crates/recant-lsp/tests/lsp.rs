@@ -29,7 +29,7 @@ impl Client {
         let input = child.stdin.take();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         let (send, messages) = channel();
-        std::thread::spawn(move || {
+        std::thread::spawn(recant_meter::carry(move || {
             loop {
                 let mut line = String::new();
                 if output.read_line(&mut line).unwrap() == 0 {
@@ -51,7 +51,7 @@ impl Client {
                     break;
                 }
             }
-        });
+        }));
         Self {
             child,
             input,

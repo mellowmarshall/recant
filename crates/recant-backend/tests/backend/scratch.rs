@@ -206,3 +206,24 @@ fn a_condition_anywhere_keeps_the_condition_register() {
         }
     }
 }
+
+#[test]
+fn unused_branching_procedure_does_not_disqualify_scratch_layout() {
+    let text = source(
+        "procedure unused\n  if v0 == 0 then v2 += 1 else skip fi v0 == 0\n\
+         procedure main\n  v0 += 0x61707865; v1 += 0x3320646e; v2 ^= v0\n",
+    );
+    let (m, p) = build(&text, 0);
+    let c = wf::check(&m).expect("checked");
+    assert!(
+        p.layout.is_scratch() && !p.layout.is_spilled(),
+        "{}",
+        p.layout
+    );
+    assert_eq!(p.layout.frame(), 0);
+    assert!(recant_backend::scratch::plain(&p.program));
+    assert!(!p.asm.contains("EXCH "), "{}", p.asm);
+    let size = Sizes::of(&c).expect("sizes");
+    assert_eq!(size.len(), p.program.machine.prog.len());
+    agrees_both_ways(&c, &p, &store(28, 11, &[]), 0);
+}

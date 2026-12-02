@@ -60,7 +60,7 @@ pub fn lower(
             .map(|i| s.declare(&format!("{tag}{i}"), Sort::Bv(32)))
             .collect();
         inputs.extend(x.iter().cloned());
-        let (r, start) = match uses_machine(c.module()) {
+        let (r, start) = match uses_machine(&core, c.module()) {
             true => {
                 let parks: Vec<String> = (0..core.vars)
                     .map(|i| s.declare(&format!("{tag}p{i}"), machine::PARK))

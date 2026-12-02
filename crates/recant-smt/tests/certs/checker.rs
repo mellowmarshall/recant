@@ -492,6 +492,9 @@ fn an_exch_past_the_frame_is_refused() {
 #[test]
 fn term_range_bounds_folded_sums_and_non_monotonic_and() {
     for (expr_src, safe_msize, small_msize) in [
+        ("(a & 8) | 1", 10, 9),
+        ("(a & 8) ^ 1", 10, 9),
+        ("((!!(1 - (a & 1))) * (b & 8)) | 1", 10, 9),
         ("5 - ((1 + (a & 1)) & (1 + (b & 1)))", 6, 5),
         (
             "(3000000005 - (((a & 1) + 1500000000) << 1)) + (3000000005 - (((b & 1) + 1500000000) << 1))",
@@ -530,4 +533,15 @@ fn term_range_bounds_folded_sums_and_non_monotonic_and() {
             "{expr_src} at {small_msize}: {err}"
         );
     }
+
+    // Deep alternating And/Mul tree stays linear-time in single-pass term_bounds.
+    let mut deep = T::Atom(0);
+    for i in 1..=20u32 {
+        let b = T::Atom(i);
+        let c = T::Atom(100 + i);
+        deep = bin(BinOp::And, &deep, &b);
+        deep = bin(BinOp::Mul, &deep, &c);
+    }
+    let (lo, hi) = term_range(&deep);
+    assert!(lo <= hi);
 }

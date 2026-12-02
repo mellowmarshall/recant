@@ -132,11 +132,12 @@ fn implies(a: &str, b: &str) -> String {
     or(&[not(a), b.to_string()])
 }
 
-/// The `Bool` that run `r` reaches its call `k` (no stop event before it).
-fn reaches(r: &Ran, k: usize) -> String {
-    let before: Vec<String> = r.events[..r.call_events[k]]
+/// The `Bool` that run `r` reaches its call `k` (no entry or body stop event before it).
+fn reaches(entry_stops: &[String], r: &Ran, k: usize) -> String {
+    let before: Vec<String> = entry_stops
         .iter()
-        .map(|(c, _)| c.clone())
+        .cloned()
+        .chain(r.events[..r.call_events[k]].iter().map(|(c, _)| c.clone()))
         .collect();
     not(&machine::any(&before))
 }
@@ -151,7 +152,7 @@ fn same(a: &[String], b: &[String]) -> Vec<String> {
 fn block(p: &Proc, x: &Block, y: &Block, name: &str) -> Result<Certificate, EncodeError> {
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt rewrite certificate (park flags and memory): {name}\nclaim: from every entry that passes the block's entry assertion and from which neither block stops with SParked (both modules pass the park-flag check), the blocks reach the same calls with the same words, flags and memory, stop alike with the same code, and otherwise leave by the same label with the same words, flags and memory\nthe first check-sat (the block can be entered) must be sat, the second unsat"
+        "recant-smt rewrite certificate (park flags and memory): {name}\nclaim: from every entry from which neither block stops with SParked (both modules pass the park-flag check), the blocks pass or stop at entry alike, reach the same calls with the same words, flags and memory, stop alike with the same code, and otherwise leave by the same label with the same words, flags and memory\nthe first check-sat (the block can be entered) must be sat, the second unsat"
     ));
     let n = x.head.values().len();
     let words: Vec<String> = (0..n)
@@ -172,16 +173,22 @@ fn block(p: &Proc, x: &Block, y: &Block, name: &str) -> Result<Certificate, Enco
         }
     };
     let mut blocks = Blocks::default();
-    let entry = blocks.entry(&mut s, &p.name, (&x.head, &via), &words, &flags)?;
-    let stops: Vec<String> = entry.into_iter().map(|(c, _)| c).collect();
-    s.assert_named("entered", &not(&machine::any(&stops)));
+    let e1 = blocks.entry(&mut s, &p.name, (&x.head, &via), &words, &flags)?;
+    let e2 = if x.head == y.head {
+        e1.clone()
+    } else {
+        blocks.entry(&mut s, &p.name, (&y.head, &via), &words, &flags)?
+    };
+    let e1_stops: Vec<String> = e1.iter().map(|(c, _)| c.clone()).collect();
+    let e2_stops: Vec<String> = e2.iter().map(|(c, _)| c.clone()).collect();
     let side = |b: &Block| Side::machine(b.head.values(), &flags, Some(mem.clone()));
     let mut shared = Shared::default();
     let one = blocks.run_in(&mut s, &mut shared, &p.name, x, &words, side(x))?;
     let first_ins = std::mem::take(&mut shared.ins);
     let two = blocks.run_in(&mut s, &mut shared, &p.name, y, &words, side(y))?;
-    let ((stop1, code1), (stop2, code2)) =
-        (machine::first(&one.events), machine::first(&two.events));
+    let all1: Vec<(String, String)> = e1.into_iter().chain(one.events.iter().cloned()).collect();
+    let all2: Vec<(String, String)> = e2.into_iter().chain(two.events.iter().cloned()).collect();
+    let ((stop1, code1), (stop2, code2)) = (machine::first(&all1), machine::first(&all2));
     let parked = Code::Parked.lit();
     let sparked = |stop: &str, code: &str| and(&[stop.to_string(), eq(code, &parked)]);
     s.assert_named(
@@ -190,7 +197,7 @@ fn block(p: &Proc, x: &Block, y: &Block, name: &str) -> Result<Certificate, Enco
     );
     let mut claims = Vec::new();
     for (k, (u, v)) in first_ins.iter().zip(&shared.ins).enumerate() {
-        let (r1, r2) = (reaches(&one, k), reaches(&two, k));
+        let (r1, r2) = (reaches(&e1_stops, &one, k), reaches(&e2_stops, &two, k));
         claims.push(eq(&r1, &r2));
         claims.push(implies(&r1, &and(&same(u, v))));
     }
@@ -212,7 +219,8 @@ fn block(p: &Proc, x: &Block, y: &Block, name: &str) -> Result<Certificate, Enco
     claims.push(eq(&stop1, &stop2));
     claims.push(implies(&stop1, &eq(&code1, &code2)));
     claims.push(or(&[stop1, and(&ends)]));
-    let premises = s.clone();
+    let mut premises = s.clone();
+    premises.assert_named("entered", &not(&machine::any(&e1_stops)));
     s.assert_named("rewrite_differs", &not(&and(&claims)));
     Ok(Certificate {
         lemmas: Vec::new(),

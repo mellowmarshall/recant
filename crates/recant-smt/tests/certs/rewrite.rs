@@ -350,3 +350,57 @@ fn a_rewrite_that_changes_a_head_is_refused() {
     let e = rewrite(&a, &c, "head changed").expect_err("refused");
     assert!(e.to_string().contains("head"), "{e}");
 }
+
+#[test]
+fn park_rewrite_backward_checks_both_entry_assertions() {
+    let parse_mod = |src: &str| {
+        let p = recant_syntax::parse_checked(src).expect("parses");
+        recant_mir::lower::lower(&p).expect("lowers")
+    };
+    let before =
+        parse_mod("x\nprocedure main\n  parkz x; wakez x; if x then skip else skip fi 0\n");
+    let after = parse_mod("x\nprocedure main\n  parkz x; wakez x; if 0 then skip else skip fi 0\n");
+    let (a, b) = (
+        wf::check(&before).expect("wf"),
+        wf::check(&after).expect("wf"),
+    );
+    let cs = rewrite(&a, &b, "nullzero").expect("builds certs");
+    let back = cs
+        .iter()
+        .find(|c| c.name.ends_with(" backward"))
+        .expect("backward cert");
+    assert!(
+        back.query.contains("(define-fun g0 () Bool")
+            && back.query.contains("(define-fun g1 () Bool"),
+        "expected both entry assertions in backward cert:\n{}",
+        back.query
+    );
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn park_rewrite_with_changed_tail_condition_is_refuted_backward() {
+    let z3 = z3();
+    let parse_mod = |src: &str| {
+        let p = recant_syntax::parse_checked(src).expect("parses");
+        recant_mir::lower::lower(&p).expect("lowers")
+    };
+    let before =
+        parse_mod("x\nprocedure main\n  parkz x; wakez x; if x then skip else skip fi 0\n");
+    let after = parse_mod("x\nprocedure main\n  parkz x; wakez x; if 0 then skip else skip fi 0\n");
+    let (a, b) = (
+        wf::check(&before).expect("wf"),
+        wf::check(&after).expect("wf"),
+    );
+    let cs = rewrite(&a, &b, "nullzero").expect("builds certs");
+    let back = cs
+        .iter()
+        .find(|c| c.name.ends_with(" backward"))
+        .expect("backward cert");
+    let v = cert::prove(&z3, back).expect("decided");
+    assert!(
+        matches!(v.outcome, Outcome::Refuted(_)),
+        "expected backward refutation, got {:?}",
+        v.outcome
+    );
+}

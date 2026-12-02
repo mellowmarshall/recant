@@ -39,19 +39,17 @@ use recant_emu::encoding::decode;
 use recant_emu::isa::Instr as P;
 use recant_mir::ir::{Instr, Link, Module};
 
-/// Does nothing in `m` name a condition register (module doc, before)?
+/// Does nothing in `m`'s emitted code (`main`, since any call disqualifies
+/// the scratch layout) name a condition register (module doc, before)?
 pub fn free(m: &Module) -> bool {
     let ends = |l: &Link| matches!(l, Link::Ends(_));
-    std::iter::once(&m.main)
-        .chain(&m.procs)
-        .flat_map(|p| &p.blocks)
-        .all(|b| {
-            ends(&b.head)
-                && ends(&b.tail)
-                && b.body
-                    .iter()
-                    .all(|i| matches!(i, Instr::Update { .. } | Instr::Swap { .. }))
-        })
+    m.main.blocks.iter().all(|b| {
+        ends(&b.head)
+            && ends(&b.tail)
+            && b.body
+                .iter()
+                .all(|i| matches!(i, Instr::Update { .. } | Instr::Swap { .. }))
+    })
 }
 
 /// Is every instruction of `p` a register data instruction or `HALT`

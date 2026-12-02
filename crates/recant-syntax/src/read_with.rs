@@ -19,6 +19,63 @@ use crate::typecheck_stmt;
 use crate::with_invert;
 use crate::with_uncompute::WithBlock;
 
+/// Maximum total statements expanded by one `with ... do ... end` block,
+/// preventing exponential blowup from deeply nested `with` setups.
+const MAX_WITH_STMTS: usize = 8192;
+
+fn count_core_stmts(s: &Stmt) -> usize {
+    match &s.kind {
+        StmtKind::If { t, f, .. } => 1usize
+            .saturating_add(
+                t.iter()
+                    .map(count_core_stmts)
+                    .fold(0, usize::saturating_add),
+            )
+            .saturating_add(
+                f.iter()
+                    .map(count_core_stmts)
+                    .fold(0, usize::saturating_add),
+            ),
+        StmtKind::Loop { b, r, .. } => 1usize
+            .saturating_add(
+                b.iter()
+                    .map(count_core_stmts)
+                    .fold(0, usize::saturating_add),
+            )
+            .saturating_add(
+                r.iter()
+                    .map(count_core_stmts)
+                    .fold(0, usize::saturating_add),
+            ),
+        _ => 1,
+    }
+}
+
+fn count_raw_stmts(body: &[RawStmt]) -> usize {
+    let mut total = 0usize;
+    for s in body {
+        match s {
+            RawStmt::Core(st) => total = total.saturating_add(count_core_stmts(st)),
+            RawStmt::If { t, f, .. } => {
+                total = total
+                    .saturating_add(1)
+                    .saturating_add(count_raw_stmts(t))
+                    .saturating_add(count_raw_stmts(f));
+            }
+            RawStmt::Loop { b, r, .. } => {
+                total = total
+                    .saturating_add(1)
+                    .saturating_add(count_raw_stmts(b))
+                    .saturating_add(count_raw_stmts(r));
+            }
+            RawStmt::Call { .. } | RawStmt::ArrayAccess { .. } => {
+                total = total.saturating_add(1);
+            }
+        }
+    }
+    total
+}
+
 impl Reader<'_> {
     /// `with s do b end` as its core statements; the block is kept for the
     /// L6 check.
@@ -40,6 +97,19 @@ impl Reader<'_> {
             }
         }
         let body = self.stmts(body_cst)?;
+        let expanded_cost = count_raw_stmts(&setup)
+            .saturating_mul(2)
+            .saturating_add(count_raw_stmts(&body))
+            .saturating_add(lets.len().saturating_mul(8));
+        if expanded_cost > MAX_WITH_STMTS {
+            let mut locals = self.locals.borrow_mut();
+            lets.iter().for_each(|_| locals.close());
+            return Err(Diagnostic::new(
+                Code::TooDeep,
+                span,
+                format!("nested `with` expands past {MAX_WITH_STMTS} statements"),
+            ));
+        }
         let block = {
             let mut locals = self.locals.borrow_mut();
             let lets_text: Vec<String> = lets.iter().map(|x| x.text.clone()).collect();

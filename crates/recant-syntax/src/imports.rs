@@ -117,6 +117,25 @@ pub(crate) fn build_program(
     for pname in &reachable {
         let ip = &imported_index[pname];
         let m = &modules[ip.mod_idx];
+        let collision = if struct_layout.consts.contains_key(pname)
+            || struct_layout.bad_consts.contains(pname)
+        {
+            Some("const")
+        } else if struct_layout.types.contains_key(pname) || struct_layout.bad_types.contains(pname)
+        {
+            Some("struct type")
+        } else {
+            None
+        };
+        if let Some(what) = collision {
+            had_import_errors = true;
+            let d = Diagnostic::new(
+                Code::Duplicate,
+                ip.name_span,
+                format!("procedure `{pname}` has the name of a declared {what}"),
+            );
+            errors.push(anchor(d, &m.display, &m.src, m.root_span));
+        }
         read_one_imported(
             root,
             ip.mod_idx,
@@ -151,13 +170,13 @@ pub(crate) fn build_program(
         let m = &modules[unanchored_imported[idx].0];
         errors.push(anchor(d, &m.display, &m.src, m.root_span));
     }
+    let imported_slot_names: HashSet<&str> =
+        imported_slots.iter().map(|s| s.text.as_str()).collect();
     for (idx, d) in crate::if_exit::check_imported(&check_raw) {
         had_import_errors = true;
         let m = &modules[unanchored_imported[idx].0];
         errors.push(anchor(d, &m.display, &m.src, m.root_span));
     }
-    let imported_slot_names: HashSet<&str> =
-        imported_slots.iter().map(|s| s.text.as_str()).collect();
     for (idx, d) in crate::with_uncompute::check_imported(
         &check_raw,
         &imported_types_only,
@@ -175,6 +194,7 @@ pub(crate) fn build_program(
 
     let mut root_locals = Locals::new(&layout.arrays, struct_layout);
     root_locals.reserve_taken(shared_taken);
+    root_locals.reserve_foreign_slots(imported_slots.iter().map(|s| s.text.clone()));
     root.locals.replace(root_locals);
     let mut root_procs = Vec::with_capacity(root_proc_csts.len());
     for p in root_proc_csts {

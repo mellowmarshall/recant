@@ -46,6 +46,8 @@ pub(crate) struct Locals {
     pub(crate) bad_struct_params: HashSet<String>,
     /// Store names already taken (declared names, lowered fields, slots).
     taken: HashSet<String>,
+    /// Private slots owned by imported procedures (invisible to the root file).
+    foreign_slots: HashSet<String>,
     /// The slots, in source order.
     slots: Vec<Name>,
     /// The locals in scope, innermost last.
@@ -305,6 +307,12 @@ impl Locals {
         self.taken.extend(names);
     }
 
+    /// Record private slot names owned by imported procedures so root free
+    /// references to them are diagnosed as undeclared before slot merging.
+    pub(crate) fn reserve_foreign_slots(&mut self, names: impl IntoIterator<Item = String>) {
+        self.foreign_slots.extend(names);
+    }
+
     /// Free names read outside any local/parameter scope that are neither
     /// allocated slots nor lowered struct fields nor already suppressed.
     pub(crate) fn free_globals(&self) -> Vec<Name> {
@@ -331,6 +339,15 @@ impl Locals {
                     x.span,
                     format!(
                         "variable `{}` is not declared: it names a local, which only its own scope can use (R-BND)",
+                        x.text
+                    ),
+                ));
+            } else if self.foreign_slots.contains(&x.text) {
+                self.errors.push(Diagnostic::new(
+                    Code::Undeclared,
+                    x.span,
+                    format!(
+                        "variable `{}` is not declared: it names a local of an imported procedure, which only its own scope can use (R-BND)",
                         x.text
                     ),
                 ));

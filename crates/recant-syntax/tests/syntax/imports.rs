@@ -497,3 +497,71 @@ fn validates_imported_contracts_calls_header_errors_and_relative_paths() {
         ds[0]
     );
 }
+
+#[test]
+fn imported_private_slots_cannot_leak_into_root_and_const_proc_collisions_are_refused() {
+    let dir = TempDir::new("slot_leak_and_collision");
+    dir.write(
+        "lib.rc",
+        "procedure helper\n  local secret = 0 do skip delocal secret = 0\n",
+    );
+
+    // 1. Direct write to an imported procedure's private local slot is refused.
+    let direct = dir.write(
+        "direct.rc",
+        "import \"lib.rc\"\nprocedure main\n  call helper;\n  secret += 1\n",
+    );
+    let ds = parse_temp(&direct).expect_err("root access to imported slot refused");
+    assert!(
+        ds.iter()
+            .any(|d| d.code == Code::Undeclared && d.message.contains("`secret`")),
+        "{ds:?}"
+    );
+
+    // 2. Passing an imported private slot twice to a 2-param proc cannot bypass L2.
+    let alias = dir.write(
+        "alias.rc",
+        "import \"lib.rc\"\nprocedure pair(a, b)\n  a += 1; b += 2\nprocedure main\n  call helper;\n  call pair(secret, secret)\n",
+    );
+    let ds = parse_temp(&alias).expect_err("imported slot alias bypass refused");
+    assert!(
+        ds.iter()
+            .any(|d| d.code == Code::Undeclared && d.message.contains("`secret`")),
+        "{ds:?}"
+    );
+
+    // 3. Using an imported private slot in omitted `fi` (L1) or `with let` (L6) is refused.
+    let l1_l6 = dir.write(
+        "l1_l6.rc",
+        "import \"lib.rc\"\nprocedure main\n  call helper;\n  if secret == 0 then secret += 1 fi;\n  with let t = secret do secret += 1 end\n",
+    );
+    let ds = parse_temp(&l1_l6).expect_err("imported slot L1/L6 bypass refused");
+    assert!(
+        ds.iter()
+            .any(|d| d.code == Code::Undeclared && d.message.contains("`secret`")),
+        "{ds:?}"
+    );
+
+    // 4. Root `const` or `struct` type colliding with a reachable imported procedure is R-WF-001.
+    let const_col = dir.write(
+        "const_col.rc",
+        "import \"lib.rc\"\nconst helper = 3\nprocedure main\n  call helper\n",
+    );
+    let ds = parse_temp(&const_col).expect_err("const vs imported proc collision refused");
+    assert!(
+        ds.iter()
+            .any(|d| d.code == Code::Duplicate && d.message.contains("`helper`")),
+        "{ds:?}"
+    );
+
+    let struct_col = dir.write(
+        "struct_col.rc",
+        "import \"lib.rc\"\nstruct helper { a }\nprocedure main\n  call helper\n",
+    );
+    let ds = parse_temp(&struct_col).expect_err("struct vs imported proc collision refused");
+    assert!(
+        ds.iter()
+            .any(|d| d.code == Code::Duplicate && d.message.contains("`helper`")),
+        "{ds:?}"
+    );
+}

@@ -57,6 +57,20 @@ fn array_ops_lower_to_symmetric_bounds_checked_core_memory() {
     let p = parse_checked(all_ops).expect("all five array update ops valid");
     let vars: Vec<&str> = p.vars.iter().map(|v| v.text.as_str()).collect();
     assert_eq!(vars, ["k", "_arr", "_arr_1", "_arr_2", "_arr_3", "_arr_4"]);
+
+    // static in-bounds literal indices omit tautological bounds assertions and fold base + k;
+    // out-of-bounds literal indices keep both bounds assertions so SAssert still fires
+    let oob = "if 1 then skip else skip fi 3 < 3";
+    same(
+        "x k\narray a[4]\narray b[3]\nprocedure main\n  x <=> a[0];\n  x ^= b[2];\n  b[1] += k;\n  x ^= b[3]",
+        &format!(
+            "x k _arr\nprocedure main\n  \
+             x <=> m[0];\n  \
+             x ^= m[6];\n  \
+             {z}; _arr <=> m[5]; _arr += k; _arr <=> m[5]; {z};\n  \
+             {oob}; x ^= m[7]; {oob}"
+        ),
+    );
 }
 
 #[test]

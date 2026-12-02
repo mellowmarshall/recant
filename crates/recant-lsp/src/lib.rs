@@ -1,0 +1,18 @@
+#![doc = "Recant language services over Language Server Protocol stdio framing."]
+
+mod analysis;
+mod energy;
+mod features;
+mod handlers;
+mod imports;
+mod json;
+mod rpc;
+mod symbols;
+mod utf16;
+
+use std::io::{self, BufRead, Write};
+
+#[doc = "Serve an LSP session until EOF or an exit notification. Return its process exit code."]
+pub fn serve(input: impl BufRead, output: impl Write) -> io::Result<u8> {
+    rpc::serve(input, output)
+}

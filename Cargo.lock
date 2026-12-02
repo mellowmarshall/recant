@@ -150,6 +150,15 @@ name = "recant-lift-suite"
 version = "0.1.0"
 
 [[package]]
+name = "recant-lsp"
+version = "0.1.0"
+dependencies = [
+ "recant-meter",
+ "recant-mir",
+ "recant-syntax",
+]
+
+[[package]]
 name = "recant-meter"
 version = "0.1.0"
 

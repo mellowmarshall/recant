@@ -156,3 +156,47 @@ procedure main
     assert_eq!(run(&c0, Dir::Forward, 8, 8, &[10, 1]), Err(Stop::Null));
     assert_eq!(run(&c1, Dir::Forward, 8, 8, &[10, 1]), Err(Stop::Null));
 }
+
+#[test]
+fn fold_scales_cleanly_on_long_chains_and_distinct_variables() {
+    let mut chain = String::from("x\nprocedure main\n");
+    for idx in 0..512 {
+        if idx > 0 {
+            chain.push_str(";\n");
+        }
+        chain.push_str("  x += 1");
+    }
+    chain.push('\n');
+    let m_chain = lower_rc(&chain);
+    let (opt_chain, rep_chain) = pipeline::optimize(&m_chain);
+    assert_eq!(rep_chain.folds, 511);
+    assert_eq!(cost::rmir(&opt_chain), 1);
+    let c_chain = wf::check(&opt_chain).expect("folded chain wf");
+    assert_eq!(run(&c_chain, Dir::Forward, 32, 32, &[10]), Ok(vec![522]));
+    assert_eq!(run(&c_chain, Dir::Backward, 32, 32, &[522]), Ok(vec![10]));
+
+    let mut distinct = String::new();
+    for idx in 0..256 {
+        if idx > 0 {
+            distinct.push(' ');
+        }
+        distinct.push_str(&format!("v{idx}"));
+    }
+    distinct.push_str("\nprocedure main\n");
+    for idx in 0..256 {
+        if idx > 0 {
+            distinct.push_str(";\n");
+        }
+        distinct.push_str(&format!("  v{idx} += 1"));
+    }
+    distinct.push('\n');
+    let m_distinct = lower_rc(&distinct);
+    let mut calls = 0usize;
+    let (opt_distinct, rep_distinct) = pipeline::optimize_checked(&m_distinct, &mut |_, _| {
+        calls += 1;
+        true
+    });
+    assert_eq!(rep_distinct.folds, 0);
+    assert_eq!(calls, 0);
+    assert_eq!(cost::rmir(&opt_distinct), 256);
+}

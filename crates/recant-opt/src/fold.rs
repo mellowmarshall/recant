@@ -70,141 +70,164 @@ fn fold_const_updates(
     }
 }
 
-fn count_uses(b: &Block) -> HashMap<Value, usize> {
-    let mut uses: HashMap<Value, usize> = HashMap::new();
-    let mut bump = |v: Value| *uses.entry(v).or_insert(0) += 1;
-    for ins in &b.body {
+#[derive(Clone, Copy)]
+enum Use {
+    Once(usize),
+    Many,
+}
+
+fn block_index(b: &Block) -> (HashMap<Value, Use>, Vec<u32>) {
+    let mut uses: HashMap<Value, Use> = HashMap::new();
+    let mut record = |v: Value, slot: Option<usize>| {
+        uses.entry(v)
+            .and_modify(|u| *u = Use::Many)
+            .or_insert(match slot {
+                Some(idx) => Use::Once(idx),
+                None => Use::Many,
+            });
+    };
+    let mut span = Vec::with_capacity(b.body.len());
+    let mut cur_span = 0u32;
+    for (idx, ins) in b.body.iter().enumerate() {
         match ins {
             Instr::Update { src, e, .. } => {
-                bump(*src);
-                e.each_value(&mut bump);
+                record(*src, Some(idx));
+                e.each_value(&mut |v| record(v, None));
+                span.push(cur_span);
             }
             Instr::Swap { src, .. } => {
-                bump(src.0);
-                bump(src.1);
+                record(src.0, Some(idx));
+                record(src.1, Some(idx));
+                span.push(cur_span);
             }
-            Instr::Call { args, .. } => args.iter().for_each(|v| bump(*v)),
+            Instr::Call { args, .. } => {
+                args.iter().for_each(|v| record(*v, None));
+                cur_span += 1;
+                span.push(cur_span);
+            }
             Instr::Mem { src, addr, .. } => {
-                bump(*src);
-                addr.each_value(&mut bump);
+                record(*src, None);
+                addr.each_value(&mut |v| record(v, None));
+                cur_span += 1;
+                span.push(cur_span);
             }
-            Instr::Flag { src, .. } => bump(*src),
+            Instr::Flag { src, .. } => {
+                record(*src, None);
+                cur_span += 1;
+                span.push(cur_span);
+            }
         }
     }
     match &b.tail {
-        Link::Ends(vs) | Link::Jump(_, vs) => vs.iter().for_each(|v| bump(*v)),
+        Link::Ends(vs) | Link::Jump(_, vs) => vs.iter().for_each(|v| record(*v, None)),
         Link::Fork(f) => {
-            f.cond.each_value(&mut bump);
-            f.values.iter().for_each(|v| bump(*v));
+            f.cond.each_value(&mut |v| record(v, None));
+            f.values.iter().for_each(|v| record(*v, None));
         }
     }
-    uses
+    (uses, span)
 }
 
-fn pure_between(body: &[Instr], i: usize, j: usize) -> bool {
-    body[i + 1..j]
-        .iter()
-        .all(|ins| matches!(ins, Instr::Update { .. } | Instr::Swap { .. }))
-}
-
-fn next_candidates(m: &Module, place: Place, block: usize) -> Vec<Arc<Module>> {
+fn try_fold_at(
+    m: &Module,
+    place: Place,
+    block: usize,
+    i: usize,
+    uses: &HashMap<Value, Use>,
+    span: &[u32],
+) -> Option<Arc<Module>> {
     let b = &place.of(m).blocks[block];
-    let uses = count_uses(b);
-    let mut out = Vec::new();
-    for i in 0..b.body.len() {
-        match &b.body[i] {
-            Instr::Update {
-                op: op1,
-                dst: v1,
-                src: v0,
-                e: e1,
-            } if uses.get(v1) == Some(&1) => {
-                for j in (i + 1)..b.body.len() {
-                    if !pure_between(&b.body, i, j) {
-                        break;
-                    }
-                    let Instr::Update {
-                        op: op2,
-                        dst: v2,
-                        src: s2,
-                        e: e2,
-                    } = &b.body[j]
-                    else {
-                        continue;
-                    };
-                    if *s2 != *v1 {
-                        continue;
-                    }
-                    if is_inverse_pair(*op1, e1, *op2, e2) {
-                        let mut next = m.clone();
-                        let nb = Arc::make_mut(&mut place.of_mut(&mut next).blocks[block]);
+    match &b.body[i] {
+        Instr::Update {
+            op: op1,
+            dst: v1,
+            src: v0,
+            e: e1,
+        } => {
+            let Some(&Use::Once(j)) = uses.get(v1) else {
+                return None;
+            };
+            if j <= i || span[i] != span[j] {
+                return None;
+            }
+            let Instr::Update {
+                op: op2,
+                dst: v2,
+                src: s2,
+                e: e2,
+            } = &b.body[j]
+            else {
+                return None;
+            };
+            if *s2 != *v1 {
+                return None;
+            }
+            if is_inverse_pair(*op1, e1, *op2, e2) {
+                let mut next = m.clone();
+                let nb = Arc::make_mut(&mut place.of_mut(&mut next).blocks[block]);
+                nb.body.remove(j);
+                nb.body.remove(i);
+                emit::rename_rest(nb, j - 1, &HashMap::from([(*v2, *v0)]));
+                return Some(Arc::new(next));
+            }
+            if let (Expr::Lit(c1), Expr::Lit(c2)) = (e1, e2)
+                && let Some(folded) = fold_const_updates(*op1, *c1, *op2, *c2)
+            {
+                let mut next = m.clone();
+                let nb = Arc::make_mut(&mut place.of_mut(&mut next).blocks[block]);
+                match folded {
+                    None => {
                         nb.body.remove(j);
                         nb.body.remove(i);
                         emit::rename_rest(nb, j - 1, &HashMap::from([(*v2, *v0)]));
-                        out.push(Arc::new(next));
-                    } else if let (Expr::Lit(c1), Expr::Lit(c2)) = (e1, e2)
-                        && let Some(folded) = fold_const_updates(*op1, *c1, *op2, *c2)
-                    {
-                        let mut next = m.clone();
-                        let nb = Arc::make_mut(&mut place.of_mut(&mut next).blocks[block]);
-                        match folded {
-                            None => {
-                                nb.body.remove(j);
-                                nb.body.remove(i);
-                                emit::rename_rest(nb, j - 1, &HashMap::from([(*v2, *v0)]));
-                            }
-                            Some((op, k)) => {
-                                nb.body[j] = Instr::Update {
-                                    op,
-                                    dst: *v2,
-                                    src: *v0,
-                                    e: Expr::Lit(k),
-                                };
-                                nb.body.remove(i);
-                            }
-                        }
-                        out.push(Arc::new(next));
                     }
-                    break;
-                }
-            }
-            Instr::Swap {
-                dst: (a1, b1),
-                src: (a0, b0),
-            } if uses.get(a1) == Some(&1) && uses.get(b1) == Some(&1) => {
-                for j in (i + 1)..b.body.len() {
-                    if !pure_between(&b.body, i, j) {
-                        break;
-                    }
-                    let Instr::Swap {
-                        dst: (a2, b2),
-                        src: (sa, sb),
-                    } = b.body[j]
-                    else {
-                        continue;
-                    };
-                    let map = if (sa, sb) == (*a1, *b1) {
-                        Some(HashMap::from([(a2, *a0), (b2, *b0)]))
-                    } else if (sa, sb) == (*b1, *a1) {
-                        Some(HashMap::from([(a2, *b0), (b2, *a0)]))
-                    } else {
-                        None
-                    };
-                    if let Some(map) = map {
-                        let mut next = m.clone();
-                        let nb = Arc::make_mut(&mut place.of_mut(&mut next).blocks[block]);
-                        nb.body.remove(j);
+                    Some((op, k)) => {
+                        nb.body[j] = Instr::Update {
+                            op,
+                            dst: *v2,
+                            src: *v0,
+                            e: Expr::Lit(k),
+                        };
                         nb.body.remove(i);
-                        emit::rename_rest(nb, j - 1, &map);
-                        out.push(Arc::new(next));
-                        break;
                     }
                 }
+                return Some(Arc::new(next));
             }
-            _ => {}
+            None
         }
+        Instr::Swap {
+            dst: (a1, b1),
+            src: (a0, b0),
+        } => {
+            let (Some(&Use::Once(ja)), Some(&Use::Once(jb))) = (uses.get(a1), uses.get(b1)) else {
+                return None;
+            };
+            if ja != jb || ja <= i || span[i] != span[ja] {
+                return None;
+            }
+            let Instr::Swap {
+                dst: (a2, b2),
+                src: (sa, sb),
+            } = b.body[ja]
+            else {
+                return None;
+            };
+            let map = if (sa, sb) == (*a1, *b1) {
+                HashMap::from([(a2, *a0), (b2, *b0)])
+            } else if (sa, sb) == (*b1, *a1) {
+                HashMap::from([(a2, *b0), (b2, *a0)])
+            } else {
+                return None;
+            };
+            let mut next = m.clone();
+            let nb = Arc::make_mut(&mut place.of_mut(&mut next).blocks[block]);
+            nb.body.remove(ja);
+            nb.body.remove(i);
+            emit::rename_rest(nb, ja - 1, &map);
+            Some(Arc::new(next))
+        }
+        _ => None,
     }
-    out
 }
 
 pub(crate) fn optimize_parked(
@@ -224,8 +247,13 @@ pub(crate) fn optimize_parked(
         let blocks = place.of(&cur).blocks.len();
         for block in 0..blocks {
             loop {
+                let (uses, span) = block_index(&place.of(&cur).blocks[block]);
+                let len = place.of(&cur).blocks[block].body.len();
                 let mut accepted = false;
-                for cand in next_candidates(&cur, place, block) {
+                for i in 0..len {
+                    let Some(cand) = try_fold_at(&cur, place, block, i, &uses, &span) else {
+                        continue;
+                    };
                     let Some(after) = base.changed(&cand, place) else {
                         continue;
                     };

@@ -10,7 +10,9 @@
 //! channels: the broadcast-select mux (`d ^= s_0 ? a : b`, 4 mux stage
 //! cells on one select, 384 FETs, 4 trunks) and the rotated Toffoli (`c
 //! ^= rotl4(a & b, 1)`: each row's AND into the next row's XOR, 568 FETs,
-//! 8 trunks): KLayout 0.30.13 DRC (the ORFS ASAP7
+//! 8 trunks), and the reversible ripple-carry adders of #1089 placed whole
+//! (`b += a`, its forward sum and Bennett reverse: buffers, ANDs, XORs
+//! and at 4 bits muxes mixed in irregular levels): KLayout 0.30.13 DRC (the ORFS ASAP7
 //! deck: no violation at all, the tap columns meeting `ACTIVE.LUP.1`) and
 //! flat LVS on the power-clock grid, the grid's Elmore check, both mutants
 //! (two phase taps swapped: LVS fails; the grid's R dropped: the Elmore
@@ -46,6 +48,8 @@ const MUX4: &str = include_str!("../../../recant-netlist/kernels/mux4.chain");
 const TOFFOLI4: &str = include_str!("../../../recant-netlist/kernels/toffoli4.chain");
 const BCAST_MUX4: &str = include_str!("../../../recant-netlist/kernels/bcast_mux4.chain");
 const ROT_TOFFOLI4: &str = include_str!("../../../recant-netlist/kernels/rot_toffoli4.chain");
+const ADDER2: &str = include_str!("../../../recant-netlist/kernels/adder2.chain");
+const ADDER4: &str = include_str!("../../../recant-netlist/kernels/adder4.chain");
 
 /// A kernel's chain (its text form `text`) with the stages of its first
 /// `bits` bit rows and the drivers they read.
@@ -91,7 +95,7 @@ fn flow(name: &str, chain: &Chain, (fets, grid, trunks): (usize, usize, usize), 
     let w: Vec<i64> = (s.cols.x.windows(2))
         .map(|x| (x[1] - x[0]) / r.cpp)
         .collect();
-    let rows = s.cols.cell(1).rows;
+    let rows = s.cols.cells[0].1.rows;
     eprintln!(
         "{name}: {} cells in columns of {w:?} CPP x {rows} rows",
         s.stages.len()
@@ -336,4 +340,68 @@ fn rot_toffoli_slice_is_clean_and_matches_at_10_mhz() {
         (4 * (46 + 96), 10, 8),
         3 * 2,
     );
+}
+
+/// The adder `b += a` of `text`, `n` bits a word, placed whole in `rows`
+/// bit rows: in every wave its forward sum (`sum`, low bit first) is `(a
+/// + b) mod 2ⁿ`, and its Bennett reverse half gives `b`'s bits back
+/// (`back`: the stage of each bit), over `pairs` distinct inputs.
+fn adder(
+    text: &str,
+    (n, rows): (usize, usize),
+    sum: &[&str],
+    back: &[(&str, usize)],
+    pairs: usize,
+) -> Chain {
+    let c = lal2_chain_text::parse(text).expect("chain");
+    assert_eq!(c.check(), Ok(()));
+    let st = slice_stage::stages(&c).expect("rows");
+    assert_eq!(st.iter().map(|s| s.bit + 1).max(), Some(rows));
+    let word = |v: &str, w: usize| -> u32 {
+        (0..n)
+            .map(|i| u32::from(values(&c, &format!("{v}_{i}_"))[w]) << i)
+            .sum()
+    };
+    let mut seen = Vec::new();
+    for w in 0..c.waves() {
+        let (a, b) = (word("a", w), word("b", w));
+        let s: u32 = (sum.iter().enumerate())
+            .map(|(i, x)| u32::from(values(&c, x)[w]) << i)
+            .sum();
+        assert_eq!(s, (a + b) % (1 << n), "wave {w}: {a} + {b}");
+        for (x, i) in back {
+            assert_eq!(
+                values(&c, x)[w],
+                b >> i & 1 == 1,
+                "wave {w}: {x}, bit {i} of {b}"
+            );
+        }
+        seen.push((a, b));
+    }
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), pairs);
+    c
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn adder2_slice_is_clean_and_matches_at_10_mhz() {
+    let c = adder(ADDER2, (2, 5), &["g4_", "g7_"], &[("g10_", 1)], 16);
+    flow("adder2", &c, (7 * 24 + 2 * 46 + 5 * 96, 14, 36), 13);
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn adder4_slice_is_clean_and_matches_at_10_mhz() {
+    let sum = ["g8_", "g11_", "g14_", "g17_"];
+    let c = adder(
+        ADDER4,
+        (4, 11),
+        &sum,
+        &[("g20_", 1), ("g23_", 2), ("g26_", 3)],
+        4,
+    );
+    let fets = 30 * 24 + 2 * 46 + (13 + 4) * 96;
+    flow("adder4", &c, (fets, 16, 134), 46);
 }

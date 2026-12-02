@@ -21,9 +21,17 @@
 //! the cells' width, a V4 onto its track in each of its rows
 //! ([`crate::m5_channel`], #1086).
 //!
+//! **Irregular slices** (#1089, [`crate::dag_lanes`]): a grid net's M4
+//! runs from its spine only to its farthest drop in each row (none in a
+//! row it has no cell in), and stage wires share the rest of its track;
+//! each stage wire's drops keep inside the x window planned for it in its
+//! row ([`Grid::windows`]).
+//!
 //! **Straps.** The M1 rails run on past both ends of the cells, where an
 //! M3 strap per rail net (VSS, VDD) joins all its rails, every row's,
 //! through V1/M2/V2: one slice-wide VSS and one VDD.
+
+use std::collections::BTreeMap;
 
 use crate::m5_channel::Trunk;
 use crate::rules::{Layer, Rules};
@@ -149,6 +157,20 @@ pub struct Grid {
     /// The M5 channels of the nets in several bit rows
     /// ([`crate::m5_channel`]).
     pub trunks: Vec<Trunk>,
+    /// The drop windows of an irregular slice, by bit row and net (module
+    /// notes); empty for a regular one, whose grid nets run the slice's
+    /// width.
+    pub windows: BTreeMap<(usize, String), Window>,
+}
+
+/// A stage wire's or grid net's drop window in one bit row of an
+/// irregular slice ([`crate::dag_lanes`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    /// The x its drops keep within.
+    pub drops: (i64, i64),
+    /// Its M4, as drawn (a grid net's from its spine).
+    pub m4: (i64, i64),
 }
 
 /// The track centre of lane `j` of a row, from the row's bottom.
@@ -202,38 +224,67 @@ impl Grid {
             .collect()
     }
 
+    /// The grid net of lane `j`, if it carries one (its first net).
+    pub fn grid_net(&self, j: usize) -> Option<&str> {
+        let l = &self.lanes[j];
+        l.spine.and(l.nets.first().map(String::as_str))
+    }
+
+    /// Whether the grid nets run only as far as their drops (module
+    /// notes).
+    pub fn trimmed(&self) -> bool {
+        !self.windows.is_empty()
+    }
+
     /// The track centre of lane `j`.
     pub fn track(&self, r: &Rules, j: usize) -> i64 {
         (j / PLAN.len()) as i64 * self.row_h + track_y(r, j % PLAN.len())
     }
 
-    /// The x of the spine of grid lane `j` (the same in every row).
+    /// The x of the spine of grid lane `j` (the same in every row: its
+    /// place among the tracks of its side's grid nets in any row).
     pub fn spine_x(&self, r: &Rules, j: usize) -> Option<i64> {
         let side = self.lanes[j].spine?;
-        let i = (self.lanes[j - j % PLAN.len()..j]
-            .iter()
-            .filter(|l| l.spine == Some(side))
-            .count()
-            + 2) as i64;
+        let below = |t: usize| {
+            (t..self.lanes.len())
+                .step_by(PLAN.len())
+                .any(|i| self.lanes[i].spine == Some(side))
+        };
+        let i = ((0..j % PLAN.len()).filter(|t| below(*t)).count() + 2) as i64;
         Some(match side {
             Spine::Left => -i * r.m5_pitch,
             Spine::Right => self.width + i * r.m5_pitch,
         })
     }
 
-    /// The x-extent of the M4 of lane `j`'s net `net`.
+    /// The x-extent of the M4 of lane `j`'s net `net` (on an irregular
+    /// slice its window's, where it has a drop).
     pub fn extent(&self, r: &Rules, j: usize, net: &str) -> Option<(i64, i64)> {
         let on = |d: &&Drop| d.lane == j && d.net == net;
         let xs = self.drops.iter().filter(on).map(|d| d.x);
+        let reach = r.v4_w / 2 + r.v4_m4_end;
+        let side = (self.lanes[j].spine, self.spine_x(r, j));
+        let grid = self.grid_net(j) == Some(net);
+        if self.trimmed() {
+            let w = self.windows.get(&(j / PLAN.len(), net.to_string()))?;
+            xs.clone().next()?;
+            return Some(match side {
+                (Some(Spine::Left), Some(s)) if grid => (s - reach, w.m4.1),
+                (Some(Spine::Right), Some(s)) if grid => (w.m4.0, s + reach),
+                _ => w.m4,
+            });
+        }
+        if !grid {
+            return self.span(r, j, net, None);
+        }
         let (lo, hi) = (
             xs.clone().min().map_or(0, |x| x - v3_reach(r)),
             xs.max().map_or(self.width, |x| x + v3_reach(r)),
         );
-        let reach = r.v4_w / 2 + r.v4_m4_end;
-        match (self.lanes[j].spine, self.spine_x(r, j)) {
+        match side {
             (Some(Spine::Left), Some(s)) => Some((s - reach, hi.max(self.width))),
             (Some(Spine::Right), Some(s)) => Some((lo.min(0), s + reach)),
-            _ => self.span(r, j, net, None),
+            _ => None,
         }
     }
 
@@ -278,10 +329,10 @@ impl Grid {
                     continue;
                 };
                 out.push((l.m4, Rect::new(x0, y - r.m4_w / 2, x1, y + r.m4_w / 2)));
-                match self.spine_x(r, j) {
+                match self.spine_x(r, j).filter(|_| self.grid_net(j) == Some(n)) {
                     Some(s) => {
                         out.push((l.v4, Rect::square(s, y, r.v4_w)));
-                        if j < PLAN.len() {
+                        if self.lanes_of(n).first() == Some(&j) {
                             let (w, h) = (r.m5_w / 2, self.height);
                             out.push((l.m5, Rect::new(s - w, 0, s + w, h)));
                             labels.push(label(l.m5_pin, s, h - r.m5_w, n));
@@ -404,6 +455,7 @@ mod tests {
             row_h: h,
             rails: Vec::new(),
             trunks: Vec::new(),
+            windows: BTreeMap::new(),
         };
         assert_eq!(g.lanes.len(), 4 * PLAN.len());
         let ph1 = g.lanes_of("ph1");

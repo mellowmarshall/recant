@@ -44,8 +44,8 @@ pub struct Trunk {
 pub fn cross_nets(g: &Grid) -> Vec<String> {
     let row = |j: usize| j / PLAN.len();
     let mut out = BTreeSet::new();
-    for l in g.lanes.iter().filter(|l| l.spine.is_none()) {
-        for n in &l.nets {
+    for (j, l) in g.lanes.iter().enumerate() {
+        for n in l.nets.iter().filter(|n| g.grid_net(j) != Some(n.as_str())) {
             let rows: BTreeSet<usize> = g.lanes_of(n).into_iter().map(row).collect();
             if rows.len() > 1 {
                 out.insert(n.clone());
@@ -143,6 +143,7 @@ mod tests {
             row_h: h,
             rails: Vec::new(),
             trunks: Vec::new(),
+            windows: Default::default(),
         };
         for (net, j, rows, xs) in nets {
             for (b, x) in rows.iter().zip(*xs) {

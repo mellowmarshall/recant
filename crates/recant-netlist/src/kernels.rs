@@ -10,7 +10,9 @@
 //! two-level Toffoli (issue #1083, [`TOFFOLI4`], `kernels/toffoli4.rc`);
 //! and the kernels whose bit rows share signals (issue #1086): the
 //! broadcast-select mux ([`BCAST_MUX4`], `kernels/bcast_mux4.rc`) and the
-//! rotated Toffoli ([`ROT_TOFFOLI4`], `kernels/rot_toffoli4.rc`).
+//! rotated Toffoli ([`ROT_TOFFOLI4`], `kernels/rot_toffoli4.rc`); and the
+//! adders placed whole (issue #1089): the 2-bit add update ([`ADDER2`],
+//! `kernels/adder2.rc`) and [`ADDER`] over [`adder4_placed`].
 
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
@@ -112,6 +114,32 @@ pub const ADDER: Kernel = Kernel {
     deck: 32,
     conds: &[CONDS[0], CONDS[1]],
 };
+
+/// Every `(a, b)` of 2 bits.
+fn every_pair2() -> Vec<Vec<u32>> {
+    (0..16).map(|x| vec![x & 3, x >> 2]).collect()
+}
+
+/// The 2-bit adder: `b += a` at 2 bits, every input pair; placed whole,
+/// its forward sum and Bennett reverse, by `recant-layout`'s slice 9
+/// (#39, #1089), from `kernels/adder2.chain`.
+pub const ADDER2: Kernel = Kernel {
+    name: "adder2",
+    source: include_str!("../kernels/adder2.rc"),
+    width: 2,
+    zero: &[],
+    vectors: every_pair2,
+    every: every_pair2,
+    deck: 16,
+    conds: &[CONDS[0]],
+};
+
+/// The 4 vectors of the 4-bit adder placed whole (#1089): a carry
+/// through every bit (`15 + 1`), the first run line's `3 + 5`, no carry
+/// (`5 + 10`), and `0 + 0`.
+pub fn adder4_placed() -> Vec<Vec<u32>> {
+    vec![vec![15, 1], vec![3, 5], vec![5, 10], vec![0, 0]]
+}
 
 /// The butterfly: `(a, b, 0) → (a + b, b, a − b)` at 4 bits, the pairs of
 /// [`Q3_SAMPLE`].
@@ -318,7 +346,7 @@ mod tests {
     use super::*;
     use recant_syntax::runs::{Outcome, runs};
 
-    const PLACED: [Kernel; 6] = [AND4, XOR4, MUX4, TOFFOLI4, BCAST_MUX4, ROT_TOFFOLI4];
+    const PLACED: [Kernel; 7] = [AND4, XOR4, MUX4, TOFFOLI4, BCAST_MUX4, ROT_TOFFOLI4, ADDER2];
 
     /// Each kernel's run lines hold in the interpreter, forward and back.
     #[test]

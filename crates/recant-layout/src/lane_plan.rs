@@ -43,11 +43,23 @@ fn spine(net: &str) -> Option<Spine> {
     }
 }
 
-/// The ports of the cell of level `level` (the rails left out) and the
-/// tracks each one's drops reach past the cell's own bridges, its column
-/// placed alone.
+/// The ports of stage `st`'s cell (the rails left out) and the tracks
+/// each one's drops reach past the cell's own bridges, the cell placed
+/// alone, each drop on the port's own name.
 pub fn reach(r: &Rules, cols: &Columns, st: &Stage) -> (Vec<String>, Vec<Vec<usize>>) {
-    let cell = cols.cell(st.level);
+    let (ports, tracks, _) = reach_as(r, cols, st, &|p| p.to_string());
+    (ports, tracks)
+}
+
+/// The ports and tracks of [`reach`] with each drop on the net `name`
+/// gives its port (the slice net, so a drop may run along its own net's
+/// bridges at any level), and each port's drop columns that reach a
+/// track (x from the cell's left edge).
+pub type Reach = (Vec<String>, Vec<Vec<usize>>, Vec<Vec<i64>>);
+
+/// [`Reach`] of stage `st`'s cell with each port's drops on `name(port)`.
+pub fn reach_as(r: &Rules, cols: &Columns, st: &Stage, name: &dyn Fn(&str) -> String) -> Reach {
+    let cell = cols.cell(st.op);
     let ports: Vec<String> = (cell.schematic.ports.iter())
         .filter(|p| *p != VSS && *p != VDD)
         .cloned()
@@ -69,16 +81,25 @@ pub fn reach(r: &Rules, cols: &Columns, st: &Stage) -> (Vec<String>, Vec<Vec<usi
         row_h: cols.height(),
         rails: Vec::new(),
         trunks: Vec::new(),
+        windows: Default::default(),
     };
-    let at = (0, cols.origin(&alone).0, 0, flipped(st.level));
-    let reach = (ports.iter())
-        .map(|p| {
-            (0..PLAN.len())
-                .filter(|j| !options(&probe, r, &b, cell, at, (p, p, *j)).is_empty())
-                .collect()
-        })
-        .collect();
-    (ports, reach)
+    let dx = cols.origin(&alone).0;
+    let at = (0, dx, 0, flipped(st.level));
+    let (mut reach, mut xs) = (Vec::new(), Vec::new());
+    for p in &ports {
+        let opts: Vec<Vec<i64>> = (0..PLAN.len())
+            .map(|j| {
+                let o = options(&probe, r, &b, cell, at, (p, &name(p), j));
+                o.iter().map(|d| d.x - dx).collect()
+            })
+            .collect();
+        reach.push((0..PLAN.len()).filter(|j| !opts[*j].is_empty()).collect());
+        let mut x: Vec<i64> = opts.into_iter().flatten().collect();
+        x.sort();
+        x.dedup();
+        xs.push(x);
+    }
+    (ports, reach, xs)
 }
 
 /// The port lanes of a one-level slice of `cols` placing `stages`, one
@@ -214,7 +235,7 @@ fn pack(nets: &[Net], order: &[usize], lanes: &mut [Vec<usize>], budget: &mut us
 /// The level lanes of a slice of several levels of `cols` placing
 /// `stages` (module notes), or why there are none.
 pub fn level_lanes(r: &Rules, cols: &Columns, stages: &[Stage]) -> Result<Vec<Lane>, String> {
-    let top = cols.col.len();
+    let top = cols.levels();
     let reached: Vec<(Vec<String>, Vec<Vec<usize>>)> = (1..=top)
         .map(|k| {
             (stages.iter().find(|s| s.level == k))

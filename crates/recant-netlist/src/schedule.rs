@@ -232,7 +232,9 @@ pub fn chain(net: &Netlist, s: &Schedule, waves: &[Vec<u32>]) -> Chain {
 mod tests {
     use super::*;
     use crate::gates::Gate;
-    use crate::kernels::{ADDER, AND4, BCAST_MUX4, KERNELS, MUX4, ROT_TOFFOLI4, TOFFOLI4, XOR4};
+    use crate::kernels::{
+        ADDER, ADDER2, AND4, BCAST_MUX4, KERNELS, MUX4, ROT_TOFFOLI4, TOFFOLI4, XOR4, adder4_placed,
+    };
     use crate::netlist::of_kernel;
     use crate::report::{plan, waves};
     use recant_spice::lal2_chain_text;
@@ -399,6 +401,75 @@ mod tests {
         let t = lal2_chain_text::write(&c).unwrap();
         assert_eq!(t, include_str!("../kernels/toffoli4.chain"));
         assert_eq!(lal2_chain_text::parse(&t), Ok(c));
+    }
+
+    /// The adders placed whole (#1089) on the real lowering: the 2-bit
+    /// add `b += a` checked against the interpreter, forward and
+    /// reverse, on all 16 inputs, the 4-bit one (#37) on all 256; their
+    /// forward sums and Bennett reverse halves in one chain of buffers,
+    /// ANDs, XORs and (at 4 bits) muxes, levels of different sizes and
+    /// stages read by several; each text without the test bench's loads
+    /// (the 4-bit one over [`adder4_placed`]'s vectors) its fixture
+    /// `kernels/<name>.chain`.
+    #[test]
+    fn the_adders_are_irregular_chains() {
+        let count = |c: &Chain, op: Op| {
+            (c.signals.iter())
+                .filter(|x| matches!(&x.kind, Kind::Stage { op: o, .. } if *o == op))
+                .count()
+        };
+        for (k, v, text, levels, ops) in [
+            (
+                ADDER2,
+                (ADDER2.vectors)(),
+                include_str!("../kernels/adder2.chain"),
+                &[5, 4, 3, 2][..],
+                [7, 2, 5, 0],
+            ),
+            (
+                ADDER,
+                adder4_placed(),
+                include_str!("../kernels/adder4.chain"),
+                &[11, 11, 11, 10, 5, 1][..],
+                [30, 2, 13, 4],
+            ),
+        ] {
+            let (m, net) = of_kernel(&k).unwrap();
+            net.verify(&m, &(k.every)()).unwrap();
+            assert_eq!((k.every)().len(), 1 << (2 * k.width), "{}", k.name);
+            let s = schedule(&net);
+            let mut c = chain(&net, &s, &waves(&v, 0, v.len(), &s));
+            c.check().unwrap();
+            let at = |l: isize| {
+                (c.signals.iter())
+                    .filter(|x| x.level == l && x.kind != Kind::Driven)
+                    .count()
+            };
+            let got: Vec<usize> = (1..=levels.len() as isize).map(at).collect();
+            assert_eq!(got, levels, "{}", k.name);
+            assert_eq!(at(levels.len() as isize + 1), 0, "{}", k.name);
+            assert_eq!(
+                [Op::Buf, Op::And, Op::Xor, Op::Mux].map(|o| count(&c, o)),
+                ops,
+                "{}",
+                k.name
+            );
+            let readers = |n: &str| {
+                (c.signals.iter())
+                    .filter(|x| match &x.kind {
+                        Kind::Stage { fwd, .. } => {
+                            fwd.iter().any(|f| f.trim_start_matches('~') == n)
+                        }
+                        _ => false,
+                    })
+                    .count()
+            };
+            assert!(c.signals.iter().any(|x| readers(&x.name) > 1), "{}", k.name);
+            c.loads.clear();
+            let t = lal2_chain_text::write(&c).unwrap();
+            assert_eq!(t, text, "{}", k.name);
+            assert_eq!(lal2_chain_text::parse(&t), Ok(c));
+        }
     }
 
     /// The kernels whose bit rows share signals (#1086) on the real

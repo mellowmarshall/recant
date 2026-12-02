@@ -1,0 +1,12 @@
+// The 2-bit adder kernel of issue #1089 (#39 slice 9): b += a on 2-bit
+// words, a reversible ripple-carry add update, the forward sum and its
+// Bennett reverse in one netlist. R-MIR words are 32 bits; the generated
+// netlist computes their low 2 bits, so the netlist's b is (a + b) mod 4.
+//
+// run: [1, 1] -> [1, 2]
+// run: [3, 2] -> [3, 5]
+
+a b
+
+procedure main
+  b += a

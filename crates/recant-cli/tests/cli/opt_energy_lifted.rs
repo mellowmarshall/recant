@@ -108,7 +108,7 @@ const LIFTED_PINS: [Pin; 21] = [
 ];
 
 /// The lifted kernels' core energy where a rewrite fires.
-const LIFTED_NJ: [Nj; 18] = [
+const LIFTED_NJ: [Nj; 19] = [
     (
         "kernels::ops_signed",
         [

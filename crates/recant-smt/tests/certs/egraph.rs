@@ -499,9 +499,9 @@ fn each_bound_stops_saturation() {
     };
     let (name, e) = operands()
         .into_iter()
-        .filter(|(n, _)| n == "lifted kernels::ops_unsigned")
+        .filter(|(n, _)| n == "lifted kernels::refused_wide")
         .max_by_key(|(_, e)| run_on(e, BOUNDS).1)
-        .expect("ops_unsigned operand");
+        .expect("refused_wide operand");
     let run = |b: Bounds| run_on(&e, b);
     let iters = run(Bounds { iters: 1, ..BOUNDS });
     assert_eq!(iters.0, Stop::Iterations, "{name}");

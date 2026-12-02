@@ -162,6 +162,9 @@ impl Reader<'_> {
             Rule::OldValue => return not_const("`old` reads an entry state".into()),
             Rule::MemoryRead => return not_const("`m[e]` reads the data memory".into()),
             Rule::ArrayRead => return not_const("`a[e]` reads an array element".into()),
+            Rule::DeclassifyValue => {
+                return not_const("`declassify` releases a secret when the program runs".into());
+            }
             _ => {}
         }
         let parts: Vec<&Cst> = (n.kids.iter())

@@ -46,7 +46,7 @@ fn malformed() -> Vec<(String, String)> {
     let deep = format!("x1 += {}1{}", "(".repeat(1200), ")".repeat(1200));
     let many: String = (0..120).map(|_| "x9 += 1; ").collect();
     let wake = "memory/park_wake.rc";
-    let cases: [Case; 55] = [
+    let cases: [Case; 59] = [
         ("character", "sum_loop.rc", &[("x1 += x0", "x1 += x0 @")]),
         (
             "literal",
@@ -269,6 +269,26 @@ fn malformed() -> Vec<(String, String)> {
                 "      kw <=> keys[i]",
                 "      kw <=> keys[i];\n      burn b.l",
             )],
+        ),
+        (
+            "secret-control",
+            "scoped/secret_arx_mac.rc",
+            &[("  st.b ^= n1;", "  st.b ^= n1;\n  assert st.a != 0;")],
+        ),
+        (
+            "secret-address",
+            "scoped/secret_arx_mac.rc",
+            &[("  st.b ^= n1;", "  st.b ^= n1;\n  st.a <=> keys[st.b & 3];")],
+        ),
+        (
+            "secret-operation",
+            "scoped/secret_arx_mac.rc",
+            &[("    t rotl= R1;", "    t rotl= k;")],
+        ),
+        (
+            "secret-flow",
+            "scoped/secret_arx_mac.rc",
+            &[("  out ^= declassify(s.a ^ s.b)", "  out ^= s.a ^ s.b")],
         ),
     ];
     cases

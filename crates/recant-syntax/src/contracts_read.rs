@@ -104,6 +104,14 @@ impl Reader<'_> {
                 let (t, ty) = self.old(n, side, errors)?;
                 return Ok((t, ty, 1));
             }
+            // a contract reads secrets freely: declassify(e) is e
+            Rule::DeclassifyValue => {
+                let [e] = kids(n, Rule::Expression)[..] else {
+                    return Err(self.odd(n));
+                };
+                let (t, ty, d) = self.term(e, side, errors)?;
+                return Ok((t, ty, d + 1));
+            }
             Rule::MemoryRead => {
                 let e = n.kids.iter().flat_map(|w| kids(w, Rule::Expression)).next();
                 let e = e.ok_or_else(|| self.odd(n))?;

@@ -56,7 +56,7 @@ fn missing_until_condition() {
         Code::Syntax,
         At::Edit(0, 0, 8),
         "",
-        "expected \"!\", \"(\", \"-\", \"m\", \"old\", \"~\", identifier or number, found the end of input",
+        "expected \"!\", \"(\", \"-\", \"declassify\", \"m\", \"old\", \"~\", identifier or number, found the end of input",
     );
 }
 

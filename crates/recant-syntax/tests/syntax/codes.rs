@@ -22,6 +22,7 @@ fn rows_are_in_code_order_and_identifiers_are_distinct() {
         Kind::Lexical,
         Kind::Syntax,
         Kind::WellFormed,
+        Kind::Secret,
         Kind::Charge,
         Kind::Energy,
         Kind::Limit,

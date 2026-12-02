@@ -282,11 +282,17 @@ impl Locals {
             return match self.resolve_path(&path) {
                 PathTarget::Scalar { name, kind, .. }
                 | PathTarget::Array { name, kind, .. }
-                | PathTarget::Struct { name, kind, .. } => Arg { name, source, kind },
+                | PathTarget::Struct { name, kind, .. } => Arg {
+                    name,
+                    source,
+                    kind,
+                    secret: Vec::new(),
+                },
                 PathTarget::Invalid(name) => Arg {
                     name,
                     source,
                     kind: VarKind::Invalid,
+                    secret: Vec::new(),
                 },
             };
         }
@@ -303,6 +309,7 @@ impl Locals {
                     index: o.index,
                     ty: o.ty,
                 },
+                secret: Vec::new(),
             };
         }
         let kind = if let Some(&ty) = self.scalar_params.get(&base.text) {
@@ -358,6 +365,7 @@ impl Locals {
             name: base,
             source,
             kind,
+            secret: Vec::new(),
         }
     }
 

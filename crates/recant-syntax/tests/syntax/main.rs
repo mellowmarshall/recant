@@ -28,6 +28,8 @@ mod readme;
 mod recovery;
 mod runs;
 mod scoped;
+mod secret;
+mod secret_calls;
 mod signed;
 mod spans;
 mod structs;

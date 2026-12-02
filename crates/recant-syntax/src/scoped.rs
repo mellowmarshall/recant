@@ -56,6 +56,12 @@ pub(crate) struct Locals {
     pub(crate) free: Vec<Name>,
     /// Names already diagnosed here so template checks do not cascade.
     pub(crate) suppressed: HashSet<String>,
+    /// The secret words (Law L8, [`crate::secret`]): declared variables,
+    /// lowered struct fields, array keys and slots, by resolved name.
+    pub(crate) secret: HashSet<String>,
+    /// The secret words of the current procedure's parameters (`k`, `a`,
+    /// `s.key`), by resolved name.
+    pub(crate) secret_params: HashSet<String>,
     /// What the rules refused, in the order found.
     pub(crate) errors: Vec<Diagnostic>,
 }
@@ -189,6 +195,7 @@ impl Locals {
                 }
             }
         }
+        self.open_secret_params(params);
     }
 
     /// Close the current procedure's parameter scope.
@@ -197,6 +204,7 @@ impl Locals {
         self.array_params.clear();
         self.struct_params.clear();
         self.bad_struct_params.clear();
+        self.secret_params.clear();
     }
 
     /// Allocate a fresh store slot starting at `stem`, avoiding declared names,

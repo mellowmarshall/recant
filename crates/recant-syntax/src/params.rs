@@ -21,6 +21,7 @@ use crate::ast::{Expr, Name, Procedure, Stmt};
 use crate::callgraph::CallGraph;
 use crate::check::MAIN;
 use crate::diag::{Code, Diagnostic};
+use crate::secret;
 use crate::span::Span;
 use crate::specialize::{check_template_body, peel_proc, specialize_all};
 use crate::structs::StructLayout;
@@ -65,6 +66,10 @@ pub(crate) struct Arg {
     pub(crate) source: String,
     /// Scope kind of the resolved name.
     pub(crate) kind: VarKind,
+    /// Its secret leaves (Law L8, [`crate::secret::Locals::arg_leaves`]):
+    /// `""` for a secret word or array, the relative paths of a struct's
+    /// secret leaf fields; empty when public.
+    pub(crate) secret: Vec<String>,
 }
 
 /// Surface statement after `local`/`for`/`~`/`const` expansion, before
@@ -424,6 +429,13 @@ impl<'a> ProcTable<'a> {
             if !structs_args::check_arg_kind(&callee.params[k], arg, &callee.name.text, errors) {
                 continue;
             }
+            secret::check_arg(
+                &callee.params[k],
+                arg,
+                &callee.name.text,
+                self.structs,
+                errors,
+            );
             if matches!(arg.kind, VarKind::Local { index: true, .. })
                 && self.graph.writes_param[callee_idx][k]
             {

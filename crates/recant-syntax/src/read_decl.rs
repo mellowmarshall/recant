@@ -77,10 +77,16 @@ impl Reader<'_> {
         }
     }
 
+    /// Whether declaration `n` is qualified `secret` (Law L8).
+    pub(crate) fn secret(&self, n: &Cst) -> bool {
+        !kids(n, Rule::SecretQualifier).is_empty()
+    }
+
     fn field_decl(&self, n: &Cst) -> Result<FieldDecl, Diagnostic> {
         let [child] = n.kids.as_slice() else {
             return Err(self.odd(n));
         };
+        let secret = self.secret(child);
         match child.rule {
             Rule::ArrayDeclaration => {
                 let (name, elem_ty, size) = self.array_decl(child)?;
@@ -88,15 +94,20 @@ impl Reader<'_> {
                     name,
                     elem_ty,
                     size,
+                    secret,
                 })
             }
             Rule::StructDeclaration => {
                 let (type_name, name) = self.struct_decl(child)?;
-                Ok(FieldDecl::Struct { type_name, name })
+                Ok(FieldDecl::Struct {
+                    type_name,
+                    name,
+                    secret,
+                })
             }
             Rule::VariableDeclaration => {
                 let (name, ty) = self.var_decl(child)?;
-                Ok(FieldDecl::Scalar { name, ty })
+                Ok(FieldDecl::Scalar { name, ty, secret })
             }
             _ => Err(self.odd(child)),
         }
@@ -106,6 +117,7 @@ impl Reader<'_> {
         let [child] = n.kids.as_slice() else {
             return Err(self.odd(n));
         };
+        let secret = self.secret(child);
         match child.rule {
             Rule::ArrayDeclaration => {
                 let (name, elem_ty, size) = self.array_decl(child)?;
@@ -119,6 +131,7 @@ impl Reader<'_> {
                         valid_size: resolved.is_some(),
                         size_span,
                     },
+                    secret,
                 })
             }
             Rule::StructDeclaration => {
@@ -136,6 +149,7 @@ impl Reader<'_> {
                         valid_type,
                         type_span: type_name.span,
                     },
+                    secret,
                 })
             }
             Rule::VariableDeclaration => {
@@ -143,6 +157,7 @@ impl Reader<'_> {
                 Ok(Param {
                     name,
                     kind: ParamKind::Scalar(ty),
+                    secret,
                 })
             }
             _ => Err(self.odd(child)),
@@ -173,6 +188,7 @@ impl Reader<'_> {
         let [child] = d.kids.as_slice() else {
             return Err(self.odd(d));
         };
+        let secret = self.secret(child);
         match child.rule {
             Rule::ConstDeclaration => match (
                 &kids(child, Rule::Identifier)[..],
@@ -202,7 +218,11 @@ impl Reader<'_> {
             },
             Rule::StructDeclaration => {
                 let (type_name, name) = self.struct_decl(child)?;
-                Ok(TopDecl::StructVar { type_name, name })
+                Ok(TopDecl::StructVar {
+                    type_name,
+                    name,
+                    secret,
+                })
             }
             Rule::ArrayDeclaration => {
                 let (name, elem_ty, size) = self.array_decl(child)?;
@@ -210,11 +230,12 @@ impl Reader<'_> {
                     name,
                     elem_ty,
                     size,
+                    secret,
                 })
             }
             Rule::VariableDeclaration => {
                 let (name, ty) = self.var_decl(child)?;
-                Ok(TopDecl::Scalar { name, ty })
+                Ok(TopDecl::Scalar { name, ty, secret })
             }
             _ => Err(self.odd(child)),
         }
@@ -323,8 +344,10 @@ impl Reader<'_> {
                     .iter()
                     .any(|p| proc_has_array_param(p, self.toks, &struct_layout)),
         );
+        let secret = crate::secret::globals(&decls, &struct_layout);
         self.locals
             .replace(Locals::new(&layout.arrays, struct_layout));
+        self.locals.borrow_mut().secret = secret;
         let procs = proc_csts
             .into_iter()
             .map(|p| self.read_proc(p, true, decl_errors))

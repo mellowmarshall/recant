@@ -79,11 +79,20 @@ field list = field declaration, { comma, field declaration } ;
 
 field declaration = array declaration | struct declaration | variable declaration ;
 
-struct declaration = "struct", identifier, identifier ;
+struct declaration = [ secret qualifier ], "struct", identifier, identifier ;
 
-array declaration = "array", [ scalar type ], identifier, left bracket, const word, right bracket ;
+array declaration = [ secret qualifier ], "array", [ scalar type ], identifier, left bracket, const word, right bracket ;
 
-variable declaration = [ scalar type ], identifier ;
+variable declaration = [ secret qualifier ], [ scalar type ], identifier ;
+
+(* secret: Law L8, constant power (README.md, Secrets). A declaration,
+   struct field, parameter, local or let it qualifies holds a secret: every
+   word of it (each leaf word of a struct, each element of an array) is
+   secret. A secret never decides control flow, an address, a burn or a
+   rotation amount, and never flows into a public word except through
+   declassify(e) (R-SEC-001 to R-SEC-004). The qualifier is erased before
+   lowering: the core terms are those of the same program without it. *)
+secret qualifier = "secret" ;
 
 scalar type = type bool | type i8 | type u8 | type i16 | type u16 | type i32 | type u32 ;
 
@@ -264,7 +273,7 @@ loop statement = "from", expression, "do", statements,
    assert x == 0, each assert an if with a constant entry condition. x
    is fresh (no declared variable and no enclosing local of the same
    name), and the delocal names the same x. *)
-local statement = "local", [ scalar type ], identifier, assign, expression, "do", statements,
+local statement = "local", [ secret qualifier ], [ scalar type ], identifier, assign, expression, "do", statements,
                   "delocal", identifier, assign, expression ;
 
 assign = "=" ;
@@ -289,7 +298,8 @@ for statement = "for", identifier, assign, const word, "to", const word, "do",
    array or memory the setup reads or writes (R-WF-028 with-uncompute). *)
 with statement = "with", statements, "do", statements, "end" ;
 
-let statement = "let", identifier, [ colon, scalar type ], assign, expression ;
+let statement = "let", [ secret qualifier ], identifier, [ colon, scalar type ],
+                assign, expression ;
 
 colon = ":" ;
 
@@ -382,6 +392,7 @@ complement = "~" ;
 
 primary = number
         | old value
+        | declassify value
         | memory read
         | array read
         | place
@@ -392,6 +403,11 @@ primary = number
    clause (R-WF-023 misplaced-old). *)
 old value = "old", left parenthesis, ( array element | place ),
             right parenthesis ;
+
+(* declassify(e): the value of e, made public (Law L8): the one explicit,
+   auditable release of a secret into a public word. It lowers to e itself
+   (no core form and no run-time cost) and keeps the scalar type of e. *)
+declassify value = "declassify", left parenthesis, expression, right parenthesis ;
 
 (* m[e]: data-memory word e as a value; only in a contract clause, as a
    statement moves a memory word with x <=> m[e] or x ^= m[e] (R-WF-024

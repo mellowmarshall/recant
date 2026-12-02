@@ -89,6 +89,18 @@ impl Code {
             Code::WithUncompute => {
                 "keep the setup to reversible computation (no `burn`, `park` or `wake`), and have the body write only words the setup neither reads nor writes: copy a `let` temporary out with `out ^= t` instead of changing it"
             }
+            Code::SecretControl => {
+                "compute both outcomes and select with a mask (`r ^= (a ^ b) & mask`), or `declassify(...)` a value that may be public"
+            }
+            Code::SecretAddress => {
+                "index with a public word (a `for` index), or touch every element and select with a mask"
+            }
+            Code::SecretOperation => {
+                "uncompute the secret instead of burning it, and rotate by a constant amount"
+            }
+            Code::SecretFlow => {
+                "declare the target `secret`, give the parameter the argument's secrecy, or release the value with `declassify(...)`"
+            }
             Code::ParkedAccess => "`wake` (or `wakez`) the variable before the statement uses it",
             Code::WakeLive => "remove the `wake`, or `park` the variable before it",
             Code::WakeMode => {

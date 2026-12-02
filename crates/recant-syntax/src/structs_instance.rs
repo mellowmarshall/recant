@@ -39,10 +39,16 @@ pub(crate) fn define_struct(
     let mut has_arrays = false;
     let mut has_invalid = false;
     for f in fields {
-        let fname = match f {
-            FieldDecl::Scalar { name: n, .. }
-            | FieldDecl::Array { name: n, .. }
-            | FieldDecl::Struct { name: n, .. } => n,
+        let (fname, secret) = match f {
+            FieldDecl::Scalar {
+                name: n, secret, ..
+            }
+            | FieldDecl::Array {
+                name: n, secret, ..
+            }
+            | FieldDecl::Struct {
+                name: n, secret, ..
+            } => (n, *secret),
         };
         if !seen_fields.insert(fname.text.as_str()) {
             errors.push(Diagnostic::new(
@@ -64,6 +70,7 @@ pub(crate) fn define_struct(
                 name: fnm,
                 elem_ty,
                 size,
+                ..
             } => {
                 leaf_count = leaf_count.saturating_add(1);
                 has_arrays = true;
@@ -112,6 +119,7 @@ pub(crate) fn define_struct(
         resolved_fields.push(StructField {
             name: fname.text.clone(),
             kind,
+            secret,
         });
     }
     if has_invalid {

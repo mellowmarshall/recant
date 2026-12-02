@@ -48,6 +48,8 @@ pub(crate) enum ParamKind {
 pub(crate) struct Param {
     pub(crate) name: Name,
     pub(crate) kind: ParamKind,
+    /// Declared `secret` (Law L8, [`crate::secret`]).
+    pub(crate) secret: bool,
 }
 
 /// The operation of a bounds-checked array access statement.

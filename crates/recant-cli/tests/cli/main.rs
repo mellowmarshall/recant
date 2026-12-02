@@ -48,6 +48,7 @@ mod opt_park;
 mod opt_park_z3;
 mod profile;
 mod scorecard;
+mod secret;
 mod ship_select;
 mod signed;
 mod stdlib;

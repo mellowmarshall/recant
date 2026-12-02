@@ -94,6 +94,17 @@ pub enum Code {
     /// setup burns, parks or wakes, directly or through a call, or the body
     /// writes a word, field, array or memory the setup reads or writes.
     WithUncompute,
+    /// A secret decides control flow: an `if` condition or `fi` assertion, a
+    /// loop's `from` assertion or `until` condition, or an `assert` (Law L8).
+    SecretControl,
+    /// A secret is a memory address: `m[e]`, `a[e]` or `s.a[e]` (Law L8).
+    SecretAddress,
+    /// A secret meets an operation whose power depends on it: `burn` of a
+    /// secret word, or a rotation by a secret amount (Law L8).
+    SecretOperation,
+    /// A secret flows into a public word outside `declassify(...)`, or a call
+    /// argument's secrecy is not its parameter's (Law L8).
+    SecretFlow,
     /// A statement reads or writes a parked variable (R-PARK, design
     /// point 5; R-EXCH, R-MXOR, R-BURN).
     ParkedAccess,
@@ -136,6 +147,9 @@ pub enum Kind {
     Syntax,
     /// The well-formedness check of the core (`R-WF`).
     WellFormed,
+    /// The constant-power check of the secrets (`R-SEC`, Law L8, #1071;
+    /// `crate::secret`).
+    Secret,
     /// The park-flag check on R-MIR, slice 1 of the charge check (`R-CHG`,
     /// #11; `recant_mir::park`).
     Charge,
@@ -153,6 +167,7 @@ impl Kind {
             Kind::Lexical => "LEX",
             Kind::Syntax => "SYN",
             Kind::WellFormed => "WF",
+            Kind::Secret => "SEC",
             Kind::Charge => "CHG",
             Kind::Energy => "NRG",
             Kind::Limit => "LIM",
@@ -165,6 +180,7 @@ impl Kind {
             Kind::Lexical => "lexical",
             Kind::Syntax => "syntax",
             Kind::WellFormed => "well-formedness",
+            Kind::Secret => "secret",
             Kind::Charge => "charge",
             Kind::Energy => "energy",
             Kind::Limit => "limit",

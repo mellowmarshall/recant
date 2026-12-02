@@ -37,7 +37,7 @@ array u32 keys[4]
 
 procedure add_to(u32 x, u32 acc)
   acc += x
-
+#[budget(erased_bits <= 0, data <= 38, control <= 45)]
 procedure round(struct Block s, u32 k)
   ensures k == old(k)
   ensures s.l == old(s.r)
@@ -54,7 +54,7 @@ procedure round(struct Block s, u32 k)
     s.l ^= f
   end;
   s.l <=> s.r
-
+#[budget(erased_bits <= 0, parks <= 0, memory <= 8)]
 procedure encrypt
   for i = 0 to 3 do
     with
@@ -64,7 +64,7 @@ procedure encrypt
       call round(b, kw)
     end
   rof
-
+#[budget(data <= 173)]
 procedure main
   ensures keys[0] == old(keys[0])
   ensures keys[1] == old(keys[1])

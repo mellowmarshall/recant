@@ -18,6 +18,9 @@
 //!   postcondition; an assertion that fails on a later pass; a park flag
 //!   the loop does not restore. The three that make the run itself fail
 //!   are confirmed on the R-MIR interpreter from the counterexample.
+//! - What a return changes (#1102 R1 N1), each refuted by live Z3: a slot
+//!   scoped inside the loop that a return leaves set; a word only a callee
+//!   in the loop writes; an array element a swap in the loop moves.
 //! - A loop without `decreases` (or an `uncall` of a body with a loop) is
 //!   refused with no fuel, naming what is missing, and still proved for a
 //!   stated fuel and budget.
@@ -226,6 +229,135 @@ fn a_park_flag_the_loop_does_not_restore_is_refuted() {
         "pairs",
         &[("      acc -= 1\n", "      acc -= 1;\n      park up\n")],
     );
+}
+
+/// `proc`'s unbounded certificate in the program `src` (with a data
+/// memory as large as its arrays when `mem`), decided by live Z3.
+fn decided(src: &str, proc: &str, mem: bool) -> Outcome {
+    let sub = subject(src, proc);
+    let cert = spec(&sub, proc, None, memory(&sub, mem)).unwrap_or_else(|e| panic!("{proc}: {e}"));
+    assert!(cert.query.contains("; unbounded: each loop"), "{proc}");
+    let (outcome, secs) = decide(&cert);
+    println!("spec_loops: {proc}: {secs:.3} s");
+    outcome
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_scoped_slot_a_return_leaves_set_is_refuted() {
+    // band_count's `t` is scoped inside the loop's return (LoopSpec::scoped):
+    // without its second `t ^= v[j]`, the return leaves `t` at v[j], so the
+    // slot is not back at its head word whenever v[j] != 0
+    let cut = (
+        "        fi t < b.lo;\n        t ^= v[j]\n",
+        "        fi t < b.lo\n",
+    );
+    let sub = subject(&edited(&[cut]), "band_count");
+    let scoped: Vec<&str> = (sub.loops.iter().flatten().flatten())
+        .flat_map(|s| s.scoped.iter().map(String::as_str))
+        .collect();
+    assert!(scoped.contains(&"t"), "{scoped:?}");
+    let (sub, cex) = refuted("band_count", &[cut]);
+    let did = the_run_fails(&sub, "band_count", &cex);
+    assert_eq!(did, "stops with SAssert");
+}
+
+/// A loop whose return calls `bump` on `w`, which nothing else writes.
+const CALLEE: &str = r"cn cacc cw
+
+procedure bump(x)
+  x += 1
+
+procedure count(n, acc, w)
+  requires n < 1000 && acc == 0
+  ensures n == old(n)
+  ensures w == old(w)
+  from acc == 0
+    invariant acc <= n && n < 1000 && n == old(n)
+    decreases n - acc
+  do
+    skip
+  loop
+    acc += 1;
+    call bump(w)
+  until acc == n
+
+procedure main
+  call count(cn, cacc, cw)
+";
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_word_only_a_callee_in_the_loop_writes_is_refuted() {
+    // the head of the loop must take `w` as a fresh word: spec_induct's
+    // `writes` follows the call into `bump`. The invariant is silent on
+    // `w`, so with `w` kept at its entry word the exit (the body from a
+    // head where `acc == n`) would meet `ensures w == old(w)`, which every
+    // run with n > 0 breaks
+    assert!(matches!(
+        decided(CALLEE, "count", false),
+        Outcome::Refuted(_)
+    ));
+    // with `w` back after each return, and the invariant saying so, the
+    // same claim is proved
+    let back = CALLEE
+        .replace(
+            "    call bump(w)\n",
+            "    call bump(w);\n    uncall bump(w)\n",
+        )
+        .replace(
+            "    decreases n - acc\n",
+            "    invariant w == old(w)\n    decreases n - acc\n",
+        );
+    assert_eq!(decided(&back, "count", false), Outcome::Proved);
+}
+
+/// A loop whose return swaps `a[0]` and `a[i]` through `t` (three `<=>`).
+const SWAP: &str = r"cn ci
+array buf[4]
+
+procedure rot(array a[4], n, i)
+  requires n < 4 && i == 0
+  ensures n == old(n)
+  ensures a[0] == old(a[0])
+  from i == 0
+    invariant i <= n && n < 4 && n == old(n)
+    decreases n - i
+  do
+    skip
+  loop
+    i += 1;
+    local t = 0 do
+      t <=> a[0];
+      t <=> a[i];
+      t <=> a[0]
+    delocal t = 0
+  until i == n
+
+procedure main
+  call rot(buf, cn, ci)
+";
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn an_array_element_a_swap_in_the_loop_moves_is_refuted() {
+    // the head of the loop must take the data memory as fresh (the `hm`
+    // array): the return exchanges with it. The invariant is silent on
+    // `a`, so with the memory kept at its entry the exit would meet
+    // `ensures a[0] == old(a[0])`, which a run with a[1] != a[0] breaks
+    assert!(matches!(decided(SWAP, "rot", true), Outcome::Refuted(_)));
+    // a[i] swapped with itself moves nothing: with the invariant saying
+    // so, the same claim is proved
+    let still = SWAP
+        .replace(
+            "      t <=> a[0];\n      t <=> a[i];\n      t <=> a[0]\n",
+            "      t <=> a[i];\n      t <=> a[i]\n",
+        )
+        .replace(
+            "    decreases n - i\n",
+            "    invariant a[0] == old(a[0])\n    decreases n - i\n",
+        );
+    assert_eq!(decided(&still, "rot", true), Outcome::Proved);
 }
 
 #[test]

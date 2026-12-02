@@ -60,6 +60,10 @@ pub enum Rule {
     Procedure,
     /// `attribute`
     Attribute,
+    /// `attribute args`
+    AttributeArgs,
+    /// `budget limit`
+    BudgetLimit,
     /// `hash`
     Hash,
     /// `parameter list`
@@ -296,7 +300,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 142] = [
+    pub const ALL: [Rule; 144] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::ImportDeclaration,
@@ -323,6 +327,8 @@ impl Rule {
         Rule::Dot,
         Rule::Procedure,
         Rule::Attribute,
+        Rule::AttributeArgs,
+        Rule::BudgetLimit,
         Rule::Hash,
         Rule::ParameterList,
         Rule::Parameter,
@@ -470,6 +476,8 @@ impl Rule {
             Rule::Dot => "dot",
             Rule::Procedure => "procedure",
             Rule::Attribute => "attribute",
+            Rule::AttributeArgs => "attribute args",
+            Rule::BudgetLimit => "budget limit",
             Rule::Hash => "hash",
             Rule::ParameterList => "parameter list",
             Rule::Parameter => "parameter",
@@ -618,6 +626,8 @@ impl Rule {
             Rule::Dot => &BODY_DOT,
             Rule::Procedure => &BODY_PROCEDURE,
             Rule::Attribute => &BODY_ATTRIBUTE,
+            Rule::AttributeArgs => &BODY_ATTRIBUTE_ARGS,
+            Rule::BudgetLimit => &BODY_BUDGET_LIMIT,
             Rule::Hash => &BODY_HASH,
             Rule::ParameterList => &BODY_PARAMETER_LIST,
             Rule::Parameter => &BODY_PARAMETER,
@@ -825,7 +835,9 @@ static BODY_LEFT_BRACE: Node = Node::Term("{");
 static BODY_RIGHT_BRACE: Node = Node::Term("}");
 static BODY_DOT: Node = Node::Term(".");
 static BODY_PROCEDURE: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::Attribute)), Node::Term("procedure"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ParameterList)), Node::Rep(&Node::Ref(Rule::ContractClause)), Node::Ref(Rule::Statements)]);
-static BODY_ATTRIBUTE: Node = Node::Seq(&[Node::Ref(Rule::Hash), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Identifier), Node::Ref(Rule::RightParenthesis), Node::Ref(Rule::RightBracket)]);
+static BODY_ATTRIBUTE: Node = Node::Seq(&[Node::Ref(Rule::Hash), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::AttributeArgs), Node::Ref(Rule::RightParenthesis), Node::Ref(Rule::RightBracket)]);
+static BODY_ATTRIBUTE_ARGS: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::BudgetLimit), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::BudgetLimit)]))]), Node::Ref(Rule::Identifier)]);
+static BODY_BUDGET_LIMIT: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::LessEqual), Node::Ref(Rule::ConstWord)]);
 static BODY_HASH: Node = Node::Term("#");
 static BODY_PARAMETER_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Parameter), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Parameter)])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::VariableDeclaration)]);

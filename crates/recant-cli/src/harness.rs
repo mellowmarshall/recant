@@ -17,8 +17,10 @@
 //!    claim refuted, vacuous or undecided, refuses the candidate.
 //! 4. **Budgets**: the budget file's entry points of the candidate
 //!    (`crate::check_gate`'s verdict, programs named as `recant cost`
-//!    names them); at least one entry must name the candidate, and every
-//!    one must be met. The aJ figures carry the parameter set's label
+//!    names them); at least one entry of the budget file must name the
+//!    candidate, and every one must be met, as must every limit of the
+//!    candidate's own `#[budget(...)]` attributes (`crate::source_budget`:
+//!    they add entries, never replace the task's). The aJ figures carry the parameter set's label
 //!    (CALIBRATED where #23's gate is closed at its pick, else UNCALIBRATED).
 //!
 //! Gates 2 to 4 all run on a clean candidate, so one verdict names every
@@ -94,7 +96,12 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
             v.proofs = Some(prove_file(&c.candidate, &src, &lines));
             passes.push(BY_SPEC);
         }
-        v.budgets = Some(budgeted(&c.candidate, &c.budgets, c.params.as_deref())?);
+        v.budgets = Some(budgeted(
+            &c.candidate,
+            &c.budgets,
+            c.params.as_deref(),
+            true,
+        )?);
         passes.extend([BY_COST, BY_BUDGET]);
     }
     v.laws = checked_by(&passes);
@@ -138,7 +145,7 @@ fn rejections(v: &Verdict) -> Vec<(&'static str, String)> {
     }
     if let Some(b) = &v.budgets {
         let over: Vec<&str> = b.refusals.iter().map(|n| n.proc.as_str()).collect();
-        if b.entries.is_empty() {
+        if b.entries.iter().all(|e| e.source) {
             let why = format!("no budget of {} names `{}`", b.file, b.program);
             out.push(("budgets", why));
         } else if !over.is_empty() {

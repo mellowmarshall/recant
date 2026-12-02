@@ -13,15 +13,20 @@
 //! budget B, and the claim is for that run: `main`'s contract with F and B;
 //! another procedure's, run as `main`, with what a call from `main` gives
 //! its body (core.bend: one unit of fuel less, and a budget equal to that
-//! fuel), F - 1 and F - 1. A subject that uses the data memory
-//! (its R-MIR exchanges or XORs with it) has a free memory of as many words
-//! as its arrays reach, or as the first run line's memory when it has no
-//! array; one that does not has none.
+//! fuel), F - 1 and F - 1. A subject that uses the data memory (a
+//! procedure its `main` reaches by `call` or `uncall` exchanges or XORs
+//! with it in R-MIR, or one of its clauses, or a loop spec of such a
+//! procedure, reads `m[e]`, `a[e]` or `old(a[e])`) has a free memory of as
+//! many words as its arrays reach, or as the first run line's memory when
+//! it has no array; one that does not has none, and its query is `QF_BV`
+//! (#1104: a procedure of a file that also has an array, such as
+//! `loop_inductive.rc`'s `div_rem`, is not given the file's memory).
 //!
 //! **No silent pass.** Without the pinned Z3 there is no verdict and the
 //! check fails; a claim refuted, vacuous, undecided or not made fails it.
 //! A program with no contract has `contract_count: 0` and no results.
 
+use recant_mir::ir::{Instr, Module};
 use recant_mir::lower::lower;
 use recant_smt::cert::{Outcome, prove_in};
 use recant_smt::cert_cache::Cache;
@@ -29,9 +34,10 @@ use recant_smt::model::Val;
 use recant_smt::solver::{self, Z3};
 use recant_smt::spec_cert::spec;
 use recant_syntax::check::MAIN;
-use recant_syntax::contracts::{self, Contracted, Subject};
+use recant_syntax::contracts::{self, Contracted, Subject, Term};
 use recant_syntax::render::string;
 use recant_syntax::runs::{Outcome as Want, Run};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// The verdict of one contract.
@@ -177,10 +183,53 @@ fn run_fuel(lines: &[Run], proc: &str) -> Option<(u32, u32)> {
     })
 }
 
+/// The procedures of `m` that `main` reaches by `call` or `uncall`, `main`
+/// included, by name.
+fn reached(m: &Module) -> HashSet<&str> {
+    let mut seen = vec![false; m.procs.len()];
+    let mut stack = vec![&m.main];
+    let mut out = HashSet::from([m.main.name.as_str()]);
+    while let Some(p) = stack.pop() {
+        for i in p.blocks.iter().flat_map(|b| &b.body) {
+            if let Instr::Call { proc, .. } = i
+                && !std::mem::replace(&mut seen[*proc], true)
+            {
+                stack.push(&m.procs[*proc]);
+                out.insert(m.procs[*proc].name.as_str());
+            }
+        }
+    }
+    out
+}
+
+/// Whether the term `t` reads the data memory.
+fn reads_memory(t: &Term) -> bool {
+    match t {
+        Term::Mem(_) | Term::Elem(..) | Term::OldElem(..) => true,
+        Term::Lit(_) | Term::Var(_) | Term::Old(_) => false,
+        Term::Bin(_, a, b) => reads_memory(a) || reads_memory(b),
+        Term::Not(a) | Term::Shift(_, a, _) => reads_memory(a),
+    }
+}
+
+/// Whether `sub` uses the data memory (module documentation).
+fn uses_memory(sub: &Subject, m: &Module) -> bool {
+    let live = reached(m);
+    let code = (m.procs.iter().chain([&m.main]))
+        .filter(|p| live.contains(p.name.as_str()))
+        .flat_map(|p| p.blocks.iter().flat_map(|b| &b.body))
+        .any(|i| matches!(i, Instr::Mem { .. }));
+    let specs = (sub.program.procs.iter().zip(&sub.loops))
+        .filter(|(p, _)| live.contains(p.name.text.as_str()))
+        .flat_map(|(_, ls)| ls.iter().flatten())
+        .any(|s| s.invariants.iter().chain(&s.decreases).any(reads_memory));
+    code || specs || sub.clauses.iter().any(|c| reads_memory(&c.term))
+}
+
 /// The data memory of `sub` (module documentation).
 fn memory(sub: &Subject, lines: &[Run], words: usize) -> Result<Option<u32>, String> {
     let m = lower(&sub.program).map_err(|d| format!("the subject does not lower: {d:?}"))?;
-    if !crate::stages::uses_memory(&m) {
+    if !uses_memory(sub, &m) {
         return Ok(None);
     }
     let reach = sub

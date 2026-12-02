@@ -226,7 +226,7 @@ fn test_file(
             ));
         }
         file.budgets = Some(
-            budgeted(path, budgets, c.params.as_deref())
+            budgeted(path, budgets, c.params.as_deref(), false)
                 .map_err(|e| format!("budget check failed for {budgets} ({e:?})"))?,
         );
     }

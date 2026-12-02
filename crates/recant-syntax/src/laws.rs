@@ -129,7 +129,7 @@ pub const LAWS: &[Law] = &[
         id: "L5",
         name: "Cost soundness",
         status: Status::Partial,
-        summary: "each procedure's worst-case event counts are inferred from the R-MIR with no run, and an entry point over its budget is refused; a procedure under `#[deny(thermodynamic_loss)]` that is Tier B on a measured run is refused; the attojoule figures are labelled by the parameter set: the default `stage2-10MHz` is CALIBRATED gate-closed (#23, PR #995) with its [I] inputs listed, `stage2-1MHz` stays UNCALIBRATED gate-open",
+        summary: "each procedure's worst-case event counts are inferred from the R-MIR with no run, and an entry point over its budget (config/energy.budgets, or its own `#[budget(CLASS <= N, ...)]` attribute, checked by recant check, cost, build and harness at every specialization) is refused; a procedure under `#[deny(thermodynamic_loss)]` that is Tier B on a measured run is refused; the attojoule figures are labelled by the parameter set: the default `stage2-10MHz` is CALIBRATED gate-closed (#23, PR #995) with its [I] inputs listed, `stage2-1MHz` stays UNCALIBRATED gate-open",
         enforced_by: &[BY_COST, BY_BUDGET, BY_DENY],
         codes: &[Code::Unbounded, Code::OverBudget, Code::ThermodynamicLoss],
     },

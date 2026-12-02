@@ -208,7 +208,7 @@ fn with_the_solver_check_prove_proves_the_feistel_cipher_and_refutes_a_broken_ro
     let file = examples_dir().join("scoped/with_feistel.rc");
     let file = file.to_str().expect("UTF-8 path");
     let out = proved(&tools, file, &["round", "main"]);
-    let laws = "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L6\",\"L7\",\"L8\",\"L10\"]";
+    let laws = "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L4\",\"L5\",\"L6\",\"L7\",\"L8\",\"L10\"]";
     assert!(out.contains(laws), "{out}");
     // one more `f += t` in the setup: the round no longer meets its
     // `ensures`, and Z3 gives a counterexample

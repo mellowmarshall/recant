@@ -120,7 +120,7 @@ impl Code {
                 "bound the loop with `for i = lo to hi` or an exit the cost inference proves, or remove the cycle of calls"
             }
             Code::OverBudget => {
-                "lower the events of the statement named here, or raise the budget in config/energy.budgets"
+                "lower the events of the statement named here, or raise the budget (config/energy.budgets or the `#[budget(...)]`)"
             }
             Code::ThermodynamicLoss => {
                 "remove the `burn`s and the costly control named here (uncompute the word with `local ... delocal` or `uncall`), or run the procedure on CMOS; a Tier B procedure never pays"

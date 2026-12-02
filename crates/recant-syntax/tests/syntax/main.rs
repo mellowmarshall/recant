@@ -8,6 +8,7 @@ mod json;
 mod arrays;
 mod attrs;
 mod bend;
+mod budget_attrs;
 mod cli;
 mod codes;
 mod contracts;

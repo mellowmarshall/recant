@@ -39,6 +39,7 @@
 //!   contract even with no clause.
 
 use crate::ast::{BinOp, Name, Procedure, Program, ShiftOp, Stmt};
+use crate::attrs::ProcBudget;
 use crate::check::{MAIN, check};
 use crate::contracts_template::entry_zero;
 use crate::diag::Diagnostic;
@@ -166,14 +167,15 @@ pub struct Contract {
 }
 
 /// What one reading finds: the declared store words (before the slots),
-/// the contracts and the procedures under `#[deny(thermodynamic_loss)]`
-/// ([`crate::attrs`]).
+/// the contracts, the procedures under `#[deny(thermodynamic_loss)]` and
+/// the `#[budget(...)]` limits ([`crate::attrs`]).
 #[derive(Debug, Default)]
 pub(crate) struct Found {
     pub(crate) declared: usize,
     pub(crate) arrays: Vec<Region>,
     pub(crate) list: Vec<Contract>,
     pub(crate) denied: Vec<Name>,
+    pub(crate) budgets: Vec<ProcBudget>,
     pub(crate) origins: HashMap<String, String>,
     pub(crate) loops: Loops,
 }
@@ -188,6 +190,9 @@ pub struct Contracted {
     /// The procedures under `#[deny(thermodynamic_loss)]`, in source
     /// order ([`crate::attrs`]).
     pub denied: Vec<Name>,
+    /// The `#[budget(...)]` limits of each procedure, in source order
+    /// ([`crate::attrs`]); an imported procedure's limits are at its `import`.
+    pub budgets: Vec<ProcBudget>,
     /// Each specialized core procedure name mapped to its source procedure name.
     pub origins: HashMap<String, String>,
     declared: usize,
@@ -223,6 +228,7 @@ pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
         program,
         contracts: found.list,
         denied: found.denied,
+        budgets: found.budgets,
         origins: found.origins,
         declared: found.declared,
         arrays: found.arrays,
@@ -239,6 +245,7 @@ pub fn parse_file(path: &Path, src: &str) -> Result<Contracted, Vec<Diagnostic>>
         program,
         contracts: found.list,
         denied: found.denied,
+        budgets: found.budgets,
         origins: found.origins,
         declared: found.declared,
         arrays: found.arrays,

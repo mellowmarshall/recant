@@ -446,13 +446,20 @@ fn read_one_imported(
     }
     imported_slots.extend(slots);
     imported_suppressed.extend(sup);
-    for mut dname in sub.contracts.take().denied {
+    let sub_found = sub.contracts.take();
+    let mut found = root.contracts.borrow_mut();
+    for mut dname in sub_found.denied {
         dname.span = m.root_span;
-        let mut found = root.contracts.borrow_mut();
         if !found.denied.iter().any(|x| x.text == dname.text) {
             found.denied.push(dname);
         }
     }
+    for mut b in sub_found.budgets {
+        b.proc.span = m.root_span;
+        b.limits.iter_mut().for_each(|l| l.span = m.root_span);
+        crate::attrs::add_budget(&mut found.budgets, b);
+    }
+    drop(found);
     if !root_proc_names.contains(&raw.name.text) {
         unanchored_imported.push((mod_idx, raw));
     }

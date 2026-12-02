@@ -6,13 +6,13 @@ test binary. `ci()` selects the required suites and workspace package closure
 (`packages`) from the committed diff via [ci_select.py](ci_select.py)
 (`playbook.json` `ci.select`), prints `ci-select: <JSON>` once, builds the
 selected test binaries first when any test tier is selected so a tier's time
-is its tests, and runs Stage 2 through `runlog --ci-suite <name>`: when Tier 2
-or Tier 3 is selected alongside Tier 1, Tier 1 runs first with full host CPU
-(so heavy/solver tracks cannot starve Tier 1's 300 s hang guard, and Tier 1
-failures abort immediately), followed by Tier 2, Tier 3, and
-`playbook check --ship` (`ci.always`) running concurrently with fail-fast
-cancellation across sibling suites; when only Tier 1 is selected, Tier 1 and
-`playbook check --ship` run concurrently. When `ci_select.py` returns
+is its tests, and runs each selected suite in parallel through
+`runlog --ci-suite <name>` alongside `playbook check --ship` (`ci.always`,
+started concurrently with the test tiers) with fail-fast cancellation across
+sibling suites on the first failure or timeout. Tier 1 runs at normal CPU
+priority with full host threads while Tier 2, Tier 3 (`nice -n 19`), and
+`playbook` (`nice -n 10`) yield CPU so heavy/solver tracks do not starve
+Tier 1's 300 s hang guard. When `ci_select.py` returns
 a scoped package list that omits `recant-cli`, Stage 1 still pre-builds
 `recant-cli --test cli` and Tier 1 runs the workspace-wide invariants
 (`tiers::`, `budgets::`, `cert_trust::`, `fleet_reads::`, `ship_select::`)

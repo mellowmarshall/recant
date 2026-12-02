@@ -122,35 +122,28 @@ if isinstance(pkgs, list) and pkgs:
     fi
   fi
 
-  # Stage 2 (PLAYBOOK §15 measured parallel suites, #750, #887, #1087): when
-  # Tier 2 or Tier 3 is selected, run Tier 1 first with full host CPU so heavy
-  # suites cannot starve Tier 1's 300 s hang guard (and Tier 1 failures abort
-  # immediately); then run Tier 2, Tier 3, and `playbook check --ship` in
-  # parallel with fail-fast cancellation. When only Tier 1 is selected, run it
-  # concurrently with `playbook check --ship`. Each timeout is a hang guard
-  # (§15: 5x the 60 s, 3 min, and 5 min targets), never the tier's bound.
+  # Stage 2 (PLAYBOOK §15 measured parallel suites, #750, #887, #1087): start
+  # each selected suite and `playbook check --ship` concurrently as direct
+  # background `runlog --ci-suite` jobs so the queue's parallel judge sees full
+  # overlap. Run Tier 1 at normal priority with full host threads while lowering
+  # Tier 2, Tier 3 (`nice -n 19`), and `playbook` (`nice -n 10`) so heavy/solver
+  # tracks yield CPU to Tier 1's 300 s hang guard and then saturate the host
+  # once Tier 1 finishes. Each timeout is a hang guard (§15: 5x the 60 s, 3 min,
+  # and 5 min targets), never the tier's bound.
   if [ "$need_t1" -eq 1 ]; then
     runlog --ci-suite tier1 -- runlog --name tier1 -- timeout 300 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$t1_workers" --test-threads "$t1_threads" "${pkg_args[@]}" &
     t1_pid=$!
-    if [ "$need_t2" -eq 1 ] || [ "$need_t3" -eq 1 ]; then
-      wait "$t1_pid" || fail_rc=$?
-      t1_pid=""
-      if [ "$fail_rc" -ne 0 ]; then
-        [ "$fail_rc" -eq 124 ] && echo "Tier 1 reached its 300 s hang guard (timeout)"
-        return "$fail_rc"
-      fi
-    fi
   fi
   if [ "$need_t2" -eq 1 ]; then
-    runlog --ci-suite tier2 -- runlog --name tier2 -- timeout 900 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$heavy_workers" --test-threads "$heavy_threads" "${pkg_args[@]}" -- --ignored tier2_ &
+    runlog --ci-suite tier2 -- runlog --name tier2 -- nice -n 19 timeout 900 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$heavy_workers" --test-threads "$heavy_threads" "${pkg_args[@]}" -- --ignored tier2_ &
     t2_pid=$!
   fi
   if [ "$need_t3" -eq 1 ]; then
-    runlog --ci-suite tier3 -- runlog --name tier3 -- timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$heavy_threads" "${pkg_args[@]}" &
+    runlog --ci-suite tier3 -- runlog --name tier3 -- nice -n 19 timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$heavy_threads" "${pkg_args[@]}" &
     t3_pid=$!
   fi
 
-  runlog --ci-suite playbook -- playbook check --ship &
+  runlog --ci-suite playbook -- nice -n 10 playbook check --ship &
   pb_pid=$!
 
   # Fail fast: wait for suites as they finish; on any non-zero exit, abort all

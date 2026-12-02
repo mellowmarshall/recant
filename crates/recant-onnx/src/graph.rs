@@ -156,13 +156,18 @@ pub fn lower(m: &Model) -> Result<Net, ImportError> {
     let g = &m.graph;
     nodes(g)?;
     let mut mt = Matcher::new(g);
-    let inputs: Vec<_> = g
+    if let Some(over) = g
         .inputs
         .iter()
-        .filter(|i| !mt.inits.contains_key(i.name.as_str()))
-        .collect();
-    let (&[x], [out]) = (inputs.as_slice(), g.outputs.as_slice()) else {
-        let (i, o) = (inputs.len(), g.outputs.len());
+        .find(|i| mt.inits.contains_key(i.name.as_str()))
+    {
+        return refuse(format!(
+            "graph input {:?} also names an initializer (overridable weights are not supported)",
+            over.name
+        ));
+    }
+    let ([x], [out]) = (g.inputs.as_slice(), g.outputs.as_slice()) else {
+        let (i, o) = (g.inputs.len(), g.outputs.len());
         return refuse(format!("{i} inputs and {o} outputs, not one of each"));
     };
     let mut flow = Flow::input(x)?;

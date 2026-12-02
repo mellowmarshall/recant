@@ -525,17 +525,15 @@ pub fn command(
 ) -> Result<Exit, Exit> {
     use crate::analyze_deny::{self as gate, Governed};
     let (ps, pfile) = crate::profile_energy::params(e)?;
-    let attribute = match lift {
-        Some(_) => Vec::new(),
-        None => gate::denied_file(file, &stages::read(file)?)
-            .into_iter()
-            .map(|n| n.text)
-            .collect(),
+    let denied = match lift {
+        Some(_) => gate::Denied::default(),
+        None => gate::denied_file(file, &stages::read(file)?),
     };
     let (a, exit) = analyze(file, lift, opt, o)?;
     let g = Governed {
         flag: deny,
-        attribute,
+        attribute: denied.names.into_iter().map(|n| n.text).collect(),
+        origins: denied.origins,
     };
     let v = (g.flag || !g.attribute.is_empty()).then(|| gate::judge(&a, &ps, e, g));
     let text = match (json, &v) {

@@ -480,13 +480,23 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
 }
 
 /// Whether the paths `a` and `b` name one file (spelled alike, or the
-/// same file once both exist).
+/// same file once both exist, including hard links).
 pub(crate) fn same_file(a: &str, b: &str) -> bool {
-    a == b
-        || Path::new(a) == Path::new(b)
-        || std::fs::canonicalize(a)
-            .ok()
-            .is_some_and(|p| Some(p) == std::fs::canonicalize(b).ok())
+    if a == b || Path::new(a) == Path::new(b) {
+        return true;
+    }
+    if std::fs::canonicalize(a)
+        .ok()
+        .is_some_and(|p| Some(p) == std::fs::canonicalize(b).ok())
+    {
+        return true;
+    }
+    #[cfg(unix)]
+    if let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) {
+        use std::os::unix::fs::MetadataExt;
+        return ma.dev() == mb.dev() && ma.ino() == mb.ino();
+    }
+    false
 }
 
 /// `laws [--json]`: no file, and no other flag.

@@ -288,3 +288,25 @@ fn fft_form_bit_exact_vs_reference() {
 fn fft_form_refuses_too_long() {
     xcorr::via_fft(&[1; 3000], &[1; 1200], 0);
 }
+
+/// Asymmetric and single-sample lengths match the exact definition at every lag.
+#[test]
+fn direct_asymmetric_lengths_match_definition() {
+    let mut g = Lcg(77);
+    for (nx, ny) in [(1, 1), (1, 17), (17, 1), (64, 512), (512, 64)] {
+        let x: Vec<i16> = (0..nx).map(|_| g.next_i16()).collect();
+        let y: Vec<i16> = (0..ny).map(|_| g.next_i16()).collect();
+        let got = xcorr::direct(&x, &y);
+        let first_lag = -(ny as isize - 1);
+        assert_eq!(got.first_lag, first_lag);
+        let want: Vec<i64> = (first_lag..nx as isize)
+            .map(|l| {
+                (0..ny as isize)
+                    .filter(|&n| (0..nx as isize).contains(&(n + l)))
+                    .map(|n| i64::from(x[(n + l) as usize]) * i64::from(y[n as usize]))
+                    .sum()
+            })
+            .collect();
+        assert_eq!(got.values, want, "Nx={nx} Ny={ny}");
+    }
+}

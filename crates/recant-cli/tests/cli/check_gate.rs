@@ -176,6 +176,46 @@ fn budgets_pass_a_real_budget_and_refuse_a_tight_one() {
     );
 }
 
+#[test]
+fn multiple_budget_rows_for_one_procedure_report_independent_ok_verdicts() {
+    let f = examples_dir().join("memory/burn.rc").display().to_string();
+    let two = Temp::with(
+        "two_rows.budgets",
+        "spec/lang/examples/memory/burn.rc main data<=0\nspec/lang/examples/memory/burn.rc main erased_bits<=32\n",
+    );
+    let b = two.path().display().to_string();
+    let r = recant(&["check", &f, "--budgets", &b, "--json"]);
+    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+    assert!(r.out.starts_with("{\"ok\":false,"), "{}", r.out);
+    let entries = r.out.split("\"entries\":[").nth(1).expect("entries");
+    assert!(
+        entries.contains("\"limits\":{\"data\":0},")
+            && entries
+                .contains("\"ok\":false},{\"procedure\":\"main\",\"limits\":{\"erased_bits\":32},"),
+        "{}",
+        r.out
+    );
+    assert!(
+        entries.contains(",\"ok\":true}],\"refusals\":["),
+        "{}",
+        r.out
+    );
+}
+
+#[test]
+fn check_prove_fails_on_malformed_run_line() {
+    let src = format!(
+        "{}\n// run: bad\n",
+        std::fs::read_to_string(scoped("q16_sat.rc")).unwrap()
+    );
+    let t = Temp::with("q16_bad_run.rc", &src);
+    let f = t.path().display().to_string();
+    let r = recant_tools(&["check", &f, "--prove", "--json"], &no_tools());
+    assert_eq!(r.code, Exit::Usage, "{r:?}");
+    assert!(r.out.is_empty(), "{}", r.out);
+    assert!(r.err.contains("START -> RESULT"), "{}", r.err);
+}
+
 /// A tools directory whose only entry is the pinned Z3 of the real one:
 /// its certificate cache starts empty, so every answer is a live run.
 pub(crate) fn fresh_tools(t: &Temp) -> PathBuf {

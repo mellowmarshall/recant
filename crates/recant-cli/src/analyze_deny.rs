@@ -55,20 +55,42 @@ use recant_syntax::diag::{Code, Diagnostic};
 use recant_syntax::laws::{laws_of, strings};
 use recant_syntax::render::string;
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, runs};
+use std::collections::HashMap;
 
 /// How many cost sites a refusal names.
 pub const NAMED: usize = 5;
 
-/// The procedures of a native program `src` under the attribute (none
+/// Procedures under `#[deny(thermodynamic_loss)]` and the specializer's
+/// generated-to-source procedure map.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Denied {
+    /// The procedures under the attribute, in source order.
+    pub names: Vec<Name>,
+    /// Each specialized core procedure name mapped to its source procedure name.
+    pub origins: HashMap<String, String>,
+}
+
+/// The procedures of a native program `src` under the attribute (empty
 /// when it does not parse and check: its diagnostics say why).
-pub fn denied(src: &str) -> Vec<Name> {
-    recant_syntax::contracts::parse(src).map_or_else(|_| Vec::new(), |c| c.denied)
+pub fn denied(src: &str) -> Denied {
+    recant_syntax::contracts::parse(src).map_or_else(
+        |_| Denied::default(),
+        |c| Denied {
+            names: c.denied,
+            origins: c.origins,
+        },
+    )
 }
 
 /// [`denied`] for source read from `file`, resolving relative `import`s.
-pub fn denied_file(file: &str, src: &str) -> Vec<Name> {
-    recant_syntax::contracts::parse_file(std::path::Path::new(file), src)
-        .map_or_else(|_| Vec::new(), |c| c.denied)
+pub fn denied_file(file: &str, src: &str) -> Denied {
+    recant_syntax::contracts::parse_file(std::path::Path::new(file), src).map_or_else(
+        |_| Denied::default(),
+        |c| Denied {
+            names: c.denied,
+            origins: c.origins,
+        },
+    )
 }
 
 /// What the gate governs.
@@ -78,19 +100,21 @@ pub struct Governed {
     pub flag: bool,
     /// The procedures under the attribute.
     pub attribute: Vec<String>,
+    /// Each specialized core procedure name mapped to its source procedure name.
+    pub origins: HashMap<String, String>,
 }
 
 impl Governed {
     /// Whether the gate governs the module's procedure `name`.
     pub fn governs(&self, name: &str) -> bool {
-        self.flag || self.attribute.iter().any(|a| of(name, a))
+        let src = source_proc(&self.origins, name);
+        self.flag || self.attribute.iter().any(|a| a == src)
     }
 }
 
-/// Whether the module's procedure `name` is the source's procedure `a`
-/// (itself, or a specialization of it).
-fn of(name: &str, a: &str) -> bool {
-    name == a || name.strip_prefix(a).is_some_and(|r| r.starts_with("__"))
+/// The source procedure name for the core procedure `name`.
+fn source_proc<'a>(origins: &'a HashMap<String, String>, name: &'a str) -> &'a str {
+    origins.get(name).map_or(name, String::as_str)
 }
 
 /// One governed procedure and its PISA-T figure.
@@ -297,7 +321,7 @@ impl Verdict {
 pub fn diagnostics(
     file: &str,
     src: &str,
-    denied: &[Name],
+    denied: &Denied,
     set: Option<&str>,
 ) -> Result<Vec<Diagnostic>, Exit> {
     let e = EnergyOpts {
@@ -306,7 +330,7 @@ pub fn diagnostics(
         cmos_rv32: None,
     };
     let (ps, _) = params(&e)?;
-    let lines = runs(src).unwrap_or_default();
+    let lines = runs(src).map_err(|e| crate::stages::fail(Exit::Usage, format!("{file}: {e}")))?;
     let starts: Vec<(Option<Vec<u32>>, u32, u32)> = match lines.is_empty() {
         true => vec![(None, DEFAULT_FUEL, DEFAULT_BUDGET)],
         false => (lines.into_iter())
@@ -315,7 +339,8 @@ pub fn diagnostics(
     };
     let governed = Governed {
         flag: false,
-        attribute: denied.iter().map(|n| n.text.clone()).collect(),
+        attribute: denied.names.iter().map(|n| n.text.clone()).collect(),
+        origins: denied.origins.clone(),
     };
     let mut out = Vec::new();
     for (store, fuel, budget) in starts {
@@ -337,8 +362,9 @@ pub fn diagnostics(
                 format!("the run from [{}]", w.join(", "))
             });
         for (j, band) in v.refused() {
-            let span = (denied.iter())
-                .find(|n| of(&j.figure.name, &n.text))
+            let src_name = source_proc(&denied.origins, &j.figure.name);
+            let span = (denied.names.iter())
+                .find(|n| n.text == src_name)
                 .map_or_else(Default::default, |n| n.span);
             out.push(Diagnostic {
                 code: Code::ThermodynamicLoss,

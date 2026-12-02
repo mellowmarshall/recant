@@ -333,6 +333,123 @@ fn attribute_on_a_later_procedure_works_in_analyze_and_check() {
     }
 }
 
+#[test]
+fn a_malformed_run_line_fails_check_instead_of_passing_the_deny_gate() {
+    let src = example("memory/burn.rc");
+    let with = format!(
+        "{}\n// run: bad\n",
+        src.replacen(
+            "\n\nprocedure main\n",
+            &format!("\n{DENY_LOSS}\nprocedure main\n"),
+            1
+        )
+    );
+    let t = Temp::with("burn_bad_run.rc", &with);
+    let f = path(t.path());
+    let c = recant(&["check", &f, "--json"]);
+    assert_eq!(c.code, Exit::Usage, "{c:?}");
+    assert!(c.out.is_empty(), "{}", c.out);
+    assert!(c.err.contains("START -> RESULT"), "{}", c.err);
+}
+
+#[test]
+fn deny_attribute_does_not_prefix_match_unrelated_double_underscore_procedures() {
+    let src = format!(
+        "\
+// run: [3, 0] -> [0, 1] with horizon
+a b
+
+{DENY_LOSS}
+procedure foo
+  skip
+
+procedure foo__other
+  if a == 0 then
+    skip
+  else
+    b += 1;
+    burn a
+  fi 0
+
+procedure main
+  call foo;
+  call foo__other
+"
+    );
+    let t = Temp::with("deny_prefix_plain.rc", &src);
+    let f = path(t.path());
+    let c = recant(&["check", &f, "--json"]);
+    assert_eq!((c.code, c.out.as_str()), (Exit::Ok, "[]\n"), "{c:?}");
+    let a = recant(&["analyze", &f, "--store", "3,0", "--json"]);
+    assert_eq!(a.code, Exit::Ok, "{a:?}");
+    assert!(a.out.contains("\"ok\":true"), "{}", a.out);
+    assert!(
+        a.out.contains("\"governed\":[{\"procedure\":\"foo\","),
+        "{}",
+        a.out
+    );
+
+    let param_src = format!(
+        "\
+// run: [3, 0] -> [0, 1] with horizon
+a b
+
+{DENY_LOSS}
+procedure foo(x)
+  skip
+
+procedure foo__a
+  if a == 0 then
+    skip
+  else
+    b += 1;
+    burn a
+  fi 0
+
+procedure main
+  call foo(a);
+  call foo__a
+"
+    );
+    let t2 = Temp::with("deny_prefix_param.rc", &param_src);
+    let f2 = path(t2.path());
+    let c2 = recant(&["check", &f2, "--json"]);
+    assert_eq!((c2.code, c2.out.as_str()), (Exit::Ok, "[]\n"), "{c2:?}");
+    let a2 = recant(&["analyze", &f2, "--store", "3,0", "--json"]);
+    assert_eq!(a2.code, Exit::Ok, "{a2:?}");
+    assert!(
+        a2.out
+            .contains("\"governed\":[{\"procedure\":\"foo__a_1\","),
+        "{}",
+        a2.out
+    );
+
+    let burn_param = format!(
+        "\
+// run: [3, 0] -> [0, 1] with horizon
+a b
+
+{DENY_LOSS}
+procedure bar(x)
+  if x == 0 then
+    skip
+  else
+    b += 1;
+    burn x
+  fi 0
+
+procedure main
+  call bar(a)
+"
+    );
+    let t3 = Temp::with("deny_param_burn.rc", &burn_param);
+    let f3 = path(t3.path());
+    let c3 = recant(&["check", &f3, "--json"]);
+    assert_eq!(c3.code, Exit::Diagnostics, "{c3:?}");
+    assert!(c3.out.contains("\"code\":\"R-NRG-004\""), "{}", c3.out);
+    assert!(c3.out.contains("`bar__a` is Tier B"), "{}", c3.out);
+}
+
 /// A file of the workspace, from this crate.
 fn example_text(rel: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).expect(rel)

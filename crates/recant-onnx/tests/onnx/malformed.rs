@@ -245,3 +245,20 @@ fn a_graph_past_the_node_cap_is_refused() {
         }
     );
 }
+
+/// An initializer exposed as a graph input is overridable in ONNX; the fixed-weight
+/// importer must refuse it by name instead of silently freezing the initializer.
+#[test]
+fn overridable_initializer_in_graph_inputs_is_refused() {
+    let m = tie_graph(|g| {
+        let mut init_input = Msg(Vec::new());
+        init_input.0.push((1, Raw::B(b"w_q".to_vec())));
+        g.0.push((11, Raw::B(encode(&init_input))));
+    });
+    match err(&m) {
+        ImportError::Graph(why) => {
+            assert!(why.contains("w_q") && why.contains("initializer"), "{why}");
+        }
+        e => panic!("expected ImportError::Graph naming w_q, got {e:?}"),
+    }
+}

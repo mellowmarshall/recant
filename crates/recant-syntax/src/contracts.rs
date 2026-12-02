@@ -133,6 +133,7 @@ pub(crate) struct Found {
     pub(crate) arrays: Vec<Region>,
     pub(crate) list: Vec<Contract>,
     pub(crate) denied: Vec<Name>,
+    pub(crate) origins: HashMap<String, String>,
 }
 
 /// A checked program and its contracts.
@@ -145,6 +146,8 @@ pub struct Contracted {
     /// The procedures under `#[deny(thermodynamic_loss)]`, in source
     /// order ([`crate::attrs`]).
     pub denied: Vec<Name>,
+    /// Each specialized core procedure name mapped to its source procedure name.
+    pub origins: HashMap<String, String>,
     declared: usize,
     arrays: Vec<Region>,
 }
@@ -172,6 +175,7 @@ pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
         program,
         contracts: found.list,
         denied: found.denied,
+        origins: found.origins,
         declared: found.declared,
         arrays: found.arrays,
     })
@@ -186,6 +190,7 @@ pub fn parse_file(path: &Path, src: &str) -> Result<Contracted, Vec<Diagnostic>>
         program,
         contracts: found.list,
         denied: found.denied,
+        origins: found.origins,
         declared: found.declared,
         arrays: found.arrays,
     })

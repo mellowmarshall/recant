@@ -235,7 +235,8 @@ impl<'a> Reader<'a> {
             return Err(crate::diag::sorted_unique(errors));
         }
         vars.extend(slots);
-        let procs = expanded.unwrap_or_default();
+        let (procs, origins) = expanded.unwrap_or_default();
+        self.contracts.borrow_mut().origins = origins;
         if let Some(raw) = raw {
             let x = Expanded {
                 raw: &raw,

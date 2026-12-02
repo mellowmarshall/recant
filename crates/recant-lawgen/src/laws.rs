@@ -129,12 +129,27 @@ struct Clause {
 
 type Pattern = (String, Vec<(String, String)>);
 
+fn is_ident(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn check_field(ctx: &str, pat: &str, field: &str) -> Result<(), String> {
+    if !is_ident(field) {
+        return Err(format!(
+            "{ctx}: unsupported pattern field {field:?} in {pat}"
+        ));
+    }
+    Ok(())
+}
+
 fn parse_pat(spec: &Spec, ctx: &str, p: &str, ty: &str) -> Result<Pattern, String> {
     let p = p.trim();
     if p.len() > 1 && p.ends_with('n') && p[..p.len() - 1].chars().all(|c| c.is_ascii_digit()) {
         return Ok((p.to_string(), vec![]));
     }
     if let Some(v) = p.strip_prefix("1n+") {
+        check_field(ctx, p, v)?;
         return Ok((p.to_string(), vec![(v.to_string(), "Nat".to_string())]));
     }
     let b = p
@@ -143,6 +158,9 @@ fn parse_pat(spec: &Spec, ctx: &str, p: &str, ty: &str) -> Result<Pattern, Strin
         .ok_or(format!("{ctx}: unsupported pattern {p}"))?;
     let c = &p[..b];
     let args = split_top(&p[b + 1..p.len() - 1], ',');
+    for a in &args {
+        check_field(ctx, p, a)?;
+    }
     if c == "WCon" {
         let inner = ty
             .strip_prefix("Word(")
@@ -161,6 +179,9 @@ fn parse_pat(spec: &Spec, ctx: &str, p: &str, ty: &str) -> Result<Pattern, Strin
         ));
     }
     if c == "WNil" {
+        if !args.is_empty() {
+            return Err(format!("{ctx}: WNil pattern takes no fields: {p}"));
+        }
         return Ok((p.to_string(), vec![]));
     }
     let fields = spec
@@ -262,10 +283,12 @@ fn walk(
                     &sub2,
                 );
                 let (term, pv) = parse_pat(spec, ctx, pt, &ty)?;
-                // a pattern field that reuses a name in scope (including the
-                // scrutinee itself) would merge or self-substitute variables
+                // a pattern field that reuses a name in scope (including any
+                // current or enclosing match scrutinee) would merge or
+                // corrupt substituted variables
                 for (n, _) in &pv {
                     if vars2.iter().any(|(m, _)| m == n)
+                        || sub2.contains_key(n)
                         || pv.iter().filter(|(m, _)| m == n).count() > 1
                     {
                         return Err(format!(

@@ -60,6 +60,8 @@ mod bank_slow_parity_smoke;
 mod bank_slow_parity_unit;
 mod bank_steady;
 mod bank_step;
+mod bank_sustainer;
+mod bank_sustainer_live;
 mod bank_trap_cap;
 mod bank_trap_cap_rails;
 mod bank_trap_cap_unit;

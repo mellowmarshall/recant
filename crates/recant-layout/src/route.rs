@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::negotiate::Negotiation;
+use crate::negotiate::{Negotiation, Sweep};
 use crate::place::{Band, Plan, Row};
 use crate::schematic::{Schematic, VDD, VSS};
 use crate::search::{Board, Lay, Mode, Models, Search};
@@ -153,15 +153,10 @@ pub const SEARCHES: [Mode; 3] = [
 /// without crossing it), so each such net needs its own track there: no
 /// routing exists in fewer.
 pub fn crossing(sites: &Sites) -> usize {
-    // positions in half columns: boundary k at 2k, gate column c at 2c + 1
-    let pos = |s: &Site| match s {
-        Site::Sd(_, _, k) => 2 * k,
-        Site::Gate(_, c, _) => 2 * c + 1,
-    };
     let spans: Vec<(usize, usize)> = sites
         .values()
         .map(|v| {
-            let p = v.iter().map(pos);
+            let p = v.iter().map(position);
             (p.clone().min().unwrap_or(0), p.max().unwrap_or(0))
         })
         .collect();
@@ -175,6 +170,13 @@ pub fn crossing(sites: &Sites) -> usize {
         })
         .max()
         .unwrap_or(0)
+}
+
+fn position(s: &Site) -> usize {
+    match s {
+        Site::Sd(_, _, k) => 2 * k,
+        Site::Gate(_, c, _) => 2 * c + 1,
+    }
 }
 
 /// Route `s` placed as `plan`, cell width `w` (database units), with the
@@ -196,8 +198,28 @@ pub fn route_with(
     w: i64,
     searches: &[Mode],
 ) -> Result<Routing, String> {
+    route_in(t, s, plan, w, searches, false)
+}
+
+pub(crate) fn route_compact(
+    t: &Template,
+    s: &Schematic,
+    plan: &Plan,
+    w: i64,
+) -> Result<Routing, String> {
+    route_in(t, s, plan, w, &[], true)
+}
+
+fn route_in(
+    t: &Template,
+    s: &Schematic,
+    plan: &Plan,
+    w: i64,
+    searches: &[Mode],
+    left_to_right: bool,
+) -> Result<Routing, String> {
     let mut work = 0;
-    let out = attempt(t, s, plan, w, searches, &mut work);
+    let out = attempt(t, s, plan, w, searches, left_to_right, &mut work);
     recant_meter::charge(recant_meter::Unit::Route, work);
     out.map(|r| Routing { work, ..r })
 }
@@ -209,6 +231,7 @@ fn attempt(
     plan: &Plan,
     w: i64,
     searches: &[Mode],
+    left_to_right: bool,
     work: &mut u64,
 ) -> Result<Routing, String> {
     let r = &t.r;
@@ -223,6 +246,9 @@ fn attempt(
     }
     let mut nets: Vec<(String, Vec<Site>)> = sites.into_iter().collect();
     nets.sort_by_key(|(n, v)| (std::cmp::Reverse(v.len()), n.clone()));
+    if left_to_right {
+        nets.sort_by_key(|(_, v)| v.iter().map(position).min());
+    }
     // the rails' index: past every routed net ([`sites`] never gives a
     // rail net a site: rail regions are ties, and no gate is a rail; the
     // test `no_rail_is_routed` holds it)
@@ -298,7 +324,12 @@ fn attempt(
             ports: &ports,
             base: &base,
         };
-        match negotiation.route(work) {
+        let proposed = if left_to_right {
+            negotiation.negotiate(Sweep::Clashing, work)
+        } else {
+            negotiation.route(work)
+        };
+        match proposed {
             Ok((accesses, segments, bridges)) => {
                 return Ok(Routing {
                     accesses,

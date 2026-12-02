@@ -26,11 +26,7 @@
 //! and the reverse gate, the enables joining `q` to one of them) one in
 //! rows 0–1 and one in rows 2–3, 24 CPP against 40 in one band (the AND)
 //! and 12 against 20 (the latch, [`Cell::Latch`] placed by
-//! [`crate::generate_placed`]). The XOR's and the mux's are placed in one
-//! band ([`crate::place_schematic_in`]), in rows 0–1 with rows 2–3 for
-//! spines (74 and 78 CPP): in two bands (about 40 CPP) 15 to 19 nets cross
-//! a column on the 11 M2 tracks clear of the followpins in each band, and
-//! no negotiation routes them.
+//! [`crate::generate_placed`]).
 //!
 //! [`Cell::Latch`]: recant_spice::s2lal::Cell::Latch
 
@@ -43,7 +39,8 @@ use recant_spice::s2lal_gates::Netlist;
 
 use crate::rules::Rules;
 use crate::schematic::{Schematic, VDD, VSS, fets, pair, phases};
-use crate::{Generated, place_dual, place_schematic_in};
+use crate::template::Template;
+use crate::{Generated, draw, draw_placed, place, place_dual, place_schematic_in, route};
 
 /// The stage's output signal.
 pub const OUT: &str = "q";
@@ -102,16 +99,28 @@ pub const ROWS: i64 = 4;
 
 /// Whether the stage cell of `op` is placed in two bands (module notes).
 pub fn dual(op: Op) -> bool {
-    matches!(op, Op::And | Op::Buf)
+    matches!(op, Op::And | Op::Buf | Op::Xor | Op::Mux)
 }
 
 /// The placed stage cell of `op` in `flavor` under `r`, [`ROWS`] tall.
 pub fn generate(r: &Rules, op: Op, flavor: Flavor) -> Result<Generated, String> {
     let s = schematic(r, op, flavor);
-    match dual(op) {
-        true => place_dual(r, &s),
-        false => place_schematic_in(r, &s, ROWS),
+    match op {
+        Op::Xor | Op::Mux => {
+            let shape = (op == Op::Mux).then(|| schematic(r, Op::Xor, flavor));
+            compact(r, s, shape.as_ref())
+        }
+        Op::Buf | Op::And => place_dual(r, &s),
+        Op::Select(_) => place_schematic_in(r, &s, ROWS),
     }
+}
+
+fn compact(r: &Rules, s: Schematic, shape: Option<&Schematic>) -> Result<Generated, String> {
+    let t = Template::dual(r);
+    let plan = place::compact_dual(shape.unwrap_or(&s), &s, r.break_cols())?;
+    let w = draw::width(&t, &plan);
+    let routing = route::route_compact(&t, &s, &plan, w)?;
+    Ok(draw_placed(&t, s, plan, routing))
 }
 
 #[cfg(test)]
@@ -237,7 +246,7 @@ mod tests {
 
     /// The dual-band AND stage cell routes in 24 CPP: each net one piece,
     /// the spacing model kept on every routed layer, clear of the M2
-    /// followpins; the XOR stays one band, 74 CPP.
+    /// followpins.
     #[test]
     fn and_stage_cell_routes_in_two_bands() {
         let r = Rules::asap7();
@@ -247,7 +256,6 @@ mod tests {
         assert_eq!(g.clashes(&r), []);
         assert_eq!(g.near_followpins(&r), []);
         assert_eq!(g.connected(&r), Ok(()));
-        assert!(!dual(Op::Xor) && !dual(Op::Mux));
     }
 
     /// The dual-band latch stage cell routes in 12 CPP (the one-band

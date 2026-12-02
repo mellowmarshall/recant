@@ -11,7 +11,7 @@
 //! **Channels.** A signal net in several bit rows gets its M5 trunk first
 //! ([`crate::m5_channel`]'s rules: on the M5 pitch, inside the cells'
 //! width, two pitches from every other trunk): the x nearest to all its
-//! ports, nets taken in name order.
+//! ports, nets taken left to right by their preferred x.
 //!
 //! **Windows.** Each wire's drops keep to an x window
 //! ([`crate::grid::Grid::windows`]): each port's column nearest the
@@ -144,13 +144,18 @@ fn trunks(r: &Rules, wires: &[Wire], width: i64) -> Result<Vec<Trunk>, String> {
     for w in wires.iter().filter(|w| w.grid.is_none()) {
         rows.entry(&w.net).or_default().insert(w.row);
     }
-    let mut out: Vec<Trunk> = Vec::new();
+    let mut wanted = Vec::new();
     for (net, _) in rows.iter().filter(|(_, rs)| rs.len() > 1) {
         let ports: Vec<&Vec<i64>> = (wires.iter())
             .filter(|w| w.net == *net)
             .flat_map(|w| &w.ports)
             .collect();
         let x0 = (centre(&ports) + p / 2).div_euclid(p) * p;
+        wanted.push((net, x0));
+    }
+    wanted.sort_by_key(|&(net, x)| (x, net));
+    let mut out: Vec<Trunk> = Vec::new();
+    for (net, x0) in wanted {
         let free = |x: i64| {
             (2 * p..=width - 2 * p).contains(&x) && out.iter().all(|t| (t.x - x).abs() >= 2 * p)
         };

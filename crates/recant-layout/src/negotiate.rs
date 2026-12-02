@@ -94,7 +94,7 @@ impl Negotiation<'_> {
     }
 
     /// One negotiation rerouting the nets of `sweep` each round.
-    fn negotiate(&self, sweep: Sweep, tries: &mut u64) -> Result<Routed, String> {
+    pub(crate) fn negotiate(&self, sweep: Sweep, tries: &mut u64) -> Result<Routed, String> {
         let n = self.nets.len();
         let mut weight = vec![vec![1u64; n]; n];
         let mut shapes = Weights::default();

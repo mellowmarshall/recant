@@ -477,6 +477,7 @@ impl<'a> Rules<'a> {
                 }
             }
         }
+        out.extend(super::window::bound(self.p, g, s, self));
         out
     }
 

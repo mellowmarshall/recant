@@ -3,6 +3,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod cost_window;
 mod differential;
 mod joint_cost;
 mod malformed;

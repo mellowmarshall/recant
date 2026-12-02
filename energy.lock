@@ -307,12 +307,12 @@ spec/lang/examples/scoped/iir_biquad_q14.rc acc_mac__lo_hi_c__b2_xn2 2 0 7 0 0 1
 spec/lang/examples/scoped/iir_biquad_q14.rc accumulate__c_xn_xn1_xn2_yn1_yn2_lo_hi 10 0 35 0 0 11
 spec/lang/examples/scoped/iir_biquad_q14.rc biquad_q14__c_xn_xn1_xn2_yn1_yn2_yn 25 0 71 0 0 35
 spec/lang/examples/scoped/iir_biquad_q14.rc main 153 0 328 0 44 429
-spec/lang/examples/scoped/loop_inductive.rc band_count__band_buf_bn_bbelow_binside 17179869186 0 8589934593 0 8589934592 68719476740
+spec/lang/examples/scoped/loop_inductive.rc band_count__band_buf_bn_bbelow_binside 38 0 19 0 18 150
 spec/lang/examples/scoped/loop_inductive.rc div_rem__dnum_dden_dq_drem 8589934593 0 4294967297 0 0 8589934594
-spec/lang/examples/scoped/loop_inductive.rc main 77309411335 0 21474836485 0 12884901888 171798691871
+spec/lang/examples/scoped/loop_inductive.rc main 55834574900 0 8589934624 0 27 77309411561
 spec/lang/examples/scoped/loop_inductive.rc pairs__pn_pacc_pup 38654705666 0 2 0 0 60129542154
 spec/lang/examples/scoped/loop_inductive.rc sum_to__tn_tacc 8589934592 0 4294967296 0 0 8589934597
-spec/lang/examples/scoped/loop_inductive.rc xor_prefix__buf_xn_xacc 4294967298 0 4294967297 0 4294967296 25769803780
+spec/lang/examples/scoped/loop_inductive.rc xor_prefix__buf_xn_xacc 11 0 10 0 9 60
 spec/lang/examples/scoped/nested_locals.rc main 11 0 21 0 0 21
 spec/lang/examples/scoped/nested_locals.rc sq 5 0 10 0 0 9
 spec/lang/examples/scoped/param_swap_rot.rc main 87 0 88 0 0 131

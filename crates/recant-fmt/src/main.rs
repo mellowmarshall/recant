@@ -1,0 +1,131 @@
+#![doc = "Command-line interface for the Recant source formatter."]
+
+mod rewrite;
+mod walk;
+
+use recant_syntax::render::human_all;
+use std::collections::BTreeSet;
+use std::env;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const USAGE: &str = "Usage: recant-fmt [--check] [--stdout] [PATH...]";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Rewrite,
+    Check,
+    Stdout,
+}
+
+struct Options {
+    mode: Mode,
+    paths: Vec<PathBuf>,
+}
+
+fn options() -> Result<Option<Options>, String> {
+    let mut mode = Mode::Rewrite;
+    let mut paths = Vec::new();
+    let mut flags = true;
+    for arg in env::args_os().skip(1) {
+        match (flags, arg.to_str()) {
+            (true, Some("--")) => flags = false,
+            (true, Some("--check")) => mode = Mode::Check,
+            (true, Some("--stdout")) => {
+                if mode != Mode::Check {
+                    mode = Mode::Stdout;
+                }
+            }
+            (true, Some("--help" | "-h")) => return Ok(None),
+            (true, _) if arg.as_encoded_bytes().starts_with(b"-") && arg != "-" => {
+                return Err(format!("unknown option {}", arg.to_string_lossy()));
+            }
+            _ => paths.push(arg.into()),
+        }
+    }
+    if paths.is_empty() {
+        paths.push(PathBuf::from("."));
+    }
+    Ok(Some(Options { mode, paths }))
+}
+
+fn run(options: Options) -> u8 {
+    let mut files = BTreeSet::new();
+    let mut stdin = false;
+    let mut status = 0;
+    for path in options.paths {
+        if path == Path::new("-") {
+            stdin = true;
+        } else if let Err(error) = walk::collect(&path, &mut files) {
+            eprintln!("{}: {error}", path.display());
+            status = 2;
+        }
+    }
+    if status != 0 {
+        return status;
+    }
+    let mut output = io::stdout().lock();
+    for path in &files {
+        status = status.max(process(Some(path), options.mode, &mut output));
+    }
+    if stdin {
+        status = status.max(process(None, options.mode, &mut output));
+    }
+    if let Err(error) = output.flush() {
+        eprintln!("stdout: {error}");
+        status = 2;
+    }
+    status
+}
+
+fn process(path: Option<&Path>, mode: Mode, output: &mut impl Write) -> u8 {
+    let label = path.unwrap_or_else(|| Path::new("-")).display();
+    let source = match path.map_or_else(
+        || io::read_to_string(io::stdin().lock()),
+        fs::read_to_string,
+    ) {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("{label}: {error}");
+            return 2;
+        }
+    };
+    let formatted = match recant_fmt::format_str(&source) {
+        Ok(formatted) => formatted,
+        Err(diagnostics) => {
+            eprint!("{label}:\n{}", human_all(&diagnostics, &source));
+            return 2;
+        }
+    };
+    let result = match (mode, path) {
+        (Mode::Check, _) if formatted != source => {
+            eprintln!("{label}");
+            return 1;
+        }
+        (Mode::Check, _) => Ok(()),
+        (Mode::Stdout, _) | (Mode::Rewrite, None) => output.write_all(formatted.as_bytes()),
+        (Mode::Rewrite, Some(path)) if formatted != source => rewrite::replace(path, &formatted),
+        (Mode::Rewrite, Some(_)) => Ok(()),
+    };
+    if let Err(error) = result {
+        eprintln!("{label}: {error}");
+        return 2;
+    }
+    0
+}
+
+fn main() -> ExitCode {
+    ExitCode::from(match options() {
+        Ok(Some(options)) => run(options),
+        Ok(None) => {
+            println!("{USAGE}");
+            0
+        }
+        Err(error) => {
+            eprintln!("{error}\n{USAGE}");
+            2
+        }
+    })
+}

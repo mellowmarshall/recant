@@ -1,0 +1,107 @@
+use crate::layout::Layout;
+use recant_syntax::grammar::{
+    COLON, COMMA, DOT, HASH, LEFT_BRACKET, LEFT_PARENTHESIS, RIGHT_BRACKET, RIGHT_PARENTHESIS,
+    SEMICOLON,
+};
+use recant_syntax::lexer::Token;
+
+const RUN: &str = "// run:";
+
+pub(crate) fn write(source: &str, tokens: &[Token], layout: &Layout<'_>) -> String {
+    let mut out = Output {
+        source,
+        text: String::with_capacity(source.len()),
+        depth: 0,
+    };
+    let mut end = 0;
+    for (i, token) in tokens.iter().enumerate() {
+        let place = layout.at[i];
+        let depth = place.line.unwrap_or(out.depth);
+        let (breaks, after_comment) =
+            out.trivia(end, token.span.start, place.leading.unwrap_or(depth));
+        if place.line.is_some() || breaks >= 2 || after_comment {
+            out.line(depth, breaks);
+        } else if i > 0 {
+            let prev = &tokens[i - 1].text;
+            let tight_right = matches!(prev.as_str(), LEFT_PARENTHESIS | LEFT_BRACKET | DOT | HASH)
+                || layout.at[i - 1].prefix;
+            let tight_left = matches!(
+                token.text.as_str(),
+                RIGHT_PARENTHESIS | LEFT_BRACKET | RIGHT_BRACKET | DOT | COLON | COMMA | SEMICOLON
+            ) || place.tight_left;
+            if !tight_right && !tight_left {
+                out.text.push(' ');
+            }
+        }
+        out.text.push_str(&token.text);
+        out.depth = depth;
+        end = token.span.end;
+    }
+    out.trivia(end, source.len(), out.depth);
+    out.text.push('\n');
+    out.text
+}
+
+struct Output<'a> {
+    source: &'a str,
+    text: String,
+    depth: usize,
+}
+
+impl Output<'_> {
+    fn line(&mut self, depth: usize, breaks: usize) {
+        if !self.text.is_empty() {
+            self.text.push('\n');
+            if breaks >= 2 {
+                self.text.push('\n');
+            }
+        }
+        for _ in 0..depth {
+            self.text.push_str("  ");
+        }
+    }
+
+    fn trivia(&mut self, start: usize, end: usize, depth: usize) -> (usize, bool) {
+        let mut tail = &self.source[start..end];
+        let mut breaks = 0;
+        let mut had_comment = false;
+        loop {
+            tail = tail.trim_start_matches([' ', '\t']);
+            if let Some(rest) = tail
+                .strip_prefix("\r\n")
+                .or_else(|| tail.strip_prefix(['\r', '\n']))
+            {
+                breaks += 1;
+                tail = rest;
+            } else if tail.starts_with("//") {
+                let count = tail.find(['\r', '\n']).unwrap_or(tail.len());
+                let start = end - tail.len();
+                let comment = tail[..count].trim_end();
+                self.comment(comment, start, depth, breaks);
+                had_comment = true;
+                breaks = 0;
+                tail = &tail[count..];
+            } else {
+                return (breaks, had_comment);
+            }
+        }
+    }
+
+    fn comment(&mut self, comment: &str, start: usize, depth: usize, breaks: usize) {
+        if breaks == 0 && !self.text.is_empty() {
+            self.text.push(' ');
+        } else {
+            let depth = if comment.starts_with(RUN) {
+                if start == 0 || self.source.as_bytes()[start - 1] == b'\n' {
+                    0
+                } else {
+                    depth.max(1)
+                }
+            } else {
+                depth
+            };
+            self.line(depth, breaks);
+        }
+        self.text.push_str(comment);
+    }
+}

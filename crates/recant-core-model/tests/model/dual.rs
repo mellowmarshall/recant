@@ -666,3 +666,29 @@ const PINNED: [[[(f64, f64); 11]; 6]; 3] = [
         ],
     ],
 ];
+
+#[test]
+fn dual_issue_use_threads_counts_occupied_issue_slots_not_bundles_twice() {
+    let events = Events {
+        cycles: 16,
+        retired: 15,
+        bundles: 5,
+        ..Default::default()
+    };
+    let mut bits = Bits::of(&timing(), 32, &[0; 5], 1);
+    bits.contexts = 5;
+    let w = recant_core_model::report::Workload {
+        name: "op_neg",
+        how: "dual",
+        runs: 5.0,
+        units: (1.0, "op"),
+        events: &events,
+        bits,
+    };
+    assert!(
+        (w.use_threads() - 3.125).abs() < 1e-12,
+        "got {}",
+        w.use_threads()
+    );
+    assert!((events.per_slot() - 1.5).abs() < 1e-12);
+}

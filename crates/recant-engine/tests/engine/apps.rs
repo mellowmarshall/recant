@@ -192,6 +192,45 @@ fn stack_derating_reprices_the_ledger() {
 }
 
 #[test]
+fn gated_stack_load_includes_clocked_null_regs_below_breakeven() {
+    let a = apps();
+    let qr = cases::one("chacha20-qr")
+        .expect("runs")
+        .expect("chacha20-qr");
+    let cfg = qr.run.engine.array().config();
+    let load_held = tank_trace::rows_with_null_stopped(cfg, Mode::Gated, false)
+        .expect("held trace")
+        .peak_f();
+    let load_stopped = tank_trace::rows_with_null_stopped(cfg, Mode::Gated, true)
+        .expect("stopped trace")
+        .peak_f();
+    assert!(load_held > 5.0 * load_stopped);
+    let qr_rows: Vec<_> = a
+        .stack
+        .iter()
+        .filter(|r| r.kernel == "ChaCha20 quarter round" && r.mode == Mode::Gated)
+        .collect();
+    assert_eq!(qr_rows.len(), 4);
+    for r in qr_rows {
+        assert!(
+            (r.tier_load_f - load_held).abs() < 1e-18,
+            "{} {} expected clocked NullZero load {load_held:e}, got {:e}",
+            r.set,
+            r.interconnect,
+            r.tier_load_f
+        );
+        assert!(
+            r.eta_3d < r.eta,
+            "{} {} expected derated eta_3d < {}, got {}",
+            r.set,
+            r.interconnect,
+            r.eta,
+            r.eta_3d
+        );
+    }
+}
+
+#[test]
 fn every_rendered_table_carries_its_set_label() {
     let a = apps();
     let orbital = apps_orbital::markdown(&a.orbital);

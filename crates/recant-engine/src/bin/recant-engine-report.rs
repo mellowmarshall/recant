@@ -16,11 +16,9 @@ use std::process::ExitCode;
 use recant_engine::ledger::Mode;
 
 fn tank_trace(kernel: &str, out: &str) -> Result<(), String> {
-    let cases = recant_engine::cases::all().map_err(|e| format!("{e:?}"))?;
-    let c = cases
-        .iter()
-        .find(|c| c.key == kernel)
-        .ok_or(format!("no kernel {kernel}"))?;
+    let c = recant_engine::cases::one(kernel)
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or_else(|| format!("no kernel {kernel}"))?;
     let t = recant_engine::tank_trace::rows(c.run.engine.array().config(), Mode::Gated)?;
     std::fs::write(out, t.tsv()).map_err(|e| format!("{out}: {e}"))
 }

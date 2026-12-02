@@ -381,7 +381,7 @@ pub fn compute_pick(
     let mut stack_rows = Vec::new();
     for (ic_label, hop) in &interconnects {
         for tiers in STACK_TIERS {
-            let s = analyze_3d_stack(&Stack3dInputs {
+            let mut s = analyze_3d_stack(&Stack3dInputs {
                 tiers,
                 frequency_hz: p.hz,
                 q_tank: STACK_Q_TANK,
@@ -394,7 +394,11 @@ pub fn compute_pick(
                 phase_margin_deg: STACK_PHASE_MARGIN_DEG,
             })
             .map_err(|e| format!("{name} 3D {ic_label} {tiers}T: {e}"))?;
-            let (t_lo, t_hi) = thermal_pair(e_tt, d_tt, s.eta_3d, 1.0, tiers)?;
+            let eta_lo_3d = s.eta_3d_for_ct_per_delivered(eta_hi, p.r.0);
+            let eta_hi_3d = s.eta_3d_for_ct_per_delivered(eta_hi, p.r.1);
+            s.eta_3d = eta_hi_3d;
+            let (t_lo, _) = thermal_pair(e_tt, d_tt, eta_lo_3d, 1.0, tiers)?;
+            let (_, t_hi) = thermal_pair(e_tt, d_tt, eta_hi_3d, 1.0, tiers)?;
             stack_rows.push((ic_label.clone(), s, t_lo, t_hi));
         }
     }

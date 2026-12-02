@@ -128,6 +128,23 @@ pub fn integrate(t: &[f64], v: &[f64], i: &[f64], sign: f64, t0: f64, t1: f64) -
     f
 }
 
+/// Exact integral `∫ i(t)² dt` over `[t0, t1]` for piecewise-linear `i` between
+/// consecutive time points: each step `[ta, tb]` contributes
+/// `(tb - ta) * (ia² + ia * ib + ib²) / 3`.
+pub fn integrate_sq(t: &[f64], i: &[f64], t0: f64, t1: f64) -> f64 {
+    let mut pts: Vec<(f64, f64)> = vec![(t0, interp(t, i, t0))];
+    let lo = t.partition_point(|&x| x <= t0);
+    let hi = t.partition_point(|&x| x < t1);
+    pts.extend((lo..hi).map(|k| (t[k], i[k])));
+    pts.push((t1, interp(t, i, t1)));
+    pts.windows(2)
+        .map(|w| {
+            let ((ta, ia), (tb, ib)) = (w[0], w[1]);
+            (tb - ta) * (ia * ia + ia * ib + ib * ib) / 3.0
+        })
+        .sum()
+}
+
 /// Dissipation of one linear ramp of duration `ramp` and height `v` into a
 /// series `R`, `C` with `τ = RC`, the capacitor settled before and after:
 /// `E = C V² (τ/T) [1 − (τ/T)(1 − e^{−T/τ})]`, which tends to `C V² τ / T`
@@ -246,6 +263,22 @@ mod tests {
         assert!((f.delivered - 2.0).abs() < 1e-12 && f.returned == 0.0);
         assert_eq!(interp(&t, &[0.0, 10.0, 20.0], 1.25), 12.5);
         assert_eq!(interp(&t, &[0.0, 10.0, 20.0], 5.0), 20.0);
+    }
+
+    #[test]
+    fn integrate_sq_is_exact_across_zero_crossing() {
+        let t = [0.0, 1.0];
+        let zero_cross = [-2.0, 2.0];
+        let exact = integrate_sq(&t, &zero_cross, 0.0, 1.0);
+        assert!((exact - 4.0 / 3.0).abs() < 1e-12, "got {exact}");
+        assert_eq!(
+            integrate(&t, &zero_cross, &zero_cross, 1.0, 0.0, 1.0).net(),
+            0.0
+        );
+        let constant = [3.0, 3.0];
+        assert!((integrate_sq(&t, &constant, 0.0, 1.0) - 9.0).abs() < 1e-12);
+        let ramp = [0.0, 3.0];
+        assert!((integrate_sq(&t, &ramp, 0.0, 1.0) - 3.0).abs() < 1e-12);
     }
 
     #[test]

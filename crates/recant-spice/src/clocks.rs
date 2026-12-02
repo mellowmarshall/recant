@@ -249,11 +249,27 @@ impl Timing {
         t: f64,
         wave: &dyn Fn(usize, f64) -> f64,
     ) -> f64 {
-        active
-            .iter()
-            .enumerate()
-            .filter(|(_, on)| **on)
-            .map(|(c, _)| self.pulse(a, t - c as f64 * self.cycle(), wave))
+        if active.is_empty() || !t.is_finite() {
+            return 0.0;
+        }
+        let p1 = self.peak(a) - self.tick();
+        let p2 = p1 + 2.0 * self.tick();
+        let half = 4.0 * self.tick();
+        let cyc = self.cycle();
+        let lo = ((t - (p2 + half)) / cyc).floor() - 1.0;
+        let hi = ((t - (p1 - half)) / cyc).ceil() + 2.0;
+        let len = active.len() as f64;
+        if hi <= 0.0 || lo >= len {
+            return 0.0;
+        }
+        let start = lo.max(0.0) as usize;
+        let end = hi.min(len) as usize;
+        if start >= end {
+            return 0.0;
+        }
+        (start..end)
+            .filter(|&c| active[c])
+            .map(|c| self.pulse(a, t - c as f64 * cyc, wave))
             .fold(0.0, f64::max)
     }
 
@@ -469,5 +485,25 @@ mod tests {
             multi.hat_at(0, multi.peak(0)),
             multi.hat_at(5, multi.peak(5))
         ));
+    }
+
+    #[test]
+    fn data_with_bounded_scan_matches_full_scan() {
+        let t = Timing::new(0.7, 10e-9);
+        let active: Vec<bool> = (0..64).map(|k| (k * 7 + 3) % 5 < 2).collect();
+        let wave = |i: usize, x: f64| t.hat_at(i, x);
+        for a in 1..=TICKS {
+            for s in 0..200 {
+                let x = (s as f64 - 10.0) * t.cycle() / 3.0;
+                let fast = t.data_with(a, &active, x, &wave);
+                let brute = active
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, on)| **on)
+                    .map(|(c, _)| t.pulse(a, x - c as f64 * t.cycle(), &wave))
+                    .fold(0.0, f64::max);
+                assert_eq!(fast, brute, "a={a} s={s} x={x}");
+            }
+        }
     }
 }

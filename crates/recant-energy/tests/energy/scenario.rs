@@ -73,7 +73,7 @@ fn calibrated_scenarios_pin_ss125_3d_tid_and_seu_values() {
     assert_eq!(tsv8.tiers, 8);
     assert!((tsv8.max_tier_skew_deg - 0.2016).abs() < 0.002);
     assert!(
-        (tsv8.eta_3d - 0.9820).abs() < 0.0005,
+        (tsv8.eta_3d - 0.9828).abs() < 0.0005,
         "eta_3d {}",
         tsv8.eta_3d
     );

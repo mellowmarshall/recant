@@ -227,7 +227,7 @@ pub fn measure(
     };
     let (mut r_loss, mut switch_loss) = (f64::NAN, f64::NAN);
     if let (Some(g), Some(i)) = (ind, tab.get(&sense(MAIN))) {
-        r_loss = g.r(t.ramp) * energy::integrate(time, i, i, 1.0, t0, t1).net() / cycles;
+        r_loss = g.r(t.ramp) * energy::integrate_sq(time, i, t0, t1) / cycles;
         let vx = col(tab, &format!("v({})", x_node(MAIN)))?;
         let drop: Vec<f64> = vx.iter().zip(vb).map(|(x, y)| x - y).collect();
         switch_loss = energy::integrate(time, &drop, i, 1.0, t0, t1).net() / cycles;

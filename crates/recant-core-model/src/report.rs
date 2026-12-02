@@ -117,7 +117,7 @@ impl Workload<'_> {
     /// The barrel's use: issue slots used, in threads of N.
     pub fn use_threads(&self) -> f64 {
         let e = self.events;
-        e.retired as f64 * self.bits.contexts as f64 / e.cycles as f64
+        (e.retired - e.bundles) as f64 * self.bits.contexts as f64 / e.cycles as f64
     }
 
     /// ROM word reads (MXORs from the read-only region) per workload run.

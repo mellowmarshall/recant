@@ -240,8 +240,15 @@ pub fn start(d: &Design) -> Vec<f64> {
     x
 }
 
-/// Run the plan; one record per cycle.
+/// Run the plan from the steady state ([`start`]); one record per cycle.
 pub fn run(p: &Plan) -> Vec<Cycle> {
+    run_from(p, start(p.design), true)
+}
+
+/// Run the plan from the state `x0` (the order of [`start`]), the
+/// sustainer's currents on (`drive`) or off: a cold ring-up from zeros, or
+/// a coast-down from the steady state (issue #1068); one record per cycle.
+pub fn run_from(p: &Plan, x0: Vec<f64>, drive: bool) -> Vec<Cycle> {
     let d = p.design;
     assert_eq!(
         p.steps % p.sustainer.controller.samples,
@@ -284,14 +291,19 @@ pub fn run(p: &Plan) -> Vec<Cycle> {
     }
 
     let mut cache: HashMap<(u64, u64), Stepper> = HashMap::new();
-    let mut x = start(d);
+    assert_eq!(x0.len(), n, "one value per state");
+    let mut x = x0;
     let mut y = vec![0.0; n];
     let mut ctl = p.sustainer.start(d);
     let mut ctl_coeffs = vec![(0.0, 0.0); nh];
     let mut i_s_tab = vec![0.0; n_pts];
     let fill_ctl = |ctl: &crate::bank_lock::Ctl, coeffs: &mut [(f64, f64)], i_s: &mut [f64]| {
         for (hk, slot) in coeffs.iter_mut().enumerate() {
-            *slot = ctl.coefficients(hk);
+            *slot = if drive {
+                ctl.coefficients(hk)
+            } else {
+                (0.0, 0.0)
+            };
         }
         for (s, slot) in i_s.iter_mut().enumerate() {
             let base = s * nh;

@@ -38,6 +38,12 @@ fn bit_mask(m: u32) -> u32 {
 
 /// Conservative unsigned `(min, max)` interval of `e` on every store.
 pub fn expr_range(e: &Expr) -> (u32, u32) {
+    let (lo, hi) = expr_range_raw(e);
+    let hi = hi.min(crate::select::patterns::possible_bits(e));
+    (lo.min(hi), hi)
+}
+
+fn expr_range_raw(e: &Expr) -> (u32, u32) {
     match e {
         Expr::Lit(k) => (*k, *k),
         Expr::Val(_) => (0, u32::MAX),

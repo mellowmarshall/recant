@@ -444,6 +444,12 @@ pub(crate) fn bit_mask(m: u32) -> u32 {
 
 /// Conservative unsigned `(min, max)` interval of canonical term `t` (#490).
 pub fn term_range(t: &T) -> (u32, u32) {
+    let (lo, hi) = term_range_raw(t);
+    let hi = hi.min(crate::backend_terms_bits::raw_possible_bits(t));
+    (lo.min(hi), hi)
+}
+
+fn term_range_raw(t: &T) -> (u32, u32) {
     match t {
         T::Const(k) => (*k, *k),
         T::Atom(_) | T::Rot(..) => (0, u32::MAX),

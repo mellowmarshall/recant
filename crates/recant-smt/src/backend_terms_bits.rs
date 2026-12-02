@@ -14,29 +14,35 @@
 use crate::backend_terms::{T, bit_mask, op_code, term_max};
 use recant_mir::ir::BinOp;
 
+/// Structural bit mask independent of `term_range`, used to tighten
+/// `term_range`'s upper bound without recursion.
+pub(crate) fn raw_possible_bits(t: &T) -> u32 {
+    structural_bits(t, raw_possible_bits)
+}
+
 /// The bits that can be 1 in `t`: for every value of every atom,
 /// `word(t) & !possible_bits(t) == 0`. Its structure, cut to the bits below
 /// `term_max(t)` (a sum or a stripped `!!` that is 0 or 1 has mask 1).
 pub(crate) fn possible_bits(t: &T) -> u32 {
-    structural_bits(t) & bit_mask(term_max(t))
+    structural_bits(t, possible_bits) & bit_mask(term_max(t))
 }
 
-fn structural_bits(t: &T) -> u32 {
+fn structural_bits(t: &T, child: fn(&T) -> u32) -> u32 {
     match t {
         T::Const(k) => *k,
         T::Atom(_) | T::Sum(..) => u32::MAX,
         T::Not(_) => 1,
         T::Shift(_, _, 32..) => 0,
-        T::Shift(true, a, k) => possible_bits(a) << *k,
-        T::Shift(false, a, k) => possible_bits(a) >> *k,
+        T::Shift(true, a, k) => child(a) << *k,
+        T::Shift(false, a, k) => child(a) >> *k,
         T::Rot(left, a, n) => match n.as_ref() {
-            T::Const(n) if *left => possible_bits(a).rotate_left(*n & 31),
-            T::Const(n) => possible_bits(a).rotate_right(*n & 31),
+            T::Const(n) if *left => child(a).rotate_left(*n & 31),
+            T::Const(n) => child(a).rotate_right(*n & 31),
             _ => u32::MAX,
         },
-        T::Xor(k, vs) => vs.iter().fold(*k, |acc, v| acc | possible_bits(v)),
+        T::Xor(k, vs) => vs.iter().fold(*k, |acc, v| acc | child(v)),
         T::Bin(code, a, b) => {
-            let (ma, mb) = (possible_bits(a), possible_bits(b));
+            let (ma, mb) = (child(a), child(b));
             match *code {
                 c if c == op_code(BinOp::And) => ma & mb,
                 c if c == op_code(BinOp::Or) => ma | mb,

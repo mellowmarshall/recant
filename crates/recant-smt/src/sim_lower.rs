@@ -113,18 +113,34 @@ macro_rules! lower_sim_claim {
     };
 }
 
-/// Does the module use the data memory or park flags (a memory or flag
-/// instruction anywhere)? Its `lower` certificates then model both (free
-/// flags, a free memory and `msize`); otherwise every value is live and
-/// there is no memory, and the claims are of words alone.
-pub(crate) fn uses_machine(m: &Module) -> bool {
-    m.procs.iter().chain([&m.main]).any(|p| {
-        p.blocks.iter().any(|b| {
-            b.body
-                .iter()
-                .any(|i| matches!(i, Instr::Mem { .. } | Instr::Flag { .. }))
+fn stmt_uses_machine(s: &Stmt) -> bool {
+    match s {
+        Stmt::Skip | Stmt::Upd(..) | Stmt::Call(_) | Stmt::Uncall(_) => false,
+        Stmt::Seq(a, b) => stmt_uses_machine(a) || stmt_uses_machine(b),
+        Stmt::If { t, f, .. } => stmt_uses_machine(t) || stmt_uses_machine(f),
+        Stmt::Loop { b, r, .. } => stmt_uses_machine(b) || stmt_uses_machine(r),
+        Stmt::Exch(..)
+        | Stmt::Mxor(..)
+        | Stmt::Park(..)
+        | Stmt::Wake(..)
+        | Stmt::Burn(_)
+        | Stmt::Unburn(_) => true,
+    }
+}
+
+/// Does either the core terms or the R-MIR module use the data memory or park
+/// flags? Its `lower` certificates then model both (free flags, a free memory
+/// and `msize`); otherwise every value is live and there is no memory, and the
+/// claims are of words alone.
+pub(crate) fn uses_machine(core: &Core, m: &Module) -> bool {
+    core.procs.iter().chain([&core.main]).any(stmt_uses_machine)
+        || m.procs.iter().chain([&m.main]).any(|p| {
+            p.blocks.iter().any(|b| {
+                b.body
+                    .iter()
+                    .any(|i| matches!(i, Instr::Mem { .. } | Instr::Flag { .. }))
+            })
         })
-    })
 }
 
 /// The `lower-sim` certificate of `target`: its R-MIR in `c` against its
@@ -194,7 +210,7 @@ pub fn lower_sim_with(
         "recant-smt lower certificate (simulation): {name}\nclaim: {}\nthe first check-sat (each block can run; a block that must stop, named below, stops with a park or horizon stop) must be sat, each other unsat",
         lower_sim_claim!()
     ));
-    let size = uses_machine(m).then(|| s.declare("msize", Sort::Bv(32)));
+    let size = uses_machine(core, m).then(|| s.declare("msize", Sort::Bv(32)));
     let mut q = Query {
         blocks: Blocks::default(),
         inputs: size.iter().cloned().collect(),

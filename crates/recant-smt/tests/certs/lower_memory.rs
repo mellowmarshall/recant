@@ -486,3 +486,28 @@ fn only_the_runs_that_must_stop_have_the_weaker_premise() {
     ];
     assert_eq!(weak, want);
 }
+
+#[test]
+fn dropping_all_park_ops_still_models_machine_state() {
+    let (t, _) = program("x\nprocedure main\n  park x; wake x\n");
+    let (_, skip) = program("x\nprocedure main\n  skip\n");
+    let c = wf::check(&skip).expect("wf");
+    let whole = lower(&t, &c, Target::Main, "park dropped").expect("lower cert");
+    let sim = lower_sim(&t, &c, Target::Main, "park dropped sim").expect("lower-sim cert");
+    assert!(
+        whole.query.contains("(set-logic QF_ABV)"),
+        "{}",
+        whole.query
+    );
+    assert!(whole.query.contains("xp0"), "{}", whole.query);
+    assert!(sim.query.contains("(set-logic QF_ABV)"), "{}", sim.query);
+    assert!(sim.query.contains("msize"), "{}", sim.query);
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn dropping_all_park_ops_to_skip_is_refuted() {
+    let (t, _) = program("x\nprocedure main\n  park x; wake x\n");
+    let (_, skip) = program("x\nprocedure main\n  skip\n");
+    refuted("park+wake lowered to skip", &t, &skip, true);
+}

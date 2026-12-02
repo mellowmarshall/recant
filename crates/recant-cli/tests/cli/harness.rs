@@ -170,7 +170,7 @@ fn stdlib_candidates_pass_every_gate_with_the_same_bytes_twice() {
         assert!(r.out.ends_with("\"refusals\":[]},\"rejections\":[]}\n"));
         assert!(
             r.out.contains(
-                "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L4\",\"L5\",\"L6\",\"L7\",\"L8\",\"L9\",\"L10\"]"
+                "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L4\",\"L5\",\"L6\",\"L7\",\"L8\",\"L9\",\"L10\",\"L12\"]"
             ),
             "{}",
             r.out
@@ -179,10 +179,9 @@ fn stdlib_candidates_pass_every_gate_with_the_same_bytes_twice() {
         assert_eq!(again.out, r.out, "{name}: deterministic");
         let h = recant(&[&["harness", &f][..], &args].concat());
         assert_eq!(h.code, Exit::Ok, "{h:?}");
-        assert!(
-            h.out
-                .ends_with(": ACCEPTED (laws checked: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10)\n")
-        );
+        assert!(h.out.ends_with(
+            ": ACCEPTED (laws checked: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L12)\n"
+        ));
     }
 }
 
@@ -228,8 +227,9 @@ fn a_candidate_with_a_charge_error_is_refused_before_any_run() {
         r.out
     );
     assert!(
-        r.out
-            .contains("\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L6\",\"L7\",\"L8\",\"L10\"]")
+        r.out.contains(
+            "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L6\",\"L7\",\"L8\",\"L10\",\"L12\"]"
+        )
     );
 }
 
@@ -282,7 +282,7 @@ fn a_wrong_output_on_a_task_vector_is_refused_whatever_the_candidate_claims() {
     assert!(h.out.contains("  vectors    FAIL "), "{}", h.out);
     assert!(
         h.out
-            .ends_with(": REJECTED (laws checked: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10)\n")
+            .ends_with(": REJECTED (laws checked: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L12)\n")
     );
 }
 

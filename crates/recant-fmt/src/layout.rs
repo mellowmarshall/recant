@@ -8,6 +8,7 @@ pub(crate) struct Placement {
     pub(crate) leading: Option<usize>,
     pub(crate) tight_left: bool,
     pub(crate) prefix: bool,
+    pub(crate) blank_before: bool,
 }
 
 pub(crate) struct Layout<'a> {
@@ -75,6 +76,11 @@ impl<'a> Layout<'a> {
             let bare = matches!(decl.kids.as_slice(), [var] if var.rule == Rule::VariableDeclaration && var.end == var.start + 1);
             if !bare || !last_bare {
                 self.line(decl.start, 0);
+            }
+            if decl.rule == Rule::EditionDeclaration
+                && let Some(next) = self.at.get_mut(decl.end)
+            {
+                next.blank_before = true;
             }
             self.visit(decl, 0);
             last_bare = bare;

@@ -1,0 +1,134 @@
+#![doc = "The language edition registry and module header check."]
+
+use crate::diag::{Code, Diagnostic};
+use crate::engine::Cst;
+use crate::grammar::{KW_EDITION, Rule};
+use crate::lexer::{Kind, Token};
+use crate::read_decl::header_kids;
+use crate::render::string;
+
+#[doc = "The edition used when a module has no edition declaration."]
+pub const DEFAULT_EDITION: &str = "2026";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc = "One edition in the Recant registry."]
+pub struct Edition {
+    #[doc = "The string used in an edition declaration."]
+    pub name: &'static str,
+    #[doc = "The support status of this edition."]
+    pub status: &'static str,
+    #[doc = "A short description of the edition."]
+    pub summary: &'static str,
+}
+
+const SUPPORTED: &str = "supported";
+
+#[doc = "The language edition registry, in order."]
+pub const EDITIONS: &[Edition] = &[Edition {
+    name: DEFAULT_EDITION,
+    status: SUPPORTED,
+    summary: "The first Recant edition.",
+}];
+
+#[doc = "Find an edition by name."]
+pub fn lookup(name: &str) -> Option<&'static Edition> {
+    EDITIONS.iter().find(|edition| edition.name == name)
+}
+
+#[doc = "Whether this compiler accepts an edition by name."]
+pub fn is_supported(name: &str) -> bool {
+    lookup(name).is_some_and(supported)
+}
+
+fn supported(edition: &Edition) -> bool {
+    edition.status == SUPPORTED
+}
+
+fn validate(literal: &Token, name: &str) -> Result<&'static Edition, Diagnostic> {
+    if let Some(edition) = lookup(name).filter(|edition| supported(edition)) {
+        return Ok(edition);
+    }
+    let names: Vec<&str> = EDITIONS
+        .iter()
+        .filter(|edition| supported(edition))
+        .map(|edition| edition.name)
+        .collect();
+    let mut diagnostic = Diagnostic::new(
+        Code::UnknownEdition,
+        literal.span,
+        format!(
+            "unknown edition {name:?}. Supported editions: {}",
+            names.join(", ")
+        ),
+    );
+    diagnostic.expected = names.into_iter().map(String::from).collect();
+    Err(diagnostic)
+}
+
+#[doc = "Validate a leading edition header before full grammar parsing."]
+pub fn check_leading(tokens: &[Token]) -> Result<Option<&'static Edition>, Diagnostic> {
+    let [first, literal, ..] = tokens else {
+        return Ok(None);
+    };
+    if !first.matches_terminal(KW_EDITION) || literal.kind != Kind::String {
+        return Ok(None);
+    }
+    let Some(name) = literal
+        .text
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+    else {
+        return Ok(None);
+    };
+    validate(literal, name).map(Some)
+}
+
+#[doc = "Read and validate the edition declaration in a program or module-header tree."]
+pub fn declared(tokens: &[Token], tree: &Cst) -> Result<Option<&'static Edition>, Diagnostic> {
+    let Some(decl) = header_kids(tree, Rule::EditionDeclaration)
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    let reader = crate::read::Reader::new(tokens);
+    let literal = tokens.get(decl.start + 1).ok_or_else(|| reader.odd(decl))?;
+    let name = literal
+        .text
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or_else(|| reader.odd(decl))?;
+    validate(literal, name).map(Some)
+}
+
+#[doc = "The edition registry and default as JSON."]
+pub fn editions_json() -> String {
+    let rows: Vec<String> = EDITIONS
+        .iter()
+        .map(|edition| {
+            format!(
+                "    {{\"name\":{},\"status\":{},\"summary\":{}}}",
+                string(edition.name),
+                string(edition.status),
+                string(edition.summary),
+            )
+        })
+        .collect();
+    format!(
+        "{{\n  \"default\": {},\n  \"editions\": [\n{}\n  ]\n}}\n",
+        string(DEFAULT_EDITION),
+        rows.join(",\n"),
+    )
+}
+
+#[doc = "The edition registry and default for people."]
+pub fn editions_table() -> String {
+    let mut output = format!("Default edition: {DEFAULT_EDITION}\n");
+    for edition in EDITIONS {
+        output += &format!(
+            "{}  {}\n     {}\n",
+            edition.name, edition.status, edition.summary
+        );
+    }
+    output
+}

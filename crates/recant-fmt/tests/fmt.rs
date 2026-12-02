@@ -260,6 +260,54 @@ fn cli() -> Command {
     Command::new(env!("CARGO_BIN_EXE_recant-fmt"))
 }
 
+#[test]
+fn edition_is_preserved_and_separated_from_the_rest_of_the_header() {
+    let source = example("scoped/q16_import.rc");
+    let source = format!("edition    \"2026\" // default\n{source}");
+    let formatted = format_str(&source).unwrap();
+    assert!(formatted.starts_with("edition \"2026\" // default\n\n"));
+    assert_eq!(spellings(&source), spellings(&formatted));
+    assert_eq!(comments(&source), comments(&formatted));
+    assert_eq!(formatted, format_str(&formatted).unwrap());
+    for (source, expected) in [
+        (
+            "edition\"2026\" import \"lib.rc\"",
+            "edition \"2026\"\n\nimport \"lib.rc\"\n",
+        ),
+        ("edition \"2026\"", "edition \"2026\"\n"),
+        (
+            "edition \"2026\" procedure main skip",
+            "edition \"2026\"\n\nprocedure main\n  skip\n",
+        ),
+    ] {
+        assert_eq!(format_str(source).unwrap(), expected);
+        assert_eq!(format_str(expected).unwrap(), expected);
+    }
+}
+
+#[test]
+fn formatter_binary_rewrites_an_edition_header_once() {
+    let dir = Temp::new();
+    let source = example("scoped/loop_inductive.rc");
+    let path = dir.put(
+        Path::new("loop_inductive.rc"),
+        &source.replace("edition \"2026\"\n\n", "edition    \"2026\"\n"),
+    );
+    let first = cli().arg(&path).output().unwrap();
+    assert!(first.status.success(), "{first:?}");
+    let formatted = fs::read_to_string(&path).unwrap();
+    assert!(formatted.contains("edition \"2026\"\n\nstruct Band"));
+    let second = cli().arg("--check").arg(&path).output().unwrap();
+    assert!(second.status.success(), "{second:?}");
+    assert_eq!(formatted, fs::read_to_string(&path).unwrap());
+    let invalid = formatted.replace("\"2026\"", "\"2025\"");
+    fs::write(&path, &invalid).unwrap();
+    let refused = cli().arg(&path).output().unwrap();
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("R-EDT-001"));
+    assert_eq!(invalid, fs::read_to_string(path).unwrap());
+}
+
 fn stdin(args: &[&str], source: &str) -> Output {
     let mut child = cli()
         .args(args)
@@ -412,4 +460,14 @@ fn cli_refuses_explicit_symlinks_and_skips_symlink_loops() {
     let output = cli().arg("--stdout").arg(walk_dir).output().unwrap();
     status(&output, 0);
     assert_eq!(output.stdout, format_str(&real_rc).unwrap().as_bytes());
+}
+
+#[test]
+fn unsupported_edition_with_future_syntax_reports_unknown_edition() {
+    let future = "edition \"2099\"\nprocedure main\n  x == 1\n";
+    let diagnostics = format_str(future).unwrap_err();
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(diagnostic.code.id(), "R-EDT-001");
 }

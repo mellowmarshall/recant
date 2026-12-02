@@ -22,7 +22,7 @@
        ? any character except a line end ?          one character that
                                                     is no line feed and
                                                     no carriage return
-       ? keyword ?   any terminal of the syntactic productions
+       ? keyword ?   any terminal of the syntactic productions except "edition"
    - Two levels. The syntactic productions are those reached from
      "program" without entering "identifier", "number" or "string literal";
      they read tokens. The lexical productions are those reached from
@@ -54,7 +54,9 @@
    procedure table, in order. *)
 program = module header, procedure, { procedure } ;
 
-module header = { import declaration }, { declaration } ;
+module header = [ edition declaration ], { import declaration }, { declaration } ;
+
+edition declaration = "edition", string literal ;
 
 import declaration = "import", string literal ;
 
@@ -462,7 +464,7 @@ identifier = name - ? keyword ? ;
 
 name = ( letter | "_" ), { letter | digit | "_" } ;
 
-(* A string literal is double-quoted text on a single line (used by import). *)
+(* A string literal is double-quoted text on a single line (used by edition and import). *)
 string literal = '"', { string char }, '"' ;
 
 string char = ? any character except a line end ? - '"' ;

@@ -2,6 +2,7 @@ use crate::analysis::{Analysis, Report, Resolved};
 use crate::json::{Json, number, object, string};
 use crate::symbols::{self, Class, Symbol};
 use crate::utf16::{self, Position};
+use recant_syntax::grammar::KW_EDITION;
 use recant_syntax::laws::laws_of;
 use recant_syntax::lexer::Kind;
 use recant_syntax::span::Span;
@@ -54,7 +55,13 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
         {
             notes.push(summary);
         }
-    } else if token.kind == Kind::Terminal
+    } else if (token.kind == Kind::Terminal
+        || (index == 0
+            && token.matches_terminal(KW_EDITION)
+            && root
+                .tokens
+                .get(1)
+                .is_some_and(|next| next.kind == Kind::String)))
         && symbols::keywords().any(|keyword| keyword == token.text)
     {
         notes.push(format!(

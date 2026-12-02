@@ -6,7 +6,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::imports_span::anchor;
 use crate::lexer::Token;
-use crate::parse::parse_tokens;
+use crate::parse::{Parsed, parse_tokens};
 use crate::read::Reader;
 use crate::read_decl::header_kids;
 use crate::span::Span;
@@ -206,7 +206,9 @@ impl Loader {
             }
         };
         recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
-        let (tokens, cst) = match parse_tokens(&src, true) {
+        let Parsed {
+            tokens, tree: cst, ..
+        } = match parse_tokens(&src, true) {
             Ok(parsed) => parsed,
             Err(ds) => {
                 for d in ds {

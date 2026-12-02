@@ -44,7 +44,7 @@ use recant_energy::Range;
 use recant_mir::cost::{CLASSES, Events};
 use recant_syntax::attrs::DENY_LOSS;
 use recant_syntax::laws::{
-    BY_BUDGET, BY_CHECK, BY_COST, BY_DENY, BY_PARK, BY_SPEC, checked_by, strings,
+    BY_BUDGET, BY_CHECK, BY_COST, BY_DENY, BY_EDITION, BY_PARK, BY_SPEC, checked_by, strings,
 };
 use recant_syntax::render::{json_all, string};
 
@@ -117,7 +117,7 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     let ok = ds.is_empty()
         && proofs.as_ref().is_none_or(Proofs::ok)
         && budgets.as_ref().is_none_or(|b| b.refusals.is_empty());
-    let mut passes = vec![BY_CHECK, BY_PARK];
+    let mut passes = vec![BY_CHECK, BY_PARK, BY_EDITION];
     if !denied.names.is_empty() {
         passes.push(BY_DENY);
     }

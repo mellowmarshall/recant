@@ -185,6 +185,8 @@ pub(crate) struct Found {
 pub struct Contracted {
     /// The program, contracts erased (what [`crate::parse`] gives).
     pub program: Program,
+    #[doc = "The root module's declared or default edition."]
+    pub edition: &'static str,
     /// The contracts, in procedure order.
     pub contracts: Vec<Contract>,
     /// The procedures under `#[deny(thermodynamic_loss)]`, in source
@@ -222,10 +224,11 @@ pub struct Subject {
 /// Parse and check `src`, keeping its contracts: [`crate::parse_checked`]
 /// and what it erases.
 pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
-    let (program, found) = crate::parse::parse_contracted(src)?;
+    let (program, found, edition) = crate::parse::parse_contracted(src)?;
     check(&program)?;
     Ok(Contracted {
         program,
+        edition,
         contracts: found.list,
         denied: found.denied,
         budgets: found.budgets,
@@ -239,10 +242,11 @@ pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
 /// Parse and check `src` as the file at `path` (resolving relative `import`s),
 /// keeping its contracts and attributes.
 pub fn parse_file(path: &Path, src: &str) -> Result<Contracted, Vec<Diagnostic>> {
-    let (program, found) = crate::parse::parse_file_contracted(path, src)?;
+    let (program, found, edition) = crate::parse::parse_file_contracted(path, src)?;
     check(&program)?;
     Ok(Contracted {
         program,
+        edition,
         contracts: found.list,
         denied: found.denied,
         budgets: found.budgets,

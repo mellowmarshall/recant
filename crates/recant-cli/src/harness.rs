@@ -36,7 +36,7 @@ use crate::exit::Exit;
 use crate::harness_json::{human, json};
 use crate::harness_vectors::{self, Vectors};
 use crate::stages::{self, fail};
-use recant_syntax::laws::{BY_BUDGET, BY_CHECK, BY_COST, BY_PARK, BY_SPEC, checked_by};
+use recant_syntax::laws::{BY_BUDGET, BY_CHECK, BY_COST, BY_EDITION, BY_PARK, BY_SPEC, checked_by};
 use recant_syntax::render::json_all;
 
 /// The pass of the golden-vector gate's PISA-T runs, in spec/lang/laws.json.
@@ -88,7 +88,7 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
         budgets: None,
         rejections: Vec::new(),
     };
-    let mut passes = vec![BY_CHECK, BY_PARK];
+    let mut passes = vec![BY_CHECK, BY_PARK, BY_EDITION];
     if let Some(m) = &m {
         v.vectors = Some(harness_vectors::gate(&c.vectors, m, &lines)?);
         passes.push(BY_EMU);

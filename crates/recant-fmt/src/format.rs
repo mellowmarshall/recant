@@ -17,8 +17,12 @@ pub(crate) fn write(source: &str, tokens: &[Token], layout: &Layout<'_>) -> Stri
     for (i, token) in tokens.iter().enumerate() {
         let place = layout.at[i];
         let depth = place.line.unwrap_or(out.depth);
-        let (breaks, after_comment) =
-            out.trivia(end, token.span.start, place.leading.unwrap_or(depth));
+        let (breaks, after_comment) = out.trivia(
+            end,
+            token.span.start,
+            place.leading.unwrap_or(depth),
+            place.blank_before,
+        );
         if place.line.is_some() || breaks >= 2 || after_comment {
             out.line(depth, breaks);
         } else if i > 0 {
@@ -37,7 +41,7 @@ pub(crate) fn write(source: &str, tokens: &[Token], layout: &Layout<'_>) -> Stri
         out.depth = depth;
         end = token.span.end;
     }
-    out.trivia(end, source.len(), out.depth);
+    out.trivia(end, source.len(), out.depth, false);
     if !out.text.is_empty() {
         out.text.push('\n');
     }
@@ -63,9 +67,16 @@ impl Output<'_> {
         }
     }
 
-    fn trivia(&mut self, start: usize, end: usize, depth: usize) -> (usize, bool) {
+    fn trivia(
+        &mut self,
+        start: usize,
+        end: usize,
+        depth: usize,
+        blank_before: bool,
+    ) -> (usize, bool) {
         let mut tail = &self.source[start..end];
         let mut breaks = 0;
+        let mut min_breaks = if blank_before { 2 } else { 0 };
         let mut had_comment = false;
         loop {
             tail = tail.trim_start_matches([' ', '\t']);
@@ -76,6 +87,10 @@ impl Output<'_> {
                 breaks += 1;
                 tail = rest;
             } else if tail.starts_with("//") {
+                if breaks > 0 {
+                    breaks = breaks.max(min_breaks);
+                    min_breaks = 0;
+                }
                 let count = tail.find(['\r', '\n']).unwrap_or(tail.len());
                 let start = end - tail.len();
                 let comment = tail[..count].trim_end();
@@ -84,7 +99,7 @@ impl Output<'_> {
                 breaks = 0;
                 tail = &tail[count..];
             } else {
-                return (breaks, had_comment);
+                return (breaks.max(min_breaks), had_comment);
             }
         }
     }

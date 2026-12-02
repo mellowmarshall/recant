@@ -10,7 +10,7 @@
 
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{self, Special, Stream};
-use crate::grammar::{Rule, TERMINALS};
+use crate::grammar::{KW_EDITION, Rule, TERMINALS};
 use crate::span::Span;
 
 /// What a token is.
@@ -22,7 +22,7 @@ pub enum Kind {
     Identifier,
     /// A `number`, with its value.
     Number(u32),
-    /// A `string literal` (double-quoted path text in `text`).
+    /// A `string literal` (double-quoted text).
     String,
     /// Text with a lexical error. The parser reads it as a token of any
     /// class (an identifier or a number), so the error does not also give
@@ -39,6 +39,15 @@ pub struct Token {
     pub text: String,
     /// Its bytes in the source.
     pub span: Span,
+}
+
+impl Token {
+    #[doc = "Whether this token matches a grammar terminal, including contextual edition."]
+    pub fn matches_terminal(&self, text: &str) -> bool {
+        self.text == text
+            && (self.kind == Kind::Terminal
+                || (self.kind == Kind::Identifier && text == KW_EDITION))
+    }
 }
 
 struct Chars<'a>(&'a [char]);
@@ -75,7 +84,7 @@ impl Stream for Chars<'_> {
 
     fn is_keyword(&self, i: usize, j: usize) -> bool {
         let text: String = self.0[i..j].iter().collect();
-        TERMINALS.contains(&text.as_str())
+        text != KW_EDITION && TERMINALS.contains(&text.as_str())
     }
 }
 
@@ -199,7 +208,7 @@ impl Lexer<'_> {
                 ),
             };
         }
-        let kind = match end == ident && end > term {
+        let kind = match end == ident && (end > term || text == KW_EDITION) {
             true => Kind::Identifier,
             false => Kind::Terminal,
         };

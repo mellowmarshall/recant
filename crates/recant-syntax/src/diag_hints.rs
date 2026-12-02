@@ -126,6 +126,9 @@ impl Code {
                 "remove the `burn`s and the costly control named here (uncompute the word with `local ... delocal` or `uncall`), or run the procedure on CMOS; a Tier B procedure never pays"
             }
             Code::TooMany => "fix the first diagnostics and check again",
+            Code::UnknownEdition => {
+                "use an edition listed by `recant editions`, or omit the declaration to use the default"
+            }
         }
     }
 }

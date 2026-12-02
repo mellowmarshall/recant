@@ -124,6 +124,7 @@ pub(crate) fn keyword_detail(word: &str) -> &'static str {
             "Delimits a reversible conditional with entry and exit conditions."
         }
         "import" => "Makes exported declarations from a relative Recant file available here.",
+        "edition" => "Declares the language edition for this module (L12).",
         "struct" => "Defines a record type or declares a value of that type.",
         "array" => "Declares a fixed-size array.",
         "const" => "Declares a compile-time word constant.",
@@ -145,7 +146,7 @@ impl Stream for Tokens<'_> {
 
     fn terminal(&self, index: usize, text: &str) -> Option<usize> {
         let token = self.0.get(index)?;
-        (token.kind == Kind::Terminal && token.text == text).then_some(index + 1)
+        token.matches_terminal(text).then_some(index + 1)
     }
 
     fn class(&self, index: usize, rule: Rule) -> Option<bool> {

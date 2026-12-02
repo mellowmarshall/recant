@@ -6,6 +6,7 @@
 use crate::ast::Program;
 use crate::contracts::Found;
 use crate::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, bound};
+use crate::edition::{self, DEFAULT_EDITION};
 use crate::engine::{self, Cst, Expected, Rules, Special, Stream, SyntaxError};
 use crate::grammar::{
     HASH, KW_DELOCAL, KW_DO, KW_ELSE, KW_END, KW_FI, KW_FOR, KW_FROM, KW_IF, KW_LOCAL, KW_LOOP,
@@ -48,7 +49,7 @@ impl Stream for Tokens<'_> {
 
     fn terminal(&self, i: usize, t: &str) -> Option<usize> {
         let k = self.toks.get(i)?;
-        (k.kind == Kind::Terminal && k.text == t).then_some(i + 1)
+        k.matches_terminal(t).then_some(i + 1)
     }
 
     fn class(&self, i: usize, r: Rule) -> Option<bool> {
@@ -86,17 +87,19 @@ impl Stream for Tokens<'_> {
 /// bytes, so the depth limit ([`engine::MAX_DEPTH`]) does not depend on
 /// the caller's stack.
 pub fn parse(src: &str) -> Result<Program, Vec<Diagnostic>> {
-    parse_contracted(src).map(|(p, _)| p)
+    parse_contracted(src).map(|(p, _, _)| p)
 }
 
 /// Parse `src` as the file at `path`, resolving relative `import "path.rc"`
 /// directives against `path`'s parent directory.
 pub fn parse_file(path: &Path, src: &str) -> Result<Program, Vec<Diagnostic>> {
-    parse_file_contracted(path, src).map(|(p, _)| p)
+    parse_file_contracted(path, src).map(|(p, _, _)| p)
 }
 
 /// [`parse`], and the contracts the program erases ([`crate::contracts`]).
-pub(crate) fn parse_contracted(src: &str) -> Result<(Program, Found), Vec<Diagnostic>> {
+pub(crate) fn parse_contracted(
+    src: &str,
+) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
     run_on_parse_stack(src, None)
 }
 
@@ -104,14 +107,14 @@ pub(crate) fn parse_contracted(src: &str) -> Result<(Program, Found), Vec<Diagno
 pub(crate) fn parse_file_contracted(
     path: &Path,
     src: &str,
-) -> Result<(Program, Found), Vec<Diagnostic>> {
+) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
     run_on_parse_stack(src, Some(path))
 }
 
 fn run_on_parse_stack(
     src: &str,
     root_path: Option<&Path>,
-) -> Result<(Program, Found), Vec<Diagnostic>> {
+) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
     // the bytes read, charged once (recant-meter, scripts/ship/tiers.md)
     recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
     std::thread::scope(|s| {
@@ -129,15 +132,19 @@ fn run_on_parse_stack(
 /// productions in a debug build, with a wide margin.
 pub const PARSE_STACK: usize = 64 << 20;
 
+pub(crate) struct Parsed {
+    pub(crate) tokens: Vec<Token>,
+    pub(crate) tree: Cst,
+    pub(crate) edition: &'static str,
+}
+
 /// Lex and parse `src` into tokens and a concrete syntax tree. When
 /// `allow_header_only` is true (an imported library file), a file with only
 /// imports and declarations (`Rule::ModuleHeader`) is also accepted.
-pub(crate) fn parse_tokens(
-    src: &str,
-    allow_header_only: bool,
-) -> Result<(Vec<Token>, Cst), Vec<Diagnostic>> {
+pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed, Vec<Diagnostic>> {
     let lexed = lex(src);
     let toks = &lexed.tokens;
+    edition::check_leading(toks).map_err(|d| vec![d])?;
     let has_proc = toks
         .iter()
         .any(|t| t.kind == Kind::Terminal && (t.text == KW_PROCEDURE || t.text == HASH));
@@ -171,7 +178,16 @@ pub(crate) fn parse_tokens(
     }));
     ds.sort_by_key(|d| d.span.start);
     match (r.tree, ds.is_empty()) {
-        (Some(cst), true) => Ok((lexed.tokens, cst)),
+        (Some(tree), true) => {
+            let edition = edition::declared(toks, &tree)
+                .map_err(|d| vec![d])?
+                .map_or(DEFAULT_EDITION, |e| e.name);
+            Ok(Parsed {
+                tokens: lexed.tokens,
+                tree,
+                edition,
+            })
+        }
         (None, true) => Err(vec![Diagnostic::new(
             Code::Syntax,
             Span::point(lexed.end),
@@ -181,13 +197,20 @@ pub(crate) fn parse_tokens(
     }
 }
 
-fn parse_here(src: &str, root_path: Option<&Path>) -> Result<(Program, Found), Vec<Diagnostic>> {
-    let (toks, cst) = parse_tokens(src, false)?;
-    let reader = Reader::new(&toks);
+fn parse_here(
+    src: &str,
+    root_path: Option<&Path>,
+) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
+    let Parsed {
+        tokens,
+        tree,
+        edition,
+    } = parse_tokens(src, false)?;
+    let reader = Reader::new(&tokens);
     let p = reader
-        .program(&cst, root_path)
+        .program(&tree, root_path)
         .map_err(|ds| bound(ds, false))?;
-    Ok((p, reader.contracts.take()))
+    Ok((p, reader.contracts.take(), edition))
 }
 
 /// The diagnostic of a syntax error: what could come where it was found,

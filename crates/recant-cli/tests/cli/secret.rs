@@ -115,10 +115,6 @@ fn check_names_each_secret_code_and_l8_is_enforced() {
         "{}",
         r.out
     );
-    let planned: Vec<&str> = (r.out.lines())
-        .filter(|l| l.starts_with('L') && l.contains(" planned "))
-        .collect();
-    assert_eq!(planned, ["L12  planned   Edition stability"], "{}", r.out);
 }
 
 #[test]
@@ -129,7 +125,7 @@ fn with_the_solver_check_prove_proves_the_secret_tag_and_refutes_a_broken_round(
     let file = examples_dir().join("scoped/secret_arx_mac.rc");
     let file = file.to_str().expect("UTF-8 path");
     let out = proved(&tools, file, &["round", "release", "main"]);
-    let laws = "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L6\",\"L7\",\"L8\",\"L10\"]";
+    let laws = "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L6\",\"L7\",\"L8\",\"L10\",\"L12\"]";
     assert!(out.contains(laws), "{out}");
     // the mask selects on bit 1 in place of bit 0: the round no longer meets
     // its `ensures`, and Z3 gives a counterexample

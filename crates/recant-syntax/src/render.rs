@@ -31,7 +31,7 @@ pub fn human_all(ds: &[Diagnostic], src: &str) -> String {
 /// One diagnostic as a JSON object, on one line:
 /// `{"code", "name", "severity", "message", "span": {"start", "end"},
 /// "line", "column", "expected", "hint", "laws"}`. `line` and `column` are
-/// those of `span.start`; `expected` is empty except for a syntax error;
+/// those of `span.start`; `expected` lists valid tokens or editions when available;
 /// `hint` is the code's fix hint and `laws` the laws that list the code
 /// (`crate::laws`).
 pub fn json(d: &Diagnostic, lines: &Lines<'_>) -> String {

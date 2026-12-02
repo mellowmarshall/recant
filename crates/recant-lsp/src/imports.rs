@@ -1,6 +1,7 @@
 use crate::utf16::{file_path, file_uri};
 use recant_syntax::contracts::{self, Contracted};
 use recant_syntax::diag::{Code, Diagnostic};
+use recant_syntax::grammar::KW_EDITION;
 use recant_syntax::lexer::{Kind, Token, lex};
 use recant_syntax::span::Span;
 use std::collections::{BTreeMap, HashMap};
@@ -41,7 +42,15 @@ pub(crate) struct Buffer {
 impl Source {
     fn new(uri: String, text: String) -> Self {
         let tokens = lex(&text).tokens;
-        let imports = tokens
+        let rest = match tokens.as_slice() {
+            [first, second, tail @ ..]
+                if first.matches_terminal(KW_EDITION) && second.kind == Kind::String =>
+            {
+                tail
+            }
+            other => other,
+        };
+        let imports = rest
             .as_chunks::<2>()
             .0
             .iter()

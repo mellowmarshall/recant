@@ -235,7 +235,7 @@ fn check_names_the_cost_passes_when_a_budget_is_stated() {
         .to_string();
     let r = recant_tools(&["check", &f, "--prove", "--json"], &no_tools());
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    let laws = "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L4\",\"L5\",";
+    let laws = "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L4\",\"L5\",\"L6\",\"L7\",\"L8\",\"L10\",\"L12\"]";
     assert!(r.out.contains(laws), "{}", r.out);
     assert!(r.out.contains("\"diagnostics\":[],"), "{}", r.out);
     // the same program with no budget: no cost pass

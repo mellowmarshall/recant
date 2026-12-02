@@ -88,8 +88,9 @@ fn a_program_with_diagnostics_is_not_proved_or_costed() {
         r.out
     );
     assert!(
-        r.out
-            .contains("\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L6\",\"L7\",\"L8\",\"L10\"]")
+        r.out.contains(
+            "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L6\",\"L7\",\"L8\",\"L10\",\"L12\"]"
+        )
     );
 }
 
@@ -115,7 +116,7 @@ fn prove_without_z3_fails_and_names_why() {
     assert_eq!(h.code, Exit::Diagnostics);
     assert!(
         h.out
-            .ends_with(": FAILED (laws checked: L1, L2, L3, L6, L7, L8, L10)\n"),
+            .ends_with(": FAILED (laws checked: L1, L2, L3, L6, L7, L8, L10, L12)\n"),
         "{}",
         h.out
     );
@@ -136,7 +137,7 @@ fn budgets_pass_a_real_budget_and_refuse_a_tight_one() {
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     assert!(r.out.starts_with("{\"ok\":true,"), "{}", r.out);
     assert!(r.out.contains(
-        "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L4\",\"L5\",\"L6\",\"L7\",\"L8\",\"L10\"]"
+        "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L4\",\"L5\",\"L6\",\"L7\",\"L8\",\"L10\",\"L12\"]"
     ));
     assert!(
         r.out

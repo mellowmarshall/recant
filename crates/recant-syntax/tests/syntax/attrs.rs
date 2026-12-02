@@ -2,10 +2,11 @@
 //! `scoped/signed.rc`, which puts its `main` under it: the reader names the
 //! procedure at its name, erases the attribute (the program, its print and
 //! its core terms are those of the source without it), keeps the
-//! procedure's span from `procedure`; any other attribute, a malformed one
-//! and one after the header are syntax errors at the exact place.
+//! procedure's span from `procedure`; any other attribute (naming the two
+//! the reader knows, `budget_attrs` tests the other), a malformed one and
+//! one after the header are syntax errors at the exact place.
 
-use recant_syntax::attrs::DENY_LOSS;
+use recant_syntax::attrs::{BUDGET_FORM, DENY_LOSS};
 use recant_syntax::contracts;
 use recant_syntax::diag::Code;
 use recant_syntax::lower::lower;
@@ -87,7 +88,8 @@ fn another_attribute_is_a_syntax_error_at_the_attribute() {
         let inner = &other[2..other.len() - 1];
         assert!(d.message.contains(&format!("`#[{inner}]`")), "{d:?}");
         assert!(d.message.contains(DENY_LOSS), "{d:?}");
-        assert_eq!(d.expected, [DENY_LOSS]);
+        assert!(d.message.contains(BUDGET_FORM), "{d:?}");
+        assert_eq!(d.expected, [DENY_LOSS, BUDGET_FORM]);
     }
 }
 

@@ -4,8 +4,10 @@
 //! - `recant-energy-lock LOCK [--check]`: write LOCK (`energy.lock`) from
 //!   the programs' R-MIR (recant_cli::energy_programs), and refuse every
 //!   entry point over its budget (`config/energy.budgets`,
-//!   recant_cli::energy_budget). With `--check`, write nothing and fail if
-//!   LOCK is stale. scripts/generate/all.sh runs it so.
+//!   recant_cli::energy_budget, and each native program's own
+//!   `#[budget(...)]` limits, recant_cli::source_budget). With `--check`,
+//!   write nothing and fail if LOCK is stale. scripts/generate/all.sh runs
+//!   it so.
 //! - `recant-energy-lock ratchet [--base REF] [--pr-body FILE]`: the
 //!   ratchet (recant_cli::energy_lock): the raises from the lock of the
 //!   base (REF, default `$PLAYBOOK_BASE`, from where the branch left it)
@@ -17,6 +19,7 @@
 use recant_cli::energy_budget::{self, check};
 use recant_cli::energy_lock::{self, PATH, judge, raises};
 use recant_cli::energy_programs::{all, lock, under_contract};
+use recant_cli::source_budget;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -38,7 +41,9 @@ fn generate(out: &str, check_only: bool) -> Result<bool, String> {
         }
     }
     for c in &programs {
-        for n in check(c, &budgets)? {
+        let mut bs = budgets.clone();
+        bs.extend(source_budget::read(&c.id, c));
+        for n in check(c, &bs)? {
             eprintln!("{}", n.human());
             ok = false;
         }

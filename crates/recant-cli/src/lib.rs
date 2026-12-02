@@ -73,6 +73,7 @@ pub mod scorecard_opt;
 mod scorecard_opt_md;
 mod scorecard_spec;
 pub mod scorecard_types;
+pub mod source_budget;
 pub mod stages;
 pub mod test_runner;
 mod test_runner_json;

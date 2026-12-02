@@ -369,7 +369,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::Energy,
         2,
         "unbounded",
-        "a procedure has no worst case: a loop with no proven bound, a cycle of calls, a worst case past 2^64 - 1 events, or a call of such a procedure; a note, but an error for an entry point with a budget (config/energy.budgets), which cannot be shown within it",
+        "a procedure has no worst case: a loop with no proven bound, a cycle of calls, a worst case past 2^64 - 1 events, or a call of such a procedure; a note, but an error for an entry point with a budget (config/energy.budgets or the procedure's `#[budget(...)]`), which cannot be shown within it",
         "",
     ),
     row(
@@ -377,7 +377,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::Energy,
         3,
         "over-budget",
-        "an entry point's worst case is over its budget in config/energy.budgets: the statement or call that takes the count over, with the count, the budget and the worst case; the program does not build",
+        "an entry point's worst case is over its budget in config/energy.budgets or its `#[budget(CLASS <= N, ...)]`: the statement or call that takes the count over, with the count, the budget and the worst case; the program does not build",
         "",
     ),
     row(

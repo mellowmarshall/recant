@@ -151,7 +151,9 @@ delocal i = n
 
 ## Attributes
 
-A procedure may be put under `#[deny(thermodynamic_loss)]` (#52, #1015), written before its `procedure`:
+The reader knows two attributes, each written on a line before a procedure's `procedure`: `#[deny(thermodynamic_loss)]` and `#[budget(CLASS <= N, ...)]`. A procedure may carry both, and more than one of each.
+
+A procedure may be put under `#[deny(thermodynamic_loss)]` (#52, #1015):
 
 ```
 #[deny(thermodynamic_loss)]
@@ -160,8 +162,21 @@ procedure main
 ```
 
 - **Meaning.** The procedure must not lose energy against CMOS: `recant analyze` and `recant check` refuse a measured run in which it is Tier B at PISA-T, its highest multiplier M over every eta, E_cell and D of the parameter set below 1 (`crates/recant-cli/src/analyze.rs`, the tier rule). Tier A and `depends` pass: a procedure that pays for some eta of the set is not refused. The refusal is `R-NRG-004` thermodynamic-loss; it names the procedure, its M range, its breakeven eta* band, the parameter set, and the source lines of its erasures and of its most costly steps (`crates/recant-cli/src/analyze_deny.rs`). `recant check` judges each of the program's `// run:` lines (or the all-zero store when it has none) under the default set or `--params`; `recant analyze` judges its one run, and `--deny-thermodynamic-loss` puts every procedure under the attribute, a lifted function's too.
-- **Names.** `deny` and `thermodynamic_loss` are not keywords. Any other attribute is `R-SYN-001`, with the one the reader knows.
-- **Erasure.** As a contract clause is, the attribute is read and then erased: the core terms, R-MIR, PISA-T, energy counts and run lines are those of the program written without it, and the printer writes it without it. `recant_syntax::contracts::parse` names the procedures under it (`Contracted::denied`). `examples/scoped/signed.rc` puts its `main` under it.
+- **Names.** `deny`, `thermodynamic_loss`, `budget` and the class names are not keywords. Any other attribute is `R-SYN-001`, naming the two the reader knows.
+
+A procedure may state an energy budget, `#[budget(CLASS <= N, ...)]` (#1104, Law L5):
+
+```
+const MAX_DATA = 12
+
+#[budget(erased_bits <= 0)]
+#[budget(data <= MAX_DATA, control <= 1)]
+procedure qr(a, b, c, d)
+  a += b; d ^= a
+```
+
+- **Meaning.** Each `CLASS <= N` limits one class of the procedure's static worst-case event counts (`recant cost`, `crates/recant-mir/src/cost.rs`): `data`, `erased_bits`, `fanouts`, `parks`, `memory` or `control`. `N` is a number or a declared `const` (else `R-WF-017`); an unknown class is `R-SYN-001`, naming the six. The limits of every `#[budget(...)]` on one procedure all hold. The check needs no run: `recant check`, `recant cost`, `recant build` and `recant harness` refuse a budgeted procedure with no static worst case (a loop with no proven bound, recursion: `R-NRG-002` unbounded) and one whose worst case is over a limit (`R-NRG-003` over-budget, at the statement that takes the count over). A parameterized procedure's budget holds at every call site: each specialization (`qr__a0_b0_c0_d0`, ...) is judged (`crates/recant-cli/src/source_budget.rs`). An imported procedure keeps its budget, reported at the `import`. The budgets add to those of `config/energy.budgets`, which stay the owner's.
+- **Erasure.** As a contract clause is, each attribute is read and then erased: the core terms, R-MIR, PISA-T, energy counts and run lines are those of the program written without it, and the printer writes it without it. `recant_syntax::contracts::parse` names the procedures under `deny` (`Contracted::denied`) and the resolved limits of each budget (`Contracted::budgets`). `examples/scoped/signed.rc` puts its `main` under `deny`; `examples/scoped/chacha_qr_proc.rc`, `ekf_1d_q16.rc` and `with_feistel.rc` state budgets.
 
 ## Secrets
 

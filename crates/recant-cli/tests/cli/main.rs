@@ -52,6 +52,7 @@ mod scorecard;
 mod secret;
 mod ship_select;
 mod signed;
+mod source_budgets;
 mod stdlib;
 mod support;
 mod test_runner;

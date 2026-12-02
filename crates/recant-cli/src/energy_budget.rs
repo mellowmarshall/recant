@@ -104,10 +104,11 @@ pub fn read(path: &str, required: bool) -> Result<Vec<Budget>, String> {
 /// The refusals of `c` under `budgets`: for each of its entry points
 /// with a budget, an R-NRG-002 error when it has no worst case, and an
 /// R-NRG-003 error per class over its limit, at the statement that takes
-/// the count over on the run with the most of them. A budget naming a
-/// procedure `c` does not have is an `Err`.
+/// the count over on the run with the most of them (one R-NRG-002 per
+/// procedure, however many budgets it has). A budget naming a procedure
+/// `c` does not have is an `Err`.
 pub fn check(c: &Costed, budgets: &[Budget]) -> Result<Vec<Note>, String> {
-    let mut out = Vec::new();
+    let mut out: Vec<Note> = Vec::new();
     for b in budgets.iter().filter(|b| b.program == c.id) {
         let Some((p, _)) = c.procs().find(|(_, n)| *n == b.proc) else {
             return Err(format!(
@@ -117,6 +118,13 @@ pub fn check(c: &Costed, budgets: &[Budget]) -> Result<Vec<Note>, String> {
         };
         let worst = match c.costs.of(p) {
             Ok(w) => *w,
+            Err(_)
+                if out
+                    .iter()
+                    .any(|n| n.code == Code::Unbounded && n.proc == b.proc) =>
+            {
+                continue;
+            }
             Err(u) => {
                 let msg = format!(
                     "`{}` has a budget ({}:{}) and no worst case: {}: {}",

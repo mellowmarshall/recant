@@ -21,6 +21,7 @@ use recant_mir::cost::{CLASSES, Events, ProcId, statements};
 use recant_mir::interp::Site;
 use recant_syntax::diag::Code;
 use recant_syntax::render::string;
+use recant_syntax::span::Span;
 
 /// One diagnostic of the family.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +44,9 @@ pub struct Note {
     pub message: String,
     /// The events it is about.
     pub events: Option<Events>,
+    /// The statement's source span, for a native program (not in the
+    /// JSON object: `line` and `text` say where it is).
+    pub span: Option<Span>,
 }
 
 /// The R-MIR place of `site`.
@@ -78,6 +82,7 @@ impl Note {
             text: line.map_or(String::new(), |n| c.text(n).to_string()),
             message,
             events: None,
+            span: (c.source.as_ref()).and_then(|(_, m)| m.at(p, at).map(|s| s.span)),
         }
     }
 

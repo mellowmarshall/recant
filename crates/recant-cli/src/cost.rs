@@ -2,7 +2,8 @@
 //! counts, inferred from the R-MIR with no run (`recant_mir::cost` states
 //! the classes and the inference), each statement's events as R-NRG-001
 //! notes (the blame, [`crate::energy_notes`] states the JSON object), and
-//! the entry-point budgets' refusals ([`crate::energy_budget`]).
+//! the entry-point budgets' refusals ([`crate::energy_budget`]), with the
+//! program's own `#[budget(...)]` limits ([`crate::source_budget`]).
 //!
 //! **Attojoules only here, in the report.** Each worst case is priced by
 //! the recant-energy parameter set (`--params`, default the stage-2 set)
@@ -116,10 +117,23 @@ pub fn refused(c: &Costed, budgets: &[Budget]) -> Result<Vec<Note>, Exit> {
     energy_budget::check(c, budgets).map_err(|e| fail(Exit::Usage, e))
 }
 
+/// The budgets of `c`, the program `file`: [`budgets`], then its
+/// in-source ones ([`crate::source_budget::read`]).
+pub fn with_source(
+    file: &str,
+    c: &Costed,
+    path: Option<&str>,
+    root: Option<&Path>,
+) -> Result<Vec<Budget>, Exit> {
+    let mut bs = budgets(path, root)?;
+    bs.extend(crate::source_budget::read(file, c));
+    Ok(bs)
+}
+
 /// `recant build`'s budget gate for the native program `file`.
 pub fn gate(file: &str, budgets_file: Option<&str>) -> Result<(), Exit> {
     let (c, root) = costed(file, None)?;
-    let bs = budgets(budgets_file, root.as_deref())?;
+    let bs = with_source(file, &c, budgets_file, root.as_deref())?;
     let notes = refused(&c, &bs)?;
     for n in &notes {
         warn!("{}", n.human());
@@ -139,7 +153,7 @@ pub fn command(
     params: &Params,
 ) -> Result<Exit, Exit> {
     let (c, root) = costed(file, lift)?;
-    let refusals = refused(&c, &budgets(budgets_file, root.as_deref())?)?;
+    let refusals = refused(&c, &with_source(file, &c, budgets_file, root.as_deref())?)?;
     let mut rows = Vec::new();
     let mut set_label = String::new();
     for (p, name) in c.procs() {

@@ -17,7 +17,7 @@
 // run: [1, 2, 3, 4, 0x11111111, 0x01020304, 0x9b8d6f43, 0x01234567, 0] -> [1, 2, 3, 4, 0xea2a92f4, 0xcb1cf8ce, 0x4581472e, 0x5881c4bb, 0x70001003]
 
 a0 b0 c0 d0 a1 b1 c1 d1 out
-
+#[budget(erased_bits <= 0, data <= 12, control <= 1)]
 procedure qr(a, b, c, d)
   ensures a - ((b >> 7 | b << 25) ^ c) == old(a) + old(b)
   ensures (d >> 8 | d << 24) ^ a
@@ -28,7 +28,7 @@ procedure qr(a, b, c, d)
   c += d; b ^= c; b rotl= 12;
   a += b; d ^= a; d rotl= 8;
   c += d; b ^= c; b rotl= 7
-
+#[budget(erased_bits <= 0, data <= 37, memory <= 0)]
 procedure main
   call qr(a0, b0, c0, d0);
   out ^= a0;

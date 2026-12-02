@@ -12,6 +12,14 @@
 //! refusal is one more diagnostic (`R-NRG-004`), so a program whose
 //! governed procedures pass prints what it would without the attribute.
 //!
+//! A clean program with a `#[budget(CLASS <= N, ...)]` procedure is judged
+//! by its static worst case, with no run ([`crate::source_budget`]): each
+//! procedure with no worst case is one more diagnostic (`R-NRG-002`) and
+//! each class over its limit one more (`R-NRG-003`, at the statement that
+//! takes it over); with a gate flag, `laws_checked` then names
+//! `recant_mir::cost` and `recant_cli::energy_budget`. The `budgets`
+//! object below is the budget file's alone.
+//!
 //! **The JSON form** (`--json` with `--prove` or `--budgets`): `{"ok",
 //! "file", "laws_checked": [ID, ...], "diagnostics": [DIAGNOSTIC, ...],
 //! "proofs": null | {"solver", "error", "contract_count", "results":
@@ -30,6 +38,7 @@ use crate::cost::{self, counts, priced};
 use crate::energy_notes::{Note, words};
 use crate::exit::Exit;
 use crate::profile_energy;
+use crate::source_budget;
 use crate::stages;
 use recant_energy::Range;
 use recant_mir::cost::{CLASSES, Events};
@@ -46,6 +55,8 @@ pub(crate) struct Entry {
     pub(crate) worst: Option<Events>,
     aj: Option<Range>,
     pub(crate) ok: bool,
+    /// From the program's own `#[budget(...)]`, not the budget file.
+    pub(crate) source: bool,
 }
 
 /// The budget verdict of a program.
@@ -77,6 +88,11 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
         let set = c.params.as_deref();
         ds.extend(analyze_deny::diagnostics(&c.file, &src, &denied, set)?);
     }
+    let (own, budgeted_in_source) = match clean {
+        true => source_budget::diagnostics(&c.file, &src)?,
+        false => (Vec::new(), false),
+    };
+    ds.extend(own);
     let gate = c.prove || c.budgets.is_some();
     if c.json && !gate {
         stages::say(&format!("{}\n", json_all(&ds, &src)))?;
@@ -95,7 +111,7 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
         false => None,
     };
     let budgets = match (&c.budgets, clean) {
-        (Some(f), true) => Some(budgeted(&c.file, f, c.params.as_deref())?),
+        (Some(f), true) => Some(budgeted(&c.file, f, c.params.as_deref(), false)?),
         _ => None,
     };
     let ok = ds.is_empty()
@@ -108,7 +124,7 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     if proofs.is_some() {
         passes.push(BY_SPEC);
     }
-    if budgets.is_some() {
+    if budgets.is_some() || budgeted_in_source {
         passes.extend([BY_COST, BY_BUDGET]);
     }
     let laws = checked_by(&passes);
@@ -133,15 +149,25 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
 }
 
 /// The budget verdict of the native program `file` under the budget file
-/// `budgets` (`recant cost`'s inference and refusals).
-pub(crate) fn budgeted(file: &str, budgets: &str, params: Option<&str>) -> Result<Budgets, Exit> {
+/// `budgets` (`recant cost`'s inference and refusals), and with
+/// `in_source` its own `#[budget(...)]` limits too.
+pub(crate) fn budgeted(
+    file: &str,
+    budgets: &str,
+    params: Option<&str>,
+    in_source: bool,
+) -> Result<Budgets, Exit> {
     let (params, _) = profile_energy::params(&EnergyOpts {
         params: params.map(String::from),
         cmos_ops: None,
         cmos_rv32: None,
     })?;
     let (c, root) = cost::costed(file, None)?;
-    let bs = cost::budgets(Some(budgets), root.as_deref())?;
+    let mut bs = cost::budgets(Some(budgets), root.as_deref())?;
+    let from_file = bs.len();
+    if in_source {
+        bs.extend(source_budget::read(file, &c));
+    }
     let refusals = cost::refused(&c, &bs)?;
     let mut out = Budgets {
         file: budgets.to_string(),
@@ -150,7 +176,7 @@ pub(crate) fn budgeted(file: &str, budgets: &str, params: Option<&str>) -> Resul
         entries: Vec::new(),
         refusals,
     };
-    for b in bs.iter().filter(|b| b.program == c.id) {
+    for (i, b) in bs.iter().enumerate().filter(|(_, b)| b.program == c.id) {
         let Some((p, _)) = c.procs().find(|(_, n)| *n == b.proc) else {
             continue;
         };
@@ -170,9 +196,10 @@ pub(crate) fn budgeted(file: &str, budgets: &str, params: Option<&str>) -> Resul
             worst,
             aj,
             ok,
+            source: i >= from_file,
         });
     }
-    if out.entries.is_empty() {
+    if out.entries.iter().all(|e| e.source) {
         warn!(
             "recant: {budgets}: no budget names `{}`: no entry point is checked",
             c.id

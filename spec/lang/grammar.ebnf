@@ -34,7 +34,11 @@
      It also means that "rotl==" is "rotl=" then "=" (no token), so a
      variable named rotl needs a space before "==".
      A number that runs straight into a letter, a digit or "_" ("12ab",
-     "0x", "0xfg") is a bad literal, not two tokens.
+     "0x", "0xfg", "0b102", "12_", "1__0") is a bad literal, not two
+     tokens. The lexer takes the longest terminal whatever the order of
+     the alternatives, so "<=$" is never read as "<=" then "$", "!=" never
+     as "!" then "=", "&&" never as "&" then "&" and "-=" never as "-"
+     then "=".
 *)
 
 (* ---------------------------------------------------------------- *)
@@ -60,7 +64,12 @@ declaration = const declaration
             | array declaration
             | variable declaration ;
 
-const declaration = "const", identifier, assign, const word ;
+(* const NAME = e: e is a constant expression, folded to one 32-bit
+   word when the program is read with the modular semantics of core.bend
+   (README.md, Derived forms). It reads numbers, earlier const words and
+   every operator; any other name, a struct field, old(x), m[e] or a[e] is
+   R-WF-017 invalid-const. *)
+const declaration = "const", identifier, assign, expression ;
 
 const word = number | identifier ;
 
@@ -138,6 +147,7 @@ statement = skip statement
           | park statement
           | wake statement
           | burn statement
+          | assert statement
           | if statement
           | call statement
           | uncall statement
@@ -212,6 +222,11 @@ wake zero = "wakez" ;
    BURN). Its inverse stops with SHorizon and has no surface form. *)
 burn statement = "burn", place ;
 
+(* assert e: the symmetric assertion, a derived form: if 1 then skip else
+   skip fi e. Forward and backward the run stops with SAssert when e is
+   0 (README.md, Derived forms). *)
+assert statement = "assert", expression ;
+
 (* if c then t [else f] fi [d]: core SIf{c, t, f, d}; omitted else defaults
    to skip; omitted fi assertion reuses c when neither branch modifies any
    variable read by c (R-WF-026 if-condition-write otherwise). *)
@@ -226,9 +241,10 @@ uncall statement = "uncall", identifier, [ argument list ] ;
 
 argument list = left parenthesis, place, { comma, place }, right parenthesis ;
 
-(* from a do b loop r until c: core SLoop{a, b, r, c} *)
+(* from a do b [loop r] until c: core SLoop{a, b, r, c}; an omitted loop
+   part is loop skip *)
 loop statement = "from", expression, "do", statements,
-                 "loop", statements, "until", expression ;
+                 [ "loop", statements ], "until", expression ;
 
 (* local x = e do b delocal x = d: a scoped ancilla, a derived form
    (README.md, Derived forms). x is a new store word, zero on entry and
@@ -252,17 +268,37 @@ for statement = "for", identifier, assign, const word, "to", const word, "do",
 (* Expressions (core Exp), loosest binding first                     *)
 (* ---------------------------------------------------------------- *)
 
-(* A comparison does not chain: "a == b == c" is a syntax error. "<" is
-   unsigned. A "$" after a comparison makes it signed (two's complement), a
-   derived form: a <$ b is (a ^ 0x80000000) < (b ^ 0x80000000), a >$ b is
-   b <$ a, a <=$ b is !(b <$ a) and a >=$ b is !(a <$ b). *)
-expression = bit or, [ comparison operator, bit or ] ;
+(* a || b and a && b are pure logical connectives, derived forms with no
+   control flow (both operands are always evaluated): a || b is
+   !(!a & !b) and a && b is !(!a | !b), each exactly 0 or 1 for any
+   words (a & b and a | b when both operands are already 0 or 1). *)
+expression = conjunction, { logical or, conjunction } ;
 
-comparison operator = equal | less | signed less | signed less equal
+logical or = "||" ;
+
+conjunction = comparison, { logical and, comparison } ;
+
+logical and = "&&" ;
+
+(* A comparison does not chain: "a == b == c" is a syntax error. "==" and
+   "<" are core; the others are derived forms. "<" is unsigned: a != b is
+   !(a == b), a > b is b < a, a <= b is !(b < a) and a >= b is !(a < b). A
+   "$" after a comparison makes it signed (two's complement): a <$ b is
+   (a ^ 0x80000000) < (b ^ 0x80000000), a >$ b is b <$ a, a <=$ b is
+   !(b <$ a) and a >=$ b is !(a <$ b). *)
+comparison = bit or, [ comparison operator, bit or ] ;
+
+comparison operator = equal | not equal | less | less equal
+                    | greater | greater equal
+                    | signed less | signed less equal
                     | signed greater | signed greater equal ;
 
 equal = "==" ;
+not equal = "!=" ;
 less = "<" ;
+less equal = "<=" ;
+greater = ">" ;
+greater equal = ">=" ;
 signed less = "<$" ;
 signed less equal = "<=$" ;
 signed greater = ">$" ;
@@ -305,7 +341,10 @@ times = "*" ;
 unary = prefix operator, unary
       | primary ;
 
-prefix operator = not | complement ;
+(* -e: the two's-complement negation, a derived form: 0 - e (a literal
+   e folds to its negation). It shares the terminal of the binary minus;
+   a prefix stands where an operand starts, a binary operator after one. *)
+prefix operator = not | complement | minus ;
 
 not = "!" ;
 
@@ -358,12 +397,19 @@ string literal = '"', { string char }, '"' ;
 
 string char = ? any character except a line end ? - '"' ;
 
-(* A number is a 32-bit word: its value must be below 2^32. *)
-number = hex literal | decimal literal ;
+(* A number is a 32-bit word: its value must be below 2^32. A "_" is a
+   digit separator: it stands only between two digits of the literal, one
+   at a time ("1_000_000", "0xDEAD_BEEF", "0b1010_0101"; not "1__0", "12_",
+   "0x_1" or "0b_1"), and has no value. *)
+number = hex literal | binary literal | decimal literal ;
 
-hex literal = "0", ( "x" | "X" ), hex digit, { hex digit } ;
+hex literal = "0", ( "x" | "X" ), hex digit, { [ "_" ], hex digit } ;
 
-decimal literal = digit, { digit } ;
+binary literal = "0", ( "b" | "B" ), binary digit, { [ "_" ], binary digit } ;
+
+decimal literal = digit, { [ "_" ], digit } ;
+
+binary digit = "0" | "1" ;
 
 hex digit = digit
           | "a" | "b" | "c" | "d" | "e" | "f"

@@ -1,0 +1,93 @@
+// Reversible telemetry frame header codec (#1054): systems-grade derived
+// expressions, binary and `_`-separated literals, compile-time `const`
+// expressions, `assert` and a `from ... until` without `loop`.
+//
+// A header packs four fields into one 32-bit word, most significant first:
+// ver (3 bits), kind (5 bits), seq (8 bits) and len (16 bits, payload
+// bytes). Every field width, shift and mask is a `const` expression.
+//
+// - `encode(f, x)` packs `f` into the zero word `x`; it asserts that every
+//   field fits its width, so a field out of range stops with `SAssert`,
+//   forward and backward. `decode(f, x)` splits `x` into the zero fields
+//   of `f` and clears `x` by `uncall encode`: the decoder is the encoder's
+//   inverse. Both contracts are proved by Z3 (`recant check --prove`).
+// - `main` encodes `h` into `w`, writes the frame check word `fcs` so that
+//   `w + fcs + SYNC == 0` (mod 2^32, by unary `-`), sets `ok` when the
+//   header is acceptable (a data frame of this version with 1 to MAX_LEN
+//   bytes, or an empty ping), counts the payload words `words` (at least
+//   one, by a `from ... until` without `loop`), and decodes the received
+//   word `rx` into `r`.
+//
+// Store: h.ver, h.kind, h.seq, h.len, r.ver, r.kind, r.seq, r.len, w, rx,
+// fcs, ok, words.
+//
+// run: [5, 3, 0x2A, 10, 0, 0, 0, 0, 0, 0xA1FF05DC, 0, 0, 0] -> [5, 3, 42, 10, 5, 1, 255, 1500, 2737438730, 0, 2616698268, 1, 3] with budget 2
+// run: [5, 1, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [5, 1, 7, 0, 0, 0, 0, 0, 2701590528, 0, 2652546470, 1, 1]
+// run: [5, 3, 0, 1501, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [5, 3, 0, 1501, 0, 0, 0, 0, 2734687709, 0, 2619449289, 0, 376] with budget 375
+// run: [4, 3, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [4, 3, 0, 4, 0, 0, 0, 0, 2197815300, 0, 3156321698, 0, 1]
+// run: [5, 3, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SFuel with budget 1
+// run: [8, 3, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SAssert
+// run: [5, 3, 0, 0x10000, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SAssert
+// run: [5, 3, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 7] -> stop SAssert
+
+const VER_BITS = 0b11
+const KIND_BITS = 5
+const SEQ_BITS = 8
+const LEN_BITS = 32 - VER_BITS - KIND_BITS - SEQ_BITS
+const LEN_MASK = (1 << LEN_BITS) - 1
+const SEQ_MASK = (1 << SEQ_BITS) - 1
+const KIND_MASK = (1 << KIND_BITS) - 1
+const VER_MASK = (1 << VER_BITS) - 1
+const SEQ_SHIFT = LEN_BITS
+const KIND_SHIFT = SEQ_SHIFT + SEQ_BITS
+const VER_SHIFT = KIND_SHIFT + KIND_BITS
+const VERSION = 0b101
+const KIND_PING = 0b0_0001
+const MAX_LEN = 1_500
+const SYNC = 0xC0DE_5A5A
+const WORD_SHIFT = 2
+
+struct Header { ver, kind, seq, len }
+
+struct Header h
+struct Header r
+w
+rx
+fcs
+ok
+words
+
+procedure encode(struct Header f, x)
+  requires x == 0
+  requires f.ver <= VER_MASK && f.kind <= KIND_MASK
+  requires f.seq <= SEQ_MASK && f.len <= LEN_MASK
+  ensures x == (f.ver << VER_SHIFT | f.kind << KIND_SHIFT | f.seq << SEQ_SHIFT | f.len)
+  ensures x >> VER_SHIFT == f.ver && (x >> SEQ_SHIFT & SEQ_MASK) == f.seq
+  ensures (x & LEN_MASK) == f.len && (x != 0 || f.len == 0)
+  assert f.ver <= VER_MASK && f.kind <= KIND_MASK;
+  assert f.seq <= SEQ_MASK && f.len <= LEN_MASK;
+  x ^= f.ver << VER_SHIFT;
+  x ^= f.kind << KIND_SHIFT;
+  x ^= f.seq << SEQ_SHIFT;
+  x ^= f.len
+
+procedure decode(struct Header f, x)
+  requires f.ver == 0 && f.kind == 0 && f.seq == 0 && f.len == 0
+  ensures x == 0
+  ensures old(x) == (f.ver << VER_SHIFT | f.kind << KIND_SHIFT | f.seq << SEQ_SHIFT | f.len)
+  ensures f.ver <= VER_MASK && f.kind <= KIND_MASK && f.seq <= SEQ_MASK && f.len <= LEN_MASK
+  f.ver ^= x >> VER_SHIFT;
+  f.kind ^= x >> KIND_SHIFT & KIND_MASK;
+  f.seq ^= x >> SEQ_SHIFT & SEQ_MASK;
+  f.len ^= x & LEN_MASK;
+  uncall encode(f, x)
+
+procedure main
+  call encode(h, w);
+  fcs += -(w + SYNC);
+  assert w + fcs + SYNC == 0;
+  ok ^= h.ver == VERSION && (h.kind != KIND_PING && h.len > 0 && h.len <= MAX_LEN || h.kind == KIND_PING && h.len == 0);
+  from words == 0 do
+    words += 1
+  until words << WORD_SHIFT >= h.len;
+  call decode(r, rx)

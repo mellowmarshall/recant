@@ -46,8 +46,8 @@ fn three_mistakes_in_three_procedures() {
     );
     assert_eq!(
         human_all(&ds, &src),
-        "21:1: R-SYN-001 syntax: expected \"burn\", \"call\", \"for\", \"from\", \"if\", \"local\", \"park\", \"parkz\", \"skip\", \"uncall\", \"wake\", \"wakez\" or identifier, found `procedure`\n\
-         22:9: R-SYN-001 syntax: expected \"!\", \"(\", \"m\", \"old\", \"~\", identifier or number, found `+=`\n\
+        "21:1: R-SYN-001 syntax: expected \"assert\", \"burn\", \"call\", \"for\", \"from\", \"if\", \"local\", \"park\", \"parkz\", \"skip\", \"uncall\", \"wake\", \"wakez\" or identifier, found `procedure`\n\
+         22:9: R-SYN-001 syntax: expected \"!\", \"(\", \"-\", \"m\", \"old\", \"~\", identifier or number, found `+=`\n\
          28:3: R-SYN-001 syntax: expected identifier, found `loop`\n"
     );
 }
@@ -62,7 +62,7 @@ fn missing_fi_then_a_later_error() {
                 Code::Syntax,
                 At::Edit(0, 0, 3),
                 "x0",
-                "\"fi\" or \"|\", found `x0`",
+                "\"fi\", \"|\" or \"||\", found `x0`",
             ),
             want(
                 Code::Syntax,
@@ -339,7 +339,7 @@ fn too_deep_stops_reading() {
             want(Code::Syntax, At::Edit(0, 0, 9), ";", "found `;`"),
             want(
                 Code::TooDeep,
-                At::Edit(1, 0, 119),
+                At::Edit(1, 0, 99),
                 "(",
                 "1000 grammar productions",
             ),

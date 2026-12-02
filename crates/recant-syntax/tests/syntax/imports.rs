@@ -457,7 +457,9 @@ fn validates_imported_contracts_calls_header_errors_and_relative_paths() {
         ds[0]
             .message
             .contains("in imported file `lib/broken_hdr.rc`")
-            && ds[0].message.contains("expected identifier or number"),
+            && ds[0]
+                .message
+                .contains("identifier or number, found the end of input"),
         "{}",
         ds[0]
     );

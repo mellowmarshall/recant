@@ -2,8 +2,10 @@
 //! nested `struct`, and fixed-length `array` fields) as derived core forms
 //! (spec/lang/README.md, Derived forms; issue #1058).
 //!
-//! Top-level `const NAME = VALUE` definitions inline as core 32-bit literals
-//! without taking store words.
+//! Top-level `const NAME = e` definitions fold their constant expression
+//! ([`crate::const_expr`]) and inline as core 32-bit literals in
+//! expressions, `for` bounds, `array` sizes, shift amounts, and later
+//! `const` definitions without taking store words.
 //!
 //! Top-level `struct Type { ... }` definitions and `struct Type var`
 //! declarations recursively expand in declaration order into core scalar store
@@ -15,6 +17,7 @@
 
 use crate::arrays::{ArrayInfo, ArrayLayout};
 use crate::ast::Name;
+use crate::const_expr::ConstExpr;
 use crate::diag::{Code, Diagnostic};
 use crate::span::Span;
 use crate::structs_instance::instantiate_struct;
@@ -56,7 +59,7 @@ pub(crate) enum FieldDecl {
 
 /// A top-level declaration in source order.
 pub(crate) enum TopDecl {
-    Const { name: Name, value: ConstWord },
+    Const { name: Name, value: ConstExpr },
     StructDef { name: Name, fields: Vec<FieldDecl> },
     StructVar { type_name: Name, name: Name },
     Array { name: Name, size: ConstWord },
@@ -252,7 +255,7 @@ pub(crate) fn build_decls(
     for decl in decls {
         match decl {
             TopDecl::Const { name, value } => {
-                let resolved = resolve_const(value, &layout.consts, &layout.bad_consts, errors);
+                let resolved = value.eval(&layout.consts, &layout.bad_consts, errors);
                 if let Some(what) = existing_kind(&name.text, &layout, &arrays) {
                     let msg = if what == "const" {
                         format!("const `{}` is declared twice", name.text)

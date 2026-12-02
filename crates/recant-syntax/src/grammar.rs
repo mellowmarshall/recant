@@ -126,6 +126,8 @@ pub enum Rule {
     WakeZero,
     /// `burn statement`
     BurnStatement,
+    /// `assert statement`
+    AssertStatement,
     /// `if statement`
     IfStatement,
     /// `call statement`
@@ -144,12 +146,28 @@ pub enum Rule {
     ForStatement,
     /// `expression`
     Expression,
+    /// `logical or`
+    LogicalOr,
+    /// `conjunction`
+    Conjunction,
+    /// `logical and`
+    LogicalAnd,
+    /// `comparison`
+    Comparison,
     /// `comparison operator`
     ComparisonOperator,
     /// `equal`
     Equal,
+    /// `not equal`
+    NotEqual,
     /// `less`
     Less,
+    /// `less equal`
+    LessEqual,
+    /// `greater`
+    Greater,
+    /// `greater equal`
+    GreaterEqual,
     /// `signed less`
     SignedLess,
     /// `signed less equal`
@@ -230,8 +248,12 @@ pub enum Rule {
     Number,
     /// `hex literal`
     HexLiteral,
+    /// `binary literal`
+    BinaryLiteral,
     /// `decimal literal`
     DecimalLiteral,
+    /// `binary digit`
+    BinaryDigit,
     /// `hex digit`
     HexDigit,
     /// `digit`
@@ -242,7 +264,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 115] = [
+    pub const ALL: [Rule; 126] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::ImportDeclaration,
@@ -302,6 +324,7 @@ impl Rule {
         Rule::Wake,
         Rule::WakeZero,
         Rule::BurnStatement,
+        Rule::AssertStatement,
         Rule::IfStatement,
         Rule::CallStatement,
         Rule::UncallStatement,
@@ -311,9 +334,17 @@ impl Rule {
         Rule::Assign,
         Rule::ForStatement,
         Rule::Expression,
+        Rule::LogicalOr,
+        Rule::Conjunction,
+        Rule::LogicalAnd,
+        Rule::Comparison,
         Rule::ComparisonOperator,
         Rule::Equal,
+        Rule::NotEqual,
         Rule::Less,
+        Rule::LessEqual,
+        Rule::Greater,
+        Rule::GreaterEqual,
         Rule::SignedLess,
         Rule::SignedLessEqual,
         Rule::SignedGreater,
@@ -354,7 +385,9 @@ impl Rule {
         Rule::StringChar,
         Rule::Number,
         Rule::HexLiteral,
+        Rule::BinaryLiteral,
         Rule::DecimalLiteral,
+        Rule::BinaryDigit,
         Rule::HexDigit,
         Rule::Digit,
         Rule::Letter,
@@ -422,6 +455,7 @@ impl Rule {
             Rule::Wake => "wake",
             Rule::WakeZero => "wake zero",
             Rule::BurnStatement => "burn statement",
+            Rule::AssertStatement => "assert statement",
             Rule::IfStatement => "if statement",
             Rule::CallStatement => "call statement",
             Rule::UncallStatement => "uncall statement",
@@ -431,9 +465,17 @@ impl Rule {
             Rule::Assign => "assign",
             Rule::ForStatement => "for statement",
             Rule::Expression => "expression",
+            Rule::LogicalOr => "logical or",
+            Rule::Conjunction => "conjunction",
+            Rule::LogicalAnd => "logical and",
+            Rule::Comparison => "comparison",
             Rule::ComparisonOperator => "comparison operator",
             Rule::Equal => "equal",
+            Rule::NotEqual => "not equal",
             Rule::Less => "less",
+            Rule::LessEqual => "less equal",
+            Rule::Greater => "greater",
+            Rule::GreaterEqual => "greater equal",
             Rule::SignedLess => "signed less",
             Rule::SignedLessEqual => "signed less equal",
             Rule::SignedGreater => "signed greater",
@@ -474,7 +516,9 @@ impl Rule {
             Rule::StringChar => "string char",
             Rule::Number => "number",
             Rule::HexLiteral => "hex literal",
+            Rule::BinaryLiteral => "binary literal",
             Rule::DecimalLiteral => "decimal literal",
+            Rule::BinaryDigit => "binary digit",
             Rule::HexDigit => "hex digit",
             Rule::Digit => "digit",
             Rule::Letter => "letter",
@@ -543,6 +587,7 @@ impl Rule {
             Rule::Wake => &BODY_WAKE,
             Rule::WakeZero => &BODY_WAKE_ZERO,
             Rule::BurnStatement => &BODY_BURN_STATEMENT,
+            Rule::AssertStatement => &BODY_ASSERT_STATEMENT,
             Rule::IfStatement => &BODY_IF_STATEMENT,
             Rule::CallStatement => &BODY_CALL_STATEMENT,
             Rule::UncallStatement => &BODY_UNCALL_STATEMENT,
@@ -552,9 +597,17 @@ impl Rule {
             Rule::Assign => &BODY_ASSIGN,
             Rule::ForStatement => &BODY_FOR_STATEMENT,
             Rule::Expression => &BODY_EXPRESSION,
+            Rule::LogicalOr => &BODY_LOGICAL_OR,
+            Rule::Conjunction => &BODY_CONJUNCTION,
+            Rule::LogicalAnd => &BODY_LOGICAL_AND,
+            Rule::Comparison => &BODY_COMPARISON,
             Rule::ComparisonOperator => &BODY_COMPARISON_OPERATOR,
             Rule::Equal => &BODY_EQUAL,
+            Rule::NotEqual => &BODY_NOT_EQUAL,
             Rule::Less => &BODY_LESS,
+            Rule::LessEqual => &BODY_LESS_EQUAL,
+            Rule::Greater => &BODY_GREATER,
+            Rule::GreaterEqual => &BODY_GREATER_EQUAL,
             Rule::SignedLess => &BODY_SIGNED_LESS,
             Rule::SignedLessEqual => &BODY_SIGNED_LESS_EQUAL,
             Rule::SignedGreater => &BODY_SIGNED_GREATER,
@@ -595,7 +648,9 @@ impl Rule {
             Rule::StringChar => &BODY_STRING_CHAR,
             Rule::Number => &BODY_NUMBER,
             Rule::HexLiteral => &BODY_HEX_LITERAL,
+            Rule::BinaryLiteral => &BODY_BINARY_LITERAL,
             Rule::DecimalLiteral => &BODY_DECIMAL_LITERAL,
+            Rule::BinaryDigit => &BODY_BINARY_DIGIT,
             Rule::HexDigit => &BODY_HEX_DIGIT,
             Rule::Digit => &BODY_DIGIT,
             Rule::Letter => &BODY_LETTER,
@@ -626,8 +681,14 @@ impl Rule {
             Rule::Wake => Some("wake"),
             Rule::WakeZero => Some("wakez"),
             Rule::Assign => Some("="),
+            Rule::LogicalOr => Some("||"),
+            Rule::LogicalAnd => Some("&&"),
             Rule::Equal => Some("=="),
+            Rule::NotEqual => Some("!="),
             Rule::Less => Some("<"),
+            Rule::LessEqual => Some("<="),
+            Rule::Greater => Some(">"),
+            Rule::GreaterEqual => Some(">="),
             Rule::SignedLess => Some("<$"),
             Rule::SignedLessEqual => Some("<=$"),
             Rule::SignedGreater => Some(">$"),
@@ -654,7 +715,7 @@ static BODY_PROGRAM: Node = Node::Seq(&[Node::Ref(Rule::ModuleHeader), Node::Ref
 static BODY_MODULE_HEADER: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::ImportDeclaration)), Node::Rep(&Node::Ref(Rule::Declaration))]);
 static BODY_IMPORT_DECLARATION: Node = Node::Seq(&[Node::Term("import"), Node::Ref(Rule::StringLiteral)]);
 static BODY_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ConstDeclaration), Node::Ref(Rule::StructDefinition), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::VariableDeclaration)]);
-static BODY_CONST_DECLARATION: Node = Node::Seq(&[Node::Term("const"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstWord)]);
+static BODY_CONST_DECLARATION: Node = Node::Seq(&[Node::Term("const"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_CONST_WORD: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::Identifier)]);
 static BODY_STRUCT_DEFINITION: Node = Node::Seq(&[Node::Term("struct"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBrace), Node::Ref(Rule::FieldList), Node::Ref(Rule::RightBrace)]);
 static BODY_FIELD_LIST: Node = Node::Seq(&[Node::Ref(Rule::FieldDeclaration), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::FieldDeclaration)]))]);
@@ -678,7 +739,7 @@ static BODY_CONTRACT_CONDITION: Node = Node::Alt(&[Node::Ref(Rule::Update), Node
 static BODY_CONTRACT_ASSIGNMENT: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_STATEMENTS: Node = Node::Seq(&[Node::Ref(Rule::Statement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Semicolon), Node::Ref(Rule::Statement)]))]);
 static BODY_SEMICOLON: Node = Node::Term(";");
-static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement)]);
+static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement)]);
 static BODY_SKIP_STATEMENT: Node = Node::Term("skip");
 static BODY_PLACE: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier)]))]);
 static BODY_UPDATE: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::UpdateOperator), Node::Ref(Rule::Expression)]);
@@ -709,18 +770,27 @@ static BODY_WAKE_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Wake), Node::Ref(R
 static BODY_WAKE: Node = Node::Term("wake");
 static BODY_WAKE_ZERO: Node = Node::Term("wakez");
 static BODY_BURN_STATEMENT: Node = Node::Seq(&[Node::Term("burn"), Node::Ref(Rule::Place)]);
+static BODY_ASSERT_STATEMENT: Node = Node::Seq(&[Node::Term("assert"), Node::Ref(Rule::Expression)]);
 static BODY_IF_STATEMENT: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Term("then"), Node::Ref(Rule::Statements), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Ref(Rule::Statements)])), Node::Term("fi"), Node::Opt(&Node::Ref(Rule::Expression))]);
 static BODY_CALL_STATEMENT: Node = Node::Seq(&[Node::Term("call"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
 static BODY_UNCALL_STATEMENT: Node = Node::Seq(&[Node::Term("uncall"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
 static BODY_ARGUMENT_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Place), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Place)])), Node::Ref(Rule::RightParenthesis)]);
-static BODY_LOOP_STATEMENT: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("loop"), Node::Ref(Rule::Statements), Node::Term("until"), Node::Ref(Rule::Expression)]);
+static BODY_LOOP_STATEMENT: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Opt(&Node::Seq(&[Node::Term("loop"), Node::Ref(Rule::Statements)])), Node::Term("until"), Node::Ref(Rule::Expression)]);
 static BODY_LOCAL_STATEMENT: Node = Node::Seq(&[Node::Term("local"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("delocal"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_ASSIGN: Node = Node::Term("=");
 static BODY_FOR_STATEMENT: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstWord), Node::Term("to"), Node::Ref(Rule::ConstWord), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("rof")]);
-static BODY_EXPRESSION: Node = Node::Seq(&[Node::Ref(Rule::BitOr), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ComparisonOperator), Node::Ref(Rule::BitOr)]))]);
-static BODY_COMPARISON_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Equal), Node::Ref(Rule::Less), Node::Ref(Rule::SignedLess), Node::Ref(Rule::SignedLessEqual), Node::Ref(Rule::SignedGreater), Node::Ref(Rule::SignedGreaterEqual)]);
+static BODY_EXPRESSION: Node = Node::Seq(&[Node::Ref(Rule::Conjunction), Node::Rep(&Node::Seq(&[Node::Ref(Rule::LogicalOr), Node::Ref(Rule::Conjunction)]))]);
+static BODY_LOGICAL_OR: Node = Node::Term("||");
+static BODY_CONJUNCTION: Node = Node::Seq(&[Node::Ref(Rule::Comparison), Node::Rep(&Node::Seq(&[Node::Ref(Rule::LogicalAnd), Node::Ref(Rule::Comparison)]))]);
+static BODY_LOGICAL_AND: Node = Node::Term("&&");
+static BODY_COMPARISON: Node = Node::Seq(&[Node::Ref(Rule::BitOr), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ComparisonOperator), Node::Ref(Rule::BitOr)]))]);
+static BODY_COMPARISON_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Equal), Node::Ref(Rule::NotEqual), Node::Ref(Rule::Less), Node::Ref(Rule::LessEqual), Node::Ref(Rule::Greater), Node::Ref(Rule::GreaterEqual), Node::Ref(Rule::SignedLess), Node::Ref(Rule::SignedLessEqual), Node::Ref(Rule::SignedGreater), Node::Ref(Rule::SignedGreaterEqual)]);
 static BODY_EQUAL: Node = Node::Term("==");
+static BODY_NOT_EQUAL: Node = Node::Term("!=");
 static BODY_LESS: Node = Node::Term("<");
+static BODY_LESS_EQUAL: Node = Node::Term("<=");
+static BODY_GREATER: Node = Node::Term(">");
+static BODY_GREATER_EQUAL: Node = Node::Term(">=");
 static BODY_SIGNED_LESS: Node = Node::Term("<$");
 static BODY_SIGNED_LESS_EQUAL: Node = Node::Term("<=$");
 static BODY_SIGNED_GREATER: Node = Node::Term(">$");
@@ -743,7 +813,7 @@ static BODY_MINUS: Node = Node::Term("-");
 static BODY_PRODUCT: Node = Node::Seq(&[Node::Ref(Rule::Unary), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Times), Node::Ref(Rule::Unary)]))]);
 static BODY_TIMES: Node = Node::Term("*");
 static BODY_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::PrefixOperator), Node::Ref(Rule::Unary)]), Node::Ref(Rule::Primary)]);
-static BODY_PREFIX_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Not), Node::Ref(Rule::Complement)]);
+static BODY_PREFIX_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Not), Node::Ref(Rule::Complement), Node::Ref(Rule::Minus)]);
 static BODY_NOT: Node = Node::Term("!");
 static BODY_COMPLEMENT: Node = Node::Term("~");
 static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::OldValue), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::ArrayRead), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
@@ -759,19 +829,22 @@ static BODY_IDENTIFIER: Node = Node::Except(&Node::Ref(Rule::Name), &Node::Speci
 static BODY_NAME: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Letter), Node::Term("_")]), Node::Rep(&Node::Alt(&[Node::Ref(Rule::Letter), Node::Ref(Rule::Digit), Node::Term("_")]))]);
 static BODY_STRING_LITERAL: Node = Node::Seq(&[Node::Term("\""), Node::Rep(&Node::Ref(Rule::StringChar)), Node::Term("\"")]);
 static BODY_STRING_CHAR: Node = Node::Except(&Node::Special(Special::AnyExceptLineEnd), &Node::Term("\""));
-static BODY_NUMBER: Node = Node::Alt(&[Node::Ref(Rule::HexLiteral), Node::Ref(Rule::DecimalLiteral)]);
-static BODY_HEX_LITERAL: Node = Node::Seq(&[Node::Term("0"), Node::Alt(&[Node::Term("x"), Node::Term("X")]), Node::Ref(Rule::HexDigit), Node::Rep(&Node::Ref(Rule::HexDigit))]);
-static BODY_DECIMAL_LITERAL: Node = Node::Seq(&[Node::Ref(Rule::Digit), Node::Rep(&Node::Ref(Rule::Digit))]);
+static BODY_NUMBER: Node = Node::Alt(&[Node::Ref(Rule::HexLiteral), Node::Ref(Rule::BinaryLiteral), Node::Ref(Rule::DecimalLiteral)]);
+static BODY_HEX_LITERAL: Node = Node::Seq(&[Node::Term("0"), Node::Alt(&[Node::Term("x"), Node::Term("X")]), Node::Ref(Rule::HexDigit), Node::Rep(&Node::Seq(&[Node::Opt(&Node::Term("_")), Node::Ref(Rule::HexDigit)]))]);
+static BODY_BINARY_LITERAL: Node = Node::Seq(&[Node::Term("0"), Node::Alt(&[Node::Term("b"), Node::Term("B")]), Node::Ref(Rule::BinaryDigit), Node::Rep(&Node::Seq(&[Node::Opt(&Node::Term("_")), Node::Ref(Rule::BinaryDigit)]))]);
+static BODY_DECIMAL_LITERAL: Node = Node::Seq(&[Node::Ref(Rule::Digit), Node::Rep(&Node::Seq(&[Node::Opt(&Node::Term("_")), Node::Ref(Rule::Digit)]))]);
+static BODY_BINARY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1")]);
 static BODY_HEX_DIGIT: Node = Node::Alt(&[Node::Ref(Rule::Digit), Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F")]);
 static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Term("2"), Node::Term("3"), Node::Term("4"), Node::Term("5"), Node::Term("6"), Node::Term("7"), Node::Term("8"), Node::Term("9")]);
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 64] = [
+pub static TERMINALS: [&str; 71] = [
     "procedure",
     "requires",
     "delocal",
     "ensures",
+    "assert",
     "import",
     "struct",
     "uncall",
@@ -799,18 +872,23 @@ pub static TERMINALS: [&str; 64] = [
     "for",
     "old",
     "rof",
+    "!=",
+    "&&",
     "+=",
     "-=",
     "<$",
     "<<",
+    "<=",
     "==",
     ">$",
+    ">=",
     ">>",
     "^=",
     "do",
     "fi",
     "if",
     "to",
+    "||",
     "!",
     "#",
     "&",
@@ -824,6 +902,7 @@ pub static TERMINALS: [&str; 64] = [
     ";",
     "<",
     "=",
+    ">",
     "[",
     "]",
     "^",
@@ -837,11 +916,17 @@ pub static TERMINALS: [&str; 64] = [
 /// The terminal `!`.
 pub const NOT: &str = "!";
 
+/// The terminal `!=`.
+pub const NOT_EQUAL: &str = "!=";
+
 /// The terminal `#`.
 pub const HASH: &str = "#";
 
 /// The terminal `&`.
 pub const AND: &str = "&";
+
+/// The terminal `&&`.
+pub const LOGICAL_AND: &str = "&&";
 
 /// The terminal `(`.
 pub const LEFT_PARENTHESIS: &str = "(";
@@ -882,6 +967,9 @@ pub const SIGNED_LESS: &str = "<$";
 /// The terminal `<<`.
 pub const SHIFT_LEFT: &str = "<<";
 
+/// The terminal `<=`.
+pub const LESS_EQUAL: &str = "<=";
+
 /// The terminal `<=$`.
 pub const SIGNED_LESS_EQUAL: &str = "<=$";
 
@@ -894,8 +982,14 @@ pub const ASSIGN: &str = "=";
 /// The terminal `==`.
 pub const EQUAL: &str = "==";
 
+/// The terminal `>`.
+pub const GREATER: &str = ">";
+
 /// The terminal `>$`.
 pub const SIGNED_GREATER: &str = ">$";
+
+/// The terminal `>=`.
+pub const GREATER_EQUAL: &str = ">=";
 
 /// The terminal `>=$`.
 pub const SIGNED_GREATER_EQUAL: &str = ">=$";
@@ -920,6 +1014,9 @@ pub const XOR_ASSIGN: &str = "^=";
 
 /// The terminal `array`.
 pub const KW_ARRAY: &str = "array";
+
+/// The terminal `assert`.
+pub const KW_ASSERT: &str = "assert";
 
 /// The terminal `burn`.
 pub const KW_BURN: &str = "burn";
@@ -1019,6 +1116,9 @@ pub const LEFT_BRACE: &str = "{";
 
 /// The terminal `|`.
 pub const OR: &str = "|";
+
+/// The terminal `||`.
+pub const LOGICAL_OR: &str = "||";
 
 /// The terminal `}`.
 pub const RIGHT_BRACE: &str = "}";

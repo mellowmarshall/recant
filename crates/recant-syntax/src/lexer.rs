@@ -79,20 +79,48 @@ impl Stream for Chars<'_> {
     }
 }
 
-/// The value of a `number` tree, or `None` past 2^32 - 1.
-fn value(chars: &[char], n: &engine::Cst) -> Option<u32> {
-    let lit = n.kids.first()?;
-    let (radix, digit) = match lit.rule {
-        Rule::HexLiteral => (16, Rule::HexDigit),
-        _ => (10, Rule::Digit),
+/// The radix of a `number` tree's literal.
+fn radix(n: &engine::Cst) -> u32 {
+    match n.kids.first().map(|lit| lit.rule) {
+        Some(Rule::HexLiteral) => 16,
+        Some(Rule::BinaryLiteral) => 2,
+        _ => 10,
+    }
+}
+
+/// The value of the text of a `number` of `radix`, or `None` past
+/// 2^32 - 1: its digits after the prefix (`0x`, `0b`), without the digit
+/// separators `_`.
+fn value(text: &str, radix: u32) -> Option<u32> {
+    let digits = match radix {
+        10 => text,
+        _ => text.get(2..)?,
     };
-    lit.kids
-        .iter()
-        .filter(|d| d.rule == digit)
-        .try_fold(0u32, |acc, d| {
-            let v = chars[d.start].to_digit(radix)?;
-            acc.checked_mul(radix)?.checked_add(v)
+    digits
+        .chars()
+        .filter(|&c| c != '_')
+        .try_fold(0u32, |acc, c| {
+            acc.checked_mul(radix)?.checked_add(c.to_digit(radix)?)
         })
+}
+
+/// Why `whole`, a number of `radix` whose literal is the first `len`
+/// characters, is a bad literal: it runs into the characters after them.
+fn run_on(whole: &str, len: usize, radix: u32) -> String {
+    let (lit, tail) = whole.split_at(len);
+    let why = if lit == "0" && tail.starts_with(['x', 'X', 'b', 'B']) {
+        format!(
+            "the prefix `{}` must be followed directly by a digit",
+            &whole[..2]
+        )
+    } else if tail.starts_with('_') {
+        "a digit separator `_` stands only between two digits, one at a time".to_string()
+    } else if radix == 2 && tail.starts_with(|c: char| c.is_ascii_digit()) {
+        "a binary literal has only the digits 0 and 1".to_string()
+    } else {
+        format!("a number runs into `{tail}`")
+    };
+    format!("bad literal `{whole}`: {why}")
 }
 
 /// The tokens of a source and its lexical errors.
@@ -149,16 +177,18 @@ impl Lexer<'_> {
             return Next::Token(Kind::String, end);
         }
         if let Some(n) = number.filter(|_| end == num_end && end > term) {
-            let tail = engine::run(input, Rule::Name, end).map_or(end, |c| c.end);
+            let radix = radix(&n);
+            // the name characters and digits the number runs into (a digit
+            // can follow only a binary literal)
+            let tail = (end..chars.len())
+                .find(|&j| !(chars[j].is_ascii_alphanumeric() || chars[j] == '_'))
+                .unwrap_or(chars.len());
             if tail > end {
                 let whole: String = chars[i..tail].iter().collect();
-                let msg = format!(
-                    "bad literal `{whole}`: a number runs into `{}`",
-                    &whole[text.len()..]
-                );
+                let msg = run_on(&whole, text.chars().count(), radix);
                 return Next::Bad(Code::BadLiteral, tail, msg);
             }
-            return match value(chars, &n) {
+            return match value(&text, radix) {
                 Some(v) => Next::Token(Kind::Number(v), end),
                 None => Next::Bad(
                     Code::BadLiteral,

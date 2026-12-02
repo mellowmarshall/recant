@@ -19,7 +19,6 @@
 
 use crate::ast::{BinOp, Expr, ExprKind, ShiftOp};
 use crate::contracts::Term;
-use crate::grammar::Rule;
 use crate::span::Span;
 
 /// The sign bit: the bias of the signed forms.
@@ -39,38 +38,6 @@ pub(crate) enum Signed {
     Greater,
     /// `>=$`
     GreaterEqual,
-}
-
-/// A signed operator of an expression production.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Derived {
-    /// A comparison.
-    Compare(Signed),
-    /// `>>$`
-    ShiftRight,
-}
-
-impl Derived {
-    /// The signed operator a production spells.
-    pub(crate) fn from_rule(r: Rule) -> Option<Self> {
-        Some(match r {
-            Rule::SignedLess => Self::Compare(Signed::Less),
-            Rule::SignedLessEqual => Self::Compare(Signed::LessEqual),
-            Rule::SignedGreater => Self::Compare(Signed::Greater),
-            Rule::SignedGreaterEqual => Self::Compare(Signed::GreaterEqual),
-            Rule::ArithmeticShiftRight => Self::ShiftRight,
-            _ => return None,
-        })
-    }
-
-    /// The operator levels its core form nests, past those of its operands
-    /// (an exclusive or, then `<` or `>>`, then `!` or `-`).
-    pub(crate) fn depth(self) -> usize {
-        match self {
-            Self::Compare(Signed::Less | Signed::Greater) => 2,
-            Self::Compare(Signed::LessEqual | Signed::GreaterEqual) | Self::ShiftRight => 3,
-        }
-    }
 }
 
 /// Where a derived form is written: its operator token (the place of the
@@ -96,6 +63,12 @@ pub(crate) trait Core: Sized {
     fn not(a: Self, at: At) -> Self;
     /// `a >> k`, logical.
     fn shr(a: Self, k: u32, at: At) -> Self;
+    /// Whether its value is always 0 or 1: a literal 0 or 1, a `!`, `==`
+    /// or `<`, or a `&` or `|` of two such words.
+    fn is_bool(&self) -> bool;
+    /// `Ok(a)` for `!a` with `a` itself 0 or 1 (so `!` of it is `a`),
+    /// else the word back.
+    fn unnot(self) -> Result<Self, Self>;
 }
 
 impl Core for Expr {
@@ -131,6 +104,20 @@ impl Core for Expr {
             span: at.whole,
         }
     }
+    fn is_bool(&self) -> bool {
+        match &self.kind {
+            ExprKind::Lit(v) => *v <= 1,
+            ExprKind::Not(_) | ExprKind::Bin(BinOp::Eq | BinOp::Lt, ..) => true,
+            ExprKind::Bin(BinOp::And | BinOp::Or, a, b) => a.is_bool() && b.is_bool(),
+            _ => false,
+        }
+    }
+    fn unnot(self) -> Result<Self, Self> {
+        match self.kind {
+            ExprKind::Not(a) if a.is_bool() => Ok(*a),
+            kind => Err(Expr { kind, ..self }),
+        }
+    }
 }
 
 impl Core for Term {
@@ -151,6 +138,20 @@ impl Core for Term {
     }
     fn shr(a: Self, k: u32, _: At) -> Self {
         Term::Shift(ShiftOp::Right, Box::new(a), k)
+    }
+    fn is_bool(&self) -> bool {
+        match self {
+            Term::Lit(v) => *v <= 1,
+            Term::Not(_) | Term::Bin(BinOp::Eq | BinOp::Lt, ..) => true,
+            Term::Bin(BinOp::And | BinOp::Or, a, b) => a.is_bool() && b.is_bool(),
+            _ => false,
+        }
+    }
+    fn unnot(self) -> Result<Self, Self> {
+        match self {
+            Term::Not(a) if a.is_bool() => Ok(*a),
+            t => Err(t),
+        }
     }
 }
 

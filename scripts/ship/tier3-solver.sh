@@ -120,6 +120,7 @@ pids+=("$!")
 
 run_tier3 -p recant-cli --test cli -- --ignored --exact \
   check_gate::with_the_solver_check_prove_proves_the_stdlib_and_refutes_a_broken_contract \
+  derived_ops::with_the_solver_check_prove_proves_the_frame_codec_and_refutes_a_broken_one \
   harness::with_the_solver_harness_proves_and_refuses_on_a_fresh_cache \
   opt::with_the_solver_every_kept_rewrite_is_proved \
   opt::with_the_solver_a_rewrite_that_does_not_prove_is_refused \

@@ -47,11 +47,11 @@ The store is `x`, `y`, `out.sum`, `out.diff`, then the slot of the `local t`. Ev
 
 ## Program shape
 
-- First the declarations, in any order: bare names are scalar variables (`x y`); `const NAME = VALUE`; `struct Type { f1, f2 }` defines a type (before its use) and `struct Type s` declares one; `array a[N]` declares `N` words (`N` a number or `const`, at least 1).
+- First the declarations, in any order: bare names are scalar variables (`x y`); `const NAME = e`, where `e` is a constant expression of numbers, earlier `const`s and operators (`const MASK = (1 << 8) - 1`), folded to one word; `struct Type { f1, f2 }` defines a type (before its use) and `struct Type s` declares one; `array a[N]` declares `N` words (`N` a number or `const`, at least 1).
 - Then one or more `procedure name` or `procedure name(p, struct T s, array a[N])`. The procedure `main` is the program. It takes no parameters, and nothing can call it.
 - A body is one or more statements separated by `;`. There is no `;` after the last statement, and none before `else`, `fi`, `loop`, `until`, `delocal` or `rof`.
-- Comments start with `//`. Numbers are decimal or `0x` hex, below 2^32. There are no negative literals: write `x -= 1`, not `x += -1`.
-- Keywords cannot be names: `const struct array procedure skip if then else fi call uncall from do loop until m park parkz wake wakez burn local delocal for to rof requires ensures old`.
+- Comments start with `//`. Numbers are decimal, `0x` hex or `0b` binary, below 2^32, with `_` allowed between two digits (`1_000_000`, `0xDEAD_BEEF`, `0b1010_0101`; not `1__0` or `12_`). `-1` is the negation of `1`, the word `0xFFFFFFFF`.
+- Keywords cannot be names: `const struct array procedure skip assert if then else fi call uncall from do loop until m park parkz wake wakez burn local delocal for to rof requires ensures old`.
 
 ## Statements
 
@@ -64,8 +64,9 @@ The store is `x`, `y`, `out.sum`, `out.diff`, then the slot of the `local t`. Ev
 | `a[e] += rhs` (any update operator) | update an array element in place | bounds-checked |
 | `x <=> m[e]`, `x ^= m[e]` | raw data memory word `e` | only in a program with no `array` (R-WF-015) |
 | `skip` | nothing | |
-| `if c then t else f fi d` | `c` picks the arm; `d` must be true after `t` and false after `f` | `else` and `fi d` are required |
-| `from a do b loop r until c` | `a` true on entry and false on every return; `b`; stop when `c`, else `r` and return | |
+| `if c then t else f fi d` | `c` picks the arm; `d` must be true after `t` and false after `f` | `else f` may be left out (`else skip`); `d` may be left out when neither arm writes a word of `c` (R-WF-026) |
+| `from a do b loop r until c` | `a` true on entry and false on every return; `b`; stop when `c`, else `r` and return | `loop r` may be left out (`loop skip`) |
+| `assert e` | stop with `SAssert` when `e` is 0, forward and backward; else nothing | writes no word |
 | `for i = lo to hi do b rof` | `b` for `i = lo .. hi`, inclusive | `lo <= hi` are constants; `b` cannot write `i` (R-WF-009) |
 | `local x = e do b delocal x = d` | a zero word set to `e`, then `b`; `x` must equal `d` at the end, and is zero again | `x` is a new name (R-WF-007); the `delocal` names the same `x` (R-WF-008) |
 | `call p`, `uncall p`, `call p(a, b)` | run `p`, or its inverse | one argument per parameter (R-WF-011) |
@@ -93,10 +94,12 @@ procedure main
 
 ## Expressions
 
-Expressions only read. Loosest first: `==` `<` `<$` `<=$` `>$` `>=$`, then `|`, `^`, `&`, then `<<` `>>` `>>$`, then `+` `-`, then `*`, then the prefixes `!` `~`.
+Expressions only read. Loosest first: `||`, then `&&`, then the comparisons `==` `!=` `<` `<=` `>` `>=` `<$` `<=$` `>$` `>=$`, then `|`, `^`, `&`, then `<<` `>>` `>>$`, then `+` `-`, then `*`, then the prefixes `!` `~` `-`.
 
-- `<` is unsigned. There is no `>`, `<=`, `>=` or `!=`: write `y < x`, `!(y < x)` and `!(x == y)`. A comparison does not chain: write `(a == b) == c`.
-- Signed (two's complement) comparisons end in `$`: `a <$ b`, `a <=$ b`, `a >$ b`, `a >=$ b`. `a >>$ k` is the arithmetic right shift. No token starts with `>` alone: `a >= b` is R-LEX-001 bad-character.
+- `<`, `<=`, `>` and `>=` are unsigned; `!=` is `!(a == b)`. A comparison does not chain: write `(a == b) == c`.
+- Signed (two's complement) comparisons end in `$`: `a <$ b`, `a <=$ b`, `a >$ b`, `a >=$ b`. `a >>$ k` is the arithmetic right shift.
+- `a && b` and `a || b` are 1 or 0 for any words, and both sides are always evaluated: they are words, not control flow.
+- `-e` is `0 - e`, the two's-complement negation.
 - The amount of `<<`, `>>` and `>>$` is a number or a `const`, never an expression.
 - `*` gives the low 32 bits. `!e` is 1 when `e` is 0, else 0. `~e` is `e ^ 0xFFFFFFFF`. A word is true when it is not 0.
 - `m[e]`, `a[e]` and `old(...)` are values only in contracts. In a statement, move an element into a zero `local` with `t <=> a[i]` (R-WF-024).
@@ -266,11 +269,11 @@ The vector file holds `// run:` lines, each ending with a store. The `--json` ve
 | You wrote | Diagnostic | Write instead |
 |---|---|---|
 | `x += x * y` | R-WF-004 self-update | compute into another zero word: `r += x * y` |
-| `if c then s fi c` | R-SYN-001 | `if c then s else skip fi c` |
 | `a; b;` before `fi` | R-SYN-001 | no `;` after the last statement |
-| `x >= y` | R-LEX-001 bad-character | `!(x < y)` (signed: `x >=$ y`) |
-| `x != y` | R-SYN-001 | `!(x == y)` |
-| `x += -1` | R-SYN-001 | `x -= 1` |
+| `x >= y` meaning signed | wrong result on negative words (`>=` is unsigned) | `x >=$ y` |
+| `x += 1 && y` meaning a branch | `y` is always evaluated; `x` gets 0 or 1 | `if y then x += 1 fi` |
+| `const K = x + 1` with `x` a variable | R-WF-017 invalid-const | a `const` reads only numbers and earlier `const`s |
+| `1__000`, `0xff_` | R-LEX-002 bad-literal | `1_000`, `0xff` |
 | `y += a[i]` | R-WF-024 memory-read | `local t = 0 do t <=> a[i]; y += t; t <=> a[i] delocal t = 0` |
 | `park x` with no `wake x` | R-CHG-008 end-parked | `wake x` before `main` ends |
 | `call p(x, x)` | R-WF-012 aliased-argument | pass distinct words |

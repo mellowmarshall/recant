@@ -33,7 +33,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::Syntax,
         2,
         "too-deep",
-        "the program nests more than 1000 grammar productions deep (a pair of parentheses takes 9, an `if` or a `from` 3, a `!` 1; so about 105 nested parentheses or 325 nested `if`s fit), or an expression chains more than 1000 operators; so no pass can overflow the stack; reading stops",
+        "the program nests more than 1000 grammar productions deep (a pair of parentheses takes 11, an `if` or a `from` 3, a `!` 1; so about 89 nested parentheses or 325 nested `if`s fit), or an expression chains more than 1000 operators; so no pass can overflow the stack; reading stops",
         "",
     ),
     row(

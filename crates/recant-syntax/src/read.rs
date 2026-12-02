@@ -14,13 +14,14 @@ use crate::arrays::ArrayLayout;
 use crate::ast::{BinOp, Expr, ExprKind, Name, Program, ShiftOp, Spelled};
 use crate::contracts::Found;
 use crate::contracts_template::{self, Expanded};
+use crate::derived_ops::{self, Derived};
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
 use crate::lexer::{Kind, Token};
 use crate::params::{self, RawProc};
 use crate::scoped::Locals;
-use crate::signed::{self, At, Derived};
+use crate::signed::{self, At};
 use crate::span::Span;
 use crate::structs::{ConstWord, StructLayout};
 use std::cell::{Cell, RefCell};
@@ -33,7 +34,7 @@ pub(crate) fn too_deep(span: Span, nesting: bool) -> Diagnostic {
     let message = match nesting {
         true => format!(
             "the program nests more than {MAX_DEPTH} grammar productions deep here; \
-             a pair of parentheses takes 9 of them, an `if` or a `from` 3, a `!` 1"
+             a pair of parentheses takes 11 of them, an `if` or a `from` 3, a `!` 1"
         ),
         false => format!("an expression chains more than {MAX_DEPTH} operators"),
     };
@@ -55,7 +56,7 @@ pub(crate) struct Reader<'a> {
 enum Operator {
     Bin(BinOp),
     Shift(ShiftOp),
-    Signed(Derived),
+    Derived(Derived),
     Not,
     Complement,
 }
@@ -73,7 +74,7 @@ fn operator(n: &Cst) -> Option<Operator> {
     BinOp::from_rule(r)
         .map(Operator::Bin)
         .or(ShiftOp::from_rule(r).map(Operator::Shift))
-        .or(Derived::from_rule(r).map(Operator::Signed))
+        .or(Derived::from_rule(r).map(Operator::Derived))
         .or((r == Rule::Not).then_some(Operator::Not))
         .or((r == Rule::Complement).then_some(Operator::Complement))
 }
@@ -275,6 +276,16 @@ impl<'a> Reader<'a> {
                 let (a, d) = self.expr_depth(a)?;
                 return Ok((at(ExprKind::Not(Box::new(a))), d + 1));
             }
+            // -a: 0 - a (crate::derived_ops); an operand never starts a
+            // binary production, so a `-` first is the prefix
+            (Some(Operator::Bin(BinOp::Sub)), [a]) => {
+                let (a, d) = self.expr_depth(a)?;
+                let at = At {
+                    op: span,
+                    whole: span,
+                };
+                return Ok((derived_ops::negate(a, at), d + 1));
+            }
             // ~a: a ^ 0xFFFFFFFF, the literal at the `~`
             (Some(Operator::Complement), [a]) => {
                 let (a, d) = self.expr_depth(a)?;
@@ -309,18 +320,18 @@ impl<'a> Reader<'a> {
                     let k = self.shift_amount(rhs)?;
                     ExprKind::Shift(s, Box::new(acc), k)
                 }
-                // a signed form: its core operators (crate::signed)
-                Some(Operator::Signed(d)) => {
+                // a derived form: its core operators (crate::derived_ops)
+                Some(Operator::Derived(d)) => {
                     let at = At {
                         op: self.span(op),
                         whole: span,
                     };
                     depth += d.depth() - 1;
                     match d {
-                        Derived::Compare(c) => {
+                        Derived::Binary(b) => {
                             let (r, rd) = self.expr_depth(rhs)?;
                             depth = depth.max(rd + d.depth() - 1);
-                            signed::compare(c, acc, r, at).kind
+                            b.apply(acc, r, at).kind
                         }
                         Derived::ShiftRight => {
                             let k = self.shift_amount(rhs)?;

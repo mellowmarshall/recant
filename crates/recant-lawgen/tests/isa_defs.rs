@@ -73,4 +73,17 @@ fn unsupported_syntax_is_an_error() {
         e.starts_with("get: the pattern field i shadows a name in scope"),
         "{e}"
     );
+    // Pattern field shadowing the scrutinee itself (`match s: case WCons{h, s}:`)
+    let self_shadowed = ISA.replacen(
+        "    case WCons{h, t}:\n      match i:\n        case 0n:\n          h\n        case 1n+p:\n          get(t, p)",
+        "    case WCons{h, s}:\n      match i:\n        case 0n:\n          h\n        case 1n+p:\n          get(s, p)",
+        1,
+    );
+    assert_ne!(self_shadowed, ISA);
+    let e = recant_lawgen::generate(&self_shadowed, "I", "Defs", &["main"])
+        .expect_err("scrutinee shadowing");
+    assert!(
+        e.starts_with("get: the pattern field s shadows a name in scope"),
+        "{e}"
+    );
 }

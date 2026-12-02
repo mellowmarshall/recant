@@ -16,7 +16,7 @@ crates/recant-lift-kernels/src/lib.rs@kernels::crc32_step_set main 7 0 13 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_branches main 15 0 27 0 0 9
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_compare main 17 0 57 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_funnel main 13 0 21 0 0 1
-crates/recant-lift-kernels/src/lib.rs@kernels::ops_inplace main 17 0 25 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::ops_inplace main 11 0 17 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_join_loop main 34359738383 0 8589934618 0 0 17179869190
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_loop main 42949672965 0 25769803783 0 0 17179869186
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops main 68719476763 0 17179869211 0 0 34359738381 contract 34359738451 0 8589934633 0 0 17179869225
@@ -25,7 +25,7 @@ crates/recant-lift-kernels/src/lib.rs@kernels::ops_narrow main 23 0 45 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_sext main 3 0 7 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_shift8 main 27 0 31 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_signed main 51 0 121 0 0 1
-crates/recant-lift-kernels/src/lib.rs@kernels::ops_unsigned main 35 0 71 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::ops_unsigned main 25 0 55 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::q16::wrap_angle main 499 0 711 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr main 12 0 8 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr_a main 15 0 11 0 0 1

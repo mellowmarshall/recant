@@ -262,10 +262,8 @@ fn walk(
                     &sub2,
                 );
                 let (term, pv) = parse_pat(spec, ctx, pt, &ty)?;
-                sub2.insert(sv.to_string(), term);
-                vars2.retain(|(n, _)| n != sv);
-                // a pattern field that reuses a name in scope would merge two
-                // variables in the law, which would still prove but pin nothing
+                // a pattern field that reuses a name in scope (including the
+                // scrutinee itself) would merge or self-substitute variables
                 for (n, _) in &pv {
                     if vars2.iter().any(|(m, _)| m == n)
                         || pv.iter().filter(|(m, _)| m == n).count() > 1
@@ -275,6 +273,8 @@ fn walk(
                         ));
                     }
                 }
+                sub2.insert(sv.to_string(), term);
+                vars2.retain(|(n, _)| n != sv);
                 vars2.extend(pv);
             }
             let mut k2 = k + 1;

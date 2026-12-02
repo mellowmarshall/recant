@@ -306,3 +306,68 @@ fn every_funnel_lemma_proves_and_mutated_templates_are_refuted() {
     });
     refute("u1", &|s| *op_of(&mut s[3]) = UpdateOp::Rotl);
 }
+
+const SELF_ROTATE: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @self_rotate(i32 noundef %x, i32 noundef %n) unnamed_addr {
+start:
+  %l = tail call i32 @llvm.fshl.i32(i32 %x, i32 %x, i32 %n)
+  %r = tail call i32 @llvm.fshr.i32(i32 %x, i32 %x, i32 %n)
+  %t = xor i32 %l, %r
+  %out = add i32 %t, %x
+  ret i32 %out
+}
+"#;
+
+#[test]
+fn self_rotate_32_bit_funnel_shifts_omit_power_scratch_and_pass_structural_check() {
+    let l = recant_lift::lift(SELF_ROTATE, "self_rotate").expect("lifts");
+    let f = llvm_ir::read(SELF_ROTATE, "self_rotate").expect("reads");
+    assert!(
+        !l.program.vars.iter().any(|v| v.text.contains("shift")),
+        "expected no shift power scratch ancilla, got vars: {:?}",
+        l.program.vars.iter().map(|v| &v.text).collect::<Vec<_>>()
+    );
+    let checked = check(&f, &l).expect("structural check passes");
+    let c = recant_mir::wf::check(&l.module).expect("wf");
+    for (x, n) in [
+        (0x1234_5678u32, 7u32),
+        (0xdead_beef, 0),
+        (0x8000_0001, 31),
+        (42, 37),
+    ] {
+        let want = (x.rotate_left(n & 31) ^ x.rotate_right(n & 31)).wrapping_add(x);
+        let mut st = vec![0u32; l.module.vars.len()];
+        st[0] = x;
+        st[1] = n;
+        let end =
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Forward, 64, 64, &st).expect("fwd");
+        assert_eq!(end[l.outputs[0]], want, "x={x:#x} n={n}");
+        assert_eq!(
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Backward, 64, 64, &end),
+            Ok(st),
+            "backward x={x:#x} n={n}"
+        );
+    }
+    assert!(
+        checked
+            .lemmas
+            .iter()
+            .any(|q| q.name == "lift-rule fshl" && q.query.contains("same_b1")),
+        "expected fshl self-rotate lemma"
+    );
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn self_rotate_32_bit_funnel_shift_lemmas_prove_with_z3() {
+    let z3 = crate::support::z3();
+    let l = recant_lift::lift(SELF_ROTATE, "self_rotate").expect("lifts");
+    let f = llvm_ir::read(SELF_ROTATE, "self_rotate").expect("reads");
+    let checked = check(&f, &l).expect("structural check");
+    for c in &checked.lemmas {
+        if c.name == "lift-rule fshl" || c.name == "lift-rule fshr" {
+            let v = cert::prove(&z3, c).expect("z3");
+            assert_eq!(v.outcome, Outcome::Proved, "{}: {:?}", c.name, v.outcome);
+        }
+    }
+}

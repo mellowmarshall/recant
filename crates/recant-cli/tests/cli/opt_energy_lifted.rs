@@ -20,8 +20,8 @@ const LIFTED_PINS: [Pin; 21] = [
     ),
     (
         "kernels::ops_inplace",
-        [2, 2, 0],
-        [72, 48, 540, 294, 2704, 1474],
+        [0, 0, 0],
+        [48, 48, 294, 294, 1474, 1474],
     ),
     (
         "kernels::ops_branches",
@@ -30,8 +30,8 @@ const LIFTED_PINS: [Pin; 21] = [
     ),
     (
         "kernels::ops_unsigned",
-        [4, 5, 0],
-        [144, 96, 1128, 632, 5644, 3164],
+        [0, 1, 0],
+        [104, 96, 636, 632, 3184, 3164],
     ),
     (
         "kernels::refused_wide",
@@ -108,7 +108,7 @@ const LIFTED_PINS: [Pin; 21] = [
 ];
 
 /// The lifted kernels' core energy where a rewrite fires.
-const LIFTED_NJ: [Nj; 20] = [
+const LIFTED_NJ: [Nj; 18] = [
     (
         "kernels::ops_signed",
         [
@@ -116,15 +116,6 @@ const LIFTED_NJ: [Nj; 20] = [
             32.38462100238281,
             29.795759147350793,
             32.23781854996947,
-        ],
-    ),
-    (
-        "kernels::ops_inplace",
-        [
-            9.172100721133488,
-            9.923845783141784,
-            4.999880348724394,
-            5.409670371431581,
         ],
     ),
     (
@@ -139,8 +130,8 @@ const LIFTED_NJ: [Nj; 20] = [
     (
         "kernels::ops_unsigned",
         [
-            19.1447250259162,
-            20.713826035522278,
+            10.800284281098012,
+            11.685475212101867,
             10.732443299432823,
             11.612073985895195,
         ],

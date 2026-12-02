@@ -104,10 +104,17 @@ pub(crate) fn apply(bs: &mut Vec<Block>, hi: usize, lp: &NaturalLoop, plan: &Pla
                 .or_insert_with(|| format!("%{prefix}s{phi}"));
         }
     }
+    let shared_cond = bs.iter().enumerate().any(|(bi, b)| {
+        b.body.iter().enumerate().any(|(li, l)| {
+            let is_def = (bi, li) == ctl_line;
+            let is_latch_term = bi == lp.latch && li + 1 == b.body.len();
+            !is_def && !is_latch_term && locals(&l.ins).into_iter().any(|(_, _, v)| v == lp.cond)
+        })
+    });
     for (bi, b) in bs.iter_mut().enumerate() {
         if lp.in_loop.contains(&bi) {
             for (li, l) in b.body.iter_mut().enumerate() {
-                let ctl = (bi, li) == ctl_line
+                let ctl = (!shared_cond && (bi, li) == ctl_line)
                     || defines(&l.ins).is_some_and(|v| format!("%{v}") == counter_next)
                     || l.ins.contains(" = getelementptr ");
                 if !ctl && !is_phi(&l.ins) {
@@ -152,16 +159,33 @@ pub(crate) fn apply(bs: &mut Vec<Block>, hi: usize, lp: &NaturalLoop, plan: &Pla
             .collect();
         l.ins = format!("%{dst} = phi {ty} {}", entries.join(", "));
     }
-    // The exit compare reads `CAP`.
-    let cond = &mut bs[plan.cond_at.0].body[plan.cond_at.1];
+    // The exit compare reads `CAP`; when data users share the original `icmp`,
+    // keep the original intact and emit a fresh latch compare for the branch.
     let cap_map = HashMap::from([(plan.bound.clone(), plan.cap.to_string())]);
-    cond.ins = match cond.ins.split_once(" = ") {
-        Some((lhs, rhs)) => format!("{lhs} = {}", rename(rhs, &cap_map)),
-        None => cond.ins.clone(),
+    let fresh_cmp = if shared_cond {
+        let orig = bs[plan.cond_at.0].body[plan.cond_at.1].ins.clone();
+        let cmp = format!("%{prefix}cmp");
+        let ins = match orig.split_once(" = ") {
+            Some((_, rhs)) => format!("{cmp} = {}", rename(rhs, &cap_map)),
+            None => orig,
+        };
+        Some((cmp, ins))
+    } else {
+        let cond = &mut bs[plan.cond_at.0].body[plan.cond_at.1];
+        cond.ins = match cond.ins.split_once(" = ") {
+            Some((lhs, rhs)) => format!("{lhs} = {}", rename(rhs, &cap_map)),
+            None => cond.ins.clone(),
+        };
+        None
     };
     // The latch selects each carried value while the counter is below `%B`.
     let latch = &mut bs[lp.latch];
-    let term = latch.body.pop().expect("latch has a terminator");
+    let mut term = latch.body.pop().expect("latch has a terminator");
+    if let Some((cmp, ins)) = fresh_cmp {
+        let cond_map = HashMap::from([(lp.cond.clone(), cmp)]);
+        term.ins = rename(&term.ins, &cond_map);
+        latch.body.push(Line { n: term.n, ins });
+    }
     latch.body.push(Line {
         n: term.n,
         ins: format!(

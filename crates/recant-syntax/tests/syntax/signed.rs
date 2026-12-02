@@ -123,14 +123,11 @@ fn refused(stmt: &str) -> (Code, String) {
 
 #[test]
 fn near_misses_of_the_signed_forms_are_refused() {
-    // no unsigned `>`, `>=` or `<=`: a bare `>` starts no token
-    for stmt in ["y ^= x >= s", "y ^= x > s"] {
-        let (code, m) = refused(stmt);
-        assert_eq!(code, Code::BadCharacter, "{stmt}: {m}");
-        assert!(m.contains("'>'"), "{stmt}: {m}");
-    }
-    let (code, m) = refused("y ^= x <= s");
-    assert_eq!(code, Code::Syntax, "{m}");
+    // a `$` after a space is no part of the comparison: `>= $` is `>=`
+    // then a character that starts no token
+    let (code, m) = refused("y ^= x >= $ s");
+    assert_eq!(code, Code::BadCharacter, "{m}");
+    assert!(m.contains("'$'"), "{m}");
     // a signed comparison does not chain
     let (code, m) = refused("y ^= x <$ s <$ y");
     assert_eq!(code, Code::Syntax, "{m}");

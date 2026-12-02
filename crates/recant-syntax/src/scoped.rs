@@ -343,18 +343,24 @@ fn equals(x: &Name, v: u32, span: Span) -> Expr {
     )
 }
 
-/// `if 1 then skip else skip fi x == 0`: stops with `SAssert` unless `x`
-/// is zero, forward and backward.
-fn zero(x: &Name, span: Span) -> RawStmt {
+/// `assert e`: `if 1 then skip else skip fi e`, which stops with
+/// `SAssert` unless `e` is true, forward and backward (the inverse enters
+/// on `e` and must leave on the then-branch, as `1` says).
+pub(crate) fn assert(e: Expr, span: Span) -> RawStmt {
     let skip = || vec![RawStmt::Core(stmt(StmtKind::Skip, span))];
     RawStmt::If {
         c: expr(ExprKind::Lit(1), span),
         t: skip(),
         f: skip(),
-        d: Some(equals(x, 0, span)),
+        d: Some(e),
         fi_span: span,
         span,
     }
+}
+
+/// `assert x == 0`.
+fn zero(x: &Name, span: Span) -> RawStmt {
+    assert(equals(x, 0, span), span)
 }
 
 fn update(op: UpdateOp, x: &Name, e: Expr, span: Span) -> RawStmt {

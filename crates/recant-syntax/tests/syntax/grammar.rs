@@ -106,8 +106,8 @@ fn a_literal_that_hides_a_later_one_is_refused() {
         "the alternative \"/\" hides the later \"//\"",
     );
     refuses(
-        "comparison operator = equal | less |",
-        "comparison operator = equal | less | equal |",
+        "comparison operator = equal | not equal |",
+        "comparison operator = equal | not equal | equal |",
         "the alternative \"==\" hides the later \"==\"",
     );
 }

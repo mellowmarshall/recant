@@ -62,13 +62,13 @@ impl Kernel {
     }
 
     /// R-MIR from `store` in `dir`.
-    fn mir(&self, dir: Dir, store: &[u32]) -> Result<Vec<u32>, String> {
+    pub(crate) fn mir(&self, dir: Dir, store: &[u32]) -> Result<Vec<u32>, String> {
         let c = wf::check(&self.module).expect("checked in new");
         interp(&c, dir, self.fuel, self.budget, store).map_err(|s| s.name().to_string())
     }
 
     /// The emulator from `store` in `dir`.
-    fn emu(&self, dir: EmuDir, store: &[u32]) -> Result<Vec<u32>, String> {
+    pub(crate) fn emu(&self, dir: EmuDir, store: &[u32]) -> Result<Vec<u32>, String> {
         match self.emu.run(self.emu.load(store, dir), DEFAULT_STEPS) {
             Emu::Done(ws) => Ok(ws),
             Emu::Assert(_) => Err("SAssert".into()),

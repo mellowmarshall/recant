@@ -64,7 +64,7 @@ fn precedence_line_is_the_grammars_levels() {
         .collect();
     assert_eq!(
         grammar.len(),
-        8,
+        10,
         "every level of the expression grammar is read"
     );
     assert_eq!(readme, grammar);

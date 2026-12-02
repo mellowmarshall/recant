@@ -190,7 +190,7 @@ pub(crate) fn fresh_tools(t: &Temp) -> PathBuf {
 }
 
 /// `file`'s contracts, of `procs`, are all proved: the JSON verdict.
-fn proved(tools: &Path, file: &str, procs: &[&str]) -> String {
+pub(crate) fn proved(tools: &Path, file: &str, procs: &[&str]) -> String {
     let r = recant_tools(&["check", file, "--prove", "--json"], tools);
     assert_eq!(r.code, Exit::Ok, "{file}: {r:?}");
     assert!(r.out.starts_with("{\"ok\":true,"), "{}", r.out);

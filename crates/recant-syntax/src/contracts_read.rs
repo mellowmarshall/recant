@@ -5,18 +5,19 @@
 
 use crate::ast::{BinOp, Expr, ExprKind, Name, ShiftOp, Spelled};
 use crate::contracts::{Clause, Contract, Side, Term};
+use crate::derived_ops::{self, Derived};
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
 use crate::read::{Reader, kids, leaf, too_deep};
-use crate::signed::{self, At, Derived};
+use crate::signed::{self, At};
 use crate::span::Span;
 
 /// An operator node of an expression production.
 enum Op {
     Bin(BinOp),
     Shift(ShiftOp),
-    Signed(Derived),
+    Derived(Derived),
     Not,
     Complement,
 }
@@ -25,7 +26,7 @@ fn op(n: &Cst) -> Option<Op> {
     let r = leaf(n).rule;
     (BinOp::from_rule(r).map(Op::Bin))
         .or(ShiftOp::from_rule(r).map(Op::Shift))
-        .or(Derived::from_rule(r).map(Op::Signed))
+        .or(Derived::from_rule(r).map(Op::Derived))
         .or((r == Rule::Not).then_some(Op::Not))
         .or((r == Rule::Complement).then_some(Op::Complement))
 }
@@ -115,6 +116,16 @@ impl Reader<'_> {
                 let (a, d) = self.term(a, side, errors)?;
                 return Ok((Term::Not(Box::new(a)), d + 1));
             }
+            // -a: 0 - a, as in a statement
+            (Some(Op::Bin(BinOp::Sub)), [a]) => {
+                let (a, d) = self.term(a, side, errors)?;
+                let span = self.span(n);
+                let at = At {
+                    op: span,
+                    whole: span,
+                };
+                return Ok((derived_ops::negate(a, at), d + 1));
+            }
             (Some(Op::Complement), [a]) => {
                 let (a, d) = self.term(a, side, errors)?;
                 let t = Term::Bin(BinOp::Xor, Box::new(a), Box::new(Term::Lit(u32::MAX)));
@@ -134,18 +145,18 @@ impl Reader<'_> {
                     Term::Bin(b, Box::new(acc), Box::new(r))
                 }
                 Some(Op::Shift(s)) => Term::Shift(s, Box::new(acc), self.shift_amount(rhs)?),
-                // a signed form: its core operators, as in a statement
-                Some(Op::Signed(d)) => {
+                // a derived form: its core operators, as in a statement
+                Some(Op::Derived(d)) => {
                     let at = At {
                         op: self.span(o),
                         whole: self.span(n),
                     };
                     depth += d.depth() - 1;
                     match d {
-                        Derived::Compare(c) => {
+                        Derived::Binary(b) => {
                             let (r, rd) = self.term(rhs, side, errors)?;
                             depth = depth.max(rd + d.depth() - 1);
-                            signed::compare(c, acc, r, at)
+                            b.apply(acc, r, at)
                         }
                         Derived::ShiftRight => {
                             signed::shift_right(acc, self.shift_amount(rhs)?, at)

@@ -145,11 +145,11 @@ impl Reader<'_> {
         match child.rule {
             Rule::ConstDeclaration => match (
                 &kids(child, Rule::Identifier)[..],
-                &kids(child, Rule::ConstWord)[..],
+                &kids(child, Rule::Expression)[..],
             ) {
                 ([name], [value]) => Ok(TopDecl::Const {
                     name: self.name(name)?,
-                    value: self.const_word(value)?,
+                    value: self.const_expr(value)?,
                 }),
                 _ => Err(self.odd(child)),
             },

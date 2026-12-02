@@ -30,7 +30,7 @@ fn missing_fi() {
         Code::Syntax,
         At::Edit(0, 0, 3),
         "x0",
-        "\"fi\" or \"|\", found `x0`",
+        "\"fi\", \"|\" or \"||\", found `x0`",
     );
 }
 
@@ -56,7 +56,7 @@ fn missing_until_condition() {
         Code::Syntax,
         At::Edit(0, 0, 8),
         "",
-        "expected \"!\", \"(\", \"m\", \"old\", \"~\", identifier or number, found the end of input",
+        "expected \"!\", \"(\", \"-\", \"m\", \"old\", \"~\", identifier or number, found the end of input",
     );
 }
 
@@ -193,19 +193,6 @@ fn comparison_does_not_chain() {
         At::Edit(0, 0, 16),
         "==",
         "found `==`",
-    );
-}
-
-#[test]
-fn not_equal_is_not_an_operator() {
-    rejects(
-        "expressions.rc",
-        "t2 ^= !(x == y)",
-        "t2 ^= x != y",
-        Code::Syntax,
-        At::Edit(0, 0, 11),
-        "!",
-        "found `!`",
     );
 }
 

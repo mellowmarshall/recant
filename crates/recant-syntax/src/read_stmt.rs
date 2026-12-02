@@ -195,6 +195,8 @@ impl Reader<'_> {
                 kind: StmtKind::Burn(self.write_place(x)?),
                 span,
             }),
+            // assert e: if 1 then skip else skip fi e (crate::scoped)
+            (Rule::AssertStatement, [e], [], [], []) => scoped::assert(self.expr(e)?, span),
             (Rule::IfStatement, [c, rest @ ..], [t, else_rest @ ..], [], [])
                 if rest.len() <= 1 && else_rest.len() <= 1 =>
             {
@@ -243,10 +245,17 @@ impl Reader<'_> {
                     span,
                 }
             }
-            (Rule::LoopStatement, [a, c], [b, r], [], []) => RawStmt::Loop {
+            // an omitted loop part is `loop skip`
+            (Rule::LoopStatement, [a, c], [b, r @ ..], [], []) if r.len() <= 1 => RawStmt::Loop {
                 a: self.expr(a)?,
                 b: self.stmts(b)?,
-                r: self.stmts(r)?,
+                r: match r {
+                    [r] => self.stmts(r)?,
+                    _ => vec![RawStmt::Core(Stmt {
+                        kind: StmtKind::Skip,
+                        span,
+                    })],
+                },
                 c: self.expr(c)?,
                 span,
             },

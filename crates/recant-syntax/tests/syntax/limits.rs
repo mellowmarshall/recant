@@ -37,7 +37,7 @@ fn passes(body: &str) {
 #[test]
 fn deep_parentheses() {
     too_deep(&format!("x += {}y{}", "(".repeat(700), ")".repeat(700)));
-    passes(&format!("x += {}y{}", "(".repeat(105), ")".repeat(105)));
+    passes(&format!("x += {}y{}", "(".repeat(89), ")".repeat(89)));
 }
 
 #[test]

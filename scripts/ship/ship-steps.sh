@@ -27,7 +27,7 @@ body() { # BODYFILE
 
 ci() (
   local rc=0 ci_data_root tools work manifest cores
-  local t1_threads t1_workers heavy_active heavy_threads heavy_workers
+  local t1_threads t1_workers heavy_active heavy_budget heavy_threads heavy_workers
   local sel_json sel_suites sel_packages suite need_t1=0 need_t2=0 need_t3=0
   local setup_log
   local setup_pid="" t1_pid="" t2_pid="" t3_pid="" pb_pid=""
@@ -89,12 +89,14 @@ if isinstance(pkgs, list) and pkgs:
   setup_log="$work/setup.log"
   tools="$ci_data_root/recant-tools"
   cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-  t1_threads="$cores"
-  t1_workers=$((cores > 3 ? cores / 2 : 2))
+  t1_workers=$((cores >= 12 ? 4 : 2))
+  t1_threads=$((cores / t1_workers))
+  [ "$t1_threads" -lt 1 ] && t1_threads=1
   heavy_active=$((need_t2 + need_t3))
   [ "$heavy_active" -lt 1 ] && heavy_active=1
-  heavy_threads=$((cores > heavy_active ? cores / heavy_active : 1))
-  heavy_workers=$((heavy_threads > 3 ? heavy_threads / 2 : 2))
+  heavy_budget=$((cores > heavy_active ? cores / heavy_active : 1))
+  heavy_workers=$((heavy_budget >= 8 ? 3 : 2))
+  heavy_threads=$((heavy_budget > heavy_workers ? heavy_budget / heavy_workers : 1))
 
   # Stage 1 (when at least one test tier is selected): overlap Z3 setup (only
   # if Tier 3 is selected) with scoped test-binary compilation.
@@ -139,7 +141,7 @@ if isinstance(pkgs, list) and pkgs:
     t2_pid=$!
   fi
   if [ "$need_t3" -eq 1 ]; then
-    runlog --ci-suite tier3 -- runlog --name tier3 -- nice -n 19 timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$heavy_threads" "${pkg_args[@]}" &
+    runlog --ci-suite tier3 -- runlog --name tier3 -- nice -n 19 timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$heavy_budget" "${pkg_args[@]}" &
     t3_pid=$!
   fi
 

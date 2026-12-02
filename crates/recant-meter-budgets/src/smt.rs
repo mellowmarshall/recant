@@ -428,4 +428,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (SmtIr, 20_000_000),
         ],
     ),
+    (
+        "tier2_lift_wavelet_readers_agree_on_real_workloads_ir",
+        &[(LiftIr, 930_000), (SmtIr, 930_000)],
+    ),
 ];

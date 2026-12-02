@@ -423,7 +423,7 @@ mod tests {
             .iter()
             .filter(|w| w.entry_profile.is_some())
             .count();
-        assert_eq!(profiled, 6);
+        assert_eq!(profiled, 7);
         assert_eq!(
             input_store(b"123456789", 12).expect("within capacity"),
             [9, 49, 50, 51, 52, 53, 54, 55, 56, 57, 0, 0, 0]

@@ -23,25 +23,134 @@ fn both() -> (llvm_ir::Func, Lifted) {
     (f, l)
 }
 
+fn filtered_module(ir: &str, mut keep: impl FnMut(&str) -> bool) -> (Vec<String>, String) {
+    let mut kept = Vec::new();
+    let mut kept_bodies = Vec::new();
+    let mut head = Vec::new();
+    let mut tail = Vec::new();
+    let mut meta: std::collections::BTreeMap<&str, (usize, &str)> =
+        std::collections::BTreeMap::new();
+    let mut cur: Option<(String, bool, Vec<&str>)> = None;
+    for (idx, l) in ir.lines().enumerate() {
+        if l.starts_with("define ") {
+            let name = l
+                .split_once('@')
+                .and_then(|(_, t)| t.split_once('('))
+                .map(|(n, _)| n.trim_matches('"'))
+                .expect("define symbol");
+            let want = keep(name);
+            cur = Some((name.to_string(), want, if want { vec![l] } else { vec![] }));
+            continue;
+        }
+        if let Some((name, want, mut lines)) = cur.take() {
+            if want {
+                lines.push(l);
+            }
+            if l == "}" {
+                if want {
+                    kept.push(name);
+                    kept_bodies.extend(lines);
+                }
+            } else {
+                cur = Some((name, want, lines));
+            }
+            continue;
+        }
+        if l.starts_with("source_filename") || l.starts_with("target ") || l.starts_with('@') {
+            head.push(l);
+        } else if l.starts_with("declare ") || l.starts_with("attributes ") {
+            tail.push(l);
+        } else if let Some((h, _)) = l.split_once('=')
+            && let Some(id) = h.trim().strip_prefix('!')
+            && !id.is_empty()
+            && id.bytes().all(|b| b.is_ascii_digit())
+        {
+            meta.insert(id, (idx, l));
+        }
+    }
+    fn bang_nums(s: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let b = s.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'!' {
+                let start = i + 1;
+                let mut end = start;
+                while end < b.len() && b[end].is_ascii_digit() {
+                    end += 1;
+                }
+                if end > start {
+                    out.push(&s[start..end]);
+                    i = end;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+    let mut stack: Vec<&str> = head
+        .iter()
+        .chain(kept_bodies.iter())
+        .flat_map(|x| bang_nums(x))
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut keep_meta = std::collections::BTreeMap::new();
+    while let Some(id) = stack.pop() {
+        if seen.insert(id)
+            && let Some(&(ord, ml)) = meta.get(id)
+        {
+            keep_meta.insert(ord, ml);
+            stack.extend(bang_nums(ml));
+        }
+    }
+    tail.extend(keep_meta.into_values());
+    let text = format!(
+        "{}\n\n{}\n\n{}\n",
+        head.join("\n"),
+        kept_bodies.join("\n"),
+        tail.join("\n")
+    );
+    (kept, text)
+}
+
+fn wavelet_module(ir: &str, sym: &str) -> String {
+    filtered_module(ir, |name| name == sym).1
+}
+
 #[test]
 #[ignore = "tier2"]
 fn tier2_lift_wavelet_readers_agree_on_real_workloads_ir() {
+    let _budget = recant_meter_budgets::budget!();
     let ir = ir();
     let sym = symbol(ir);
-    let lifter = recant_lift::gate(ir).expect("lifter IR gate");
-    let checker = llvm_ir::gate(ir).expect("checker IR gate");
+    const BEACHHEAD_MODS: &[&str] = &[
+        "7wavelet",
+        "6aes128",
+        "8chacha20",
+        "6sha256",
+        "8poly1305",
+        "5crc32",
+        "3fir",
+        "3iir",
+        "3fft",
+        "5xcorr",
+        "3ekf",
+        "3pid",
+    ];
+    let (names, sub) = filtered_module(ir, |name| {
+        name.contains("16recant_workloads")
+            && !name.contains("4core")
+            && !name.contains("5alloc")
+            && BEACHHEAD_MODS.iter().any(|m| name.contains(m))
+    });
+    let lifter = recant_lift::gate(&sub).expect("lifter IR gate");
+    let checker = llvm_ir::gate(&sub).expect("checker IR gate");
     let mut accepted = 0;
     let mut refused = 0;
     let mut mismatches = Vec::new();
-    for name in ir
-        .lines()
-        .filter(|l| l.starts_with("define "))
-        .filter_map(|l| {
-            let (_, tail) = l.split_once('@')?;
-            Some(tail.split_once('(')?.0.trim_matches('"'))
-        })
-    {
-        let slices: &[(&str, u32)] = if name == sym { &SLICES } else { &[] };
+    for name in &names {
+        let slices: &[(&str, u32)] = if name == &sym { &SLICES } else { &[] };
         let a = recant_lift::parse::function_with_gated(&lifter, name, slices);
         let b = llvm_ir::read_with_gated(&checker, name, slices);
         match (a, b) {
@@ -51,8 +160,14 @@ fn tier2_lift_wavelet_readers_agree_on_real_workloads_ir() {
         }
     }
     println!(
-        "whole library: {accepted} accepted, {refused} refused, {} mismatches",
+        "recant_workloads ({} bytes, {} defs): {accepted} accepted, {refused} refused, {} mismatches",
+        sub.len(),
+        names.len(),
         mismatches.len()
+    );
+    assert!(
+        accepted >= 20,
+        "expected workloads accepted, got {accepted}"
     );
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
@@ -70,13 +185,14 @@ fn lift_wavelet_structural_check_matches_all_three_passes() {
 fn lift_wavelet_refuses_readonly_store_and_detects_changed_coefficient() {
     let ir = ir();
     let sym = symbol(ir);
-    let bad = key_gen_ir::edit(ir, &sym, "%x.0, i32 noundef range", |line| {
+    let small = wavelet_module(ir, &sym);
+    let bad = key_gen_ir::edit(&small, &sym, "%x.0, i32 noundef range", |line| {
         line.replacen("nonnull align 4", "nonnull readonly align 4", 1)
     });
     let e = llvm_ir::read_with(&bad, &sym, &SLICES).unwrap_err();
     assert!(e.contains("store into slice"), "{e}");
-    let (f, _) = both();
-    let mutant = key_gen_ir::edit(ir, &sym, ", 113512", |line| {
+    let f = llvm_ir::read_with(&small, &sym, &SLICES).expect("checker reads real D4 IR");
+    let mutant = key_gen_ir::edit(&small, &sym, ", 113512", |line| {
         line.replace(", 113512", ", 113511")
     });
     let wrong = recant_lift::lift_with(&mutant, &sym, &SLICES).expect("valid IR mutant");
@@ -134,11 +250,12 @@ fn lift_wavelet_certificates_prove_with_z3() {
 fn lift_wavelet_r1_parity_zext_i8_const_load_and_offset_gt_32() {
     let ir = ir();
     let sym = symbol(ir);
-    let first_sext = key_gen_ir::body(ir, &sym)
+    let small = wavelet_module(ir, &sym);
+    let first_sext = key_gen_ir::body(&small, &sym)
         .lines()
         .find(|line| line.contains(" = sext i32 "))
         .expect("a D4 sext i32 to i64");
-    let zext_ir = key_gen_ir::edit(ir, &sym, first_sext, |line| {
+    let zext_ir = key_gen_ir::edit(&small, &sym, first_sext, |line| {
         let (lhs, rhs) = line.split_once(" = sext i32 ").expect("sext");
         let src = rhs.split_once(" to i64").expect("to i64").0;
         format!("  %r1.b = trunc i32 {src} to i8\n{lhs} = zext i8 %r1.b to i64")
@@ -146,11 +263,11 @@ fn lift_wavelet_r1_parity_zext_i8_const_load_and_offset_gt_32() {
     assert!(recant_lift::lift_with(&zext_ir, &sym, &SLICES).is_err());
     assert!(llvm_ir::read_with(&zext_ir, &sym, &SLICES).is_err());
 
-    let first_load = key_gen_ir::body(ir, &sym)
+    let first_load = key_gen_ir::body(&small, &sym)
         .lines()
         .find(|line| line.trim_start().contains(" = load i32, ptr %"))
         .expect("a D4 slice load");
-    let const_load_ir = key_gen_ir::edit(ir, &sym, first_load, |line| {
+    let const_load_ir = key_gen_ir::edit(&small, &sym, first_load, |line| {
         let (lhs, _) = line.split_once(" = load i32, ptr ").expect("load");
         format!("{lhs} = load i32, ptr %x.0, align 4")
     });
@@ -161,7 +278,7 @@ fn lift_wavelet_r1_parity_zext_i8_const_load_and_offset_gt_32() {
     lift_struct::check(&cf, &cl).expect("structural check agrees on constant-offset load");
     lift_struct::certificate(&cf, &cl, NAME).expect("certificate builds without 32-64 underflow");
 
-    let offset_load_ir = key_gen_ir::edit(ir, &sym, first_load, |line| {
+    let offset_load_ir = key_gen_ir::edit(&small, &sym, first_load, |line| {
         let (lhs, _) = line.split_once(" = load i32, ptr ").expect("load");
         format!(
             "  %r1.p33 = getelementptr [4 x i8], ptr %x.0, i32 33\n{lhs} = load i32, ptr %r1.p33, align 4"

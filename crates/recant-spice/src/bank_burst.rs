@@ -61,11 +61,16 @@ pub struct Bench {
 impl Bench {
     /// The #18 reference bank (module notes).
     pub fn reference() -> Result<Bench, String> {
+        Bench::of(QModel::Equal)
+    }
+
+    /// The reference bank with Q model `qm` (its split optimized for it).
+    pub fn of(qm: QModel) -> Result<Bench, String> {
         let tau = Stage::of_data()?.tau;
         let load = Load { c: C_REF, tau };
         let none = Load { c: 0.0, tau };
         Ok(Bench {
-            d: Design::new(PICKS[0], (load, none), QModel::Equal),
+            d: Design::new(PICKS[0], (load, none), qm),
             load,
         })
     }

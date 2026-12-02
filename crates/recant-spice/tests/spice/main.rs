@@ -27,6 +27,8 @@ mod bank_margin_rails;
 mod bank_margin_sram;
 mod bank_osdi_key;
 mod bank_phases;
+mod bank_pkg;
+mod bank_pkg_live;
 mod bank_recentre;
 mod bank_recentre_block;
 mod bank_relock;

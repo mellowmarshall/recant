@@ -12,6 +12,7 @@ mod bank_block_control;
 mod bank_block_control_ten;
 mod bank_block_step;
 mod bank_block_step_586;
+mod bank_burst;
 mod bank_call_site_keys;
 mod bank_card_key;
 mod bank_cosim;

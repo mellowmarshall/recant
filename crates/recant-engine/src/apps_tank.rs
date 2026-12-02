@@ -38,8 +38,10 @@ use crate::prices::Prices;
 use crate::tank_trace;
 
 /// The burst's ring-up, slowest-harmonic envelope time constants [I]
-/// (e^-5: within 0.7 % of full swing).
-pub const STARTUP_TAUS: f64 = 5.0;
+/// (e^-5: within 0.7 % of full swing). Defined once in
+/// `recant_spice::bank_burst` and checked against live ngspice on the
+/// reference bank (#1068); the 5.0 factor itself remains an assumption [I].
+pub const STARTUP_TAUS: f64 = recant_spice::bank_burst::STARTUP_TAUS;
 
 /// The tank of one app period at one pick and mode, continuous vs burst.
 #[derive(Clone, Debug, PartialEq)]

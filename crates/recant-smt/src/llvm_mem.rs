@@ -523,7 +523,8 @@ impl<'a> Reader<'a> {
                 if self.is_slice(at.0) {
                     let w = self.access(at, ps[0].trim())?;
                     self.indexed.push(at.0);
-                    self.access = Some(crate::llvm_slice::const_load(n, w, at.0, at.1));
+                    let from = self.target.map_or(64, Target::bits);
+                    self.access = Some(crate::llvm_slice::const_load(n, w, at.0, at.1, from));
                     return Ok(true);
                 }
                 let w = self.fixed_access(at, ps[0].trim())?;

@@ -28,7 +28,7 @@ use crate::llvm_wide128::{Group, Op, Word};
 /// `i64` values: the 32-bit function, or why the form does not hold.
 pub fn read_gated(gated: &Gated<'_>, symbol: &str, slices: &[(&str, u32)]) -> Result<Func, String> {
     let f = crate::llvm_ir::read_at_gated(gated, symbol, slices, (true, true))?;
-    crate::llvm_two64::expand_with(&f, true)
+    crate::llvm_two64::expand_with(&f, true, true)
 }
 
 /// The reading with slice capacities `slices` (#1017): `read`, or, when it

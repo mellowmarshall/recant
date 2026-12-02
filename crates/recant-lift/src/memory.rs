@@ -566,7 +566,7 @@ impl<'a> Reading<'a> {
                     insts.push(Inst {
                         name,
                         width: w,
-                        arg_width: 64,
+                        arg_width: r.target.index_bits(),
                         op,
                         line,
                     });

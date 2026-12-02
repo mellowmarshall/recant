@@ -75,7 +75,7 @@ pub(crate) fn or_slices(
         && f.memory
             .as_ref()
             .is_some_and(|m| m.arrays.iter().any(|a| a.slice && a.shadow.is_some()))
-        && let Ok(words) = expand_with(&f, true)
+        && let Ok(words) = expand_with(&f, false, true)
     {
         return Ok(words);
     }
@@ -96,17 +96,18 @@ fn is_wide(i: &Ins) -> bool {
 /// The 32-bit function of `f` (read at 64 bits), each 64-bit instruction
 /// as its group.
 pub fn expand(f: &Func) -> Result<Func, String> {
-    expand_with(f, false)
+    expand_with(f, false, false)
 }
 
 /// [`expand`]; with `wide` (#1017, the reading beside four-word `i128`
 /// values, `crate::llvm_wide128_two`), a 64-bit `phi` is its two word
-/// phis (`crate::llvm_two64_phi`), `zext i8` is a group as `zext i16` is,
-/// and a function with slice parameters whose run-time indexed accesses
-/// are all loads of 32 bits or fewer is read.
-pub(crate) fn expand_with(f: &Func, wide: bool) -> Result<Func, String> {
+/// phis (`crate::llvm_two64_phi`) and `zext i8` is a group as `zext i16`
+/// is; with `sliced`, a function with slice parameters whose run-time
+/// indexed accesses are 32 bits or fewer (stores on slice arrays only)
+/// is read.
+pub(crate) fn expand_with(f: &Func, wide: bool, sliced: bool) -> Result<Func, String> {
     let refuse = |what: String| format!("{REFUSED}{what} ({FORM})");
-    let sliced = wide && !f.slices.is_empty();
+    let sliced = sliced && !f.slices.is_empty();
     let narrow = f
         .blocks
         .iter()

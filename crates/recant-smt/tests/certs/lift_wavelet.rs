@@ -129,3 +129,47 @@ fn lift_wavelet_certificates_prove_with_z3() {
         "{verdict:?}"
     );
 }
+
+#[test]
+fn lift_wavelet_r1_parity_zext_i8_const_load_and_offset_gt_32() {
+    let ir = ir();
+    let sym = symbol(ir);
+    let first_sext = key_gen_ir::body(ir, &sym)
+        .lines()
+        .find(|line| line.contains(" = sext i32 "))
+        .expect("a D4 sext i32 to i64");
+    let zext_ir = key_gen_ir::edit(ir, &sym, first_sext, |line| {
+        let (lhs, rhs) = line.split_once(" = sext i32 ").expect("sext");
+        let src = rhs.split_once(" to i64").expect("to i64").0;
+        format!("  %r1.b = trunc i32 {src} to i8\n{lhs} = zext i8 %r1.b to i64")
+    });
+    assert!(recant_lift::lift_with(&zext_ir, &sym, &SLICES).is_err());
+    assert!(llvm_ir::read_with(&zext_ir, &sym, &SLICES).is_err());
+
+    let first_load = key_gen_ir::body(ir, &sym)
+        .lines()
+        .find(|line| line.trim_start().contains(" = load i32, ptr %"))
+        .expect("a D4 slice load");
+    let const_load_ir = key_gen_ir::edit(ir, &sym, first_load, |line| {
+        let (lhs, _) = line.split_once(" = load i32, ptr ").expect("load");
+        format!("{lhs} = load i32, ptr %x.0, align 4")
+    });
+    let cf = llvm_ir::read_with(&const_load_ir, &sym, &SLICES)
+        .expect("checker reads constant-offset RV32IM mutable-slice load");
+    let cl = recant_lift::lift_with(&const_load_ir, &sym, &SLICES)
+        .expect("lifter lifts constant-offset RV32IM mutable-slice load");
+    lift_struct::check(&cf, &cl).expect("structural check agrees on constant-offset load");
+    lift_struct::certificate(&cf, &cl, NAME).expect("certificate builds without 32-64 underflow");
+
+    let offset_load_ir = key_gen_ir::edit(ir, &sym, first_load, |line| {
+        let (lhs, _) = line.split_once(" = load i32, ptr ").expect("load");
+        format!(
+            "  %r1.p33 = getelementptr [4 x i8], ptr %x.0, i32 33\n{lhs} = load i32, ptr %r1.p33, align 4"
+        )
+    });
+    let of = llvm_ir::read_with(&offset_load_ir, &sym, &SLICES)
+        .expect("checker reads k=33 slice load under two64");
+    let ol = recant_lift::lift_with(&offset_load_ir, &sym, &SLICES)
+        .expect("lifter lifts k=33 slice load under two64");
+    lift_struct::check(&of, &ol).expect("structural check agrees on k=33 offset load");
+}

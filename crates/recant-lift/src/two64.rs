@@ -78,7 +78,7 @@ pub(crate) fn check_with(f: &Function, sliced: bool) -> Result<(), Error> {
     };
     if let Some(m) = &f.memory {
         let narrow = |i: &crate::llvm::Inst| match i.op {
-            Op::Load(_, w, _) => sliced && w <= 32,
+            Op::Load(..) => sliced && i.width <= 32,
             Op::Store(a, ..) => sliced && m.arrays[a].slice && i.width <= 32,
             _ => false,
         };

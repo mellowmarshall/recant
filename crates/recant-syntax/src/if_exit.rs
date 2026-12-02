@@ -33,27 +33,29 @@ pub(crate) fn check_from(
     procs: &[RawProc],
     check_from: usize,
     structs: &StructLayout,
-    slots: &HashSet<&str>,
     errors: &mut Vec<Diagnostic>,
 ) {
     let by_name = index_procs(procs);
-    let writes = compute_writes(procs, &by_name, structs, slots);
-    for p in procs.iter().skip(check_from) {
-        check_body(&p.body, structs, &by_name, procs, &writes, errors);
+    let param_maps = build_param_maps(procs);
+    let writes = compute_writes(procs, &param_maps, &by_name, structs);
+    for (p, pmap) in procs.iter().zip(&param_maps).skip(check_from) {
+        check_body(&p.body, pmap, structs, &by_name, procs, &writes, errors);
     }
 }
 
 /// Check omitted `fi` assertions in unanchored imported procedures before
 /// span re-anchoring, returning `(proc_idx, diagnostic)` pairs.
-pub(crate) fn check_imported(procs: &[RawProc], slots: &HashSet<&str>) -> Vec<(usize, Diagnostic)> {
+pub(crate) fn check_imported(procs: &[RawProc]) -> Vec<(usize, Diagnostic)> {
     let empty_structs = StructLayout::default();
     let by_name = index_procs(procs);
-    let writes = compute_writes(procs, &by_name, &empty_structs, slots);
+    let param_maps = build_param_maps(procs);
+    let writes = compute_writes(procs, &param_maps, &by_name, &empty_structs);
     let mut out = Vec::new();
-    for (i, p) in procs.iter().enumerate() {
+    for (i, (p, pmap)) in procs.iter().zip(&param_maps).enumerate() {
         let mut proc_errs = Vec::new();
         check_body(
             &p.body,
+            pmap,
             &empty_structs,
             &by_name,
             procs,
@@ -75,13 +77,8 @@ fn index_procs(procs: &[RawProc]) -> HashMap<&str, usize> {
     by_name
 }
 
-fn compute_writes(
-    procs: &[RawProc],
-    by_name: &HashMap<&str, usize>,
-    structs: &StructLayout,
-    slots: &HashSet<&str>,
-) -> Vec<ProcWrites> {
-    let param_maps: Vec<HashMap<&str, usize>> = procs
+fn build_param_maps(procs: &[RawProc]) -> Vec<HashMap<&str, usize>> {
+    procs
         .iter()
         .map(|p| {
             p.params
@@ -90,24 +87,44 @@ fn compute_writes(
                 .map(|(k, param)| (param.name.text.as_str(), k))
                 .collect()
         })
-        .collect();
+        .collect()
+}
+
+fn compute_writes(
+    procs: &[RawProc],
+    param_maps: &[HashMap<&str, usize>],
+    by_name: &HashMap<&str, usize>,
+    structs: &StructLayout,
+) -> Vec<ProcWrites> {
     let mut writes: Vec<ProcWrites> = (0..procs.len()).map(|_| ProcWrites::default()).collect();
     loop {
         let mut changed = false;
         for (i, p) in procs.iter().enumerate() {
-            let mut body_written = HashSet::new();
-            collect_body_writes(&p.body, structs, by_name, procs, &writes, &mut body_written);
+            let mut direct_written = HashSet::new();
+            let mut callee_globals = HashSet::new();
+            collect_body_writes(
+                &p.body,
+                structs,
+                by_name,
+                procs,
+                &writes,
+                &mut direct_written,
+                &mut callee_globals,
+            );
             let pmap = &param_maps[i];
-            for name in body_written {
+            for name in direct_written {
                 if let Some(&k) = pmap.get(name.as_str()) {
                     changed |= writes[i].param_fields.insert((k, None));
                 } else if let Some((base, field)) = name.split_once('.')
                     && let Some(&k) = pmap.get(base)
                 {
                     changed |= writes[i].param_fields.insert((k, Some(field.to_string())));
-                } else if !slots.contains(name.as_str()) {
+                } else {
                     changed |= writes[i].globals.insert(name);
                 }
+            }
+            for name in callee_globals {
+                changed |= writes[i].globals.insert(name);
             }
         }
         if !changed {
@@ -119,6 +136,7 @@ fn compute_writes(
 
 fn check_body(
     body: &[RawStmt],
+    pmap: &HashMap<&str, usize>,
     structs: &StructLayout,
     by_name: &HashMap<&str, usize>,
     procs: &[RawProc],
@@ -136,14 +154,16 @@ fn check_body(
                 ..
             } => {
                 if d.is_none() {
-                    check_omitted_fi(c, t, f, *fi_span, structs, by_name, procs, writes, errors);
+                    check_omitted_fi(
+                        c, t, f, *fi_span, pmap, structs, by_name, procs, writes, errors,
+                    );
                 }
-                check_body(t, structs, by_name, procs, writes, errors);
-                check_body(f, structs, by_name, procs, writes, errors);
+                check_body(t, pmap, structs, by_name, procs, writes, errors);
+                check_body(f, pmap, structs, by_name, procs, writes, errors);
             }
             RawStmt::Loop { b, r, .. } => {
-                check_body(b, structs, by_name, procs, writes, errors);
-                check_body(r, structs, by_name, procs, writes, errors);
+                check_body(b, pmap, structs, by_name, procs, writes, errors);
+                check_body(r, pmap, structs, by_name, procs, writes, errors);
             }
             RawStmt::Core(_) | RawStmt::Call { .. } | RawStmt::ArrayAccess { .. } => {}
         }
@@ -156,6 +176,7 @@ fn check_omitted_fi(
     t: &[RawStmt],
     f: &[RawStmt],
     fi_span: Span,
+    pmap: &HashMap<&str, usize>,
     structs: &StructLayout,
     by_name: &HashMap<&str, usize>,
     procs: &[RawProc],
@@ -168,17 +189,36 @@ fn check_omitted_fi(
     if reads.is_empty() {
         return;
     }
-    let mut writes_t = HashSet::new();
-    let mut writes_f = HashSet::new();
-    collect_body_writes(t, structs, by_name, procs, writes, &mut writes_t);
-    collect_body_writes(f, structs, by_name, procs, writes, &mut writes_f);
+    let mut direct_t = HashSet::new();
+    let mut callee_t = HashSet::new();
+    let mut direct_f = HashSet::new();
+    let mut callee_f = HashSet::new();
+    collect_body_writes(
+        t,
+        structs,
+        by_name,
+        procs,
+        writes,
+        &mut direct_t,
+        &mut callee_t,
+    );
+    collect_body_writes(
+        f,
+        structs,
+        by_name,
+        procs,
+        writes,
+        &mut direct_f,
+        &mut callee_f,
+    );
 
     let mut modified_t = false;
     let mut modified_f = false;
     let mut hits = Vec::new();
     for var in reads {
-        let in_t = writes_t.contains(&var);
-        let in_f = writes_f.contains(&var);
+        let is_param = pmap.contains_key(var.as_str());
+        let in_t = direct_t.contains(&var) || (!is_param && callee_t.contains(&var));
+        let in_f = direct_f.contains(&var) || (!is_param && callee_f.contains(&var));
         if in_t || in_f {
             modified_t |= in_t;
             modified_f |= in_f;
@@ -232,25 +272,28 @@ fn collect_body_writes(
     by_name: &HashMap<&str, usize>,
     procs: &[RawProc],
     writes: &[ProcWrites],
-    out: &mut HashSet<String>,
+    direct: &mut HashSet<String>,
+    callee_globals: &mut HashSet<String>,
 ) {
     for s in body {
         match s {
-            RawStmt::Core(st) => collect_core_writes(st, by_name, writes, out),
+            RawStmt::Core(st) => {
+                collect_core_writes(st, by_name, writes, direct, callee_globals);
+            }
             RawStmt::If { t, f, .. } => {
-                collect_body_writes(t, structs, by_name, procs, writes, out);
-                collect_body_writes(f, structs, by_name, procs, writes, out);
+                collect_body_writes(t, structs, by_name, procs, writes, direct, callee_globals);
+                collect_body_writes(f, structs, by_name, procs, writes, direct, callee_globals);
             }
             RawStmt::Loop { b, r, .. } => {
-                collect_body_writes(b, structs, by_name, procs, writes, out);
-                collect_body_writes(r, structs, by_name, procs, writes, out);
+                collect_body_writes(b, structs, by_name, procs, writes, direct, callee_globals);
+                collect_body_writes(r, structs, by_name, procs, writes, direct, callee_globals);
             }
             RawStmt::ArrayAccess { kind, .. } => match kind {
                 ArrayAccessKind::Mem { x, .. } => {
-                    out.insert(x.text.clone());
+                    direct.insert(x.text.clone());
                 }
                 ArrayAccessKind::Update { slot, .. } => {
-                    out.insert(slot.text.clone());
+                    direct.insert(slot.text.clone());
                 }
             },
             RawStmt::Call { proc, args, .. } => {
@@ -260,7 +303,7 @@ fn collect_body_writes(
                 let Some(&dst) = by_name.get(proc.text.as_str()) else {
                     continue;
                 };
-                out.extend(writes[dst].globals.iter().cloned());
+                callee_globals.extend(writes[dst].globals.iter().cloned());
                 if args.len() != procs[dst].params.len() {
                     continue;
                 }
@@ -275,7 +318,7 @@ fn collect_body_writes(
                             | VarKind::Param(_)
                             | VarKind::ParamField(_),
                         ) => {
-                            out.insert(arg.name.text.clone());
+                            direct.insert(arg.name.text.clone());
                         }
                         (Some(field), VarKind::GlobalStruct(_)) => {
                             if let Some(slot) = structs
@@ -283,11 +326,11 @@ fn collect_body_writes(
                                 .get(&arg.name.text)
                                 .and_then(|inst| inst.scalars.get(field))
                             {
-                                out.insert(slot.clone());
+                                direct.insert(slot.clone());
                             }
                         }
                         (Some(field), VarKind::StructParam(_)) => {
-                            out.insert(format!("{}.{field}", arg.name.text));
+                            direct.insert(format!("{}.{field}", arg.name.text));
                         }
                         _ => {}
                     }
@@ -301,38 +344,39 @@ fn collect_core_writes(
     st: &Stmt,
     by_name: &HashMap<&str, usize>,
     writes: &[ProcWrites],
-    out: &mut HashSet<String>,
+    direct: &mut HashSet<String>,
+    callee_globals: &mut HashSet<String>,
 ) {
     match &st.kind {
         StmtKind::Skip | StmtKind::Park { .. } | StmtKind::Wake { .. } => {}
         StmtKind::Update { x, .. } | StmtKind::Mem { x, .. } | StmtKind::Burn(x) => {
-            out.insert(x.text.clone());
+            direct.insert(x.text.clone());
         }
         StmtKind::Swap(x, y) => {
-            out.insert(x.text.clone());
-            out.insert(y.text.clone());
+            direct.insert(x.text.clone());
+            direct.insert(y.text.clone());
         }
         StmtKind::If { t, f, .. } => {
             for s in t {
-                collect_core_writes(s, by_name, writes, out);
+                collect_core_writes(s, by_name, writes, direct, callee_globals);
             }
             for s in f {
-                collect_core_writes(s, by_name, writes, out);
+                collect_core_writes(s, by_name, writes, direct, callee_globals);
             }
         }
         StmtKind::Loop { b, r, .. } => {
             for s in b {
-                collect_core_writes(s, by_name, writes, out);
+                collect_core_writes(s, by_name, writes, direct, callee_globals);
             }
             for s in r {
-                collect_core_writes(s, by_name, writes, out);
+                collect_core_writes(s, by_name, writes, direct, callee_globals);
             }
         }
         StmtKind::Call(p) | StmtKind::Uncall(p) => {
             if p.text != MAIN
                 && let Some(&dst) = by_name.get(p.text.as_str())
             {
-                out.extend(writes[dst].globals.iter().cloned());
+                callee_globals.extend(writes[dst].globals.iter().cloned());
             }
         }
     }

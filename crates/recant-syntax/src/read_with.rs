@@ -23,22 +23,54 @@ use crate::with_uncompute::WithBlock;
 /// preventing exponential blowup from deeply nested `with` setups.
 const MAX_WITH_STMTS: usize = 8192;
 
+fn count_core_stmts(s: &Stmt) -> usize {
+    match &s.kind {
+        StmtKind::If { t, f, .. } => 1usize
+            .saturating_add(
+                t.iter()
+                    .map(count_core_stmts)
+                    .fold(0, usize::saturating_add),
+            )
+            .saturating_add(
+                f.iter()
+                    .map(count_core_stmts)
+                    .fold(0, usize::saturating_add),
+            ),
+        StmtKind::Loop { b, r, .. } => 1usize
+            .saturating_add(
+                b.iter()
+                    .map(count_core_stmts)
+                    .fold(0, usize::saturating_add),
+            )
+            .saturating_add(
+                r.iter()
+                    .map(count_core_stmts)
+                    .fold(0, usize::saturating_add),
+            ),
+        _ => 1,
+    }
+}
+
 fn count_raw_stmts(body: &[RawStmt]) -> usize {
     let mut total = 0usize;
     for s in body {
-        total = total.saturating_add(1);
         match s {
+            RawStmt::Core(st) => total = total.saturating_add(count_core_stmts(st)),
             RawStmt::If { t, f, .. } => {
                 total = total
+                    .saturating_add(1)
                     .saturating_add(count_raw_stmts(t))
                     .saturating_add(count_raw_stmts(f));
             }
             RawStmt::Loop { b, r, .. } => {
                 total = total
+                    .saturating_add(1)
                     .saturating_add(count_raw_stmts(b))
                     .saturating_add(count_raw_stmts(r));
             }
-            RawStmt::Core(_) | RawStmt::Call { .. } | RawStmt::ArrayAccess { .. } => {}
+            RawStmt::Call { .. } | RawStmt::ArrayAccess { .. } => {
+                total = total.saturating_add(1);
+            }
         }
     }
     total
@@ -68,7 +100,7 @@ impl Reader<'_> {
         let expanded_cost = count_raw_stmts(&setup)
             .saturating_mul(2)
             .saturating_add(count_raw_stmts(&body))
-            .saturating_add(lets.len().saturating_mul(4));
+            .saturating_add(lets.len().saturating_mul(8));
         if expanded_cost > MAX_WITH_STMTS {
             let mut locals = self.locals.borrow_mut();
             lets.iter().for_each(|_| locals.close());

@@ -400,7 +400,73 @@ procedure test(flag)
     call helper
   fi
 procedure main
-  call test(x)
+  if x then
+    call test(x)
+  fi
 ";
     parse_checked(src).expect("callee private local named `flag` must not taint caller param");
+}
+
+#[test]
+fn recursive_write_to_own_local_slot_still_triggers_omitted_fi() {
+    let direct = "\
+n
+procedure recur
+  local flag = 0 do
+    flag += 1;
+    flag -= 1;
+    if !flag then
+      if n then n -= 1; call recur; n += 1 fi n
+    fi
+  delocal flag = 0
+procedure main
+  call recur
+";
+    let ds = parse_checked(direct).expect_err("recursive write to own local slot refused");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::IfConditionWrite);
+
+    let mutual = "\
+n
+procedure mid
+  call recur
+procedure recur
+  local flag = 0 do
+    flag += 1;
+    flag -= 1;
+    if !flag then
+      if n then n -= 1; call mid; n += 1 fi n
+    fi
+  delocal flag = 0
+procedure main
+  call recur
+";
+    let ds = parse_checked(mutual).expect_err("mutual recursive write to local slot refused");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::IfConditionWrite);
+
+    let dir = std::env::temp_dir().join(format!("recant-if-exit-rec-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    std::fs::write(
+        dir.join("lib.rc"),
+        "\
+procedure recur
+  local flag = 0 do
+    flag += 1;
+    flag -= 1;
+    if !flag then
+      call recur
+    fi
+  delocal flag = 0
+",
+    )
+    .expect("lib.rc");
+    let root = dir.join("root.rc");
+    let root_src = "import \"lib.rc\"\nprocedure main\n  call recur\n";
+    std::fs::write(&root, root_src).expect("root.rc");
+    let ds = parse_file_checked(&root, root_src).expect_err("imported recursive local refused");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::IfConditionWrite);
 }

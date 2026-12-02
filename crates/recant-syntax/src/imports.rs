@@ -172,7 +172,7 @@ pub(crate) fn build_program(
     }
     let imported_slot_names: HashSet<&str> =
         imported_slots.iter().map(|s| s.text.as_str()).collect();
-    for (idx, d) in crate::if_exit::check_imported(&check_raw, &imported_slot_names) {
+    for (idx, d) in crate::if_exit::check_imported(&check_raw) {
         had_import_errors = true;
         let m = &modules[unanchored_imported[idx].0];
         errors.push(anchor(d, &m.display, &m.src, m.root_span));

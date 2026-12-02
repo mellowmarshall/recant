@@ -282,4 +282,12 @@ fn deeply_nested_with_setups_are_bounded_with_too_deep() {
     let src = format!("x\nprocedure main\n  {body}\n");
     let ds = parse_checked(&src).expect_err("exponential nested with refused");
     assert_eq!(ds[0].code, Code::TooDeep, "{ds:?}");
+
+    let lets: String = (0..820)
+        .map(|i| format!("let t{i} = x"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let src = format!("x\nprocedure main\n  with {lets} do skip end\n");
+    let ds = parse_checked(&src).expect_err("820 let bindings exceed expanded cap");
+    assert_eq!(ds[0].code, Code::TooDeep, "{ds:?}");
 }

@@ -41,7 +41,7 @@ use crate::schematic::{Fet, Schematic, VDD, VSS};
 use crate::shapes::{Layout, Rect};
 use crate::slice_stage::regular;
 use crate::slice_stage::{Stage, stages};
-use crate::{dag_lanes, filler, grid_route, lane_plan, m5_channel, stage_cell, tapcell};
+use crate::{dag_lanes, dag_rows, filler, grid_route, lane_plan, m5_channel, stage_cell, tapcell};
 
 /// The levels of the slice.
 pub const LEVELS: usize = 8;
@@ -111,39 +111,55 @@ pub struct Slice {
     pub bits: usize,
 }
 
+fn route_dag(r: &Rules, cols: &mut Columns, stages: &mut [Stage]) -> Result<Grid, String> {
+    let route = |cols: &Columns, stages: &[Stage]| {
+        let p = dag_lanes::plan(r, cols, stages)?;
+        grid_route::route(r, cols, stages, (p.lanes, p.trunks), p.windows)
+    };
+    if let Ok(grid) = route(cols, stages) {
+        return Ok(grid);
+    }
+    dag_rows::cluster(stages);
+    let mut result = route(cols, stages);
+    for _ in 0..2 {
+        if result.is_ok() {
+            break;
+        }
+        cols.widen(3 * SPACER * r.cpp);
+        result = route(cols, stages);
+    }
+    result
+}
+
 impl Slice {
     /// Place `chain` in `flavor` under `r`.
     pub fn new(r: &Rules, chain: &Chain, flavor: Flavor) -> Result<Slice, String> {
-        let stages = stages(chain)?;
+        let mut stages = stages(chain)?;
         let bits = stages.iter().map(|s| s.bit + 1).max().unwrap_or(0);
-        let space = if regular(&stages) { 0 } else { SPACER * r.cpp };
-        let cols = Columns::new(&stages, space, &|op| stage_cell::generate(r, op, flavor))?;
+        let is_regular = regular(&stages);
+        let space = if is_regular { 0 } else { SPACER * r.cpp };
+        let mut cols = Columns::new(&stages, space, &|op| stage_cell::generate(r, op, flavor))?;
+        let grid = if is_regular {
+            let lanes = match cols.levels() {
+                _ if stages.iter().all(|s| s.op == Op::Buf) => grid::lanes(bits),
+                1 => lane_plan::port_lanes(r, &cols, &stages)?,
+                _ => lane_plan::level_lanes(r, &cols, &stages)?,
+            };
+            let none = Default::default;
+            let grid = grid_route::route(r, &cols, &stages, (lanes.clone(), Vec::new()), none())?;
+            let trunks = m5_channel::plan(r, &grid)?;
+            if trunks.is_empty() {
+                grid
+            } else {
+                grid_route::route(r, &cols, &stages, (lanes, trunks), none())?
+            }
+        } else {
+            route_dag(r, &mut cols, &mut stages)?
+        };
         let cells: Vec<(Op, &Schematic)> = (cols.cells.iter())
             .map(|(op, c)| (*op, &c.schematic))
             .collect();
         let schematic = flat(&cells, &stages, flavor);
-        if !regular(&stages) {
-            let p = dag_lanes::plan(r, &cols, &stages)?;
-            let grid = grid_route::route(r, &cols, &stages, (p.lanes, p.trunks), p.windows)?;
-            return Ok(Slice {
-                cols,
-                stages,
-                schematic,
-                grid,
-                bits,
-            });
-        }
-        let lanes = match cols.levels() {
-            _ if stages.iter().all(|s| s.op == Op::Buf) => grid::lanes(bits),
-            1 => lane_plan::port_lanes(r, &cols, &stages)?,
-            _ => lane_plan::level_lanes(r, &cols, &stages)?,
-        };
-        let none = Default::default;
-        let mut grid = grid_route::route(r, &cols, &stages, (lanes.clone(), Vec::new()), none())?;
-        let trunks = m5_channel::plan(r, &grid)?;
-        if !trunks.is_empty() {
-            grid = grid_route::route(r, &cols, &stages, (lanes, trunks), none())?;
-        }
         Ok(Slice {
             cols,
             stages,

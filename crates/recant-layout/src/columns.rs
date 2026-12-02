@@ -86,6 +86,13 @@ impl Columns {
         self.x.len() - 1
     }
 
+    pub(crate) fn widen(&mut self, space: i64) {
+        let gaps = self.levels().saturating_sub(1);
+        for (k, x) in self.x.iter_mut().enumerate() {
+            *x += k.min(gaps) as i64 * space;
+        }
+    }
+
     /// The origin of stage `st`'s cell: its level's column and its bit's
     /// row.
     pub fn origin(&self, st: &Stage) -> (i64, i64) {

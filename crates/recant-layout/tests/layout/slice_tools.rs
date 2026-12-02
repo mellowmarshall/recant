@@ -27,9 +27,9 @@ use recant_layout::ladder;
 use recant_layout::rules::Rules;
 use recant_layout::slice::{self, LEVELS, Slice};
 use recant_layout::slice_deck::grid_nets;
-use recant_layout::{gds, slice_report, slice_stage, template::Stack};
+use recant_layout::{gds, grid, slice_report, slice_stage, template::Stack};
 use recant_spice::asap7::{self, Flavor};
-use recant_spice::lal2_chain::{Chain, Kind, Op};
+use recant_spice::lal2_chain::{Chain, Kind, Op, polarity};
 use recant_spice::lal2_chain_text;
 
 /// The data through the chain, wave −1 first: both values, repeats and
@@ -50,6 +50,7 @@ const BCAST_MUX4: &str = include_str!("../../../recant-netlist/kernels/bcast_mux
 const ROT_TOFFOLI4: &str = include_str!("../../../recant-netlist/kernels/rot_toffoli4.chain");
 const ADDER2: &str = include_str!("../../../recant-netlist/kernels/adder2.chain");
 const ADDER4: &str = include_str!("../../../recant-netlist/kernels/adder4.chain");
+const BUTTERFLY4: &str = include_str!("../../../recant-netlist/kernels/butterfly4.chain");
 
 /// A kernel's chain (its text form `text`) with the stages of its first
 /// `bits` bit rows and the drivers they read.
@@ -86,7 +87,12 @@ fn slice_flow(bits: usize) {
 
 /// The whole flow of `chain` placed: `fets` FETs on `grid` grid nets and
 /// `trunks` M5 channels, mutant 1 on cell `swap`.
-fn flow(name: &str, chain: &Chain, (fets, grid, trunks): (usize, usize, usize), swap: usize) {
+fn flow(
+    name: &str,
+    chain: &Chain,
+    (fets, grid, trunks): (usize, usize, usize),
+    swap: usize,
+) -> Slice {
     let t = asap7::tools_dir();
     let tools = Tools::locate(&t).expect("tools");
     let r = Rules::asap7();
@@ -102,13 +108,23 @@ fn flow(name: &str, chain: &Chain, (fets, grid, trunks): (usize, usize, usize), 
         .map(|x| (x[1] - x[0]) / r.cpp)
         .collect();
     let rows = s.cols.cells[0].1.rows;
+    let layout = s.layout(&r);
+    let lo = layout.rects.iter().map(|(_, x)| x.x0).min().unwrap();
+    let hi = layout.rects.iter().map(|(_, x)| x.x1).max().unwrap();
     eprintln!(
-        "{name}: {} cells in columns of {w:?} CPP x {rows} rows",
-        s.stages.len()
+        "{name}: {} cells in columns of {w:?} CPP, {} bit rows x {rows} site rows, {:.6} µm column width, {:.6} µm GDS width, {} trunks, {} ports",
+        s.stages.len(),
+        s.bits,
+        r.dbu.nm(s.cols.width()) * 1e-3,
+        r.dbu.nm(hi - lo) * 1e-3,
+        s.grid.trunks.len(),
+        s.schematic.ports.len()
     );
     let d = dir(name);
     let rep = slice_report::run(&tools, &t, chain, &s, &d).expect("flow");
     eprintln!("{}", rep.text());
+    let grid_c = rep.grid.iter().map(|g| g.2).sum::<f64>() * 1e15;
+    eprintln!("grid total: {grid_c:.9} fF");
     // DRC: the ORFS deck finds nothing, latch-up included
     assert!(rep.drc.is_empty(), "DRC {:?}", rep.drc);
     // LVS: every FET, and every grid net and stage wire by name
@@ -173,6 +189,7 @@ fn flow(name: &str, chain: &Chain, (fets, grid, trunks): (usize, usize, usize), 
     for p in [d, md] {
         std::fs::remove_dir_all(&p).expect("clean up");
     }
+    s
 }
 
 #[test]
@@ -410,4 +427,98 @@ fn adder4_slice_is_clean_and_matches_at_10_mhz() {
     );
     let fets = 30 * 24 + 2 * 46 + (13 + 4) * 96;
     flow("adder4", &c, (fets, 16, 134), 46);
+}
+
+fn wave_word(c: &Chain, wave: usize, bits: [&str; 4]) -> u32 {
+    bits.into_iter()
+        .enumerate()
+        .filter(|(_, n)| !n.is_empty())
+        .map(|(bit, n)| {
+            let (n, inv) = polarity(n);
+            let x = c.get(n).expect("signal").values[wave].expect("value");
+            u32::from(x ^ inv) << bit
+        })
+        .sum()
+}
+
+fn butterfly() -> Chain {
+    let c = lal2_chain_text::parse(BUTTERFLY4).expect("chain");
+    c.check().expect("chain timing and values");
+    let mut pairs = std::collections::BTreeSet::new();
+    for w in 0..c.waves() {
+        let word = |bits| wave_word(&c, w, bits);
+        let a = word(["a_0_", "a_1_", "a_2_", "a_3_"]);
+        let b = word(["b_0_", "b_1_", "b_2_", "b_3_"]);
+        assert_eq!(word(["g18_", "g21_", "g24_", "g27_"]), (a + b) & 15);
+        assert_eq!(
+            word(["~g8_", "g11_", "g14_", "g17_"]),
+            a.wrapping_sub(b) & 15
+        );
+        assert_eq!(word(["a_0_", "g30_", "g33_", "g36_"]), a);
+        assert_eq!(word(["b_0l2_", "b_1l3_", "b_2l4_", "b_3l5_"]), b);
+        assert_eq!(word(["", "~g46_", "g49_", "g52_"]), 0);
+        pairs.insert((a, b));
+    }
+    assert_eq!(pairs, [(8, 8), (8, 7), (7, 8), (3, 2)].into());
+    c
+}
+
+fn check_butterfly_opens(s: &Slice) {
+    let r = Rules::asap7();
+    let t = asap7::tools_dir();
+    let tools = Tools::locate(&t).expect("tools");
+    let d = dir("butterfly4-opens");
+    let sp = d.join("slice.sp");
+    std::fs::write(&sp, s.schematic.spice(&r)).expect("schematic");
+    let mut bridge_open = s.layout(&r);
+    let stage = s.stages.iter().find(|s| s.op == Op::Xor).unwrap();
+    let cell = s.cols.cell(stage.op);
+    let bridge = cell
+        .routing
+        .bridges
+        .iter()
+        .filter(|(n, _)| n.starts_with("qf"))
+        .flat_map(|(_, bs)| bs)
+        .next()
+        .expect("forward gate bridge");
+    let rect = grid::place(
+        &bridge.m3,
+        s.cols.origin(stage),
+        grid::flipped(stage.level),
+        cell.layout.height,
+    );
+    let k = bridge_open
+        .rects
+        .iter()
+        .position(|x| *x == (r.layers.m3, rect))
+        .expect("bridge in layout");
+    bridge_open.rects.remove(k);
+    let mut clock_open = s.clone();
+    let k = clock_open
+        .grid
+        .drops
+        .iter()
+        .position(|x| x.net == "ph0")
+        .expect("phase 0 drop");
+    clock_open.grid.drops.remove(k);
+    for (name, layout) in [
+        ("bridge-drop", bridge_open),
+        ("clock-drop", clock_open.layout(&r)),
+    ] {
+        let g = d.join(format!("{name}.gds"));
+        std::fs::write(&g, gds::write(&layout, r.dbu)).expect("mutant layout");
+        let lvs = tools.lvs(&g, &sp, &[], &d).expect("lvs run");
+        assert!(!lvs.matched, "LVS matched {name}");
+        eprintln!("{name}: LVS mismatch");
+    }
+    std::fs::remove_dir_all(&d).expect("clean up");
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn butterfly4_slice_is_clean_and_matches_at_10_mhz() {
+    let c = butterfly();
+    let s = flow("butterfly4", &c, (5150, 16, 196), 0);
+    assert_eq!(s.stages.len(), 90);
+    check_butterfly_opens(&s);
 }

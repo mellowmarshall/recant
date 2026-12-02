@@ -1,0 +1,150 @@
+cycles 7
+driven a_0_ 0 10011001
+driven a_1_ 0 10011001
+driven a_2_ 0 00010001
+driven a_3_ 0 01100110
+driven b_0_ 0 00100010
+driven b_1_ 0 10101010
+driven b_2_ 0 00100010
+driven b_3_ 0 01010101
+stage a_1l1_ 1 buf a_1_ a_1l2_ 10011001
+stage a_2l1_ 1 buf a_2_ a_2l2_ 00010001
+stage b_0l1_ 1 buf b_0_ b_0l2_ 00100010
+stage b_1l1_ 1 buf b_1_ b_1l2_ 10101010
+stage b_2l1_ 1 buf b_2_ b_2l2_ 00100010
+stage b_3l1_ 1 buf b_3_ b_3l2_ 01010101
+stage g8_ 1 xor a_0_,~b_0_ a_0l2_,~b_0l2_ 01000100
+stage g9_ 1 and ~a_0_,b_0_ ~a_0l2_,b_0l2_ 00100010
+stage g10_ 1 xor a_1_,~b_1_ a_1l2_,~b_1l2_ 11001100
+stage g13_ 1 xor a_2_,~b_2_ a_2l2_,~b_2l2_ 11001100
+stage g16_ 1 xor a_3_,~b_3_ a_3l2_,~b_3l2_ 11001100
+stage g18_ 1 xor a_0_,b_0_ a_0l2_,b_0l2_ 10111011
+stage g19_ 1 and a_0_,b_0_ a_0l2_,b_0l2_ 00000000
+stage g20_ 1 xor a_1_,b_1_ a_1l2_,b_1l2_ 00110011
+stage g23_ 1 xor a_2_,b_2_ a_2l2_,b_2l2_ 00110011
+stage g26_ 1 xor a_3_,b_3_ a_3l2_,b_3l2_ 00110011
+driven a_0l2_ 2 10011001
+stage a_1l2_ 2 buf a_1l1_ a_1l3_ 10011001
+stage a_2l2_ 2 buf a_2l1_ a_2l3_ 00010001
+driven a_3l2_ 2 01100110
+stage b_0l2_ 2 buf b_0l1_ b_0l3_ 00100010
+stage b_1l2_ 2 buf b_1l1_ b_1l3_ 10101010
+stage b_2l2_ 2 buf b_2l1_ b_2l3_ 00100010
+stage b_3l2_ 2 buf b_3l1_ b_3l3_ 01010101
+stage g11_ 2 xor g10_,~g9_ g10l3_,~g9l3_ 00010001
+stage g12_ 2 mux g10_,~g9_,a_1l1_ g10l3_,~g9l3_,a_1l3_ 11011101
+stage g13l2_ 2 buf g13_ g13l3_ 11001100
+stage g16l2_ 2 buf g16_ g16l3_ 11001100
+stage g21_ 2 xor g20_,g19_ g20l3_,g19l3_ 00110011
+stage g22_ 2 mux g20_,g19_,a_1l1_ g20l3_,g19l3_,a_1l3_ 10001000
+stage g23l2_ 2 buf g23_ g23l3_ 00110011
+stage g26l2_ 2 buf g26_ g26l3_ 00110011
+stage g28_ 2 and ~g18_,b_0l1_ ~g18l3_,b_0l3_ 00000000
+stage g37_ 2 and ~g8_,b_0l1_ ~g8l3_,b_0l3_ 00100010
+driven a_1l3_ 3 10011001
+stage a_2l3_ 3 buf a_2l2_ a_2l4_ 00010001
+driven b_0l3_ 3 00100010
+stage b_1l3_ 3 buf b_1l2_ b_1l4_ 10101010
+stage b_2l3_ 3 buf b_2l2_ b_2l4_ 00100010
+stage b_3l3_ 3 buf b_3l2_ b_3l4_ 01010101
+driven g8l3_ 3 01000100
+driven g9l3_ 3 00100010
+driven g10l3_ 3 11001100
+stage g11l3_ 3 buf g11_ g11l4_ 00010001
+stage g13l3_ 3 buf g13l2_ g13l4_ 11001100
+stage g14_ 3 xor g13l2_,g12_ g13l4_,g12l4_ 00010001
+stage g15_ 3 mux g13l2_,g12_,a_2l2_ g13l4_,g12l4_,a_2l4_ 11011101
+stage g16l3_ 3 buf g16l2_ g16l4_ 11001100
+driven g18l3_ 3 10111011
+driven g19l3_ 3 00000000
+driven g20l3_ 3 00110011
+stage g21l3_ 3 buf g21_ g21l4_ 00110011
+stage g23l3_ 3 buf g23l2_ g23l4_ 00110011
+stage g24_ 3 xor g23l2_,g22_ g23l4_,g22l4_ 10111011
+stage g25_ 3 mux g23l2_,g22_,a_2l2_ g23l4_,g22l4_,a_2l4_ 00000000
+stage g26l3_ 3 buf g26l2_ g26l4_ 00110011
+stage g28l3_ 3 buf g28_ g28l4_ 00000000
+stage g29_ 3 xor g21_,~b_1l2_ g21l4_,~b_1l4_ 01100110
+stage g37l3_ 3 buf g37_ g37l4_ 00100010
+stage g38_ 3 xor g11_,b_1l2_ g11l4_,b_1l4_ 10111011
+driven a_2l4_ 4 00010001
+driven b_1l4_ 4 10101010
+stage b_2l4_ 4 buf b_2l3_ b_2l5_ 00100010
+stage b_3l4_ 4 buf b_3l3_ b_3l5_ 01010101
+stage g11l4_ 4 buf g11l3_ g11l5_ 00010001
+driven g12l4_ 4 11011101
+driven g13l4_ 4 11001100
+stage g14l4_ 4 buf g14_ g14l5_ 00010001
+stage g16l4_ 4 buf g16l3_ g16l5_ 11001100
+stage g17_ 4 xor g16l3_,g15_ g16l5_,g15l5_ 00010001
+stage g21l4_ 4 buf g21l3_ g21l5_ 00110011
+driven g22l4_ 4 10001000
+driven g23l4_ 4 00110011
+stage g24l4_ 4 buf g24_ g24l5_ 10111011
+stage g26l4_ 4 buf g26l3_ g26l5_ 00110011
+stage g27_ 4 xor g26l3_,g25_ g26l5_,g25l5_ 00110011
+stage g28l4_ 4 buf g28l3_ g28l5_ 00000000
+stage g30_ 4 xor g29_,~g28l3_ g29l5_,~g28l5_ 10011001
+stage g31_ 4 mux g29_,~g28l3_,g21l3_ g29l5_,~g28l5_,g21l5_ 01110111
+stage g32_ 4 xor g24_,~b_2l3_ g24l5_,~b_2l5_ 01100110
+stage g37l4_ 4 buf g37l3_ g37l5_ 00100010
+stage g39_ 4 xor g38_,g37l3_ g38l5_,g37l5_ 10011001
+stage g40_ 4 mux g38_,g37l3_,g11l3_ g38l5_,g37l5_,g11l5_ 00100010
+stage g41_ 4 xor g14_,b_2l3_ g14l5_,b_2l5_ 00110011
+driven b_2l5_ 5 00100010
+stage b_3l5_ 5 buf b_3l4_ b_3l6_ 01010101
+driven g11l5_ 5 00010001
+stage g14l5_ 5 buf g14l4_ g14l6_ 00010001
+driven g15l5_ 5 11011101
+driven g16l5_ 5 11001100
+driven g21l5_ 5 00110011
+stage g24l5_ 5 buf g24l4_ g24l6_ 10111011
+driven g25l5_ 5 00000000
+driven g26l5_ 5 00110011
+driven g28l5_ 5 00000000
+driven g29l5_ 5 01100110
+stage g33_ 5 xor g32_,g31_ g32l6_,g31l6_ 00010001
+stage g34_ 5 mux g32_,g31_,g24l4_ g32l6_,g31l6_,g24l6_ 11111111
+stage g35_ 5 xor g27_,~b_3l4_ g27l6_,~b_3l6_ 10011001
+driven g37l5_ 5 00100010
+driven g38l5_ 5 10111011
+stage g39l5_ 5 buf g39_ g39l6_ 10011001
+stage g42_ 5 xor g41_,g40_ g41l6_,g40l6_ 00010001
+stage g43_ 5 mux g41_,g40_,g14l4_ g41l6_,g40l6_,g14l6_ 00100010
+stage g44_ 5 xor g17_,b_3l4_ g17l6_,b_3l6_ 01000100
+stage g46_ 5 xor g39_,~g30_ g39l6_,~g30l6_ 11111111
+driven b_3l6_ 6 01010101
+driven g14l6_ 6 00010001
+driven g17l6_ 6 00010001
+driven g24l6_ 6 10111011
+driven g27l6_ 6 00110011
+driven g30l6_ 6 10011001
+driven g31l6_ 6 01110111
+driven g32l6_ 6 01100110
+stage g36_ 6 xor g35_,g34_ g35l7_,g34l7_ 01100110
+stage g39l6_ 6 buf g39l5_ g39l7_ 10011001
+driven g40l6_ 6 00100010
+driven g41l6_ 6 00110011
+stage g42l6_ 6 buf g42_ g42l7_ 00010001
+stage g45_ 6 xor g44_,g43_ g44l7_,g43l7_ 01100110
+stage g47_ 6 and ~g46_,~g39l5_ ~g46l7_,~g39l7_ 00000000
+stage g48_ 6 xor g42_,~g33_ g42l7_,~g33l7_ 11111111
+driven g33l7_ 7 00010001
+driven g34l7_ 7 11111111
+driven g35l7_ 7 10011001
+driven g39l7_ 7 10011001
+stage g42l7_ 7 buf g42l6_ g42l8_ 00010001
+driven g43l7_ 7 00100010
+driven g44l7_ 7 01000100
+driven g46l7_ 7 11111111
+stage g49_ 7 xor g48_,~g47_ g48l8_,~g47l8_ 00000000
+stage g50_ 7 mux g48_,~g47_,g42l6_ g48l8_,~g47l8_,g42l8_ 11111111
+stage g51_ 7 xor g45_,~g36_ g45l8_,~g36l8_ 11111111
+driven g36l8_ 8 01100110
+driven g42l8_ 8 00010001
+driven g45l8_ 8 01100110
+driven g47l8_ 8 00000000
+driven g48l8_ 8 11111111
+stage g52_ 8 xor g51_,g50_ g51l9_,g50l9_ 00000000
+driven g50l9_ 9 11111111
+driven g51l9_ 9 11111111

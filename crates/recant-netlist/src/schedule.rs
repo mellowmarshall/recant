@@ -233,7 +233,8 @@ mod tests {
     use super::*;
     use crate::gates::Gate;
     use crate::kernels::{
-        ADDER, ADDER2, AND4, BCAST_MUX4, KERNELS, MUX4, ROT_TOFFOLI4, TOFFOLI4, XOR4, adder4_placed,
+        ADDER, ADDER2, AND4, BCAST_MUX4, BUTTERFLY, KERNELS, MUX4, ROT_TOFFOLI4, TOFFOLI4, XOR4,
+        adder4_placed, butterfly4_placed,
     };
     use crate::netlist::of_kernel;
     use crate::report::{plan, waves};
@@ -412,7 +413,7 @@ mod tests {
     /// (the 4-bit one over [`adder4_placed`]'s vectors) its fixture
     /// `kernels/<name>.chain`.
     #[test]
-    fn the_adders_are_irregular_chains() {
+    fn the_arithmetic_kernels_are_irregular_chains() {
         let count = |c: &Chain, op: Op| {
             (c.signals.iter())
                 .filter(|x| matches!(&x.kind, Kind::Stage { op: o, .. } if *o == op))
@@ -432,6 +433,13 @@ mod tests {
                 include_str!("../kernels/adder4.chain"),
                 &[11, 11, 11, 10, 5, 1][..],
                 [30, 2, 13, 4],
+            ),
+            (
+                BUTTERFLY,
+                butterfly4_placed(),
+                include_str!("../kernels/butterfly4.chain"),
+                &[16, 16, 18, 18, 11, 6, 4, 1][..],
+                [45, 5, 31, 9],
             ),
         ] {
             let (m, net) = of_kernel(&k).unwrap();

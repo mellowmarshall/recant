@@ -1,7 +1,7 @@
 use crate::{support::Temp, tiers::root};
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -160,14 +160,78 @@ assert all(checks[n]["status"] == "missing" for n in ("bend", "clang", "ngspice"
 }
 
 #[test]
+fn doctor_ignores_empty_path_entries_and_never_executes_cwd() {
+    let scratch = Dir::new();
+    let p = scratch.path();
+    let bin = p.join("bin");
+    let cwd = p.join("cwd");
+    fs::create_dir(&bin).expect("create bin dir");
+    fs::create_dir(&cwd).expect("create cwd dir");
+    let standalone = bin.join("recant");
+    fs::hard_link(RECANT, &standalone).expect("link recant outside target dir");
+    let marker = p.join("ran");
+    for name in ["recant-fmt", "clang"] {
+        let script = cwd.join(name);
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho hit > \"{}\"\necho \"fake 1.0\"\n",
+                marker.display()
+            ),
+        )
+        .expect("write cwd trap");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod trap");
+    }
+    let empty_tools = p.join("tools");
+    fs::create_dir(&empty_tools).expect("create tools dir");
+    for path_val in [
+        Path::new(""),
+        Path::new(":/nonexistent/recant-doctor-empty:"),
+    ] {
+        report(
+            doctor(&standalone, &cwd, path_val, &empty_tools, &["--json"]),
+            "missing",
+            r#"
+assert checks["recant-fmt"]["status"] == "missing" and checks["recant-fmt"]["path"] is None, checks["recant-fmt"]
+assert checks["clang"]["status"] == "missing" and checks["clang"]["path"] is None, checks["clang"]
+"#,
+            &[],
+        );
+    }
+    assert!(!marker.exists(), "doctor executed a binary from CWD");
+}
+
+#[test]
 fn doctor_checks_extracted_release_bundle_and_path_fallback() {
     let recant = Path::new(RECANT);
     let bin_dir = recant.parent().expect("built binary directory");
-    if !COMPANIONS.iter().all(|name| bin_dir.join(name).is_file()) {
-        eprintln!(
-            "Build recant-fmt, recant-lsp and recant-emu into the same Cargo target to exercise the release bundle."
+    let missing: Vec<_> = COMPANIONS
+        .iter()
+        .copied()
+        .filter(|name| !bin_dir.join(name).is_file())
+        .collect();
+    if !missing.is_empty() {
+        let target_dir = bin_dir
+            .parent()
+            .expect("Cargo target directory above binary directory");
+        let mut build = Command::new("cargo");
+        build
+            .args(["build", "--locked", "--target-dir"])
+            .arg(target_dir);
+        for name in &missing {
+            build.args(["-p", name, "--bin", name]);
+        }
+        if bin_dir.file_name().is_some_and(|n| n == "release") {
+            build.arg("--release");
+        }
+        checked(build.current_dir(root()));
+    }
+    for name in COMPANIONS {
+        assert!(
+            bin_dir.join(name).is_file(),
+            "missing companion binary {name} in {}",
+            bin_dir.display()
         );
-        return;
     }
     let scratch = Dir::new();
     let p = scratch.path();

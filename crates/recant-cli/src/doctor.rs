@@ -212,6 +212,9 @@ fn z3() -> Check {
     check.pin = Some(solver::binary_sha256());
     match fs::metadata(&bin) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => check.status = Status::Missing,
+        Ok(meta) if !meta.is_file() => {
+            check.mismatch(&format!("{} is not a regular file", bin.display()))
+        }
         _ => match solver::verified_version(&bin) {
             Ok(line) => check.version = Some(line),
             Err(e) => check.mismatch(&e),
@@ -327,15 +330,10 @@ pub(crate) fn command(args: Args) -> Result<Exit, Exit> {
     let bin = exe.as_deref().and_then(Path::parent);
     let dirs = std::env::var_os("PATH")
         .iter()
+        .filter(|path| !path.is_empty())
         .flat_map(std::env::split_paths)
-        .filter_map(|dir| {
-            std::path::absolute(if dir.as_os_str().is_empty() {
-                Path::new(".")
-            } else {
-                &dir
-            })
-            .ok()
-        })
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .filter_map(|dir| std::path::absolute(&dir).ok())
         .collect::<Vec<_>>();
     let mut this = Check::new("recant", true, exe.clone(), INSTALL);
     this.version = Some(VERSION.into());

@@ -381,7 +381,8 @@ fn sarif_uri_rfc3986_and_test_keeps_budget_errors_after_vector_failures() {
     let lib = dir.path().join("lib.rc");
     fs::write(&lib, "// run: [0] -> [0]\nx\nprocedure inc\n  x += 1\n").expect("write lib");
     let budgets = dir.path().join("lib.budgets");
-    fs::write(&budgets, format!("{} main data<=0\n", lib.display())).expect("write budgets");
+    let prog_id = recant_cli::energy_budget::locate(lib.to_str().unwrap()).0;
+    fs::write(&budgets, format!("{prog_id} main data<=0\n")).expect("write budgets");
     let r = recant(&[
         "test",
         lib.to_str().unwrap(),

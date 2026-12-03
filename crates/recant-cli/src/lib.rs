@@ -51,6 +51,7 @@ pub mod energy_lock;
 pub mod energy_notes;
 pub mod energy_programs;
 pub mod exit;
+pub mod fuzz;
 pub mod harness;
 mod harness_json;
 pub mod harness_vectors;
@@ -118,6 +119,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
     match cmd {
         Cmd::Init(c) => init::command(&c),
         Cmd::Diff(c) => diff::command(&c),
+        Cmd::Fuzz(c) => fuzz::command(&c),
         Cmd::Check(c) => check_gate::command(&c),
         Cmd::Lint(c) => lint::command(&c),
         Cmd::Laws { json } => {

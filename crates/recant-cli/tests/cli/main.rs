@@ -37,6 +37,7 @@ mod energy_budgets;
 mod energy_lock;
 mod examples;
 mod fleet_reads;
+mod fuzz;
 mod harness;
 mod init_manifest;
 mod lifted_opt;

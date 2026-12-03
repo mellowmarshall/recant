@@ -1,0 +1,227 @@
+use super::{Args, store, words};
+use crate::args_test::Engines;
+use recant_backend::Compiled;
+use recant_backend::exec::Outcome;
+use recant_backend::regs::Home;
+use recant_emu::encoding::decode;
+use recant_emu::isa::Instr;
+use recant_emu::machine::Dir as EmuDir;
+use recant_emu::trace::step_pc;
+use recant_mir::interp::{Ran, State, Stop, run_bounded};
+use recant_mir::invert::Oriented;
+use recant_mir::ir::{Dir, FlagOp};
+use recant_mir::wf::Checked;
+use recant_syntax::contracts::{Side, Subject};
+
+pub(super) struct Fault {
+    pub property: &'static str,
+    pub detail: String,
+    pub result: String,
+    pub horizon: bool,
+}
+
+pub(super) struct Runner<'a, 'm> {
+    pub checked: &'a Checked<'m>,
+    pub compiled: Option<&'a Compiled>,
+    pub sub: &'a Subject,
+    pub args: &'a Args,
+}
+
+struct Execution {
+    outcome: Result<State, String>,
+    detail: String,
+    horizon: bool,
+}
+
+impl Execution {
+    fn result(&self, n: usize) -> String {
+        match &self.outcome {
+            Ok(state) => store(&state.words(), n),
+            Err(stop) => format!("stop {stop}"),
+        }
+    }
+}
+
+impl Runner<'_, '_> {
+    fn mir(&self, start: State, dir: Dir) -> Execution {
+        let mut horizon = false;
+        let out = run_bounded(self.checked, dir, self.args.max_steps, start, |s| {
+            horizon |= matches!(
+                s.ran,
+                Ran::Instr(Oriented::Flag {
+                    op: FlagOp::Burn,
+                    ..
+                })
+            );
+        });
+        let detail = match &out {
+            Ok(s) => format!(
+                "mir {dir:?}: {}",
+                store(&s.words(), self.sub.program.vars.len())
+            ),
+            Err(s) => format!("mir {dir:?}: {s} (max_steps={})", self.args.max_steps),
+        };
+        Execution {
+            outcome: out.map_err(|s| s.to_string()),
+            detail,
+            horizon,
+        }
+    }
+
+    fn emu(&self, start: &State, dir: Dir) -> Execution {
+        let b = self.compiled.expect("the selected emulator is compiled");
+        let direction = if dir == Dir::Forward {
+            EmuDir::Forward
+        } else {
+            EmuDir::Backward
+        };
+        let mut machine = b.load(&start.words(), direction);
+        for (i, cell) in start.vars.iter().enumerate() {
+            if let Home::Reg(r) = b.layout.home(i) {
+                machine.set_park(r, cell.park.map_or(0, |z| if z { 2 } else { 1 }));
+            }
+        }
+        let mut horizon = false;
+        let mut parks = start.parks();
+        let out = b.run_seen(machine, u64::from(self.args.max_steps), |m| {
+            let at = m.prog.get(step_pc(m) as usize).copied().map(decode);
+            horizon |= at.is_some_and(Instr::is_horizon) && m.dir == EmuDir::Forward;
+            if matches!(at, Some(Instr::Halt)) || m.pc == 0 {
+                parks = b.parks(m);
+            }
+        });
+        let mut detail = format!("emu {dir:?}: ");
+        let outcome = match out {
+            Outcome::Done(ws) => {
+                detail += &store(&ws, self.sub.program.vars.len());
+                let mut state =
+                    State::flat(self.sub.program.vars.len(), &ws).expect("compiled store width");
+                for (cell, park) in state.vars.iter_mut().zip(parks) {
+                    cell.park = park;
+                }
+                Ok(state)
+            }
+            Outcome::Assert(at) => {
+                detail += &format!("TCome/SAssert at program index {}", step_pc(&at));
+                Err(Stop::Assert.to_string())
+            }
+            Outcome::Trap(trap, at) => {
+                detail += &format!("{trap} at program index {}", step_pc(&at));
+                Err(b
+                    .core_stop(trap, &at)
+                    .map_or_else(|| trap.to_string(), |s| s.to_string()))
+            }
+            Outcome::Limit => {
+                detail += &format!("step limit {}", self.args.max_steps);
+                Err("step_limit".into())
+            }
+            Outcome::Contract(_) => {
+                detail += "entry-zero contract violation";
+                Err("entry_contract".into())
+            }
+            Outcome::Unclean(at) => {
+                detail += &format!(
+                    "unclean {}",
+                    store(&b.store(&at), self.sub.program.vars.len())
+                );
+                Err("unclean".into())
+            }
+        };
+        Execution {
+            outcome,
+            detail,
+            horizon,
+        }
+    }
+
+    fn forward(&self, start: &State) -> Vec<Execution> {
+        let mut runs = Vec::new();
+        if self.args.engine != Engines::Emu {
+            runs.push(self.mir(start.clone(), Dir::Forward));
+        }
+        if self.args.engine != Engines::Mir {
+            runs.push(self.emu(start, Dir::Forward));
+        }
+        runs
+    }
+
+    pub fn check(&self, input: &[u32]) -> Option<Fault> {
+        let n = self.sub.program.vars.len();
+        let start = State::flat(n, input).expect("generated store width");
+        let runs = self.forward(&start);
+        let horizon = runs.iter().any(|r| r.horizon);
+        let fault = |property, detail| {
+            Some(Fault {
+                property,
+                detail,
+                result: runs[0].result(n),
+                horizon,
+            })
+        };
+        if runs.len() == 2
+            && (runs[0].outcome != runs[1].outcome || runs[0].horizon != runs[1].horizon)
+        {
+            return fault(
+                "engine_mismatch",
+                format!("forward: {}; {}", runs[0].detail, runs[1].detail),
+            );
+        }
+        if runs.iter().any(|r| r.outcome.is_err()) {
+            return fault(
+                "stop",
+                runs.iter()
+                    .map(|r| r.detail.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            );
+        }
+        let entry = words(self.sub, input);
+        for run in &runs {
+            let end = run.outcome.as_ref().expect("forward completed").words();
+            let exit = words(self.sub, &end);
+            for clause in self.sub.clauses.iter().filter(|c| c.side == Side::Ensures) {
+                if clause.holds(&entry, &exit) != Some(true) {
+                    return fault(
+                        "ensures",
+                        format!("ensures {:?} failed; {}", clause.term, run.detail),
+                    );
+                }
+            }
+        }
+        let mut backwards = Vec::new();
+        for (i, forward) in runs.iter().enumerate() {
+            let end = forward.outcome.as_ref().expect("forward completed");
+            let backward = if self.args.engine == Engines::Emu || i == 1 {
+                self.emu(end, Dir::Backward)
+            } else {
+                self.mir(end.clone(), Dir::Backward)
+            };
+            backwards.push(backward);
+        }
+        if backwards.len() == 2 && backwards[0].outcome != backwards[1].outcome {
+            return fault(
+                "engine_mismatch",
+                format!(
+                    "backward: {}; {}; forward: {}",
+                    backwards[0].detail, backwards[1].detail, runs[0].detail
+                ),
+            );
+        }
+        if !horizon {
+            for backward in &backwards {
+                if backward.outcome.as_ref() != Ok(&start) {
+                    return fault(
+                        "backward_identity",
+                        format!(
+                            "{}; expected {}; forward: {}",
+                            backward.detail,
+                            store(input, n),
+                            runs[0].detail
+                        ),
+                    );
+                }
+            }
+        }
+        None
+    }
+}

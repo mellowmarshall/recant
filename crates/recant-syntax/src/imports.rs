@@ -18,6 +18,7 @@ use crate::imports_load::{LoadedModule, load_graph, resolve_module_decls};
 use crate::imports_span::{anchor, reanchor_proc};
 use crate::lexer::Token;
 use crate::params::{self, RawProc};
+use crate::parse::FileContext;
 use crate::read::{Reader, kids};
 use crate::read_decl::{header_kids, proc_has_array_param};
 use crate::scoped::Locals;
@@ -25,7 +26,6 @@ use crate::span::Span;
 use crate::specialize::check_template_body;
 use crate::structs::{self, StructLayout, TopDecl};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
 
 /// One non-`main` procedure defined in an imported module.
 struct ImportedProc<'a> {
@@ -54,9 +54,9 @@ pub(crate) fn build_program(
     root: &Reader<'_>,
     root_cst: &Cst,
     root_imports: &[(String, Span)],
-    root_path: &Path,
+    file: &FileContext<'_>,
 ) -> Result<Program, Vec<Diagnostic>> {
-    let (mut modules, mut errors) = load_graph(root_path, root_imports);
+    let (mut modules, mut errors) = load_graph(file, root_imports);
     if errors.iter().any(|d| d.code == Code::UnknownEdition) {
         return Err(crate::diag::sorted_unique(errors));
     }

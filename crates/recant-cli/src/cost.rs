@@ -125,7 +125,12 @@ pub fn with_source(
     path: Option<&str>,
     root: Option<&Path>,
 ) -> Result<Vec<Budget>, Exit> {
-    let mut bs = budgets(path, root)?;
+    let manifest = crate::project::configuration(file)?;
+    let path = crate::project::defaults(manifest.as_ref(), path.map(String::from), |m| {
+        m.energy.budgets.as_ref()
+    })
+    .map_err(|e| fail(Exit::Usage, e))?;
+    let mut bs = budgets(path.as_deref(), root)?;
     bs.extend(crate::source_budget::read(file, c));
     Ok(bs)
 }

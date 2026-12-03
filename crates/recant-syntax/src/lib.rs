@@ -51,12 +51,14 @@ pub mod grammar;
 mod if_exit;
 mod imports;
 mod imports_load;
+mod imports_path;
 mod imports_span;
 pub mod laws;
 pub mod levels;
 pub mod lexer;
 mod loop_spec;
 pub mod lower;
+pub mod manifest;
 mod params;
 pub mod parse;
 pub mod pegcheck;
@@ -84,6 +86,7 @@ mod types;
 mod with_invert;
 mod with_uncompute;
 
+pub use imports_path::resolve_import;
 pub use parse::{parse, parse_file};
 
 /// Parse `src` and run the static check: the program, or every diagnostic.

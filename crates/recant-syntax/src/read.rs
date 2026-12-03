@@ -20,6 +20,7 @@ use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
 use crate::lexer::{Kind, Token};
 use crate::params::{self, RawProc};
+use crate::parse::FileContext;
 use crate::scoped::Locals;
 use crate::secret::Taint;
 use crate::signed::{self, At};
@@ -31,7 +32,6 @@ use crate::types::ExprType;
 use crate::with_uncompute::WithBlock;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use std::path::Path;
 
 /// The diagnostic of an expression that chains more than [`MAX_DEPTH`]
 /// operators, or of a program that nests deeper (`nesting`).
@@ -160,11 +160,11 @@ impl<'a> Reader<'a> {
     pub(crate) fn program(
         &self,
         n: &Cst,
-        root_path: Option<&Path>,
+        file: Option<&FileContext<'_>>,
     ) -> Result<Program, Vec<Diagnostic>> {
         let imports = self.import_decls(n).map_err(|d| vec![d])?;
         if !imports.is_empty() {
-            let Some(path) = root_path else {
+            let Some(file) = file else {
                 let ds = imports
                     .into_iter()
                     .map(|(raw, span)| {
@@ -179,7 +179,7 @@ impl<'a> Reader<'a> {
                     .collect();
                 return Err(ds);
             };
-            return crate::imports::build_program(self, n, &imports, path);
+            return crate::imports::build_program(self, n, &imports, file);
         }
         let mut decl_errors = Vec::new();
         let (vars, layout, raw_procs, span) =

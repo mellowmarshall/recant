@@ -4,6 +4,7 @@ use crate::args_test::{Engines, TestCmd};
 use crate::check_gate::{Budgets, budgeted};
 use crate::check_prove::{Proofs, prove_file};
 use crate::exit::Exit;
+use crate::project;
 use crate::{energy_budget, stages, test_runner_json};
 use recant_backend::{Compiled, compile_mem};
 use recant_emu::machine::Dir as EmuDir;
@@ -11,6 +12,7 @@ use recant_emu::step::DEFAULT_STEPS;
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
+use recant_syntax::manifest::Manifest;
 use recant_syntax::runs::{Outcome, Run, runs};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -77,9 +79,9 @@ fn walk(
     Ok(())
 }
 
-fn discover(c: &TestCmd, errors: &mut Vec<String>) -> Vec<String> {
+fn discover(args: &[String], filter: Option<&str>, errors: &mut Vec<String>) -> Vec<String> {
     let mut paths = BTreeSet::new();
-    for arg in &c.paths {
+    for arg in args {
         if let Err(e) = walk(Path::new(arg), true, &mut paths, errors) {
             errors.push(format!("{arg}: {e}"));
         }
@@ -91,7 +93,7 @@ fn discover(c: &TestCmd, errors: &mut Vec<String>) -> Vec<String> {
             errors.push(format!("{path:?}: the path is not UTF-8"));
             continue;
         };
-        if c.filter.as_ref().is_some_and(|f| !name.contains(f)) {
+        if filter.is_some_and(|f| !name.contains(f)) {
             continue;
         }
         match fs::canonicalize(&path) {
@@ -110,46 +112,128 @@ fn discover(c: &TestCmd, errors: &mut Vec<String>) -> Vec<String> {
     selected
 }
 
+fn roots(manifest: &Manifest) -> Result<Option<Vec<String>>, String> {
+    manifest
+        .test_roots
+        .as_ref()
+        .map(|roots| {
+            roots
+                .iter()
+                .map(|p| project::path_text(manifest.root().join(p)))
+                .collect()
+        })
+        .transpose()
+}
+
+/// Discover the files under a project's configured test roots or its root directory.
+pub fn project_sources(manifest: &Manifest) -> Result<Vec<String>, String> {
+    let paths = roots(manifest)?.unwrap_or(vec![project::path_text(manifest.root().to_owned())?]);
+    let mut errors = Vec::new();
+    let files = discover(&paths, None, &mut errors);
+    if errors.is_empty() {
+        Ok(files)
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+
 pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
     let mut errors = Vec::new();
-    let paths = discover(c, &mut errors);
+    let default_roots = || -> Result<Vec<String>, String> {
+        let project = Manifest::discover(Path::new(".")).map_err(|e| e.to_string())?;
+        Ok(project
+            .as_ref()
+            .map(roots)
+            .transpose()?
+            .flatten()
+            .unwrap_or_else(|| vec![".".into()]))
+    };
+    let args = if c.paths.is_empty() {
+        default_roots().map_err(|e| stages::fail(Exit::Diagnostics, e))?
+    } else {
+        c.paths.clone()
+    };
+    let paths = discover(&args, c.filter.as_deref(), &mut errors);
     let mut files = Vec::new();
-    let mut budget_programs = HashSet::new();
-    if let Some(budgets) = &c.budgets {
-        match energy_budget::read(budgets, true) {
-            Ok(entries) => budget_programs.extend(entries.into_iter().map(|b| b.program)),
-            Err(e) => errors.push(e),
-        }
-        if let Some(params) = &c.params {
-            let opts = crate::args::EnergyOpts {
-                params: Some(params.clone()),
-                cmos_ops: None,
-                cmos_rv32: None,
-            };
-            if let Err(e) = crate::profile_energy::params(&opts) {
-                errors.push(format!("could not load parameters {params} ({e:?})"));
-            }
-        }
+    let mut budget_files = BTreeMap::new();
+    let mut parameter_files = HashSet::new();
+    let mut has_budgets = c.budgets.is_some();
+    if let Some(budgets) = c.budgets.as_deref() {
+        load_budgets(budgets, &mut budget_files, &mut errors);
+        load_params(c.params.as_deref(), &mut parameter_files, &mut errors);
     }
     for path in paths {
         let mut file = FileResult {
             path,
             ..FileResult::default()
         };
-        if let Err(e) = test_file(c, &mut file, &budget_programs) {
+        let result = (|| {
+            let manifest = project::for_file(&file.path)?;
+            let budgets = project::defaults(manifest.as_ref(), c.budgets.clone(), |m| {
+                m.energy.budgets.as_ref()
+            })?;
+            let params = project::defaults(manifest.as_ref(), c.params.clone(), |m| {
+                m.energy.params.as_ref()
+            })?;
+            let selected = budgets.as_deref().and_then(|budgets| {
+                has_budgets = true;
+                load_params(params.as_deref(), &mut parameter_files, &mut errors);
+                load_budgets(budgets, &mut budget_files, &mut errors)
+                    .contains(&energy_budget::locate(&file.path).0)
+                    .then_some(budgets)
+            });
+            test_file(c, &mut file, selected, params.as_deref())
+        })();
+        if let Err(e) = result {
             file.errors.push(e);
         }
         files.push(file);
+    }
+    if c.params.is_some() && !has_budgets {
+        return Err(stages::fail(
+            Exit::Usage,
+            format!("\x60--params\x60 needs --budgets {}", crate::args::HINT),
+        ));
     }
     let passed = errors.is_empty() && files.iter().all(FileResult::passed);
     stages::say(&test_runner_json::report(c, &files, &errors, passed))?;
     Ok(if passed { Exit::Ok } else { Exit::Diagnostics })
 }
 
+fn load_budgets<'a>(
+    path: &str,
+    files: &'a mut BTreeMap<String, HashSet<String>>,
+    errors: &mut Vec<String>,
+) -> &'a HashSet<String> {
+    files
+        .entry(path.to_owned())
+        .or_insert_with(|| match energy_budget::read(path, true) {
+            Ok(entries) => entries.into_iter().map(|b| b.program).collect(),
+            Err(e) => {
+                errors.push(e);
+                HashSet::new()
+            }
+        })
+}
+
+fn load_params(path: Option<&str>, seen: &mut HashSet<String>, errors: &mut Vec<String>) {
+    if let Some(path) = path
+        && seen.insert(path.to_owned())
+        && let Err(e) = crate::profile_energy::params(&crate::args::EnergyOpts {
+            params: Some(path.to_owned()),
+            cmos_ops: None,
+            cmos_rv32: None,
+        })
+    {
+        errors.push(format!("could not load parameters {path} ({e:?})"));
+    }
+}
+
 fn test_file(
     c: &TestCmd,
     file: &mut FileResult,
-    budget_programs: &HashSet<String>,
+    budgets: Option<&str>,
+    params: Option<&str>,
 ) -> Result<(), String> {
     let path = &file.path;
     let mut src = fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -217,16 +301,14 @@ fn test_file(
     if c.prove {
         file.proofs = Some(prove_file(path, &src, &lines));
     }
-    if let Some(budgets) = &c.budgets
-        && budget_programs.contains(&energy_budget::locate(path).0)
-    {
+    if let Some(budgets) = budgets {
         if file.library {
             return Err(format!(
                 "{budgets}: budget names a library without a program entry point"
             ));
         }
         file.budgets = Some(
-            budgeted(path, budgets, c.params.as_deref(), false)
+            budgeted(path, budgets, params, false)
                 .map_err(|e| format!("budget check failed for {budgets} ({e:?})"))?,
         );
     }

@@ -38,6 +38,7 @@ use crate::cost::{self, counts, priced};
 use crate::energy_notes::{Note, words};
 use crate::exit::Exit;
 use crate::profile_energy;
+use crate::project;
 use crate::source_budget;
 use crate::stages;
 use recant_energy::Range;
@@ -81,17 +82,30 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
         .err()
         .unwrap_or_default();
     let clean = ds.is_empty();
+    let manifest = if clean {
+        project::configuration(&c.file)?
+    } else {
+        project::for_file(&c.file).ok().flatten()
+    };
+    let budgets = project::defaults(manifest.as_ref(), c.budgets.clone(), |m| {
+        m.energy.budgets.as_ref()
+    })
+    .map_err(|e| stages::fail(Exit::Usage, e))?;
+    let params = project::defaults(manifest.as_ref(), c.params.clone(), |m| {
+        m.energy.params.as_ref()
+    })
+    .map_err(|e| stages::fail(Exit::Usage, e))?;
     // a program with no `#` and no `import` has no attribute
     let denied = match clean && (src.contains('#') || src.contains("import")) {
         true => analyze_deny::denied_file(&c.file, &src),
         false => analyze_deny::Denied::default(),
     };
-    if clean && denied.names.is_empty() && c.params.is_some() && c.budgets.is_none() {
+    if clean && denied.names.is_empty() && c.params.is_some() && budgets.is_none() {
         let why = format!("`--params` is for --budgets or a program with {DENY_LOSS} {HINT}");
         return Err(stages::fail(Exit::Usage, why));
     }
     if !denied.names.is_empty() {
-        let set = c.params.as_deref();
+        let set = params.as_deref();
         ds.extend(analyze_deny::diagnostics(&c.file, &src, &denied, set)?);
     }
     let (own, budgeted_in_source) = match clean {
@@ -99,7 +113,7 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
         false => (Vec::new(), false),
     };
     ds.extend(own);
-    let gate = c.prove || c.budgets.is_some();
+    let gate = c.prove || budgets.is_some();
     if c.json && !gate {
         stages::say(&format!("{}\n", json_all(&ds, &src)))?;
     } else {
@@ -121,8 +135,8 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
         }
         false => None,
     };
-    let budgets = match (&c.budgets, clean) {
-        (Some(f), true) => Some(budgeted(&c.file, f, c.params.as_deref(), false)?),
+    let budgets = match (&budgets, clean) {
+        (Some(f), true) => Some(budgeted(&c.file, f, params.as_deref(), false)?),
         _ => None,
     };
     let ok = ds.is_empty()

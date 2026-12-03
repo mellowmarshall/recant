@@ -47,6 +47,7 @@ pub mod exit;
 pub mod harness;
 mod harness_json;
 pub mod harness_vectors;
+pub mod init;
 mod lint;
 pub mod onnx;
 mod onnx_fields;
@@ -64,6 +65,7 @@ pub mod profile_phase;
 pub mod profile_pisa;
 pub mod profile_trace;
 pub mod profile_watch;
+mod project;
 pub mod scorecard;
 mod scorecard_entry;
 mod scorecard_entry_aes;
@@ -107,6 +109,7 @@ pub fn main_with(args: Vec<OsString>) -> Exit {
 /// Run one command; `Err` is a failed stage, already reported.
 fn command(cmd: Cmd) -> Result<Exit, Exit> {
     match cmd {
+        Cmd::Init(c) => init::command(&c),
         Cmd::Check(c) => check_gate::command(&c),
         Cmd::Lint(c) => lint::command(&c),
         Cmd::Laws { json } => {
@@ -162,7 +165,10 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             json,
             energy,
         } => {
-            let resolve = |e| profile_cmos::resolve(&file, lift.as_deref(), &opts, e);
+            let resolve = |mut e: args::EnergyOpts| {
+                e.params = project::energy_params(&file, e.params)?;
+                profile_cmos::resolve(&file, lift.as_deref(), &opts, e)
+            };
             let energy = energy.map(resolve).transpose()?;
             profile::command(&file, lift.as_deref(), &opts, opt, json, energy.as_ref())
         }
@@ -172,9 +178,10 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             opt,
             opts,
             json,
-            energy,
+            mut energy,
             deny,
         } => {
+            energy.params = project::energy_params(&file, energy.params)?;
             let energy = profile_cmos::resolve(&file, lift.as_deref(), &opts, energy)?;
             analyze::command(&file, lift.as_deref(), opt, &opts, json, &energy, deny)
         }
@@ -183,7 +190,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         Cmd::Test(c) => test_runner::command(&c),
         Cmd::Cost(c) => {
             let (params, _) = profile_energy::params(&args::EnergyOpts {
-                params: c.params.clone(),
+                params: project::energy_params(&c.file, c.params.clone())?,
                 cmos_ops: None,
                 cmos_rv32: None,
             })?;

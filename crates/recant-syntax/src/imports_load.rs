@@ -4,9 +4,10 @@
 use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
+use crate::imports_path::{directory, resolve};
 use crate::imports_span::anchor;
 use crate::lexer::Token;
-use crate::parse::{Parsed, parse_tokens};
+use crate::parse::{FileContext, parse_tokens};
 use crate::read::Reader;
 use crate::read_decl::header_kids;
 use crate::span::Span;
@@ -98,12 +99,12 @@ fn display_rel(root_dir: &Path, target: &Path, fallback: &str) -> String {
 /// `root_imports`, returning loaded modules in topological post-order and any
 /// load/parse/cycle errors.
 pub(crate) fn load_graph(
-    root_path: &Path,
+    file: &FileContext<'_>,
     root_imports: &[(String, Span)],
 ) -> (Vec<LoadedModule>, Vec<Diagnostic>) {
-    let from_dir = root_path.parent().unwrap_or_else(|| Path::new("."));
-    let mut loader = Loader::new(root_path, from_dir);
-    loader.load_many(from_dir, root_imports, None);
+    let from_dir = directory(file.path);
+    let mut loader = Loader::new(file.path, from_dir);
+    loader.load_many(file, root_imports, None);
     (loader.modules, loader.errors)
 }
 
@@ -133,14 +134,14 @@ impl Loader {
 
     fn load_many(
         &mut self,
-        from_dir: &Path,
+        file: &FileContext<'_>,
         imports: &[(String, Span)],
         anchor_override: Option<Span>,
     ) -> Vec<usize> {
         let mut deps = Vec::new();
         for (raw, span) in imports {
             let root_span = anchor_override.unwrap_or(*span);
-            if let Some(id) = self.load_one(from_dir, raw, root_span)
+            if let Some(id) = self.load_one(file, raw, root_span)
                 && !deps.contains(&id)
             {
                 deps.push(id);
@@ -149,26 +150,21 @@ impl Loader {
         deps
     }
 
-    fn load_one(&mut self, from_dir: &Path, raw: &str, root_span: Span) -> Option<usize> {
-        if raw.is_empty() {
-            self.errors.push(Diagnostic::new(
-                Code::Import,
-                root_span,
-                "import path cannot be empty",
-            ));
-            return None;
-        }
-        let rel = Path::new(raw);
-        if rel.is_absolute() {
-            self.errors.push(Diagnostic::new(
-                Code::Import,
-                root_span,
-                format!("import path `{raw}` must be relative"),
-            ));
-            return None;
-        }
-        let target = from_dir.join(rel);
-        let display = display_rel(&self.root_dir, &target, raw);
+    fn load_one(&mut self, file: &FileContext<'_>, raw: &str, root_span: Span) -> Option<usize> {
+        let from_dir = directory(file.path);
+        let target = match resolve(from_dir, file.manifest.as_ref(), raw) {
+            Ok(path) => path,
+            Err(e) => {
+                self.errors
+                    .push(Diagnostic::new(Code::Import, root_span, e));
+                return None;
+            }
+        };
+        let display = if target == from_dir.join(raw) {
+            display_rel(&self.root_dir, &target, raw)
+        } else {
+            raw.to_owned()
+        };
         let key = normalize_key(&target);
         if let Some(pos) = self.visiting.iter().position(|(k, _)| k == &key) {
             let mut chain: Vec<&str> = self.visiting[pos..]
@@ -186,7 +182,7 @@ impl Loader {
         if let Some(&id) = self.by_key.get(&key) {
             return Some(id);
         }
-        if self.modules.len() >= MAX_MODULES {
+        if self.modules.len() + self.visiting.len() > MAX_MODULES {
             self.errors.push(Diagnostic::new(
                 Code::Import,
                 root_span,
@@ -194,7 +190,7 @@ impl Loader {
             ));
             return None;
         }
-        let src = match std::fs::read_to_string(&target) {
+        let src = match (file.read)(&target) {
             Ok(s) => s,
             Err(e) => {
                 self.errors.push(Diagnostic::new(
@@ -206,9 +202,7 @@ impl Loader {
             }
         };
         recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
-        let Parsed {
-            tokens, tree: cst, ..
-        } = match parse_tokens(&src, true) {
+        let parsed = match parse_tokens(&src, true) {
             Ok(parsed) => parsed,
             Err(ds) => {
                 for d in ds {
@@ -217,6 +211,17 @@ impl Loader {
                 return None;
             }
         };
+        let child = match FileContext::new(&target, file.read).and_then(|child| {
+            parsed.project_edition(child.manifest.as_ref())?;
+            Ok(child)
+        }) {
+            Ok(child) => child,
+            Err(d) => {
+                self.errors.push(anchor(d, &display, &src, root_span));
+                return None;
+            }
+        };
+        let (tokens, cst) = (parsed.tokens, parsed.tree);
         let sub_reader = Reader::new(&tokens);
         let sub_imports = match sub_reader.import_decls(&cst) {
             Ok(list) => list,
@@ -226,8 +231,7 @@ impl Loader {
             }
         };
         self.visiting.push((key.clone(), display.clone()));
-        let child_dir = target.parent().unwrap_or(from_dir);
-        let deps = self.load_many(child_dir, &sub_imports, Some(root_span));
+        let deps = self.load_many(&child, &sub_imports, Some(root_span));
         self.visiting.pop();
 
         let id = self.modules.len();

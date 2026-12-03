@@ -26,6 +26,7 @@ mod lexical;
 mod limits;
 mod loop_specs;
 mod malformed;
+mod manifest;
 mod nested_structs;
 mod readme;
 mod recovery;

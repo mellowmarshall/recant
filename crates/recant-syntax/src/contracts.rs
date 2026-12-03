@@ -248,10 +248,21 @@ pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
     })
 }
 
-/// Parse and check `src` as the file at `path` (resolving relative `import`s),
+/// Parse and check `src` as the file at `path` (resolving project imports),
 /// keeping its contracts and attributes.
 pub fn parse_file(path: &Path, src: &str) -> Result<Contracted, Vec<Diagnostic>> {
-    let (program, found, edition) = crate::parse::parse_file_contracted(path, src)?;
+    parse_file_with(path, src, &|path| std::fs::read_to_string(path))
+}
+
+/// Parse and check a file, reading imported text through the supplied reader.
+/// Import paths and manifests are resolved on disk. Editors can supply open
+/// buffers at the resolved paths.
+pub fn parse_file_with(
+    path: &Path,
+    src: &str,
+    read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
+) -> Result<Contracted, Vec<Diagnostic>> {
+    let (program, found, edition) = crate::parse::parse_file_with(path, src, read)?;
     check(&program)?;
     Ok(Contracted {
         program,

@@ -108,14 +108,43 @@ pub(crate) fn parse_file_contracted(
     path: &Path,
     src: &str,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
-    run_on_parse_stack(src, Some(path))
+    parse_file_with(path, src, &|path| std::fs::read_to_string(path))
+}
+
+pub(crate) type ReadImport<'a> = dyn Fn(&Path) -> std::io::Result<String> + Sync + 'a;
+
+pub(crate) struct FileContext<'a> {
+    pub(crate) path: &'a Path,
+    pub(crate) read: &'a ReadImport<'a>,
+    pub(crate) manifest: Option<crate::manifest::Manifest>,
+}
+
+impl<'a> FileContext<'a> {
+    pub(crate) fn new(path: &'a Path, read: &'a ReadImport<'a>) -> Result<Self, Diagnostic> {
+        let manifest = crate::manifest::Manifest::discover(crate::imports_path::directory(path))
+            .map_err(|e| Diagnostic::new(Code::Import, Span::default(), e.to_string()))?;
+        Ok(Self {
+            path,
+            read,
+            manifest,
+        })
+    }
+}
+
+pub(crate) fn parse_file_with(
+    path: &Path,
+    src: &str,
+    read: &ReadImport<'_>,
+) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
+    let file = FileContext::new(path, read).map_err(|d| vec![d])?;
+    run_on_parse_stack(src, Some(&file))
 }
 
 fn run_on_parse_stack(
     src: &str,
-    root_path: Option<&Path>,
+    file: Option<&FileContext<'_>>,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
-    on_parse_stack(src, || parse_here(src, root_path))
+    on_parse_stack(src, || parse_here(src, file))
 }
 
 fn on_parse_stack<T: Send>(src: &str, read: impl Fn() -> T + Send + Copy) -> T {
@@ -143,7 +172,26 @@ pub fn concrete(src: &str) -> Result<(Vec<Token>, Cst), Vec<Diagnostic>> {
 pub(crate) struct Parsed {
     pub(crate) tokens: Vec<Token>,
     pub(crate) tree: Cst,
-    pub(crate) edition: &'static str,
+    edition: Option<&'static str>,
+}
+
+impl Parsed {
+    pub(crate) fn project_edition(
+        &self,
+        manifest: Option<&crate::manifest::Manifest>,
+    ) -> Result<&'static str, Diagnostic> {
+        let pinned = manifest.and_then(|m| m.edition);
+        if let (Some(explicit), Some(pinned)) = (self.edition, pinned)
+            && explicit != pinned
+        {
+            return Err(Diagnostic::new(
+                Code::UnknownEdition,
+                self.tokens[1].span,
+                format!("edition {explicit:?} differs from the project edition {pinned:?}"),
+            ));
+        }
+        Ok(self.edition.or(pinned).unwrap_or(DEFAULT_EDITION))
+    }
 }
 
 /// Lex and parse `src` into tokens and a concrete syntax tree. When
@@ -189,7 +237,7 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
         (Some(tree), true) => {
             let edition = edition::declared(toks, &tree)
                 .map_err(|d| vec![d])?
-                .map_or(DEFAULT_EDITION, |e| e.name);
+                .map(|e| e.name);
             Ok(Parsed {
                 tokens: lexed.tokens,
                 tree,
@@ -207,16 +255,15 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
 
 fn parse_here(
     src: &str,
-    root_path: Option<&Path>,
+    file: Option<&FileContext<'_>>,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
-    let Parsed {
-        tokens,
-        tree,
-        edition,
-    } = parse_tokens(src, false)?;
-    let reader = Reader::new(&tokens);
+    let parsed = parse_tokens(src, false)?;
+    let edition = parsed
+        .project_edition(file.and_then(|s| s.manifest.as_ref()))
+        .map_err(|d| vec![d])?;
+    let reader = Reader::new(&parsed.tokens);
     let p = reader
-        .program(&tree, root_path)
+        .program(&parsed.tree, file)
         .map_err(|ds| bound(ds, false))?;
     Ok((p, reader.contracts.take(), edition))
 }

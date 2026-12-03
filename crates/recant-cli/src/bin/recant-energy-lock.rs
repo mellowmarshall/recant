@@ -18,25 +18,52 @@
 
 use recant_cli::energy_budget::{self, check};
 use recant_cli::energy_lock::{self, PATH, judge, raises};
-use recant_cli::energy_programs::{all, lock, under_contract};
+use recant_cli::energy_programs::{all, lock, native, under_contract};
 use recant_cli::source_budget;
-use std::path::Path;
+use recant_syntax::manifest::Manifest;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "usage: recant-energy-lock LOCK [--check] | recant-energy-lock ratchet [--base REF] [--pr-body FILE]";
+const USAGE: &str = "usage: recant-energy-lock [LOCK] [--check] | recant-energy-lock ratchet [--base REF] [--pr-body FILE]\nLOCK defaults to the project's [energy].lock or energy.lock when recant.toml is present.";
 
-fn generate(out: &str, check_only: bool) -> Result<bool, String> {
-    let root = Path::new(".");
-    let programs = all(root)?;
-    let budgets = energy_budget::read(energy_budget::PATH, false)?;
+fn generate(out: &Path, check_only: bool, project: Option<&Manifest>) -> Result<bool, String> {
+    let programs = if let Some(project) = project {
+        let mut programs = Vec::new();
+        for path in recant_cli::test_runner::project_sources(project)? {
+            let file = Path::new(&path);
+            let id = file.strip_prefix(project.root()).unwrap_or(file);
+            if let Some(program) = native(&id.to_string_lossy().replace('\\', "/"), file)? {
+                programs.push(program);
+            }
+        }
+        programs
+    } else {
+        all(Path::new("."))?
+    };
+    let budget_path = project
+        .and_then(|m| m.energy.budgets.as_ref().map(|p| m.root().join(p)))
+        .unwrap_or_else(|| {
+            project.map_or_else(
+                || PathBuf::from(energy_budget::PATH),
+                |m| m.root().join(energy_budget::PATH),
+            )
+        });
+    let budget_name = budget_path
+        .to_str()
+        .ok_or_else(|| format!("{budget_path:?}: the path is not UTF-8"))?;
+    let budgets = energy_budget::read(
+        budget_name,
+        project.is_some_and(|m| m.energy.budgets.is_some()),
+    )?;
     let mut ok = true;
     for b in &budgets {
         if !programs.iter().any(|c| c.id == b.program) {
             return Err(format!(
-                "{}:{}: no program `{}` in {PATH}",
-                energy_budget::PATH,
+                "{}:{}: no program `{}` in {}",
+                budget_name,
                 b.line,
-                b.program
+                b.program,
+                out.display(),
             ));
         }
     }
@@ -51,11 +78,11 @@ fn generate(out: &str, check_only: bool) -> Result<bool, String> {
     let text = energy_lock::render(&lock(&programs), &under_contract(&programs));
     if check_only {
         if std::fs::read_to_string(out).ok().as_deref() != Some(text.as_str()) {
-            eprintln!("recant-energy-lock: {out} is stale");
+            eprintln!("recant-energy-lock: {} is stale", out.display());
             ok = false;
         }
     } else {
-        std::fs::write(out, text).map_err(|e| format!("{out}: {e}"))?;
+        std::fs::write(out, text).map_err(|e| format!("{}: {e}", out.display()))?;
     }
     Ok(ok)
 }
@@ -71,7 +98,7 @@ fn git(args: &[&str]) -> Result<(bool, String), String> {
     ))
 }
 
-fn ratchet(base: Option<&str>, body: Option<&str>) -> Result<bool, String> {
+fn ratchet(base: Option<&str>, body: Option<&str>, lock_path: &Path) -> Result<bool, String> {
     // the names are literal so the fleet check sees each read (#408)
     let set = |v: Result<String, std::env::VarError>| v.ok().filter(|v| !v.is_empty());
     let base = base
@@ -93,18 +120,37 @@ fn ratchet(base: Option<&str>, body: Option<&str>) -> Result<bool, String> {
             "the base {start} is not a commit here (git fetch?)"
         ));
     }
-    let (has, _) = git(&["cat-file", "-e", &format!("{start}:{PATH}")])?;
+    let git_path = if lock_path.is_absolute() {
+        let (ok, toplevel) = git(&["rev-parse", "--show-toplevel"])?;
+        let mut normalized = PathBuf::new();
+        for part in lock_path.components() {
+            if part == Component::ParentDir {
+                normalized.pop();
+            } else {
+                normalized.push(part.as_os_str());
+            }
+        }
+        let relative = normalized.strip_prefix(toplevel.trim()).ok().filter(|_| ok);
+        relative
+            .and_then(Path::to_str)
+            .ok_or_else(|| format!("{} must be inside the Git repository", lock_path.display()))?
+            .replace('\\', "/")
+    } else {
+        lock_path.to_string_lossy().into_owned()
+    };
+    let (has, _) = git(&["cat-file", "-e", &format!("{start}:{git_path}")])?;
     if !has {
-        println!("recant-energy-lock: the base {start} has no {PATH}: nothing is locked yet");
+        println!("recant-energy-lock: the base {start} has no {git_path}: nothing is locked yet");
         return Ok(true);
     }
-    let (found, old) = git(&["show", &format!("{start}:{PATH}")])?;
+    let (found, old) = git(&["show", &format!("{start}:{git_path}")])?;
     if !found {
-        return Err(format!("git show {start}:{PATH} failed"));
+        return Err(format!("git show {start}:{git_path} failed"));
     }
     let old = energy_lock::parse(&old)?;
-    let new =
-        energy_lock::parse(&std::fs::read_to_string(PATH).map_err(|e| format!("{PATH}: {e}"))?)?;
+    let new = energy_lock::parse(
+        &std::fs::read_to_string(lock_path).map_err(|e| format!("{}: {e}", lock_path.display()))?,
+    )?;
     let up = raises(&old, &new);
     let file = body
         .map(String::from)
@@ -132,12 +178,13 @@ fn ratchet(base: Option<&str>, body: Option<&str>) -> Result<bool, String> {
     Ok(refusals.is_empty())
 }
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let r = match a.as_slice() {
-        [out] if *out != "ratchet" => generate(out, false),
-        [out, "--check"] => generate(out, true),
+fn command(args: &[&str]) -> Result<bool, String> {
+    let project = Manifest::discover(Path::new(".")).map_err(|e| e.to_string())?;
+    let default_lock = project.as_ref().map(|m| {
+        m.root()
+            .join(m.energy.lock.as_deref().unwrap_or(Path::new(PATH)))
+    });
+    match args {
         ["ratchet", rest @ ..] => {
             let flag = |f: &str| {
                 rest.iter()
@@ -148,13 +195,28 @@ fn main() -> ExitCode {
                 .chunks(2)
                 .all(|p| matches!(p, ["--base" | "--pr-body", _]));
             match known {
-                true => ratchet(flag("--base"), flag("--pr-body")),
+                true => ratchet(
+                    flag("--base"),
+                    flag("--pr-body"),
+                    default_lock.as_deref().unwrap_or(Path::new(PATH)),
+                ),
                 false => Err(USAGE.to_string()),
             }
         }
+        [] | ["--check"] if project.is_some() => {
+            let out = default_lock.as_deref().unwrap_or(Path::new(PATH));
+            generate(out, !args.is_empty(), project.as_ref())
+        }
+        [out] if *out != "--check" => generate(Path::new(out), false, project.as_ref()),
+        [out, "--check"] => generate(Path::new(out), true, project.as_ref()),
         _ => Err(USAGE.to_string()),
-    };
-    match r {
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    match command(&a) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {

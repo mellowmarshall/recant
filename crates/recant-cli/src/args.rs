@@ -26,6 +26,7 @@ pub const ANALYZE_OPT_NEEDS_LIFT: &str = "`analyze --opt` needs `--lift`: a nati
 pub fn usage() -> String {
     format!(
         "usage:
+  recant init [DIR] [--name NAME]
   recant check FILE.rc [--json] [--prove [--explain]] [--budgets FILE] [--params PARAMS]
 {TEST_USAGE}{LINT_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
                  [--prove] [--json]
@@ -46,6 +47,10 @@ pub fn usage() -> String {
   recant --help
 
   After `--` every argument is a file; `-` is a file named `-`.
+  init       write recant.toml and src/main.rc in DIR (default .)
+  Projects use recant.toml for package imports, test roots and energy defaults.
+  std/ imports use RECANT_STDLIB, scoped examples above the source, or the compiler checkout.
+  Paths in recant.toml are relative to that file. Explicit options override project defaults.
 
   check      parse and check; diagnostics to stderr as FILE:LINE:COL: ID NAME: MESSAGE
   --json     instead, the diagnostics as recant-syntax's JSON array on stdout ([] when clean),
@@ -164,6 +169,8 @@ pub struct RunOpts {
 /// A command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
+    /// Initialize a project.
+    Init(crate::init::Args),
     /// `check FILE ...` (`crate::check_gate`).
     Check(CheckCmd),
     #[doc = "Check Recant source for avoidable thermodynamic costs."]
@@ -316,6 +323,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     };
     let cmd = cmd.as_str();
     match cmd {
+        "init" => return crate::init::parse(rest),
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
         "check" if matches!(rest, [flag] if flag == "--help" || flag == "-h") => return Ok(None),
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),

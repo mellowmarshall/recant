@@ -41,6 +41,9 @@ fn relative(path: &Path) -> Result<PathBuf, Exit> {
             _ => return Err(fail(Exit::Usage, "revision path must stay within its tree")),
         }
     }
+    if out.as_os_str().is_empty() {
+        return Err(fail(Exit::Usage, "revision path must name a file"));
+    }
     Ok(out)
 }
 
@@ -58,6 +61,13 @@ fn materialize(
         return Err(fail(Exit::Compile, "revision imports exceed 256 files"));
     }
     let spec = format!("{rev}:{}", path.display());
+    let kind = git(&["cat-file", "-t", &spec])?;
+    if kind.trim() != "blob" {
+        return Err(fail(
+            Exit::Usage,
+            format!("{spec}: expected a file blob, got {}", kind.trim()),
+        ));
+    }
     let src = git(&["show", &spec])?;
     let dest = dir.join(&path);
     let io = |e| fail(Exit::Io, format!("revision temporary file: {e}"));

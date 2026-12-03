@@ -15,9 +15,12 @@ fn status(m: &mut Metrics, key: &str, s: impl Into<String>) {
     m.insert(key.into(), Value::Text(s.into()));
 }
 
-pub(super) fn measure(i: &Input, vectors: &[RunOpts]) -> Result<(Side, Vec<Analysis>), Exit> {
-    let m = stages::module(&i.file, &i.src, false)?;
-    let c = cost::infer(&m);
+pub(super) fn measure(
+    i: &Input,
+    m: &recant_mir::ir::Module,
+    vectors: &[RunOpts],
+) -> Result<(Side, Vec<Analysis>), Exit> {
+    let c = cost::infer(m);
     let mut side = Side::default();
     let names: BTreeMap<_, _> = std::iter::once((None, m.main.name.clone()))
         .chain(
@@ -48,7 +51,7 @@ pub(super) fn measure(i: &Input, vectors: &[RunOpts]) -> Result<(Side, Vec<Analy
             }
             Err(u) => {
                 status(metrics, "cost_status", "unbounded");
-                status(metrics, "cost_reason", u.reason(&m));
+                status(metrics, "cost_reason", u.reason(m));
                 total = None;
             }
         }
@@ -70,11 +73,11 @@ pub(super) fn measure(i: &Input, vectors: &[RunOpts]) -> Result<(Side, Vec<Analy
     }
     let mut memory = 0;
     for o in vectors {
-        let s = stages::start(&m, o)?;
+        let s = stages::start(m, o)?;
         memory = memory.max((s.len() - m.vars.len()) as u32);
     }
-    let b = stages::checked(&m, |checked| stages::build_mem(checked, memory))?;
-    let sites = PcSites::new(&b, &m, &Lines::unmapped(&m));
+    let b = stages::checked(m, |checked| stages::build_mem(checked, memory))?;
+    let sites = PcSites::new(&b, m, &Lines::unmapped(m));
     for metrics in side.procedures.values_mut() {
         count(metrics, "pisa_words", 0);
     }

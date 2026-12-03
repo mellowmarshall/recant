@@ -140,6 +140,18 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let base = Input::load(&a.base)?;
     let target = Input::load(&a.target)?;
     let (bl, tl) = (lines(&base)?, lines(&target)?);
+    let bm = stages::module(&base.file, &base.src, false)?;
+    let tm = stages::module(&target.file, &target.src, false)?;
+    if bm.vars.len() != tm.vars.len() && (!bl.is_empty() || !tl.is_empty()) {
+        return Err(fail(
+            Exit::Usage,
+            format!(
+                "cannot share // run: vectors across mismatched store widths ({} vs {} variables)",
+                bm.vars.len(),
+                tm.vars.len()
+            ),
+        ));
+    }
     let vectors = vectors(&bl, &tl);
     let (params, pfile) = crate::profile_energy::params(&EnergyOpts {
         params: a.params.clone(),
@@ -151,8 +163,8 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     } else {
         None
     };
-    let (base, br) = measure::measure(&base, &vectors)?;
-    let (target, tr) = measure::measure(&target, &vectors)?;
+    let (base, br) = measure::measure(&base, &bm, &vectors)?;
+    let (target, tr) = measure::measure(&target, &tm, &vectors)?;
     let eligible: Vec<bool> = br
         .iter()
         .zip(&tr)

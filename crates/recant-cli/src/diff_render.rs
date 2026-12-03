@@ -246,11 +246,14 @@ fn rows(out: &mut String, scope: &str, a: &Metrics, b: &Metrics, markdown: bool)
 }
 
 pub(super) fn table(a: &Args, r: &Report) -> String {
+    let fmt = |s: &str| {
+        if a.markdown { clean(s) } else { s.to_string() }
+    };
     let mut out = format!(
         "Base: {}\nTarget: {}\nParameters: {}\nVectors: {}; energy vectors completed on both sides: {}\n{}\n\n",
-        clean(&a.base),
-        clean(&a.target),
-        clean(&r.params),
+        fmt(&a.base),
+        fmt(&a.target),
+        fmt(&r.params),
         r.vectors.len(),
         r.energy_runs,
         METHOD
@@ -264,7 +267,7 @@ pub(super) fn table(a: &Args, r: &Report) -> String {
         .map(|(_, v)| v.human())
         .collect();
     for label in labels {
-        out += &format!("{}\n\n", clean(&label));
+        out += &format!("{}\n\n", fmt(&label));
     }
     if a.markdown {
         out += "| Procedure | Metric | Base | Target | Delta | % Change |\n|---|---|---:|---:|---:|---:|\n";

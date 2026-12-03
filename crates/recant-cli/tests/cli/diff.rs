@@ -278,3 +278,37 @@ fn diff_loop_bounds_and_stopped_vectors_remain_explicit() {
         "t=s['totals']\nassert t['cost_status']['transition']=='bounded -> unbounded', t\nassert t['cost_data']['target'] is None and t['cost_data']['delta'] is None\nassert s['procedures']['main']['cost_status']['target']=='unbounded'\nassert s['energy_runs']==2\nassert t['rmir_stopped_runs']['base']==1 and t['rmir_stopped_runs']['target']==1\nassert t['pisa_stopped_runs']['base']==0 and t['pisa_stopped_runs']['target']==0",
     );
 }
+
+#[test]
+fn diff_refuses_mismatched_memory_store_widths_empty_and_tree_revs() {
+    let m2 = Temp::with(
+        "diff-m2.rc",
+        "// run: [0, 1] m [5, 6] -> [0, 5] m [1, 6]\ni\nt\nprocedure main\n  t <=> m[i]\n",
+    );
+    let m3 = Temp::with(
+        "diff-m3.rc",
+        "// run: [0, 1, 0] m [5, 6] -> [0, 5, 0] m [1, 6]\ni\nt\nu\nprocedure main\n  t <=> m[i]\n",
+    );
+    let r = recant(&[
+        "diff",
+        m2.path().to_str().unwrap(),
+        m3.path().to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, Exit::Usage, "{r:?}");
+    assert!(r.err.contains("mismatched store widths"), "{r:?}");
+
+    let chacha = examples_dir().join("scoped/chacha_qr_proc.rc");
+    let empty_rev = recant(&["diff", "HEAD:", chacha.to_str().unwrap()]);
+    assert_eq!(empty_rev.code, Exit::Usage, "{empty_rev:?}");
+    assert!(
+        empty_rev.err.contains("revision path must name a file"),
+        "{empty_rev:?}"
+    );
+
+    let tree_rev = recant(&["diff", "HEAD:spec/lang/examples", chacha.to_str().unwrap()]);
+    assert_eq!(tree_rev.code, Exit::Usage, "{tree_rev:?}");
+    assert!(
+        tree_rev.err.contains("expected a file blob"),
+        "{tree_rev:?}"
+    );
+}

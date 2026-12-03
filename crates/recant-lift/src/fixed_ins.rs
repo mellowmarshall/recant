@@ -83,6 +83,14 @@ impl Walk<'_> {
         };
         if let Some((op, allowed)) = BINARY.iter().find(|(o, _)| *o == ws[0]) {
             let (fl, i) = val::flags(ws, 1, allowed);
+            if ws.get(i) == Some(&"i128") {
+                if matches!(*op, "add" | "mul" | "lshr" | "shl" | "and" | "or") {
+                    return Ok(None);
+                }
+                return Err(format!(
+                    "an instruction the walk does not take: `{op} i128`"
+                ));
+            }
             let w = width(ws.get(i).ok_or("operands")?).ok_or("a type")?;
             let (a, b) = (
                 operand(ws[i + 1], Some(w), env)?,
@@ -95,6 +103,19 @@ impl Walk<'_> {
         }
         if let Some((op, allowed)) = CASTS.iter().find(|(o, _)| *o == ws[0]) {
             let (fl, i) = val::flags(ws, 1, allowed);
+            if ws.get(i) == Some(&"i128") || ws.get(i + 3) == Some(&"i128") {
+                let ok = matches!(
+                    (*op, ws.get(i).copied(), ws.get(i + 3).copied()),
+                    ("zext" | "sext", Some("i64"), Some("i128"))
+                        | ("trunc", Some("i128"), Some("i64"))
+                );
+                if ok {
+                    return Ok(None);
+                }
+                return Err(format!(
+                    "an instruction the walk does not take: `{op} i128`"
+                ));
+            }
             let (j, k) = (
                 width(ws[i]).ok_or("a type")?,
                 width(ws[i + 3]).ok_or("a type")?,
@@ -146,6 +167,15 @@ impl Walk<'_> {
                         Err("a `select` of `undef` on a value of the text".into())
                     }
                     _ => Ok(None),
+                }
+            }
+            "freeze" => {
+                let w = width(ws.get(1).ok_or("operands")?).ok_or("a type")?;
+                match operand(ws.get(2).ok_or("operands")?, Some(w), env)? {
+                    Val::Int(k, _) => Ok(Some(Val::Int(k, w))),
+                    Val::Undef => Err(crate::fixed_val::UNDEF.into()),
+                    Val::Data(..) => Ok(None),
+                    _ => Err("a pointer as an operand of an integer instruction".into()),
                 }
             }
             "call" | "tail" => Ok(None),
@@ -277,6 +307,9 @@ impl Walk<'_> {
         (v, rhs): (&str, &str),
         ws: &[&str],
     ) -> Result<Val, Fail> {
+        let inst_width = |t: &str| {
+            if t == "i128" { Some(128) } else { width(t) }
+        };
         let w = match ws[0] {
             "icmp" => Some(1),
             "select" => width(ws[3]),
@@ -284,8 +317,8 @@ impl Walk<'_> {
                 .iter()
                 .position(|x| x.starts_with('@'))
                 .and_then(|i| i.checked_sub(1).and_then(|j| width(ws[j]))),
-            _ if CASTS.iter().any(|(o, _)| *o == ws[0]) => ws.last().and_then(|t| width(t)),
-            _ => ws.iter().find_map(|t| width(t)),
+            _ if CASTS.iter().any(|(o, _)| *o == ws[0]) => ws.last().and_then(|t| inst_width(t)),
+            _ => ws.iter().find_map(|t| inst_width(t)),
         };
         let w = w.ok_or_else(|| (n, format!("`{rhs}`")))?;
         let mut text = String::new();
@@ -328,9 +361,13 @@ impl Walk<'_> {
             let w = width(ws[1]).ok_or_else(|| fail(format!("`{ins}`")))?;
             let v = operand(ws[2], Some(w), &st.env).map_err(fail)?;
             return match self.ptr_operand(ws[4], &st.env).map_err(fail)? {
-                Val::Ptr(k, off) => {
-                    mem::store((&mut st.cells, &mut self.arrays), (k, off, w), &v).map_err(fail)
-                }
+                Val::Ptr(k, off) => mem::store(
+                    &mut self.out,
+                    (&mut st.cells, &mut self.arrays),
+                    (k, off, w),
+                    &v,
+                )
+                .map_err(fail),
                 Val::Table(t, _) => Err(fail(format!(
                     "a store into `@{}`, which is `readonly`",
                     self.tables[t].0

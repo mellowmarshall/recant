@@ -55,16 +55,30 @@ fn constant(op: &Op, xs: &[u64]) -> Result<u64, String> {
         };
         return Ok(u64::from(r));
     }
-    if (c == "shl" || c == "lshr") && b >= u64::from(w) {
+    if (c == "shl" || c == "lshr" || c == "ashr") && b >= u64::from(w) {
         return Err(poison(&format!("{c} by {b}")));
     }
     let (p, q) = (sx(a, w), sx(b, w));
+    if c == "sdiv" {
+        if q == 0 {
+            return Err(poison("sdiv by 0"));
+        }
+        let min = -(1i128 << (w - 1));
+        if p == min && q == -1 {
+            return Err(poison("sdiv overflow"));
+        }
+        if has("exact") && p % q != 0 {
+            return Err(poison("exact"));
+        }
+        return Ok((p / q) as u64 & mask(w));
+    }
     let (full, exact): (u128, i128) = match c {
         "add" => (u128::from(a) + u128::from(b), p + q),
         "sub" => (u128::from(a).wrapping_sub(u128::from(b)), p - q),
         "mul" => (u128::from(a) * u128::from(b), p * q),
         "shl" => (u128::from(a) << b, p << b),
         "lshr" => (u128::from(a >> b), 0),
+        "ashr" => ((p >> b) as u128, 0),
         "and" => (u128::from(a & b), 0),
         "or" => (u128::from(a | b), 0),
         "xor" => (u128::from(a ^ b), 0),
@@ -191,6 +205,12 @@ impl Walker<'_> {
             ));
         }
         self.text.widths.entry(k).or_default().insert(w);
+        if self.arrs[k].wo {
+            for o in span.clone() {
+                self.text.store_widths.remove(&(k, o));
+            }
+            self.text.store_widths.insert((k, span.start), w);
+        }
         for (i, o) in span.enumerate() {
             let b = match &x {
                 V::K(c, _) => B::K((c >> (8 * i)) as u8),
@@ -330,6 +350,17 @@ impl Walker<'_> {
                 }
                 _ => self.write(at, d, op.result, rhs, true),
             };
+        }
+        if op.code == "freeze" {
+            return match self.val(&op.args[0], op.width, at)? {
+                V::K(k, _) => Ok(V::K(k, op.result)),
+                V::U => Err(crate::llvm_fixed_mem::UNDEF.into()),
+                V::T(..) => self.write(at, d, op.result, rhs, true),
+                _ => Err("a pointer as an operand of an integer instruction".into()),
+            };
+        }
+        if op.width == Some(128) || op.result == 128 {
+            return self.write(at, d, op.result, rhs, true);
         }
         if op.code != "call" {
             let mut ks = Vec::new();

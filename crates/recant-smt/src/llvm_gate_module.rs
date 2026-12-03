@@ -204,7 +204,7 @@ pub(crate) fn check(
     for (k, (p, toks)) in read.iter().enumerate() {
         let mut globals = toks.iter().filter_map(|t| t.0.strip_prefix('@'));
         match *p {
-            "getelementptr" | "memcpy" => tables.extend(globals.filter(|g| named(g))),
+            "getelementptr" | "memcpy" | "phi" => tables.extend(globals.filter(|g| named(g))),
             "panic" if globals.next().is_some() => {
                 panic_globals.extend(globals.map(|g| (first + k, g)));
             }

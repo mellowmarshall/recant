@@ -37,6 +37,8 @@ mod beachhead_12_ir;
 mod clamp_r_ir;
 #[path = "../support/const_args_edge.rs"]
 mod const_args_edge;
+#[path = "../support/cordic_ir.rs"]
+mod cordic_ir;
 #[path = "../support/edit.rs"]
 mod edit;
 #[path = "../support/grammar_ir.rs"]
@@ -100,6 +102,7 @@ mod aes_encrypt;
 mod aes_round_expand;
 mod arrays;
 mod beachhead_12;
+mod cordic;
 mod default_target;
 mod divisions;
 mod erase;

@@ -88,12 +88,14 @@ fn ty(t: &str) -> Result<u32, String> {
     int_type(t.trim_end_matches(',')).ok_or_else(|| format!("a type `{t}`"))
 }
 
-const BINARY: [(&str, &[&str]); 8] = [
+const BINARY: [(&str, &[&str]); 10] = [
     ("add", &["nuw", "nsw"]),
     ("sub", &["nuw", "nsw"]),
     ("mul", &["nuw", "nsw"]),
     ("shl", &["nuw", "nsw"]),
     ("lshr", &["exact"]),
+    ("ashr", &["exact"]),
+    ("sdiv", &["exact"]),
     ("and", &[]),
     ("or", &["disjoint"]),
     ("xor", &[]),
@@ -129,6 +131,19 @@ fn int(w: &[&str]) -> Result<Option<Op>, String> {
         let [t, a, b] = r else {
             return Err(format!("`{c}` of another shape"));
         };
+        if *t == "i128" {
+            if !matches!(*c, "add" | "mul" | "lshr" | "shl" | "and" | "or") {
+                return Err(format!("an instruction the walk does not take: `{c} i128`"));
+            }
+            return Ok(Some(op(
+                c,
+                fl,
+                "",
+                Some(128),
+                128,
+                vec![opnd(a)?, opnd(b)?],
+            )));
+        }
         let x = ty(t)?;
         return Ok(Some(op(c, fl, "", Some(x), x, vec![opnd(a)?, opnd(b)?])));
     }
@@ -137,9 +152,31 @@ fn int(w: &[&str]) -> Result<Option<Op>, String> {
         let [j, a, "to", k] = r else {
             return Err(format!("`{c}` of another shape"));
         };
+        if *j == "i128" || *k == "i128" {
+            let (jw, kw) = match (*c, *j, *k) {
+                ("zext" | "sext", "i64", "i128") => (64, 128),
+                ("trunc", "i128", "i64") => (128, 64),
+                _ => return Err(format!("an instruction the walk does not take: `{c} i128`")),
+            };
+            return Ok(Some(op(c, fl, "", Some(jw), kw, vec![opnd(a)?])));
+        }
         return Ok(Some(op(c, fl, "", Some(ty(j)?), ty(k)?, vec![opnd(a)?])));
     }
     match w[0] {
+        "freeze" => {
+            let [t, a] = &w[1..] else {
+                return Err("`freeze` of another shape".into());
+            };
+            let x = ty(t)?;
+            Ok(Some(op(
+                "freeze",
+                Vec::new(),
+                "",
+                Some(x),
+                x,
+                vec![opnd(a)?],
+            )))
+        }
         "icmp" => {
             let (fl, r) = flagged(w, 1, &["samesign"]);
             let [p, t, a, b] = r else {

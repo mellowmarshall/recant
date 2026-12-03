@@ -57,9 +57,9 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "a line of no allowed shape: `%_15 = ashr i128 %0, 104` (`ashr i128`)",
         ),
         nm(
-            "a product",
-            "mul i128 %0, 104",
-            "a line of no allowed shape: `%_15 = mul i128 %0, 104` (`mul i128`)",
+            "a product of two values",
+            "mul i128 %0, %0",
+            "a line of no allowed shape: `%_15 = mul i128 %0, %0` (`mul i128`)",
         ),
         nm(
             "a shift by 128 (poison)",

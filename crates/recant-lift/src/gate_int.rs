@@ -105,6 +105,11 @@ pub(crate) fn cast(c: &mut Cur) -> bool {
         })
 }
 
+/// `%v = freeze iK %a`.
+pub(crate) fn freeze(c: &mut Cur) -> bool {
+    c.def() && c.w("freeze") && c.ty_int().is_some() && c.local()
+}
+
 /// The intrinsics a value declaration or call names: `llvm.OP.iK`, its count of
 /// `iK` arguments, whether an `i1` flag follows them (`ctlz` takes `i1 false`
 /// only), and whether the width is restricted to `i32`.

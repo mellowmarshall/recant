@@ -20,7 +20,7 @@
 
 use crate::lift_wide128::{Operand, bits, by_place, operand, place};
 use crate::llvm_wide128::{Group, Op};
-use crate::smtlib::{Script, Sort, and, app, eq, extract, ite, lit, not, or, zext};
+use crate::smtlib::{Script, Sort, and, app, eq, extract, ite, lit, not, or, sext, zext};
 
 /// A second 128-bit operand, `y` with its words `y_wK` (as `operand`).
 fn second(s: &mut Script) -> Operand {
@@ -74,6 +74,41 @@ pub(crate) fn zext_lemma(s: &mut Script, g: &Group) -> Result<(String, Vec<Strin
         let r = match (w.off, w.c) {
             (0, 0) => word.clone(),
             (32, 0) => lit(32, 0),
+            (off, c) => return Err(format!("`%{}`: fields {off} and {c}", w.name)),
+        };
+        gives.push(not(q));
+        gives.push(eq(&r, &bits(j as u32, &want)));
+    }
+    Ok((app("=>", &[&not(&p), &and(&gives)]), vec![x, lo, hi]))
+}
+
+/// The claim and inputs of the lemma of `sext` group `g`.
+pub(crate) fn sext_lemma(s: &mut Script, g: &Group) -> Result<(String, Vec<String>), String> {
+    let x = s.declare("x", Sort::Bv(64));
+    let p = s.declare("p", Sort::Bool);
+    let (lo, hi) = (
+        s.declare("x_lo", Sort::Bv(32)),
+        s.declare("x_hi", Sort::Bv(32)),
+    );
+    let (qlo, qhi) = (s.declare("q_lo", Sort::Bool), s.declare("q_hi", Sort::Bool));
+    let held = [
+        not(&qlo),
+        not(&qhi),
+        eq(&lo, &extract(31, 0, &x)),
+        eq(&hi, &extract(63, 32, &x)),
+    ];
+    s.assert_named("operand", &app("=>", &[&not(&p), &and(&held)]));
+    let want = sext(64, &x);
+    let mut gives = Vec::new();
+    for (j, w) in by_place(&g.words, &g.value)?.into_iter().enumerate() {
+        let (word, q) = match w.from.strip_prefix(&g.operand) {
+            Some(".lo") => (&lo, &qlo),
+            Some(".hi") => (&hi, &qhi),
+            _ => return Err(format!("`%{}` is no word of `%{}`", w.from, g.operand)),
+        };
+        let r = match (w.off, w.c) {
+            (0, 0) => word.clone(),
+            (31, 0) => app("bvashr", &[word, &lit(32, 31)]),
             (off, c) => return Err(format!("`%{}`: fields {off} and {c}", w.name)),
         };
         gives.push(not(q));

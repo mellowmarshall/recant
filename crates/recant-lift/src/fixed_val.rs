@@ -114,9 +114,25 @@ pub(crate) fn binary(op: &str, flags: &[&str], w: u32, a: u64, b: u64) -> Result
         "add" => (u128::from(a) + u128::from(b), sa + sb),
         "sub" => (u128::from(a).wrapping_sub(u128::from(b)), sa - sb),
         "mul" => (u128::from(a) * u128::from(b), sa * sb),
-        "shl" | "lshr" if b >= u64::from(w) => return Err(poison(&format!("{op} by {b}"))),
+        "shl" | "lshr" | "ashr" if b >= u64::from(w) => {
+            return Err(poison(&format!("{op} by {b}")));
+        }
         "shl" => (u128::from(a) << b, sa << b),
         "lshr" => (u128::from(a >> b), 0),
+        "ashr" => ((sa >> b) as u128, 0),
+        "sdiv" => {
+            if sb == 0 {
+                return Err(poison("sdiv by 0"));
+            }
+            let min = -(1i128 << (w - 1));
+            if sa == min && sb == -1 {
+                return Err(poison("sdiv overflow"));
+            }
+            if has("exact") && sa % sb != 0 {
+                return Err(poison("exact"));
+            }
+            return Ok(((sa / sb) as u64) & m);
+        }
         "and" => (u128::from(a & b), 0),
         "or" => (u128::from(a | b), 0),
         "xor" => (u128::from(a ^ b), 0),
@@ -196,12 +212,14 @@ pub(crate) fn flags<'a>(ws: &[&'a str], at: usize, allowed: &[&str]) -> (Vec<&'a
 }
 
 /// The integer opcodes the walk reads and the flags each takes.
-pub(crate) const BINARY: [(&str, &[&str]); 8] = [
+pub(crate) const BINARY: [(&str, &[&str]); 10] = [
     ("add", &["nuw", "nsw"]),
     ("sub", &["nuw", "nsw"]),
     ("mul", &["nuw", "nsw"]),
     ("shl", &["nuw", "nsw"]),
     ("lshr", &["exact"]),
+    ("ashr", &["exact"]),
+    ("sdiv", &["exact"]),
     ("and", &[]),
     ("or", &["disjoint"]),
     ("xor", &[]),

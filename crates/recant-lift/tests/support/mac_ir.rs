@@ -78,8 +78,8 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "(`shl i128`)",
         ),
         nm(
-            "a sum with flags",
-            (SUM, "%42 = add nuw i128 %41, %_10.sroa.4.sroa.0.0.copyload"),
+            "a sum with a constant",
+            (SUM, "%42 = add i128 %41, 1"),
             "(`add i128`)",
         ),
         NearMiss {

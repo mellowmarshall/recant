@@ -93,6 +93,22 @@ fn read(text: &str) -> Result<Option<Group>, String> {
                 .collect();
             group(Op::Zext, &v, &a, ws)
         }
+        ["sext", "i64", a, "to", "i128"] => {
+            let a = value(a)?;
+            let ws = [("lo", 0), ("hi", 0), ("hi", 31), ("hi", 31)]
+                .iter()
+                .enumerate()
+                .map(|(j, (h, off))| word(format!("{v}.w{j}"), format!("{a}.{h}"), *off, 0))
+                .collect();
+            group(Op::Sext, &v, &a, ws)
+        }
+        ["mul", "i128", a, c] => {
+            let a = value(a)?;
+            match c.parse::<i128>() {
+                Ok(c) => crate::llvm_wide128_mul::group(&v, &a, c as u128),
+                Err(_) => return Err(format!("an `i128` product by `{c}`")),
+            }
+        }
         ["shl", "i128", a, k] => {
             let a = value(a)?;
             match k.parse::<u32>() {
@@ -129,10 +145,18 @@ fn prev(a: &str, from: &str) -> String {
 
 /// The 32-bit lines of group `g` of this module.
 pub(crate) fn lines(g: &Group) -> Vec<String> {
+    if let Op::Mul(c) = g.op {
+        return crate::llvm_wide128_mul::lines(g, c);
+    }
     let mut out = Vec::new();
     for (j, w) in g.words.iter().enumerate() {
         let (n, from) = (&w.name, &w.from);
         match &g.op {
+            Op::Sext => match (w.off, w.c) {
+                (0, 0) => out.push(format!("  %{n} = freeze i32 %{from}")),
+                (31, 0) => out.push(format!("  %{n} = ashr i32 %{from}, 31")),
+                _ => {}
+            },
             Op::Zext | Op::Shl(_) => match (w.off, w.c) {
                 (32, _) => out.push(format!("  %{n} = and i32 %{from}, 0")),
                 (0, _) => out.push(format!("  %{n} = freeze i32 %{from}")),
@@ -200,6 +224,10 @@ pub fn lowered(ir: &str, symbol: &str) -> Result<Vec<(usize, String)>, String> {
     let target = crate::llvm_ir::gate(ir)?.target();
     let text = crate::llvm_inline::inlined(ir, symbol)?;
     let numbered: Vec<(usize, String)> = (2..).zip(text[1..].iter().cloned()).collect();
+    let numbered = match crate::llvm_fixed::rewrite(ir, &text[0], &numbered, target)? {
+        Some(walked) => walked,
+        None => numbered,
+    };
     let (numbered, _) = crate::llvm_wide128::lanes(&numbered, target)?;
     let folded = match target.bits() {
         32 => crate::llvm_trip_fold::fold(&text[0], &numbered, true)?,

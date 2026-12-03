@@ -223,7 +223,15 @@ impl Writes {
                     }
                     next = at + size;
                 }
-                if next != u64::from(*bytes) {
+                let max_align = st
+                    .iter()
+                    .map(|(_, w, _)| u64::from(*w / 8))
+                    .max()
+                    .unwrap_or(0);
+                let tail_pad = max_align > 4
+                    && next > 0
+                    && next.next_multiple_of(max_align) == u64::from(*bytes);
+                if next != u64::from(*bytes) && !tail_pad {
                     return Err(format!(
                         "the return slot is not covered: {bytes} bytes, {next} written"
                     ));

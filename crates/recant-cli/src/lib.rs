@@ -34,6 +34,7 @@ mod check_explain;
 pub mod check_gate;
 pub mod check_prove;
 pub mod cost;
+pub mod diff;
 pub mod diff_eta;
 pub mod diff_eta_md;
 pub mod diff_eta_price;
@@ -110,6 +111,7 @@ pub fn main_with(args: Vec<OsString>) -> Exit {
 fn command(cmd: Cmd) -> Result<Exit, Exit> {
     match cmd {
         Cmd::Init(c) => init::command(&c),
+        Cmd::Diff(c) => diff::command(&c),
         Cmd::Check(c) => check_gate::command(&c),
         Cmd::Lint(c) => lint::command(&c),
         Cmd::Laws { json } => {

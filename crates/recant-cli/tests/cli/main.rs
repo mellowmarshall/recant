@@ -28,6 +28,7 @@ mod cost_recur_tight;
 mod deny;
 mod derived_ops;
 mod diagnostics;
+mod diff;
 mod diff_eta;
 mod editions;
 mod energy;

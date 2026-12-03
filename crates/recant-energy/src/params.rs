@@ -208,7 +208,13 @@ fn split(line: &str, n: usize) -> Result<(Vec<&str>, &str), String> {
     };
     match rest.trim() {
         "" => Err("no source: every value states its source".into()),
-        _ if tag(first).is_ok() => Err(format!("a second tag `{first}`: one tag per value")),
+        _ if first
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .is_some_and(|name| TAGS.iter().any(|(_, n)| *n == name)) =>
+        {
+            Err(format!("a second tag `{first}`: one tag per value"))
+        }
         s => Ok((words, s)),
     }
 }

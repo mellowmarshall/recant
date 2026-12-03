@@ -52,6 +52,8 @@ pub(crate) struct Writes {
     geps: HashMap<String, u32>,
     /// Each store into the slot: byte offset, width, word.
     stores: Vec<(u32, u32, Operand)>,
+    /// Largest field byte alignment stored into the slot (8 for `store i64`).
+    max_align: u32,
 }
 
 impl Writes {
@@ -190,11 +192,13 @@ impl Reader {
                 }
                 b.writes.stores.push((at, 32, wide.lo()));
                 b.writes.stores.push((at + 4, 32, wide.hi()));
+                b.writes.max_align = b.writes.max_align.max(8);
                 return Ok(true);
             }
             let (w, v) = self.typed(line, v)?;
             let at = ptr(p)?;
             b.writes.stores.push((at, w, v));
+            b.writes.max_align = b.writes.max_align.max(w / 8);
             return Ok(true);
         }
         Ok(false)
@@ -253,7 +257,10 @@ impl Reader {
                     }
                     next = at + w / 8;
                 }
-                if next != *bytes {
+                let tail_pad = b.writes.max_align > 4
+                    && next > 0
+                    && next.next_multiple_of(b.writes.max_align) == *bytes;
+                if next != *bytes && !tail_pad {
                     return Err(self.unsupported(
                         line,
                         format!("a return slot of {bytes} bytes with {next} written"),

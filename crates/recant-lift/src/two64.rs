@@ -44,7 +44,7 @@ use std::collections::BTreeSet;
 
 /// What the refusals of the form say it is (shared by `recant-smt`'s independent
 /// `llvm_two64` reader as the single authoritative diagnostic text).
-pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `zext nneg i32` used as a `shl` count, `sext i8`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `or`, `shl` by 1 to 31 or by a `zext nneg i32` count, `lshr` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
+pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `zext nneg i32` used as a `shl` count, `sext i8`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `or`, `shl` by 1 to 31 or by a `zext nneg i32` count, `lshr` by 1 to 31, `ashr` by 0 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `freeze`, `select`, `abs`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.
@@ -244,6 +244,7 @@ impl Reader {
                         g::shl_by_word(name, &a, c.lo())
                     }
                     ("lshr", Wide::Const(k @ 1..=31)) => g::lshr(name, &a, *k as u32),
+                    ("ashr", Wide::Const(0)) => g::freeze(name, &a),
                     ("ashr", Wide::Const(k @ 1..=31)) => g::ashr(name, &a, *k as u32),
                     ("ashr", Wide::Const(63)) => crate::two64_div::sign(name, &a),
                     ("sdiv" | "srem", Wide::Const(d)) if crate::two64_div::divisor(*d) => {
@@ -284,6 +285,7 @@ impl Reader {
                     _ => return Ok(false),
                 }
             }
+            "freeze" if ty(rest) == Some("i64") => g::freeze(name, &wide(rest)?),
             "icmp" => {
                 let mut toks = rest.split_whitespace().filter(|t| !FLAGS.contains(t));
                 let (pred, t) = (toks.next(), toks.next());
@@ -326,6 +328,7 @@ impl Reader {
                 let f = match rhs[at..].split('(').next() {
                     Some("@llvm.smax.i64") => Intrinsic::Smax,
                     Some("@llvm.smin.i64") => Intrinsic::Smin,
+                    Some("@llvm.abs.i64") => Intrinsic::Abs,
                     _ => return Ok(false),
                 };
                 let args = rhs[at..]
@@ -333,14 +336,24 @@ impl Reader {
                     .and_then(|o| group(&rhs[at..], o))
                     .map(|(a, _)| parts(a))
                     .unwrap_or_default();
-                let what = if f == Intrinsic::Smax { "smax" } else { "smin" };
-                let [a, c] = args[..] else {
-                    return Err(refuse(what));
-                };
-                if ty(a) != Some("i64") || ty(c) != Some("i64") {
-                    return Err(refuse(what));
+                if f == Intrinsic::Abs {
+                    let [a, flag] = args[..] else {
+                        return Err(refuse("abs"));
+                    };
+                    if ty(a) != Some("i64") || !matches!(flag.trim(), "i1 true" | "i1 false") {
+                        return Err(refuse("abs"));
+                    }
+                    g::abs(name, &wide(a)?)
+                } else {
+                    let what = if f == Intrinsic::Smax { "smax" } else { "smin" };
+                    let [a, c] = args[..] else {
+                        return Err(refuse(what));
+                    };
+                    if ty(a) != Some("i64") || ty(c) != Some("i64") {
+                        return Err(refuse(what));
+                    }
+                    g::minmax(name, f, &wide(a)?, &wide(c)?)
                 }
-                g::minmax(name, f, &wide(a)?, &wide(c)?)
             }
             _ => return Ok(false),
         };

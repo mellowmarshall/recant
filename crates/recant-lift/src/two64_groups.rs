@@ -206,6 +206,28 @@ pub(crate) fn lshr(v: &str, a: &Wide, k: u32) -> Option<Vec<Inst>> {
     g.done()
 }
 
+/// `freeze i64 a` (and `ashr i64 a, 0`): both words frozen.
+pub(crate) fn freeze(v: &str, a: &Wide) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.push("lo", 32, 32, Op::Freeze(a.lo()));
+    g.push("hi", 32, 32, Op::Freeze(a.hi()));
+    g.done()
+}
+
+/// `llvm.abs.i64(a, flag)`: two's-complement magnitude (`(a ^ sign) + (a < 0)`).
+pub(crate) fn abs(v: &str, a: &Wide) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.bin("t1", Bin::Lshr, a.hi(), Operand::Const(31));
+    g.bin("t2", Bin::Sub, Operand::Const(0), g.l("t1"));
+    g.bin("t3", Bin::Xor, a.lo(), g.l("t2"));
+    g.bin("lo", Bin::Add, g.l("t3"), g.l("t1"));
+    g.cmp("t4", Pred::Ult, g.l("lo"), g.l("t1"));
+    g.push("t5", 32, 1, Op::Zext(g.l("t4")));
+    g.bin("t6", Bin::Xor, a.hi(), g.l("t2"));
+    g.bin("hi", Bin::Add, g.l("t6"), g.l("t5"));
+    g.done()
+}
+
 /// `ashr i64 a, k` for `1 <= k <= 31`.
 pub(crate) fn ashr(v: &str, a: &Wide, k: u32) -> Option<Vec<Inst>> {
     let mut g = G::new(v);

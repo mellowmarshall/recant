@@ -207,6 +207,9 @@ pub fn abstract_products(query: &str) -> Option<String> {
     for w in MUL_WIDTHS {
         q = q.replace(&mul_exact(w), &mul_decl(w));
     }
+    if q.contains("(mul128 ") {
+        q = q.replace(&mul_exact(128), &mul_decl(128));
+    }
     if q.contains(DMUL_HEAD) {
         let lines: Vec<String> = q
             .lines()
@@ -370,7 +373,7 @@ const DMUL_HEAD: &str = "(define-fun dmul ((x (_ BitVec 128))) (_ BitVec 128) ";
 /// division's plan, `crate::lift_two64_div`): [`abstract_products`] makes
 /// it uninterpreted, as it does the product functions.
 pub fn dmul_exact(d: u64) -> String {
-    format!("{DMUL_HEAD}(bvmul x {}))", lit(128, d))
+    format!("{DMUL_HEAD}(bvmul x (_ bv{d} 128)))")
 }
 
 /// `query` with constant-table equality premises (`:named pre_table_<k>`)

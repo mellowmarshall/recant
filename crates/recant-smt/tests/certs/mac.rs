@@ -124,6 +124,8 @@ fn mac_lowers_alike_and_reads_in_both_readers() {
         .iter()
         .map(|g| match g.op {
             Op::Zext => "zext",
+            Op::Sext => "sext",
+            Op::Mul(_) => "mul",
             Op::Shl(_) => "shl",
             Op::Or(_) => "or",
             Op::Add(_) => "add",

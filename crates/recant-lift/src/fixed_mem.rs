@@ -11,7 +11,7 @@
 //! (`llvm_fixed_mem`).
 
 use crate::fixed_val::{Val, literal};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A byte the walk knows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +58,8 @@ pub(crate) struct Out {
     lines: usize,
     /// The target's index type (`i32`, `i64`).
     pub(crate) index: &'static str,
+    /// Recorded store widths by `(array, offset)` for mixed-width `writeonly` slots.
+    pub(crate) store_widths: BTreeMap<(usize, u32), u32>,
 }
 
 impl Out {
@@ -293,6 +295,7 @@ pub(crate) fn load(
 
 /// A store of `v` (width `w`) at byte `off` of array `k`.
 pub(crate) fn store(
+    out: &mut Out,
     (cells, arrays): (&mut Cells, &mut [Array]),
     (k, off, w): (usize, i64, u32),
     v: &Val,
@@ -303,6 +306,12 @@ pub(crate) fn store(
         return Err(format!("a store into `%{}`, which is `readonly`", a.name));
     }
     a.widths.insert(w);
+    if a.writeonly {
+        for o in at.start as u32..at.end as u32 {
+            out.store_widths.remove(&(k, o));
+        }
+        out.store_widths.insert((k, at.start as u32), w);
+    }
     for (i, c) in cells[k][at].iter_mut().enumerate() {
         *c = Some(match v {
             Val::Int(x, _) => Byte::Const((x >> (8 * i)) as u8),
@@ -404,6 +413,30 @@ pub(crate) fn finals(
             [w] => *w,
             [] if words32(&cells[k]) => 32,
             [] => 8,
+            _ if a.writeonly => {
+                let mut at = 0u32;
+                while at < a.bytes {
+                    if (at..a.bytes).all(|o| !stored(&cells[k][o as usize])) {
+                        break;
+                    }
+                    let Some(&sw) = out.store_widths.get(&(k, at)) else {
+                        return Err(format!("a word of `%{}` partly stored", a.name));
+                    };
+                    let sn = sw / 8;
+                    if sn == 0 || !at.is_multiple_of(sn) || at + sn > a.bytes {
+                        return Err(format!("a word of `%{}` partly stored", a.name));
+                    }
+                    let word = &cells[k][at as usize..(at + sn) as usize];
+                    let bytes: Option<Vec<Byte>> = word.iter().cloned().collect();
+                    let bytes =
+                        bytes.ok_or_else(|| format!("a word of `%{}` partly stored", a.name))?;
+                    let v = crate::fixed_val::text(&out.value(n, &bytes, sw)?)?;
+                    let p = out.address(n, a, at)?;
+                    out.emit(n, format!("store i{sw} {v}, ptr {p}, align 1"))?;
+                    at += sn;
+                }
+                continue;
+            }
             _ => return Err(format!("`%{}` read or written at two widths", a.name)),
         };
         for at in (0..a.bytes as usize).step_by(w as usize / 8) {

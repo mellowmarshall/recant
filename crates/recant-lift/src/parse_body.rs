@@ -49,12 +49,12 @@ pub(crate) fn prepare(
     let head = gated[0].as_str();
     let lines = gated[1..].iter().cloned();
     let mut numbered: Vec<(usize, String)> = (start + 2..).zip(lines).collect();
-    if r.wide128 {
-        numbered = crate::wide128::lanes(&numbered, target).map_err(refuse)?;
-    }
     // fixed arrays walked on their constants (`crate::fixed`, #1031)
     if let Some(walked) = crate::fixed::rewrite(ir, head, &numbered, target).map_err(refuse)? {
         numbered = walked;
+    }
+    if r.wide128 {
+        numbered = crate::wide128::lanes(&numbered, target).map_err(refuse)?;
     }
     let folding = crate::trip_fold::of(&numbered, head, target);
     let (folded, fold_refusal) = match folding {

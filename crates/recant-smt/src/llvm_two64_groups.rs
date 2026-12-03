@@ -206,6 +206,10 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
                     g.bin("lo", "or", g.at("t1"), g.at("t2"));
                     g.bin("hi", "lshr", ah, Arg::Int(*k));
                 }
+                ("ashr", Arg::Int(0)) => {
+                    g.put("lo", 32, Kind::Freeze(al));
+                    g.put("hi", 32, Kind::Freeze(ah));
+                }
                 ("ashr", Arg::Int(k @ 1..=31)) => g.shr(("t1", "t2"), al, ah, *k),
                 ("ashr", Arg::Int(63)) => crate::llvm_two64_div::sign(&mut g, ah),
                 ("sdiv" | "srem", Arg::Int(d)) if crate::llvm_two64_div::divisor(*d) => {
@@ -324,6 +328,25 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
                 }
                 _ => return None,
             }
+        }
+        Kind::Freeze(a) if i.width == 64 => {
+            let (al, ah) = words(a)?;
+            g.put("lo", 32, Kind::Freeze(al));
+            g.put("hi", 32, Kind::Freeze(ah));
+        }
+        Kind::Intrinsic(f, args) if i.width == 64 && f == "abs" => {
+            let [(a, _), (Arg::Int(0 | 1), _)] = args.as_slice() else {
+                return None;
+            };
+            let (al, ah) = words(a)?;
+            g.bin("t1", "lshr", ah.clone(), Arg::Int(31));
+            g.bin("t2", "sub", Arg::Int(0), g.at("t1"));
+            g.bin("t3", "xor", al, g.at("t2"));
+            g.bin("lo", "add", g.at("t3"), g.at("t1"));
+            g.icmp("t4", "ult", g.at("lo"), g.at("t1"));
+            g.cast("t5", "zext", 32, 1, g.at("t4"));
+            g.bin("t6", "xor", ah, g.at("t2"));
+            g.bin("hi", "add", g.at("t6"), g.at("t5"));
         }
         Kind::Intrinsic(f, args) if i.width == 64 && (f == "smax" || f == "smin") => {
             let [(a, _), (b, _)] = args.as_slice() else {

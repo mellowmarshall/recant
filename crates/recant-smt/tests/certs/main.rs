@@ -54,6 +54,7 @@ mod checker;
 mod clauses;
 mod constant;
 mod consume;
+mod cordic;
 mod costing;
 mod crc32_rv32;
 mod egraph;

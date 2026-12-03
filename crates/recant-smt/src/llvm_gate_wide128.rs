@@ -16,7 +16,7 @@ use crate::llvm_target::Target;
 
 /// An integer of `i128` as LLVM prints it: digits with no leading zero
 /// (`0` alone), after at most one `-` (never `-0`), in the signed range.
-fn int128(s: &str) -> bool {
+pub(crate) fn int128(s: &str) -> bool {
     let d = s.strip_prefix('-').unwrap_or(s);
     let digits = !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit());
     let lead = !d.starts_with('0') || s == "0";
@@ -74,15 +74,33 @@ pub(crate) fn or(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// `%v = add i128 %a, %b`, no flags.
+/// `%v = add [nuw] [nsw] i128 %a, %b`.
 pub(crate) fn add(t: &[&str], _: Target) -> bool {
-    let read = || one(lit(one(lit(def(t)?, "add i128")?, local)?, ",")?, local);
+    let read = || {
+        let t = opt(opt(lit(def(t)?, "add")?, "nuw"), "nsw");
+        one(lit(one(lit(t, "i128")?, local)?, ",")?, local)
+    };
+    whole(read())
+}
+
+/// `%v = mul [nuw] [nsw] i128 %a, C`, `C` a constant.
+pub(crate) fn mul(t: &[&str], _: Target) -> bool {
+    let read = || {
+        let t = opt(opt(lit(def(t)?, "mul")?, "nuw"), "nsw");
+        one(lit(one(lit(t, "i128")?, local)?, ",")?, int128)
+    };
     whole(read())
 }
 
 /// `%v = zext i64 %a to i128`.
 pub(crate) fn zext(t: &[&str], _: Target) -> bool {
     let read = || lit(one(lit(def(t)?, "zext i64")?, local)?, "to i128");
+    whole(read())
+}
+
+/// `%v = sext i64 %a to i128`.
+pub(crate) fn sext(t: &[&str], _: Target) -> bool {
+    let read = || lit(one(lit(def(t)?, "sext i64")?, local)?, "to i128");
     whole(read())
 }
 

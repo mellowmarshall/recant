@@ -45,8 +45,8 @@ pub(crate) fn phi(t: &[&str], _: Target) -> bool {
                 Some(w) => value(rest, w)
                     .or_else(|| lit(rest, "poison"))
                     .or_else(|| lit(rest, "undef"))?,
-                // a pointer or `null` (#1031, `crate::llvm_fixed`)
-                None => lit(rest, "null").or_else(|| one(rest, local))?,
+                // a pointer, a constant global table, or `null` (#1031, `crate::llvm_fixed`)
+                None => lit(rest, "null").or_else(|| one(rest, |s| local(s) || global(s)))?,
             };
             t = lit(one(lit(rest, ",")?, local)?, "]")?;
         }
@@ -126,6 +126,11 @@ fn located<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
     let undefined = |s: &str| matches!(s, "undef" | "poison");
     if let Some(t) = lit(t, "ptr") {
         return one(t, |s| local(s) || global(s) || undefined(s));
+    }
+    if let Some(t) = lit(t, "i128") {
+        return one(t, |s| {
+            local(s) || crate::llvm_gate_wide128::int128(s) || undefined(s)
+        });
     }
     let (w, t) = width(t)?;
     value(t, w).or_else(|| one(t, undefined))

@@ -95,6 +95,8 @@ pub(crate) struct Text {
     pub(crate) ix: &'static str,
     /// The widths each array's loads and stores used.
     pub(crate) widths: BTreeMap<usize, BTreeSet<u32>>,
+    /// Recorded store widths by `(array, offset)` for mixed-width `writeonly` slots.
+    pub(crate) store_widths: BTreeMap<(usize, u32), u32>,
 }
 
 impl Text {
@@ -105,6 +107,7 @@ impl Text {
             written: 0,
             ix,
             widths: BTreeMap::new(),
+            store_widths: BTreeMap::new(),
         }
     }
 
@@ -300,6 +303,31 @@ pub(crate) fn finals(t: &mut Text, m: &Mem, arrs: &[Arr]) -> Result<(), String> 
             1 => used[0],
             0 if whole32(m, k, a.size) => 32,
             0 => 8,
+            _ if a.wo => {
+                let mut at = 0u32;
+                while at < a.size {
+                    if (at..a.size).all(|o| !put(m.get(&(k, o)))) {
+                        break;
+                    }
+                    let Some(&sw) = t.store_widths.get(&(k, at)) else {
+                        return Err(format!("a word of `%{}` partly stored", a.name));
+                    };
+                    let sn = sw / 8;
+                    if sn == 0 || !at.is_multiple_of(sn) || at + sn > a.size {
+                        return Err(format!("a word of `%{}` partly stored", a.name));
+                    }
+                    let cells: Vec<Option<&B>> = (at..at + sn).map(|o| m.get(&(k, o))).collect();
+                    if cells.iter().any(Option::is_none) {
+                        return Err(format!("a word of `%{}` partly stored", a.name));
+                    }
+                    let bs: Vec<B> = cells.into_iter().flatten().cloned().collect();
+                    let v = spelled(&t.word(&bs, sw)?)?;
+                    let p = t.addr(a, at)?;
+                    t.put(format!("store i{sw} {v}, ptr {p}, align 1"))?;
+                    at += sn;
+                }
+                continue;
+            }
             _ => return Err(format!("`%{}` read or written at two widths", a.name)),
         };
         let n = w / 8;

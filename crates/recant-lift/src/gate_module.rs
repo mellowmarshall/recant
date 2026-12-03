@@ -229,7 +229,7 @@ pub(crate) fn check(
         });
         let named = |n: &&str| !n.starts_with("llvm.") && *n != "rust_eh_personality";
         match *p {
-            "getelementptr" | "memcpy" => tables.extend(globals.filter(named)),
+            "getelementptr" | "memcpy" | "phi" => tables.extend(globals.filter(named)),
             "panic" if globals.next().is_some() => {
                 panic_globals.extend(globals.map(|g| (first + k, g)));
             }

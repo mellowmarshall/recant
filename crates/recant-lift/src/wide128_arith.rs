@@ -119,6 +119,19 @@ fn expand(text: &str) -> Result<Option<Vec<String>>, String> {
             out.extend((2..4).map(|j| format!("  %{} = and i32 %{a}.hi, 0", word(&v, j))));
             out
         }
+        ["sext", "i64", a, "to", "i128"] => {
+            let a = local(a)?;
+            vec![
+                format!("  %{} = freeze i32 %{a}.lo", word(&v, 0)),
+                format!("  %{} = freeze i32 %{a}.hi", word(&v, 1)),
+                format!("  %{} = ashr i32 %{a}.hi, 31", word(&v, 2)),
+                format!("  %{} = ashr i32 %{a}.hi, 31", word(&v, 3)),
+            ]
+        }
+        ["mul", "i128", a, c] => match c.parse::<i128>() {
+            Ok(c) => crate::wide128_mul::mul(&v, local(a)?, c as u128),
+            Err(_) => return Err(format!("an `i128` product by `{c}`")),
+        },
         ["shl", "i128", a, k] => match k.parse::<u32>() {
             Ok(k) if k < 128 => shl(&v, local(a)?, k),
             _ => return Err(format!("an `i128` shift by `{k}`")),
@@ -167,6 +180,10 @@ pub fn lowered(ir: &str, symbol: &str) -> Result<Vec<(usize, String)>, (usize, S
     let target = crate::gate_text::gate(ir)?.target();
     let lines = crate::inlined(ir, symbol)?;
     let numbered: Vec<(usize, String)> = (2..).zip(lines[1..].iter().cloned()).collect();
+    let numbered = match crate::fixed::rewrite(ir, &lines[0], &numbered, target)? {
+        Some(walked) => walked,
+        None => numbered,
+    };
     let numbered = crate::wide128::lanes(&numbered, target)?;
     let folded = crate::trip_fold::of(&numbered, &lines[0], target)?;
     let local = crate::local::rewrite(&lines[0], folded.as_ref().unwrap_or(&numbered), target);

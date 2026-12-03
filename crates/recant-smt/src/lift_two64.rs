@@ -85,6 +85,8 @@ fn widths(k: &Kind) -> Vec<u32> {
         Kind::Select(..) => vec![1, 64, 64],
         Kind::Cast { from, .. } => vec![*from],
         Kind::Icmp { w, .. } => vec![*w, *w],
+        Kind::Freeze(_) => vec![64],
+        Kind::Intrinsic(f, _) if f == "abs" => vec![64, 1],
         _ => vec![64, 64],
     }
 }
@@ -128,6 +130,7 @@ pub(crate) fn rule(g: &Group) -> String {
         Kind::Icmp { pred, .. } => format!("icmp.{pred}"),
         Kind::Intrinsic(f, _) => f.clone(),
         Kind::Select(..) => "select".into(),
+        Kind::Freeze(_) => "freeze".into(),
         _ => "?".into(),
     }
 }
@@ -328,7 +331,23 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
     }
     let gives = gives(g, &o.env32, &want)?;
     let premises = s.clone();
-    let claim = app("=>", &[&not(&want.poison), &gives]);
+    let claim = match &g.wide.kind {
+        Kind::Freeze(Arg::Local(_)) => {
+            let lo = o.env32.get("r.lo").ok_or("the group gives no `r.lo`")?;
+            let hi = o.env32.get("r.hi").ok_or("the group gives no `r.hi`")?;
+            let p0 = &o.env64.get("a0").ok_or("no a0")?.poison;
+            let bits = and(&[
+                eq(&lo.bits, &extract(31, 0, &want.bits)),
+                eq(&hi.bits, &extract(63, 32, &want.bits)),
+            ]);
+            and(&[
+                not(&lo.poison),
+                not(&hi.poison),
+                app("=>", &[&not(p0), &bits]),
+            ])
+        }
+        _ => app("=>", &[&not(&want.poison), &gives]),
+    };
     s.assert_named("group_differs", &not(&claim));
     Ok(Certificate {
         claim: Claim::LiftRule,

@@ -117,6 +117,15 @@ pub(crate) fn cast(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
+/// `%v = freeze iK %a`.
+pub(crate) fn freeze(t: &[&str], _: Target) -> bool {
+    let read = || {
+        let (_, t) = width(lit(def(t)?, "freeze")?)?;
+        one(t, local)
+    };
+    whole(read())
+}
+
 /// The intrinsics of a value declaration or call: `llvm.OP.iK`, its count of
 /// `iK` arguments, whether `i1 true|false` (or `i1 immarg` in declarations)
 /// follows them (`ctlz` takes `i1 false` only), and whether the width is

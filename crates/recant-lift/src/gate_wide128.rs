@@ -19,7 +19,7 @@ use crate::gate::{Cur, printed_int};
 use crate::lex::Tok;
 
 /// An integer of `i128` as LLVM prints it: signed, in its range.
-fn int128(c: &mut Cur) -> bool {
+pub(crate) fn int128(c: &mut Cur) -> bool {
     c.next(|t| matches!(t, Tok::Int(n) if printed_int(n) && n.parse::<i128>().is_ok()))
 }
 
@@ -72,14 +72,38 @@ pub(crate) fn or(c: &mut Cur) -> bool {
     c.def() && c.w("or") && c.opt("disjoint") && c.w("i128") && c.local() && c.p(',') && c.local()
 }
 
-/// `%v = add i128 %a, %b`.
+/// `%v = add [nuw] [nsw] i128 %a, %b`.
 pub(crate) fn add(c: &mut Cur) -> bool {
-    c.def() && c.w("add i128") && c.local() && c.p(',') && c.local()
+    c.def()
+        && c.w("add")
+        && c.opt("nuw")
+        && c.opt("nsw")
+        && c.w("i128")
+        && c.local()
+        && c.p(',')
+        && c.local()
+}
+
+/// `%v = mul [nuw] [nsw] i128 %a, C`, `C` a constant.
+pub(crate) fn mul(c: &mut Cur) -> bool {
+    c.def()
+        && c.w("mul")
+        && c.opt("nuw")
+        && c.opt("nsw")
+        && c.w("i128")
+        && c.local()
+        && c.p(',')
+        && int128(c)
 }
 
 /// `%v = zext i64 %a to i128`.
 pub(crate) fn zext(c: &mut Cur) -> bool {
     c.def() && c.w("zext i64") && c.local() && c.w("to i128")
+}
+
+/// `%v = sext i64 %a to i128`.
+pub(crate) fn sext(c: &mut Cur) -> bool {
+    c.def() && c.w("sext i64") && c.local() && c.w("to i128")
 }
 
 /// `%v = trunc [nuw] [nsw] i128 %a to i64`.

@@ -53,6 +53,10 @@ pub enum Op {
     Param,
     /// `%v = zext i64 %a to i128` (#1017, `crate::llvm_wide128_arith`).
     Zext,
+    /// `%v = sext i64 %a to i128` (`crate::llvm_wide128_arith`).
+    Sext,
+    /// `%v = mul [nuw] [nsw] i128 %a, C` (`crate::llvm_wide128_mul`).
+    Mul(u128),
     /// `%v = shl i128 %a, K` (#1017).
     Shl(u32),
     /// `%v = or i128 %a, %b`, the second operand `%b` (#1017).
@@ -150,9 +154,10 @@ fn lines(g: &Group, align: u64, target: Target) -> Vec<String> {
     match g.op {
         Op::Lshr(_) => return crate::llvm_wide128_shift::lines(g),
         Op::Trunc | Op::Param => return crate::llvm_wide128_two::lines(g),
-        Op::Zext | Op::Shl(_) | Op::Or(_) | Op::Add(_) => {
+        Op::Zext | Op::Sext | Op::Shl(_) | Op::Or(_) | Op::Add(_) => {
             return crate::llvm_wide128_arith::lines(g);
         }
+        Op::Mul(c) => return crate::llvm_wide128_mul::lines(g, c),
         Op::Load | Op::Store | Op::And(_) => {}
     }
     let mut out = Vec::new();

@@ -50,6 +50,12 @@ pub(crate) fn read(
 ) -> Result<Body, String> {
     let mut lines = crate::llvm_inline::read(ir, fn_lines, at, noreturn, target)?;
     let mut numbered: Vec<(usize, String)> = (at + 2..).zip(lines[1..].iter().cloned()).collect();
+    // fixed arrays walked on their constants (`crate::llvm_fixed`, #1031)
+    if let Some(walked) = crate::llvm_fixed::rewrite(ir, &lines[0], &numbered, target)? {
+        lines.truncate(1);
+        lines.extend(walked.iter().map(|(_, l)| l.clone()));
+        numbered = walked;
+    }
     let wide = match wide {
         true => {
             let (out, mut groups) = crate::llvm_wide128::lanes(&numbered, target)?;
@@ -64,12 +70,6 @@ pub(crate) fn read(
         }
         false => Vec::new(),
     };
-    // fixed arrays walked on their constants (`crate::llvm_fixed`, #1031)
-    if let Some(walked) = crate::llvm_fixed::rewrite(ir, &lines[0], &numbered, target)? {
-        lines.truncate(1);
-        lines.extend(walked.iter().map(|(_, l)| l.clone()));
-        numbered = walked;
-    }
     let changed = lines.len() != fn_lines.len() || lines.iter().zip(fn_lines).any(|(a, b)| a != b);
     let head = lines[0].as_str();
     let fold = match target.bits() {

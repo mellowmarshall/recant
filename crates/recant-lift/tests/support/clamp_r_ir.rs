@@ -65,7 +65,11 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "`shl i128`",
             "shl i128 %.sroa.0.0.copyload, %.sroa.0.0.copyload",
         ),
-        with("a product", "`mul i128`", "mul i128 %.sroa.0.0.copyload, 5"),
+        with(
+            "a product of two values",
+            "`mul i128`",
+            "mul i128 %.sroa.0.0.copyload, %.sroa.0.0.copyload",
+        ),
         with(
             "a difference",
             "`sub i128`",

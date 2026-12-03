@@ -210,6 +210,8 @@ fn rule(g: &Group) -> &'static str {
         Op::Trunc => "trunc",
         Op::Param => "param",
         Op::Zext => "zext",
+        Op::Sext => "sext",
+        Op::Mul(_) => "mul",
         Op::Shl(_) => "shl",
         Op::Or(_) => "or",
         Op::Add(_) => "add",
@@ -218,6 +220,9 @@ fn rule(g: &Group) -> &'static str {
 
 /// The `lift-wide128` lemma of group `g`.
 pub fn lemma(g: &Group) -> Result<Certificate, String> {
+    if let Op::Mul(c) = g.op {
+        return crate::lift_wide128_mul::lemma(g, c);
+    }
     let mut s = Script::new();
     s.comment(&format!(
         "recant-smt lift-wide128 lemma: {}\nclaim: the group's four 32-bit lines do what its 128-bit line does",
@@ -231,6 +236,8 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
         Op::Trunc => crate::lift_wide128_two::trunc(&mut s, g)?,
         Op::Param => crate::lift_wide128_two::param(&mut s, g)?,
         Op::Zext => crate::lift_wide128_arith::zext_lemma(&mut s, g)?,
+        Op::Sext => crate::lift_wide128_arith::sext_lemma(&mut s, g)?,
+        Op::Mul(_) => unreachable!("handled above"),
         Op::Shl(k) => crate::lift_wide128_arith::shl(&mut s, g, k)?,
         Op::Or(_) | Op::Add(_) => crate::lift_wide128_arith::pair(&mut s, g)?,
     };

@@ -26,6 +26,7 @@ pub(crate) fn expand_params(params: Vec<Param>) -> Vec<Param> {
             out.extend(words_with(&param.name, PARAM_LANES).map(|name| Param {
                 name,
                 kind: param.kind.clone(),
+                borrow: param.borrow,
                 secret: param.secret,
             }));
         } else {

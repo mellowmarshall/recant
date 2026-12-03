@@ -28,13 +28,15 @@ pub(crate) fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {
 pub(crate) fn proc_has_array_param(p: &Cst, toks: &[Token], structs: &StructLayout) -> bool {
     kids(p, Rule::ParameterList).into_iter().any(|pl| {
         kids(pl, Rule::Parameter).into_iter().any(|param| {
-            param.kids.iter().any(|k| match k.rule {
-                Rule::ArrayDeclaration => true,
-                Rule::StructDeclaration | Rule::EnumDeclaration => kids(k, Rule::Identifier)
-                    .first()
-                    .and_then(|id| toks.get(id.start))
-                    .is_some_and(|t| structs.type_has_arrays(&t.text)),
-                _ => false,
+            param.kids.last().is_some_and(|decl| {
+                decl.kids.iter().any(|k| match k.rule {
+                    Rule::ArrayDeclaration => true,
+                    Rule::StructDeclaration | Rule::EnumDeclaration => kids(k, Rule::Identifier)
+                        .first()
+                        .and_then(|id| toks.get(id.start))
+                        .is_some_and(|t| structs.type_has_arrays(&t.text)),
+                    _ => false,
+                })
             })
         })
     })
@@ -120,10 +122,16 @@ impl Reader<'_> {
     }
 
     fn param(&self, n: &Cst) -> Result<Param, Diagnostic> {
-        let [child] = n.kids.as_slice() else {
-            return Err(self.odd(n));
-        };
-        let secret = self.secret(child);
+        let child = self.param_decl(n)?;
+        let borrow = crate::borrow::Borrow::read(n);
+        if self.secret(n) && self.secret(child) {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                self.span(n),
+                "duplicate `secret` qualifier on parameter",
+            ));
+        }
+        let secret = self.secret(n) || self.secret(child);
         match child.rule {
             Rule::ArrayDeclaration => {
                 let (name, elem_ty, size) = self.array_decl(child)?;
@@ -137,6 +145,7 @@ impl Reader<'_> {
                         valid_size: resolved.is_some(),
                         size_span,
                     },
+                    borrow,
                     secret,
                 })
             }
@@ -155,6 +164,7 @@ impl Reader<'_> {
                         valid_type,
                         type_span: type_name.span,
                     },
+                    borrow,
                     secret,
                 })
             }
@@ -163,11 +173,19 @@ impl Reader<'_> {
                 Ok(Param {
                     name,
                     kind: ParamKind::Scalar(ty),
+                    borrow,
                     secret,
                 })
             }
             _ => Err(self.odd(child)),
         }
+    }
+
+    fn param_decl<'a>(&self, n: &'a Cst) -> Result<&'a Cst, Diagnostic> {
+        kids(n, Rule::ParameterDeclaration)
+            .first()
+            .and_then(|decl| decl.kids.first())
+            .ok_or_else(|| self.odd(n))
     }
 
     pub(crate) fn import_decls(&self, n: &Cst) -> Result<Vec<(String, Span)>, Diagnostic> {
@@ -256,9 +274,7 @@ impl Reader<'_> {
         for p in procs {
             for pl in kids(p, Rule::ParameterList) {
                 for param in kids(pl, Rule::Parameter) {
-                    let [child] = param.kids.as_slice() else {
-                        return Err(self.odd(param));
-                    };
+                    let child = self.param_decl(param)?;
                     let name = match child.rule {
                         Rule::ArrayDeclaration | Rule::VariableDeclaration => {
                             kids(child, Rule::Identifier)

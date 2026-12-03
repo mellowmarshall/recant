@@ -124,6 +124,7 @@ pub fn view(code: &Proc, th: &BTreeMap<usize, Thread>) -> Result<Proc, String> {
         }
     }
     Ok(Proc {
+        borrowed: Vec::new(),
         name: code.name.clone(),
         blocks: blocks.into_iter().map(Arc::new).collect(),
     })

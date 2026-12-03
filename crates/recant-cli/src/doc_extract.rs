@@ -3,9 +3,10 @@
 
 use crate::doc::{
     ArrayDoc, BudgetDoc, ConstDoc, EnumDoc, FieldDoc, GlobalDoc, ImportDoc, LoopDoc, ModuleDoc,
-    ParamDoc, ProcDoc, StructDoc,
+    ProcDoc, StructDoc,
 };
 use crate::doc_cost::{check_and_cost, proc_cost};
+use crate::doc_param::{decl_name_ty, read_param, scalar_name};
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
 use crate::stages::{self, fail};
@@ -244,7 +245,7 @@ fn extract_proc(
     let doc = leading_doc(lines, raw_lines, full_sp.start)
         .or_else(|| leading_doc(lines, raw_lines, kw_byte));
     let line = lines.pos(kw_byte).line;
-    let param_docs: Vec<ParamDoc> = kids(p, Rule::ParameterList)
+    let param_docs: Vec<_> = kids(p, Rule::ParameterList)
         .into_iter()
         .flat_map(|pl| kids(pl, Rule::Parameter))
         .filter_map(|param| read_param(toks, param))
@@ -342,68 +343,6 @@ fn collect_loops(n: &Cst, toks: &[Token], lines: &Lines<'_>, out: &mut Vec<LoopD
     }
 }
 
-fn read_param(toks: &[Token], n: &Cst) -> Option<ParamDoc> {
-    let child = n.kids.first()?;
-    let secret = kid(child, Rule::SecretQualifier).is_some();
-    let (name, ty) = decl_name_ty(toks, child)?;
-    let prefix = if secret { "secret " } else { "" };
-    let sig = match child.rule {
-        Rule::ArrayDeclaration => {
-            let sz = tok_text(toks, kid(child, Rule::ConstWord)?);
-            match raw_scalar(toks, child) {
-                Some(t) => format!("{prefix}array {t} {name}[{sz}]"),
-                None => format!("{prefix}array {name}[{sz}]"),
-            }
-        }
-        _ => format!("{prefix}{ty} {name}"),
-    };
-    Some(ParamDoc {
-        name,
-        ty,
-        secret,
-        sig,
-    })
-}
-
-fn decl_name_ty(toks: &[Token], child: &Cst) -> Option<(String, String)> {
-    match child.rule {
-        Rule::ArrayDeclaration => {
-            let n = tok_text(toks, kid(child, Rule::Identifier)?);
-            let sz = tok_text(toks, kid(child, Rule::ConstWord)?);
-            let ty = match raw_scalar(toks, child) {
-                Some(t) => format!("array {t}[{sz}]"),
-                None => format!("array[{sz}]"),
-            };
-            Some((n, ty))
-        }
-        Rule::StructDeclaration | Rule::EnumDeclaration => {
-            let ids = kids(child, Rule::Identifier);
-            let [ty, n] = ids.as_slice() else {
-                return None;
-            };
-            let kind = if child.rule == Rule::EnumDeclaration {
-                "enum"
-            } else {
-                "struct"
-            };
-            Some((tok_text(toks, n), format!("{kind} {}", tok_text(toks, ty))))
-        }
-        Rule::VariableDeclaration => {
-            let n = tok_text(toks, kid(child, Rule::Identifier)?);
-            Some((n, scalar_name(toks, child)))
-        }
-        _ => None,
-    }
-}
-
-fn raw_scalar(toks: &[Token], n: &Cst) -> Option<String> {
-    kid(n, Rule::ScalarType).map(|s| tok_text(toks, s))
-}
-
-fn scalar_name(toks: &[Token], n: &Cst) -> String {
-    raw_scalar(toks, n).unwrap_or_else(|| "word".into())
-}
-
 fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {
     if n.rule == Rule::ModuleHeader {
         return kids(n, r);
@@ -414,11 +353,11 @@ fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {
         .collect()
 }
 
-fn kid(n: &Cst, r: Rule) -> Option<&Cst> {
+pub(super) fn kid(n: &Cst, r: Rule) -> Option<&Cst> {
     n.kids.iter().find(|k| k.rule == r)
 }
 
-fn kids(n: &Cst, r: Rule) -> Vec<&Cst> {
+pub(super) fn kids(n: &Cst, r: Rule) -> Vec<&Cst> {
     n.kids.iter().filter(|k| k.rule == r).collect()
 }
 
@@ -433,7 +372,7 @@ fn cst_span(toks: &[Token], n: &Cst) -> Span {
     }
 }
 
-fn tok_text(toks: &[Token], n: &Cst) -> String {
+pub(super) fn tok_text(toks: &[Token], n: &Cst) -> String {
     toks.get(n.start)
         .map(|t| t.text.clone())
         .unwrap_or_default()

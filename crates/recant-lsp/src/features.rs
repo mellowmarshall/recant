@@ -124,6 +124,56 @@ fn signature<'a>(doc: &'a Analysis, file: usize, symbol: &Symbol) -> &'a str {
     &doc.graph.files[file].text[symbol.signature.start..symbol.signature.end]
 }
 
+pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
+    let tokens = &doc.graph.files[0].tokens;
+    let end = tokens.partition_point(|token| token.span.end <= offset);
+    let Some(start) = tokens[..end].windows(3).rposition(|t| {
+        matches!(t[0].text.as_str(), "call" | "uncall")
+            && t[1].kind == Kind::Identifier
+            && t[2].text == "("
+    }) else {
+        return Json::Null;
+    };
+    let args = &tokens[start + 3..end];
+    if args
+        .iter()
+        .any(|t| t.kind != Kind::Identifier && !matches!(t.text.as_str(), "&" | "." | ","))
+    {
+        return Json::Null;
+    }
+    let Some(hit) = doc
+        .resolve(0, start + 1)
+        .filter(|hit| hit.symbol.class == Class::Procedure)
+    else {
+        return Json::Null;
+    };
+    let label = signature(doc, hit.file, hit.symbol);
+    let Some((_, params)) = label.split_once('(') else {
+        return Json::Null;
+    };
+    let params: Vec<_> = params
+        .trim_end_matches(')')
+        .split(',')
+        .map(|text| object([("label", string(text.trim()))]))
+        .collect();
+    let active = args
+        .iter()
+        .filter(|t| t.text == ",")
+        .count()
+        .min(params.len() - 1);
+    object([
+        (
+            "signatures",
+            Json::Array(vec![object([
+                ("label", string(label)),
+                ("parameters", Json::Array(params)),
+            ])]),
+        ),
+        ("activeSignature", number(0)),
+        ("activeParameter", number(active)),
+    ])
+}
+
 pub(crate) fn outline(doc: &Analysis) -> Json {
     Json::Array(
         doc.indexes[0]

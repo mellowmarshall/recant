@@ -263,6 +263,8 @@ pub struct Block {
 /// A procedure: its name and blocks. Values and labels are local to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Proc {
+    #[doc = "Store indices borrowed read-only for this procedure, in store order."]
+    pub borrowed: Vec<usize>,
     /// The name.
     pub name: String,
     /// The blocks (the order is layout only; links give control flow).

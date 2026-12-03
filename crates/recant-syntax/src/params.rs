@@ -17,7 +17,8 @@
 //!   `R-WF-004`, and `R-WF-005` even when never called.
 
 use crate::arrays::{self, ArrayAccessKind, ArrayLayout, Param, ParamKind};
-use crate::ast::{Expr, Name, Procedure, Stmt};
+use crate::ast::{Expr, Name, Stmt};
+use crate::borrow::{self, CallBorrows};
 use crate::callgraph::CallGraph;
 use crate::check::MAIN;
 use crate::contracts::LoopSpec;
@@ -25,7 +26,7 @@ use crate::diag::{Code, Diagnostic};
 use crate::loop_spec::{Loops, raw_loops};
 use crate::secret;
 use crate::span::Span;
-use crate::specialize::{check_template_body, peel_proc, specialize_all};
+use crate::specialize::{ExpandedProcs, check_template_body, peel_proc, specialize_all};
 use crate::structs::StructLayout;
 use crate::structs_args;
 use crate::types::ScalarType;
@@ -68,6 +69,7 @@ pub(crate) struct Arg {
     pub(crate) source: String,
     /// Scope kind of the resolved name.
     pub(crate) kind: VarKind,
+    pub(crate) borrow: crate::borrow::Borrow,
     /// Its secret leaves (Law L8, [`crate::secret::Locals::arg_leaves`]):
     /// `""` for a secret word or array, the relative paths of a struct's
     /// secret leaf fields; empty when public.
@@ -145,7 +147,7 @@ pub(crate) fn expand(
     suppressed: &HashSet<String>,
     procs: Vec<RawProc>,
     errors: &mut Vec<Diagnostic>,
-) -> Option<(Vec<Procedure>, HashMap<String, String>, Loops)> {
+) -> Option<ExpandedProcs> {
     let uses_params = procs
         .iter()
         .any(|p| !p.params.is_empty() || body_has_args(&p.body));
@@ -164,12 +166,10 @@ pub(crate) fn expand(
         let loops: Loops = (procs.iter())
             .map(|p| (p.name.text.clone(), raw_loops(&p.body, &empty)))
             .collect();
-        return errors.is_empty().then(|| {
-            (
-                procs.into_iter().map(|p| peel_proc(p, layout)).collect(),
-                HashMap::new(),
-                loops,
-            )
+        return errors.is_empty().then(|| ExpandedProcs {
+            procs: procs.into_iter().map(|p| peel_proc(p, layout)).collect(),
+            loops,
+            ..ExpandedProcs::default()
         });
     }
     let table = ProcTable::new(vars, slots, layout, structs, suppressed, &procs, errors);
@@ -246,7 +246,7 @@ struct ProcTable<'a> {
     /// First declaration index of each procedure name.
     by_name: HashMap<&'a str, usize>,
     /// Call-graph reachability and parameter-write facts.
-    graph: CallGraph<'a>,
+    graph: CallGraph,
 }
 
 impl<'a> ProcTable<'a> {
@@ -341,6 +341,7 @@ impl<'a> ProcTable<'a> {
 
     fn check_calls(&self, caller: usize, body: &[RawStmt], errors: &mut Vec<Diagnostic>) {
         for s in body {
+            borrow::check_writes(s, &self.procs[caller].params, errors);
             match s {
                 RawStmt::PendingWith(_) => unreachable!("with already resolved"),
                 RawStmt::Core(_) | RawStmt::ArrayAccess { .. } => {}
@@ -433,16 +434,30 @@ impl<'a> ProcTable<'a> {
         if want == 0 {
             return;
         }
-        self.check_args(callee_idx, args, errors);
+        self.check_args(caller, callee_idx, args, errors);
     }
 
-    fn check_args(&self, callee_idx: usize, args: &[Arg], errors: &mut Vec<Diagnostic>) {
+    fn check_args(
+        &self,
+        caller: usize,
+        callee_idx: usize,
+        args: &[Arg],
+        errors: &mut Vec<Diagnostic>,
+    ) {
         let callee = &self.procs[callee_idx];
-        let mut seen: HashMap<String, &str> = HashMap::new();
+        let mut seen = CallBorrows::default();
         for (k, arg) in args.iter().enumerate() {
             if !structs_args::check_arg_kind(&callee.params[k], arg, &callee.name.text, errors) {
                 continue;
             }
+            let param = &callee.params[k];
+            borrow::check_mode(
+                arg,
+                param,
+                &self.procs[caller].params,
+                &callee.name.text,
+                errors,
+            );
             secret::check_arg(
                 &callee.params[k],
                 arg,
@@ -462,73 +477,14 @@ impl<'a> ProcTable<'a> {
                     ),
                 ));
             }
-            let footprint = self.structs.arg_footprint(arg);
-            if let Some(&prev) = footprint.iter().find_map(|key| seen.get(key)) {
-                let msg = if prev == arg.source {
-                    format!(
-                        "argument `{}` is passed more than once to `{}` (L2 aliasing)",
-                        arg.source, callee.name.text
-                    )
-                } else {
-                    format!(
-                        "argument `{}` aliases earlier argument `{prev}` in call to `{}` (L2 aliasing)",
-                        arg.source, callee.name.text
-                    )
-                };
-                errors.push(Diagnostic::new(Code::AliasedArgument, arg.name.span, msg));
-            } else if let Some(msg) = self.global_alias(callee_idx, arg, &footprint) {
-                errors.push(Diagnostic::new(Code::AliasedArgument, arg.name.span, msg));
-            }
-            for key in footprint {
-                seen.entry(key).or_insert(arg.source.as_str());
-            }
+            seen.arg(
+                arg,
+                param,
+                &callee.name.text,
+                self.graph.globals(callee_idx, param.borrow),
+                self.structs,
+                errors,
+            );
         }
-    }
-
-    fn global_alias(&self, callee_idx: usize, arg: &Arg, footprint: &[String]) -> Option<String> {
-        if !matches!(
-            arg.kind,
-            VarKind::Global(_)
-                | VarKind::GlobalArray(_, _)
-                | VarKind::GlobalStruct(_)
-                | VarKind::GlobalField(_)
-        ) {
-            return None;
-        }
-        let hit = footprint
-            .iter()
-            .find(|key| self.graph.reachable_globals[callee_idx].contains(key.as_str()))?;
-        let callee = &self.procs[callee_idx].name.text;
-        Some(match arg.kind {
-            VarKind::GlobalArray(_, _) => {
-                if let Some(disp) = self.structs.field_display.get(hit) {
-                    format!(
-                        "argument `{}` aliases struct field `{disp}` referenced in `{callee}` (L2 aliasing)",
-                        arg.source
-                    )
-                } else {
-                    format!(
-                        "argument `{}` aliases declared array `{}` referenced in `{callee}` (L2 aliasing)",
-                        arg.source, arg.name.text
-                    )
-                }
-            }
-            VarKind::Global(_) => format!(
-                "argument `{}` aliases global variable `{}` referenced in `{callee}` (L2 aliasing)",
-                arg.source, arg.name.text
-            ),
-            VarKind::GlobalStruct(_) | VarKind::GlobalField(_) => {
-                let disp = self
-                    .structs
-                    .field_display
-                    .get(hit)
-                    .map_or(hit.as_str(), String::as_str);
-                format!(
-                    "argument `{}` aliases struct field `{disp}` referenced in `{callee}` (L2 aliasing)",
-                    arg.source
-                )
-            }
-            _ => return None,
-        })
     }
 }

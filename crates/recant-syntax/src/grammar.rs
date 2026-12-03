@@ -88,6 +88,10 @@ pub enum Rule {
     ParameterList,
     /// `parameter`
     Parameter,
+    /// `parameter declaration`
+    ParameterDeclaration,
+    /// `mutable qualifier`
+    MutableQualifier,
     /// `comma`
     Comma,
     /// `contract clause`
@@ -200,6 +204,8 @@ pub enum Rule {
     UncallStatement,
     /// `argument list`
     ArgumentList,
+    /// `argument`
+    Argument,
     /// `loop statement`
     LoopStatement,
     /// `loop clause`
@@ -370,7 +376,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 179] = [
+    pub const ALL: [Rule; 182] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -411,6 +417,8 @@ impl Rule {
         Rule::Hash,
         Rule::ParameterList,
         Rule::Parameter,
+        Rule::ParameterDeclaration,
+        Rule::MutableQualifier,
         Rule::Comma,
         Rule::ContractClause,
         Rule::RequiresClause,
@@ -467,6 +475,7 @@ impl Rule {
         Rule::CallStatement,
         Rule::UncallStatement,
         Rule::ArgumentList,
+        Rule::Argument,
         Rule::LoopStatement,
         Rule::LoopClause,
         Rule::InvariantClause,
@@ -595,6 +604,8 @@ impl Rule {
             Rule::Hash => "hash",
             Rule::ParameterList => "parameter list",
             Rule::Parameter => "parameter",
+            Rule::ParameterDeclaration => "parameter declaration",
+            Rule::MutableQualifier => "mutable qualifier",
             Rule::Comma => "comma",
             Rule::ContractClause => "contract clause",
             Rule::RequiresClause => "requires clause",
@@ -651,6 +662,7 @@ impl Rule {
             Rule::CallStatement => "call statement",
             Rule::UncallStatement => "uncall statement",
             Rule::ArgumentList => "argument list",
+            Rule::Argument => "argument",
             Rule::LoopStatement => "loop statement",
             Rule::LoopClause => "loop clause",
             Rule::InvariantClause => "invariant clause",
@@ -780,6 +792,8 @@ impl Rule {
             Rule::Hash => &BODY_HASH,
             Rule::ParameterList => &BODY_PARAMETER_LIST,
             Rule::Parameter => &BODY_PARAMETER,
+            Rule::ParameterDeclaration => &BODY_PARAMETER_DECLARATION,
+            Rule::MutableQualifier => &BODY_MUTABLE_QUALIFIER,
             Rule::Comma => &BODY_COMMA,
             Rule::ContractClause => &BODY_CONTRACT_CLAUSE,
             Rule::RequiresClause => &BODY_REQUIRES_CLAUSE,
@@ -836,6 +850,7 @@ impl Rule {
             Rule::CallStatement => &BODY_CALL_STATEMENT,
             Rule::UncallStatement => &BODY_UNCALL_STATEMENT,
             Rule::ArgumentList => &BODY_ARGUMENT_LIST,
+            Rule::Argument => &BODY_ARGUMENT,
             Rule::LoopStatement => &BODY_LOOP_STATEMENT,
             Rule::LoopClause => &BODY_LOOP_CLAUSE,
             Rule::InvariantClause => &BODY_INVARIANT_CLAUSE,
@@ -939,6 +954,7 @@ impl Rule {
             Rule::RightBrace => Some("}"),
             Rule::Dot => Some("."),
             Rule::Hash => Some("#"),
+            Rule::MutableQualifier => Some("mut"),
             Rule::Comma => Some(","),
             Rule::Semicolon => Some(";"),
             Rule::SkipStatement => Some("skip"),
@@ -1034,7 +1050,9 @@ static BODY_ATTRIBUTE_ARGS: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Budge
 static BODY_BUDGET_LIMIT: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::LessEqual), Node::Ref(Rule::ConstWord)]);
 static BODY_HASH: Node = Node::Term("#");
 static BODY_PARAMETER_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Parameter), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Parameter)])), Node::Ref(Rule::RightParenthesis)]);
-static BODY_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::EnumDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::VariableDeclaration)]);
+static BODY_PARAMETER: Node = Node::Alt(&[Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::And), Node::Ref(Rule::MutableQualifier), Node::Ref(Rule::ParameterDeclaration)]), Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::And), Node::Ref(Rule::ParameterDeclaration)]), Node::Ref(Rule::ParameterDeclaration)]);
+static BODY_PARAMETER_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::EnumDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::VariableDeclaration)]);
+static BODY_MUTABLE_QUALIFIER: Node = Node::Term("mut");
 static BODY_COMMA: Node = Node::Term(",");
 static BODY_CONTRACT_CLAUSE: Node = Node::Alt(&[Node::Ref(Rule::RequiresClause), Node::Ref(Rule::EnsuresClause)]);
 static BODY_REQUIRES_CLAUSE: Node = Node::Seq(&[Node::Term("requires"), Node::Ref(Rule::ContractCondition)]);
@@ -1090,7 +1108,8 @@ static BODY_NAMESPACE_SEPARATOR: Node = Node::Term("::");
 static BODY_ARROW: Node = Node::Term("=>");
 static BODY_CALL_STATEMENT: Node = Node::Seq(&[Node::Term("call"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
 static BODY_UNCALL_STATEMENT: Node = Node::Seq(&[Node::Term("uncall"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
-static BODY_ARGUMENT_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Place), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Place)])), Node::Ref(Rule::RightParenthesis)]);
+static BODY_ARGUMENT_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Argument), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Argument)])), Node::Ref(Rule::RightParenthesis)]);
+static BODY_ARGUMENT: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::MutableQualifier), Node::Ref(Rule::Place)]), Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::Place)]), Node::Ref(Rule::Place)]);
 static BODY_LOOP_STATEMENT: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Rep(&Node::Ref(Rule::LoopClause)), Node::Term("do"), Node::Ref(Rule::Statements), Node::Opt(&Node::Seq(&[Node::Term("loop"), Node::Ref(Rule::Statements)])), Node::Term("until"), Node::Ref(Rule::Expression)]);
 static BODY_LOOP_CLAUSE: Node = Node::Alt(&[Node::Ref(Rule::InvariantClause), Node::Ref(Rule::DecreasesClause)]);
 static BODY_INVARIANT_CLAUSE: Node = Node::Seq(&[Node::Term("invariant"), Node::Ref(Rule::ContractCondition)]);
@@ -1176,7 +1195,7 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 100] = [
+pub static TERMINALS: [&str; 101] = [
     "declassify",
     "out_commit",
     "decreases",
@@ -1224,6 +1243,7 @@ pub static TERMINALS: [&str; 100] = [
     "i64",
     "len",
     "let",
+    "mut",
     "old",
     "rof",
     "u16",
@@ -1494,6 +1514,9 @@ pub const MEMORY: &str = "m";
 
 /// The terminal `match`.
 pub const KW_MATCH: &str = "match";
+
+/// The terminal `mut`.
+pub const MUTABLE_QUALIFIER: &str = "mut";
 
 /// The terminal `old`.
 pub const KW_OLD: &str = "old";

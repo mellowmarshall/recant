@@ -21,7 +21,7 @@ use crate::support;
 
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::Dir;
-use recant_mir::lower::lower_mapped;
+use recant_mir::lower::{lower_contracted, lower_mapped};
 use recant_mir::park;
 use recant_mir::wf;
 use recant_syntax::diag::Code;
@@ -45,14 +45,18 @@ fn diagnosed(name: &str, src: &str) -> Vec<(usize, Code)> {
 
 fn diagnosed_with(name: &str, path: Option<&std::path::Path>, src: &str) -> Vec<(usize, Code)> {
     let parsed = match path {
-        Some(p) => recant_syntax::parse_file(p, src),
-        None => recant_syntax::parse(src),
+        Some(p) => recant_syntax::contracts::parse_file(p, src),
+        None => recant_syntax::contracts::parse(src),
     };
-    let p = parsed.unwrap_or_else(|d| panic!("{name}: {d:?}"));
-    let (m, map) = lower_mapped(&p).unwrap_or_else(|d| panic!("{name}: {d:?}"));
-    let c = wf::check(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let diagnostics = match parsed.and_then(|p| lower_contracted(&p)) {
+        Ok((m, map)) => {
+            let c = wf::check(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            park::diagnostics(&c, &map)
+        }
+        Err(ds) => ds,
+    };
     let lines = Lines::new(src);
-    park::diagnostics(&c, &map)
+    diagnostics
         .iter()
         .map(|d| (lines.pos(d.span.start).line as usize, d.code))
         .collect()

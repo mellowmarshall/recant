@@ -229,9 +229,14 @@ impl<'a> Reader<'a> {
             return Err(crate::diag::sorted_unique(errors));
         }
         vars.extend(slots);
-        let (procs, origins, loops) = expanded.unwrap_or_default();
+        let crate::specialize::ExpandedProcs {
+            procs,
+            origins,
+            loops,
+            borrows,
+        } = expanded.unwrap_or_default();
         let mut found = self.contracts.borrow_mut();
-        (found.origins, found.loops) = (origins, loops);
+        (found.origins, found.loops, found.borrows) = (origins, loops, borrows);
         found.arrays = contracts_template::regions(&layout);
         found.enum_tags = crate::enums::tag_indices(&struct_layout, &vars);
         drop(found);

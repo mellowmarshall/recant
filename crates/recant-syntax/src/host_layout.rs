@@ -1,10 +1,14 @@
 #![doc = "Source-ordered host layouts for Recant's runtime word representation."]
 
+use crate::borrow::Borrow;
 use crate::diag::{Code, Diagnostic};
+use crate::engine::Cst;
 use crate::grammar::Rule;
+use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
 use crate::structs::{self, FieldKind, TopDecl};
+use std::collections::HashSet;
 
 #[doc = "A field's host representation, before scalar types are erased."]
 #[derive(Clone, Debug)]
@@ -96,6 +100,7 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
     if !errors.is_empty() {
         return Err(errors);
     }
+    let borrowed_types = borrowed_records(&proc_csts, &tokens, &layout);
     let mut out = Layout {
         records: Vec::new(),
         globals: Vec::new(),
@@ -108,14 +113,14 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
     for d in decls {
         let (name, kind) = match d {
             TopDecl::Const { .. } => continue,
-            TopDecl::EnumDef { name, .. } => {
+            TopDecl::EnumDef { name, .. } if !borrowed_types.contains(&name.text) => {
                 return Err(vec![Diagnostic::new(
                     Code::StructKind,
                     name.span,
                     "bindgen does not support tagged enums",
                 )]);
             }
-            TopDecl::StructDef { name, .. } => {
+            TopDecl::StructDef { name, .. } | TopDecl::EnumDef { name, .. } => {
                 let fields = layout.types[&name.text]
                     .fields
                     .iter()
@@ -124,13 +129,13 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
                         kind: match &f.kind {
                             FieldKind::Scalar(t) => Kind::Word(t.name()),
                             FieldKind::Array { len, elem_ty } => Kind::Array(*len, elem_ty.name()),
-                            FieldKind::Struct { type_name } => Kind::Record(type_name.clone()),
+                            FieldKind::Struct { type_name } => Kind::Record(record_name(type_name)),
                             FieldKind::Invalid => unreachable!("declarations passed resolution"),
                         },
                     })
                     .collect();
                 out.records.push(Record {
-                    name: name.text,
+                    name: record_name(&name.text),
                     fields,
                 });
                 continue;
@@ -167,7 +172,7 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
                     out.array_leaves
                         .push((core.clone(), format!("{}.{rel}", name.text), *len));
                 }
-                (name, Kind::Record(type_name.text))
+                (name, Kind::Record(record_name(&type_name.text)))
             }
             TopDecl::Array { name, elem_ty, .. } => {
                 if elem_ty.is_wide() {
@@ -205,4 +210,42 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
         .collect();
     out.arrays.sort_by_key(|a| a.1);
     Ok(out)
+}
+
+fn record_name(name: &str) -> String {
+    name.strip_prefix("enum ").unwrap_or(name).to_string()
+}
+
+fn borrowed_records(
+    procs: &[&Cst],
+    tokens: &[Token],
+    layout: &structs::StructLayout,
+) -> HashSet<String> {
+    let mut todo: Vec<_> = procs
+        .iter()
+        .flat_map(|p| kids(p, Rule::ParameterList))
+        .flat_map(|p| kids(p, Rule::Parameter))
+        .filter(|p| Borrow::read(p) != Borrow::Bare)
+        .filter_map(|p| kids(p, Rule::ParameterDeclaration).first()?.kids.first())
+        .filter_map(|decl| {
+            let name = &tokens[kids(decl, Rule::Identifier).first()?.start].text;
+            match decl.rule {
+                Rule::StructDeclaration => Some(name.clone()),
+                Rule::EnumDeclaration => Some(crate::enums::type_key(name)),
+                _ => None,
+            }
+        })
+        .collect();
+    let mut found = HashSet::new();
+    while let Some(name) = todo.pop() {
+        if let Some(def) = layout.types.get(&name)
+            && found.insert(name)
+        {
+            todo.extend(def.fields.iter().filter_map(|f| match &f.kind {
+                FieldKind::Struct { type_name } => Some(type_name.clone()),
+                _ => None,
+            }));
+        }
+    }
+    found
 }

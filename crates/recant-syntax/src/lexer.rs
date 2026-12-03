@@ -10,7 +10,7 @@
 
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{self, Special, Stream};
-use crate::grammar::{KW_EDITION, KW_LEN, Rule, TERMINALS};
+use crate::grammar::{KW_EDITION, KW_LEN, MUTABLE_QUALIFIER, Rule, TERMINALS};
 use crate::span::Span;
 
 /// What a token is.
@@ -57,7 +57,7 @@ impl Token {
 }
 
 fn is_contextual(text: &str) -> bool {
-    matches!(text, KW_EDITION | KW_LEN)
+    matches!(text, KW_EDITION | KW_LEN | MUTABLE_QUALIFIER)
 }
 
 struct Chars<'a>(&'a [char]);

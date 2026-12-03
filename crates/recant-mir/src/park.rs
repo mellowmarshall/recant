@@ -62,7 +62,11 @@ use recant_syntax::diag::{Code, Diagnostic};
 use recant_syntax::span::Span;
 use std::fmt;
 
+mod charge;
 mod walk;
+
+use charge::Access;
+pub use charge::ChargeState;
 
 /// A flag: `None` live, `Some(z)` parked (`z` true: NullZero), as
 /// `interp::Cell::park`.
@@ -94,6 +98,7 @@ pub struct Summary {
     pub needs: Vec<Need>,
     /// The end.
     pub gives: Vec<Gives>,
+    access: Vec<Access>,
 }
 
 impl Summary {
@@ -102,6 +107,7 @@ impl Summary {
         Summary {
             needs: vec![Need::Any; n],
             gives: (0..n).map(Gives::Keeps).collect(),
+            access: vec![Access::Idle; n],
         }
     }
 }

@@ -104,6 +104,17 @@ pub fn check(m: &Module) -> Result<Checked<'_>, Vec<WfError>> {
     let mut errs = Vec::new();
     let mut infos = Vec::new();
     for p in m.procs.iter().chain([&m.main]) {
+        if (!p.borrowed.is_empty() && std::ptr::eq(p, &m.main))
+            || p.borrowed.iter().any(|&slot| slot >= m.vars.len())
+            || p.borrowed.windows(2).any(|slots| slots[0] >= slots[1])
+        {
+            errs.push(WfError {
+                proc: p.name.clone(),
+                block: None,
+                msg: "borrowed slots require a procedure and distinct store indices in order"
+                    .into(),
+            });
+        }
         match Walk::new(m, p).run() {
             Ok(i) => infos.push(Arc::new(i)),
             Err(e) => errs.extend(e),

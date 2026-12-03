@@ -116,6 +116,12 @@ impl Code {
             Code::CallFlags => {
                 "park or wake the variables before the call so their flags match the procedure's start"
             }
+            Code::BorrowMutation => {
+                "keep shared borrows read-only and match each argument's borrow mode to its parameter"
+            }
+            Code::BorrowConflict => {
+                "use disjoint places for exclusive borrows, or use shared borrows for overlapping reads"
+            }
             Code::EndParked => "`wake` every parked variable before `main` ends",
             Code::StatementEvents => {
                 "a note: to lower the cost, rewrite the statements with the most events first"

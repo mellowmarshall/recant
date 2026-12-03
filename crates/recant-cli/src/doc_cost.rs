@@ -7,7 +7,7 @@ use crate::exit::Exit;
 use crate::stages::{self, fail};
 use recant_energy::Params;
 use recant_mir::cost::{Events, infer};
-use recant_mir::lower::lower_mapped;
+use recant_mir::lower::{lower_contracted, lower_mapped};
 use recant_syntax::contracts::{self, Contracted};
 use recant_syntax::grammar::KW_PROCEDURE;
 use recant_syntax::lexer::lex;
@@ -41,7 +41,7 @@ pub(crate) fn check_and_cost(
         stages::report(label, &ds, src);
         Exit::Diagnostics
     })?;
-    let (module, map) = lower_mapped(&contracted.program).map_err(|ds| {
+    let (module, map) = lower_contracted(&contracted).map_err(|ds| {
         stages::report(label, &ds, src);
         Exit::Diagnostics
     })?;

@@ -15,34 +15,28 @@
 //! instruction and a burn give their results their sources' flags, also
 //! after a fault, so one mistake is reported once and the walk goes on.
 
+use super::charge::{Access, ChargeState};
 use super::{BlockFlags, Fault, Flag, Gives, Need, Summary, Sums};
 use crate::interp::Site;
 use crate::invert::{self, Oriented};
-use crate::ir::{Dir, Expr, FlagOp, Link, MemOp, Proc, Region, Value};
+use crate::ir::{Dir, Expr, Link, Proc, Region, Value};
 use crate::wf::{Checked, ProcInfo};
 use recant_syntax::diag::Code;
 use std::collections::HashMap;
+
+mod steps;
 
 /// A flag during a walk: known, or the start flag of variable `k`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum F {
     /// Known.
-    Is(Flag),
+    Is(ChargeState),
     /// The flag variable `k` had at the procedure's start.
     Start(usize),
     /// Lost: the arms of an `if` left different flags (a fault already
     /// says so); no rule needs anything of it, so the mistake is reported
     /// once.
     Lost,
-}
-
-/// The words for a flag.
-fn says(f: Flag) -> &'static str {
-    match f {
-        None => "live",
-        Some(false) => "parked",
-        Some(true) => "parked NullZero",
-    }
 }
 
 /// Per-block forward flag trace across all blocks of a procedure.
@@ -56,7 +50,8 @@ struct Walk<'c> {
     dir: Dir,
     sums: &'c Sums,
     /// What the start flag of each variable must be, once a rule fixed it.
-    needs: Vec<Option<Flag>>,
+    needs: Vec<Option<ChargeState>>,
+    access: Vec<Access>,
     /// The flag and the variable (its store position) of each live value.
     env: HashMap<Value, (F, usize)>,
     /// The flags each block was entered with, once it was; for an `if`
@@ -109,16 +104,22 @@ fn run(
         dir,
         sums,
         needs: vec![None; n],
+        access: vec![Access::Idle; n],
         env: HashMap::new(),
         entered: vec![None; n_blocks],
         end: None,
         trace: record.then(|| vec![None; n_blocks]),
         faults: Vec::new(),
     };
-    let start = match proc {
+    let mut start = match proc {
         Some(_) => (0..n).map(F::Start).collect(),
-        None => vec![F::Is(None); n],
+        None => vec![F::Is(ChargeState::Live); n],
     };
+    for &slot in &body(c, proc).borrowed {
+        start[slot] = F::Is(ChargeState::Borrowed);
+        w.needs[slot] = Some(ChargeState::Live);
+        w.access[slot] = Access::Borrow;
+    }
     let first = match dir {
         Dir::Forward => info.begin,
         Dir::Backward => info.end,
@@ -138,16 +139,19 @@ fn run(
         needs: w
             .needs
             .iter()
-            .map(|f| f.map_or(Need::Any, Need::Is))
+            .map(|f| f.map_or(Need::Any, |state| Need::Is(state.flag())))
             .collect(),
         gives: end
             .iter()
-            .map(|f| match w.known(*f) {
-                F::Is(g) => Gives::Is(g),
+            .enumerate()
+            .map(|(k, f)| match w.known(*f) {
+                F::Is(ChargeState::Borrowed) => Gives::Keeps(k),
+                F::Is(g) => Gives::Is(g.flag()),
                 F::Start(k) => Gives::Keeps(k),
                 F::Lost => Gives::Is(None),
             })
             .collect(),
+        access: w.access,
     };
     (w.faults, summary, w.trace)
 }
@@ -172,7 +176,7 @@ impl Walk<'_> {
 
     /// Need `f` to be `want`: an unknown start flag becomes `want`; a known
     /// other flag is given back.
-    fn need(&mut self, f: F, want: Flag) -> Result<(), Flag> {
+    fn need(&mut self, f: F, want: ChargeState) -> Result<(), ChargeState> {
         match self.known(f) {
             F::Is(g) if g == want => Ok(()),
             F::Is(g) => Err(g),
@@ -211,7 +215,7 @@ impl Walk<'_> {
     }
 
     fn take(&mut self, v: Value) -> (F, usize) {
-        self.env.remove(&v).unwrap_or((F::Is(None), 0))
+        self.env.remove(&v).unwrap_or((F::Is(ChargeState::Live), 0))
     }
 
     /// Concrete park flags of every store slot currently live in `self.env`.
@@ -219,7 +223,7 @@ impl Walk<'_> {
         let mut out = vec![None; n];
         for &(f, k) in self.env.values() {
             if let F::Is(g) = self.known(f) {
-                out[k] = g;
+                out[k] = g.flag();
             }
         }
         out
@@ -231,18 +235,67 @@ impl Walk<'_> {
         e.each_value(&mut |v| vs.push(v));
         for v in vs {
             if let Some(&(f, k)) = self.env.get(&v) {
-                self.live(f, k, what, site);
+                self.read(f, k, what, site);
             }
         }
     }
 
-    /// Need variable `k`'s flag `f` live, for `what` at `site`.
+    fn record(&mut self, k: usize, access: Access) {
+        self.access[k] = self.access[k].max(access);
+    }
+
+    fn read(&mut self, f: F, k: usize, what: &str, site: Site) {
+        self.record(k, Access::Read);
+        if self.known(f) != F::Is(ChargeState::Borrowed) {
+            self.live(f, k, what, site);
+        }
+    }
+
     fn live(&mut self, f: F, k: usize, what: &str, site: Site) {
-        if let Err(g) = self.need(f, None) {
-            let x = self.var(k).to_string();
-            let msg = format!("`{x}` is {} here, and {what} reads or writes it", says(g));
+        if let Err(g) = self.need(f, ChargeState::Live) {
+            let x = self.var(k);
+            let msg = format!(
+                "{x} is {} here, and {what} reads or writes it",
+                g.description()
+            );
             self.fault(Code::ParkedAccess, site, msg);
         }
+    }
+
+    fn keep_borrow(&mut self, f: F, from: usize, to: usize, site: Site) {
+        if from != to {
+            self.record(from, Access::Write);
+            self.record(to, Access::Write);
+            if self.known(f) == F::Is(ChargeState::Borrowed) {
+                let x = self.var(from);
+                let y = self.var(to);
+                self.fault(
+                    Code::BorrowMutation,
+                    site,
+                    format!("shared borrow {x} moves into {y}"),
+                );
+            }
+        }
+        if let F::Start(origin) = f
+            && origin != to
+        {
+            self.record(origin, Access::Write);
+            self.record(to, Access::Write);
+        }
+    }
+
+    fn mutation(&mut self, f: F, k: usize, what: &str, site: Site) -> bool {
+        self.record(k, Access::Write);
+        if self.known(f) != F::Is(ChargeState::Borrowed) {
+            return true;
+        }
+        let x = self.var(k);
+        self.fault(
+            Code::BorrowMutation,
+            site,
+            format!("{what} writes shared borrow {x}"),
+        );
+        false
     }
 
     /// The site of block `b`'s head or tail, as the run meets it.
@@ -310,7 +363,16 @@ impl Walk<'_> {
             let what = self.cond_name(f.region, site);
             self.reads(&f.cond, what, site);
         }
-        let out: Vec<F> = tail.values().iter().map(|v| self.take(*v).0).collect();
+        let out: Vec<F> = tail
+            .values()
+            .iter()
+            .enumerate()
+            .map(|(to, v)| {
+                let (f, from) = self.take(*v);
+                self.keep_borrow(f, from, to, site);
+                f
+            })
+            .collect();
         if let Link::Ends(_) = tail {
             self.end = Some(out);
             return;
@@ -356,126 +418,12 @@ impl Walk<'_> {
         out
     }
 
-    fn instr(&mut self, i: Oriented<'_>, site: Site) {
-        match i {
-            Oriented::Update { dst, src, e, .. } => {
-                let (f, k) = self.take(src);
-                self.live(f, k, "the update", site);
-                self.reads(e, "the update", site);
-                self.env.insert(dst, (f, k));
-            }
-            Oriented::Swap { dst, src } => {
-                let ((a, j), (b, k)) = (self.take(src.0), self.take(src.1));
-                self.live(a, j, "the swap", site);
-                self.live(b, k, "the swap", site);
-                self.env.insert(dst.0, (a, j));
-                self.env.insert(dst.1, (b, k));
-            }
-            Oriented::Mem { op, dst, src, addr } => {
-                let what = match op {
-                    MemOp::Exch => "the memory exchange `<=> m[e]`",
-                    MemOp::Xor => "the memory read `^= m[e]`",
-                };
-                let (f, k) = self.take(src);
-                self.live(f, k, what, site);
-                self.reads(addr, what, site);
-                self.env.insert(dst, (f, k));
-            }
-            Oriented::Flag { op, dst, src } => {
-                let (f, k) = self.take(src);
-                let out = self.flag(op, f, k, site);
-                self.env.insert(dst, (out, k));
-            }
-            Oriented::Call {
-                dir,
-                proc,
-                args,
-                results,
-            } => self.call(dir, proc, args, results, site),
-        }
-    }
-
-    /// A park-flag instruction on variable `k` with flag `f`: the flag it
-    /// gives.
-    fn flag(&mut self, op: FlagOp, f: F, k: usize, site: Site) -> F {
-        let x = self.var(k).to_string();
-        match op {
-            FlagOp::Park { z } => {
-                if let Err(g) = self.need(f, None) {
-                    let msg = format!("`{x}` is {} here, and `park` needs it live", says(g));
-                    self.fault(Code::ParkParked, site, msg);
-                }
-                F::Is(Some(z))
-            }
-            FlagOp::Wake { z } => {
-                if let Err(g) = self.need(f, Some(z)) {
-                    let code = [Code::WakeMode, Code::WakeLive][usize::from(g.is_none())];
-                    let msg = format!(
-                        "`{x}` is {} here, and this wake needs it {}",
-                        says(g),
-                        says(Some(z))
-                    );
-                    self.fault(code, site, msg);
-                }
-                F::Is(None)
-            }
-            FlagOp::Burn
-            | FlagOp::Unburn
-            | FlagOp::InExch
-            | FlagOp::OutCommit
-            | FlagOp::UnInExch
-            | FlagOp::UnOutCommit => {
-                let name = format!("`{}`", crate::print::flag_op(op));
-                self.live(f, k, &name, site);
-                f
-            }
-        }
-    }
-
-    /// A call in direction `dir`: the flags it passes against the callee's
-    /// summary for that direction; its results get the summary's ends.
-    fn call(&mut self, dir: Dir, proc: usize, args: &[Value], results: &[Value], site: Site) {
-        let sum = self.sums.of(dir, proc).clone();
-        let passed: Vec<(F, usize)> = args.iter().map(|v| self.take(*v)).collect();
-        let (mut differ, mut wrong) = (Vec::new(), vec![false; results.len()]);
-        for (k, need) in sum.needs.iter().enumerate() {
-            let (Need::Is(want), Some(&(f, _))) = (need, passed.get(k)) else {
-                continue;
-            };
-            if let Err(g) = self.need(f, *want) {
-                differ.push(format!(
-                    "`{}` is {}, it needs {}",
-                    self.var(k),
-                    says(g),
-                    says(*want)
-                ));
-                wrong[k] = true;
-            }
-        }
-        if !differ.is_empty() {
-            let callee = &self.c.module().procs[proc].name;
-            let how = ["call", "uncall"][usize::from(dir == Dir::Backward)];
-            let msg = format!("`{how} {callee}`: {}", differ.join("; "));
-            self.fault(Code::CallFlags, site, msg);
-        }
-        // a variable passed with the wrong flag keeps it, so one mistake is
-        // reported once
-        for (k, (v, gives)) in results.iter().zip(&sum.gives).enumerate() {
-            let f = match gives {
-                _ if wrong[k] => passed[k].0,
-                Gives::Is(g) => F::Is(*g),
-                Gives::Keeps(j) => passed.get(*j).map_or(F::Is(None), |p| p.0),
-            };
-            self.env.insert(*v, (f, k));
-        }
-    }
-
     /// `main` ends with every variable live.
     fn end_live(&mut self, end: &[F]) {
         let parked: Vec<String> = end
             .iter()
             .enumerate()
-            .filter(|(_, f)| !matches!(self.known(**f), F::Is(None) | F::Lost))
+            .filter(|(_, f)| !matches!(self.known(**f), F::Is(ChargeState::Live) | F::Lost))
             .map(|(k, f)| format!("`{}` ({})", self.var(k), shown(self.known(*f))))
             .collect();
         if !parked.is_empty() {
@@ -492,7 +440,7 @@ impl Walk<'_> {
 /// The words for a flag of a walk.
 fn shown(f: F) -> String {
     match f {
-        F::Is(g) => says(g).to_string(),
+        F::Is(g) => g.description().to_string(),
         F::Start(k) => format!("as at the start for variable {k}"),
         F::Lost => "lost".to_string(),
     }

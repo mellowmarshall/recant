@@ -234,7 +234,7 @@ pub(crate) fn optimize_parked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, usize) {
-    let flagged = pipeline::has_flags(m);
+    let flagged = pipeline::tracks_charge(m);
     if flagged && !pipeline::parks_safe(m) {
         return (m.clone(), 0);
     }

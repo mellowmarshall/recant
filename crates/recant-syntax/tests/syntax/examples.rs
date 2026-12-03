@@ -63,7 +63,11 @@ fn every_example_round_trips() {
 /// Each statement form and each operator occurs in some example.
 #[test]
 fn every_construct_has_an_example() {
-    let all: String = examples().into_iter().map(|(_, _, s)| s).collect();
+    let all: String = examples()
+        .into_iter()
+        .map(|(_, _, s)| s)
+        .chain([include_str!("../../../recant-cli/tests/fixtures/shared_borrows.rc").to_string()])
+        .collect();
     let code: String = all
         .lines()
         .map(|l| l.split("//").next().unwrap_or_default())

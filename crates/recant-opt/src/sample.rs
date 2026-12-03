@@ -102,6 +102,7 @@ fn alone(n: usize, inputs: &[Value], body: &[Instr], outputs: &[Value]) -> Modul
         vars: (0..n).map(|i| format!("s{i}")).collect(),
         procs: Vec::new(),
         main: Proc {
+            borrowed: Vec::new(),
             name: "region".to_string(),
             blocks: vec![Arc::new(Block {
                 head: Link::Ends(inputs.to_vec()),

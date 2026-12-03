@@ -215,6 +215,7 @@ pub(crate) fn split_sites(
             .collect();
         out.push(Arc::new(last));
         Proc {
+            borrowed: Vec::new(),
             name: main.name.clone(),
             blocks: out,
         }
@@ -407,6 +408,7 @@ pub fn pieces(h: &Halves) -> Option<(Proc, Proc, HashMap<Label, Label>)> {
         }
     }
     let proc = |p: &Proc, blocks| Proc {
+        borrowed: p.borrowed.clone(),
         name: p.name.clone(),
         blocks,
     };

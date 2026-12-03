@@ -13,6 +13,7 @@ mod arx256;
 mod bank;
 mod bindgen;
 mod bindgen_native;
+mod borrows;
 mod budgets;
 mod cert_trust;
 mod chacha_reg;

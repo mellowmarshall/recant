@@ -65,8 +65,7 @@ impl Analysis {
         let program = graph.parse();
         let mut energy = None;
         let diagnostics: Vec<Report> = match program.and_then(|program| {
-            lower::lower_mapped(&program.program)
-                .map(|(module, map)| (module, map, program.origins))
+            lower::lower_contracted(&program).map(|(module, map)| (module, map, program.origins))
         }) {
             Err(diagnostics) => diagnostics.into_iter().map(Report::from).collect(),
             Ok((module, map, origins)) => match wf::check(&module) {

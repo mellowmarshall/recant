@@ -5,25 +5,27 @@
 
 use crate::arrays::ArrayAccessKind;
 use crate::ast::{Expr, ExprKind, Name, StmtKind};
+use crate::borrow::{self, Borrow};
 use crate::check::MAIN;
 use crate::params::{RawProc, RawStmt, VarKind};
 use crate::structs::StructLayout;
 use std::collections::{HashMap, HashSet};
 
 /// Transitive call-graph facts over a program's procedures.
-pub(crate) struct CallGraph<'a> {
+pub(crate) struct CallGraph {
     /// Directed call edges `u -> v` (for known callees).
     edges: Vec<Vec<usize>>,
     /// Declared globals, arrays, and lowered struct fields referenced directly
     /// or transitively by each procedure.
-    pub(crate) reachable_globals: Vec<HashSet<&'a str>>,
+    globals: Vec<HashSet<String>>,
+    global_writes: Vec<HashSet<String>>,
     /// For each proc `i` and parameter `k`, whether `i` writes param `k`.
     pub(crate) writes_param: Vec<Vec<bool>>,
 }
 
-impl<'a> CallGraph<'a> {
+impl CallGraph {
     /// Build call-graph reachability and parameter-write facts over `procs`.
-    pub(crate) fn analyze(
+    pub(crate) fn analyze<'a>(
         declared: &HashSet<&'a str>,
         declared_arrays: &HashSet<&'a str>,
         structs: &'a StructLayout,
@@ -33,6 +35,7 @@ impl<'a> CallGraph<'a> {
         let n = procs.len();
         let mut edges = vec![Vec::new(); n];
         let mut globals = vec![HashSet::new(); n];
+        let mut global_writes = vec![HashSet::new(); n];
         let mut writes: Vec<Vec<bool>> =
             procs.iter().map(|p| vec![false; p.params.len()]).collect();
         let mut param_edges: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); n];
@@ -52,17 +55,28 @@ impl<'a> CallGraph<'a> {
                 procs,
                 edges: &mut edges[i],
                 globals: &mut globals[i],
+                global_writes: &mut global_writes[i],
                 writes: &mut writes[i],
                 param_edges: &mut param_edges[i],
             };
             acc.body(&p.body);
         }
         propagate_globals(&edges, &mut globals);
+        propagate_globals(&edges, &mut global_writes);
         propagate_writes(&param_edges, &mut writes);
         CallGraph {
             edges,
-            reachable_globals: globals,
+            globals,
+            global_writes,
             writes_param: writes,
+        }
+    }
+
+    pub(crate) fn globals(&self, proc: usize, borrow: Borrow) -> &HashSet<String> {
+        if borrow.shared() {
+            &self.global_writes[proc]
+        } else {
+            &self.globals[proc]
         }
     }
 
@@ -92,29 +106,49 @@ struct Direct<'a, 'b> {
     by_name: &'b HashMap<&'a str, usize>,
     procs: &'a [RawProc],
     edges: &'b mut Vec<usize>,
-    globals: &'b mut HashSet<&'a str>,
+    globals: &'b mut HashSet<String>,
+    global_writes: &'b mut HashSet<String>,
     writes: &'b mut [bool],
     param_edges: &'b mut Vec<(usize, usize, usize)>,
 }
 
 impl<'a> Direct<'a, '_> {
-    fn write(&mut self, x: &'a Name) {
-        if let Some(&k) = self.param_idx.get(x.text.as_str()) {
+    fn param(&self, name: &str) -> Option<usize> {
+        self.param_idx.get(name).copied().or_else(|| {
+            name.split_once('.')
+                .and_then(|(root, _)| self.param_idx.get(root).copied())
+        })
+    }
+
+    fn is_global(&self, name: &str) -> bool {
+        self.declared.contains(name) || self.declared_arrays.contains(name)
+    }
+
+    fn global(&mut self, name: String, write: bool) {
+        if write {
+            self.global_writes.insert(name.clone());
+        }
+        self.globals.insert(name);
+    }
+
+    fn write(&mut self, x: &Name) {
+        if let Some(k) = self.param(&x.text) {
             self.writes[k] = true;
-        } else if self.declared.contains(x.text.as_str()) {
-            self.globals.insert(x.text.as_str());
+        } else if self.is_global(&x.text) {
+            self.global(x.text.clone(), true);
+        }
+    }
+
+    fn read(&mut self, x: &Name) {
+        if self.param(&x.text).is_none() && self.is_global(&x.text) {
+            self.global(x.text.clone(), false);
         }
     }
 
     fn expr(&mut self, e: &'a Expr) {
         match &e.kind {
             ExprKind::Lit(_) => {}
-            ExprKind::Var(x) => {
-                let root = x.text.split('.').next().unwrap_or(x.text.as_str());
-                if !self.param_idx.contains_key(root) && self.declared.contains(x.text.as_str()) {
-                    self.globals.insert(x.text.as_str());
-                }
-            }
+            ExprKind::Var(x) => self.read(x),
             ExprKind::Bin(_, a, b) => {
                 self.expr(a);
                 self.expr(b);
@@ -125,36 +159,15 @@ impl<'a> Direct<'a, '_> {
 
     fn body(&mut self, body: &'a [RawStmt]) {
         for s in body {
+            for x in borrow::writes(s).into_iter().flatten() {
+                self.write(x);
+            }
             match s {
                 RawStmt::PendingWith(_) => unreachable!("with already resolved"),
                 RawStmt::Core(st) => match &st.kind {
-                    StmtKind::Skip => {}
-                    StmtKind::Update { x, e, .. } | StmtKind::Mem { x, e, .. } => {
-                        self.write(x);
-                        self.expr(e);
-                    }
-                    StmtKind::Swap(x, y) => {
-                        self.write(x);
-                        self.write(y);
-                    }
-                    StmtKind::Park { x, .. }
-                    | StmtKind::Wake { x, .. }
-                    | StmtKind::Burn(x)
-                    | StmtKind::InExch(x) => {
-                        self.write(x);
-                    }
-                    StmtKind::OutCommit(x) => {
-                        let root = x.text.split('.').next().unwrap_or(x.text.as_str());
-                        if !self.param_idx.contains_key(root)
-                            && self.declared.contains(x.text.as_str())
-                        {
-                            self.globals.insert(x.text.as_str());
-                        }
-                    }
-                    StmtKind::If { .. }
-                    | StmtKind::Loop { .. }
-                    | StmtKind::Call(_)
-                    | StmtKind::Uncall(_) => {}
+                    StmtKind::Update { e, .. } | StmtKind::Mem { e, .. } => self.expr(e),
+                    StmtKind::OutCommit(x) => self.read(x),
+                    _ => {}
                 },
                 RawStmt::If { c, t, f, d, .. } => {
                     self.expr(c);
@@ -171,54 +184,37 @@ impl<'a> Direct<'a, '_> {
                     self.body(r);
                 }
                 RawStmt::Call { proc, args, .. } => {
-                    if proc.text != MAIN
-                        && let Some(&dst) = self.by_name.get(proc.text.as_str())
-                    {
-                        self.edges.push(dst);
-                        if args.len() == self.procs[dst].params.len() {
-                            for (k, arg) in args.iter().enumerate() {
-                                if let Some(&pk) = self.param_idx.get(arg.name.text.as_str()) {
-                                    self.param_edges.push((dst, k, pk));
-                                }
-                            }
-                        }
+                    if proc.text == MAIN {
+                        continue;
                     }
-                    for arg in args {
-                        match &arg.kind {
+                    let Some(&dst) = self.by_name.get(proc.text.as_str()) else {
+                        continue;
+                    };
+                    self.edges.push(dst);
+                    for (k, (arg, param)) in args.iter().zip(&self.procs[dst].params).enumerate() {
+                        if let Some(pk) = self.param(&arg.name.text) {
+                            self.param_edges.push((dst, k, pk));
+                        }
+                        if matches!(
+                            arg.kind,
                             VarKind::Global(_)
-                            | VarKind::GlobalArray(_, _)
-                            | VarKind::GlobalField(_) => {
-                                self.globals.insert(arg.name.text.as_str());
+                                | VarKind::GlobalArray(..)
+                                | VarKind::GlobalField(_)
+                                | VarKind::GlobalStruct(_)
+                        ) {
+                            for key in self.structs.arg_footprint(arg) {
+                                self.global(key, !param.borrow.shared());
                             }
-                            VarKind::GlobalStruct(_) => {
-                                if let Some(inst) =
-                                    self.structs.instances.get(arg.name.text.as_str())
-                                {
-                                    for slot in &inst.ordered_slots {
-                                        self.globals.insert(slot.as_str());
-                                    }
-                                    for arr_key in &inst.ordered_arrays {
-                                        self.globals.insert(arr_key.as_str());
-                                    }
-                                }
-                            }
-                            _ => {}
                         }
                     }
                 }
                 RawStmt::ArrayAccess {
                     kind, array, index, ..
                 } => {
-                    let root = array.text.split('.').next().unwrap_or(array.text.as_str());
-                    if !self.param_idx.contains_key(root)
-                        && self.declared_arrays.contains(array.text.as_str())
-                    {
-                        self.globals.insert(array.text.as_str());
-                    }
+                    self.read(array);
                     self.expr(index);
-                    match kind {
-                        ArrayAccessKind::Mem { x, .. } => self.write(x),
-                        ArrayAccessKind::Update { rhs, .. } => self.expr(rhs),
+                    if let ArrayAccessKind::Update { rhs, .. } = kind {
+                        self.expr(rhs);
                     }
                 }
             }
@@ -226,14 +222,15 @@ impl<'a> Direct<'a, '_> {
     }
 }
 
-fn propagate_globals<'a>(edges: &[Vec<usize>], globals: &mut [HashSet<&'a str>]) {
+fn propagate_globals(edges: &[Vec<usize>], globals: &mut [HashSet<String>]) {
     loop {
         let mut changed = false;
         for u in 0..edges.len() {
-            let add: Vec<&'a str> = edges[u]
+            let add: Vec<String> = edges[u]
                 .iter()
-                .flat_map(|&v| globals[v].iter().copied())
-                .filter(|g| !globals[u].contains(g))
+                .flat_map(|&v| globals[v].iter())
+                .filter(|g| !globals[u].contains(*g))
+                .cloned()
                 .collect();
             for g in add {
                 changed |= globals[u].insert(g);

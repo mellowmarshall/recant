@@ -48,6 +48,7 @@ mod doc_cost;
 mod doc_extract;
 mod doc_html;
 mod doc_json;
+mod doc_param;
 mod doc_render;
 pub mod energy_budget;
 pub mod energy_lock;

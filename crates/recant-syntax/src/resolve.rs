@@ -318,12 +318,14 @@ impl Locals {
                 PathTarget::Scalar { name, kind, .. }
                 | PathTarget::Array { name, kind, .. }
                 | PathTarget::Struct { name, kind, .. } => Arg {
+                    borrow: crate::borrow::Borrow::Bare,
                     name,
                     source,
                     kind,
                     secret: Vec::new(),
                 },
                 PathTarget::Invalid(name) => Arg {
+                    borrow: crate::borrow::Borrow::Bare,
                     name,
                     source,
                     kind: VarKind::Invalid,
@@ -346,6 +348,7 @@ impl Locals {
         }
         if let Some(o) = self.open.iter().rev().find(|o| o.source == base.text) {
             return Arg {
+                borrow: crate::borrow::Borrow::Bare,
                 name: Name {
                     text: o.slot.clone(),
                     span: base.span,
@@ -408,6 +411,7 @@ impl Locals {
             VarKind::Free
         };
         Arg {
+            borrow: crate::borrow::Borrow::Bare,
             name: base,
             source,
             kind,

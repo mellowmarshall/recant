@@ -309,9 +309,24 @@ fn malformed() -> Vec<(String, String)> {
             &[("  out ^= declassify(s.a ^ s.b)", "  out ^= s.a ^ s.b")],
         ),
     ];
+    let borrow_cases = [
+        (
+            "borrow-mutation",
+            include_str!("../../../recant-mir/tests/park/borrow_mutation.rc"),
+        ),
+        (
+            "borrow-conflict",
+            include_str!("../../../recant-mir/tests/park/borrow_conflict.rc"),
+        ),
+    ];
     cases
         .iter()
         .map(|(tag, name, edits)| (tag.to_string(), edited(name, edits)))
+        .chain(
+            borrow_cases
+                .into_iter()
+                .map(|(tag, src)| (tag.into(), src.into())),
+        )
         .collect()
 }
 
@@ -356,7 +371,7 @@ fn every_stage_reports_the_diagnostics_for_people() {
             &["run", p, "--engine", "emu"],
         ];
         // `mir` prints a program only the park-flag check refuses
-        let flags = ds.iter().all(|d| d.code.kind() == Kind::Charge);
+        let flags = parse_file_checked(f.path(), &src).is_ok();
         for args in commands {
             let r = recant(args);
             if flags && args[0] == "mir" {

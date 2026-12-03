@@ -60,6 +60,7 @@ impl Session {
                 Ok(self.document(params)?.map_or_else(empty, features::outline))
             }
             "textDocument/hover" => self.at(params, features::hover, Json::Null),
+            "textDocument/signatureHelp" => self.at(params, features::signature_help, Json::Null),
             "textDocument/definition" => self.at(params, features::definition, Json::Null),
             "textDocument/completion" => self.at(params, features::completion, empty()),
             "textDocument/codeAction" => {
@@ -217,6 +218,13 @@ fn capabilities() -> Json {
                 ("positionEncoding", string("utf-16")),
                 ("textDocumentSync", number(1)),
                 ("hoverProvider", supported.clone()),
+                (
+                    "signatureHelpProvider",
+                    object([(
+                        "triggerCharacters",
+                        Json::Array(vec![string("("), string(",")]),
+                    )]),
+                ),
                 ("definitionProvider", supported.clone()),
                 ("documentSymbolProvider", supported.clone()),
                 ("codeActionProvider", supported),

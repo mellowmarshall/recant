@@ -328,7 +328,7 @@ fn run(
     if m.any_expr(recant_mir::ir::Expr::can_assert) {
         return (m.clone(), Vec::new());
     }
-    let flagged = pipeline::has_flags(m);
+    let flagged = pipeline::tracks_charge(m);
     if recant_mir::wf::check(m).is_err() || flagged && !(parked && pipeline::parks_safe(m)) {
         return (m.clone(), Vec::new());
     }

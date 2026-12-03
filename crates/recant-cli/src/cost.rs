@@ -41,7 +41,7 @@ use crate::exit::Exit;
 use crate::stages::{self, fail};
 use recant_energy::{Params, Range, Reference, WORD_BITS, estimate, label};
 use recant_mir::cost::Events;
-use recant_mir::lower::lower_mapped;
+use recant_mir::lower::lower_contracted;
 use recant_syntax::render::string;
 use std::path::{Path, PathBuf};
 
@@ -79,8 +79,9 @@ pub fn costed(file: &str, lift: Option<&str>) -> Result<(Costed, Option<PathBuf>
     let (id, root) = energy_budget::locate(file);
     let Some(func) = lift else {
         let m = stages::module(file, &src, false)?;
-        let p = recant_syntax::parse_file(Path::new(file), &src).map_err(|_| Exit::Internal)?;
-        let (_, map) = lower_mapped(&p).map_err(|_| Exit::Internal)?;
+        let p = recant_syntax::contracts::parse_file(Path::new(file), &src)
+            .map_err(|_| Exit::Internal)?;
+        let (_, map) = lower_contracted(&p).map_err(|_| Exit::Internal)?;
         return Ok((Costed::new(id, m, Some((src, map))), root));
     };
     let l = recant_lift::lift(&src, func)

@@ -234,6 +234,7 @@ pub fn block(b: &Block) -> Block {
 /// order (so a lowered procedure's inverse starts with its `begin` block).
 pub fn proc(p: &Proc) -> Proc {
     Proc {
+        borrowed: p.borrowed.clone(),
         name: p.name.clone(),
         blocks: p.blocks.iter().rev().map(|b| Arc::new(block(b))).collect(),
     }

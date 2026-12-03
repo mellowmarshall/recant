@@ -152,8 +152,12 @@ impl Kernel {
         }
         let mut ty = prefix.to_string();
         ty[..1].make_ascii_uppercase();
+        let mut records = BTreeSet::new();
         for r in &layout.records {
             identifier(&r.name)?;
+            if !records.insert(&r.name) {
+                return Err(format!("duplicate host record name {}", r.name));
+            }
             if r.name == "State" {
                 return Err("struct State conflicts with the host state type".into());
             }

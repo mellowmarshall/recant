@@ -279,7 +279,7 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
         .collect();
     let mut names = Vec::new();
     for (_, l) in &lines {
-        if let ["proc", name] = tokens(l).as_slice() {
+        if let ["proc", name, ..] = tokens(l).as_slice() {
             names.push(name.to_string());
         }
     }
@@ -296,9 +296,21 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
                 vars = Some(toks[1..].iter().map(|s| s.to_string()).collect());
                 continue;
             }
-            Some("proc") if open.is_none() && toks.len() == 2 => {
+            Some("proc") if open.is_none() && toks.len() >= 2 => {
                 let name = toks[1].to_string();
+                let borrowed = match &toks[2..] {
+                    [] => Vec::new(),
+                    ["borrows", indices @ ..] if !indices.is_empty() => indices
+                        .iter()
+                        .map(|i| {
+                            i.parse()
+                                .map_err(|_| err(format!("invalid borrowed slot {i}")))
+                        })
+                        .collect::<Result<_, _>>()?,
+                    _ => return Err(err("expected borrowed slot indices".into())),
+                };
                 done.push(Proc {
+                    borrowed,
                     name,
                     blocks: Vec::new(),
                 });

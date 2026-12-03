@@ -23,6 +23,7 @@ fn one_shape_under_two_operators_gets_each_operators_choice() {
         vars: vec!["a".to_string(), "b".to_string()],
         procs: Vec::new(),
         main: Proc {
+            borrowed: Vec::new(),
             name: "main".to_string(),
             blocks: vec![Arc::new(Block {
                 head: Link::Ends(vec![Value(0), Value(1)]),
@@ -61,6 +62,7 @@ fn one_form_with_other_literals_gets_its_own_choice() {
         vars: vec!["a".to_string(), "b".to_string()],
         procs: Vec::new(),
         main: Proc {
+            borrowed: Vec::new(),
             name: "main".to_string(),
             blocks: vec![Arc::new(Block {
                 head: Link::Ends(vec![Value(0), Value(1)]),

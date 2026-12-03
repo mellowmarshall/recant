@@ -28,7 +28,7 @@ use recant_backend::{At, Compiled, Target};
 use recant_emu::encoding::decode;
 use recant_mir::interp::Site;
 use recant_mir::ir::{Dir, Instr, Link, Module};
-use recant_mir::lower::{Form, SourceMap, lower_mapped};
+use recant_mir::lower::{Form, SourceMap, lower_contracted, lower_mapped};
 use recant_syntax::ast::Program;
 use recant_syntax::span::Span;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -52,16 +52,16 @@ impl Lines {
 
     /// The map of the native program `src`.
     pub fn native(src: &str) -> Result<Lines, String> {
-        let p = recant_syntax::parse(src).map_err(|_| "does not parse".to_string())?;
-        let (m, map) = lower_mapped(&p).map_err(|_| "does not check".to_string())?;
+        let p = recant_syntax::contracts::parse(src).map_err(|_| "does not parse".to_string())?;
+        let (m, map) = lower_contracted(&p).map_err(|_| "does not check".to_string())?;
         Ok(Lines::of(m, &map, src))
     }
 
     /// The map of the native program read from `file` (resolving relative `import`s).
     pub fn native_file(file: &str, src: &str) -> Result<Lines, String> {
-        let p = recant_syntax::parse_file(std::path::Path::new(file), src)
+        let p = recant_syntax::contracts::parse_file(std::path::Path::new(file), src)
             .map_err(|_| "does not parse".to_string())?;
-        let (m, map) = lower_mapped(&p).map_err(|_| "does not check".to_string())?;
+        let (m, map) = lower_contracted(&p).map_err(|_| "does not check".to_string())?;
         Ok(Lines::of(m, &map, src))
     }
 

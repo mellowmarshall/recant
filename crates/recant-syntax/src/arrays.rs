@@ -48,6 +48,7 @@ pub(crate) enum ParamKind {
 pub(crate) struct Param {
     pub(crate) name: Name,
     pub(crate) kind: ParamKind,
+    pub(crate) borrow: crate::borrow::Borrow,
     /// Declared `secret` (Law L8, [`crate::secret`]).
     pub(crate) secret: bool,
 }

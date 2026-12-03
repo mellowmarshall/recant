@@ -64,3 +64,63 @@ fn legacy_charge_diagnostics_are_unchanged_near_shared_calls() {
         assert!(faults.iter().any(|f| f.code == code), "{faults:#?}");
     }
 }
+
+#[test]
+fn callee_block_link_permutation_rejects_borrowed_slot_mutation() {
+    let mir = r#"
+vars x y
+
+proc swap_by_link
+begin(%0, %1)
+  end(%1, %0)
+
+proc bad_borrower borrows 0
+begin(%0, %1)
+  (%2, %3) := call swap_by_link(%0, %1)
+  end(%2, %3)
+
+proc main
+begin(%0, %1)
+  (%2, %3) := call bad_borrower(%0, %1)
+  end(%2, %3)
+"#;
+    let m = parse::parse(mir).unwrap();
+    for m in [m.clone(), invert::module(&m)] {
+        let faults = park::check(&wf::check(&m).unwrap()).unwrap_err();
+        assert!(
+            faults.iter().any(|f| f.code == Code::BorrowMutation),
+            "{faults:#?}"
+        );
+    }
+
+    let transitive = r#"
+vars x y
+
+proc swap_by_link
+begin(%0, %1)
+  end(%1, %0)
+
+proc mid
+begin(%0, %1)
+  (%2, %3) := call swap_by_link(%0, %1)
+  end(%2, %3)
+
+proc bad_borrower borrows 0
+begin(%0, %1)
+  (%2, %3) := call mid(%0, %1)
+  end(%2, %3)
+
+proc main
+begin(%0, %1)
+  (%2, %3) := call bad_borrower(%0, %1)
+  end(%2, %3)
+"#;
+    let m = parse::parse(transitive).unwrap();
+    for m in [m.clone(), invert::module(&m)] {
+        let faults = park::check(&wf::check(&m).unwrap()).unwrap_err();
+        assert!(
+            faults.iter().any(|f| f.code == Code::BorrowMutation),
+            "{faults:#?}"
+        );
+    }
+}

@@ -162,4 +162,8 @@ fn same_statement_alias_checks_cover_lanes_fields_addresses_and_payloads() {
     refuses("u64 x\nprocedure main x <=> x", Code::SelfSwap);
     refuses("i64 x\nprocedure main x <=> x", Code::SelfSwap);
     refuses("array a[2]\nprocedure main a[0] += a[1]", Code::MemoryRead);
+    refuses(
+        "secret u32 k\nprocedure f(secret &secret u32 x) skip\nprocedure main call f(&k)",
+        Code::Syntax,
+    );
 }

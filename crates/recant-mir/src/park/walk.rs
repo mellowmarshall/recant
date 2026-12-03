@@ -263,14 +263,24 @@ impl Walk<'_> {
     }
 
     fn keep_borrow(&mut self, f: F, from: usize, to: usize, site: Site) {
-        if from != to && self.known(f) == F::Is(ChargeState::Borrowed) {
-            let x = self.var(from);
-            let y = self.var(to);
-            self.fault(
-                Code::BorrowMutation,
-                site,
-                format!("shared borrow {x} moves into {y}"),
-            );
+        if from != to {
+            self.record(from, Access::Write);
+            self.record(to, Access::Write);
+            if self.known(f) == F::Is(ChargeState::Borrowed) {
+                let x = self.var(from);
+                let y = self.var(to);
+                self.fault(
+                    Code::BorrowMutation,
+                    site,
+                    format!("shared borrow {x} moves into {y}"),
+                );
+            }
+        }
+        if let F::Start(origin) = f
+            && origin != to
+        {
+            self.record(origin, Access::Write);
+            self.record(to, Access::Write);
         }
     }
 

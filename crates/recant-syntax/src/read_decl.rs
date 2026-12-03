@@ -124,6 +124,13 @@ impl Reader<'_> {
     fn param(&self, n: &Cst) -> Result<Param, Diagnostic> {
         let child = self.param_decl(n)?;
         let borrow = crate::borrow::Borrow::read(n);
+        if self.secret(n) && self.secret(child) {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                self.span(n),
+                "duplicate `secret` qualifier on parameter",
+            ));
+        }
         let secret = self.secret(n) || self.secret(child);
         match child.rule {
             Rule::ArrayDeclaration => {

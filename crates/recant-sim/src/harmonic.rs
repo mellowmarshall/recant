@@ -84,21 +84,25 @@ pub fn park_window(v: impl Fn(f64) -> f64, limit: f64, reference: Reference) -> 
         return None;
     }
     let n = 4096;
+    let step = 2.0 * PI / n as f64;
     let mut best = 0.0;
     let mut best_v = v(best);
-    for k in 0..n {
-        let th = 2.0 * PI * k as f64 / n as f64;
+    for k in 1..n {
+        let th = step * k as f64;
         let value = v(th);
         if value > best_v {
             best = th;
             best_v = value;
         }
     }
-    let (mut a, mut b) = (best - 2.0 * PI / n as f64, best + 2.0 * PI / n as f64);
+    let (mut a, mut b) = (best - step, best + step);
     let g = (5.0_f64.sqrt() - 1.0) / 2.0;
     for _ in 0..200 {
         let c = b - g * (b - a);
         let d = a + g * (b - a);
+        if c == a && d == b {
+            break;
+        }
         if v(c) > v(d) {
             b = d;
         } else {

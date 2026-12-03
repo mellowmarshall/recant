@@ -282,7 +282,7 @@ fn the_rv32im_lifts_are_certified() {
     println!("rv32 certificates: {proved} proved, {not_built} not built, failed {failed:?}");
     assert!(failed.is_empty(), "{failed:#?}");
     if only.is_empty() {
-        assert_eq!((proved, not_built), (300, 23));
+        assert_eq!((proved, not_built), (312, 23));
     }
 }
 

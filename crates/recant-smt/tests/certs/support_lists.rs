@@ -163,6 +163,11 @@ pub const BY_CLAIMS: &[(&str, Claim, &str)] = &[
         Claim::LiftSim,
         "17 claims: undecided as one (push)/(pop) script at rlimit 100,018,879; one check per claim at the long limit proves (rlimit 247,127,867, #607)",
     ),
+    (
+        "lifted kernels::q16::mul",
+        Claim::LiftSim,
+        "15 claims with 4-mul32 sext32 product: undecided as one (push)/(pop) script at rlimit 200,056,723; one check per claim proves within the attempt limit (#1193)",
+    ),
 ];
 
 /// Decide `c` as [`cert::prove`] does, but with the long limit when it or

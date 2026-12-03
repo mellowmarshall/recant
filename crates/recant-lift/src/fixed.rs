@@ -130,10 +130,64 @@ fn taken(head: &str, blocks: &[Blk]) -> bool {
     };
     !back
         && (has_tagged_sret(head)
+            || reads_sret(head, blocks)
             || blocks.iter().any(|b| {
                 b.1.last().is_some_and(|(_, t)| t.starts_with("br "))
                     && b.1.iter().any(|(_, t)| constant_store(t))
             }))
+}
+
+/// Does `blocks` load from an `sret([N x i8])` parameter (or a constant-offset
+/// GEP of it), as `x25519::clamp_scalar` does after `llvm.memcpy`?
+fn reads_sret(head: &str, blocks: &[Blk]) -> bool {
+    let Some(slot) = sret_param(head) else {
+        return false;
+    };
+    let mut ptrs = vec![slot];
+    let lines = blocks.iter().flat_map(|b| &b.1).map(|(_, t)| t.as_str());
+    for t in lines {
+        let Some((d, rhs)) = t.split_once(" = ") else {
+            continue;
+        };
+        let ws: Vec<&str> = rhs.split_whitespace().collect();
+        if ws.first() == Some(&"getelementptr")
+            && let (Some(base), Some(ix)) = (
+                ws.iter()
+                    .position(|w| *w == "ptr")
+                    .and_then(|i| ws.get(i + 1))
+                    .map(|b| b.trim_end_matches(',')),
+                ws.last(),
+            )
+            && ix.parse::<i64>().is_ok()
+            && ptrs.iter().any(|p| p == base)
+        {
+            ptrs.push(d.trim().to_string());
+        } else if ws.first() == Some(&"load")
+            && ws
+                .get(3)
+                .map(|p| p.trim_end_matches(','))
+                .is_some_and(|p| ptrs.iter().any(|s| s == p))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn sret_param(head: &str) -> Option<String> {
+    let at = head.find('@')?;
+    let open = at + head[at..].find('(')?;
+    let (ps, _) = group(head, open)?;
+    parts(ps).into_iter().find_map(|p| {
+        let ws: Vec<&str> = p.split_whitespace().collect();
+        (ws.first() == Some(&"ptr") && p.contains(" sret(["))
+            .then(|| {
+                ws.last()
+                    .filter(|n| n.starts_with('%'))
+                    .map(ToString::to_string)
+            })
+            .flatten()
+    })
 }
 
 /// Does `blocks` have a local `alloca [N x i8]` paired with either a
@@ -184,7 +238,16 @@ fn local_loop(blocks: &[Blk]) -> bool {
                 ts.len() == 2 && ts[1] == *lbl && ts[0] != *lbl
             })
     });
-    memset_gep || (global_gep && false_self)
+    let local_i128 = lines().any(|t| {
+        let ws: Vec<&str> = t.split_whitespace().collect();
+        ws.first() == Some(&"store")
+            && ws.get(1) == Some(&"i128")
+            && ws
+                .get(4)
+                .map(|p| p.trim_end_matches(','))
+                .is_some_and(|p| allocas.iter().chain(&geps).any(|a| a == p))
+    });
+    memset_gep || (global_gep && false_self) || local_i128
 }
 
 /// The labels terminator `t` branches to.

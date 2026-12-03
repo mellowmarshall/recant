@@ -63,8 +63,10 @@ pub enum Op {
     Sext32,
     /// `%v = mul [nuw] [nsw] i128 %a, C` (`crate::llvm_wide128_mul`).
     Mul(u128),
-    /// `%v = mul [nuw] [nsw] i128 %a, %b`, second operand `%b` (#1193).
+    /// `%v = mul [nuw] [nsw] i128 %a, %b`, second operand `%b` (`sext i32`, #1193).
     MulPair(String),
+    /// `%v = mul [nuw] [nsw] i128 %a, %b`, second operand `%b` (`zext i64`, #1201).
+    MulU64Pair(String),
     /// `%v = shl i128 %a, K` (#1017).
     Shl(u32),
     /// `%v = or i128 %a, %b`, the second operand `%b` (#1017).
@@ -185,6 +187,7 @@ fn lines(g: &Group, align: u64, target: Target) -> Vec<String> {
         }
         Op::Mul(c) => return crate::llvm_wide128_mul::lines(g, *c),
         Op::MulPair(b) => return crate::llvm_wide128_mul::lines_pair(g, b),
+        Op::MulU64Pair(b) => return crate::llvm_wide128_mul::lines_u64_pair(g, b),
         Op::Load | Op::Store | Op::And(_) => {}
     }
     let mut out = Vec::new();

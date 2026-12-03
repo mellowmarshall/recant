@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum V {
     K(u64, u32),
+    K128(u128),
     T(String, u32),
     P(usize, i64),
     Nul,
@@ -82,6 +83,7 @@ pub(crate) fn lit(x: u64, w: u32) -> String {
 pub(crate) fn spelled(v: &V) -> Result<String, String> {
     match v {
         V::K(x, w) => Ok(lit(*x, *w)),
+        V::K128(x) => Ok((*x as i128).to_string()),
         V::T(t, _) => Ok(t.clone()),
         V::U => Err(UNDEF.into()),
         _ => Err("a pointer as an operand of an integer instruction".into()),
@@ -160,6 +162,10 @@ impl Text {
         match b {
             B::K(c) => Ok(lit(u64::from(*c), 8)),
             B::Read(v, 8, _) | B::Put(v, 8, _) => Ok(v.clone()),
+            B::Read(v, 128, _) | B::Put(v, 128, _) => {
+                let _ = v;
+                Err("a byte of an `i128` value".into())
+            }
             B::Read(v, w, k) | B::Put(v, w, k) => {
                 let from = if *k == 0 {
                     v.clone()
@@ -178,16 +184,20 @@ impl Text {
 
     /// The word of width `w` that bytes `bs` (in order) make.
     pub(crate) fn word(&mut self, bs: &[B], w: u32) -> Result<V, String> {
-        let mut konst = 0u64;
+        let mut konst = 0u128;
         let mut data = Vec::new();
         for (i, b) in bs.iter().enumerate() {
             match b {
-                B::K(c) => konst |= u64::from(*c) << (8 * i),
+                B::K(c) => konst |= u128::from(*c) << (8 * i),
                 _ => data.push(i),
             }
         }
         if data.is_empty() {
-            return Ok(V::K(konst, w));
+            return Ok(if w == 128 {
+                V::K128(konst)
+            } else {
+                V::K(konst as u64, w)
+            });
         }
         let one = match &bs[0] {
             B::Read(v, x, 0) | B::Put(v, x, 0) if *x == w => Some(v.clone()),
@@ -198,6 +208,9 @@ impl Text {
             if bs.iter().enumerate().all(same) {
                 return Ok(V::T(v, w));
             }
+        }
+        if w == 128 {
+            return Err("a partial `i128` load".into());
         }
         if w == 8 {
             return Ok(V::T(self.eight(&bs[0])?, 8));
@@ -225,7 +238,7 @@ impl Text {
         let mut acc = acc.unwrap_or_default();
         if konst != 0 {
             let o = self.fresh();
-            self.put(format!("%{o} = or i{w} {acc}, {}", lit(konst, w)))?;
+            self.put(format!("%{o} = or i{w} {acc}, {}", lit(konst as u64, w)))?;
             acc = format!("%{o}");
         }
         Ok(V::T(acc, w))
@@ -241,6 +254,12 @@ impl Text {
     ) -> Result<V, String> {
         let span = within(&arrs[k], off, w / 8)?;
         if let Some(init) = &arrs[k].init {
+            if w == 128 {
+                return Err(format!(
+                    "a load of `i128` from `{}`, no local array",
+                    arrs[k].shown()
+                ));
+            }
             let mut val = 0u64;
             for (i, o) in span.enumerate() {
                 val |= u64::from(init[o as usize]) << (8 * i);
@@ -252,6 +271,20 @@ impl Text {
                 "a load of `%{}`, which is `writeonly`",
                 arrs[k].name
             ));
+        }
+        if w == 128 {
+            if !arrs[k].local {
+                return Err(format!(
+                    "a load of `i128` from `%{}`, no local array",
+                    arrs[k].name
+                ));
+            }
+            if off % 8 != 0 {
+                return Err(format!(
+                    "a misaligned `i128` access at offset {off} of `%{}`",
+                    arrs[k].name
+                ));
+            }
         }
         self.widths.entry(k).or_default().insert(w);
         let got: Vec<Option<&B>> = span.clone().map(|o| m.get(&(k, o))).collect();

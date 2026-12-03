@@ -216,6 +216,7 @@ fn rule(g: &Group) -> &'static str {
         Op::Sext32 => "sext32",
         Op::Mul(_) => "mul",
         Op::MulPair(_) => "mul_pair",
+        Op::MulU64Pair(_) => "mul_u64_pair",
         Op::Shl(_) => "shl",
         Op::Or(_) => "or",
         Op::Add(_) => "add",
@@ -231,6 +232,9 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
     }
     if matches!(g.op, Op::MulPair(_)) {
         return crate::lift_wide128_mul_pair::lemma(g);
+    }
+    if matches!(g.op, Op::MulU64Pair(_)) {
+        return crate::lift_wide128_mul_u64::lemma(g);
     }
     let mut s = Script::new();
     s.comment(&format!(
@@ -249,7 +253,7 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
         Op::Zext => crate::lift_wide128_arith::zext_lemma(&mut s, g)?,
         Op::Sext => crate::lift_wide128_arith::sext_lemma(&mut s, g)?,
         Op::Sext32 => crate::lift_wide128_arith::sext32_lemma(&mut s, g)?,
-        Op::Mul(_) | Op::MulPair(_) => unreachable!("handled above"),
+        Op::Mul(_) | Op::MulPair(_) | Op::MulU64Pair(_) => unreachable!("handled above"),
         Op::Shl(k) => crate::lift_wide128_arith::shl(&mut s, g, k)?,
         Op::Or(_) | Op::Add(_) => crate::lift_wide128_arith::pair(&mut s, g)?,
         Op::AddConst(c) => crate::lift_wide128_arith::add_const(&mut s, g, c)?,

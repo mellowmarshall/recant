@@ -21,7 +21,7 @@ use crate::smtlib::{Script, Sort, and, app, eq, extract, ite, lit, mul, mul_exac
 
 /// Pure 128-bit linear telescoping lemma proving that carry-chain equations
 /// sum the column results to the exact sum of partial product terms.
-fn col_sum_lemma(
+pub(crate) fn col_sum_lemma(
     vars: &[String],
     eqs: &[String],
     r_syms: &[String; 4],

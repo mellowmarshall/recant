@@ -167,3 +167,25 @@ pub(crate) fn mul_sext32(v: &str, a: &str, b: &str) -> Vec<String> {
     out.push(format!("  %{} = ashr i32 %{}, 31", word(v, 3), word(v, 1)));
     out
 }
+
+/// The 32-bit lines of `%v = mul [nuw] [nsw] i128 %a, %b` where `%a` and `%b`
+/// are `zext i64` values (`w2 == 0, w3 == 0`): four unsigned 32x32->64
+/// half-word products reduced across columns 0..3 with explicit unsigned
+/// carries.
+pub(crate) fn mul_zext64(v: &str, a: &str, b: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cols: [Vec<String>; 4] = Default::default();
+    for i in 0..2u32 {
+        for j in 0..2u32 {
+            let p = format!("{v}.p{i}{j}");
+            let x = word(a, i);
+            let y = word(b, j);
+            emit_mul_u32_pair(&mut out, &p, &x, &y);
+            let col = (i + j) as usize;
+            cols[col].push(format!("{p}.lo"));
+            cols[col + 1].push(format!("{p}.hi"));
+        }
+    }
+    reduce_columns(&mut out, v, a, cols);
+    out
+}

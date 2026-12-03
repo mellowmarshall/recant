@@ -10,6 +10,8 @@ use std::collections::HashMap;
 pub(crate) enum Val {
     /// A constant of its width (bits above it 0).
     Int(u64, u32),
+    /// A 128-bit constant (loaded from zero- or constant-filled local memory).
+    Int128(u128),
     /// A value of the written text: its operand text and width.
     Data(String, u32),
     /// A pointer into array `k` of the walk, at a byte offset.
@@ -77,6 +79,10 @@ pub(crate) fn operand(o: &str, w: Option<u32>, env: &Env) -> Result<Val, String>
         ("undef", Some(_)) => Ok(Val::Undef),
         ("true", Some(1)) => Ok(Val::Int(1, 1)),
         ("false", Some(1)) => Ok(Val::Int(0, 1)),
+        (_, Some(128)) => match o.parse::<i128>() {
+            Ok(k) => Ok(Val::Int128(k as u128)),
+            Err(_) => Err(format!("an operand `{o}` the walk does not read")),
+        },
         (_, Some(w)) => match o.parse::<i128>() {
             Ok(k) => Ok(Val::Int((k as u64) & mask(w), w)),
             Err(_) => Err(format!("an operand `{o}` the walk does not read")),
@@ -90,6 +96,7 @@ pub(crate) fn operand(o: &str, w: Option<u32>, env: &Env) -> Result<Val, String>
 pub(crate) fn text(v: &Val) -> Result<String, String> {
     match v {
         Val::Int(k, w) => Ok(literal(*k, *w)),
+        Val::Int128(k) => Ok((*k as i128).to_string()),
         Val::Data(t, _) => Ok(t.clone()),
         Val::Undef => Err(UNDEF.into()),
         Val::Ptr(..) | Val::Table(..) | Val::Null => {

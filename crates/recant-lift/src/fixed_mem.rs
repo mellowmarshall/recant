@@ -126,6 +126,9 @@ impl Out {
             Byte::In(v, w, k) | Byte::Part(v, w, k) => (v, *w, *k),
             Byte::Unset => return Err("a byte no store set".into()),
         };
+        if w == 128 {
+            return Err("a byte of an `i128` value".into());
+        }
         if w == 8 {
             return Ok(v.clone());
         }
@@ -148,6 +151,13 @@ impl Out {
     /// constant bytes by one `or` when any is not 0.
     pub(crate) fn value(&mut self, n: usize, bytes: &[Byte], w: u32) -> Result<Val, String> {
         if bytes.iter().all(|b| matches!(b, Byte::Const(_))) {
+            if w == 128 {
+                let k = bytes.iter().enumerate().fold(0u128, |acc, (i, b)| match b {
+                    Byte::Const(c) => acc | u128::from(*c) << (8 * i),
+                    _ => acc,
+                });
+                return Ok(Val::Int128(k));
+            }
             let k = bytes.iter().enumerate().fold(0u64, |acc, (i, b)| match b {
                 Byte::Const(c) => acc | u64::from(*c) << (8 * i),
                 _ => acc,
@@ -165,6 +175,9 @@ impl Out {
                 return Err("no value".into());
             };
             return Ok(Val::Data(v.clone(), w));
+        }
+        if w == 128 {
+            return Err("a partial `i128` load".into());
         }
         if w == 8 {
             return Ok(Val::Data(self.byte8(n, &bytes[0])?, 8));
@@ -217,6 +230,9 @@ pub(crate) fn inside(a: &Array, off: i64, len: u32) -> Result<std::ops::Range<us
 
 /// A load of width `w` at byte `off` of constant global table `(name, bytes)`.
 pub(crate) fn table_load((name, bytes): (&str, &[u8]), off: i64, w: u32) -> Result<Val, String> {
+    if w == 128 {
+        return Err(format!("a load of `i128` from `@{name}`, no local array"));
+    }
     let len = w / 8;
     let end = off
         .checked_add(i64::from(len))
@@ -279,6 +295,20 @@ pub(crate) fn load(
     if a.writeonly {
         return Err(format!("a load of `%{}`, which is `writeonly`", a.name));
     }
+    if w == 128 {
+        if !a.local {
+            return Err(format!(
+                "a load of `i128` from `%{}`, no local array",
+                a.name
+            ));
+        }
+        if off % 8 != 0 {
+            return Err(format!(
+                "a misaligned `i128` access at offset {off} of `%{}`",
+                a.name
+            ));
+        }
+    }
     a.widths.insert(w);
     let bytes: Vec<Option<Byte>> = cells[k][at.clone()].to_vec();
     if bytes.iter().all(Option::is_none) {
@@ -309,6 +339,20 @@ pub(crate) fn store(
     if a.readonly {
         return Err(format!("a store into `%{}`, which is `readonly`", a.name));
     }
+    if w == 128 {
+        if !a.local {
+            return Err(format!(
+                "a store of `i128` into `%{}`, no local array",
+                a.name
+            ));
+        }
+        if off % 8 != 0 {
+            return Err(format!(
+                "a misaligned `i128` access at offset {off} of `%{}`",
+                a.name
+            ));
+        }
+    }
     a.widths.insert(w);
     if a.writeonly {
         for o in at.start as u32..at.end as u32 {
@@ -318,10 +362,12 @@ pub(crate) fn store(
     }
     for (i, c) in cells[k][at].iter_mut().enumerate() {
         *c = Some(match v {
-            Val::Int(x, _) => Byte::Const((x >> (8 * i)) as u8),
+            Val::Int(x, _) if w <= 64 => Byte::Const((x >> (8 * i)) as u8),
+            Val::Int128(x) if w == 128 => Byte::Const((x >> (8 * i)) as u8),
             Val::Data(t, _) => Byte::Part(t.clone(), w, i as u32),
             Val::Ptr(..) | Val::Table(..) | Val::Null => return Err("a store of a pointer".into()),
             Val::Undef => return Err(crate::fixed_val::UNDEF.into()),
+            _ => return Err(format!("a store of width `i{w}` with mismatched value")),
         });
     }
     Ok(())

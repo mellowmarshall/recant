@@ -135,6 +135,7 @@ fn takes(head: &str, bs: &[Raw]) -> bool {
         }
     }
     has_tagged_sret(head)
+        || reads_sret(head, &texts)
         || bs.iter().any(|b| {
             b.1.last().is_some_and(|l| l.1.starts_with("br "))
                 && b.1.iter().any(|(_, t)| {
@@ -144,6 +145,55 @@ fn takes(head: &str, bs: &[Raw]) -> bool {
                             .is_some_and(|p| at_constant.contains(p.trim_end_matches(',')))
                 })
         })
+}
+
+/// Does `texts` load from an `sret([N x i8])` parameter (or a constant-offset
+/// GEP of it), as `x25519::clamp_scalar` does after `llvm.memcpy`?
+fn reads_sret(head: &str, texts: &[&str]) -> bool {
+    let Some(slot) = sret_param(head) else {
+        return false;
+    };
+    let mut ptrs = BTreeSet::from([slot]);
+    for &t in texts {
+        let Some((d, rhs)) = t.split_once(" = ") else {
+            continue;
+        };
+        let w: Vec<&str> = rhs.split_whitespace().collect();
+        if w.first() == Some(&"getelementptr") {
+            let base = w
+                .iter()
+                .skip_while(|x| **x != "ptr")
+                .nth(1)
+                .map(|b| b.trim_end_matches(','));
+            let literal = w.last().is_some_and(|i| i.parse::<i64>().is_ok());
+            if literal && base.is_some_and(|b| ptrs.contains(b)) {
+                ptrs.insert(d.trim().to_string());
+            }
+        } else if w.first() == Some(&"load")
+            && w.get(3)
+                .map(|p| p.trim_end_matches(','))
+                .is_some_and(|p| ptrs.contains(p))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn sret_param(head: &str) -> Option<String> {
+    let at = head.find('@')?;
+    let open = at + head[at..].find('(')?;
+    let inner = crate::llvm_ir::parens(head, open).ok()?;
+    crate::llvm_ir::split_top(inner).into_iter().find_map(|p| {
+        let w: Vec<&str> = p.split_whitespace().collect();
+        (w.first() == Some(&"ptr") && p.contains(" sret(["))
+            .then(|| {
+                w.last()
+                    .filter(|x| x.starts_with('%'))
+                    .map(|x| (*x).to_string())
+            })
+            .flatten()
+    })
 }
 
 /// Does `bs` have a local `alloca [N x i8]` paired with either an
@@ -197,7 +247,15 @@ fn local_loop(bs: &[Raw], texts: &[&str]) -> bool {
                 ls.len() == 2 && ls[1] == lbl.as_str() && ls[0] != lbl.as_str()
             })
     });
-    memset_gep || (global_gep && false_self)
+    let local_i128 = texts.iter().any(|t| {
+        let w: Vec<&str> = t.split_whitespace().collect();
+        w.first() == Some(&"store")
+            && w.get(1) == Some(&"i128")
+            && w.get(4)
+                .map(|p| p.trim_end_matches(','))
+                .is_some_and(|p| allocas.contains(p) || geps.contains(p))
+    });
+    memset_gep || (global_gep && false_self) || local_i128
 }
 
 /// Each block's immediate post-dominator, by sets over the blocks that

@@ -1,0 +1,325 @@
+//! Manual page generator (`recant man [TOOL] [--out DIR]`) producing roff
+//! `man(7)` pages for `recant`, `recant-emu`, `recant-fmt`, and `recant-lsp`.
+
+use crate::args_flags::{COMMANDS, flag_summary};
+use crate::exit::{EXITS, Exit};
+use crate::stages;
+use std::fs;
+use std::path::Path;
+
+/// Usage text for `recant man` in `recant --help`.
+pub const USAGE: &str = "  recant man [recant|recant-emu|recant-fmt|recant-lsp] [--out DIR]\n";
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Supported Recant CLI tools with generated section 1 man pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    /// Main compiler and analysis driver (`recant`).
+    Recant,
+    /// PISA-T reversible assembly emulator (`recant-emu`).
+    Emu,
+    /// Canonical `.rc` source formatter (`recant-fmt`).
+    Fmt,
+    /// Language Server Protocol daemon (`recant-lsp`).
+    Lsp,
+}
+
+impl Tool {
+    /// Every supported tool in output order.
+    pub const ALL: [Tool; 4] = [Tool::Recant, Tool::Emu, Tool::Fmt, Tool::Lsp];
+
+    /// Binary name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Tool::Recant => "recant",
+            Tool::Emu => "recant-emu",
+            Tool::Fmt => "recant-fmt",
+            Tool::Lsp => "recant-lsp",
+        }
+    }
+
+    /// Output man page filename (`<tool>.1`).
+    pub const fn file_name(self) -> &'static str {
+        match self {
+            Tool::Recant => "recant.1",
+            Tool::Emu => "recant-emu.1",
+            Tool::Fmt => "recant-fmt.1",
+            Tool::Lsp => "recant-lsp.1",
+        }
+    }
+
+    fn parse_name(name: &str) -> Option<Self> {
+        match name {
+            "recant" => Some(Tool::Recant),
+            "recant-emu" => Some(Tool::Emu),
+            "recant-fmt" => Some(Tool::Fmt),
+            "recant-lsp" => Some(Tool::Lsp),
+            _ => None,
+        }
+    }
+}
+
+/// Parsed `recant man` command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManCmd {
+    /// Specific tool to render; `None` defaults to `recant` on stdout or all four with `--out`.
+    pub tool: Option<Tool>,
+    /// Output directory; `None` prints one page to stdout.
+    pub out: Option<String>,
+}
+
+/// Parse arguments after `recant man`.
+pub fn parse(rest: &[String]) -> Result<ManCmd, String> {
+    let mut tool = None;
+    let mut out = None;
+    let mut it = rest.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--out" => {
+                if out.is_some() {
+                    return Err("`--out` is given twice".into());
+                }
+                let dir = it
+                    .next()
+                    .filter(|d| !d.is_empty())
+                    .ok_or("`--out` needs a directory")?;
+                out = Some(dir.clone());
+            }
+            a if a.starts_with('-') => return Err(format!("`man` takes no flag `{a}`")),
+            a => {
+                if tool.is_some() {
+                    return Err(format!("`man` takes at most one tool, not `{a}`"));
+                }
+                tool = Some(Tool::parse_name(a).ok_or_else(|| {
+                    format!("unknown tool `{a}`: recant, recant-emu, recant-fmt or recant-lsp")
+                })?);
+            }
+        }
+    }
+    Ok(ManCmd { tool, out })
+}
+
+/// Execute `recant man`.
+pub fn command(c: &ManCmd) -> Result<Exit, Exit> {
+    match &c.out {
+        None => {
+            let page = render(c.tool.unwrap_or(Tool::Recant));
+            stages::say(&page)?;
+        }
+        Some(dir) => {
+            let root = Path::new(dir);
+            fs::create_dir_all(root).map_err(|e| stages::fail(Exit::Io, format!("{dir}: {e}")))?;
+            let tools: &[Tool] = match c.tool {
+                Some(ref t) => std::slice::from_ref(t),
+                None => &Tool::ALL,
+            };
+            for &t in tools {
+                let path = root.join(t.file_name());
+                fs::write(&path, render(t))
+                    .map_err(|e| stages::fail(Exit::Io, format!("{}: {e}", path.display())))?;
+            }
+        }
+    }
+    Ok(Exit::Ok)
+}
+
+/// Render a valid roff (`man(7)`) page for `tool`.
+pub fn render(tool: Tool) -> String {
+    match tool {
+        Tool::Recant => render_recant(),
+        Tool::Emu => render_emu(),
+        Tool::Fmt => render_fmt(),
+        Tool::Lsp => render_lsp(),
+    }
+}
+
+fn escape_roff(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for (i, line) in s.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        if line.starts_with('.') || line.starts_with('\'') {
+            out.push_str("\\&");
+        }
+        for ch in line.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '-' => out.push_str("\\-"),
+                _ => out.push(ch),
+            }
+        }
+    }
+    out
+}
+
+fn header(tool: Tool, tagline: &str) -> String {
+    let upper = tool.name().to_ascii_uppercase();
+    format!(
+        ".TH \"{upper}\" \"1\" \"\" \"recant {VERSION}\" \"Recant Manual\"\n\
+         .SH NAME\n\
+         {} \\- {}\n",
+        escape_roff(tool.name()),
+        escape_roff(tagline)
+    )
+}
+
+fn render_recant() -> String {
+    let mut out = header(
+        Tool::Recant,
+        "reversible compiler driver, verifier, and thermodynamic analyzer",
+    );
+    out += ".SH SYNOPSIS\n\
+            .B recant\n\
+            .I COMMAND\n\
+            .RI [ OPTIONS ]\n\
+            .RI [ FILE ...]\n\
+            .br\n\
+            .B recant\n\
+            .B \\-\\-help\n\
+            .SH DESCRIPTION\n\
+            .B recant\n\
+            parses, checks, proves, compiles, executes, profiles, and analyzes Recant\n\
+            (.rc) reversible programs against the Recant laws L1\\-L12 and the PISA\\-T\n\
+            reversible architecture.\n\
+            .SH COMMANDS\n";
+    for spec in COMMANDS {
+        out += &format!(
+            ".TP\n.B {}\n{}\n",
+            escape_roff(spec.name),
+            escape_roff(spec.summary)
+        );
+    }
+    out += ".SH OPTIONS\n\
+            .TP\n\
+            .BR \\-h \", \" \\-\\-help\n\
+            Print command usage and exit status codes.\n";
+    let mut seen: Vec<&str> = Vec::new();
+    for spec in COMMANDS {
+        for raw in spec.flags {
+            let (flag, takes_val) = match raw.strip_suffix('=') {
+                Some(f) => (f, true),
+                None => (*raw, false),
+            };
+            if seen.contains(&flag) {
+                continue;
+            }
+            seen.push(flag);
+            let label = if takes_val {
+                format!(".BI {} \" VALUE\"", escape_roff(flag))
+            } else {
+                format!(".B {}", escape_roff(flag))
+            };
+            out += &format!(".TP\n{label}\n{}\n", escape_roff(flag_summary(flag)));
+        }
+    }
+    out += ".SH EXIT STATUS\n";
+    for (exit, desc) in EXITS {
+        out += &format!(".TP\n.B {}\n{}\n", exit as u8, escape_roff(desc));
+    }
+    out += ".SH SEE ALSO\n\
+            .BR recant\\-emu (1),\n\
+            .BR recant\\-fmt (1),\n\
+            .BR recant\\-lsp (1)\n";
+    out
+}
+
+fn render_emu() -> String {
+    let mut out = header(
+        Tool::Emu,
+        "assemble, execute, check, and debug PISA-T assembly programs",
+    );
+    out += ".SH SYNOPSIS\n\
+            .B recant\\-emu\n\
+            .RB [ \\-\\-trace ]\n\
+            .RB [ \\-\\-backward ]\n\
+            .RB [ \\-\\-steps\n\
+            .IR N ]\n\
+            .RB [ \\-\\-check \" | \" \\-\\-disasm ]\n\
+            .I FILE.s\n\
+            .br\n\
+            .B recant\\-emu\n\
+            .B \\-\\-debug\n\
+            .RB [ \\-\\-script\n\
+            .IR FILE ]\n\
+            .RB [ \\-\\-steps\n\
+            .IR N ]\n\
+            .I FILE.s\n\
+            .SH DESCRIPTION\n\
+            .B recant\\-emu\n\
+            assembles PISA\\-T reversible assembly files and executes them forward or\n\
+            backward, verifies .expect directives, disassembles encoded words, or runs\n\
+            an interactive reversible debugger.\n\
+            .SH OPTIONS\n\
+            .TP\n.B \\-\\-trace\nPrint one execution line per step.\n\
+            .TP\n.B \\-\\-backward\nStart execution in the backward direction (overrides .dir).\n\
+            .TP\n.BI \\-\\-steps \" N\"\nStop after at most N steps (default 100000).\n\
+            .TP\n.B \\-\\-check\nRun forward, back\\-run, and verify .expect directives.\n\
+            .TP\n.B \\-\\-disasm\nPrint the assembled program and exit.\n\
+            .TP\n.B \\-\\-debug\nRead reversible debugger commands from standard input.\n\
+            .TP\n.BI \\-\\-script \" FILE\"\nRead debugger commands from FILE (implies \\-\\-debug).\n\
+            .TP\n.BR \\-h \", \" \\-\\-help\nShow usage summary and exit.\n\
+            .SH EXIT STATUS\n\
+            .TP\n.B 0\nExecution, disassembly, debug session, or check succeeded.\n\
+            .TP\n.B 1\nUsage error, assembly failure, IO error, or failed .expect check.\n\
+            .SH SEE ALSO\n\
+            .BR recant (1),\n\
+            .BR recant\\-fmt (1),\n\
+            .BR recant\\-lsp (1)\n";
+    out
+}
+
+fn render_fmt() -> String {
+    let mut out = header(
+        Tool::Fmt,
+        "canonical source formatter for Recant (.rc) files",
+    );
+    out += ".SH SYNOPSIS\n\
+            .B recant\\-fmt\n\
+            .RB [ \\-\\-check ]\n\
+            .RB [ \\-\\-stdout ]\n\
+            .RI [ PATH ...]\n\
+            .SH DESCRIPTION\n\
+            .B recant\\-fmt\n\
+            formats Recant (.rc) source files in place, checks formatting in CI, or\n\
+            writes formatted output to standard output. Passing \\- reads source from\n\
+            standard input. Omitting PATH formats .rc files under the current directory.\n\
+            .SH OPTIONS\n\
+            .TP\n.B \\-\\-check\nVerify formatting without modifying files; print unformatted paths to stderr.\n\
+            .TP\n.B \\-\\-stdout\nWrite formatted source to standard output instead of rewriting files.\n\
+            .TP\n.B \\-\\-\nTreat all following arguments as paths.\n\
+            .TP\n.BR \\-h \", \" \\-\\-help\nShow usage summary and exit.\n\
+            .SH EXIT STATUS\n\
+            .TP\n.B 0\nAll inputs were formatted or already conformant.\n\
+            .TP\n.B 1\nAt least one input requires formatting under \\-\\-check.\n\
+            .TP\n.B 2\nUsage error, IO failure, or syntax diagnostic in an input file.\n\
+            .SH SEE ALSO\n\
+            .BR recant (1),\n\
+            .BR recant\\-emu (1),\n\
+            .BR recant\\-lsp (1)\n";
+    out
+}
+
+fn render_lsp() -> String {
+    let mut out = header(Tool::Lsp, "Language Server Protocol server for Recant");
+    out += ".SH SYNOPSIS\n\
+            .B recant\\-lsp\n\
+            .SH DESCRIPTION\n\
+            .B recant\\-lsp\n\
+            serves Recant language intelligence over standard input and standard output\n\
+            using JSON\\-RPC Language Server Protocol framing, providing live syntax,\n\
+            well\\-formedness, secrecy, charge, and energy diagnostics, hover details,\n\
+            and workspace navigation.\n\
+            .SH OPTIONS\n\
+            .B recant\\-lsp\n\
+            takes no command\\-line options; all configuration is exchanged over LSP stdio.\n\
+            .SH EXIT STATUS\n\
+            .TP\n.B 0\nClean LSP shutdown and exit notification received.\n\
+            .TP\n.B 1\nProtocol framing error, IO failure, or unexpected exit before shutdown.\n\
+            .SH SEE ALSO\n\
+            .BR recant (1),\n\
+            .BR recant\\-emu (1),\n\
+            .BR recant\\-fmt (1)\n";
+    out
+}

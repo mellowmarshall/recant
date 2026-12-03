@@ -1,17 +1,114 @@
+//! Shared CLI subcommand and flag registry for parsing, completions, and man pages.
+
 use crate::{args_harness, args_lint, args_onnx, args_test};
 
-pub(crate) fn flags(cmd: &str) -> &'static [&'static str] {
-    match cmd {
-        "check" => &["--json", "--prove", "--explain", "--budgets=", "--params="],
-        "mir" => &["--opt"],
-        "build" => &["-o=", "--opt", "--msize=", "--budgets="],
-        "cost" => &["--lift=", "--json", "--budgets=", "--params="],
-        "onnx" => args_onnx::FLAGS,
-        "harness" => args_harness::FLAGS,
-        "test" => args_test::FLAGS,
-        "lint" => args_lint::FLAGS,
-        "doc" => crate::doc::FLAGS,
-        "profile" => &[
+/// Metadata for one `recant` subcommand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandSpec {
+    /// Subcommand name.
+    pub name: &'static str,
+    /// One-line description.
+    pub summary: &'static str,
+    /// Fixed positional argument choices, if any.
+    pub choices: &'static [&'static str],
+    /// Accepted flags; a trailing `=` marks a flag that takes a value.
+    pub flags: &'static [&'static str],
+}
+
+/// Every real `recant` subcommand in CLI order.
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "init",
+        summary: "Initialize a Recant project with recant.toml and src/main.rc",
+        choices: &[],
+        flags: &["--name="],
+    },
+    CommandSpec {
+        name: "check",
+        summary: "Parse and check a Recant program, optionally proving contracts or budgets",
+        choices: &[],
+        flags: &[
+            "--json",
+            "--format=",
+            "--prove",
+            "--explain",
+            "--budgets=",
+            "--params=",
+        ],
+    },
+    CommandSpec {
+        name: "test",
+        summary: "Discover and run .rc test vectors across MIR and PISA-T engines",
+        choices: &[],
+        flags: args_test::FLAGS,
+    },
+    CommandSpec {
+        name: "lint",
+        summary: "Check .rc sources for avoidable thermodynamic costs",
+        choices: &[],
+        flags: args_lint::FLAGS,
+    },
+    CommandSpec {
+        name: "doc",
+        summary: "Generate Markdown, HTML, or JSON docs for contracts, secrecy, and energy bounds",
+        choices: &[],
+        flags: crate::doc::FLAGS,
+    },
+    CommandSpec {
+        name: "harness",
+        summary: "Gate a candidate kernel on static checks, golden vectors, proofs, and budgets",
+        choices: &[],
+        flags: args_harness::FLAGS,
+    },
+    CommandSpec {
+        name: "laws",
+        summary: "List the built-in Recant laws L1 through L12",
+        choices: &[],
+        flags: &["--json"],
+    },
+    CommandSpec {
+        name: "editions",
+        summary: "List supported Recant language editions and the default edition",
+        choices: &[],
+        flags: &["--json"],
+    },
+    CommandSpec {
+        name: "doctor",
+        summary: "Verify installed Recant toolchain binaries, stdlib, pinned Z3, and optional tools",
+        choices: &[],
+        flags: &["--json"],
+    },
+    CommandSpec {
+        name: "mir",
+        summary: "Print a program's lowered R-MIR representation",
+        choices: &[],
+        flags: &["--opt"],
+    },
+    CommandSpec {
+        name: "build",
+        summary: "Compile a Recant program to PISA-T assembly",
+        choices: &[],
+        flags: &["-o=", "--opt", "--msize=", "--budgets="],
+    },
+    CommandSpec {
+        name: "run",
+        summary: "Execute main forward or backward on R-MIR or the PISA-T emulator",
+        choices: &[],
+        flags: &[
+            "--opt",
+            "--store=",
+            "--backward",
+            "--engine=",
+            "--fuel=",
+            "--budget=",
+            "--steps=",
+        ],
+    },
+    CommandSpec {
+        name: "profile",
+        summary: "Count R-MIR and PISA-T steps by class and optional energy multiplier",
+        choices: &[],
+        flags: &[
             "--lift=",
             "--store=",
             "--fuel=",
@@ -24,7 +121,12 @@ pub(crate) fn flags(cmd: &str) -> &'static [&'static str] {
             "--cmos-ops=",
             "--cmos-rv32=",
         ],
-        "analyze" => &[
+    },
+    CommandSpec {
+        name: "analyze",
+        summary: "Attribute energy cost and thermodynamic tier per procedure and source line",
+        choices: &[],
+        flags: &[
             "--lift=",
             "--opt",
             "--store=",
@@ -37,14 +139,99 @@ pub(crate) fn flags(cmd: &str) -> &'static [&'static str] {
             "--cmos-rv32=",
             "--deny-thermodynamic-loss",
         ],
-        _ => &[
-            "--opt",
-            "--store=",
-            "--backward",
-            "--engine=",
-            "--fuel=",
-            "--budget=",
-            "--steps=",
-        ],
+    },
+    CommandSpec {
+        name: "diff",
+        summary: "Compare instructions, energy, cost bounds, and proofs across two files or git revisions",
+        choices: &[],
+        flags: &["--json", "--markdown", "--params=", "--prove"],
+    },
+    CommandSpec {
+        name: "cost",
+        summary: "Infer static worst-case event counts and check entry-point budgets",
+        choices: &[],
+        flags: &["--lift=", "--json", "--budgets=", "--params="],
+    },
+    CommandSpec {
+        name: "onnx",
+        summary: "Import and verify a QDQ-quantized ONNX model as reversible R-MIR",
+        choices: &[],
+        flags: args_onnx::FLAGS,
+    },
+    CommandSpec {
+        name: "fuzz",
+        summary: "Fuzz a Recant kernel for contract, reversibility, and dual-engine bugs with shrinking",
+        choices: &[],
+        flags: &["--iterations=", "--seed=", "--engine=", "--max-steps=", "--json"],
+    },
+    CommandSpec {
+        name: "completions",
+        summary: "Generate shell completion scripts for bash, zsh, or fish",
+        choices: &["bash", "zsh", "fish"],
+        flags: &[],
+    },
+    CommandSpec {
+        name: "man",
+        summary: "Generate roff man(7) manual pages for Recant CLI tools",
+        choices: &["recant", "recant-emu", "recant-fmt", "recant-lsp"],
+        flags: &["--out="],
+    },
+];
+
+/// Return the accepted flags for `cmd` (trailing `=` means the flag takes a value).
+pub fn flags(cmd: &str) -> &'static [&'static str] {
+    COMMANDS
+        .iter()
+        .find(|spec| spec.name == cmd)
+        .map_or(&[], |spec| spec.flags)
+}
+
+/// Return discrete value choices for a value-taking flag on `cmd`.
+pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
+    match (cmd, flag) {
+        ("check" | "test", "--format") => &["human", "json", "sarif"],
+        ("doc", "--format") => &["md", "html", "both"],
+        ("run", "--engine") => &["mir", "emu"],
+        ("test" | "fuzz", "--engine") => &["mir", "emu", "both"],
+        _ => &[],
+    }
+}
+
+/// Return a short description for a CLI flag name (without trailing `=`).
+pub fn flag_summary(flag: &str) -> &'static str {
+    match flag {
+        "--name" => "Override project package name",
+        "--markdown" => "Emit a Markdown diff table",
+        "--iterations" => "Number of fuzz iterations to execute",
+        "--seed" => "Deterministic PRNG seed for fuzzing",
+        "--max-steps" => "Maximum forward or backward execution steps",
+        "--json" => "Emit machine-readable JSON output",
+        "--format" => "Select output format (human, json, sarif)",
+        "--prove" => "Prove procedure contracts with Z3",
+        "--explain" => "Show counterexamples for refuted contracts",
+        "--budgets" => "Check entry points against a budget file",
+        "--params" => "Select energy calibration parameter file",
+        "--engine" => "Select execution engine",
+        "--filter" => "Select paths containing a substring",
+        "--fix" => "Apply verified thermodynamic lint rewrites",
+        "--vectors" => "Path to golden vector file",
+        "--opt" => "Optimize R-MIR before lowering or execution",
+        "-o" => "Write compiled PISA-T assembly to a file",
+        "--msize" => "Data memory size in 32-bit words",
+        "--store" => "Initial store words (comma-separated)",
+        "--backward" => "Run the inverse program backward",
+        "--fuel" => "R-MIR interpreter call fuel limit",
+        "--budget" => "R-MIR interpreter loop iteration budget",
+        "--steps" => "PISA-T emulator step limit",
+        "--lift" => "Lift named function from an LLVM IR file",
+        "--energy" => "Report energy figure against CMOS",
+        "--cmos-ops" => "Reference CMOS operation count",
+        "--cmos-rv32" => "Measure CMOS ops on RV32IM from crate root",
+        "--deny-thermodynamic-loss" => "Refuse Tier B procedures with R-NRG-004",
+        "--emit-rc" => "Write emitted reversible .rc source to path",
+        "--verify-ort" => "Verify model outputs against ONNX Runtime TSV",
+        "--row" => "Select ONNX Runtime TSV row index",
+        "--out" => "Write generated man pages to directory",
+        _ => "Command option",
     }
 }

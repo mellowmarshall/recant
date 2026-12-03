@@ -7,8 +7,11 @@ use crate::args_harness::{self, HarnessCmd, USAGE as HARNESS_USAGE};
 use crate::args_lint::{self, LintCmd, USAGE as LINT_USAGE};
 use crate::args_onnx::{self, OnnxCmd};
 use crate::args_test::{self, TestCmd, USAGE as TEST_USAGE};
+use crate::completions::{self, CompletionsCmd, USAGE as COMPLETIONS_USAGE};
 use crate::diff;
 use crate::doc::{self, USAGE as DOC_USAGE};
+use crate::man::{self, ManCmd, USAGE as MAN_USAGE};
+use crate::sarif::OutputFormat;
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::DEFAULT_PATH;
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
@@ -32,7 +35,7 @@ pub fn usage() -> String {
     format!(
         "usage:
   recant init [DIR] [--name NAME]
-  recant check FILE.rc [--json] [--prove [--explain]] [--budgets FILE] [--params PARAMS]
+  recant check FILE.rc [--json | --format sarif] [--prove [--explain]] [--budgets FILE] [--params PARAMS]
 {TEST_USAGE}{LINT_USAGE}{DOC_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
                  [--prove] [--json]
   recant laws [--json]
@@ -52,7 +55,7 @@ pub fn usage() -> String {
   recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--json]
-  recant --help
+{COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
 
   After `--` every argument is a file; `-` is a file named `-`.
   init       write recant.toml and src/main.rc in DIR (default .)
@@ -276,6 +279,10 @@ pub enum Cmd {
     Test(TestCmd),
     /// `doc [PATH...] ...` (`crate::doc`).
     Doc(doc::Args),
+    /// `completions SHELL` (`crate::completions`).
+    Completions(CompletionsCmd),
+    /// `man [TOOL] [--out DIR]` (`crate::man`).
+    Man(ManCmd),
 }
 
 /// `check FILE ...` (`crate::check_gate`).
@@ -283,8 +290,8 @@ pub enum Cmd {
 pub struct CheckCmd {
     /// The file.
     pub file: String,
-    /// As JSON on stdout.
-    pub json: bool,
+    /// Output format (`human`, `json`, or `sarif`).
+    pub format: OutputFormat,
     /// Prove the contracts (`crate::check_prove`).
     pub prove: bool,
     #[doc = "Explain refuted contracts."]
@@ -352,6 +359,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "laws" => return listing(cmd, rest).map(|json| Some(Cmd::Laws { json })),
         "editions" => return listing(cmd, rest).map(|json| Some(Cmd::Editions { json })),
         "doctor" => return doctor::parse(rest).map(|args| args.map(Cmd::Doctor)),
+        "completions" => return completions::parse(rest).map(|c| Some(Cmd::Completions(c))),
+        "man" => return man::parse(rest).map(|c| Some(Cmd::Man(c))),
         "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" | "harness"
         | "test" | "lint" | "doc" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
@@ -414,7 +423,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     Ok(Some(match cmd {
         "check" => Cmd::Check(CheckCmd {
             file,
-            json: get("--json").is_some(),
+            format: OutputFormat::parse(get("--json").is_some(), val("--format"))?,
             prove: get("--prove").is_some(),
             explain: get("--explain").is_some(),
             budgets: val("--budgets").map(String::from),

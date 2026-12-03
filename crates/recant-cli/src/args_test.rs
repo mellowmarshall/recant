@@ -1,5 +1,7 @@
 #![doc = "Arguments of the project-wide .rc test runner."]
 
+use crate::sarif::OutputFormat;
+
 pub(crate) const FLAGS: &[&str] = &[
     "--engine=",
     "--filter=",
@@ -7,10 +9,11 @@ pub(crate) const FLAGS: &[&str] = &[
     "--budgets=",
     "--params=",
     "--json",
+    "--format=",
 ];
 pub(crate) const USAGE: &str =
     "  recant test [PATH...] [--engine mir|emu|both] [--prove] [--budgets FILE] [--params PARAMS]
-                       [--filter SUBSTR] [--json]
+                       [--filter SUBSTR] [--json | --format sarif]
              Check .rc files recursively (default recant.toml test roots or .).
              --filter selects paths containing SUBSTR.
              Verify each run line forward. From a final store, run backward to the start store
@@ -18,6 +21,7 @@ pub(crate) const USAGE: &str =
              and compare the emulator with a MIR run that has enough fuel to finish.
              --prove checks contracts with Z3. --budgets checks the named entry points.
              --json prints the suite verdict, counts and per-file results.
+             --format sarif prints SARIF 2.1.0 diagnostics.
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +50,7 @@ pub struct TestCmd {
     pub(crate) prove: bool,
     pub(crate) budgets: Option<String>,
     pub(crate) params: Option<String>,
-    pub(crate) json: bool,
+    pub(crate) format: OutputFormat,
 }
 
 pub(crate) fn test<'a>(
@@ -67,6 +71,6 @@ pub(crate) fn test<'a>(
         prove: get("--prove").is_some(),
         budgets: val("--budgets").map(String::from),
         params: val("--params").map(String::from),
-        json: get("--json").is_some(),
+        format: OutputFormat::parse(get("--json").is_some(), val("--format"))?,
     })
 }

@@ -233,31 +233,39 @@ impl Op {
     /// The registers the operation reads (every write target is also
     /// read: all updates are in place).
     pub fn reads(self) -> Vec<Reg> {
+        self.read_regs().into_iter().flatten().collect()
+    }
+
+    pub(crate) fn read_regs(self) -> [Option<Reg>; 3] {
         match self {
-            Op::Nop => vec![],
-            Op::Add { d, s } | Op::Sub { d, s } | Op::Xor { d, s } => vec![d, s],
-            Op::Neg { d } | Op::Rotl { d, .. } | Op::Rotr { d, .. } => vec![d],
+            Op::Nop => [None, None, None],
+            Op::Add { d, s } | Op::Sub { d, s } | Op::Xor { d, s } => [Some(d), Some(s), None],
+            Op::Neg { d } | Op::Rotl { d, .. } | Op::Rotr { d, .. } => [Some(d), None, None],
             Op::Andx { d, a, b }
             | Op::Orx { d, a, b }
             | Op::Mac { d, a, b }
             | Op::Msub { d, a, b }
             | Op::Mulhx { d, a, b }
-            | Op::Sltux { d, a, b } => vec![d, a, b],
-            Op::Sllx { d, a, .. } | Op::Srlx { d, a, .. } => vec![d, a],
-            Op::Swap { a, b } => vec![a, b],
-            Op::Cswap { c, a, b } => vec![c, a, b],
-            Op::Send { s, .. } | Op::Unsend { s, .. } => vec![s],
-            Op::Recv { d, .. } | Op::Unrecv { d, .. } => vec![d],
+            | Op::Sltux { d, a, b } => [Some(d), Some(a), Some(b)],
+            Op::Sllx { d, a, .. } | Op::Srlx { d, a, .. } => [Some(d), Some(a), None],
+            Op::Swap { a, b } => [Some(a), Some(b), None],
+            Op::Cswap { c, a, b } => [Some(c), Some(a), Some(b)],
+            Op::Send { s, .. } | Op::Unsend { s, .. } => [Some(s), None, None],
+            Op::Recv { d, .. } | Op::Unrecv { d, .. } => [Some(d), None, None],
         }
     }
 
     /// The registers the operation may change.
     pub fn writes(self) -> Vec<Reg> {
+        self.write_regs().into_iter().flatten().collect()
+    }
+
+    pub(crate) fn write_regs(self) -> [Option<Reg>; 2] {
         match self {
-            Op::Nop => vec![],
-            Op::Swap { a, b } | Op::Cswap { a, b, .. } => vec![a, b],
-            Op::Send { s, .. } | Op::Unsend { s, .. } => vec![s],
-            other => vec![other.reads()[0]],
+            Op::Nop => [None, None],
+            Op::Swap { a, b } | Op::Cswap { a, b, .. } => [Some(a), Some(b)],
+            Op::Send { s, .. } | Op::Unsend { s, .. } => [Some(s), None],
+            other => [other.read_regs()[0], None],
         }
     }
 

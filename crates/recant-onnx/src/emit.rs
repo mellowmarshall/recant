@@ -190,13 +190,13 @@ fn names(net: &Net, l: usize) -> (Vec<String>, Vec<String>) {
 /// The store layout of `net`.
 pub fn layout(net: &Net) -> Layout {
     let last = net.stages.len() - 1;
-    let mut vars = names(net, 0).0;
+    let mut vars = value(net, 0);
     let input = 0..vars.len();
     for l in 0..last {
-        vars.extend(names(net, l).1);
+        vars.extend(value(net, l + 1));
     }
     let hidden = input.end..vars.len();
-    vars.extend(names(net, last).1);
+    vars.extend(value(net, last + 1));
     let output = hidden.end..vars.len();
     vars.extend(["acc".to_string(), "t".to_string()]);
     let scratch = output.end..vars.len();

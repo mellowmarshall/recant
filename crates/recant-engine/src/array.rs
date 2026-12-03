@@ -9,7 +9,7 @@
 //! else [`FaultKind::Conflict`]), so their order does not matter and the
 //! backward cycle applies the inverses of the same operations.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use crate::alu::{self, Regs};
 use crate::config::{Config, ConfigError};
@@ -90,7 +90,9 @@ pub struct Array {
     /// Per forward cycle, the timing entries it overwrote, so a backward
     /// cycle restores the bookkeeping too: (PE, register or `NREGS` +
     /// latch direction, old tick).
-    ready_log: Vec<Vec<(usize, usize, u64)>>,
+    ready_log: Vec<(usize, usize, u64)>,
+    ready_marks: Vec<usize>,
+    used: Vec<[bool; 4]>,
     counters: Counters,
 }
 
@@ -116,6 +118,8 @@ impl Array {
             reg_ready: vec![[0; NREGS]; n],
             latch_ready: vec![[0; 4]; n],
             ready_log: Vec::new(),
+            ready_marks: Vec::new(),
+            used: vec![[false; 4]; n],
             counters: Counters {
                 forward: Activity::new(n),
                 backward: Activity::new(n),
@@ -187,18 +191,13 @@ impl Array {
 
     /// Check `op` of `pe` against the state; `now` is the cycle's first
     /// tick, or `None` for a backward cycle (no timing check).
-    fn check(
-        &self,
-        pe: usize,
-        op: Op,
-        now: Option<u64>,
-        used: &mut BTreeSet<Site>,
-    ) -> Result<(), FaultKind> {
+    fn check(&mut self, pe: usize, op: Op, now: Option<u64>) -> Result<(), FaultKind> {
         let regs = &self.state.regs[pe];
         if let Some(now) = now
             && op
-                .reads()
-                .iter()
+                .read_regs()
+                .into_iter()
+                .flatten()
                 .any(|r| self.reg_ready[pe][r.index()] > now)
         {
             return Err(FaultKind::Hazard);
@@ -208,7 +207,9 @@ impl Array {
             Op::Recv { dir, .. } | Op::Unrecv { dir, .. } => self.site_in(pe, dir),
             _ => return Ok(()),
         };
-        if matches!(site, Site::Latch(..)) && !used.insert(site) {
+        if let Site::Latch(p, d) = site
+            && std::mem::replace(&mut self.used[p][d.bits() as usize], true)
+        {
             return Err(FaultKind::Conflict);
         }
         let zero = |r: Reg| {
@@ -294,7 +295,7 @@ impl Array {
             }
             local => {
                 alu::apply(local, &mut self.state.regs[pe]);
-                for r in local.writes() {
+                for r in local.write_regs().into_iter().flatten() {
                     self.reg_ready[pe][r.index()] = now + lat;
                 }
             }
@@ -304,19 +305,22 @@ impl Array {
     /// Run one forward cycle. `Ok(false)` if the configuration is done.
     pub fn step(&mut self) -> Result<bool, Fault> {
         let cycle = self.state.cycle;
-        let Some(slot) = self.cfg.slot_at(cycle).map(<[Op]>::to_vec) else {
+        let Some(len) = self.cfg.slot_at(cycle).map(<[Op]>::len) else {
             return Ok(false);
         };
         let now = tick(cycle);
-        let mut used = BTreeSet::new();
-        for (pe, &op) in slot.iter().enumerate() {
-            self.check(pe, op, Some(now), &mut used)
+        self.used.fill([false; 4]);
+        for pe in 0..len {
+            let op = self.cfg.slot_at(cycle).unwrap()[pe];
+            self.check(pe, op, Some(now))
                 .map_err(|kind| Fault { cycle, pe, kind })?;
         }
-        let mut log = Vec::new();
-        for (pe, &op) in slot.iter().enumerate() {
-            for r in op.writes() {
-                log.push((pe, r.index(), self.reg_ready[pe][r.index()]));
+        self.ready_marks.push(self.ready_log.len());
+        for pe in 0..len {
+            let op = self.cfg.slot_at(cycle).unwrap()[pe];
+            for r in op.write_regs().into_iter().flatten() {
+                self.ready_log
+                    .push((pe, r.index(), self.reg_ready[pe][r.index()]));
             }
             let site = match op {
                 Op::Send { dir, .. } | Op::Unsend { dir, .. } => Some(self.site_out(pe, dir)),
@@ -325,12 +329,11 @@ impl Array {
             };
             if let Some(Site::Latch(p, d)) = site {
                 let l = d.bits() as usize;
-                log.push((p, NREGS + l, self.latch_ready[p][l]));
+                self.ready_log.push((p, NREGS + l, self.latch_ready[p][l]));
             }
             self.apply(pe, op, now);
             self.counters.forward.count(&self.cfg.topo, pe, op);
         }
-        self.ready_log.push(log);
         self.state.cycle += 1;
         self.counters.cycles += 1;
         self.counters.forward.latch_word_cycles += self.full_latches();
@@ -343,21 +346,23 @@ impl Array {
         let Some(cycle) = self.state.cycle.checked_sub(1) else {
             return Ok(false);
         };
-        let ran = self.cfg.slot_at(cycle).expect("a cycle that ran").to_vec();
-        let slot: Vec<Op> = ran.iter().map(|op| op.inverse()).collect();
-        let mut used = BTreeSet::new();
-        for (pe, &op) in slot.iter().enumerate() {
-            self.check(pe, op, None, &mut used)
+        let len = self.cfg.slot_at(cycle).expect("a cycle that ran").len();
+        self.used.fill([false; 4]);
+        for pe in 0..len {
+            let op = self.cfg.slot_at(cycle).unwrap()[pe].inverse();
+            self.check(pe, op, None)
                 .map_err(|kind| Fault { cycle, pe, kind })?;
         }
         self.counters.backward.latch_word_cycles += self.full_latches();
-        for (pe, &op) in slot.iter().enumerate() {
+        for pe in 0..len {
+            let op = self.cfg.slot_at(cycle).unwrap()[pe].inverse();
             self.apply(pe, op, tick(cycle));
         }
-        for (pe, &op) in ran.iter().enumerate() {
+        for (pe, &op) in self.cfg.slot_at(cycle).unwrap().iter().enumerate() {
             self.counters.backward.count(&self.cfg.topo, pe, op);
         }
-        for (pe, i, t) in self.ready_log.pop().unwrap_or_default().into_iter().rev() {
+        let mark = self.ready_marks.pop().unwrap_or(self.ready_log.len());
+        for (pe, i, t) in self.ready_log.drain(mark..).rev() {
             if i < NREGS {
                 self.reg_ready[pe][i] = t;
             } else {

@@ -210,3 +210,24 @@ fn const_generics_names_avoid_lowered_record_fields() {
             .all(|p| program.vars.iter().all(|v| p.name.text != v.text))
     );
 }
+
+#[test]
+fn const_generics_reject_const_param_as_place_and_isolate_branches() {
+    for source in [
+        "edition \"2027\"\nfn bad<const N: u32>() { N += 1 }\nfn main() { cant bad::<4>() }",
+        "edition \"2027\"\nfn bad<const N: u32>(x: &mut u32) { N <=> x }\nfn main() {}",
+        "edition \"2027\"\nfn bad<const N: u32>() { park N }\nfn main() {}",
+        "edition \"2027\"\nfn take(x: &mut u32) {}\nfn bad<const N: u32>() { cant take(&mut N) }\nfn main() { cant bad::<4>() }",
+        "edition \"2027\"\nfn bad<const N: u32>(x: &mut u32) { x += N[0] }\nfn main() {}",
+        "edition \"2027\"\nfn bad<const N: u32>(x: &mut u32) ensures x == old(N) { x += 1 }\nfn main() {}",
+        "edition \"2027\"\nfn bad<const N: u32>(x: &mut u32) { x += N.len }\nfn main() {}",
+    ] {
+        let errs = parse_checked(source).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.code == Code::InvalidConst),
+            "expected InvalidConst for {source}, got {errs:?}"
+        );
+    }
+    let branches = "edition \"2027\"\ngx: u32\ngc: u32\nfn f<const N: u32>(x: &mut u32, c: &u32) {\n  if c != 0 {\n    with { let t: u32 = N } { x += t }\n  } else {\n    with { let t: u32 = N + 1 } { x += t }\n  }\n}\nfn main() { cant f::<4>(&mut gx, &gc) }";
+    parse_checked(branches).expect("sibling if/else with-let bindings should not shadow");
+}

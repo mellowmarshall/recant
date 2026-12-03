@@ -156,8 +156,14 @@ fn lexical(node: &Cst, tokens: &[Token], scope: &mut HashSet<String>) -> Result<
             format!("`{}` shadows an enclosing binding", name.text),
         ));
     }
+    let isolate_kids = matches!(node.rule, IfStatement | LoopStatement);
     for child in &node.kids {
-        lexical(child, tokens, &mut inner)?;
+        if isolate_kids {
+            let mut branch = inner.clone();
+            lexical(child, tokens, &mut branch)?;
+        } else {
+            lexical(child, tokens, &mut inner)?;
+        }
     }
     if matches!(node.rule, LetStatement | Statement | Statements) {
         *scope = inner;
@@ -206,6 +212,30 @@ fn check_bindings(node: &Cst, tokens: &[Token], names: &HashSet<String>) -> Resu
         }
     }
     for child in &node.kids {
+        if child.rule == Place
+            && let Some(id) = kids(child, Identifier).first()
+        {
+            let name = Reader::new(tokens).name(id)?;
+            if names.contains(&name.text) {
+                if node.rule != Primary {
+                    return Err(Diagnostic::new(
+                        Code::InvalidConst,
+                        name.span,
+                        format!(
+                            "const generic parameter `{}` cannot be used as a place",
+                            name.text
+                        ),
+                    ));
+                }
+                if child.kids.len() > 1 {
+                    return Err(Diagnostic::new(
+                        Code::InvalidConst,
+                        name.span,
+                        format!("const generic parameter `{}` has no fields", name.text),
+                    ));
+                }
+            }
+        }
         check_bindings(child, tokens, names)?;
     }
     Ok(())
@@ -225,7 +255,16 @@ pub(crate) fn replace(node: &mut Cst, tokens: &mut Vec<Token>, text: String, val
 }
 
 pub(crate) fn substitute(node: &mut Cst, tokens: &mut Vec<Token>, values: &HashMap<String, u32>) {
-    if matches!(node.rule, ConstWord | Place) {
+    substitute_inner(node, tokens, values, false);
+}
+
+fn substitute_inner(
+    node: &mut Cst,
+    tokens: &mut Vec<Token>,
+    values: &HashMap<String, u32>,
+    in_primary: bool,
+) {
+    if node.rule == ConstWord || (node.rule == Place && in_primary) {
         let ids = kids(node, Identifier);
         if ids.len() == 1 && node.kids.len() == 1 {
             let name = Reader::new(tokens).name(ids[0]).expect("identifier");
@@ -239,7 +278,8 @@ pub(crate) fn substitute(node: &mut Cst, tokens: &mut Vec<Token>, values: &HashM
             }
         }
     }
+    let child_in_primary = node.rule == Primary;
     for child in &mut node.kids {
-        substitute(child, tokens, values);
+        substitute_inner(child, tokens, values, child_in_primary);
     }
 }

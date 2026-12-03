@@ -99,6 +99,7 @@ fn bind(node: &Cst, tokens: &[Token], bound: &mut HashSet<String>) {
             | ArrayDeclaration
             | StructDeclaration
             | EnumDeclaration
+            | ConstParameter
             | LocalStatement
             | LetStatement
             | ForStatement

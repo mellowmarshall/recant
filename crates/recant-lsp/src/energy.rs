@@ -1,11 +1,16 @@
 use crate::symbols::contains;
 use recant_mir::cost::{self, CLASSES, Costs, ProcId, Worst};
+use recant_mir::interp::Site;
 use recant_mir::ir::Module;
 use recant_mir::lower::{Form, SourceMap};
 use recant_syntax::span::Span;
+use std::cell::RefCell;
 use std::collections::HashMap;
 
+type StatementCosts = HashMap<ProcId, Vec<(Site, Worst)>>;
+
 pub(crate) struct Energy {
+    statements: RefCell<StatementCosts>,
     module: Module,
     map: SourceMap,
     costs: Costs,
@@ -16,6 +21,7 @@ impl Energy {
     pub(crate) fn new(module: Module, map: SourceMap, origins: HashMap<String, String>) -> Self {
         let costs = cost::infer(&module);
         Self {
+            statements: RefCell::default(),
             module,
             map,
             costs,
@@ -71,17 +77,21 @@ impl Energy {
 
     pub(crate) fn statement(&self, procedure: Span, offset: usize) -> Option<String> {
         let mut spans = std::collections::BTreeMap::<Span, Vec<String>>::new();
+        let mut statements = self.statements.borrow_mut();
         for id in self
             .procedures()
             .filter(|&id| self.declaration(id) == Some(procedure))
         {
-            for (site, bound) in cost::statements(&self.module, &self.costs, id) {
-                let Some(src) = self.map.at(id, site) else {
+            let sites = statements
+                .entry(id)
+                .or_insert_with(|| cost::statements(&self.module, &self.costs, id));
+            for (site, bound) in sites.iter() {
+                let Some(src) = self.map.at(id, *site) else {
                     continue;
                 };
                 let span = src.span;
                 if src.form != Form::Proc && contains(span, offset) {
-                    let summary = self.summary(&bound);
+                    let summary = self.summary(bound);
                     let at = spans.entry(span).or_default();
                     if !at.contains(&summary) {
                         at.push(summary);

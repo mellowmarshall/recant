@@ -181,9 +181,39 @@ impl Analysis {
         name: &str,
         class: Option<Class>,
     ) -> Option<Resolved<'_>> {
-        self.visible(file, offset).find(|hit| {
-            hit.symbol.name == name && class.is_none_or(|class| hit.symbol.class == class)
-        })
+        let matches = |symbol: &&Symbol| {
+            symbol.name == name && class.is_none_or(|class| symbol.class == class)
+        };
+        if let Some(symbol) = self.indexes[file]
+            .iter()
+            .filter(|symbol| symbol.visible(offset))
+            .filter(matches)
+            .min_by_key(|symbol| {
+                symbol
+                    .scope
+                    .map_or(usize::MAX, |scope| scope.end - scope.start)
+            })
+        {
+            return Some(Resolved {
+                file,
+                symbol,
+                secret: symbol.secret,
+            });
+        }
+        for file in self.graph.reachable(file) {
+            if let Some(symbol) = self.indexes[file]
+                .iter()
+                .filter(|symbol| symbol.exported())
+                .find(matches)
+            {
+                return Some(Resolved {
+                    file,
+                    symbol,
+                    secret: symbol.secret,
+                });
+            }
+        }
+        None
     }
 
     pub(crate) fn fields(

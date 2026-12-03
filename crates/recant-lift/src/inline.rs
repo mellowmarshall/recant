@@ -231,9 +231,6 @@ impl Inliner<'_> {
                 .unwrap_or(0);
         let lines = &self.lines[at..=end];
         let why = |w: &str| Err((n, format!("the callee `@{f}`: {w}")));
-        if lines.iter().any(|l| l.trim_start().starts_with("#dbg_")) {
-            return why("a debug record");
-        }
         if crate::panic_alloca::rewrite(lines, self.noreturn, self.target).is_some() {
             return why("panic-only setup the panic pass would drop");
         }
@@ -382,8 +379,11 @@ fn splice(
     };
     let mut renamed = |m: usize, l: &str| -> Option<Line> {
         let (p, toks) = tokens(l, target)?;
+        if p == "blank" || p == "debug" {
+            return None;
+        }
         let toks: Vec<Tok> = toks.iter().map(&mut rename).collect();
-        (p != "blank").then(|| (m, crate::gate::printed("  ", &toks, p == "phi")))
+        Some((m, crate::gate::printed("  ", &toks, p == "phi")))
     };
     let j = i
         + 1

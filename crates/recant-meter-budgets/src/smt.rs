@@ -429,6 +429,19 @@ pub(super) const ENTRIES: &[Entry] = &[
         ],
     ),
     (
+        "tier2_aes128_decrypt_near_misses_and_mutants_in_both_readers",
+        &[(LiftIr, 150_000_000), (SmtIr, 150_000_000)],
+    ),
+    (
+        "tier2_aes128_decrypt_certificates_and_lifted_mutants",
+        &[
+            (Query, 130_000_000),
+            (Lift, 28_000),
+            (LiftIr, 30_000_000),
+            (SmtIr, 30_000_000),
+        ],
+    ),
+    (
         "tier2_lift_wavelet_readers_agree_on_real_workloads_ir",
         &[(LiftIr, 930_000), (SmtIr, 930_000)],
     ),

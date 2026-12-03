@@ -328,7 +328,7 @@ impl Walker<'_> {
                 _ if undef(1) || undef(2) => {
                     Err("a `select` of `undef` on a value of the text".into())
                 }
-                _ => self.write(at, d, op.result, rhs),
+                _ => self.write(at, d, op.result, rhs, true),
             };
         }
         if op.code != "call" {
@@ -336,12 +336,12 @@ impl Walker<'_> {
             for a in &op.args {
                 match self.val(a, op.width, at)? {
                     V::K(k, _) => ks.push(k),
-                    _ => return self.write(at, d, op.result, rhs),
+                    _ => return self.write(at, d, op.result, rhs, true),
                 }
             }
             return Ok(V::K(constant(op, &ks)?, op.result));
         }
-        self.write(at, d, op.result, rhs)
+        self.write(at, d, op.result, rhs, false)
     }
 
     /// `icmp eq|ne ptr a, b`: each `null` or inside its array; two
@@ -389,7 +389,7 @@ impl Walker<'_> {
         Ok(V::K(u64::from((p == q) == (op.pred == "eq")), 1))
     }
 
-    fn write(&mut self, at: &At, d: &str, w: u32, rhs: &str) -> Result<V, String> {
+    fn write(&mut self, at: &At, d: &str, w: u32, rhs: &str, pure: bool) -> Result<V, String> {
         let mut out = String::new();
         let mut from = 0;
         for (s, e, n) in crate::llvm_trip_fold::names(rhs) {
@@ -402,8 +402,24 @@ impl Walker<'_> {
             from = e;
         }
         out.push_str(&rhs[from..]);
+        let stem = pure && self.depth == 0;
+        if stem {
+            if self.seen_block != self.text.blocks.len() {
+                self.seen.clear();
+                self.seen_block = self.text.blocks.len();
+            }
+            if let Some((val, prev)) = self.seen.get(&out)
+                && *prev < self.runs
+            {
+                return Ok(val.clone());
+            }
+        }
         let name = self.name(d);
         self.text.put(format!("%{name} = {out}"))?;
-        Ok(V::T(format!("%{name}"), w))
+        let val = V::T(format!("%{name}"), w);
+        if stem {
+            self.seen.entry(out).or_insert((val.clone(), self.runs));
+        }
+        Ok(val)
     }
 }

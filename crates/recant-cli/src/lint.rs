@@ -10,7 +10,7 @@ use crate::args_lint::LintCmd;
 use crate::exit::Exit;
 use crate::stages;
 use recant_mir::ir::Module;
-use recant_mir::lower::{SourceMap, lower_mapped};
+use recant_mir::lower::{SourceMap, lower_contracted};
 use recant_mir::{park, wf};
 use recant_syntax::ast::Program;
 use recant_syntax::contracts;
@@ -73,7 +73,7 @@ impl Checked {
                 }
             }
         };
-        let (mir, map) = lower_mapped(&contracted.program).map_err(Invalid::Source)?;
+        let (mir, map) = lower_contracted(&contracted).map_err(Invalid::Source)?;
         let checked = wf::check(&mir).map_err(Invalid::Mir)?;
         let diagnostics = park::diagnostics(&checked, &map);
         if !diagnostics.is_empty() {

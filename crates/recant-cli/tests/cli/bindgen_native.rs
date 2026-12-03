@@ -102,6 +102,10 @@ pub(super) fn case(
 }
 
 pub(super) fn compile(lang: &str, bindings: &str, body: &str) {
+    compile_with_c_flags(lang, bindings, body, &[]);
+}
+
+pub(super) fn compile_with_c_flags(lang: &str, bindings: &str, body: &str, c_flags: &[&str]) {
     let binary = Temp::new("bindgen-native");
     if lang == "c" {
         let header = Temp::with("bindings.h", bindings);
@@ -115,6 +119,7 @@ pub(super) fn compile(lang: &str, bindings: &str, body: &str) {
         native(
             Command::new("cc")
                 .args(["-std=c99", "-Wall", "-Wextra", "-Werror"])
+                .args(c_flags)
                 .arg(source.path())
                 .arg("-o")
                 .arg(binary.path()),

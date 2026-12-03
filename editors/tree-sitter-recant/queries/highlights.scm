@@ -57,6 +57,8 @@
   (struct_declaration
     name: (identifier) @variable))
 
+(mutable_qualifier) @keyword.modifier
+
 ; Parameters
 (parameter
   (variable_declaration

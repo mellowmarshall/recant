@@ -1,0 +1,52 @@
+struct Pair { u32 a, u32 b }
+enum Label { Blank, Value(u32) }
+u32 g
+u32 out
+struct Pair pair
+array u32 table[2]
+enum Label label
+u64 word
+u64 wide_out
+
+procedure square(&u32 a, &u32 b, &mut u32 total)
+  total += a * b
+
+procedure through(&u32 x, &mut u32 total)
+  call square(&x, &x, &mut total);
+  total += g
+
+procedure split(&mut u32 a, &mut u32 b)
+  a += 1;
+  b ^= a
+
+procedure add(&u32 a, &mut u32 b)
+  b += a
+
+procedure compare(&struct Pair item, &u32 leaf, &mut u32 total)
+  total += item.a + leaf
+
+procedure array_diff(&array u32 a[2], &array u32 b[2], &mut u32 total)
+  total ^= a[0];
+  total ^= b[1]
+
+procedure enum_sum(&enum Label a, &enum Label b, &mut u32 total)
+  match a { Label::Blank => { skip }, Label::Value(x) => { total += x } };
+  match b { Label::Blank => { skip }, Label::Value(y) => { total += y } }
+
+procedure wide_sum(&u64 a, &u64 b, &mut u64 total)
+  total += a + b
+
+procedure main
+  call through(&g, &mut out);
+  park g;
+  wake g;
+  call split(&mut pair.a, &mut pair.b);
+  call add(&pair.a, &mut pair.b);
+  call compare(&pair, &pair.a, &mut out);
+  call array_diff(&table, &table, &mut out);
+  call enum_sum(&label, &label, &mut out);
+  call wide_sum(&word, &word, &mut wide_out);
+  uncall square(&g, &g, &mut out);
+  call square(&g, &g, &mut out)
+
+// run: [3, 5, 4, 6, 1, 7, 0xFFFFFFFF, 1, 0, 0] m [3, 12] -> [3, 34, 5, 8, 1, 7, 0xFFFFFFFF, 1, 0xFFFFFFFE, 3] m [3, 12] with fuel 64 with budget 64

@@ -193,7 +193,14 @@ fn model(base: &Module, m: &Module, proc: Option<usize>) -> Result<Vec<usize>, W
     if base.procs.len() != m.procs.len() {
         return Err(Whole::Procs);
     }
-    if !others(base, proc).eq(others(m, proc)) {
+    if !others(base, proc).eq(others(m, proc))
+        || !base
+            .procs
+            .iter()
+            .chain([&base.main])
+            .map(|p| &p.borrowed)
+            .eq(m.procs.iter().chain([&m.main]).map(|p| &p.borrowed))
+    {
         return Err(Whole::Others);
     }
     if old.blocks.len() != new.blocks.len() {

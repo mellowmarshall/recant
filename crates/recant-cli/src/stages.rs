@@ -12,7 +12,7 @@ use recant_emu::machine::Dir as EmuDir;
 use recant_emu::trace::step_pc;
 use recant_mir::interp::{State, Stop, Streams, run_seen_io};
 use recant_mir::ir::{Dir, Instr, Module};
-use recant_mir::{lower::lower_mapped, park, wf};
+use recant_mir::{lower::lower_contracted, park, wf};
 use recant_syntax::diag::Diagnostic;
 use recant_syntax::render::human_all;
 use recant_syntax::runs::Outcome;
@@ -56,10 +56,10 @@ fn diagnosed(
     flags: bool,
 ) -> Result<Result<Module, Vec<Diagnostic>>, Exit> {
     let parsed = match file {
-        Some(f) => recant_syntax::parse_file(Path::new(f), src),
-        None => recant_syntax::parse(src),
+        Some(f) => recant_syntax::contracts::parse_file(Path::new(f), src),
+        None => recant_syntax::contracts::parse(src),
     };
-    let lowered = parsed.and_then(|p| lower_mapped(&p));
+    let lowered = parsed.and_then(|p| lower_contracted(&p));
     let (m, map) = match lowered {
         Ok(x) => x,
         Err(ds) => return Ok(Err(ds)),

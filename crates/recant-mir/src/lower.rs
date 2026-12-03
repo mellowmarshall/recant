@@ -35,8 +35,10 @@ use crate::interp::Site;
 use crate::ir::{Block, Dir, Expr, FlagOp, Fork, Instr, Label, Link, Module, Proc, Region, Value};
 use recant_syntax::ast::{self, Program, Stmt, StmtKind};
 use recant_syntax::check::{MAIN, Scope, check};
-use recant_syntax::diag::Diagnostic;
+use recant_syntax::contracts::Contracted;
+use recant_syntax::diag::{Code, Diagnostic};
 use recant_syntax::span::Span;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The labels of an `if`: its arms' entries (`Lt`, `Lf`) and exits (`Lt'`,
@@ -158,12 +160,38 @@ pub fn lower(p: &Program) -> Result<Module, Vec<Diagnostic>> {
 
 /// [`lower`], with where each piece comes from (module doc).
 pub fn lower_mapped(p: &Program) -> Result<(Module, SourceMap), Vec<Diagnostic>> {
+    lower_with_borrows(p, &HashMap::new())
+}
+
+#[doc = "Lower checked source, keeping its specialized procedures' shared borrows."]
+pub fn lower_contracted(p: &Contracted) -> Result<(Module, SourceMap), Vec<Diagnostic>> {
+    lower_with_borrows(&p.program, p.borrows())
+}
+
+fn lower_with_borrows(
+    p: &Program,
+    borrows: &HashMap<String, Vec<String>>,
+) -> Result<(Module, SourceMap), Vec<Diagnostic>> {
     let scope = check(p)?;
     let n = p.vars.len();
     let mut procs = vec![None; scope.procs.len()];
     let mut main = None;
     for q in &p.procs {
-        let lowered = Builder::lower(&scope, n, &q.name, &q.body);
+        let mut lowered = Builder::lower(&scope, n, &q.name, &q.body);
+        if let Some(names) = borrows.get(&q.name.text) {
+            for name in names {
+                let Some(&slot) = scope.vars.get(name.as_str()) else {
+                    return Err(vec![Diagnostic {
+                        code: Code::Undeclared,
+                        span: q.name.span,
+                        message: format!("shared borrow refers to missing store slot {name}"),
+                        expected: Vec::new(),
+                    }]);
+                };
+                lowered.0.borrowed.push(slot);
+            }
+            lowered.0.borrowed.sort_unstable();
+        }
         match scope.procs.get(q.name.text.as_str()) {
             Some(&i) if q.name.text != MAIN => procs[i] = Some(lowered),
             _ => main = Some(lowered),
@@ -173,6 +201,7 @@ pub fn lower_mapped(p: &Program) -> Result<(Module, SourceMap), Vec<Diagnostic>>
     let (procs, maps): (Vec<Proc>, Vec<Vec<BlockSrc>>) = procs.into_iter().flatten().unzip();
     let (main, main_map) = main.unwrap_or_else(|| {
         let p = Proc {
+            borrowed: Vec::new(),
             name: MAIN.to_string(),
             blocks: Vec::new(),
         };
@@ -240,6 +269,7 @@ impl<'s, 'a> Builder<'s, 'a> {
         let tail = Link::Ends(b.env.clone());
         b.close(tail, named);
         let p = Proc {
+            borrowed: Vec::new(),
             name: name.text.clone(),
             blocks: b.blocks,
         };

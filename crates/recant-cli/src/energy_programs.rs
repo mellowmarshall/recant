@@ -18,7 +18,7 @@ use crate::energy_lock::{Entry, Lock, Under};
 use recant_mir::cost::{Costs, Joint, ProcId, Worst, infer, under};
 use recant_mir::interp::Site;
 use recant_mir::ir::Module;
-use recant_mir::lower::{SourceMap, lower_mapped};
+use recant_mir::lower::{SourceMap, lower_contracted};
 use std::path::Path;
 use std::process::Command;
 
@@ -161,10 +161,10 @@ impl Costed {
 /// refuses it.
 pub fn native(id: &str, file: &Path) -> Result<Option<Costed>, String> {
     let src = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let Ok(p) = recant_syntax::parse_file(file, &src) else {
+    let Ok(p) = recant_syntax::contracts::parse_file(file, &src) else {
         return Ok(None);
     };
-    let Ok((m, map)) = lower_mapped(&p) else {
+    let Ok((m, map)) = lower_contracted(&p) else {
         return Ok(None);
     };
     let clean = recant_mir::wf::check(&m)

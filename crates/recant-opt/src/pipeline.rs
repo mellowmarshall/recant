@@ -103,7 +103,7 @@ fn both(
 /// A module with no flag always; one with a flag when it is well formed
 /// and the park-flag check finds no fault in it.
 pub fn parks_safe(m: &Module) -> bool {
-    !m.has_io() && (!has_flags(m) || wf::check(m).is_ok_and(|c| park::check(&c).is_ok()))
+    !m.has_io() && (!tracks_charge(m) || wf::check(m).is_ok_and(|c| park::check(&c).is_ok()))
 }
 
 /// May the passes keep `after`, a rewrite of `before` (#1049)? A module
@@ -114,7 +114,7 @@ pub fn parks_safe(m: &Module) -> bool {
 /// so at every join, loop top and call too). The passes leave flag
 /// instructions and calls where they are, so these line up.
 pub fn flags_kept(before: &Module, after: &Module) -> bool {
-    if !has_flags(before) && !has_flags(after) {
+    if !tracks_charge(before) && !tracks_charge(after) {
         return true;
     }
     match (barriers(before), barriers(after)) {
@@ -141,6 +141,10 @@ fn barriers(m: &Module) -> Option<(park::Sums, Barriers)> {
         Some(out)
     });
     Some((t.sums, blocks.collect()))
+}
+
+pub(crate) fn tracks_charge(m: &Module) -> bool {
+    m.procs.iter().any(|p| !p.borrowed.is_empty()) || has_flags(m)
 }
 
 /// Does any procedure of `m` (the table or `main`) park, wake or burn?

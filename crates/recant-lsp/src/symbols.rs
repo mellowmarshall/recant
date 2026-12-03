@@ -383,8 +383,19 @@ impl Index<'_> {
                 .iter()
                 .filter(|node| node.rule == Rule::Parameter)
             {
-                if let Some(decl) = param.kids.first() {
+                if let Some(decl) =
+                    child(param, Rule::ParameterDeclaration).and_then(|node| node.kids.first())
+                {
+                    let start = self.symbols.len();
                     self.declaration(decl, Some(symbol.span), None);
+                    if let (Some(param_symbol), Some(span)) = (
+                        self.symbols.get_mut(start),
+                        self.tokens.get(param.start).map(|t| t.span),
+                    ) {
+                        param_symbol.span.start = span.start;
+                        param_symbol.signature.start = span.start;
+                        param_symbol.secret |= child(param, Rule::SecretQualifier).is_some();
+                    }
                 }
             }
         }

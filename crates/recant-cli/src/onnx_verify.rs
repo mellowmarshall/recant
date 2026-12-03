@@ -130,6 +130,7 @@ pub fn infer_alone(md: &Module) -> Option<Module> {
     let infer = md.procs.iter().find(|p| p.name == "infer")?;
     let mut alone = md.clone();
     alone.main = Proc {
+        borrowed: Vec::new(),
         name: md.main.name.clone(),
         blocks: infer.blocks.clone(),
     };

@@ -63,7 +63,14 @@ impl<'a> Layout<'a> {
             | Rule::WithStatement => self.block(node, depth),
             Rule::Attribute => self.at[node.start + 3].tight_left = true,
             Rule::ArgumentList | Rule::ParameterList | Rule::TupleVariant | Rule::TuplePattern => {
-                self.at[node.start].tight_left = true
+                self.at[node.start].tight_left = true;
+                self.children(node, depth);
+            }
+            Rule::Parameter | Rule::Argument => {
+                if let Some(prefix) = node.kids.iter().find(|k| k.rule == Rule::And) {
+                    self.at[prefix.start].prefix = true;
+                }
+                self.children(node, depth);
             }
             Rule::PrefixOperator => self.at[node.start].prefix = true,
             Rule::OldValue | Rule::DeclassifyValue | Rule::ByteLength => {

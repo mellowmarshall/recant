@@ -22,7 +22,7 @@
        ? any character except a line end ?          one character that
                                                     is no line feed and
                                                     no carriage return
-       ? keyword ?   any terminal of the syntactic productions except "edition"
+       ? keyword ?   any terminal of the syntactic productions except "edition" and "mut"
    - Two levels. The syntactic productions are those reached from
      "program" without entering "identifier", "number" or "string literal";
      they read tokens. The lexical productions are those reached from
@@ -153,7 +153,13 @@ hash = "#" ;
 
 parameter list = left parenthesis, parameter, { comma, parameter }, right parenthesis ;
 
-parameter = array declaration | enum declaration | struct declaration | variable declaration ;
+parameter = [ secret qualifier ], and, mutable qualifier, parameter declaration
+          | [ secret qualifier ], and, parameter declaration
+          | parameter declaration ;
+
+parameter declaration = array declaration | enum declaration | struct declaration | variable declaration ;
+
+mutable qualifier = "mut" ;
 
 comma = "," ;
 
@@ -312,7 +318,9 @@ call statement = "call", identifier, [ argument list ] ;
 
 uncall statement = "uncall", identifier, [ argument list ] ;
 
-argument list = left parenthesis, place, { comma, place }, right parenthesis ;
+argument list = left parenthesis, argument, { comma, argument }, right parenthesis ;
+
+argument = and, mutable qualifier, place | and, place | place ;
 
 (* from a do b [loop r] until c: core SLoop{a, b, r, c}; an omitted loop
    part is loop skip *)

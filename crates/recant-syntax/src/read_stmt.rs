@@ -28,9 +28,11 @@ impl Reader<'_> {
 
     /// A place (`x`, `a`, `s`, or nested field) passed as a `call` or `uncall` argument.
     fn arg_place(&self, n: &Cst) -> Result<Vec<Arg>, Diagnostic> {
-        let path = self.place(n)?;
+        let [place] = kids(n, Rule::Place)[..] else {
+            return Err(self.odd(n));
+        };
         let mut locals = self.locals.borrow_mut();
-        let arg = locals.arg_place(path);
+        let arg = locals.arg_place(self.place(place)?);
         use crate::params::VarKind::*;
         let ty = match arg.kind {
             Global(ty) | Param(ty) | GlobalField(ty) | ParamField(ty) | Local { ty, .. } => ty,
@@ -42,6 +44,7 @@ impl Reader<'_> {
             .map(|name| {
                 let mut arg = Arg {
                     name,
+                    borrow: crate::borrow::Borrow::read(n),
                     ..arg.clone()
                 };
                 arg.secret = locals.arg_leaves(&arg);
@@ -405,7 +408,7 @@ impl Reader<'_> {
                 let arg_lists = kids(s, Rule::ArgumentList);
                 let args = match &arg_lists[..] {
                     [] => Vec::new(),
-                    [al] => kids(al, Rule::Place)
+                    [al] => kids(al, Rule::Argument)
                         .into_iter()
                         .map(|place| self.arg_place(place))
                         .collect::<Result<Vec<_>, _>>()?

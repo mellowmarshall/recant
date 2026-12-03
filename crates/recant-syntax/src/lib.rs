@@ -32,6 +32,7 @@ mod arithmetic;
 mod arrays;
 pub mod ast;
 pub mod attrs;
+mod borrow;
 mod branch_tokens;
 mod callgraph;
 pub mod check;

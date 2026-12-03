@@ -165,6 +165,7 @@ fn segment_module(
         vars,
         procs,
         main: Proc {
+            borrowed: Vec::new(),
             name: "sched_seg".to_string(),
             blocks: vec![Arc::new(Block {
                 head: Link::Ends(inputs.to_vec()),

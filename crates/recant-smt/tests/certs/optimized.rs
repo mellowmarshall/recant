@@ -181,6 +181,7 @@ fn every_region_agrees_with_the_interpreter() {
                     vars: r.slots.iter().map(|s| p.module.vars[*s].clone()).collect(),
                     procs: Vec::new(),
                     main: Proc {
+                        borrowed: Vec::new(),
                         name: "region".to_string(),
                         blocks: vec![Arc::new(Block {
                             head: Link::Ends(r.inputs.clone()),

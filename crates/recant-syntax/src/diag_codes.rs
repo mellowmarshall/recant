@@ -420,6 +420,22 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         "the module declares an edition this compiler does not support",
         "",
     ),
+    row(
+        Code::BorrowMutation,
+        Kind::Charge,
+        9,
+        "borrow-mutation",
+        "a shared borrow is written or passed as an exclusive borrow, or an explicit argument borrow mode differs from its parameter",
+        "R-CALL, R-UNCALL",
+    ),
+    row(
+        Code::BorrowConflict,
+        Kind::Charge,
+        10,
+        "borrow-conflict",
+        "two accesses overlap in a call or uncall and at least one requires an exclusive borrow",
+        "R-CALL, R-UNCALL",
+    ),
 ];
 
 #[rustfmt::skip]
@@ -427,4 +443,4 @@ const fn row(code: Code, kind: Kind, number: u16, name: &'static str, meaning: &
     CodeInfo { code, kind, number, name, meaning, rule }
 }
 
-const _: () = assert!(TABLE.len() == Code::UnknownEdition as usize + 1);
+const _: () = assert!(TABLE.len() == Code::BorrowConflict as usize + 1);

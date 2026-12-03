@@ -31,7 +31,14 @@ use recant_syntax::grammar::Rule;
 pub fn print(m: &Module) -> String {
     let mut out = format!("vars {}\n", m.vars.join(" "));
     for p in m.procs.iter().chain([&m.main]) {
-        out += &format!("\nproc {}\n", p.name);
+        out += &format!("\nproc {}", p.name);
+        if !p.borrowed.is_empty() {
+            out += " borrows";
+            for slot in &p.borrowed {
+                out += &format!(" {slot}");
+            }
+        }
+        out.push('\n');
         for b in &p.blocks {
             block(m, b, &mut out);
         }

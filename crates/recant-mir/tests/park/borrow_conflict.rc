@@ -1,0 +1,7 @@
+u32 key
+
+procedure reader(&u32 x, &mut u32 out)
+  out ^= x
+
+procedure main
+  call reader(&key, &mut key) // R-CHG-010

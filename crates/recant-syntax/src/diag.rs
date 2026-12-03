@@ -142,6 +142,10 @@ pub enum Code {
     TooMany,
     #[doc = "An edition declaration names an unsupported edition."]
     UnknownEdition,
+    #[doc = "A write through a shared borrow, or a mismatched explicit borrow mode."]
+    BorrowMutation,
+    #[doc = "Overlapping accesses with at least one exclusive borrow."]
+    BorrowConflict,
 }
 
 /// The family of a code: the phase that reports it.

@@ -27,6 +27,7 @@ module.exports = grammar({
   conflicts: $ => [
     [$.memory_xor, $._primary],
     [$.array_xor, $._primary],
+    [$.borrow_qualifier],
   ],
 
   rules: {
@@ -158,12 +159,22 @@ module.exports = grammar({
       ')',
     ),
 
-    parameter: $ => choice(
-      $.array_declaration,
-      $.enum_declaration,
-      $.struct_declaration,
-      $.variable_declaration,
+    parameter: $ => seq(
+      optional(choice(
+        $.borrow_qualifier,
+        seq($.secret_qualifier, $.borrow_qualifier),
+      )),
+      choice(
+        $.array_declaration,
+        $.enum_declaration,
+        $.struct_declaration,
+        $.variable_declaration,
+      ),
     ),
+
+    borrow_qualifier: $ => seq('&', optional($.mutable_qualifier)),
+
+    mutable_qualifier: _ => 'mut',
 
     _contract_clause: $ => choice(
       $.requires_clause,
@@ -342,9 +353,11 @@ module.exports = grammar({
 
     argument_list: $ => seq(
       '(',
-      commaSep1($.place),
+      commaSep1(choice($.place, $.borrow_argument)),
       ')',
     ),
+
+    borrow_argument: $ => seq($.borrow_qualifier, $.place),
 
     loop_statement: $ => seq(
       'from',
@@ -423,6 +436,7 @@ module.exports = grammar({
 
     identifier: $ => choice(
       $._identifier,
+      'mut',
       'edition',
       'len',
     ),

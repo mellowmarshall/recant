@@ -346,6 +346,7 @@ mod tests {
             vars: (0..nvars).map(|i| format!("v{i}")).collect(),
             procs: Vec::new(),
             main: Proc {
+                borrowed: Vec::new(),
                 name: "main".into(),
                 blocks: vec![b0],
             },

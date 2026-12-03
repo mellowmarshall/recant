@@ -277,6 +277,7 @@ fn changed(
     };
     let calls = |b: &Arc<Block>| -> Vec<Target> {
         callees(&Proc {
+            borrowed: Vec::new(),
             name: String::new(),
             blocks: vec![Arc::clone(b)],
         })

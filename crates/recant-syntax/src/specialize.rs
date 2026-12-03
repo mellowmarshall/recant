@@ -9,6 +9,7 @@ use crate::arrays::{
     self, ArrayAccessKind, ArrayLayout, ParamKind, check_scalar_expr, check_scalar_var, expr_occurs,
 };
 use crate::ast::{Expr, ExprKind, Name, Procedure, Stmt, StmtKind};
+use crate::borrow::Borrows;
 use crate::check::MAIN;
 use crate::diag::{Code, Diagnostic};
 use crate::engine::MAX_DEPTH;
@@ -190,13 +191,21 @@ fn check_upd(
 /// core procedures, a map from each specialized name to its source
 /// procedure name, and each core procedure's loop specs
 /// ([`crate::loop_spec`]).
+#[derive(Default)]
+pub(crate) struct ExpandedProcs {
+    pub(crate) procs: Vec<Procedure>,
+    pub(crate) origins: HashMap<String, String>,
+    pub(crate) loops: Loops,
+    pub(crate) borrows: Borrows,
+}
+
 pub(crate) fn specialize_all(
     procs: &[RawProc],
     by_name: &HashMap<&str, usize>,
     layout: &ArrayLayout,
     structs: &StructLayout,
     errors: &mut Vec<Diagnostic>,
-) -> Option<(Vec<Procedure>, HashMap<String, String>, Loops)> {
+) -> Option<ExpandedProcs> {
     let mut taken: HashSet<String> = procs.iter().map(|p| p.name.text.clone()).collect();
     taken.insert(MAIN.to_string());
     let mut sp = Specializer {
@@ -208,6 +217,7 @@ pub(crate) fn specialize_all(
         cache: HashMap::new(),
         specs: Vec::new(),
         loops: Loops::new(),
+        borrows: Borrows::new(),
     };
     let empty = HashMap::new();
     let mut plain = Vec::new();
@@ -235,7 +245,12 @@ pub(crate) fn specialize_all(
     if let Some(m) = main {
         plain.push(m);
     }
-    Some((plain, origins, sp.loops))
+    Some(ExpandedProcs {
+        procs: plain,
+        origins,
+        loops: sp.loops,
+        borrows: sp.borrows,
+    })
 }
 
 /// The specializer of one program (or one contract template,
@@ -251,6 +266,7 @@ pub(crate) struct Specializer<'a> {
     pub(crate) specs: Vec<Procedure>,
     /// Each specialized procedure's loop specs, renamed as its body is.
     pub(crate) loops: Loops,
+    pub(crate) borrows: Borrows,
 }
 
 impl Specializer<'_> {
@@ -289,8 +305,20 @@ impl Specializer<'_> {
         let spec_name = self.fresh_name(&callee.name.text, &key.1);
         self.cache.insert(key.clone(), spec_name.clone());
         let mut env: HashMap<String, String> = HashMap::new();
+        let mut borrowed = Vec::new();
         for (p, a) in callee.params.iter().zip(&key.1) {
             env.insert(p.name.text.clone(), a.clone());
+            if p.borrow.shared() {
+                match p.kind {
+                    ParamKind::Scalar(_) => borrowed.push(a.clone()),
+                    ParamKind::Struct { .. } => {
+                        if let Some(inst) = self.structs.instances.get(a) {
+                            borrowed.extend(inst.ordered_slots.iter().cloned());
+                        }
+                    }
+                    ParamKind::Array { .. } => {}
+                }
+            }
             if let ParamKind::Struct { .. } = &p.kind
                 && let Some(inst) = self.structs.instances.get(a)
             {
@@ -304,6 +332,11 @@ impl Specializer<'_> {
                     env.insert(format!("{}.{rel}", p.name.text), sub_key.clone());
                 }
             }
+        }
+        if !borrowed.is_empty() {
+            borrowed.sort_unstable();
+            borrowed.dedup();
+            self.borrows.insert(spec_name.clone(), borrowed);
         }
         let body = self.rewrite_body(&callee.body, &env, errors)?;
         (self.loops).insert(spec_name.clone(), raw_loops(&callee.body, &env));

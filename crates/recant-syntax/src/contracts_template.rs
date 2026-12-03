@@ -181,6 +181,7 @@ fn template<'a>(
         cache: HashMap::new(),
         specs: Vec::new(),
         loops: Loops::new(),
+        borrows: Default::default(),
     };
     let mut errors = Vec::new();
     let body = sp.rewrite_body(&p.body, &env, &mut errors);

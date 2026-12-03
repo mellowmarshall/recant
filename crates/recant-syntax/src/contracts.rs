@@ -180,6 +180,7 @@ pub struct Contract {
 /// the `#[budget(...)]` limits ([`crate::attrs`]).
 #[derive(Debug, Default)]
 pub(crate) struct Found {
+    pub(crate) borrows: crate::borrow::Borrows,
     pub(crate) declared: usize,
     pub(crate) enum_tags: Vec<(usize, u32)>,
     pub(crate) arrays: Vec<Region>,
@@ -207,6 +208,7 @@ pub struct Contracted {
     pub budgets: Vec<ProcBudget>,
     /// Each specialized core procedure name mapped to its source procedure name.
     pub origins: HashMap<String, String>,
+    borrows: crate::borrow::Borrows,
     declared: usize,
     enum_tags: Vec<(usize, u32)>,
     arrays: Vec<Region>,
@@ -244,6 +246,7 @@ pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
         denied: found.denied,
         budgets: found.budgets,
         origins: found.origins,
+        borrows: found.borrows,
         declared: found.declared,
         enum_tags: found.enum_tags,
         arrays: found.arrays,
@@ -274,6 +277,7 @@ pub fn parse_file_with(
         denied: found.denied,
         budgets: found.budgets,
         origins: found.origins,
+        borrows: found.borrows,
         declared: found.declared,
         enum_tags: found.enum_tags,
         arrays: found.arrays,
@@ -282,6 +286,11 @@ pub fn parse_file_with(
 }
 
 impl Contracted {
+    #[doc = "The specialized procedures and the store words they borrow read-only."]
+    pub fn borrows(&self) -> &HashMap<String, Vec<String>> {
+        &self.borrows
+    }
+
     #[doc = "The store indices and variant counts of declared enum tags."]
     pub fn enum_tags(&self) -> &[(usize, u32)] {
         &self.enum_tags

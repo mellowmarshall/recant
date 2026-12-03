@@ -257,7 +257,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
         Exit::Diagnostics
     })?;
     let sub = contracted.main_subject();
-    let (module, map) = recant_mir::lower::lower_mapped(&sub.program).map_err(|ds| {
+    let (module, map) = recant_mir::lower::lower_contracted(&contracted).map_err(|ds| {
         stages::report(&a.file, &ds, &src);
         Exit::Diagnostics
     })?;

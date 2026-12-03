@@ -1,0 +1,128 @@
+==================
+Shared and exclusive borrows
+==================
+
+procedure leaf(&secret u64 x, secret &u32 s, &mut array u32 out[4])
+  skip
+
+procedure main
+  call leaf(&state, &key, &mut out);
+  uncall leaf(&state, key, &mut out)
+
+---
+
+(program
+  (procedure
+    (identifier)
+    (parameter_list
+      (parameter
+        (borrow_qualifier)
+        (variable_declaration
+          (secret_qualifier)
+          (scalar_type)
+          (identifier)))
+      (parameter
+        (secret_qualifier)
+        (borrow_qualifier)
+        (variable_declaration
+          (scalar_type)
+          (identifier)))
+      (parameter
+        (borrow_qualifier
+          (mutable_qualifier))
+        (array_declaration
+          (scalar_type)
+          (identifier)
+          (const_word
+            (number)))))
+    (statements
+      (skip_statement)))
+  (procedure
+    (identifier)
+    (statements
+      (call_statement
+        (identifier)
+        (argument_list
+          (borrow_argument
+            (borrow_qualifier)
+            (place
+              (identifier)))
+          (borrow_argument
+            (borrow_qualifier)
+            (place
+              (identifier)))
+          (borrow_argument
+            (borrow_qualifier
+              (mutable_qualifier))
+            (place
+              (identifier)))))
+      (uncall_statement
+        (identifier)
+        (argument_list
+          (borrow_argument
+            (borrow_qualifier)
+            (place
+              (identifier)))
+          (place
+            (identifier))
+          (borrow_argument
+            (borrow_qualifier
+              (mutable_qualifier))
+            (place
+              (identifier))))))))
+
+==================
+Contextual mut identifier
+==================
+
+u32 mut
+u32 out
+procedure take(&u32 x, &mut u32 y)
+  y ^= x
+procedure main
+  call take(&mut, &mut out)
+
+---
+
+(program
+  (variable_declaration
+    (scalar_type)
+    (identifier))
+  (variable_declaration
+    (scalar_type)
+    (identifier))
+  (procedure
+    (identifier)
+    (parameter_list
+      (parameter
+        (borrow_qualifier)
+        (variable_declaration
+          (scalar_type)
+          (identifier)))
+      (parameter
+        (borrow_qualifier
+          (mutable_qualifier))
+        (variable_declaration
+          (scalar_type)
+          (identifier))))
+    (statements
+      (update_statement
+        (place
+          (identifier))
+        (place
+          (identifier)))))
+  (procedure
+    (identifier)
+    (statements
+      (call_statement
+        (identifier)
+        (argument_list
+          (borrow_argument
+            (borrow_qualifier)
+            (place
+              (identifier)))
+          (borrow_argument
+            (borrow_qualifier
+              (mutable_qualifier))
+            (place
+              (identifier))))))))

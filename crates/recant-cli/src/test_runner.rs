@@ -253,8 +253,8 @@ fn test_file(
     let path = &file.path;
     let mut src = fs::read_to_string(path).map_err(|e| (e.to_string(), false))?;
     let lower = |src: &str| {
-        recant_syntax::parse_file(Path::new(path), src)
-            .and_then(|p| recant_mir::lower::lower_mapped(&p))
+        recant_syntax::contracts::parse_file(Path::new(path), src)
+            .and_then(|p| recant_mir::lower::lower_contracted(&p))
     };
     let mut module = lower(&src);
     if module.is_err() {

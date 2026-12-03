@@ -84,7 +84,7 @@ pub const LAWS: &[Law] = &[
         id: "L2",
         name: "Linear charge",
         status: Status::Enforced,
-        summary: "each word has one owner: call arguments are disjoint from each other and from the globals the callee reads, a memory word moves only by swap or XOR, and the park-flag check refuses every access to a parked word; erasure is only `burn`",
+        summary: "each word has one owner: live places may have overlapping shared read-only borrows or one exclusive borrow; a parked word must be woken in its parking mode before use, memory words move by swap or XOR, and erasure is only burn",
         enforced_by: &[BY_CHECK, BY_PARK],
         codes: &[
             Code::AliasedArgument,
@@ -97,6 +97,8 @@ pub const LAWS: &[Law] = &[
             Code::LoopFlags,
             Code::CallFlags,
             Code::EndParked,
+            Code::BorrowMutation,
+            Code::BorrowConflict,
         ],
     },
     Law {

@@ -241,6 +241,7 @@ fn bind(locals: &mut Locals, binding: Name, field: Field, path: &[Name]) -> Resu
         locals.arm_word_pairs.push([name.clone(), high]);
     }
     let arg = Arg {
+        borrow: crate::borrow::Borrow::Bare,
         name,
         source: source.clone(),
         kind,

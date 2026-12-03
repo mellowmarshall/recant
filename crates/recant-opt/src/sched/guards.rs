@@ -395,6 +395,7 @@ fn chain_module(m: &Module, p: &Proc, chain: &Chain, members: &[Block], procs: b
         vars: m.vars.clone(),
         procs: if procs { m.procs.clone() } else { Vec::new() },
         main: Proc {
+            borrowed: Vec::new(),
             name: "sched_chain".to_string(),
             blocks,
         },

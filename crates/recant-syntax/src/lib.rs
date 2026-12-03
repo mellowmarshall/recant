@@ -48,6 +48,7 @@ pub mod engine;
 pub mod tablegen;
 #[rustfmt::skip]
 pub mod grammar;
+pub mod host_layout;
 mod if_exit;
 mod imports;
 mod imports_load;

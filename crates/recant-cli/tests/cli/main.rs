@@ -11,6 +11,7 @@ mod apps_auv;
 mod apps_battery;
 mod arx256;
 mod bank;
+mod bindgen;
 mod budgets;
 mod cert_trust;
 mod chacha_reg;

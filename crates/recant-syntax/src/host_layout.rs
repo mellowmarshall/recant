@@ -1,0 +1,126 @@
+#![doc = "Source-ordered host layouts. All scalar types retain Recant's 32-bit runtime word representation."]
+
+use crate::diag::{Code, Diagnostic};
+use crate::grammar::Rule;
+use crate::read::Reader;
+use crate::read_decl::header_kids;
+use crate::structs::{self, FieldKind, TopDecl};
+use std::collections::HashSet;
+
+#[doc = "A field's host representation, before scalar types are erased."]
+#[derive(Clone, Debug)]
+pub enum Kind {
+    #[doc = "A runtime word and its source type spelling."]
+    Word(&'static str),
+    #[doc = "A fixed array's length and source element type."]
+    Array(u32, &'static str),
+    #[doc = "A named record."]
+    Record(String),
+}
+
+#[doc = "One source field or global declaration."]
+#[derive(Clone, Debug)]
+pub struct Field {
+    #[doc = "The declared name."]
+    pub name: String,
+    #[doc = "The declared shape."]
+    pub kind: Kind,
+}
+
+#[doc = "A named record with fields in source order."]
+#[derive(Clone, Debug)]
+pub struct Record {
+    #[doc = "The declared type name."]
+    pub name: String,
+    #[doc = "The ordered fields."]
+    pub fields: Vec<Field>,
+}
+
+#[doc = "Host-visible declarations and their concrete core memory mapping."]
+#[derive(Clone, Debug)]
+pub struct Layout {
+    #[doc = "Record definitions in source order."]
+    pub records: Vec<Record>,
+    #[doc = "Global fields in source order."]
+    pub globals: Vec<Field>,
+    #[doc = "Array core names and memory regions, in address order."]
+    pub arrays: Vec<(String, u32, u32)>,
+}
+
+#[doc = "Read layouts with the compiler's declaration and constant resolver. Imports are currently refused."]
+pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
+    let (tokens, tree) = crate::parse::concrete(src)?;
+    let reader = Reader::new(&tokens);
+    let imports = reader.import_decls(&tree).map_err(|d| vec![d])?;
+    if let Some((_, span)) = imports.first() {
+        return Err(vec![Diagnostic::new(
+            Code::Import,
+            *span,
+            "bindgen does not support imported declarations",
+        )]);
+    }
+    let decls = header_kids(&tree, Rule::Declaration)
+        .into_iter()
+        .map(|d| reader.top_decl(d))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|d| vec![d])?;
+    let mut errors = Vec::new();
+    let (_, arrays, layout) = structs::build_decls(
+        &decls,
+        &HashSet::new(),
+        structs::StructLayout::default(),
+        &mut errors,
+    );
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let mut out = Layout {
+        records: Vec::new(),
+        globals: Vec::new(),
+        arrays: Vec::new(),
+    };
+    for d in decls {
+        let (name, kind) = match d {
+            TopDecl::Const { .. } => continue,
+            TopDecl::StructDef { name, .. } => {
+                let fields = layout.types[&name.text]
+                    .fields
+                    .iter()
+                    .map(|f| Field {
+                        name: f.name.clone(),
+                        kind: match &f.kind {
+                            FieldKind::Scalar(t) => Kind::Word(t.name()),
+                            FieldKind::Array { len, elem_ty } => Kind::Array(*len, elem_ty.name()),
+                            FieldKind::Struct { type_name } => Kind::Record(type_name.clone()),
+                            FieldKind::Invalid => unreachable!("declarations passed resolution"),
+                        },
+                    })
+                    .collect();
+                out.records.push(Record {
+                    name: name.text,
+                    fields,
+                });
+                continue;
+            }
+            TopDecl::StructVar {
+                name, type_name, ..
+            } => (name, Kind::Record(type_name.text)),
+            TopDecl::Array { name, elem_ty, .. } => {
+                let len = arrays.arrays[&name.text].len;
+                (name, Kind::Array(len, elem_ty.name()))
+            }
+            TopDecl::Scalar { name, ty, .. } => (name, Kind::Word(ty.name())),
+        };
+        out.globals.push(Field {
+            name: name.text,
+            kind,
+        });
+    }
+    out.arrays = arrays
+        .arrays
+        .into_iter()
+        .map(|(name, a)| (name, a.base, a.len))
+        .collect();
+    out.arrays.sort_by_key(|a| a.1);
+    Ok(out)
+}

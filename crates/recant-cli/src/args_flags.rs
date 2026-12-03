@@ -85,6 +85,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: &["--opt"],
     },
     CommandSpec {
+        name: "bindgen",
+        summary: "Generate C99 or safe Rust host FFI bindings for a Recant kernel",
+        choices: &[],
+        flags: &["--lang=", "--out=", "--name="],
+    },
+    CommandSpec {
         name: "build",
         summary: "Compile a Recant program to PISA-T assembly",
         choices: &[],
@@ -197,6 +203,7 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
     match (cmd, flag) {
         ("check" | "test", "--format") => &["human", "json", "sarif"],
         ("doc", "--format") => &["md", "html", "both"],
+        ("bindgen", "--lang") => &["c", "rust"],
         ("run", "--engine") => &["mir", "emu"],
         ("test" | "fuzz", "--engine") => &["mir", "emu", "both"],
         _ => &[],
@@ -206,7 +213,8 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
 /// Return a short description for a CLI flag name (without trailing `=`).
 pub fn flag_summary(flag: &str) -> &'static str {
     match flag {
-        "--name" => "Override project package name",
+        "--name" => "Override project or binding name prefix",
+        "--lang" => "Select target binding language (c or rust)",
         "--markdown" => "Emit a Markdown diff table",
         "--iterations" => "Number of fuzz iterations to execute",
         "--seed" => "Deterministic PRNG seed for fuzzing",

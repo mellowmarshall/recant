@@ -1,0 +1,272 @@
+use super::{Kernel, capacity, entry, landing, read_values, target};
+use recant_mir::ir::{BinOp, Expr, FlagOp, Instr, Link, Proc, ShiftOp, UpdateOp, Value};
+use recant_syntax::host_layout::{Field, Kind};
+
+pub(super) fn generate(k: &Kernel) -> String {
+    let mut out = String::from(
+        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum RecantStop { SAssert, SMem, SHorizon, SParked, SNull, SCheck }\n",
+    );
+    for r in &k.layout.records {
+        out += &record(&format!("{}{}", k.ty, r.name), &r.fields, k, "");
+    }
+    let extras = format!(
+        "pub recant_slots: [u32; {}],\npub recant_flags: [u32; {}],\n",
+        k.slots.max(1),
+        k.words.len().max(1)
+    );
+    out += &record(&k.state(), &k.layout.globals, k, &extras);
+    out += &format!(
+        "#[allow(non_snake_case)]\nmod {}_implementation {{\nuse super::RecantStop;\n",
+        k.prefix
+    );
+    for (id, p) in &k.funcs {
+        out += &procedure(*id, p, k);
+    }
+    out += "}\n";
+    for (direction, id) in [("forward", k.entry), ("backward", k.entry + 1)] {
+        out += &format!(
+            "#[doc = \"Execute the kernel; a stop leaves the input state unchanged.\"]\n#[allow(non_snake_case)]\npub fn {}_{direction}(s: &mut {}) -> Result<(), RecantStop> {{\n",
+            k.prefix,
+            k.state()
+        );
+        let words = k
+            .words
+            .iter()
+            .map(|p| format!("s.{p}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let memory = k
+            .memory
+            .iter()
+            .map(|p| format!("s.{p}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out += &format!(
+            "let mut w = [{words}];\nlet mut m = [{memory}];\nlet mut g = s.recant_flags;\nif g.iter().any(|f| *f > 2) {{ return Err(RecantStop::SCheck); }}\n"
+        );
+        out += &format!(
+            "{}_implementation::{}(&mut w, &mut g, &mut m)?;\n",
+            k.prefix,
+            k.function(id)
+        );
+        for (i, path) in k.words.iter().enumerate() {
+            out += &format!("s.{path} = w[{i}];\n");
+        }
+        for (i, path) in k.memory.iter().enumerate() {
+            out += &format!("s.{path} = m[{i}];\n");
+        }
+        out += "s.recant_flags = g;\nOk(())\n}\n";
+    }
+    out
+}
+
+fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
+    let mut out = format!(
+        "#[repr(C)]\n#[derive(Clone, Debug, PartialEq, Eq)]\n#[allow(non_camel_case_types, non_snake_case)]\npub struct {name} {{\n"
+    );
+    for f in fields {
+        out += &match &f.kind {
+            Kind::Word(t) => format!(
+                "#[doc = \"Recant {t}, stored as a 32-bit runtime word.\"]\npub {}: u32,\n",
+                f.name
+            ),
+            Kind::Array(n, t) => format!(
+                "#[doc = \"Recant {t} elements, stored as 32-bit runtime words.\"]\npub {}: [u32; {n}],\n",
+                f.name
+            ),
+            Kind::Record(t) => format!("pub {}: {}{},\n", f.name, k.ty, t),
+        };
+    }
+    if fields.is_empty() && extras.is_empty() {
+        out += "pub recant_empty: u32,\n";
+    }
+    out += extras;
+    out += "}\n";
+    out += &format!("impl Default for {name} {{ fn default() -> Self {{ Self {{\n");
+    for f in fields {
+        out += &match &f.kind {
+            Kind::Word(_) => format!("{}: 0,\n", f.name),
+            Kind::Array(n, _) => format!("{}: [0; {n}],\n", f.name),
+            Kind::Record(_) => format!("{}: Default::default(),\n", f.name),
+        };
+    }
+    if fields.is_empty() && extras.is_empty() {
+        out += "recant_empty: 0,\n";
+    }
+    if !extras.is_empty() {
+        out += &format!(
+            "recant_slots: [0; {}],\nrecant_flags: [0; {}],\n",
+            k.slots.max(1),
+            k.words.len().max(1)
+        );
+    }
+    out + "} } }\n"
+}
+
+fn expr(e: &Expr) -> String {
+    match e {
+        Expr::Lit(v) => format!("{v}u32"),
+        Expr::Val(v) => format!("v[{}]", v.0),
+        Expr::Not(a) => format!("u32::from({} == 0)", expr(a)),
+        Expr::Shift(op, a, n) => {
+            let op = if *op == ShiftOp::Left {
+                "checked_shl"
+            } else {
+                "checked_shr"
+            };
+            format!("({}).{op}({n}).unwrap_or(0)", expr(a))
+        }
+        Expr::Bin(op, a, b) => {
+            let (a, b) = (expr(a), expr(b));
+            match op {
+                BinOp::Add => format!("({a}).wrapping_add({b})"),
+                BinOp::Sub => format!("({a}).wrapping_sub({b})"),
+                BinOp::Mul => format!("({a}).wrapping_mul({b})"),
+                BinOp::Xor => format!("core::ops::BitXor::bitxor({a}, {b})"),
+                BinOp::And => format!("core::ops::BitAnd::bitand({a}, {b})"),
+                BinOp::Or => format!("core::ops::BitOr::bitor({a}, {b})"),
+                BinOp::Eq => format!("u32::from({a} == {b})"),
+                BinOp::Lt => format!("u32::from({a} < {b})"),
+            }
+        }
+    }
+}
+fn live(values: impl IntoIterator<Item = Value>) -> String {
+    let terms: Vec<_> = values
+        .into_iter()
+        .map(|v| format!("f[{}] != 0", v.0))
+        .collect();
+    if terms.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "if {} {{ return Err(RecantStop::SParked); }}\n",
+            terms.join(" || ")
+        )
+    }
+}
+fn transfer(values: &[Value], load: bool) -> String {
+    let mut out = String::new();
+    for (i, v) in values.iter().enumerate() {
+        let v = v.0;
+        out += &if load {
+            format!("v[{v}] = w[{i}]; f[{v}] = g[{i}];\n")
+        } else {
+            format!("w[{i}] = v[{v}]; g[{i}] = f[{v}];\n")
+        };
+    }
+    out
+}
+fn instruction(i: &Instr, k: &Kernel) -> String {
+    match i {
+        Instr::Update { op, dst, src, e } => {
+            let mut out = live(read_values(e).into_iter().chain([*src]));
+            let (d, s) = (dst.0, src.0);
+            let method = match op {
+                UpdateOp::Add => "wrapping_add",
+                UpdateOp::Sub => "wrapping_sub",
+                UpdateOp::Rotl => "rotate_left",
+                UpdateOp::Rotr => "rotate_right",
+                UpdateOp::Xor => "",
+            };
+            let e = expr(e);
+            let value = if method.is_empty() {
+                format!("v[{s}] ^ {e}")
+            } else {
+                format!("v[{s}].{method}({e})")
+            };
+            out += &format!("v[{d}] = {value}; f[{d}] = 0;\n");
+            out
+        }
+        Instr::Swap { dst, src } => {
+            live([src.0, src.1])
+                + &format!(
+                    "v[{}] = v[{}]; v[{}] = v[{}]; f[{}] = 0; f[{}] = 0;\n",
+                    dst.0.0, src.1.0, dst.1.0, src.0.0, dst.0.0, dst.1.0
+                )
+        }
+        Instr::Call {
+            dir,
+            proc,
+            args,
+            results,
+        } => {
+            transfer(args, false)
+                + &format!("{}(w, g, m)?;\n", k.function(target(*proc, *dir)))
+                + &transfer(results, true)
+        }
+        Instr::Mem { op, dst, src, addr } => {
+            let mut out = live(read_values(addr).into_iter().chain([*src]));
+            let (d, s) = (dst.0, src.0);
+            out += &format!(
+                "{{ let a = usize::try_from({}).map_err(|_| RecantStop::SMem)?;\nlet cell = m.get_mut(a).ok_or(RecantStop::SMem)?;\n",
+                expr(addr)
+            );
+            out += &match op {
+                recant_mir::ir::MemOp::Exch => format!("v[{d}] = *cell; *cell = v[{s}];\n"),
+                recant_mir::ir::MemOp::Xor => format!("v[{d}] = v[{s}] ^ *cell;\n"),
+            };
+            out + &format!("f[{d}] = 0; }}\n")
+        }
+        Instr::Flag { op, dst, src } => {
+            let (d, s) = (dst.0, src.0);
+            let (want, set, zero) = match op {
+                FlagOp::Park { z } => (0, if *z { 2 } else { 1 }, *z),
+                FlagOp::Wake { z } => (if *z { 2 } else { 1 }, 0, *z),
+                FlagOp::Burn => (0, 0, false),
+                FlagOp::Unburn => return "return Err(RecantStop::SHorizon);\n".into(),
+            };
+            let mut out = format!("if f[{s}] != {want} {{ return Err(RecantStop::SParked); }}\n");
+            if zero {
+                out += &format!("if v[{s}] != 0 {{ return Err(RecantStop::SNull); }}\n");
+            }
+            let word = if *op == FlagOp::Burn {
+                "0".into()
+            } else {
+                format!("v[{s}]")
+            };
+            out + &format!("v[{d}] = {word}; f[{d}] = {set};\n")
+        }
+    }
+}
+fn procedure(id: usize, p: &Proc, k: &Kernel) -> String {
+    let n = capacity(p);
+    let mut out = format!(
+        "#[allow(unused_mut, unused_variables, unused_assignments, unreachable_code)]\npub(super) fn {}(w: &mut [u32], g: &mut [u32], m: &mut [u32]) -> Result<(), RecantStop> {{\nlet mut v = [0u32; {n}];\nlet mut f = [0u32; {n}];\nlet mut pc = {}usize;\nlet mut edge = 0u32;\nloop {{ match pc {{\n",
+        k.function(id),
+        entry(p)
+    );
+    for (b, block) in p.blocks.iter().enumerate() {
+        out += &format!("{b} => {{\n");
+        out += &transfer(block.head.values(), true);
+        if let Link::Fork(f) = &block.head {
+            out += &live(read_values(&f.cond));
+            out += &format!(
+                "if ({} != 0) != (edge == {}) {{ return Err(RecantStop::SAssert); }}\n",
+                expr(&f.cond),
+                f.labels[0].0
+            );
+        }
+        for i in &block.body {
+            out += &instruction(i, k);
+        }
+        out += &transfer(block.tail.values(), false);
+        match &block.tail {
+            Link::Ends(_) => out += "return Ok(());\n",
+            Link::Jump(l, _) => out += &format!("edge = {}; pc = {};\n", l.0, landing(p, *l)),
+            Link::Fork(f) => {
+                out += &live(read_values(&f.cond));
+                out += &format!(
+                    "if {} != 0 {{ edge = {}; pc = {}; }} else {{ edge = {}; pc = {}; }}\n",
+                    expr(&f.cond),
+                    f.labels[0].0,
+                    landing(p, f.labels[0]),
+                    f.labels[1].0,
+                    landing(p, f.labels[1])
+                );
+            }
+        }
+        out += "}\n";
+    }
+    out + "_ => return Err(RecantStop::SCheck),\n}}\n}\n"
+}

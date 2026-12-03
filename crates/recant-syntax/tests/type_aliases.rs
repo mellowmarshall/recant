@@ -308,3 +308,88 @@ fn alias_collisions_and_record_kind_checks_reject_mismatches() {
         parse_checked(&format!("edition \"2027\"\n{ok}")).unwrap();
     }
 }
+
+#[test]
+fn private_nested_alias_constants_work_in_expressions_consts_and_contracts() {
+    let dir = std::env::temp_dir().join(format!(
+        "recant-nested-const-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("leaf.rc"),
+        concat!(
+            "edition \"2027\"\n",
+            "const N = 4\n",
+            "const WIDE = 0x100000001\n",
+            "const BYTES = b\"AB\"\n",
+            "struct LeafState { v: u32 }\n",
+            "enum LeafMode { Idle, On(u32) }\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("mid.rc"),
+        concat!(
+            "edition \"2027\"\n",
+            "import \"leaf.rc\" as leaf\n",
+            "const M = leaf::N + 1\n",
+            "const B = leaf::BYTES[0] + len(leaf::BYTES)\n",
+            "type ExportMode = leaf::LeafMode\n",
+            "fn use_consts(x: &mut u32, w: &mut u64, md: &mut ExportMode)\n",
+            "  requires x < leaf::N\n",
+            "{\n",
+            "  x += leaf::N\n",
+            "  x -= M - 1\n",
+            "  with { let t: u32 = leaf::N } { x += t }\n",
+            "  local t: u32 = leaf::N { x -= t } delocal t = leaf::N\n",
+            "  if x == leaf::N { skip } else { skip }\n",
+            "  w += leaf::WIDE\n",
+            "  x += leaf::BYTES[0] + len(leaf::BYTES)\n",
+            "  x -= B\n",
+            "  match md {\n",
+            "    leaf::LeafMode::Idle => {},\n",
+            "    leaf::LeafMode::On(v) => { x += v }\n",
+            "  }\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("bad_kind.rc"),
+        "edition \"2027\"\nimport \"leaf.rc\" as leaf\nfn bad(x: &mut u32) { cant leaf::N(x) }\n",
+    )
+    .unwrap();
+    let main = dir.join("main.rc");
+    for (import_line, mode_ty, call_line, const_line) in [
+        (
+            "import \"mid.rc\"",
+            "ExportMode",
+            "cant use_consts(&mut x, &mut w, &mut md)",
+            "x += M",
+        ),
+        (
+            "import \"mid.rc\" as mid",
+            "mid::ExportMode",
+            "cant mid::use_consts(&mut x, &mut w, &mut md)",
+            "x += mid::M",
+        ),
+    ] {
+        let src = format!(
+            "edition \"2027\"\n{import_line}\nx: u32\nw: u64\nmd: {mode_ty}\nfn main() {{\n  {call_line}\n  {const_line}\n}}\n"
+        );
+        parse_file_checked(&main, &src).unwrap();
+    }
+    let bad_src = "edition \"2027\"\nimport \"bad_kind.rc\" as b\nx: u32\nfn main() { cant b::bad(&mut x) }\n";
+    let errs = parse_file_checked(&main, bad_src).unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|d| d.code == Code::UnknownProcedure && !d.message.contains("$0::")),
+        "{errs:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

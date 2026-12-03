@@ -157,6 +157,30 @@ fn visit(
     } else {
         None
     };
+    if node.rule == VariantTag {
+        let ids: Vec<usize> = node
+            .kids
+            .iter()
+            .enumerate()
+            .filter_map(|(i, k)| (k.rule == Identifier).then_some(i))
+            .collect();
+        if let [first, second] = ids.as_slice()
+            && let (Ok(head), Ok(tail)) = (
+                Reader::new(tokens).name(&node.kids[*first]),
+                Reader::new(tokens).name(&node.kids[*second]),
+            )
+            && !head.text.contains("::")
+            && let Some((target_prefix, target_exports)) = private_aliases.get(&head.text)
+            && target_exports.contains(&tail.text)
+        {
+            replace_name(
+                &mut node.kids[*first],
+                tokens,
+                target_prefix.trim_end_matches("::").to_owned(),
+            );
+            return;
+        }
+    }
     let parent = node.rule;
     let mut id_index = 0;
     for child in &mut node.kids {

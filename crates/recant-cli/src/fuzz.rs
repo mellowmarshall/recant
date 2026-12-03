@@ -274,13 +274,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
         } else {
             Some(stages::build_mem(c, msize)?)
         };
-        let runner = engine::Runner {
-            checked: c,
-            compiled: compiled.as_ref(),
-            sub: &sub,
-            args: a,
-            uses_memory,
-        };
+        let runner = engine::Runner::new(c, compiled.as_ref(), &sub, a, uses_memory);
         let mut generator = Generator(a.seed);
         let (mut checked, mut skipped) = (0, 0);
         let cap = u64::from(a.iterations) * 128 + 1024;

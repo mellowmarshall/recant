@@ -20,10 +20,11 @@
 //! (`local`), with the same verdict.
 
 use crate::charge::{Lifetime, Pos};
-use crate::ids::IdMap;
+use crate::ids::{IdHasher, IdMap};
 use crate::ir::{Instr, Label, Link, Module, Proc, Value};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::hash::BuildHasherDefault;
 use std::sync::Arc;
 
 mod local;
@@ -137,12 +138,12 @@ struct Walk<'a> {
     procs: usize,
     p: &'a Proc,
     errs: Vec<(Option<usize>, String)>,
-    defined: HashSet<Value>,
+    defined: HashSet<Value, BuildHasherDefault<IdHasher>>,
     /// The lifetimes of the values of each block.
     lifetimes: Vec<HashMap<Value, Lifetime>>,
     /// The live values of the block being checked, with where each was
     /// defined.
-    live: HashMap<Value, Pos>,
+    live: IdMap<Value, Pos>,
     block: usize,
 }
 
@@ -153,9 +154,9 @@ impl<'a> Walk<'a> {
             procs: m.procs.len(),
             p,
             errs: Vec::new(),
-            defined: HashSet::new(),
+            defined: HashSet::default(),
             lifetimes: vec![HashMap::new(); p.blocks.len()],
-            live: HashMap::new(),
+            live: IdMap::default(),
             block: 0,
         }
     }

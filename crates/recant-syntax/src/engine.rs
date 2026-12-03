@@ -124,6 +124,7 @@ struct Engine<'a, S: Stream> {
     depth: usize,
     /// Record what was expected (the lexer does not need it).
     track: bool,
+    tree: bool,
     /// The recovery state, when the parse recovers from errors.
     rec: Option<recover::State>,
 }
@@ -135,6 +136,7 @@ impl<'a, S: Stream> Engine<'a, S> {
             fail: Failure::default(),
             depth: 0,
             track,
+            tree: true,
             rec: None,
         }
     }
@@ -155,6 +157,12 @@ pub fn run<S: Stream>(input: &S, r: Rule, i: usize) -> Result<Cst, Failure> {
         Some(_) => kids.pop().ok_or(e.fail),
         None => Err(e.fail),
     }
+}
+
+pub(crate) fn run_end<S: Stream>(input: &S, r: Rule, i: usize) -> Result<usize, Failure> {
+    let mut e = Engine::new(input, false);
+    e.tree = false;
+    e.node(&Node::Ref(r), i, &mut Vec::new()).ok_or(e.fail)
 }
 
 pub(crate) fn run_complete<S: Stream>(input: &S, r: Rule) -> Result<Cst, Failure> {
@@ -253,12 +261,14 @@ impl<S: Stream> Engine<'_, S> {
                 self.expect(i, Expected::Class(r));
                 return None;
             }
-            kids.push(Cst {
-                rule: r,
-                start: i,
-                end: i + 1,
-                kids: Vec::new(),
-            });
+            if self.tree {
+                kids.push(Cst {
+                    rule: r,
+                    start: i,
+                    end: i + 1,
+                    kids: Vec::new(),
+                });
+            }
             return Some(i + 1);
         }
         if self.depth >= MAX_DEPTH {
@@ -270,12 +280,14 @@ impl<S: Stream> Engine<'_, S> {
         let end = self.node(r.body(), i, &mut inner);
         self.depth -= 1;
         let end = end?;
-        kids.push(Cst {
-            rule: r,
-            start: i,
-            end,
-            kids: inner,
-        });
+        if self.tree {
+            kids.push(Cst {
+                rule: r,
+                start: i,
+                end,
+                kids: inner,
+            });
+        }
         Some(end)
     }
 

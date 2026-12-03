@@ -114,6 +114,12 @@ pub(crate) fn stopped(
                                 (machine::not_flag(f, &machine::flag(Some(*z))), *z)
                             }
                             FlagOp::Wake { z } => (pd, *z),
+                            FlagOp::InExch
+                            | FlagOp::OutCommit
+                            | FlagOp::UnInExch
+                            | FlagOp::UnOutCommit => {
+                                return vec![(Cond::K(true), Replaced::Note(UNREACHED))];
+                            }
                             FlagOp::Burn | FlagOp::Unburn => {
                                 list.push(("true".to_string(), Why::THorizon, at + 1));
                                 continue;

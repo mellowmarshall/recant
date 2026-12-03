@@ -173,6 +173,9 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
     }
     for (label, _, at, l) in levels(a) {
         o += &format!("{label}: totals {}\n", counts_text(&l.classes));
+        if !l.output.is_empty() {
+            o += &format!("{label} output: {:?}\n", l.output);
+        }
         for pf in procs(a, at, l, ps, e) {
             o += &format!(
                 "  {}: own {}; inclusive {}\n",
@@ -389,10 +392,11 @@ pub(crate) fn json_with(
                 .map(|pf| proc_json(a, pf, ps))
                 .collect();
             format!(
-                "{}:{{\"totals\":{},\"stopped\":{},\"procs\":[\n{}]}}",
+                "{}:{{\"totals\":{},\"stopped\":{}{},\"procs\":[\n{}]}}",
                 string(key),
                 counts_json(&l.classes),
                 l.stopped.map_or("null".to_string(), |s| string(s.name())),
+                crate::profile_json::output_field(l),
                 procs.join(",\n")
             )
         })

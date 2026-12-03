@@ -103,6 +103,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: &[
             "--opt",
             "--store=",
+            "--input=",
             "--backward",
             "--engine=",
             "--fuel=",
@@ -117,6 +118,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: &[
             "--lift=",
             "--store=",
+            "--input=",
             "--fuel=",
             "--budget=",
             "--steps=",
@@ -136,6 +138,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--lift=",
             "--opt",
             "--store=",
+            "--input=",
             "--fuel=",
             "--budget=",
             "--steps=",
@@ -233,6 +236,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "-o" => "Write compiled PISA-T assembly to a file",
         "--msize" => "Data memory size in 32-bit words",
         "--store" => "Initial store words (comma-separated)",
+        "--input" => "Input stream words (comma-separated)",
         "--backward" => "Run the inverse program backward",
         "--fuel" => "R-MIR interpreter call fuel limit",
         "--budget" => "R-MIR interpreter loop iteration budget",

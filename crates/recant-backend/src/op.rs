@@ -187,6 +187,7 @@ impl<R: Copy> Op<R> {
     /// `a` and `b`; every other operation writes [`Op::dst`]).
     pub fn writes(self) -> Vec<R> {
         match self {
+            Op::Flag(FlagOp::OutCommit, ..) => Vec::new(),
             Op::Swap(a, b) | Op::Cswap(a, b, _) => vec![a, b],
             _ => vec![self.dst()],
         }
@@ -303,6 +304,10 @@ fn flag_rule(op: FlagOp) -> &'static str {
         FlagOp::Wake { z: true } => "wakez",
         FlagOp::Burn => "burn",
         FlagOp::Unburn => "unburn",
+        FlagOp::InExch => "in_exch",
+        FlagOp::OutCommit => "out_commit",
+        FlagOp::UnInExch => "un_in_exch",
+        FlagOp::UnOutCommit => "un_out_commit",
     }
 }
 

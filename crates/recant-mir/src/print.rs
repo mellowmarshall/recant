@@ -171,15 +171,23 @@ pub fn flag_op(op: FlagOp) -> &'static str {
         FlagOp::Wake { z: true } => "wakez",
         FlagOp::Burn => "burn",
         FlagOp::Unburn => "unburn",
+        FlagOp::InExch => "in_exch",
+        FlagOp::OutCommit => "out_commit",
+        FlagOp::UnInExch => "un_in_exch",
+        FlagOp::UnOutCommit => "un_out_commit",
     }
 }
 
 /// Every flag instruction, for the reader.
-pub const FLAG_OPS: [FlagOp; 6] = [
+pub const FLAG_OPS: [FlagOp; 10] = [
     FlagOp::Park { z: false },
     FlagOp::Park { z: true },
     FlagOp::Wake { z: false },
     FlagOp::Wake { z: true },
     FlagOp::Burn,
     FlagOp::Unburn,
+    FlagOp::InExch,
+    FlagOp::OutCommit,
+    FlagOp::UnInExch,
+    FlagOp::UnOutCommit,
 ];

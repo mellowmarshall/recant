@@ -63,6 +63,14 @@ fn num(x: Option<f64>) -> String {
     x.map_or("null".to_string(), |x| x.to_string())
 }
 
+pub(crate) fn output_field(l: &Level) -> String {
+    if l.output.is_empty() {
+        String::new()
+    } else {
+        format!(",\"output\":{:?}", l.output)
+    }
+}
+
 fn level(l: &Level) -> String {
     let ops: Vec<String> = l
         .ops
@@ -70,7 +78,7 @@ fn level(l: &Level) -> String {
         .map(|(op, cs)| format!("{}:{}", string(op), classes(cs, false)))
         .collect();
     format!(
-        "{{\"outcome\":{},\"finished\":{},\"stopped\":{},\"steps\":{},\"classes\":{},\"ops\":{{{}}},\"u\":{},\"burn_fraction\":{}}}",
+        "{{\"outcome\":{},\"finished\":{},\"stopped\":{},\"steps\":{},\"classes\":{},\"ops\":{{{}}},\"u\":{},\"burn_fraction\":{}{}}}",
         string(&l.outcome),
         l.finished(),
         l.stopped.map_or("null".to_string(), |s| string(s.name())),
@@ -78,7 +86,8 @@ fn level(l: &Level) -> String {
         classes(&l.classes, true),
         ops.join(","),
         num(l.u()),
-        num(l.burn_fraction())
+        num(l.burn_fraction()),
+        output_field(l)
     )
 }
 
@@ -134,7 +143,11 @@ pub fn table(p: &Profile) -> String {
         o += &format!("{:>8}{burn:>6}\n", u_text(l));
     }
     for (name, l) in [("R-MIR", &p.rmir), ("PISA-T", &p.pisa)] {
-        o += &format!("{name} outcome: {}", l.outcome);
+        o += &format!(
+            "{name} outcome: {}{}",
+            l.outcome,
+            crate::stages::output_suffix(&l.output)
+        );
         if let Some(s) = l.stopped {
             o += &format!(" (stopped: {}; a part of the run, so no u)", s.name());
         }

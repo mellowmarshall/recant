@@ -112,9 +112,11 @@ pub(crate) fn check_template_body(
                     suppressed,
                     errors,
                 ),
-                StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => {
-                    check_scalar_var(x, known, suppressed, errors)
-                }
+                StmtKind::Park { x, .. }
+                | StmtKind::Wake { x, .. }
+                | StmtKind::Burn(x)
+                | StmtKind::InExch(x)
+                | StmtKind::OutCommit(x) => check_scalar_var(x, known, suppressed, errors),
                 StmtKind::Swap(x, y) => {
                     check_scalar_var(x, known, suppressed, errors);
                     check_scalar_var(y, known, suppressed, errors);
@@ -455,6 +457,8 @@ fn subst_core(st: &Stmt, env: &HashMap<String, String>) -> Stmt {
             x: subst_name(x, env),
         },
         StmtKind::Burn(x) => StmtKind::Burn(subst_name(x, env)),
+        StmtKind::InExch(x) => StmtKind::InExch(subst_name(x, env)),
+        StmtKind::OutCommit(x) => StmtKind::OutCommit(subst_name(x, env)),
         StmtKind::If { .. } | StmtKind::Loop { .. } | StmtKind::Call(_) | StmtKind::Uncall(_) => {
             st.kind.clone()
         }

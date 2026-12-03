@@ -1,0 +1,10 @@
+x y
+procedure main
+  in_exch x;
+  x += 2;
+  out_commit x;
+  in_exch y
+
+// run: [0, 0] in [7, 13] -> [9, 13] out [9] with horizon
+// run: [0, 0] in [7] -> stop SIn out [9]
+// run: [5, 0] in [7] -> stop SNull

@@ -394,6 +394,18 @@ pub const RULES: &[Rule] = &[
         meaning: Meaning::Flag(FlagOp::Burn),
         code: &["BURN {d}", "BURN {w}"],
     },
+    Rule {
+        name: "in_exch",
+        roles: &["d"],
+        meaning: Meaning::Flag(FlagOp::InExch),
+        code: &["IN_EXCH {d}"],
+    },
+    Rule {
+        name: "out_commit",
+        roles: &["d"],
+        meaning: Meaning::Flag(FlagOp::OutCommit),
+        code: &["OUT_COMMIT {d}"],
+    },
 ];
 
 /// The rule named `name`, if the table has it.

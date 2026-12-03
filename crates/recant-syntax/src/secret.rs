@@ -285,6 +285,16 @@ impl Locals {
             self.errors.push(Diagnostic::new(Code::SecretFlow, span, m));
         }
     }
+
+    pub(crate) fn secret_output(&mut self, x: &Name) {
+        if self.is_secret(&x.text) {
+            let name = self.shown(&x.text);
+            let message = format!(
+                "out_commit would emit secret {name} (L8); copy through declassify(...) into a public word first"
+            );
+            self.errors.push(refusal(Code::SecretFlow, x, message));
+        }
+    }
 }
 
 impl Reader<'_> {

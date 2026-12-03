@@ -302,6 +302,10 @@ pub(crate) fn effect(
                 (FlagOp::Wake { .. }, Dir::Forward) | (FlagOp::Park { .. }, Dir::Backward) => {
                     out.park[d] = machine::live();
                 }
+                (
+                    FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit,
+                    _,
+                ) => return None,
                 (FlagOp::Burn | FlagOp::Unburn, _) => {
                     set(&mut out, exit_cache.place(homes, *k, first), Val::C(0));
                 }
@@ -432,6 +436,9 @@ fn forward(
                         machine::not_flag(&m.park[i.d as usize], &machine::flag(Some(*z))),
                         *z,
                     ),
+                    FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+                        return None;
+                    }
                     FlagOp::Burn | FlagOp::Unburn => (pd, false),
                 };
                 list.push((wrong, Why::TPark, at));
@@ -527,6 +534,9 @@ fn backward(
                 FlagOp::Wake { z } => {
                     ok.push(eq(f, &machine::live()));
                     ok.extend(z.then_some(zero));
+                }
+                FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+                    return None;
                 }
                 FlagOp::Burn | FlagOp::Unburn => {
                     // its instance ends the span: the backward run meets

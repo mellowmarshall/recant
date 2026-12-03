@@ -1,4 +1,4 @@
-use super::{Seen, State, Stop, run_with};
+use super::{Seen, State, Stop, Streams, run_with};
 use crate::ir::Dir;
 use crate::wf::Checked;
 
@@ -10,12 +10,24 @@ pub fn run_bounded(
     start: State,
     seen: impl FnMut(Seen<'_>),
 ) -> Result<State, Stop> {
+    run_bounded_io(c, dir, limit, start, &mut Streams::default(), seen)
+}
+
+#[doc = "Run with a hard instruction bound and shared I/O streams."]
+pub fn run_bounded_io(
+    c: &Checked,
+    dir: Dir,
+    limit: u32,
+    start: State,
+    streams: &mut Streams,
+    seen: impl FnMut(Seen<'_>),
+) -> Result<State, Stop> {
     run_with(
         c,
         dir,
         limit,
         (limit, u64::from(limit)),
-        start,
+        (start, streams),
         seen,
         &mut None,
     )

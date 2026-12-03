@@ -57,7 +57,7 @@
 use crate::analyze_sites::{Lines, PcSites};
 use crate::args::{EnergyOpts, RunOpts};
 use crate::exit::Exit;
-use crate::profile::{CLASSES, Class, CompiledCache, Profile, watched, watched_input};
+use crate::profile::{CLASSES, Class, CompiledCache, Profile, watched_input, watched_io};
 use crate::profile_input::{Prepared, prepare_lifted};
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
@@ -246,6 +246,16 @@ pub fn analyze(
     opt: bool,
     o: &RunOpts,
 ) -> Result<(Analysis, Exit), Exit> {
+    analyze_io(file, lift, opt, o, &[])
+}
+
+pub(crate) fn analyze_io(
+    file: &str,
+    lift: Option<&str>,
+    opt: bool,
+    o: &RunOpts,
+    input: &[u32],
+) -> Result<(Analysis, Exit), Exit> {
     let src = stages::read(file)?;
     let lines = match lift {
         Some(_) => Lines::empty(),
@@ -257,7 +267,7 @@ pub fn analyze(
         None => "",
     };
     let mut a = Analyzer::new(lines, ll);
-    let (profile, exit) = watched(file, lift, o, opt, &mut a)?;
+    let (profile, exit) = watched_io(file, lift, o, input, opt, &mut a)?;
     let debug = recant_lift::position::Debug::of(ll);
     finish_analysis(file, lift, &mut a, &debug, profile, exit)
 }
@@ -331,7 +341,7 @@ impl<'a> LiftedSession<'a> {
             self.file,
             lift,
             &self.prepared,
-            store,
+            (store, &[]),
             &self.contract,
             o,
             a,
@@ -518,7 +528,7 @@ pub fn command(
     file: &str,
     lift: Option<&str>,
     opt: bool,
-    o: &RunOpts,
+    (o, input): (&RunOpts, &[u32]),
     json: bool,
     e: &EnergyOpts,
     deny: bool,
@@ -529,7 +539,7 @@ pub fn command(
         Some(_) => gate::Denied::default(),
         None => gate::denied_file(file, &stages::read(file)?),
     };
-    let (a, exit) = analyze(file, lift, opt, o)?;
+    let (a, exit) = analyze_io(file, lift, opt, o, input)?;
     let g = Governed {
         flag: deny,
         attribute: denied.names.into_iter().map(|n| n.text).collect(),

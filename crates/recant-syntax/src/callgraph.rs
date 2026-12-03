@@ -136,8 +136,16 @@ impl<'a> Direct<'a, '_> {
                         self.write(x);
                         self.write(y);
                     }
-                    StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => {
+                    StmtKind::Park { x, .. }
+                    | StmtKind::Wake { x, .. }
+                    | StmtKind::Burn(x)
+                    | StmtKind::InExch(x) => {
                         self.write(x);
+                    }
+                    StmtKind::OutCommit(x) => {
+                        if self.declared.contains(x.text.as_str()) {
+                            self.globals.insert(x.text.as_str());
+                        }
                     }
                     StmtKind::If { .. }
                     | StmtKind::Loop { .. }

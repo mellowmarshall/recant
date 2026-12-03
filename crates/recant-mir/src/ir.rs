@@ -124,9 +124,8 @@ pub enum Instr {
         /// The address.
         addr: Expr,
     },
-    /// `dst := park(src)`, `wake`, `burn` or `unburn`: consumes `src`,
-    /// defines `dst` with the same word (0 after `burn`) and the new park
-    /// flag.
+    #[doc = "A park operation or horizon on one slot, consuming src and defining dst."]
+    #[doc = "The operation can change the slot's word or flag, or transfer a word across the I/O boundary."]
     Flag {
         /// What it does.
         op: FlagOp,
@@ -159,6 +158,24 @@ pub enum FlagOp {
     /// inversion does, and the R-MIR text form reads it, so an inverted
     /// module prints and reads back.
     Unburn,
+    #[doc = "Replace a zero word with the next input word."]
+    InExch,
+    #[doc = "Append the word to the output log."]
+    OutCommit,
+    #[doc = "The inverse of in_exch, which stops at the horizon."]
+    UnInExch,
+    #[doc = "The inverse of out_commit, which stops at the horizon."]
+    UnOutCommit,
+}
+
+impl FlagOp {
+    #[doc = "Whether the operation is an I/O horizon or its inverse."]
+    pub fn is_io(self) -> bool {
+        matches!(
+            self,
+            Self::InExch | Self::OutCommit | Self::UnInExch | Self::UnOutCommit
+        )
+    }
 }
 
 /// The control structure a [`Fork`] belongs to.
@@ -250,4 +267,16 @@ pub struct Module {
     pub procs: Vec<Proc>,
     /// The program; it is not in the table.
     pub main: Proc,
+}
+
+impl Module {
+    #[doc = "Whether any procedure contains an I/O horizon or its inverse."]
+    pub fn has_io(&self) -> bool {
+        self.procs
+            .iter()
+            .chain([&self.main])
+            .flat_map(|p| &p.blocks)
+            .flat_map(|b| &b.body)
+            .any(|i| matches!(i, Instr::Flag { op, .. } if op.is_io()))
+    }
 }

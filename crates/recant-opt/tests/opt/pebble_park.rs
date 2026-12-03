@@ -29,7 +29,11 @@ fn flag_counts(m: &Module) -> (usize, usize, usize, usize, usize) {
                 FlagOp::Park { z: true } => parkz_n += 1,
                 FlagOp::Wake { z: true } => wakez_n += 1,
                 FlagOp::Burn => burn_n += 1,
-                FlagOp::Unburn => {}
+                FlagOp::Unburn
+                | FlagOp::InExch
+                | FlagOp::OutCommit
+                | FlagOp::UnInExch
+                | FlagOp::UnOutCommit => {}
             }
         }
     }

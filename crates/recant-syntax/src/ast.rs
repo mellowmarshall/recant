@@ -93,6 +93,10 @@ pub enum StmtKind {
     },
     /// `burn x`: `SBurn{x}`
     Burn(Name),
+    #[doc = "Read one input word into a zero variable."]
+    InExch(Name),
+    #[doc = "Append a variable's word to the output log."]
+    OutCommit(Name),
     /// `if c then t else f fi d`: `SIf{c, t, f, d}`
     If {
         /// The entry condition.
@@ -304,7 +308,11 @@ fn unspan_body(body: &mut [Stmt]) {
                 x.unspan();
                 unspan_expr(e);
             }
-            StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => x.unspan(),
+            StmtKind::Park { x, .. }
+            | StmtKind::Wake { x, .. }
+            | StmtKind::Burn(x)
+            | StmtKind::InExch(x)
+            | StmtKind::OutCommit(x) => x.unspan(),
             StmtKind::If { c, t, f, d } => {
                 unspan_expr(c);
                 unspan_body(t);

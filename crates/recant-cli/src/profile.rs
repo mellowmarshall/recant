@@ -126,7 +126,7 @@ use crate::profile_phase::{consumes, rmir_class};
 use crate::profile_pisa;
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
-use recant_mir::interp::{Ran, State, Stop, run_seen};
+use recant_mir::interp::{Ran, State, Stop, Streams, run_seen_io};
 use recant_mir::ir::Dir;
 use std::collections::BTreeMap;
 
@@ -196,7 +196,7 @@ impl Stopped {
             Stop::Assert => Stopped::Assert,
             Stop::Check => Stopped::Check,
             // the core's trap stops are PISA-T's traps (spec/core/README.md)
-            Stop::Mem | Stop::Parked | Stop::Null | Stop::Horizon => Stopped::Trap,
+            Stop::Mem | Stop::Parked | Stop::Null | Stop::Horizon | Stop::In => Stopped::Trap,
         }
     }
 }
@@ -206,6 +206,8 @@ impl Stopped {
 pub struct Level {
     /// How the run ended, as `recant run` prints it.
     pub outcome: String,
+    #[doc = "The words emitted by the run."]
+    pub output: Vec<u32>,
     /// Why the run did not reach its end; `None` when it did.
     pub stopped: Option<Stopped>,
     /// The engine's own step count (recant-meter).
@@ -344,7 +346,7 @@ pub fn profile_lifted_runs(
             file,
             Some(func),
             &prepared,
-            &store,
+            (&store, &[]),
             &[],
             o,
             &mut (),
@@ -362,8 +364,19 @@ pub fn watched(
     opt: bool,
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
+    watched_io(file, lift, o, &[], opt, w)
+}
+
+pub(crate) fn watched_io(
+    file: &str,
+    lift: Option<&str>,
+    o: &RunOpts,
+    input_words: &[u32],
+    opt: bool,
+    w: &mut dyn Watch,
+) -> Result<(Profile, Exit), Exit> {
     let (i, store) = input(file, lift, o, opt)?;
-    watched_input(file, lift, &i, &store, &[], o, w, &mut None)
+    watched_input(file, lift, &i, (&store, input_words), &[], o, w, &mut None)
 }
 
 /// The compiled program of a run, kept for the next run of the same
@@ -381,7 +394,7 @@ pub(crate) fn watched_input(
     file: &str,
     lift: Option<&str>,
     i: &Prepared,
-    store: &[u32],
+    (store, input_words): (&[u32], &[u32]),
     contract: &[u32],
     o: &RunOpts,
     w: &mut dyn Watch,
@@ -392,21 +405,33 @@ pub(crate) fn watched_input(
         let mut rmir = Level::default();
         let mut after = false;
         let copy = i.copy.map(|(_, _, v)| v);
+        let mut streams = Streams {
+            input: input_words.iter().copied().collect(),
+            output: Vec::new(),
+        };
         let (r, work) = recant_meter::measure(|| {
             let start = State::flat(c.module().vars.len(), store).ok_or(Stop::Check)?;
-            run_seen(c, Dir::Forward, o.fuel, o.budget, start, |s| {
-                let (op, class) = rmir_class(&s, after);
-                rmir.add(op, class);
-                w.rmir(&s, class);
-                if let (Ran::Instr(i), Some(v)) = (s.ran, copy) {
-                    after |= consumes(i, v);
-                }
-            })
+            run_seen_io(
+                c,
+                Dir::Forward,
+                (o.fuel, o.budget),
+                start,
+                &mut streams,
+                |s| {
+                    let (op, class) = rmir_class(&s, after);
+                    rmir.add(op, class);
+                    w.rmir(&s, class);
+                    if let (Ran::Instr(i), Some(v)) = (s.ran, copy) {
+                        after |= consumes(i, v);
+                    }
+                },
+            )
             .map(|s| s.words())
         });
         rmir.stopped = r.as_ref().err().map(|s| Stopped::of(*s));
         let (outcome, exit) = stages::result(r);
         rmir.outcome = outcome;
+        rmir.output = streams.output;
         rmir.steps = work.get(recant_meter::Unit::Interp);
         let msize = (store.len().saturating_sub(c.module().vars.len())) as u32;
         if !matches!(cache, Some((n, _)) if *n == msize) {
@@ -424,7 +449,8 @@ pub(crate) fn watched_input(
             stages::fail(Exit::Internal, why)
         })?;
         let at = i.copy.map(|(k, j, _)| (k, j));
-        let (pisa, emu_exit, registers) = profile_pisa::run(b, c.module(), store, o.steps, at, w);
+        let (pisa, emu_exit, registers) =
+            profile_pisa::run_io(b, c.module(), (store, input_words), o.steps, at, w);
         let layout = b.layout;
         let spilled_vars = (0..layout.vars())
             .filter(|v| matches!(layout.home(*v), recant_backend::regs::Home::Word(_)))
@@ -460,12 +486,13 @@ pub fn command(
     file: &str,
     lift: Option<&str>,
     o: &RunOpts,
+    input_words: &[u32],
     opt: bool,
     json: bool,
     energy: Option<&EnergyOpts>,
 ) -> Result<Exit, Exit> {
     let params = energy.map(crate::profile_energy::params).transpose()?;
-    let (p, exit) = profile(file, lift, o, opt)?;
+    let (p, exit) = watched_io(file, lift, o, input_words, opt, &mut ())?;
     let text = match (energy.zip(params), json) {
         (Some((e, (ps, f))), true) => crate::profile_energy::json(&p, &ps, &f, e),
         (Some((e, (ps, f))), false) => crate::profile_energy::table(&p, &ps, &f, e),

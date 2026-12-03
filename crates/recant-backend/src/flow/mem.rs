@@ -200,7 +200,9 @@ impl ProcCode<'_> {
         };
         match op {
             // no PISA-T instruction stops a forward run with THorizon
-            FlagOp::Unburn => return Err(refuse("unburn")),
+            FlagOp::Unburn | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+                return Err(refuse(recant_mir::print::flag_op(op)));
+            }
             // a park flag belongs to a register: a parked word cannot go
             // back to its frame word
             FlagOp::Park { .. } | FlagOp::Wake { .. }

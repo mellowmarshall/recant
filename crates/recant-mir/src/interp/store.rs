@@ -11,6 +11,7 @@
 
 use super::Stop;
 use crate::ir::{FlagOp, MemOp};
+use std::collections::VecDeque;
 
 /// A variable's word and park flag (core.bend `StCon` or `StPark{z}`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -36,6 +37,20 @@ pub struct State {
     pub vars: Vec<Cell>,
     /// The data memory: word `i` at position `i`; `msize` is its length.
     pub mem: Vec<u32>,
+}
+
+#[doc = "Input and output state shared across procedures. Output remains available if a run stops."]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Streams {
+    #[doc = "Input words, oldest first."]
+    pub input: VecDeque<u32>,
+    #[doc = "Emitted words, oldest first."]
+    pub output: Vec<u32>,
+}
+
+pub(super) struct Effects<'a> {
+    pub(super) mem: Vec<u32>,
+    pub(super) streams: &'a mut Streams,
 }
 
 impl State {
@@ -89,7 +104,7 @@ pub fn mem(op: MemOp, x: Cell, a: u32, m: &mut [u32]) -> Result<Cell, Stop> {
 
 /// [`FlagOp`] on the cell `x` (core.bend `park`, `wake`, `burn` with
 /// `wflag` and `zok`): the cell defined.
-pub fn flag(op: FlagOp, x: Cell) -> Result<Cell, Stop> {
+pub fn flag(op: FlagOp, x: Cell, streams: &mut Streams) -> Result<Cell, Stop> {
     // core.bend zok: NullZero needs the word 0
     let zok = |z: bool| gate(!z || x.w == 0, Stop::Null);
     match op {
@@ -107,6 +122,16 @@ pub fn flag(op: FlagOp, x: Cell) -> Result<Cell, Stop> {
             gate(x.park.is_none(), Stop::Parked)?;
             Ok(Cell::live(0))
         }
-        FlagOp::Unburn => Err(Stop::Horizon),
+        FlagOp::InExch => {
+            gate(x.park.is_none(), Stop::Parked)?;
+            zok(true)?;
+            Ok(Cell::live(streams.input.pop_front().ok_or(Stop::In)?))
+        }
+        FlagOp::OutCommit => {
+            gate(x.park.is_none(), Stop::Parked)?;
+            streams.output.push(x.w);
+            Ok(x)
+        }
+        FlagOp::Unburn | FlagOp::UnInExch | FlagOp::UnOutCommit => Err(Stop::Horizon),
     }
 }

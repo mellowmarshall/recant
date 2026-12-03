@@ -144,7 +144,9 @@ fn has_mem(stmts: &[Stmt]) -> bool {
         | StmtKind::Swap(_, _)
         | StmtKind::Park { .. }
         | StmtKind::Wake { .. }
-        | StmtKind::Burn(_) => false,
+        | StmtKind::Burn(_)
+        | StmtKind::InExch(_)
+        | StmtKind::OutCommit(_) => false,
     })
 }
 

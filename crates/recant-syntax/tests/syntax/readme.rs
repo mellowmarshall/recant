@@ -42,7 +42,7 @@ fn keywords_and_symbols_are_the_grammars_terminals() {
         .filter(|t| *t != KW_EDITION)
         .partition(|t| {
             t.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-                && t.chars().all(|c| c.is_ascii_alphanumeric())
+                && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         });
     let kw: BTreeSet<String> = kw.into_iter().map(String::from).collect();
     let sym: BTreeSet<String> = sym.into_iter().map(String::from).collect();

@@ -348,8 +348,12 @@ fn collect_core_writes(
     callee_globals: &mut HashSet<String>,
 ) {
     match &st.kind {
-        StmtKind::Skip | StmtKind::Park { .. } | StmtKind::Wake { .. } => {}
-        StmtKind::Update { x, .. } | StmtKind::Mem { x, .. } | StmtKind::Burn(x) => {
+        StmtKind::Skip | StmtKind::Park { .. } | StmtKind::Wake { .. } | StmtKind::OutCommit(_) => {
+        }
+        StmtKind::Update { x, .. }
+        | StmtKind::Mem { x, .. }
+        | StmtKind::Burn(x)
+        | StmtKind::InExch(x) => {
             direct.insert(x.text.clone());
         }
         StmtKind::Swap(x, y) => {

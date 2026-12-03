@@ -165,7 +165,15 @@ impl Locals {
     }
 
     /// Write target for a place (`x` or `s.f` / `s.a.b`) and its static type.
-    pub(crate) fn write_place(&mut self, mut path: Vec<Name>) -> (Name, Option<ScalarType>) {
+    pub(crate) fn write_place(&mut self, path: Vec<Name>) -> (Name, Option<ScalarType>) {
+        self.word_place(path, true)
+    }
+
+    pub(crate) fn output_place(&mut self, path: Vec<Name>) -> Name {
+        self.word_place(path, false).0
+    }
+
+    fn word_place(&mut self, mut path: Vec<Name>, writes: bool) -> (Name, Option<ScalarType>) {
         if path.len() > 1 {
             return self.expect_scalar_path(&path);
         }
@@ -179,13 +187,20 @@ impl Locals {
             self.refuse(
                 Code::InvalidConst,
                 base.span,
-                format!("`{}` is a const and cannot be modified", base.text),
+                if writes {
+                    format!("`{}` is a const and cannot be modified", base.text)
+                } else {
+                    format!(
+                        "out_commit requires a variable, but `{}` is a const",
+                        base.text
+                    )
+                },
             );
             return (base, None);
         }
         let text = base.text.clone();
         let (name, index, ty) = self.resolve_scalar(base);
-        if index {
+        if writes && index {
             self.refuse(
                 Code::IndexWrite,
                 name.span,

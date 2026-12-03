@@ -44,6 +44,7 @@ mod fleet_reads;
 mod fuzz;
 mod harness;
 mod init_manifest;
+mod io;
 mod lifted_opt;
 mod lifted_opt_mem;
 mod lifted_store_mixed;

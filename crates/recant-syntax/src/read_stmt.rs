@@ -258,6 +258,25 @@ impl Reader<'_> {
                 };
                 RawStmt::Core(Stmt { kind, span })
             }
+            (Rule::InExchStatement, [], [], [], [x]) => {
+                let (x, ty) = self.write_place(x)?;
+                let mut locals = self.locals.borrow_mut();
+                crate::typecheck::check_input(&x, ty, &mut locals.errors);
+                RawStmt::Core(Stmt {
+                    kind: StmtKind::InExch(x),
+                    span,
+                })
+            }
+            (Rule::OutCommitStatement, [], [], [], [x]) => {
+                let path = self.place(x)?;
+                let mut locals = self.locals.borrow_mut();
+                let x = locals.output_place(path);
+                locals.secret_output(&x);
+                RawStmt::Core(Stmt {
+                    kind: StmtKind::OutCommit(x),
+                    span,
+                })
+            }
             (Rule::BurnStatement, [], [], [], [x]) => {
                 let x = self.write_place(x)?.0;
                 self.locals.borrow_mut().secret_burn(&x);

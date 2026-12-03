@@ -134,6 +134,8 @@
   "wake"
   "wakez"
   "burn"
+  "in_exch"
+  "out_commit"
   "assert"
   "requires"
   "ensures"

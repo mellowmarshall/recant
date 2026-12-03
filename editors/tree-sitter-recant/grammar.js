@@ -202,6 +202,8 @@ module.exports = grammar({
       $.park_statement,
       $.wake_statement,
       $.burn_statement,
+      $.in_exch_statement,
+      $.out_commit_statement,
       $.assert_statement,
       $.if_statement,
       $.call_statement,
@@ -293,6 +295,9 @@ module.exports = grammar({
       field('operator', choice('wake', 'wakez')),
       field('target', $.place),
     ),
+
+    in_exch_statement: $ => seq('in_exch', field('target', $.place)),
+    out_commit_statement: $ => seq('out_commit', field('target', $.place)),
 
     burn_statement: $ => seq(
       'burn',

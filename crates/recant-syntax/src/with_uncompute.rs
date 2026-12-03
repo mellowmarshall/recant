@@ -309,6 +309,14 @@ impl<'a> Table<'a> {
                 e.read_write(&x.text);
                 e.irreversible(st.span, if *z { "wakez" } else { "wake" }, None);
             }
+            StmtKind::InExch(x) => {
+                e.read_write(&x.text);
+                e.irreversible(st.span, "in_exch", None);
+            }
+            StmtKind::OutCommit(x) => {
+                e.reads.insert(&x.text);
+                e.irreversible(st.span, "out_commit", None);
+            }
             StmtKind::Burn(x) => {
                 e.writes.insert(&x.text);
                 e.irreversible(st.span, "burn", None);

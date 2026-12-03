@@ -116,7 +116,7 @@ impl Scan<'_> {
                     put(facts, &x.text, right);
                     put(facts, &y.text, left);
                 }
-                StmtKind::Mem { x, .. } => put(facts, &x.text, None),
+                StmtKind::Mem { x, .. } | StmtKind::InExch(x) => put(facts, &x.text, None),
                 StmtKind::Park { z, x } | StmtKind::Wake { z, x } => {
                     if *z {
                         refine_word(facts, &x.text, 0);
@@ -127,7 +127,7 @@ impl Scan<'_> {
                     put(facts, &x.text, Some(0));
                 }
                 StmtKind::Call(_) | StmtKind::Uncall(_) => facts.clear(),
-                StmtKind::Skip => {}
+                StmtKind::Skip | StmtKind::OutCommit(_) => {}
                 StmtKind::If { c, t, f, d } => {
                     let condition = constant(c, facts);
                     let mut otherwise = facts.clone();
@@ -204,6 +204,7 @@ fn forget_writes(facts: &mut Facts, body: &[Stmt]) {
                 StmtKind::Update { x, .. }
                 | StmtKind::Mem { x, .. }
                 | StmtKind::Burn(x)
+                | StmtKind::InExch(x)
                 | StmtKind::Park { x, .. }
                 | StmtKind::Wake { x, .. } => {
                     put(facts, &x.text, None);
@@ -218,7 +219,7 @@ fn forget_writes(facts: &mut Facts, body: &[Stmt]) {
                     facts.clear();
                     return;
                 }
-                StmtKind::Skip => {}
+                StmtKind::Skip | StmtKind::OutCommit(_) => {}
             }
         }
     }

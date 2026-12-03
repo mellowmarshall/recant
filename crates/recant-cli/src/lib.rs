@@ -170,14 +170,20 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             }
             Ok(Exit::Ok)
         }
-        Cmd::Run { file, opts, opt } => {
+        Cmd::Run {
+            file,
+            opts,
+            input,
+            opt,
+        } => {
             let m = stages::module(&file, &stages::read(&file)?, opt)?;
-            stages::run(&m, &opts)
+            stages::run(&m, &opts, &input)
         }
         Cmd::Profile {
             file,
             lift,
             opts,
+            input,
             opt,
             json,
             energy,
@@ -187,20 +193,37 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 profile_cmos::resolve(&file, lift.as_deref(), &opts, e)
             };
             let energy = energy.map(resolve).transpose()?;
-            profile::command(&file, lift.as_deref(), &opts, opt, json, energy.as_ref())
+            profile::command(
+                &file,
+                lift.as_deref(),
+                &opts,
+                &input,
+                opt,
+                json,
+                energy.as_ref(),
+            )
         }
         Cmd::Analyze {
             file,
             lift,
             opt,
             opts,
+            input,
             json,
             mut energy,
             deny,
         } => {
             energy.params = project::energy_params(&file, energy.params)?;
             let energy = profile_cmos::resolve(&file, lift.as_deref(), &opts, energy)?;
-            analyze::command(&file, lift.as_deref(), opt, &opts, json, &energy, deny)
+            analyze::command(
+                &file,
+                lift.as_deref(),
+                opt,
+                (&opts, &input),
+                json,
+                &energy,
+                deny,
+            )
         }
         Cmd::Onnx(c) => onnx::command(&c),
         Cmd::Harness(c) => harness::command(&c),

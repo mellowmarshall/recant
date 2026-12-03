@@ -132,6 +132,11 @@ pub mod bank_slow_gdc_bench;
 pub mod bank_slow_gdc_deck;
 #[doc = "Live closed-loop DC acquisition on the full 152-device SymTree plant."]
 pub mod bank_slow_gdc_full;
+#[doc = "Four-rail live SymTree acquisition bench."]
+pub mod bank_slow_gdc_multi;
+mod bank_slow_gdc_multi_cal;
+#[doc = "Four-phase SymTree deck and extraction."]
+pub mod bank_slow_gdc_multi_deck;
 pub mod bank_slow_parity;
 pub mod bank_slow_parity_run;
 pub mod bank_slow_run;

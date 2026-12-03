@@ -14,6 +14,9 @@ use recant_energy::DEFAULT_PATH;
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
 use std::path::Path;
 
+#[path = "doctor.rs"]
+pub(crate) mod doctor;
+
 /// Why `profile --energy --lift` needs `--cmos-ops`: the default N_CMOS
 /// (crates/recant-energy/src/lib.rs) is known to be wrong for lifted code.
 pub const LIFT_NEEDS_CMOS_OPS: &str = "an energy figure (`profile --energy`, `analyze`) with `--lift` needs `--cmos-rv32 CRATE.rs` (the count measured on RV32IM) or `--cmos-ops N`: a lifted program's forward count is not the CMOS program's operation count (lifted ChaCha has 158 forward operations for the round's 12, #142 stage 2), so the CMOS count must be measured or given";
@@ -34,6 +37,7 @@ pub fn usage() -> String {
                  [--prove] [--json]
   recant laws [--json]
   recant editions [--json]
+  recant doctor [--json]
   recant mir FILE.rc [--opt]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
   recant run FILE.rc [--store W,W,...] [--backward] [--engine mir|emu]
@@ -183,6 +187,8 @@ pub enum Cmd {
     Diff(diff::Args),
     #[doc = "Bounded reversible property fuzzing."]
     Fuzz(crate::fuzz::Args),
+    #[doc = "Check the installed Recant toolchain."]
+    Doctor(doctor::Args),
     /// `check FILE ...` (`crate::check_gate`).
     Check(CheckCmd),
     #[doc = "Check Recant source for avoidable thermodynamic costs."]
@@ -345,6 +351,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "fuzz" => return crate::fuzz::parse(rest).map(|a| Some(Cmd::Fuzz(a))),
         "laws" => return listing(cmd, rest).map(|json| Some(Cmd::Laws { json })),
         "editions" => return listing(cmd, rest).map(|json| Some(Cmd::Editions { json })),
+        "doctor" => return doctor::parse(rest).map(|args| args.map(Cmd::Doctor)),
         "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" | "harness"
         | "test" | "lint" | "doc" => {}
         _ => return Err(format!("unknown command `{cmd}`")),

@@ -31,6 +31,8 @@ mod diagnostics;
 mod diff;
 mod diff_eta;
 mod doc;
+#[cfg(unix)]
+mod doctor;
 mod editions;
 mod energy;
 mod energy_budgets;

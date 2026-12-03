@@ -15,6 +15,11 @@
       "apps": [],
       "tooling": true
     },
+    "PATH": {
+      "why": "read in crates/recant-cli/src/doctor.rs (#1120): the OS executable search path scanned by recant doctor to locate companion binaries (recant-fmt, recant-lsp, recant-emu) and optional external tools (bend, clang, rustc, ngspice, iverilog); standard OS environment variable, not set by the fleet",
+      "apps": [],
+      "tooling": true
+    },
     "PLAYBOOK_BASE": {
       "why": "read in crates/recant-cli/src/bin/recant-energy-lock.rs (ratchet, #390), crates/recant-smt/src/bin/recant-certs-lock.rs (ratchet, #556), and scripts/ship/ci_select.py (adaptive CI suite selector, #750): the base commit each ratchet or selector compares against when no --base is given; set by playbook and ship-queue for CI and tools steps, not by the fleet",
       "apps": [],

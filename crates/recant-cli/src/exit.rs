@@ -9,7 +9,7 @@ use std::process::ExitCode;
 pub enum Exit {
     /// The command did what it was asked.
     Ok = 0,
-    /// The program has diagnostics.
+    #[doc = "The program has diagnostics or a required toolchain check failed."]
     Diagnostics = 1,
     /// The command line is wrong.
     Usage = 2,
@@ -38,7 +38,7 @@ pub const EXITS: [(Exit, &str); 9] = [
     ),
     (
         Exit::Diagnostics,
-        "the program has diagnostics (R-* codes, spec/lang/DIAGNOSTICS.md); `check --prove` or `--budgets`: a contract is not proved (or there is no Z3) or an entry point is over its budget; `analyze` or `check` with #[deny(thermodynamic_loss)] (or `--deny-thermodynamic-loss`): a governed procedure is Tier B (R-NRG-004); `onnx`: the model is refused, or it does not match the ONNX Runtime record (src/onnx.rs)",
+        "the program has diagnostics (R-* codes, spec/lang/DIAGNOSTICS.md); `check --prove` or `--budgets`: a contract is not proved (or there is no Z3) or an entry point is over its budget; `analyze` or `check` with #[deny(thermodynamic_loss)] (or `--deny-thermodynamic-loss`): a governed procedure is Tier B (R-NRG-004); `onnx`: the model is refused, or it does not match the ONNX Runtime record (src/onnx.rs); `doctor`: a required toolchain check failed",
     ),
     (
         Exit::Usage,

@@ -290,7 +290,7 @@ impl Reader<'_> {
             || b.hi.is_some()
             || hint.is_some()
                 && a.narrow_literal.is_some()
-                && b.narrow_literal.is_some()
+                && (b.narrow_literal.is_some() || op.is_some_and(BinOp::is_shift))
                 && op.is_some_and(|op| !matches!(op, BinOp::Eq | BinOp::Lt) && !op.is_partial())
         {
             let mut out = crate::wide_expr::binary(rule, op, a, b, hint, at.whole)?;

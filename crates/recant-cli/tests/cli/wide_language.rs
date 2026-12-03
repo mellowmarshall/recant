@@ -239,3 +239,97 @@ assert_eq!((s.value, s.packet.signed_word, s.packet.cells[1]), (u64::from(u32::M
         native::compile(lang, &result.out, body);
     }
 }
+
+#[test]
+fn bindgen_wide_comparisons_and_high_carry_compile_strictly() {
+    let example = Temp::with(
+        "wide-cmp-carry.rc",
+        r#"
+u64 x
+i64 y
+u32 hit
+procedure main
+  if x < 10 then hit += 1 else skip fi x < 10;
+  if x <= 0xFFFFFFFF then hit += 2 else skip fi x <= 0xFFFFFFFF;
+  if y <$ 0 then hit += 4 else skip fi y <$ 0;
+  x += 0x100000000
+"#,
+    );
+    let path = example.path().to_str().unwrap();
+    for (lang, body) in [
+        (
+            "c",
+            r#"
+KernelState s = {0};
+s.x = 5;
+s.y = -3;
+assert(kernel_forward(&s) == 0);
+assert(s.hit == 7 && s.x == (UINT64_C(1) << 32) + 5);
+assert(kernel_backward(&s) == 0);
+assert(s.hit == 0 && s.x == 5 && s.y == -3);
+"#,
+        ),
+        (
+            "rust",
+            r#"
+let mut s = KernelState::default();
+s.x = 5;
+s.y = -3;
+assert_eq!(kernel_forward(&mut s), Ok(()));
+assert_eq!((s.hit, s.x), (7, (1u64 << 32) + 5));
+assert_eq!(kernel_backward(&mut s), Ok(()));
+assert_eq!((s.hit, s.x, s.y), (0, 5, -3));
+"#,
+        ),
+    ] {
+        let result = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
+        assert_eq!(result.code, Exit::Ok, "{result:?}");
+        native::compile(lang, &result.out, body);
+    }
+}
+
+#[test]
+fn lint_ignores_synthesized_array_scratch_slots() {
+    let steps = vec!["x += 1"; 60].join(";\n  ");
+    for (name, src) in [
+        (
+            "wide-arr-lint.rc",
+            format!("array u64 a[2]\nu32 x\nprocedure main\n  a[0] += 1;\n  {steps}\n"),
+        ),
+        (
+            "byte-arr-lint.rc",
+            format!("array u8 a[4]\nu32 x\nprocedure main\n  a ^= b\"abcd\";\n  {steps}\n"),
+        ),
+    ] {
+        let file = Temp::with(name, &src);
+        let result = recant(&["lint", file.path().to_str().unwrap()]);
+        assert_eq!(result.code, Exit::Ok, "{name}: {result:?}");
+    }
+}
+
+#[test]
+fn wide_polymorphic_literal_shifts_and_unsigned_negate_checks() {
+    let ok = Temp::with(
+        "wide-lit-shift.rc",
+        r#"
+u64 mask
+u64 out
+i64 signed_out
+u32 n
+procedure main
+  out ^= mask & (1 << n);
+  signed_out ^= -1 >>$ n
+// run: [0xFFFFFFFF, 0xFFFFFFFF, 0, 0, 0, 0, 33] -> [0xFFFFFFFF, 0xFFFFFFFF, 0, 2, 0xFFFFFFFF, 0xFFFFFFFF, 33]
+"#,
+    );
+    let result = recant(&["test", ok.path().to_str().unwrap(), "--engine", "both"]);
+    assert_eq!(result.code, Exit::Ok, "{result:?}");
+
+    let bad = Temp::with(
+        "wide-neg-unsigned.rc",
+        "u64 a\nu64 b\nprocedure main\n  b += -a\n",
+    );
+    let result = recant(&["check", bad.path().to_str().unwrap()]);
+    assert_eq!(result.code, Exit::Diagnostics, "{result:?}");
+    assert!(result.err.contains("R-WF-027"), "{result:?}");
+}

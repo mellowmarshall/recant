@@ -87,15 +87,18 @@ impl Reader<'_> {
                 let locals = self.locals.borrow();
                 (locals.arm_bindings.len(), locals.arm_word_pairs.len())
             };
-            for (binding, field) in bindings {
-                path.push(Name {
-                    text: format!("p{}", field.offset),
-                    span: binding.span,
-                });
-                bind(&mut self.locals.borrow_mut(), binding, field, &path)?;
-                path.pop();
-            }
-            let arm_body = self.stmts(body);
+            let arm_body = (|| {
+                for (binding, field) in bindings {
+                    path.push(Name {
+                        text: format!("p{}", field.offset),
+                        span: binding.span,
+                    });
+                    let bound = bind(&mut self.locals.borrow_mut(), binding, field, &path);
+                    path.pop();
+                    bound?;
+                }
+                self.stmts(body)
+            })();
             {
                 let mut locals = self.locals.borrow_mut();
                 locals.arm_bindings.truncate(before);

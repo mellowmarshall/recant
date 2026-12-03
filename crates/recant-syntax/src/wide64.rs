@@ -29,6 +29,11 @@ pub(crate) fn bin(op: BinOp, a: Expr, b: Expr, span: Span) -> Expr {
     {
         return lit(word, span);
     }
+    if op == BinOp::Lt
+        && (matches!(b.kind, ExprKind::Lit(0)) || matches!(a.kind, ExprKind::Lit(u32::MAX)))
+    {
+        return lit(0, span);
+    }
     Expr {
         kind: ExprKind::Bin(op, Box::new(a), Box::new(b)),
         span,

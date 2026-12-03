@@ -52,8 +52,8 @@ impl Reader<'_> {
             wide_expr::assign(rhs, ty, span)?
         };
         let pair = [
-            locals.fresh_temp("_arr_lo", span),
-            locals.fresh_temp("_arr_hi", span),
+            locals.fresh_temp("$arr_lo", span),
+            locals.fresh_temp("$arr_hi", span),
         ];
         let exchange = mem_pair(MemOp::Exch, pair.clone(), array, index, span)?;
         let zero = |word| scoped::assert(bin(BinOp::Eq, var(word), lit(0, span), span), span);

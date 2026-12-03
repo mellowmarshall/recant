@@ -278,7 +278,8 @@ impl Reader<'_> {
                 || s.bad_vars.contains(x);
             // a loop clause reads the `local` and `for` words in scope
             // (none is open at a procedure's contract)
-            let local = l.open.iter().any(|o| o.source == x);
+            let local = l.open.iter().any(|o| o.source == x)
+                || l.arm_bindings.iter().any(|(name, _, _)| name == x);
             let parameterized = !l.scalar_params.is_empty()
                 || !l.array_params.is_empty()
                 || !l.struct_params.is_empty()

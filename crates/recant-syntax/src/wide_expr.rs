@@ -48,12 +48,24 @@ pub(crate) fn prefix(
     span: Span,
 ) -> Result<Value, Diagnostic> {
     ensure_budget(&a, None, span)?;
-    let ty = concrete(&a).or(hint).unwrap_or(ScalarType::U64);
-    let adaptable = concrete(&a).is_none() && hint.is_none();
+    let concrete_ty = concrete(&a);
+    let ty = concrete_ty.or(hint).unwrap_or(ScalarType::U64);
+    let adaptable = concrete_ty.is_none() && hint.is_none();
     let taint = a.taint.clone();
     let a = assign(a, ty, span)?;
     let words = match op {
-        Rule::Minus => wide64::add(wide64::literal(0, span), a, true, span),
+        Rule::Minus => {
+            if let Some(unsigned) = concrete_ty.filter(|t| t.is_unsigned()) {
+                return Err(mismatch(
+                    span,
+                    format!(
+                        "unary `-` cannot be applied to unsigned `{}`",
+                        unsigned.name()
+                    ),
+                ));
+            }
+            wide64::add(wide64::literal(0, span), a, true, span)
+        }
         Rule::Complement => {
             wide64::componentwise(BinOp::Xor, a, wide64::literal(u64::MAX, span), span)
         }

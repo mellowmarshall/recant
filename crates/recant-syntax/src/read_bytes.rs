@@ -169,7 +169,7 @@ impl Reader<'_> {
                 ),
             ));
         }
-        let slot = locals.fresh_temp("_arr", span);
+        let slot = locals.fresh_temp("$arr", span);
         Ok(Some(
             bytes
                 .iter()

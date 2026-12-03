@@ -90,11 +90,23 @@ impl Reader<'_> {
         !kids(n, Rule::SecretQualifier).is_empty()
     }
 
+    fn check_secret(&self, n: &Cst, what: &str) -> Result<bool, Diagnostic> {
+        let count = kids(n, Rule::SecretQualifier).len();
+        if count > 1 {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                self.span(n),
+                format!("duplicate `secret` qualifier on {what}"),
+            ));
+        }
+        Ok(count == 1)
+    }
+
     fn field_decl(&self, n: &Cst) -> Result<FieldDecl, Diagnostic> {
         let [child] = n.kids.as_slice() else {
             return Err(self.odd(n));
         };
-        let secret = self.secret(child);
+        let secret = self.check_secret(child, "field")?;
         match child.rule {
             Rule::ArrayDeclaration => {
                 let (name, elem_ty, size) = self.array_decl(child)?;
@@ -212,7 +224,7 @@ impl Reader<'_> {
         let [child] = d.kids.as_slice() else {
             return Err(self.odd(d));
         };
-        let secret = self.secret(child);
+        let secret = self.check_secret(child, "declaration")?;
         match child.rule {
             Rule::EnumDefinition => self.enum_definition(child),
             Rule::ConstDeclaration => match (

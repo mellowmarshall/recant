@@ -118,3 +118,20 @@ fn only_line_breaks_and_semicolons_separate_statements() {
     let offending = bad.find("x -=").unwrap();
     assert_eq!(err[0].span.start, offending);
 }
+
+#[test]
+fn duplicate_secret_qualifiers_are_rejected_everywhere() {
+    for body in [
+        "secret x: secret u32\nfn main() {}",
+        "struct S { secret x: secret u32 }\nfn main() {}",
+        "fn f(secret k: secret u32) {}\nfn main() {}",
+        "fn f(secret k: &secret u32) {}\nfn main() {}",
+    ] {
+        let src = format!("{HEADER}{body}");
+        let errs = parse_checked(&src).unwrap_err();
+        assert!(
+            errs.iter().any(|d| d.code == Code::Syntax),
+            "{body}: {errs:#?}"
+        );
+    }
+}

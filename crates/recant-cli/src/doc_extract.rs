@@ -6,7 +6,7 @@ use crate::doc::{
     ProcDoc, StructDoc,
 };
 use crate::doc_cost::{check_and_cost, proc_cost};
-use crate::doc_param::{decl_name_ty, read_param, scalar_name};
+use crate::doc_param::{collect_enum_names, decl_name_ty, read_param, scalar_name};
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
 use crate::stages::{self, fail};
@@ -17,7 +17,7 @@ use recant_syntax::grammar::{KW_FN, Rule};
 use recant_syntax::lexer::{Token, lex};
 use recant_syntax::parse::concrete;
 use recant_syntax::span::{Lines, Span};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -55,11 +55,24 @@ pub(crate) fn extract_module(
             })
         })
         .collect();
-    let (consts, structs, arrays, globals) = extract_decls(&tree, &toks, &lines, &raw_lines);
     let enums = extract_enums(&tree, &toks, &lines, &raw_lines);
+    let enum_names = collect_enum_names(canon, &tree, &toks, &enums);
+    let (consts, structs, arrays, globals) =
+        extract_decls(&tree, &toks, &lines, &raw_lines, &enum_names);
     let procs = kids(&tree, Rule::Procedure)
         .into_iter()
-        .map(|p| extract_proc(p, &toks, &lines, &raw_lines, &contracted, &costed, params))
+        .map(|p| {
+            extract_proc(
+                p,
+                &toks,
+                &lines,
+                &raw_lines,
+                &enum_names,
+                &contracted,
+                &costed,
+                params,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(ModuleDoc {
         path: rel.to_string(),
@@ -81,6 +94,7 @@ fn extract_decls(
     toks: &[Token],
     lines: &Lines<'_>,
     raw_lines: &[&str],
+    enums: &HashSet<String>,
 ) -> (Vec<ConstDoc>, Vec<StructDoc>, Vec<ArrayDoc>, Vec<GlobalDoc>) {
     let (mut consts, mut structs, mut arrays, mut globals) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -113,7 +127,7 @@ fn extract_decls(
                         .into_iter()
                         .filter_map(|fd| {
                             let c = fd.kids.first()?;
-                            let (name, ty) = decl_name_ty(toks, c)?;
+                            let (name, ty) = decl_name_ty(toks, c, enums)?;
                             Some(FieldDoc {
                                 name,
                                 ty,
@@ -144,7 +158,7 @@ fn extract_decls(
                 }
             }
             Rule::StructDeclaration | Rule::EnumDeclaration | Rule::VariableDeclaration => {
-                if let Some((name, ty)) = decl_name_ty(toks, child) {
+                if let Some((name, ty)) = decl_name_ty(toks, child, enums) {
                     globals.push(GlobalDoc {
                         name,
                         ty,
@@ -180,11 +194,13 @@ fn extract_enums(tree: &Cst, toks: &[Token], lines: &Lines<'_>, raw: &[&str]) ->
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_proc(
     p: &Cst,
     toks: &[Token],
     lines: &Lines<'_>,
     raw_lines: &[&str],
+    enums: &HashSet<String>,
     contracted: &Contracted,
     costed: &Costed,
     params: &Params,
@@ -201,7 +217,7 @@ fn extract_proc(
     let param_docs: Vec<_> = kids(p, Rule::ParameterList)
         .into_iter()
         .flat_map(|pl| kids(pl, Rule::Parameter))
-        .filter_map(|param| read_param(toks, param))
+        .filter_map(|param| read_param(toks, param, enums))
         .collect();
     let signature = if toks
         .get(kw_tok)
@@ -302,7 +318,7 @@ fn collect_loops(n: &Cst, toks: &[Token], lines: &Lines<'_>, out: &mut Vec<LoopD
     }
 }
 
-fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {
+pub(super) fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {
     if n.rule == Rule::ModuleHeader {
         return kids(n, r);
     }
@@ -337,7 +353,7 @@ pub(super) fn tok_text(toks: &[Token], n: &Cst) -> String {
         .unwrap_or_default()
 }
 
-fn strip_quotes(s: &str) -> Option<String> {
+pub(super) fn strip_quotes(s: &str) -> Option<String> {
     s.strip_prefix('"')
         .and_then(|x| x.strip_suffix('"'))
         .map(String::from)

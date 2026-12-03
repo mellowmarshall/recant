@@ -117,7 +117,14 @@ impl Surface<'_> {
         let fi = self.tokens.get(exit.start.checked_sub(1)?)?;
         let space = &self.src[fi.span.end..span.start];
         let start = if self.modern {
-            fi.span.start
+            let trimmed = self.src[..fi.span.start].trim_end_matches([' ', '\t']);
+            if let Some(prev) = trimmed.strip_suffix("\r\n") {
+                prev.len()
+            } else if let Some(prev) = trimmed.strip_suffix('\n') {
+                prev.len()
+            } else {
+                trimmed.len()
+            }
         } else if space.contains("//") {
             span.start
         } else {

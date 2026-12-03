@@ -126,6 +126,10 @@ x: u32
 fn main() {
   local a: u32 = 0 {} delocal a = 0
   if x == 0 { skip } fi x == 0
+  if x == 0 {
+    skip
+  }
+  fi x == 0
 }
 "#;
     let file = Temp::with("ed2027-lint.rc", source);
@@ -133,16 +137,80 @@ fn main() {
     let fixed = recant(&["lint", path, "--fix", "--json"]);
     assert_eq!(fixed.code, Exit::Ok, "{fixed:?}");
     let edited = std::fs::read_to_string(file.path()).unwrap();
-    assert_eq!(
-        edited.trim_end(),
-        source.replace("fi x == 0", "").trim_end()
-    );
+    let want = r#"edition "2027"
+x: u32
+fn main() {
+  local a: u32 = 0 {} delocal a = 0
+  if x == 0 { skip }
+  if x == 0 {
+    skip
+  }
+}
+"#;
+    assert_eq!(edited, want);
     let check = recant(&["check", path, "--json"]);
     assert_eq!(
         (check.code, check.out.as_str()),
         (Exit::Ok, "[]\n"),
         "{check:?}"
     );
+}
+
+#[test]
+fn doc_classifies_modern_local_and_imported_enums() {
+    let dir = Temp::new("ed2027-doc-enums");
+    std::fs::create_dir_all(dir.path()).unwrap();
+    let shared = dir.path().join("shared.rc");
+    let main = dir.path().join("main.rc");
+    std::fs::write(&shared, "enum Remote { Off, On(u32) }\n").unwrap();
+    std::fs::write(
+        &main,
+        r#"edition "2027"
+import "shared.rc"
+enum Mode { Idle, Add(u32) }
+struct Wrap { local_m: Mode, ext: Remote }
+mode: Mode
+wrap: Wrap
+fn take(mv: &Mode, r: &Remote, w: &Wrap) {
+  skip
+}
+fn main() {
+  cant take(&mode, &wrap.ext, &wrap)
+}
+"#,
+    )
+    .unwrap();
+    let p = main.to_str().unwrap();
+    let json = recant(&["doc", p, "--json"]);
+    assert_eq!(json.code, Exit::Ok, "{json:?}");
+    for want in [
+        r#"{"name":"local_m","type":"enum Mode","secret":false}"#,
+        r#"{"name":"ext","type":"enum Remote","secret":false}"#,
+        r#"{"name":"mode","type":"enum Mode","secret":false"#,
+        r#"{"name":"wrap","type":"struct Wrap","secret":false"#,
+        r#"{"name":"mv","type":"enum Mode","secret":false}"#,
+        r#"{"name":"r","type":"enum Remote","secret":false}"#,
+        r#"{"name":"w","type":"struct Wrap","secret":false}"#,
+    ] {
+        assert!(json.out.contains(want), "missing {want} in {}", json.out);
+    }
+    let md = recant(&["doc", p, "--format", "md"]);
+    assert_eq!(md.code, Exit::Ok, "{md:?}");
+    assert!(md.out.contains("`enum Mode`"), "{}", md.out);
+    assert!(md.out.contains("`enum Remote`"), "{}", md.out);
+    assert!(!md.out.contains("struct Mode"), "{}", md.out);
+    assert!(!md.out.contains("struct Remote"), "{}", md.out);
+
+    let pipeline = Temp::with("ed2027-doc-pipeline.rc", PIPELINE);
+    let pjson = recant(&["doc", pipeline.path().to_str().unwrap(), "--json"]);
+    assert_eq!(pjson.code, Exit::Ok, "{pjson:?}");
+    assert!(pjson.out.contains(r#""type":"enum Mode""#), "{}", pjson.out);
+    assert!(
+        !pjson.out.contains(r#""type":"struct Mode""#),
+        "{}",
+        pjson.out
+    );
+    let _ = std::fs::remove_dir_all(dir.path());
 }
 
 #[test]

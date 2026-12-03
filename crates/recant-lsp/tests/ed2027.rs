@@ -58,3 +58,53 @@ fn stdio_exposes_modern_symbols_and_reports_the_original_mutation_span() {
         "{replies}"
     );
 }
+
+#[test]
+fn shadowed_cant_and_recant_callees_resolve_to_procedures() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recant-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let doc = r#"edition \"2027\"\nfn add(a: &u32, b: &mut u32) { b += a }\nfn shadow_test(add: &u32, dst: &mut u32) {\n  cant add(&add, &mut dst)\n  recant add(&add, &mut dst)\n}\nfn main() {}"#;
+    let open = format!(
+        r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file:///shadow.rc","languageId":"recant","version":1,"text":"{doc}"}}}}}}"#
+    );
+    for message in [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        open.as_str(),
+        r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///shadow.rc"},"position":{"line":3,"character":8}}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///shadow.rc"},"position":{"line":4,"character":10}}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///shadow.rc"},"position":{"line":3,"character":8}}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"textDocument/signatureHelp","params":{"textDocument":{"uri":"file:///shadow.rc"},"position":{"line":3,"character":18}}}"#,
+        r#"{"jsonrpc":"2.0","id":6,"method":"textDocument/signatureHelp","params":{"textDocument":{"uri":"file:///shadow.rc"},"position":{"line":4,"character":20}}}"#,
+        r#"{"jsonrpc":"2.0","id":7,"method":"shutdown"}"#,
+        r#"{"jsonrpc":"2.0","method":"exit"}"#,
+    ] {
+        write!(input, "Content-Length: {}\r\n\r\n{message}", message.len()).unwrap();
+    }
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let replies = String::from_utf8(output.stdout).unwrap();
+    assert!(replies.contains(r#""diagnostics":[]"#), "{replies}");
+    assert_eq!(
+        replies
+            .matches(r#""start":{"character":3,"line":1}"#)
+            .count(),
+        2,
+        "cant/recant definitions must target fn add: {replies}"
+    );
+    assert!(
+        replies.contains("procedure") && replies.contains("fn add(a: &u32, b: &mut u32)"),
+        "{replies}"
+    );
+    assert_eq!(
+        replies
+            .matches(r#""label":"fn add(a: &u32, b: &mut u32)""#)
+            .count(),
+        2,
+        "cant/recant signatureHelp must resolve fn add: {replies}"
+    );
+}

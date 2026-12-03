@@ -179,9 +179,13 @@ fn memory(sub: &Subject, src: &str, used: bool) -> Result<u32, String> {
     }
     let lines = runs(src)?;
     lines
-        .first()
-        .and_then(|r| r.start.len().checked_sub(sub.program.vars.len()))
-        .filter(|n| *n > 0)
+        .iter()
+        .find_map(|r| {
+            r.start
+                .len()
+                .checked_sub(sub.program.vars.len())
+                .filter(|n| *n > 0)
+        })
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| "the program uses raw memory: state its size with a // run: line".into())
 }
@@ -257,8 +261,8 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
         stages::report(&a.file, &ds, &src);
         Exit::Diagnostics
     })?;
-    let msize = memory(&sub, &src, stages::uses_memory(&module))
-        .map_err(|e| stages::fail(Exit::Usage, e))?;
+    let uses_memory = stages::uses_memory(&module);
+    let msize = memory(&sub, &src, uses_memory).map_err(|e| stages::fail(Exit::Usage, e))?;
     stages::checked(&module, |c| {
         let ds = recant_mir::park::diagnostics(c, &map);
         if !ds.is_empty() {
@@ -275,6 +279,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
             compiled: compiled.as_ref(),
             sub: &sub,
             args: a,
+            uses_memory,
         };
         let mut generator = Generator(a.seed);
         let (mut checked, mut skipped) = (0, 0);
@@ -298,24 +303,27 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
                 let fault = runner
                     .check(&input)
                     .expect("shrinking preserves the failure");
-                let mut run_line = format!(
-                    "// run: {} -> {} with fuel {} with budget {}{}",
-                    store(&input, module.vars.len()),
-                    fault.result,
-                    a.max_steps,
-                    a.max_steps,
-                    if fault.horizon { " with horizon" } else { "" }
-                );
-                if [
-                    "stop SFuel",
-                    "stop step_limit",
-                    "stop unclean",
-                    "stop entry_contract",
-                ]
-                .contains(&fault.result.as_str())
-                {
-                    run_line = replay_command.clone();
-                }
+                let start_slice = if uses_memory {
+                    &input[..]
+                } else {
+                    &input[..module.vars.len()]
+                };
+                let run_line = if fault.replay_only {
+                    replay_command.clone()
+                } else {
+                    format!(
+                        "// run: {} -> {} with fuel {} with budget {}{}",
+                        store(start_slice, module.vars.len()),
+                        fault.result,
+                        a.max_steps,
+                        a.max_steps,
+                        if fault.horizon && !fault.result.starts_with("stop ") {
+                            " with horizon"
+                        } else {
+                            ""
+                        }
+                    )
+                };
                 failure = Some(Failure {
                     replay_command: replay_command.clone(),
                     fault,
@@ -338,6 +346,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
                     ),
                     result: String::new(),
                     horizon: false,
+                    replay_only: true,
                 },
                 input: Vec::new(),
                 run_line: String::new(),

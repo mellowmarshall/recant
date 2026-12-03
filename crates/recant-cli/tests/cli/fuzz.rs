@@ -269,9 +269,33 @@ fn fuzz_raw_memory_contracts_and_bounded_nested_execution() {
             "--json",
         ]);
         assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+        assert!(r.out.contains("\"property\":\"stop\""), "{r:?}");
         assert!(r.out.contains("max_steps"), "{r:?}");
         assert!(r.out.contains("recant fuzz"), "{r:?}");
     }
+    let chacha_path = examples_dir().join("scoped/chacha_qr_proc.rc");
+    let chacha_limit = recant(&[
+        "fuzz",
+        chacha_path.to_str().expect("path"),
+        "--engine",
+        "both",
+        "--max-steps",
+        "50",
+        "--seed",
+        "42",
+        "--iterations",
+        "4",
+        "--json",
+    ]);
+    assert_eq!(chacha_limit.code, Exit::Diagnostics, "{chacha_limit:?}");
+    assert!(
+        chacha_limit.out.contains("\"property\":\"stop\""),
+        "{chacha_limit:?}"
+    );
+    assert!(
+        chacha_limit.out.contains("\"run_line\":\"recant fuzz "),
+        "{chacha_limit:?}"
+    );
     let src = example("sum_loop.rc")
         .replace(
             "procedure unused\n  skip",
@@ -279,15 +303,52 @@ fn fuzz_raw_memory_contracts_and_bounded_nested_execution() {
         )
         .replace("procedure main\n", "procedure main\n  call unused;\n");
     let file = Temp::with("fuzz-recursive-entry.rc", &src);
-    let r = recant(&[
-        "fuzz",
-        file.path().to_str().expect("path"),
-        "--engine",
-        "mir",
-        "--max-steps",
-        "1",
-        "--json",
-    ]);
+    for (engine, want) in [("mir", "SFuel"), ("emu", "TMem"), ("both", "TMem")] {
+        let r = recant(&[
+            "fuzz",
+            file.path().to_str().expect("path"),
+            "--engine",
+            engine,
+            "--max-steps",
+            "100000",
+            "--json",
+        ]);
+        assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+        assert!(r.out.contains("\"property\":\"stop\""), "{r:?}");
+        assert!(r.out.contains(want), "{r:?}");
+        assert!(r.out.contains("\"run_line\":\"recant fuzz "), "{r:?}");
+    }
+    let burn_stop = "a\nb\nprocedure main\n  burn a;\n  if b == 0 then\n    b += 1\n  else\n    skip\n  fi b == 0\n";
+    let burn_file = Temp::with("fuzz-burn-stop.rc", burn_stop);
+    let r = fuzz(burn_file.path().to_str().expect("path"), &["--json"]);
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    assert!(r.out.contains("SFuel"), "{r:?}");
+    assert!(r.out.contains("\"property\":\"stop\""), "{r:?}");
+    assert!(!r.out.contains("with horizon"), "{r:?}");
+    let run_line = r
+        .out
+        .split("\"run_line\":\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .expect("run_line");
+    let replay_src = format!("{run_line}\n{burn_stop}");
+    let replay_file = Temp::with("fuzz-burn-stop-replay.rc", &replay_src);
+    let t = recant(&["test", replay_file.path().to_str().expect("path")]);
+    assert_eq!(t.code, Exit::Ok, "{t:?}");
+
+    let unused_arr = "x\narray a[2]\nprocedure main\n  ensures x == 0\n  x += 1\n";
+    let arr_file = Temp::with("fuzz-unused-arr.rc", unused_arr);
+    let r = fuzz(arr_file.path().to_str().expect("path"), &["--json"]);
+    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+    assert!(r.out.contains("\"property\":\"ensures\""), "{r:?}");
+    let run_line = r
+        .out
+        .split("\"run_line\":\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .expect("run_line");
+    assert!(!run_line.contains(" m ["), "{run_line}");
+    let replay_src = format!("{run_line}\n{unused_arr}");
+    let replay_file = Temp::with("fuzz-unused-arr-replay.rc", &replay_src);
+    let t = recant(&["test", replay_file.path().to_str().expect("path")]);
+    assert_eq!(t.code, Exit::Ok, "{t:?}");
 }

@@ -18,6 +18,7 @@ pub(super) struct Fault {
     pub detail: String,
     pub result: String,
     pub horizon: bool,
+    pub replay_only: bool,
 }
 
 pub(super) struct Runner<'a, 'm> {
@@ -25,6 +26,7 @@ pub(super) struct Runner<'a, 'm> {
     pub compiled: Option<&'a Compiled>,
     pub sub: &'a Subject,
     pub args: &'a Args,
+    pub uses_memory: bool,
 }
 
 struct Execution {
@@ -33,10 +35,32 @@ struct Execution {
     horizon: bool,
 }
 
+fn is_core_stop(stop: &str) -> bool {
+    matches!(
+        stop,
+        "SCheck" | "SAssert" | "SMem" | "SParked" | "SNull" | "SHorizon"
+    )
+}
+
+fn is_resource_stop(outcome: &Result<State, String>) -> bool {
+    matches!(outcome, Err(s) if matches!(s.as_str(), "SFuel" | "step_limit" | "TMem"))
+}
+
+fn is_run_line_outcome(outcome: &Result<State, String>) -> bool {
+    match outcome {
+        Ok(_) => true,
+        Err(stop) => is_core_stop(stop),
+    }
+}
+
 impl Execution {
-    fn result(&self, n: usize) -> String {
+    fn result(&self, n: usize, uses_memory: bool) -> String {
         match &self.outcome {
-            Ok(state) => store(&state.words(), n),
+            Ok(state) => {
+                let ws = state.words();
+                let slice = if uses_memory { &ws[..] } else { &ws[..n] };
+                store(slice, n)
+            }
             Err(stop) => format!("stop {stop}"),
         }
     }
@@ -150,29 +174,43 @@ impl Runner<'_, '_> {
         let start = State::flat(n, input).expect("generated store width");
         let runs = self.forward(&start);
         let horizon = runs.iter().any(|r| r.horizon);
-        let fault = |property, detail| {
+        let fault = |property, detail, replay_only| {
             Some(Fault {
                 property,
                 detail,
-                result: runs[0].result(n),
+                result: runs[0].result(n, self.uses_memory),
                 horizon,
+                replay_only,
             })
         };
-        if runs.len() == 2
-            && (runs[0].outcome != runs[1].outcome || runs[0].horizon != runs[1].horizon)
-        {
-            return fault(
-                "engine_mismatch",
-                format!("forward: {}; {}", runs[0].detail, runs[1].detail),
-            );
-        }
-        if runs.iter().any(|r| r.outcome.is_err()) {
+        if runs.iter().any(|r| is_resource_stop(&r.outcome)) {
             return fault(
                 "stop",
                 runs.iter()
                     .map(|r| r.detail.as_str())
                     .collect::<Vec<_>>()
                     .join("; "),
+                true,
+            );
+        }
+        if runs.len() == 2
+            && (runs[0].outcome != runs[1].outcome || runs[0].horizon != runs[1].horizon)
+        {
+            return fault(
+                "engine_mismatch",
+                format!("forward: {}; {}", runs[0].detail, runs[1].detail),
+                true,
+            );
+        }
+        if runs.iter().any(|r| r.outcome.is_err()) {
+            let replay_only = runs.iter().any(|r| !is_run_line_outcome(&r.outcome));
+            return fault(
+                "stop",
+                runs.iter()
+                    .map(|r| r.detail.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; "),
+                replay_only,
             );
         }
         let entry = words(self.sub, input);
@@ -184,6 +222,7 @@ impl Runner<'_, '_> {
                     return fault(
                         "ensures",
                         format!("ensures {:?} failed; {}", clause.term, run.detail),
+                        false,
                     );
                 }
             }
@@ -198,6 +237,21 @@ impl Runner<'_, '_> {
             };
             backwards.push(backward);
         }
+        if backwards.iter().any(|r| is_resource_stop(&r.outcome)) {
+            return fault(
+                "stop",
+                format!(
+                    "backward: {}; forward: {}",
+                    backwards
+                        .iter()
+                        .map(|r| r.detail.as_str())
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                    runs[0].detail
+                ),
+                true,
+            );
+        }
         if backwards.len() == 2 && backwards[0].outcome != backwards[1].outcome {
             return fault(
                 "engine_mismatch",
@@ -205,6 +259,7 @@ impl Runner<'_, '_> {
                     "backward: {}; {}; forward: {}",
                     backwards[0].detail, backwards[1].detail, runs[0].detail
                 ),
+                true,
             );
         }
         if !horizon {
@@ -218,6 +273,21 @@ impl Runner<'_, '_> {
                             store(input, n),
                             runs[0].detail
                         ),
+                        false,
+                    );
+                }
+            }
+        } else {
+            let want = Stop::Horizon.to_string();
+            for backward in &backwards {
+                if backward.outcome.as_ref().err().map(String::as_str) != Some(want.as_str()) {
+                    return fault(
+                        "horizon_backward",
+                        format!(
+                            "{}; expected stop {want}; forward: {}",
+                            backward.detail, runs[0].detail
+                        ),
+                        true,
                     );
                 }
             }

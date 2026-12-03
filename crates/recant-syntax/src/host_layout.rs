@@ -2,10 +2,9 @@
 
 use crate::diag::{Code, Diagnostic};
 use crate::grammar::Rule;
-use crate::read::Reader;
+use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
 use crate::structs::{self, FieldKind, TopDecl};
-use std::collections::HashSet;
 
 #[doc = "A field's host representation, before scalar types are erased."]
 #[derive(Clone, Debug)]
@@ -68,10 +67,14 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
         .map(|d| reader.top_decl(d))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|d| vec![d])?;
+    let proc_csts = kids(&tree, Rule::Procedure);
+    let reserved = reader
+        .collect_param_names(&proc_csts)
+        .map_err(|d| vec![d])?;
     let mut errors = Vec::new();
     let (_, arrays, layout) = structs::build_decls(
         &decls,
-        &HashSet::new(),
+        &reserved,
         structs::StructLayout::default(),
         &mut errors,
     );

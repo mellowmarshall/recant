@@ -4,7 +4,7 @@ use recant_syntax::host_layout::{Field, Kind};
 
 pub(super) fn generate(k: &Kernel) -> String {
     let mut out = String::from(
-        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n#[allow(dead_code)]\npub enum RecantStop { SAssert, SMem, SHorizon, SParked, SNull, SCheck }\n",
+        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n#[allow(dead_code, clippy::enum_variant_names)]\npub enum RecantStop { SAssert, SMem, SHorizon, SParked, SNull, SCheck }\n",
     );
     for r in &k.layout.records {
         out += &record(&format!("{}{}", k.ty, r.name), &r.fields, k, "");

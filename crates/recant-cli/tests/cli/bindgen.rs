@@ -353,6 +353,18 @@ fn bindgen_disambiguates_struct_collisions_and_rejects_c_macros_and_hardlinks() 
             "s.a.b[0] = 7; s.a__b[1] = 9;\nassert(k_forward(&s) == 0);\nassert(s.x == 7 && s.y == 9);\nassert(k_backward(&s) == 0);\nassert(s.x == 0 && s.y == 0);\n",
             "s.a.b[0] = 7; s.a__b[1] = 9;\nassert_eq!(k_forward(&mut s), Ok(()));\nassert_eq!((s.x, s.y), (7, 9));\nassert_eq!(k_backward(&mut s), Ok(()));\nassert_eq!((s.x, s.y), (0, 0));\n",
         ),
+        (
+            "param_collision",
+            "struct S { b }\nstruct S a\nprocedure f(a__b)\n  a__b += 1\nprocedure main\n  call f(a.b)\n",
+            "s.a.b = 5;\nassert(k_forward(&s) == 0);\nassert(s.a.b == 6 && s.recant_slots[0] == 0);\nassert(k_backward(&s) == 0);\nassert(s.a.b == 5);\n",
+            "s.a.b = 5;\nassert_eq!(k_forward(&mut s), Ok(()));\nassert_eq!((s.a.b, s.recant_slots[0]), (6, 0));\nassert_eq!(k_backward(&mut s), Ok(()));\nassert_eq!(s.a.b, 5);\n",
+        ),
+        (
+            "param_local_collision",
+            "struct S { b }\nstruct S a\nprocedure f(a__b)\n  a__b += 1\nprocedure main\n  local a__b = 0 do\n    a__b += 100\n  delocal a__b = 100;\n  a.b += 1\n",
+            "s.a.b = 10;\nassert(k_forward(&s) == 0);\nassert(s.a.b == 11 && s.recant_slots[0] == 0);\nassert(k_backward(&s) == 0);\nassert(s.a.b == 10);\n",
+            "s.a.b = 10;\nassert_eq!(k_forward(&mut s), Ok(()));\nassert_eq!((s.a.b, s.recant_slots[0]), (11, 0));\nassert_eq!(k_backward(&mut s), Ok(()));\nassert_eq!(s.a.b, 10);\n",
+        ),
     ];
     for (label, src, c_body, rs_body) in cases {
         let rc = dir.path().join(format!("{label}.rc"));

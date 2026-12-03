@@ -1,0 +1,148 @@
+==================
+Module header, comments, and declarations
+==================
+
+/// Module doc comment
+// run: [0] -> [0]
+// Plain comment
+edition "2026"
+import "helper.rc"
+
+const MASK = 0xDEAD_BEEF ^ 0b1010_0101
+const COUNT = 1_000
+
+struct Inner { u16 lo, i16 hi }
+struct Frame { struct Inner hdr, array payload[COUNT], secret bool flag }
+
+i8 a
+u8 b
+i32 c
+u32 edition
+secret struct Frame frame
+secret array u32 keys[4]
+
+procedure main
+  skip
+
+---
+
+(program
+  (doc_comment)
+  (run_directive)
+  (comment)
+  (edition_declaration
+    version: (string_literal))
+  (import_declaration
+    path: (string_literal))
+  (const_declaration
+    name: (identifier)
+    value: (binary_expression
+      left: (number)
+      right: (number)))
+  (const_declaration
+    name: (identifier)
+    value: (number))
+  (struct_definition
+    name: (identifier)
+    (field_declaration
+      (variable_declaration
+        type: (scalar_type)
+        name: (identifier)))
+    (field_declaration
+      (variable_declaration
+        type: (scalar_type)
+        name: (identifier))))
+  (struct_definition
+    name: (identifier)
+    (field_declaration
+      (struct_declaration
+        type: (identifier)
+        name: (identifier)))
+    (field_declaration
+      (array_declaration
+        name: (identifier)
+        length: (const_word
+          (identifier))))
+    (field_declaration
+      (variable_declaration
+        (secret_qualifier)
+        type: (scalar_type)
+        name: (identifier))))
+  (variable_declaration
+    type: (scalar_type)
+    name: (identifier))
+  (variable_declaration
+    type: (scalar_type)
+    name: (identifier))
+  (variable_declaration
+    type: (scalar_type)
+    name: (identifier))
+  (variable_declaration
+    type: (scalar_type)
+    name: (identifier))
+  (struct_declaration
+    (secret_qualifier)
+    type: (identifier)
+    name: (identifier))
+  (array_declaration
+    (secret_qualifier)
+    type: (scalar_type)
+    name: (identifier)
+    length: (const_word
+      (number)))
+  (procedure
+    name: (identifier)
+    body: (statements
+      (skip_statement))))
+
+==================
+Contextual edition variable at file start
+==================
+
+edition
+procedure main
+  edition += 1
+
+---
+
+(program
+  (variable_declaration
+    name: (identifier))
+  (procedure
+    name: (identifier)
+    body: (statements
+      (update_statement
+        target: (place
+          base: (identifier))
+        value: (number)))))
+
+==================
+Header-only library module
+==================
+
+const N = 4
+struct S { u32 a }
+
+---
+
+(program
+  (const_declaration
+    name: (identifier)
+    value: (number))
+  (struct_definition
+    name: (identifier)
+    (field_declaration
+      (variable_declaration
+        type: (scalar_type)
+        name: (identifier)))))
+
+==================
+Comment-only module
+==================
+
+// just a comment
+
+---
+
+(program
+  (comment))

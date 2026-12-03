@@ -1,0 +1,16 @@
+id = "recant"
+name = "Recant"
+version = "0.1.0"
+schema_version = 1
+authors = ["mellowmarshall"]
+description = "Recant reversible programming language support with Tree-sitter and recant-lsp"
+repository = "https://github.com/mellowmarshall/recant"
+
+[grammars.recant]
+repository = "https://github.com/mellowmarshall/recant"
+rev = "main"
+path = "editors/tree-sitter-recant"
+
+[language_servers.recant-lsp]
+name = "recant-lsp"
+languages = ["Recant"]

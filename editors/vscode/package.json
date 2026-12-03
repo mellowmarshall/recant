@@ -1,0 +1,54 @@
+{
+  "name": "recant",
+  "displayName": "Recant",
+  "description": "Language support and recant-lsp integration for the Recant reversible programming language",
+  "version": "0.1.0",
+  "publisher": "mellowmarshall",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mellowmarshall/recant.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:recant"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "recant",
+        "aliases": [
+          "Recant",
+          "recant"
+        ],
+        "extensions": [
+          ".rc"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "recant",
+        "scopeName": "source.recant",
+        "path": "./syntaxes/recant.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Recant",
+      "properties": {
+        "recant.lsp.path": {
+          "type": "string",
+          "default": "recant-lsp",
+          "description": "Path to the recant-lsp executable."
+        }
+      }
+    }
+  }
+}

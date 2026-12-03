@@ -1,0 +1,263 @@
+==================
+Updates, swaps, memory, arrays, and lifecycle statements
+==================
+
+procedure main
+  x += 1;
+  x -= 2;
+  x ^= 3;
+  x rotl= 4;
+  x rotr= 5;
+  x <=> y;
+  x <=> m[0];
+  x ^= m[1];
+  x <=> a[0];
+  x ^= a[1];
+  a[2] += x;
+  park x;
+  parkz y;
+  wake x;
+  wakez y;
+  burn z;
+  assert x == 0;
+  skip
+
+---
+
+(program
+  (procedure
+    name: (identifier)
+    body: (statements
+      (update_statement
+        target: (place
+          base: (identifier))
+        value: (number))
+      (update_statement
+        target: (place
+          base: (identifier))
+        value: (number))
+      (update_statement
+        target: (place
+          base: (identifier))
+        value: (number))
+      (update_statement
+        target: (place
+          base: (identifier))
+        value: (number))
+      (update_statement
+        target: (place
+          base: (identifier))
+        value: (number))
+      (swap_statement
+        left: (place
+          base: (identifier))
+        right: (place
+          base: (identifier)))
+      (memory_exchange
+        target: (place
+          base: (identifier))
+        memory: (memory_word
+          index: (number)))
+      (memory_xor
+        target: (place
+          base: (identifier))
+        memory: (memory_word
+          index: (number)))
+      (array_exchange
+        target: (place
+          base: (identifier))
+        element: (array_element
+          array: (place
+            base: (identifier))
+          index: (number)))
+      (array_xor
+        target: (place
+          base: (identifier))
+        element: (array_element
+          array: (place
+            base: (identifier))
+          index: (number)))
+      (array_update
+        target: (array_element
+          array: (place
+            base: (identifier))
+          index: (number))
+        value: (place
+          base: (identifier)))
+      (park_statement
+        target: (place
+          base: (identifier)))
+      (park_statement
+        target: (place
+          base: (identifier)))
+      (wake_statement
+        target: (place
+          base: (identifier)))
+      (wake_statement
+        target: (place
+          base: (identifier)))
+      (burn_statement
+        target: (place
+          base: (identifier)))
+      (assert_statement
+        condition: (comparison_expression
+          left: (place
+            base: (identifier))
+          right: (number)))
+      (skip_statement))))
+
+==================
+Control flow, calls, local, for, and with/let
+==================
+
+procedure helper(u32 a, secret u32 b)
+  a += declassify(b)
+
+procedure main
+  if flag then
+    call helper(s.a, k)
+  else
+    uncall helper(s.a, k)
+  fi flag;
+  if flag then skip fi;
+  local secret u32 t = 0 do
+    from t == 0
+      invariant t <= n
+      decreases n - t
+    do
+      skip
+    loop
+      t += 1
+    until t == n
+  delocal t = n;
+  for i = 0 to 3 do
+    with
+      let secret w: u32 = s.a + 1;
+      let u = w ^ 1
+    do
+      out ^= declassify(u)
+    end
+  rof
+
+---
+
+(program
+  (procedure
+    name: (identifier)
+    (parameter_list
+      (parameter
+        (variable_declaration
+          type: (scalar_type)
+          name: (identifier)))
+      (parameter
+        (variable_declaration
+          (secret_qualifier)
+          type: (scalar_type)
+          name: (identifier))))
+    body: (statements
+      (update_statement
+        target: (place
+          base: (identifier))
+        value: (declassify_expression
+          value: (place
+            base: (identifier))))))
+  (procedure
+    name: (identifier)
+    body: (statements
+      (if_statement
+        condition: (place
+          base: (identifier))
+        consequence: (statements
+          (call_statement
+            callee: (identifier)
+            (argument_list
+              (place
+                base: (identifier)
+                field: (identifier))
+              (place
+                base: (identifier)))))
+        alternative: (statements
+          (uncall_statement
+            callee: (identifier)
+            (argument_list
+              (place
+                base: (identifier)
+                field: (identifier))
+              (place
+                base: (identifier)))))
+        exit_condition: (place
+          base: (identifier)))
+      (if_statement
+        condition: (place
+          base: (identifier))
+        consequence: (statements
+          (skip_statement)))
+      (local_statement
+        (secret_qualifier)
+        type: (scalar_type)
+        name: (identifier)
+        initial: (number)
+        body: (statements
+          (loop_statement
+            entry: (comparison_expression
+              left: (place
+                base: (identifier))
+              right: (number))
+            (invariant_clause
+              condition: (comparison_expression
+                left: (place
+                  base: (identifier))
+                right: (place
+                  base: (identifier))))
+            (decreases_clause
+              measure: (binary_expression
+                left: (place
+                  base: (identifier))
+                right: (place
+                  base: (identifier))))
+            body: (statements
+              (skip_statement))
+            step: (statements
+              (update_statement
+                target: (place
+                  base: (identifier))
+                value: (number)))
+            exit: (comparison_expression
+              left: (place
+                base: (identifier))
+              right: (place
+                base: (identifier)))))
+        delocal_name: (identifier)
+        final: (place
+          base: (identifier)))
+      (for_statement
+        variable: (identifier)
+        start: (const_word
+          (number))
+        end: (const_word
+          (number))
+        body: (statements
+          (with_statement
+            setup: (statements
+              (let_statement
+                (secret_qualifier)
+                name: (identifier)
+                type: (scalar_type)
+                value: (binary_expression
+                  left: (place
+                    base: (identifier)
+                    field: (identifier))
+                  right: (number)))
+              (let_statement
+                name: (identifier)
+                value: (binary_expression
+                  left: (place
+                    base: (identifier))
+                  right: (number))))
+            body: (statements
+              (update_statement
+                target: (place
+                  base: (identifier))
+                value: (declassify_expression
+                  value: (place
+                    base: (identifier)))))))))))

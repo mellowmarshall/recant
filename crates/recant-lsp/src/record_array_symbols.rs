@@ -1,0 +1,59 @@
+use recant_syntax::engine::Cst;
+use recant_syntax::grammar::Rule;
+use recant_syntax::lexer::{Kind, Token};
+
+pub(crate) fn record_type(tokens: &[Token], node: &Cst) -> Option<String> {
+    if node.rule == Rule::ModernNamedType {
+        let id = node.kids.iter().find(|k| k.rule == Rule::Identifier)?;
+        let text: String = tokens[id.start..id.end]
+            .iter()
+            .map(|t| t.text.as_str())
+            .collect();
+        return Some(match tokens[node.start].text.as_str() {
+            "enum" => format!("enum {text}"),
+            "struct" => text,
+            _ => format!("type {text}"),
+        });
+    }
+    node.kids
+        .iter()
+        .filter(|k| {
+            matches!(
+                k.rule,
+                Rule::ModernNamedType
+                    | Rule::ModernArrayType
+                    | Rule::ModernScalarType
+                    | Rule::ModernType
+            )
+        })
+        .find_map(|k| record_type(tokens, k))
+}
+
+pub(crate) fn field_path(tokens: &[Token], mut end: usize) -> Option<Vec<&str>> {
+    let mut names = Vec::new();
+    loop {
+        if tokens.get(end)?.text == "]" {
+            let mut depth = 1;
+            while depth > 0 {
+                end = end.checked_sub(1)?;
+                match tokens[end].text.as_str() {
+                    "]" => depth += 1,
+                    "[" => depth -= 1,
+                    _ => {}
+                }
+            }
+            end = end.checked_sub(1)?;
+        }
+        let token = tokens.get(end)?;
+        if token.kind != Kind::Identifier {
+            return None;
+        }
+        names.push(token.text.as_str());
+        if end < 2 || tokens[end - 1].text != "." {
+            break;
+        }
+        end -= 2;
+    }
+    names.reverse();
+    Some(names)
+}

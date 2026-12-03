@@ -35,6 +35,9 @@ pub(super) fn collect_enum_names(
             if names.contains(target) {
                 changed |= names.insert(name.clone());
             }
+            if names.contains(&format!("record {target}")) {
+                changed |= names.insert(format!("record {name}"));
+            }
         }
         if !changed {
             break;
@@ -92,6 +95,12 @@ fn gather(
         );
     }
     for decl in header_kids(tree, Rule::Declaration) {
+        if let Some(node) =
+            kid(decl, Rule::StructDefinition).or_else(|| kid(decl, Rule::EnumDefinition))
+            && let Some(id) = kid(node, Rule::Identifier)
+        {
+            names.insert(format!("record {prefix}{}", tok_text(toks, id)));
+        }
         if let Some(node) = kid(decl, Rule::EnumDefinition)
             && let Some(id) = kid(node, Rule::Identifier)
         {
@@ -136,6 +145,14 @@ pub(super) fn read_param(toks: &[Token], n: &Cst, enums: &HashSet<String>) -> Op
     let sig = match child.rule {
         Rule::ArrayDeclaration => {
             let sz = tok_text(toks, kid(child, Rule::ConstWord)?);
+            if is_record_array(toks, child, enums) {
+                return Some(ParamDoc {
+                    name: name.clone(),
+                    ty: ty.clone(),
+                    secret,
+                    sig: format!("{name}: {prefix}{ty}"),
+                });
+            }
             match raw_scalar(toks, child) {
                 Some(t) => format!("{prefix}array {t} {name}[{sz}]"),
                 None => format!("{prefix}array {name}[{sz}]"),
@@ -160,9 +177,13 @@ pub(super) fn decl_name_ty(
         Rule::ArrayDeclaration => {
             let n = tok_text(toks, kid(child, Rule::Identifier)?);
             let sz = tok_text(toks, kid(child, Rule::ConstWord)?);
-            let ty = match raw_scalar(toks, child) {
-                Some(t) => format!("array {t}[{sz}]"),
-                None => format!("array[{sz}]"),
+            let ty = if is_record_array(toks, child, enums) {
+                format!("[{}; {sz}]", scalar_name(toks, child))
+            } else {
+                match raw_scalar(toks, child) {
+                    Some(t) => format!("array {t}[{sz}]"),
+                    None => format!("array[{sz}]"),
+                }
             };
             Some((n, ty))
         }
@@ -196,4 +217,12 @@ fn raw_scalar(toks: &[Token], n: &Cst) -> Option<String> {
 
 pub(super) fn scalar_name(toks: &[Token], n: &Cst) -> String {
     raw_scalar(toks, n).unwrap_or_else(|| "word".into())
+}
+
+fn is_record_array(toks: &[Token], n: &Cst, types: &HashSet<String>) -> bool {
+    kid(n, Rule::ModernScalarType)
+        .and_then(|ty| kid(ty, Rule::ModernNamedType))
+        .and_then(|ty| kid(ty, Rule::Identifier))
+        .is_some_and(|id| types.contains(&format!("record {}", tok_text(toks, id))))
+        && toks[n.start..n.end].iter().any(|t| t.text == ":")
 }

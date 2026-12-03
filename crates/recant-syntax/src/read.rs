@@ -49,6 +49,7 @@ pub(crate) struct Reader<'a> {
     pub(crate) has_arrays: Cell<bool>,
     /// The contracts read, which the program erases ([`crate::contracts`]).
     pub(crate) contracts: RefCell<Found>,
+    pub(crate) array_reads: RefCell<Vec<crate::params::RawStmt>>,
 }
 
 pub(crate) fn leaf(n: &Cst) -> &Cst {
@@ -70,6 +71,7 @@ impl<'a> Reader<'a> {
             locals: RefCell::default(),
             has_arrays: Cell::new(false),
             contracts: RefCell::default(),
+            array_reads: RefCell::default(),
         }
     }
 
@@ -182,9 +184,11 @@ impl<'a> Reader<'a> {
 
     fn prepared_program(&self, n: &Cst, initial: StructLayout) -> Result<Program, Vec<Diagnostic>> {
         let mut decl_errors = Vec::new();
-        let (vars, layout, raw_procs, span) = self
-            .unscoped(n, initial, &mut decl_errors)
-            .map_err(|d| vec![d])?;
+        let (vars, layout, raw_procs, span) =
+            self.unscoped(n, initial, &mut decl_errors).map_err(|d| {
+                decl_errors.push(d);
+                crate::diag::sorted_unique(std::mem::take(&mut decl_errors))
+            })?;
         let (slots, struct_layout, suppressed, mut errors) = self.locals.take().finish();
         errors.extend(decl_errors);
         self.finish_program(

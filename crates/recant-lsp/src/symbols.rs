@@ -1,6 +1,6 @@
 use crate::imports::Source;
 use recant_syntax::engine::{Cst, Special, Stream, run, run_recovering};
-use recant_syntax::grammar::{Rule, TERMINALS};
+use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::{Kind, Token};
 use recant_syntax::parse::RECOVERY;
 use recant_syntax::span::Span;
@@ -107,69 +107,6 @@ pub(crate) fn scalar(word: &str) -> bool {
         word,
         "bool" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
     )
-}
-
-pub(crate) fn keywords(modern: bool) -> impl Iterator<Item = &'static str> {
-    TERMINALS
-        .into_iter()
-        .filter(|word| word.bytes().all(|byte| byte.is_ascii_alphanumeric()))
-        .filter(move |word| {
-            if modern {
-                !matches!(
-                    *word,
-                    "procedure" | "call" | "uncall" | "then" | "to" | "rof" | "end"
-                )
-            } else {
-                !recant_syntax::edition::modern_only(word)
-            }
-        })
-}
-
-pub(crate) fn keyword_detail(word: &str) -> &'static str {
-    match word {
-        "bool" => "Boolean scalar type with values 0 and 1.",
-        "u8" | "u16" | "u32" | "u64" => "Unsigned integer scalar type.",
-        "i8" | "i16" | "i32" | "i64" => "Signed integer scalar type.",
-        "secret" => {
-            "Marks data as secret. Secret data cannot control branches or memory addresses (L8)."
-        }
-        "declassify" => "Explicitly releases a secret expression as public data (L8).",
-        "with" | "end" => "Delimits reversible setup and automatic uncomputation (L6).",
-        "let" => "Declares a temporary in the setup of a with block (L6).",
-        "local" | "delocal" => "Declares or clears a local variable with a scoped lifetime.",
-        "procedure" | "call" | "uncall" => {
-            "Declares or invokes a reversible procedure. The uncall form runs it backward."
-        }
-        "fn" => "Declares a reversible procedure.",
-        "cant" => "Runs a reversible procedure forward.",
-        "recant" => "Runs a reversible procedure backward.",
-        "in" => "Introduces the constant range of a counted loop.",
-        "park" | "parkz" | "wake" | "wakez" => "Changes the charge state of a word (L7).",
-        "requires" | "ensures" | "old" => "Describes a procedure's entry or exit contract.",
-        "from" | "loop" | "until" | "invariant" | "decreases" => {
-            "Describes a reversible loop or its contract."
-        }
-        "for" | "to" | "rof" => "Delimits a counting loop with constant bounds.",
-        "if" | "then" | "else" | "fi" => {
-            "Delimits a reversible conditional with entry and exit conditions."
-        }
-        "import" => "Makes exported declarations from a relative Recant file available here.",
-        "edition" => "Declares the language edition for this module (L12).",
-        "enum" => "Defines a tagged enumeration or declares a value of that type.",
-        "match" => "Selects an exhaustive branch by the enum tag.",
-        "len" => "Returns the length of a constant byte string.",
-        "struct" => "Defines a record type or declares a value of that type.",
-        "array" => "Declares a fixed-size array.",
-        "const" => "Declares a compile-time word constant.",
-        "do" => "Starts the body of a scoped statement.",
-        "assert" => "Checks a condition during execution.",
-        "burn" => "Erases a public word.",
-        "in_exch" => "Exchanges a zeroed public word with the next input stream word.",
-        "out_commit" => "Commits a public word to the output stream.",
-        "skip" => "Leaves the store unchanged.",
-        "m" => "Accesses a word in data memory.",
-        _ => "Recant keyword.",
-    }
 }
 
 struct Tokens<'a>(&'a [Token]);
@@ -352,15 +289,11 @@ impl Index<'_> {
             && let Some(ty) = child(node, Rule::ModernType)
         {
             symbol.secret |= child(ty, Rule::SecretQualifier).is_some();
-            if let Some(named) = child(ty, Rule::ModernNamedType)
-                && let Some(id) = child(named, Rule::Identifier)
-            {
-                let text = self.text(id);
-                symbol.struct_type = Some(match self.tokens[named.start].text.as_str() {
-                    "enum" => format!("enum {text}"),
-                    "struct" => text,
-                    _ => format!("type {text}"),
-                });
+            symbol.struct_type = crate::record_array_symbols::record_type(self.tokens, ty);
+        } else if node.rule == Rule::ArrayDeclaration {
+            symbol.struct_type = crate::record_array_symbols::record_type(self.tokens, node);
+            if symbol.struct_type.is_none() {
+                symbol.scalar.get_or_insert_with(|| "word".into());
             }
         } else if matches!(node.rule, Rule::StructDeclaration | Rule::EnumDeclaration) {
             symbol.struct_type = self.token(first).map(|_| {

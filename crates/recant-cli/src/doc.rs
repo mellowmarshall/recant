@@ -128,6 +128,7 @@ pub(crate) struct FieldDoc {
 
 pub(crate) struct ArrayDoc {
     pub(crate) name: String,
+    pub(crate) ty: String,
     pub(crate) elem_ty: String,
     pub(crate) len: String,
     pub(crate) secret: bool,

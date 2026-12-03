@@ -340,10 +340,10 @@ impl Reader<'_> {
         side: Side,
         errors: &mut Vec<Diagnostic>,
     ) -> Result<(String, Term, Option<ScalarType>, usize), Diagnostic> {
-        let ([p], [e]) = (&kids(n, Rule::Place)[..], &kids(n, Rule::Expression)[..]) else {
+        let ([_], [e]) = (&kids(n, Rule::Place)[..], &kids(n, Rule::Expression)[..]) else {
             return Err(self.odd(n));
         };
-        let path = self.place(p)?;
+        let path = self.array_path(n)?;
         let (key, elem_ty) = if self.in_scope(&path[0], errors) {
             let (name, et) = self.locals.borrow_mut().array_place(path);
             (name.text, et)
@@ -405,9 +405,9 @@ impl Reader<'_> {
                 "`m[e]` is not a value in a statement: move the word with `x <=> m[e]` (or `x ^= m[e]`), use it, and move it back",
             ),
             Rule::ArrayRead
-                if kids(n, Rule::ArrayElement)
-                    .first()
-                    .is_some_and(|el| self.is_byte_index(el)) =>
+                if kids(n, Rule::ArrayElement).first().is_some_and(|el| {
+                    self.is_byte_index(el) || !kids(el, Rule::Identifier).is_empty()
+                }) =>
             {
                 return;
             }

@@ -322,6 +322,7 @@ module.exports = grammar({
       '[',
       field('index', $._expression),
       ']',
+      repeat(seq('.', field('field', $.identifier))),
     ),
 
     park_statement: $ => seq(

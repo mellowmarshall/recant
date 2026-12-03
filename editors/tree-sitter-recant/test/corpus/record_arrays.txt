@@ -1,0 +1,76 @@
+==================
+Record arrays and indexed fields
+==================
+edition "2027"
+struct Point { x: u32, wide: u64 }
+pts: [Point; 2]
+pt: Point
+fn main() {
+  pts[0].x += 3
+  pt <=> pts[1]
+  pt.x ^= pts[0].x
+  pt.wide += pts[0].wide
+}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type))))
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (identifier)
+      (const_word
+        (number))))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (identifier)))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (array_update
+        (array_element
+          (place
+            (identifier))
+          (number)
+          (identifier))
+        (number))
+      (array_exchange
+        (place
+          (identifier))
+        (array_element
+          (place
+            (identifier))
+          (number)))
+      (array_xor
+        (place
+          (identifier)
+          (identifier))
+        (array_element
+          (place
+            (identifier))
+          (number)
+          (identifier)))
+      (update_statement
+        (place
+          (identifier)
+          (identifier))
+        (array_element
+          (place
+            (identifier))
+          (number)
+          (identifier))))))

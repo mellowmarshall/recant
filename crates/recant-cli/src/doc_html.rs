@@ -209,7 +209,7 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
             "<h2>Arrays</h2><table><thead><tr><th>Name</th><th>Type</th><th>Secrecy</th><th>Docs</th></tr></thead><tbody>"
         );
         for a in &m.arrays {
-            let ty = format!("array {}[{}]", a.elem_ty, a.len);
+            let ty = a.ty.clone();
             let _ = writeln!(
                 b,
                 "<tr><td><code>{}</code></td><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",

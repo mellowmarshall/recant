@@ -261,7 +261,7 @@ array xor = place, xor assign, array element ;
 
 array update = array element, update operator, expression ;
 
-array element = place, left bracket, expression, right bracket ;
+array element = place, left bracket, expression, right bracket, { dot, identifier } ;
 
 (* park x, parkz x: core SPark{False, x}, SPark{True, x}; wake x, wakez x:
    core SWake{False, x}, SWake{True, x} (PISA-T PARK, PARKZ, WAKE, WAKEZ) *)

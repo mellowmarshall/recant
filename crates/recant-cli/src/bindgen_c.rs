@@ -77,6 +77,7 @@ fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
             Kind::Word(t) => format!("{} {};\n", c_type(t), f.name),
             Kind::Array(n, t) => format!("{} {}[{n}];\n", c_type(t), f.name),
             Kind::Record(t) => format!("{}{} {};\n", k.ty, t, f.name),
+            Kind::RecordArray(n, t) => format!("{}{} {}[{n}];\n", k.ty, t, f.name),
         };
     }
     if fields.is_empty() && extras.is_empty() {

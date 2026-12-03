@@ -51,6 +51,9 @@ mod ed2027_parse;
 pub mod edition;
 pub mod engine;
 mod enums;
+mod record_array_host;
+mod record_array_ops;
+mod record_arrays;
 pub mod tablegen;
 #[rustfmt::skip]
 pub mod grammar;
@@ -126,3 +129,5 @@ pub fn parse_file_checked(
 
 mod imports_alias;
 mod type_alias;
+
+mod record_array_alias;

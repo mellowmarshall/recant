@@ -77,6 +77,7 @@ fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
                 f.name
             ),
             Kind::Record(t) => format!("pub {}: {}{},\n", f.name, k.ty, t),
+            Kind::RecordArray(n, t) => format!("pub {}: [{}{}; {n}],\n", f.name, k.ty, t),
         };
     }
     if fields.is_empty() && extras.is_empty() {
@@ -92,6 +93,10 @@ fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
             Kind::Word(_) => format!("{}: 0,\n", f.name),
             Kind::Array(n, _) => format!("{}: [0; {n}],\n", f.name),
             Kind::Record(_) => format!("{}: Default::default(),\n", f.name),
+            Kind::RecordArray(_, _) => format!(
+                "{}: core::array::from_fn(|_| Default::default()),\n",
+                f.name
+            ),
         };
     }
     if fields.is_empty() && extras.is_empty() {

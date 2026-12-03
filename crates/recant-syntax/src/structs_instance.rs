@@ -95,6 +95,7 @@ pub(crate) fn define_struct(
                 infer_enum,
                 ..
             } => {
+                crate::record_arrays::ensure(layout, type_name, errors);
                 let key = layout.record_key(&type_name.text, *infer_enum);
                 if let Some(sub) = layout.types.get(key.as_ref()) {
                     leaf_count = leaf_count.saturating_add(sub.leaf_count);

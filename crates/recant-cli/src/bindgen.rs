@@ -230,13 +230,13 @@ impl Kernel {
                     return Err("host wide array layout does not match R-MIR".into());
                 }
                 memory.extend(
-                    (0..mapped_len).flat_map(|i| Cell::pair(&format!("{path}[{i}]"), *signed)),
+                    (0..mapped_len).flat_map(|i| Cell::pair(&array_path(path, i), *signed)),
                 );
             } else {
                 if mapped_len != *len {
                     return Err("host array layout does not match R-MIR".into());
                 }
-                memory.extend((0..*len).map(|i| Cell::word(format!("{path}[{i}]"))));
+                memory.extend((0..*len).map(|i| Cell::word(array_path(path, i))));
             }
         }
         if memory.is_empty() && stages::uses_memory(m) {
@@ -350,4 +350,12 @@ fn entry(p: &Proc) -> usize {
         .iter()
         .position(|b| matches!(b.head, Link::Ends(_)))
         .expect("checked entry")
+}
+
+fn array_path(path: &str, index: u32) -> String {
+    if path.contains("[]") {
+        path.replace("[]", &format!("[{index}]"))
+    } else {
+        format!("{path}[{index}]")
+    }
 }

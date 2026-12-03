@@ -104,8 +104,13 @@ fn field_json(f: &FieldDoc) -> String {
 }
 
 fn array_json(a: &ArrayDoc) -> String {
+    let shape = if a.ty.starts_with('[') {
+        format!(",\"type\":{}", string(&a.ty))
+    } else {
+        String::new()
+    };
     format!(
-        "{{\"name\":{},\"elem_type\":{},\"len\":{},\"secret\":{},\"doc\":{},\"line\":{}}}",
+        "{{\"name\":{},\"elem_type\":{},\"len\":{},\"secret\":{},\"doc\":{},\"line\":{}{shape}}}",
         string(&a.name),
         string(&a.elem_ty),
         string(&a.len),

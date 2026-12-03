@@ -53,22 +53,6 @@ impl Reader<'_> {
             .collect())
     }
 
-    /// `a[e]`: the array, its element type and the index, whose taint is an
-    /// address (`R-SEC-002`).
-    fn array_element(&self, n: &Cst) -> Result<(Name, Option<ScalarType>, Expr), Diagnostic> {
-        match (&kids(n, Rule::Place)[..], &kids(n, Rule::Expression)[..]) {
-            ([p], [e]) => {
-                let (array, elem_ty) = self.locals.borrow_mut().array_place(self.place(p)?);
-                let (index, idx_ty, taint) = self.expr_typed(e)?;
-                let mut locals = self.locals.borrow_mut();
-                typecheck_stmt::check_array_index(idx_ty, self.span(e), &mut locals.errors);
-                locals.secret_address(&taint, "an array element");
-                Ok((array, elem_ty, index))
-            }
-            _ => Err(self.odd(n)),
-        }
-    }
-
     pub(crate) fn stmts(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
         let mut out = Vec::new();
         for s in kids(n, Rule::Statement) {
@@ -156,7 +140,7 @@ impl Reader<'_> {
         }))
     }
 
-    pub(crate) fn stmt(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
+    pub(crate) fn stmt_inner(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
         let [s] = n.kids.as_slice() else {
             return Err(self.odd(n));
         };
@@ -259,6 +243,14 @@ impl Reader<'_> {
                 let [el] = kids(s, Rule::ArrayElement)[..] else {
                     return Err(self.odd(s));
                 };
+                let op = if s.rule == Rule::ArrayExchange {
+                    MemOp::Exch
+                } else {
+                    MemOp::Xor
+                };
+                if let Some(out) = self.record_exchange(x, el, op, span)? {
+                    return Ok(out);
+                }
                 if s.rule == Rule::ArrayXor
                     && let Some(out) = self.byte_index_xor(x, el, span)?
                 {

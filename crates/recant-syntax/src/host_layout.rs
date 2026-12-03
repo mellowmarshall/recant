@@ -19,6 +19,8 @@ pub enum Kind {
     Array(u32, &'static str),
     #[doc = "A named record."]
     Record(String),
+    #[doc = "A fixed array of host records mapped to core field slices."]
+    RecordArray(u32, String),
 }
 
 #[doc = "One source field or global declaration."]
@@ -119,7 +121,8 @@ fn read_with(
         .collect_param_names(&proc_csts)
         .map_err(|d| vec![d])?;
     let mut errors = Vec::new();
-    let (_, arrays, layout) = structs::build_decls(&decls, &reserved, initial, &mut errors);
+    let (_, arrays, mut layout) = structs::build_decls(&decls, &reserved, initial, &mut errors);
+    crate::record_arrays::prepare_params(&tree, &tokens, &mut layout, &mut errors);
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -127,6 +130,7 @@ fn read_with(
     let used_types = used_records(&decls, &borrowed_types, &layout, import_span);
     let mut imported: Vec<_> = imported_names
         .iter()
+        .filter(|name| crate::record_arrays::parts(name).is_none())
         .filter(|name| used_types.contains_key(name.as_str()))
         .filter_map(|name| layout.types.get(name).map(|def| (name.as_str(), def)))
         .collect();
@@ -193,10 +197,13 @@ fn read_with(
                     if ty.is_wide() {
                         out.wide_arrays.push((core.clone(), ty.is_signed()));
                     }
-                    out.array_leaves
-                        .push((core.clone(), format!("{}.{rel}", name.text), *len));
+                    out.array_leaves.push((
+                        core.clone(),
+                        crate::record_array_host::path(&layout, &inst.type_name, &name.text, rel),
+                        *len,
+                    ));
                 }
-                (name, Kind::Record(record_name(&inst.type_name)))
+                (name, crate::record_array_host::kind(&inst.type_name))
             }
             TopDecl::Array { name, elem_ty, .. } => {
                 if elem_ty.is_wide() {
@@ -236,7 +243,7 @@ fn read_with(
     Ok(out)
 }
 
-fn record_name(name: &str) -> String {
+pub(crate) fn record_name(name: &str) -> String {
     let bare = name.strip_prefix("enum ").unwrap_or(name);
     let clean = bare
         .strip_prefix('$')
@@ -273,6 +280,9 @@ fn used_records(
         if let Some(def) = layout.types.get(&name)
             && !found.contains_key(&name)
         {
+            if let Some((record, _)) = crate::record_arrays::parts(&name) {
+                todo.push((record.to_owned(), span));
+            }
             found.insert(name, span);
             todo.extend(def.fields.iter().filter_map(|f| match &f.kind {
                 FieldKind::Struct { type_name } => Some((type_name.clone(), span)),
@@ -314,8 +324,11 @@ fn borrowed_records(
     let mut found = HashSet::new();
     while let Some(name) = todo.pop() {
         if let Some(def) = layout.types.get(&name)
-            && found.insert(name)
+            && found.insert(name.clone())
         {
+            if let Some((record, _)) = crate::record_arrays::parts(&name) {
+                todo.push(record.to_owned());
+            }
             todo.extend(def.fields.iter().filter_map(|f| match &f.kind {
                 FieldKind::Struct { type_name } => Some(type_name.clone()),
                 _ => None,
@@ -336,7 +349,7 @@ fn host_record(name: &str, def: &structs::StructDef) -> Record {
                 kind: match &f.kind {
                     FieldKind::Scalar(t) => Kind::Word(t.name()),
                     FieldKind::Array { len, elem_ty } => Kind::Array(*len, elem_ty.name()),
-                    FieldKind::Struct { type_name } => Kind::Record(record_name(type_name)),
+                    FieldKind::Struct { type_name } => crate::record_array_host::kind(type_name),
                     FieldKind::Invalid => unreachable!("declarations passed resolution"),
                 },
             })

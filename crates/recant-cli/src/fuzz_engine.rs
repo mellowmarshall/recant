@@ -4,12 +4,11 @@ use recant_backend::Compiled;
 use recant_backend::exec::Outcome;
 use recant_backend::regs::Home;
 use recant_emu::encoding::decode;
-use recant_emu::isa::Instr;
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::trace::step_pc;
 use recant_mir::interp::{Ran, State, Stop, Streams, run_bounded_io};
 use recant_mir::invert::Oriented;
-use recant_mir::ir::{Dir, FlagOp};
+use recant_mir::ir::{Dir, FlagOp, Instr, Module};
 use recant_mir::wf::Checked;
 use recant_syntax::contracts::{Side, Subject};
 
@@ -27,12 +26,69 @@ pub(super) struct Runner<'a, 'm> {
     pub sub: &'a Subject,
     pub args: &'a Args,
     pub uses_memory: bool,
+    has_ensures: bool,
+    mir_has_horizon: bool,
+    emu_horizon: Vec<bool>,
+    emu_has_horizon: bool,
+}
+
+fn module_has_horizon(module: &Module) -> bool {
+    let proc_has = |p: &recant_mir::ir::Proc| {
+        p.blocks.iter().any(|b| {
+            b.body.iter().any(|instr| {
+                matches!(
+                    instr,
+                    Instr::Flag {
+                        op: FlagOp::Burn | FlagOp::InExch | FlagOp::OutCommit,
+                        ..
+                    }
+                )
+            })
+        })
+    };
+    proc_has(&module.main) || module.procs.iter().any(proc_has)
+}
+
+impl<'a, 'm> Runner<'a, 'm> {
+    pub(super) fn new(
+        checked: &'a Checked<'m>,
+        compiled: Option<&'a Compiled>,
+        sub: &'a Subject,
+        args: &'a Args,
+        uses_memory: bool,
+    ) -> Self {
+        let has_ensures = sub.clauses.iter().any(|c| c.side == Side::Ensures);
+        let mir_has_horizon = module_has_horizon(checked.module());
+        let emu_horizon: Vec<bool> = compiled
+            .map(|b| {
+                b.program
+                    .machine
+                    .prog
+                    .iter()
+                    .map(|&w| decode(w).is_horizon())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let emu_has_horizon = emu_horizon.iter().any(|&h| h);
+        Self {
+            checked,
+            compiled,
+            sub,
+            args,
+            uses_memory,
+            has_ensures,
+            mir_has_horizon,
+            emu_horizon,
+            emu_has_horizon,
+        }
+    }
 }
 
 struct Execution {
     outcome: Result<State, String>,
     output: Vec<u32>,
     detail: String,
+    success: Option<(&'static str, Dir)>,
     horizon: bool,
 }
 
@@ -55,6 +111,17 @@ fn is_run_line_outcome(outcome: &Result<State, String>) -> bool {
 }
 
 impl Execution {
+    fn detail(&self, n: usize) -> String {
+        if let Some((engine, dir)) = self.success {
+            format!(
+                "{engine} {dir:?}: {}",
+                store(&self.outcome.as_ref().unwrap().words(), n)
+            )
+        } else {
+            self.detail.clone()
+        }
+    }
+
     fn result(&self, n: usize, uses_memory: bool) -> String {
         match &self.outcome {
             Ok(state) => {
@@ -72,36 +139,45 @@ impl Runner<'_, '_> {
         let mut horizon = false;
         let mut pending_horizon = false;
         let mut streams = Streams::default();
-        let out = run_bounded_io(
-            self.checked,
-            dir,
-            self.args.max_steps,
-            start,
-            &mut streams,
-            |s| {
-                if pending_horizon {
-                    horizon = true;
-                }
-                pending_horizon = matches!(
-                    s.ran,
-                    Ran::Instr(Oriented::Flag {
-                        op: FlagOp::Burn | FlagOp::InExch | FlagOp::OutCommit,
-                        ..
-                    })
-                );
-            },
-        );
+        let out = if self.mir_has_horizon {
+            run_bounded_io(
+                self.checked,
+                dir,
+                self.args.max_steps,
+                start,
+                &mut streams,
+                |s| {
+                    if pending_horizon {
+                        horizon = true;
+                    }
+                    pending_horizon = matches!(
+                        s.ran,
+                        Ran::Instr(Oriented::Flag {
+                            op: FlagOp::Burn | FlagOp::InExch | FlagOp::OutCommit,
+                            ..
+                        })
+                    );
+                },
+            )
+        } else {
+            run_bounded_io(
+                self.checked,
+                dir,
+                self.args.max_steps,
+                start,
+                &mut streams,
+                |_| {},
+            )
+        };
         if out.is_ok() {
             horizon |= pending_horizon;
         }
         let detail = match &out {
-            Ok(s) => format!(
-                "mir {dir:?}: {}",
-                store(&s.words(), self.sub.program.vars.len())
-            ),
+            Ok(_) => String::new(),
             Err(s) => format!("mir {dir:?}: {s} (max_steps={})", self.args.max_steps),
         };
         Execution {
+            success: out.is_ok().then_some(("mir", dir)),
             outcome: out.map_err(|s| s.to_string()),
             output: streams.output,
             detail,
@@ -124,35 +200,52 @@ impl Runner<'_, '_> {
         }
         let mut horizon = false;
         let mut pending_horizon = false;
-        let mut parks = start.parks();
+        let mut parks = Vec::new();
         let mut output = Vec::new();
-        let out = b.run_observed(
-            machine,
-            u64::from(self.args.max_steps),
-            |m| {
-                if pending_horizon {
-                    horizon = true;
-                }
-                let at = m.prog.get(step_pc(m) as usize).copied().map(decode);
-                pending_horizon = at.is_some_and(Instr::is_horizon) && m.dir == EmuDir::Forward;
-                if matches!(at, Some(Instr::Halt)) || m.pc == 0 {
+        let out = if self.emu_has_horizon {
+            let emu_horizon = &self.emu_horizon;
+            b.run_observed(
+                machine,
+                u64::from(self.args.max_steps),
+                |m| {
+                    if pending_horizon {
+                        horizon = true;
+                    }
+                    pending_horizon = m.dir == EmuDir::Forward
+                        && emu_horizon
+                            .get(step_pc(m) as usize)
+                            .copied()
+                            .unwrap_or(false);
+                },
+                |m| {
+                    output = m.output.clone();
                     parks = b.parks(m);
-                }
-            },
-            |m| output = m.output.clone(),
-        );
+                },
+            )
+        } else {
+            b.run_observed(
+                machine,
+                u64::from(self.args.max_steps),
+                |_| {},
+                |m| {
+                    output = m.output.clone();
+                    parks = b.parks(m);
+                },
+            )
+        };
         if matches!(out, Outcome::Done(_)) {
             horizon |= pending_horizon;
         }
-        let mut detail = format!("emu {dir:?}: ");
+        let mut detail = String::new();
+        let mut success = None;
         let outcome = match out {
             Outcome::Done(ws) => {
-                detail += &store(&ws, self.sub.program.vars.len());
                 let mut state =
                     State::flat(self.sub.program.vars.len(), &ws).expect("compiled store width");
                 for (cell, park) in state.vars.iter_mut().zip(parks) {
                     cell.park = park;
                 }
+                success = Some(("emu", dir));
                 Ok(state)
             }
             Outcome::Assert(at) => {
@@ -181,7 +274,11 @@ impl Runner<'_, '_> {
                 Err("unclean".into())
             }
         };
+        if success.is_none() {
+            detail = format!("emu {dir:?}: {detail}");
+        }
         Execution {
+            success,
             outcome,
             output,
             detail,
@@ -218,7 +315,7 @@ impl Runner<'_, '_> {
             return fault(
                 "stop",
                 runs.iter()
-                    .map(|r| r.detail.as_str())
+                    .map(|r| r.detail(n))
                     .collect::<Vec<_>>()
                     .join("; "),
                 true,
@@ -231,7 +328,7 @@ impl Runner<'_, '_> {
         {
             return fault(
                 "engine_mismatch",
-                format!("forward: {}; {}", runs[0].detail, runs[1].detail),
+                format!("forward: {}; {}", runs[0].detail(n), runs[1].detail(n)),
                 true,
             );
         }
@@ -240,23 +337,25 @@ impl Runner<'_, '_> {
             return fault(
                 "stop",
                 runs.iter()
-                    .map(|r| r.detail.as_str())
+                    .map(|r| r.detail(n))
                     .collect::<Vec<_>>()
                     .join("; "),
                 replay_only,
             );
         }
-        let entry = words(self.sub, input);
-        for run in &runs {
-            let end = run.outcome.as_ref().expect("forward completed").words();
-            let exit = words(self.sub, &end);
-            for clause in self.sub.clauses.iter().filter(|c| c.side == Side::Ensures) {
-                if clause.holds(&entry, &exit) != Some(true) {
-                    return fault(
-                        "ensures",
-                        format!("ensures {:?} failed; {}", clause.term, run.detail),
-                        false,
-                    );
+        if self.has_ensures {
+            let entry = words(self.sub, input);
+            for run in &runs {
+                let end = run.outcome.as_ref().expect("forward completed").words();
+                let exit = words(self.sub, &end);
+                for clause in self.sub.clauses.iter().filter(|c| c.side == Side::Ensures) {
+                    if clause.holds(&entry, &exit) != Some(true) {
+                        return fault(
+                            "ensures",
+                            format!("ensures {:?} failed; {}", clause.term, run.detail(n)),
+                            false,
+                        );
+                    }
                 }
             }
         }
@@ -277,10 +376,10 @@ impl Runner<'_, '_> {
                     "backward: {}; forward: {}",
                     backwards
                         .iter()
-                        .map(|r| r.detail.as_str())
+                        .map(|r| r.detail(n))
                         .collect::<Vec<_>>()
                         .join("; "),
-                    runs[0].detail
+                    runs[0].detail(n)
                 ),
                 true,
             );
@@ -290,7 +389,9 @@ impl Runner<'_, '_> {
                 "engine_mismatch",
                 format!(
                     "backward: {}; {}; forward: {}",
-                    backwards[0].detail, backwards[1].detail, runs[0].detail
+                    backwards[0].detail(n),
+                    backwards[1].detail(n),
+                    runs[0].detail(n)
                 ),
                 true,
             );
@@ -302,9 +403,9 @@ impl Runner<'_, '_> {
                         "backward_identity",
                         format!(
                             "{}; expected {}; forward: {}",
-                            backward.detail,
+                            backward.detail(n),
                             store(input, n),
-                            runs[0].detail
+                            runs[0].detail(n)
                         ),
                         false,
                     );
@@ -318,7 +419,8 @@ impl Runner<'_, '_> {
                         "horizon_backward",
                         format!(
                             "{}; expected stop {want}; forward: {}",
-                            backward.detail, runs[0].detail
+                            backward.detail(n),
+                            runs[0].detail(n)
                         ),
                         true,
                     );

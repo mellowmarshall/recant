@@ -21,6 +21,7 @@ pub mod flows;
 
 use recant_emu::isa::Reg;
 use recant_mir::ir::{BinOp, Expr, FlagOp, MemOp, ShiftOp, UpdateOp, Value};
+use std::fmt::Write;
 
 /// What a rule's code does, in R-MIR terms, to the registers of its roles.
 #[derive(Clone, Copy)]
@@ -457,20 +458,25 @@ impl Inst {
         if r.roles.len() != self.regs.len() {
             return None;
         }
-        let k = match r.signed() {
-            true => (self.k as i32).to_string(),
-            false => self.k.to_string(),
-        };
-        // each `{k}` and `{role}` put in, in one pass: what replacing
-        // `{k}`, then each role in order, gives (no operand holds a brace)
-        let put = |name: &str| match name {
-            "k" => Some(k.clone()),
-            _ => r
+        let put = |out: &mut String, name: &str| {
+            let result = if name == "k" {
+                if r.signed() {
+                    write!(out, "{}", self.k as i32)
+                } else {
+                    write!(out, "{}", self.k)
+                }
+            } else if let Some((_, reg)) = r
                 .roles
                 .iter()
                 .zip(&self.regs)
                 .find(|(role, _)| **role == name)
-                .map(|(_, reg)| reg.to_string()),
+            {
+                write!(out, "{reg}")
+            } else {
+                return false;
+            };
+            result.expect("writing to a string");
+            true
         };
         let mut out = String::new();
         for line in r.code.iter().flat_map(|c| c.lines()) {
@@ -482,10 +488,9 @@ impl Inst {
                 let filled = rest[1..]
                     .find(['{', '}'])
                     .filter(|j| rest[1 + j..].starts_with('}'))
-                    .and_then(|j| Some((put(&rest[1..1 + j])?, j)));
+                    .filter(|j| put(&mut out, &rest[1..1 + j]));
                 match filled {
-                    Some((text, j)) => {
-                        out += &text;
+                    Some(j) => {
                         rest = &rest[j + 2..];
                     }
                     None => {

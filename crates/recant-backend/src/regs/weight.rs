@@ -35,6 +35,7 @@
 use super::MAX_BASE;
 use crate::flow::mem::expr_range;
 use crate::{Target, callees};
+use recant_mir::ids::IdMap;
 use recant_mir::ir::{Block, Expr, FlagOp, Instr, Label, Link, Module, Proc, Region, Value};
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -67,7 +68,7 @@ fn block_depths(p: &Proc) -> Vec<u32> {
     if n == 0 {
         return Vec::new();
     }
-    let mut heads: HashMap<Label, usize> = HashMap::new();
+    let mut heads: IdMap<Label, usize> = IdMap::default();
     for (b, blk) in p.blocks.iter().enumerate() {
         for &l in blk.head.labels() {
             heads.insert(l, b);
@@ -230,7 +231,7 @@ fn push_unique(touched: &mut Vec<usize>, idx: usize) {
     }
 }
 
-fn charge_expr(e: &Expr, val_to_var: &HashMap<Value, usize>, touched: &mut Vec<usize>) {
+fn charge_expr(e: &Expr, val_to_var: &IdMap<Value, usize>, touched: &mut Vec<usize>) {
     e.each_value(&mut |v| {
         if let Some(&idx) = val_to_var.get(&v) {
             push_unique(touched, idx);
@@ -238,7 +239,7 @@ fn charge_expr(e: &Expr, val_to_var: &HashMap<Value, usize>, touched: &mut Vec<u
     });
 }
 
-fn map_values(vals: &[Value]) -> HashMap<Value, usize> {
+fn map_values(vals: &[Value]) -> IdMap<Value, usize> {
     vals.iter().enumerate().map(|(i, &v)| (v, i)).collect()
 }
 

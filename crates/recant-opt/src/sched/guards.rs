@@ -455,11 +455,18 @@ fn verify_chain(m: &Module, p: &Proc, chain: &Chain, new: &[Block]) -> bool {
     let instrs = || old.iter().flat_map(|b| &b.body);
     let has_call = instrs().any(|i| matches!(i, Instr::Call { .. }));
     let has_mem = instrs().any(|i| matches!(i, Instr::Mem { .. }));
-    let ma = chain_module(m, p, chain, &old, has_call);
-    let mb = chain_module(m, p, chain, new, has_call);
-    let (Ok(ca), Ok(cb)) = (wf::check(&ma), wf::check(&mb)) else {
-        return false;
+    let mut ma = chain_module(m, p, chain, &old, has_call);
+    let mut mb = chain_module(m, p, chain, new, has_call);
+    if has_call {
+        super::validation::prune_pair(&mut ma, &mut mb);
+    }
+    let Ok(ca) = wf::check(&ma) else { return false };
+    let checked = if has_call {
+        ca.kept().recheck(&mb, None).0
+    } else {
+        wf::check(&mb)
     };
+    let Ok(cb) = checked else { return false };
     let n = m.vars.len();
     let mut addr_vars = vec![false; n];
     for b in &old {

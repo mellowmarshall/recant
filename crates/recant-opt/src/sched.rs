@@ -47,6 +47,7 @@ pub mod calls;
 pub mod dag;
 pub mod guards;
 mod issue;
+mod validation;
 
 use crate::ancilla;
 use crate::sample;
@@ -324,11 +325,18 @@ fn verify_block_sampled(
         let has_mem = old_seg.iter().any(|i| matches!(i, Instr::Mem { .. }));
 
         let ctx = has_call.then_some(m);
-        let ma = segment_module(ctx, &inputs_a, old_seg, &outputs_a);
-        let mb = segment_module(ctx, &inputs_b, new_seg, &outputs_b);
-        let (Ok(ca), Ok(cb)) = (wf::check(&ma), wf::check(&mb)) else {
-            return false;
+        let mut ma = segment_module(ctx, &inputs_a, old_seg, &outputs_a);
+        let mut mb = segment_module(ctx, &inputs_b, new_seg, &outputs_b);
+        if has_call {
+            validation::prune_pair(&mut ma, &mut mb);
+        }
+        let Ok(ca) = wf::check(&ma) else { return false };
+        let checked = if has_call {
+            ca.kept().recheck(&mb, None).0
+        } else {
+            wf::check(&mb)
         };
+        let Ok(cb) = checked else { return false };
 
         if !has_mem
             && !has_call

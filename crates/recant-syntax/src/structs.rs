@@ -165,6 +165,7 @@ pub(crate) struct StructInstance {
 /// Resolved compile-time constants, struct types, and lowered struct instances.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StructLayout {
+    pub(crate) aliases: HashMap<String, crate::type_alias::Alias>,
     pub(crate) consts: HashMap<String, ConstValue>,
     /// `const` names whose initializer was invalid (suppresses cascade errors).
     pub(crate) bad_consts: HashSet<String>,
@@ -496,6 +497,8 @@ fn non_scalar_kind(
 ) -> Option<&'static str> {
     if layout.consts.contains_key(name) || layout.bad_consts.contains(name) {
         Some("const")
+    } else if layout.aliases.contains_key(name) {
+        Some("type alias")
     } else if layout.types.contains_key(name) || layout.bad_types.contains(name) {
         Some("struct type")
     } else if arrays.contains_key(name) && !layout.array_field_slots.contains(name) {

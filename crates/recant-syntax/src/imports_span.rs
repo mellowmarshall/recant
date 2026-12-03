@@ -14,9 +14,30 @@ use crate::span::{Lines, Span};
 /// message.
 pub(crate) fn anchor(mut d: Diagnostic, display: &str, src: &str, root_span: Span) -> Diagnostic {
     let pos = Lines::new(src).pos(d.span.start);
-    d.message = format!("in imported file `{display}` ({pos}): {}", d.message);
+    d.message = format!(
+        "in imported file `{display}` ({pos}): {}",
+        strip_private_scope(&d.message)
+    );
     d.span = root_span;
     d
+}
+
+fn strip_private_scope(msg: &str) -> String {
+    let mut out = String::with_capacity(msg.len());
+    let mut rest = msg;
+    while let Some(pos) = rest.find('$') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 1..];
+        let digits = after.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digits > 0 && after[digits..].starts_with("::") {
+            rest = &after[digits + 2..];
+        } else {
+            out.push('$');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Re-anchor every span inside an imported procedure onto `span` in the root

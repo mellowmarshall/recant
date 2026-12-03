@@ -15,7 +15,7 @@ module.exports = {
   enum_declaration: $ => seq(
     optional($.secret_qualifier),
     'enum',
-    field('type', $.identifier),
+    field('type', $._qualified_identifier),
     field('name', $.identifier),
   ),
 
@@ -37,6 +37,7 @@ module.exports = {
     field('type', $.identifier),
     '::',
     field('variant', $.identifier),
+    repeat(seq('::', field('variant', $.identifier))),
   ),
 
   match_statement: $ => seq(

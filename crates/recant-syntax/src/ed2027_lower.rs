@@ -3,12 +3,29 @@ use crate::grammar::Rule::{self, *};
 use crate::lexer::Token;
 
 pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
+    if node.rule == QualifiedName {
+        node.rule = Identifier;
+        node.kids.clear();
+        return node;
+    }
+    if node.rule == VariantTag && node.kids.len() > 3 {
+        let last = node.kids.pop().expect("variant");
+        node.kids.pop();
+        let first = Cst {
+            rule: Identifier,
+            start: node.start,
+            end: node.kids.last().expect("type").end,
+            kids: Vec::new(),
+        };
+        node.kids = vec![first, last];
+        return node;
+    }
     if matches!(node.rule, ModernEdition | ModernImport)
         || (node.rule == ModernParameter && node.kids[0].rule == Parameter)
         || (node.rule == ModernField && node.kids[0].rule == FieldDeclaration)
         || (node.rule == ModernVariantField && node.kids[0].rule == VariantField)
     {
-        return node.kids.remove(0);
+        return normalize(node.kids.remove(0), tokens);
     }
     if matches!(node.rule, ModernTypedDeclaration | ModernParameter) {
         return typed(node, tokens);
@@ -69,6 +86,8 @@ fn core_rule(rule: Rule) -> Rule {
         ModernFor => ForStatement,
         ModernWith => WithStatement,
         ModernLocal => LocalStatement,
+        ModernLet => LetStatement,
+        ModernTupleVariant => TupleVariant,
         ModernMatch => MatchStatement,
         ModernMatchArm => MatchArm,
         ModernCall => CallStatement,
@@ -85,7 +104,7 @@ fn typed(mut node: Cst, tokens: &[Token]) -> Cst {
         .position(|k| k.rule == Identifier)
         .expect("declaration name");
     let name = node.kids.remove(name_index);
-    let form = ty.kids.pop().expect("type form");
+    let form = normalize(ty.kids.pop().expect("type form"), tokens);
     let param = node.rule == ModernParameter;
     let (rule, parts) = match form.rule {
         ModernArrayType => {
@@ -93,7 +112,7 @@ fn typed(mut node: Cst, tokens: &[Token]) -> Cst {
             parts.extend(
                 form.kids
                     .into_iter()
-                    .filter(|k| matches!(k.rule, ScalarType | ConstWord)),
+                    .filter(|k| matches!(k.rule, ScalarType | ModernScalarType | ConstWord)),
             );
             (ArrayDeclaration, parts)
         }

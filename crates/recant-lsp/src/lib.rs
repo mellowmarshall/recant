@@ -16,3 +16,5 @@ use std::io::{self, BufRead, Write};
 pub fn serve(input: impl BufRead, output: impl Write) -> io::Result<u8> {
     rpc::serve(input, output)
 }
+
+mod qualified;

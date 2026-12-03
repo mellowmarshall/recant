@@ -76,10 +76,11 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
 pub fn command(args: &Args) -> Result<Exit, Exit> {
     let src = stages::read(&args.file)?;
     let module = stages::module(&args.file, &src, false)?;
-    let layout = recant_syntax::host_layout::read(&src).map_err(|ds| {
-        stages::report(&args.file, &ds, &src);
-        Exit::Diagnostics
-    })?;
+    let layout = recant_syntax::host_layout::read_file(std::path::Path::new(&args.file), &src)
+        .map_err(|ds| {
+            stages::report(&args.file, &ds, &src);
+            Exit::Diagnostics
+        })?;
     let kernel = stages::checked(&module, |_| {
         Kernel::new(&module, layout, &args.name)
             .map_err(|e| stages::fail(Exit::Compile, format!("bindgen: {e}")))

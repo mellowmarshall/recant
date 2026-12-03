@@ -8,7 +8,7 @@ use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
 use crate::structs::{self, FieldKind, TopDecl};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[doc = "A field's host representation, before scalar types are erased."]
 #[derive(Clone, Debug)]
@@ -71,16 +71,44 @@ pub struct Layout {
 
 #[doc = "Read layouts with the compiler's declaration and constant resolver. Imports are currently refused."]
 pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
-    let (tokens, tree) = crate::parse::concrete(src)?;
-    let reader = Reader::new(&tokens);
-    let imports = reader.import_decls(&tree).map_err(|d| vec![d])?;
-    if let Some((_, span)) = imports.first() {
-        return Err(vec![Diagnostic::new(
-            Code::Import,
-            *span,
-            "bindgen does not support imported declarations",
-        )]);
+    read_with(src, None)
+}
+
+#[doc = "Read host layouts with file-relative imports and type aliases."]
+pub fn read_file(path: &std::path::Path, src: &str) -> Result<Layout, Vec<Diagnostic>> {
+    let file = crate::parse::FileContext::new(path, &|p| std::fs::read_to_string(p))
+        .map_err(|d| vec![d])?;
+    read_with(src, Some(&file))
+}
+
+fn read_with(
+    src: &str,
+    file: Option<&crate::parse::FileContext<'_>>,
+) -> Result<Layout, Vec<Diagnostic>> {
+    let (mut tokens, mut tree) = crate::parse::concrete(src)?;
+    let imports = Reader::new(&tokens)
+        .import_decls(&tree)
+        .map_err(|d| vec![d])?;
+    let mut initial = structs::StructLayout::default();
+    if let Some((_, span, _)) = imports.first() {
+        let Some(file) = file else {
+            return Err(vec![Diagnostic::new(
+                Code::Import,
+                *span,
+                "imported host layouts require a source file path",
+            )]);
+        };
+        let (mut modules, mut errors) = crate::imports_load::load_graph(file, &imports);
+        initial = crate::imports_load::resolve_module_decls(&mut modules, &mut errors);
+        if !errors.is_empty() {
+            return Err(errors);
+        }
     }
+    initial.aliases =
+        crate::type_alias::prepare(&mut tree, &mut tokens, &initial).map_err(|d| vec![d])?;
+    let imported_names: HashSet<String> = initial.types.keys().cloned().collect();
+    let import_span = imports.first().map(|(_, s, _)| *s).unwrap_or_default();
+    let reader = Reader::new(&tokens);
     let decls = header_kids(&tree, Rule::Declaration)
         .into_iter()
         .map(|d| reader.top_decl(d))
@@ -91,18 +119,31 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
         .collect_param_names(&proc_csts)
         .map_err(|d| vec![d])?;
     let mut errors = Vec::new();
-    let (_, arrays, layout) = structs::build_decls(
-        &decls,
-        &reserved,
-        structs::StructLayout::default(),
-        &mut errors,
-    );
+    let (_, arrays, layout) = structs::build_decls(&decls, &reserved, initial, &mut errors);
     if !errors.is_empty() {
         return Err(errors);
     }
     let borrowed_types = borrowed_records(&proc_csts, &tokens, &layout);
+    let used_types = used_records(&decls, &borrowed_types, &layout, import_span);
+    let mut imported: Vec<_> = imported_names
+        .iter()
+        .filter(|name| used_types.contains_key(name.as_str()))
+        .filter_map(|name| layout.types.get(name).map(|def| (name.as_str(), def)))
+        .collect();
+    imported.sort_by_key(|(name, def)| (def.depth, *name));
+    let mut imported_records = Vec::with_capacity(imported.len());
+    for (name, def) in imported {
+        if def.variants.is_some() && !borrowed_types.contains(name) {
+            return Err(vec![Diagnostic::new(
+                Code::StructKind,
+                used_types[name],
+                "bindgen does not support tagged enums",
+            )]);
+        }
+        imported_records.push(host_record(name, def));
+    }
     let mut out = Layout {
-        records: Vec::new(),
+        records: imported_records,
         globals: Vec::new(),
         scalar_leaves: Vec::new(),
         wide_scalars: Vec::new(),
@@ -121,23 +162,8 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
                 )]);
             }
             TopDecl::StructDef { name, .. } | TopDecl::EnumDef { name, .. } => {
-                let fields = layout.types[&name.text]
-                    .fields
-                    .iter()
-                    .map(|f| Field {
-                        name: f.name.clone(),
-                        kind: match &f.kind {
-                            FieldKind::Scalar(t) => Kind::Word(t.name()),
-                            FieldKind::Array { len, elem_ty } => Kind::Array(*len, elem_ty.name()),
-                            FieldKind::Struct { type_name } => Kind::Record(record_name(type_name)),
-                            FieldKind::Invalid => unreachable!("declarations passed resolution"),
-                        },
-                    })
-                    .collect();
-                out.records.push(Record {
-                    name: record_name(&name.text),
-                    fields,
-                });
+                out.records
+                    .push(host_record(&name.text, &layout.types[&name.text]));
                 continue;
             }
             TopDecl::StructVar { name, .. } => {
@@ -211,7 +237,50 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
 }
 
 fn record_name(name: &str) -> String {
-    name.strip_prefix("enum ").unwrap_or(name).to_string()
+    let bare = name.strip_prefix("enum ").unwrap_or(name);
+    let clean = bare
+        .strip_prefix('$')
+        .map_or_else(|| bare.to_owned(), |rest| format!("m{rest}"));
+    clean.replace("::", "__")
+}
+
+fn used_records(
+    decls: &[TopDecl],
+    borrowed: &HashSet<String>,
+    layout: &structs::StructLayout,
+    fallback: crate::span::Span,
+) -> HashMap<String, crate::span::Span> {
+    let mut todo: Vec<(String, crate::span::Span)> = borrowed
+        .iter()
+        .map(|name| (name.clone(), fallback))
+        .collect();
+    for d in decls {
+        match d {
+            TopDecl::StructDef { name, .. } => todo.push((name.text.clone(), name.span)),
+            TopDecl::StructVar {
+                type_name,
+                infer_enum,
+                ..
+            } => todo.push((
+                layout.record_key(&type_name.text, *infer_enum).into_owned(),
+                type_name.span,
+            )),
+            _ => {}
+        }
+    }
+    let mut found = HashMap::new();
+    while let Some((name, span)) = todo.pop() {
+        if let Some(def) = layout.types.get(&name)
+            && !found.contains_key(&name)
+        {
+            found.insert(name, span);
+            todo.extend(def.fields.iter().filter_map(|f| match &f.kind {
+                FieldKind::Struct { type_name } => Some((type_name.clone(), span)),
+                _ => None,
+            }));
+        }
+    }
+    found
 }
 
 fn borrowed_records(
@@ -219,6 +288,7 @@ fn borrowed_records(
     tokens: &[Token],
     layout: &structs::StructLayout,
 ) -> HashSet<String> {
+    let reader = Reader::new(tokens);
     let mut todo: Vec<_> = procs
         .iter()
         .flat_map(|p| kids(p, Rule::ParameterList))
@@ -226,14 +296,17 @@ fn borrowed_records(
         .filter(|p| Borrow::read(p) != Borrow::Bare)
         .filter_map(|p| kids(p, Rule::ParameterDeclaration).first()?.kids.first())
         .filter_map(|decl| {
-            let name = &tokens[kids(decl, Rule::Identifier).first()?.start].text;
+            let name = reader
+                .name(kids(decl, Rule::Identifier).first()?)
+                .ok()?
+                .text;
             match decl.rule {
                 Rule::StructDeclaration => Some(
                     layout
-                        .record_key(name, crate::read_decl::infer_enum(decl))
+                        .record_key(&name, crate::read_decl::infer_enum(decl))
                         .into_owned(),
                 ),
-                Rule::EnumDeclaration => Some(crate::enums::type_key(name)),
+                Rule::EnumDeclaration => Some(crate::enums::type_key(&name)),
                 _ => None,
             }
         })
@@ -250,4 +323,23 @@ fn borrowed_records(
         }
     }
     found
+}
+
+fn host_record(name: &str, def: &structs::StructDef) -> Record {
+    Record {
+        name: record_name(name),
+        fields: def
+            .fields
+            .iter()
+            .map(|f| Field {
+                name: f.name.clone(),
+                kind: match &f.kind {
+                    FieldKind::Scalar(t) => Kind::Word(t.name()),
+                    FieldKind::Array { len, elem_ty } => Kind::Array(*len, elem_ty.name()),
+                    FieldKind::Struct { type_name } => Kind::Record(record_name(type_name)),
+                    FieldKind::Invalid => unreachable!("declarations passed resolution"),
+                },
+            })
+            .collect(),
+    }
 }

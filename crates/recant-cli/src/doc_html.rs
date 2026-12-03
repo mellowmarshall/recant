@@ -111,15 +111,26 @@ pub(crate) fn render_module_html(m: &ModuleDoc, _set: &DocSet) -> String {
                         b,
                         "<li><a href=\"{}\"><code>{}</code></a></li>",
                         html_escape(&href),
-                        html_escape(&imp.raw)
+                        html_escape(&imp.label())
                     );
                 }
                 None => {
-                    let _ = writeln!(b, "<li><code>{}</code></li>", html_escape(&imp.raw));
+                    let _ = writeln!(b, "<li><code>{}</code></li>", html_escape(&imp.label()));
                 }
             }
         }
         let _ = writeln!(b, "</ul>");
+    }
+    if !m.aliases.is_empty() {
+        let _ = writeln!(b, "<h2>Type aliases</h2>");
+        for a in &m.aliases {
+            let _ = writeln!(
+                b,
+                "<pre>type {} = {}</pre>",
+                html_escape(&a.name),
+                html_escape(&a.expr)
+            );
+        }
     }
     write_decls_html(&mut b, m);
     if !m.procs.is_empty() {

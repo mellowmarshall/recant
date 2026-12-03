@@ -1,0 +1,274 @@
+use crate::ast::Name;
+use crate::diag::{Code, Diagnostic};
+use crate::engine::Cst;
+use crate::grammar::Rule::*;
+use crate::lexer::Token;
+use crate::read::{Reader, kids};
+use crate::read_decl::header_kids;
+use crate::span::Span;
+use std::collections::{HashMap, HashSet};
+
+pub(crate) type Import = (String, Span, Option<Name>);
+pub(crate) type PrivateAliases = HashMap<String, (String, HashSet<String>)>;
+
+pub(crate) fn check(tree: &Cst, tokens: &[Token], imports: &[Import]) -> Result<(), Diagnostic> {
+    let mut aliases = HashSet::new();
+    for (_, _, alias) in imports {
+        if let Some(alias) = alias
+            && !aliases.insert(alias.text.clone())
+        {
+            return Err(Diagnostic::new(
+                Code::Duplicate,
+                alias.span,
+                format!("import alias `{}` is declared twice", alias.text),
+            ));
+        }
+    }
+    let reader = Reader::new(tokens);
+    let declarations = header_kids(tree, Declaration)
+        .into_iter()
+        .filter_map(|d| d.kids.first())
+        .chain(kids(tree, Procedure));
+    for decl in declarations {
+        let ids = kids(decl, Identifier);
+        let id = if matches!(decl.rule, StructDeclaration | EnumDeclaration) {
+            ids.last()
+        } else {
+            ids.first()
+        };
+        if let Some(id) = id {
+            let name = reader.name(id)?;
+            if aliases.contains(&name.text) {
+                return Err(Diagnostic::new(
+                    Code::Duplicate,
+                    name.span,
+                    format!("`{}` has the name of an import alias", name.text),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn qualify(
+    tree: &mut Cst,
+    tokens: &mut Vec<Token>,
+    prefix: &str,
+    exports: &HashSet<String>,
+    private_aliases: &PrivateAliases,
+) {
+    if prefix.is_empty() && private_aliases.is_empty() {
+        return;
+    }
+    visit(
+        tree,
+        tokens,
+        prefix,
+        exports,
+        private_aliases,
+        &HashSet::new(),
+    );
+}
+
+fn replace_name(node: &mut Cst, tokens: &mut Vec<Token>, text: String) {
+    let Ok(name) = Reader::new(tokens).name(node) else {
+        return;
+    };
+    let start = tokens.len();
+    tokens.push(Token {
+        text,
+        span: name.span,
+        kind: crate::lexer::Kind::Identifier,
+    });
+    node.start = start;
+    node.end = start + 1;
+    node.kids.clear();
+}
+
+fn rename(node: &mut Cst, tokens: &mut Vec<Token>, prefix: &str) {
+    let Ok(name) = Reader::new(tokens).name(node) else {
+        return;
+    };
+    replace_name(node, tokens, format!("{prefix}{}", name.text));
+}
+
+fn bind(node: &Cst, tokens: &[Token], bound: &mut HashSet<String>) {
+    if matches!(
+        node.rule,
+        VariableDeclaration
+            | ArrayDeclaration
+            | StructDeclaration
+            | EnumDeclaration
+            | LocalStatement
+            | LetStatement
+            | ForStatement
+    ) {
+        let ids = kids(node, Identifier);
+        let id = if matches!(node.rule, StructDeclaration | EnumDeclaration) {
+            ids.last()
+        } else {
+            ids.first()
+        };
+        if let Some(id) = id
+            && let Ok(name) = Reader::new(tokens).name(id)
+        {
+            bound.insert(name.text);
+        }
+    }
+    for child in &node.kids {
+        bind(child, tokens, bound);
+    }
+}
+
+fn visit(
+    node: &mut Cst,
+    tokens: &mut Vec<Token>,
+    prefix: &str,
+    exports: &HashSet<String>,
+    private_aliases: &PrivateAliases,
+    bound: &HashSet<String>,
+) {
+    let mut scope = bound.clone();
+    if node.rule == Procedure {
+        for params in kids(node, ParameterList) {
+            bind(params, tokens, &mut scope);
+        }
+    }
+    if node.rule == MatchArm {
+        for pattern in kids(node, MatchPattern) {
+            for payload in pattern
+                .kids
+                .iter()
+                .filter(|p| matches!(p.rule, TuplePattern | RecordPattern))
+            {
+                for id in kids(payload, Identifier) {
+                    if let Ok(name) = Reader::new(tokens).name(id) {
+                        scope.insert(name.text);
+                    }
+                }
+            }
+        }
+    }
+    let local = if matches!(node.rule, LocalStatement | ForStatement) {
+        kids(node, Identifier)
+            .first()
+            .and_then(|id| Reader::new(tokens).name(id).ok())
+            .map(|n| n.text)
+    } else {
+        None
+    };
+    if node.rule == VariantTag {
+        let ids: Vec<usize> = node
+            .kids
+            .iter()
+            .enumerate()
+            .filter_map(|(i, k)| (k.rule == Identifier).then_some(i))
+            .collect();
+        if let [first, second] = ids.as_slice()
+            && let (Ok(head), Ok(tail)) = (
+                Reader::new(tokens).name(&node.kids[*first]),
+                Reader::new(tokens).name(&node.kids[*second]),
+            )
+            && !head.text.contains("::")
+            && let Some((target_prefix, target_exports)) = private_aliases.get(&head.text)
+            && target_exports.contains(&tail.text)
+        {
+            replace_name(
+                &mut node.kids[*first],
+                tokens,
+                target_prefix.trim_end_matches("::").to_owned(),
+            );
+            return;
+        }
+    }
+    let parent = node.rule;
+    let mut id_index = 0;
+    for child in &mut node.kids {
+        if child.rule == Identifier {
+            let Ok(name) = Reader::new(tokens).name(child) else {
+                continue;
+            };
+            let declaration = matches!(
+                parent,
+                ConstDeclaration | TypeAlias | StructDefinition | EnumDefinition | Procedure
+            ) && id_index == 0
+                && name.text != "main";
+            let reference = match parent {
+                StructDeclaration | EnumDeclaration | ModernNamedType | CallStatement
+                | UncallStatement | VariantTag => id_index == 0,
+                ConstWord => true,
+                Place | ByteLength => id_index == 0 && !scope.contains(&name.text),
+                _ => false,
+            };
+            if declaration {
+                if !prefix.is_empty() {
+                    rename(child, tokens, prefix);
+                }
+            } else if reference {
+                if let Some((head, tail)) = name.text.split_once("::")
+                    && let Some((target_prefix, target_exports)) = private_aliases.get(head)
+                    && target_exports.contains(tail)
+                {
+                    replace_name(child, tokens, format!("{target_prefix}{tail}"));
+                } else if !prefix.is_empty() && exports.contains(&name.text) {
+                    rename(child, tokens, prefix);
+                }
+            }
+            id_index += 1;
+        } else {
+            let mut child_scope = scope.clone();
+            if child.rule == Statements
+                && let Some(name) = &local
+            {
+                child_scope.insert(name.clone());
+            }
+            visit(
+                child,
+                tokens,
+                prefix,
+                exports,
+                private_aliases,
+                &child_scope,
+            );
+            if parent == Statements
+                && child.rule == Statement
+                && child.kids.first().is_some_and(|k| k.rule == LetStatement)
+            {
+                bind(child, tokens, &mut scope);
+            }
+            if parent == WithStatement && child.rule == Statements {
+                for statement in kids(child, Statement) {
+                    if statement
+                        .kids
+                        .first()
+                        .is_some_and(|k| k.rule == LetStatement)
+                    {
+                        bind(statement, tokens, &mut scope);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn exports(tree: &Cst, tokens: &[Token]) -> HashSet<String> {
+    let reader = Reader::new(tokens);
+    header_kids(tree, Declaration)
+        .into_iter()
+        .filter_map(|d| d.kids.first())
+        .filter(|d| {
+            matches!(
+                d.rule,
+                ConstDeclaration | TypeAlias | StructDefinition | EnumDefinition
+            )
+        })
+        .chain(kids(tree, Procedure))
+        .filter_map(|d| {
+            kids(d, Identifier)
+                .first()
+                .and_then(|n| reader.name(n).ok())
+        })
+        .filter(|n| n.text != "main")
+        .map(|n| n.text)
+        .collect()
+}

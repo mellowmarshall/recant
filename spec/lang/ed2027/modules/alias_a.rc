@@ -1,0 +1,13 @@
+edition "2027"
+const N = 2
+const WIDE = 0x100000000
+const BYTES = b"ab"
+type Word = u32
+type Wide = u64
+type Key = secret Word
+type Block = [Word; N]
+struct State { value: Word }
+enum Mode { Idle, Add(Word) }
+fn helper(x: &mut Word) { x += N }
+fn step(x: &mut Word) { cant helper(&mut x) }
+fn byte_size(dst: &mut Word) { dst += len(BYTES) }

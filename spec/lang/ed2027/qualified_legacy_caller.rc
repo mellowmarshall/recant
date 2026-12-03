@@ -1,0 +1,6 @@
+edition "2026"
+import "modules/alias_a.rc" as modern
+u32 x
+procedure main
+  call modern::step(&mut x);
+  uncall modern::step(&mut x)

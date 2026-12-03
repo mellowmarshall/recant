@@ -112,6 +112,22 @@ impl ConstExpr {
     ) -> Option<ConstValue> {
         match self {
             Self::Lit(v) => Some(v.clone()),
+            Self::Variant(ty, variant)
+                if layout.consts.contains_key(&format!(
+                    "{}::{}",
+                    ty.text.trim_start_matches("enum "),
+                    variant.text
+                )) =>
+            {
+                layout
+                    .consts
+                    .get(&format!(
+                        "{}::{}",
+                        ty.text.trim_start_matches("enum "),
+                        variant.text
+                    ))
+                    .cloned()
+            }
             Self::Variant(ty, variant) => crate::enums::tag(layout, ty, variant)
                 .map(ConstValue::Word)
                 .or_else(|| {

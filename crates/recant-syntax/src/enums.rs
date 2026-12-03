@@ -3,7 +3,7 @@ use crate::ast::Name;
 use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
-use crate::read::{Reader, kids, leaf};
+use crate::read::{Reader, kids};
 use crate::structs::{FieldDecl, MAX_STRUCT_LEAVES, StructLayout, TopDecl, existing_kind};
 use crate::structs_instance::define_struct;
 use crate::types::ScalarType;
@@ -19,7 +19,7 @@ pub(crate) enum Payload<T> {
 
 pub(crate) struct VariantDecl {
     name: Name,
-    payload: Payload<ScalarType>,
+    payload: Payload<(ScalarType, bool)>,
 }
 
 #[derive(Clone, Debug)]
@@ -95,7 +95,11 @@ impl Reader<'_> {
             ([tuple], []) => Payload::Tuple(
                 kids(tuple, Rule::ScalarType)
                     .into_iter()
-                    .map(|ty| ScalarType::from_rule(leaf(ty).rule).ok_or_else(|| self.odd(ty)))
+                    .map(|ty| {
+                        ScalarType::from_rule(ty.kids[0].rule)
+                            .map(|scalar| (scalar, !kids(ty, Rule::SecretQualifier).is_empty()))
+                            .ok_or_else(|| self.odd(ty))
+                    })
                     .collect::<Result<_, _>>()?,
             ),
             ([], [record]) => Payload::Record(
@@ -106,7 +110,10 @@ impl Reader<'_> {
                             return Err(self.odd(f));
                         };
                         let ty = self.scalar_type(f)?.ok_or_else(|| self.odd(f))?;
-                        Ok((self.name(name)?, ty))
+                        let secret = kids(f, Rule::ScalarType)
+                            .iter()
+                            .any(|ty| !kids(ty, Rule::SecretQualifier).is_empty());
+                        Ok((self.name(name)?, (ty, secret)))
                     })
                     .collect::<Result<_, _>>()?,
             ),
@@ -127,7 +134,11 @@ pub(crate) fn define(
     arrays: &HashMap<String, ArrayInfo>,
     errors: &mut Vec<Diagnostic>,
 ) {
-    if existing_kind(&name.text, layout, arrays).is_some() {
+    if existing_kind(&name.text, layout, arrays).is_some()
+        || layout
+            .aliases
+            .contains_key(name.text.strip_prefix("enum ").unwrap_or(&name.text))
+    {
         errors.push(Diagnostic::new(
             Code::Duplicate,
             name.span,
@@ -148,6 +159,7 @@ pub(crate) fn define(
     let mut variants = Vec::new();
     let mut names = HashSet::new();
     let mut max_words = 0;
+    let mut secret_words = HashSet::new();
     for declaration in declarations {
         if !names.insert(&declaration.name.text) {
             errors.push(Diagnostic::new(
@@ -158,9 +170,12 @@ pub(crate) fn define(
             continue;
         }
         let mut offset = 0;
-        let mut field = |ty: ScalarType| {
+        let mut field = |(ty, secret): (ScalarType, bool)| {
             let start = offset;
             offset += ty.words() as usize;
+            if secret {
+                secret_words.extend(start..offset);
+            }
             Field { offset: start, ty }
         };
         let fields = match &declaration.payload {
@@ -202,15 +217,17 @@ pub(crate) fn define(
         layout.bad_types.insert(name.text.clone());
         return;
     }
-    let fields = std::iter::once(("tag".to_string(), ScalarType::U32))
-        .chain((0..max_words).map(|i| (format!("p{i}"), ScalarType::Word)))
-        .map(|(text, ty)| FieldDecl::Scalar {
+    let fields = std::iter::once(("tag".to_string(), ScalarType::U32, false))
+        .chain(
+            (0..max_words).map(|i| (format!("p{i}"), ScalarType::Word, secret_words.contains(&i))),
+        )
+        .map(|(text, ty, secret)| FieldDecl::Scalar {
             name: Name {
                 text,
                 span: name.span,
             },
             ty,
-            secret: false,
+            secret,
         })
         .collect::<Vec<_>>();
     define_struct(name, &fields, layout, arrays, errors);

@@ -1,0 +1,142 @@
+use crate::analysis::{Analysis, Resolved};
+use crate::symbols::Class;
+
+impl Analysis {
+    fn path_parts(&self, file: usize, end: usize) -> Vec<&str> {
+        let tokens = &self.graph.files[file].tokens;
+        let mut start = end;
+        while start >= 2 && tokens[start - 1].text == "::" {
+            start -= 2;
+        }
+        (start..=end)
+            .step_by(2)
+            .map(|i| tokens[i].text.as_str())
+            .collect()
+    }
+
+    pub(crate) fn module(&self, file: usize, alias: &str) -> Option<usize> {
+        self.graph.files[file]
+            .imports
+            .iter()
+            .find(|i| i.alias.as_deref() == Some(alias))
+            .and_then(|i| i.target)
+    }
+
+    pub(crate) fn exported_in(
+        &self,
+        file: usize,
+        name: &str,
+        classes: &[Class],
+    ) -> Option<Resolved<'_>> {
+        std::iter::once(file)
+            .chain(self.graph.reachable(file))
+            .find_map(|id| {
+                self.indexes[id]
+                    .iter()
+                    .find(|s| {
+                        s.exported()
+                            && s.name == name
+                            && (classes.is_empty() || classes.contains(&s.class))
+                    })
+                    .map(|symbol| Resolved {
+                        file: id,
+                        symbol,
+                        secret: symbol.secret,
+                    })
+            })
+    }
+
+    fn variant_of(&self, ty: Resolved<'_>, variant: &str) -> Option<Resolved<'_>> {
+        let symbol = self.indexes[ty.file].iter().find(|s| {
+            s.class == Class::Variant
+                && s.owner.as_deref() == Some(ty.symbol.name.as_str())
+                && s.name == variant
+        })?;
+        Some(Resolved {
+            file: ty.file,
+            symbol,
+            secret: false,
+        })
+    }
+
+    pub(crate) fn qualified(&self, file: usize, end: usize, offset: usize) -> Option<Resolved<'_>> {
+        let parts = self.path_parts(file, end);
+        match parts.as_slice() {
+            [name] => self.named(file, offset, name, None),
+            [first, second] => {
+                if let Some(target) = self.module(file, first) {
+                    return self.exported_in(target, second, &[]);
+                }
+                let ty = self.named(file, offset, first, Some(Class::Enum))?;
+                self.variant_of(ty, second)
+            }
+            [alias, owner, variant] => {
+                let target = self.module(file, alias)?;
+                let ty = self.exported_in(target, owner, &[Class::Enum])?;
+                self.variant_of(ty, variant)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn module_members(&self, file: usize, end: usize) -> Vec<Resolved<'_>> {
+        let parts = self.path_parts(file, end);
+        let [alias] = parts.as_slice() else {
+            return Vec::new();
+        };
+        let Some(target) = self.module(file, alias) else {
+            return Vec::new();
+        };
+        std::iter::once(target)
+            .chain(self.graph.reachable(target))
+            .flat_map(|id| {
+                self.indexes[id]
+                    .iter()
+                    .filter(|s| s.exported())
+                    .map(move |symbol| Resolved {
+                        file: id,
+                        symbol,
+                        secret: symbol.secret,
+                    })
+            })
+            .collect()
+    }
+
+    pub(crate) fn resolve_record<'a>(
+        &'a self,
+        mut file: usize,
+        mut offset: usize,
+        mut ty: &'a str,
+        mut secret: bool,
+    ) -> Option<(Resolved<'a>, bool)> {
+        for _ in 0..16 {
+            let (name, classes): (&str, &[Class]) = if let Some(rest) = ty.strip_prefix("enum ") {
+                (rest, &[Class::Enum, Class::TypeAlias])
+            } else if let Some(rest) = ty.strip_prefix("type ") {
+                (rest, &[Class::Struct, Class::Enum, Class::TypeAlias])
+            } else {
+                (ty, &[Class::Struct, Class::TypeAlias])
+            };
+            let hit = if let Some((alias, member)) = name.split_once("::") {
+                if member.contains("::") {
+                    return None;
+                }
+                let target = self.module(file, alias)?;
+                self.exported_in(target, member, classes)?
+            } else {
+                classes
+                    .iter()
+                    .find_map(|&class| self.named(file, offset, name, Some(class)))?
+            };
+            secret |= hit.secret;
+            if hit.symbol.class == Class::TypeAlias {
+                ty = hit.symbol.struct_type.as_deref()?;
+                file = hit.file;
+                offset = hit.symbol.selection.start;
+            } else {
+                return Some((hit, secret));
+            }
+        }
+        None
+    }
+}

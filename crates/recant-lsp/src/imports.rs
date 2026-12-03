@@ -20,6 +20,7 @@ pub(crate) struct Source {
 pub(crate) struct Import {
     pub(crate) span: Span,
     pub(crate) path: String,
+    pub(crate) alias: Option<String>,
     pub(crate) target: Option<usize>,
 }
 
@@ -60,7 +61,16 @@ impl Source {
             if keyword.text != "import" || literal.kind != Kind::String {
                 break;
             }
+            let (alias, tail) = match tail {
+                [as_token, name, rest @ ..]
+                    if as_token.text == "as" && name.kind == Kind::Identifier =>
+                {
+                    (Some(name.text.clone()), rest)
+                }
+                _ => (None, tail),
+            };
             imports.push(Import {
+                alias,
                 span: literal.span,
                 path: literal.text[1..literal.text.len() - 1].into(),
                 target: None,
@@ -120,6 +130,7 @@ impl Graph {
             for target in self.files[file]
                 .imports
                 .iter()
+                .filter(|import| import.alias.is_none())
                 .filter_map(|import| import.target)
             {
                 if !std::mem::replace(&mut visited[target], true) {

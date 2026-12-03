@@ -240,12 +240,18 @@ fn bind(locals: &mut Locals, binding: Name, field: Field, path: &[Name]) -> Resu
         };
         locals.arm_word_pairs.push([name.clone(), high]);
     }
+    let secret =
+        if locals.is_secret(&name.text) || field.ty.is_wide() && locals.is_wide_secret(&name) {
+            vec![String::new()]
+        } else {
+            Vec::new()
+        };
     let arg = Arg {
         borrow: crate::borrow::Borrow::Bare,
         name,
         source: source.clone(),
         kind,
-        secret: Vec::new(),
+        secret,
     };
     locals.arm_bindings.push((source, arg, field.ty));
     Ok(())

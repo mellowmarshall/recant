@@ -38,9 +38,9 @@ struct ImportedProc<'a> {
 fn collect_cst_callees(n: &Cst, toks: &[Token], out: &mut Vec<(String, Span)>) {
     if matches!(n.rule, Rule::CallStatement | Rule::UncallStatement) {
         if let Some(id) = kids(n, Rule::Identifier).first()
-            && let Some(t) = toks.get(id.start)
+            && let Ok(t) = Reader::new(toks).name(id)
         {
-            out.push((t.text.clone(), t.span));
+            out.push((t.text, t.span));
         }
         return;
     }
@@ -53,15 +53,32 @@ fn collect_cst_callees(n: &Cst, toks: &[Token], out: &mut Vec<(String, Span)>) {
 pub(crate) fn build_program(
     root: &Reader<'_>,
     root_cst: &Cst,
-    root_imports: &[(String, Span)],
+    root_imports: &[crate::imports_alias::Import],
     file: &FileContext<'_>,
 ) -> Result<Program, Vec<Diagnostic>> {
+    crate::imports_alias::check(root_cst, root.toks, root_imports).map_err(|d| vec![d])?;
     let (mut modules, mut errors) = load_graph(file, root_imports);
     if errors.iter().any(|d| d.code == Code::UnknownEdition) {
         return Err(crate::diag::sorted_unique(errors));
     }
-    let initial_layout = resolve_module_decls(&mut modules, &mut errors);
+    let mut initial_layout = resolve_module_decls(&mut modules, &mut errors);
+    let mut tokens = root.toks.to_vec();
+    let mut tree = root_cst.clone();
+    initial_layout.aliases =
+        crate::type_alias::prepare(&mut tree, &mut tokens, &initial_layout).map_err(|d| vec![d])?;
+    let reader = Reader::new(&tokens);
+    let result = build_loaded(&reader, &tree, modules, initial_layout, errors);
+    root.contracts.replace(reader.contracts.take());
+    result
+}
 
+fn build_loaded(
+    root: &Reader<'_>,
+    root_cst: &Cst,
+    modules: Vec<LoadedModule>,
+    initial_layout: StructLayout,
+    mut errors: Vec<Diagnostic>,
+) -> Result<Program, Vec<Diagnostic>> {
     let (imported_index, proc_origins) = index_imported_procs(&modules, &mut errors);
     let root_proc_csts = kids(root_cst, Rule::Procedure);
     let root_proc_names =
@@ -120,7 +137,9 @@ pub(crate) fn build_program(
     for pname in &reachable {
         let ip = &imported_index[pname];
         let m = &modules[ip.mod_idx];
-        let collision = if struct_layout.consts.contains_key(pname)
+        let collision = if struct_layout.aliases.contains_key(pname) {
+            Some("type alias")
+        } else if struct_layout.consts.contains_key(pname)
             || struct_layout.bad_consts.contains(pname)
         {
             Some("const")

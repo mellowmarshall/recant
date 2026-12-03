@@ -160,6 +160,9 @@ impl Analysis {
                 secret: symbol.secret,
             });
         }
+        if index >= 2 && tokens[index - 1].text == "::" {
+            return self.qualified(file, index, token.span.start);
+        }
         let prev = index
             .checked_sub(1)
             .and_then(|prev| tokens.get(prev))
@@ -186,7 +189,7 @@ impl Analysis {
         }
     }
 
-    fn named(
+    pub(crate) fn named(
         &self,
         file: usize,
         offset: usize,
@@ -234,8 +237,9 @@ impl Analysis {
         base: usize,
         offset: usize,
     ) -> Option<impl Iterator<Item = Resolved<'_>>> {
-        let token = self.graph.files[file].tokens.get(base)?;
-        let definition = self.named(file, offset, &token.text, Some(Class::Enum))?;
+        let definition = self
+            .qualified(file, base, offset)
+            .filter(|hit| hit.symbol.class == Class::Enum)?;
         let file = definition.file;
         let owner = definition.symbol;
         Some(
@@ -274,22 +278,14 @@ impl Analysis {
 
     fn members<'a>(
         &'a self,
-        hit: &Resolved<'_>,
+        hit: &Resolved<'a>,
     ) -> Option<impl Iterator<Item = Resolved<'a>> + use<'a>> {
         let ty = hit.symbol.struct_type.as_deref()?;
-        let lookup =
-            |name, class| self.named(hit.file, hit.symbol.selection.start, name, Some(class));
-        let definition = if let Some(name) = ty.strip_prefix("enum ") {
-            lookup(name, Class::Enum)
-        } else if let Some(name) = ty.strip_prefix("type ") {
-            lookup(name, Class::Struct).or_else(|| lookup(name, Class::Enum))
-        } else {
-            lookup(ty, Class::Struct)
-        }?;
+        let (definition, secret) =
+            self.resolve_record(hit.file, hit.symbol.selection.start, ty, hit.secret)?;
         let owner = definition.symbol;
         let class = owner.class;
         let file = definition.file;
-        let secret = hit.secret;
         Some(
             self.indexes[file]
                 .iter()

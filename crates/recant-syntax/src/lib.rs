@@ -123,3 +123,6 @@ pub fn parse_file_checked(
     check::check(&p)?;
     Ok(p)
 }
+
+mod imports_alias;
+mod type_alias;

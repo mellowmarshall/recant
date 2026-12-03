@@ -80,6 +80,7 @@ impl Locals {
         taken.extend(arrays.keys().cloned());
         taken.extend(structs.consts.keys().cloned());
         taken.extend(structs.bad_consts.iter().cloned());
+        taken.extend(structs.aliases.keys().cloned());
         taken.extend(structs.types.keys().cloned());
         taken.extend(structs.vars.iter().cloned());
         taken.extend(structs.instances.keys().cloned());
@@ -123,6 +124,8 @@ impl Locals {
             Some("declared array")
         } else if self.structs.consts.contains_key(name) || self.structs.bad_consts.contains(name) {
             Some("declared const")
+        } else if self.structs.aliases.contains_key(name) {
+            Some("declared type alias")
         } else if self.structs.types.contains_key(name) || self.structs.bad_types.contains(name) {
             Some("declared struct type")
         } else if self

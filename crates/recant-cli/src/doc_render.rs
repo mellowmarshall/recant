@@ -96,12 +96,19 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
             match &imp.target {
                 Some(t) => {
                     let href = rel_href(&cur, &mod_file(t, "md"));
-                    let _ = writeln!(o, "- [{}]({href})", imp.raw);
+                    let _ = writeln!(o, "- [{}]({href})", imp.label());
                 }
                 None => {
-                    let _ = writeln!(o, "- `{}`", imp.raw);
+                    let _ = writeln!(o, "- `{}`", imp.label());
                 }
             }
+        }
+        o.push('\n');
+    }
+    if !m.aliases.is_empty() {
+        let _ = writeln!(o, "## Type aliases\n");
+        for a in &m.aliases {
+            let _ = writeln!(o, "- `type {} = {}`", a.name, a.expr);
         }
         o.push('\n');
     }

@@ -375,21 +375,15 @@ impl Core {
         if let Some(u) = second {
             self.writeback(u, retired, None)?;
         }
-        let live: Vec<bool> = (0..self.timing.threads)
-            .map(|t| {
-                self.threads
-                    .get(t)
-                    .is_some_and(|t| t.runnable() || t.in_flight > 0)
-            })
-            .collect();
-        let live_count = live.iter().filter(|l| **l).count();
+        let live = (0..self.timing.threads).map(|t| {
+            self.threads
+                .get(t)
+                .is_some_and(|t| t.runnable() || t.in_flight > 0)
+        });
+        let live_count = live.clone().filter(|l| *l).count();
         self.events.live_contexts += live_count as u64;
-        let released: Vec<bool> = live
-            .iter()
-            .zip(&self.released)
-            .map(|(l, r)| *r && !l)
-            .collect();
-        self.events.count_released(&released);
+        let released = live.zip(&self.released).map(|(l, r)| *r && !l);
+        self.events.count_released_iter(released);
         let occupied = self
             .stages
             .iter()

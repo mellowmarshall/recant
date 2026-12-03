@@ -123,8 +123,12 @@ impl Events {
     /// Count one cycle of the N contexts, `released[t]` whether context
     /// `t` was idle with its state released.
     pub fn count_released(&mut self, released: &[bool]) {
+        self.count_released_iter(released.iter().copied());
+    }
+
+    pub(crate) fn count_released_iter(&mut self, released: impl ExactSizeIterator<Item = bool>) {
         self.released_open.resize(released.len(), 0);
-        for (run, &r) in self.released_open.iter_mut().zip(released) {
+        for (run, r) in self.released_open.iter_mut().zip(released) {
             match r {
                 true => *run += 1,
                 false if *run > 0 => self.released_ended.push(std::mem::take(run)),

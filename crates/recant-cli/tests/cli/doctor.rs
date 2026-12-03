@@ -1,24 +1,34 @@
-use crate::{support::Temp, tiers::root};
+use crate::tiers::root;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const RECANT: &str = env!("CARGO_BIN_EXE_recant");
 const COMPANIONS: [&str; 3] = ["recant-fmt", "recant-lsp", "recant-emu"];
 
-struct Dir(Temp);
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+struct Dir(PathBuf);
 
 impl Dir {
     fn new() -> Self {
-        let dir = Temp::new("doctor");
-        fs::create_dir(dir.path()).expect("create test directory");
-        Self(dir)
+        let base = std::env::temp_dir();
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = base.join(format!("recant-doctor-{}-{n}", std::process::id()));
+            match fs::create_dir(&dir) {
+                Ok(()) => return Self(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("create {}: {e}", dir.display()),
+            }
+        }
     }
 
     fn path(&self) -> &Path {
-        self.0.path()
+        &self.0
     }
 }
 
@@ -144,7 +154,7 @@ fn doctor_reports_real_optional_rustc_and_wrong_z3_hash() {
     symlink(Path::new(sysroot.trim()).join("bin/rustc"), p.join("rustc")).expect("link real rustc");
     let z3 = p.join(format!("z3-{}/bin/z3", recant_smt::solver::version()));
     fs::create_dir_all(z3.parent().expect("Z3 directory")).expect("create Z3 directory");
-    fs::hard_link(RECANT, &z3).expect("link the real compiler at the wrong Z3 path");
+    fs::copy(RECANT, &z3).expect("copy the real compiler to the wrong Z3 path");
     report(
         doctor(Path::new(RECANT), &root(), p, p, &["--json"]),
         "mismatch",
@@ -168,7 +178,7 @@ fn doctor_ignores_empty_path_entries_and_never_executes_cwd() {
     fs::create_dir(&bin).expect("create bin dir");
     fs::create_dir(&cwd).expect("create cwd dir");
     let standalone = bin.join("recant");
-    fs::hard_link(RECANT, &standalone).expect("link recant outside target dir");
+    fs::copy(RECANT, &standalone).expect("copy recant outside target dir");
     let marker = p.join("ran");
     for name in ["recant-fmt", "clang"] {
         let script = cwd.join(name);

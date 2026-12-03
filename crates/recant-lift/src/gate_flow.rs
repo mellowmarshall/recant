@@ -41,7 +41,7 @@ pub(crate) fn phi(c: &mut Cur) -> bool {
         }
         first = false;
         let value = |c: &mut Cur| match w {
-            Some(w) => c.val(w) || c.w("poison"),
+            Some(w) => c.val(w) || c.w("poison") || c.w("undef"),
             // a pointer or `null` (#1031, `crate::fixed`)
             None => c.local() || c.w("null"),
         };
@@ -136,7 +136,7 @@ pub(crate) fn panic(c: &mut Cur) -> bool {
 /// either type.
 fn located(c: &mut Cur) -> bool {
     if c.w("ptr") {
-        return c.local() || c.w("undef") || c.w("poison");
+        return c.local() || c.global() || c.w("undef") || c.w("poison");
     }
     c.ty_int()
         .is_some_and(|w| c.val(w) || c.w("undef") || c.w("poison"))

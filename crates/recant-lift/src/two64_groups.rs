@@ -169,6 +169,33 @@ pub(crate) fn shl(v: &str, a: &Wide, k: u32) -> Option<Vec<Inst>> {
     g.done()
 }
 
+pub(crate) fn shl_by_word(v: &str, a: &Wide, n: Operand) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.bin("t1", Bin::And, n.clone(), Operand::Const(31));
+    for (name, word) in [("t2", Operand::Const(1)), ("t3", a.lo()), ("t4", a.hi())] {
+        g.push(
+            name,
+            32,
+            32,
+            Op::Intrinsic(Intrinsic::Fshl, vec![word.clone(), word, g.l("t1")]),
+        );
+    }
+    g.bin("t5", Bin::Sub, Operand::Const(0), g.l("t2"));
+    g.bin("t6", Bin::And, g.l("t3"), g.l("t5"));
+    g.bin("t7", Bin::Xor, g.l("t3"), g.l("t4"));
+    g.bin("t8", Bin::And, g.l("t7"), g.l("t5"));
+    g.bin("t9", Bin::Xor, g.l("t8"), g.l("t3"));
+    g.cmp("t10", Pred::Ult, n, Operand::Const(32));
+    g.push(
+        "lo",
+        32,
+        32,
+        Op::Select(g.l("t10"), g.l("t6"), Operand::Const(0)),
+    );
+    g.push("hi", 32, 32, Op::Select(g.l("t10"), g.l("t9"), g.l("t6")));
+    g.done()
+}
+
 /// `lshr i64 a, k` for `1 <= k <= 31`.
 pub(crate) fn lshr(v: &str, a: &Wide, k: u32) -> Option<Vec<Inst>> {
     let mut g = G::new(v);

@@ -31,6 +31,7 @@
 
 use crate::gate::{Cur, printed};
 use crate::lex::{Tok, lex};
+use crate::panic_alloca_check::is_valid_debug;
 use crate::target::Target;
 use std::collections::{HashMap, HashSet};
 
@@ -67,11 +68,14 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
     }
     let params = param_names(cleaned[0])?;
     let phi_labels = collect_phi_labels(&cleaned);
-    let block_info = collect_block_info(&cleaned, &blocks)?;
     let entry_allocas = collect_entry_allocas(&cleaned, &blocks[0], target);
     if entry_allocas.is_empty() {
         return None;
     }
+
+    let slot_debugs =
+        crate::panic_alloca_check::slot_debugs(&cleaned, &blocks, &entry_allocas, target);
+    let block_info = collect_block_info(&cleaned, &blocks, &slot_debugs)?;
 
     // Candidate panic blocks: non-entry, not in any phi, no def escapes,
     // ending in `[tail] call void @<noreturn>(...) #N` + `unreachable`.
@@ -172,6 +176,11 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
     for l in dead_entry_stores.into_iter().chain(dead_entry_debugs) {
         out[l].clear();
     }
+    for (line, name) in slot_debugs {
+        if panic_allocas.contains_key(&name) {
+            out[line].clear();
+        }
+    }
     for &bi in &verified {
         let Some((keep_call, keep_unreach, rw)) = call_rewrites.get(&bi) else {
             continue;
@@ -264,13 +273,17 @@ struct BlockInfo {
 }
 
 /// Collect SSA defs and local uses per block (excluding `#dbg_*` from defs).
-fn collect_block_info(cleaned: &[&str], blocks: &[RawBlock]) -> Option<Vec<BlockInfo>> {
+fn collect_block_info(
+    cleaned: &[&str],
+    blocks: &[RawBlock],
+    slot_debugs: &HashMap<usize, String>,
+) -> Option<Vec<BlockInfo>> {
     let mut out = Vec::with_capacity(blocks.len());
     for b in blocks {
         let (mut defs, mut uses) = (HashSet::new(), HashSet::new());
         for &l in &b.lines {
             let t = cleaned[l].trim();
-            if t.is_empty() {
+            if t.is_empty() || slot_debugs.contains_key(&l) {
                 continue;
             }
             if let Some((def, rhs)) = crate::line::assignment(t) {
@@ -448,22 +461,6 @@ fn parse_entry_store(
         return None;
     }
     Some(aidx)
-}
-
-/// Check if a line is a valid `#dbg_value`/`#dbg_declare` record.
-pub(crate) fn is_valid_debug(cleaned: &str, target: Target) -> bool {
-    let Ok((true, toks)) = lex(cleaned) else {
-        return false;
-    };
-    if cleaned != printed("    ", &toks, false) {
-        return false;
-    }
-    let mut c = Cur {
-        t: &toks,
-        i: 0,
-        target,
-    };
-    crate::gate_flow::debug(&mut c) && c.end()
 }
 
 struct SelectedAllocas {

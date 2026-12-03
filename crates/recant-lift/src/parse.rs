@@ -11,7 +11,7 @@ use crate::parse_mode::Mode;
 /// symbol `@name` itself, or for a Rust path `a::b` the legacy mangling
 /// `_ZN1a1b17h<16 hex>E` or the v0 mangling `_RNvCs<disambiguator>_1a1b`
 /// (`_RNvNtCs<disambiguator>_1a1m1b` for `a::m::b`, one `Nt` per module).
-fn symbol<'l>(l: &'l str, name: &str) -> Option<&'l str> {
+pub(crate) fn symbol<'l>(l: &'l str, name: &str) -> Option<&'l str> {
     let at = l.find(" @")? + 2;
     let raw = &l[at..at + l[at..].find('(')?];
     names(raw.trim_matches('"'), name).then_some(raw)
@@ -143,6 +143,7 @@ pub(crate) fn read_gated(
         wide128: mode.wide128(),
         target,
         sigs: crate::scall::signatures(ir, start),
+        word_shift_counts: std::collections::BTreeSet::new(),
     };
     // the return shape first (the body's result writes need it); a
     // refused signature is reported after the body's own refusals
@@ -172,6 +173,9 @@ pub(crate) fn read_gated(
     let local = &prepared.local;
     if let Some((line, why)) = local.refused.as_ref().or(prepared.fold_refusal.as_ref()) {
         return Err(r.unsupported(*line, why.clone()));
+    }
+    if r.two64 {
+        r.word_shift_counts = crate::two64::word_shift_counts(&local.lines);
     }
     for (line, raw) in local.lines.iter() {
         let line = *line;
@@ -416,6 +420,7 @@ pub(crate) struct Reader {
     pub(crate) two64: bool,
     /// Whether `i128` values are read as four words (`crate::wide128`).
     pub(crate) wide128: bool,
+    pub(crate) word_shift_counts: std::collections::BTreeSet<String>,
     /// The module's target (`crate::target`, #511).
     pub(crate) target: crate::target::Target,
     /// The signature of each function the module defines (`crate::scall`).
@@ -437,86 +442,6 @@ impl Reader {
             line,
             construct,
         }
-    }
-
-    /// The width of an integer type of the subset (`1 | 8 | 16 | 32`).
-    pub(crate) fn ty(&self, line: usize, t: Option<&str>) -> Result<u32, Error> {
-        let t = t.ok_or_else(|| self.syntax(line, "expected a type"))?;
-        match t.strip_prefix('i').and_then(|w| w.parse::<u32>().ok()) {
-            Some(w @ (1 | 8 | 16 | 32)) => Ok(w),
-            _ => Err(self.unsupported(line, format!("type `{t}`"))),
-        }
-    }
-
-    /// [`ty`], plus `i64` when slice capacities are present.
-    pub(crate) fn ty_val(&self, line: usize, t: Option<&str>) -> Result<u32, Error> {
-        if self.allow_i64 && t == Some("i64") {
-            return Ok(64);
-        }
-        self.ty(line, t)
-    }
-
-    /// An operand of width `w` (for `w == 64`, constants must be `< 2^32`).
-    pub(crate) fn operand(&self, line: usize, t: Option<&str>, w: u32) -> Result<Operand, Error> {
-        let t = t.ok_or_else(|| self.syntax(line, "expected an operand"))?;
-        if let Some(n) = t.strip_prefix('%') {
-            return Ok(Operand::Local(n.trim_matches('"').to_string()));
-        }
-        let mask = crate::ops::mask(w);
-        match t {
-            "true" => Ok(Operand::Const(1)),
-            "false" => Ok(Operand::Const(0)),
-            "poison" | "undef" => Ok(Operand::Undef),
-            _ if w == 64 => match t
-                .parse::<i64>()
-                .map(|v| v as u64)
-                .or_else(|_| t.parse::<u64>())
-            {
-                Ok(v) if v <= u64::from(u32::MAX) || self.low64 => Ok(Operand::Const(v as u32)),
-                Ok(_) => {
-                    Err(self.unsupported(line, format!("64-bit constant `{t}` at or above 2^32")))
-                }
-                Err(_) => Err(self.unsupported(line, format!("operand `{t}`"))),
-            },
-            _ => match t.parse::<i64>() {
-                // two's complement, cut to the width
-                Ok(v) => Ok(Operand::Const(v as u32 & mask)),
-                Err(_) => Err(self.unsupported(line, format!("operand `{t}`"))),
-            },
-        }
-    }
-
-    /// Operand of `and i64` alongside a local operand: a 64-bit constant
-    /// may carry high bits because the local is proven `< 2^32`.
-    pub(crate) fn operand_and64(&self, line: usize, t: Option<&str>) -> Result<Operand, Error> {
-        let t = t.ok_or_else(|| self.syntax(line, "expected an operand"))?;
-        if t.starts_with('%') || matches!(t, "true" | "false" | "poison" | "undef") {
-            return self.operand(line, Some(t), 64);
-        }
-        match t
-            .parse::<i64>()
-            .map(|v| v as u64)
-            .or_else(|_| t.parse::<u64>())
-        {
-            Ok(v) => Ok(Operand::Const(v as u32)),
-            Err(_) => Err(self.unsupported(line, format!("operand `{t}`"))),
-        }
-    }
-
-    /// A typed operand `ty [attrs] op`: its width and operand.
-    pub(crate) fn typed(&self, line: usize, s: &str) -> Result<(u32, Operand), Error> {
-        let first = s.split_whitespace().find(|t| !FLAGS.contains(t));
-        let w = self.ty(line, first)?;
-        let (_, last) = last_two(s);
-        Ok((w, self.operand(line, last, w)?))
-    }
-
-    /// [`typed`], allowing `i64` when slice capacities are present.
-    pub(crate) fn typed_val(&self, line: usize, s: &str) -> Result<(u32, Operand), Error> {
-        let first = s.split_whitespace().find(|t| !FLAGS.contains(t));
-        let w = self.ty_val(line, first)?;
-        let (_, last) = last_two(s);
-        Ok((w, self.operand(line, last, w)?))
     }
 
     /// The parameters of a `define` line; its return shape is kept in

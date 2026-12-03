@@ -20,9 +20,10 @@ use crate::lex::Tok;
 use crate::target::Target;
 
 /// The module productions, in the order they are tried.
-pub(crate) const MODULE: [crate::gate::Production; 5] = [
+pub(crate) const MODULE: [crate::gate::Production; 6] = [
     ("global", false, global),
     ("panic_location", false, panic_location),
+    ("panic_vtable", false, panic_vtable),
     ("declare", false, crate::gate_decl::declare),
     ("attributes", false, crate::gate_decl::attributes),
     ("datalayout", false, datalayout),
@@ -124,6 +125,41 @@ fn panic_location(c: &mut Cur) -> bool {
         _ => None,
     };
     bytes.is_some() && bytes == n1 && c.p('}') && c.p('>') && c.p(',') && c.w("align") && c.pow2()
+}
+
+fn panic_vtable(c: &mut Cur) -> bool {
+    c.target == Target::Riscv32
+        && c.next(|t| matches!(t, Tok::Global(n) if n.strip_prefix("vtable.").is_some_and(crate::gate_define::number)))
+        && c.p('=')
+        && c.w("private")
+        && c.opt("unnamed_addr")
+        && c.w("constant")
+        && c.p('<')
+        && c.p('{')
+        && c.p('[')
+        && c.next(|t| matches!(t, Tok::Int(n) if n == "12"))
+        && c.w("x i8")
+        && c.p(']')
+        && c.p(',')
+        && c.w("ptr")
+        && c.p('}')
+        && c.p('>')
+        && c.p('<')
+        && c.p('{')
+        && c.p('[')
+        && c.next(|t| matches!(t, Tok::Int(n) if n == "12"))
+        && c.w("x i8")
+        && c.p(']')
+        && c.w("c")
+        && c.next(|t| matches!(t, Tok::Str(s) if printed_bytes(s) == Some(12)))
+        && c.p(',')
+        && c.w("ptr")
+        && c.global()
+        && c.p('}')
+        && c.p('>')
+        && c.p(',')
+        && c.w("align")
+        && c.next(|t| matches!(t, Tok::Int(n) if n == "4"))
 }
 
 /// `target datalayout = "..."`, rustc's layout of the module's target.
@@ -233,6 +269,26 @@ pub(crate) fn check(
                         &format!("the definition of `@{f}`"),
                         &mut global_lines,
                     )?;
+                }
+                Ok(("panic_vtable", toks)) => {
+                    let method = toks
+                        .iter()
+                        .rev()
+                        .find_map(|t| match t {
+                            Tok::Global(n) => Some(n.as_str()),
+                            _ => None,
+                        })
+                        .unwrap_or_default();
+                    if !lines.iter().any(|l| {
+                        l.starts_with("define ") && crate::parse::symbol(l, method).is_some()
+                    }) {
+                        return Err((
+                            k + 1,
+                            format!(
+                                "{what}: vtable method @{method} has no definition in the module"
+                            ),
+                        ));
+                    }
                 }
                 Ok(("global", _)) => {}
                 Ok((p, _)) => return Err((k + 1, format!("{what}: unexpected `{p}`"))),

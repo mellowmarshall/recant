@@ -180,6 +180,26 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
                     g.bin("t2", "lshr", al, Arg::Int(32 - *k));
                     g.bin("hi", "or", g.at("t1"), g.at("t2"));
                 }
+                ("shl", Arg::Local(_)) => {
+                    g.bin("t1", "and", bl.clone(), Arg::Int(31));
+                    for (name, word) in [("t2", Arg::Int(1)), ("t3", al), ("t4", ah)] {
+                        let args = vec![(word.clone(), None), (word, None), (g.at("t1"), None)];
+                        g.put(name, 32, Kind::Intrinsic("fshl".into(), args));
+                    }
+                    g.bin("t5", "sub", Arg::Int(0), g.at("t2"));
+                    g.bin("t6", "and", g.at("t3"), g.at("t5"));
+                    g.bin("t7", "xor", g.at("t3"), g.at("t4"));
+                    g.bin("t8", "and", g.at("t7"), g.at("t5"));
+                    g.bin("t9", "xor", g.at("t8"), g.at("t3"));
+                    g.icmp("t10", "ult", bl, Arg::Int(32));
+                    let within = g.at("t10");
+                    g.put(
+                        "lo",
+                        32,
+                        Kind::Select(within.clone(), g.at("t6"), Arg::Int(0)),
+                    );
+                    g.put("hi", 32, Kind::Select(within, g.at("t9"), g.at("t6")));
+                }
                 ("lshr", Arg::Int(k @ 1..=31)) => {
                     g.bin("t1", "lshr", al, Arg::Int(*k));
                     g.bin("t2", "shl", ah.clone(), Arg::Int(32 - *k));
@@ -354,6 +374,12 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
             ..
         } if op == "zext" && i.width == 64 => {
             g.cast("lo", "zext", 32, *from, a.clone());
+            g.put("hi", 32, Kind::Freeze(Arg::Int(0)));
+        }
+        Kind::Cast {
+            op, from: 32, a, ..
+        } if op == "zext" && i.width == 64 => {
+            g.put("lo", 32, Kind::Freeze(a.clone()));
             g.put("hi", 32, Kind::Freeze(Arg::Int(0)));
         }
         Kind::Cast {

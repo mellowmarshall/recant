@@ -117,6 +117,9 @@ mod pid_step;
 mod pisa;
 mod proofs;
 mod pure_fold_bitwise;
+mod quant;
+#[path = "../../../recant-lift/tests/support/quant_ir.rs"]
+mod quant_ir;
 mod refused;
 mod ret_reader;
 mod rewrite;

@@ -245,7 +245,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--emit-rc" => "Write emitted reversible .rc source to path",
         "--verify-ort" => "Verify model outputs against ONNX Runtime TSV",
         "--row" => "Select ONNX Runtime TSV row index",
-        "--out" => "Write generated man pages to directory",
+        "--out" => "Write generated output to file or directory",
         _ => "Command option",
     }
 }

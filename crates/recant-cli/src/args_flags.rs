@@ -10,6 +10,7 @@ pub(crate) fn flags(cmd: &str) -> &'static [&'static str] {
         "harness" => args_harness::FLAGS,
         "test" => args_test::FLAGS,
         "lint" => args_lint::FLAGS,
+        "doc" => crate::doc::FLAGS,
         "profile" => &[
             "--lift=",
             "--store=",

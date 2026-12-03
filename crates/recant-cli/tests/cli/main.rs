@@ -30,6 +30,7 @@ mod derived_ops;
 mod diagnostics;
 mod diff;
 mod diff_eta;
+mod doc;
 mod editions;
 mod energy;
 mod energy_budgets;

@@ -1,0 +1,347 @@
+//! `recant doc` (#1118): static documentation generator for Recant modules,
+//! extracting `//!` and `///` doc comments, declarations, `secret` qualifiers,
+//! formal contracts, attributes, and inferred `recant-mir::cost` energy bounds.
+
+use crate::cost;
+use crate::doc_extract;
+use crate::doc_json;
+use crate::doc_render;
+use crate::exit::Exit;
+use crate::profile_energy;
+use crate::stages::{self, fail};
+use recant_mir::cost::Events;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+pub(crate) const FLAGS: &[&str] = &["--out=", "--format=", "--params=", "--json"];
+
+pub(crate) const USAGE: &str =
+    "  recant doc [PATH...] [--out DIR] [--format md|html|both] [--params PARAMS] [--json]
+             Generate Markdown, HTML or JSON documentation from .rc files (default .),
+             including //! and /// comments, contracts, secrecy, attributes and energy bounds.
+";
+
+/// Output format for `recant doc`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    /// Markdown (`index.md` and per-module `.md` files).
+    Md,
+    /// Self-contained static HTML (`index.html` and per-module `.html` files).
+    Html,
+    /// Both Markdown and HTML trees.
+    Both,
+}
+
+/// Parsed arguments for `recant doc`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Args {
+    pub(crate) paths: Vec<String>,
+    pub(crate) out: Option<String>,
+    pub(crate) format: Format,
+    pub(crate) params: Option<String>,
+    pub(crate) json: bool,
+}
+
+pub(crate) fn parse_args<'a>(
+    mut paths: Vec<String>,
+    get: &impl Fn(&str) -> Option<Option<&'a str>>,
+) -> Result<Args, String> {
+    let val = |f| get(f).flatten();
+    let out = val("--out").map(String::from);
+    let json = get("--json").is_some();
+    let format = match val("--format") {
+        Some("md") => Format::Md,
+        Some("html") => Format::Html,
+        Some("both") => Format::Both,
+        Some(f) => return Err(format!("unknown format `{f}`: md, html or both")),
+        None if out.is_some() => Format::Both,
+        None => Format::Md,
+    };
+    if out.is_none() && !json && format == Format::Both {
+        return Err("`--format both` requires `--out DIR`".into());
+    }
+    if paths.is_empty() {
+        paths.push(".".into());
+    }
+    Ok(Args {
+        paths,
+        out,
+        format,
+        params: val("--params").map(String::from),
+        json,
+    })
+}
+
+pub(crate) struct DocSet {
+    pub(crate) label: String,
+    pub(crate) modules: Vec<ModuleDoc>,
+}
+
+pub(crate) struct ModuleDoc {
+    pub(crate) path: String,
+    pub(crate) title: String,
+    pub(crate) doc: Option<String>,
+    pub(crate) edition: Option<String>,
+    pub(crate) imports: Vec<ImportDoc>,
+    pub(crate) consts: Vec<ConstDoc>,
+    pub(crate) structs: Vec<StructDoc>,
+    pub(crate) arrays: Vec<ArrayDoc>,
+    pub(crate) globals: Vec<GlobalDoc>,
+    pub(crate) procs: Vec<ProcDoc>,
+}
+
+pub(crate) struct ImportDoc {
+    pub(crate) raw: String,
+    pub(crate) target: Option<String>,
+}
+
+pub(crate) struct ConstDoc {
+    pub(crate) name: String,
+    pub(crate) expr: String,
+    pub(crate) doc: Option<String>,
+    pub(crate) line: u32,
+}
+
+pub(crate) struct StructDoc {
+    pub(crate) name: String,
+    pub(crate) fields: Vec<FieldDoc>,
+    pub(crate) doc: Option<String>,
+    pub(crate) line: u32,
+}
+
+pub(crate) struct FieldDoc {
+    pub(crate) name: String,
+    pub(crate) ty: String,
+    pub(crate) secret: bool,
+}
+
+pub(crate) struct ArrayDoc {
+    pub(crate) name: String,
+    pub(crate) elem_ty: String,
+    pub(crate) len: String,
+    pub(crate) secret: bool,
+    pub(crate) doc: Option<String>,
+    pub(crate) line: u32,
+}
+
+pub(crate) struct GlobalDoc {
+    pub(crate) name: String,
+    pub(crate) ty: String,
+    pub(crate) secret: bool,
+    pub(crate) doc: Option<String>,
+    pub(crate) line: u32,
+}
+
+pub(crate) struct ParamDoc {
+    pub(crate) name: String,
+    pub(crate) ty: String,
+    pub(crate) secret: bool,
+    pub(crate) sig: String,
+}
+
+pub(crate) struct LoopDoc {
+    pub(crate) line: u32,
+    pub(crate) invariants: Vec<String>,
+    pub(crate) decreases: Option<String>,
+}
+
+pub(crate) struct BudgetDoc {
+    pub(crate) class: String,
+    pub(crate) limit: u64,
+}
+
+pub(crate) enum CostDoc {
+    Bounded {
+        events: [u64; 6],
+        aj_lo: f64,
+        aj_hi: f64,
+        label: String,
+    },
+    Unbounded {
+        reason: String,
+    },
+}
+
+pub(crate) struct ProcDoc {
+    pub(crate) name: String,
+    pub(crate) signature: String,
+    pub(crate) params: Vec<ParamDoc>,
+    pub(crate) doc: Option<String>,
+    pub(crate) line: u32,
+    pub(crate) requires: Vec<String>,
+    pub(crate) ensures: Vec<String>,
+    pub(crate) loops: Vec<LoopDoc>,
+    pub(crate) deny: Vec<String>,
+    pub(crate) budgets: Vec<BudgetDoc>,
+    pub(crate) cost: Option<CostDoc>,
+}
+
+pub(crate) fn command(args: &Args) -> Result<Exit, Exit> {
+    let files = discover(&args.paths)?;
+    let (params, _) = profile_energy::params(&crate::args::EnergyOpts {
+        params: args.params.clone(),
+        cmos_ops: None,
+        cmos_rv32: None,
+    })?;
+    let (_, base_label) =
+        cost::priced(&params, &Events::default()).map_err(|e| fail(Exit::Usage, e))?;
+    let rels = assign_rel_paths(&files);
+    let canon_map: HashMap<PathBuf, String> = files
+        .iter()
+        .zip(&rels)
+        .map(|((_, canon), rel)| (canon.clone(), rel.clone()))
+        .collect();
+    let mut modules = Vec::with_capacity(files.len());
+    for ((raw, canon), rel) in files.iter().zip(&rels) {
+        modules.push(doc_extract::extract_module(
+            raw, canon, rel, &canon_map, &params,
+        )?);
+    }
+    let set = DocSet {
+        label: base_label,
+        modules,
+    };
+    if let Some(dir) = &args.out {
+        write_tree(Path::new(dir), args.format, args.json, &set)?;
+    }
+    if args.json {
+        stages::say(&doc_json::render(&set))?;
+    } else if args.out.is_none() {
+        let text = match args.format {
+            Format::Md | Format::Both => doc_render::render_stdout_md(&set),
+            Format::Html => doc_render::render_stdout_html(&set),
+        };
+        stages::say(&text)?;
+    }
+    Ok(Exit::Ok)
+}
+
+fn write_tree(dir: &Path, format: Format, json: bool, set: &DocSet) -> Result<(), Exit> {
+    let put = |rel: &str, body: String| -> Result<(), Exit> {
+        let dest = dir.join(rel);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| fail(Exit::Io, format!("{}: {e}", parent.display())))?;
+        }
+        fs::write(&dest, body).map_err(|e| fail(Exit::Io, format!("{}: {e}", dest.display())))
+    };
+    if matches!(format, Format::Md | Format::Both) {
+        put("index.md", doc_render::render_index_md(set))?;
+        for m in &set.modules {
+            put(
+                &doc_render::mod_file(&m.path, "md"),
+                doc_render::render_module_md(m, set),
+            )?;
+        }
+    }
+    if matches!(format, Format::Html | Format::Both) {
+        put("index.html", doc_render::render_index_html(set))?;
+        for m in &set.modules {
+            put(
+                &doc_render::mod_file(&m.path, "html"),
+                doc_render::render_module_html(m, set),
+            )?;
+        }
+    }
+    if json {
+        put("doc.json", doc_json::render(set))?;
+    }
+    Ok(())
+}
+
+fn discover(args: &[String]) -> Result<Vec<(PathBuf, PathBuf)>, Exit> {
+    let mut found = BTreeSet::new();
+    for arg in args {
+        walk(Path::new(arg), true, &mut found)?;
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for path in found {
+        let canon = fs::canonicalize(&path)
+            .map_err(|e| fail(Exit::Io, format!("{}: {e}", path.display())))?;
+        if seen.insert(canon.clone()) {
+            out.push((path, canon));
+        }
+    }
+    if out.is_empty() {
+        return Err(fail(
+            Exit::Usage,
+            "no .rc files found in the selected paths",
+        ));
+    }
+    Ok(out)
+}
+
+fn walk(path: &Path, explicit: bool, out: &mut BTreeSet<PathBuf>) -> Result<(), Exit> {
+    let kind = fs::symlink_metadata(path)
+        .map_err(|e| fail(Exit::Io, format!("{}: {e}", path.display())))?
+        .file_type();
+    let rc = path.extension().is_some_and(|e| e == "rc");
+    if kind.is_symlink() && !explicit && !rc {
+        return Ok(());
+    }
+    let target = if kind.is_symlink() {
+        fs::metadata(path)
+            .map_err(|e| fail(Exit::Io, format!("{}: {e}", path.display())))?
+            .file_type()
+    } else {
+        kind
+    };
+    if target.is_dir() {
+        let excluded = path
+            .file_name()
+            .is_some_and(|n| n == "target" || n.as_encoded_bytes().starts_with(b"."));
+        if !explicit && (kind.is_symlink() || excluded) {
+            return Ok(());
+        }
+        let mut children: Vec<PathBuf> = fs::read_dir(path)
+            .map_err(|e| fail(Exit::Io, format!("{}: {e}", path.display())))?
+            .map(|e| e.map(|de| de.path()))
+            .collect::<Result<_, _>>()
+            .map_err(|e| fail(Exit::Io, format!("{}: {e}", path.display())))?;
+        children.sort();
+        for child in children {
+            walk(&child, false, out)?;
+        }
+    } else if target.is_file() && rc {
+        out.insert(path.to_owned());
+    } else if explicit {
+        return Err(fail(
+            Exit::Usage,
+            format!("{}: expected a .rc file or directory", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+fn assign_rel_paths(files: &[(PathBuf, PathBuf)]) -> Vec<String> {
+    let parents: Vec<&Path> = files
+        .iter()
+        .map(|(_, c)| c.parent().unwrap_or_else(|| Path::new("")))
+        .collect();
+    let common = common_dir(&parents);
+    files
+        .iter()
+        .map(|(_, canon)| {
+            let rel = canon.strip_prefix(&common).unwrap_or(canon.as_path());
+            rel.to_string_lossy()
+                .replace('\\', "/")
+                .trim_start_matches('/')
+                .to_string()
+        })
+        .collect()
+}
+
+fn common_dir(dirs: &[&Path]) -> PathBuf {
+    let Some((first, rest)) = dirs.split_first() else {
+        return PathBuf::new();
+    };
+    let mut comps: Vec<Component<'_>> = first.components().collect();
+    for d in rest {
+        let other: Vec<Component<'_>> = d.components().collect();
+        let keep = comps.iter().zip(&other).take_while(|(a, b)| a == b).count();
+        comps.truncate(keep);
+    }
+    comps.into_iter().collect()
+}

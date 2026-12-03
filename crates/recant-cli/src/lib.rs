@@ -40,6 +40,12 @@ pub mod diff_eta_md;
 pub mod diff_eta_price;
 pub mod diff_eta_report;
 pub mod diff_eta_run;
+pub mod doc;
+mod doc_cost;
+mod doc_extract;
+mod doc_html;
+mod doc_json;
+mod doc_render;
 pub mod energy_budget;
 pub mod energy_lock;
 pub mod energy_notes;
@@ -190,6 +196,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         Cmd::Onnx(c) => onnx::command(&c),
         Cmd::Harness(c) => harness::command(&c),
         Cmd::Test(c) => test_runner::command(&c),
+        Cmd::Doc(c) => doc::command(&c),
         Cmd::Cost(c) => {
             let (params, _) = profile_energy::params(&args::EnergyOpts {
                 params: project::energy_params(&c.file, c.params.clone())?,

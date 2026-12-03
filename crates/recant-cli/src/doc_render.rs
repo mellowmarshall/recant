@@ -1,0 +1,257 @@
+//! Markdown rendering and shared output path helpers for `recant doc`.
+
+use crate::doc::{CostDoc, DocSet, ModuleDoc, ProcDoc};
+use crate::doc_html;
+use std::fmt::Write;
+
+pub(crate) fn mod_file(rel_rc: &str, ext: &str) -> String {
+    format!(
+        "modules/{}.{ext}",
+        rel_rc.strip_suffix(".rc").unwrap_or(rel_rc)
+    )
+}
+
+pub(crate) fn rel_href(from_file: &str, to_file: &str) -> String {
+    let from_parts: Vec<&str> = from_file.split('/').collect();
+    let from_dir = &from_parts[..from_parts.len().saturating_sub(1)];
+    let to_parts: Vec<&str> = to_file.split('/').collect();
+    let to_dir = &to_parts[..to_parts.len().saturating_sub(1)];
+    let common = from_dir
+        .iter()
+        .zip(to_dir)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut out = vec![".."; from_dir.len() - common];
+    out.extend_from_slice(&to_parts[common..]);
+    out.join("/")
+}
+
+fn md_cell(s: &str) -> String {
+    s.replace('|', "\\|").replace('\n', " ")
+}
+
+pub(crate) fn summary_line(doc: Option<&str>) -> &str {
+    doc.and_then(|d| d.lines().find(|l| !l.trim().is_empty()))
+        .unwrap_or("")
+}
+
+pub(crate) fn render_stdout_md(set: &DocSet) -> String {
+    if set.modules.len() == 1 {
+        return render_module_md(&set.modules[0], set);
+    }
+    render_index_md(set)
+}
+
+pub(crate) fn render_stdout_html(set: &DocSet) -> String {
+    if set.modules.len() == 1 {
+        return doc_html::render_module_html(&set.modules[0], set);
+    }
+    doc_html::render_index_html(set)
+}
+
+pub(crate) fn render_index_html(set: &DocSet) -> String {
+    doc_html::render_index_html(set)
+}
+
+pub(crate) fn render_module_html(m: &ModuleDoc, set: &DocSet) -> String {
+    doc_html::render_module_html(m, set)
+}
+
+pub(crate) fn render_index_md(set: &DocSet) -> String {
+    let mut o = String::new();
+    let _ = writeln!(o, "# Recant Documentation\n");
+    let _ = writeln!(o, "Energy parameters: `{}`\n", set.label);
+    let _ = writeln!(o, "| Module | Edition | Procedures | Summary |");
+    let _ = writeln!(o, "|---|---|---|---|");
+    for m in &set.modules {
+        let link = mod_file(&m.path, "md");
+        let ed = m.edition.as_deref().unwrap_or("-");
+        let sum = md_cell(summary_line(m.doc.as_deref()));
+        let _ = writeln!(
+            o,
+            "| [{}]({link}) | {ed} | {} | {sum} |",
+            md_cell(&m.path),
+            m.procs.len()
+        );
+    }
+    o
+}
+
+pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
+    let cur = mod_file(&m.path, "md");
+    let mut o = String::new();
+    let _ = writeln!(o, "[Index]({})\n", rel_href(&cur, "index.md"));
+    let _ = writeln!(o, "# {}\n", m.title);
+    let _ = writeln!(o, "- Source: `{}`", m.path);
+    if let Some(ed) = &m.edition {
+        let _ = writeln!(o, "- Edition: `{ed}`");
+    }
+    o.push('\n');
+    if let Some(doc) = &m.doc {
+        let _ = writeln!(o, "{doc}\n");
+    }
+    if !m.imports.is_empty() {
+        let _ = writeln!(o, "## Imports\n");
+        for imp in &m.imports {
+            match &imp.target {
+                Some(t) => {
+                    let href = rel_href(&cur, &mod_file(t, "md"));
+                    let _ = writeln!(o, "- [{}]({href})", imp.raw);
+                }
+                None => {
+                    let _ = writeln!(o, "- `{}`", imp.raw);
+                }
+            }
+        }
+        o.push('\n');
+    }
+    if !m.consts.is_empty() {
+        let _ = writeln!(o, "## Constants\n");
+        let _ = writeln!(o, "| Name | Value | Docs |");
+        let _ = writeln!(o, "|---|---|---|");
+        for c in &m.consts {
+            let _ = writeln!(
+                o,
+                "| `{}` | `{}` | {} |",
+                c.name,
+                md_cell(&c.expr),
+                md_cell(c.doc.as_deref().unwrap_or(""))
+            );
+        }
+        o.push('\n');
+    }
+    if !m.structs.is_empty() {
+        let _ = writeln!(o, "## Structs\n");
+        for s in &m.structs {
+            let _ = writeln!(o, "### `struct {}`\n", s.name);
+            if let Some(d) = &s.doc {
+                let _ = writeln!(o, "{d}\n");
+            }
+            let _ = writeln!(o, "| Field | Type | Secrecy |");
+            let _ = writeln!(o, "|---|---|---|");
+            for f in &s.fields {
+                let sec = if f.secret { "`secret`" } else { "public" };
+                let _ = writeln!(o, "| `{}` | `{}` | {sec} |", f.name, f.ty);
+            }
+            o.push('\n');
+        }
+    }
+    if !m.arrays.is_empty() {
+        let _ = writeln!(o, "## Arrays\n");
+        let _ = writeln!(o, "| Name | Type | Secrecy | Docs |");
+        let _ = writeln!(o, "|---|---|---|---|");
+        for a in &m.arrays {
+            let sec = if a.secret { "`secret`" } else { "public" };
+            let _ = writeln!(
+                o,
+                "| `{}` | `array {}[{}]` | {sec} | {} |",
+                a.name,
+                a.elem_ty,
+                a.len,
+                md_cell(a.doc.as_deref().unwrap_or(""))
+            );
+        }
+        o.push('\n');
+    }
+    if !m.globals.is_empty() {
+        let _ = writeln!(o, "## Globals\n");
+        let _ = writeln!(o, "| Name | Type | Secrecy | Docs |");
+        let _ = writeln!(o, "|---|---|---|---|");
+        for g in &m.globals {
+            let sec = if g.secret { "`secret`" } else { "public" };
+            let _ = writeln!(
+                o,
+                "| `{}` | `{}` | {sec} | {} |",
+                g.name,
+                g.ty,
+                md_cell(g.doc.as_deref().unwrap_or(""))
+            );
+        }
+        o.push('\n');
+    }
+    if !m.procs.is_empty() {
+        let _ = writeln!(o, "## Procedures\n");
+        for p in &m.procs {
+            write_proc_md(&mut o, p);
+        }
+    }
+    o
+}
+
+fn write_proc_md(o: &mut String, p: &ProcDoc) {
+    let _ = writeln!(o, "### `{}`\n", p.name);
+    let _ = writeln!(o, "```recant\n{}\n```\n", p.signature);
+    if let Some(d) = &p.doc {
+        let _ = writeln!(o, "{d}\n");
+    }
+    if !p.params.is_empty() {
+        let _ = writeln!(o, "**Parameters:**\n");
+        for pa in &p.params {
+            let sec = if pa.secret { " (`secret`)" } else { "" };
+            let _ = writeln!(o, "- `{}`: `{}`{sec}", pa.name, pa.ty);
+        }
+        o.push('\n');
+    }
+    if !p.deny.is_empty() || !p.budgets.is_empty() {
+        let _ = writeln!(o, "**Attributes:**\n");
+        for d in &p.deny {
+            let _ = writeln!(o, "- `#[deny({d})]`");
+        }
+        if !p.budgets.is_empty() {
+            let parts: Vec<String> = p
+                .budgets
+                .iter()
+                .map(|b| format!("{} <= {}", b.class, b.limit))
+                .collect();
+            let _ = writeln!(o, "- `#[budget({})]`", parts.join(", "));
+        }
+        o.push('\n');
+    }
+    if !p.requires.is_empty() || !p.ensures.is_empty() || !p.loops.is_empty() {
+        let _ = writeln!(o, "**Contracts:**\n");
+        for r in &p.requires {
+            let _ = writeln!(o, "- `requires {r}`");
+        }
+        for e in &p.ensures {
+            let _ = writeln!(o, "- `ensures {e}`");
+        }
+        for l in &p.loops {
+            for inv in &l.invariants {
+                let _ = writeln!(o, "- line {} `invariant {inv}`", l.line);
+            }
+            if let Some(dec) = &l.decreases {
+                let _ = writeln!(o, "- line {} `decreases {dec}`", l.line);
+            }
+        }
+        o.push('\n');
+    }
+    if let Some(c) = &p.cost {
+        let _ = writeln!(o, "**Energy Bounds (`recant-mir::cost`):**\n");
+        match c {
+            CostDoc::Bounded {
+                events,
+                aj_lo,
+                aj_hi,
+                label,
+            } => {
+                let _ = writeln!(
+                    o,
+                    "| data | erased_bits | fanouts | parks | memory | control |"
+                );
+                let _ = writeln!(o, "|---|---|---|---|---|---|");
+                let _ = writeln!(
+                    o,
+                    "| {} | {} | {} | {} | {} | {} |\n",
+                    events[0], events[1], events[2], events[3], events[4], events[5]
+                );
+                let _ = writeln!(
+                    o,
+                    "- Energy upper bound: `{aj_lo:.3e} .. {aj_hi:.3e}` aJ ({label})\n"
+                );
+            }
+            CostDoc::Unbounded { reason } => {
+                let _ = writeln!(o, "- Unbounded: {reason}\n");
+            }
+        }
+    }
+}

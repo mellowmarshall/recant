@@ -45,17 +45,24 @@ impl Walk<'_> {
             "load" => {
                 let w =
                     width(ws[1].trim_end_matches(',')).ok_or_else(|| fail(format!("`{rhs}`")))?;
-                let Val::Ptr(k, off) = operand(ws[3], None, &st.env).map_err(fail)? else {
-                    return Err(fail("a load through a pointer into no array".into()));
-                };
-                let name = copy_name(&v, self.runs.get(&v).copied().unwrap_or(0));
-                let at = (&mut self.out, n);
-                let x = mem::load(at, (&mut st.cells, &mut self.arrays), (k, off, w), &name)
-                    .map_err(fail)?;
-                if x == Val::Data(format!("%{name}"), w) {
-                    self.run_name(&v);
+                match self.ptr_operand(ws[3], &st.env).map_err(fail)? {
+                    Val::Ptr(k, off) => {
+                        let name = copy_name(&v, self.runs.get(&v).copied().unwrap_or(0));
+                        let at = (&mut self.out, n);
+                        let x =
+                            mem::load(at, (&mut st.cells, &mut self.arrays), (k, off, w), &name)
+                                .map_err(fail)?;
+                        if x == Val::Data(format!("%{name}"), w) {
+                            self.run_name(&v);
+                        }
+                        x
+                    }
+                    Val::Table(t, off) => {
+                        let (name, bs) = &self.tables[t];
+                        mem::table_load((name, bs), off, w).map_err(fail)?
+                    }
+                    _ => return Err(fail("a load through a pointer into no array".into())),
                 }
-                x
             }
             _ => match self.evaluate(st, &ws).map_err(fail)? {
                 Some(x) => x,
@@ -68,7 +75,7 @@ impl Walk<'_> {
 
     /// The value of a constant instruction of words `ws`, or `None` when
     /// it is written.
-    fn evaluate(&self, st: &State, ws: &[&str]) -> Result<Option<Val>, String> {
+    fn evaluate(&mut self, st: &State, ws: &[&str]) -> Result<Option<Val>, String> {
         let env = &st.env;
         let int = |x: &Val| match x {
             Val::Int(k, _) => Some(*k),
@@ -124,7 +131,13 @@ impl Walk<'_> {
                     Some(width(ty).ok_or("a type")?)
                 };
                 match operand(ws[2], Some(1), env)? {
-                    Val::Int(c, _) => Ok(Some(operand(ws[if c == 1 { 4 } else { 6 }], w, env)?)),
+                    Val::Int(c, _) => {
+                        let pick = ws[if c == 1 { 4 } else { 6 }];
+                        Ok(Some(match w {
+                            None => self.ptr_operand(pick, env)?,
+                            Some(_) => operand(pick, w, env)?,
+                        }))
+                    }
                     _ if w.is_none() => Err("a `select` of pointers on a value of the text".into()),
                     _ if [ws[4], ws[6]]
                         .iter()
@@ -142,28 +155,45 @@ impl Walk<'_> {
 
     /// `icmp eq|ne ptr a, b` (module doc): `null` or a pointer into an
     /// array inside `[0, N]` each; two pointers into two arrays refused.
-    fn ptr_test(&self, env: &Env, pred: &str, (a, b): (&str, &str)) -> Result<Val, String> {
+    fn ptr_test(&mut self, env: &Env, pred: &str, (a, b): (&str, &str)) -> Result<Val, String> {
         if !matches!(pred, "eq" | "ne") {
             return Err(format!(
                 "a pointer compare `icmp {pred} ptr {a} {b}`, not `eq`/`ne`"
             ));
         }
-        let at = |o: &str| match operand(o, None, env)? {
+        let va = self.ptr_operand(a, env)?;
+        let vb = self.ptr_operand(b, env)?;
+        let at = |v: Val| match v {
             Val::Null => Ok(None),
             Val::Ptr(k, off) if (0..=i64::from(self.arrays[k].bytes)).contains(&off) => {
-                Ok(Some((k, off)))
+                Ok(Some((false, k, off)))
             }
             Val::Ptr(k, off) => Err(format!(
                 "a pointer at offset {off} of `%{}` in a compare",
                 self.arrays[k].name
             )),
+            Val::Table(t, off) if (0..=self.tables[t].1.len() as i64).contains(&off) => {
+                Ok(Some((true, t, off)))
+            }
+            Val::Table(t, off) => Err(format!(
+                "a pointer at offset {off} of `@{}` in a compare",
+                self.tables[t].0
+            )),
             _ => Err("a pointer compare of no pointer".to_string()),
         };
-        let same = match (at(a)?, at(b)?) {
-            (Some((j, _)), Some((k, _))) if j != k => {
-                let (x, y) = (&self.arrays[j].name, &self.arrays[k].name);
+        let label = |is_table: bool, idx: usize| {
+            if is_table {
+                format!("@{}", self.tables[idx].0)
+            } else {
+                format!("%{}", self.arrays[idx].name)
+            }
+        };
+        let same = match (at(va)?, at(vb)?) {
+            (Some((tj, j, _)), Some((tk, k, _))) if (tj, j) != (tk, k) => {
                 return Err(format!(
-                    "a compare of pointers into two arrays `%{x}` and `%{y}`"
+                    "a compare of pointers into two arrays `{}` and `{}`",
+                    label(tj, j),
+                    label(tk, k)
                 ));
             }
             (x, y) => x == y,
@@ -172,7 +202,7 @@ impl Walk<'_> {
     }
 
     /// `getelementptr` (module doc).
-    fn gep(&self, st: &State, rhs: &str) -> Result<Val, String> {
+    fn gep(&mut self, st: &State, rhs: &str) -> Result<Val, String> {
         let mut r = rhs
             .strip_prefix("getelementptr ")
             .ok_or("a getelementptr")?;
@@ -197,31 +227,46 @@ impl Walk<'_> {
         if *ix != self.out.index {
             return Err(format!("an index of type `{ix}`"));
         }
-        let Val::Ptr(k, off) = operand(p, None, &st.env)? else {
-            return Err("a getelementptr of a pointer into no array".into());
+        let (is_table, k, off, limit, shown) = match self.ptr_operand(p, &st.env)? {
+            Val::Ptr(k, off) => (
+                false,
+                k,
+                off,
+                i64::from(self.arrays[k].bytes),
+                format!("%{}", self.arrays[k].name),
+            ),
+            Val::Table(t, off) => (
+                true,
+                t,
+                off,
+                self.tables[t].1.len() as i64,
+                format!("@{}", self.tables[t].0),
+            ),
+            _ => return Err("a getelementptr of a pointer into no array".into()),
         };
         let Val::Int(i, w) = operand(i, width(ix), &st.env)? else {
-            return Err(format!(
-                "a run-time index `{i}` into `%{}`",
-                self.arrays[k].name
-            ));
+            return Err(format!("a run-time index `{i}` into `{shown}`"));
         };
         let i = match w {
             64 => i as i64,
             _ if i >> (w - 1) == 1 => i as i64 - (1i64 << w),
             _ => i as i64,
         };
-        let to = off + i * size;
+        let to = i
+            .checked_mul(size)
+            .and_then(|d| off.checked_add(d))
+            .ok_or_else(|| "a pointer offset overflow".to_string())?;
         if nuw && i < 0 {
             return Err("`nuw` that the constants violate (a poison value)".into());
         }
-        if inbounds && !(0..=i64::from(self.arrays[k].bytes)).contains(&to) {
-            return Err(format!(
-                "`inbounds` offset {to} past `%{}`",
-                self.arrays[k].name
-            ));
+        if inbounds && !(0..=limit).contains(&to) {
+            return Err(format!("`inbounds` offset {to} past `{shown}`"));
         }
-        Ok(Val::Ptr(k, to))
+        Ok(if is_table {
+            Val::Table(k, to)
+        } else {
+            Val::Ptr(k, to)
+        })
     }
 
     /// Write instruction `%v = rhs` (words `ws`), its operands replaced.
@@ -237,8 +282,8 @@ impl Walk<'_> {
             "select" => width(ws[3]),
             "call" | "tail" => ws
                 .iter()
-                .position(|x| *x == "noundef")
-                .and_then(|i| width(ws[i + 1])),
+                .position(|x| x.starts_with('@'))
+                .and_then(|i| i.checked_sub(1).and_then(|j| width(ws[j]))),
             _ if CASTS.iter().any(|(o, _)| *o == ws[0]) => ws.last().and_then(|t| width(t)),
             _ => ws.iter().find_map(|t| width(t)),
         };
@@ -263,16 +308,19 @@ impl Walk<'_> {
     fn effect(&mut self, st: &mut State, n: usize, ins: &str) -> Result<(), Fail> {
         let fail = |e: String| (n, e);
         let ws = val::words(ins);
-        let ptr = |o: &str, st: &State| match operand(o, None, &st.env) {
-            Ok(Val::Ptr(k, off)) => Ok((k, off)),
-            Ok(_) => Err(fail(format!("`{o}`, no pointer into an array"))),
-            Err(e) => Err(fail(e)),
-        };
         if ws[0] == "store" {
             let w = width(ws[1]).ok_or_else(|| fail(format!("`{ins}`")))?;
             let v = operand(ws[2], Some(w), &st.env).map_err(fail)?;
-            let (k, off) = ptr(ws[4], st)?;
-            return mem::store((&mut st.cells, &mut self.arrays), (k, off, w), &v).map_err(fail);
+            return match self.ptr_operand(ws[4], &st.env).map_err(fail)? {
+                Val::Ptr(k, off) => {
+                    mem::store((&mut st.cells, &mut self.arrays), (k, off, w), &v).map_err(fail)
+                }
+                Val::Table(t, _) => Err(fail(format!(
+                    "a store into `@{}`, which is `readonly`",
+                    self.tables[t].0
+                ))),
+                _ => Err(fail(format!("`{}`, no pointer into an array", ws[4]))),
+            };
         }
         let call = ins.strip_prefix("tail ").unwrap_or(ins);
         let callee = call
@@ -302,27 +350,71 @@ impl Walk<'_> {
         match callee {
             "llvm.experimental.noalias.scope.decl" => Ok(()),
             "llvm.lifetime.start.p0" | "llvm.lifetime.end.p0" => {
-                let (k, _) = ptr(last(0), st)?;
-                if !self.arrays[k].local {
-                    return Err(fail(format!(
-                        "a lifetime of `%{}`, no local array",
-                        self.arrays[k].name
-                    )));
+                match self.ptr_operand(last(0), &st.env).map_err(fail)? {
+                    Val::Ptr(k, _) => {
+                        if !self.arrays[k].local {
+                            return Err(fail(format!(
+                                "a lifetime of `%{}`, no local array",
+                                self.arrays[k].name
+                            )));
+                        }
+                        st.cells[k].fill(Some(Byte::Unset));
+                        Ok(())
+                    }
+                    Val::Table(t, _) => Err(fail(format!(
+                        "a lifetime of `@{}`, no local array",
+                        self.tables[t].0
+                    ))),
+                    _ => Err(fail(format!("`{}`, no pointer into an array", last(0)))),
                 }
-                st.cells[k].fill(Some(Byte::Unset));
-                Ok(())
             }
             c if c.starts_with("llvm.memset.p0.") => {
-                let (k, off) = ptr(last(0), st)?;
+                let target = self.ptr_operand(last(0), &st.env).map_err(fail)?;
                 let (b, len) = (int(1, st)?, int(2, st)?);
                 let len = u32::try_from(len).map_err(|_| fail("a fill's length".into()))?;
-                mem::fill((&mut st.cells, &self.arrays), (k, off), (len, b as u8)).map_err(fail)
+                match target {
+                    Val::Ptr(k, off) => {
+                        mem::fill((&mut st.cells, &self.arrays), (k, off), (len, b as u8))
+                            .map_err(fail)
+                    }
+                    Val::Table(t, _) => Err(fail(format!(
+                        "a fill of `@{}`, which is `readonly`",
+                        self.tables[t].0
+                    ))),
+                    _ => Err(fail(format!("`{}`, no pointer into an array", last(0)))),
+                }
             }
             c if c.starts_with("llvm.memcpy.p0.p0.") => {
-                let (dst, src) = (ptr(last(0), st)?, ptr(last(1), st)?);
+                let dst = self.ptr_operand(last(0), &st.env).map_err(fail)?;
+                let src = self.ptr_operand(last(1), &st.env).map_err(fail)?;
                 let len = u32::try_from(int(2, st)?).map_err(|_| fail("a copy's length".into()))?;
-                let at = (&mut self.out, n);
-                mem::copy(at, (&mut st.cells, &mut self.arrays), (dst, src), len).map_err(fail)
+                match (dst, src) {
+                    (Val::Table(t, _), _) => Err(fail(format!(
+                        "a copy into `@{}`, which is `readonly`",
+                        self.tables[t].0
+                    ))),
+                    (Val::Ptr(d, doff), Val::Ptr(s, soff)) => {
+                        let at = (&mut self.out, n);
+                        mem::copy(
+                            at,
+                            (&mut st.cells, &mut self.arrays),
+                            ((d, doff), (s, soff)),
+                            len,
+                        )
+                        .map_err(fail)
+                    }
+                    (Val::Ptr(d, doff), Val::Table(t, soff)) => {
+                        let (name, bs) = &self.tables[t];
+                        mem::copy_table(
+                            (&mut st.cells, &self.arrays),
+                            (d, doff),
+                            (name, bs),
+                            (soff, len),
+                        )
+                        .map_err(fail)
+                    }
+                    _ => Err(fail("no pointer into an array".into())),
+                }
             }
             c => Err(fail(format!("a call of `@{c}` that the walk reaches"))),
         }

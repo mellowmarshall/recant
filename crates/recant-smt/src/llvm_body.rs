@@ -65,7 +65,7 @@ pub(crate) fn read(
         false => Vec::new(),
     };
     // fixed arrays walked on their constants (`crate::llvm_fixed`, #1031)
-    if let Some(walked) = crate::llvm_fixed::rewrite(&lines[0], &numbered, target)? {
+    if let Some(walked) = crate::llvm_fixed::rewrite(ir, &lines[0], &numbered, target)? {
         lines.truncate(1);
         lines.extend(walked.iter().map(|(_, l)| l.clone()));
         numbered = walked;

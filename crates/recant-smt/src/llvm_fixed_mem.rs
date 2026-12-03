@@ -35,7 +35,8 @@ pub(crate) enum B {
 /// The bytes the walk knows, by (array, offset).
 pub(crate) type Mem = BTreeMap<(usize, u32), B>;
 
-/// An array: name, bytes, local, `readonly`, `writeonly`.
+/// An array: name, bytes, local, `readonly`, `writeonly`, optional
+/// constant-global initializer bytes.
 #[derive(Clone, Debug)]
 pub(crate) struct Arr {
     pub(crate) name: String,
@@ -43,6 +44,18 @@ pub(crate) struct Arr {
     pub(crate) local: bool,
     pub(crate) ro: bool,
     pub(crate) wo: bool,
+    pub(crate) init: Option<Vec<u8>>,
+}
+
+impl Arr {
+    /// Display name with sigil (`@name` for constant globals, `%name` otherwise).
+    pub(crate) fn shown(&self) -> String {
+        if self.init.is_some() {
+            format!("@{}", self.name)
+        } else {
+            format!("%{}", self.name)
+        }
+    }
 }
 
 /// `x` (width `w`) as a signed number.
@@ -219,6 +232,13 @@ impl Text {
         def: &str,
     ) -> Result<V, String> {
         let span = within(&arrs[k], off, w / 8)?;
+        if let Some(init) = &arrs[k].init {
+            let mut val = 0u64;
+            for (i, o) in span.enumerate() {
+                val |= u64::from(init[o as usize]) << (8 * i);
+            }
+            return Ok(V::K(val, w));
+        }
         self.widths.entry(k).or_default().insert(w);
         let got: Vec<Option<&B>> = span.clone().map(|o| m.get(&(k, o))).collect();
         if got.iter().all(Option::is_none) {
@@ -251,20 +271,24 @@ impl Text {
 
 /// The offsets of `n` bytes at `off` of `a`, or the refusal.
 pub(crate) fn within(a: &Arr, off: i64, n: u32) -> Result<std::ops::Range<u32>, String> {
-    if off < 0 || off + i64::from(n) > i64::from(a.size) {
+    let end = off
+        .checked_add(i64::from(n))
+        .ok_or_else(|| "a pointer offset overflow".to_string())?;
+    if off < 0 || end > i64::from(a.size) {
         return Err(format!(
-            "an access of {n} bytes at offset {off} of `%{}`, past its {} bytes",
-            a.name, a.size
+            "an access of {n} bytes at offset {off} of `{}`, past its {} bytes",
+            a.shown(),
+            a.size
         ));
     }
-    Ok(off as u32..off as u32 + n)
+    Ok(off as u32..end as u32)
 }
 
 /// The final stores (the lifter's `fixed_mem::finals`).
 pub(crate) fn finals(t: &mut Text, m: &Mem, arrs: &[Arr]) -> Result<(), String> {
     let put = |b: Option<&B>| matches!(b, Some(B::Unset | B::K(_) | B::Put(..)));
     for (k, a) in arrs.iter().enumerate() {
-        if a.local || !(0..a.size).any(|o| put(m.get(&(k, o)))) {
+        if a.local || a.init.is_some() || !(0..a.size).any(|o| put(m.get(&(k, o)))) {
             continue;
         }
         let used: Vec<u32> = t

@@ -53,7 +53,7 @@ pub(crate) fn prepare(
         numbered = crate::wide128::lanes(&numbered, target).map_err(refuse)?;
     }
     // fixed arrays walked on their constants (`crate::fixed`, #1031)
-    if let Some(walked) = crate::fixed::rewrite(head, &numbered, target).map_err(refuse)? {
+    if let Some(walked) = crate::fixed::rewrite(ir, head, &numbered, target).map_err(refuse)? {
         numbered = walked;
     }
     let folding = crate::trip_fold::of(&numbered, head, target);

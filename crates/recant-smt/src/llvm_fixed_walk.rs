@@ -26,6 +26,7 @@ pub(crate) struct At {
 type Arm = (usize, String, At);
 
 pub(crate) struct Walker<'a> {
+    ir: &'a str,
     pub(crate) blocks: &'a [Block],
     pub(crate) join: Vec<Option<usize>>,
     pub(crate) arrs: Vec<Arr>,
@@ -39,12 +40,14 @@ pub(crate) struct Walker<'a> {
 
 impl<'a> Walker<'a> {
     pub(crate) fn new(
+        ir: &'a str,
         blocks: &'a [Block],
         join: Vec<Option<usize>>,
         arrs: Vec<Arr>,
         text: Text,
     ) -> Self {
         Walker {
+            ir,
             blocks,
             join,
             arrs,
@@ -54,6 +57,32 @@ impl<'a> Walker<'a> {
             runs: 0,
             depth: 0,
         }
+    }
+
+    /// Resolve operand `o`, loading constant global `@g` on first pointer use.
+    pub(crate) fn resolve(&mut self, o: &Opnd, w: Option<u32>, at: &At) -> Result<V, String> {
+        if let (Opnd::Global(g), None) = (o, w) {
+            if let Some(k) = self
+                .arrs
+                .iter()
+                .position(|a| a.init.is_some() && a.name == *g)
+            {
+                return Ok(V::P(k, 0));
+            }
+            let bytes = crate::llvm_table::read(self.ir, g)?;
+            let size =
+                u32::try_from(bytes.len()).map_err(|_| format!("a global `@{g}` of 2^32 bytes"))?;
+            self.arrs.push(Arr {
+                name: g.clone(),
+                size,
+                local: false,
+                ro: true,
+                wo: false,
+                init: Some(bytes),
+            });
+            return Ok(V::P(self.arrs.len() - 1, 0));
+        }
+        self.val(o, w, at)
     }
 
     pub(crate) fn val(&self, o: &Opnd, w: Option<u32>, at: &At) -> Result<V, String> {
@@ -242,6 +271,20 @@ impl<'a> Walker<'a> {
         Ok((j, arms))
     }
 
+    /// Pick the incoming value of phi `p` from block `from`.
+    fn pick_phi(&mut self, p: &Ins, from: usize, st: &At, n: usize) -> Result<V, String> {
+        let Ins::Phi(_, width, edges) = p else {
+            return Err(format!("line {n}: a phi"));
+        };
+        let l = &self.blocks[from].label;
+        let (o, _) = edges
+            .iter()
+            .find(|(_, x)| x == l)
+            .ok_or(format!("line {n}: a phi with no edge from `%{l}`"))?;
+        self.resolve(o, *width, st)
+            .map_err(|e| format!("line {n}: {e}"))
+    }
+
     /// The state in block `b` after its phis.
     fn enter(
         &mut self,
@@ -249,25 +292,14 @@ impl<'a> Walker<'a> {
         b: usize,
         pred: Option<Result<usize, Vec<Arm>>>,
     ) -> Result<At, String> {
-        let phis: Vec<(usize, &Ins)> = self.blocks[b]
+        let phis: Vec<(usize, Ins)> = self.blocks[b]
             .lines
             .iter()
             .filter_map(|(n, _, i)| match i {
-                Ok(p @ Ins::Phi(..)) => Some((*n, p)),
+                Ok(p @ Ins::Phi(..)) => Some((*n, p.clone())),
                 _ => None,
             })
             .collect();
-        let pick = |w: &Walker, p: &Ins, from: usize, st: &At, n: usize| -> Result<V, String> {
-            let Ins::Phi(_, width, edges) = p else {
-                return Err(format!("line {n}: a phi"));
-            };
-            let l = &w.blocks[from].label;
-            let (o, _) = edges
-                .iter()
-                .find(|(_, x)| x == l)
-                .ok_or(format!("line {n}: a phi with no edge from `%{l}`"))?;
-            w.val(o, *width, st).map_err(|e| format!("line {n}: {e}"))
-        };
         match pred {
             None if !phis.is_empty() => {
                 Err(format!("line {}: a phi in the entry block", phis[0].0))
@@ -277,7 +309,7 @@ impl<'a> Walker<'a> {
                 let mut got = Vec::new();
                 for (n, i) in &phis {
                     let Ins::Phi(d, ..) = i else { continue };
-                    got.push((d.clone(), pick(self, i, p, &at, *n)?));
+                    got.push((d.clone(), self.pick_phi(i, p, &at, *n)?));
                 }
                 let mut at = at;
                 at.vals.extend(got);
@@ -288,7 +320,10 @@ impl<'a> Walker<'a> {
                 let mut at = x.2.clone();
                 for (n, i) in &phis {
                     let Ins::Phi(d, width, _) = i else { continue };
-                    let (a, c) = (pick(self, i, x.0, &x.2, *n)?, pick(self, i, y.0, &y.2, *n)?);
+                    let (a, c) = (
+                        self.pick_phi(i, x.0, &x.2, *n)?,
+                        self.pick_phi(i, y.0, &y.2, *n)?,
+                    );
                     if a == c {
                         at.vals.insert(d.clone(), a);
                         continue;

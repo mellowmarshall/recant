@@ -209,6 +209,56 @@ pub(crate) fn inside(a: &Array, off: i64, len: u32) -> Result<std::ops::Range<us
     Ok(off as usize..end as usize)
 }
 
+/// A load of width `w` at byte `off` of constant global table `(name, bytes)`.
+pub(crate) fn table_load((name, bytes): (&str, &[u8]), off: i64, w: u32) -> Result<Val, String> {
+    let len = w / 8;
+    let end = off
+        .checked_add(i64::from(len))
+        .ok_or_else(|| "a pointer offset overflow".to_string())?;
+    if off < 0 || end > bytes.len() as i64 {
+        return Err(format!(
+            "an access of {len} bytes at offset {off} of `@{name}`, past its {} bytes",
+            bytes.len()
+        ));
+    }
+    let k = bytes[off as usize..end as usize]
+        .iter()
+        .enumerate()
+        .fold(0u64, |acc, (i, &b)| acc | u64::from(b) << (8 * i));
+    Ok(Val::Int(k, w))
+}
+
+/// `llvm.memcpy` of `len` bytes from constant global table `(name, bytes)` at
+/// `soff` into array `dst` at `doff`.
+pub(crate) fn copy_table(
+    (cells, arrays): (&mut Cells, &[Array]),
+    (dst, doff): (usize, i64),
+    (name, bytes): (&str, &[u8]),
+    (soff, len): (i64, u32),
+) -> Result<(), String> {
+    let d = &arrays[dst];
+    if d.readonly {
+        return Err(format!("a copy into `%{}`, which is `readonly`", d.name));
+    }
+    let end = soff
+        .checked_add(i64::from(len))
+        .ok_or_else(|| "a pointer offset overflow".to_string())?;
+    if soff < 0 || end > bytes.len() as i64 {
+        return Err(format!(
+            "an access of {len} bytes at offset {soff} of `@{name}`, past its {} bytes",
+            bytes.len()
+        ));
+    }
+    let to = inside(d, doff, len)?;
+    for (c, &b) in cells[dst][to]
+        .iter_mut()
+        .zip(&bytes[soff as usize..end as usize])
+    {
+        *c = Some(Byte::Const(b));
+    }
+    Ok(())
+}
+
 /// A load of width `w` at byte `off` of array `k`, defining `def` (its
 /// name in the text): the caller's bytes by a load line, else the bytes'
 /// value ([`Out::value`]).
@@ -257,7 +307,7 @@ pub(crate) fn store(
         *c = Some(match v {
             Val::Int(x, _) => Byte::Const((x >> (8 * i)) as u8),
             Val::Data(t, _) => Byte::Part(t.clone(), w, i as u32),
-            Val::Ptr(..) | Val::Null => return Err("a store of a pointer".into()),
+            Val::Ptr(..) | Val::Table(..) | Val::Null => return Err("a store of a pointer".into()),
             Val::Undef => return Err(crate::fixed_val::UNDEF.into()),
         });
     }

@@ -94,6 +94,9 @@ fn taken(head: &str, blocks: &[Blk]) -> bool {
     if lines().any(|t| t.split_whitespace().any(null) || undef(t) || flag(t)) {
         return true;
     }
+    if local_loop(blocks) {
+        return true;
+    }
     let at = |l: &str| blocks.iter().position(|b| b.0 == l);
     let back = blocks.iter().enumerate().any(|(i, b)| {
         b.1.last()
@@ -134,6 +137,57 @@ fn taken(head: &str, blocks: &[Blk]) -> bool {
         })
 }
 
+/// Does `blocks` have a local `alloca [N x i8]` paired with either a
+/// `llvm.memset` on a derived `getelementptr` into it or a constant-global
+/// `getelementptr` alongside a self-loop whose back-edge is on the false arm?
+fn local_loop(blocks: &[Blk]) -> bool {
+    let lines = || blocks.iter().flat_map(|b| &b.1).map(|(_, t)| t.as_str());
+    let mut allocas = Vec::new();
+    let mut geps = Vec::new();
+    let mut global_gep = false;
+    for t in lines() {
+        let Some((d, rhs)) = t.split_once(" = ") else {
+            continue;
+        };
+        let ws: Vec<&str> = rhs.split_whitespace().collect();
+        if rhs.starts_with("alloca [") && rhs.contains(" x i8]") {
+            allocas.push(d.trim().to_string());
+        } else if ws.first() == Some(&"getelementptr")
+            && let Some(p) = ws
+                .iter()
+                .position(|w| *w == "ptr")
+                .and_then(|i| ws.get(i + 1))
+                .map(|b| b.trim_end_matches(','))
+        {
+            if p.starts_with('@') {
+                global_gep = true;
+            } else if allocas.iter().chain(&geps).any(|a| a == p) {
+                geps.push(d.trim().to_string());
+            }
+        }
+    }
+    if allocas.is_empty() {
+        return false;
+    }
+    let memset_gep = lines().any(|t| {
+        t.contains("@llvm.memset.p0.")
+            && t.find('(')
+                .and_then(|o| group(t, o))
+                .and_then(|(a, _)| parts(a).into_iter().next())
+                .and_then(|p| p.split_whitespace().last())
+                .is_some_and(|p| geps.iter().any(|g| g == p))
+    });
+    let false_self = blocks.iter().any(|(lbl, ins)| {
+        ins.last()
+            .filter(|(_, t)| t.starts_with("br i1 "))
+            .is_some_and(|(_, t)| {
+                let ts = targets(t);
+                ts.len() == 2 && ts[1] == *lbl && ts[0] != *lbl
+            })
+    });
+    memset_gep || (global_gep && false_self)
+}
+
 /// The labels terminator `t` branches to.
 pub(crate) fn targets(t: &str) -> Vec<String> {
     let ws: Vec<&str> = t.split_whitespace().collect();
@@ -154,7 +208,7 @@ fn blocks(lines: &[(usize, String)]) -> Option<Vec<Blk>> {
     let mut out: Vec<Blk> = Vec::new();
     for (n, raw) in lines {
         let t = crate::line::text(raw).ok()?;
-        if t.trim().is_empty() {
+        if t.trim().is_empty() || t.trim().starts_with("#dbg_") {
             continue;
         }
         if t == "}" {
@@ -264,6 +318,7 @@ fn post_dominators(bs: &[Blk]) -> Vec<Option<usize>> {
 /// walk when it takes the function (module doc), numbered from the first
 /// line's number; `Ok(None)` when it does not take it.
 pub(crate) fn rewrite(
+    ir: &str,
     head: &str,
     lines: &[(usize, String)],
     target: Target,
@@ -298,7 +353,7 @@ pub(crate) fn rewrite(
     }
     let (arrays, ints) = params(head).map_err(|e| (first, e))?;
     let out = Out::new(target.index());
-    let mut w = crate::fixed_walk::Walk::new(&bs, post_dominators(&bs), arrays, out);
+    let mut w = crate::fixed_walk::Walk::new(ir, &bs, post_dominators(&bs), arrays, out);
     w.run(ints)?;
     let mut text = Vec::new();
     for (label, ls) in &w.out.blocks {
@@ -318,7 +373,7 @@ pub fn walked(ir: &str, symbol: &str) -> Result<Option<Vec<String>>, (usize, Str
     let lines = crate::inline::inlined(ir, symbol)?;
     let at = ir.lines().position(|l| l == lines[0]).unwrap_or(0);
     let numbered: Vec<(usize, String)> = (at + 2..).zip(lines[1..].iter().cloned()).collect();
-    let walked = rewrite(&lines[0], &numbered, target)?;
+    let walked = rewrite(ir, &lines[0], &numbered, target)?;
     Ok(walked.map(|w| {
         std::iter::once(lines[0].clone())
             .chain(w.into_iter().map(|(_, l)| l))

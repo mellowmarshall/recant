@@ -92,8 +92,8 @@ fn constant(op: &Op, xs: &[u64]) -> Result<u64, String> {
 }
 
 /// The pointer operand `o` as (array, offset).
-fn ptr(w: &Walker, o: &Opnd, at: &At) -> Result<(usize, i64), String> {
-    match w.val(o, None, at)? {
+fn ptr(w: &mut Walker, o: &Opnd, at: &At) -> Result<(usize, i64), String> {
+    match w.resolve(o, None, at)? {
         V::P(k, off) => Ok((k, off)),
         _ => Err(format!("`{o:?}`, no pointer into an array")),
     }
@@ -116,6 +116,7 @@ impl Walker<'_> {
                     local: true,
                     ro: false,
                     wo: false,
+                    init: None,
                 });
                 let k = self.arrs.len() - 1;
                 for o in 0..*size {
@@ -127,7 +128,7 @@ impl Walker<'_> {
                 if ix != self.text.ix {
                     return Err(format!("an index of type `{ix}`"));
                 }
-                let V::P(k, off) = self.val(p, None, at)? else {
+                let V::P(k, off) = self.resolve(p, None, at)? else {
                     return Err("a getelementptr of a pointer into no array".into());
                 };
                 let iw = crate::llvm_fixed_ins::int_type(ix);
@@ -137,25 +138,28 @@ impl Walker<'_> {
                         o => format!("{o:?}"),
                     };
                     return Err(format!(
-                        "a run-time index `{shown}` into `%{}`",
-                        self.arrs[k].name
+                        "a run-time index `{shown}` into `{}`",
+                        self.arrs[k].shown()
                     ));
                 };
                 let x = sx(x, w) as i64;
-                let to = off + x * stride;
+                let to = x
+                    .checked_mul(*stride)
+                    .and_then(|delta| off.checked_add(delta))
+                    .ok_or_else(|| "a pointer offset overflow".to_string())?;
                 if *nuw && x < 0 {
                     return Err("`nuw` that the constants violate (a poison value)".into());
                 }
                 if *inb && !(0..=i64::from(self.arrs[k].size)).contains(&to) {
                     return Err(format!(
-                        "`inbounds` offset {to} past `%{}`",
-                        self.arrs[k].name
+                        "`inbounds` offset {to} past `{}`",
+                        self.arrs[k].shown()
                     ));
                 }
                 (d, V::P(k, to))
             }
             Ins::Load(d, w, p) => {
-                let V::P(k, off) = self.val(p, None, at)? else {
+                let V::P(k, off) = self.resolve(p, None, at)? else {
                     return Err("a load through a pointer into no array".into());
                 };
                 let next = copy_name(d, self.names.get(d).copied().unwrap_or(0));
@@ -182,8 +186,8 @@ impl Walker<'_> {
         let span = within(&self.arrs[k], off, w / 8)?;
         if self.arrs[k].ro {
             return Err(format!(
-                "a store into `%{}`, which is `readonly`",
-                self.arrs[k].name
+                "a store into `{}`, which is `readonly`",
+                self.arrs[k].shown()
             ));
         }
         self.text.widths.entry(k).or_default().insert(w);
@@ -203,9 +207,9 @@ impl Walker<'_> {
         let last = |i: usize| {
             args.get(i)
                 .and_then(|a| a.split_whitespace().last())
-                .map(|t| Opnd::Local(t.trim_start_matches('%').to_string()))
+                .and_then(|t| crate::llvm_fixed_ins::opnd(t).ok())
         };
-        let pointer = |w: &Walker, i: usize, at: &At| match last(i) {
+        let pointer = |w: &mut Walker, i: usize, at: &At| match last(i) {
             Some(o) => ptr(w, &o, at),
             None => Err("an argument".to_string()),
         };
@@ -229,8 +233,8 @@ impl Walker<'_> {
                 let (k, _) = pointer(self, 0, at)?;
                 if !self.arrs[k].local {
                     return Err(format!(
-                        "a lifetime of `%{}`, no local array",
-                        self.arrs[k].name
+                        "a lifetime of `{}`, no local array",
+                        self.arrs[k].shown()
                     ));
                 }
                 for o in 0..self.arrs[k].size {
@@ -244,8 +248,8 @@ impl Walker<'_> {
                 let n = u32::try_from(n).map_err(|_| "a fill's length".to_string())?;
                 if self.arrs[k].ro {
                     return Err(format!(
-                        "a fill of `%{}`, which is `readonly`",
-                        self.arrs[k].name
+                        "a fill of `{}`, which is `readonly`",
+                        self.arrs[k].shown()
                     ));
                 }
                 for o in within(&self.arrs[k], off, n)? {
@@ -259,12 +263,18 @@ impl Walker<'_> {
                     .map_err(|_| "a copy's length".to_string())?;
                 let (da, sa) = (&self.arrs[d], &self.arrs[s]);
                 if d == s {
-                    return Err(format!("a copy within `%{}`", da.name));
+                    return Err(format!("a copy within `{}`", da.shown()));
                 }
                 if da.ro {
-                    return Err(format!("a copy into `%{}`, which is `readonly`", da.name));
+                    return Err(format!("a copy into `{}`, which is `readonly`", da.shown()));
                 }
                 let (from, to) = (within(sa, soff, n)?, within(da, doff, n)?);
+                if let Some(init) = sa.init.clone() {
+                    for (o, src_o) in to.zip(from) {
+                        at.mem.insert((d, o), B::K(init[src_o as usize]));
+                    }
+                    return Ok(());
+                }
                 let (mut bytes, mut read) = (Vec::new(), false);
                 for o in from {
                     // a caller's byte not read yet: read here (#1025)
@@ -311,7 +321,7 @@ impl Walker<'_> {
         if op.code == "select" {
             let undef = |k: usize| self.val(&op.args[k], op.width, at) == Ok(V::U);
             return match self.val(&op.args[0], Some(1), at)? {
-                V::K(c, _) => self.val(&op.args[if c == 1 { 1 } else { 2 }], op.width, at),
+                V::K(c, _) => self.resolve(&op.args[if c == 1 { 1 } else { 2 }], op.width, at),
                 _ if op.width.is_none() => {
                     Err("a `select` of pointers on a value of the text".into())
                 }
@@ -336,9 +346,10 @@ impl Walker<'_> {
 
     /// `icmp eq|ne ptr a, b`: each `null` or inside its array; two
     /// arrays refused (#1025).
-    fn pointers(&self, at: &At, op: &Op) -> Result<V, String> {
+    fn pointers(&mut self, at: &At, op: &Op) -> Result<V, String> {
         let shown = |o: &Opnd| match o {
             Opnd::Local(n) => format!("%{n}"),
+            Opnd::Global(g) => format!("@{g}"),
             Opnd::Null => "null".into(),
             Opnd::Undef => "undef".into(),
             Opnd::Lit(k) => k.to_string(),
@@ -350,26 +361,29 @@ impl Walker<'_> {
                 op.pred
             ));
         }
-        let place = |o: &Opnd| -> Result<Option<(usize, i64)>, String> {
-            match self.val(o, None, at)? {
+        let va = self.resolve(&op.args[0], None, at)?;
+        let vb = self.resolve(&op.args[1], None, at)?;
+        let place = |v: V| -> Result<Option<(usize, i64)>, String> {
+            match v {
                 V::Nul => Ok(None),
                 V::P(k, off) if (0..=i64::from(self.arrs[k].size)).contains(&off) => {
                     Ok(Some((k, off)))
                 }
                 V::P(k, off) => Err(format!(
-                    "a pointer at offset {off} of `%{}` in a compare",
-                    self.arrs[k].name
+                    "a pointer at offset {off} of `{}` in a compare",
+                    self.arrs[k].shown()
                 )),
                 _ => Err("a pointer compare of no pointer".into()),
             }
         };
-        let (p, q) = (place(&op.args[0])?, place(&op.args[1])?);
+        let (p, q) = (place(va)?, place(vb)?);
         if let (Some((j, _)), Some((k, _))) = (p, q)
             && j != k
         {
             return Err(format!(
-                "a compare of pointers into two arrays `%{}` and `%{}`",
-                self.arrs[j].name, self.arrs[k].name
+                "a compare of pointers into two arrays `{}` and `{}`",
+                self.arrs[j].shown(),
+                self.arrs[k].shown()
             ));
         }
         Ok(V::K(u64::from((p == q) == (op.pred == "eq")), 1))

@@ -58,7 +58,7 @@ fn read_blocks(lines: &[(usize, String)]) -> Option<Vec<Raw>> {
     let mut out: Vec<Raw> = Vec::new();
     for (n, raw) in lines {
         let t = crate::llvm_tail::text(raw).ok()?;
-        if t.trim().is_empty() {
+        if t.trim().is_empty() || t.trim().starts_with("#dbg_") {
             continue;
         }
         if t == "}" {
@@ -94,6 +94,9 @@ fn takes(head: &str, bs: &[Raw]) -> bool {
         .iter()
         .any(|t| null(t) || undef(t) || constant_branch(t))
     {
+        return true;
+    }
+    if local_loop(bs, &texts) {
         return true;
     }
     let index: HashMap<&str, usize> = bs
@@ -143,6 +146,60 @@ fn takes(head: &str, bs: &[Raw]) -> bool {
                         .is_some_and(|p| at_constant.contains(p.trim_end_matches(',')))
             })
     })
+}
+
+/// Does `bs` have a local `alloca [N x i8]` paired with either an
+/// `llvm.memset` on a derived `getelementptr` into it or a constant-global
+/// `getelementptr` alongside a self-loop whose back-edge is on the false arm?
+fn local_loop(bs: &[Raw], texts: &[&str]) -> bool {
+    let mut allocas = BTreeSet::new();
+    let mut geps = BTreeSet::new();
+    let mut global_gep = false;
+    for &t in texts {
+        let Some((d, rhs)) = t.split_once(" = ") else {
+            continue;
+        };
+        if rhs.starts_with("alloca [") && rhs.contains(" x i8]") {
+            allocas.insert(d.trim().to_string());
+            continue;
+        }
+        let w: Vec<&str> = rhs.split_whitespace().collect();
+        if w.first() != Some(&"getelementptr") {
+            continue;
+        }
+        let base = w
+            .iter()
+            .skip_while(|x| **x != "ptr")
+            .nth(1)
+            .map(|b| b.trim_end_matches(','));
+        if let Some(b) = base {
+            if b.starts_with('@') {
+                global_gep = true;
+            } else if allocas.contains(b) || geps.contains(b) {
+                geps.insert(d.trim().to_string());
+            }
+        }
+    }
+    if allocas.is_empty() {
+        return false;
+    }
+    let memset_gep = texts.iter().any(|t| {
+        t.contains("@llvm.memset.p0.")
+            && t.find('(')
+                .and_then(|o| crate::llvm_ir::parens(t, o).ok())
+                .and_then(|inner| crate::llvm_ir::split_top(inner).into_iter().next())
+                .and_then(|arg| arg.split_whitespace().last())
+                .is_some_and(|p| geps.contains(p))
+    });
+    let false_self = bs.iter().any(|(lbl, ins)| {
+        ins.last()
+            .filter(|(_, t)| t.starts_with("br i1 "))
+            .is_some_and(|(_, t)| {
+                let ls = labels_of(t);
+                ls.len() == 2 && ls[1] == lbl.as_str() && ls[0] != lbl.as_str()
+            })
+    });
+    memset_gep || (global_gep && false_self)
 }
 
 /// Each block's immediate post-dominator, by sets over the blocks that
@@ -233,6 +290,7 @@ fn params(head: &str) -> Result<(Vec<Arr>, HashMap<String, V>), String> {
                 local: false,
                 ro,
                 wo,
+                init: None,
             });
             continue;
         }
@@ -246,6 +304,7 @@ fn params(head: &str) -> Result<(Vec<Arr>, HashMap<String, V>), String> {
 /// The lines after the `define` line `head` rewritten by the walk, from
 /// the first line's number; `Ok(None)` when the walk does not take them.
 pub fn rewrite(
+    ir: &str,
     head: &str,
     lines: &[(usize, String)],
     target: Target,
@@ -298,7 +357,7 @@ pub fn rewrite(
                 .collect(),
         })
         .collect();
-    let mut w = Walker::new(&blocks, join, arrs, Text::new(target.usize_type()));
+    let mut w = Walker::new(ir, &blocks, join, arrs, Text::new(target.usize_type()));
     w.start(vals)?;
     let mut out = Vec::new();
     for (label, ls) in &w.text.blocks {
@@ -317,7 +376,7 @@ pub fn walked(ir: &str, symbol: &str) -> Result<Option<Vec<String>>, String> {
     let lines = crate::llvm_inline::inlined(ir, symbol)?;
     let at = ir.lines().position(|l| l == lines[0]).unwrap_or(0);
     let numbered: Lines = (at + 2..).zip(lines[1..].iter().cloned()).collect();
-    Ok(rewrite(&lines[0], &numbered, target)?.map(|w| {
+    Ok(rewrite(ir, &lines[0], &numbered, target)?.map(|w| {
         std::iter::once(lines[0].clone())
             .chain(w.into_iter().map(|(_, l)| l))
             .collect()

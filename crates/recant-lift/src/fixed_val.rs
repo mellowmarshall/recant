@@ -14,6 +14,8 @@ pub(crate) enum Val {
     Data(String, u32),
     /// A pointer into array `k` of the walk, at a byte offset.
     Ptr(usize, i64),
+    /// A pointer into constant global table `t` of the walk, at a byte offset.
+    Table(usize, i64),
     /// `null`.
     Null,
     /// `undef` (#1025): a `select` arm the walk picked, refused where
@@ -90,7 +92,9 @@ pub(crate) fn text(v: &Val) -> Result<String, String> {
         Val::Int(k, w) => Ok(literal(*k, *w)),
         Val::Data(t, _) => Ok(t.clone()),
         Val::Undef => Err(UNDEF.into()),
-        Val::Ptr(..) | Val::Null => Err("a pointer as an operand of an integer instruction".into()),
+        Val::Ptr(..) | Val::Table(..) | Val::Null => {
+            Err("a pointer as an operand of an integer instruction".into())
+        }
     }
 }
 

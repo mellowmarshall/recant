@@ -130,6 +130,7 @@ mod scall_domain;
 mod sched;
 mod segments;
 mod select_cswap;
+mod sha256;
 mod sha256_rv32;
 mod sha256_rv32_near;
 mod sim;

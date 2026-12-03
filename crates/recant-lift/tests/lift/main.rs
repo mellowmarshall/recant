@@ -123,6 +123,9 @@ mod quant;
 #[path = "../support/quant_ir.rs"]
 mod quant_ir;
 mod refused;
+mod sha256;
+#[path = "../support/sha256_ir.rs"]
+mod sha256_ir;
 mod shifts;
 mod slices;
 mod slices_ptr;

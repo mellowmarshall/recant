@@ -7,6 +7,7 @@ use crate::args_harness::{self, HarnessCmd, USAGE as HARNESS_USAGE};
 use crate::args_lint::{self, LintCmd, USAGE as LINT_USAGE};
 use crate::args_onnx::{self, OnnxCmd};
 use crate::args_test::{self, TestCmd, USAGE as TEST_USAGE};
+use crate::diff;
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::DEFAULT_PATH;
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
@@ -42,6 +43,7 @@ pub fn usage() -> String {
   recant analyze FILE [--lift FUNC [--opt]] [--store W,W,...] [--fuel N] [--budget N]
                       [--steps N] [--json] [--params PARAMS]
                       [--cmos-ops N | --cmos-rv32 CRATE.rs] [--deny-thermodynamic-loss]
+  recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove]
   recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant --help
@@ -171,6 +173,8 @@ pub struct RunOpts {
 pub enum Cmd {
     /// Initialize a project.
     Init(crate::init::Args),
+    #[doc = "Compare two source files or revisions."]
+    Diff(diff::Args),
     /// `check FILE ...` (`crate::check_gate`).
     Check(CheckCmd),
     #[doc = "Check Recant source for avoidable thermodynamic costs."]
@@ -324,6 +328,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     let cmd = cmd.as_str();
     match cmd {
         "init" => return crate::init::parse(rest),
+        "diff" => return diff::parse(rest),
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
         "check" if matches!(rest, [flag] if flag == "--help" || flag == "-h") => return Ok(None),
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),

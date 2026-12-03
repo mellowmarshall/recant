@@ -1,0 +1,198 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Recant",
+  "scopeName": "source.recant",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#attributes" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#procedures" },
+    { "include": "#structs" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#memory" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.documentation.recant",
+          "match": "///.*$"
+        },
+        {
+          "name": "comment.line.directive.recant",
+          "match": "// run:.*$"
+        },
+        {
+          "name": "comment.line.double-slash.recant",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "attributes": {
+      "name": "meta.attribute.recant",
+      "begin": "#\\[",
+      "end": "\\]",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.attribute.recant" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.attribute.recant" }
+      },
+      "patterns": [
+        {
+          "name": "entity.name.function.attribute.recant",
+          "match": "\\b(?:deny|budget)\\b"
+        },
+        {
+          "name": "constant.other.lint.recant",
+          "match": "\\bthermodynamic_loss\\b"
+        },
+        {
+          "name": "variable.other.property.recant",
+          "match": "\\b(?:data|erased_bits|fanouts|parks|memory|control)\\b"
+        },
+        { "include": "#numbers" },
+        { "include": "#operators" },
+        { "include": "#punctuation" }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.recant",
+      "match": "\"[^\"\\r\\n]*\""
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.recant",
+          "match": "\\b0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*\\b"
+        },
+        {
+          "name": "constant.numeric.binary.recant",
+          "match": "\\b0[bB][01](?:_?[01])*\\b"
+        },
+        {
+          "name": "constant.numeric.decimal.recant",
+          "match": "\\b[0-9](?:_?[0-9])*\\b"
+        }
+      ]
+    },
+    "procedures": {
+      "patterns": [
+        {
+          "match": "\\b(procedure)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.procedure.recant" },
+            "2": { "name": "entity.name.function.recant" }
+          }
+        },
+        {
+          "match": "\\b(call|uncall)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.control.call.recant" },
+            "2": { "name": "entity.name.function.recant" }
+          }
+        }
+      ]
+    },
+    "structs": {
+      "patterns": [
+        {
+          "match": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.struct.recant" },
+            "2": { "name": "entity.name.type.struct.recant" }
+          }
+        },
+        {
+          "match": "\\b(const)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.const.recant" },
+            "2": { "name": "constant.other.recant" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.import.recant",
+          "match": "\\b(?:edition|import)\\b"
+        },
+        {
+          "name": "storage.modifier.secret.recant",
+          "match": "\\bsecret\\b"
+        },
+        {
+          "name": "keyword.control.conditional.recant",
+          "match": "\\b(?:if|then|else|fi)\\b"
+        },
+        {
+          "name": "keyword.control.loop.recant",
+          "match": "\\b(?:from|do|loop|until|for|to|rof)\\b"
+        },
+        {
+          "name": "keyword.control.scope.recant",
+          "match": "\\b(?:local|delocal|with|let|end)\\b"
+        },
+        {
+          "name": "keyword.control.contract.recant",
+          "match": "\\b(?:requires|ensures|invariant|decreases|old|assert)\\b"
+        },
+        {
+          "name": "keyword.other.recant",
+          "match": "\\b(?:const|struct|array|procedure|call|uncall|park|parkz|wake|wakez|burn|skip|declassify)\\b"
+        }
+      ]
+    },
+    "types": {
+      "name": "storage.type.primitive.recant",
+      "match": "\\b(?:bool|i8|u8|i16|u16|i32|u32)\\b"
+    },
+    "memory": {
+      "match": "\\b(m)(?=\\[)",
+      "captures": {
+        "1": { "name": "variable.language.memory.recant" }
+      }
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.update.recant",
+          "match": "rotl=|rotr=|<=>|\\+=|-=|\\^="
+        },
+        {
+          "name": "keyword.operator.shift.recant",
+          "match": ">>\\$|<<|>>"
+        },
+        {
+          "name": "keyword.operator.comparison.recant",
+          "match": "<=\\$|>=\\$|<\\$|>\\$|==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.logical.recant",
+          "match": "&&|\\|\\||!"
+        },
+        {
+          "name": "keyword.operator.arithmetic.recant",
+          "match": "[+\\-*&|^~=]"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.separator.recant",
+          "match": "[,;.:]"
+        },
+        {
+          "name": "punctuation.bracket.recant",
+          "match": "[()\\[\\]{}]"
+        }
+      ]
+    }
+  }
+}

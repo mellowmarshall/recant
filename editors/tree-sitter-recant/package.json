@@ -1,0 +1,39 @@
+{
+  "name": "tree-sitter-recant",
+  "version": "0.1.0",
+  "description": "Recant grammar for tree-sitter",
+  "keywords": [
+    "incremental",
+    "parsing",
+    "tree-sitter",
+    "recant"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mellowmarshall/recant.git",
+    "directory": "editors/tree-sitter-recant"
+  },
+  "license": "MIT",
+  "files": [
+    "grammar.js",
+    "grammar/*",
+    "tree-sitter.json",
+    "queries/*"
+  ],
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test",
+    "check-corpus": "bash scripts/check-corpus.sh"
+  },
+  "tree-sitter": [
+    {
+      "scope": "source.recant",
+      "file-types": [
+        "rc"
+      ],
+      "highlights": "queries/highlights.scm",
+      "folds": "queries/folds.scm",
+      "locals": "queries/locals.scm"
+    }
+  ]
+}

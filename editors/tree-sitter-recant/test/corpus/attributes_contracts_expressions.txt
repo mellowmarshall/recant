@@ -1,0 +1,118 @@
+==================
+Attributes, contracts, and operator precedence
+==================
+
+#[deny(thermodynamic_loss)]
+#[budget(erased_bits <= 0, data <= MAX_DATA)]
+procedure compute(x, y)
+  requires x <$ y && y <=$ 100 || x >=$ -10 && x >$ -20
+  ensures x == old(x) && a[0] == old(a[0]) && m[0] != 0
+  x += ((~y & !x) | (x ^ (y * 2 + 1 >>$ 1 << 2 >> 1)))
+
+---
+
+(program
+  (procedure
+    (attribute
+      name: (identifier)
+      arguments: (attribute_args
+        (identifier)))
+    (attribute
+      name: (identifier)
+      arguments: (attribute_args
+        (budget_limit
+          class: (identifier)
+          limit: (const_word
+            (number)))
+        (budget_limit
+          class: (identifier)
+          limit: (const_word
+            (identifier)))))
+    name: (identifier)
+    (parameter_list
+      (parameter
+        (variable_declaration
+          name: (identifier)))
+      (parameter
+        (variable_declaration
+          name: (identifier))))
+    (requires_clause
+      condition: (binary_expression
+        left: (binary_expression
+          left: (comparison_expression
+            left: (place
+              base: (identifier))
+            right: (place
+              base: (identifier)))
+          right: (comparison_expression
+            left: (place
+              base: (identifier))
+            right: (number)))
+        right: (binary_expression
+          left: (comparison_expression
+            left: (place
+              base: (identifier))
+            right: (unary_expression
+              operand: (number)))
+          right: (comparison_expression
+            left: (place
+              base: (identifier))
+            right: (unary_expression
+              operand: (number))))))
+    (ensures_clause
+      condition: (binary_expression
+        left: (binary_expression
+          left: (comparison_expression
+            left: (place
+              base: (identifier))
+            right: (old_expression
+              target: (place
+                base: (identifier))))
+          right: (comparison_expression
+            left: (array_element
+              array: (place
+                base: (identifier))
+              index: (number))
+            right: (old_expression
+              target: (array_element
+                array: (place
+                  base: (identifier))
+                index: (number)))))
+        right: (comparison_expression
+          left: (memory_word
+            index: (number))
+          right: (number))))
+    body: (statements
+      (update_statement
+        target: (place
+          base: (identifier))
+        value: (parenthesized_expression
+          (binary_expression
+            left: (parenthesized_expression
+              (binary_expression
+                left: (unary_expression
+                  operand: (place
+                    base: (identifier)))
+                right: (unary_expression
+                  operand: (place
+                    base: (identifier)))))
+            right: (parenthesized_expression
+              (binary_expression
+                left: (place
+                  base: (identifier))
+                right: (parenthesized_expression
+                  (shift_expression
+                    left: (shift_expression
+                      left: (shift_expression
+                        left: (binary_expression
+                          left: (binary_expression
+                            left: (place
+                              base: (identifier))
+                            right: (number))
+                          right: (number))
+                        right: (const_word
+                          (number)))
+                      right: (const_word
+                        (number)))
+                    right: (const_word
+                      (number))))))))))))

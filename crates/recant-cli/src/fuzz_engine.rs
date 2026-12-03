@@ -33,6 +33,7 @@ struct Execution {
     outcome: Result<State, String>,
     output: Vec<u32>,
     detail: String,
+    success: Option<(Dir, Option<Vec<u32>>)>,
     horizon: bool,
 }
 
@@ -55,6 +56,20 @@ fn is_run_line_outcome(outcome: &Result<State, String>) -> bool {
 }
 
 impl Execution {
+    fn detail(&self, n: usize) -> String {
+        if let Some((dir, words)) = &self.success {
+            match words {
+                Some(ws) => format!("emu {dir:?}: {}", store(ws, n)),
+                None => format!(
+                    "mir {dir:?}: {}",
+                    store(&self.outcome.as_ref().unwrap().words(), n)
+                ),
+            }
+        } else {
+            self.detail.clone()
+        }
+    }
+
     fn result(&self, n: usize, uses_memory: bool) -> String {
         match &self.outcome {
             Ok(state) => {
@@ -95,13 +110,11 @@ impl Runner<'_, '_> {
             horizon |= pending_horizon;
         }
         let detail = match &out {
-            Ok(s) => format!(
-                "mir {dir:?}: {}",
-                store(&s.words(), self.sub.program.vars.len())
-            ),
+            Ok(_) => String::new(),
             Err(s) => format!("mir {dir:?}: {s} (max_steps={})", self.args.max_steps),
         };
         Execution {
+            success: out.is_ok().then_some((dir, None)),
             outcome: out.map_err(|s| s.to_string()),
             output: streams.output,
             detail,
@@ -144,15 +157,16 @@ impl Runner<'_, '_> {
         if matches!(out, Outcome::Done(_)) {
             horizon |= pending_horizon;
         }
-        let mut detail = format!("emu {dir:?}: ");
+        let mut detail = String::new();
+        let mut success = None;
         let outcome = match out {
             Outcome::Done(ws) => {
-                detail += &store(&ws, self.sub.program.vars.len());
                 let mut state =
                     State::flat(self.sub.program.vars.len(), &ws).expect("compiled store width");
                 for (cell, park) in state.vars.iter_mut().zip(parks) {
                     cell.park = park;
                 }
+                success = Some((dir, Some(ws)));
                 Ok(state)
             }
             Outcome::Assert(at) => {
@@ -181,7 +195,11 @@ impl Runner<'_, '_> {
                 Err("unclean".into())
             }
         };
+        if success.is_none() {
+            detail = format!("emu {dir:?}: {detail}");
+        }
         Execution {
+            success,
             outcome,
             output,
             detail,
@@ -218,7 +236,7 @@ impl Runner<'_, '_> {
             return fault(
                 "stop",
                 runs.iter()
-                    .map(|r| r.detail.as_str())
+                    .map(|r| r.detail(n))
                     .collect::<Vec<_>>()
                     .join("; "),
                 true,
@@ -231,7 +249,7 @@ impl Runner<'_, '_> {
         {
             return fault(
                 "engine_mismatch",
-                format!("forward: {}; {}", runs[0].detail, runs[1].detail),
+                format!("forward: {}; {}", runs[0].detail(n), runs[1].detail(n)),
                 true,
             );
         }
@@ -240,7 +258,7 @@ impl Runner<'_, '_> {
             return fault(
                 "stop",
                 runs.iter()
-                    .map(|r| r.detail.as_str())
+                    .map(|r| r.detail(n))
                     .collect::<Vec<_>>()
                     .join("; "),
                 replay_only,
@@ -254,7 +272,7 @@ impl Runner<'_, '_> {
                 if clause.holds(&entry, &exit) != Some(true) {
                     return fault(
                         "ensures",
-                        format!("ensures {:?} failed; {}", clause.term, run.detail),
+                        format!("ensures {:?} failed; {}", clause.term, run.detail(n)),
                         false,
                     );
                 }
@@ -277,10 +295,10 @@ impl Runner<'_, '_> {
                     "backward: {}; forward: {}",
                     backwards
                         .iter()
-                        .map(|r| r.detail.as_str())
+                        .map(|r| r.detail(n))
                         .collect::<Vec<_>>()
                         .join("; "),
-                    runs[0].detail
+                    runs[0].detail(n)
                 ),
                 true,
             );
@@ -290,7 +308,9 @@ impl Runner<'_, '_> {
                 "engine_mismatch",
                 format!(
                     "backward: {}; {}; forward: {}",
-                    backwards[0].detail, backwards[1].detail, runs[0].detail
+                    backwards[0].detail(n),
+                    backwards[1].detail(n),
+                    runs[0].detail(n)
                 ),
                 true,
             );
@@ -302,9 +322,9 @@ impl Runner<'_, '_> {
                         "backward_identity",
                         format!(
                             "{}; expected {}; forward: {}",
-                            backward.detail,
+                            backward.detail(n),
                             store(input, n),
-                            runs[0].detail
+                            runs[0].detail(n)
                         ),
                         false,
                     );
@@ -318,7 +338,8 @@ impl Runner<'_, '_> {
                         "horizon_backward",
                         format!(
                             "{}; expected stop {want}; forward: {}",
-                            backward.detail, runs[0].detail
+                            backward.detail(n),
+                            runs[0].detail(n)
                         ),
                         true,
                     );

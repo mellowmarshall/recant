@@ -55,7 +55,7 @@ fn human(c: &TestCmd, f: &FileResult) -> String {
         let proof = f.proofs.as_ref().map_or("not run", |p| status(p.ok()));
         row += &format!("  proof {proof}");
     }
-    if c.budgets.is_some() {
+    if c.budgets.is_some() || f.budgets.is_some() {
         let budget = match &f.budgets {
             None => "not run",
             Some(b) if b.entries.is_empty() => "no entries",

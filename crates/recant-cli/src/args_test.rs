@@ -11,7 +11,8 @@ pub(crate) const FLAGS: &[&str] = &[
 pub(crate) const USAGE: &str =
     "  recant test [PATH...] [--engine mir|emu|both] [--prove] [--budgets FILE] [--params PARAMS]
                        [--filter SUBSTR] [--json]
-             Check .rc files recursively (default .). --filter selects paths containing SUBSTR.
+             Check .rc files recursively (default recant.toml test roots or .).
+             --filter selects paths containing SUBSTR.
              Verify each run line forward. From a final store, run backward to the start store
              or the stated burn horizon. For SFuel, verify the MIR stop at the stated fuel
              and compare the emulator with a MIR run that has enough fuel to finish.
@@ -49,7 +50,7 @@ pub struct TestCmd {
 }
 
 pub(crate) fn test<'a>(
-    mut paths: Vec<String>,
+    paths: Vec<String>,
     get: &impl Fn(&str) -> Option<Option<&'a str>>,
 ) -> Result<TestCmd, String> {
     let val = |f| get(f).flatten();
@@ -59,12 +60,6 @@ pub(crate) fn test<'a>(
         "both" => Engines::Both,
         e => return Err(format!("unknown engine `{e}`: mir, emu or both")),
     };
-    if paths.is_empty() {
-        paths.push(".".into());
-    }
-    if val("--params").is_some() && val("--budgets").is_none() {
-        return Err("`--params` needs --budgets".into());
-    }
     Ok(TestCmd {
         paths,
         engine,

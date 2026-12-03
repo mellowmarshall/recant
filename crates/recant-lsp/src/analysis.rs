@@ -62,9 +62,9 @@ impl Analysis {
             .map(|file| Lines::new(&file.text))
             .collect();
         let indexes = graph.files.iter().map(symbols::index).collect();
-        let (program, edits) = graph.parse();
+        let program = graph.parse();
         let mut energy = None;
-        let mut diagnostics: Vec<Report> = match program.and_then(|program| {
+        let diagnostics: Vec<Report> = match program.and_then(|program| {
             lower::lower_mapped(&program.program)
                 .map(|(module, map)| (module, map, program.origins))
         }) {
@@ -87,15 +87,12 @@ impl Analysis {
                 Ok(checked) => {
                     let diagnostics = park::diagnostics(&checked, &map);
                     if diagnostics.is_empty() {
-                        energy = Some(Energy::new(module, map, edits.clone(), origins));
+                        energy = Some(Energy::new(module, map, origins));
                     }
                     diagnostics.into_iter().map(Report::from).collect()
                 }
             },
         };
-        for diagnostic in &mut diagnostics {
-            diagnostic.span = edits.span(diagnostic.span);
-        }
         Self {
             graph,
             indexes,

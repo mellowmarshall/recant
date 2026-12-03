@@ -293,3 +293,27 @@ fn the_ratchet_binary_reads_its_base_and_body_from_git() {
     assert!(!ok && out.contains("no base"), "{out}");
     std::fs::remove_dir_all(d).ok();
 }
+
+#[test]
+fn the_ratchet_reads_the_project_lock_path_from_git() {
+    let dir = Temp::new("manifest-ratchet-repo");
+    let root = dir.path();
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    git(root, &["init", "-q"]);
+    std::fs::write(
+        project.join("recant.toml"),
+        "[package]\nname = 'project'\nversion = '1'\n[energy]\nlock = '../custom.lock'\n",
+    )
+    .unwrap();
+    let original = committed();
+    let lock = root.join("custom.lock");
+    std::fs::write(&lock, render(&original, &Default::default())).unwrap();
+    git(root, &["add", "custom.lock", "project/recant.toml"]);
+    git(root, &["commit", "-q", "-m", "project lock"]);
+    let raised = bumped(&original, |c| c[0] += 1);
+    std::fs::write(&lock, render(&raised, &Default::default())).unwrap();
+    let (ok, out) = ratchet(&project, &["--base", "HEAD"], &[]);
+    assert!(!ok && out.contains("1 raise(s) and no PR body"), "{out}");
+    std::fs::remove_dir_all(root).ok();
+}

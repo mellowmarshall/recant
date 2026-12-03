@@ -162,13 +162,16 @@ pub fn check(c: &Costed, budgets: &[Budget]) -> Result<Vec<Note>, String> {
     Ok(out)
 }
 
-/// The repository root of the program `file` (the nearest directory
-/// above it that holds [`PATH`]) and its id there: its path from the
-/// root, `/`-separated. With no such directory, no root, and the id is
-/// the file's absolute path.
+/// The program's project root, or the nearest directory with the legacy
+/// budget file, and its slash-separated path from that root. With neither,
+/// the id is its absolute path.
 pub fn locate(file: &str) -> (String, Option<PathBuf>) {
     let abs = std::fs::canonicalize(file).unwrap_or_else(|_| PathBuf::from(file));
-    let root = abs.ancestors().skip(1).find(|d| d.join(PATH).is_file());
+    let manifest = crate::project::for_file(file).ok().flatten();
+    let root = manifest
+        .as_ref()
+        .map(recant_syntax::manifest::Manifest::root)
+        .or_else(|| abs.ancestors().skip(1).find(|d| d.join(PATH).is_file()));
     match root {
         Some(r) => {
             let rel = abs.strip_prefix(r).unwrap_or(&abs);

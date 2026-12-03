@@ -1,4 +1,3 @@
-use crate::imports::SourceEdits;
 use crate::symbols::contains;
 use recant_mir::cost::{self, CLASSES, Costs, ProcId, Worst};
 use recant_mir::ir::Module;
@@ -10,23 +9,16 @@ pub(crate) struct Energy {
     module: Module,
     map: SourceMap,
     costs: Costs,
-    edits: SourceEdits,
     origins: HashMap<String, String>,
 }
 
 impl Energy {
-    pub(crate) fn new(
-        module: Module,
-        map: SourceMap,
-        edits: SourceEdits,
-        origins: HashMap<String, String>,
-    ) -> Self {
+    pub(crate) fn new(module: Module, map: SourceMap, origins: HashMap<String, String>) -> Self {
         let costs = cost::infer(&module);
         Self {
             module,
             map,
             costs,
-            edits,
             origins,
         }
     }
@@ -41,7 +33,7 @@ impl Energy {
             None => &self.map.main,
         };
         let entry = blocks.first()?.head;
-        (entry.form == Form::Proc).then(|| self.edits.span(entry.span))
+        (entry.form == Form::Proc).then_some(entry.span)
     }
 
     fn summary(&self, bound: &Worst) -> String {
@@ -87,7 +79,7 @@ impl Energy {
                 let Some(src) = self.map.at(id, site) else {
                     continue;
                 };
-                let span = self.edits.span(src.span);
+                let span = src.span;
                 if src.form != Form::Proc && contains(span, offset) {
                     let summary = self.summary(&bound);
                     let at = spans.entry(span).or_default();

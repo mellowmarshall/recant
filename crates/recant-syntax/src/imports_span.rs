@@ -41,6 +41,7 @@ pub(crate) fn reanchor_proc(p: &mut RawProc, span: Span) {
 fn reanchor_stmts(body: &mut [RawStmt], span: Span) {
     for s in body {
         match s {
+            RawStmt::PendingWith(_) => unreachable!("with already resolved"),
             RawStmt::Core(st) => reanchor_core(st, span),
             RawStmt::If {
                 c,
@@ -66,6 +67,7 @@ fn reanchor_stmts(body: &mut [RawStmt], span: Span) {
                 c,
                 spec,
                 span: sp,
+                ..
             } => {
                 // an imported procedure's loop specs are dropped, as its
                 // contract is (crate::loop_spec)

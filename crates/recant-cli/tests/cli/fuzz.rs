@@ -352,3 +352,39 @@ fn fuzz_raw_memory_contracts_and_bounded_nested_execution() {
     let t = recant(&["test", replay_file.path().to_str().expect("path")]);
     assert_eq!(t.code, Exit::Ok, "{t:?}");
 }
+
+#[test]
+fn arithmetic_runs_and_fuzzes_with_branch_tokens_on_both_engines() {
+    let file = Temp::with(
+        "arithmetic-fuzz.rc",
+        "\
+u32 a
+u32 b
+u32 y
+u32 out
+procedure step(u32 n, u32 d, u32 k, u32 result)
+  result ^= (n / d + n % d) << k
+procedure main
+  requires b != 0
+  ensures a == old(a)
+  with if a != 0 then a -= 1 fi do call step(a, b, y, out) end;
+  call step(a, b, y, out);
+  uncall step(a, b, y, out)
+// run: [7, 3, 2, 0, 0] -> [7, 3, 2, 8, 0]
+",
+    );
+    let path = file.path().to_str().unwrap();
+    let tested = recant(&["test", path, "--engine", "both"]);
+    assert_eq!(tested.code, Exit::Ok, "{tested:?}");
+    let randomized = fuzz(path, &["--json"]);
+    assert_eq!(randomized.code, Exit::Ok, "{randomized:?}");
+    assert_eq!(count(&randomized.out, "checked"), 64);
+    let linted = recant(&["lint", path]);
+    assert_eq!(linted.code, Exit::Ok, "{linted:?}");
+    let documented = recant(&["doc", path]);
+    assert_eq!(documented.code, Exit::Ok, "{documented:?}");
+    let cost = recant(&["cost", path, "--json"]);
+    assert_eq!(cost.code, Exit::Ok, "{cost:?}");
+    assert_eq!(count(&cost.out, "branch_token_words"), 1);
+    assert_eq!(count(&cost.out, "erased_bits"), 0);
+}

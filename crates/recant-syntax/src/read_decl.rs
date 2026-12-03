@@ -309,7 +309,7 @@ impl Reader<'_> {
                     params_span,
                     body,
                     span: self.proc_span(p),
-                    withs: self.withs.take(),
+                    withs: Vec::new(),
                 };
                 if record_contracts {
                     let specs = crate::loop_spec::has_spec(&raw.body);

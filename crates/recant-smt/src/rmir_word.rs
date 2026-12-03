@@ -74,6 +74,15 @@ impl Words<'_> {
                     },
                     BinOp::Eq => b2w(&eq(&a, &b)),
                     BinOp::Lt => b2w(&app("bvult", &[&a, &b])),
+                    BinOp::Shl => app("bvshl", &[&a, &b]),
+                    BinOp::Shr => app("bvlshr", &[&a, &b]),
+                    BinOp::Sar => app("bvashr", &[&a, &b]),
+                    _ => {
+                        return Err(EncodeError::Unencoded {
+                            proc: self.proc.to_string(),
+                            what: "arithmetic assertion",
+                        });
+                    }
                 }
             }
             Expr::Not(a) => match a.as_ref() {
@@ -81,7 +90,12 @@ impl Words<'_> {
                 _ => b2w(&eq(&self.expr(a)?, &lit(32, 0))),
             },
             Expr::Shift(op, a, k) => match (*k >= 32, op) {
-                (true, _) => lit(32, 0),
+                (true, _) => {
+                    if a.can_assert() {
+                        self.expr(a)?;
+                    }
+                    lit(32, 0)
+                }
                 (false, ShiftOp::Left) => match self.flag(a)? {
                     Some(f) => ite(&f, &lit(32, u64::from(1u32 << *k)), &lit(32, 0)),
                     None => app("bvshl", &[&self.expr(a)?, &lit(32, u64::from(*k))]),

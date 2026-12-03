@@ -302,9 +302,19 @@ pub(crate) fn exp(
             reads.push(in_range);
             atom(w, atoms)
         }
+        Term::Bin(op, a, b) if op.is_shift() => {
+            let a = value(&*sub(a, atoms)?, atoms)?;
+            let b = value(&*sub(b, atoms)?, atoms)?;
+            let instr = match op {
+                BinOp::Shl => "bvshl",
+                BinOp::Shr => "bvlshr",
+                _ => "bvashr",
+            };
+            atom(app(instr, &[&a, &b]), atoms)
+        }
         Term::Bin(op, a, b) => {
             let a = sub(a, atoms)?;
-            Exp::Bin(bin(*op), a, sub(b, atoms)?)
+            Exp::Bin(bin(*op)?, a, sub(b, atoms)?)
         }
         Term::Not(a) => Exp::Not(sub(a, atoms)?),
         Term::Shift(ShiftOp::Left, a, k) => Exp::Shl(sub(a, atoms)?, *k),
@@ -313,8 +323,8 @@ pub(crate) fn exp(
 }
 
 /// The core.bend constructor of a binary operator.
-fn bin(op: BinOp) -> Bin {
-    match op {
+fn bin(op: BinOp) -> Result<Bin, SpecError> {
+    Ok(match op {
         BinOp::Add => Bin::Add,
         BinOp::Sub => Bin::Sub,
         BinOp::Xor => Bin::Xor,
@@ -323,5 +333,10 @@ fn bin(op: BinOp) -> Bin {
         BinOp::Eq => Bin::Eq,
         BinOp::Lt => Bin::Lt,
         BinOp::Mul => Bin::Mul,
-    }
+        _ => {
+            return Err(SpecError::Shape(
+                "contract proof does not model division".into(),
+            ));
+        }
+    })
 }

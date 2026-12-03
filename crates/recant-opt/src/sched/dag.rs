@@ -114,6 +114,8 @@ fn expr_island(e: &Expr) -> Island {
                 BinOp::Mul => Island::Mul,
                 BinOp::Add | BinOp::Sub | BinOp::Lt | BinOp::Eq => Island::Add,
                 BinOp::Xor | BinOp::And | BinOp::Or => Island::Logic,
+                BinOp::Shl | BinOp::Shr | BinOp::Sar => Island::Shift,
+                _ => Island::Barrier,
             };
             own.heavier(expr_island(a)).heavier(expr_island(b))
         }

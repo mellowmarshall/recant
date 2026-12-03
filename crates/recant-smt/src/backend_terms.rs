@@ -64,6 +64,13 @@ pub fn op_code(op: BinOp) -> u8 {
         BinOp::Or => 5,
         BinOp::Lt => 6,
         BinOp::Mul => 7,
+        BinOp::Shl => 8,
+        BinOp::Shr => 9,
+        BinOp::Sar => 10,
+        BinOp::Div => 11,
+        BinOp::Rem => 12,
+        BinOp::SDiv => 13,
+        BinOp::SRem => 14,
     }
 }
 
@@ -378,6 +385,7 @@ pub fn expr(e: &Expr, read: &dyn Fn(Value) -> Option<T>) -> Option<T> {
     Some(match e {
         Expr::Lit(k) => T::Const(*k),
         Expr::Val(v) => read(*v)?,
+        Expr::Bin(op, _, _) if op.is_partial() => return None,
         Expr::Bin(op, a, b) => bin(*op, &expr(a, read)?, &expr(b, read)?),
         Expr::Not(a) => not(&expr(a, read)?),
         Expr::Shift(op, a, k) => shift(*op, &expr(a, read)?, *k),
@@ -418,6 +426,9 @@ pub fn to_expr(t: &T) -> Option<Expr> {
                 BinOp::Or,
                 BinOp::Lt,
                 BinOp::Mul,
+                BinOp::Shl,
+                BinOp::Shr,
+                BinOp::Sar,
             ];
             let op = *ops.iter().find(|o| op_code(**o) == *code)?;
             Expr::Bin(op, b(to_expr(x)?), b(to_expr(y)?))

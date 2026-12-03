@@ -416,7 +416,7 @@ fn zero(x: &Name, span: Span) -> RawStmt {
     assert(equals(x, 0, span), span)
 }
 
-fn update(op: UpdateOp, x: &Name, e: Expr, span: Span) -> RawStmt {
+pub(crate) fn update(op: UpdateOp, x: &Name, e: Expr, span: Span) -> RawStmt {
     let kind = StmtKind::Update {
         op,
         x: x.clone(),
@@ -453,6 +453,7 @@ pub(crate) fn for_loop(
         r: vec![update(UpdateOp::Add, i, one, span)],
         c: equals(i, hi, bounds),
         spec: None,
+        counted: Some((i.clone(), lo, hi)),
         span,
     }];
     let lit = |v| expr(ExprKind::Lit(v), bounds);

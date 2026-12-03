@@ -138,12 +138,13 @@ impl<'t> Line<'t> {
         }
         let a = Box::new(self.expr()?);
         let op = self.next()?;
-        let e = if let Some(s) = Self::spelled::<ShiftOp>(op) {
-            Expr::Shift(s, a, Self::num(self.next()?, "", "a shift amount")?)
-        } else if let Some(b) = Self::spelled::<BinOp>(op) {
-            Expr::Bin(b, a, Box::new(self.expr()?))
-        } else {
-            return Err(format!("`{op}` is not an operator"));
+        let Some(bin) = Self::spelled::<BinOp>(op) else {
+            return Err(format!("'{op}' is not an operator"));
+        };
+        let b = self.expr()?;
+        let e = match (Self::spelled::<ShiftOp>(op), b) {
+            (Some(shift), Expr::Lit(k)) => Expr::Shift(shift, a, k),
+            (_, b) => Expr::Bin(bin, a, Box::new(b)),
         };
         self.eat(")")?;
         Ok(e)

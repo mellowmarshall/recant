@@ -1,0 +1,77 @@
+==================
+Variable shifts, divisions and a scoped omitted fi assertion
+==================
+
+a b n out
+procedure main
+  with
+    if a then a -= 1 fi
+  do
+    out ^= (a / b % n * 3) << (b + n) >>$ (a %$ b);
+    out += a /$ n >> b
+  end
+
+---
+
+(program
+  (variable_declaration
+    (identifier))
+  (variable_declaration
+    (identifier))
+  (variable_declaration
+    (identifier))
+  (variable_declaration
+    (identifier))
+  (procedure
+    (identifier)
+    (statements
+      (with_statement
+        (statements
+          (if_statement
+            (place
+              (identifier))
+            (statements
+              (update_statement
+                (place
+                  (identifier))
+                (number)))))
+        (statements
+          (update_statement
+            (place
+              (identifier))
+            (shift_expression
+              (shift_expression
+                (parenthesized_expression
+                  (binary_expression
+                    (binary_expression
+                      (binary_expression
+                        (place
+                          (identifier))
+                        (place
+                          (identifier)))
+                      (place
+                        (identifier)))
+                    (number)))
+                (parenthesized_expression
+                  (binary_expression
+                    (place
+                      (identifier))
+                    (place
+                      (identifier)))))
+              (parenthesized_expression
+                (binary_expression
+                  (place
+                    (identifier))
+                  (place
+                    (identifier))))))
+          (update_statement
+            (place
+              (identifier))
+            (shift_expression
+              (binary_expression
+                (place
+                  (identifier))
+                (place
+                  (identifier)))
+              (place
+                (identifier)))))))))

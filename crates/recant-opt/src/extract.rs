@@ -16,7 +16,7 @@
 use crate::cost;
 use crate::egraph::{EGraph, Id, Node};
 use recant_mir::eval::apply;
-use recant_mir::ir::{Expr, UpdateOp};
+use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp};
 use std::collections::HashMap;
 
 /// What extraction gives for an update `x op= e`.
@@ -47,7 +47,14 @@ pub fn term(g: &EGraph, best: &Best, n: &Node) -> Option<Expr> {
     Some(match n {
         Node::Lit(k) => Expr::Lit(*k),
         Node::Val(v) => Expr::Val(*v),
-        Node::Bin(op, a, b) => Expr::Bin(*op, of(a)?, of(b)?),
+        Node::Bin(op, a, b) => {
+            let (a, b) = (of(a)?, of(b)?);
+            match (*op, b.as_ref()) {
+                (BinOp::Shl, Expr::Lit(k)) => Expr::Shift(ShiftOp::Left, a, *k),
+                (BinOp::Shr, Expr::Lit(k)) => Expr::Shift(ShiftOp::Right, a, *k),
+                _ => Expr::Bin(*op, a, b),
+            }
+        }
         Node::Not(a) => Expr::Not(of(a)?),
         Node::Shift(op, a, k) => Expr::Shift(*op, of(a)?, *k),
     })

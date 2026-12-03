@@ -250,7 +250,7 @@ pub(super) fn possible_bits(e: &Expr) -> u32 {
                 u32::MAX
             }
         }
-        Expr::Val(_) | Expr::Bin(BinOp::Add | BinOp::Sub, ..) => u32::MAX,
+        Expr::Val(_) | Expr::Bin(..) => u32::MAX,
     }
 }
 

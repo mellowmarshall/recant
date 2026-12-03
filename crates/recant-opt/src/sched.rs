@@ -474,7 +474,7 @@ pub fn schedule_with(m: &Module, cfg: &SchedConfig) -> (Module, SchedReport) {
         return (m.clone(), unchanged_report(m, &Footprints::opaque()));
     };
     let calls = Footprints::of(m);
-    if park::check(&checked).is_err() {
+    if m.any_expr(recant_mir::ir::Expr::can_assert) || park::check(&checked).is_err() {
         return (m.clone(), unchanged_report(m, &calls));
     }
 

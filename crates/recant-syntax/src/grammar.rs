@@ -252,8 +252,18 @@ pub enum Rule {
     Minus,
     /// `product`
     Product,
+    /// `product operator`
+    ProductOperator,
     /// `times`
     Times,
+    /// `divide`
+    Divide,
+    /// `remainder`
+    Remainder,
+    /// `signed divide`
+    SignedDivide,
+    /// `signed remainder`
+    SignedRemainder,
     /// `unary`
     Unary,
     /// `prefix operator`
@@ -310,7 +320,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 149] = [
+    pub const ALL: [Rule; 154] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -433,7 +443,12 @@ impl Rule {
         Rule::Plus,
         Rule::Minus,
         Rule::Product,
+        Rule::ProductOperator,
         Rule::Times,
+        Rule::Divide,
+        Rule::Remainder,
+        Rule::SignedDivide,
+        Rule::SignedRemainder,
         Rule::Unary,
         Rule::PrefixOperator,
         Rule::Not,
@@ -587,7 +602,12 @@ impl Rule {
             Rule::Plus => "plus",
             Rule::Minus => "minus",
             Rule::Product => "product",
+            Rule::ProductOperator => "product operator",
             Rule::Times => "times",
+            Rule::Divide => "divide",
+            Rule::Remainder => "remainder",
+            Rule::SignedDivide => "signed divide",
+            Rule::SignedRemainder => "signed remainder",
             Rule::Unary => "unary",
             Rule::PrefixOperator => "prefix operator",
             Rule::Not => "not",
@@ -742,7 +762,12 @@ impl Rule {
             Rule::Plus => &BODY_PLUS,
             Rule::Minus => &BODY_MINUS,
             Rule::Product => &BODY_PRODUCT,
+            Rule::ProductOperator => &BODY_PRODUCT_OPERATOR,
             Rule::Times => &BODY_TIMES,
+            Rule::Divide => &BODY_DIVIDE,
+            Rule::Remainder => &BODY_REMAINDER,
+            Rule::SignedDivide => &BODY_SIGNED_DIVIDE,
+            Rule::SignedRemainder => &BODY_SIGNED_REMAINDER,
             Rule::Unary => &BODY_UNARY,
             Rule::PrefixOperator => &BODY_PREFIX_OPERATOR,
             Rule::Not => &BODY_NOT,
@@ -828,6 +853,10 @@ impl Rule {
             Rule::Plus => Some("+"),
             Rule::Minus => Some("-"),
             Rule::Times => Some("*"),
+            Rule::Divide => Some("/"),
+            Rule::Remainder => Some("%"),
+            Rule::SignedDivide => Some("/$"),
+            Rule::SignedRemainder => Some("%$"),
             Rule::Not => Some("!"),
             Rule::Complement => Some("~"),
             Rule::LeftParenthesis => Some("("),
@@ -949,7 +978,7 @@ static BODY_BIT_XOR: Node = Node::Seq(&[Node::Ref(Rule::BitAnd), Node::Rep(&Node
 static BODY_XOR: Node = Node::Term("^");
 static BODY_BIT_AND: Node = Node::Seq(&[Node::Ref(Rule::Shift), Node::Rep(&Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::Shift)]))]);
 static BODY_AND: Node = Node::Term("&");
-static BODY_SHIFT: Node = Node::Seq(&[Node::Ref(Rule::Sum), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ShiftOperator), Node::Ref(Rule::ConstWord)]))]);
+static BODY_SHIFT: Node = Node::Seq(&[Node::Ref(Rule::Sum), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ShiftOperator), Node::Ref(Rule::Sum)]))]);
 static BODY_SHIFT_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::ShiftLeft), Node::Ref(Rule::ShiftRight), Node::Ref(Rule::ArithmeticShiftRight)]);
 static BODY_SHIFT_LEFT: Node = Node::Term("<<");
 static BODY_SHIFT_RIGHT: Node = Node::Term(">>");
@@ -958,8 +987,13 @@ static BODY_SUM: Node = Node::Seq(&[Node::Ref(Rule::Product), Node::Rep(&Node::S
 static BODY_SUM_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Plus), Node::Ref(Rule::Minus)]);
 static BODY_PLUS: Node = Node::Term("+");
 static BODY_MINUS: Node = Node::Term("-");
-static BODY_PRODUCT: Node = Node::Seq(&[Node::Ref(Rule::Unary), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Times), Node::Ref(Rule::Unary)]))]);
+static BODY_PRODUCT: Node = Node::Seq(&[Node::Ref(Rule::Unary), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ProductOperator), Node::Ref(Rule::Unary)]))]);
+static BODY_PRODUCT_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Times), Node::Ref(Rule::Divide), Node::Ref(Rule::Remainder), Node::Ref(Rule::SignedDivide), Node::Ref(Rule::SignedRemainder)]);
 static BODY_TIMES: Node = Node::Term("*");
+static BODY_DIVIDE: Node = Node::Term("/");
+static BODY_REMAINDER: Node = Node::Term("%");
+static BODY_SIGNED_DIVIDE: Node = Node::Term("/$");
+static BODY_SIGNED_REMAINDER: Node = Node::Term("%$");
 static BODY_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::PrefixOperator), Node::Ref(Rule::Unary)]), Node::Ref(Rule::Primary)]);
 static BODY_PREFIX_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Not), Node::Ref(Rule::Complement), Node::Ref(Rule::Minus)]);
 static BODY_NOT: Node = Node::Term("!");
@@ -988,7 +1022,7 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 89] = [
+pub static TERMINALS: [&str; 93] = [
     "declassify",
     "out_commit",
     "decreases",
@@ -1037,9 +1071,11 @@ pub static TERMINALS: [&str; 89] = [
     "u16",
     "u32",
     "!=",
+    "%$",
     "&&",
     "+=",
     "-=",
+    "/$",
     "<$",
     "<<",
     "<=",
@@ -1057,6 +1093,7 @@ pub static TERMINALS: [&str; 89] = [
     "||",
     "!",
     "#",
+    "%",
     "&",
     "(",
     ")",
@@ -1065,6 +1102,7 @@ pub static TERMINALS: [&str; 89] = [
     ",",
     "-",
     ".",
+    "/",
     ":",
     ";",
     "<",
@@ -1088,6 +1126,12 @@ pub const NOT_EQUAL: &str = "!=";
 
 /// The terminal `#`.
 pub const HASH: &str = "#";
+
+/// The terminal `%`.
+pub const REMAINDER: &str = "%";
+
+/// The terminal `%$`.
+pub const SIGNED_REMAINDER: &str = "%$";
 
 /// The terminal `&`.
 pub const AND: &str = "&";
@@ -1121,6 +1165,12 @@ pub const SUBTRACT_ASSIGN: &str = "-=";
 
 /// The terminal `.`.
 pub const DOT: &str = ".";
+
+/// The terminal `/`.
+pub const DIVIDE: &str = "/";
+
+/// The terminal `/$`.
+pub const SIGNED_DIVIDE: &str = "/$";
 
 /// The terminal `:`.
 pub const COLON: &str = ":";

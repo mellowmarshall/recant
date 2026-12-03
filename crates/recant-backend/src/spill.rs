@@ -373,12 +373,23 @@ impl<'a> Spiller<'a> {
         }
     }
 
+    fn restore_store_homes(&mut self) {
+        for p in 0..self.held.len() {
+            if let Some(v @ V::Var(_)) = self.held[p].1 {
+                self.move_out(p, v);
+            }
+        }
+    }
+
     fn run(mut self) -> AssignedStretch {
         let mut all_ops = Vec::with_capacity(self.stmts.len());
         let mut k = 0usize;
         for (s, ops) in self.stmts.iter().enumerate() {
             self.cur = s;
             for o in ops {
+                if matches!(o, Op::AssertZero(_)) {
+                    self.restore_store_homes();
+                }
                 let mut need: Vec<V> = Vec::new();
                 for v in o.regs() {
                     if fixed(self.l, v).is_none() && !need.contains(&v) {

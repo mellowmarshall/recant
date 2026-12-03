@@ -1,6 +1,9 @@
-use crate::support::{Temp, csv, example, examples_dir, recant};
+#[path = "bindgen_native.rs"]
+mod native;
+use crate::support::{Temp, example, examples_dir, recant};
+use native::{case, compile, golden, native};
 use recant_cli::exit::Exit;
-use recant_syntax::runs::{Outcome, outcome, runs};
+use recant_syntax::runs::{Outcome, runs};
 use std::process::Command;
 
 fn paths(file: &str) -> Vec<String> {
@@ -39,139 +42,6 @@ fn paths(file: &str) -> Vec<String> {
                 .flat_map(|(a, n)| (0..*n).map(move |i| format!("{a}[{i}]"))),
         )
         .collect()
-}
-
-fn native(command: &mut Command) {
-    recant_meter::charge(recant_meter::Unit::Child, 1);
-    let result = command.output().expect("native tool available");
-    assert!(
-        result.status.success(),
-        "{command:?}: {}\n{}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-}
-
-fn golden(file: &str, words: &[u32], backward: bool, fuel: u32, budget: u32) -> Outcome {
-    let store = csv(words);
-    let fuel = fuel.to_string();
-    let budget = budget.to_string();
-    let mut args = vec!["run", file, "--engine", "emu", "--store", &store];
-    if backward {
-        args.push("--backward");
-    }
-    let emu = recant(&args);
-    assert!(matches!(emu.code, Exit::Ok | Exit::Stop), "{emu:?}");
-    let expected = outcome(emu.out.trim()).expect("emulator outcome");
-    let engine = args.iter().position(|a| *a == "emu").expect("engine");
-    args[engine] = "mir";
-    args.extend(["--fuel", &fuel, "--budget", &budget]);
-    let mir = recant(&args);
-    assert_eq!(
-        outcome(mir.out.trim()).expect("MIR outcome"),
-        expected,
-        "{file}: {mir:?}"
-    );
-    expected
-}
-
-fn case(lang: &str, paths: &[String], words: &[u32], expected: &Outcome, backward: bool) -> String {
-    assert_eq!(paths.len(), words.len());
-    let rust = lang == "rust";
-    let mut text = if rust {
-        "{ let mut s = KernelState::default();\n".to_string()
-    } else {
-        "{ KernelState s = {0};\n".to_string()
-    };
-    for (path, w) in paths.iter().zip(words) {
-        text += &format!("s.{path} = {w}{};\n", if rust { "u32" } else { "u" });
-    }
-    let dir = if backward { "backward" } else { "forward" };
-    if rust {
-        text += "let before = s.clone();\n";
-        text += &format!("let status = kernel_{dir}(&mut s);\n");
-    } else {
-        text += &format!("int status = kernel_{dir}(&s);\n");
-    }
-    let want = match expected {
-        Outcome::Ok(ws) => {
-            text += if rust {
-                "assert_eq!(status, Ok(()));\n"
-            } else {
-                "assert(status == 0);\n"
-            };
-            ws
-        }
-        Outcome::Stop(stop) => {
-            let code = match stop.as_str() {
-                "SAssert" => 1,
-                "SMem" => 2,
-                "SHorizon" => 3,
-                "SParked" => 4,
-                "SNull" => 5,
-                "SCheck" => 6,
-                _ => panic!("unsupported expected stop {stop}"),
-            };
-            text += &if rust {
-                format!("assert_eq!(status, Err(RecantStop::{stop}));\nassert_eq!(s, before);\n")
-            } else {
-                format!("assert(status == {code});\n")
-            };
-            words
-        }
-    };
-    if rust && matches!(expected, Outcome::Ok(_)) {
-        text += "let _ = before;\n";
-    }
-    for (path, w) in paths.iter().zip(want) {
-        text += &if rust {
-            format!("assert_eq!(s.{path}, {w}u32);\n")
-        } else {
-            format!("assert(s.{path} == {w}u);\n")
-        };
-    }
-    text + "}\n"
-}
-
-fn compile(lang: &str, bindings: &str, body: &str) {
-    let binary = Temp::new("bindgen-native");
-    if lang == "c" {
-        let header = Temp::with("bindings.h", bindings);
-        let source = Temp::with(
-            "host.c",
-            &format!(
-                "#include <assert.h>\n#include \"{}\"\nint main(void) {{\n{body}return 0;\n}}\n",
-                header.path().display()
-            ),
-        );
-        native(
-            Command::new("cc")
-                .args(["-std=c99", "-Wall", "-Wextra", "-Werror"])
-                .arg(source.path())
-                .arg("-o")
-                .arg(binary.path()),
-        );
-    } else {
-        let source = Temp::with(
-            "host.rs",
-            &format!("#![forbid(unsafe_code)]\n{bindings}\nfn main() {{\n{body}}}\n"),
-        );
-        native(
-            Command::new("rustc")
-                .args([
-                    "--edition",
-                    "2024",
-                    "-D",
-                    "warnings",
-                    "--crate-name",
-                    "bindgen_host",
-                ])
-                .arg(source.path())
-                .arg("-o")
-                .arg(binary.path()),
-        );
-    }
-    native(&mut Command::new(binary.path()));
 }
 
 #[test]

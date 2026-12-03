@@ -415,16 +415,7 @@ impl Term {
             Term::OldElem(a, i) => entry.elem(a, i.value(entry, entry)?)?,
             Term::Bin(op, a, b) => {
                 let (a, b) = (v(a)?, v(b)?);
-                match op {
-                    BinOp::Add => a.wrapping_add(b),
-                    BinOp::Sub => a.wrapping_sub(b),
-                    BinOp::Xor => a ^ b,
-                    BinOp::And => a & b,
-                    BinOp::Or => a | b,
-                    BinOp::Eq => u32::from(a == b),
-                    BinOp::Lt => u32::from(a < b),
-                    BinOp::Mul => a.wrapping_mul(b),
-                }
+                return op.word(a, b);
             }
             Term::Not(a) => u32::from(v(a)? == 0),
             Term::Shift(ShiftOp::Left, a, k) => v(a)?.checked_shl(*k).unwrap_or(0),

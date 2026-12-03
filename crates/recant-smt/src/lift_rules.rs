@@ -29,8 +29,8 @@ use crate::rmir_word::Words;
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, zext};
 use recant_lift::ops::{self, Arg};
 use recant_lift::rules::{Form, Pre, Rule, rule};
-use recant_mir::ir::{BinOp as MBin, Expr as MExpr, ShiftOp as MShift, Value};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, ShiftOp, Stmt, UpdateOp};
+use recant_mir::ir::{Expr as MExpr, ShiftOp as MShift, Value};
+use recant_syntax::ast::{Expr, ExprKind, ShiftOp, Stmt, UpdateOp};
 use std::collections::HashMap;
 
 /// The placeholder of operand `i` in a template.
@@ -262,19 +262,7 @@ fn mir(e: &Expr, val: &dyn Fn(&str) -> Result<Value, String>) -> Result<MExpr, S
             };
             MExpr::Shift(op, Box::new(mir(a, val)?), *k)
         }
-        ExprKind::Bin(op, a, b) => {
-            let op = match op {
-                BinOp::Add => MBin::Add,
-                BinOp::Sub => MBin::Sub,
-                BinOp::Mul => MBin::Mul,
-                BinOp::Xor => MBin::Xor,
-                BinOp::And => MBin::And,
-                BinOp::Or => MBin::Or,
-                BinOp::Eq => MBin::Eq,
-                BinOp::Lt => MBin::Lt,
-            };
-            MExpr::Bin(op, Box::new(mir(a, val)?), Box::new(mir(b, val)?))
-        }
+        ExprKind::Bin(op, a, b) => MExpr::Bin(*op, Box::new(mir(a, val)?), Box::new(mir(b, val)?)),
     })
 }
 

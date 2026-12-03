@@ -197,6 +197,7 @@ impl EGraph {
                         (!1, g)
                     }
                     BinOp::Lt => (!1, None),
+                    _ => (0, None),
                 };
                 Facts {
                     word: fa.word.zip(fb.word).and_then(|(x, y)| bin_word(*op, x, y)),

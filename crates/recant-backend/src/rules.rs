@@ -60,6 +60,8 @@ pub enum Meaning {
     /// or `BURN` (with the zero temporary `w`, whose `BURN` stops a
     /// backward run first: crate README, Burn).
     Flag(FlagOp),
+    #[doc = "Stop with TCome unless the named word is zero."]
+    AssertZero,
 }
 
 impl Meaning {
@@ -309,6 +311,12 @@ pub const RULES: &[Rule] = &[
         roles: &["d"],
         meaning: Meaning::Update(UpdateOp::Rotr, |k| k),
         code: &["ROTR {d}, {k}"],
+    },
+    Rule {
+        name: "assert-zero",
+        roles: &["a"],
+        meaning: Meaning::AssertZero,
+        code: &["BNZ {a}, 2", "BRA 1", "CBRA 1"],
     },
     Rule {
         name: "not",

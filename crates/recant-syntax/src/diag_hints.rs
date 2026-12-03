@@ -81,7 +81,7 @@ impl Code {
                 "use a relative path to a readable `.rc` file with no import cycle (at most 256 modules), and parse via a file path"
             }
             Code::IfConditionWrite => {
-                "write an explicit `fi COND` exit assertion, or leave the variables read by the `if` condition unchanged in both branches"
+                "write an explicit `fi COND` exit assertion, leave the entry condition's operands unchanged, or place the branch in a `with ... do ... end` setup that can uncompute its branch token"
             }
             Code::TypeMismatch => {
                 "match scalar and array element types, use `<$`/`>>$` for signed types (`i8`/`i16`/`i32`) and `<`/`>>` for unsigned types (`u8`/`u16`/`u32`), and keep literals and shifts within the type's width"

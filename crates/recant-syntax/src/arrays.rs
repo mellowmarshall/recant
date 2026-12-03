@@ -70,6 +70,7 @@ pub(crate) fn check_body_accesses(
 ) {
     for s in body {
         match s {
+            RawStmt::PendingWith(_) => unreachable!("with already resolved"),
             RawStmt::Core(_) | RawStmt::Call { .. } => {}
             RawStmt::If { t, f, .. } => {
                 check_body_accesses(t, known_scalars, suppressed, errors);

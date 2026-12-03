@@ -12,7 +12,7 @@
 //! ([`crate::structs::build_decls`] folds it in declaration order), so a
 //! name stays a name until then.
 
-use crate::ast::{BinOp, Name, ShiftOp, Spelled};
+use crate::ast::{BinOp, Name, Spelled};
 use crate::derived_ops::Derived;
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
@@ -34,16 +34,13 @@ pub(crate) enum ConstExpr {
     /// A prefix operator: `!`, `~` or `-`.
     Unary(Rule, Box<ConstExpr>),
     /// A binary operator of two words.
-    Bin(Rule, Box<ConstExpr>, Box<ConstExpr>),
-    /// A shift by a constant amount: `<<`, `>>` or `>>$`.
-    Shift(Rule, Box<ConstExpr>, ConstWord),
+    Bin(Rule, Span, Box<ConstExpr>, Box<ConstExpr>),
 }
 
 /// The production of an operator node, if `n` is one.
 fn op_rule(n: &Cst) -> Option<Rule> {
     let r = leaf(n).rule;
     let known = BinOp::from_rule(r).is_some()
-        || ShiftOp::from_rule(r).is_some()
         || Derived::from_rule(r).is_some()
         || matches!(r, Rule::Not | Rule::Complement);
     known.then_some(r)
@@ -65,15 +62,11 @@ fn unary(op: Rule, a: u32) -> Option<u32> {
 
 /// The word of the binary operator `op` on `a` and `b`.
 fn binary(op: Rule, a: u32, b: u32) -> Option<u32> {
+    if let Some(op) = BinOp::from_rule(op) {
+        return op.word(a, b);
+    }
     let (sa, sb) = (a as i32, b as i32);
     Some(match op {
-        Rule::Plus => a.wrapping_add(b),
-        Rule::Minus => a.wrapping_sub(b),
-        Rule::Times => a.wrapping_mul(b),
-        Rule::Xor => a ^ b,
-        Rule::And => a & b,
-        Rule::Or => a | b,
-        Rule::Equal => bit(a == b),
         Rule::NotEqual => bit(a != b),
         Rule::Less => bit(a < b),
         Rule::LessEqual => bit(a <= b),
@@ -85,16 +78,6 @@ fn binary(op: Rule, a: u32, b: u32) -> Option<u32> {
         Rule::SignedGreaterEqual => bit(sa >= sb),
         Rule::LogicalOr => bit(a != 0 || b != 0),
         Rule::LogicalAnd => bit(a != 0 && b != 0),
-        _ => return None,
-    })
-}
-
-/// The word of the shift `op` of `a` by `k`.
-fn shift(op: Rule, a: u32, k: u32) -> Option<u32> {
-    Some(match op {
-        Rule::ShiftLeft => a.checked_shl(k).unwrap_or(0),
-        Rule::ShiftRight => a.checked_shr(k).unwrap_or(0),
-        Rule::ArithmeticShiftRight => ((a as i32) >> k.min(31)) as u32,
         _ => return None,
     })
 }
@@ -122,14 +105,18 @@ impl ConstExpr {
                 None
             }
             Self::Unary(op, a) => unary(*op, a.eval(consts, bad, errors)?),
-            Self::Bin(op, a, b) => {
+            Self::Bin(op, span, a, b) => {
                 let (a, b) = (a.eval(consts, bad, errors), b.eval(consts, bad, errors));
-                binary(*op, a?, b?)
-            }
-            Self::Shift(op, a, k) => {
-                let a = a.eval(consts, bad, errors);
-                let k = structs::resolve_const(k, consts, bad, errors);
-                shift(*op, a?, k?)
+                let value = binary(*op, a?, b?);
+                if value.is_none() {
+                    let text = op.terminal().unwrap_or_default();
+                    errors.push(Diagnostic::new(
+                        Code::InvalidConst,
+                        *span,
+                        format!("invalid constant operands to '{text}'"),
+                    ));
+                }
+                value
             }
         }
     }
@@ -182,16 +169,9 @@ impl Reader<'_> {
             let ([o, rhs], Some(op)) = (pair, pair.first().and_then(|o| op_rule(o))) else {
                 return Err(self.odd(n));
             };
-            acc = match op {
-                Rule::ShiftLeft | Rule::ShiftRight | Rule::ArithmeticShiftRight => {
-                    ConstExpr::Shift(op, Box::new(acc), self.const_word(rhs)?)
-                }
-                _ => {
-                    let (r, d) = self.const_depth(rhs)?;
-                    depth = depth.max(d);
-                    ConstExpr::Bin(op, Box::new(acc), Box::new(r))
-                }
-            };
+            let (r, d) = self.const_depth(rhs)?;
+            depth = depth.max(d);
+            acc = ConstExpr::Bin(op, self.span(o), Box::new(acc), Box::new(r));
             depth += 1;
             if depth > MAX_DEPTH {
                 return Err(too_deep(self.span(o), false));

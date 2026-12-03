@@ -77,7 +77,7 @@ module.exports = {
   shift_expression: $ => seq(
     field('left', $._shift),
     field('operator', choice('<<', '>>', '>>$')),
-    field('right', $.const_word),
+    field('right', $._sum),
   ),
 
   _sum: $ => choice(
@@ -98,7 +98,7 @@ module.exports = {
 
   _product_expr: $ => seq(
     field('left', $._product),
-    field('operator', '*'),
+    field('operator', choice('*', '/', '%', '/$', '%$')),
     field('right', $._unary),
   ),
 

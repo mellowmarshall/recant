@@ -32,6 +32,7 @@ fn peel_body(body: Vec<RawStmt>, layout: &ArrayLayout) -> Vec<Stmt> {
     let mut out = Vec::with_capacity(body.len());
     for s in body {
         match s {
+            RawStmt::PendingWith(_) => unreachable!("with already resolved"),
             RawStmt::Core(st) => out.push(st),
             RawStmt::If {
                 c, t, f, d, span, ..
@@ -94,6 +95,10 @@ pub(crate) fn check_template_body(
 ) {
     for s in body {
         match s {
+            RawStmt::PendingWith(w) => {
+                check_template_body(&w.block.setup, known, suppressed, errors);
+                check_template_body(&w.block.body, known, suppressed, errors);
+            }
             RawStmt::Core(st) => match &st.kind {
                 StmtKind::Skip => {}
                 StmtKind::Update { x, e, .. } => check_upd(
@@ -333,6 +338,7 @@ impl Specializer<'_> {
         errors: &mut Vec<Diagnostic>,
     ) -> Option<Vec<Stmt>> {
         Some(match s {
+            RawStmt::PendingWith(_) => unreachable!("with already resolved"),
             RawStmt::Core(st) => vec![subst_core(st, env)],
             RawStmt::If {
                 c, t, f, d, span, ..

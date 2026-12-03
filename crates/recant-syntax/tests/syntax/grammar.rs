@@ -56,7 +56,7 @@ fn an_unused_production_is_refused() {
 #[test]
 fn a_production_at_both_levels_is_refused() {
     refuses(
-        "shift = sum, { shift operator, const word } ;",
+        "shift = sum, { shift operator, sum } ;",
         "shift = sum, { shift operator, digit } ;",
         "digit is used at both levels",
     );
@@ -129,8 +129,8 @@ fn a_special_sequence_out_of_place_is_refused() {
 #[test]
 fn two_productions_with_one_rust_name_are_refused() {
     refuses(
-        "product = unary, { times, unary } ;",
-        "product = unary, { ( times | Times ), unary } ;\nTimes = \"x\" ;",
+        "product = unary, { product operator, unary } ;",
+        "product = unary, { ( product operator | Times ), unary } ;\nTimes = \"x\" ;",
         "times gets the same Rust name as another production",
     );
 }

@@ -12,6 +12,8 @@ pub enum Unsupported {
     /// `park`, `wake`, `burn` or `unburn`: register park flags are static
     /// configuration, not instructions.
     Park,
+    #[doc = "An arithmetic operator the PE mapper does not implement."]
+    Arithmetic,
 }
 
 /// Why a program does not map.

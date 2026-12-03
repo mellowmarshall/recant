@@ -203,8 +203,11 @@ struct Reader<'s> {
 /// spelling first), and words.
 fn tokens(s: &str) -> Result<Vec<&str>, String> {
     let not = Production::Not.terminal().unwrap_or_default();
-    let mut ops: Vec<&str> = BinOp::ALL.iter().map(|o| o.text()).collect();
-    ops.extend(ShiftOp::ALL.iter().map(|o| o.text()));
+    let mut ops: Vec<&str> = BinOp::ALL
+        .iter()
+        .filter(|o| !o.is_partial())
+        .map(|o| o.text())
+        .collect();
     ops.extend(["(", ")", ",", not]);
     ops.sort_by_key(|o| std::cmp::Reverse(o.len()));
     let mut out = Vec::new();
@@ -271,11 +274,14 @@ impl<'s> Reader<'s> {
             let b = self.pat()?;
             self.expect(")")?;
             let (a, b) = (Box::new(a), Box::new(b));
-            if let Some(o) = BinOp::ALL.iter().find(|o| o.text() == op) {
-                return Ok(Pat::Bin(*o, a, b));
-            }
             if let Some(o) = ShiftOp::ALL.iter().find(|o| o.text() == op) {
                 return Ok(Pat::Shift(*o, a, b));
+            }
+            if let Some(o) = BinOp::ALL
+                .iter()
+                .find(|o| !o.is_partial() && o.text() == op)
+            {
+                return Ok(Pat::Bin(*o, a, b));
             }
             return Err(format!("`{op}` is not an operator"));
         }

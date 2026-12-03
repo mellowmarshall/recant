@@ -123,10 +123,8 @@ fn a_secret_is_never_burned_or_a_rotation_amount() {
         "{}",
         ds[0].message
     );
-    // a shift amount is a constant by the grammar: a variable is R-WF-017
-    refuses(&format!("{src}  k += p << k"), &[(Code::InvalidConst, "k")]);
-    // constant rotations and shifts of a secret, a public burn and a
-    // released amount are allowed
+    accepted(&format!("{src}  key.k += p << k"));
+    refuses(&format!("{src}  key.k ^= p / k"), &[(CTRL, "k")]);
     accepted(&format!(
         "{src}  k rotl= 7;\n  key.k rotr= 3;\n  ks[0] rotl= 13;\n  k ^= key.k << 3 | key.k >> 29;\n  burn p;\n  burn key.tag;\n  k rotl= declassify(key.k)"
     ));

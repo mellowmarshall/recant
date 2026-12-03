@@ -15,6 +15,7 @@ use crate::grammar::{
     XOR_ASSIGN,
 };
 use crate::levels::{Level, levels};
+use std::collections::{HashMap, HashSet};
 
 /// The source text of `p`.
 pub fn print(p: &Program) -> String {
@@ -29,7 +30,47 @@ pub fn print(p: &Program) -> String {
         stmts(&q.body, 1, &mut o);
         o += "\n";
     }
-    o
+    printable_slots(p, o)
+}
+
+fn printable_slots(p: &Program, text: String) -> String {
+    let private = p
+        .vars
+        .iter()
+        .filter(|name| name.text.starts_with("$branch"));
+    if private.clone().next().is_none() {
+        return text;
+    }
+    let taken: HashSet<&str> = p
+        .vars
+        .iter()
+        .map(|v| v.text.as_str())
+        .chain(p.procs.iter().map(|proc| proc.name.text.as_str()))
+        .collect();
+    let mut aliases = HashMap::new();
+    let mut next = 0;
+    for slot in private {
+        let name = loop {
+            let candidate = format!("_branch_token{next}");
+            next += 1;
+            if !taken.contains(candidate.as_str()) {
+                break candidate;
+            }
+        };
+        aliases.insert(slot.text.as_str(), name);
+    }
+    let mut out = String::with_capacity(text.len());
+    let delimiter = |c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    for piece in text.split_inclusive(delimiter) {
+        let word = piece.trim_end_matches(delimiter);
+        if let Some(alias) = aliases.get(word) {
+            out.push_str(alias);
+            out.push_str(&piece[word.len()..]);
+        } else {
+            out.push_str(piece);
+        }
+    }
+    out
 }
 
 fn stmts(body: &[Stmt], depth: usize, o: &mut String) {

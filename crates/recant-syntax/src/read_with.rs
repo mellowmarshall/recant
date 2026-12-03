@@ -16,12 +16,17 @@ use crate::params::RawStmt;
 use crate::read::{Reader, kids};
 use crate::span::Span;
 use crate::typecheck_stmt;
-use crate::with_invert;
 use crate::with_uncompute::WithBlock;
 
 /// Maximum total statements expanded by one `with ... do ... end` block,
 /// preventing exponential blowup from deeply nested `with` setups.
 const MAX_WITH_STMTS: usize = 8192;
+
+#[derive(Clone, Debug)]
+pub(crate) struct PendingWith {
+    pub(crate) block: WithBlock,
+    pub(crate) lets: Vec<Name>,
+}
 
 fn count_core_stmts(s: &Stmt) -> usize {
     match &s.kind {
@@ -55,6 +60,13 @@ fn count_raw_stmts(body: &[RawStmt]) -> usize {
     let mut total = 0usize;
     for s in body {
         match s {
+            RawStmt::PendingWith(w) => {
+                total = total.saturating_add(expanded_size(
+                    &w.block.setup,
+                    &w.block.body,
+                    w.lets.len(),
+                ));
+            }
             RawStmt::Core(st) => total = total.saturating_add(count_core_stmts(st)),
             RawStmt::If { t, f, .. } => {
                 total = total
@@ -74,6 +86,28 @@ fn count_raw_stmts(body: &[RawStmt]) -> usize {
         }
     }
     total
+}
+
+fn expanded_size(setup: &[RawStmt], body: &[RawStmt], lets: usize) -> usize {
+    count_raw_stmts(setup)
+        .saturating_mul(2)
+        .saturating_add(count_raw_stmts(body))
+        .saturating_add(lets.saturating_mul(8))
+}
+
+pub(crate) fn expansion_limit(
+    setup: &[RawStmt],
+    body: &[RawStmt],
+    lets: usize,
+    span: Span,
+) -> Option<Diagnostic> {
+    (expanded_size(setup, body, lets) > MAX_WITH_STMTS).then(|| {
+        Diagnostic::new(
+            Code::TooDeep,
+            span,
+            format!("nested `with` expands past {MAX_WITH_STMTS} statements"),
+        )
+    })
 }
 
 impl Reader<'_> {
@@ -97,18 +131,10 @@ impl Reader<'_> {
             }
         }
         let body = self.stmts(body_cst)?;
-        let expanded_cost = count_raw_stmts(&setup)
-            .saturating_mul(2)
-            .saturating_add(count_raw_stmts(&body))
-            .saturating_add(lets.len().saturating_mul(8));
-        if expanded_cost > MAX_WITH_STMTS {
+        if let Some(d) = expansion_limit(&setup, &body, lets.len(), span) {
             let mut locals = self.locals.borrow_mut();
             lets.iter().for_each(|_| locals.close());
-            return Err(Diagnostic::new(
-                Code::TooDeep,
-                span,
-                format!("nested `with` expands past {MAX_WITH_STMTS} statements"),
-            ));
+            return Err(d);
         }
         let block = {
             let mut locals = self.locals.borrow_mut();
@@ -122,16 +148,18 @@ impl Reader<'_> {
                 .collect();
             lets.iter().for_each(|_| locals.close());
             WithBlock {
-                setup: setup.clone(),
-                body: body.clone(),
+                setup,
+                body,
                 lets: lets_text,
                 inner,
                 sources,
                 span,
             }
         };
-        self.withs.borrow_mut().push(block);
-        Ok(with_invert::lower(&lets, setup, body, span))
+        Ok(vec![RawStmt::PendingWith(Box::new(PendingWith {
+            block,
+            lets,
+        }))])
     }
 
     /// `let x [: T] = e` in a setup: the slot of `x`, and `x ^= e`.

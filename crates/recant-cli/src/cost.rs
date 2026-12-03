@@ -181,9 +181,10 @@ pub fn command(
         .into_iter()
         .chain(refusals.iter().cloned())
         .collect();
+    let branch_words = c.module.branch_token_words();
     let text = match json {
-        true => json_form(&c.id, &set_label, &rows, &notes),
-        false => table(&c.id, &set_label, &rows, &notes),
+        true => json_form(&c.id, &set_label, branch_words, &rows, &notes),
+        false => table(&c.id, &set_label, branch_words, &rows, &notes),
     };
     stages::say(&text)?;
     Ok([Exit::Ok, Exit::Diagnostics][usize::from(!refusals.is_empty())])
@@ -209,7 +210,7 @@ pub fn counts(e: &Events) -> String {
     format!("{{{}}}", kv.join(","))
 }
 
-fn table(id: &str, set: &str, rows: &[Row], notes: &[Note]) -> String {
+fn table(id: &str, set: &str, branch_words: usize, rows: &[Row], notes: &[Note]) -> String {
     let mut o = format!("{id}: worst case per procedure (event counts; aJ {set})\n");
     for (name, worst, why, aj, under) in rows {
         o += &match (worst, why, aj) {
@@ -225,6 +226,9 @@ fn table(id: &str, set: &str, rows: &[Row], notes: &[Note]) -> String {
             None => String::new(),
         };
     }
+    if branch_words != 0 {
+        o += &format!("branch-token word slots: {branch_words}\n");
+    }
     o += "statements:\n";
     for n in notes {
         o += &format!("  {}\n", n.human());
@@ -232,7 +236,7 @@ fn table(id: &str, set: &str, rows: &[Row], notes: &[Note]) -> String {
     o
 }
 
-fn json_form(id: &str, set: &str, rows: &[Row], notes: &[Note]) -> String {
+fn json_form(id: &str, set: &str, branch_words: usize, rows: &[Row], notes: &[Note]) -> String {
     let procs: Vec<String> = rows
         .iter()
         .map(|(name, worst, why, aj, under)| {
@@ -253,8 +257,13 @@ fn json_form(id: &str, set: &str, rows: &[Row], notes: &[Note]) -> String {
         })
         .collect();
     let ds: Vec<String> = notes.iter().map(Note::json).collect();
+    let branch = if branch_words == 0 {
+        String::new()
+    } else {
+        format!("\"branch_token_words\":{branch_words},")
+    };
     format!(
-        "{{\"program\":{},\"label\":{},\"procedures\":[{}],\"diagnostics\":[\n{}\n]}}\n",
+        "{{\"program\":{},\"label\":{},{branch}\"procedures\":[{}],\"diagnostics\":[\n{}\n]}}\n",
         string(id),
         string(set),
         procs.join(","),

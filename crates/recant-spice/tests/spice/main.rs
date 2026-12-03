@@ -56,6 +56,7 @@ mod bank_slow_block_traps_unit;
 mod bank_slow_block_uic_parity;
 mod bank_slow_block_uic_unit;
 mod bank_slow_block_unit;
+mod bank_slow_gdc_live;
 mod bank_slow_parity_1536;
 mod bank_slow_parity_256;
 mod bank_slow_parity_smoke;

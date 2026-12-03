@@ -52,6 +52,13 @@ fn mir(e: &Expr) -> MExpr {
                 BinOp::Or => MBin::Or,
                 BinOp::Eq => MBin::Eq,
                 BinOp::Lt => MBin::Lt,
+                BinOp::Shl => MBin::Shl,
+                BinOp::Shr => MBin::Shr,
+                BinOp::Sar => MBin::Sar,
+                BinOp::Div => MBin::Div,
+                BinOp::Rem => MBin::Rem,
+                BinOp::SDiv => MBin::SDiv,
+                BinOp::SRem => MBin::SRem,
             };
             MExpr::Bin(op, b(x), b(y))
         }

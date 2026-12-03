@@ -3,11 +3,11 @@ use std::convert::Infallible;
 
 use crate::asm::Program;
 use crate::asm_operand::Labels;
+use crate::code::Code;
 use crate::disasm::word_text;
-use crate::encoding::decode;
 use crate::isa::{Instr, Reg};
 use crate::machine::{Dir, Machine, Trap};
-use crate::step::{bstep, delta, fstep};
+use crate::step::{bstep_by, delta, fstep_by};
 
 pub use crate::debug_cmd::run_commands;
 
@@ -115,6 +115,7 @@ pub struct RunReport {
 pub struct Session {
     machine: Machine,
     initial: Machine,
+    code: Code,
     labels: Labels,
     breaks: BTreeSet<u32>,
     watches: Vec<Watch>,
@@ -126,6 +127,7 @@ impl Session {
     #[doc = "Start a session with a limit on step attempts per command. Direction commands use the ISA's forward or backward step and preserve the machine's direction field."]
     pub fn new(machine: Machine, labels: Labels, max_steps: u64) -> Self {
         Self {
+            code: Code::new(&machine.prog),
             initial: machine.clone(),
             machine,
             labels,
@@ -246,12 +248,14 @@ impl Session {
                 Dir::Forward => self.machine.pc,
                 Dir::Backward => self.machine.pc.wrapping_sub(delta(self.machine.br)),
             };
-            let snapshot = count.map(|_| StepSnapshot::new(&self.machine, pc));
-            watched.clear();
-            watched.extend(self.watches.iter().map(|w| w.read(&self.machine)));
+            let snapshot = count.map(|_| StepSnapshot::new(&self.machine, pc, &self.code));
+            if !self.watches.is_empty() {
+                watched.clear();
+                watched.extend(self.watches.iter().map(|w| w.read(&self.machine)));
+            }
             let trap = match direction {
-                Dir::Forward => fstep(&mut self.machine),
-                Dir::Backward => bstep(&mut self.machine),
+                Dir::Forward => fstep_by(&mut self.machine, &self.code),
+                Dir::Backward => bstep_by(&mut self.machine, &self.code),
             }
             .err();
             if trap.is_none() {
@@ -266,20 +270,23 @@ impl Session {
                     stop: Stop::Trap { pc, trap },
                 });
             }
-            let hits: Vec<_> = self
-                .watches
-                .iter()
-                .zip(&watched)
-                .enumerate()
-                .filter_map(|(index, (&watch, &before))| {
-                    let change = Change::new(watch, before?, watch.read(&self.machine)?)?;
-                    Some((index, change))
-                })
-                .collect();
+            let hits: Vec<_> = if self.watches.is_empty() {
+                Vec::new()
+            } else {
+                self.watches
+                    .iter()
+                    .zip(&watched)
+                    .enumerate()
+                    .filter_map(|(index, (&watch, &before))| {
+                        let change = Change::new(watch, before?, watch.read(&self.machine)?)?;
+                        Some((index, change))
+                    })
+                    .collect()
+            };
             let pc = self.machine.pc;
             let stop = if !hits.is_empty() {
                 Stop::Watchpoint(hits)
-            } else if self.breaks.contains(&pc) {
+            } else if !self.breaks.is_empty() && self.breaks.contains(&pc) {
                 Stop::Breakpoint(pc)
             } else if undo_to_start && self.position == 0 {
                 Stop::Start
@@ -304,8 +311,8 @@ impl Session {
 
 struct StepSnapshot {
     word: Option<u32>,
-    regs: [u32; 32],
-    park: [u32; 32],
+    regs: [(usize, u32); 2],
+    park: Option<(usize, u32)>,
     mem: Option<(u32, u32)>,
     br: u32,
     input: (usize, Option<u32>),
@@ -313,19 +320,66 @@ struct StepSnapshot {
 }
 
 impl StepSnapshot {
-    fn new(machine: &Machine, pc: u32) -> Self {
+    fn new(machine: &Machine, pc: u32, code: &Code) -> Self {
         let word = machine.prog.get(pc as usize).copied();
-        let mem = match word.map(decode) {
+        let decoded = code.at(pc);
+        let mem = match decoded.map(|(i, _)| i) {
             Some(Instr::Exch { a, .. }) => {
                 let addr = machine.reg(a);
                 machine.mem.get(addr as usize).map(|&value| (addr, value))
             }
             _ => None,
         };
+        let (registers, flag) = match decoded.map(|(i, _)| i) {
+            Some(Instr::Swap { a, b } | Instr::Cswap { a, b, .. }) => {
+                let mut indices = [a.index(), b.index()];
+                indices.sort_unstable();
+                if indices[0] == indices[1] {
+                    indices[1] = usize::MAX;
+                }
+                (indices, None)
+            }
+            Some(
+                Instr::Park { d } | Instr::Wake { d } | Instr::Parkz { d } | Instr::Wakez { d },
+            ) => ([usize::MAX; 2], Some(d.index())),
+            Some(
+                Instr::Add { d, .. }
+                | Instr::Sub { d, .. }
+                | Instr::Xor { d, .. }
+                | Instr::Neg { d }
+                | Instr::Addi { d, .. }
+                | Instr::Xori { d, .. }
+                | Instr::Andx { d, .. }
+                | Instr::Orx { d, .. }
+                | Instr::Mac { d, .. }
+                | Instr::Sllx { d, .. }
+                | Instr::Srlx { d, .. }
+                | Instr::Rotl { d, .. }
+                | Instr::Rotr { d, .. }
+                | Instr::Sltux { d, .. }
+                | Instr::Exch { d, .. }
+                | Instr::Mxor { d, .. }
+                | Instr::Swapbr { d }
+                | Instr::Burn { d }
+                | Instr::In { d },
+            ) => ([d.index(), usize::MAX], None),
+            Some(
+                Instr::Halt
+                | Instr::Illegal
+                | Instr::Bnz { .. }
+                | Instr::Cbnz { .. }
+                | Instr::Bgtz { .. }
+                | Instr::Cbgtz { .. }
+                | Instr::Bra { .. }
+                | Instr::Cbra { .. }
+                | Instr::Out { .. },
+            )
+            | None => ([usize::MAX; 2], None),
+        };
         Self {
             word,
-            regs: std::array::from_fn(|i| machine.regs.get(i).copied().unwrap_or(0)),
-            park: std::array::from_fn(|i| machine.park.get(i).copied().unwrap_or(0)),
+            regs: registers.map(|i| (i, machine.regs.get(i).copied().unwrap_or(0))),
+            park: flag.and_then(|i| machine.park.get(i).map(|&value| (i, value))),
             mem,
             br: machine.br,
             input: (machine.input.len(), machine.input.front().copied()),
@@ -335,24 +389,12 @@ impl StepSnapshot {
 
     fn diff(self, machine: &Machine, pc: u32, direction: Dir, trap: Option<Trap>) -> StepDiff {
         let mut changes = Vec::new();
-        changes.extend(
-            self.regs
-                .into_iter()
-                .zip(&machine.regs)
-                .enumerate()
-                .filter_map(|(i, (before, &after))| {
-                    Change::new(Watch::Reg(i as u8), before, after)
-                }),
-        );
-        changes.extend(
-            self.park
-                .into_iter()
-                .zip(&machine.park)
-                .enumerate()
-                .filter_map(|(i, (before, &after))| {
-                    Change::new(Watch::Park(i as u8), before, after)
-                }),
-        );
+        changes.extend(self.regs.into_iter().filter_map(|(i, before)| {
+            Change::new(Watch::Reg(i as u8), before, *machine.regs.get(i)?)
+        }));
+        changes.extend(self.park.into_iter().filter_map(|(i, before)| {
+            Change::new(Watch::Park(i as u8), before, *machine.park.get(i)?)
+        }));
         if let Some((addr, before)) = self.mem {
             changes.extend(Change::new(
                 Watch::Mem(addr),

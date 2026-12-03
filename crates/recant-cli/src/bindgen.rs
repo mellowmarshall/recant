@@ -1,0 +1,317 @@
+#![doc = "Deterministic native host bindings for checked Recant kernels."]
+
+use crate::{exit::Exit, stages};
+use recant_mir::ir::{Dir, Expr, Instr, Link, Module, Proc, Value};
+use recant_syntax::host_layout::Layout;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[path = "bindgen_c.rs"]
+mod c;
+#[path = "bindgen_rust.rs"]
+mod rust;
+
+#[doc = "The bindgen command's arguments."]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Args {
+    file: String,
+    lang: String,
+    out: Option<String>,
+    name: String,
+}
+
+#[doc = "Parse bindgen's file and flags, rejecting duplicates and unknown options."]
+pub fn parse(args: &[String]) -> Result<Args, String> {
+    let mut file = None;
+    let mut options = BTreeMap::new();
+    let mut files_only = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" && !files_only {
+            files_only = true;
+        } else if !files_only && a.starts_with('-') && a != "-" {
+            if !matches!(a.as_str(), "--lang" | "--out" | "--name") {
+                return Err(format!("unknown bindgen option `{a}`"));
+            }
+            let value = it
+                .next()
+                .filter(|v| !v.starts_with("--"))
+                .ok_or_else(|| format!("{a} needs a value"))?;
+            if options.insert(a.as_str(), value.clone()).is_some() {
+                return Err(format!("duplicate option {a}"));
+            }
+        } else if file.replace(a.clone()).is_some() {
+            return Err("bindgen takes exactly one file".into());
+        }
+    }
+    let file = file.ok_or("bindgen needs FILE.rc")?;
+    let lang = options
+        .remove("--lang")
+        .ok_or("bindgen needs --lang c|rust")?;
+    if !matches!(lang.as_str(), "c" | "rust") {
+        return Err("bindgen --lang must be c or rust".into());
+    }
+    let name = options.remove("--name").unwrap_or_else(|| "recant".into());
+    identifier(&name)?;
+    let out = options.remove("--out");
+    if out
+        .as_ref()
+        .is_some_and(|p| crate::args::same_file(p, &file))
+    {
+        return Err("--out must not replace the input file".into());
+    }
+    Ok(Args {
+        file,
+        lang,
+        out,
+        name,
+    })
+}
+
+#[doc = "Check the kernel, generate its bindings, and write the requested output."]
+pub fn command(args: &Args) -> Result<Exit, Exit> {
+    let src = stages::read(&args.file)?;
+    let module = stages::module(&args.file, &src, false)?;
+    let layout = recant_syntax::host_layout::read(&src).map_err(|ds| {
+        stages::report(&args.file, &ds, &src);
+        Exit::Diagnostics
+    })?;
+    let kernel = stages::checked(&module, |_| {
+        Kernel::new(&module, layout, &args.name)
+            .map_err(|e| stages::fail(Exit::Compile, format!("bindgen: {e}")))
+    })?;
+    let text = if args.lang == "c" {
+        c::generate(&kernel)
+    } else {
+        rust::generate(&kernel)
+    };
+    match &args.out {
+        None => stages::say(&text)?,
+        Some(path) => std::fs::write(path, text)
+            .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?,
+    }
+    Ok(Exit::Ok)
+}
+
+fn is_c_std_macro(name: &str) -> bool {
+    const EXACT: &str = "NULL offsetof SIZE_MAX PTRDIFF_MIN PTRDIFF_MAX SIG_ATOMIC_MIN SIG_ATOMIC_MAX WCHAR_MIN WCHAR_MAX WINT_MIN WINT_MAX INTPTR_MIN INTPTR_MAX UINTPTR_MAX INTMAX_MIN INTMAX_MAX UINTMAX_MAX INTMAX_C UINTMAX_C";
+    if EXACT.split_whitespace().any(|s| s == name) {
+        return true;
+    }
+    let Some(rest) = name
+        .strip_prefix("UINT")
+        .or_else(|| name.strip_prefix("INT"))
+    else {
+        return false;
+    };
+    let rest = rest
+        .strip_prefix("_LEAST")
+        .or_else(|| rest.strip_prefix("_FAST"))
+        .unwrap_or(rest);
+    let Some((digits, suffix)) = rest.split_once('_') else {
+        return false;
+    };
+    !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && matches!(suffix, "MIN" | "MAX" | "C")
+}
+
+fn identifier(name: &str) -> Result<(), String> {
+    const RESERVED: &str = "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while alignas alignof bool complex imaginary noreturn static_assert thread_local as async await become box crate dyn false final fn gen impl in let loop macro match mod move mut override priv pub ref self Self super trait true try type typeof unsafe unsized use virtual where yield abstract RecantStop";
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic())
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        || name.starts_with("recant_")
+        || is_c_std_macro(name)
+        || RESERVED.split_whitespace().any(|s| s == name)
+    {
+        Err(format!("unsupported host identifier `{name}`"))
+    } else {
+        Ok(())
+    }
+}
+
+struct Kernel {
+    layout: Layout,
+    prefix: String,
+    ty: String,
+    words: Vec<String>,
+    memory: Vec<String>,
+    slots: usize,
+    funcs: Vec<(usize, Proc)>,
+    entry: usize,
+}
+
+impl Kernel {
+    fn new(m: &Module, layout: Layout, prefix: &str) -> Result<Self, String> {
+        let mut ty = prefix.to_string();
+        ty[..1].make_ascii_uppercase();
+        for r in &layout.records {
+            identifier(&r.name)?;
+            if r.name == "State" {
+                return Err("struct State conflicts with the host state type".into());
+            }
+            if format!("{ty}{}", r.name) == "RecantStop" {
+                return Err(format!("struct {} conflicts with RecantStop", r.name));
+            }
+            for f in &r.fields {
+                identifier(&f.name)?;
+            }
+        }
+        for f in &layout.globals {
+            identifier(&f.name)?;
+        }
+        let mut scalar = BTreeMap::new();
+        for (core, path) in &layout.scalar_leaves {
+            if scalar.insert(core.as_str(), path.clone()).is_some() {
+                return Err(format!("duplicate host scalar layout for `{core}`"));
+            }
+        }
+        let mut array_map = BTreeMap::new();
+        for (core, path, len) in &layout.array_leaves {
+            if array_map
+                .insert(core.as_str(), (path.as_str(), *len))
+                .is_some()
+            {
+                return Err(format!("duplicate host array layout for `{core}`"));
+            }
+        }
+        let mut slots = 0;
+        let words: Vec<_> = m
+            .vars
+            .iter()
+            .map(|v| {
+                scalar.get(v.as_str()).cloned().unwrap_or_else(|| {
+                    let path = format!("recant_slots[{slots}]");
+                    slots += 1;
+                    path
+                })
+            })
+            .collect();
+        if scalar.keys().any(|s| !m.vars.iter().any(|v| v == s)) {
+            return Err("host scalar layout does not match R-MIR".into());
+        }
+        let mut memory = Vec::new();
+        for (name, base, len) in &layout.arrays {
+            if *base as usize != memory.len() {
+                return Err("noncontiguous data memory layout".into());
+            }
+            let (path, mapped_len) = array_map
+                .get(name.as_str())
+                .copied()
+                .ok_or("host array layout does not match R-MIR")?;
+            if mapped_len != *len {
+                return Err("host array layout does not match R-MIR".into());
+            }
+            memory.extend((0..*len).map(|i| format!("{path}[{i}]")));
+        }
+        if memory.is_empty() && stages::uses_memory(m) {
+            return Err("raw data memory needs declared fixed arrays".into());
+        }
+        let entry = m.procs.len() * 2;
+        let mut pending = vec![entry, entry + 1];
+        let mut funcs = BTreeMap::new();
+        while let Some(id) = pending.pop() {
+            if funcs.contains_key(&id) {
+                continue;
+            }
+            let p = if id / 2 == m.procs.len() {
+                &m.main
+            } else {
+                &m.procs[id / 2]
+            };
+            let p = if id % 2 == 0 {
+                p.clone()
+            } else {
+                recant_mir::invert::proc(p)
+            };
+            pending.extend(calls(&p));
+            funcs.insert(id, p);
+        }
+        let mut resolved = BTreeSet::new();
+        loop {
+            let before = resolved.len();
+            for (id, p) in &funcs {
+                if calls(p).iter().all(|c| resolved.contains(c)) {
+                    resolved.insert(*id);
+                }
+            }
+            if resolved.len() == funcs.len() {
+                break;
+            }
+            if before == resolved.len() {
+                return Err("recursive host calls are not supported".into());
+            }
+        }
+        Ok(Self {
+            layout,
+            prefix: prefix.into(),
+            ty,
+            words,
+            memory,
+            slots,
+            funcs: funcs.into_iter().collect(),
+            entry,
+        })
+    }
+    fn state(&self) -> String {
+        format!("{}State", self.ty)
+    }
+    fn function(&self, id: usize) -> String {
+        format!("{}_p{id}", self.prefix)
+    }
+}
+
+fn target(proc: usize, dir: Dir) -> usize {
+    proc * 2 + usize::from(dir == Dir::Backward)
+}
+fn calls(p: &Proc) -> Vec<usize> {
+    p.blocks
+        .iter()
+        .flat_map(|b| &b.body)
+        .filter_map(|i| match i {
+            Instr::Call { proc, dir, .. } => Some(target(*proc, *dir)),
+            _ => None,
+        })
+        .collect()
+}
+fn read_values(e: &Expr) -> BTreeSet<Value> {
+    let mut values = BTreeSet::new();
+    e.each_value(&mut |v| {
+        values.insert(v);
+    });
+    values
+}
+fn capacity(p: &Proc) -> usize {
+    p.blocks
+        .iter()
+        .flat_map(|b| {
+            b.head
+                .values()
+                .iter()
+                .chain(b.tail.values())
+                .copied()
+                .chain(b.body.iter().flat_map(|i| match i {
+                    Instr::Update { dst, src, .. }
+                    | Instr::Mem { dst, src, .. }
+                    | Instr::Flag { dst, src, .. } => vec![*dst, *src],
+                    Instr::Swap { dst, src } => vec![dst.0, dst.1, src.0, src.1],
+                    Instr::Call { args, results, .. } => {
+                        args.iter().chain(results).copied().collect()
+                    }
+                }))
+        })
+        .map(|v| v.0 as usize + 1)
+        .max()
+        .unwrap_or(1)
+}
+fn landing(p: &Proc, label: recant_mir::ir::Label) -> usize {
+    p.blocks
+        .iter()
+        .position(|b| b.head.labels().contains(&label))
+        .expect("checked link")
+}
+fn entry(p: &Proc) -> usize {
+    p.blocks
+        .iter()
+        .position(|b| matches!(b.head, Link::Ends(_)))
+        .expect("checked entry")
+}

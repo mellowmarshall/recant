@@ -73,6 +73,7 @@
 //! never the update's target or the condition register (core R-CHK), so
 //! their inverse gives every temporary back its 0 and leaves the result.
 
+mod arithmetic;
 mod patterns;
 
 pub(crate) use patterns::{is_nonzero_eq, is_zero_eq, match_branch_ne};
@@ -85,7 +86,7 @@ use patterns::{
     match_bool_mul, match_const_offset, match_eq_zero, match_select, strip_xor_zero,
     unwrap_bool_cond,
 };
-use recant_mir::ir::{BinOp, Expr, FlagOp, MemOp, ShiftOp, UpdateOp, Value};
+use recant_mir::ir::{BinOp, Expr, FlagOp, MemOp, ShiftOp, Value};
 
 /// How the selector uncomputes temporaries (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,9 +190,10 @@ impl<'a> Sel<'a> {
         for v in std::mem::take(&mut self.named) {
             let named = |o: &Op<V>| o.named().contains(&v);
             let other = |o: &Op<V>| {
-                o.writes()
-                    .into_iter()
-                    .any(|w| matches!(w, V::Var(_)) && w != v)
+                matches!(o, Op::AssertZero(_))
+                    || o.writes()
+                        .into_iter()
+                        .any(|w| matches!(w, V::Var(_)) && w != v)
             };
             let upto = self
                 .out
@@ -234,17 +236,6 @@ impl<'a> Sel<'a> {
     /// Free the last temporary allocated (it holds 0 again).
     fn free(&mut self) {
         self.depth -= 1;
-    }
-
-    /// The update `d := d op e`.
-    pub fn update(&mut self, op: UpdateOp, d: V, e: &Expr) {
-        match op {
-            UpdateOp::Add => self.add_into(d, e, false),
-            UpdateOp::Sub => self.add_into(d, e, true),
-            UpdateOp::Xor => self.xor_into(d, e),
-            UpdateOp::Rotl => self.rotate(d, e, true),
-            UpdateOp::Rotr => self.rotate(d, e, false),
-        }
     }
 
     /// Compute into a fresh temporary with `compute`, run `then` on it, and
@@ -495,6 +486,13 @@ impl<'a> Sel<'a> {
                     },
                 );
             }
+            Expr::Bin(op, a, b) => self.with2(a, b, |s, a, b| {
+                if op.is_shift() {
+                    s.variable_shift(d, *op, a, b);
+                } else {
+                    s.divide(d, *op, a, b);
+                }
+            }),
             Expr::Not(a) => self.xor_not(d, a),
             Expr::Shift(op, a, k) => {
                 if *k < 32 {
@@ -502,6 +500,8 @@ impl<'a> Sel<'a> {
                     self.with1(a, |s, ra| {
                         s.push(Op::Shift { d, a: ra, left, sh });
                     });
+                } else if a.can_assert() {
+                    self.with1(a, |_, _| ());
                 }
             }
         }
@@ -633,24 +633,5 @@ impl<'a> Sel<'a> {
         if op == FlagOp::Burn {
             self.free();
         }
-    }
-
-    /// Rotate `d` left (`left`) or right by the low 5 bits of `e`.
-    pub fn rotate(&mut self, d: V, e: &Expr, left: bool) {
-        if let Expr::Lit(k) = e {
-            if k & 31 != 0 {
-                self.push(Op::Rot {
-                    d,
-                    left,
-                    sh: k & 31,
-                });
-            }
-            return;
-        }
-        self.with1(e, |s, a| {
-            let c = s.alloc();
-            s.push(Op::RotV { d, a, c, left });
-            s.free();
-        })
     }
 }

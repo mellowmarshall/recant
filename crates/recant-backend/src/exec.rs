@@ -241,6 +241,28 @@ impl Compiled {
         self.run_observed(m, limit, seen, |_| {})
     }
 
+    fn arithmetic_assertion(&self, m: &Machine) -> bool {
+        let stop = step_pc(m);
+        let trap_offset = if m.dir == Dir::Forward { 2 } else { 0 };
+        self.steps.iter().any(|s| {
+            let label = s.target.step(s.block, s.at);
+            let Some(&start) = self.program.labels.get(&label) else {
+                return false;
+            };
+            let mut pc = start;
+            for i in &s.insts {
+                if i.rule == "assert-zero" && pc + trap_offset == stop {
+                    return true;
+                }
+                let Some(rule) = crate::rules::rule(&i.rule) else {
+                    break;
+                };
+                pc += rule.code.iter().flat_map(|s| s.lines()).count() as u32;
+            }
+            false
+        })
+    }
+
     #[doc = "Run with callbacks before each step and on the final machine, including on a stop or limit."]
     pub fn run_observed(
         &self,
@@ -276,7 +298,7 @@ impl Compiled {
                 }
             }
             (true, _) => Outcome::Unclean(m),
-            (false, Trap::TCome) if check => Outcome::Assert(m),
+            (false, Trap::TCome) if check || self.arithmetic_assertion(&m) => Outcome::Assert(m),
             _ => Outcome::Trap(trap, m),
         }
     }

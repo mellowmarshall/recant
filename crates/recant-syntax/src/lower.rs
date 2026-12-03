@@ -83,7 +83,7 @@ impl Terms<'_, '_> {
                     UpdateOp::Rotl => "ORotl",
                     UpdateOp::Rotr => "ORotr",
                 };
-                format!("SUpd{{{op}{{}}, {}, {}}}", self.var(&x.text), self.expr(e))
+                format!("SUpd{{{op}{{}}, {}, {}}}", self.var(&x.text), self.expr(e)?)
             }
             StmtKind::Swap(x, y) => format!("swap({}, {})", self.var(&x.text), self.var(&y.text)),
             StmtKind::Mem { op, x, e } => {
@@ -91,7 +91,7 @@ impl Terms<'_, '_> {
                     MemOp::Exch => "SExch",
                     MemOp::Xor => "SMxor",
                 };
-                format!("{c}{{{}, {}}}", self.var(&x.text), self.expr(e))
+                format!("{c}{{{}, {}}}", self.var(&x.text), self.expr(e)?)
             }
             StmtKind::Park { z, x } => format!("SPark{{{}, {}}}", flag(*z), self.var(&x.text)),
             StmtKind::Wake { z, x } => format!("SWake{{{}, {}}}", flag(*z), self.var(&x.text)),
@@ -105,19 +105,19 @@ impl Terms<'_, '_> {
             }
             StmtKind::If { c, t, f, d } => format!(
                 "SIf{{{}, {}, {}, {}}}",
-                self.expr(c),
+                self.expr(c)?,
                 self.seq(t)?,
                 self.seq(f)?,
-                self.expr(d)
+                self.expr(d)?
             ),
             StmtKind::Call(p) => format!("SCall{{{}}}", self.proc(&p.text)),
             StmtKind::Uncall(p) => format!("SUncall{{{}}}", self.proc(&p.text)),
             StmtKind::Loop { a, b, r, c } => format!(
                 "SLoop{{{}, {}, {}, {}}}",
-                self.expr(a),
+                self.expr(a)?,
                 self.seq(b)?,
                 self.seq(r)?,
-                self.expr(c)
+                self.expr(c)?
             ),
         })
     }
@@ -126,8 +126,8 @@ impl Terms<'_, '_> {
         format!("{}n", self.0.procs.get(p).copied().unwrap_or_default())
     }
 
-    fn expr(&self, e: &Expr) -> String {
-        match &e.kind {
+    fn expr(&self, e: &Expr) -> Result<String, Diagnostic> {
+        Ok(match &e.kind {
             ExprKind::Lit(v) => format!("ELit{{lit({v})}}"),
             ExprKind::Var(x) => format!("EVar{{{}}}", self.var(&x.text)),
             ExprKind::Bin(op, a, b) => {
@@ -140,17 +140,24 @@ impl Terms<'_, '_> {
                     BinOp::Eq => "EEq",
                     BinOp::Lt => "ELt",
                     BinOp::Mul => "EMul",
+                    _ => {
+                        return Err(Diagnostic::new(
+                            Code::Syntax,
+                            e.span,
+                            "the core.bend target does not support this word operator",
+                        ));
+                    }
                 };
-                format!("{c}{{{}, {}}}", self.expr(a), self.expr(b))
+                format!("{c}{{{}, {}}}", self.expr(a)?, self.expr(b)?)
             }
-            ExprKind::Not(a) => format!("ENot{{{}}}", self.expr(a)),
+            ExprKind::Not(a) => format!("ENot{{{}}}", self.expr(a)?),
             ExprKind::Shift(op, a, k) => {
                 let c = match op {
                     ShiftOp::Left => "EShl",
                     ShiftOp::Right => "EShr",
                 };
-                format!("{c}{{{}, {k}n}}", self.expr(a))
+                format!("{c}{{{}, {k}n}}", self.expr(a)?)
             }
-        }
+        })
     }
 }

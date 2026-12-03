@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "bindgen_c.rs"]
 mod c;
+#[path = "bindgen_c_expr.rs"]
+mod c_expr;
 #[path = "bindgen_rust.rs"]
 mod rust;
 

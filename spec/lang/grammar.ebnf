@@ -388,10 +388,7 @@ bit and = shift, { and, shift } ;
 
 and = "&" ;
 
-(* The shift amount is a constant (core EShl{a, k}, EShr{a, k}). ">>" is
-   logical. a >>$ k, the arithmetic (sign-filling) right shift, is a derived
-   form: ((a ^ 0x80000000) >> j) - (0x80000000 >> j) with j = min(k, 31). *)
-shift = sum, { shift operator, const word } ;
+shift = sum, { shift operator, sum } ;
 
 shift operator = shift left | shift right | arithmetic shift right ;
 
@@ -406,9 +403,15 @@ sum operator = plus | minus ;
 plus = "+" ;
 minus = "-" ;
 
-product = unary, { times, unary } ;
+product = unary, { product operator, unary } ;
+
+product operator = times | divide | remainder | signed divide | signed remainder ;
 
 times = "*" ;
+divide = "/" ;
+remainder = "%" ;
+signed divide = "/$" ;
+signed remainder = "%$" ;
 
 unary = prefix operator, unary
       | primary ;

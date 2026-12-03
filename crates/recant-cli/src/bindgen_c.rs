@@ -1,5 +1,6 @@
+use super::c_expr::expr;
 use super::{Kernel, capacity, entry, landing, read_values, target};
-use recant_mir::ir::{BinOp, Expr, FlagOp, Instr, Link, Proc, ShiftOp, UpdateOp, Value};
+use recant_mir::ir::{FlagOp, Instr, Link, Proc, UpdateOp, Value};
 use recant_syntax::host_layout::{Field, Kind};
 
 pub(super) fn generate(k: &Kernel) -> String {
@@ -82,42 +83,6 @@ fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
     out + extras + &format!("}} {name};\n")
 }
 
-fn expr(e: &Expr) -> String {
-    match e {
-        Expr::Lit(v) => format!("UINT32_C({v})"),
-        Expr::Val(v) => format!("v[{}]", v.0),
-        Expr::Not(a) => format!("((uint32_t)({} == 0))", expr(a)),
-        Expr::Shift(op, a, n) => {
-            if *n >= 32 {
-                "UINT32_C(0)".into()
-            } else {
-                let op = if *op == ShiftOp::Left { "<<" } else { ">>" };
-                format!("((uint32_t)({} {op} {n}))", expr(a))
-            }
-        }
-        Expr::Bin(op, a, b) => {
-            if *op == BinOp::Mul {
-                return format!(
-                    "((uint32_t)((uint64_t)({}) * (uint64_t)({})))",
-                    expr(a),
-                    expr(b)
-                );
-            }
-            let symbol = match op {
-                BinOp::Add => "+",
-                BinOp::Sub => "-",
-                BinOp::Mul => "*",
-                BinOp::Xor => "^",
-                BinOp::And => "&",
-                BinOp::Or => "|",
-                BinOp::Eq => "==",
-                BinOp::Lt => "<",
-            };
-            format!("((uint32_t)({} {symbol} {}))", expr(a), expr(b))
-        }
-    }
-}
-
 fn live(values: impl IntoIterator<Item = Value>) -> String {
     let terms: Vec<_> = values
         .into_iter()
@@ -148,7 +113,9 @@ fn instruction(i: &Instr, k: &Kernel) -> String {
         Instr::Update { op, dst, src, e } => {
             let mut out = live(read_values(e).into_iter().chain([*src]));
             let (d, s) = (dst.0, src.0);
-            out += &format!("{{ uint32_t a = v[{s}], b = {};\n", expr(e));
+            out += "{\n";
+            let rhs = expr(&mut out, e);
+            out += &format!("uint32_t a = v[{s}], b = {rhs};\n");
             let operation = match op {
                 UpdateOp::Add => "a + b",
                 UpdateOp::Sub => "a - b",
@@ -181,9 +148,10 @@ fn instruction(i: &Instr, k: &Kernel) -> String {
         }
         Instr::Mem { op, dst, src, addr } => {
             let mut out = live(read_values(addr).into_iter().chain([*src]));
+            out += "{\n";
+            let addr = expr(&mut out, addr);
             out += &format!(
-                "{{ uint32_t a = {}; if (a >= UINT32_C({})) return 2;\n",
-                expr(addr),
+                "uint32_t a = {addr}; if (a >= UINT32_C({})) return 2;\n",
                 k.memory.len()
             );
             let (d, s) = (dst.0, src.0);
@@ -230,9 +198,10 @@ fn procedure(id: usize, p: &Proc, k: &Kernel) -> String {
         out += &transfer(block.head.values(), true);
         if let Link::Fork(f) = &block.head {
             out += &live(read_values(&f.cond));
+            out += "{\n";
+            let cond = expr(&mut out, &f.cond);
             out += &format!(
-                "if (({} != 0) != (edge == {})) return 1;\n",
-                expr(&f.cond),
+                "if (({cond} != 0) != (edge == {})) return 1;\n}}\n",
                 f.labels[0].0
             );
         }
@@ -247,9 +216,9 @@ fn procedure(id: usize, p: &Proc, k: &Kernel) -> String {
             }
             Link::Fork(f) => {
                 out += &live(read_values(&f.cond));
+                let cond = expr(&mut out, &f.cond);
                 out += &format!(
-                    "if ({} != 0) {{ edge = {}; pc = {}; }} else {{ edge = {}; pc = {}; }}\nbreak;\n",
-                    expr(&f.cond),
+                    "if ({cond} != 0) {{ edge = {}; pc = {}; }} else {{ edge = {}; pc = {}; }}\nbreak;\n",
                     f.labels[0].0,
                     landing(p, f.labels[0]),
                     f.labels[1].0,

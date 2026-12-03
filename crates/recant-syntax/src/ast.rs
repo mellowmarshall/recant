@@ -168,6 +168,20 @@ pub enum BinOp {
     Lt,
     /// `*` (low 32 bits): `EMul`
     Mul,
+    #[doc = "Logical left shift by a word."]
+    Shl,
+    #[doc = "Logical right shift by a word."]
+    Shr,
+    #[doc = "Arithmetic right shift by a word."]
+    Sar,
+    #[doc = "Unsigned quotient."]
+    Div,
+    #[doc = "Unsigned remainder."]
+    Rem,
+    #[doc = "Signed quotient."]
+    SDiv,
+    #[doc = "Signed remainder."]
+    SRem,
 }
 
 /// A constant shift: `EShl` or `EShr`.
@@ -244,6 +258,13 @@ impl Spelled for BinOp {
         Self::Eq,
         Self::Lt,
         Self::Mul,
+        Self::Shl,
+        Self::Shr,
+        Self::Sar,
+        Self::Div,
+        Self::Rem,
+        Self::SDiv,
+        Self::SRem,
     ];
     fn rule(self) -> Rule {
         match self {
@@ -255,6 +276,13 @@ impl Spelled for BinOp {
             Self::Eq => Rule::Equal,
             Self::Lt => Rule::Less,
             Self::Mul => Rule::Times,
+            Self::Shl => Rule::ShiftLeft,
+            Self::Shr => Rule::ShiftRight,
+            Self::Sar => Rule::ArithmeticShiftRight,
+            Self::Div => Rule::Divide,
+            Self::Rem => Rule::Remainder,
+            Self::SDiv => Rule::SignedDivide,
+            Self::SRem => Rule::SignedRemainder,
         }
     }
 }

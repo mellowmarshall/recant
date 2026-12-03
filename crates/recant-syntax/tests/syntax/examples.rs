@@ -15,7 +15,10 @@ fn examples() -> Vec<(String, PathBuf, String)> {
             .iter()
             .flat_map(|d| std::fs::read_dir(d).expect("spec/lang/examples exists"))
             .map(|e| e.expect("directory entry").path())
-            .chain([dir.join("../io/stream.rc")])
+            .chain([
+                dir.join("../io/stream.rc"),
+                dir.join("../arithmetic/words.rc"),
+            ])
             .filter(|p| p.extension().is_some_and(|x| x == "rc"))
             .map(|p| {
                 let name = p

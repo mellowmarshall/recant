@@ -300,7 +300,7 @@ fn run(
                 else {
                     continue;
                 };
-                if matches!(e, Expr::Val(_)) {
+                if matches!(e, Expr::Val(_)) || e.can_assert() {
                     continue;
                 }
                 let shape = Shape::of(&e);

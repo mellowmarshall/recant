@@ -162,7 +162,20 @@ pub(crate) fn build_program(
         types: struct_layout.types.clone(),
         ..StructLayout::default()
     };
-    let check_raw: Vec<RawProc> = unanchored_imported.iter().map(|(_, p)| p.clone()).collect();
+    let mut check_raw: Vec<RawProc> = unanchored_imported.iter().map(|(_, p)| p.clone()).collect();
+    let anchor_slot = |idx: usize| modules[unanchored_imported[idx].0].root_span;
+    crate::if_exit::resolve_withs(
+        &mut check_raw,
+        0,
+        &imported_types_only,
+        &mut imported_slots,
+        Some(&anchor_slot),
+        &mut |idx, d| {
+            had_import_errors = true;
+            let m = &modules[unanchored_imported[idx].0];
+            errors.push(anchor(d, &m.display, &m.src, m.root_span));
+        },
+    );
     for (idx, d) in params::check_imported(
         &imported_slots,
         &imported_types_only,
@@ -190,7 +203,7 @@ pub(crate) fn build_program(
         errors.push(anchor(d, &m.display, &m.src, m.root_span));
     }
     let mut imported_procs: Vec<RawProc> = Vec::with_capacity(unanchored_imported.len());
-    for (mod_idx, mut raw) in unanchored_imported {
+    for ((mod_idx, _), mut raw) in unanchored_imported.into_iter().zip(check_raw) {
         reanchor_proc(&mut raw, modules[mod_idx].root_span);
         imported_procs.push(raw);
     }

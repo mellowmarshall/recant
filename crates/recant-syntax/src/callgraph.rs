@@ -126,6 +126,7 @@ impl<'a> Direct<'a, '_> {
     fn body(&mut self, body: &'a [RawStmt]) {
         for s in body {
             match s {
+                RawStmt::PendingWith(_) => unreachable!("with already resolved"),
                 RawStmt::Core(st) => match &st.kind {
                     StmtKind::Skip => {}
                     StmtKind::Update { x, e, .. } | StmtKind::Mem { x, e, .. } => {

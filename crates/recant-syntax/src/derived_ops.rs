@@ -59,15 +59,12 @@ pub(crate) enum Binary {
 pub(crate) enum Derived {
     /// An operator of two words.
     Binary(Binary),
-    /// `>>$`, whose right side is a constant ([`signed::shift_right`]).
-    ShiftRight,
 }
 
 impl Derived {
     /// The derived operator a production spells.
     pub(crate) fn from_rule(r: Rule) -> Option<Self> {
         let b = match r {
-            Rule::ArithmeticShiftRight => return Some(Self::ShiftRight),
             Rule::SignedLess => Binary::Signed(Signed::Less),
             Rule::SignedLessEqual => Binary::Signed(Signed::LessEqual),
             Rule::SignedGreater => Binary::Signed(Signed::Greater),
@@ -89,7 +86,7 @@ impl Derived {
         match self {
             Self::Binary(Binary::Unsigned(Unsigned::Greater)) => 1,
             Self::Binary(Binary::Unsigned(_) | Binary::Signed(Signed::Less | Signed::Greater)) => 2,
-            Self::Binary(Binary::Signed(_) | Binary::Logic(_)) | Self::ShiftRight => 3,
+            Self::Binary(Binary::Signed(_) | Binary::Logic(_)) => 3,
         }
     }
 }

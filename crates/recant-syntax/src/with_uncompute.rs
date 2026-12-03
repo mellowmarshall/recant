@@ -178,6 +178,7 @@ pub(crate) fn check_imported(
 
 fn span_of(s: &RawStmt) -> Span {
     match s {
+        RawStmt::PendingWith(_) => unreachable!("with already resolved"),
         RawStmt::Core(st) => st.span,
         RawStmt::If { span, .. }
         | RawStmt::Loop { span, .. }
@@ -241,6 +242,7 @@ impl<'a> Table<'a> {
     fn walk(&self, body: &[RawStmt], e: &mut Effects) {
         for s in body {
             match s {
+                RawStmt::PendingWith(_) => unreachable!("with already resolved"),
                 RawStmt::Core(st) => self.core(st, e),
                 RawStmt::If { c, t, f, d, .. } => {
                     e.expr(c);

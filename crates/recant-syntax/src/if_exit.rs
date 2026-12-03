@@ -8,7 +8,7 @@
 //! reports [`Code::IfConditionWrite`] (`R-WF-026`, Law L1).
 
 use crate::arrays::ArrayAccessKind;
-use crate::ast::{Expr, ExprKind, Stmt, StmtKind};
+use crate::ast::{Expr, ExprKind, Name, Stmt, StmtKind};
 use crate::check::MAIN;
 use crate::diag::{Code, Diagnostic};
 use crate::params::{RawProc, RawStmt, VarKind};
@@ -25,6 +25,51 @@ struct ProcWrites {
     /// Parameter writes: `(param_idx, None)` for a scalar parameter, or
     /// `(param_idx, Some(field))` for a field of a struct parameter.
     param_fields: HashSet<(usize, Option<String>)>,
+}
+
+pub(crate) fn resolve_withs(
+    procs: &mut [RawProc],
+    from: usize,
+    structs: &StructLayout,
+    slots: &mut Vec<Name>,
+    anchor: Option<&dyn Fn(usize) -> Span>,
+    report: &mut dyn FnMut(usize, Diagnostic),
+) {
+    if !procs
+        .iter()
+        .skip(from)
+        .any(|p| crate::branch_tokens::has_pending(&p.body))
+    {
+        return;
+    }
+    let originals = procs.to_vec();
+    let by_name = index_procs(&originals);
+    let param_maps = build_param_maps(&originals);
+    let writes = compute_writes(&originals, &param_maps, &by_name, structs);
+    for (i, proc) in procs.iter_mut().enumerate().skip(from) {
+        let mut mutates = |c: &Expr, t: &[RawStmt], f: &[RawStmt], span| {
+            check_omitted_fi(
+                c,
+                t,
+                f,
+                span,
+                &param_maps[i],
+                structs,
+                &by_name,
+                &originals,
+                &writes,
+            )
+            .is_some()
+        };
+        let before = slots.len();
+        crate::branch_tokens::resolve(proc, slots, &mut mutates, &mut |d| report(i, d));
+        if let Some(span_of) = anchor {
+            let root = span_of(i);
+            for slot in &mut slots[before..] {
+                slot.span = root;
+            }
+        }
+    }
 }
 
 /// Check omitted `fi` assertions in `procs[check_from..]`, using the full
@@ -153,10 +198,11 @@ fn check_body(
                 fi_span,
                 ..
             } => {
-                if d.is_none() {
-                    check_omitted_fi(
-                        c, t, f, *fi_span, pmap, structs, by_name, procs, writes, errors,
-                    );
+                if d.is_none()
+                    && let Some(d) =
+                        check_omitted_fi(c, t, f, *fi_span, pmap, structs, by_name, procs, writes)
+                {
+                    errors.push(d);
                 }
                 check_body(t, pmap, structs, by_name, procs, writes, errors);
                 check_body(f, pmap, structs, by_name, procs, writes, errors);
@@ -166,6 +212,7 @@ fn check_body(
                 check_body(r, pmap, structs, by_name, procs, writes, errors);
             }
             RawStmt::Core(_) | RawStmt::Call { .. } | RawStmt::ArrayAccess { .. } => {}
+            RawStmt::PendingWith(_) => unreachable!("with already resolved"),
         }
     }
 }
@@ -181,13 +228,12 @@ fn check_omitted_fi(
     by_name: &HashMap<&str, usize>,
     procs: &[RawProc],
     writes: &[ProcWrites],
-    errors: &mut Vec<Diagnostic>,
-) {
+) -> Option<Diagnostic> {
     let mut reads = Vec::new();
     let mut seen_reads = HashSet::new();
     collect_expr_reads(c, &mut reads, &mut seen_reads);
     if reads.is_empty() {
-        return;
+        return None;
     }
     let mut direct_t = HashSet::new();
     let mut callee_t = HashSet::new();
@@ -230,7 +276,7 @@ fn check_omitted_fi(
         }
     }
     if hits.is_empty() {
-        return;
+        return None;
     }
     let branch = match (modified_t, modified_f) {
         (true, true) if hits.len() == 1 => "both branches",
@@ -240,14 +286,14 @@ fn check_omitted_fi(
         (false, false) => unreachable!(),
     };
     let verb = if hits.len() == 1 { "is" } else { "are" };
-    errors.push(Diagnostic::new(
+    Some(Diagnostic::new(
         Code::IfConditionWrite,
         fi_span,
         format!(
             "omitted `fi` exit assertion cannot reuse condition: {} {verb} modified in {branch}; write an explicit `fi <expr>`",
             hits.join(", ")
         ),
-    ));
+    ))
 }
 
 fn collect_expr_reads(e: &Expr, out: &mut Vec<String>, seen: &mut HashSet<String>) {
@@ -277,6 +323,19 @@ fn collect_body_writes(
 ) {
     for s in body {
         match s {
+            RawStmt::PendingWith(w) => {
+                for body in [&w.block.setup, &w.block.body] {
+                    collect_body_writes(
+                        body,
+                        structs,
+                        by_name,
+                        procs,
+                        writes,
+                        direct,
+                        callee_globals,
+                    );
+                }
+            }
             RawStmt::Core(st) => {
                 collect_core_writes(st, by_name, writes, direct, callee_globals);
             }

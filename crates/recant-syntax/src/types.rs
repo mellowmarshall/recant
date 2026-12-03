@@ -142,6 +142,8 @@ impl ScalarType {
 pub(crate) enum ExprType {
     /// Compile-time literal or `const` value `v`, adaptable to any fitting type.
     Literal(u32),
+    /// Dynamic integer from literal operand(s), adaptable to matching integer types.
+    UntypedInt(Option<bool>),
     /// Known scalar type.
     Known(ScalarType),
     /// Result of a comparison or `!`: adapts to `bool` or untyped `word`.

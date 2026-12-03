@@ -239,6 +239,11 @@ pub fn map_mem_on(
     if sites == 0 || sites > MAX_SITES {
         return Err(MapError::Shape(format!("1..={MAX_SITES} sites")));
     }
+    if c.module()
+        .any_expr(|e| e.any_bin(|op| op.is_shift() || op.is_partial()))
+    {
+        return Err(MapError::Unsupported(Unsupported::Arithmetic));
+    }
     let total = shape(c, msize, recv, lanes, MAX_LANES / sites)?;
     if total > MAX_OPS {
         return Err(MapError::Shape(format!(

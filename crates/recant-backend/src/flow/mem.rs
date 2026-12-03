@@ -104,6 +104,7 @@ fn expr_bounds(e: &Expr) -> (u32, u32, u32) {
             };
             (rlo, rhi, sb)
         }
+        Expr::Bin(..) => (0, u32::MAX, u32::MAX),
     };
     let bits = s_bits & bit_mask(hi);
     let hi = hi.min(bits);

@@ -325,6 +325,9 @@ fn run(
     // the pass models no park flags: a module that parks is given back as
     // it is (#319), but by the pipeline's entry, which rewrites it while
     // the park-flag check finds no fault (`crate::pipeline`, #26)
+    if m.any_expr(recant_mir::ir::Expr::can_assert) {
+        return (m.clone(), Vec::new());
+    }
     let flagged = pipeline::has_flags(m);
     if recant_mir::wf::check(m).is_err() || flagged && !(parked && pipeline::parks_safe(m)) {
         return (m.clone(), Vec::new());

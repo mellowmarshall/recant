@@ -28,9 +28,11 @@
 //! program, keeping them for the prover; [`attrs`] does the same for a
 //! procedure's `#[deny(thermodynamic_loss)]`.
 
+mod arithmetic;
 mod arrays;
 pub mod ast;
 pub mod attrs;
+mod branch_tokens;
 mod callgraph;
 pub mod check;
 mod const_expr;

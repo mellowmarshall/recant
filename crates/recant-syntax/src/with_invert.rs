@@ -37,6 +37,7 @@ pub(crate) fn invert(body: &[RawStmt]) -> Vec<RawStmt> {
 
 fn invert_stmt(s: &RawStmt) -> RawStmt {
     match s {
+        RawStmt::PendingWith(_) => unreachable!("with already resolved"),
         RawStmt::Core(st) => RawStmt::Core(invert_core(st)),
         RawStmt::If {
             c,
@@ -64,6 +65,7 @@ fn invert_stmt(s: &RawStmt) -> RawStmt {
             r: invert(r),
             c: a.clone(),
             spec: None,
+            counted: None,
             span: *span,
         },
         RawStmt::Call {

@@ -132,10 +132,9 @@ fn near_misses_of_the_signed_forms_are_refused() {
     let (code, m) = refused("y ^= x <$ s <$ y");
     assert_eq!(code, Code::Syntax, "{m}");
     assert!(m.contains("found `<$`"), "{m}");
-    // the amount of `>>$` is a constant, as for `>>`
-    let (code, m) = refused("y ^= x >>$ s");
-    assert_eq!(code, Code::InvalidConst, "{m}");
-    assert!(m.contains("`s` is not a declared const"), "{m}");
+    let (code, m) = refused("y ^= x >>$ missing");
+    assert_eq!(code, Code::Undeclared, "{m}");
+    assert!(m.contains("missing"), "{m}");
     let (code, m) = refused("y ^= x >$= s");
     assert_eq!(code, Code::Syntax, "{m}");
     // an operand that mentions the updated word is refused as for `<`

@@ -1,0 +1,12 @@
+a b count quotient remainder signed_quotient signed_remainder left right arithmetic
+
+procedure main
+  quotient ^= a / b;
+  remainder ^= a % b;
+  signed_quotient ^= a /$ b;
+  signed_remainder ^= a %$ b;
+  left ^= a << count;
+  right ^= a >> count;
+  arithmetic ^= a >>$ count
+
+// run: [15, 4, 2, 0, 0, 0, 0, 0, 0, 0] -> [15, 4, 2, 3, 3, 3, 3, 60, 3, 3]

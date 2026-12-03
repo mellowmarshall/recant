@@ -129,6 +129,17 @@ fn expr(e: &Expr) -> String {
                 BinOp::Or => format!("core::ops::BitOr::bitor({a}, {b})"),
                 BinOp::Eq => format!("u32::from({a} == {b})"),
                 BinOp::Lt => format!("u32::from({a} < {b})"),
+                BinOp::Shl => format!("({a}).checked_shl({b}).unwrap_or(0)"),
+                BinOp::Shr => format!("({a}).checked_shr({b}).unwrap_or(0)"),
+                BinOp::Sar => format!("(({a} as i32) >> ({b}).min(31)) as u32"),
+                BinOp::Div => format!("({a}).checked_div({b}).ok_or(RecantStop::SAssert)?"),
+                BinOp::Rem => format!("({a}).checked_rem({b}).ok_or(RecantStop::SAssert)?"),
+                BinOp::SDiv => format!(
+                    "({a} as i32).checked_div({b} as i32).ok_or(RecantStop::SAssert)? as u32"
+                ),
+                BinOp::SRem => format!(
+                    "({a} as i32).checked_rem({b} as i32).ok_or(RecantStop::SAssert)? as u32"
+                ),
             }
         }
     }

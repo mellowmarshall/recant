@@ -277,6 +277,9 @@ fn build(r: &Rule, i: &Inst, kind: Kind) -> Result<Certificate, String> {
         Meaning::Mxor | Meaning::Guarded(_) | Meaning::Flag(_) => {
             return Err(format!("rule {}: a memory or flag rule", r.name));
         }
+        Meaning::AssertZero => {
+            return Err("word-rule proof does not model arithmetic assertions".into());
+        }
         Meaning::Exch => {
             // the address register: offset 1 above the base
             m.regs[at(1)] = Val::C(1);

@@ -111,6 +111,10 @@ pub(crate) fn raw_loops(body: &[RawStmt], env: &HashMap<String, String>) -> Vec<
 fn collect(body: &[RawStmt], env: &HashMap<String, String>, out: &mut Vec<Option<LoopSpec>>) {
     for s in body {
         match s {
+            RawStmt::PendingWith(w) => {
+                collect(&w.block.setup, env, out);
+                collect(&w.block.body, env, out);
+            }
             RawStmt::Core(_) | RawStmt::Call { .. } | RawStmt::ArrayAccess { .. } => {}
             RawStmt::If { t, f, .. } => {
                 collect(t, env, out);

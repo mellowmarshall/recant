@@ -2,7 +2,7 @@
 //! as core.bend's `eval` and `apply` (rules R-EXP, R-MUL, R-SHIFT, R-ROT).
 //! A word is true when it is not zero.
 
-use crate::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
+use crate::ir::{Expr, ShiftOp, UpdateOp, Value};
 
 /// 1 for true, 0 for false (core.bend `b2w`).
 fn b2w(b: bool) -> u32 {
@@ -26,16 +26,7 @@ pub fn eval(e: &Expr, read: &impl Fn(Value) -> Option<u32>) -> Option<u32> {
         Expr::Val(v) => read(*v)?,
         Expr::Bin(op, a, b) => {
             let (a, b) = (eval(a, read)?, eval(b, read)?);
-            match op {
-                BinOp::Add => a.wrapping_add(b),
-                BinOp::Sub => a.wrapping_sub(b),
-                BinOp::Xor => a ^ b,
-                BinOp::And => a & b,
-                BinOp::Or => a | b,
-                BinOp::Eq => b2w(a == b),
-                BinOp::Lt => b2w(a < b),
-                BinOp::Mul => a.wrapping_mul(b),
-            }
+            op.word(a, b)?
         }
         Expr::Not(a) => b2w(eval(a, read)? == 0),
         Expr::Shift(op, a, k) => shift(*op, eval(a, read)?, *k),

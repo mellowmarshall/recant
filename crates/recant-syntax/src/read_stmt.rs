@@ -384,6 +384,7 @@ impl Reader<'_> {
                     r,
                     c,
                     spec,
+                    counted: None,
                     span,
                 }
             }

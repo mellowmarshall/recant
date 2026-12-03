@@ -78,6 +78,13 @@ fn eval(e: &Expr, env: &[(&str, u32)]) -> u32 {
                 BinOp::Mul => x.wrapping_mul(y),
                 BinOp::Eq => u32::from(x == y),
                 BinOp::Lt => u32::from(x < y),
+                BinOp::Shl
+                | BinOp::Shr
+                | BinOp::Sar
+                | BinOp::Div
+                | BinOp::Rem
+                | BinOp::SDiv
+                | BinOp::SRem => op.word(x, y).expect("defined binop"),
             }
         }
     }

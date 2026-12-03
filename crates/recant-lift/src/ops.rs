@@ -145,6 +145,7 @@ pub fn word(op: BinOp, w: u32, a: &Arg, b: &Arg) -> Expr {
             BinOp::Or => (x | y) & m,
             BinOp::Eq => u32::from(x == y),
             BinOp::Lt => u32::from(x < y),
+            _ => op.word(x, y).expect("lift word operators are total") & m,
         };
         return lit(v);
     }
@@ -528,6 +529,7 @@ pub fn eval_with(e: &Expr, var: &impl Fn(&str) -> Option<u32>) -> Option<u32> {
                 BinOp::Or => a | b,
                 BinOp::Eq => u32::from(a == b),
                 BinOp::Lt => u32::from(a < b),
+                _ => op.word(a, b)?,
             }
         }
     })

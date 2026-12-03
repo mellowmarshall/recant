@@ -90,6 +90,8 @@ pub enum Op<R = Reg> {
     XorHi(R, u16),
     /// `d ^= !a`, with the temporary `w` (0 before and after).
     Not(R, R, R),
+    #[doc = "Assert a register is zero in both directions."]
+    AssertZero(R),
     /// Rotate `d` by the low 5 bits of `a`, with the temporary `c`
     /// (0 before and after): rules `rotlv`, `rotrv`.
     RotV {
@@ -135,14 +137,20 @@ impl<R: Copy> Op<R> {
             | Op::Mxor(..)
             | Op::Guarded { .. }
             | Op::XorHi(..)
-            | Op::Not(..) => vec![self],
+            | Op::Not(..)
+            | Op::AssertZero(..) => vec![self],
         }
     }
 
     /// The registers the operation names, in field order.
     pub fn regs(self) -> Vec<R> {
         match self {
-            Op::Neg(d) | Op::Addi(d, _) | Op::Xori(d, _) | Op::XorHi(d, _) | Op::Rot { d, .. } => {
+            Op::AssertZero(d)
+            | Op::Neg(d)
+            | Op::Addi(d, _)
+            | Op::Xori(d, _)
+            | Op::XorHi(d, _)
+            | Op::Rot { d, .. } => {
                 vec![d]
             }
             Op::Add(d, s)
@@ -187,7 +195,7 @@ impl<R: Copy> Op<R> {
     /// `a` and `b`; every other operation writes [`Op::dst`]).
     pub fn writes(self) -> Vec<R> {
         match self {
-            Op::Flag(FlagOp::OutCommit, ..) => Vec::new(),
+            Op::Flag(FlagOp::OutCommit, ..) | Op::AssertZero(_) => Vec::new(),
             Op::Swap(a, b) | Op::Cswap(a, b, _) => vec![a, b],
             _ => vec![self.dst()],
         }
@@ -206,6 +214,7 @@ impl<R: Copy> Op<R> {
             Op::Sub(d, s) => Op::Sub(f(d), f(s)),
             Op::Xor(d, s) => Op::Xor(f(d), f(s)),
             Op::Neg(d) => Op::Neg(f(d)),
+            Op::AssertZero(d) => Op::AssertZero(f(d)),
             Op::Addi(d, k) => Op::Addi(f(d), k),
             Op::Xori(d, k) => Op::Xori(f(d), k),
             Op::Andx(d, a, b) => Op::Andx(f(d), f(a), f(b)),
@@ -274,6 +283,7 @@ impl Op {
             Op::Guarded { k, .. } => ("mxor-guarded", k.into()),
             Op::Flag(op, ..) => (flag_rule(op), 0),
             Op::Not(..) => ("not", 0),
+            Op::AssertZero(_) => ("assert-zero", 0),
             Op::RotV { left: true, .. } => ("rotlv", 0),
             Op::RotV { .. } => ("rotrv", 0),
         };

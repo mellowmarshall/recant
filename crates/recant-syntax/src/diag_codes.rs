@@ -241,7 +241,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::WellFormed,
         26,
         "if-condition-write",
-        "an `if` that omits its `fi` exit assertion modifies a variable read by its entry condition, directly or through a called procedure, so the entry condition cannot serve as the exit assertion",
+        "an `if` that omits its `fi` exit assertion modifies a variable read by its entry condition, directly or through a called procedure, and its scope cannot save a branch token for the exit assertion",
         "R-IF",
     ),
     row(
@@ -265,7 +265,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::Secret,
         1,
         "secret-control",
-        "a secret word decides control flow: it is read, outside `declassify(...)`, by an `if` condition or `fi` exit assertion, a `from` entry assertion or `until` exit condition, or an `assert`",
+        "a secret word decides control flow: it is read, outside `declassify(...)`, by an `if` condition or `fi` exit assertion, a `from` entry assertion or `until` exit condition, an `assert`, or a division validity check",
         "L8",
     ),
     row(
@@ -281,7 +281,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::Secret,
         3,
         "secret-operation",
-        "a secret word meets an operation whose power depends on its value: `burn` of a secret word (the erasure's energy is its Hamming weight), or `rotl=`/`rotr=` by an amount that reads a secret (a shift amount is a constant, so always public)",
+        "a secret word meets an operation whose power depends on its value: `burn` of a secret word (the erasure's energy is its Hamming weight), or `rotl=`/`rotr=` by an amount that reads a secret (variable shifts lower branchlessly in PISA-T)",
         "L8",
     ),
     row(

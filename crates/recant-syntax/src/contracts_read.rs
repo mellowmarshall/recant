@@ -20,7 +20,6 @@ use crate::types::{ExprType, ScalarType};
 /// An operator node of an expression production.
 enum Op {
     Bin(BinOp),
-    Shift(ShiftOp),
     Derived(Derived),
     Not,
     Complement,
@@ -29,7 +28,6 @@ enum Op {
 fn op(n: &Cst) -> Option<Op> {
     let r = leaf(n).rule;
     (BinOp::from_rule(r).map(Op::Bin))
-        .or(ShiftOp::from_rule(r).map(Op::Shift))
         .or(Derived::from_rule(r).map(Op::Derived))
         .or((r == Rule::Not).then_some(Op::Not))
         .or((r == Rule::Complement).then_some(Op::Complement))
@@ -197,12 +195,28 @@ impl Reader<'_> {
                     let (r, r_ty, d) = self.term(rhs, side, errors)?;
                     depth = depth.max(d);
                     acc_ty = typecheck::check_bin(b, acc_ty, r_ty, op_span, errors);
-                    Term::Bin(b, Box::new(acc), Box::new(r))
-                }
-                Some(Op::Shift(s)) => {
-                    let k = self.shift_amount(rhs)?;
-                    acc_ty = typecheck::check_shift(s, false, acc_ty, k, op_span, errors);
-                    Term::Shift(s, Box::new(acc), k)
+                    match (b, r_ty) {
+                        (BinOp::Shl | BinOp::Shr, ExprType::Literal(k)) => {
+                            let op = if b == BinOp::Shl {
+                                ShiftOp::Left
+                            } else {
+                                ShiftOp::Right
+                            };
+                            Term::Shift(op, Box::new(acc), k)
+                        }
+                        (BinOp::Sar, ExprType::Literal(k)) => {
+                            depth = depth.saturating_add(2);
+                            signed::shift_right(
+                                acc,
+                                k,
+                                At {
+                                    op: self.span(o),
+                                    whole: op_span,
+                                },
+                            )
+                        }
+                        _ => Term::Bin(b, Box::new(acc), Box::new(r)),
+                    }
                 }
                 // a derived form: its core operators, as in a statement
                 Some(Op::Derived(d)) => {
@@ -218,18 +232,6 @@ impl Reader<'_> {
                             acc_ty =
                                 typecheck_cmp::check_derived_bin(b, acc_ty, r_ty, op_span, errors);
                             b.apply(acc, r, at)
-                        }
-                        Derived::ShiftRight => {
-                            let k = self.shift_amount(rhs)?;
-                            acc_ty = typecheck::check_shift(
-                                ShiftOp::Right,
-                                true,
-                                acc_ty,
-                                k,
-                                op_span,
-                                errors,
-                            );
-                            signed::shift_right(acc, k, at)
                         }
                     }
                 }

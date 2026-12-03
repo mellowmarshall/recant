@@ -64,7 +64,7 @@ fn possible_bits_known(e: &Expr, known: &[Option<u32>]) -> u32 {
                 u32::MAX
             }
         }
-        Expr::Bin(BinOp::Add | BinOp::Sub, ..) => u32::MAX,
+        Expr::Bin(..) => u32::MAX,
     }
 }
 
@@ -127,6 +127,7 @@ pub(super) fn expr_range(e: &Expr, known: &[Option<u32>]) -> (u32, u32) {
                 None => (0, u32::MAX),
             }
         }
+        Expr::Bin(..) => (0, u32::MAX),
     }
 }
 

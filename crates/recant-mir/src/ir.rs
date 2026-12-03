@@ -67,6 +67,20 @@ impl Expr {
         }
     }
 
+    #[doc = "Whether the expression contains a binary operation that matches the predicate."]
+    pub fn any_bin(&self, matches: impl Fn(BinOp) -> bool + Copy) -> bool {
+        match self {
+            Self::Bin(op, a, b) => matches(*op) || a.any_bin(matches) || b.any_bin(matches),
+            Self::Not(a) | Self::Shift(_, a, _) => a.any_bin(matches),
+            Self::Lit(_) | Self::Val(_) => false,
+        }
+    }
+
+    #[doc = "Whether evaluation can stop with an arithmetic assertion."]
+    pub fn can_assert(&self) -> bool {
+        self.any_bin(BinOp::is_partial)
+    }
+
     /// Does the expression read `v`?
     pub fn reads(&self, v: Value) -> bool {
         let mut found = false;
@@ -278,5 +292,32 @@ impl Module {
             .flat_map(|p| &p.blocks)
             .flat_map(|b| &b.body)
             .any(|i| matches!(i, Instr::Flag { op, .. } if op.is_io()))
+    }
+}
+
+impl Module {
+    #[doc = "Count the word slots that hold synthesized branch tokens."]
+    pub fn branch_token_words(&self) -> usize {
+        self.vars
+            .iter()
+            .filter(|name| name.starts_with("$branch"))
+            .count()
+    }
+
+    #[doc = "Whether any instruction or branch expression matches the predicate."]
+    pub fn any_expr(&self, matches: impl Fn(&Expr) -> bool) -> bool {
+        self.procs
+            .iter()
+            .chain([&self.main])
+            .flat_map(|p| &p.blocks)
+            .any(|b| {
+                [&b.head, &b.tail]
+                    .into_iter()
+                    .any(|l| matches!(l, Link::Fork(f) if matches(&f.cond)))
+                    || b.body.iter().any(|i| match i {
+                        Instr::Update { e, .. } | Instr::Mem { addr: e, .. } => matches(e),
+                        _ => false,
+                    })
+            })
     }
 }

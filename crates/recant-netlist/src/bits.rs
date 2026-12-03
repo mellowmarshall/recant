@@ -113,7 +113,16 @@ impl Expand<'_> {
                     BinOp::Xor => each(g, Graph::xor),
                     BinOp::And => each(g, Graph::and),
                     BinOp::Or => each(g, Graph::or),
-                    BinOp::Eq | BinOp::Lt | BinOp::Mul => {
+                    BinOp::Eq
+                    | BinOp::Lt
+                    | BinOp::Mul
+                    | BinOp::Shl
+                    | BinOp::Shr
+                    | BinOp::Sar
+                    | BinOp::Div
+                    | BinOp::Rem
+                    | BinOp::SDiv
+                    | BinOp::SRem => {
                         return Err(format!("operator {op:?} is not expanded"));
                     }
                 }

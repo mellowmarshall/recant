@@ -44,7 +44,7 @@ use recant_mir::ir::{Instr, Module};
 use recant_mir::{park, wf};
 
 /// What the passes did.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Report {
     /// The e-graph pass, per update.
     pub updates: Vec<Saturated>,
@@ -83,6 +83,9 @@ fn both(
     zero: &[u32],
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Report) {
+    if m.any_expr(recant_mir::ir::Expr::can_assert) {
+        return (m.clone(), Report::default());
+    }
     let (a, updates) = updates::optimize_parked(m, accept);
     let (b, regions) = pass::optimize_parked(&a, zero, &mut |before, c| accept(before, &c.module));
     let (c, folds) = fold::optimize_parked(&b, accept);

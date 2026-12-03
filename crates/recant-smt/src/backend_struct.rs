@@ -633,6 +633,9 @@ impl<'a> Check<'a> {
             Meaning::Mxor | Meaning::Guarded(_) | Meaning::Flag(_) => {
                 return self.mem_inst(r, i, &n, st, pc + want.len() as u32);
             }
+            Meaning::AssertZero => {
+                return Err("structural proof does not model arithmetic assertions".into());
+            }
             Meaning::Exch => {
                 let (frame, msize) = (self.p.layout.frame(), self.p.layout.msize());
                 let a = match st.regs[n[1]] {

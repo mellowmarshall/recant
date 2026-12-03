@@ -78,6 +78,7 @@ pub(crate) struct Arg {
 /// parameterized-procedure specialization.
 #[derive(Clone, Debug)]
 pub(crate) enum RawStmt {
+    PendingWith(Box<crate::read_with::PendingWith>),
     /// A core statement with no nested bodies or call arguments.
     Core(Stmt),
     /// `if c then t [else f] fi [d]` (`d == None` reuses `c` when unmodified)
@@ -97,6 +98,7 @@ pub(crate) enum RawStmt {
         r: Vec<RawStmt>,
         c: Expr,
         spec: Option<Box<LoopSpec>>,
+        counted: Option<(Name, u32, u32)>,
         span: Span,
     },
     /// `call p(...)` or `uncall p(...)` (empty `args` for 0-arg calls).
@@ -214,6 +216,7 @@ pub(crate) fn check_imported(
 
 fn body_has_args(body: &[RawStmt]) -> bool {
     body.iter().any(|s| match s {
+        RawStmt::PendingWith(_) => unreachable!("with already resolved"),
         RawStmt::Core(_) | RawStmt::ArrayAccess { .. } => false,
         RawStmt::Call { args, .. } => !args.is_empty(),
         RawStmt::If { t, f, .. } => body_has_args(t) || body_has_args(f),
@@ -223,6 +226,7 @@ fn body_has_args(body: &[RawStmt]) -> bool {
 
 fn body_has_arrays(body: &[RawStmt]) -> bool {
     body.iter().any(|s| match s {
+        RawStmt::PendingWith(_) => unreachable!("with already resolved"),
         RawStmt::ArrayAccess { .. } => true,
         RawStmt::Core(_) | RawStmt::Call { .. } => false,
         RawStmt::If { t, f, .. } => body_has_arrays(t) || body_has_arrays(f),
@@ -338,6 +342,7 @@ impl<'a> ProcTable<'a> {
     fn check_calls(&self, caller: usize, body: &[RawStmt], errors: &mut Vec<Diagnostic>) {
         for s in body {
             match s {
+                RawStmt::PendingWith(_) => unreachable!("with already resolved"),
                 RawStmt::Core(_) | RawStmt::ArrayAccess { .. } => {}
                 RawStmt::If { t, f, .. } => {
                     self.check_calls(caller, t, errors);

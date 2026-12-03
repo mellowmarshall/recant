@@ -29,7 +29,6 @@ use crate::structs::{ConstWord, StructLayout};
 use crate::typecheck;
 use crate::typecheck_cmp;
 use crate::types::ExprType;
-use crate::with_uncompute::WithBlock;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
@@ -55,14 +54,11 @@ pub(crate) struct Reader<'a> {
     pub(crate) has_arrays: Cell<bool>,
     /// The contracts read, which the program erases ([`crate::contracts`]).
     pub(crate) contracts: RefCell<Found>,
-    /// The `with`s of the procedure being read ([`crate::with_uncompute`]).
-    pub(crate) withs: RefCell<Vec<WithBlock>>,
 }
 
 /// An operator node of an expression production.
 enum Operator {
     Bin(BinOp),
-    Shift(ShiftOp),
     Derived(Derived),
     Not,
     Complement,
@@ -80,7 +76,6 @@ fn operator(n: &Cst) -> Option<Operator> {
     let r = leaf(n).rule;
     BinOp::from_rule(r)
         .map(Operator::Bin)
-        .or(ShiftOp::from_rule(r).map(Operator::Shift))
         .or(Derived::from_rule(r).map(Operator::Derived))
         .or((r == Rule::Not).then_some(Operator::Not))
         .or((r == Rule::Complement).then_some(Operator::Complement))
@@ -98,7 +93,6 @@ impl<'a> Reader<'a> {
             locals: RefCell::default(),
             has_arrays: Cell::new(false),
             contracts: RefCell::default(),
-            withs: RefCell::default(),
         }
     }
 
@@ -203,15 +197,23 @@ impl<'a> Reader<'a> {
     pub(crate) fn finish_program(
         &self,
         mut vars: Vec<Name>,
-        slots: Vec<Name>,
+        mut slots: Vec<Name>,
         layout: ArrayLayout,
         struct_layout: StructLayout,
         suppressed: HashSet<String>,
-        raw_procs: Vec<RawProc>,
+        mut raw_procs: Vec<RawProc>,
         imported_count: usize,
         span: Span,
         mut errors: Vec<Diagnostic>,
     ) -> Result<Program, Vec<Diagnostic>> {
+        crate::if_exit::resolve_withs(
+            &mut raw_procs,
+            imported_count,
+            &struct_layout,
+            &mut slots,
+            None,
+            &mut |_, d| errors.push(d),
+        );
         crate::if_exit::check_from(&raw_procs, imported_count, &struct_layout, &mut errors);
         let slot_names: HashSet<&str> = slots.iter().map(|s| s.text.as_str()).collect();
         crate::with_uncompute::check_from(
@@ -253,12 +255,6 @@ impl<'a> Reader<'a> {
             contracts_template::build(&mut found.list, &x);
         }
         Ok(Program { vars, procs, span })
-    }
-
-    /// The amount of a shift: its `const word`'s value.
-    pub(crate) fn shift_amount(&self, n: &Cst) -> Result<u32, Diagnostic> {
-        let cw = self.const_word(n)?;
-        Ok(self.locals.borrow_mut().const_word(&cw).unwrap_or(0))
     }
 
     /// An expression production, its static type, and the first secret word
@@ -354,26 +350,34 @@ impl<'a> Reader<'a> {
                     let (r, r_ty, d, t) = self.expr_depth(rhs)?;
                     depth = depth.max(d);
                     taint = taint.or(t);
-                    acc_ty = typecheck::check_bin(
-                        b,
-                        acc_ty,
-                        r_ty,
-                        span,
-                        &mut self.locals.borrow_mut().errors,
-                    );
-                    ExprKind::Bin(b, Box::new(acc), Box::new(r))
-                }
-                Some(Operator::Shift(s)) => {
-                    let k = self.shift_amount(rhs)?;
-                    acc_ty = typecheck::check_shift(
-                        s,
-                        false,
-                        acc_ty,
-                        k,
-                        span,
-                        &mut self.locals.borrow_mut().errors,
-                    );
-                    ExprKind::Shift(s, Box::new(acc), k)
+                    let mut locals = self.locals.borrow_mut();
+                    if b.is_partial() {
+                        locals.secret_control(&taint, "the validity check of this division");
+                    }
+                    acc_ty = typecheck::check_bin(b, acc_ty, r_ty, span, &mut locals.errors);
+                    match (b, r_ty) {
+                        (BinOp::Shl | BinOp::Shr, ExprType::Literal(k)) => {
+                            let op = if b == BinOp::Shl {
+                                ShiftOp::Left
+                            } else {
+                                ShiftOp::Right
+                            };
+                            ExprKind::Shift(op, Box::new(acc), k)
+                        }
+                        (BinOp::Sar, ExprType::Literal(k)) => {
+                            depth = depth.saturating_add(2);
+                            signed::shift_right(
+                                acc,
+                                k,
+                                At {
+                                    op: self.span(op),
+                                    whole: span,
+                                },
+                            )
+                            .kind
+                        }
+                        _ => ExprKind::Bin(b, Box::new(acc), Box::new(r)),
+                    }
                 }
                 // a derived form: its core operators (crate::derived_ops)
                 Some(Operator::Derived(d)) => {
@@ -395,18 +399,6 @@ impl<'a> Reader<'a> {
                                 &mut self.locals.borrow_mut().errors,
                             );
                             b.apply(acc, r, at).kind
-                        }
-                        Derived::ShiftRight => {
-                            let k = self.shift_amount(rhs)?;
-                            acc_ty = typecheck::check_shift(
-                                ShiftOp::Right,
-                                true,
-                                acc_ty,
-                                k,
-                                span,
-                                &mut self.locals.borrow_mut().errors,
-                            );
-                            signed::shift_right(acc, k, at).kind
                         }
                     }
                 }

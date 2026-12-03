@@ -110,9 +110,6 @@ procedure compute(x, y)
                               base: (identifier))
                             right: (number))
                           right: (number))
-                        right: (const_word
-                          (number)))
-                      right: (const_word
-                        (number)))
-                    right: (const_word
-                      (number))))))))))))
+                        right: (number))
+                      right: (number))
+                    right: (number)))))))))))

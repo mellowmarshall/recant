@@ -179,9 +179,11 @@ impl DeliveredTank {
         let (a, b) = (lt * ct * lp * cl, lt * ct + lt * cl + lp * cl);
         let d = (b * b - 4.0 * a).sqrt();
         // the lower root (b − d)/(2a), in the form without cancellation
-        let lossless: Vec<f64> = std::iter::once(2.0 / (b + d))
-            .chain((a > 0.0).then(|| (b + d) / (2.0 * a)))
-            .collect();
+        let lossless = [
+            2.0 / (b + d),
+            if a > 0.0 { (b + d) / (2.0 * a) } else { 0.0 },
+        ];
+        let count = if a > 0.0 { 2 } else { 1 };
         let w0 = 2.0 * PI * self.unshifted_hz();
         let rt = w0 * lt / q_tank;
         let coefficients = |k: f64| {
@@ -194,11 +196,11 @@ impl DeliveredTank {
                 lp * cl * lt * ct,
             ]
         };
-        let poles = lossless
-            .iter()
-            .map(|&x| continue_pole(&coefficients, x.sqrt()))
-            .collect::<Result<Vec<_>, _>>()?;
-        if let [Some(p), Some(q)] = poles[..]
+        let mut poles = [None; 2];
+        for k in 0..count {
+            poles[k] = continue_pole(&coefficients, lossless[k].sqrt())?;
+        }
+        if let [Some(p), Some(q)] = poles
             && (p.0 - q.0).hypot(p.1 - q.1) <= 1e-6 * p.0.hypot(p.1)
         {
             return Err(ModeError::Merged);
@@ -224,7 +226,7 @@ impl DeliveredTank {
         };
         Ok(Modes {
             in_phase: mode(0),
-            antiphase: (lossless.len() > 1).then(|| mode(1)).flatten(),
+            antiphase: (count > 1).then(|| mode(1)).flatten(),
         })
     }
 }
@@ -251,7 +253,11 @@ fn continue_pole(
     for i in 1..=steps {
         let c = coefficients(f64::from(i) / f64::from(steps));
         for _ in 0..8 {
-            z = newton(&c, z);
+            let next = newton(&c, z);
+            if next == z {
+                break;
+            }
+            z = next;
         }
         if !(z.0.is_finite() && z.1.is_finite()) {
             return Err(ModeError::NoConvergence);

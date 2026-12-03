@@ -4,11 +4,12 @@
 //! apart from the lifter's (`recant_lift::fixed_walk` reads each line as
 //! it runs it).
 
-/// An operand as written: a local `%x`, `null`, `undef` (a `select`
-/// arm, #1025), or a literal.
+/// An operand as written: a local `%x`, a global `@g`, `null`, `undef`
+/// (a `select` arm, #1025), or a literal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Opnd {
     Local(String),
+    Global(String),
     Null,
     Undef,
     Lit(i128),
@@ -67,6 +68,9 @@ pub(crate) fn opnd(t: &str) -> Result<Opnd, String> {
     let t = t.trim().trim_end_matches(',');
     if let Some(n) = t.strip_prefix('%') {
         return Ok(Opnd::Local(n.to_string()));
+    }
+    if let Some(g) = t.strip_prefix('@') {
+        return Ok(Opnd::Global(g.to_string()));
     }
     match t {
         "null" => Ok(Opnd::Null),
@@ -261,9 +265,10 @@ pub(crate) fn parse(t: &str) -> Result<Ins, String> {
         "call" | "tail" => {
             let at = r
                 .iter()
-                .position(|x| *x == "noundef")
+                .position(|x| x.starts_with('@'))
+                .filter(|&i| i >= 2)
                 .ok_or_else(|| format!("`{rhs}`"))?;
-            let w = ty(r.get(at + 1).ok_or_else(|| format!("`{rhs}`"))?)?;
+            let w = ty(r[at - 1])?;
             let op = Op {
                 code: "call".into(),
                 flags: Vec::new(),

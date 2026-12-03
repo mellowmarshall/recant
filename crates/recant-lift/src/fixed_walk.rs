@@ -32,9 +32,12 @@ pub(crate) type Fail = (usize, String);
 
 /// The walk of one function.
 pub(crate) struct Walk<'a> {
+    ir: &'a str,
     bs: &'a [Blk],
     ipdom: Vec<Option<usize>>,
     pub(crate) arrays: Vec<Array>,
+    /// Constant global tables loaded by name and byte initializer.
+    pub(crate) tables: Vec<(String, Vec<u8>)>,
     /// The text written.
     pub(crate) out: Out,
     pub(crate) runs: HashMap<String, usize>,
@@ -46,21 +49,39 @@ pub(crate) struct Walk<'a> {
 
 impl<'a> Walk<'a> {
     pub(crate) fn new(
+        ir: &'a str,
         bs: &'a [Blk],
         ipdom: Vec<Option<usize>>,
         arrays: Vec<Array>,
         out: Out,
     ) -> Self {
         Walk {
+            ir,
             bs,
             ipdom,
             arrays,
+            tables: Vec::new(),
             out,
             runs: HashMap::new(),
             labels: HashMap::new(),
             visits: 0,
             arms: 0,
         }
+    }
+
+    /// Resolve a pointer operand (`%local`, `null`, or constant global `@g`).
+    pub(crate) fn ptr_operand(&mut self, o: &str, env: &Env) -> Result<Val, String> {
+        let tok = o.trim().trim_end_matches(',');
+        if let Some(g) = tok.strip_prefix('@') {
+            if let Some(idx) = self.tables.iter().position(|(n, _)| n == g) {
+                return Ok(Val::Table(idx, 0));
+            }
+            let bs = crate::table::bytes(self.ir, g)?;
+            u32::try_from(bs.len()).map_err(|_| format!("a global `@{g}` of 2^32 bytes"))?;
+            self.tables.push((g.to_string(), bs));
+            return Ok(Val::Table(self.tables.len() - 1, 0));
+        }
+        operand(tok, None, env)
     }
 
     /// Walk from the entry with the integer parameters `ints`.
@@ -239,6 +260,41 @@ impl<'a> Walk<'a> {
         Ok((j, arms))
     }
 
+    /// Pick the incoming value of phi `t` from block `from`.
+    fn phi_edge(
+        &mut self,
+        t: &str,
+        from: usize,
+        env: &Env,
+        n: usize,
+    ) -> Result<(Val, String), Fail> {
+        let (_, rhs) = t.split_once(" = phi ").ok_or((n, "a phi".to_string()))?;
+        let (ty, edges) = rhs.split_once(' ').ok_or((n, "a phi".to_string()))?;
+        let w = if ty == "ptr" {
+            None
+        } else {
+            Some(width(ty).ok_or((n, format!("a phi of `{ty}`")))?)
+        };
+        let label = self.bs[from].0.clone();
+        for e in edges.split("],") {
+            let e = e
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim();
+            if let Some((v, l)) = e.split_once(", %")
+                && l.trim() == label
+            {
+                let got = match w {
+                    None => self.ptr_operand(v, env),
+                    Some(_) => operand(v, w, env),
+                };
+                return Ok((got.map_err(|e| (n, e))?, ty.to_string()));
+            }
+        }
+        Err((n, format!("a phi with no edge from `%{label}`")))
+    }
+
     /// The state in block `at` after its phis, from `from`.
     fn phis(&mut self, st: State, at: usize, from: From) -> Result<State, Fail> {
         let phis: Vec<(usize, String)> = self.bs[at]
@@ -247,36 +303,13 @@ impl<'a> Walk<'a> {
             .filter(|(_, t)| t.contains(" = phi "))
             .cloned()
             .collect();
-        let edge = |t: &str, from: usize, env: &Env, n: usize| -> Result<(Val, String), Fail> {
-            let (_, rhs) = t.split_once(" = phi ").ok_or((n, "a phi".to_string()))?;
-            let (ty, edges) = rhs.split_once(' ').ok_or((n, "a phi".to_string()))?;
-            let w = if ty == "ptr" {
-                None
-            } else {
-                Some(width(ty).ok_or((n, format!("a phi of `{ty}`")))?)
-            };
-            let label = &self.bs[from].0;
-            for e in edges.split("],") {
-                let e = e
-                    .trim()
-                    .trim_start_matches('[')
-                    .trim_end_matches(']')
-                    .trim();
-                if let Some((v, l)) = e.split_once(", %")
-                    && l.trim() == label
-                {
-                    return Ok((operand(v, w, env).map_err(|e| (n, e))?, ty.to_string()));
-                }
-            }
-            Err((n, format!("a phi with no edge from `%{label}`")))
-        };
         match from {
             From::Entry if !phis.is_empty() => Err((phis[0].0, "a phi in the entry block".into())),
             From::Entry => Ok(st),
             From::Edge(p) => {
                 let mut vals = Vec::new();
                 for (n, t) in &phis {
-                    vals.push((def(t), edge(t, p, &st.env, *n)?.0));
+                    vals.push((def(t), self.phi_edge(t, p, &st.env, *n)?.0));
                 }
                 let mut st = st;
                 st.env.extend(vals);
@@ -286,8 +319,10 @@ impl<'a> Walk<'a> {
                 let (a, b) = (&arms[0], &arms[1]);
                 let mut st = a.2.clone();
                 for (n, t) in &phis {
-                    let ((x, ty), (y, _)) =
-                        (edge(t, a.0, &a.2.env, *n)?, edge(t, b.0, &b.2.env, *n)?);
+                    let ((x, ty), (y, _)) = (
+                        self.phi_edge(t, a.0, &a.2.env, *n)?,
+                        self.phi_edge(t, b.0, &b.2.env, *n)?,
+                    );
                     let v = def(t);
                     if x == y {
                         st.env.insert(v, x);

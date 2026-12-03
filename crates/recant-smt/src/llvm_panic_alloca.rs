@@ -47,11 +47,25 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
     }
     let params = header_params(clean[0])?;
     let phi_targets = phi_block_refs(&clean);
-    let summary = summarize_blocks(&clean, &blocks)?;
     let slots = entry_slots(&clean, &blocks[0]);
     if slots.is_empty() {
         return None;
     }
+
+    let debug_slots: BTreeMap<usize, &str> = blocks
+        .iter()
+        .skip(1)
+        .flat_map(|block| &block.lines)
+        .filter_map(|&line| {
+            let text = clean[line];
+            let decl = text.strip_prefix("    #dbg_declare(ptr ")?;
+            let (value, _) = decl.split_once(',')?;
+            let name = value.strip_prefix('%')?.trim_matches('"');
+            (slots.iter().any(|slot| slot.name == name) && is_debug_record(text, target))
+                .then_some((line, name))
+        })
+        .collect();
+    let summary = summarize_blocks(&clean, &blocks, &debug_slots)?;
 
     let mut active: BTreeSet<usize> = (1..blocks.len())
         .filter(|&bi| {
@@ -146,6 +160,11 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
     for l in drop_entry_stores.into_iter().chain(drop_entry_debugs) {
         out[l].clear();
     }
+    for (line, name) in debug_slots {
+        if final_slots.contains_key(name) {
+            out[line].clear();
+        }
+    }
     for (&bi, (call_l, unreach_l, rw)) in &rewrites {
         for &l in &blocks[bi].lines {
             if l == *call_l {
@@ -230,13 +249,17 @@ struct BlkSummary {
     uses: BTreeSet<String>,
 }
 
-fn summarize_blocks(clean: &[&str], blocks: &[Blk]) -> Option<Vec<BlkSummary>> {
+fn summarize_blocks(
+    clean: &[&str],
+    blocks: &[Blk],
+    debug_slots: &BTreeMap<usize, &str>,
+) -> Option<Vec<BlkSummary>> {
     let mut out = Vec::with_capacity(blocks.len());
     for b in blocks {
         let (mut defs, mut uses) = (BTreeSet::new(), BTreeSet::new());
         for &l in &b.lines {
             let t = clean[l].trim();
-            if t.is_empty() {
+            if t.is_empty() || debug_slots.contains_key(&l) {
                 continue;
             }
             if let Some((d, rhs)) = crate::llvm_tail::assigned(t) {

@@ -183,6 +183,7 @@ pub(crate) fn expand_with(f: &Func, wide: bool, sliced: bool) -> Result<Func, St
             )));
         }
     }
+    let word_counts = word_shift_counts(f);
     let (mut blocks, mut groups) = (Vec::new(), Vec::new());
     for b in &f.blocks {
         let mut phis = Vec::with_capacity(b.phis.len());
@@ -203,7 +204,18 @@ pub(crate) fn expand_with(f: &Func, wide: bool, sliced: bool) -> Result<Func, St
                 continue;
             }
             let byte = matches!(&i.kind, Kind::Cast { op, from: 8, .. } if op == "zext");
-            let group = (wide || !byte)
+            let word_shift = match &i.kind {
+                Kind::Cast { op, from: 32, .. } if op == "zext" && i.width == 64 => {
+                    i.name.as_deref().is_some_and(|n| word_counts.contains(n))
+                }
+                Kind::Bin {
+                    op,
+                    b: Arg::Local(n),
+                    ..
+                } if op == "shl" && i.width == 64 => word_counts.contains(n.as_str()),
+                _ => true,
+            };
+            let group = (word_shift && (wide || !byte))
                 .then(|| crate::llvm_two64_groups::group(i))
                 .flatten();
             let words = group.ok_or_else(|| {
@@ -253,6 +265,34 @@ pub(crate) fn expand_with(f: &Func, wide: bool, sliced: bool) -> Result<Func, St
     };
     defined_once(&g).map_err(refuse)?;
     Ok(g)
+}
+
+fn word_shift_counts(f: &Func) -> BTreeSet<&str> {
+    let insts = f.blocks.iter().flat_map(|block| &block.insts);
+    let used: BTreeSet<_> = insts
+        .clone()
+        .filter_map(|i| match &i.kind {
+            Kind::Bin {
+                op,
+                b: Arg::Local(n),
+                ..
+            } if i.width == 64 && op == "shl" => Some(n.as_str()),
+            _ => None,
+        })
+        .collect();
+    insts
+        .filter_map(|i| match &i.kind {
+            Kind::Cast {
+                op,
+                from: 32,
+                flags,
+                ..
+            } if i.width == 64 && op == "zext" && flags.iter().any(|f| f == "nneg") => {
+                i.name.as_deref().filter(|n| used.contains(n))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Every name of `f` defined once, and every value read defined.

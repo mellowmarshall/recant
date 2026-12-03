@@ -119,6 +119,9 @@ mod pid_fft;
 mod pid_step;
 mod pure_fold;
 mod pure_fold_bitwise;
+mod quant;
+#[path = "../support/quant_ir.rs"]
+mod quant_ir;
 mod refused;
 mod shifts;
 mod slices;

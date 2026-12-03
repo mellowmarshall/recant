@@ -44,7 +44,7 @@ use std::collections::BTreeSet;
 
 /// What the refusals of the form say it is (shared by `recant-smt`'s independent
 /// `llvm_two64` reader as the single authoritative diagnostic text).
-pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `or`, `shl` by 1 to 31, `lshr` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
+pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `zext nneg i32` used as a `shl` count, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `or`, `shl` by 1 to 31 or by a `zext nneg i32` count, `lshr` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.
@@ -142,6 +142,30 @@ fn ty(s: &str) -> Option<&str> {
     s.split_whitespace().find(|t| !FLAGS.contains(t))
 }
 
+pub(crate) fn word_shift_counts(lines: &[(usize, String)]) -> BTreeSet<String> {
+    let mut extends = BTreeSet::new();
+    let mut counts = BTreeSet::new();
+    for (_, line) in lines {
+        let Some((name, rhs)) = crate::line::text(line)
+            .ok()
+            .and_then(|text| crate::line::assignment(text.trim()))
+        else {
+            continue;
+        };
+        if rhs.starts_with("zext nneg i32 ") && rhs.ends_with(" to i64") {
+            extends.insert(name);
+        } else if let Some(rest) = rhs.strip_prefix("shl ")
+            && ty(rest) == Some("i64")
+            && let [_, count] = parts(rest)[..]
+            && let Some(n) = count.strip_prefix('%')
+        {
+            counts.insert(n.trim_matches('"').to_string());
+        }
+    }
+    extends.retain(|n| counts.contains(n));
+    extends
+}
+
 impl Reader {
     /// A parameter of type `i64` as its two words, or `None` for any other
     /// type.
@@ -216,6 +240,9 @@ impl Reader {
                     ("and", _) => g::and(name, &a, &c),
                     ("or", _) => g::or(name, &a, &c),
                     ("shl", Wide::Const(k @ 1..=31)) => g::shl(name, &a, *k as u32),
+                    ("shl", Wide::Local(n)) if self.word_shift_counts.contains(n) => {
+                        g::shl_by_word(name, &a, c.lo())
+                    }
                     ("lshr", Wide::Const(k @ 1..=31)) => g::lshr(name, &a, *k as u32),
                     ("ashr", Wide::Const(k @ 1..=31)) => g::ashr(name, &a, *k as u32),
                     ("ashr", Wide::Const(63)) => crate::two64_div::sign(name, &a),
@@ -236,6 +263,12 @@ impl Reader {
                     ("zext", Some("i16"), "i64") => g::zext(name, narrow(from, 16)?, 16),
                     ("zext", Some("i8"), "i64") if self.wide128 => {
                         g::zext(name, narrow(from, 8)?, 8)
+                    }
+                    ("zext", Some("i32"), "i64") if self.word_shift_counts.contains(name) => {
+                        let mut word = g::G::new(name);
+                        word.push("lo", 32, 32, Op::Freeze(narrow(from, 32)?));
+                        word.push("hi", 32, 32, Op::Freeze(Operand::Const(0)));
+                        word.done()
                     }
                     ("zext", _, "i64") => return Err(refuse(op)),
                     ("sext", Some("i16"), "i64") => g::sext16(name, narrow(from, 16)?),

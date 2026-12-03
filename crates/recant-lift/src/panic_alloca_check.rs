@@ -52,7 +52,7 @@ pub(crate) fn verify_panic_block(
         }
         let t = cleaned[l];
         if t.trim().starts_with("#dbg_") {
-            if !crate::panic_alloca::is_valid_debug(t, target) {
+            if !is_valid_debug(t, target) {
                 return None;
             }
             continue;
@@ -377,4 +377,47 @@ fn verify_and_rewrite_call(
     new_toks.push(toks[grp_i].clone());
     let suffix = &raw[cleaned.len()..];
     Some(format!("{}{suffix}", printed("  ", &new_toks, false)))
+}
+
+pub(crate) fn slot_debugs(
+    cleaned: &[&str],
+    blocks: &[RawBlock],
+    entry_allocas: &[Alloca],
+    target: Target,
+) -> HashMap<usize, String> {
+    blocks
+        .iter()
+        .skip(1)
+        .flat_map(|block| &block.lines)
+        .filter_map(|&line| {
+            let text = cleaned[line];
+            if !text.starts_with("    #dbg_declare(ptr ") || !is_valid_debug(text, target) {
+                return None;
+            }
+            let names = crate::line::names(text).ok()?;
+            let [('%', name)] = names.as_slice() else {
+                return None;
+            };
+            entry_allocas
+                .iter()
+                .any(|slot| slot.name == *name)
+                .then(|| (line, name.clone()))
+        })
+        .collect()
+}
+
+/// Check if a line is a valid `#dbg_value`/`#dbg_declare` record.
+pub(crate) fn is_valid_debug(cleaned: &str, target: Target) -> bool {
+    let Ok((true, toks)) = lex(cleaned) else {
+        return false;
+    };
+    if cleaned != printed("    ", &toks, false) {
+        return false;
+    }
+    let mut c = Cur {
+        t: &toks,
+        i: 0,
+        target,
+    };
+    crate::gate_flow::debug(&mut c) && c.end()
 }

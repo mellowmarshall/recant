@@ -15,9 +15,10 @@ use crate::llvm_lex::Token;
 use crate::llvm_target::Target;
 
 /// The module productions.
-pub(crate) const MODULE: [Production; 5] = [
+pub(crate) const MODULE: [Production; 6] = [
     ("global", false, global),
     ("panic_location", false, panic_location),
+    ("panic_vtable", false, panic_vtable),
     ("declare", false, crate::llvm_gate_decl::declare),
     ("attributes", false, crate::llvm_gate_decl::attributes),
     ("datalayout", false, datalayout),
@@ -101,6 +102,23 @@ fn panic_location(t: &[&str], _target: Target) -> bool {
         let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
         (ty_len == val_len && string_bytes(inner) == Some(ty_len)).then_some(())?;
         one(lit(t, "} > , align")?, pow2)
+    };
+    whole(read())
+}
+
+fn panic_vtable(t: &[&str], target: Target) -> bool {
+    let read = || {
+        (target == Target::Riscv32).then_some(())?;
+        let t = one(t, |s| s.strip_prefix("@vtable.").is_some_and(nat))?;
+        let t = crate::llvm_gate::opt(lit(t, "= private")?, "unnamed_addr");
+        let t = lit(t, "constant < { [ 12 x i8 ] , ptr } > < { [ 12 x i8 ] c")?;
+        let (raw, t) = t.split_first()?;
+        let bytes = raw.strip_prefix('"')?.strip_suffix('"')?;
+        (string_bytes(bytes) == Some(12)).then_some(())?;
+        lit(
+            one(lit(t, ", ptr")?, crate::llvm_gate::global)?,
+            "} > , align 4",
+        )
     };
     whole(read())
 }
@@ -213,6 +231,19 @@ pub(crate) fn check(
                         &fwhat,
                         &mut global_lines,
                     )?;
+                }
+                Ok(("panic_vtable", toks)) => {
+                    let method = toks
+                        .iter()
+                        .rev()
+                        .find_map(|t| t.0.strip_prefix('@'))
+                        .unwrap_or_default();
+                    if !crate::llvm_ir::defines(ir).iter().any(|s| s == method) {
+                        return Err(format!(
+                            "line {}: {what}: vtable method @{method} has no definition in the module",
+                            k + 1
+                        ));
+                    }
                 }
                 Ok(("global", _)) => {}
                 Ok((p, _)) => return Err(format!("line {}: {what}: unexpected `{p}`", k + 1)),

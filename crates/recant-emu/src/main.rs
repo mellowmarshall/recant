@@ -157,6 +157,10 @@ fn main_inner(o: &Opts) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["--version"] {
+        println!("recant-emu {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     let o = match parse(&args) {
         Ok(o) => o,
         Err(e) if e.is_empty() => {

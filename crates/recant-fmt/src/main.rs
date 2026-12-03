@@ -117,6 +117,10 @@ fn process(path: Option<&Path>, mode: Mode, output: &mut impl Write) -> u8 {
 }
 
 fn main() -> ExitCode {
+    if env::args_os().skip(1).eq(["--version"]) {
+        println!("recant-fmt {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     ExitCode::from(match options() {
         Ok(Some(options)) => run(options),
         Ok(None) => {

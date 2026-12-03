@@ -19,7 +19,7 @@
 //! (`(get-info :rlimit)` after each `(check-sat)`): [`Answer::rlimit`].
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -197,7 +197,12 @@ pub fn version() -> &'static str {
 /// The pin of the solver whose answers are kept: its version and the
 /// SHA-256 of its binary (`crate::cert_cache` keys each answer by it).
 pub fn pin() -> String {
-    format!("{} {}", version(), pinned("binary_sha256"))
+    format!("{} {}", version(), binary_sha256())
+}
+
+#[doc = "The SHA-256 of the pinned Z3 executable."]
+pub fn binary_sha256() -> &'static str {
+    pinned("binary_sha256")
 }
 
 /// The tools directory: `RECANT_TOOLS`, or the default in
@@ -205,6 +210,11 @@ pub fn pin() -> String {
 pub fn tools_dir() -> PathBuf {
     std::env::var_os("RECANT_TOOLS")
         .map_or_else(|| PathBuf::from(DEFAULT_TOOLS.trim()), PathBuf::from)
+}
+
+#[doc = "The expected path of the pinned Z3 executable."]
+pub fn binary_path() -> PathBuf {
+    tools_dir().join(format!("z3-{}", version())).join("bin/z3")
 }
 
 /// What the solver printed for one query.
@@ -234,33 +244,41 @@ pub struct Z3 {
     record: Option<Arc<Recorder>>,
 }
 
-/// Check that `bin` is the pinned binary: its SHA-256 and its version line.
-fn verify(bin: &Path) -> Result<(), String> {
-    let missing = || format!("{} is missing (run scripts/smt/setup.sh)", bin.display());
+#[doc = "Check the binary's pinned SHA-256 and return its reported version line."]
+pub fn verified_version(bin: &Path) -> Result<String, String> {
     if !bin.is_file() {
-        return Err(missing());
+        return Err(format!(
+            "{} is missing (run scripts/smt/setup.sh)",
+            bin.display()
+        ));
     }
-    let out = Command::new("sha256sum")
-        .arg(bin)
-        .output()
-        .map_err(|e| format!("sha256sum: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let sum = text.split_whitespace().next().unwrap_or_default();
-    if !out.status.success() || sum != pinned("binary_sha256") {
+    let io_err = |e| format!("{}: {e}", bin.display());
+    let mut file = File::open(bin).map_err(io_err)?;
+    let mut hasher = crate::sha256::Hasher::new();
+    let mut buf = [0; 32 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(io_err)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let sum = hasher.finish_hex();
+    if sum != binary_sha256() {
         return Err(format!(
             "{} has SHA-256 {sum}, not the pinned {} (run scripts/smt/setup.sh)",
             bin.display(),
-            pinned("binary_sha256")
+            binary_sha256()
         ));
     }
     let out = Command::new(bin)
         .arg("--version")
         .output()
-        .map_err(|e| format!("{}: {e}", bin.display()))?;
+        .map_err(io_err)?;
     let line = String::from_utf8_lossy(&out.stdout);
     let want = format!("Z3 version {} ", version());
     match out.status.success() && line.starts_with(&want) {
-        true => Ok(()),
+        true => Ok(line.trim().to_owned()),
         false => Err(format!(
             "{} says `{}`, not `{want}`",
             bin.display(),
@@ -277,8 +295,8 @@ impl Z3 {
         static CHECKED: recant_meter::Once<Result<Z3, String>> = recant_meter::Once::new();
         CHECKED
             .get_or_init(|| {
-                let bin = tools_dir().join(format!("z3-{}", version())).join("bin/z3");
-                verify(&bin).map(|()| Z3 {
+                let bin = binary_path();
+                verified_version(&bin).map(|_| Z3 {
                     bin: Some(bin),
                     lock: None,
                     record: None,

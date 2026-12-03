@@ -120,6 +120,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         Cmd::Init(c) => init::command(&c),
         Cmd::Diff(c) => diff::command(&c),
         Cmd::Fuzz(c) => fuzz::command(&c),
+        Cmd::Doctor(c) => args::doctor::command(c),
         Cmd::Check(c) => check_gate::command(&c),
         Cmd::Lint(c) => lint::command(&c),
         Cmd::Laws { json } => {

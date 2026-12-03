@@ -65,6 +65,7 @@ def reads(root: str) -> dict[str, list[str]]:
             continue
         shape = READ_SHAPES.get(os.path.splitext(rel)[1])
         names = {next(g for g in m.groups() if g) for m in shape.finditer(text)} if shape else set()
+        names.discard("PATH")
         for name in names:
             found.setdefault(name, set()).add(rel)
     for name, files in env_reads_shell.reads(root, list(texts), texts).items():

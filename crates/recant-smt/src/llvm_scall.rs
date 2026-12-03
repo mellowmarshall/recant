@@ -171,6 +171,30 @@ pub fn uf(f: &str) -> String {
     format!("scall.{id}")
 }
 
+pub(crate) fn panic_uf(f: &str) -> String {
+    format!("panic.{}", uf(f))
+}
+
+pub(crate) fn guarded(f: &Func, sym: &str) -> bool {
+    let mut needed = vec![sym.to_string()];
+    for callee in f.callees.iter().rev() {
+        if needed.contains(&callee.name) {
+            if direct_panic(callee) {
+                return true;
+            }
+            needed.extend(called(callee));
+        }
+    }
+    false
+}
+
+pub(crate) fn direct_panic(f: &Func) -> bool {
+    f.blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .any(|i| matches!(i.kind, Kind::NoPanic { .. }))
+}
+
 /// Declare in `s` the function of each callee `f` calls ([`uf`]), once:
 /// its arguments' and result's widths, as the calls state them (each the
 /// callee's, [`check`]).
@@ -188,6 +212,13 @@ pub(crate) fn declare(s: &mut crate::smtlib::Script, f: &Func) {
                 i.width
             );
             s.declare_fun(&decl);
+            if guarded(f, g) {
+                s.declare_fun(&format!(
+                    "(declare-fun {} ({}) Bool)",
+                    panic_uf(g),
+                    ps.join(" ")
+                ));
+            }
         }
     }
 }

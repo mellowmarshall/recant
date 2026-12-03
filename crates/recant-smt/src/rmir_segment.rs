@@ -47,13 +47,27 @@ pub fn segment(
     (words, mem): (&[String], Option<&Mem>),
     (cuts, div): (&HashSet<Label>, Option<&crate::rmir_div::Chains>),
 ) -> Result<Segment, EncodeError> {
+    segment_with_calls(s, (m, p), (start, first), (words, mem), (cuts, div, None))
+}
+
+pub(crate) fn segment_with_calls(
+    s: &mut Script,
+    (m, p): (&Module, &Proc),
+    (start, first): (usize, &str),
+    (words, mem): (&[String], Option<&Mem>),
+    (cuts, div, calls): (
+        &HashSet<Label>,
+        Option<&crate::rmir_div::Chains>,
+        Option<&crate::rmir_scall::Sites>,
+    ),
+) -> Result<Segment, EncodeError> {
     let mut e = Enc {
         m,
         s,
         stack: vec![],
         known: Known::default(),
         div,
-        calls: None,
+        calls,
     };
     let mut b = Body::new(p);
     b.cuts.clone_from(cuts);

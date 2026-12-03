@@ -198,6 +198,7 @@ mod sim_lift_div;
 mod sim_lift_erase;
 mod sim_lift_even;
 mod sim_lift_mem;
+mod sim_lift_panic;
 mod sim_lift_relation;
 mod sim_lift_slice;
 mod sim_links;

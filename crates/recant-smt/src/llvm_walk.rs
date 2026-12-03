@@ -271,8 +271,18 @@ pub(crate) fn walk(
     s: &mut Script,
     f: &Func,
     tag: &str,
-    (start, mut env, mut first): (usize, HashMap<String, V>, Option<Mem>),
+    from: (usize, HashMap<String, V>, Option<Mem>),
     cuts: &BTreeSet<usize>,
+) -> Result<Walked, LlvmError> {
+    walk_mode(s, f, tag, from, (cuts, false))
+}
+
+pub(crate) fn walk_mode(
+    s: &mut Script,
+    f: &Func,
+    tag: &str,
+    (start, mut env, mut first): (usize, HashMap<String, V>, Option<Mem>),
+    (cuts, include_panics): (&BTreeSet<usize>, bool),
 ) -> Result<Walked, LlvmError> {
     let order = order(f, start, cuts)?;
     let mut pre = Vec::new();
@@ -301,7 +311,7 @@ pub(crate) fn walk(
             .filter(|((_, to), _)| *to == b)
             .map(|(_, g)| g.clone())
             .collect();
-        let g = match b == start {
+        let mut g = match b == start {
             true => "true".to_string(),
             false => s.define("lg", Sort::Bool, &or(&into)),
         };
@@ -368,10 +378,31 @@ pub(crate) fn walk(
                 );
                 // a poison condition is a branch on poison: undefined
                 // behaviour, excluded by the same precondition
-                let broken = or(&[taken.clone(), and(&[g.clone(), c.poison.clone()])]);
-                pre.push((format!("pre_{tag}panic_{}", pre.len()), not(&broken)));
+                let poison = and(&[g.clone(), c.poison]);
+                if include_panics {
+                    pre.push((format!("pre_{tag}branch_{}", pre.len()), not(&poison)));
+                    g = s.define("live", Sort::Bool, &and(&[g, not(&taken)]));
+                } else {
+                    let broken = or(&[taken.clone(), poison]);
+                    pre.push((format!("pre_{tag}panic_{}", pre.len()), not(&broken)));
+                }
                 panics.push(taken);
                 continue;
+            }
+            if let Kind::Call(callee, args) = &i.kind
+                && crate::llvm_scall::guarded(f, callee)
+            {
+                let (panic, poison) = crate::llvm_bv::call_panic(&env, callee, args)?;
+                pre.push((
+                    format!("pre_{tag}call_{}", pre.len()),
+                    not(&and(&[g.clone(), poison])),
+                ));
+                let taken = s.define("panics", Sort::Bool, &and(&[g.clone(), panic]));
+                if !include_panics {
+                    pre.push((format!("pre_{tag}panic_{}", pre.len()), not(&taken)));
+                }
+                g = s.define("live", Sort::Bool, &and(&[g, not(&taken)]));
+                panics.push(taken);
             }
             if let Kind::Bin { op, b, .. } = &i.kind
                 && (op == "udiv" || op == "urem")

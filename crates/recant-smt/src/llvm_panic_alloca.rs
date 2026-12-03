@@ -66,6 +66,20 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
         })
         .collect();
     let summary = summarize_blocks(&clean, &blocks, &debug_slots)?;
+    let entry_sexts = blocks[0]
+        .lines
+        .iter()
+        .filter_map(|&line| crate::llvm_tail::assigned(clean[line].trim()))
+        .filter_map(|(name, rhs)| {
+            let mut words = rhs.split_whitespace();
+            (words.next() == Some("sext")
+                && matches!(words.next(), Some("i1" | "i8" | "i16" | "i32"))
+                && words.nth(1) == Some("to")
+                && words.next() == Some("i64")
+                && words.next().is_none())
+            .then_some(name)
+        })
+        .collect();
 
     let mut active: BTreeSet<usize> = (1..blocks.len())
         .filter(|&bi| {
@@ -117,7 +131,7 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
                     &blocks[bi],
                     &slots,
                     &slot_map,
-                    &outside_defs,
+                    (&outside_defs, &entry_sexts),
                     noreturn,
                     target,
                 )

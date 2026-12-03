@@ -314,6 +314,16 @@ pub(crate) fn dropped(
         let (_, toks) = crate::line::text(raw)
             .and_then(crate::lex::lex)
             .map_err(|e| (first + k, e))?;
+        if matches!(toks.first(), Some(Tok::Word(w)) if w == "store") {
+            for name in toks.iter().filter_map(|t| match t {
+                Tok::Global(name) => Some(name.as_str()),
+                _ => None,
+            }) {
+                if !crate::gate_module::panic_store_symbol(ir, name, target) {
+                    return Err((first + k, format!("invalid panic store symbol @{name}")));
+                }
+            }
+        }
         let intrinsics: Vec<Tok> = toks
             .into_iter()
             .filter(|t| matches!(t, Tok::Global(n) if n.starts_with("llvm.")))

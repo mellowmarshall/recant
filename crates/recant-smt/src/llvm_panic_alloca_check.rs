@@ -15,7 +15,7 @@ pub(crate) fn check_panic_block(
     blk: &Blk,
     slots: &[Slot],
     slot_map: &BTreeMap<String, usize>,
-    outside_defs: &BTreeSet<String>,
+    outside: (&BTreeSet<String>, &BTreeSet<String>),
     noreturn: &[String],
     target: Target,
 ) -> Option<(usize, usize, String, BTreeSet<usize>)> {
@@ -59,7 +59,7 @@ pub(crate) fn check_panic_block(
             t,
             slots,
             slot_map,
-            outside_defs,
+            outside,
             &mut ptrs,
             &mut ints,
             &mut touched,
@@ -72,7 +72,7 @@ pub(crate) fn check_panic_block(
         clean[call_l],
         &ptrs,
         &ints,
-        outside_defs,
+        outside.0,
         noreturn,
         &mut touched,
         target,
@@ -88,7 +88,7 @@ fn check_setup_inst(
     clean: &str,
     slots: &[Slot],
     slot_map: &BTreeMap<String, usize>,
-    outside_defs: &BTreeSet<String>,
+    (outside_defs, entry_sexts): (&BTreeSet<String>, &BTreeSet<String>),
     ptrs: &mut BTreeMap<String, (usize, u64)>,
     ints: &mut BTreeMap<String, u32>,
     touched: &mut BTreeSet<usize>,
@@ -162,7 +162,10 @@ fn check_setup_inst(
         if local(val_tok) {
             let &(src_idx, _) = ptrs.get(&crate::llvm_panic_alloca::strip_local(val_tok)?)?;
             touched.insert(src_idx);
-        } else if !global(val_tok) {
+        } else if !global(val_tok)
+            || !val_tok.starts_with("@_RNvX")
+            || !val_tok.ends_with("5Debug3fmt")
+        {
             return None;
         }
         (u64::from(ix_bits / 8), rest)
@@ -183,7 +186,8 @@ fn check_setup_inst(
             let (val_tok, rest) = after.split_first()?;
             if local(val_tok) {
                 let v = crate::llvm_panic_alloca::strip_local(val_tok)?;
-                if ints.get(&v) != Some(&bw) && !outside_defs.contains(&v) {
+                let outside = if bw == 64 { entry_sexts } else { outside_defs };
+                if ints.get(&v) != Some(&bw) && !outside.contains(&v) {
                     return None;
                 }
             } else if !int_of(val_tok, bw) {

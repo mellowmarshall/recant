@@ -182,6 +182,38 @@ pub(crate) fn line(text: &str, want: &str, target: Target) -> Result<(), String>
 /// The module lines function lines `gated` depend on in module `ir` of
 /// `target`, each checked ([`line`]): `Err` (the module line, 1-based, and
 /// why) at the first that is no allowed production.
+pub(crate) fn panic_store_symbol(ir: &str, name: &str, target: Target) -> bool {
+    let global = format!("@{name} = ");
+    let mut definitions = ir.lines().filter(|line| line.starts_with(&global));
+    if let Some(raw) = definitions.next() {
+        return definitions.next().is_none()
+            && !name.ends_with("5Debug3fmt")
+            && crate::line::text(raw)
+                .ok()
+                .and_then(|t| crate::gate::matched(t, &MODULE, target).ok())
+                .is_some_and(|(p, _)| matches!(p, "global" | "panic_location" | "panic_vtable"));
+    }
+    let linkage = if name.ends_with("5Debug3fmt") {
+        "define internal"
+    } else if name.ends_with("7Display3fmt") {
+        "declare dso_local"
+    } else {
+        return false;
+    };
+    if !name.starts_with("_RNvX") {
+        return false;
+    }
+    let prefix = format!("{linkage} noundef zeroext i1 @{name}(");
+    ir.lines()
+        .filter(|line| line.starts_with(&prefix))
+        .filter(|line| linkage == "declare dso_local" || line.ends_with(" {"))
+        .filter_map(|line| crate::parse::group(line, prefix.len() - 1))
+        .filter(|(params, _)| {
+            matches!(crate::parse::parts(params).as_slice(), [a, b] if a.starts_with("ptr ") && b.starts_with("ptr "))
+        })
+        .count() == 1
+}
+
 pub(crate) fn check(
     ir: &str,
     first: usize,

@@ -34,6 +34,8 @@ crates/recant-lift-kernels/src/lib.rs@kernels::qr_c main 21 0 15 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr_d main 19 0 13 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr_rounds_a main 120259084301 0 68719476749 0 0 17179869189
 crates/recant-lift-kernels/src/lib.rs@kernels::quant::multiply_by_quantized_multiplier main 129 0 201 0 0 13
+crates/recant-lift-kernels/src/lib.rs@kernels::quant::requantize main 335 0 508 0 0 61
+crates/recant-lift-kernels/src/lib.rs@kernels::quant::requantize p__RNvNtCs9CuNn8IFgV9_7kernels5quant32multiply_by_quantized_multiplier 72 0 104 0 0 13
 crates/recant-lift-kernels/src/lib.rs@kernels::quant::rounding_divide_by_pot main 27 0 39 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::quant::saturating_rounding_doubling_high_mul main 51 0 85 0 0 5
 crates/recant-lift-kernels/src/lib.rs@kernels::refused_wide main 51 0 85 0 0 5

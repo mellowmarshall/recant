@@ -76,6 +76,18 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
     let slot_debugs =
         crate::panic_alloca_check::slot_debugs(&cleaned, &blocks, &entry_allocas, target);
     let block_info = collect_block_info(&cleaned, &blocks, &slot_debugs)?;
+    let entry_sexts = blocks[0]
+        .lines
+        .iter()
+        .filter_map(|&line| crate::line::assignment(cleaned[line].trim()))
+        .filter(|(_, rhs)| {
+            matches!(
+                rhs.split_whitespace().collect::<Vec<_>>().as_slice(),
+                ["sext", "i1" | "i8" | "i16" | "i32", _, "to", "i64"]
+            )
+        })
+        .map(|(name, _)| name)
+        .collect();
 
     // Candidate panic blocks: non-entry, not in any phi, no def escapes,
     // ending in `[tail] call void @<noreturn>(...) #N` + `unreachable`.
@@ -132,7 +144,7 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
                     &blocks[bi],
                     &entry_allocas,
                     &allocas,
-                    &non_panic_non_alloca,
+                    (&non_panic_non_alloca, &entry_sexts),
                     noreturn,
                     target,
                 )

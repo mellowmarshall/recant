@@ -113,6 +113,7 @@ pub enum RetVal {
 pub struct Walk<'f> {
     pub(crate) f: &'f Function,
     pub(crate) cfg: Cfg,
+    guarded_panics: bool,
     /// Each callee's copy, renamed into the store, by symbol
     /// (`crate::scall`, #1026).
     pub(crate) copies: HashMap<String, (UpdateOp, Expr)>,
@@ -206,7 +207,7 @@ pub fn ident(name: &str) -> String {
 impl<'f> Walk<'f> {
     /// A walk of `f` whose inputs are read from `inputs` (one variable per
     /// parameter).
-    pub fn new(f: &'f Function, cfg: Cfg, inputs: &[String]) -> Self {
+    pub(crate) fn new(f: &'f Function, cfg: Cfg, inputs: &[String], guarded_panics: bool) -> Self {
         let env = f
             .params
             .iter()
@@ -217,10 +218,11 @@ impl<'f> Walk<'f> {
         for ((p, _), v) in f.params.iter().zip(inputs) {
             path.wrote(v, p);
         }
-        let liveness = crate::pure::compute_liveness(f, &cfg);
+        let liveness = crate::pure::compute_liveness(f, &cfg, guarded_panics);
         Walk {
             f,
             cfg,
+            guarded_panics,
             copies: HashMap::new(),
             ancillas: Vec::new(),
             var_of: HashMap::new(),
@@ -308,6 +310,23 @@ impl<'f> Walk<'f> {
                 out.push(self.at.place(s, first.unwrap_or(blk.term_line)));
             }
             self.insts(cur, &mut out)?;
+            if self.guarded_panics
+                && let Some(panic) = self.f.panics.iter().find(|p| p.block == blk.label)
+            {
+                let first = out.len();
+                let c = self.cond(&panic.cond, &mut out)?;
+                let scratch = self.aux_for("panic", Role::Stop);
+                let (t, f) = (UpdateOp::Add, UpdateOp::Sub);
+                out.push(stmt(StmtKind::If {
+                    c,
+                    t: vec![update(t, &scratch, ops::lit(1))],
+                    f: vec![update(f, &scratch, ops::lit(1))],
+                    d: ops::lit(u32::from(!panic.on)),
+                }));
+                let undo = if panic.on { t } else { f };
+                out.push(update(undo, &scratch, ops::lit(1)));
+                self.at.place_all(&mut out[first..], blk.term_line);
+            }
             self.pure_pin.clear();
             match &blk.term {
                 Term::Stop => {

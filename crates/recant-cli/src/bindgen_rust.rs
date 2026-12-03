@@ -4,7 +4,7 @@ use recant_syntax::host_layout::{Field, Kind};
 
 pub(super) fn generate(k: &Kernel) -> String {
     let mut out = String::from(
-        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum RecantStop { SAssert, SMem, SHorizon, SParked, SNull, SCheck }\n",
+        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n#[allow(dead_code)]\npub enum RecantStop { SAssert, SMem, SHorizon, SParked, SNull, SCheck }\n",
     );
     for r in &k.layout.records {
         out += &record(&format!("{}{}", k.ty, r.name), &r.fields, k, "");
@@ -16,7 +16,7 @@ pub(super) fn generate(k: &Kernel) -> String {
     );
     out += &record(&k.state(), &k.layout.globals, k, &extras);
     out += &format!(
-        "#[allow(non_snake_case)]\nmod {}_implementation {{\nuse super::RecantStop;\n",
+        "#[allow(non_snake_case, clippy::never_loop, clippy::identity_op)]\nmod {}_implementation {{\nuse super::RecantStop;\n",
         k.prefix
     );
     for (id, p) in &k.funcs {
@@ -82,7 +82,9 @@ fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
     }
     out += extras;
     out += "}\n";
-    out += &format!("impl Default for {name} {{ fn default() -> Self {{ Self {{\n");
+    out += &format!(
+        "#[allow(clippy::derivable_impls)]\nimpl Default for {name} {{ fn default() -> Self {{ Self {{\n"
+    );
     for f in fields {
         out += &match &f.kind {
             Kind::Word(_) => format!("{}: 0,\n", f.name),

@@ -324,6 +324,137 @@ fn bindgen_unsupported_kernels_fail_without_output() {
     }
 }
 
+#[test]
+fn bindgen_disambiguates_struct_collisions_and_rejects_c_macros_and_hardlinks() {
+    let dir = Temp::new("bindgen-r1");
+    std::fs::create_dir_all(dir.path()).expect("mkdir");
+    let cases = [
+        (
+            "scalar_before",
+            "struct S { b }\na__b\nstruct S a\nprocedure main\n  a.b += 10;\n  a__b += 20\n",
+            "s.a.b = 1; s.a__b = 2;\nassert(k_forward(&s) == 0);\nassert(s.a.b == 11 && s.a__b == 22 && s.recant_slots[0] == 0);\nassert(k_backward(&s) == 0);\nassert(s.a.b == 1 && s.a__b == 2);\n",
+            "s.a.b = 1; s.a__b = 2;\nassert_eq!(k_forward(&mut s), Ok(()));\nassert_eq!((s.a.b, s.a__b, s.recant_slots[0]), (11, 22, 0));\nassert_eq!(k_backward(&mut s), Ok(()));\nassert_eq!((s.a.b, s.a__b), (1, 2));\n",
+        ),
+        (
+            "scalar_after",
+            "struct S { b }\nstruct S a\na__b\nprocedure main\n  a.b += 10;\n  a__b += 20\n",
+            "s.a.b = 1; s.a__b = 2;\nassert(k_forward(&s) == 0);\nassert(s.a.b == 11 && s.a__b == 22 && s.recant_slots[0] == 0);\nassert(k_backward(&s) == 0);\nassert(s.a.b == 1 && s.a__b == 2);\n",
+            "s.a.b = 1; s.a__b = 2;\nassert_eq!(k_forward(&mut s), Ok(()));\nassert_eq!((s.a.b, s.a__b, s.recant_slots[0]), (11, 22, 0));\nassert_eq!(k_backward(&mut s), Ok(()));\nassert_eq!((s.a.b, s.a__b), (1, 2));\n",
+        ),
+        (
+            "nested_collision",
+            "struct Inner { c }\nstruct Outer { struct Inner b, b__c }\nstruct Outer a\nprocedure main\n  a.b.c += 11;\n  a.b__c += 22\n",
+            "s.a.b.c = 1; s.a.b__c = 2;\nassert(k_forward(&s) == 0);\nassert(s.a.b.c == 12 && s.a.b__c == 24 && s.recant_slots[0] == 0);\nassert(k_backward(&s) == 0);\nassert(s.a.b.c == 1 && s.a.b__c == 2);\n",
+            "s.a.b.c = 1; s.a.b__c = 2;\nassert_eq!(k_forward(&mut s), Ok(()));\nassert_eq!((s.a.b.c, s.a.b__c, s.recant_slots[0]), (12, 24, 0));\nassert_eq!(k_backward(&mut s), Ok(()));\nassert_eq!((s.a.b.c, s.a.b__c), (1, 2));\n",
+        ),
+        (
+            "array_collision",
+            "struct S { array b[2] }\nstruct S a\narray a__b[2]\nx y\nprocedure main\n  x ^= a.b[0];\n  y ^= a__b[1]\n",
+            "s.a.b[0] = 7; s.a__b[1] = 9;\nassert(k_forward(&s) == 0);\nassert(s.x == 7 && s.y == 9);\nassert(k_backward(&s) == 0);\nassert(s.x == 0 && s.y == 0);\n",
+            "s.a.b[0] = 7; s.a__b[1] = 9;\nassert_eq!(k_forward(&mut s), Ok(()));\nassert_eq!((s.x, s.y), (7, 9));\nassert_eq!(k_backward(&mut s), Ok(()));\nassert_eq!((s.x, s.y), (0, 0));\n",
+        ),
+    ];
+    for (label, src, c_body, rs_body) in cases {
+        let rc = dir.path().join(format!("{label}.rc"));
+        std::fs::write(&rc, src).expect("write rc");
+        let h = dir.path().join(format!("{label}.h"));
+        let r = recant(&[
+            "bindgen",
+            rc.to_str().unwrap(),
+            "--lang",
+            "c",
+            "--name",
+            "k",
+            "--out",
+            h.to_str().unwrap(),
+        ]);
+        assert_eq!(r.code, Exit::Ok, "{label} c: {r:?}");
+        let c_driver = dir.path().join(format!("{label}.c"));
+        let c_bin = dir.path().join(format!("{label}_c"));
+        std::fs::write(
+            &c_driver,
+            format!("#include <assert.h>\n#include \"{label}.h\"\nint main(void) {{\nKState s = {{0}};\n{c_body}return 0;\n}}\n"),
+        )
+        .expect("write c driver");
+        native(
+            Command::new("cc")
+                .args(["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic"])
+                .arg(&c_driver)
+                .arg("-o")
+                .arg(&c_bin),
+        );
+        native(&mut Command::new(&c_bin));
+
+        let rs_mod = dir.path().join(format!("{label}.rs"));
+        let r = recant(&[
+            "bindgen",
+            rc.to_str().unwrap(),
+            "--lang",
+            "rust",
+            "--name",
+            "k",
+            "--out",
+            rs_mod.to_str().unwrap(),
+        ]);
+        assert_eq!(r.code, Exit::Ok, "{label} rust: {r:?}");
+        let rs_driver = dir.path().join(format!("{label}_main.rs"));
+        let rs_bin = dir.path().join(format!("{label}_rs"));
+        std::fs::write(
+            &rs_driver,
+            format!(
+                "#![forbid(unsafe_code)]\n#[path = \"{label}.rs\"]\nmod gen;\nuse gen::*;\nfn main() {{\nlet mut s = KState::default();\n{rs_body}}}\n"
+            ),
+        )
+        .expect("write rs driver");
+        native(
+            Command::new("rustc")
+                .args(["--edition", "2021", "-D", "warnings"])
+                .arg(&rs_driver)
+                .arg("-o")
+                .arg(&rs_bin),
+        );
+        native(&mut Command::new(&rs_bin));
+    }
+
+    for macro_name in [
+        "SIZE_MAX",
+        "INT32_MAX",
+        "INT32_MIN",
+        "UINT8_MAX",
+        "PTRDIFF_MAX",
+        "offsetof",
+    ] {
+        let rc = dir.path().join(format!("macro_{macro_name}.rc"));
+        std::fs::write(
+            &rc,
+            format!("{macro_name}\nprocedure main\n  {macro_name} += 1\n"),
+        )
+        .expect("write macro rc");
+        let r = recant(&["bindgen", rc.to_str().unwrap(), "--lang", "c"]);
+        assert_ne!(r.code, Exit::Ok, "{macro_name}: {r:?}");
+        assert!(r.err.contains("unsupported host identifier"), "{r:?}");
+    }
+
+    let orig = dir.path().join("orig.rc");
+    let link = dir.path().join("hardlink.rc");
+    std::fs::write(&orig, "x\nprocedure main\n  x += 1\n").expect("write orig");
+    std::fs::hard_link(&orig, &link).expect("hardlink");
+    let r = recant(&[
+        "bindgen",
+        orig.to_str().unwrap(),
+        "--lang",
+        "c",
+        "--out",
+        link.to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, Exit::Usage, "{r:?}");
+    assert_eq!(
+        std::fs::read_to_string(&orig).expect("read orig"),
+        "x\nprocedure main\n  x += 1\n"
+    );
+    let _ = std::fs::remove_dir_all(dir.path());
+}
+
 fn layout_assertions(kernel: &str, lang: &str) -> String {
     let (size, fields): (usize, &[(&str, usize)]) = match kernel {
         "with_feistel" => (

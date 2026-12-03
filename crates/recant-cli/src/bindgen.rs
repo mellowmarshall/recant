@@ -2,7 +2,7 @@
 
 use crate::{exit::Exit, stages};
 use recant_mir::ir::{Dir, Expr, Instr, Link, Module, Proc, Value};
-use recant_syntax::host_layout::{Field, Kind, Layout};
+use recant_syntax::host_layout::Layout;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "bindgen_c.rs"]
@@ -53,13 +53,10 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     let name = options.remove("--name").unwrap_or_else(|| "recant".into());
     identifier(&name)?;
     let out = options.remove("--out");
-    if out.as_ref().is_some_and(|p| {
-        std::path::Path::new(p) == std::path::Path::new(&file)
-            || std::fs::canonicalize(p)
-                .ok()
-                .zip(std::fs::canonicalize(&file).ok())
-                .is_some_and(|(a, b)| a == b)
-    }) {
+    if out
+        .as_ref()
+        .is_some_and(|p| crate::args::same_file(p, &file))
+    {
         return Err("--out must not replace the input file".into());
     }
     Ok(Args {
@@ -95,11 +92,35 @@ pub fn command(args: &Args) -> Result<Exit, Exit> {
     Ok(Exit::Ok)
 }
 
+fn is_c_std_macro(name: &str) -> bool {
+    const EXACT: &str = "NULL offsetof SIZE_MAX PTRDIFF_MIN PTRDIFF_MAX SIG_ATOMIC_MIN SIG_ATOMIC_MAX WCHAR_MIN WCHAR_MAX WINT_MIN WINT_MAX INTPTR_MIN INTPTR_MAX UINTPTR_MAX INTMAX_MIN INTMAX_MAX UINTMAX_MAX INTMAX_C UINTMAX_C";
+    if EXACT.split_whitespace().any(|s| s == name) {
+        return true;
+    }
+    let Some(rest) = name
+        .strip_prefix("UINT")
+        .or_else(|| name.strip_prefix("INT"))
+    else {
+        return false;
+    };
+    let rest = rest
+        .strip_prefix("_LEAST")
+        .or_else(|| rest.strip_prefix("_FAST"))
+        .unwrap_or(rest);
+    let Some((digits, suffix)) = rest.split_once('_') else {
+        return false;
+    };
+    !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && matches!(suffix, "MIN" | "MAX" | "C")
+}
+
 fn identifier(name: &str) -> Result<(), String> {
-    const RESERVED: &str = "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while alignas alignof bool complex imaginary noreturn static_assert thread_local as async await become box crate dyn false final fn gen impl in let loop macro match mod move mut override priv pub ref self Self super trait true try type typeof unsafe unsized use virtual where yield abstract NULL UINT32_MAX RecantStop";
+    const RESERVED: &str = "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while alignas alignof bool complex imaginary noreturn static_assert thread_local as async await become box crate dyn false final fn gen impl in let loop macro match mod move mut override priv pub ref self Self super trait true try type typeof unsafe unsized use virtual where yield abstract RecantStop";
     if !name.starts_with(|c: char| c.is_ascii_alphabetic())
         || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         || name.starts_with("recant_")
+        || is_c_std_macro(name)
         || RESERVED.split_whitespace().any(|s| s == name)
     {
         Err(format!("unsupported host identifier `{name}`"))
@@ -125,8 +146,11 @@ impl Kernel {
         ty[..1].make_ascii_uppercase();
         for r in &layout.records {
             identifier(&r.name)?;
-            if r.name == "State" || format!("{ty}{}", r.name) == "RecantStop" {
+            if r.name == "State" {
                 return Err("struct State conflicts with the host state type".into());
+            }
+            if format!("{ty}{}", r.name) == "RecantStop" {
+                return Err(format!("struct {} conflicts with RecantStop", r.name));
             }
             for f in &r.fields {
                 identifier(&f.name)?;
@@ -135,13 +159,21 @@ impl Kernel {
         for f in &layout.globals {
             identifier(&f.name)?;
         }
-        let mut leaves = Vec::new();
-        flatten(&layout.globals, "", "", &layout, &mut leaves);
-        let scalar: BTreeMap<_, _> = leaves
-            .iter()
-            .filter(|(_, _, n)| *n == 0)
-            .map(|(core, path, _)| (core.as_str(), path.clone()))
-            .collect();
+        let mut scalar = BTreeMap::new();
+        for (core, path) in &layout.scalar_leaves {
+            if scalar.insert(core.as_str(), path.clone()).is_some() {
+                return Err(format!("duplicate host scalar layout for `{core}`"));
+            }
+        }
+        let mut array_map = BTreeMap::new();
+        for (core, path, len) in &layout.array_leaves {
+            if array_map
+                .insert(core.as_str(), (path.as_str(), *len))
+                .is_some()
+            {
+                return Err(format!("duplicate host array layout for `{core}`"));
+            }
+        }
         let mut slots = 0;
         let words: Vec<_> = m
             .vars
@@ -162,10 +194,13 @@ impl Kernel {
             if *base as usize != memory.len() {
                 return Err("noncontiguous data memory layout".into());
             }
-            let (_, path, _) = leaves
-                .iter()
-                .find(|(core, _, n)| core == name && n == len)
+            let (path, mapped_len) = array_map
+                .get(name.as_str())
+                .copied()
                 .ok_or("host array layout does not match R-MIR")?;
+            if mapped_len != *len {
+                return Err("host array layout does not match R-MIR".into());
+            }
             memory.extend((0..*len).map(|i| format!("{path}[{i}]")));
         }
         if memory.is_empty() && stages::uses_memory(m) {
@@ -222,31 +257,6 @@ impl Kernel {
     }
     fn function(&self, id: usize) -> String {
         format!("{}_p{id}", self.prefix)
-    }
-}
-
-fn flatten(
-    fields: &[Field],
-    core: &str,
-    path: &str,
-    layout: &Layout,
-    out: &mut Vec<(String, String, u32)>,
-) {
-    for f in fields {
-        let c = format!("{core}{}", f.name);
-        let p = format!("{path}{}", f.name);
-        match &f.kind {
-            Kind::Word(_) => out.push((c, p, 0)),
-            Kind::Array(n, _) => out.push((c, p, *n)),
-            Kind::Record(t) => {
-                let r = layout
-                    .records
-                    .iter()
-                    .find(|r| &r.name == t)
-                    .expect("resolved record");
-                flatten(&r.fields, &format!("{c}__"), &format!("{p}."), layout, out);
-            }
-        }
     }
 }
 

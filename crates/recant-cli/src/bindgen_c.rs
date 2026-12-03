@@ -40,6 +40,9 @@ pub(super) fn generate(k: &Kernel) -> String {
             k.words.len().max(1),
             k.memory.len().max(1)
         );
+        if k.words.is_empty() {
+            out += "if (s->recant_flags[0] > 2) return 6;\n";
+        }
         for (i, path) in k.words.iter().enumerate() {
             out += &format!(
                 "w[{i}] = s->{path}; g[{i}] = s->recant_flags[{i}];\nif (g[{i}] > 2) return 6;\n"

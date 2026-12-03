@@ -43,6 +43,10 @@ pub struct Layout {
     pub records: Vec<Record>,
     #[doc = "Global fields in source order."]
     pub globals: Vec<Field>,
+    #[doc = "Exact lowered core scalar variable name to host dotted path."]
+    pub scalar_leaves: Vec<(String, String)>,
+    #[doc = "Exact lowered core array key, host dotted path, and element count."]
+    pub array_leaves: Vec<(String, String, u32)>,
     #[doc = "Array core names and memory regions, in address order."]
     pub arrays: Vec<(String, u32, u32)>,
 }
@@ -77,6 +81,8 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
     let mut out = Layout {
         records: Vec::new(),
         globals: Vec::new(),
+        scalar_leaves: Vec::new(),
+        array_leaves: Vec::new(),
         arrays: Vec::new(),
     };
     for d in decls {
@@ -104,12 +110,33 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
             }
             TopDecl::StructVar {
                 name, type_name, ..
-            } => (name, Kind::Record(type_name.text)),
+            } => {
+                let inst = &layout.instances[&name.text];
+                let mut scalars: Vec<_> = inst.scalars.iter().collect();
+                scalars.sort_by_key(|(rel, _)| *rel);
+                for (rel, core) in scalars {
+                    out.scalar_leaves
+                        .push((core.clone(), format!("{}.{rel}", name.text)));
+                }
+                let mut inst_arrays: Vec<_> = inst.arrays.iter().collect();
+                inst_arrays.sort_by_key(|(rel, _)| *rel);
+                for (rel, (core, len, _)) in inst_arrays {
+                    out.array_leaves
+                        .push((core.clone(), format!("{}.{rel}", name.text), *len));
+                }
+                (name, Kind::Record(type_name.text))
+            }
             TopDecl::Array { name, elem_ty, .. } => {
                 let len = arrays.arrays[&name.text].len;
+                out.array_leaves
+                    .push((name.text.clone(), name.text.clone(), len));
                 (name, Kind::Array(len, elem_ty.name()))
             }
-            TopDecl::Scalar { name, ty, .. } => (name, Kind::Word(ty.name())),
+            TopDecl::Scalar { name, ty, .. } => {
+                out.scalar_leaves
+                    .push((name.text.clone(), name.text.clone()));
+                (name, Kind::Word(ty.name()))
+            }
         };
         out.globals.push(Field {
             name: name.text,

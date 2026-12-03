@@ -171,18 +171,20 @@ impl<'a> Reader<'a> {
         }
         let mut tree = n.clone();
         let mut tokens = self.toks.to_vec();
-        crate::type_alias::prepare(&mut tree, &mut tokens, &StructLayout::default())
-            .map_err(|d| vec![d])?;
+        let mut initial = StructLayout::default();
+        initial.aliases =
+            crate::type_alias::prepare(&mut tree, &mut tokens, &initial).map_err(|d| vec![d])?;
         let reader = Reader::new(&tokens);
-        let result = reader.prepared_program(&tree);
+        let result = reader.prepared_program(&tree, initial);
         self.contracts.replace(reader.contracts.take());
         result
     }
 
-    fn prepared_program(&self, n: &Cst) -> Result<Program, Vec<Diagnostic>> {
+    fn prepared_program(&self, n: &Cst, initial: StructLayout) -> Result<Program, Vec<Diagnostic>> {
         let mut decl_errors = Vec::new();
-        let (vars, layout, raw_procs, span) =
-            self.unscoped(n, &mut decl_errors).map_err(|d| vec![d])?;
+        let (vars, layout, raw_procs, span) = self
+            .unscoped(n, initial, &mut decl_errors)
+            .map_err(|d| vec![d])?;
         let (slots, struct_layout, suppressed, mut errors) = self.locals.take().finish();
         errors.extend(decl_errors);
         self.finish_program(

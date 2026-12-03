@@ -28,16 +28,23 @@ pub(crate) fn prepare(
 ) -> Result<HashMap<String, Alias>, Diagnostic> {
     let reader = Reader::new(tokens);
     let mut raw = HashMap::new();
-    let mut records: HashSet<String> = layout
+    let mut structs: HashSet<String> = layout
         .types
         .keys()
-        .map(|s| s.trim_start_matches("enum ").to_owned())
+        .filter(|s| !s.starts_with("enum "))
+        .cloned()
+        .collect();
+    let mut enums: HashSet<String> = layout
+        .types
+        .keys()
+        .filter_map(|s| s.strip_prefix("enum ").map(str::to_owned))
         .collect();
     let mut names: HashSet<String> = layout
         .consts
         .keys()
         .cloned()
-        .chain(records.iter().cloned())
+        .chain(structs.iter().cloned())
+        .chain(enums.iter().cloned())
         .chain(layout.aliases.keys().cloned())
         .collect();
     for decl in header_kids(tree, Declaration) {
@@ -68,8 +75,10 @@ pub(crate) fn prepare(
                 ));
             }
             names.insert(name.text.clone());
-            if matches!(node.rule, StructDefinition | EnumDefinition) {
-                records.insert(name.text);
+            if node.rule == StructDefinition {
+                structs.insert(name.text);
+            } else if node.rule == EnumDefinition {
+                enums.insert(name.text);
             }
         }
     }
@@ -90,7 +99,8 @@ pub(crate) fn prepare(
         resolve(
             &name,
             &raw,
-            &records,
+            &structs,
+            &enums,
             &reader,
             &mut resolved,
             &mut HashSet::new(),
@@ -103,7 +113,8 @@ pub(crate) fn prepare(
 fn resolve(
     name: &str,
     raw: &HashMap<String, Cst>,
-    records: &HashSet<String>,
+    structs: &HashSet<String>,
+    enums: &HashSet<String>,
     reader: &Reader<'_>,
     resolved: &mut HashMap<String, Alias>,
     visiting: &mut HashSet<String>,
@@ -119,12 +130,17 @@ fn resolve(
             format!("cyclic type alias `{name}`"),
         ));
     }
-    let alias = read_type(node, records, reader, &mut |target, span| {
+    let alias = read_type(node, reader, &mut |target, span| {
         if raw.contains_key(target) || resolved.contains_key(target) {
-            resolve(target, raw, records, reader, resolved, visiting)
-        } else if records.contains(target) {
+            resolve(target, raw, structs, enums, reader, resolved, visiting)
+        } else if structs.contains(target) {
             Ok(Alias {
                 kind: AliasKind::Named(target.to_owned(), false),
+                secret: false,
+            })
+        } else if enums.contains(target) {
+            Ok(Alias {
+                kind: AliasKind::Named(target.to_owned(), true),
                 secret: false,
             })
         } else {
@@ -142,14 +158,11 @@ fn resolve(
 
 fn read_type(
     node: &Cst,
-    records: &HashSet<String>,
     reader: &Reader<'_>,
     lookup: &mut impl FnMut(&str, Span) -> Result<Alias, Diagnostic>,
 ) -> Result<Alias, Diagnostic> {
     let mut alias = match node.rule {
-        ModernType | ModernScalarType => {
-            read_type(node.kids.last().unwrap(), records, reader, lookup)?
-        }
+        ModernType | ModernScalarType => read_type(node.kids.last().unwrap(), reader, lookup)?,
         ScalarType => Alias {
             kind: AliasKind::Scalar(node.kids[0].rule),
             secret: false,
@@ -160,7 +173,7 @@ fn read_type(
                 .iter()
                 .find(|k| matches!(k.rule, ModernScalarType | ScalarType))
                 .unwrap();
-            let elem = read_type(element, records, reader, lookup)?;
+            let elem = read_type(element, reader, lookup)?;
             let AliasKind::Scalar(rule) = elem.kind else {
                 return Err(Diagnostic::new(
                     Code::TypeMismatch,
@@ -184,11 +197,27 @@ fn read_type(
         ModernNamedType => {
             let id = kids(node, Identifier)[0];
             let name = reader.name(id)?;
-            let mut alias = lookup(&name.text, name.span)?;
-            if reader.toks[node.start].text == "enum" && records.contains(&name.text) {
-                alias.kind = AliasKind::Named(name.text, true);
+            let alias = lookup(&name.text, name.span)?;
+            match (reader.toks[node.start].text.as_str(), &alias.kind) {
+                ("struct", AliasKind::Named(_, false)) | ("enum", AliasKind::Named(_, true)) => {
+                    alias
+                }
+                ("struct", _) => {
+                    return Err(Diagnostic::new(
+                        Code::UnknownStruct,
+                        name.span,
+                        format!("unknown struct type `{}`", name.text),
+                    ));
+                }
+                ("enum", _) => {
+                    return Err(Diagnostic::new(
+                        Code::UnknownStruct,
+                        name.span,
+                        format!("unknown enum type `{}`", name.text),
+                    ));
+                }
+                _ => alias,
             }
-            alias
         }
         _ => return Err(reader.odd(node)),
     };
@@ -246,16 +275,11 @@ fn expand(
     }
     if node.rule == ModernScalarType {
         let span = Reader::new(tokens).span(node);
-        let alias = read_type(
-            node,
-            &HashSet::new(),
-            &Reader::new(tokens),
-            &mut |name, span| {
-                aliases.get(name).cloned().ok_or_else(|| {
-                    Diagnostic::new(Code::UnknownStruct, span, format!("unknown type `{name}`"))
-                })
-            },
-        )?;
+        let alias = read_type(node, &Reader::new(tokens), &mut |name, span| {
+            aliases.get(name).cloned().ok_or_else(|| {
+                Diagnostic::new(Code::UnknownStruct, span, format!("unknown type `{name}`"))
+            })
+        })?;
         let AliasKind::Scalar(rule) = alias.kind else {
             return Err(Diagnostic::new(
                 Code::TypeMismatch,
@@ -280,6 +304,28 @@ fn expand(
         if let [ty, name] = ids.as_slice() {
             let type_name = Reader::new(tokens).name(ty)?;
             if let Some(alias) = aliases.get(&type_name.text) {
+                let bare_modern =
+                    node.rule == StructDeclaration && crate::read_decl::infer_enum(node);
+                if !bare_modern {
+                    if node.rule == StructDeclaration
+                        && !matches!(alias.kind, AliasKind::Named(_, false))
+                    {
+                        return Err(Diagnostic::new(
+                            Code::UnknownStruct,
+                            type_name.span,
+                            format!("unknown struct type `{}`", type_name.text),
+                        ));
+                    }
+                    if node.rule == EnumDeclaration
+                        && !matches!(alias.kind, AliasKind::Named(_, true))
+                    {
+                        return Err(Diagnostic::new(
+                            Code::UnknownStruct,
+                            type_name.span,
+                            format!("unknown enum type `{}`", type_name.text),
+                        ));
+                    }
+                }
                 let name = (*name).clone();
                 let explicit = kids(node, SecretQualifier);
                 if explicit.len() > 1 {
@@ -342,14 +388,6 @@ fn expand(
                             ),
                             name,
                         ]);
-                        if !is_enum {
-                            parts.push(Cst {
-                                rule: ModernNamedType,
-                                start: node.start,
-                                end: node.end,
-                                kids: Vec::new(),
-                            });
-                        }
                     }
                 }
                 node.kids = parts;

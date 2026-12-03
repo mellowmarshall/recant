@@ -145,3 +145,166 @@ fn scalar_alias_secrecy_reaches_arrays_and_enum_payloads() {
         );
     }
 }
+
+#[test]
+fn private_nested_aliases_isolate_and_do_not_collide_or_leak() {
+    let dir = std::env::temp_dir().join(format!(
+        "recant-nested-alias-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("leaf1.rc"),
+        "edition \"2027\"\nconst N = 3\nstruct State { v: u32 }\nenum Mode { Idle, On(u32) }\nfn bump(x: &mut u32) { x += N }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("leaf2.rc"),
+        "edition \"2027\"\nconst N = 5\nstruct State { v: u32 }\nenum Mode { Idle, On(u32) }\nfn bump(x: &mut u32) { x += N }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("a.rc"),
+        "edition \"2027\"\nimport \"leaf1.rc\" as leaf\nstruct WrapA { s: leaf::State }\nfn from_a(x: &mut u32) { cant leaf::bump(x) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("b.rc"),
+        "edition \"2027\"\nimport \"leaf2.rc\" as leaf\nstruct WrapB { s: leaf::State }\nfn from_b(x: &mut u32) { cant leaf::bump(x) }\n",
+    )
+    .unwrap();
+    let main = dir.join("main.rc");
+    let ok_src = "edition \"2027\"\nimport \"a.rc\"\nimport \"b.rc\"\nx: u32\nwa: WrapA\nwb: WrapB\nfn main() {\n  cant from_a(&mut x)\n  cant from_b(&mut x)\n  wa.s.v += 1\n  wb.s.v += 2\n}\n";
+    parse_file_checked(&main, ok_src).unwrap();
+
+    for (src, code) in [
+        (
+            "edition \"2027\"\nimport \"a.rc\"\nx: u32\nfn main() { x += leaf::N }\n",
+            Code::UnknownField,
+        ),
+        (
+            "edition \"2027\"\nimport \"a.rc\"\ns: leaf::State\nfn main() {}\n",
+            Code::UnknownStruct,
+        ),
+        (
+            "edition \"2027\"\nimport \"a.rc\"\nmd: leaf::Mode\nfn main() {}\n",
+            Code::UnknownStruct,
+        ),
+        (
+            "edition \"2027\"\nimport \"a.rc\"\nx: u32\nfn main() { cant leaf::bump(&mut x) }\n",
+            Code::UnknownProcedure,
+        ),
+        (
+            "edition \"2027\"\nimport \"a.rc\" as mid\nx: u32\nfn main() { x += mid::leaf::N }\n",
+            Code::UnknownField,
+        ),
+        (
+            "edition \"2027\"\nimport \"a.rc\" as mid\ns: mid::leaf::State\nfn main() {}\n",
+            Code::UnknownStruct,
+        ),
+        (
+            "edition \"2027\"\nimport \"a.rc\" as mid\nmd: mid::leaf::Mode\nfn main() {}\n",
+            Code::UnknownStruct,
+        ),
+        (
+            "edition \"2027\"\nimport \"a.rc\" as mid\nx: u32\nfn main() { cant mid::leaf::bump(&mut x) }\n",
+            Code::UnknownProcedure,
+        ),
+    ] {
+        let errs = parse_file_checked(&main, src).unwrap_err();
+        assert!(
+            errs.iter().any(|d| d.code == code),
+            "{src}\nexpected {code:?}, got {errs:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn qualified_struct_array_param_enforces_raw_memory_mix() {
+    let dir = std::env::temp_dir().join(format!(
+        "recant-arrbox-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("arr_mod.rc"),
+        "edition \"2027\"\nstruct ArrBox { buf: [u32; 4] }\n",
+    )
+    .unwrap();
+    let main = dir.join("main.rc");
+    let src = "edition \"2027\"\nimport \"arr_mod.rc\" as a\nx: u32\nfn use_arr_box(b: &mut a::ArrBox) { b.buf[0] += 1 }\nfn main() { x <=> m[0] }\n";
+    let errs = parse_file_checked(&main, src).unwrap_err();
+    assert!(
+        errs.iter().any(|d| d.code == Code::RawMemoryMix),
+        "{errs:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn alias_collisions_and_record_kind_checks_reject_mismatches() {
+    for (body, code) in [
+        ("type X = u32\nX: u32\nfn main() {}", Code::Duplicate),
+        ("X: u32\ntype X = u32\nfn main() {}", Code::Duplicate),
+        ("type X = u32\nX: [u32; 2]\nfn main() {}", Code::Duplicate),
+        (
+            "struct S { v: u32 }\ntype X = u32\nX: S\nfn main() {}",
+            Code::Duplicate,
+        ),
+        ("type X = u32\nfn f(X: u32) {}\nfn main() {}", Code::Shadow),
+        (
+            "type X = u32\nfn main() { local X = 0 {} delocal X = 0 }",
+            Code::Shadow,
+        ),
+        (
+            "type X = u32\nfn main() { with { let X = 0 } {} }",
+            Code::Shadow,
+        ),
+        ("type X = u32\nfn main() { for X in 0..1 {} }", Code::Shadow),
+        (
+            "enum Mode { Idle }\ntype Bad = struct Mode\nx: Bad\nfn main() {}",
+            Code::UnknownStruct,
+        ),
+        (
+            "struct Pair { a: u32 }\ntype Bad = enum Pair\nfn main() {}",
+            Code::UnknownStruct,
+        ),
+        (
+            "type W = u32\nstruct W x\nfn main() {}",
+            Code::UnknownStruct,
+        ),
+        ("type W = u32\nenum W x\nfn main() {}", Code::UnknownStruct),
+        (
+            "enum Mode { Idle }\ntype M = Mode\nstruct M x\nfn main() {}",
+            Code::UnknownStruct,
+        ),
+        (
+            "struct Pair { a: u32 }\ntype P = Pair\nenum P x\nfn main() {}",
+            Code::UnknownStruct,
+        ),
+    ] {
+        let src = format!("edition \"2027\"\n{body}");
+        let errs = parse_checked(&src).unwrap_err();
+        assert!(
+            errs.iter().any(|d| d.code == code),
+            "{body}\nexpected {code:?}, got {errs:?}"
+        );
+    }
+    for ok in [
+        "enum Mode { Idle }\ntype M = Mode\nenum M x\nfn main() {}",
+        "struct Pair { a: u32 }\ntype P = Pair\nstruct P x\nfn main() {}",
+        "enum Mode { Idle }\ntype M = enum Mode\nx: M\nfn main() {}",
+        "struct Pair { a: u32 }\ntype P = struct Pair\nx: P\nfn main() {}",
+    ] {
+        parse_checked(&format!("edition \"2027\"\n{ok}")).unwrap();
+    }
+}

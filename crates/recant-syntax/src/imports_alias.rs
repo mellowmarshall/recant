@@ -6,9 +6,10 @@ use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
 use crate::span::Span;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) type Import = (String, Span, Option<Name>);
+pub(crate) type PrivateAliases = HashMap<String, (String, HashSet<String>)>;
 
 pub(crate) fn check(tree: &Cst, tokens: &[Token], imports: &[Import]) -> Result<(), Diagnostic> {
     let mut aliases = HashSet::new();
@@ -54,26 +55,41 @@ pub(crate) fn qualify(
     tokens: &mut Vec<Token>,
     prefix: &str,
     exports: &HashSet<String>,
+    private_aliases: &PrivateAliases,
 ) {
-    if prefix.is_empty() {
+    if prefix.is_empty() && private_aliases.is_empty() {
         return;
     }
-    visit(tree, tokens, prefix, exports, &HashSet::new());
+    visit(
+        tree,
+        tokens,
+        prefix,
+        exports,
+        private_aliases,
+        &HashSet::new(),
+    );
 }
 
-fn rename(node: &mut Cst, tokens: &mut Vec<Token>, prefix: &str) {
+fn replace_name(node: &mut Cst, tokens: &mut Vec<Token>, text: String) {
     let Ok(name) = Reader::new(tokens).name(node) else {
         return;
     };
     let start = tokens.len();
     tokens.push(Token {
-        text: format!("{prefix}{}", name.text),
+        text,
         span: name.span,
         kind: crate::lexer::Kind::Identifier,
     });
     node.start = start;
     node.end = start + 1;
     node.kids.clear();
+}
+
+fn rename(node: &mut Cst, tokens: &mut Vec<Token>, prefix: &str) {
+    let Ok(name) = Reader::new(tokens).name(node) else {
+        return;
+    };
+    replace_name(node, tokens, format!("{prefix}{}", name.text));
 }
 
 fn bind(node: &Cst, tokens: &[Token], bound: &mut HashSet<String>) {
@@ -109,6 +125,7 @@ fn visit(
     tokens: &mut Vec<Token>,
     prefix: &str,
     exports: &HashSet<String>,
+    private_aliases: &PrivateAliases,
     bound: &HashSet<String>,
 ) {
     let mut scope = bound.clone();
@@ -159,16 +176,19 @@ fn visit(
                 Place | ByteLength => id_index == 0 && !scope.contains(&name.text),
                 _ => false,
             };
-            if declaration
-                || (reference
-                    && (exports.contains(&name.text)
-                        || name.text.contains("::")
-                        || (parent == VariantTag
-                            && exports
-                                .iter()
-                                .any(|n| n.starts_with(&format!("{}::", name.text))))))
-            {
-                rename(child, tokens, prefix);
+            if declaration {
+                if !prefix.is_empty() {
+                    rename(child, tokens, prefix);
+                }
+            } else if reference {
+                if let Some((head, tail)) = name.text.split_once("::")
+                    && let Some((target_prefix, target_exports)) = private_aliases.get(head)
+                    && target_exports.contains(tail)
+                {
+                    replace_name(child, tokens, format!("{target_prefix}{tail}"));
+                } else if !prefix.is_empty() && exports.contains(&name.text) {
+                    rename(child, tokens, prefix);
+                }
             }
             id_index += 1;
         } else {
@@ -178,7 +198,14 @@ fn visit(
             {
                 child_scope.insert(name.clone());
             }
-            visit(child, tokens, prefix, exports, &child_scope);
+            visit(
+                child,
+                tokens,
+                prefix,
+                exports,
+                private_aliases,
+                &child_scope,
+            );
             if parent == Statements
                 && child.rule == Statement
                 && child.kids.first().is_some_and(|k| k.rule == LetStatement)

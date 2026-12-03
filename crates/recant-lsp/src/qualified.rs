@@ -14,76 +14,81 @@ impl Analysis {
             .collect()
     }
 
-    fn module(&self, file: usize, alias: &str) -> Option<usize> {
+    pub(crate) fn module(&self, file: usize, alias: &str) -> Option<usize> {
+        self.graph.files[file]
+            .imports
+            .iter()
+            .find(|i| i.alias.as_deref() == Some(alias))
+            .and_then(|i| i.target)
+    }
+
+    pub(crate) fn exported_in(
+        &self,
+        file: usize,
+        name: &str,
+        classes: &[Class],
+    ) -> Option<Resolved<'_>> {
         std::iter::once(file)
             .chain(self.graph.reachable(file))
             .find_map(|id| {
-                self.graph.files[id]
-                    .imports
+                self.indexes[id]
                     .iter()
-                    .find(|i| i.alias.as_deref() == Some(alias))
-                    .and_then(|i| i.target)
+                    .find(|s| {
+                        s.exported()
+                            && s.name == name
+                            && (classes.is_empty() || classes.contains(&s.class))
+                    })
+                    .map(|symbol| Resolved {
+                        file: id,
+                        symbol,
+                        secret: symbol.secret,
+                    })
             })
     }
 
-    pub(crate) fn qualified(
-        &self,
-        mut file: usize,
-        end: usize,
-        offset: usize,
-    ) -> Option<Resolved<'_>> {
+    fn variant_of(&self, ty: Resolved<'_>, variant: &str) -> Option<Resolved<'_>> {
+        let symbol = self.indexes[ty.file].iter().find(|s| {
+            s.class == Class::Variant
+                && s.owner.as_deref() == Some(ty.symbol.name.as_str())
+                && s.name == variant
+        })?;
+        Some(Resolved {
+            file: ty.file,
+            symbol,
+            secret: false,
+        })
+    }
+
+    pub(crate) fn qualified(&self, file: usize, end: usize, offset: usize) -> Option<Resolved<'_>> {
         let parts = self.path_parts(file, end);
-        let mut rest = parts.as_slice();
-        let mut imported = false;
-        while let [first, tail @ ..] = rest {
-            if let Some(target) = self.module(file, first) {
-                file = target;
-                imported = true;
-                rest = tail;
-            } else {
-                break;
-            }
-        }
-        match rest {
-            [name] if imported => std::iter::once(file)
-                .chain(self.graph.reachable(file))
-                .find_map(|id| {
-                    self.indexes[id]
-                        .iter()
-                        .find(|s| s.exported() && s.name == *name)
-                        .map(|symbol| Resolved {
-                            file: id,
-                            symbol,
-                            secret: symbol.secret,
-                        })
-                }),
+        match parts.as_slice() {
             [name] => self.named(file, offset, name, None),
-            [owner, name] => {
-                let ty = self.named(file, offset, owner, Some(Class::Enum))?;
-                let symbol = self.indexes[ty.file].iter().find(|s| {
-                    s.class == Class::Variant
-                        && s.owner.as_deref() == Some(*owner)
-                        && s.name == *name
-                })?;
-                Some(Resolved {
-                    file: ty.file,
-                    symbol,
-                    secret: false,
-                })
+            [first, second] => {
+                if let Some(target) = self.module(file, first) {
+                    return self.exported_in(target, second, &[]);
+                }
+                let ty = self.named(file, offset, first, Some(Class::Enum))?;
+                self.variant_of(ty, second)
+            }
+            [alias, owner, variant] => {
+                let target = self.module(file, alias)?;
+                let ty = self.exported_in(target, owner, &[Class::Enum])?;
+                self.variant_of(ty, variant)
             }
             _ => None,
         }
     }
 
-    pub(crate) fn module_members(&self, mut file: usize, end: usize) -> Vec<Resolved<'_>> {
-        for part in self.path_parts(file, end) {
-            let Some(target) = self.module(file, part) else {
-                return Vec::new();
-            };
-            file = target;
-        }
-        std::iter::once(file)
-            .chain(self.graph.reachable(file))
+    pub(crate) fn module_members(&self, file: usize, end: usize) -> Vec<Resolved<'_>> {
+        let parts = self.path_parts(file, end);
+        let [alias] = parts.as_slice() else {
+            return Vec::new();
+        };
+        let Some(target) = self.module(file, alias) else {
+            return Vec::new();
+        };
+        std::iter::once(target)
+            .chain(self.graph.reachable(target))
             .flat_map(|id| {
                 self.indexes[id]
                     .iter()
@@ -95,5 +100,43 @@ impl Analysis {
                     })
             })
             .collect()
+    }
+
+    pub(crate) fn resolve_record<'a>(
+        &'a self,
+        mut file: usize,
+        mut offset: usize,
+        mut ty: &'a str,
+        mut secret: bool,
+    ) -> Option<(Resolved<'a>, bool)> {
+        for _ in 0..16 {
+            let (name, classes): (&str, &[Class]) = if let Some(rest) = ty.strip_prefix("enum ") {
+                (rest, &[Class::Enum, Class::TypeAlias])
+            } else if let Some(rest) = ty.strip_prefix("type ") {
+                (rest, &[Class::Struct, Class::Enum, Class::TypeAlias])
+            } else {
+                (ty, &[Class::Struct, Class::TypeAlias])
+            };
+            let hit = if let Some((alias, member)) = name.split_once("::") {
+                if member.contains("::") {
+                    return None;
+                }
+                let target = self.module(file, alias)?;
+                self.exported_in(target, member, classes)?
+            } else {
+                classes
+                    .iter()
+                    .find_map(|&class| self.named(file, offset, name, Some(class)))?
+            };
+            secret |= hit.secret;
+            if hit.symbol.class == Class::TypeAlias {
+                ty = hit.symbol.struct_type.as_deref()?;
+                file = hit.file;
+                offset = hit.symbol.selection.start;
+            } else {
+                return Some((hit, secret));
+            }
+        }
+        None
     }
 }

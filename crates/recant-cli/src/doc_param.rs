@@ -4,7 +4,7 @@ use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::Token;
 use recant_syntax::parse::concrete;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -17,7 +17,18 @@ pub(super) fn collect_enum_names(
     let mut names: HashSet<String> = own.iter().map(|e| e.name.clone()).collect();
     let mut aliases = Vec::new();
     let mut visited = HashSet::new();
-    gather(root, tree, toks, "", &mut names, &mut aliases, &mut visited);
+    let mut scope = 0usize;
+    gather(
+        root,
+        tree,
+        toks,
+        "",
+        true,
+        &mut scope,
+        &mut names,
+        &mut aliases,
+        &mut visited,
+    );
     for _ in 0..aliases.len() {
         let mut changed = false;
         for (name, target) in &aliases {
@@ -32,11 +43,14 @@ pub(super) fn collect_enum_names(
     names
 }
 
+#[allow(clippy::too_many_arguments)]
 fn gather(
     from: &Path,
     tree: &Cst,
     toks: &[Token],
     prefix: &str,
+    is_root: bool,
+    scope: &mut usize,
     names: &mut HashSet<String>,
     aliases: &mut Vec<(String, String)>,
     visited: &mut HashSet<(PathBuf, String)>,
@@ -44,6 +58,38 @@ fn gather(
     let key = fs::canonicalize(from).unwrap_or_else(|_| from.to_path_buf());
     if visited.len() >= 256 || !visited.insert((key, prefix.to_owned())) {
         return;
+    }
+    let sid = *scope;
+    *scope += 1;
+    let mut private_aliases: HashMap<String, String> = HashMap::new();
+    for imp in header_kids(tree, Rule::ImportDeclaration) {
+        let Some(raw) =
+            kid(imp, Rule::StringLiteral).and_then(|lit| strip_quotes(&toks[lit.start].text))
+        else {
+            continue;
+        };
+        let Ok(path) = recant_syntax::resolve_import(from, &raw) else {
+            continue;
+        };
+        let Ok(src) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok((tokens, sub_tree)) = concrete(&src) else {
+            continue;
+        };
+        let namespace = match kid(imp, Rule::Identifier) {
+            Some(id) if is_root => format!("{prefix}{}::", tok_text(toks, id)),
+            Some(id) => {
+                let alias = tok_text(toks, id);
+                let ns = format!("${sid}::{alias}::");
+                private_aliases.insert(alias, ns.clone());
+                ns
+            }
+            None => prefix.to_owned(),
+        };
+        gather(
+            &path, &sub_tree, &tokens, &namespace, false, scope, names, aliases, visited,
+        );
     }
     for decl in header_kids(tree, Rule::Declaration) {
         if let Some(node) = kid(decl, Rule::EnumDefinition)
@@ -59,33 +105,17 @@ fn gather(
                 && let Some(named) =
                     kid(ty, Rule::ModernNamedType).and_then(|n| kid(n, Rule::Identifier))
             {
-                aliases.push((
-                    format!("{prefix}{}", tok_text(toks, id)),
-                    format!("{prefix}{}", tok_text(toks, named)),
-                ));
+                let target_raw = tok_text(toks, named);
+                let target = if let Some((head, tail)) = target_raw.split_once("::")
+                    && let Some(ns) = private_aliases.get(head)
+                {
+                    format!("{ns}{tail}")
+                } else {
+                    format!("{prefix}{target_raw}")
+                };
+                aliases.push((format!("{prefix}{}", tok_text(toks, id)), target));
             }
         }
-    }
-    for imp in header_kids(tree, Rule::ImportDeclaration) {
-        let Some(raw) =
-            kid(imp, Rule::StringLiteral).and_then(|lit| strip_quotes(&toks[lit.start].text))
-        else {
-            continue;
-        };
-        let Ok(path) = recant_syntax::resolve_import(from, &raw) else {
-            continue;
-        };
-        let Ok(src) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok((tokens, tree)) = concrete(&src) else {
-            continue;
-        };
-        let namespace = kid(imp, Rule::Identifier).map_or_else(
-            || prefix.to_owned(),
-            |id| format!("{prefix}{}::", tok_text(toks, id)),
-        );
-        gather(&path, &tree, &tokens, &namespace, names, aliases, visited);
     }
 }
 
@@ -159,7 +189,9 @@ pub(super) fn decl_name_ty(
 }
 
 fn raw_scalar(toks: &[Token], n: &Cst) -> Option<String> {
-    kid(n, Rule::ScalarType).map(|s| tok_text(toks, s))
+    kid(n, Rule::ScalarType)
+        .or_else(|| kid(n, Rule::ModernScalarType))
+        .map(|s| tok_text(toks, s))
 }
 
 pub(super) fn scalar_name(toks: &[Token], n: &Cst) -> String {

@@ -33,8 +33,8 @@ pub(crate) fn proc_has_array_param(p: &Cst, toks: &[Token], structs: &StructLayo
                     Rule::ArrayDeclaration => true,
                     Rule::StructDeclaration | Rule::EnumDeclaration => kids(k, Rule::Identifier)
                         .first()
-                        .and_then(|id| toks.get(id.start))
-                        .is_some_and(|t| structs.type_has_arrays(&t.text)),
+                        .and_then(|id| Reader::new(toks).name(id).ok())
+                        .is_some_and(|n| structs.type_has_arrays(&n.text)),
                     _ => false,
                 })
             })
@@ -370,6 +370,7 @@ impl Reader<'_> {
     pub(crate) fn unscoped(
         &self,
         n: &Cst,
+        initial: structs::StructLayout,
         decl_errors: &mut Vec<Diagnostic>,
     ) -> Result<(Vec<Name>, ArrayLayout, Vec<RawProc>, Span), Diagnostic> {
         let decls: Vec<TopDecl> = header_kids(n, Rule::Declaration)
@@ -378,12 +379,8 @@ impl Reader<'_> {
             .collect::<Result<_, _>>()?;
         let proc_csts = kids(n, Rule::Procedure);
         let reserved = self.collect_param_names(&proc_csts)?;
-        let (vars, layout, struct_layout) = structs::build_decls(
-            &decls,
-            &reserved,
-            structs::StructLayout::default(),
-            decl_errors,
-        );
+        let (vars, layout, struct_layout) =
+            structs::build_decls(&decls, &reserved, initial, decl_errors);
         self.contracts.borrow_mut().declared = vars.len();
         self.has_arrays.set(
             !layout.arrays.is_empty()
@@ -411,6 +408,15 @@ impl Reader<'_> {
                 Code::Duplicate,
                 name.span,
                 format!("procedure `{}` has the name of a declared const", name.text),
+            ));
+        } else if locals.structs.aliases.contains_key(&name.text) {
+            errors.push(Diagnostic::new(
+                Code::Duplicate,
+                name.span,
+                format!(
+                    "procedure `{}` has the name of a declared type alias",
+                    name.text
+                ),
             ));
         } else if locals.structs.types.contains_key(&name.text)
             || locals.structs.bad_types.contains(&name.text)

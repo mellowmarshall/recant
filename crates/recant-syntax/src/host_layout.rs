@@ -8,7 +8,7 @@ use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
 use crate::structs::{self, FieldKind, TopDecl};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[doc = "A field's host representation, before scalar types are erased."]
 #[derive(Clone, Debug)]
@@ -104,14 +104,11 @@ fn read_with(
             return Err(errors);
         }
     }
-    crate::type_alias::prepare(&mut tree, &mut tokens, &initial).map_err(|d| vec![d])?;
+    initial.aliases =
+        crate::type_alias::prepare(&mut tree, &mut tokens, &initial).map_err(|d| vec![d])?;
+    let imported_names: HashSet<String> = initial.types.keys().cloned().collect();
+    let import_span = imports.first().map(|(_, s, _)| *s).unwrap_or_default();
     let reader = Reader::new(&tokens);
-    let mut imported: Vec<_> = initial.types.iter().collect();
-    imported.sort_by_key(|(name, def)| (def.depth, *name));
-    let imported_records: Vec<_> = imported
-        .into_iter()
-        .map(|(name, def)| host_record(name, def))
-        .collect();
     let decls = header_kids(&tree, Rule::Declaration)
         .into_iter()
         .map(|d| reader.top_decl(d))
@@ -127,6 +124,24 @@ fn read_with(
         return Err(errors);
     }
     let borrowed_types = borrowed_records(&proc_csts, &tokens, &layout);
+    let used_types = used_records(&decls, &borrowed_types, &layout, import_span);
+    let mut imported: Vec<_> = imported_names
+        .iter()
+        .filter(|name| used_types.contains_key(name.as_str()))
+        .filter_map(|name| layout.types.get(name).map(|def| (name.as_str(), def)))
+        .collect();
+    imported.sort_by_key(|(name, def)| (def.depth, *name));
+    let mut imported_records = Vec::with_capacity(imported.len());
+    for (name, def) in imported {
+        if def.variants.is_some() && !borrowed_types.contains(name) {
+            return Err(vec![Diagnostic::new(
+                Code::StructKind,
+                used_types[name],
+                "bindgen does not support tagged enums",
+            )]);
+        }
+        imported_records.push(host_record(name, def));
+    }
     let mut out = Layout {
         records: imported_records,
         globals: Vec::new(),
@@ -222,9 +237,50 @@ fn read_with(
 }
 
 fn record_name(name: &str) -> String {
-    name.strip_prefix("enum ")
-        .unwrap_or(name)
-        .replace("::", "__")
+    let bare = name.strip_prefix("enum ").unwrap_or(name);
+    let clean = bare
+        .strip_prefix('$')
+        .map_or_else(|| bare.to_owned(), |rest| format!("m{rest}"));
+    clean.replace("::", "__")
+}
+
+fn used_records(
+    decls: &[TopDecl],
+    borrowed: &HashSet<String>,
+    layout: &structs::StructLayout,
+    fallback: crate::span::Span,
+) -> HashMap<String, crate::span::Span> {
+    let mut todo: Vec<(String, crate::span::Span)> = borrowed
+        .iter()
+        .map(|name| (name.clone(), fallback))
+        .collect();
+    for d in decls {
+        match d {
+            TopDecl::StructDef { name, .. } => todo.push((name.text.clone(), name.span)),
+            TopDecl::StructVar {
+                type_name,
+                infer_enum,
+                ..
+            } => todo.push((
+                layout.record_key(&type_name.text, *infer_enum).into_owned(),
+                type_name.span,
+            )),
+            _ => {}
+        }
+    }
+    let mut found = HashMap::new();
+    while let Some((name, span)) = todo.pop() {
+        if let Some(def) = layout.types.get(&name)
+            && !found.contains_key(&name)
+        {
+            found.insert(name, span);
+            todo.extend(def.fields.iter().filter_map(|f| match &f.kind {
+                FieldKind::Struct { type_name } => Some((type_name.clone(), span)),
+                _ => None,
+            }));
+        }
+    }
+    found
 }
 
 fn borrowed_records(
@@ -232,6 +288,7 @@ fn borrowed_records(
     tokens: &[Token],
     layout: &structs::StructLayout,
 ) -> HashSet<String> {
+    let reader = Reader::new(tokens);
     let mut todo: Vec<_> = procs
         .iter()
         .flat_map(|p| kids(p, Rule::ParameterList))
@@ -239,14 +296,17 @@ fn borrowed_records(
         .filter(|p| Borrow::read(p) != Borrow::Bare)
         .filter_map(|p| kids(p, Rule::ParameterDeclaration).first()?.kids.first())
         .filter_map(|decl| {
-            let name = &tokens[kids(decl, Rule::Identifier).first()?.start].text;
+            let name = reader
+                .name(kids(decl, Rule::Identifier).first()?)
+                .ok()?
+                .text;
             match decl.rule {
                 Rule::StructDeclaration => Some(
                     layout
-                        .record_key(name, crate::read_decl::infer_enum(decl))
+                        .record_key(&name, crate::read_decl::infer_enum(decl))
                         .into_owned(),
                 ),
-                Rule::EnumDeclaration => Some(crate::enums::type_key(name)),
+                Rule::EnumDeclaration => Some(crate::enums::type_key(&name)),
                 _ => None,
             }
         })

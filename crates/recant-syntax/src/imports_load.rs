@@ -107,7 +107,7 @@ pub(crate) fn load_graph(
 ) -> (Vec<LoadedModule>, Vec<Diagnostic>) {
     let from_dir = directory(file.path);
     let mut loader = Loader::new(file.path, from_dir);
-    loader.load_many(file, root_imports, None, "");
+    loader.load_many(file, root_imports, None, "", None);
     (loader.modules, loader.errors)
 }
 
@@ -116,6 +116,7 @@ struct Loader {
     modules: Vec<LoadedModule>,
     by_key: HashMap<(PathBuf, String), usize>,
     visiting: Vec<(PathBuf, String)>,
+    next_scope: usize,
     errors: Vec<Diagnostic>,
 }
 
@@ -131,6 +132,7 @@ impl Loader {
             modules: Vec::new(),
             by_key: HashMap::new(),
             visiting: vec![(root_key, root_label)],
+            next_scope: 0,
             errors: Vec::new(),
         }
     }
@@ -141,20 +143,30 @@ impl Loader {
         imports: &[crate::imports_alias::Import],
         anchor_override: Option<Span>,
         prefix: &str,
-    ) -> Vec<usize> {
+        scope_id: Option<usize>,
+    ) -> (Vec<usize>, crate::imports_alias::PrivateAliases) {
         let mut deps = Vec::new();
+        let mut private_aliases = HashMap::new();
         for (raw, span, alias) in imports {
-            let namespace = alias
-                .as_ref()
-                .map_or_else(|| prefix.to_owned(), |a| format!("{prefix}{}::", a.text));
+            let namespace = match (alias, scope_id) {
+                (Some(a), Some(sid)) => format!("${sid}::{}::", a.text),
+                (Some(a), None) => format!("{prefix}{}::", a.text),
+                (None, _) => prefix.to_owned(),
+            };
             let root_span = anchor_override.unwrap_or(*span);
-            if let Some(id) = self.load_one(file, raw, root_span, &namespace)
-                && !deps.contains(&id)
-            {
-                deps.push(id);
+            if let Some(id) = self.load_one(file, raw, root_span, &namespace) {
+                if !deps.contains(&id) {
+                    deps.push(id);
+                }
+                if let (Some(a), Some(_)) = (alias, scope_id) {
+                    private_aliases.insert(
+                        a.text.clone(),
+                        (namespace, self.modules[id].exports.clone()),
+                    );
+                }
             }
         }
-        deps
+        (deps, private_aliases)
     }
 
     fn load_one(
@@ -253,19 +265,26 @@ impl Loader {
             return None;
         }
         self.visiting.push((key.clone(), display.clone()));
-        let deps = self.load_many(&child, &sub_imports, Some(root_span), prefix);
+        let scope_id = self.next_scope;
+        self.next_scope += 1;
+        let (deps, private_aliases) = self.load_many(
+            &child,
+            &sub_imports,
+            Some(root_span),
+            prefix,
+            Some(scope_id),
+        );
         self.visiting.pop();
 
         let id = self.modules.len();
         self.by_key.insert((key, prefix.to_owned()), id);
         let mut exports = crate::imports_alias::exports(&cst, &tokens);
         for dep in &deps {
-            exports.extend(self.modules[*dep].exports.iter().map(|n| {
-                let full = format!("{}{}", self.modules[*dep].prefix, n);
-                full.strip_prefix(prefix).unwrap_or(&full).to_owned()
-            }));
+            if self.modules[*dep].prefix == prefix {
+                exports.extend(self.modules[*dep].exports.iter().cloned());
+            }
         }
-        crate::imports_alias::qualify(&mut cst, &mut tokens, prefix, &exports);
+        crate::imports_alias::qualify(&mut cst, &mut tokens, prefix, &exports, &private_aliases);
         self.modules.push(LoadedModule {
             display,
             root_span,

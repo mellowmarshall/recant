@@ -282,6 +282,13 @@ impl Index<'_> {
         self.tokens.get(node.start)
     }
 
+    fn text(&self, node: &Cst) -> String {
+        self.tokens[node.start..node.end]
+            .iter()
+            .map(|t| t.text.as_str())
+            .collect()
+    }
+
     fn symbol(&self, node: &Cst, class: Class, name: &Cst) -> Option<Symbol> {
         let token = self.token(name)?;
         let span = self.span(node)?;
@@ -341,16 +348,27 @@ impl Index<'_> {
             symbol.class = Class::Field;
         }
         symbol.scope = scope;
-        if matches!(node.rule, Rule::StructDeclaration | Rule::EnumDeclaration) {
+        if node.rule == Rule::TypeAlias
+            && let Some(ty) = child(node, Rule::ModernType)
+        {
+            symbol.secret |= child(ty, Rule::SecretQualifier).is_some();
+            if let Some(named) = child(ty, Rule::ModernNamedType)
+                && let Some(id) = child(named, Rule::Identifier)
+            {
+                let text = self.text(id);
+                symbol.struct_type = Some(match self.tokens[named.start].text.as_str() {
+                    "enum" => format!("enum {text}"),
+                    "struct" => text,
+                    _ => format!("type {text}"),
+                });
+            }
+        } else if matches!(node.rule, Rule::StructDeclaration | Rule::EnumDeclaration) {
             symbol.struct_type = self.token(first).map(|_| {
-                let text: String = self.tokens[first.start..first.end]
-                    .iter()
-                    .map(|t| t.text.as_str())
-                    .collect();
+                let text = self.text(first);
                 if node.rule == Rule::EnumDeclaration {
-                    format!("enum {}", text)
+                    format!("enum {text}")
                 } else if child(node, Rule::ModernNamedType).is_some() {
-                    format!("type {}", text)
+                    format!("type {text}")
                 } else {
                     text
                 }

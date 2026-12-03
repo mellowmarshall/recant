@@ -278,22 +278,14 @@ impl Analysis {
 
     fn members<'a>(
         &'a self,
-        hit: &Resolved<'_>,
+        hit: &Resolved<'a>,
     ) -> Option<impl Iterator<Item = Resolved<'a>> + use<'a>> {
         let ty = hit.symbol.struct_type.as_deref()?;
-        let lookup =
-            |name, class| self.named(hit.file, hit.symbol.selection.start, name, Some(class));
-        let definition = if let Some(name) = ty.strip_prefix("enum ") {
-            lookup(name, Class::Enum)
-        } else if let Some(name) = ty.strip_prefix("type ") {
-            lookup(name, Class::Struct).or_else(|| lookup(name, Class::Enum))
-        } else {
-            lookup(ty, Class::Struct)
-        }?;
+        let (definition, secret) =
+            self.resolve_record(hit.file, hit.symbol.selection.start, ty, hit.secret)?;
         let owner = definition.symbol;
         let class = owner.class;
         let file = definition.file;
-        let secret = hit.secret;
         Some(
             self.indexes[file]
                 .iter()

@@ -285,33 +285,35 @@ fn qualified_alias_modules_execute_on_both_engines_and_document_exports() {
         assert!(doc.out.contains("enum AliasEnum"), "{doc:?}");
     }
     for lang in ["c", "rust"] {
-        let bindings = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
+        let rejected = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
+        assert_eq!(rejected.code, Exit::Diagnostics, "{rejected:?}");
+        assert!(
+            rejected
+                .err
+                .contains("bindgen does not support tagged enums"),
+            "{rejected:?}"
+        );
+    }
+    let borrowed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/lang/ed2027/qualified_types.rc");
+    for lang in ["c", "rust"] {
+        let bindings = recant(&[
+            "bindgen",
+            borrowed.to_str().unwrap(),
+            "--lang",
+            lang,
+            "--name",
+            "kernel",
+        ]);
         assert_eq!(bindings.code, Exit::Ok, "{bindings:?}");
-        let mut body = case(
+        let mut body = case(lang, &[], &[], &Outcome::Ok(vec![]), false);
+        body += &case(lang, &[], &[], &Outcome::Ok(vec![]), true);
+        compile_with_c_flags(
             lang,
-            &[
-                "x".into(),
-                "state.value".into(),
-                "mode.tag".into(),
-                "mode.p0".into(),
-            ],
-            &[7, 9, 0, 0],
-            &Outcome::Ok(vec![7, 9, 0, 0]),
-            false,
+            &bindings.out,
+            &body,
+            &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
         );
-        body += &case(
-            lang,
-            &[
-                "x".into(),
-                "state.value".into(),
-                "mode.tag".into(),
-                "mode.p0".into(),
-            ],
-            &[7, 9, 0, 0],
-            &Outcome::Ok(vec![7, 9, 0, 0]),
-            true,
-        );
-        compile_with_c_flags(lang, &bindings.out, &body, &[]);
     }
 }
 
@@ -419,4 +421,136 @@ fn secret_aliases_run_with_array_and_enum_payloads_on_both_engines() {
             }
         }
     }
+}
+
+#[test]
+fn doc_preserves_aliased_array_elem_types_and_private_aliases_run_end_to_end() {
+    let dir = Temp::new("ed2027-doc-arr-alias");
+    std::fs::create_dir_all(dir.path()).unwrap();
+    std::fs::write(
+        dir.path().join("leaf1.rc"),
+        "edition \"2027\"\nconst N = 2\ntype Word = u32\nstruct Inner { x: Word }\nfn bump(v: &mut Word) { v += N }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("leaf2.rc"),
+        "edition \"2027\"\nconst N = 5\ntype Word = u32\nfn bump(v: &mut Word) { v += N }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("a.rc"),
+        "edition \"2027\"\nimport \"leaf1.rc\" as leaf\nconst N = 2\ntype Word = u32\nstruct Wrap { inner: leaf::Inner }\nfn add_a(v: &mut Word) { cant leaf::bump(v) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("b.rc"),
+        "edition \"2027\"\nimport \"leaf2.rc\" as leaf\nfn add_b(v: &mut u32) { cant leaf::bump(v) }\n",
+    )
+    .unwrap();
+    let main = dir.path().join("main.rc");
+    std::fs::write(
+        &main,
+        concat!(
+            "edition \"2027\"\n",
+            "import \"a.rc\" as a\n",
+            "import \"a.rc\"\n",
+            "import \"b.rc\"\n",
+            "type W = a::Word\n",
+            "struct Holder { f_arr: [W; a::N], q_arr: [a::Word; a::N], w: a::Wrap }\n",
+            "g_arr_alias: [W; a::N]\n",
+            "g_arr_qual: [a::Word; a::N]\n",
+            "h: Holder\n",
+            "out: W\n",
+            "fn touch(p_arr: &mut [W; a::N], q_arr: &mut [a::Word; a::N]) {\n",
+            "  p_arr[0] += 1\n",
+            "  q_arr[0] += 1\n",
+            "}\n",
+            "fn main() {\n",
+            "  cant add_a(&mut out)\n",
+            "  cant add_b(&mut out)\n",
+            "  cant touch(&mut g_arr_alias, &mut g_arr_qual)\n",
+            "  h.w.inner.x += 1\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+    let p = main.to_str().unwrap();
+    let doc = recant(&["doc", p, "--json"]);
+    assert_eq!(doc.code, Exit::Ok, "{doc:?}");
+    for want in [
+        r#"{"name":"g_arr_alias","elem_type":"W","len":"a::N""#,
+        r#"{"name":"g_arr_qual","elem_type":"a::Word","len":"a::N""#,
+        r#"{"name":"f_arr","type":"array W[a::N]","secret":false}"#,
+        r#"{"name":"q_arr","type":"array a::Word[a::N]","secret":false}"#,
+        r#"{"name":"p_arr","type":"array W[a::N]","secret":false}"#,
+    ] {
+        assert!(doc.out.contains(want), "missing {want} in:\n{}", doc.out);
+    }
+    for engine in ["mir", "emu"] {
+        let mut args = vec![
+            "run",
+            p,
+            "--engine",
+            engine,
+            "--store",
+            "0,0,0,0 m 0,0,0,0,0,0,0,0",
+        ];
+        if engine == "mir" {
+            args.extend(["--fuel", "128", "--budget", "32"]);
+        }
+        let fwd = recant(&args);
+        assert_eq!(fwd.code, Exit::Ok, "{engine} fwd: {fwd:?}");
+        assert!(
+            fwd.out.contains("[1, 7, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0]"),
+            "{fwd:?}"
+        );
+        let mut back_args = vec![
+            "run",
+            p,
+            "--engine",
+            engine,
+            "--backward",
+            "--store",
+            "1,7,0,0 m 1,0,1,0,0,0,0,0",
+        ];
+        if engine == "mir" {
+            back_args.extend(["--fuel", "128", "--budget", "32"]);
+        }
+        let bwd = recant(&back_args);
+        assert_eq!(bwd.code, Exit::Ok, "{engine} bwd: {bwd:?}");
+        assert!(
+            bwd.out.contains("[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]"),
+            "{bwd:?}"
+        );
+    }
+    for lang in ["c", "rust"] {
+        let bindings = recant(&["bindgen", p, "--lang", lang, "--name", "kernel"]);
+        assert_eq!(bindings.code, Exit::Ok, "{lang}: {bindings:?}");
+        let paths = [
+            "h.w.inner.x".into(),
+            "out".into(),
+            "g_arr_alias[0]".into(),
+            "g_arr_qual[0]".into(),
+        ];
+        let body = case(
+            lang,
+            &paths,
+            &[0, 0, 0, 0],
+            &Outcome::Ok(vec![1, 7, 1, 1]),
+            false,
+        ) + &case(
+            lang,
+            &paths,
+            &[1, 7, 1, 1],
+            &Outcome::Ok(vec![0, 0, 0, 0]),
+            true,
+        );
+        compile_with_c_flags(
+            lang,
+            &bindings.out,
+            &body,
+            &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir.path());
 }

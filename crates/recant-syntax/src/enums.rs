@@ -134,7 +134,11 @@ pub(crate) fn define(
     arrays: &HashMap<String, ArrayInfo>,
     errors: &mut Vec<Diagnostic>,
 ) {
-    if existing_kind(&name.text, layout, arrays).is_some() {
+    if existing_kind(&name.text, layout, arrays).is_some()
+        || layout
+            .aliases
+            .contains_key(name.text.strip_prefix("enum ").unwrap_or(&name.text))
+    {
         errors.push(Diagnostic::new(
             Code::Duplicate,
             name.span,

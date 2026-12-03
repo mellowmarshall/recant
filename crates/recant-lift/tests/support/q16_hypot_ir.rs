@@ -327,12 +327,15 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
         nm(
             "straight_line_missing_err: single-block initializes((0, 1)) gap at 1..4",
             &add_sym,
-            ir.replacen(
-                add_body,
-                &format!(
-                    "{add_def}\nstart:\n  store i8 0, ptr {add_slot}, align 4\n  %p4 = getelementptr inbounds nuw i8, ptr {add_slot}, i32 4\n  store i32 {add_arg0}, ptr %p4, align 4\n  ret void\n}}"
+            key_gen_ir::slice(
+                &ir.replacen(
+                    add_body,
+                    &format!(
+                        "{add_def}\nstart:\n  store i8 0, ptr {add_slot}, align 4\n  %p4 = getelementptr inbounds nuw i8, ptr {add_slot}, i32 4\n  store i32 {add_arg0}, ptr %p4, align 4\n  ret void\n}}"
+                    ),
+                    1,
                 ),
-                1,
+                &[&add_sym],
             ),
             "partly stored",
         ),

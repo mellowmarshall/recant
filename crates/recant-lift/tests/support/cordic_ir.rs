@@ -289,6 +289,13 @@ pub fn mutants(ir: &str) -> Vec<(&'static str, String, bool)> {
         1,
     );
     assert_ne!(bad_table, ir, "mutated ATAN_TABLE[0] byte");
+    let atan_sym = atan2(ir);
+    let edit_vec = |line: &str, (from, to): (&str, &str)| {
+        key_gen_ir::edit_for(ir, &atan_sym, &vec_sym, line, |l| {
+            assert!(l.contains(from), "`{from}` in `{l}`");
+            l.replacen(from, to, 1)
+        })
+    };
 
     let inv_gain_line = unique_line(body, "INV_GAIN mul i128", |l| {
         l.contains(" = mul nsw i128 ") && l.contains("667681663044")
@@ -305,30 +312,29 @@ pub fn mutants(ir: &str) -> Vec<(&'static str, String, bool)> {
 
     // `(description, mutated_ir, affects_atan2)`
     vec![
-        ("corrupted ATAN_TABLE[0] constant", bad_table, true),
+        (
+            "corrupted ATAN_TABLE[0] constant",
+            key_gen_ir::slice(&bad_table, &[&atan_sym, &vec_sym]),
+            true,
+        ),
         (
             "altered INV_GAIN multiplier (667681663044 -> 668000000000)",
-            edit_fn(
-                ir,
-                &vec_sym,
-                inv_gain_line,
-                ("667681663044", "668000000000"),
-            ),
+            edit_vec(inv_gain_line, ("667681663044", "668000000000")),
             false,
         ),
         (
             "altered HALF_PI pre-rotation constant",
-            edit_fn(ir, &vec_sym, half_pi_line, ("6746518852,", "6746584388,")),
+            edit_vec(half_pi_line, ("6746518852,", "6746584388,")),
             true,
         ),
         (
             "altered magnitude round_shift amount (56 -> 55)",
-            edit_fn(ir, &vec_sym, mag_shift_line, (", 56", ", 55")),
+            edit_vec(mag_shift_line, (", 56", ", 55")),
             false,
         ),
         (
             "altered wrap_angle PI bias (205887 -> 300000)",
-            edit_fn(ir, &vec_sym, wrap_add_line, (", 205887", ", 300000")),
+            edit_vec(wrap_add_line, (", 205887", ", 300000")),
             true,
         ),
     ]

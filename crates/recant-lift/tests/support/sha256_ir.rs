@@ -334,7 +334,7 @@ pub fn mutants(ir: &str) -> Vec<(&'static str, String)> {
     vec![
         (
             "corrupted K[0] round constant",
-            ir.replacen(k0_from, k0_to, 1),
+            key_gen_ir::slice(&ir.replacen(k0_from, k0_to, 1), &[&read]),
         ),
         (
             "altered Sigma1 rotation amount (26 -> 25)",

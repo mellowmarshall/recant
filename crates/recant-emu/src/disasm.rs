@@ -4,7 +4,7 @@
 //! offsets print signed, `XORI` immediates unsigned, and a word that does
 //! not decode prints as a `.word` directive.
 
-use std::fmt;
+use std::fmt::{self, Write};
 
 use crate::encoding::decode;
 use crate::isa::{Instr, Reg};
@@ -66,8 +66,15 @@ pub fn word_text(w: u32) -> String {
 /// A listing of a program: one line per word, with its index and its hex
 /// encoding in a comment. The listing assembles back to the same words.
 pub fn disassemble(prog: &[u32]) -> String {
-    prog.iter()
-        .enumerate()
-        .map(|(pc, &w)| format!("    {:<28} ; {pc:>4}: {w:08x}\n", word_text(w)))
-        .collect()
+    let mut listing = String::new();
+    let mut text = String::new();
+    for (pc, &w) in prog.iter().enumerate() {
+        text.clear();
+        match decode(w) {
+            Instr::Illegal => write!(text, ".word {w:#010x}").unwrap(),
+            instruction => write!(text, "{instruction}").unwrap(),
+        }
+        writeln!(listing, "    {text:<28} ; {pc:>4}: {w:08x}").unwrap();
+    }
+    listing
 }

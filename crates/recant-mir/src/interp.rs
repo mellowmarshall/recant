@@ -47,9 +47,11 @@ use crate::wf::{Checked, ProcInfo};
 use std::fmt;
 
 mod before;
+mod bounded;
 mod store;
 
 pub use before::Before;
+pub use bounded::run_bounded;
 pub use store::{Cell, State};
 
 /// Why a run stopped (core.bend `Stop`).
@@ -191,7 +193,7 @@ pub fn run_located(
     start: State,
     seen: impl FnMut(Seen<'_>),
 ) -> Result<State, StopAt> {
-    run_with(c, dir, fuel, budget, start, seen, &mut None)
+    run_with(c, dir, fuel, (budget, u64::MAX), start, seen, &mut None)
 }
 
 /// [`run_state`], and on a stop the store before the step of `main` it
@@ -206,8 +208,16 @@ pub fn run_before_stop(
     start: State,
 ) -> Result<State, (Stop, Box<Before>)> {
     let mut b = Before::new(c.module);
-    run_with(c, dir, fuel, budget, start, |_| {}, &mut Some(&mut b))
-        .map_err(|at| (at.stop, Box::new(b)))
+    run_with(
+        c,
+        dir,
+        fuel,
+        (budget, u64::MAX),
+        start,
+        |_| {},
+        &mut Some(&mut b),
+    )
+    .map_err(|at| (at.stop, Box::new(b)))
 }
 
 /// [`run_seen`], keeping the store before each step of `main` in `snap`
@@ -216,7 +226,7 @@ fn run_with(
     c: &Checked,
     dir: Dir,
     fuel: u32,
-    budget: u32,
+    budget: (u32, u64),
     start: State,
     mut seen: impl FnMut(Seen<'_>),
     snap: &mut Option<&mut Before>,
@@ -234,10 +244,10 @@ fn run_with(
     }
     let mut mem = start.mem;
     let main =
-        Act::start(&c.module.main, &c.main, dir, fuel, budget, start.vars).map_err(at_start)?;
+        Act::start(&c.module.main, &c.main, dir, fuel, budget.0, start.vars).map_err(at_start)?;
     let mut stack = vec![main];
     // the steps run, charged once (recant-meter, scripts/ship/tiers.md)
-    let mut steps = 0u64;
+    let mut steps = (0u64, budget.1);
     let r = loop {
         let depth = stack.len().saturating_sub(1);
         let Some(act) = stack.last_mut() else {
@@ -296,7 +306,7 @@ fn run_with(
             }
         }
     };
-    recant_meter::charge(recant_meter::Unit::Interp, steps);
+    recant_meter::charge(recant_meter::Unit::Interp, steps.0);
     r
 }
 
@@ -479,12 +489,15 @@ impl<'c, 'm> Act<'c, 'm> {
         &mut self,
         c: &'c Checked<'m>,
         mem: &mut [u32],
-        steps: &mut u64,
+        steps: &mut (u64, u64),
         snap: &mut Option<&mut Before>,
         seen: &mut impl FnMut(Seen<'_>),
     ) -> Result<Step<'c, 'm>, (Stop, Site)> {
         loop {
-            *steps += 1;
+            if steps.0 >= steps.1 {
+                return Err((Stop::Fuel, bounded::next_site(self)));
+            }
+            steps.0 += 1;
             let block = &self.p.blocks[self.block];
             let k = self.pc;
             if k < block.body.len() {

@@ -47,6 +47,7 @@ pub fn usage() -> String {
   recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove]
   recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
+  recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--json]
   recant --help
 
   After `--` every argument is a file; `-` is a file named `-`.
@@ -82,6 +83,10 @@ pub fn usage() -> String {
   run        run main and print the result as a run line writes it: the final store
              [w0, w1, ...], or `stop REASON`; on the emulator also `trap TRAP`,
              `unclean [w0, ...]` or `limit N`
+  fuzz       test deterministic inputs (default 256, seed 0x524543414E540001, engine both).
+             Keep scope slots zero; filter requires, then check ensures and reverse execution.
+             --max-steps is a hard bound per engine run (default 100000); raw memory size
+             comes from the first // run: line. Rejected inputs stop at 128*iterations+1024 attempts.
   profile    run main forward on both engines and count each step by class at R-MIR
              and PISA-T level, with u, the burn fraction, the spills and ancillas
              (crates/recant-cli/src/profile.rs defines each; src/profile_json.rs
@@ -176,6 +181,8 @@ pub enum Cmd {
     Init(crate::init::Args),
     #[doc = "Compare two source files or revisions."]
     Diff(diff::Args),
+    #[doc = "Bounded reversible property fuzzing."]
+    Fuzz(crate::fuzz::Args),
     /// `check FILE ...` (`crate::check_gate`).
     Check(CheckCmd),
     #[doc = "Check Recant source for avoidable thermodynamic costs."]
@@ -335,6 +342,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
         "check" if matches!(rest, [flag] if flag == "--help" || flag == "-h") => return Ok(None),
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
+        "fuzz" => return crate::fuzz::parse(rest).map(|a| Some(Cmd::Fuzz(a))),
         "laws" => return listing(cmd, rest).map(|json| Some(Cmd::Laws { json })),
         "editions" => return listing(cmd, rest).map(|json| Some(Cmd::Editions { json })),
         "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" | "harness"

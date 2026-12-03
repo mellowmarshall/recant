@@ -278,6 +278,26 @@ pub fn parse_file_with(
 }
 
 impl Contracted {
+    #[doc = "The entry point, its clauses, arrays and required zero scope slots."]
+    pub fn main_subject(&self) -> Subject {
+        Subject {
+            program: self.program.clone(),
+            zero: entry_zero(
+                &self.program,
+                self.declared..self.program.vars.len(),
+                Some(MAIN),
+            ),
+            clauses: self
+                .contracts
+                .iter()
+                .filter(|c| c.proc.text == MAIN)
+                .flat_map(|c| c.clauses.clone())
+                .collect(),
+            arrays: self.arrays.clone(),
+            loops: aligned(&self.program, &self.loops),
+        }
+    }
+
     /// The subject of `c` (module documentation), or why it has none.
     pub fn subject(&self, c: &Contract) -> Result<Subject, String> {
         let slots = self.declared..self.program.vars.len();

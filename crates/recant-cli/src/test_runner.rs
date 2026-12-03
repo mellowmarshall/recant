@@ -170,14 +170,16 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
             path,
             ..FileResult::default()
         };
-        let result = (|| {
-            let manifest = project::for_file(&file.path)?;
+        let result = (|| -> Result<(), (String, bool)> {
+            let manifest = project::for_file(&file.path).map_err(|e| (e, false))?;
             let budgets = project::defaults(manifest.as_ref(), c.budgets.clone(), |m| {
                 m.energy.budgets.as_ref()
-            })?;
+            })
+            .map_err(|e| (e, false))?;
             let params = project::defaults(manifest.as_ref(), c.params.clone(), |m| {
                 m.energy.params.as_ref()
-            })?;
+            })
+            .map_err(|e| (e, false))?;
             let selected = budgets.as_deref().and_then(|budgets| {
                 has_budgets = true;
                 load_params(params.as_deref(), &mut parameter_files, &mut errors);
@@ -187,8 +189,8 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
             });
             test_file(c, &mut file, selected, params.as_deref())
         })();
-        if let Err(e) = result {
-            if c.format == OutputFormat::Sarif && file.sarif_results.is_empty() {
+        if let Err((e, recorded)) = result {
+            if c.format == OutputFormat::Sarif && !recorded {
                 file.sarif_results.push(sarif::test_failure(
                     Some(&file.path),
                     None,
@@ -251,9 +253,9 @@ fn test_file(
     file: &mut FileResult,
     budgets: Option<&str>,
     params: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), (String, bool)> {
     let path = &file.path;
-    let mut src = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut src = fs::read_to_string(path).map_err(|e| (e.to_string(), false))?;
     let lower = |src: &str| {
         recant_syntax::parse_file(Path::new(path), src)
             .and_then(|p| recant_mir::lower::lower_mapped(&p))
@@ -282,17 +284,17 @@ fn test_file(
                 file.sarif_results
                     .extend(sarif::from_diagnostics(path, &src, &ds));
             }
-            return Err(diagnostics(&ds));
+            return Err((diagnostics(&ds), c.format == OutputFormat::Sarif));
         }
     };
-    let checked = recant_mir::wf::check(&module).map_err(|e| format!("R-MIR: {e:?}"))?;
+    let checked = recant_mir::wf::check(&module).map_err(|e| (format!("R-MIR: {e:?}"), false))?;
     let ds = recant_mir::park::diagnostics(&checked, &map);
     if !ds.is_empty() {
         if c.format == OutputFormat::Sarif {
             file.sarif_results
                 .extend(sarif::from_diagnostics(path, &src, &ds));
         }
-        return Err(diagnostics(&ds));
+        return Err((diagnostics(&ds), c.format == OutputFormat::Sarif));
     }
     if c.format == OutputFormat::Sarif {
         file.source = Some(src.clone());
@@ -345,13 +347,14 @@ fn test_file(
     }
     if let Some(budgets) = budgets {
         if file.library {
-            return Err(format!(
-                "{budgets}: budget names a library without a program entry point"
+            return Err((
+                format!("{budgets}: budget names a library without a program entry point"),
+                false,
             ));
         }
         file.budgets = Some(
             budgeted(path, budgets, params, false)
-                .map_err(|e| format!("budget check failed for {budgets} ({e:?})"))?,
+                .map_err(|e| (format!("budget check failed for {budgets} ({e:?})"), false))?,
         );
     }
     Ok(())

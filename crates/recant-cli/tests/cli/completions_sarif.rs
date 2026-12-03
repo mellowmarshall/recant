@@ -161,6 +161,13 @@ fn man_pages_render_valid_roff_for_all_four_tools_and_out_dir() {
         );
     }
 
+    assert!(
+        rendered[1]
+            .1
+            .contains(&format!("(default {})", recant_emu::step::DEFAULT_STEPS)),
+        "recant-emu.1 must document recant_emu::step::DEFAULT_STEPS"
+    );
+
     let dir = Temp::new("man-out");
     let out_arg = dir.path().to_str().expect("UTF-8");
     let batch = recant(&["man", "--out", out_arg]);
@@ -362,4 +369,34 @@ fn test_runner_sarif_covers_clean_and_failing_suites() {
          assert nrg['locations'][0]['physicalLocation']['artifactLocation']['uri'] == 'spec/lang/examples/chacha_quarter_round.rc'\n\
          assert 'L5' in nrg['properties']['laws']",
     );
+}
+
+#[test]
+fn sarif_uri_rfc3986_and_test_keeps_budget_errors_after_vector_failures() {
+    let encoded = recant_cli::sarif::normalize_uri("dir/file\"q[0]{1}\\back\n.rc");
+    assert_eq!(encoded, "dir/file%22q%5B0%5D%7B1%7D%5Cback%0A.rc");
+
+    let dir = Temp::new("sarif-vec-budget");
+    fs::create_dir_all(dir.path()).expect("mkdir");
+    let lib = dir.path().join("lib.rc");
+    fs::write(&lib, "// run: [0] -> [0]\nx\nprocedure inc\n  x += 1\n").expect("write lib");
+    let budgets = dir.path().join("lib.budgets");
+    fs::write(&budgets, format!("{} main data<=0\n", lib.display())).expect("write budgets");
+    let r = recant(&[
+        "test",
+        lib.to_str().unwrap(),
+        "--budgets",
+        budgets.to_str().unwrap(),
+        "--format",
+        "sarif",
+    ]);
+    assert_eq!((r.code, r.err.as_str()), (Exit::Diagnostics, ""), "{r:?}");
+    assert_sarif(
+        &r,
+        "msgs = [x['message']['text'] for x in results]\n\
+         assert len(msgs) == 2, msgs\n\
+         assert any('a run line needs a procedure main' in m for m in msgs), msgs\n\
+         assert any('budget names a library' in m for m in msgs), msgs",
+    );
+    let _ = fs::remove_dir_all(dir.path());
 }

@@ -253,9 +253,12 @@ fn render_emu() -> String {
             an interactive reversible debugger.\n\
             .SH OPTIONS\n\
             .TP\n.B \\-\\-trace\nPrint one execution line per step.\n\
-            .TP\n.B \\-\\-backward\nStart execution in the backward direction (overrides .dir).\n\
-            .TP\n.BI \\-\\-steps \" N\"\nStop after at most N steps (default 100000).\n\
-            .TP\n.B \\-\\-check\nRun forward, back\\-run, and verify .expect directives.\n\
+            .TP\n.B \\-\\-backward\nStart execution in the backward direction (overrides .dir).\n";
+    out += &format!(
+        ".TP\n.BI \\-\\-steps \" N\"\nStop after at most N steps (default {}).\n",
+        recant_emu::step::DEFAULT_STEPS
+    );
+    out += ".TP\n.B \\-\\-check\nRun forward, back\\-run, and verify .expect directives.\n\
             .TP\n.B \\-\\-disasm\nPrint the assembled program and exit.\n\
             .TP\n.B \\-\\-debug\nRead reversible debugger commands from standard input.\n\
             .TP\n.BI \\-\\-script \" FILE\"\nRead debugger commands from FILE (implies \\-\\-debug).\n\

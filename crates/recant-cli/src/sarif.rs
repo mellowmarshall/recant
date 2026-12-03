@@ -9,6 +9,7 @@ use recant_syntax::diag::{CODES, Code, CodeInfo, Diagnostic};
 use recant_syntax::laws::{laws_of, strings};
 use recant_syntax::render::string;
 use recant_syntax::span::{Lines, Span};
+use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 const SARIF_SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
@@ -170,10 +171,12 @@ pub fn from_proofs(file: &str, proofs: &Proofs) -> Vec<SarifResult> {
         );
     }
     for r in proofs.results.iter().filter(|r| r.outcome != "proved") {
-        let d = r
-            .detail
-            .as_deref()
-            .map_or(String::new(), |d| format!(": {d}"));
+        let detail = r.detail.clone().or_else(|| {
+            r.counterexample
+                .as_ref()
+                .map(|c| c.human().trim().to_owned())
+        });
+        let d = detail.map_or(String::new(), |d| format!(": {d}"));
         push(
             format!("procedure `{}` contract {}{d}", r.procedure, r.outcome),
             "fix the procedure implementation or strengthen its requires/ensures clauses",
@@ -335,22 +338,14 @@ fn result_json(r: &SarifResult) -> String {
 /// Normalize a file path into a relative or normalized SARIF `artifactLocation.uri`.
 pub fn normalize_uri(raw: &str) -> String {
     let lex = lexical_clean(Path::new(raw));
-    let to_uri = |p: &Path| {
-        p.to_string_lossy()
-            .replace('\\', "/")
-            .replace('%', "%25")
-            .replace(' ', "%20")
-            .replace('#', "%23")
-            .replace('?', "%3F")
-    };
     if !lex.is_absolute() && !matches!(lex.components().next(), Some(Component::ParentDir)) {
-        return to_uri(&lex);
+        return path_to_uri(&lex);
     }
     let cwd = std::env::current_dir().ok().map(|p| lexical_clean(&p));
     let abs = match (&cwd, lex.is_absolute()) {
         (_, true) => lex,
         (Some(base), false) => lexical_clean(&base.join(&lex)),
-        (None, false) => return to_uri(&lex),
+        (None, false) => return path_to_uri(&lex),
     };
     let root = find_workspace_root(&abs);
     let rel = cwd
@@ -358,9 +353,9 @@ pub fn normalize_uri(raw: &str) -> String {
         .and_then(|b| abs.strip_prefix(b).ok())
         .or_else(|| root.as_ref().and_then(|r| abs.strip_prefix(r).ok()));
     match rel {
-        Some(r) => to_uri(r),
+        Some(r) => path_to_uri(r),
         None => {
-            let s = to_uri(&abs);
+            let s = path_to_uri(&abs);
             if s.starts_with('/') {
                 format!("file://{s}")
             } else {
@@ -368,6 +363,67 @@ pub fn normalize_uri(raw: &str) -> String {
             }
         }
     }
+}
+
+fn path_to_uri(path: &Path) -> String {
+    let mut out = String::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => out.push_str(&encode_segment(&p.as_os_str().to_string_lossy())),
+            Component::RootDir => out.push('/'),
+            Component::CurDir => {
+                if !out.is_empty() && !out.ends_with('/') {
+                    out.push('/');
+                }
+                out.push('.');
+            }
+            Component::ParentDir => {
+                if !out.is_empty() && !out.ends_with('/') {
+                    out.push('/');
+                }
+                out.push_str("..");
+            }
+            Component::Normal(s) => {
+                if !out.is_empty() && !out.ends_with('/') {
+                    out.push('/');
+                }
+                out.push_str(&encode_segment(&s.to_string_lossy()));
+            }
+        }
+    }
+    out
+}
+
+fn encode_segment(seg: &str) -> String {
+    let mut out = String::with_capacity(seg.len());
+    for b in seg.bytes() {
+        let ok = b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'-' | b'.'
+                    | b'_'
+                    | b'~'
+                    | b'!'
+                    | b'$'
+                    | b'&'
+                    | b'\''
+                    | b'('
+                    | b')'
+                    | b'*'
+                    | b'+'
+                    | b','
+                    | b';'
+                    | b'='
+                    | b':'
+                    | b'@'
+            );
+        if ok {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
 }
 
 fn lexical_clean(path: &Path) -> PathBuf {

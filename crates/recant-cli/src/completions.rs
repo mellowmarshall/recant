@@ -141,7 +141,7 @@ fn bash_command(out: &mut String, spec: &CommandSpec) {
             "      COMPREPLY=($(compgen -W \"{}\" -- \"$cur\"))\n",
             spec.choices.join(" ")
         );
-    } else {
+    } else if !matches!(spec.name, "laws" | "editions") {
         *out += "      COMPREPLY=($(compgen -f -- \"$cur\"))\n";
     }
     *out += "      ;;\n";
@@ -162,6 +162,7 @@ fn zsh() -> String {
     let mut out = String::from(
         "#compdef recant\n\n\
          _recant() {\n\
+           local context state state_descr line\n\
            local -a commands\n\
            commands=(\n",
     );
@@ -212,7 +213,7 @@ fn zsh_command(out: &mut String, spec: &CommandSpec) {
     }
     if !spec.choices.is_empty() {
         *out += &format!(" \\\n            '1:target:({})'", spec.choices.join(" "));
-    } else {
+    } else if !matches!(spec.name, "laws" | "editions") {
         *out += " \\\n            '*:file:_files'";
     }
     *out += "\n          ;;\n";
@@ -255,7 +256,7 @@ fn fish() -> String {
                     );
                 } else if flag == "--out" {
                     out += &format!(
-                        "complete -c recant -n '{cond}' {opt} -r -a '(__fish_complete_directories)' -d '{desc}'\n"
+                        "complete -c recant -n '{cond}' {opt} -x -a '(__fish_complete_directories)' -d '{desc}'\n"
                     );
                 } else {
                     out += &format!("complete -c recant -n '{cond}' {opt} -r -d '{desc}'\n");

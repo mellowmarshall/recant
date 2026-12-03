@@ -99,7 +99,9 @@ impl Reader<'_> {
                 .get(&(node.rule, node.start, node.end))
                 .cloned()
         };
-        let value = self.read_value_atoms(n, None, &lookup)?;
+        let value = self.forbid_reads(self.span(n), "wide contract expressions", || {
+            self.read_value_atoms(n, None, &lookup)
+        })?;
         if value.hi.is_some() {
             return Err(crate::wide_expr::mismatch(
                 self.span(n),

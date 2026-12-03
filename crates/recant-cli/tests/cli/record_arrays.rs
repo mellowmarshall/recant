@@ -127,3 +127,144 @@ fn ed2027_record_arrays_document_qualified_types_and_borrowed_enums() {
         "{result:?}"
     );
 }
+
+#[test]
+fn ed2027_record_array_staged_let_and_local_reads_run_on_both_engines() {
+    let staged = Temp::with(
+        "record-arrays-staged.rc",
+        concat!(
+            "edition \"2027\"\n",
+            "struct Point { x: u32, w: u64 }\n",
+            "pts: [Point; 2]\n",
+            "idx: u32\n",
+            "out: u32\n",
+            "wout: u64\n",
+            "fn main() {\n",
+            "  pts[0].x += 111\n",
+            "  pts[1].x += 222\n",
+            "  pts[0].w += 10\n",
+            "  pts[1].w += 4294967297\n",
+            "  with {\n",
+            "    let i: u32 = idx + 1\n",
+            "    let k: u32 = pts[i].x\n",
+            "    let kw: u64 = pts[i].w\n",
+            "  } {\n",
+            "    out += k\n",
+            "    wout += kw\n",
+            "  }\n",
+            "  with {\n",
+            "    pts[0].x += 42\n",
+            "    let k: u32 = pts[0].x\n",
+            "  } {\n",
+            "    out += k\n",
+            "  }\n",
+            "  local k: u32 = pts[0].x {\n",
+            "    out += k\n",
+            "    pts[0].x += 5\n",
+            "  } delocal k = pts[0].x - 5\n",
+            "  local kw: u64 = pts[0].w {\n",
+            "    wout += kw\n",
+            "    pts[0].w += 7\n",
+            "  } delocal kw = pts[0].w - 7\n",
+            "}\n",
+        ),
+    );
+    let path = staged.path().to_str().unwrap();
+    for lang in ["c", "rust"] {
+        let bindings = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
+        assert_eq!(bindings.code, Exit::Ok, "{lang}: {bindings:?}");
+        let body = if lang == "c" {
+            concat!(
+                "KernelState s = {0};\n",
+                "assert(kernel_forward(&s) == 0);\n",
+                "assert(s.out == 486 && s.wout == UINT64_C(4294967307));\n",
+                "assert(s.pts[0].x == 116 && s.pts[1].x == 222);\n",
+                "assert(s.pts[0].w == 17 && s.pts[1].w == UINT64_C(4294967297));\n",
+                "assert(kernel_backward(&s) == 0);\n",
+                "assert(s.out == 0 && s.wout == 0 && s.pts[0].x == 0 && s.pts[1].x == 0 && s.pts[0].w == 0 && s.pts[1].w == 0);\n",
+            )
+        } else {
+            concat!(
+                "let mut s = KernelState::default();\n",
+                "let before = s.clone();\n",
+                "assert_eq!(kernel_forward(&mut s), Ok(()));\n",
+                "assert_eq!(s.out, 486);\n",
+                "assert_eq!(s.wout, 4294967307);\n",
+                "assert_eq!((s.pts[0].x, s.pts[1].x), (116, 222));\n",
+                "assert_eq!((s.pts[0].w, s.pts[1].w), (17, 4294967297));\n",
+                "assert_eq!(kernel_backward(&mut s), Ok(()));\n",
+                "assert_eq!(s, before);\n",
+            )
+        };
+        crate::bindgen_native::compile_with_c_flags(
+            lang,
+            &bindings.out,
+            body,
+            &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
+        );
+    }
+    let program = recant_syntax::parse_file_checked(
+        staged.path(),
+        &std::fs::read_to_string(staged.path()).unwrap(),
+    )
+    .unwrap();
+    let nvars = program.vars.len();
+    let zeros = vec!["0"; nvars].join(",");
+    let init_store = format!("{zeros} m 0,0,0,0,0,0");
+    for engine in ["mir", "emu"] {
+        let mut args = vec!["run", path, "--engine", engine, "--store", &init_store];
+        if engine == "mir" {
+            args.extend(["--fuel", "256", "--budget", "64"]);
+        }
+        let fwd = recant(&args);
+        assert_eq!(fwd.code, Exit::Ok, "{engine} fwd: {fwd:?}");
+        let out_words = match recant_syntax::runs::outcome(fwd.out.trim()).unwrap() {
+            recant_syntax::runs::Outcome::Ok(ws) => ws,
+            other => panic!("{engine}: {other:?}"),
+        };
+        assert_eq!(out_words[1], 486, "{engine}: {out_words:?}");
+        assert_eq!(
+            (out_words[2], out_words[3]),
+            (11, 1),
+            "{engine} wout: {out_words:?}"
+        );
+        assert_eq!(
+            &out_words[nvars..],
+            &[116, 222, 17, 0, 1, 1],
+            "{engine} mem: {out_words:?}"
+        );
+        let end_vars = out_words[..nvars]
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let end_mem = out_words[nvars..]
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let end_store = format!("{end_vars} m {end_mem}");
+        let mut bwd_args = vec![
+            "run",
+            path,
+            "--engine",
+            engine,
+            "--backward",
+            "--store",
+            &end_store,
+        ];
+        if engine == "mir" {
+            bwd_args.extend(["--fuel", "256", "--budget", "64"]);
+        }
+        let bwd = recant(&bwd_args);
+        assert_eq!(bwd.code, Exit::Ok, "{engine} bwd: {bwd:?}");
+        let back_words = match recant_syntax::runs::outcome(bwd.out.trim()).unwrap() {
+            recant_syntax::runs::Outcome::Ok(ws) => ws,
+            other => panic!("{engine} bwd: {other:?}"),
+        };
+        assert!(
+            back_words.iter().all(|&w| w == 0),
+            "{engine} bwd did not restore zeros: {back_words:?}"
+        );
+    }
+}

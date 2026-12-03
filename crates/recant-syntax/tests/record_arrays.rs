@@ -14,6 +14,13 @@ fn record_array_fields_keep_secrecy_and_canonical_lengths() {
     parse_checked(&source).unwrap();
     let errors = parse_checked(&source.replace("secret out: u32", "out: u32")).unwrap_err();
     assert!(errors.iter().any(|d| d.code == Code::SecretFlow));
+    assert!(
+        errors
+            .iter()
+            .filter(|d| d.code == Code::SecretFlow)
+            .all(|d| !d.message.contains("pts__x")),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -116,4 +123,68 @@ fn record_arrays_protect_all_leaf_resources_during_calls_and_reads() {
         let errors = parse_checked(&source).expect_err(body);
         assert!(errors.iter().any(|d| d.code == code), "{body}: {errors:?}");
     }
+}
+
+#[test]
+fn record_array_reads_stage_per_let_local_and_refuse_loop_or_fi_guards() {
+    let ok = concat!(
+        "edition \"2027\"\n",
+        "struct Point { x: u32, w: u64 }\n",
+        "pts: [Point; 2]\n",
+        "idx: u32\n",
+        "out: u32\n",
+        "wout: u64\n",
+        "fn main() {\n",
+        "  pts[0].x += 111\n",
+        "  pts[1].x += 222\n",
+        "  pts[1].w += 4294967297\n",
+        "  with { let i: u32 = idx + 1; let k: u32 = pts[i].x; let kw: u64 = pts[i].w } { out += k; wout += kw }\n",
+        "  with { pts[0].x += 42; let k: u32 = pts[0].x } { out += k }\n",
+        "  local k: u32 = pts[0].x { out += k; pts[0].x += 5 } delocal k = pts[0].x - 5\n",
+        "  local kw: u64 = pts[0].w { wout += kw; pts[0].w += 5 } delocal kw = pts[0].w - 5\n",
+        "}\n",
+    );
+    parse_checked(ok).unwrap();
+
+    let base = "edition \"2027\"\nstruct Point { x: u32 }\npts: [Point; 2]\nflag: u32\ni: u32\nfn main() {\n";
+    for (stmt, code) in [
+        (
+            "  if flag == 1 { pts[0].x += 5 } else { pts[0].x += 2 } fi pts[0].x == 5",
+            Code::ArrayKind,
+        ),
+        (
+            "  from pts[i].x == 0 { i += 1 } loop { skip } until i == 2",
+            Code::ArrayKind,
+        ),
+        (
+            "  from i == 0 { i += 1 } loop { skip } until pts[i].x == 222",
+            Code::ArrayKind,
+        ),
+        (
+            "  with { let k: u32 = pts[0].x } { pts[0].x += 1 }",
+            Code::WithUncompute,
+        ),
+        (
+            "  local k: u32 = pts[0].x { skip } delocal k = pts[k].x",
+            Code::WithUncompute,
+        ),
+    ] {
+        let src = format!("{base}{stmt}\n}}\n");
+        let errors = parse_checked(&src).expect_err(stmt);
+        assert!(errors.iter().any(|d| d.code == code), "{stmt}: {errors:?}");
+    }
+
+    let sec = concat!(
+        "edition \"2027\"\n",
+        "struct Keyed { pub_id: u32, secret key: u32 }\n",
+        "ks: [Keyed; 2]\n",
+        "out: u32\n",
+        "fn main() { out += ks[0].key }\n",
+    );
+    let errors = parse_checked(sec).unwrap_err();
+    let d = errors.iter().find(|d| d.code == Code::SecretFlow).unwrap();
+    assert!(
+        d.message.contains("ks.key") && !d.message.contains("ks__key"),
+        "{d:?}"
+    );
 }

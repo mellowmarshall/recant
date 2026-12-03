@@ -152,7 +152,10 @@ impl Reader<'_> {
         let mut locals = self.locals.borrow_mut();
         let ty = ty.unwrap_or_default();
         let secret = locals.is_secret(&array.text);
-        let taint = secret.then(|| array.clone());
+        let taint = secret.then(|| Name {
+            text: locals.shown(&array.text),
+            span,
+        });
         let mut words = Vec::new();
         for lane in 0..ty.words() {
             let x = locals.fresh_temp("$record_read", span);
@@ -179,26 +182,27 @@ impl Reader<'_> {
         })
     }
 
-    pub(crate) fn stmt(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
+    pub(crate) fn capture_reads<T>(
+        &self,
+        f: impl FnOnce() -> Result<T, Diagnostic>,
+    ) -> Result<(T, Vec<RawStmt>), Diagnostic> {
         let previous = self.array_reads.take();
-        let first = self.locals.borrow().slot_count();
-        let result = self.stmt_inner(n);
-        let setup = self.array_reads.replace(previous);
-        let body = result?;
+        let result = f();
+        let reads = self.array_reads.replace(previous);
+        Ok((result?, reads))
+    }
+
+    pub(crate) fn wrap_reads(
+        &self,
+        setup: Vec<RawStmt>,
+        body: Vec<RawStmt>,
+        first: usize,
+        span: Span,
+    ) -> Result<Vec<RawStmt>, Diagnostic> {
         if setup.is_empty() {
             return Ok(body);
         }
-        let lets: Vec<_> = setup
-            .iter()
-            .filter_map(|s| match s {
-                RawStmt::ArrayAccess {
-                    kind: ArrayAccessKind::Mem { x, .. },
-                    ..
-                } => Some(x.clone()),
-                _ => None,
-            })
-            .collect();
-        let span = self.span(n);
+        let lets = read_slots(&setup);
         if let Some(error) = crate::read_with::expansion_limit(&setup, &body, lets.len(), span) {
             return Err(error);
         }
@@ -226,4 +230,42 @@ impl Reader<'_> {
             },
         ))])
     }
+
+    pub(crate) fn forbid_reads<T>(
+        &self,
+        span: Span,
+        where_msg: &str,
+        f: impl FnOnce() -> Result<T, Diagnostic>,
+    ) -> Result<T, Diagnostic> {
+        let (value, reads) = self.capture_reads(f)?;
+        if !reads.is_empty() {
+            return Err(Diagnostic::new(
+                Code::ArrayKind,
+                span,
+                format!(
+                    "record array field reads are not allowed in {where_msg}; bind the field in a variable or `with` block"
+                ),
+            ));
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn stmt(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
+        let first = self.locals.borrow().slot_count();
+        let (body, setup) = self.capture_reads(|| self.stmt_inner(n))?;
+        self.wrap_reads(setup, body, first, self.span(n))
+    }
+}
+
+pub(crate) fn read_slots(reads: &[RawStmt]) -> Vec<Name> {
+    reads
+        .iter()
+        .filter_map(|s| match s {
+            RawStmt::ArrayAccess {
+                kind: ArrayAccessKind::Mem { x, .. },
+                ..
+            } => Some(x.clone()),
+            _ => None,
+        })
+        .collect()
 }

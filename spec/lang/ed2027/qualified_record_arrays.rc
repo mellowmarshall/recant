@@ -12,7 +12,9 @@ item: a::Mixed
 md: a::Mode
 out: u32
 wide: i64
-fn tag(values: &[a::Mode; a::N], dst: &mut u32) { dst += values[0].tag }
+fn tag(values: &[a::Mode; a::N], dst: &mut u32) {
+  dst += values[0].tag
+}
 fn main() {
   item <=> mixed[0]
   item <=> mixed[0]
@@ -25,10 +27,14 @@ fn main() {
   out += other[0].x
   out += scene.pts[0].x
   modes[0].tag ^= a::Mode::Add
-  with { md <=> modes[0] } {
+  with {
+    md <=> modes[0]
+  } {
     match md {
       a::Mode::Idle => {},
-      a::Mode::Add(amount) => { out += amount },
+      a::Mode::Add(amount) => {
+        out += amount
+      },
     }
   }
   cant tag(&modes, &mut out)

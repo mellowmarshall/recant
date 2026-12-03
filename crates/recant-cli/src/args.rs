@@ -3,14 +3,16 @@
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
 
-use crate::args_harness::{self, HarnessCmd, USAGE as HARNESS_USAGE};
-use crate::args_lint::{self, LintCmd, USAGE as LINT_USAGE};
+use crate::args_harness::{self, HarnessCmd};
+use crate::args_lint::{self, LintCmd};
 use crate::args_onnx::{self, OnnxCmd};
-use crate::args_test::{self, TestCmd, USAGE as TEST_USAGE};
+use crate::args_test::{self, TestCmd};
+use crate::completions::{self, CompletionsCmd};
 use crate::diff;
-use crate::doc::{self, USAGE as DOC_USAGE};
+use crate::doc;
+use crate::man::{self, ManCmd};
+use crate::sarif::OutputFormat;
 use recant_emu::step::DEFAULT_STEPS;
-use recant_energy::DEFAULT_PATH;
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
 use std::path::Path;
 
@@ -26,131 +28,6 @@ pub const HINT: &str = "(`recant --help` prints the usage)";
 
 /// Why `analyze --opt` needs `--lift`.
 pub const ANALYZE_OPT_NEEDS_LIFT: &str = "`analyze --opt` needs `--lift`: a native program's cost sites are the lines of its source, and an optimized program's statements are not";
-
-/// The synopsis and flags (`exit::help` adds the exit codes).
-pub fn usage() -> String {
-    format!(
-        "usage:
-  recant init [DIR] [--name NAME]
-  recant check FILE.rc [--json] [--prove [--explain]] [--budgets FILE] [--params PARAMS]
-{TEST_USAGE}{LINT_USAGE}{DOC_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
-                 [--prove] [--json]
-  recant laws [--json]
-  recant editions [--json]
-  recant doctor [--json]
-  recant mir FILE.rc [--opt]
-  recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
-  recant run FILE.rc [--store W,W,...] [--backward] [--engine mir|emu]
-                     [--fuel N] [--budget N] [--steps N] [--opt]
-  recant profile FILE [--lift FUNC] [--store W,W,...] [--fuel N] [--budget N]
-                      [--steps N] [--opt] [--json]
-                      [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
-  recant analyze FILE [--lift FUNC [--opt]] [--store W,W,...] [--fuel N] [--budget N]
-                      [--steps N] [--json] [--params PARAMS]
-                      [--cmos-ops N | --cmos-rv32 CRATE.rs] [--deny-thermodynamic-loss]
-  recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove]
-  recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
-  recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
-  recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--json]
-  recant --help
-
-  After `--` every argument is a file; `-` is a file named `-`.
-  init       write recant.toml and src/main.rc in DIR (default .)
-  Projects use recant.toml for package imports, test roots and energy defaults.
-  std/ imports use RECANT_STDLIB, scoped examples above the source, or the compiler checkout.
-  Paths in recant.toml are relative to that file. Explicit options override project defaults.
-
-  check      parse and check; diagnostics to stderr as FILE:LINE:COL: ID NAME: MESSAGE
-  --json     instead, the diagnostics as recant-syntax's JSON array on stdout ([] when clean),
-             each with its fix hint and laws; with --prove or --budgets, one verdict object
-             (src/check_gate.rs states it); the exit is 0 only when every check passes
-  --prove    check: prove each procedure's requires/ensures contract by the spec certificate with
-             the pinned Z3 (RECANT_TOOLS); no Z3, or a contract refuted or undecided, fails the check
-             (src/check_prove.rs states the run each claim is for)
-  --explain  check: show the counterexample for a refuted contract. Requires --prove.
-  --deny-thermodynamic-loss analyze: put every procedure under #[deny(thermodynamic_loss)]: a
-             procedure that is Tier B at PISA-T on the run (M below 1 at every eta of the set) is
-             refused with R-NRG-004, its M, eta* and erasure and costliest lines (exit 1);
-             check honors the attribute on each run line (src/analyze_deny.rs states the gate)
-{HARNESS_USAGE}  laws       the built-in laws L1 to L12, their status, passes and codes (--json: spec/lang/laws.json)
-  editions   the supported language editions and the default edition
-  mir        print the program's R-MIR
-  build      print the PISA-T assembly, or write it to OUT.s with -o
-  --budgets F build, cost, check: the entry-point budgets (default config/energy.budgets at the program's
-             repository root, the nearest directory above it that holds one; programs are named
-             by their path from that root; src/energy_budget.rs states the format); an entry point over
-             its budget, or with a budget and no worst case, is refused (exit 1, R-NRG codes);
-             check: F is required, and the verdict names each budgeted entry point
-  --msize N  build: the data memory's size, words 0 .. N, below the frame and stack;
-             required for a program that uses the data memory (recant-backend README,
-             The data memory); run --engine emu takes it from --store
-  run        run main and print the result as a run line writes it: the final store
-             [w0, w1, ...], or `stop REASON`; on the emulator also `trap TRAP`,
-             `unclean [w0, ...]` or `limit N`
-  fuzz       test deterministic inputs (default 256, seed 0x524543414E540001, engine both).
-             Keep scope slots zero; filter requires, then check ensures and reverse execution.
-             --max-steps is a hard bound per engine run (default 100000); raw memory size
-             comes from the first // run: line. Rejected inputs stop at 128*iterations+1024 attempts.
-  profile    run main forward on both engines and count each step by class at R-MIR
-             and PISA-T level, with u, the burn fraction, the spills and ancillas
-             (crates/recant-cli/src/profile.rs defines each; src/profile_json.rs
-             states the --json schema)
-  analyze    profile's runs, each step given to the procedure it runs in: per procedure,
-             the energy figure of its steps with its callees', its tier (A: pays over the
-             parameters' ranges, B: never, or depends on eta) and, for B and depends, the
-             source lines that carry its cost; labelled by the parameter set (CALIBRATED where the
-             gate is closed at its pick, else UNCALIBRATED; with its [I] inputs either way; src/analyze.rs states the rules,
-             src/analyze_json.rs the --json schema)
-  cost       each procedure's worst-case event counts, inferred from the R-MIR with no run
-             (crates/recant-mir/src/cost.rs states the classes; unbounded, with the reason, where
-             no bound is proven), priced in aJ by the parameter set and labelled by it
-             (CALIBRATED where the gate is closed at its pick, else UNCALIBRATED), each statement's
-             events as R-NRG-001 notes
-             and the budgets' refusals (src/cost.rs states the --json schema)
-  onnx       import a QDQ-quantized ONNX model (recant-onnx): its input and output quantization,
-             its stages, ROM and store, and its R-MIR checked well formed; --json: one object
-             (src/onnx_json.rs states the schema); exit 1 when a check against the record fails
-  --emit-rc P onnx: write the emitted reversible .rc source to P, after it parses, checks and
-             lowers to well-formed R-MIR
-  --verify-ort R onnx: R is an ONNX Runtime record (crates/recant-onnx/data/*_ort.tsv): the golden
-             on every row against ORT's int8 tensors and float outputs, bit for bit; and row N
-             (--row N, the data row from 0, default 0) run on R-MIR forward, then backward to
-             its start store, with every hidden and scratch word 0 and parked NullZero
-  --lift F   profile, analyze, cost: FILE is LLVM IR and F a function in it, lifted by
-             recant-lift; --store then gives F's arguments; with --opt, optimized under the
-             lifter's entry contract and proved by the lift or lift-mem-opt certificate, a whole run with no
-             compute/uncompute halves (u = 0; src/profile_opt.rs states it); its label says
-             whether it was proved, refused (run as lifted) or, without Z3, not certified
-  --json     profile: the profile as JSON
-  --energy   profile: instead, the energy figure against CMOS from the counts, per eta, as
-             low-high ranges, labelled by the parameter set, with the tags that carry it (crates/recant-energy
-             states the model; src/profile_energy.rs the --json schema)
-  --params P --energy, analyze, cost, check --budgets or #[deny(thermodynamic_loss)]: the parameter set file (default {DEFAULT_PATH}: the stage-2
-             set at the 10 MHz pick, CALIBRATED with the gate closed; crates/recant-energy/params/stage2_1mhz.params
-             is the 1 MHz pick, UNCALIBRATED with the gate open)
-  --cmos-ops N --energy, analyze: the CMOS program's operation count (default: the forward count
-             of each level; analyze: main's); with --lift, this or --cmos-rv32 is required:
-             a lifted forward count is not the CMOS count
-  --cmos-rv32 C --energy, analyze, with --lift: N_CMOS measured, the instructions F retires
-             on RV32IM (Baseline A's PicoRV32 in Icarus Verilog), F built from the crate root
-             C.rs that FILE was made from (crates/recant-baseline/src/kernel.rs states the
-             method and its limits); a function it cannot count is refused, with no figure
-  --store    the start store, one word (decimal or 0x hex) per variable (default all 0);
-             a program that uses the data memory may add its words: W,W m W,W
-  --backward run the inverse program (from a final store back to the start)
-  --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
-  --fuel N   R-MIR only (run --engine mir, profile): core.bend fuel (default {DEFAULT_FUEL})
-  --budget N R-MIR only (run --engine mir, profile): core.bend iteration budget (default {DEFAULT_BUDGET})
-  --steps N  emulator only (run --engine emu, profile): the step limit, a word (default {DEFAULT_STEPS})
-  --opt      mir, build, run, profile (analyze: with --lift, above): first optimize the R-MIR (recant-opt: update operands by
-             e-graph, then linear regions), each rewrite kept only when neither the
-             R-MIR nor the PISA-T count rises and one falls;
-             with the pinned Z3 (RECANT_TOOLS) each kept rewrite must be proved by the
-             rewrite certificate, else it is refused; without Z3 the rewrites are only
-             checked by sampling, and a warning on stderr says they are not certified
-"
-    )
-}
 
 /// Which engine runs the program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,6 +153,10 @@ pub enum Cmd {
     Test(TestCmd),
     /// `doc [PATH...] ...` (`crate::doc`).
     Doc(doc::Args),
+    /// `completions SHELL` (`crate::completions`).
+    Completions(CompletionsCmd),
+    /// `man [TOOL] [--out DIR]` (`crate::man`).
+    Man(ManCmd),
 }
 
 /// `check FILE ...` (`crate::check_gate`).
@@ -283,8 +164,8 @@ pub enum Cmd {
 pub struct CheckCmd {
     /// The file.
     pub file: String,
-    /// As JSON on stdout.
-    pub json: bool,
+    /// Output format (`human`, `json`, or `sarif`).
+    pub format: OutputFormat,
     /// Prove the contracts (`crate::check_prove`).
     pub prove: bool,
     #[doc = "Explain refuted contracts."]
@@ -352,6 +233,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "laws" => return listing(cmd, rest).map(|json| Some(Cmd::Laws { json })),
         "editions" => return listing(cmd, rest).map(|json| Some(Cmd::Editions { json })),
         "doctor" => return doctor::parse(rest).map(|args| args.map(Cmd::Doctor)),
+        "completions" => return completions::parse(rest).map(|c| Some(Cmd::Completions(c))),
+        "man" => return man::parse(rest).map(|c| Some(Cmd::Man(c))),
         "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" | "harness"
         | "test" | "lint" | "doc" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
@@ -414,7 +297,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     Ok(Some(match cmd {
         "check" => Cmd::Check(CheckCmd {
             file,
-            json: get("--json").is_some(),
+            format: OutputFormat::parse(get("--json").is_some(), val("--format"))?,
             prove: get("--prove").is_some(),
             explain: get("--explain").is_some(),
             budgets: val("--budgets").map(String::from),

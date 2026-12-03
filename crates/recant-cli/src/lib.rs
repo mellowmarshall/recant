@@ -23,8 +23,9 @@ pub mod apps_battery_power;
 pub mod apps_battery_radio;
 pub mod apps_battery_report;
 pub mod args;
-mod args_flags;
+pub mod args_flags;
 pub mod args_harness;
+pub mod args_help;
 #[doc = "Arguments for the thermodynamic linter."]
 pub mod args_lint;
 pub mod args_onnx;
@@ -33,6 +34,7 @@ pub mod certify;
 mod check_explain;
 pub mod check_gate;
 pub mod check_prove;
+pub mod completions;
 pub mod cost;
 pub mod diff;
 pub mod diff_eta;
@@ -57,6 +59,7 @@ mod harness_json;
 pub mod harness_vectors;
 pub mod init;
 mod lint;
+pub mod man;
 pub mod onnx;
 mod onnx_fields;
 pub mod onnx_json;
@@ -74,6 +77,7 @@ pub mod profile_pisa;
 pub mod profile_trace;
 pub mod profile_watch;
 mod project;
+pub mod sarif;
 pub mod scorecard;
 mod scorecard_entry;
 mod scorecard_entry_aes;
@@ -106,7 +110,7 @@ pub fn main_with(args: Vec<OsString>) -> Exit {
     };
     match parsed {
         Ok(None) => {
-            let help = format!("{}\n{}", args::usage(), exit::help());
+            let help = format!("{}\n{}", args_help::usage(), exit::help());
             stages::say(&help).err().unwrap_or(Exit::Ok)
         }
         Ok(Some(cmd)) => command(cmd).unwrap_or_else(|e| e),
@@ -200,6 +204,8 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         Cmd::Harness(c) => harness::command(&c),
         Cmd::Test(c) => test_runner::command(&c),
         Cmd::Doc(c) => doc::command(&c),
+        Cmd::Completions(c) => completions::command(&c),
+        Cmd::Man(c) => man::command(&c),
         Cmd::Cost(c) => {
             let (params, _) = profile_energy::params(&args::EnergyOpts {
                 params: project::energy_params(&c.file, c.params.clone())?,

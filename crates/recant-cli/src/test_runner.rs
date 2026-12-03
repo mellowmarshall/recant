@@ -5,6 +5,7 @@ use crate::check_gate::{Budgets, budgeted};
 use crate::check_prove::{Proofs, prove_file};
 use crate::exit::Exit;
 use crate::project;
+use crate::sarif::{self, OutputFormat, SarifResult};
 use crate::{energy_budget, stages, test_runner_json};
 use recant_backend::{Compiled, compile_mem};
 use recant_emu::machine::Dir as EmuDir;
@@ -28,6 +29,8 @@ pub(crate) struct FileResult {
     pub errors: Vec<String>,
     pub proofs: Option<Proofs>,
     pub budgets: Option<Budgets>,
+    pub source: Option<String>,
+    pub sarif_results: Vec<SarifResult>,
 }
 
 impl FileResult {
@@ -167,14 +170,16 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
             path,
             ..FileResult::default()
         };
-        let result = (|| {
-            let manifest = project::for_file(&file.path)?;
+        let result = (|| -> Result<(), (String, bool)> {
+            let manifest = project::for_file(&file.path).map_err(|e| (e, false))?;
             let budgets = project::defaults(manifest.as_ref(), c.budgets.clone(), |m| {
                 m.energy.budgets.as_ref()
-            })?;
+            })
+            .map_err(|e| (e, false))?;
             let params = project::defaults(manifest.as_ref(), c.params.clone(), |m| {
                 m.energy.params.as_ref()
-            })?;
+            })
+            .map_err(|e| (e, false))?;
             let selected = budgets.as_deref().and_then(|budgets| {
                 has_budgets = true;
                 load_params(params.as_deref(), &mut parameter_files, &mut errors);
@@ -184,7 +189,15 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
             });
             test_file(c, &mut file, selected, params.as_deref())
         })();
-        if let Err(e) = result {
+        if let Err((e, recorded)) = result {
+            if c.format == OutputFormat::Sarif && !recorded {
+                file.sarif_results.push(sarif::test_failure(
+                    Some(&file.path),
+                    None,
+                    None,
+                    e.clone(),
+                ));
+            }
             file.errors.push(e);
         }
         files.push(file);
@@ -196,7 +209,13 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
         ));
     }
     let passed = errors.is_empty() && files.iter().all(FileResult::passed);
-    stages::say(&test_runner_json::report(c, &files, &errors, passed))?;
+    let report = match c.format {
+        OutputFormat::Sarif => sarif::report_test(&files, &errors),
+        OutputFormat::Human | OutputFormat::Json => {
+            test_runner_json::report(c, &files, &errors, passed)
+        }
+    };
+    stages::say(&report)?;
     Ok(if passed { Exit::Ok } else { Exit::Diagnostics })
 }
 
@@ -234,9 +253,9 @@ fn test_file(
     file: &mut FileResult,
     budgets: Option<&str>,
     params: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), (String, bool)> {
     let path = &file.path;
-    let mut src = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut src = fs::read_to_string(path).map_err(|e| (e.to_string(), false))?;
     let lower = |src: &str| {
         recant_syntax::parse_file(Path::new(path), src)
             .and_then(|p| recant_mir::lower::lower_mapped(&p))
@@ -258,11 +277,27 @@ fn test_file(
             .trim_end()
             .to_owned()
     };
-    let (module, map) = module.map_err(|ds| diagnostics(&ds))?;
-    let checked = recant_mir::wf::check(&module).map_err(|e| format!("R-MIR: {e:?}"))?;
+    let (module, map) = match module {
+        Ok(ok) => ok,
+        Err(ds) => {
+            if c.format == OutputFormat::Sarif {
+                file.sarif_results
+                    .extend(sarif::from_diagnostics(path, &src, &ds));
+            }
+            return Err((diagnostics(&ds), c.format == OutputFormat::Sarif));
+        }
+    };
+    let checked = recant_mir::wf::check(&module).map_err(|e| (format!("R-MIR: {e:?}"), false))?;
     let ds = recant_mir::park::diagnostics(&checked, &map);
     if !ds.is_empty() {
-        return Err(diagnostics(&ds));
+        if c.format == OutputFormat::Sarif {
+            file.sarif_results
+                .extend(sarif::from_diagnostics(path, &src, &ds));
+        }
+        return Err((diagnostics(&ds), c.format == OutputFormat::Sarif));
+    }
+    if c.format == OutputFormat::Sarif {
+        file.source = Some(src.clone());
     }
     file.check_ok = true;
     let mut compiled = BTreeMap::new();
@@ -291,6 +326,15 @@ fn test_file(
             file.vectors_passed += 1;
         }
         for error in failures {
+            if c.format == OutputFormat::Sarif {
+                let end_col = u32::try_from(line.chars().count() + 1).unwrap_or(u32::MAX);
+                file.sarif_results.push(sarif::test_failure(
+                    Some(path),
+                    Some(u32::try_from(line_no + 1).unwrap_or(u32::MAX)),
+                    Some(end_col),
+                    format!("vector {}: {error}", file.vectors_total),
+                ));
+            }
             file.errors.push(format!(
                 "line {} vector {}: {error}",
                 line_no + 1,
@@ -303,13 +347,14 @@ fn test_file(
     }
     if let Some(budgets) = budgets {
         if file.library {
-            return Err(format!(
-                "{budgets}: budget names a library without a program entry point"
+            return Err((
+                format!("{budgets}: budget names a library without a program entry point"),
+                false,
             ));
         }
         file.budgets = Some(
             budgeted(path, budgets, params, false)
-                .map_err(|e| format!("budget check failed for {budgets} ({e:?})"))?,
+                .map_err(|e| (format!("budget check failed for {budgets} ({e:?})"), false))?,
         );
     }
     Ok(())

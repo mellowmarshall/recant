@@ -39,6 +39,7 @@ use crate::energy_notes::{Note, words};
 use crate::exit::Exit;
 use crate::profile_energy;
 use crate::project;
+use crate::sarif::{self, OutputFormat};
 use crate::source_budget;
 use crate::stages;
 use recant_energy::Range;
@@ -114,10 +115,13 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     };
     ds.extend(own);
     let gate = c.prove || budgets.is_some();
-    if c.json && !gate {
-        stages::say(&format!("{}\n", json_all(&ds, &src)))?;
-    } else {
-        stages::report(&c.file, &ds, &src);
+    match (c.format, gate) {
+        (OutputFormat::Json, false) => stages::say(&format!("{}\n", json_all(&ds, &src)))?,
+        (OutputFormat::Sarif, false) => {
+            stages::say(&sarif::report_check(&c.file, &src, &ds, None, None))?;
+        }
+        (OutputFormat::Sarif, true) => {}
+        _ => stages::report(&c.file, &ds, &src),
     }
     if !gate {
         return Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ds.is_empty())]);
@@ -153,11 +157,13 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
         passes.extend([BY_COST, BY_BUDGET]);
     }
     let laws = checked_by(&passes);
-    if let Some(e) = proofs.as_ref().and_then(|p| p.error.as_ref()) {
+    if c.format != OutputFormat::Sarif
+        && let Some(e) = proofs.as_ref().and_then(|p| p.error.as_ref())
+    {
         warn!("recant: {}: --prove: {e}", c.file);
     }
-    let text = match c.json {
-        true => {
+    let text = match c.format {
+        OutputFormat::Json => {
             let ds = json_all(&ds, &src).replace('\n', "");
             let proofs = proofs
                 .as_ref()
@@ -169,7 +175,10 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
                 strings(&laws)
             )
         }
-        false => human(&c.file, ok, &laws, proofs.as_ref(), budgets.as_ref()),
+        OutputFormat::Sarif => {
+            sarif::report_check(&c.file, &src, &ds, proofs.as_ref(), budgets.as_ref())
+        }
+        OutputFormat::Human => human(&c.file, ok, &laws, proofs.as_ref(), budgets.as_ref()),
     };
     stages::say(&text)?;
     Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ok)])

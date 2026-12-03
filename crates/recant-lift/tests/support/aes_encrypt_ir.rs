@@ -6,17 +6,21 @@
 //! `recant-lift/tests/lift/aes_encrypt.rs` and
 //! `recant-smt/tests/certs/aes_encrypt.rs`.
 
-use crate::aes_round_expand_ir::{NearMiss, edit, sym};
+use crate::aes_round_expand_ir::{NearMiss, sym};
+use crate::key_gen_ir;
 
 /// `encrypt_block`'s symbol in `ir`.
 pub fn encrypt(ir: &str) -> String {
     sym(ir, "encrypt_block")
 }
 
-/// `ir` with the one line of `encrypt_block` that holds `needle` changed
-/// from `from` to `to`.
-fn line(ir: &str, needle: &str, change: (&str, &str)) -> String {
-    edit(ir, "encrypt_block", needle, change)
+/// The whole module `ir` with the one line of `encrypt_block` that holds
+/// `needle` changed from `from` to `to` (`key_gen_ir::edit_whole`).
+fn line(ir: &str, needle: &str, (from, to): (&str, &str)) -> String {
+    key_gen_ir::edit_whole(ir, &encrypt(ir), needle, |l| {
+        assert!(l.contains(from), "`{from}` in `{l}`");
+        l.replacen(from, to, 1)
+    })
 }
 
 /// The loop's end test: a pointer into `%keys` compared with the end.

@@ -62,7 +62,7 @@ pub fn decrypt(ir: &str) -> String {
 /// Edit the unique line of `decrypt_block` matching `needle`.
 fn edit_dec(ir: &str, needle: &str, (from, to): (&str, &str)) -> String {
     let s = decrypt(ir);
-    key_gen_ir::edit(ir, &s, needle, |l| {
+    key_gen_ir::edit_whole(ir, &s, needle, |l| {
         assert!(l.contains(from), "`{from}` in `{l}`");
         l.replacen(from, to, 1)
     })
@@ -248,7 +248,7 @@ pub fn mutants(ir: &str) -> Vec<(&'static str, String)> {
         l.contains(" = xor i8 ") && l.trim_end().ends_with(", 5")
     });
     let mut bad_inv_sbox =
-        key_gen_ir::edit(ir, &inv_sym, inv_xor5, |l| l.replacen(", 5", ", 4", 1));
+        key_gen_ir::edit_whole(ir, &inv_sym, inv_xor5, |l| l.replacen(", 5", ", 4", 1));
     let dec_xor5s: Vec<String> = body
         .lines()
         .filter(|l| l.contains(" = xor i8 ") && l.trim_end().ends_with(", 5"))

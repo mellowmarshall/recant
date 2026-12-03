@@ -290,7 +290,7 @@ fn opchk(m: &Machine, ops: Operands, skip_park: bool) -> Result<(), Trap> {
 /// Where a step fetches the instruction at a PC from (`fetch` with
 /// `pc_ok`): the instruction and its operands, or `TPc` if the PC is past
 /// the end of program memory.
-trait Fetch {
+pub(crate) trait Fetch {
     fn fetch(&self, m: &Machine, pc: u32) -> Result<(Instr, Operands), Trap>;
 }
 
@@ -318,7 +318,7 @@ pub fn fstep(m: &mut Machine) -> Result<(), Trap> {
     fstep_by(m, &Words)
 }
 
-fn fstep_by(m: &mut Machine, f: &impl Fetch) -> Result<(), Trap> {
+pub(crate) fn fstep_by(m: &mut Machine, f: &impl Fetch) -> Result<(), Trap> {
     let (i, ops) = f.fetch(m, m.pc)?;
     opchk(m, ops, i.wakes())?;
     fwd(i, m)?;
@@ -332,7 +332,7 @@ pub fn bstep(m: &mut Machine) -> Result<(), Trap> {
     bstep_by(m, &Words)
 }
 
-fn bstep_by(m: &mut Machine, f: &impl Fetch) -> Result<(), Trap> {
+pub(crate) fn bstep_by(m: &mut Machine, f: &impl Fetch) -> Result<(), Trap> {
     let pc = m.pc.wrapping_sub(delta(m.br));
     let (i, ops) = f.fetch(m, pc)?;
     opchk(m, ops, i.bwakes())?;

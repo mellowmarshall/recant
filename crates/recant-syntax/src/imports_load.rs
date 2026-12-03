@@ -277,14 +277,18 @@ impl Loader {
         self.visiting.pop();
 
         let id = self.modules.len();
-        self.by_key.insert((key, prefix.to_owned()), id);
         let mut exports = crate::imports_alias::exports(&cst, &tokens);
         for dep in &deps {
             if self.modules[*dep].prefix == prefix {
                 exports.extend(self.modules[*dep].exports.iter().cloned());
             }
         }
+        if let Err(d) = crate::const_generics_check::export_collisions(&cst, &tokens, &exports) {
+            self.errors.push(anchor(d, &display, &src, root_span));
+            return None;
+        }
         crate::imports_alias::qualify(&mut cst, &mut tokens, prefix, &exports, &private_aliases);
+        self.by_key.insert((key, prefix.to_owned()), id);
         self.modules.push(LoadedModule {
             display,
             root_span,

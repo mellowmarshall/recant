@@ -19,5 +19,6 @@ pub fn serve(input: impl BufRead, output: impl Write) -> io::Result<u8> {
 
 mod qualified;
 
+mod const_generics;
 mod keyword_docs;
 mod record_array_symbols;

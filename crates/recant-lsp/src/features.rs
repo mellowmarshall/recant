@@ -131,7 +131,7 @@ pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
     let Some(open) = tokens[..end].iter().rposition(|t| t.text == "(") else {
         return Json::Null;
     };
-    let Some(callee) = open.checked_sub(1) else {
+    let Some(callee) = crate::const_generics::callee(tokens, open) else {
         return Json::Null;
     };
     let mut first = callee;
@@ -194,12 +194,33 @@ pub(crate) fn outline(doc: &Analysis) -> Json {
             .iter()
             .filter(|symbol| symbol.top_level())
             .map(|symbol| {
-                object([
+                let mut fields = vec![
                     ("name", string(&symbol.name)),
                     ("kind", number(symbol.class.outline())),
                     ("range", range(doc, 0, symbol.span)),
                     ("selectionRange", range(doc, 0, symbol.selection)),
-                ])
+                ];
+                let children = doc.indexes[0]
+                    .iter()
+                    .filter(|child| child.class == Class::Const && child.scope == Some(symbol.span))
+                    .map(|child| {
+                        object([
+                            ("name", string(&child.name)),
+                            ("kind", number(child.class.outline())),
+                            ("range", range(doc, 0, child.span)),
+                            ("selectionRange", range(doc, 0, child.selection)),
+                        ])
+                    })
+                    .collect::<Vec<_>>();
+                if !children.is_empty() {
+                    fields.push(("children", Json::Array(children)));
+                }
+                Json::Object(
+                    fields
+                        .into_iter()
+                        .map(|(key, value)| (key.into(), value))
+                        .collect(),
+                )
             })
             .collect(),
     )

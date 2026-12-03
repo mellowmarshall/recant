@@ -5,6 +5,13 @@ use recant_syntax::grammar::Rule;
 impl Layout<'_> {
     pub(super) fn modern_layout(&mut self, node: &Cst, depth: usize) -> bool {
         match node.rule {
+            Rule::ConstParameters | Rule::ConstArguments => {
+                let open = node.start + usize::from(node.rule == Rule::ConstArguments);
+                self.at[open].tight_left = true;
+                self.at[open].prefix = true;
+                self.at[node.end - 1].tight_left = true;
+                self.children(node, depth);
+            }
             Rule::ModuleHeader => self.modern_header(node),
             Rule::Procedure
             | Rule::IfStatement

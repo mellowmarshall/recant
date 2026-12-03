@@ -78,3 +78,5 @@ mod usage;
 mod with_uncompute;
 
 mod wide_language;
+
+mod const_generics;

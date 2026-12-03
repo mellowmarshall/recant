@@ -33,6 +33,8 @@ module.exports = grammar({
     [$.import_declaration],
     [$.type_alias, $.identifier],
     [$.qualified_name, $.variant_tag],
+    [$.qualified_name, $._qualified_identifier],
+    [$.qualified_name],
   ],
 
   rules: {

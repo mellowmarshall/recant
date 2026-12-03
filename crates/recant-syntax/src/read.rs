@@ -176,6 +176,7 @@ impl<'a> Reader<'a> {
         let mut initial = StructLayout::default();
         initial.aliases =
             crate::type_alias::prepare(&mut tree, &mut tokens, &initial).map_err(|d| vec![d])?;
+        crate::const_generics::prepare(&mut tree, &mut tokens, &initial, &mut [])?;
         let reader = Reader::new(&tokens);
         let result = reader.prepared_program(&tree, initial);
         self.contracts.replace(reader.contracts.take());

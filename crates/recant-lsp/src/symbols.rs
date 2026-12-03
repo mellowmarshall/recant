@@ -383,6 +383,7 @@ impl Index<'_> {
                 }
             }
         }
+        crate::const_generics::index(proc, self.tokens, symbol.span, &mut self.symbols);
         self.symbols.push(symbol);
         if let Some(body) = child(proc, Rule::Statements) {
             self.body(body, None);

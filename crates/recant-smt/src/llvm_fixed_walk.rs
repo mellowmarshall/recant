@@ -347,12 +347,20 @@ impl<'a> Walker<'a> {
                             x.1, y.1
                         ))
                         .map_err(e)?;
+                    if *width == Some(8)
+                        && let (V::K(ca, 8), V::K(cb, 8)) = (&a, &c)
+                        && (*ca as u8) != (*cb as u8)
+                    {
+                        self.text
+                            .tag_phis
+                            .insert(format!("%{name}"), (x.1.clone(), y.1.clone()));
+                    }
                     at.vals
                         .insert(d.clone(), V::T(format!("%{name}"), width.unwrap_or(0)));
                 }
                 let n = self.first(b);
                 let mems = (&x.2.mem, &y.2.mem, &self.arrs[..]);
-                at.mem = m::join(&mut self.text, mems, (&x.1, &y.1))
+                at.mem = crate::llvm_fixed_join::join(&mut self.text, mems, (&x.1, &y.1))
                     .map_err(|e| format!("line {n}: {e}"))?;
                 Ok(at)
             }

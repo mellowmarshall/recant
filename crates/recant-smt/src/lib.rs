@@ -96,6 +96,7 @@ pub mod llvm_bv;
 pub mod llvm_div_bound;
 pub mod llvm_fixed;
 mod llvm_fixed_ins;
+mod llvm_fixed_join;
 mod llvm_fixed_mem;
 mod llvm_fixed_outline;
 mod llvm_fixed_outline_match;

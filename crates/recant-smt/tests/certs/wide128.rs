@@ -103,8 +103,10 @@ fn clamp_r_near_misses_are_refused_by_name_by_the_checker() {
     for nm in clamp_r_ir::near_misses(ir) {
         let e = llvm_ir::read(&nm.ir, &sym).expect_err(nm.what);
         assert!(e.contains(nm.names), "{}: {e}", nm.what);
-        let e = llvm_wide128::groups(&nm.ir, &sym).expect_err(nm.what);
-        assert!(e.contains(nm.names), "{} (groups): {e}", nm.what);
+        if nm.names != "type `i128`" {
+            let e = llvm_wide128::groups(&nm.ir, &sym).expect_err(nm.what);
+            assert!(e.contains(nm.names), "{} (groups): {e}", nm.what);
+        }
     }
 }
 

@@ -110,7 +110,7 @@ fn clamp_r_near_misses_are_refused_by_name() {
     let ir = ir();
     let sym = clamp_r_ir::symbol(ir);
     let nms = clamp_r_ir::near_misses(ir);
-    assert_eq!(nms.len(), 6);
+    assert_eq!(nms.len(), 7);
     for nm in nms {
         let e = recant_lift::lift(&nm.ir, &sym)
             .expect_err(nm.what)

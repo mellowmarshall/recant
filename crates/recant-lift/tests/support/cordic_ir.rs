@@ -170,6 +170,11 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
     };
     vec![
         nm_vec(
+            "mul i128 of two locals",
+            edit_fn(ir, &vec_sym, mul_line, ("667681663044", mul_arg)),
+            "type `i64`".into(),
+        ),
+        nm_vec(
             "mul i128 with constant lhs",
             edit_fn(
                 ir,

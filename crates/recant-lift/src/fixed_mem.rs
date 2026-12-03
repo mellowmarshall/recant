@@ -40,7 +40,7 @@ pub(crate) struct Array {
     pub(crate) readonly: bool,
     /// A `writeonly` parameter?
     pub(crate) writeonly: bool,
-    /// A tagged `writeonly` `sret` slot with `initializes((0, K))` (`K < bytes`)?
+    /// A tagged `writeonly` `sret` slot with `initializes((0, 1))` (`1 < bytes`)?
     pub(crate) tagged: bool,
     /// The widths of the loads and stores the walk ran on it.
     pub(crate) widths: BTreeSet<u32>,
@@ -62,6 +62,8 @@ pub(crate) struct Out {
     pub(crate) index: &'static str,
     /// Recorded store widths by `(array, offset)` for mixed-width `writeonly` slots.
     pub(crate) store_widths: BTreeMap<(usize, u32), u32>,
+    pub(crate) tag_phis: BTreeMap<String, (String, String)>,
+    pub(crate) tagged_joins: BTreeMap<usize, (String, String)>,
 }
 
 impl Out {
@@ -414,6 +416,19 @@ pub(crate) fn finals(
         if !cells[k].iter().any(stored) {
             continue;
         }
+        if let Some((la, lb)) = out.tagged_joins.get(&k) {
+            let valid_tag = matches!(
+                &cells[k][0],
+                Some(Byte::Part(tag_var, 8, 0))
+                    if out.tag_phis.get(tag_var) == Some(&(la.clone(), lb.clone()))
+            );
+            if !valid_tag {
+                return Err(format!(
+                    "tagged return slot `%{}` lacks a distinct branch tag",
+                    a.name
+                ));
+            }
+        }
         let w = match a.widths.iter().copied().collect::<Vec<u32>>().as_slice() {
             [w] => *w,
             [] if words32(&cells[k]) => 32,
@@ -424,13 +439,16 @@ pub(crate) fn finals(
                     if (at..a.bytes).all(|o| !stored(&cells[k][o as usize])) {
                         break;
                     }
-                    if a.tagged && !stored(&cells[k][at as usize]) {
+                    if a.tagged
+                        && out.tagged_joins.contains_key(&k)
+                        && !stored(&cells[k][at as usize])
+                    {
                         let next_at = (at + 1..a.bytes)
                             .find(|&o| stored(&cells[k][o as usize]))
                             .unwrap_or(a.bytes);
                         let valid_pad = out.store_widths.get(&(k, next_at)).is_some_and(|&sw| {
                             let sn = sw / 8;
-                            at > 0 && sn > 1 && at.next_multiple_of(sn) == next_at
+                            at > 1 && sn > 1 && at.next_multiple_of(sn) == next_at
                         });
                         if valid_pad {
                             at = next_at;

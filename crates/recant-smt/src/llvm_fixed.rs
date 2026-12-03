@@ -134,15 +134,16 @@ fn takes(head: &str, bs: &[Raw]) -> bool {
             at_constant.insert(d.trim().to_string());
         }
     }
-    bs.iter().any(|b| {
-        b.1.last().is_some_and(|l| l.1.starts_with("br "))
-            && b.1.iter().any(|(_, t)| {
-                let w: Vec<&str> = t.split_whitespace().collect();
-                w.first() == Some(&"store")
-                    && w.get(4)
-                        .is_some_and(|p| at_constant.contains(p.trim_end_matches(',')))
-            })
-    })
+    has_tagged_sret(head)
+        || bs.iter().any(|b| {
+            b.1.last().is_some_and(|l| l.1.starts_with("br "))
+                && b.1.iter().any(|(_, t)| {
+                    let w: Vec<&str> = t.split_whitespace().collect();
+                    w.first() == Some(&"store")
+                        && w.get(4)
+                            .is_some_and(|p| at_constant.contains(p.trim_end_matches(',')))
+                })
+        })
 }
 
 /// Does `bs` have a local `alloca [N x i8]` paired with either an
@@ -320,6 +321,31 @@ fn ptr_params(head: &str) -> BTreeSet<String> {
         .collect()
 }
 
+fn has_tagged_sret(head: &str) -> bool {
+    let Some(at) = head.find('@') else {
+        return false;
+    };
+    let Some(open) = head[at..].find('(').map(|o| at + o) else {
+        return false;
+    };
+    let Ok(inner) = crate::llvm_ir::parens(head, open) else {
+        return false;
+    };
+    crate::llvm_ir::split_top(inner).into_iter().any(|p| {
+        let w: Vec<&str> = p.split_whitespace().collect();
+        let size = w.iter().find_map(|x| {
+            x.strip_prefix("dereferenceable(")?
+                .strip_suffix(')')?
+                .parse::<u32>()
+                .ok()
+        });
+        w.first() == Some(&"ptr")
+            && w.contains(&"writeonly")
+            && p.contains(" sret([")
+            && size.is_some_and(|s| 1 < s && init_range(p, s).ok().flatten() == Some((0, 1)))
+    })
+}
+
 /// The parameters of `head`: arrays and integer values.
 fn params(head: &str) -> Result<(Vec<Arr>, HashMap<String, V>), String> {
     let at = head.find('@').ok_or("no symbol")?;
@@ -343,8 +369,7 @@ fn params(head: &str) -> Result<(Vec<Arr>, HashMap<String, V>), String> {
             })?;
             let (ro, wo) = (w.contains(&"readonly"), w.contains(&"writeonly"));
             let init = init_range(p, size)?;
-            let tagged =
-                wo && p.contains(" sret([") && init.is_some_and(|(lo, hi)| lo == 0 && hi < size);
+            let tagged = wo && p.contains(" sret([") && init == Some((0, 1)) && 1 < size;
             arrs.push(Arr {
                 name,
                 size,

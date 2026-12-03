@@ -37,7 +37,7 @@ pub(crate) enum Shape {
     /// `{ iN, ... }`, the fields' widths.
     Fields(Vec<u32>),
     /// `void` with a return slot: the slot parameter, its bytes, and whether it
-    /// is a tagged `writeonly` slot (`initializes((0, K))` with `K < bytes`).
+    /// is a tagged `writeonly` slot (`initializes((0, 1))` with `1 < bytes`).
     Slot(String, u32, bool),
     /// `void` with no return slot: the results are the stored words
     /// (`crate::memory`), if any.
@@ -126,7 +126,7 @@ impl Reader {
             None
         };
         let tagged =
-            p.contains(" writeonly ") && init.is_some_and(|(lo, hi)| lo == 0 && hi < bytes);
+            p.split_whitespace().any(|w| w == "writeonly") && init == Some((0, 1)) && 1 < bytes;
         let name = last_two(p)
             .1
             .and_then(|t| t.strip_prefix('%'))
@@ -277,11 +277,17 @@ impl Reader {
                 }
                 let mut st = b.writes.stores.clone();
                 st.sort_by_key(|(at, _, _)| *at);
+                let tag_local = st.first().is_some_and(|(at, w, v)| {
+                    *at == 0 && *w == 8 && matches!(v, Operand::Local(_))
+                });
                 let mut next: u32 = 0;
                 for (at, w, _) in &st {
                     let size = *w / 8;
-                    let aligned_pad =
-                        *tagged && next > 0 && size > 1 && *at == next.next_multiple_of(size);
+                    let aligned_pad = *tagged
+                        && tag_local
+                        && next > 1
+                        && size > 1
+                        && *at == next.next_multiple_of(size);
                     if (*at != next && !aligned_pad) || *w < 8 || at % size != 0 {
                         return Err(self.unsupported(
                             line,

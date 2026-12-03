@@ -33,7 +33,7 @@ pub enum Shape {
     /// An aggregate of words of these widths.
     Fields(Vec<u32>),
     /// A return slot: its parameter, its size in bytes, and whether it is a
-    /// tagged `writeonly` slot (`initializes((0, K))` with `K < bytes`).
+    /// tagged `writeonly` slot (`initializes((0, 1))` with `1 < bytes`).
     Slot(String, u32, bool),
     /// `void` and no slot: the results are the stored words of arrays
     /// ([`crate::llvm_mem`]), if any.
@@ -79,7 +79,8 @@ pub fn shape(head: &str, first: Option<&str>) -> Result<Shape, String> {
     } else {
         None
     };
-    let tagged = p.contains(" writeonly ") && init.is_some_and(|(lo, hi)| lo == 0 && hi < bytes);
+    let tagged =
+        p.split_whitespace().any(|w| w == "writeonly") && init == Some((0, 1)) && 1 < bytes;
     let name = p
         .split_whitespace()
         .last()
@@ -229,14 +230,20 @@ impl Writes {
                 }
                 let mut st = self.stores.clone();
                 st.sort_by_key(|(at, _, _)| *at);
+                let tag_local = st
+                    .first()
+                    .is_some_and(|(at, w, v)| *at == 0 && *w == 8 && matches!(v, Arg::Local(_)));
                 let mut next = 0u64;
                 for (at, w, _) in &st {
                     let size = u64::from(*w / 8);
                     if *at < next {
                         return Err(format!("the return slot's words overlap at byte {at}"));
                     }
-                    let aligned_pad =
-                        *tagged && next > 0 && size > 1 && *at == next.next_multiple_of(size);
+                    let aligned_pad = *tagged
+                        && tag_local
+                        && next > 1
+                        && size > 1
+                        && *at == next.next_multiple_of(size);
                     if *at > next && !aligned_pad {
                         return Err(format!("the return slot has a gap at bytes {next}..{at}"));
                     }

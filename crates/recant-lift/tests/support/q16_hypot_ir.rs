@@ -117,9 +117,19 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "getelementptr inbounds nuw i8, ptr {add_slot}, i32 1"
         ))
     });
+    let err_ptr = gep_err.trim_start().split_once(" = ").expect("err ptr").0;
+    let err_store = unique_line(add_body, "sret Err store", |l| {
+        l.trim_start().starts_with("store i8 ") && l.contains(&format!(", ptr {err_ptr},"))
+    });
+    let add_phi = unique_line(add_body, "sret tag phi", |l| l.contains(" = phi i8 "));
     let tag_store = unique_line(add_body, "sret tag store", |l| {
         l.trim_start().starts_with("store i8 ") && l.contains(&format!(", ptr {add_slot},"))
     });
+    let add_arg0 = add_def
+        .split_once("i32 noundef ")
+        .and_then(|(_, r)| r.split([',', ')']).next())
+        .expect("first i32 param")
+        .trim();
 
     let icmp_line = unique_line(narrow_body, "narrow icmp ult i128", |l| {
         l.contains(" = icmp ult i128 ")
@@ -237,19 +247,100 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "missing discriminant store at offset 0",
             &add_sym,
             edit_fn(ir, &add_sym, tag_store, (tag_store, "")),
-            "partly stored",
+            "lacks a distinct branch tag",
         ),
         nm(
             "missing Ok payload store leaves 2 of 8 bytes written",
             &add_sym,
             edit_fn(ir, &add_sym, ok_store, (ok_store, "")),
-            "8 bytes",
+            "arm with no exclusive payload",
         ),
         nm(
             "overlapping Err i8 store at +5 conflicts with Ok i32 store at +4",
             &add_sym,
             edit_fn(ir, &add_sym, gep_err, (", i32 1", ", i32 5")),
-            "no `i8` on both arms",
+            "arm with no exclusive payload",
+        ),
+        nm(
+            "tag_all_ok: both tag-phi arms set to 0",
+            &add_sym,
+            edit_fn(ir, &add_sym, add_phi, ("[ 1, ", "[ 0, ")),
+            "lacks a distinct branch tag",
+        ),
+        nm(
+            "tag_signed_alias: tag-phi arms -1 and 255",
+            &add_sym,
+            key_gen_ir::edit(ir, &add_sym, add_phi, |l| {
+                l.replacen("[ 1, ", "[ -1, ", 1)
+                    .replacen("[ 0, ", "[ 255, ", 1)
+            }),
+            "`phi i8`",
+        ),
+        nm(
+            "tag_overwritten: constant tag store overwrites discriminant after join",
+            &add_sym,
+            edit_fn(
+                ir,
+                &add_sym,
+                tag_store,
+                (
+                    tag_store,
+                    &format!("{tag_store}\n  store i8 0, ptr {add_slot}, align 4"),
+                ),
+            ),
+            "lacks a distinct branch tag",
+        ),
+        nm(
+            "tag_non_const: runtime trunc i32 to i8 in one arm of tag-phi",
+            &add_sym,
+            {
+                let with_trunc = edit_fn(
+                    ir,
+                    &add_sym,
+                    ext_flag,
+                    (
+                        ext_flag,
+                        &format!("{ext_flag}\n  %tag.dyn = trunc i32 {add_arg0} to i8"),
+                    ),
+                );
+                edit_fn(&with_trunc, &add_sym, add_phi, ("[ 1, ", "[ %tag.dyn, "))
+            },
+            "lacks a distinct branch tag",
+        ),
+        nm(
+            "missing_err: Err arm writes no payload byte at +1",
+            &add_sym,
+            edit_fn(ir, &add_sym, err_store, (err_store, "")),
+            "arm with no exclusive payload",
+        ),
+        nm(
+            "init_gap: initializes((0, 2)) on tagged sret slot",
+            &add_sym,
+            edit_fn(
+                ir,
+                &add_sym,
+                add_def,
+                ("initializes((0, 1))", "initializes((0, 2))"),
+            ),
+            "stored on one arm of a branch only",
+        ),
+        nm(
+            "straight_line_missing_err: single-block initializes((0, 1)) gap at 1..4",
+            &add_sym,
+            ir.replacen(
+                add_body,
+                &format!(
+                    "{add_def}\nstart:\n  store i8 0, ptr {add_slot}, align 4\n  %p4 = getelementptr inbounds nuw i8, ptr {add_slot}, i32 4\n  store i32 {add_arg0}, ptr %p4, align 4\n  ret void\n}}"
+                ),
+                1,
+            ),
+            "partly stored",
+        ),
+        nm(
+            "err_wrong_offset_2: Err payload at +2 leaves byte 1 unwritten",
+            &add_sym,
+            edit_fn(ir, &add_sym, gep_err, (", i32 1", ", i32 2")),
+            "partly stored",
         ),
         nm(
             "icmp slt i128 (unsupported predicate)",

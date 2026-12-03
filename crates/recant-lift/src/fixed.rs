@@ -129,10 +129,11 @@ fn taken(head: &str, blocks: &[Blk]) -> bool {
             })
     };
     !back
-        && blocks.iter().any(|b| {
-            b.1.last().is_some_and(|(_, t)| t.starts_with("br "))
-                && b.1.iter().any(|(_, t)| constant_store(t))
-        })
+        && (has_tagged_sret(head)
+            || blocks.iter().any(|b| {
+                b.1.last().is_some_and(|(_, t)| t.starts_with("br "))
+                    && b.1.iter().any(|(_, t)| constant_store(t))
+            }))
 }
 
 /// Does `blocks` have a local `alloca [N x i8]` paired with either a
@@ -290,6 +291,31 @@ fn ptr_params(head: &str) -> Vec<String> {
         .collect()
 }
 
+fn has_tagged_sret(head: &str) -> bool {
+    let Some(at) = head.find('@') else {
+        return false;
+    };
+    let Some(open) = head[at..].find('(').map(|o| at + o) else {
+        return false;
+    };
+    let Some((ps, _)) = group(head, open) else {
+        return false;
+    };
+    parts(ps).into_iter().any(|p| {
+        let ws: Vec<&str> = p.split_whitespace().collect();
+        let bytes = ws.iter().find_map(|w| {
+            w.strip_prefix("dereferenceable(")?
+                .strip_suffix(')')?
+                .parse::<u32>()
+                .ok()
+        });
+        ws.first() == Some(&"ptr")
+            && ws.contains(&"writeonly")
+            && p.contains(" sret([")
+            && bytes.is_some_and(|b| 1 < b && init_range(p, b).ok().flatten() == Some((0, 1)))
+    })
+}
+
 /// The parameters of `head`: the arrays (`ptr ... dereferenceable(N)`)
 /// and the integers (`iW ... %x`) as values.
 fn params(head: &str) -> Result<Params, String> {
@@ -313,9 +339,8 @@ fn params(head: &str) -> Result<Params, String> {
             ("ptr", Some(bytes)) => {
                 let writeonly = ws.contains(&"writeonly");
                 let init = init_range(p, bytes)?;
-                let tagged = writeonly
-                    && p.contains(" sret([")
-                    && init.is_some_and(|(lo, hi)| lo == 0 && hi < bytes);
+                let tagged =
+                    writeonly && p.contains(" sret([") && init == Some((0, 1)) && 1 < bytes;
                 arrays.push(Array {
                     name: name.to_string(),
                     bytes,

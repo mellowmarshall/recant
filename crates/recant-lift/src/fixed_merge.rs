@@ -37,7 +37,47 @@ fn merge_tagged(
     (xs, ys): (&[Option<Byte>], &[Option<Byte>]),
     (la, lb): (&str, &str),
 ) -> Result<(), String> {
-    let mut i = 0usize;
+    if xs[0] != ys[0] {
+        if xs[0].is_none() || ys[0].is_none() {
+            return Err(format!(
+                "a byte of `%{name}` stored on one arm of a branch only"
+            ));
+        }
+        let byte0 = |c: &Option<Byte>| match c {
+            Some(Byte::Const(v)) => Ok(literal(u64::from(*v), 8)),
+            Some(Byte::Part(v, 8, _)) => Ok(v.clone()),
+            _ => Err(format!(
+                "a byte of `%{name}` at a join that is no `i8` on both arms"
+            )),
+        };
+        let (vx, vy) = (byte0(&xs[0])?, byte0(&ys[0])?);
+        let p = out.name();
+        out.emit(n, format!("%{p} = phi i8 [ {vx}, %{la} ], [ {vy}, %{lb} ]"))?;
+        if let (Some(Byte::Const(ca)), Some(Byte::Const(cb))) = (&xs[0], &ys[0])
+            && ca != cb
+        {
+            out.tag_phis
+                .insert(format!("%{p}"), (la.to_string(), lb.to_string()));
+        }
+        dst[0] = Some(Byte::Part(format!("%{p}"), 8, 0));
+    }
+    let a_only = (1..xs.len()).any(|j| xs[j].is_some() && ys[j].is_none());
+    let b_only = (1..xs.len()).any(|j| ys[j].is_some() && xs[j].is_none());
+    if a_only || b_only {
+        if !(a_only && b_only) {
+            return Err(format!(
+                "a tagged return slot `%{name}` arm with no exclusive payload"
+            ));
+        }
+        if out
+            .tagged_joins
+            .insert(k, (la.to_string(), lb.to_string()))
+            .is_some()
+        {
+            return Err(format!("multiple tagged joins on `%{name}`"));
+        }
+    }
+    let mut i = 1usize;
     while i < xs.len() {
         if xs[i] == ys[i] {
             i += 1;

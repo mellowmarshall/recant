@@ -281,7 +281,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::Secret,
         3,
         "secret-operation",
-        "a secret word meets an operation whose power depends on its value: `burn` of a secret word (the erasure's energy is its Hamming weight), or `rotl=`/`rotr=` by an amount that reads a secret (a shift amount is a constant, so always public)",
+        "a secret word meets an operation whose power depends on its value: `burn` of a secret word (the erasure's energy is its Hamming weight), or `rotl=`/`rotr=` by an amount that reads a secret (variable shifts lower branchlessly in PISA-T)",
         "L8",
     ),
     row(

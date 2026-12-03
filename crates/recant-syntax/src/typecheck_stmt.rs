@@ -4,7 +4,7 @@
 use crate::ast::UpdateOp;
 use crate::diag::Diagnostic;
 use crate::span::Span;
-use crate::typecheck::{check_lit, err};
+use crate::typecheck::{check_lit, check_untyped_int, err};
 use crate::types::{ExprType, ScalarType};
 
 /// Check a condition expression (`if`, `fi`, `from`, `until`, contract clause).
@@ -13,6 +13,7 @@ pub(crate) fn check_cond(cond: ExprType, span: Span, errors: &mut Vec<Diagnostic
         ExprType::Error
         | ExprType::Predicate
         | ExprType::Literal(_)
+        | ExprType::UntypedInt(_)
         | ExprType::Known(ScalarType::Bool | ScalarType::Word) => {}
         ExprType::Known(t) => {
             err(
@@ -38,6 +39,9 @@ pub(crate) fn check_assign(
         ExprType::Error => {}
         ExprType::Literal(v) => {
             check_lit(target, v, span, errors);
+        }
+        ExprType::UntypedInt(s) => {
+            check_untyped_int(target, s, span, errors);
         }
         ExprType::Predicate => {
             if !matches!(target, ScalarType::Bool | ScalarType::Word) {
@@ -122,7 +126,17 @@ fn check_rotate(
                 );
             }
         }
-        ExprType::Known(ScalarType::Word | ScalarType::U8 | ScalarType::U16 | ScalarType::U32) => {}
+        ExprType::Known(ScalarType::Word | ScalarType::U8 | ScalarType::U16 | ScalarType::U32)
+        | ExprType::UntypedInt(None | Some(false)) => {}
+        ExprType::UntypedInt(Some(true)) => {
+            err(
+                span,
+                format!(
+                    "rotation `{op_str}` amount must be unsigned, found signed integer expression"
+                ),
+                errors,
+            );
+        }
         ExprType::Predicate if target == ScalarType::Word => {}
         ExprType::Predicate | ExprType::Known(ScalarType::Bool) => {
             err(
@@ -166,8 +180,16 @@ pub(crate) fn check_array_index(idx: ExprType, span: Span, errors: &mut Vec<Diag
     match idx {
         ExprType::Error
         | ExprType::Literal(_)
+        | ExprType::UntypedInt(None | Some(false))
         | ExprType::Predicate
         | ExprType::Known(ScalarType::Word | ScalarType::U8 | ScalarType::U16 | ScalarType::U32) => {
+        }
+        ExprType::UntypedInt(Some(true)) => {
+            err(
+                span,
+                "array index must be unsigned, found signed integer expression".to_string(),
+                errors,
+            );
         }
         ExprType::Known(ScalarType::Bool) => {
             err(
@@ -215,7 +237,10 @@ pub(crate) fn check_local_init(
         }
         None => match init {
             ExprType::Known(t) => t,
-            ExprType::Literal(_) | ExprType::Predicate | ExprType::Error => ScalarType::Word,
+            ExprType::Literal(_)
+            | ExprType::UntypedInt(_)
+            | ExprType::Predicate
+            | ExprType::Error => ScalarType::Word,
         },
     }
 }

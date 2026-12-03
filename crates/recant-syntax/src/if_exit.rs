@@ -32,6 +32,7 @@ pub(crate) fn resolve_withs(
     from: usize,
     structs: &StructLayout,
     slots: &mut Vec<Name>,
+    anchor: Option<&dyn Fn(usize) -> Span>,
     report: &mut dyn FnMut(usize, Diagnostic),
 ) {
     if !procs
@@ -60,7 +61,14 @@ pub(crate) fn resolve_withs(
             )
             .is_some()
         };
+        let before = slots.len();
         crate::branch_tokens::resolve(proc, slots, &mut mutates, &mut |d| report(i, d));
+        if let Some(span_of) = anchor {
+            let root = span_of(i);
+            for slot in &mut slots[before..] {
+                slot.span = root;
+            }
+        }
     }
 }
 

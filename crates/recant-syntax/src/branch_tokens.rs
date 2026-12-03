@@ -188,7 +188,7 @@ impl Pass<'_, '_> {
                 span,
                 format!("this with setup needs more than {MAX_BITS} branch-token bits"),
             ));
-            return None;
+            return Some(lit(0, span));
         }
         tokens.bits = end;
         while (tokens.words.len() as u32) < end.div_ceil(WORD_BITS) {

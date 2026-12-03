@@ -163,11 +163,13 @@ pub(crate) fn build_program(
         ..StructLayout::default()
     };
     let mut check_raw: Vec<RawProc> = unanchored_imported.iter().map(|(_, p)| p.clone()).collect();
+    let anchor_slot = |idx: usize| modules[unanchored_imported[idx].0].root_span;
     crate::if_exit::resolve_withs(
         &mut check_raw,
         0,
         &imported_types_only,
         &mut imported_slots,
+        Some(&anchor_slot),
         &mut |idx, d| {
             had_import_errors = true;
             let m = &modules[unanchored_imported[idx].0];

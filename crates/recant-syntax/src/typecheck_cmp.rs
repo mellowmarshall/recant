@@ -6,7 +6,7 @@ use crate::derived_ops::{Binary, Logic, Unsigned};
 use crate::diag::Diagnostic;
 use crate::signed::Signed;
 use crate::span::Span;
-use crate::typecheck::{check_lit, err};
+use crate::typecheck::{check_lit, check_untyped_int, err};
 use crate::types::{ExprType, ScalarType};
 
 /// Comparison family for [`check_cmp`].
@@ -151,6 +151,56 @@ pub(crate) fn check_cmp(
                 ExprType::Error
             }
         }
+        (ExprType::Known(t), ExprType::UntypedInt(s))
+        | (ExprType::UntypedInt(s), ExprType::Known(t)) => {
+            if !check_allowed(t, errors) {
+                return ExprType::Error;
+            }
+            if check_untyped_int(t, s, span, errors) {
+                ExprType::Predicate
+            } else {
+                ExprType::Error
+            }
+        }
+        (ExprType::UntypedInt(a), ExprType::UntypedInt(b)) => match (a, b) {
+            (Some(x), Some(y)) if x != y => err(
+                span,
+                format!(
+                    "comparison `{op_str}` cannot compare signed and unsigned integer expressions"
+                ),
+                errors,
+            ),
+            _ => {
+                let s = a.or(b);
+                if (kind == CmpKind::Unsigned && s == Some(true))
+                    || (kind == CmpKind::Signed && s == Some(false))
+                {
+                    err(
+                        span,
+                        format!("comparison `{op_str}` signedness does not match operand"),
+                        errors,
+                    )
+                } else {
+                    ExprType::Predicate
+                }
+            }
+        },
+        (ExprType::UntypedInt(s), ExprType::Literal(_))
+        | (ExprType::Literal(_), ExprType::UntypedInt(s)) => {
+            if (kind == CmpKind::Unsigned && s == Some(true))
+                || (kind == CmpKind::Signed && s == Some(false))
+            {
+                err(
+                    span,
+                    format!("comparison `{op_str}` signedness does not match operand"),
+                    errors,
+                )
+            } else {
+                ExprType::Predicate
+            }
+        }
+        (ExprType::UntypedInt(_), ExprType::Predicate)
+        | (ExprType::Predicate, ExprType::UntypedInt(_)) => ExprType::Predicate,
         (ExprType::Known(t), ExprType::Literal(v)) | (ExprType::Literal(v), ExprType::Known(t)) => {
             if !check_allowed(t, errors) {
                 return ExprType::Error;
@@ -213,6 +263,7 @@ fn check_logic(
             ExprType::Error => return ExprType::Error,
             ExprType::Predicate
             | ExprType::Literal(_)
+            | ExprType::UntypedInt(_)
             | ExprType::Known(ScalarType::Bool | ScalarType::Word) => {}
             ExprType::Known(t) => {
                 err(

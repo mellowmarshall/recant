@@ -48,12 +48,43 @@ pub(crate) fn check_lit(t: ScalarType, v: u32, span: Span, errors: &mut Vec<Diag
     }
 }
 
+pub(crate) fn check_untyped_int(
+    target: ScalarType,
+    signed: Option<bool>,
+    span: Span,
+    errors: &mut Vec<Diagnostic>,
+) -> bool {
+    let ok = match target {
+        ScalarType::Bool => false,
+        ScalarType::Word => true,
+        _ => match signed {
+            None => true,
+            Some(true) => target.is_signed(),
+            Some(false) => target.is_unsigned(),
+        },
+    };
+    if !ok {
+        let found = match signed {
+            None => "integer expression",
+            Some(true) => "signed integer expression",
+            Some(false) => "unsigned integer expression",
+        };
+        err(
+            span,
+            format!("expected `{}`, found {found}", target.name()),
+            errors,
+        );
+    }
+    ok
+}
+
 /// Check logical `!a`.
 pub(crate) fn check_not(inner: ExprType, span: Span, errors: &mut Vec<Diagnostic>) -> ExprType {
     match inner {
         ExprType::Error => ExprType::Error,
         ExprType::Predicate
         | ExprType::Literal(_)
+        | ExprType::UntypedInt(_)
         | ExprType::Known(ScalarType::Bool | ScalarType::Word) => ExprType::Predicate,
         ExprType::Known(t) => err(
             span,
@@ -71,6 +102,12 @@ pub(crate) fn check_negate(inner: ExprType, span: Span, errors: &mut Vec<Diagnos
     match inner {
         ExprType::Error => ExprType::Error,
         ExprType::Literal(v) => ExprType::Literal(v.wrapping_neg()),
+        ExprType::UntypedInt(Some(false)) => err(
+            span,
+            "unary `-` cannot be applied to unsigned integer expression".to_string(),
+            errors,
+        ),
+        ExprType::UntypedInt(_) => ExprType::UntypedInt(Some(true)),
         ExprType::Predicate => ExprType::Known(ScalarType::Word),
         ExprType::Known(ScalarType::Bool) => err(
             span,
@@ -95,6 +132,7 @@ pub(crate) fn check_complement(
     match inner {
         ExprType::Error => ExprType::Error,
         ExprType::Literal(v) => ExprType::Literal(!v),
+        ExprType::UntypedInt(s) => ExprType::UntypedInt(s),
         ExprType::Predicate => ExprType::Known(ScalarType::Word),
         ExprType::Known(ScalarType::Bool) => err(
             span,
@@ -143,6 +181,7 @@ pub(crate) fn check_bin(
         let signed = matches!(op, BinOp::SDiv | BinOp::SRem);
         for ty in [lhs, rhs] {
             if ty == ExprType::Predicate
+                || matches!(ty, ExprType::UntypedInt(Some(s)) if s != signed)
                 || matches!(ty, ExprType::Known(t)
                 if t == ScalarType::Bool || if signed { t.is_unsigned() } else { t.is_signed() })
             {
@@ -157,10 +196,13 @@ pub(crate) fn check_bin(
             }
         }
     }
+    let partial_signed = op
+        .is_partial()
+        .then_some(matches!(op, BinOp::SDiv | BinOp::SRem));
     match (lhs, rhs) {
         (ExprType::Literal(a), ExprType::Literal(b)) => op
             .word(a, b)
-            .map_or(ExprType::Known(ScalarType::Word), ExprType::Literal),
+            .map_or(ExprType::UntypedInt(partial_signed), ExprType::Literal),
         (ExprType::Known(a), ExprType::Known(b)) => {
             if a != b {
                 return err(
@@ -196,6 +238,37 @@ pub(crate) fn check_bin(
                 ExprType::Error
             }
         }
+        (ExprType::Known(t), ExprType::UntypedInt(s))
+        | (ExprType::UntypedInt(s), ExprType::Known(t)) => {
+            if is_arith && t == ScalarType::Bool {
+                return err(
+                    span,
+                    format!("arithmetic operator `{op_str}` cannot be used on `bool`"),
+                    errors,
+                );
+            }
+            if check_untyped_int(t, s, span, errors) {
+                ExprType::Known(t)
+            } else {
+                ExprType::Error
+            }
+        }
+        (ExprType::UntypedInt(s), ExprType::Literal(_))
+        | (ExprType::Literal(_), ExprType::UntypedInt(s)) => {
+            ExprType::UntypedInt(partial_signed.or(s))
+        }
+        (ExprType::UntypedInt(a), ExprType::UntypedInt(b)) => match (a, b) {
+            (Some(x), Some(y)) if x != y => err(
+                span,
+                format!(
+                    "operator `{op_str}` cannot combine signed and unsigned integer expressions"
+                ),
+                errors,
+            ),
+            _ => ExprType::UntypedInt(partial_signed.or(a).or(b)),
+        },
+        (ExprType::UntypedInt(_), ExprType::Predicate)
+        | (ExprType::Predicate, ExprType::UntypedInt(_)) => ExprType::Known(ScalarType::Word),
         (ExprType::Known(ScalarType::Word), ExprType::Predicate)
         | (ExprType::Predicate, ExprType::Known(ScalarType::Word)) => {
             ExprType::Known(ScalarType::Word)
@@ -259,11 +332,35 @@ fn check_shift(
         ExprType::Literal(k) => Some(k),
         _ => None,
     };
+    let shift_signed = match op {
+        BinOp::Shr => Some(false),
+        BinOp::Sar => Some(true),
+        _ => None,
+    };
     match lhs {
         ExprType::Error => ExprType::Error,
-        ExprType::Literal(v) => k.map_or(ExprType::Known(ScalarType::Word), |k| {
+        ExprType::Literal(v) => k.map_or(ExprType::UntypedInt(shift_signed), |k| {
             ExprType::Literal(op.word(v, k).expect("a shift is total"))
         }),
+        ExprType::UntypedInt(s) => {
+            if op == BinOp::Sar && s == Some(false) {
+                return err(
+                    span,
+                    "arithmetic right shift `>>$` cannot be used on unsigned integer expression; use logical `>>` instead"
+                        .to_string(),
+                    errors,
+                );
+            }
+            if op == BinOp::Shr && s == Some(true) {
+                return err(
+                    span,
+                    "logical right shift `>>` cannot be used on signed integer expression; use arithmetic `>>$` instead"
+                        .to_string(),
+                    errors,
+                );
+            }
+            ExprType::UntypedInt(shift_signed.or(s))
+        }
         ExprType::Predicate | ExprType::Known(ScalarType::Word) => {
             ExprType::Known(ScalarType::Word)
         }

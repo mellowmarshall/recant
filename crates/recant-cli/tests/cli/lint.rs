@@ -554,3 +554,15 @@ fn idle_park_span_handles_reverse_order_with_uncompute() {
         "idle = [i for i in s['lints'] if i['code'] == 'LINT-003']; assert idle and all(i['end_line'] > i['line'] for i in idle)",
     );
 }
+
+#[test]
+fn idle_park_ignores_synthesized_branch_token_slots() {
+    let steps = vec!["y += 1"; 120].join(";\n  ");
+    let src = format!(
+        "x y out\nprocedure main\n  with\n    if x then x += 1 fi\n  do\n    out ^= x\n  end;\n  {steps}\n"
+    );
+    let f = Temp::with("branch-token-idle.rc", &src);
+    let r = lint(f.path(), &["--json"]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    json(&r, "assert s['ok'] and not s['lints']");
+}

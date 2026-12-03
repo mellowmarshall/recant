@@ -211,6 +211,7 @@ impl<'a> Reader<'a> {
             imported_count,
             &struct_layout,
             &mut slots,
+            None,
             &mut |_, d| errors.push(d),
         );
         crate::if_exit::check_from(&raw_procs, imported_count, &struct_layout, &mut errors);

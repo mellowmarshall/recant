@@ -77,6 +77,26 @@ fn extended_expression_types_follow_the_existing_signed_conventions() {
         );
     }
     parse("i32 a\ni32 b\ni32 out\nprocedure main\n out += (a /$ b) >>$ b").unwrap();
+    for ok in [
+        "u32 mask\nu32 n\nu32 out\nprocedure main\n out ^= mask & (1 << n)",
+        "u32 n\nu32 out\nprocedure main\n out ^= 1 << n",
+        "u32 n\nu32 out\nprocedure main\n out ^= 1 >> n",
+        "i32 n\ni32 out\nprocedure main\n out ^= -1 >>$ n",
+        "u32 out\nprocedure main\n out ^= 1 / 0",
+        "i32 out\nprocedure main\n out ^= -2147483648 /$ -1",
+    ] {
+        parse(ok).unwrap_or_else(|e| panic!("{ok}: {e:?}"));
+    }
+    for bad in [
+        "u32 n\nu32 out\nprocedure main\n out ^= -1 >>$ n",
+        "i32 n\ni32 out\nprocedure main\n out ^= 1 >> n",
+        "i32 out\nprocedure main\n out ^= 1 / 0",
+        "u32 out\nprocedure main\n out ^= -2147483648 /$ -1",
+        "u32 n\nbool out\nprocedure main\n out ^= 1 << n",
+    ] {
+        let errs = parse(bad).unwrap_err();
+        assert_eq!(errs[0].code, Code::TypeMismatch, "{bad}: {errs:?}");
+    }
 }
 
 #[test]

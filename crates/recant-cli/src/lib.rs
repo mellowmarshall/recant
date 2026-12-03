@@ -25,6 +25,8 @@ pub mod apps_battery_report;
 pub mod args;
 mod args_flags;
 pub mod args_harness;
+#[doc = "Arguments for the thermodynamic linter."]
+pub mod args_lint;
 pub mod args_onnx;
 pub mod args_test;
 pub mod certify;
@@ -45,6 +47,7 @@ pub mod exit;
 pub mod harness;
 mod harness_json;
 pub mod harness_vectors;
+mod lint;
 pub mod onnx;
 mod onnx_fields;
 pub mod onnx_json;
@@ -105,6 +108,7 @@ pub fn main_with(args: Vec<OsString>) -> Exit {
 fn command(cmd: Cmd) -> Result<Exit, Exit> {
     match cmd {
         Cmd::Check(c) => check_gate::command(&c),
+        Cmd::Lint(c) => lint::command(&c),
         Cmd::Laws { json } => {
             let text = match json {
                 true => recant_syntax::laws::laws_json(),

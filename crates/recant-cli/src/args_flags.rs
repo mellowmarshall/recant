@@ -1,4 +1,4 @@
-use crate::{args_harness, args_onnx, args_test};
+use crate::{args_harness, args_lint, args_onnx, args_test};
 
 pub(crate) fn flags(cmd: &str) -> &'static [&'static str] {
     match cmd {
@@ -9,6 +9,7 @@ pub(crate) fn flags(cmd: &str) -> &'static [&'static str] {
         "onnx" => args_onnx::FLAGS,
         "harness" => args_harness::FLAGS,
         "test" => args_test::FLAGS,
+        "lint" => args_lint::FLAGS,
         "profile" => &[
             "--lift=",
             "--store=",

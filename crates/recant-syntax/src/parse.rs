@@ -115,15 +115,18 @@ fn run_on_parse_stack(
     src: &str,
     root_path: Option<&Path>,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
-    // the bytes read, charged once (recant-meter, scripts/ship/tiers.md)
+    on_parse_stack(src, || parse_here(src, root_path))
+}
+
+fn on_parse_stack<T: Send>(src: &str, read: impl Fn() -> T + Send + Copy) -> T {
     recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
     std::thread::scope(|s| {
         match std::thread::Builder::new()
             .stack_size(PARSE_STACK)
-            .spawn_scoped(s, recant_meter::carry(|| parse_here(src, root_path)))
+            .spawn_scoped(s, recant_meter::carry(read))
         {
             Ok(h) => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
-            Err(_) => parse_here(src, root_path),
+            Err(_) => read(),
         }
     })
 }
@@ -131,6 +134,11 @@ fn run_on_parse_stack(
 /// The stack of the parse thread: room for [`engine::MAX_DEPTH`] nested
 /// productions in a debug build, with a wide margin.
 pub const PARSE_STACK: usize = 64 << 20;
+
+#[doc = "The source tokens and concrete grammar tree, before desugaring."]
+pub fn concrete(src: &str) -> Result<(Vec<Token>, Cst), Vec<Diagnostic>> {
+    on_parse_stack(src, || parse_tokens(src, true).map(|p| (p.tokens, p.tree)))
+}
 
 pub(crate) struct Parsed {
     pub(crate) tokens: Vec<Token>,

@@ -1,0 +1,145 @@
+mod burn;
+mod files;
+mod fix;
+mod idle;
+mod idle_flow;
+mod render;
+mod rules;
+
+use crate::args_lint::LintCmd;
+use crate::exit::Exit;
+use crate::stages;
+use recant_mir::ir::Module;
+use recant_mir::lower::{SourceMap, lower_mapped};
+use recant_mir::{park, wf};
+use recant_syntax::ast::Program;
+use recant_syntax::contracts;
+use recant_syntax::diag::Diagnostic;
+use recant_syntax::lexer::lex;
+use recant_syntax::span::Span;
+use std::borrow::Cow;
+use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rule {
+    ManualUncompute,
+    AvoidableBurn,
+    IdlePark,
+    RedundantFi,
+}
+
+struct Edit {
+    span: Span,
+    replacement: String,
+}
+
+struct Finding {
+    rule: Rule,
+    span: Span,
+    message: String,
+    suggestion: String,
+    edit: Option<Edit>,
+}
+
+struct Checked {
+    ast: Program,
+    mir: Module,
+    map: SourceMap,
+    library: bool,
+    budgets_ok: bool,
+}
+
+enum Invalid {
+    Source(Vec<Diagnostic>),
+    Mir(Vec<wf::WfError>),
+}
+
+impl Checked {
+    fn read(path: &Path, src: &str) -> Result<Self, Invalid> {
+        let (contracted, parse_src, library) = match contracts::parse_file(path, src) {
+            Ok(parsed) => (parsed, Cow::Borrowed(src), false),
+            Err(original) => {
+                let has_main = lex(src)
+                    .tokens
+                    .windows(2)
+                    .any(|pair| pair[0].text == "procedure" && pair[1].text == "main");
+                if has_main {
+                    return Err(Invalid::Source(original));
+                }
+                let shimmed = format!("{src}\nprocedure main\n  skip\n");
+                match contracts::parse_file(path, &shimmed) {
+                    Ok(parsed) => (parsed, Cow::Owned(shimmed), true),
+                    Err(_) => return Err(Invalid::Source(original)),
+                }
+            }
+        };
+        let (mir, map) = lower_mapped(&contracted.program).map_err(Invalid::Source)?;
+        let checked = wf::check(&mir).map_err(Invalid::Mir)?;
+        let diagnostics = park::diagnostics(&checked, &map);
+        if !diagnostics.is_empty() {
+            return Err(Invalid::Source(diagnostics));
+        }
+        let budgets_ok = if contracted.budgets.is_empty() {
+            true
+        } else {
+            let file = path.to_string_lossy();
+            let (id, _) = crate::energy_budget::locate(&file);
+            let costed = crate::energy_programs::Costed::new(
+                id,
+                mir.clone(),
+                Some((parse_src.to_string(), map.clone())),
+            );
+            crate::source_budget::diagnostics_checked(&file, &parse_src, &contracted, &costed)
+                .map(|ds| ds.is_empty())
+                .unwrap_or(false)
+        };
+        Ok(Self {
+            ast: contracted.program,
+            mir,
+            map,
+            library,
+            budgets_ok,
+        })
+    }
+}
+
+pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
+    let paths = files::discover(&c.paths)?;
+    let params = idle::params(c.params.as_deref())?;
+    let mut report = render::Report::default();
+    let mut errors = false;
+    for path in &paths {
+        let filename = path.to_string_lossy();
+        let original = std::fs::read_to_string(path)
+            .map_err(|e| stages::fail(Exit::Io, format!("{filename}: {e}")))?;
+        let checked = match Checked::read(path, &original) {
+            Ok(checked) => checked,
+            Err(Invalid::Source(ds)) => {
+                stages::report(&filename, &ds, &original);
+                errors = true;
+                continue;
+            }
+            Err(Invalid::Mir(es)) => {
+                for error in es {
+                    warn!("{filename}: R-MIR: {error}");
+                }
+                errors = true;
+                continue;
+            }
+        };
+        let fixed = fix::lint(
+            path,
+            &original,
+            checked,
+            params.as_ref(),
+            c.fix,
+            &mut report,
+        );
+        if let Some(src) = fixed {
+            files::replace(path, &original, &src)?;
+        }
+    }
+    let ok = !errors && report.remaining() == 0;
+    stages::say(&report.output(paths.len(), ok, c.json))?;
+    Ok(if ok { Exit::Ok } else { Exit::Diagnostics })
+}

@@ -174,6 +174,18 @@ pub const BUTTERFLY_J: Kernel = Kernel {
     conds: &[CONDS[0]],
 };
 
+#[doc = "The four Q3 input vectors for the placed complex butterfly."]
+pub fn butterfly4_j_placed() -> Vec<Vec<u32>> {
+    [
+        (-8, -8, -8, -8),
+        (-8, 7, -8, 7),
+        (7, -8, 7, -8),
+        (3, 1, 2, 1),
+    ]
+    .map(|(ar, ai, br, bi)| vec![w4(ar), w4(ai), w4(br), w4(bi), 0, 0])
+    .into()
+}
+
 /// Four `(a, b, 0)` whose bit `i` in vector `w` is the pair `w + i`
 /// (mod 4) of `(0, 0), (0, 1), (1, 0), (1, 1)`: every bit sees every pair.
 fn and_vectors() -> Vec<Vec<u32>> {

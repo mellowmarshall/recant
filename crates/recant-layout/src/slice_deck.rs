@@ -70,9 +70,21 @@ pub fn grid_nets(s: &Slice) -> BTreeMap<String, Vec<usize>> {
 }
 
 /// `p` with each grid net's C behind its cells' tap nodes (module notes).
-fn relocate(s: &Slice, p: &Parasitics, grid: &BTreeMap<String, Vec<usize>>) -> Parasitics {
+fn relocate(
+    s: &Slice,
+    p: &Parasitics,
+    grid: &BTreeMap<String, Vec<usize>>,
+    net_cells: &BTreeMap<String, Vec<usize>>,
+) -> Parasitics {
     let tap = |n: &str, k: usize| s.stages[k].tap(n);
     let cells = |n: &str| grid.get(n).cloned();
+    let local = |ks: &[usize], other: &str| -> Vec<usize> {
+        let Some(os) = net_cells.get(other) else {
+            return ks.to_vec();
+        };
+        let both: Vec<usize> = ks.iter().filter(|k| os.contains(k)).copied().collect();
+        if both.is_empty() { ks.to_vec() } else { both }
+    };
     let mut out = Parasitics::default();
     let mut add = |a: String, b: Option<String>, c: f64| match b {
         None => *out.ground.entry(a).or_insert(0.0) += c,
@@ -89,8 +101,14 @@ fn relocate(s: &Slice, p: &Parasitics, grid: &BTreeMap<String, Vec<usize>>) -> P
     for ((a, b), c) in &p.coupling {
         let pairs: Vec<(String, String)> = match (cells(a), cells(b)) {
             (None, None) => vec![(a.clone(), b.clone())],
-            (Some(ka), None) => ka.iter().map(|k| (tap(a, *k), b.clone())).collect(),
-            (None, Some(kb)) => kb.iter().map(|k| (a.clone(), tap(b, *k))).collect(),
+            (Some(ka), None) => local(&ka, b)
+                .into_iter()
+                .map(|k| (tap(a, k), b.clone()))
+                .collect(),
+            (None, Some(kb)) => local(&kb, a)
+                .into_iter()
+                .map(|k| (a.clone(), tap(b, k)))
+                .collect(),
             (Some(ka), Some(kb)) => {
                 let both: Vec<usize> = ka.iter().filter(|k| kb.contains(k)).copied().collect();
                 let near = |k: usize| {
@@ -135,7 +153,7 @@ pub fn post(
         *p.ground.entry(n.clone()).or_insert(0.0) += wc;
         wires.insert(n.clone(), (wr, wc));
     }
-    let p = relocate(s, &p, &grid);
+    let mut net_cells: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut dev = geo.clone();
     for d in &mut dev.devices {
         let k = (s.stage_at(r, d.x, d.y))
@@ -143,9 +161,15 @@ pub fn post(
         for n in [&mut d.s, &mut d.g, &mut d.d] {
             if grid.contains_key(n.as_str()) {
                 *n = s.stages[k].tap(n);
+            } else {
+                let cs = net_cells.entry(n.clone()).or_default();
+                if !cs.contains(&k) {
+                    cs.push(k);
+                }
             }
         }
     }
+    let p = relocate(s, &p, &grid, &net_cells);
     let sheet = Sheet::new(r);
     let mut rs = BTreeMap::new();
     let mut branch = BTreeMap::new();

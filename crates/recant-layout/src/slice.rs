@@ -112,21 +112,25 @@ pub struct Slice {
 }
 
 fn route_dag(r: &Rules, cols: &mut Columns, stages: &mut [Stage]) -> Result<Grid, String> {
-    let route = |cols: &Columns, stages: &[Stage]| {
-        let p = dag_lanes::plan(r, cols, stages)?;
+    let route = |cols: &Columns, stages: &[Stage], shared: bool| {
+        let p = if shared {
+            dag_lanes::plan_shared(r, cols, stages)?
+        } else {
+            dag_lanes::plan(r, cols, stages)?
+        };
         grid_route::route(r, cols, stages, (p.lanes, p.trunks), p.windows)
     };
-    if let Ok(grid) = route(cols, stages) {
+    if let Ok(grid) = route(cols, stages, false) {
         return Ok(grid);
     }
-    dag_rows::cluster(stages);
-    let mut result = route(cols, stages);
+    let shared = dag_rows::cluster(stages);
+    let mut result = route(cols, stages, shared);
     for _ in 0..2 {
         if result.is_ok() {
             break;
         }
         cols.widen(3 * SPACER * r.cpp);
-        result = route(cols, stages);
+        result = route(cols, stages, shared);
     }
     result
 }
@@ -471,6 +475,28 @@ mod tests {
         // per row: a, b, their copies, c, its copy, the AND and its copy,
         // the XOR: 9 signals of 2 wires
         assert_eq!(f.ports.len(), 4 * 9 * 2 + 10 + 2);
+    }
+
+    #[test]
+    fn butterfly4_j_flat_schematic_and_component_rows() {
+        let text = include_str!("../../recant-netlist/kernels/butterfly4_j.chain");
+        let c = recant_spice::lal2_chain_text::parse(text).expect("chain");
+        assert_eq!(c.check(), Ok(()));
+        let mut st = stages(&c).expect("stages");
+        assert_eq!(st.len(), 180);
+        assert!(!regular(&st));
+        assert!(dag_rows::cluster(&mut st));
+        assert_eq!(st.iter().map(|s| s.bit + 1).max(), Some(36));
+        let r = Rules::asap7();
+        let cells: Vec<(Op, Schematic)> = [Op::Buf, Op::And, Op::Xor, Op::Mux]
+            .into_iter()
+            .map(|op| (op, stage_cell::schematic(&r, op, Flavor::Sram)))
+            .collect();
+        let refs: Vec<(Op, &Schematic)> = cells.iter().map(|(op, s)| (*op, s)).collect();
+        let f = flat(&refs, &st, Flavor::Sram);
+        assert_eq!(f.fets.len(), 10_300);
+        let grid = |p: &&String| p.starts_with("ph") || p.starts_with("cl");
+        assert_eq!(f.ports.iter().filter(grid).count(), 16);
     }
 
     /// A two-level row (#1083): an `Op::And` column, 24 CPP upright,

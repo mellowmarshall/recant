@@ -138,37 +138,44 @@ fn wires(r: &Rules, cols: &Columns, stages: &[Stage]) -> Vec<Wire> {
 
 /// The trunks of the signal nets of `wires` in several bit rows, in a
 /// slice `width` wide (module notes).
-fn trunks(r: &Rules, wires: &[Wire], width: i64) -> Result<Vec<Trunk>, String> {
+fn trunks(r: &Rules, wires: &[Wire], width: i64, share: bool) -> Result<Vec<Trunk>, String> {
     let p = r.m5_pitch;
     let mut rows: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     for w in wires.iter().filter(|w| w.grid.is_none()) {
         rows.entry(&w.net).or_default().insert(w.row);
     }
     let mut wanted = Vec::new();
-    for (net, _) in rows.iter().filter(|(_, rs)| rs.len() > 1) {
+    for (net, rs) in rows.iter().filter(|(_, rs)| rs.len() > 1) {
         let ports: Vec<&Vec<i64>> = (wires.iter())
             .filter(|w| w.net == *net)
             .flat_map(|w| &w.ports)
             .collect();
         let x0 = (centre(&ports) + p / 2).div_euclid(p) * p;
-        wanted.push((net, x0));
+        let span = (*rs.first().unwrap(), *rs.last().unwrap());
+        wanted.push((net, x0, span));
     }
-    wanted.sort_by_key(|&(net, x)| (x, net));
-    let mut out: Vec<Trunk> = Vec::new();
-    for (net, x0) in wanted {
+    wanted.sort_by_key(|&(net, x, _)| (x, net));
+    let mut out: Vec<(Trunk, (usize, usize))> = Vec::new();
+    for (net, x0, span) in wanted {
         let free = |x: i64| {
-            (2 * p..=width - 2 * p).contains(&x) && out.iter().all(|t| (t.x - x).abs() >= 2 * p)
+            (2 * p..=width - 2 * p).contains(&x)
+                && out.iter().all(|(t, o)| {
+                    (share && (span.1 + 1 < o.0 || o.1 + 1 < span.0)) || (t.x - x).abs() >= 2 * p
+                })
         };
         let x = (0..=width / p)
             .flat_map(|k| [x0 + k * p, x0 - k * p])
             .find(|x| free(*x))
             .ok_or(format!("{net}: no free M5 track in {} nm", r.dbu.nm(width)))?;
-        out.push(Trunk {
-            net: net.to_string(),
-            x,
-        });
+        out.push((
+            Trunk {
+                net: net.to_string(),
+                x,
+            },
+            span,
+        ));
     }
-    Ok(out)
+    Ok(out.into_iter().map(|(t, _)| t).collect())
 }
 
 /// The M4 of a wire of drop window `(lo, hi)` and trunk `trunk`: both,
@@ -395,8 +402,16 @@ fn grid_tracks(ws: &[Wire], probe: &mut Probe) -> Result<BTreeMap<String, usize>
 /// The plan of an irregular slice of `cols` placing `stages` (module
 /// notes), or why there is none.
 pub fn plan(r: &Rules, cols: &Columns, stages: &[Stage]) -> Result<Plan, String> {
+    plan_mode(r, cols, stages, false)
+}
+
+pub(crate) fn plan_shared(r: &Rules, cols: &Columns, stages: &[Stage]) -> Result<Plan, String> {
+    plan_mode(r, cols, stages, true)
+}
+
+fn plan_mode(r: &Rules, cols: &Columns, stages: &[Stage], share: bool) -> Result<Plan, String> {
     let mut ws = wires(r, cols, stages);
-    let trunks = trunks(r, &ws, cols.width())?;
+    let trunks = trunks(r, &ws, cols.width(), share)?;
     windows(r, &mut ws, &trunks);
     let rows = stages.iter().map(|s| s.bit + 1).max().unwrap_or(0);
     let windows: BTreeMap<(usize, String), Window> = (ws.iter())
@@ -522,14 +537,25 @@ mod tests {
             wire("y_0h", 2, &[&[50 * p]], &[0]),
             wire("z_0h", 0, &[&[10 * p]], &[0]),
         ];
-        let t = trunks(&r, &ws, 100 * p).expect("trunks");
+        let t = trunks(&r, &ws, 100 * p, false).expect("trunks");
         let xs: Vec<(&str, i64)> = t.iter().map(|t| (t.net.as_str(), t.x / p)).collect();
         assert_eq!(xs, [("x_0h", 50), ("y_0h", 52)]);
         assert!(
-            trunks(&r, &ws, 3 * p)
+            trunks(&r, &ws, 3 * p, false)
                 .unwrap_err()
                 .contains("no free M5 track")
         );
+        let ws_sep = [
+            wire("a_0h", 0, &[&[50 * p]], &[0]),
+            wire("a_0h", 1, &[&[50 * p]], &[0]),
+            wire("b_0h", 3, &[&[50 * p]], &[0]),
+            wire("b_0h", 4, &[&[50 * p]], &[0]),
+            wire("c_0h", 2, &[&[50 * p]], &[0]),
+            wire("c_0h", 3, &[&[50 * p]], &[0]),
+        ];
+        let ts = trunks(&r, &ws_sep, 100 * p, true).expect("shared trunks");
+        let sxs: Vec<(&str, i64)> = ts.iter().map(|t| (t.net.as_str(), t.x / p)).collect();
+        assert_eq!(sxs, [("a_0h", 50), ("b_0h", 50), ("c_0h", 52)]);
     }
 
     /// Windows: a stage wire's nearest columns to its trunk, `SLACK`

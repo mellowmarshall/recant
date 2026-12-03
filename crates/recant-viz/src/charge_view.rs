@@ -154,13 +154,13 @@ fn cells(doc: &mut Doc, h: &Half, rows: &[usize], bin: usize, x: &Linear, rh: f6
             let to = (from + bin).min(len);
             let c = counts(h.steps, *r, from, to);
             let state = drawn(&c);
-            let class = format!("k{}", state.index());
+            let class = ["k0", "k1", "k2", "k3"][state.index()];
             let (a, b) = (
                 h.x0 + x.at(from as f64) - x.r0,
                 h.x0 + x.at(to as f64) - x.r0,
             );
-            let steps = c.map(|v| v.to_string()).join(" ");
-            let source = exact(c[state.index()] as f64);
+            let steps = format_args!("{} {} {} {}", c[0], c[1], c[2], c[3]);
+            let source = c[state.index()] as f64;
             let attrs: [(&str, &dyn Display); 11] = [
                 ("class", &class),
                 ("x", &px(a)),

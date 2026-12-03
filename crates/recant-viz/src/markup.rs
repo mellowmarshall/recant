@@ -8,17 +8,35 @@ use std::fmt::{Display, Write};
 /// text and in a double- or single-quoted attribute.
 pub fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            c => out.push(c),
-        }
-    }
+    escape_into(&mut out, s);
     out
+}
+
+fn escape_into(out: &mut String, s: &str) {
+    let mut start = 0;
+    for (i, byte) in s.bytes().enumerate() {
+        let entity = match byte {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            b'\'' => "&#39;",
+            _ => continue,
+        };
+        out.push_str(&s[start..i]);
+        out.push_str(entity);
+        start = i + 1;
+    }
+    out.push_str(&s[start..]);
+}
+
+struct Escaper<'a>(&'a mut String);
+
+impl Write for Escaper<'_> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        escape_into(self.0, s);
+        Ok(())
+    }
 }
 
 /// A coordinate in user units: two decimals, never `-0.00`; `0.00` for
@@ -65,7 +83,10 @@ impl Doc {
         self.out.push('<');
         self.out.push_str(name);
         for (k, v) in attrs {
-            let _ = write!(self.out, " {k}=\"{}\"", escape(&v.to_string()));
+            let _ = write!(self.out, " {k}=\"");
+            write!(Escaper(&mut self.out), "{v}")
+                .expect("a Display implementation returned an error unexpectedly");
+            self.out.push('"');
         }
     }
 
@@ -86,13 +107,13 @@ impl Doc {
     pub fn text_el(&mut self, name: &str, attrs: &Attrs, text: &str) {
         self.start(name, attrs);
         self.out.push('>');
-        self.out.push_str(&escape(text));
+        escape_into(&mut self.out, text);
         let _ = write!(self.out, "</{name}>");
     }
 
     /// Escaped text in the open element.
     pub fn text(&mut self, text: &str) {
-        self.out.push_str(&escape(text));
+        escape_into(&mut self.out, text);
     }
 
     /// Markup this crate wrote itself (a style sheet, a finished SVG).

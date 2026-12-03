@@ -140,9 +140,7 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
                 });
                 continue;
             }
-            TopDecl::StructVar {
-                name, type_name, ..
-            } => {
+            TopDecl::StructVar { name, .. } => {
                 let inst = &layout.instances[&name.text];
                 let mut scalars: Vec<_> = inst.scalars.iter().collect();
                 scalars.sort_by_key(|(rel, _)| *rel);
@@ -172,7 +170,7 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
                     out.array_leaves
                         .push((core.clone(), format!("{}.{rel}", name.text), *len));
                 }
-                (name, Kind::Record(record_name(&type_name.text)))
+                (name, Kind::Record(record_name(&inst.type_name)))
             }
             TopDecl::Array { name, elem_ty, .. } => {
                 if elem_ty.is_wide() {
@@ -230,7 +228,11 @@ fn borrowed_records(
         .filter_map(|decl| {
             let name = &tokens[kids(decl, Rule::Identifier).first()?.start].text;
             match decl.rule {
-                Rule::StructDeclaration => Some(name.clone()),
+                Rule::StructDeclaration => Some(
+                    layout
+                        .record_key(name, crate::read_decl::infer_enum(decl))
+                        .into_owned(),
+                ),
                 Rule::EnumDeclaration => Some(crate::enums::type_key(name)),
                 _ => None,
             }

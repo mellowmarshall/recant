@@ -12,51 +12,14 @@ use crate::exit::Exit;
 use crate::stages::{self, fail};
 use recant_energy::Params;
 use recant_syntax::contracts::Contracted;
-use recant_syntax::engine::{self, Cst, Special, Stream};
-use recant_syntax::grammar::{HASH, KW_PROCEDURE, Rule};
-use recant_syntax::lexer::{Kind, Token, lex};
-use recant_syntax::parse::RECOVERY;
+use recant_syntax::engine::Cst;
+use recant_syntax::grammar::{KW_FN, Rule};
+use recant_syntax::lexer::{Token, lex};
+use recant_syntax::parse::concrete;
 use recant_syntax::span::{Lines, Span};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-struct Tokens<'a>(&'a [Token]);
-
-impl Stream for Tokens<'_> {
-    fn size(&self) -> usize {
-        self.0.len()
-    }
-    fn terminal(&self, i: usize, t: &str) -> Option<usize> {
-        self.0.get(i)?.matches_terminal(t).then_some(i + 1)
-    }
-    fn class(&self, i: usize, r: Rule) -> Option<bool> {
-        let want = |k: &Kind| match r {
-            Rule::Identifier => Some(matches!(k, Kind::Identifier | Kind::Error)),
-            Rule::Number => Some(matches!(
-                k,
-                Kind::Number(_) | Kind::WideNumber(_) | Kind::Error
-            )),
-            Rule::CharacterLiteral => Some(matches!(k, Kind::Character(_) | Kind::Error)),
-            Rule::ByteStringLiteral => Some(matches!(k, Kind::ByteString | Kind::Error)),
-            Rule::StringLiteral => Some(matches!(k, Kind::String | Kind::Error)),
-            _ => None,
-        };
-        match self.0.get(i) {
-            Some(t) => want(&t.kind),
-            None => want(&Kind::Terminal).map(|_| false),
-        }
-    }
-    fn special(&self, _: usize, _: Special) -> Option<usize> {
-        None
-    }
-    fn is_keyword(&self, _: usize, _: usize) -> bool {
-        false
-    }
-    fn is_error(&self, i: usize) -> bool {
-        self.0.get(i).is_some_and(|t| t.kind == Kind::Error)
-    }
-}
 
 pub(crate) fn extract_module(
     raw: &Path,
@@ -68,18 +31,8 @@ pub(crate) fn extract_module(
     let label = raw.to_string_lossy();
     let src = stages::read(&label)?;
     let (contracted, costed) = check_and_cost(raw, &label, &src)?;
-    let toks = lex(&src).tokens;
-    let has_proc = toks
-        .iter()
-        .any(|t| t.kind == Kind::Terminal && (t.text == KW_PROCEDURE || t.text == HASH));
-    let start = if has_proc {
-        Rule::Program
-    } else {
-        Rule::ModuleHeader
-    };
-    let tree = engine::run_recovering(&Tokens(&toks), start, &RECOVERY)
-        .tree
-        .ok_or_else(|| fail(Exit::Internal, format!("{label}: could not build CST")))?;
+    let (toks, tree) = concrete(&src)
+        .map_err(|_| fail(Exit::Internal, format!("{label}: could not build CST")))?;
     let lines = Lines::new(&src);
     let raw_lines: Vec<&str> = src.lines().collect();
     let doc = module_doc_comment(&src, &lines, toks.first().map(|t| t.span.start));
@@ -250,7 +203,13 @@ fn extract_proc(
         .flat_map(|pl| kids(pl, Rule::Parameter))
         .filter_map(|param| read_param(toks, param))
         .collect();
-    let signature = if param_docs.is_empty() {
+    let signature = if toks
+        .get(kw_tok)
+        .is_some_and(|tok| tok.matches_terminal(KW_FN))
+    {
+        let end = kid(p, Rule::ParameterList).map_or(full_sp.end, |pl| cst_span(toks, pl).end);
+        norm_ws(lines.text(Span::new(kw_byte, end)))
+    } else if param_docs.is_empty() {
         format!("procedure {name}")
     } else {
         let list: Vec<&str> = param_docs.iter().map(|pd| pd.sig.as_str()).collect();

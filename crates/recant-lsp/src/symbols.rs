@@ -107,10 +107,20 @@ pub(crate) fn scalar(word: &str) -> bool {
     )
 }
 
-pub(crate) fn keywords() -> impl Iterator<Item = &'static str> {
+pub(crate) fn keywords(modern: bool) -> impl Iterator<Item = &'static str> {
     TERMINALS
         .into_iter()
         .filter(|word| word.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+        .filter(move |word| {
+            if modern {
+                !matches!(
+                    *word,
+                    "procedure" | "call" | "uncall" | "then" | "to" | "rof" | "end"
+                )
+            } else {
+                !recant_syntax::edition::modern_only(word)
+            }
+        })
 }
 
 pub(crate) fn keyword_detail(word: &str) -> &'static str {
@@ -128,6 +138,10 @@ pub(crate) fn keyword_detail(word: &str) -> &'static str {
         "procedure" | "call" | "uncall" => {
             "Declares or invokes a reversible procedure. The uncall form runs it backward."
         }
+        "fn" => "Declares a reversible procedure.",
+        "cant" => "Runs a reversible procedure forward.",
+        "recant" => "Runs a reversible procedure backward.",
+        "in" => "Introduces the constant range of a counted loop.",
         "park" | "parkz" | "wake" | "wakez" => "Changes the charge state of a word (L7).",
         "requires" | "ensures" | "old" => "Describes a procedure's entry or exit contract.",
         "from" | "loop" | "until" | "invariant" | "decreases" => {
@@ -208,7 +222,14 @@ pub(crate) fn index(source: &Source) -> Vec<Symbol> {
         tokens: &source.tokens,
         symbols: Vec::new(),
     };
-    let tree = run_recovering(&tokens, Rule::Program, &RECOVERY).tree;
+    let tree = if recant_syntax::edition::is_modern(&source.tokens) {
+        Some(recant_syntax::parse::modern_index(
+            &source.text,
+            &source.tokens,
+        ))
+    } else {
+        run_recovering(&tokens, Rule::Program, &RECOVERY).tree
+    };
     if let Some(header) = tree
         .as_ref()
         .and_then(|tree| child(tree, Rule::ModuleHeader))
@@ -318,6 +339,8 @@ impl Index<'_> {
             symbol.struct_type = self.token(first).map(|token| {
                 if node.rule == Rule::EnumDeclaration {
                     format!("enum {}", token.text)
+                } else if child(node, Rule::ModernNamedType).is_some() {
+                    format!("type {}", token.text)
                 } else {
                     token.text.clone()
                 }
@@ -369,7 +392,7 @@ impl Index<'_> {
         };
         let Some(keyword) = self.tokens[proc.start..name.start]
             .iter()
-            .rfind(|token| token.text == "procedure")
+            .rfind(|token| matches!(token.text.as_str(), "procedure" | "fn"))
         else {
             return;
         };

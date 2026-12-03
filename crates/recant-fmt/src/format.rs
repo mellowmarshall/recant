@@ -42,7 +42,7 @@ pub(crate) fn write(source: &str, tokens: &[Token], layout: &Layout<'_>) -> Stri
                     | SEMICOLON
                     | "::"
             ) || place.tight_left;
-            if !tight_right && !tight_left {
+            if place.space_left || (!tight_right && !tight_left) {
                 out.text.push(' ');
             }
         }

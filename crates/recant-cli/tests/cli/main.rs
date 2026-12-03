@@ -37,6 +37,7 @@ mod diff_eta;
 mod doc;
 #[cfg(unix)]
 mod doctor;
+mod ed2027;
 mod editions;
 mod energy;
 mod energy_budgets;

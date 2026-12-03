@@ -24,7 +24,7 @@
                                                     no carriage return
        ? keyword ?   any terminal of the syntactic productions except "edition" and "mut"
    - Two levels. The syntactic productions are those reached from
-     "program" without entering "identifier", "number" or "string literal";
+     "program" or "modern program" without entering "identifier", "number" or "string literal";
      they read tokens. The lexical productions are those reached from
      "identifier", "number", "string literal" and "layout"; they read
      characters. The lexer skips "layout" before each token and takes the
@@ -509,6 +509,76 @@ byte length = "len", left parenthesis, ( byte string literal | identifier ), rig
 
 left parenthesis = "(" ;
 right parenthesis = ")" ;
+
+(* ---------------------------------------------------------------- *)
+(* Edition 2027                                                     *)
+(* ---------------------------------------------------------------- *)
+
+modern program = modern module header, modern procedure, { modern procedure } ;
+
+modern module header = [ modern edition ], { modern import }, { modern declaration } ;
+
+modern edition = edition declaration, modern boundary ;
+modern import = import declaration, modern boundary ;
+modern declaration = ( modern struct definition | modern enum definition | modern typed declaration
+                     | const declaration | enum declaration | struct declaration
+                     | array declaration | variable declaration ), modern boundary ;
+
+modern boundary = semicolon, { semicolon } | ? line boundary ? ;
+
+modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;
+modern type = [ secret qualifier ], ( modern array type | scalar type | modern named type ) ;
+modern array type = left bracket, scalar type, semicolon, const word, right bracket ;
+modern named type = [ "struct" | "enum" ], identifier ;
+
+modern struct definition = "struct", identifier, left brace, modern fields, right brace ;
+modern fields = modern field, { comma, modern field }, [ comma ] ;
+modern field = modern typed declaration | field declaration ;
+
+modern enum definition = "enum", identifier, left brace,
+                         [ modern enum variant, { comma, modern enum variant }, [ comma ] ],
+                         right brace ;
+modern enum variant = identifier, [ tuple variant | modern record variant ] ;
+modern record variant = left brace, modern variant field, { comma, modern variant field }, [ comma ], right brace ;
+modern variant field = ( identifier, colon, scalar type ) | variant field ;
+
+modern procedure = modern procedure head, modern block ;
+modern procedure head = { attribute }, "fn", identifier, modern parameter list, { contract clause } ;
+modern parameter list = left parenthesis, [ modern parameter, { comma, modern parameter }, [ comma ] ], right parenthesis ;
+modern parameter = [ secret qualifier ], identifier, colon, [ and, [ mutable qualifier ] ], modern type | parameter ;
+
+modern block = left brace,
+               [ modern statement, { modern boundary, modern statement }, { semicolon } ],
+               right brace ;
+
+modern statement = skip statement | memory exchange | memory xor | array exchange | array xor
+                 | array update | update | swap | park statement | wake statement
+                 | burn statement | in exch statement | out commit statement | assert statement
+                 | modern if | modern match | modern call | modern uncall | modern loop
+                 | modern local | modern for | modern with | let statement ;
+
+modern call = "cant", identifier, modern argument list ;
+modern uncall = "recant", identifier, modern argument list ;
+modern argument list = left parenthesis, [ argument, { comma, argument }, [ comma ] ], right parenthesis ;
+
+modern if = modern conditional, [ "fi", expression ] ;
+modern conditional = "if", expression, modern block, [ "else", ( modern conditional | modern block ) ] ;
+
+modern match = "match", place, left brace, [ modern match arm, { comma, modern match arm }, [ comma ] ], right brace ;
+modern match arm = match pattern, arrow, modern block ;
+
+modern loop = "from", expression, { loop clause }, modern block, [ "loop", modern block ], "until", expression ;
+modern with = "with", modern block, [ "do" ], modern block ;
+
+modern local = "local", [ secret qualifier ],
+               ( scalar type, identifier | identifier, [ colon, scalar type ] ),
+               assign, expression, modern block, "delocal", identifier, assign, expression ;
+
+(* The bounds are const words. The exclusive form requires lo < hi and runs
+   through hi - 1. The inclusive form requires lo <= hi and runs through hi. *)
+modern for = "for", identifier, "in", const word, ( inclusive range | exclusive range ), const word, modern block ;
+exclusive range = ".." ;
+inclusive range = "..=" ;
 
 (* ---------------------------------------------------------------- *)
 (* Lexical productions                                               *)

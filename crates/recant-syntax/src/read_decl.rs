@@ -111,6 +111,7 @@ impl Reader<'_> {
                     type_name,
                     name,
                     secret,
+                    infer_enum: infer_enum(child),
                 })
             }
             Rule::VariableDeclaration => {
@@ -151,16 +152,15 @@ impl Reader<'_> {
             }
             Rule::StructDeclaration | Rule::EnumDeclaration => {
                 let (type_name, name) = self.struct_decl(child)?;
-                let valid_type = self
-                    .locals
-                    .borrow()
+                let locals = self.locals.borrow();
+                let key = locals
                     .structs
-                    .types
-                    .contains_key(&type_name.text);
+                    .record_key(&type_name.text, infer_enum(child));
+                let valid_type = locals.structs.types.contains_key(key.as_ref());
                 Ok(Param {
                     name,
                     kind: ParamKind::Struct {
-                        type_name: type_name.text,
+                        type_name: key.into_owned(),
                         valid_type,
                         type_span: type_name.span,
                     },
@@ -247,6 +247,7 @@ impl Reader<'_> {
                     type_name,
                     name,
                     secret,
+                    infer_enum: infer_enum(child),
                 })
             }
             Rule::ArrayDeclaration => {
@@ -402,4 +403,8 @@ impl Reader<'_> {
             ));
         }
     }
+}
+
+pub(crate) fn infer_enum(n: &Cst) -> bool {
+    n.kids.iter().any(|k| k.rule == Rule::ModernNamedType)
 }

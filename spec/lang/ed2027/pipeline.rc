@@ -1,0 +1,43 @@
+//! Process a stream word with a tagged adjustment and a reversible mix.
+edition "2027"
+
+const N = 3
+enum Mode { Idle, Add(u32) }
+mode: Mode
+word: u32
+key: u32
+wide: u64
+
+/// Add the key to the output word.
+fn blend(out: &mut u32, k: &u32) {
+  out += k
+}
+
+fn add_mode(mval: &Mode, out: &mut u32) {
+  match mval {
+    Mode::Idle => {},
+    Mode::Add(amount) => { out += amount },
+  }
+}
+
+fn main() {
+  in_exch word
+  cant blend(&mut word, &key)
+  recant blend(&mut word, &key)
+  cant add_mode(&mode, &mut word)
+  with {
+    let scratch: u32 = key
+    if scratch == 7 { scratch += 1 }
+  } {
+    word += scratch
+  }
+  for i in 0..N {
+    word += 1
+  }
+  wide += 4294967296
+  out_commit word
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0] in [10] -> [0, 0, 13, 0, 0, 1, 0, 0, 0] out [13] with fuel 16 with budget 4 with horizon
+// run: [1, 5, 0, 7, 3, 0, 0, 0, 0] in [10] -> [1, 5, 26, 7, 3, 1, 0, 0, 0] out [26] with fuel 16 with budget 4 with horizon
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SIn

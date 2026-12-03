@@ -1,0 +1,123 @@
+'use strict';
+
+const list = rule => seq(rule, repeat(seq(',', rule)), optional(','));
+const optionalList = rule => optional(list(rule));
+
+module.exports = {
+  modern_edition: $ => seq('edition', field('version', alias('"2027"', $.string_literal))),
+
+  _modern_declaration: $ => choice(
+    $.const_declaration,
+    $.array_declaration,
+    $.struct_declaration,
+    $.enum_declaration,
+    $.variable_declaration,
+    $.typed_declaration,
+    alias($.modern_struct_definition, $.struct_definition),
+    alias($.modern_enum_definition, $.enum_definition),
+  ),
+
+  typed_declaration: $ => seq(
+    optional($.secret_qualifier),
+    field('name', $.identifier),
+    ':',
+    field('type', $.modern_type),
+  ),
+
+  modern_type: $ => seq(
+    optional($.secret_qualifier),
+    choice(
+      $.scalar_type,
+      seq(optional(choice('struct', 'enum')), $.identifier),
+      seq('[', $.scalar_type, ';', field('length', $.const_word), ']'),
+    ),
+  ),
+
+  modern_struct_definition: $ => seq(
+    'struct', field('name', $.identifier), '{',
+    list(choice($.field_declaration, alias($.modern_field, $.field_declaration))),
+    '}',
+  ),
+  modern_field: $ => $.typed_declaration,
+
+  modern_enum_definition: $ => seq(
+    'enum', field('name', $.identifier), '{',
+    optionalList(alias($.modern_enum_variant, $.enum_variant)),
+    '}',
+  ),
+  modern_enum_variant: $ => seq(
+    field('name', $.identifier),
+    optional(choice($.tuple_variant, alias($.modern_record_variant, $.record_variant))),
+  ),
+  modern_record_variant: $ => seq(
+    '{', list(choice($.variant_field, alias($.modern_variant_field, $.variant_field))), '}',
+  ),
+  modern_variant_field: $ => seq(field('name', $.identifier), ':', field('type', $.scalar_type)),
+
+  modern_procedure: $ => seq(
+    repeat($.attribute),
+    'fn',
+    field('name', $.identifier),
+    alias($.modern_parameter_list, $.parameter_list),
+    repeat($._contract_clause),
+    field('body', $.block),
+  ),
+  modern_parameter_list: $ => seq(
+    '(', optionalList(choice($.parameter, alias($.typed_parameter, $.parameter))), ')',
+  ),
+  typed_parameter: $ => seq(
+    optional($.secret_qualifier),
+    field('name', $.identifier),
+    ':',
+    optional($.borrow_qualifier),
+    field('type', $.modern_type),
+  ),
+
+  block: $ => seq('{', repeat(seq($._modern_statement, repeat(';'))), '}'),
+
+  _modern_statement: $ => choice(
+    $.skip_statement, $.memory_exchange, $.memory_xor, $.array_exchange, $.array_xor,
+    $.array_update, $.update_statement, $.swap_statement, $.park_statement, $.wake_statement,
+    $.burn_statement, $.in_exch_statement, $.out_commit_statement, $.assert_statement,
+    $.let_statement, $.modern_if, $.modern_match, $.cant_statement, $.recant_statement,
+    $.modern_loop, $.modern_local, $.range_for_statement, $.modern_with,
+  ),
+
+  modern_if: $ => seq(
+    $._modern_conditional,
+    optional(seq('fi', field('exit_condition', $._expression))),
+  ),
+  _modern_conditional: $ => seq(
+    'if', field('condition', $._expression), field('consequence', $.block),
+    optional(seq('else', field('alternative', choice(alias($._modern_conditional, $.modern_if), $.block)))),
+  ),
+  modern_match: $ => seq(
+    'match', field('target', $.place), '{',
+    optionalList(alias($.modern_match_arm, $.match_arm)),
+    '}',
+  ),
+  modern_match_arm: $ => seq(field('pattern', $.match_pattern), '=>', field('body', $.block)),
+  cant_statement: $ => seq('cant', field('callee', $.identifier), alias($.modern_arguments, $.argument_list)),
+  recant_statement: $ => seq('recant', field('callee', $.identifier), alias($.modern_arguments, $.argument_list)),
+  modern_arguments: $ => seq('(', optionalList(choice($.place, $.borrow_argument)), ')'),
+  modern_loop: $ => seq(
+    'from', field('entry', $._expression), repeat($._loop_clause), field('body', $.block),
+    optional(seq('loop', field('step', $.block))), 'until', field('exit', $._expression),
+  ),
+  modern_local: $ => seq(
+    'local',
+    optional($.secret_qualifier),
+    choice(
+      seq(field('type', $.scalar_type), field('name', $.identifier)),
+      seq(field('name', $.identifier), optional(seq(':', field('type', $.scalar_type)))),
+    ),
+    '=', field('initial', $._expression), field('body', $.block),
+    'delocal', field('delocal_name', $.identifier), '=', field('final', $._expression),
+  ),
+  range_for_statement: $ => seq(
+    'for', field('variable', $.identifier), 'in',
+    field('start', $.const_word), field('operator', choice('..', '..=')), field('end', $.const_word),
+    field('body', $.block),
+  ),
+  modern_with: $ => seq('with', field('setup', $.block), optional('do'), field('body', $.block)),
+};

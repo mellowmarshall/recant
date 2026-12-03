@@ -3,6 +3,7 @@
 //! `tests/grammar.rs`) and the expression levels read from the generated
 //! productions (`recant_syntax::levels`).
 
+use recant_syntax::edition::modern_only;
 use recant_syntax::grammar::{KW_EDITION, MUTABLE_QUALIFIER, TERMINALS};
 use recant_syntax::levels::levels;
 use std::collections::BTreeSet;
@@ -27,7 +28,7 @@ fn backticked(s: &str) -> Vec<String> {
 }
 
 #[test]
-fn keywords_and_symbols_are_the_grammars_terminals() {
+fn keywords_and_symbols_are_the_2026_terminals() {
     let line = README
         .lines()
         .find(|l| l.starts_with("- **Keywords.**"))
@@ -40,6 +41,7 @@ fn keywords_and_symbols_are_the_grammars_terminals() {
         .iter()
         .copied()
         .filter(|t| !matches!(*t, KW_EDITION | MUTABLE_QUALIFIER))
+        .filter(|t| !modern_only(t))
         .partition(|t| {
             t.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
                 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -48,6 +50,15 @@ fn keywords_and_symbols_are_the_grammars_terminals() {
     let sym: BTreeSet<String> = sym.into_iter().map(String::from).collect();
     assert_eq!(keywords, kw, "README keywords vs grammar");
     assert_eq!(symbols, sym, "README symbols vs grammar");
+}
+
+#[test]
+fn the_2027_grammar_adds_only_the_new_edition_terminals() {
+    let added: BTreeSet<_> = TERMINALS.into_iter().filter(|t| modern_only(t)).collect();
+    assert_eq!(
+        added,
+        BTreeSet::from(["fn", "cant", "recant", "in", "..", "..="])
+    );
 }
 
 #[test]

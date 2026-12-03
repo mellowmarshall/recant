@@ -23,6 +23,7 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
     let source = Surface {
         src,
         tokens: &tokens,
+        modern: recant_syntax::edition::is_modern(&tokens),
     };
     let mut nodes = vec![&tree];
     while let Some(node) = nodes.pop() {
@@ -36,8 +37,10 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
                 };
                 let found = if node.rule == Syntax::IfStatement {
                     source.redundant_fi(node).filter(valid)
-                } else {
+                } else if !source.modern {
                     source.manual_uncompute(node, &valid)
+                } else {
+                    None
                 };
                 candidates.findings.extend(found);
             }
@@ -53,6 +56,7 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
 struct Surface<'a> {
     src: &'a str,
     tokens: &'a [Token],
+    modern: bool,
 }
 
 fn children(node: &Cst, rule: Syntax) -> impl Iterator<Item = &Cst> {
@@ -112,7 +116,9 @@ impl Surface<'_> {
         let span = self.span(exit);
         let fi = self.tokens.get(exit.start.checked_sub(1)?)?;
         let space = &self.src[fi.span.end..span.start];
-        let start = if space.contains("//") {
+        let start = if self.modern {
+            fi.span.start
+        } else if space.contains("//") {
             span.start
         } else {
             fi.span.end
@@ -124,7 +130,7 @@ impl Surface<'_> {
             suggestion: "Omit the repeated exit assertion".into(),
             edit: Some(Edit {
                 span: Span::new(start, span.end),
-                replacement: self.comments(span),
+                replacement: self.comments(Span::new(start, span.end)),
             }),
         })
     }
@@ -396,7 +402,7 @@ impl Surface<'_> {
                 span,
                 message,
                 suggestion: suggestion.into(),
-                edit: Some(Edit {
+                edit: (!self.modern).then_some(Edit {
                     span: edit_span,
                     replacement,
                 }),

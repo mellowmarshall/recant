@@ -1,0 +1,33 @@
+edition "2026"
+const N = 3
+enum Mode { Idle, Add(u32) }
+enum Mode mode
+u32 word
+u32 key
+u64 wide
+
+procedure blend(&mut u32 out, &u32 k)
+  out += k
+
+procedure add_mode(&enum Mode mval, &mut u32 out)
+  match mval {
+    Mode::Idle => { skip },
+    Mode::Add(amount) => { out += amount },
+  }
+
+procedure main
+  in_exch word;
+  call blend(&mut word, &key);
+  uncall blend(&mut word, &key);
+  call add_mode(&mode, &mut word);
+  with
+    let scratch: u32 = key;
+    if scratch == 7 then scratch += 1 fi
+  do
+    word += scratch
+  end;
+  for i = 0 to 2 do
+    word += 1
+  rof;
+  wide += 4294967296;
+  out_commit word

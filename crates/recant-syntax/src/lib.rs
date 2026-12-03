@@ -46,6 +46,8 @@ pub mod diag;
 mod diag_codes;
 mod diag_hints;
 pub mod ebnf;
+mod ed2027_lower;
+mod ed2027_parse;
 pub mod edition;
 pub mod engine;
 mod enums;

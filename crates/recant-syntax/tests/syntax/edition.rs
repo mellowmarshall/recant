@@ -57,7 +57,7 @@ fn unsupported_editions_point_to_the_literal_and_list_the_supported_editions() {
         };
         assert_eq!(diagnostic.code, Code::UnknownEdition);
         assert_eq!(diagnostic.span, Span::new(start, start + literal.len()));
-        assert_eq!(diagnostic.expected, ["2026"]);
+        assert_eq!(diagnostic.expected, ["2026", "2027"]);
     }
 
     for future in [
@@ -70,7 +70,7 @@ fn unsupported_editions_point_to_the_literal_and_list_the_supported_editions() {
         };
         assert_eq!(diagnostic.code, Code::UnknownEdition);
         assert_eq!(diagnostic.span, Span::new(8, 14));
-        assert_eq!(diagnostic.expected, ["2026"]);
+        assert_eq!(diagnostic.expected, ["2026", "2027"]);
     }
 }
 
@@ -106,6 +106,55 @@ fn edition_is_still_a_valid_identifier() {
 }
 
 #[test]
+fn modules_import_each_other_across_editions() {
+    let dir = TempDir::new("mixed-editions");
+    dir.write(
+        "old.rc",
+        "edition \"2026\"\nprocedure bump(&mut u32 n) n += 2",
+    );
+    dir.write(
+        "new.rc",
+        "edition \"2027\";\nimport \"old.rc\";\nfn add(n: &mut u32) { cant bump(&mut n) }",
+    );
+    let old = "edition \"2026\"\nimport \"new.rc\"\nu32 n\nprocedure main call add(&mut n)";
+    let modern = "edition \"2027\";\nimport \"new.rc\";\nn: u32;\nfn main() { cant add(&mut n) }";
+    let old_path = dir.write("legacy_main.rc", old);
+    let new_path = dir.write("modern_main.rc", modern);
+    let parse_pinned = |path: &std::path::Path, src: &str, edition: &str| {
+        dir.write(
+            "recant.toml",
+            &format!("[package]\nname = \"mixed\"\nversion = \"0.1.0\"\nedition = {edition:?}"),
+        );
+        parse_file_checked(path, src).unwrap().unspanned()
+    };
+    assert_eq!(
+        parse_pinned(&old_path, old, "2026"),
+        parse_pinned(&new_path, modern, "2027")
+    );
+}
+
+#[test]
+fn modern_keywords_remain_legacy_identifiers() {
+    for spelling in ["fn", "cant", "recant", "in"] {
+        let var = format!("edition \"2026\"\n{spelling}\nprocedure main {spelling} += 1");
+        let proc = format!("procedure {spelling} skip\nprocedure main call {spelling}");
+        recant_syntax::parse_checked(&var).unwrap();
+        recant_syntax::parse_checked(&proc).unwrap();
+    }
+    for modern in [
+        "fn main() {}",
+        "procedure main cant main()",
+        "procedure main recant main()",
+        "procedure main for i in 0..2 { skip }",
+    ] {
+        assert_eq!(
+            parse(&format!("{HEADER}{modern}")).unwrap_err()[0].code,
+            Code::Syntax
+        );
+    }
+}
+
+#[test]
 fn each_imported_module_validates_its_own_edition() {
     let dir = TempDir::new("edition");
     let root = format!("{HEADER}import \"lib.rc\"\nx\nprocedure main\n  call bump(x)");
@@ -126,7 +175,7 @@ fn each_imported_module_validates_its_own_edition() {
                 panic!("{diagnostics:?}");
             };
             assert_eq!(diagnostic.code, Code::UnknownEdition);
-            assert_eq!(diagnostic.expected, ["2026"]);
+            assert_eq!(diagnostic.expected, ["2026", "2027"]);
             assert_eq!(
                 &root[diagnostic.span.start..diagnostic.span.end],
                 "import \"lib.rc\""

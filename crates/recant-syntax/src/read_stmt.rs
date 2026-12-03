@@ -74,6 +74,12 @@ impl Reader<'_> {
         for s in kids(n, Rule::Statement) {
             out.extend(self.stmt(s)?);
         }
+        if n.kids.first().is_some_and(|k| k.rule == Rule::LeftBrace)
+            && n.kids.last().is_some_and(|k| k.rule == Rule::RightBrace)
+            && kids(n, Rule::Statement).is_empty()
+        {
+            out.push(crate::wide_stmt::core(StmtKind::Skip, self.span(n)));
+        }
         Ok(out)
     }
 
@@ -120,16 +126,28 @@ impl Reader<'_> {
                 let (lo_cw, hi_cw) = (self.const_word(lo_cst)?, self.const_word(hi_cst)?);
                 let lo = self.locals.borrow_mut().const_word(&lo_cw);
                 let hi = self.locals.borrow_mut().const_word(&hi_cw);
+                let exclusive = s.kids.iter().any(|k| k.rule == Rule::ExclusiveRange);
                 if let (Some(lo), Some(hi)) = (lo, hi) {
-                    self.locals.borrow_mut().bounds(lo, hi, bounds);
+                    if exclusive && lo >= hi {
+                        self.locals.borrow_mut().refuse(
+                            crate::diag::Code::ForBounds,
+                            bounds,
+                            format!(
+                                "the lower bound {lo} must be below the exclusive upper bound {hi}"
+                            ),
+                        );
+                    } else if !exclusive {
+                        self.locals.borrow_mut().bounds(lo, hi, bounds);
+                    }
                 }
+                let hi = hi.unwrap_or(0).saturating_sub(u32::from(exclusive));
                 let slot = self
                     .locals
                     .borrow_mut()
                     .open(&self.name(i)?, true, ScalarType::Word);
                 let b = self.stmts(b)?;
                 self.locals.borrow_mut().close();
-                scoped::for_loop(&slot, lo.unwrap_or(0), hi.unwrap_or(0), b, bounds, span)
+                scoped::for_loop(&slot, lo.unwrap_or(0), hi, b, bounds, span)
             }
             // with s do b end (crate::read_with)
             (Rule::WithStatement, [], [_, _], []) => self.with_stmt(s, span)?,

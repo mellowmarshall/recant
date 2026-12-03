@@ -60,7 +60,7 @@ fn is_contextual(text: &str) -> bool {
     matches!(text, KW_EDITION | KW_LEN | MUTABLE_QUALIFIER)
 }
 
-struct Chars<'a>(&'a [char]);
+struct Chars<'a>(&'a [char], bool);
 
 impl Stream for Chars<'_> {
     fn size(&self) -> usize {
@@ -87,14 +87,16 @@ impl Stream for Chars<'_> {
             Special::LineFeed => c == '\n',
             Special::CarriageReturn => c == '\r',
             Special::AnyExceptLineEnd => c != '\n' && c != '\r',
-            Special::Keyword => false,
+            Special::Keyword | Special::LineBoundary => false,
         };
         hit.then_some(i + 1)
     }
 
     fn is_keyword(&self, i: usize, j: usize) -> bool {
         let text: String = self.0[i..j].iter().collect();
-        !is_contextual(&text) && TERMINALS.contains(&text.as_str())
+        !is_contextual(&text)
+            && (self.1 || !crate::edition::modern_only(&text))
+            && TERMINALS.contains(&text.as_str())
     }
 }
 
@@ -200,6 +202,7 @@ impl Lexer<'_> {
         let input = &self.input;
         let term = TERMINALS
             .iter()
+            .filter(|t| input.1 || !crate::edition::modern_only(t))
             .filter_map(|t| input.terminal(i, t))
             .max()
             .unwrap_or(i);
@@ -269,9 +272,9 @@ pub fn lex(src: &str) -> Lexed {
     // the byte offset of each character, and of the end
     let mut offset: Vec<usize> = src.char_indices().map(|(b, _)| b).collect();
     offset.push(src.len());
-    let lx = Lexer {
+    let mut lx = Lexer {
         chars: &chars,
-        input: Chars(&chars),
+        input: Chars(&chars, false),
     };
     let mut out = Lexed {
         tokens: Vec::new(),
@@ -302,6 +305,9 @@ pub fn lex(src: &str) -> Lexed {
             text: chars[i..end].iter().collect(),
             span,
         });
+        if out.tokens.len() == 2 {
+            lx.input.1 = crate::edition::is_modern(&out.tokens);
+        }
         out.end = span.end;
         i = end;
     }

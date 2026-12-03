@@ -9,8 +9,6 @@ use recant_energy::Params;
 use recant_mir::cost::{Events, infer};
 use recant_mir::lower::{lower_contracted, lower_mapped};
 use recant_syntax::contracts::{self, Contracted};
-use recant_syntax::grammar::KW_PROCEDURE;
-use recant_syntax::lexer::lex;
 use std::path::Path;
 
 pub(crate) fn check_and_cost(
@@ -21,13 +19,9 @@ pub(crate) fn check_and_cost(
     let (contracted, owned) = match contracts::parse_file(raw, src) {
         Ok(c) => Ok((c, src.to_string())),
         Err(orig_ds) => {
-            let toks = lex(src).tokens;
-            let has_main = toks
-                .windows(2)
-                .any(|p| p[0].text == KW_PROCEDURE && p[1].text == "main");
-            if !has_main {
+            if let Some(stub) = crate::source_entry::library_stub(src) {
                 let mut stubbed = src.to_string();
-                stubbed.push_str("\nprocedure main\n  skip\n");
+                stubbed.push_str(stub);
                 match contracts::parse_file(raw, &stubbed) {
                     Ok(c) => Ok((c, stubbed)),
                     Err(_) => Err(orig_ds),

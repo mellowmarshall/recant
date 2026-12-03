@@ -67,7 +67,8 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
                 .tokens
                 .get(1)
                 .is_some_and(|next| next.kind == Kind::String)))
-        && symbols::keywords().any(|keyword| keyword == token.text)
+        && symbols::keywords(recant_syntax::edition::is_modern(&root.tokens))
+            .any(|keyword| keyword == token.text)
     {
         notes.push(format!(
             "**{}**\n\n{}",
@@ -128,7 +129,8 @@ pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
     let tokens = &doc.graph.files[0].tokens;
     let end = tokens.partition_point(|token| token.span.end <= offset);
     let Some(start) = tokens[..end].windows(3).rposition(|t| {
-        matches!(t[0].text.as_str(), "call" | "uncall")
+        t[0].kind == Kind::Terminal
+            && matches!(t[0].text.as_str(), "call" | "uncall" | "cant" | "recant")
             && t[1].kind == Kind::Identifier
             && t[2].text == "("
     }) else {
@@ -154,13 +156,15 @@ pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
     let params: Vec<_> = params
         .trim_end_matches(')')
         .split(',')
-        .map(|text| object([("label", string(text.trim()))]))
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| object([("label", string(text))]))
         .collect();
     let active = args
         .iter()
         .filter(|t| t.text == ",")
         .count()
-        .min(params.len() - 1);
+        .min(params.len().saturating_sub(1));
     object([
         (
             "signatures",
@@ -234,6 +238,9 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
         _ => {
             let class = match context {
                 Some("call" | "uncall") => Some(Class::Procedure),
+                Some("cant" | "recant") if recant_syntax::edition::is_modern(&root.tokens) => {
+                    Some(Class::Procedure)
+                }
                 Some("struct") => Some(Class::Struct),
                 Some("enum") => Some(Class::Enum),
                 _ => None,
@@ -244,7 +251,8 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
                 }
             }
             if class.is_none() {
-                for keyword in symbols::keywords().filter(|word| word.starts_with(prefix)) {
+                let modern = recant_syntax::edition::is_modern(&root.tokens);
+                for keyword in symbols::keywords(modern).filter(|word| word.starts_with(prefix)) {
                     if seen.insert(keyword.into()) {
                         let kind = if symbols::scalar(keyword) { 25 } else { 14 };
                         items.push(completion_item(

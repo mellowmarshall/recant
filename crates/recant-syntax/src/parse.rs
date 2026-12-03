@@ -7,7 +7,7 @@ use crate::ast::Program;
 use crate::contracts::Found;
 use crate::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, bound};
 use crate::edition::{self, DEFAULT_EDITION};
-use crate::engine::{self, Cst, Expected, Rules, Special, Stream, SyntaxError};
+use crate::engine::{self, Cst, Expected, Rules, Special, Stream};
 use crate::grammar::{
     HASH, KW_DELOCAL, KW_DO, KW_ELSE, KW_END, KW_FI, KW_FOR, KW_FROM, KW_IF, KW_LOCAL, KW_LOOP,
     KW_PROCEDURE, KW_ROF, KW_UNTIL, KW_WITH, Rule, SEMICOLON,
@@ -38,8 +38,9 @@ pub static RECOVERY: Rules = Rules {
     max_errors: MAX_DIAGNOSTICS,
 };
 
-struct Tokens<'a> {
-    toks: &'a [Token],
+pub(crate) struct Tokens<'a> {
+    pub(crate) toks: &'a [Token],
+    pub(crate) source: Option<&'a str>,
 }
 
 impl Stream for Tokens<'_> {
@@ -70,8 +71,21 @@ impl Stream for Tokens<'_> {
         }
     }
 
-    fn special(&self, _: usize, _: Special) -> Option<usize> {
-        None
+    fn special(&self, i: usize, special: Special) -> Option<usize> {
+        let src = self.source?;
+        if special != Special::LineBoundary {
+            return None;
+        }
+        let start = i
+            .checked_sub(1)
+            .and_then(|prev| self.toks.get(prev))
+            .map_or(0, |tok| tok.span.end);
+        let end = self.toks.get(i).map(|tok| tok.span.start);
+        end.is_none_or(|end| {
+            src.get(start..end)
+                .is_some_and(|gap| gap.contains(['\r', '\n']))
+        })
+        .then_some(i)
     }
 
     fn is_keyword(&self, _: usize, _: usize) -> bool {
@@ -171,13 +185,30 @@ pub const PARSE_STACK: usize = 64 << 20;
 
 #[doc = "The source tokens and concrete grammar tree, before desugaring."]
 pub fn concrete(src: &str) -> Result<(Vec<Token>, Cst), Vec<Diagnostic>> {
-    on_parse_stack(src, || parse_tokens(src, true).map(|p| (p.tokens, p.tree)))
+    with_concrete(src, |tokens, tree| (tokens, tree))
+}
+
+#[doc = "Use a module's source tokens and concrete tree on the parser stack."]
+pub fn with_concrete<T: Send>(
+    src: &str,
+    visit: impl Fn(Vec<Token>, Cst) -> T + Send + Copy,
+) -> Result<T, Vec<Diagnostic>> {
+    on_parse_stack(src, move || {
+        parse_tokens(src, true).map(|p| visit(p.tokens, p.tree))
+    })
+}
+
+#[doc = "Read the header and procedure declarations of an edition 2027 editor buffer."]
+#[doc = "Run this on the editor's parser stack. Incomplete bodies retain their signatures."]
+pub fn modern_index(src: &str, tokens: &[Token]) -> Cst {
+    recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
+    crate::ed2027_parse::index(src, tokens)
 }
 
 pub(crate) struct Parsed {
     pub(crate) tokens: Vec<Token>,
     pub(crate) tree: Cst,
-    edition: Option<&'static str>,
+    pub(crate) edition: Option<&'static str>,
 }
 
 impl Parsed {
@@ -185,17 +216,22 @@ impl Parsed {
         &self,
         manifest: Option<&crate::manifest::Manifest>,
     ) -> Result<&'static str, Diagnostic> {
-        let pinned = manifest.and_then(|m| m.edition);
-        if let (Some(explicit), Some(pinned)) = (self.edition, pinned)
-            && explicit != pinned
+        let selected = self.edition.unwrap_or(DEFAULT_EDITION);
+        if let Some(pinned) = manifest.and_then(|m| m.edition)
+            && selected != pinned
         {
+            let span = if self.edition.is_some() {
+                self.tokens[1].span
+            } else {
+                Span::point(self.tokens.first().map_or(0, |t| t.span.start))
+            };
             return Err(Diagnostic::new(
                 Code::UnknownEdition,
-                self.tokens[1].span,
-                format!("edition {explicit:?} differs from the project edition {pinned:?}"),
+                span,
+                format!("edition {selected:?} differs from the project edition {pinned:?}"),
             ));
         }
-        Ok(self.edition.or(pinned).unwrap_or(DEFAULT_EDITION))
+        Ok(selected)
     }
 }
 
@@ -206,6 +242,9 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
     let lexed = lex(src);
     let toks = &lexed.tokens;
     edition::check_leading(toks).map_err(|d| vec![d])?;
+    if edition::is_modern(toks) {
+        return crate::ed2027_parse::parse(src, lexed, allow_header_only);
+    }
     let has_proc = toks
         .iter()
         .any(|t| t.kind == Kind::Terminal && (t.text == KW_PROCEDURE || t.text == HASH));
@@ -215,11 +254,11 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
         Rule::Program
     };
     let span_at = |k: usize| toks.get(k).map_or(Span::point(lexed.end), |t| t.span);
-    let r = engine::run_recovering(&Tokens { toks }, start_rule, &RECOVERY);
+    let r = engine::run_recovering(&Tokens { toks, source: None }, start_rule, &RECOVERY);
     let mut ds: Vec<Diagnostic> = r
         .errors
         .iter()
-        .map(|e| syntax(e, toks, lexed.end))
+        .map(|e| syntax(e.at, &e.expected, toks, lexed.end))
         .collect();
     // text skipped after a syntax error, and the text after the point
     // where reading stopped as too deep
@@ -275,9 +314,13 @@ fn parse_here(
 
 /// The diagnostic of a syntax error: what could come where it was found,
 /// and what is there.
-fn syntax(e: &SyntaxError, toks: &[Token], end: usize) -> Diagnostic {
-    let mut want: Vec<String> = e
-        .expected
+pub(crate) fn syntax(
+    at: usize,
+    expected: &std::collections::BTreeSet<Expected>,
+    toks: &[Token],
+    end: usize,
+) -> Diagnostic {
+    let mut want: Vec<String> = expected
         .iter()
         .map(|x| match x {
             Expected::Term(t) => format!("\"{t}\""),
@@ -291,7 +334,7 @@ fn syntax(e: &SyntaxError, toks: &[Token], end: usize) -> Diagnostic {
         [one] => one.clone(),
         [init @ .., last] => format!("{} or {last}", init.join(", ")),
     };
-    let (span, found) = match toks.get(e.at) {
+    let (span, found) = match toks.get(at) {
         Some(t) => (t.span, format!("`{}`", t.text)),
         None => (Span::point(end), String::from("the end of input")),
     };

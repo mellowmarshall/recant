@@ -15,7 +15,6 @@ use recant_mir::{park, wf};
 use recant_syntax::ast::Program;
 use recant_syntax::contracts;
 use recant_syntax::diag::Diagnostic;
-use recant_syntax::lexer::lex;
 use recant_syntax::span::Span;
 use std::borrow::Cow;
 use std::path::Path;
@@ -59,14 +58,10 @@ impl Checked {
         let (contracted, parse_src, library) = match contracts::parse_file(path, src) {
             Ok(parsed) => (parsed, Cow::Borrowed(src), false),
             Err(original) => {
-                let has_main = lex(src)
-                    .tokens
-                    .windows(2)
-                    .any(|pair| pair[0].text == "procedure" && pair[1].text == "main");
-                if has_main {
+                let Some(stub) = crate::source_entry::library_stub(src) else {
                     return Err(Invalid::Source(original));
-                }
-                let shimmed = format!("{src}\nprocedure main\n  skip\n");
+                };
+                let shimmed = format!("{src}{stub}");
                 match contracts::parse_file(path, &shimmed) {
                     Ok(parsed) => (parsed, Cow::Owned(shimmed), true),
                     Err(_) => return Err(Invalid::Source(original)),

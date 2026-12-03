@@ -39,6 +39,7 @@ pub(crate) struct Buffer {
 impl Source {
     fn new(uri: String, text: String) -> Self {
         let tokens = lex(&text).tokens;
+        let modern = recant_syntax::edition::is_modern(&tokens);
         let rest = match tokens.as_slice() {
             [first, second, tail @ ..]
                 if first.matches_terminal(KW_EDITION) && second.kind == Kind::String =>
@@ -47,17 +48,25 @@ impl Source {
             }
             other => other,
         };
-        let imports = rest
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .take_while(|pair| pair[0].text == "import" && pair[1].kind == Kind::String)
-            .map(|pair| Import {
-                span: pair[1].span,
-                path: pair[1].text[1..pair[1].text.len() - 1].into(),
+        let mut rest = rest;
+        let mut imports = Vec::new();
+        loop {
+            if modern {
+                rest = &rest[rest.iter().take_while(|t| t.text == ";").count()..];
+            }
+            let [keyword, literal, tail @ ..] = rest else {
+                break;
+            };
+            if keyword.text != "import" || literal.kind != Kind::String {
+                break;
+            }
+            imports.push(Import {
+                span: literal.span,
+                path: literal.text[1..literal.text.len() - 1].into(),
                 target: None,
-            })
-            .collect();
+            });
+            rest = tail;
+        }
         Self {
             uri,
             text,

@@ -251,6 +251,8 @@ pub(crate) fn proved(tools: &Path, file: &str, procs: &[&str]) -> String {
 fn with_the_solver_check_prove_proves_the_stdlib_and_refutes_a_broken_contract() {
     let t = Temp::new("tools");
     let tools = fresh_tools(&t);
+    let modern = Temp::with("ed2027-proof.rc", crate::ed2027::MIX);
+    proved(&tools, modern.path().to_str().unwrap(), &["add"]);
     proved(
         &tools,
         &scoped("q16_sat.rc"),

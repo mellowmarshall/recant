@@ -13,7 +13,7 @@ impl Code {
                 "remove the character, or write it inside a `//` comment; names are letters, digits and `_`"
             }
             Code::BadLiteral => {
-                "write the number below 2^32 (decimal or 0x hex), and put a space or an operator after it"
+                "write the number below 2^64 (decimal or 0x hex), and put a space or an operator after it"
             }
             Code::Syntax => {
                 "write one of the expected tokens here; an `if` ends with `fi` (or `fi COND`), a `from` loop with `until COND`"
@@ -84,10 +84,14 @@ impl Code {
                 "write an explicit `fi COND` exit assertion, leave the entry condition's operands unchanged, or place the branch in a `with ... do ... end` setup that can uncompute its branch token"
             }
             Code::TypeMismatch => {
-                "match scalar and array element types, use `<$`/`>>$` for signed types (`i8`/`i16`/`i32`) and `<`/`>>` for unsigned types (`u8`/`u16`/`u32`), and keep literals and shifts within the type's width"
+                "match scalar and array element types, use `<$`/`>>$` for signed types (`i8`/`i16`/`i32`/`i64`) and `<`/`>>` for unsigned types (`u8`/`u16`/`u32`/`u64`), and keep literals and shifts within the type's width"
             }
             Code::WithUncompute => {
                 "keep the setup to reversible computation (no `burn`, `park` or `wake`), and have the body write only words the setup neither reads nor writes: copy a `let` temporary out with `out ^= t` instead of changing it"
+            }
+            Code::EnumDefinition => "declare at least one variant with a unique name",
+            Code::MatchPattern => {
+                "match an enum variable and cover each variant once or finish with a wildcard"
             }
             Code::SecretControl => {
                 "compute both outcomes and select with a mask (`r ^= (a ^ b) & mask`), or `declassify(...)` a value that may be public"

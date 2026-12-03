@@ -1,0 +1,118 @@
+==================
+Tagged payloads and byte strings
+==================
+
+enum State { Idle, Value(u64, i64), Pair { u32 a, u32 b }, }
+enum State value
+const LABEL = b"A\xFF"
+const WIDTH = len(LABEL)
+array u8 label[WIDTH]
+
+procedure main
+  label ^= LABEL;
+  match value {
+    State::Idle => { value.tag ^= 'A' },
+    State::Value(n, k) => { n += 0xF000_0000_0000_0000; k rotr= 33 },
+    State::Pair { a, b } => { a ^= b"\x41"[0]; b += '\n' },
+    _ => { skip },
+  }
+
+---
+
+(program
+  (enum_definition
+    (identifier)
+    (enum_variant
+      (identifier))
+    (enum_variant
+      (identifier)
+      (tuple_variant
+        (scalar_type)
+        (scalar_type)))
+    (enum_variant
+      (identifier)
+      (record_variant
+        (variant_field
+          (scalar_type)
+          (identifier))
+        (variant_field
+          (scalar_type)
+          (identifier)))))
+  (enum_declaration
+    (identifier)
+    (identifier))
+  (const_declaration
+    (identifier)
+    (byte_string_literal))
+  (const_declaration
+    (identifier)
+    (byte_string_length
+      (identifier)))
+  (array_declaration
+    (scalar_type)
+    (identifier)
+    (const_word
+      (identifier)))
+  (procedure
+    (identifier)
+    (statements
+      (update_statement
+        (place
+          (identifier))
+        (place
+          (identifier)))
+      (match_statement
+        (place
+          (identifier))
+        (match_arm
+          (match_pattern
+            (variant_tag
+              (identifier)
+              (identifier)))
+          (statements
+            (update_statement
+              (place
+                (identifier)
+                (identifier))
+              (character_literal))))
+        (match_arm
+          (match_pattern
+            (variant_tag
+              (identifier)
+              (identifier))
+            (tuple_pattern
+              (identifier)
+              (identifier)))
+          (statements
+            (update_statement
+              (place
+                (identifier))
+              (number))
+            (update_statement
+              (place
+                (identifier))
+              (number))))
+        (match_arm
+          (match_pattern
+            (variant_tag
+              (identifier)
+              (identifier))
+            (record_pattern
+              (identifier)
+              (identifier)))
+          (statements
+            (update_statement
+              (place
+                (identifier))
+              (byte_string_index
+                (byte_string_literal)
+                (number)))
+            (update_statement
+              (place
+                (identifier))
+              (character_literal))))
+        (match_arm
+          (match_pattern
+            (identifier))
+          (statements
+            (skip_statement)))))))

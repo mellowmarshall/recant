@@ -46,12 +46,12 @@ fn malformed() -> Vec<(String, String)> {
     let deep = format!("x1 += {}1{}", "(".repeat(1200), ")".repeat(1200));
     let many: String = (0..120).map(|_| "x9 += 1; ").collect();
     let wake = "memory/park_wake.rc";
-    let cases: [Case; 60] = [
+    let cases: &[Case] = &[
         ("character", "sum_loop.rc", &[("x1 += x0", "x1 += x0 @")]),
         (
             "literal",
             "call_swap.rc",
-            &[("x1 += 1", "x1 += 99999999999")],
+            &[("x1 += 1", "x1 += 18446744073709551616")],
         ),
         ("syntax", "call_swap.rc", &[("  fi x0 == 12", "  x0 == 12")]),
         (
@@ -274,6 +274,19 @@ fn malformed() -> Vec<(String, String)> {
                 "      kw <=> keys[i]",
                 "      kw <=> keys[i];\n      burn b.l",
             )],
+        ),
+        (
+            "empty-enum",
+            "scoped/tagged_state.rc",
+            &[(
+                "enum State { Idle, Value(u64), Pair { u32 a, u32 b } }",
+                "enum State {}",
+            )],
+        ),
+        (
+            "missing-variant",
+            "scoped/tagged_state.rc",
+            &[("    State::Pair { a, b } => { a += 1; b ^= 2 },", "")],
         ),
         (
             "secret-control",

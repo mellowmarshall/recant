@@ -5,6 +5,7 @@
 
 /// <reference types="tree-sitter-cli/dsl" />
 
+const tagged = require("./grammar/tagged");
 const expressions = require('./grammar/expressions');
 
 module.exports = grammar({
@@ -49,6 +50,8 @@ module.exports = grammar({
     _declaration: $ => choice(
       $.const_declaration,
       $.struct_definition,
+      $.enum_definition,
+      $.enum_declaration,
       $.struct_declaration,
       $.array_declaration,
       $.variable_declaration,
@@ -63,6 +66,7 @@ module.exports = grammar({
 
     const_word: $ => choice(
       $.number,
+      $.character_literal,
       $.identifier,
     ),
 
@@ -76,6 +80,7 @@ module.exports = grammar({
 
     field_declaration: $ => choice(
       $.array_declaration,
+      $.enum_declaration,
       $.struct_declaration,
       $.variable_declaration,
     ),
@@ -113,6 +118,8 @@ module.exports = grammar({
       'u16',
       'i32',
       'u32',
+      'i64',
+      'u64',
     ),
 
     procedure: $ => seq(
@@ -153,6 +160,7 @@ module.exports = grammar({
 
     parameter: $ => choice(
       $.array_declaration,
+      $.enum_declaration,
       $.struct_declaration,
       $.variable_declaration,
     ),
@@ -206,6 +214,7 @@ module.exports = grammar({
       $.out_commit_statement,
       $.assert_statement,
       $.if_statement,
+      $.match_statement,
       $.call_statement,
       $.uncall_statement,
       $.loop_statement,
@@ -401,17 +410,21 @@ module.exports = grammar({
     let_statement: $ => seq(
       'let',
       optional($.secret_qualifier),
-      field('name', $.identifier),
-      optional(seq(':', field('type', $.scalar_type))),
+      choice(
+        seq(field('type', $.scalar_type), field('name', $.identifier)),
+        seq(field('name', $.identifier), optional(seq(':', field('type', $.scalar_type)))),
+      ),
       '=',
       field('value', $._expression),
     ),
 
     ...expressions,
+    ...tagged,
 
     identifier: $ => choice(
       $._identifier,
       'edition',
+      'len',
     ),
 
     _identifier: _ => /[A-Za-z_][A-Za-z0-9_]*/,

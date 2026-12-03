@@ -136,6 +136,19 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
             o.push('\n');
         }
     }
+    if !m.enums.is_empty() {
+        let _ = writeln!(o, "## Enums\n");
+        for e in &m.enums {
+            let _ = writeln!(o, "### `enum {}`\n", e.name);
+            if let Some(d) = &e.doc {
+                let _ = writeln!(o, "{d}\n");
+            }
+            for variant in &e.variants {
+                let _ = writeln!(o, "- `{variant}`");
+            }
+            o.push('\n');
+        }
+    }
     if !m.arrays.is_empty() {
         let _ = writeln!(o, "## Arrays\n");
         let _ = writeln!(o, "| Name | Type | Secrecy | Docs |");

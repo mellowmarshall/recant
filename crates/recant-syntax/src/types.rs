@@ -34,6 +34,10 @@ pub(crate) enum ScalarType {
     I32,
     /// Unsigned 32-bit integer.
     U32,
+    #[doc = "Signed 64-bit integer."]
+    I64,
+    #[doc = "Unsigned 64-bit integer."]
+    U64,
 }
 
 impl ScalarType {
@@ -47,6 +51,8 @@ impl ScalarType {
             Rule::TypeU16 => Some(ScalarType::U16),
             Rule::TypeI32 => Some(ScalarType::I32),
             Rule::TypeU32 => Some(ScalarType::U32),
+            Rule::TypeI64 => Some(ScalarType::I64),
+            Rule::TypeU64 => Some(ScalarType::U64),
             _ => None,
         }
     }
@@ -62,6 +68,8 @@ impl ScalarType {
             ScalarType::U16 => "u16",
             ScalarType::I32 => "i32",
             ScalarType::U32 => "u32",
+            ScalarType::I64 => "i64",
+            ScalarType::U64 => "u64",
         }
     }
 
@@ -74,11 +82,17 @@ impl ScalarType {
     }
 
     pub(crate) const fn is_signed(self) -> bool {
-        matches!(self, ScalarType::I8 | ScalarType::I16 | ScalarType::I32)
+        matches!(
+            self,
+            ScalarType::I8 | ScalarType::I16 | ScalarType::I32 | ScalarType::I64
+        )
     }
 
     pub(crate) const fn is_unsigned(self) -> bool {
-        matches!(self, ScalarType::U8 | ScalarType::U16 | ScalarType::U32)
+        matches!(
+            self,
+            ScalarType::U8 | ScalarType::U16 | ScalarType::U32 | ScalarType::U64
+        )
     }
 
     /// Bit width of an integer type (`None` for `bool`).
@@ -88,7 +102,16 @@ impl ScalarType {
             ScalarType::I8 | ScalarType::U8 => Some(8),
             ScalarType::I16 | ScalarType::U16 => Some(16),
             ScalarType::I32 | ScalarType::U32 | ScalarType::Word => Some(32),
+            ScalarType::I64 | ScalarType::U64 => Some(64),
         }
+    }
+
+    pub(crate) const fn is_wide(self) -> bool {
+        matches!(self, Self::I64 | Self::U64)
+    }
+
+    pub(crate) const fn words(self) -> u32 {
+        if self.is_wide() { 2 } else { 1 }
     }
 
     /// Whether 32-bit `rotl=`/`rotr=` is valid on this type.
@@ -109,7 +132,11 @@ impl ScalarType {
     /// types accept sign-extended 32-bit two's complement values).
     pub(crate) const fn fits_literal(self, v: u32) -> bool {
         match self {
-            ScalarType::Word | ScalarType::U32 | ScalarType::I32 => true,
+            ScalarType::Word
+            | ScalarType::U32
+            | ScalarType::I32
+            | ScalarType::I64
+            | ScalarType::U64 => true,
             ScalarType::Bool => v <= 1,
             ScalarType::U8 => v <= u8::MAX as u32,
             ScalarType::U16 => v <= u16::MAX as u32,
@@ -133,6 +160,8 @@ impl ScalarType {
             ScalarType::I16 => "-32768..=32767",
             ScalarType::U32 | ScalarType::Word => "0..=4294967295",
             ScalarType::I32 => "-2147483648..=2147483647",
+            ScalarType::I64 => "-9223372036854775808..=9223372036854775807",
+            ScalarType::U64 => "0..=18446744073709551615",
         }
     }
 }

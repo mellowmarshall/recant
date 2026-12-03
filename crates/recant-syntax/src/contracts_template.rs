@@ -68,7 +68,7 @@ pub(crate) fn regions(layout: &ArrayLayout) -> Vec<Region> {
         .map(|(name, i)| Region {
             name: name.clone(),
             base: i.base,
-            len: i.len,
+            len: i.len.saturating_mul(i.elem_ty.words()),
         })
         .collect();
     out.sort_by_key(|r| r.base);
@@ -118,7 +118,10 @@ fn template<'a>(
     let mut structs = x.structs.clone();
     let mut layout = x.layout.clone();
     let mut next = (layout.arrays.values())
-        .map(|i| i.base.saturating_add(i.len))
+        .map(|i| {
+            i.base
+                .saturating_add(i.len.saturating_mul(i.elem_ty.words()))
+        })
         .max()
         .unwrap_or(0);
     let mut env = HashMap::new();
@@ -127,7 +130,7 @@ fn template<'a>(
         let at = q.name.span;
         match &q.kind {
             ParamKind::Scalar(_) => {
-                let text = fresh(&mut taken, &q.name.text);
+                let text = fresh(&mut taken, &q.name.text.replace(".$", "__"));
                 env.insert(q.name.text.clone(), text.clone());
                 words.push(Name { text, span: at });
             }
@@ -151,14 +154,21 @@ fn template<'a>(
             &ParamKind::Array { len, elem_ty, .. } => {
                 let name = fresh(&mut taken, &q.name.text);
                 let base = next;
-                next = (base.checked_add(len)).ok_or_else(|| {
+                let end = len
+                    .checked_mul(elem_ty.words())
+                    .and_then(|len| base.checked_add(len));
+                next = end.ok_or_else(|| {
                     format!("`{proc}`: its arrays do not fit a 32-bit data memory")
                 })?;
                 env.insert(q.name.text.clone(), name.clone());
                 layout
                     .arrays
                     .insert(name.clone(), ArrayInfo { base, len, elem_ty });
-                arrays.push(Region { name, base, len });
+                arrays.push(Region {
+                    name,
+                    base,
+                    len: next - base,
+                });
             }
         }
     }
@@ -230,6 +240,21 @@ impl TplCtx<'_> {
             let rel_path = format!("{param_path}.{}", f.name);
             let field_stem = format!("{stem}__{}", f.name);
             match &f.kind {
+                FieldKind::Scalar(ty) if ty.is_wide() => {
+                    for (lane, suffix) in crate::wide_places::PARAM_LANES
+                        .into_iter()
+                        .zip(crate::wide_places::CORE_LANES)
+                    {
+                        let w = fresh(self.taken, &format!("{field_stem}{suffix}"));
+                        self.env.insert(format!("{rel_path}{lane}"), w.clone());
+                        self.words.push(Name {
+                            text: w.clone(),
+                            span: self.at,
+                        });
+                        scalars.insert(format!("{}{lane}", f.name), w.clone());
+                        ordered_slots.push(w);
+                    }
+                }
                 FieldKind::Scalar(_) => {
                     let w = fresh(self.taken, &field_stem);
                     self.env.insert(rel_path, w.clone());
@@ -243,12 +268,15 @@ impl TplCtx<'_> {
                 FieldKind::Array { len, elem_ty } => {
                     let name = fresh(self.taken, &field_stem);
                     let base = *self.next;
-                    *self.next = base.checked_add(*len).ok_or_else(|| {
-                        format!(
-                            "`{}`: its arrays do not fit a 32-bit data memory",
-                            self.proc
-                        )
-                    })?;
+                    *self.next = len
+                        .checked_mul(elem_ty.words())
+                        .and_then(|len| base.checked_add(len))
+                        .ok_or_else(|| {
+                            format!(
+                                "`{}`: its arrays do not fit a 32-bit data memory",
+                                self.proc
+                            )
+                        })?;
                     self.env.insert(rel_path, name.clone());
                     self.layout.arrays.insert(
                         name.clone(),
@@ -261,7 +289,7 @@ impl TplCtx<'_> {
                     self.arrays.push(Region {
                         name: name.clone(),
                         base,
-                        len: *len,
+                        len: *self.next - base,
                     });
                     arrays.insert(f.name.clone(), (name.clone(), *len, *elem_ty));
                     ordered_arrays.push(name);

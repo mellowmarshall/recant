@@ -63,7 +63,7 @@ pub(crate) fn define_struct(
         }
         let kind = match f {
             FieldDecl::Scalar { ty, .. } => {
-                leaf_count = leaf_count.saturating_add(1);
+                leaf_count = leaf_count.saturating_add(ty.words() as usize);
                 FieldKind::Scalar(*ty)
             }
             FieldDecl::Array {
@@ -153,6 +153,7 @@ pub(crate) fn define_struct(
     layout.types.insert(
         name.text.clone(),
         StructDef {
+            variants: None,
             fields: resolved_fields,
             leaf_count,
             depth,
@@ -223,13 +224,37 @@ impl InstCtx<'_> {
                     let slot = fresh_field_slot(key_prefix, &f.name, self.taken_store);
                     self.layout.field_slots.insert(slot.clone());
                     self.layout.scalar_types.insert(slot.clone(), *ty);
-                    self.layout.field_display.insert(slot.clone(), disp);
-                    self.vars.push(Name {
+                    self.layout.field_display.insert(slot.clone(), disp.clone());
+                    let name = Name {
                         text: slot.clone(),
                         span,
-                    });
-                    scalars.insert(f.name.clone(), slot.clone());
-                    ordered_slots.push(slot);
+                    };
+                    scalars.insert(f.name.clone(), slot);
+                    if ty.is_wide() {
+                        let pair = crate::wide_places::core_words(&name);
+                        for (word, lane) in pair.into_iter().zip(crate::wide_places::PARAM_LANES) {
+                            if !self.taken_store.insert(word.text.clone()) {
+                                self.errors.push(Diagnostic::new(
+                                    Code::Duplicate,
+                                    span,
+                                    format!(
+                                        "64-bit field {disp} needs the reserved store name {}",
+                                        word.text
+                                    ),
+                                ));
+                            }
+                            self.layout.field_slots.insert(word.text.clone());
+                            self.layout
+                                .field_display
+                                .insert(word.text.clone(), disp.clone());
+                            scalars.insert(format!("{}{lane}", f.name), word.text.clone());
+                            ordered_slots.push(word.text.clone());
+                            self.vars.push(word);
+                        }
+                    } else {
+                        ordered_slots.push(name.text.clone());
+                        self.vars.push(name);
+                    }
                 }
                 FieldKind::Array { len, elem_ty } => {
                     let arr_key = fresh_field_slot(key_prefix, &f.name, self.taken_store);
@@ -239,7 +264,7 @@ impl InstCtx<'_> {
                         .insert(arr_key.clone(), disp.clone());
                     let base = *self.total_words;
                     if *len > 0 {
-                        match self.total_words.checked_add(*len) {
+                        match len.checked_mul(elem_ty.words()).and_then(|words| self.total_words.checked_add(words)) {
                             Some(next) => *self.total_words = next,
                             None => self.errors.push(Diagnostic::new(
                                 Code::ArraySize,

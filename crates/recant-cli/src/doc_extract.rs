@@ -2,8 +2,8 @@
 //! pairing, contracts, attributes, and `recant-mir::cost` inference.
 
 use crate::doc::{
-    ArrayDoc, BudgetDoc, ConstDoc, FieldDoc, GlobalDoc, ImportDoc, LoopDoc, ModuleDoc, ParamDoc,
-    ProcDoc, StructDoc,
+    ArrayDoc, BudgetDoc, ConstDoc, EnumDoc, FieldDoc, GlobalDoc, ImportDoc, LoopDoc, ModuleDoc,
+    ParamDoc, ProcDoc, StructDoc,
 };
 use crate::doc_cost::{check_and_cost, proc_cost};
 use crate::energy_programs::Costed;
@@ -32,7 +32,12 @@ impl Stream for Tokens<'_> {
     fn class(&self, i: usize, r: Rule) -> Option<bool> {
         let want = |k: &Kind| match r {
             Rule::Identifier => Some(matches!(k, Kind::Identifier | Kind::Error)),
-            Rule::Number => Some(matches!(k, Kind::Number(_) | Kind::Error)),
+            Rule::Number => Some(matches!(
+                k,
+                Kind::Number(_) | Kind::WideNumber(_) | Kind::Error
+            )),
+            Rule::CharacterLiteral => Some(matches!(k, Kind::Character(_) | Kind::Error)),
+            Rule::ByteStringLiteral => Some(matches!(k, Kind::ByteString | Kind::Error)),
             Rule::StringLiteral => Some(matches!(k, Kind::String | Kind::Error)),
             _ => None,
         };
@@ -97,6 +102,7 @@ pub(crate) fn extract_module(
         })
         .collect();
     let (consts, structs, arrays, globals) = extract_decls(&tree, &toks, &lines, &raw_lines);
+    let enums = extract_enums(&tree, &toks, &lines, &raw_lines);
     let procs = kids(&tree, Rule::Procedure)
         .into_iter()
         .map(|p| extract_proc(p, &toks, &lines, &raw_lines, &contracted, &costed, params))
@@ -109,6 +115,7 @@ pub(crate) fn extract_module(
         imports,
         consts,
         structs,
+        enums,
         arrays,
         globals,
         procs,
@@ -182,7 +189,7 @@ fn extract_decls(
                     });
                 }
             }
-            Rule::StructDeclaration | Rule::VariableDeclaration => {
+            Rule::StructDeclaration | Rule::EnumDeclaration | Rule::VariableDeclaration => {
                 if let Some((name, ty)) = decl_name_ty(toks, child) {
                     globals.push(GlobalDoc {
                         name,
@@ -197,6 +204,26 @@ fn extract_decls(
         }
     }
     (consts, structs, arrays, globals)
+}
+
+fn extract_enums(tree: &Cst, toks: &[Token], lines: &Lines<'_>, raw: &[&str]) -> Vec<EnumDoc> {
+    header_kids(tree, Rule::Declaration)
+        .into_iter()
+        .filter_map(|decl| {
+            let node = kid(decl, Rule::EnumDefinition)?;
+            let name = tok_text(toks, kid(node, Rule::Identifier)?);
+            let start = cst_span(toks, decl).start;
+            Some(EnumDoc {
+                name,
+                variants: kids(node, Rule::EnumVariant)
+                    .into_iter()
+                    .map(|variant| norm_ws(lines.text(cst_span(toks, variant))))
+                    .collect(),
+                doc: leading_doc(lines, raw, start),
+                line: lines.pos(start).line,
+            })
+        })
+        .collect()
 }
 
 fn extract_proc(
@@ -349,12 +376,17 @@ fn decl_name_ty(toks: &[Token], child: &Cst) -> Option<(String, String)> {
             };
             Some((n, ty))
         }
-        Rule::StructDeclaration => {
+        Rule::StructDeclaration | Rule::EnumDeclaration => {
             let ids = kids(child, Rule::Identifier);
             let [ty, n] = ids.as_slice() else {
                 return None;
             };
-            Some((tok_text(toks, n), format!("struct {}", tok_text(toks, ty))))
+            let kind = if child.rule == Rule::EnumDeclaration {
+                "enum"
+            } else {
+                "struct"
+            };
+            Some((tok_text(toks, n), format!("{kind} {}", tok_text(toks, ty))))
         }
         Rule::VariableDeclaration => {
             let n = tok_text(toks, kid(child, Rule::Identifier)?);
@@ -414,7 +446,17 @@ fn strip_quotes(s: &str) -> Option<String> {
 }
 
 fn norm_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    let tokens = lex(s).tokens;
+    let mut out = String::new();
+    let mut end = 0;
+    for token in tokens {
+        if !out.is_empty() && token.span.start > end {
+            out.push(' ');
+        }
+        out.push_str(&token.text);
+        end = token.span.end;
+    }
+    out
 }
 
 fn module_doc_comment(src: &str, lines: &Lines<'_>, first_tok: Option<usize>) -> Option<String> {

@@ -21,18 +21,33 @@ impl Reader<'_> {
     }
 
     /// A place (`x` or `s.f` / `s.a.b`) written by a statement.
-    fn write_place(&self, n: &Cst) -> Result<(Name, Option<ScalarType>), Diagnostic> {
+    pub(crate) fn write_place(&self, n: &Cst) -> Result<(Name, Option<ScalarType>), Diagnostic> {
         let path = self.place(n)?;
         Ok(self.locals.borrow_mut().write_place(path))
     }
 
     /// A place (`x`, `a`, `s`, or nested field) passed as a `call` or `uncall` argument.
-    fn arg_place(&self, n: &Cst) -> Result<Arg, Diagnostic> {
+    fn arg_place(&self, n: &Cst) -> Result<Vec<Arg>, Diagnostic> {
         let path = self.place(n)?;
         let mut locals = self.locals.borrow_mut();
-        let mut arg = locals.arg_place(path);
-        arg.secret = locals.arg_leaves(&arg);
-        Ok(arg)
+        let arg = locals.arg_place(path);
+        use crate::params::VarKind::*;
+        let ty = match arg.kind {
+            Global(ty) | Param(ty) | GlobalField(ty) | ParamField(ty) | Local { ty, .. } => ty,
+            _ => ScalarType::Word,
+        };
+        Ok(locals
+            .callable_words(&arg.name, ty)
+            .into_iter()
+            .map(|name| {
+                let mut arg = Arg {
+                    name,
+                    ..arg.clone()
+                };
+                arg.secret = locals.arg_leaves(&arg);
+                arg
+            })
+            .collect())
     }
 
     /// `a[e]`: the array, its element type and the index, whose taint is an
@@ -69,6 +84,9 @@ impl Reader<'_> {
         Ok(Some(match (s.rule, &exprs[..], &bodies[..], &names[..]) {
             (Rule::LocalStatement, [e_cst, d_cst], [b], [x, y]) => {
                 let explicit = self.scalar_type(s)?;
+                if let Some(ty) = explicit.filter(|ty| ty.is_wide()) {
+                    return Ok(Some(self.wide_local(s, ty)?));
+                }
                 let (e, init_ty, e_taint) = self.expr_typed(e_cst)?;
                 let (x, y) = (self.name(x)?, self.name(y)?);
                 let ty = typecheck_stmt::check_local_init(
@@ -122,6 +140,9 @@ impl Reader<'_> {
             return Err(self.odd(n));
         };
         let span = self.span(n);
+        if s.rule == Rule::MatchStatement {
+            return self.match_stmt(s);
+        }
         if let Some(out) = self.derived(s, span)? {
             return Ok(out);
         }
@@ -139,7 +160,13 @@ impl Reader<'_> {
                     .first()
                     .and_then(|o| UpdateOp::from_rule(leaf(o).rule))
                     .ok_or_else(|| self.odd(s))?;
+                if let Some(out) = self.byte_array_update(x, e_cst, op, span)? {
+                    return Ok(out);
+                }
                 let (x, tx) = self.write_place(x)?;
+                if let Some(ty) = tx.filter(|ty| ty.is_wide()) {
+                    return self.wide_update(op, &x, ty, e_cst, span);
+                }
                 let (e, te, taint) = self.expr_typed(e_cst)?;
                 let mut locals = self.locals.borrow_mut();
                 if let Some(tx) = tx {
@@ -158,6 +185,16 @@ impl Reader<'_> {
                 let mut locals = self.locals.borrow_mut();
                 if let (Some(tx), Some(ty)) = (tx, ty) {
                     typecheck_stmt::check_same_type("swap", tx, ty, span, &mut locals.errors);
+                }
+                if tx.is_some_and(ScalarType::is_wide) && ty.is_some_and(ScalarType::is_wide) {
+                    let x = locals.wide_words(&x);
+                    let y = locals.wide_words(&y);
+                    locals.secret_move(&x[0], &y[0], false, span);
+                    return Ok(x
+                        .into_iter()
+                        .zip(y)
+                        .map(|(x, y)| crate::wide_stmt::core(StmtKind::Swap(x, y), span))
+                        .collect());
                 }
                 locals.secret_move(&x, &y, false, span);
                 drop(locals);
@@ -201,6 +238,11 @@ impl Reader<'_> {
                 let [el] = kids(s, Rule::ArrayElement)[..] else {
                     return Err(self.odd(s));
                 };
+                if s.rule == Rule::ArrayXor
+                    && let Some(out) = self.byte_index_xor(x, el, span)?
+                {
+                    return Ok(out);
+                }
                 let (x, tx) = self.write_place(x)?;
                 let (array, elem_ty, index) = self.array_element(el)?;
                 let (op, what) = match s.rule {
@@ -211,10 +253,15 @@ impl Reader<'_> {
                 if let (Some(tx), Some(et)) = (tx, elem_ty) {
                     typecheck_stmt::check_same_type(what, tx, et, span, &mut locals.errors);
                 }
+                if tx.is_some_and(ScalarType::is_wide) && elem_ty.is_some_and(ScalarType::is_wide) {
+                    let x = locals.wide_words(&x);
+                    locals.secret_move(&x[0], &array, op == MemOp::Xor, span);
+                    return crate::wide_stmt::mem_pair(op, x, array, index, span);
+                }
                 locals.secret_move(&x, &array, op == MemOp::Xor, span);
                 drop(locals);
                 RawStmt::ArrayAccess {
-                    kind: ArrayAccessKind::Mem { op, x },
+                    kind: ArrayAccessKind::Mem { op, x, lane: 0 },
                     array,
                     index,
                     inverted: false,
@@ -230,6 +277,9 @@ impl Reader<'_> {
                     .first()
                     .and_then(|o| UpdateOp::from_rule(leaf(o).rule))
                     .ok_or_else(|| self.odd(s))?;
+                if let Some(ty) = elem_ty.filter(|ty| ty.is_wide()) {
+                    return self.wide_array_update(op, array, index, ty, rhs_cst, span);
+                }
                 let (rhs, rhs_ty, taint) = self.expr_typed(rhs_cst)?;
                 let mut locals = self.locals.borrow_mut();
                 if let Some(et) = elem_ty {
@@ -251,12 +301,20 @@ impl Reader<'_> {
                     .iter()
                     .flat_map(|r| kids(s, *r))
                     .any(|o| matches!(leaf(o).rule, Rule::ParkZero | Rule::WakeZero));
-                let (x, _) = self.write_place(x)?;
-                let kind = match s.rule {
-                    Rule::ParkStatement => StmtKind::Park { z, x },
-                    _ => StmtKind::Wake { z, x },
-                };
-                RawStmt::Core(Stmt { kind, span })
+                let (x, ty) = self.write_place(x)?;
+                let locals = self.locals.borrow();
+                return Ok(locals
+                    .callable_words(&x, ty.unwrap_or_default())
+                    .into_iter()
+                    .map(|x| {
+                        let kind = if s.rule == Rule::ParkStatement {
+                            StmtKind::Park { z, x }
+                        } else {
+                            StmtKind::Wake { z, x }
+                        };
+                        crate::wide_stmt::core(kind, span)
+                    })
+                    .collect());
             }
             (Rule::InExchStatement, [], [], [], [x]) => {
                 let (x, ty) = self.write_place(x)?;
@@ -270,7 +328,13 @@ impl Reader<'_> {
             (Rule::OutCommitStatement, [], [], [], [x]) => {
                 let path = self.place(x)?;
                 let mut locals = self.locals.borrow_mut();
-                let x = locals.output_place(path);
+                let (x, ty) = locals.output_place(path);
+                if ty.is_some_and(ScalarType::is_wide) {
+                    return Err(crate::wide_expr::mismatch(
+                        span,
+                        "out_commit requires a 32-bit word",
+                    ));
+                }
                 locals.secret_output(&x);
                 RawStmt::Core(Stmt {
                     kind: StmtKind::OutCommit(x),
@@ -278,12 +342,14 @@ impl Reader<'_> {
                 })
             }
             (Rule::BurnStatement, [], [], [], [x]) => {
-                let x = self.write_place(x)?.0;
-                self.locals.borrow_mut().secret_burn(&x);
-                RawStmt::Core(Stmt {
-                    kind: StmtKind::Burn(x),
-                    span,
-                })
+                let (x, ty) = self.write_place(x)?;
+                let mut locals = self.locals.borrow_mut();
+                let words = locals.callable_words(&x, ty.unwrap_or_default());
+                locals.secret_burn(&words[0]);
+                return Ok(words
+                    .into_iter()
+                    .map(|x| crate::wide_stmt::core(StmtKind::Burn(x), span))
+                    .collect());
             }
             // assert e: if 1 then skip else skip fi e (crate::scoped)
             (Rule::AssertStatement, [e_cst], [], [], []) => {
@@ -342,7 +408,10 @@ impl Reader<'_> {
                     [al] => kids(al, Rule::Place)
                         .into_iter()
                         .map(|place| self.arg_place(place))
-                        .collect::<Result<Vec<_>, _>>()?,
+                        .collect::<Result<Vec<_>, _>>()?
+                        .into_iter()
+                        .flatten()
+                        .collect(),
                     _ => return Err(self.odd(s)),
                 };
                 RawStmt::Call {

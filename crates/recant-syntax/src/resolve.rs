@@ -11,7 +11,7 @@ use crate::span::Span;
 use crate::types::{ExprType, ScalarType};
 
 impl Locals {
-    fn struct_type_of(&self, name: &str) -> Option<&str> {
+    pub(crate) fn struct_type_of(&self, name: &str) -> Option<&str> {
         self.struct_params
             .get(name)
             .map(String::as_str)
@@ -26,6 +26,21 @@ impl Locals {
     }
 
     fn resolve_scalar(&mut self, x: Name) -> (Name, bool, Option<ScalarType>) {
+        if let Some((_, arg, ty)) = self
+            .arm_bindings
+            .iter()
+            .rev()
+            .find(|(name, _, _)| name == &x.text)
+        {
+            return (
+                Name {
+                    text: arg.name.text.clone(),
+                    span: x.span,
+                },
+                false,
+                Some(*ty),
+            );
+        }
         if let Some(o) = self.open.iter().rev().find(|o| o.source == x.text) {
             let name = Name {
                 text: o.slot.clone(),
@@ -134,7 +149,12 @@ impl Locals {
         }
         let base = path.pop().expect("non-empty place");
         if !self.open.iter().any(|o| o.source == base.text) && !self.is_param(&base.text) {
-            if let Some(&val) = self.structs.consts.get(&base.text) {
+            if let Some(val) = self
+                .structs
+                .consts
+                .get(&base.text)
+                .and_then(crate::const_expr::ConstValue::word)
+            {
                 return (
                     Expr {
                         kind: ExprKind::Lit(val),
@@ -169,8 +189,8 @@ impl Locals {
         self.word_place(path, true)
     }
 
-    pub(crate) fn output_place(&mut self, path: Vec<Name>) -> Name {
-        self.word_place(path, false).0
+    pub(crate) fn output_place(&mut self, path: Vec<Name>) -> (Name, Option<ScalarType>) {
+        self.word_place(path, false)
     }
 
     fn word_place(&mut self, mut path: Vec<Name>, writes: bool) -> (Name, Option<ScalarType>) {
@@ -313,6 +333,17 @@ impl Locals {
         }
         let base = path.pop().expect("non-empty place");
         let source = base.text.clone();
+        if let Some((_, arg, _)) = self
+            .arm_bindings
+            .iter()
+            .rev()
+            .find(|(name, _, _)| name == &base.text)
+        {
+            let mut arg = arg.clone();
+            arg.name.span = base.span;
+            arg.source = source;
+            return arg;
+        }
         if let Some(o) = self.open.iter().rev().find(|o| o.source == base.text) {
             return Arg {
                 name: Name {

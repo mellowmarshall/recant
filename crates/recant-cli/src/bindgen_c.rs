@@ -46,21 +46,23 @@ pub(super) fn generate(k: &Kernel) -> String {
         }
         for (i, path) in k.words.iter().enumerate() {
             out += &format!(
-                "w[{i}] = s->{path}; g[{i}] = s->recant_flags[{i}];\nif (g[{i}] > 2) return 6;\n"
+                "w[{i}] = {}; g[{i}] = s->recant_flags[{i}];\nif (g[{i}] > 2) return 6;\n",
+                path.load_c()
             );
         }
         for (i, path) in k.memory.iter().enumerate() {
-            out += &format!("m[{i}] = s->{path};\n");
+            out += &format!("m[{i}] = {};\n", path.load_c());
         }
         out += &format!(
             "int status = {}(w, g, m);\nif (status != 0) return status;\n",
             k.function(id)
         );
         for (i, path) in k.words.iter().enumerate() {
-            out += &format!("s->{path} = w[{i}]; s->recant_flags[{i}] = g[{i}];\n");
+            out += &path.store_c("w", i);
+            out += &format!("s->recant_flags[{i}] = g[{i}];\n");
         }
         for (i, path) in k.memory.iter().enumerate() {
-            out += &format!("s->{path} = m[{i}];\n");
+            out += &path.store_c("m", i);
         }
         out += "return 0;\n}\n";
     }
@@ -72,8 +74,8 @@ fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
     let mut out = format!("typedef struct {name} {{\n");
     for f in fields {
         out += &match &f.kind {
-            Kind::Word(_) => format!("uint32_t {};\n", f.name),
-            Kind::Array(n, _) => format!("uint32_t {}[{n}];\n", f.name),
+            Kind::Word(t) => format!("{} {};\n", c_type(t), f.name),
+            Kind::Array(n, t) => format!("{} {}[{n}];\n", c_type(t), f.name),
             Kind::Record(t) => format!("{}{} {};\n", k.ty, t, f.name),
         };
     }
@@ -81,6 +83,14 @@ fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
         out += "uint32_t recant_empty;\n";
     }
     out + extras + &format!("}} {name};\n")
+}
+
+fn c_type(ty: &str) -> &'static str {
+    match ty {
+        "i64" => "int64_t",
+        "u64" => "uint64_t",
+        _ => "uint32_t",
+    }
 }
 
 fn live(values: impl IntoIterator<Item = Value>) -> String {

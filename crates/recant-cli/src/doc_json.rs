@@ -24,11 +24,30 @@ fn module_json(m: &ModuleDoc) -> String {
     let imports: Vec<String> = m.imports.iter().map(import_json).collect();
     let consts: Vec<String> = m.consts.iter().map(const_json).collect();
     let structs: Vec<String> = m.structs.iter().map(struct_json).collect();
+    let enums: Vec<String> = m
+        .enums
+        .iter()
+        .map(|e| {
+            let variants = e
+                .variants
+                .iter()
+                .map(|variant| string(variant))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                "{{\"name\":{},\"variants\":[{}],\"doc\":{},\"line\":{}}}",
+                string(&e.name),
+                variants,
+                opt_str(e.doc.as_deref()),
+                e.line,
+            )
+        })
+        .collect();
     let arrays: Vec<String> = m.arrays.iter().map(array_json).collect();
     let globals: Vec<String> = m.globals.iter().map(global_json).collect();
     let procs: Vec<String> = m.procs.iter().map(proc_json).collect();
     format!(
-        "{{\"path\":{},\"title\":{},\"doc\":{},\"edition\":{},\"imports\":[{}],\"consts\":[{}],\"structs\":[{}],\"arrays\":[{}],\"globals\":[{}],\"procedures\":[{}]}}",
+        "{{\"path\":{},\"title\":{},\"doc\":{},\"edition\":{},\"imports\":[{}],\"consts\":[{}],\"structs\":[{}],\"enums\":[{}],\"arrays\":[{}],\"globals\":[{}],\"procedures\":[{}]}}",
         string(&m.path),
         string(&m.title),
         opt_str(m.doc.as_deref()),
@@ -36,6 +55,7 @@ fn module_json(m: &ModuleDoc) -> String {
         imports.join(","),
         consts.join(","),
         structs.join(","),
+        enums.join(","),
         arrays.join(","),
         globals.join(","),
         procs.join(",")

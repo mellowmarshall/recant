@@ -266,7 +266,7 @@ impl<'a> Table<'a> {
                 } => {
                     e.expr(index);
                     match kind {
-                        ArrayAccessKind::Mem { op, x } => {
+                        ArrayAccessKind::Mem { op, x, .. } => {
                             e.read_write(&x.text);
                             match op {
                                 MemOp::Exch => e.read_write(&array.text),

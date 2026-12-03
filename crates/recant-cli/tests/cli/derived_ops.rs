@@ -197,7 +197,7 @@ fn check_reports_bad_literals_and_bad_consts_with_their_codes() {
         "x\nstruct T { f }\nstruct T s\nconst A = x + 1\nconst B = A << 2\nconst C = s.f\ny\n\
          procedure main\n  y ^= B != 0\n",
         "{f}:4:11: R-WF-017 invalid-const: `x` is not a declared const\n\
-         {f}:6:11: R-WF-017 invalid-const: `s.f` is a struct field, not a constant: a `const` expression reads only numbers, earlier `const` words and operators\n",
+         {f}:6:11: R-WF-017 invalid-const: `s.f` is a struct field, not a constant: a const expression reads only literals, earlier consts and operators\n",
     );
     let clean = examples_dir().join("scoped/frame_codec.rc");
     let r = recant(&["check", &clean.display().to_string()]);

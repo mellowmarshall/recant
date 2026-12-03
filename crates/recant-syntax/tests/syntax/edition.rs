@@ -188,6 +188,8 @@ fn diagnostic_identifiers_and_names_are_permanent() {
         (Code::IfConditionWrite, "R-WF-026", "if-condition-write"),
         (Code::TypeMismatch, "R-WF-027", "type-mismatch"),
         (Code::WithUncompute, "R-WF-028", "with-uncompute"),
+        (Code::EnumDefinition, "R-WF-029", "enum-definition"),
+        (Code::MatchPattern, "R-WF-030", "match-pattern"),
         (Code::SecretControl, "R-SEC-001", "secret-control"),
         (Code::SecretAddress, "R-SEC-002", "secret-address"),
         (Code::SecretOperation, "R-SEC-003", "secret-operation"),

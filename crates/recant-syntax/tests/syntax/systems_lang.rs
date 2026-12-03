@@ -100,11 +100,11 @@ fn bad_literals_are_refused_with_what_is_wrong() {
         ("0b12", "a binary literal has only the digits 0 and 1"),
         ("12ab", "a number runs into `ab`"),
         ("0xfg", "a number runs into `g`"),
-        ("4_294_967_296", "must be below 2^32"),
-        ("0x1_0000_0000", "must be below 2^32"),
+        ("18_446_744_073_709_551_616", "must be below 2^64"),
+        ("0x1_0000_0000_0000_0000", "must be below 2^64"),
         (
-            "0b1_0000_0000_0000_0000_0000_0000_0000_0000",
-            "must be below 2^32",
+            "0b1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000",
+            "must be below 2^64",
         ),
     ];
     for (lit, says) in cases {

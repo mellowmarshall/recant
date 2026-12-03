@@ -21,8 +21,10 @@ impl Stream for Tokens<'_> {
         let kind = self.0.get(at).map(|token| token.kind);
         match rule {
             Rule::Identifier => Some(kind == Some(Kind::Identifier)),
-            Rule::Number => Some(matches!(kind, Some(Kind::Number(_)))),
+            Rule::Number => Some(matches!(kind, Some(Kind::Number(_) | Kind::WideNumber(_)))),
             Rule::StringLiteral => Some(kind == Some(Kind::String)),
+            Rule::CharacterLiteral => Some(matches!(kind, Some(Kind::Character(_)))),
+            Rule::ByteStringLiteral => Some(kind == Some(Kind::ByteString)),
             _ => None,
         }
     }

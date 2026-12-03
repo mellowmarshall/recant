@@ -43,6 +43,10 @@ pub(crate) fn path_text(path: &[Name]) -> String {
 
 impl Locals {
     pub(crate) fn resolve_path(&mut self, path: &[Name]) -> PathTarget {
+        self.resolve_field_path(path, false)
+    }
+
+    pub(crate) fn resolve_field_path(&mut self, path: &[Name], payload: bool) -> PathTarget {
         let full = path_span(path);
         let key = path_text(path);
         let invalid = Name {
@@ -95,7 +99,11 @@ impl Locals {
                 .structs
                 .types
                 .get(&cur_ty)
-                .and_then(|d| d.fields.iter().find(|f| f.name == seg.text))
+                .and_then(|d| {
+                    (payload || d.variants.is_none() || seg.text == "tag")
+                        .then(|| d.fields.iter().find(|f| f.name == seg.text))
+                        .flatten()
+                })
                 .cloned();
             let Some(field) = field else {
                 self.suppressed.insert(key);

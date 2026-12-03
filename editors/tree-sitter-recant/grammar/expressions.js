@@ -114,12 +114,35 @@ module.exports = {
 
   _primary: $ => choice(
     $.number,
+    $.character_literal,
+    $.byte_string_literal,
+    $.byte_string_index,
+    $.byte_string_length,
+    $.variant_tag,
     $.old_expression,
     $.declassify_expression,
     $.memory_word,
     $.array_element,
     $.place,
     $.parenthesized_expression,
+  ),
+
+  character_literal: _ => token(/'(?:[\x00-\x09\x0B\x0C\x0E-\x26\x28-\x5B\x5D-\x7F]|\\(?:[nrt0\\']|x[0-9A-Fa-f]{2}))'/),
+
+  byte_string_literal: _ => token(/b"(?:[\x00-\x09\x0B\x0C\x0E-\x21\x23-\x5B\x5D-\x7F]|\\(?:[nrt0\\"]|x[0-9A-Fa-f]{2}))*"/),
+
+  byte_string_index: $ => seq(
+    field('string', $.byte_string_literal),
+    '[',
+    field('index', $._expression),
+    ']',
+  ),
+
+  byte_string_length: $ => seq(
+    'len',
+    '(',
+    field('string', choice($.byte_string_literal, $.identifier)),
+    ')',
   ),
 
   old_expression: $ => seq(

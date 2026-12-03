@@ -12,6 +12,7 @@ mod apps_battery;
 mod arx256;
 mod bank;
 mod bindgen;
+mod bindgen_native;
 mod budgets;
 mod cert_trust;
 mod chacha_reg;
@@ -72,3 +73,5 @@ mod tier_targets;
 mod tiers;
 mod usage;
 mod with_uncompute;
+
+mod wide_language;

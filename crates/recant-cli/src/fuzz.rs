@@ -286,7 +286,10 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
         let cap = u64::from(a.iterations) * 128 + 1024;
         let mut failure = None;
         for attempt in 0..cap {
-            let input = generator.input(attempt, module.vars.len() + msize as usize, &sub.zero);
+            let mut input = generator.input(attempt, module.vars.len() + msize as usize, &sub.zero);
+            for &(index, count) in contracted.enum_tags() {
+                input[index] %= count;
+            }
             if !requires(&sub, &input) {
                 skipped += 1;
                 continue;

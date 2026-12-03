@@ -56,7 +56,7 @@ pub(crate) struct Param {
 #[derive(Clone, Debug)]
 pub(crate) enum ArrayAccessKind {
     /// `x <=> a[e]` or `x ^= a[e]`.
-    Mem { op: MemOp, x: Name },
+    Mem { op: MemOp, x: Name, lane: u32 },
     /// `a[e] op= rhs`, lowered through the fresh zero-checked temp `slot`.
     Update { op: UpdateOp, slot: Name, rhs: Expr },
 }
@@ -258,7 +258,14 @@ fn lower_forward(kind: ArrayAccessKind, info: ArrayInfo, index: Expr, span: Span
         out.push(bounds_assert(index.clone(), info.len, span));
     }
     match kind {
-        ArrayAccessKind::Mem { op, x } => {
+        ArrayAccessKind::Mem { op, x, lane } => {
+            let addr = if info.elem_ty.is_wide() {
+                use crate::wide64::bin;
+                let doubled = bin(BinOp::Add, index.clone(), index.clone(), span);
+                offset_addr(info.base + lane, doubled, span)
+            } else {
+                addr
+            };
             out.push(Stmt {
                 kind: StmtKind::Mem { op, x, e: addr },
                 span,

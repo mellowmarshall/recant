@@ -27,7 +27,7 @@ pub(crate) struct LoadedModule {
     pub(crate) cst: Cst,
     deps: Vec<usize>,
     pub(crate) closure: HashSet<usize>,
-    own_consts: Vec<(String, u32, Span)>,
+    own_consts: Vec<(String, crate::const_expr::ConstValue, Span)>,
     own_bad_consts: Vec<String>,
     own_types: Vec<(String, StructDef, Span)>,
     own_bad_types: Vec<String>,
@@ -289,7 +289,11 @@ pub(crate) fn resolve_module_decls(
         let mut exported_decls = Vec::new();
         for d in header_kids(&modules[i].cst, Rule::Declaration) {
             match reader.top_decl(d) {
-                Ok(td @ (TopDecl::Const { .. } | TopDecl::StructDef { .. })) => {
+                Ok(
+                    td @ (TopDecl::Const { .. }
+                    | TopDecl::StructDef { .. }
+                    | TopDecl::EnumDef { .. }),
+                ) => {
                     exported_decls.push(td);
                 }
                 Ok(_) => {}
@@ -312,16 +316,16 @@ pub(crate) fn resolve_module_decls(
             match decl {
                 TopDecl::Const { name, .. } => {
                     if !pre_consts.contains(&name.text)
-                        && let Some(&val) = layout.consts.get(&name.text)
+                        && let Some(val) = layout.consts.get(&name.text)
                     {
-                        own_consts.push((name.text.clone(), val, name.span));
+                        own_consts.push((name.text.clone(), val.clone(), name.span));
                     } else if !pre_bad.contains(&name.text)
                         && layout.bad_consts.contains(&name.text)
                     {
                         own_bad_consts.push(name.text.clone());
                     }
                 }
-                TopDecl::StructDef { name, .. } => {
+                TopDecl::StructDef { name, .. } | TopDecl::EnumDef { name, .. } => {
                     if !pre_types.contains(&name.text)
                         && let Some(def) = layout.types.get(&name.text)
                     {
@@ -389,7 +393,7 @@ fn merge_exports(
             }
         } else {
             origins.insert(name.clone(), m.display.clone());
-            target.consts.insert(name.clone(), *val);
+            target.consts.insert(name.clone(), val.clone());
         }
     }
     for name in &m.own_bad_consts {

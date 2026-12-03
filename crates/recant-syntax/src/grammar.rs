@@ -22,6 +22,18 @@ pub enum Rule {
     ConstDeclaration,
     /// `const word`
     ConstWord,
+    /// `enum definition`
+    EnumDefinition,
+    /// `enum variant`
+    EnumVariant,
+    /// `tuple variant`
+    TupleVariant,
+    /// `record variant`
+    RecordVariant,
+    /// `variant field`
+    VariantField,
+    /// `enum declaration`
+    EnumDeclaration,
     /// `struct definition`
     StructDefinition,
     /// `field list`
@@ -52,6 +64,10 @@ pub enum Rule {
     TypeI32,
     /// `type u32`
     TypeU32,
+    /// `type i64`
+    TypeI64,
+    /// `type u64`
+    TypeU64,
     /// `left brace`
     LeftBrace,
     /// `right brace`
@@ -162,6 +178,22 @@ pub enum Rule {
     AssertStatement,
     /// `if statement`
     IfStatement,
+    /// `match statement`
+    MatchStatement,
+    /// `match arm`
+    MatchArm,
+    /// `match pattern`
+    MatchPattern,
+    /// `tuple pattern`
+    TuplePattern,
+    /// `record pattern`
+    RecordPattern,
+    /// `variant tag`
+    VariantTag,
+    /// `namespace separator`
+    NamespaceSeparator,
+    /// `arrow`
+    Arrow,
     /// `call statement`
     CallStatement,
     /// `uncall statement`
@@ -282,6 +314,10 @@ pub enum Rule {
     MemoryRead,
     /// `array read`
     ArrayRead,
+    /// `byte literal read`
+    ByteLiteralRead,
+    /// `byte length`
+    ByteLength,
     /// `left parenthesis`
     LeftParenthesis,
     /// `right parenthesis`
@@ -300,6 +336,20 @@ pub enum Rule {
     StringLiteral,
     /// `string char`
     StringChar,
+    /// `character literal`
+    CharacterLiteral,
+    /// `byte string literal`
+    ByteStringLiteral,
+    /// `literal escape`
+    LiteralEscape,
+    /// `character escape`
+    CharacterEscape,
+    /// `byte string escape`
+    ByteStringEscape,
+    /// `character byte`
+    CharacterByte,
+    /// `string byte`
+    StringByte,
     /// `number`
     Number,
     /// `hex literal`
@@ -320,7 +370,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 154] = [
+    pub const ALL: [Rule; 179] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -328,6 +378,12 @@ impl Rule {
         Rule::Declaration,
         Rule::ConstDeclaration,
         Rule::ConstWord,
+        Rule::EnumDefinition,
+        Rule::EnumVariant,
+        Rule::TupleVariant,
+        Rule::RecordVariant,
+        Rule::VariantField,
+        Rule::EnumDeclaration,
         Rule::StructDefinition,
         Rule::FieldList,
         Rule::FieldDeclaration,
@@ -343,6 +399,8 @@ impl Rule {
         Rule::TypeU16,
         Rule::TypeI32,
         Rule::TypeU32,
+        Rule::TypeI64,
+        Rule::TypeU64,
         Rule::LeftBrace,
         Rule::RightBrace,
         Rule::Dot,
@@ -398,6 +456,14 @@ impl Rule {
         Rule::OutputCommit,
         Rule::AssertStatement,
         Rule::IfStatement,
+        Rule::MatchStatement,
+        Rule::MatchArm,
+        Rule::MatchPattern,
+        Rule::TuplePattern,
+        Rule::RecordPattern,
+        Rule::VariantTag,
+        Rule::NamespaceSeparator,
+        Rule::Arrow,
         Rule::CallStatement,
         Rule::UncallStatement,
         Rule::ArgumentList,
@@ -458,6 +524,8 @@ impl Rule {
         Rule::DeclassifyValue,
         Rule::MemoryRead,
         Rule::ArrayRead,
+        Rule::ByteLiteralRead,
+        Rule::ByteLength,
         Rule::LeftParenthesis,
         Rule::RightParenthesis,
         Rule::Layout,
@@ -467,6 +535,13 @@ impl Rule {
         Rule::Name,
         Rule::StringLiteral,
         Rule::StringChar,
+        Rule::CharacterLiteral,
+        Rule::ByteStringLiteral,
+        Rule::LiteralEscape,
+        Rule::CharacterEscape,
+        Rule::ByteStringEscape,
+        Rule::CharacterByte,
+        Rule::StringByte,
         Rule::Number,
         Rule::HexLiteral,
         Rule::BinaryLiteral,
@@ -487,6 +562,12 @@ impl Rule {
             Rule::Declaration => "declaration",
             Rule::ConstDeclaration => "const declaration",
             Rule::ConstWord => "const word",
+            Rule::EnumDefinition => "enum definition",
+            Rule::EnumVariant => "enum variant",
+            Rule::TupleVariant => "tuple variant",
+            Rule::RecordVariant => "record variant",
+            Rule::VariantField => "variant field",
+            Rule::EnumDeclaration => "enum declaration",
             Rule::StructDefinition => "struct definition",
             Rule::FieldList => "field list",
             Rule::FieldDeclaration => "field declaration",
@@ -502,6 +583,8 @@ impl Rule {
             Rule::TypeU16 => "type u16",
             Rule::TypeI32 => "type i32",
             Rule::TypeU32 => "type u32",
+            Rule::TypeI64 => "type i64",
+            Rule::TypeU64 => "type u64",
             Rule::LeftBrace => "left brace",
             Rule::RightBrace => "right brace",
             Rule::Dot => "dot",
@@ -557,6 +640,14 @@ impl Rule {
             Rule::OutputCommit => "output commit",
             Rule::AssertStatement => "assert statement",
             Rule::IfStatement => "if statement",
+            Rule::MatchStatement => "match statement",
+            Rule::MatchArm => "match arm",
+            Rule::MatchPattern => "match pattern",
+            Rule::TuplePattern => "tuple pattern",
+            Rule::RecordPattern => "record pattern",
+            Rule::VariantTag => "variant tag",
+            Rule::NamespaceSeparator => "namespace separator",
+            Rule::Arrow => "arrow",
             Rule::CallStatement => "call statement",
             Rule::UncallStatement => "uncall statement",
             Rule::ArgumentList => "argument list",
@@ -617,6 +708,8 @@ impl Rule {
             Rule::DeclassifyValue => "declassify value",
             Rule::MemoryRead => "memory read",
             Rule::ArrayRead => "array read",
+            Rule::ByteLiteralRead => "byte literal read",
+            Rule::ByteLength => "byte length",
             Rule::LeftParenthesis => "left parenthesis",
             Rule::RightParenthesis => "right parenthesis",
             Rule::Layout => "layout",
@@ -626,6 +719,13 @@ impl Rule {
             Rule::Name => "name",
             Rule::StringLiteral => "string literal",
             Rule::StringChar => "string char",
+            Rule::CharacterLiteral => "character literal",
+            Rule::ByteStringLiteral => "byte string literal",
+            Rule::LiteralEscape => "literal escape",
+            Rule::CharacterEscape => "character escape",
+            Rule::ByteStringEscape => "byte string escape",
+            Rule::CharacterByte => "character byte",
+            Rule::StringByte => "string byte",
             Rule::Number => "number",
             Rule::HexLiteral => "hex literal",
             Rule::BinaryLiteral => "binary literal",
@@ -647,6 +747,12 @@ impl Rule {
             Rule::Declaration => &BODY_DECLARATION,
             Rule::ConstDeclaration => &BODY_CONST_DECLARATION,
             Rule::ConstWord => &BODY_CONST_WORD,
+            Rule::EnumDefinition => &BODY_ENUM_DEFINITION,
+            Rule::EnumVariant => &BODY_ENUM_VARIANT,
+            Rule::TupleVariant => &BODY_TUPLE_VARIANT,
+            Rule::RecordVariant => &BODY_RECORD_VARIANT,
+            Rule::VariantField => &BODY_VARIANT_FIELD,
+            Rule::EnumDeclaration => &BODY_ENUM_DECLARATION,
             Rule::StructDefinition => &BODY_STRUCT_DEFINITION,
             Rule::FieldList => &BODY_FIELD_LIST,
             Rule::FieldDeclaration => &BODY_FIELD_DECLARATION,
@@ -662,6 +768,8 @@ impl Rule {
             Rule::TypeU16 => &BODY_TYPE_U16,
             Rule::TypeI32 => &BODY_TYPE_I32,
             Rule::TypeU32 => &BODY_TYPE_U32,
+            Rule::TypeI64 => &BODY_TYPE_I64,
+            Rule::TypeU64 => &BODY_TYPE_U64,
             Rule::LeftBrace => &BODY_LEFT_BRACE,
             Rule::RightBrace => &BODY_RIGHT_BRACE,
             Rule::Dot => &BODY_DOT,
@@ -717,6 +825,14 @@ impl Rule {
             Rule::OutputCommit => &BODY_OUTPUT_COMMIT,
             Rule::AssertStatement => &BODY_ASSERT_STATEMENT,
             Rule::IfStatement => &BODY_IF_STATEMENT,
+            Rule::MatchStatement => &BODY_MATCH_STATEMENT,
+            Rule::MatchArm => &BODY_MATCH_ARM,
+            Rule::MatchPattern => &BODY_MATCH_PATTERN,
+            Rule::TuplePattern => &BODY_TUPLE_PATTERN,
+            Rule::RecordPattern => &BODY_RECORD_PATTERN,
+            Rule::VariantTag => &BODY_VARIANT_TAG,
+            Rule::NamespaceSeparator => &BODY_NAMESPACE_SEPARATOR,
+            Rule::Arrow => &BODY_ARROW,
             Rule::CallStatement => &BODY_CALL_STATEMENT,
             Rule::UncallStatement => &BODY_UNCALL_STATEMENT,
             Rule::ArgumentList => &BODY_ARGUMENT_LIST,
@@ -777,6 +893,8 @@ impl Rule {
             Rule::DeclassifyValue => &BODY_DECLASSIFY_VALUE,
             Rule::MemoryRead => &BODY_MEMORY_READ,
             Rule::ArrayRead => &BODY_ARRAY_READ,
+            Rule::ByteLiteralRead => &BODY_BYTE_LITERAL_READ,
+            Rule::ByteLength => &BODY_BYTE_LENGTH,
             Rule::LeftParenthesis => &BODY_LEFT_PARENTHESIS,
             Rule::RightParenthesis => &BODY_RIGHT_PARENTHESIS,
             Rule::Layout => &BODY_LAYOUT,
@@ -786,6 +904,13 @@ impl Rule {
             Rule::Name => &BODY_NAME,
             Rule::StringLiteral => &BODY_STRING_LITERAL,
             Rule::StringChar => &BODY_STRING_CHAR,
+            Rule::CharacterLiteral => &BODY_CHARACTER_LITERAL,
+            Rule::ByteStringLiteral => &BODY_BYTE_STRING_LITERAL,
+            Rule::LiteralEscape => &BODY_LITERAL_ESCAPE,
+            Rule::CharacterEscape => &BODY_CHARACTER_ESCAPE,
+            Rule::ByteStringEscape => &BODY_BYTE_STRING_ESCAPE,
+            Rule::CharacterByte => &BODY_CHARACTER_BYTE,
+            Rule::StringByte => &BODY_STRING_BYTE,
             Rule::Number => &BODY_NUMBER,
             Rule::HexLiteral => &BODY_HEX_LITERAL,
             Rule::BinaryLiteral => &BODY_BINARY_LITERAL,
@@ -808,6 +933,8 @@ impl Rule {
             Rule::TypeU16 => Some("u16"),
             Rule::TypeI32 => Some("i32"),
             Rule::TypeU32 => Some("u32"),
+            Rule::TypeI64 => Some("i64"),
+            Rule::TypeU64 => Some("u64"),
             Rule::LeftBrace => Some("{"),
             Rule::RightBrace => Some("}"),
             Rule::Dot => Some("."),
@@ -830,6 +957,8 @@ impl Rule {
             Rule::WakeZero => Some("wakez"),
             Rule::InputExchange => Some("in_exch"),
             Rule::OutputCommit => Some("out_commit"),
+            Rule::NamespaceSeparator => Some("::"),
+            Rule::Arrow => Some("=>"),
             Rule::Assign => Some("="),
             Rule::Colon => Some(":"),
             Rule::LogicalOr => Some("||"),
@@ -870,17 +999,23 @@ static BODY_PROGRAM: Node = Node::Seq(&[Node::Ref(Rule::ModuleHeader), Node::Ref
 static BODY_MODULE_HEADER: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::EditionDeclaration)), Node::Rep(&Node::Ref(Rule::ImportDeclaration)), Node::Rep(&Node::Ref(Rule::Declaration))]);
 static BODY_EDITION_DECLARATION: Node = Node::Seq(&[Node::Term("edition"), Node::Ref(Rule::StringLiteral)]);
 static BODY_IMPORT_DECLARATION: Node = Node::Seq(&[Node::Term("import"), Node::Ref(Rule::StringLiteral)]);
-static BODY_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ConstDeclaration), Node::Ref(Rule::StructDefinition), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::VariableDeclaration)]);
+static BODY_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ConstDeclaration), Node::Ref(Rule::EnumDefinition), Node::Ref(Rule::StructDefinition), Node::Ref(Rule::EnumDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::VariableDeclaration)]);
 static BODY_CONST_DECLARATION: Node = Node::Seq(&[Node::Term("const"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
-static BODY_CONST_WORD: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::Identifier)]);
+static BODY_CONST_WORD: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::Identifier)]);
+static BODY_ENUM_DEFINITION: Node = Node::Seq(&[Node::Term("enum"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::EnumVariant), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::EnumVariant)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
+static BODY_ENUM_VARIANT: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Opt(&Node::Alt(&[Node::Ref(Rule::TupleVariant), Node::Ref(Rule::RecordVariant)]))]);
+static BODY_TUPLE_VARIANT: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::ScalarType), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ScalarType)])), Node::Ref(Rule::RightParenthesis)]);
+static BODY_RECORD_VARIANT: Node = Node::Seq(&[Node::Ref(Rule::LeftBrace), Node::Ref(Rule::VariantField), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::VariantField)])), Node::Ref(Rule::RightBrace)]);
+static BODY_VARIANT_FIELD: Node = Node::Seq(&[Node::Ref(Rule::ScalarType), Node::Ref(Rule::Identifier)]);
+static BODY_ENUM_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Term("enum"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Identifier)]);
 static BODY_STRUCT_DEFINITION: Node = Node::Seq(&[Node::Term("struct"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBrace), Node::Ref(Rule::FieldList), Node::Ref(Rule::RightBrace)]);
 static BODY_FIELD_LIST: Node = Node::Seq(&[Node::Ref(Rule::FieldDeclaration), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::FieldDeclaration)]))]);
-static BODY_FIELD_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::VariableDeclaration)]);
+static BODY_FIELD_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::EnumDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::VariableDeclaration)]);
 static BODY_STRUCT_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Term("struct"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Identifier)]);
 static BODY_ARRAY_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Term("array"), Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::ConstWord), Node::Ref(Rule::RightBracket)]);
 static BODY_VARIABLE_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier)]);
 static BODY_SECRET_QUALIFIER: Node = Node::Term("secret");
-static BODY_SCALAR_TYPE: Node = Node::Alt(&[Node::Ref(Rule::TypeBool), Node::Ref(Rule::TypeI8), Node::Ref(Rule::TypeU8), Node::Ref(Rule::TypeI16), Node::Ref(Rule::TypeU16), Node::Ref(Rule::TypeI32), Node::Ref(Rule::TypeU32)]);
+static BODY_SCALAR_TYPE: Node = Node::Alt(&[Node::Ref(Rule::TypeBool), Node::Ref(Rule::TypeI8), Node::Ref(Rule::TypeU8), Node::Ref(Rule::TypeI16), Node::Ref(Rule::TypeU16), Node::Ref(Rule::TypeI32), Node::Ref(Rule::TypeU32), Node::Ref(Rule::TypeI64), Node::Ref(Rule::TypeU64)]);
 static BODY_TYPE_BOOL: Node = Node::Term("bool");
 static BODY_TYPE_I8: Node = Node::Term("i8");
 static BODY_TYPE_U8: Node = Node::Term("u8");
@@ -888,6 +1023,8 @@ static BODY_TYPE_I16: Node = Node::Term("i16");
 static BODY_TYPE_U16: Node = Node::Term("u16");
 static BODY_TYPE_I32: Node = Node::Term("i32");
 static BODY_TYPE_U32: Node = Node::Term("u32");
+static BODY_TYPE_I64: Node = Node::Term("i64");
+static BODY_TYPE_U64: Node = Node::Term("u64");
 static BODY_LEFT_BRACE: Node = Node::Term("{");
 static BODY_RIGHT_BRACE: Node = Node::Term("}");
 static BODY_DOT: Node = Node::Term(".");
@@ -897,7 +1034,7 @@ static BODY_ATTRIBUTE_ARGS: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Budge
 static BODY_BUDGET_LIMIT: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::LessEqual), Node::Ref(Rule::ConstWord)]);
 static BODY_HASH: Node = Node::Term("#");
 static BODY_PARAMETER_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Parameter), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Parameter)])), Node::Ref(Rule::RightParenthesis)]);
-static BODY_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::VariableDeclaration)]);
+static BODY_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::EnumDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::VariableDeclaration)]);
 static BODY_COMMA: Node = Node::Term(",");
 static BODY_CONTRACT_CLAUSE: Node = Node::Alt(&[Node::Ref(Rule::RequiresClause), Node::Ref(Rule::EnsuresClause)]);
 static BODY_REQUIRES_CLAUSE: Node = Node::Seq(&[Node::Term("requires"), Node::Ref(Rule::ContractCondition)]);
@@ -906,7 +1043,7 @@ static BODY_CONTRACT_CONDITION: Node = Node::Alt(&[Node::Ref(Rule::Update), Node
 static BODY_CONTRACT_ASSIGNMENT: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_STATEMENTS: Node = Node::Seq(&[Node::Ref(Rule::Statement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Semicolon), Node::Ref(Rule::Statement)]))]);
 static BODY_SEMICOLON: Node = Node::Term(";");
-static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::InExchStatement), Node::Ref(Rule::OutCommitStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement), Node::Ref(Rule::WithStatement), Node::Ref(Rule::LetStatement)]);
+static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::InExchStatement), Node::Ref(Rule::OutCommitStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::MatchStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement), Node::Ref(Rule::WithStatement), Node::Ref(Rule::LetStatement)]);
 static BODY_SKIP_STATEMENT: Node = Node::Term("skip");
 static BODY_PLACE: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier)]))]);
 static BODY_UPDATE: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::UpdateOperator), Node::Ref(Rule::Expression)]);
@@ -943,6 +1080,14 @@ static BODY_OUT_COMMIT_STATEMENT: Node = Node::Seq(&[Node::Ref(Rule::OutputCommi
 static BODY_OUTPUT_COMMIT: Node = Node::Term("out_commit");
 static BODY_ASSERT_STATEMENT: Node = Node::Seq(&[Node::Term("assert"), Node::Ref(Rule::Expression)]);
 static BODY_IF_STATEMENT: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Term("then"), Node::Ref(Rule::Statements), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Ref(Rule::Statements)])), Node::Term("fi"), Node::Opt(&Node::Ref(Rule::Expression))]);
+static BODY_MATCH_STATEMENT: Node = Node::Seq(&[Node::Term("match"), Node::Ref(Rule::Place), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::MatchArm), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::MatchArm)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
+static BODY_MATCH_ARM: Node = Node::Seq(&[Node::Ref(Rule::MatchPattern), Node::Ref(Rule::Arrow), Node::Ref(Rule::LeftBrace), Node::Ref(Rule::Statements), Node::Ref(Rule::RightBrace)]);
+static BODY_MATCH_PATTERN: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::VariantTag), Node::Opt(&Node::Alt(&[Node::Ref(Rule::TuplePattern), Node::Ref(Rule::RecordPattern)]))]), Node::Ref(Rule::Identifier)]);
+static BODY_TUPLE_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Identifier)])), Node::Ref(Rule::RightParenthesis)]);
+static BODY_RECORD_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::LeftBrace), Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Identifier)])), Node::Ref(Rule::RightBrace)]);
+static BODY_VARIANT_TAG: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::NamespaceSeparator), Node::Ref(Rule::Identifier)]);
+static BODY_NAMESPACE_SEPARATOR: Node = Node::Term("::");
+static BODY_ARROW: Node = Node::Term("=>");
 static BODY_CALL_STATEMENT: Node = Node::Seq(&[Node::Term("call"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
 static BODY_UNCALL_STATEMENT: Node = Node::Seq(&[Node::Term("uncall"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
 static BODY_ARGUMENT_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Place), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Place)])), Node::Ref(Rule::RightParenthesis)]);
@@ -954,7 +1099,7 @@ static BODY_LOCAL_STATEMENT: Node = Node::Seq(&[Node::Term("local"), Node::Opt(&
 static BODY_ASSIGN: Node = Node::Term("=");
 static BODY_FOR_STATEMENT: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstWord), Node::Term("to"), Node::Ref(Rule::ConstWord), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("rof")]);
 static BODY_WITH_STATEMENT: Node = Node::Seq(&[Node::Term("with"), Node::Ref(Rule::Statements), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("end")]);
-static BODY_LET_STATEMENT: Node = Node::Seq(&[Node::Term("let"), Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ScalarType)])), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
+static BODY_LET_STATEMENT: Node = Node::Seq(&[Node::Term("let"), Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ScalarType), Node::Ref(Rule::Identifier)]), Node::Seq(&[Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ScalarType)]))])]), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_COLON: Node = Node::Term(":");
 static BODY_EXPRESSION: Node = Node::Seq(&[Node::Ref(Rule::Conjunction), Node::Rep(&Node::Seq(&[Node::Ref(Rule::LogicalOr), Node::Ref(Rule::Conjunction)]))]);
 static BODY_LOGICAL_OR: Node = Node::Term("||");
@@ -998,11 +1143,13 @@ static BODY_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::PrefixOperator
 static BODY_PREFIX_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Not), Node::Ref(Rule::Complement), Node::Ref(Rule::Minus)]);
 static BODY_NOT: Node = Node::Term("!");
 static BODY_COMPLEMENT: Node = Node::Term("~");
-static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::OldValue), Node::Ref(Rule::DeclassifyValue), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::ArrayRead), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
+static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::ByteLiteralRead), Node::Ref(Rule::ByteLength), Node::Ref(Rule::ByteStringLiteral), Node::Ref(Rule::VariantTag), Node::Ref(Rule::OldValue), Node::Ref(Rule::DeclassifyValue), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::ArrayRead), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
 static BODY_OLD_VALUE: Node = Node::Seq(&[Node::Term("old"), Node::Ref(Rule::LeftParenthesis), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::RightParenthesis)]);
 static BODY_DECLASSIFY_VALUE: Node = Node::Seq(&[Node::Term("declassify"), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
 static BODY_MEMORY_READ: Node = Node::Ref(Rule::MemoryWord);
 static BODY_ARRAY_READ: Node = Node::Ref(Rule::ArrayElement);
+static BODY_BYTE_LITERAL_READ: Node = Node::Seq(&[Node::Ref(Rule::ByteStringLiteral), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]);
+static BODY_BYTE_LENGTH: Node = Node::Seq(&[Node::Term("len"), Node::Ref(Rule::LeftParenthesis), Node::Alt(&[Node::Ref(Rule::ByteStringLiteral), Node::Ref(Rule::Identifier)]), Node::Ref(Rule::RightParenthesis)]);
 static BODY_LEFT_PARENTHESIS: Node = Node::Term("(");
 static BODY_RIGHT_PARENTHESIS: Node = Node::Term(")");
 static BODY_LAYOUT: Node = Node::Rep(&Node::Alt(&[Node::Ref(Rule::WhiteSpace), Node::Ref(Rule::Comment)]));
@@ -1012,6 +1159,13 @@ static BODY_IDENTIFIER: Node = Node::Except(&Node::Ref(Rule::Name), &Node::Speci
 static BODY_NAME: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Letter), Node::Term("_")]), Node::Rep(&Node::Alt(&[Node::Ref(Rule::Letter), Node::Ref(Rule::Digit), Node::Term("_")]))]);
 static BODY_STRING_LITERAL: Node = Node::Seq(&[Node::Term("\""), Node::Rep(&Node::Ref(Rule::StringChar)), Node::Term("\"")]);
 static BODY_STRING_CHAR: Node = Node::Except(&Node::Special(Special::AnyExceptLineEnd), &Node::Term("\""));
+static BODY_CHARACTER_LITERAL: Node = Node::Seq(&[Node::Term("'"), Node::Alt(&[Node::Ref(Rule::CharacterEscape), Node::Ref(Rule::CharacterByte)]), Node::Term("'")]);
+static BODY_BYTE_STRING_LITERAL: Node = Node::Seq(&[Node::Term("b\""), Node::Rep(&Node::Alt(&[Node::Ref(Rule::ByteStringEscape), Node::Ref(Rule::StringByte)])), Node::Term("\"")]);
+static BODY_LITERAL_ESCAPE: Node = Node::Alt(&[Node::Term("n"), Node::Term("r"), Node::Term("t"), Node::Term("0"), Node::Term("\\"), Node::Seq(&[Node::Term("x"), Node::Ref(Rule::HexDigit), Node::Ref(Rule::HexDigit)])]);
+static BODY_CHARACTER_ESCAPE: Node = Node::Seq(&[Node::Term("\\"), Node::Alt(&[Node::Ref(Rule::LiteralEscape), Node::Term("'")])]);
+static BODY_BYTE_STRING_ESCAPE: Node = Node::Seq(&[Node::Term("\\"), Node::Alt(&[Node::Ref(Rule::LiteralEscape), Node::Term("\"")])]);
+static BODY_CHARACTER_BYTE: Node = Node::Except(&Node::Special(Special::AnyExceptLineEnd), &Node::Alt(&[Node::Term("'"), Node::Term("\\")]));
+static BODY_STRING_BYTE: Node = Node::Except(&Node::Special(Special::AnyExceptLineEnd), &Node::Alt(&[Node::Term("\""), Node::Term("\\")]));
 static BODY_NUMBER: Node = Node::Alt(&[Node::Ref(Rule::HexLiteral), Node::Ref(Rule::BinaryLiteral), Node::Ref(Rule::DecimalLiteral)]);
 static BODY_HEX_LITERAL: Node = Node::Seq(&[Node::Term("0"), Node::Alt(&[Node::Term("x"), Node::Term("X")]), Node::Ref(Rule::HexDigit), Node::Rep(&Node::Seq(&[Node::Opt(&Node::Term("_")), Node::Ref(Rule::HexDigit)]))]);
 static BODY_BINARY_LITERAL: Node = Node::Seq(&[Node::Term("0"), Node::Alt(&[Node::Term("b"), Node::Term("B")]), Node::Ref(Rule::BinaryDigit), Node::Rep(&Node::Seq(&[Node::Opt(&Node::Term("_")), Node::Ref(Rule::BinaryDigit)]))]);
@@ -1022,7 +1176,7 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 93] = [
+pub static TERMINALS: [&str; 100] = [
     "declassify",
     "out_commit",
     "decreases",
@@ -1041,6 +1195,7 @@ pub static TERMINALS: [&str; 93] = [
     "array",
     "const",
     "local",
+    "match",
     "parkz",
     "rotl=",
     "rotr=",
@@ -1050,6 +1205,7 @@ pub static TERMINALS: [&str; 93] = [
     "burn",
     "call",
     "else",
+    "enum",
     "from",
     "loop",
     "park",
@@ -1065,21 +1221,26 @@ pub static TERMINALS: [&str; 93] = [
     "for",
     "i16",
     "i32",
+    "i64",
+    "len",
     "let",
     "old",
     "rof",
     "u16",
     "u32",
+    "u64",
     "!=",
     "%$",
     "&&",
     "+=",
     "-=",
     "/$",
+    "::",
     "<$",
     "<<",
     "<=",
     "==",
+    "=>",
     ">$",
     ">=",
     ">>",
@@ -1175,6 +1336,9 @@ pub const SIGNED_DIVIDE: &str = "/$";
 /// The terminal `:`.
 pub const COLON: &str = ":";
 
+/// The terminal `::`.
+pub const NAMESPACE_SEPARATOR: &str = "::";
+
 /// The terminal `;`.
 pub const SEMICOLON: &str = ";";
 
@@ -1201,6 +1365,9 @@ pub const ASSIGN: &str = "=";
 
 /// The terminal `==`.
 pub const EQUAL: &str = "==";
+
+/// The terminal `=>`.
+pub const ARROW: &str = "=>";
 
 /// The terminal `>`.
 pub const GREATER: &str = ">";
@@ -1274,6 +1441,9 @@ pub const KW_END: &str = "end";
 /// The terminal `ensures`.
 pub const KW_ENSURES: &str = "ensures";
 
+/// The terminal `enum`.
+pub const KW_ENUM: &str = "enum";
+
 /// The terminal `fi`.
 pub const KW_FI: &str = "fi";
 
@@ -1288,6 +1458,9 @@ pub const TYPE_I16: &str = "i16";
 
 /// The terminal `i32`.
 pub const TYPE_I32: &str = "i32";
+
+/// The terminal `i64`.
+pub const TYPE_I64: &str = "i64";
 
 /// The terminal `i8`.
 pub const TYPE_I8: &str = "i8";
@@ -1304,6 +1477,9 @@ pub const INPUT_EXCHANGE: &str = "in_exch";
 /// The terminal `invariant`.
 pub const KW_INVARIANT: &str = "invariant";
 
+/// The terminal `len`.
+pub const KW_LEN: &str = "len";
+
 /// The terminal `let`.
 pub const KW_LET: &str = "let";
 
@@ -1315,6 +1491,9 @@ pub const KW_LOOP: &str = "loop";
 
 /// The terminal `m`.
 pub const MEMORY: &str = "m";
+
+/// The terminal `match`.
+pub const KW_MATCH: &str = "match";
 
 /// The terminal `old`.
 pub const KW_OLD: &str = "old";
@@ -1363,6 +1542,9 @@ pub const TYPE_U16: &str = "u16";
 
 /// The terminal `u32`.
 pub const TYPE_U32: &str = "u32";
+
+/// The terminal `u64`.
+pub const TYPE_U64: &str = "u64";
 
 /// The terminal `u8`.
 pub const TYPE_U8: &str = "u8";

@@ -55,8 +55,13 @@ impl Stream for Tokens<'_> {
     fn class(&self, i: usize, r: Rule) -> Option<bool> {
         let want = |k: &Kind| match r {
             Rule::Identifier => Some(matches!(k, Kind::Identifier | Kind::Error)),
-            Rule::Number => Some(matches!(k, Kind::Number(_) | Kind::Error)),
+            Rule::Number => Some(matches!(
+                k,
+                Kind::Number(_) | Kind::WideNumber(_) | Kind::Error
+            )),
             Rule::StringLiteral => Some(matches!(k, Kind::String | Kind::Error)),
+            Rule::CharacterLiteral => Some(matches!(k, Kind::Character(_) | Kind::Error)),
+            Rule::ByteStringLiteral => Some(matches!(k, Kind::ByteString | Kind::Error)),
             _ => None,
         };
         match self.toks.get(i) {

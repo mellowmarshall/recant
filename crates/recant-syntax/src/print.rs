@@ -34,27 +34,40 @@ pub fn print(p: &Program) -> String {
 }
 
 fn printable_slots(p: &Program, text: String) -> String {
-    let private = p
-        .vars
-        .iter()
-        .filter(|name| name.text.starts_with("$branch"));
+    let private = p.vars.iter().filter(|name| name.text.starts_with('$'));
     if private.clone().next().is_none() {
         return text;
     }
-    let taken: HashSet<&str> = p
+    let mut taken: HashSet<String> = p
         .vars
         .iter()
-        .map(|v| v.text.as_str())
-        .chain(p.procs.iter().map(|proc| proc.name.text.as_str()))
+        .map(|v| v.text.clone())
+        .chain(p.procs.iter().map(|proc| proc.name.text.clone()))
         .collect();
     let mut aliases = HashMap::new();
-    let mut next = 0;
+    let mut next_branch = 0;
+    let mut next_temp = 0;
     for slot in private {
-        let name = loop {
-            let candidate = format!("_branch_token{next}");
-            next += 1;
-            if !taken.contains(candidate.as_str()) {
-                break candidate;
+        let name = if slot.text.starts_with("$branch") {
+            loop {
+                let candidate = format!("_branch_token{next_branch}");
+                next_branch += 1;
+                if taken.insert(candidate.clone()) {
+                    break candidate;
+                }
+            }
+        } else {
+            let base = format!("_{}", &slot.text[1..]);
+            if taken.insert(base.clone()) {
+                base
+            } else {
+                loop {
+                    let candidate = format!("{base}_{next_temp}");
+                    next_temp += 1;
+                    if taken.insert(candidate.clone()) {
+                        break candidate;
+                    }
+                }
             }
         };
         aliases.insert(slot.text.as_str(), name);

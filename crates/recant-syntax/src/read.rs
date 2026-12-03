@@ -11,10 +11,10 @@
 //! statement reading lives in [`crate::read_stmt`].
 
 use crate::arrays::ArrayLayout;
-use crate::ast::{BinOp, Expr, ExprKind, Name, Program, ShiftOp, Spelled};
+use crate::ast::{Name, Program};
+use crate::const_expr::ConstValue;
 use crate::contracts::Found;
 use crate::contracts_template::{self, Expanded};
-use crate::derived_ops::{self, Derived};
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
@@ -22,13 +22,8 @@ use crate::lexer::{Kind, Token};
 use crate::params::{self, RawProc};
 use crate::parse::FileContext;
 use crate::scoped::Locals;
-use crate::secret::Taint;
-use crate::signed::{self, At};
 use crate::span::Span;
 use crate::structs::{ConstWord, StructLayout};
-use crate::typecheck;
-use crate::typecheck_cmp;
-use crate::types::ExprType;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
@@ -56,29 +51,11 @@ pub(crate) struct Reader<'a> {
     pub(crate) contracts: RefCell<Found>,
 }
 
-/// An operator node of an expression production.
-enum Operator {
-    Bin(BinOp),
-    Derived(Derived),
-    Not,
-    Complement,
-}
-
-/// The deepest production of a chain of one-child nodes.
 pub(crate) fn leaf(n: &Cst) -> &Cst {
     match n.kids.as_slice() {
         [only] => leaf(only),
         _ => n,
     }
-}
-
-fn operator(n: &Cst) -> Option<Operator> {
-    let r = leaf(n).rule;
-    BinOp::from_rule(r)
-        .map(Operator::Bin)
-        .or(Derived::from_rule(r).map(Operator::Derived))
-        .or((r == Rule::Not).then_some(Operator::Not))
-        .or((r == Rule::Complement).then_some(Operator::Complement))
 }
 
 pub(crate) fn kids(n: &Cst, r: Rule) -> Vec<&Cst> {
@@ -126,17 +103,31 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(crate) fn number(&self, n: &Cst) -> Result<u32, Diagnostic> {
+    pub(crate) fn number_value(&self, n: &Cst) -> Result<ConstValue, Diagnostic> {
         match self.toks.get(n.start).map(|t| t.kind) {
-            Some(Kind::Number(v)) if n.rule == Rule::Number => Ok(v),
+            Some(Kind::Number(v)) => Ok(ConstValue::Word(v)),
+            Some(Kind::WideNumber(v)) => Ok(ConstValue::Wide(v)),
+            Some(Kind::Character(v)) => Ok(ConstValue::Word(u32::from(v))),
             _ => Err(self.odd(n)),
         }
+    }
+
+    pub(crate) fn number(&self, n: &Cst) -> Result<u32, Diagnostic> {
+        self.number_value(n)?.word().ok_or_else(|| {
+            Diagnostic::new(
+                Code::TypeMismatch,
+                self.span(n),
+                "expected a literal below 2^32",
+            )
+        })
     }
 
     pub(crate) fn const_word(&self, n: &Cst) -> Result<ConstWord, Diagnostic> {
         let n = leaf(n);
         match n.rule {
-            Rule::Number => Ok(ConstWord::Lit(self.number(n)?, self.span(n))),
+            Rule::Number | Rule::CharacterLiteral => {
+                Ok(ConstWord::Lit(self.number(n)?, self.span(n)))
+            }
             Rule::Identifier => Ok(ConstWord::Ident(self.name(n)?)),
             _ => Err(self.odd(n)),
         }
@@ -241,6 +232,8 @@ impl<'a> Reader<'a> {
         let (procs, origins, loops) = expanded.unwrap_or_default();
         let mut found = self.contracts.borrow_mut();
         (found.origins, found.loops) = (origins, loops);
+        found.arrays = contracts_template::regions(&layout);
+        found.enum_tags = crate::enums::tag_indices(&struct_layout, &vars);
         drop(found);
         if let Some(raw) = raw {
             let x = Expanded {
@@ -251,165 +244,8 @@ impl<'a> Reader<'a> {
                 structs: &struct_layout,
             };
             let mut found = self.contracts.borrow_mut();
-            found.arrays = contracts_template::regions(&layout);
             contracts_template::build(&mut found.list, &x);
         }
         Ok(Program { vars, procs, span })
-    }
-
-    /// An expression production, its static type, and the first secret word
-    /// it reads outside a `declassify` (Law L8, [`crate::secret`]).
-    pub(crate) fn expr_typed(&self, n: &Cst) -> Result<(Expr, ExprType, Taint), Diagnostic> {
-        self.expr_depth(n).map(|(e, ty, _, taint)| (e, ty, taint))
-    }
-
-    /// The expression of `n`, its inferred [`ExprType`], the depth of its
-    /// tree and its taint. A chain of left-grouped operators nests one level
-    /// per operator, so a long flat chain is refused here at [`MAX_DEPTH`], as
-    /// the engine refuses deep nesting: every pass walks expressions
-    /// recursively. Any operator over a secret operand is secret;
-    /// `declassify(e)` is `e`, public.
-    fn expr_depth(&self, n: &Cst) -> Result<(Expr, ExprType, usize, Taint), Diagnostic> {
-        let span = self.span(n);
-        let at = |kind| Expr { kind, span };
-        match n.rule {
-            Rule::Number => {
-                let v = self.number(n)?;
-                return Ok((at(ExprKind::Lit(v)), ExprType::Literal(v), 1, None));
-            }
-            Rule::Place => {
-                let (e, ty) = self.read_place(n)?;
-                let taint = self.place_taint(n, &e)?;
-                return Ok((e, ty, 1, taint));
-            }
-            Rule::ArrayRead => return Ok((at(ExprKind::Lit(0)), ExprType::Error, 1, None)),
-            Rule::DeclassifyValue => {
-                let [inner] = kids(n, Rule::Expression)[..] else {
-                    return Err(self.odd(n));
-                };
-                let (mut e, ty, d, _) = self.expr_depth(inner)?;
-                e.span = span;
-                return Ok((e, ty, d + 1, None));
-            }
-            _ => {}
-        }
-        let parts: Vec<&Cst> = n
-            .kids
-            .iter()
-            .filter(|k| operator(k).is_some() || k.rule.terminal().is_none())
-            .collect();
-        let Some((first, rest)) = parts.split_first() else {
-            return Err(self.odd(n));
-        };
-        match (operator(first), rest) {
-            (Some(Operator::Not), [a]) => {
-                let (a, ty, d, t) = self.expr_depth(a)?;
-                let out_ty = typecheck::check_not(ty, span, &mut self.locals.borrow_mut().errors);
-                return Ok((at(ExprKind::Not(Box::new(a))), out_ty, d + 1, t));
-            }
-            // -a: 0 - a (crate::derived_ops); an operand never starts a
-            // binary production, so a `-` first is the prefix
-            (Some(Operator::Bin(BinOp::Sub)), [a]) => {
-                let (a, ty, d, t) = self.expr_depth(a)?;
-                let out_ty =
-                    typecheck::check_negate(ty, span, &mut self.locals.borrow_mut().errors);
-                let at = At {
-                    op: span,
-                    whole: span,
-                };
-                return Ok((derived_ops::negate(a, at), out_ty, d + 1, t));
-            }
-            // ~a: a ^ 0xFFFFFFFF, the literal at the `~`
-            (Some(Operator::Complement), [a]) => {
-                let (a, ty, d, t) = self.expr_depth(a)?;
-                let out_ty =
-                    typecheck::check_complement(ty, span, &mut self.locals.borrow_mut().errors);
-                let ones = Expr {
-                    kind: ExprKind::Lit(u32::MAX),
-                    span: self.span(first),
-                };
-                let kind = ExprKind::Bin(BinOp::Xor, Box::new(a), Box::new(ones));
-                return Ok((at(kind), out_ty, d + 1, t));
-            }
-            _ => {}
-        }
-        let (mut acc, mut acc_ty, mut depth, mut taint) = self.expr_depth(first)?;
-        if rest.is_empty() {
-            // one operand: the expression of `n` itself, with the
-            // parentheses `n` writes around it
-            acc.span = span;
-            return Ok((acc, acc_ty, depth, taint));
-        }
-        for pair in rest.chunks(2) {
-            let [op, rhs] = pair else {
-                return Err(self.odd(n));
-            };
-            let span = acc.span.to(self.span(rhs));
-            let kind = match operator(op) {
-                Some(Operator::Bin(b)) => {
-                    let (r, r_ty, d, t) = self.expr_depth(rhs)?;
-                    depth = depth.max(d);
-                    taint = taint.or(t);
-                    let mut locals = self.locals.borrow_mut();
-                    if b.is_partial() {
-                        locals.secret_control(&taint, "the validity check of this division");
-                    }
-                    acc_ty = typecheck::check_bin(b, acc_ty, r_ty, span, &mut locals.errors);
-                    match (b, r_ty) {
-                        (BinOp::Shl | BinOp::Shr, ExprType::Literal(k)) => {
-                            let op = if b == BinOp::Shl {
-                                ShiftOp::Left
-                            } else {
-                                ShiftOp::Right
-                            };
-                            ExprKind::Shift(op, Box::new(acc), k)
-                        }
-                        (BinOp::Sar, ExprType::Literal(k)) => {
-                            depth = depth.saturating_add(2);
-                            signed::shift_right(
-                                acc,
-                                k,
-                                At {
-                                    op: self.span(op),
-                                    whole: span,
-                                },
-                            )
-                            .kind
-                        }
-                        _ => ExprKind::Bin(b, Box::new(acc), Box::new(r)),
-                    }
-                }
-                // a derived form: its core operators (crate::derived_ops)
-                Some(Operator::Derived(d)) => {
-                    let at = At {
-                        op: self.span(op),
-                        whole: span,
-                    };
-                    depth += d.depth() - 1;
-                    match d {
-                        Derived::Binary(b) => {
-                            let (r, r_ty, rd, t) = self.expr_depth(rhs)?;
-                            depth = depth.max(rd + d.depth() - 1);
-                            taint = taint.or(t);
-                            acc_ty = typecheck_cmp::check_derived_bin(
-                                b,
-                                acc_ty,
-                                r_ty,
-                                span,
-                                &mut self.locals.borrow_mut().errors,
-                            );
-                            b.apply(acc, r, at).kind
-                        }
-                    }
-                }
-                _ => return Err(self.odd(op)),
-            };
-            acc = Expr { kind, span };
-            depth += 1;
-            if depth > MAX_DEPTH {
-                return Err(too_deep(self.span(op), false));
-            }
-        }
-        Ok((acc, acc_ty, depth, taint))
     }
 }

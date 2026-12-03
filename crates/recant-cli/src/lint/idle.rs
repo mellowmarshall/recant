@@ -73,7 +73,7 @@ pub(super) fn find(checked: &Checked, price: &Price) -> Vec<Finding> {
             }
             let span = Span::new(start, end);
             let var = &checked.mir.vars[idle.slot];
-            if var.starts_with("$branch") || !seen.insert((span, var, idle.steps)) {
+            if var.starts_with('$') || !seen.insert((span, var, idle.steps)) {
                 continue;
             }
             let saving = WORD_BITS as f64

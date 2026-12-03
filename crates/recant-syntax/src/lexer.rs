@@ -10,7 +10,7 @@
 
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{self, Special, Stream};
-use crate::grammar::{KW_EDITION, Rule, TERMINALS};
+use crate::grammar::{KW_EDITION, KW_LEN, Rule, TERMINALS};
 use crate::span::Span;
 
 /// What a token is.
@@ -22,6 +22,12 @@ pub enum Kind {
     Identifier,
     /// A `number`, with its value.
     Number(u32),
+    #[doc = "An integer magnitude above u32::MAX."]
+    WideNumber(u64),
+    #[doc = "A single byte written as a character literal."]
+    Character(u8),
+    #[doc = "An ASCII byte string with optional escapes."]
+    ByteString,
     /// A `string literal` (double-quoted text).
     String,
     /// Text with a lexical error. The parser reads it as a token of any
@@ -46,8 +52,12 @@ impl Token {
     pub fn matches_terminal(&self, text: &str) -> bool {
         self.text == text
             && (self.kind == Kind::Terminal
-                || (self.kind == Kind::Identifier && text == KW_EDITION))
+                || (self.kind == Kind::Identifier && is_contextual(text)))
     }
+}
+
+fn is_contextual(text: &str) -> bool {
+    matches!(text, KW_EDITION | KW_LEN)
 }
 
 struct Chars<'a>(&'a [char]);
@@ -84,7 +94,7 @@ impl Stream for Chars<'_> {
 
     fn is_keyword(&self, i: usize, j: usize) -> bool {
         let text: String = self.0[i..j].iter().collect();
-        text != KW_EDITION && TERMINALS.contains(&text.as_str())
+        !is_contextual(&text) && TERMINALS.contains(&text.as_str())
     }
 }
 
@@ -98,9 +108,9 @@ fn radix(n: &engine::Cst) -> u32 {
 }
 
 /// The value of the text of a `number` of `radix`, or `None` past
-/// 2^32 - 1: its digits after the prefix (`0x`, `0b`), without the digit
+/// 2^64 - 1: its digits after the prefix (`0x`, `0b`), without the digit
 /// separators `_`.
-fn value(text: &str, radix: u32) -> Option<u32> {
+fn value(text: &str, radix: u32) -> Option<u64> {
     let digits = match radix {
         10 => text,
         _ => text.get(2..)?,
@@ -108,8 +118,9 @@ fn value(text: &str, radix: u32) -> Option<u32> {
     digits
         .chars()
         .filter(|&c| c != '_')
-        .try_fold(0u32, |acc, c| {
-            acc.checked_mul(radix)?.checked_add(c.to_digit(radix)?)
+        .try_fold(0u64, |acc, c| {
+            acc.checked_mul(u64::from(radix))?
+                .checked_add(u64::from(c.to_digit(radix)?))
         })
 }
 
@@ -162,6 +173,29 @@ impl Lexer<'_> {
     /// the end.
     fn next(&self, i: usize) -> Next {
         let chars = self.chars;
+        if let Some((end, byte_string)) = crate::literals::quoted_extent(chars, i) {
+            let rule = if byte_string {
+                Rule::ByteStringLiteral
+            } else {
+                Rule::CharacterLiteral
+            };
+            let text: String = chars[i..end].iter().collect();
+            if engine::run(&self.input, rule, i).is_ok_and(|c| c.end == end)
+                && let Some(bytes) = crate::literals::decode(&text, byte_string)
+            {
+                let kind = if byte_string {
+                    Kind::ByteString
+                } else {
+                    Kind::Character(bytes[0])
+                };
+                return Next::Token(kind, end);
+            }
+            return Next::Bad(
+                Code::Syntax,
+                end,
+                "invalid character or byte-string literal".into(),
+            );
+        }
         // the longest terminal (whatever the order of TERMINALS)
         let input = &self.input;
         let term = TERMINALS
@@ -198,17 +232,18 @@ impl Lexer<'_> {
                 return Next::Bad(Code::BadLiteral, tail, msg);
             }
             return match value(&text, radix) {
-                Some(v) => Next::Token(Kind::Number(v), end),
+                Some(v) => Next::Token(
+                    u32::try_from(v).map_or(Kind::WideNumber(v), Kind::Number),
+                    end,
+                ),
                 None => Next::Bad(
                     Code::BadLiteral,
                     end,
-                    format!(
-                        "bad literal `{text}`: a word is 32 bits, so a number must be below 2^32"
-                    ),
+                    format!("bad literal `{text}`: a number must be below 2^64"),
                 ),
             };
         }
-        let kind = match end == ident && (end > term || text == KW_EDITION) {
+        let kind = match end == ident && (end > term || is_contextual(&text)) {
             true => Kind::Identifier,
             false => Kind::Terminal,
         };

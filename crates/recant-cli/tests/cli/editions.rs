@@ -31,7 +31,7 @@ fn laws_lists_l12_as_enforced_and_has_no_planned_laws() {
     let output = recant(&["laws"]);
     assert_eq!((output.code, output.err.as_str()), (Exit::Ok, ""));
     assert!(output.out.contains("L12  enforced  Edition stability\n"));
-    for (status, count) in [("enforced", 6), ("partial", 6), ("planned", 0)] {
+    for (status, count) in [("enforced", 7), ("partial", 5), ("planned", 0)] {
         let rows = output
             .out
             .lines()

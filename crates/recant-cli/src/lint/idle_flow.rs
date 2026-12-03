@@ -109,11 +109,14 @@ impl<'a> BlockFlow<'a> {
                     FlagOp::Park { z } => Some(*z),
                     _ => None,
                 });
-                if matches!(
-                    op,
-                    FlagOp::Burn | FlagOp::Park { z: true } | FlagOp::Wake { z: true }
-                ) {
-                    word.value = Some(0);
+                match op {
+                    FlagOp::Burn | FlagOp::Park { z: true } | FlagOp::Wake { z: true } => {
+                        word.value = Some(0);
+                    }
+                    FlagOp::InExch | FlagOp::UnInExch => {
+                        word.value = None;
+                    }
+                    _ => {}
                 }
                 self.slots.insert(*dst, s);
             }

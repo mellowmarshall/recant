@@ -84,3 +84,53 @@ fn io_horizons_skip_optimization_and_refuse_smt_proofs() {
         "{error}"
     );
 }
+
+#[test]
+fn lint_does_not_suggest_parkz_after_in_exch() {
+    let mut source = String::from("a\nprocedure main\n local t = 0 do\n  in_exch t;\n");
+    for _ in 0..80 {
+        source.push_str("  a += 1;\n");
+    }
+    source.push_str("  out_commit t;\n  burn t\n delocal t = 0\n");
+    let file = Temp::with("lint-io.rc", &source);
+    let result = recant(&["lint", file.path().to_str().unwrap()]);
+    assert!(
+        !result.out.contains("parkz") && !result.out.contains("wakez"),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn fuzz_handles_out_commit_and_agrees_on_in_exch_stops() {
+    let out_file = Temp::with(
+        "fuzz-out.rc",
+        "x\nprocedure main\n x += 2;\n out_commit x\n",
+    );
+    let out_path = out_file.path().to_str().unwrap();
+    for engine in ["mir", "emu", "both"] {
+        let result = recant(&["fuzz", out_path, "--engine", engine, "--iterations", "5"]);
+        assert_eq!(result.code, Exit::Ok, "{engine}: {result:?}");
+        assert!(result.out.starts_with("PASS "), "{engine}: {result:?}");
+    }
+
+    let in_file = Temp::with(
+        "fuzz-in.rc",
+        "x y\nprocedure main\n in_exch x;\n x += 2;\n out_commit x\n",
+    );
+    let in_path = in_file.path().to_str().unwrap();
+    let result = recant(&["fuzz", in_path, "--engine", "both", "--iterations", "5"]);
+    assert_eq!(result.code, Exit::Diagnostics, "{result:?}");
+    assert!(!result.out.contains("engine_mismatch"), "{result:?}");
+    assert!(result.out.contains("\nstop: "), "{result:?}");
+}
+
+#[test]
+fn bindgen_refuses_io_horizons() {
+    let file = Temp::with("bindgen-io.rc", "x\nprocedure main\n out_commit x\n");
+    let path = file.path().to_str().unwrap();
+    for lang in ["c", "rust"] {
+        let result = recant(&["bindgen", path, "--lang", lang]);
+        assert_eq!(result.code, Exit::Compile, "{lang}: {result:?}");
+        assert!(result.err.contains("I/O horizon"), "{lang}: {result:?}");
+    }
+}

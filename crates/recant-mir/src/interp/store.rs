@@ -132,6 +132,10 @@ pub fn flag(op: FlagOp, x: Cell, streams: &mut Streams) -> Result<Cell, Stop> {
             streams.output.push(x.w);
             Ok(x)
         }
-        FlagOp::Unburn | FlagOp::UnInExch | FlagOp::UnOutCommit => Err(Stop::Horizon),
+        FlagOp::Unburn => Err(Stop::Horizon),
+        FlagOp::UnInExch | FlagOp::UnOutCommit => {
+            gate(x.park.is_none(), Stop::Parked)?;
+            Err(Stop::Horizon)
+        }
     }
 }

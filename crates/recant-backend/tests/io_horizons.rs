@@ -78,3 +78,31 @@ fn io_horizons_match_isa_traps_and_preserve_prior_output() {
         assert!(at.output.is_empty());
     }
 }
+
+#[test]
+fn backward_parked_io_horizon_stops_with_parked_on_mir_and_pisat() {
+    for op in ["in_exch", "out_commit"] {
+        let source = format!("a b\nprocedure main\n {op} a;\n wake a\n");
+        let program = recant_syntax::parse(&source).unwrap();
+        let module = recant_mir::lower::lower(&program).unwrap();
+        let checked = recant_mir::wf::check(&module).unwrap();
+        let compiled = compile(&checked).unwrap();
+        let state = recant_mir::interp::State::flat(2, &[3, 4]).unwrap();
+
+        let mir_bwd = recant_mir::interp::run_state(
+            &checked,
+            recant_mir::ir::Dir::Backward,
+            100,
+            100,
+            state.clone(),
+        );
+        assert_eq!(mir_bwd, Err(Stop::Parked), "{op}");
+
+        let emu_bwd = compiled.run(compiled.load(&[3, 4], Dir::Backward), 100);
+        let Outcome::Trap(why, at) = emu_bwd else {
+            panic!("{op}: {emu_bwd:?}")
+        };
+        assert_eq!(why, Trap::TPark, "{op}");
+        assert_eq!(compiled.core_stop(why, &at), Some(Stop::Parked), "{op}");
+    }
+}

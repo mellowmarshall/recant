@@ -122,8 +122,8 @@ pub const LAWS: &[Law] = &[
     Law {
         id: "L4",
         name: "No hidden energy",
-        status: Status::Partial,
-        summary: "every operation that costs energy (burn, fan-out, park, memory, control) is a statement in the source, with no overloading, exception or implicit conversion; `recant cost` gives each statement's events, but the I/O horizon has no syntax yet",
+        status: Status::Enforced,
+        summary: "every operation that costs energy (burn, fan-out, park, memory, control, and the `in_exch` and `out_commit` I/O horizons) is a statement in the source, with no overloading, exception or implicit conversion; `recant cost` gives each statement's events",
         enforced_by: &["recant_syntax::grammar", BY_COST],
         codes: &[Code::StatementEvents, Code::TypeMismatch],
     },

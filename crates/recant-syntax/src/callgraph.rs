@@ -143,7 +143,10 @@ impl<'a> Direct<'a, '_> {
                         self.write(x);
                     }
                     StmtKind::OutCommit(x) => {
-                        if self.declared.contains(x.text.as_str()) {
+                        let root = x.text.split('.').next().unwrap_or(x.text.as_str());
+                        if !self.param_idx.contains_key(root)
+                            && self.declared.contains(x.text.as_str())
+                        {
                             self.globals.insert(x.text.as_str());
                         }
                     }

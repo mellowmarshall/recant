@@ -7,7 +7,7 @@ use recant_emu::encoding::decode;
 use recant_emu::isa::Instr;
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::trace::step_pc;
-use recant_mir::interp::{Ran, State, Stop, run_bounded};
+use recant_mir::interp::{Ran, State, Stop, Streams, run_bounded_io};
 use recant_mir::invert::Oriented;
 use recant_mir::ir::{Dir, FlagOp};
 use recant_mir::wf::Checked;
@@ -31,6 +31,7 @@ pub(super) struct Runner<'a, 'm> {
 
 struct Execution {
     outcome: Result<State, String>,
+    output: Vec<u32>,
     detail: String,
     horizon: bool,
 }
@@ -38,7 +39,7 @@ struct Execution {
 fn is_core_stop(stop: &str) -> bool {
     matches!(
         stop,
-        "SCheck" | "SAssert" | "SMem" | "SParked" | "SNull" | "SHorizon"
+        "SCheck" | "SAssert" | "SMem" | "SParked" | "SNull" | "SIn" | "SHorizon"
     )
 }
 
@@ -69,15 +70,30 @@ impl Execution {
 impl Runner<'_, '_> {
     fn mir(&self, start: State, dir: Dir) -> Execution {
         let mut horizon = false;
-        let out = run_bounded(self.checked, dir, self.args.max_steps, start, |s| {
-            horizon |= matches!(
-                s.ran,
-                Ran::Instr(Oriented::Flag {
-                    op: FlagOp::Burn,
-                    ..
-                })
-            );
-        });
+        let mut pending_horizon = false;
+        let mut streams = Streams::default();
+        let out = run_bounded_io(
+            self.checked,
+            dir,
+            self.args.max_steps,
+            start,
+            &mut streams,
+            |s| {
+                if pending_horizon {
+                    horizon = true;
+                }
+                pending_horizon = matches!(
+                    s.ran,
+                    Ran::Instr(Oriented::Flag {
+                        op: FlagOp::Burn | FlagOp::InExch | FlagOp::OutCommit,
+                        ..
+                    })
+                );
+            },
+        );
+        if out.is_ok() {
+            horizon |= pending_horizon;
+        }
         let detail = match &out {
             Ok(s) => format!(
                 "mir {dir:?}: {}",
@@ -87,6 +103,7 @@ impl Runner<'_, '_> {
         };
         Execution {
             outcome: out.map_err(|s| s.to_string()),
+            output: streams.output,
             detail,
             horizon,
         }
@@ -106,14 +123,27 @@ impl Runner<'_, '_> {
             }
         }
         let mut horizon = false;
+        let mut pending_horizon = false;
         let mut parks = start.parks();
-        let out = b.run_seen(machine, u64::from(self.args.max_steps), |m| {
-            let at = m.prog.get(step_pc(m) as usize).copied().map(decode);
-            horizon |= at.is_some_and(Instr::is_horizon) && m.dir == EmuDir::Forward;
-            if matches!(at, Some(Instr::Halt)) || m.pc == 0 {
-                parks = b.parks(m);
-            }
-        });
+        let mut output = Vec::new();
+        let out = b.run_observed(
+            machine,
+            u64::from(self.args.max_steps),
+            |m| {
+                if pending_horizon {
+                    horizon = true;
+                }
+                let at = m.prog.get(step_pc(m) as usize).copied().map(decode);
+                pending_horizon = at.is_some_and(Instr::is_horizon) && m.dir == EmuDir::Forward;
+                if matches!(at, Some(Instr::Halt)) || m.pc == 0 {
+                    parks = b.parks(m);
+                }
+            },
+            |m| output = m.output.clone(),
+        );
+        if matches!(out, Outcome::Done(_)) {
+            horizon |= pending_horizon;
+        }
         let mut detail = format!("emu {dir:?}: ");
         let outcome = match out {
             Outcome::Done(ws) => {
@@ -153,6 +183,7 @@ impl Runner<'_, '_> {
         };
         Execution {
             outcome,
+            output,
             detail,
             horizon,
         }
@@ -194,7 +225,9 @@ impl Runner<'_, '_> {
             );
         }
         if runs.len() == 2
-            && (runs[0].outcome != runs[1].outcome || runs[0].horizon != runs[1].horizon)
+            && (runs[0].outcome != runs[1].outcome
+                || runs[0].output != runs[1].output
+                || runs[0].horizon != runs[1].horizon)
         {
             return fault(
                 "engine_mismatch",

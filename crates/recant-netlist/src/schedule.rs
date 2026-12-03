@@ -233,8 +233,8 @@ mod tests {
     use super::*;
     use crate::gates::Gate;
     use crate::kernels::{
-        ADDER, ADDER2, AND4, BCAST_MUX4, BUTTERFLY, KERNELS, MUX4, ROT_TOFFOLI4, TOFFOLI4, XOR4,
-        adder4_placed, butterfly4_placed,
+        ADDER, ADDER2, AND4, BCAST_MUX4, BUTTERFLY, BUTTERFLY_J, KERNELS, MUX4, ROT_TOFFOLI4,
+        TOFFOLI4, XOR4, adder4_placed, butterfly4_j_placed, butterfly4_placed,
     };
     use crate::netlist::of_kernel;
     use crate::report::{plan, waves};
@@ -419,11 +419,12 @@ mod tests {
                 .filter(|x| matches!(&x.kind, Kind::Stage { op: o, .. } if *o == op))
                 .count()
         };
-        for (k, v, text, levels, ops) in [
+        for (k, v, text, every_len, levels, ops) in [
             (
                 ADDER2,
                 (ADDER2.vectors)(),
                 include_str!("../kernels/adder2.chain"),
+                16,
                 &[5, 4, 3, 2][..],
                 [7, 2, 5, 0],
             ),
@@ -431,6 +432,7 @@ mod tests {
                 ADDER,
                 adder4_placed(),
                 include_str!("../kernels/adder4.chain"),
+                256,
                 &[11, 11, 11, 10, 5, 1][..],
                 [30, 2, 13, 4],
             ),
@@ -438,13 +440,24 @@ mod tests {
                 BUTTERFLY,
                 butterfly4_placed(),
                 include_str!("../kernels/butterfly4.chain"),
+                256,
                 &[16, 16, 18, 18, 11, 6, 4, 1][..],
                 [45, 5, 31, 9],
             ),
+            (
+                BUTTERFLY_J,
+                butterfly4_j_placed(),
+                include_str!("../kernels/butterfly4_j.chain"),
+                4128,
+                &[32, 32, 36, 36, 22, 12, 8, 2][..],
+                [90, 10, 62, 18],
+            ),
         ] {
             let (m, net) = of_kernel(&k).unwrap();
-            net.verify(&m, &(k.every)()).unwrap();
-            assert_eq!((k.every)().len(), 1 << (2 * k.width), "{}", k.name);
+            let every = (k.every)();
+            assert_eq!(every.len(), every_len, "{}", k.name);
+            net.verify(&m, &every).unwrap();
+            net.verify(&m, &v).unwrap();
             let s = schedule(&net);
             let mut c = chain(&net, &s, &waves(&v, 0, v.len(), &s));
             c.check().unwrap();

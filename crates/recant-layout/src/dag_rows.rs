@@ -4,7 +4,81 @@ use recant_spice::lal2_chain::polarity;
 
 use crate::slice_stage::Stage;
 
-pub(crate) fn cluster(stages: &mut [Stage]) {
+pub(crate) fn cluster(stages: &mut [Stage]) -> bool {
+    let comps = components(stages);
+    if comps.len() <= 1 {
+        cluster_rows(stages);
+        return false;
+    }
+    let mut offset = 0;
+    for comp in comps {
+        let mut sub: Vec<Stage> = comp.iter().map(|&i| stages[i].clone()).collect();
+        let mut per_level = BTreeMap::<usize, usize>::new();
+        for s in &mut sub {
+            let slot = per_level.entry(s.level).or_insert(0);
+            s.bit = *slot;
+            *slot += 1;
+        }
+        cluster_rows(&mut sub);
+        let rows = sub.iter().map(|s| s.bit + 1).max().unwrap_or(0);
+        let by_name: BTreeMap<String, usize> =
+            sub.into_iter().map(|s| (s.name, s.bit + offset)).collect();
+        for &i in &comp {
+            stages[i].bit = by_name[&stages[i].name];
+        }
+        offset += rows;
+    }
+    stages.sort_by_key(|s| (s.bit, s.level));
+    true
+}
+
+fn components(stages: &[Stage]) -> Vec<Vec<usize>> {
+    let mut nets = BTreeMap::<&str, Vec<usize>>::new();
+    for (index, s) in stages.iter().enumerate() {
+        let pins = s
+            .fwd
+            .iter()
+            .chain(&s.rev)
+            .map(|p| polarity(p).0)
+            .chain([s.name.as_str()]);
+        for n in pins {
+            nets.entry(n).or_default().push(index);
+        }
+    }
+    let mut adj = vec![Vec::new(); stages.len()];
+    for group in nets.values() {
+        if let Some((&first, rest)) = group.split_first() {
+            for &other in rest {
+                adj[first].push(other);
+                adj[other].push(first);
+            }
+        }
+    }
+    let mut seen = vec![false; stages.len()];
+    let mut comps = Vec::new();
+    for start in 0..stages.len() {
+        if seen[start] {
+            continue;
+        }
+        let mut stack = vec![start];
+        let mut comp = Vec::new();
+        seen[start] = true;
+        while let Some(u) = stack.pop() {
+            comp.push(u);
+            for &v in &adj[u] {
+                if !seen[v] {
+                    seen[v] = true;
+                    stack.push(v);
+                }
+            }
+        }
+        comp.sort_unstable();
+        comps.push(comp);
+    }
+    comps
+}
+
+fn cluster_rows(stages: &mut [Stage]) {
     let rows = stages.iter().map(|s| s.bit + 1).max().unwrap_or(0);
     let levels = stages.iter().map(|s| s.level).max().unwrap_or(0);
     let mut by_level = vec![vec![None; rows]; levels];
@@ -81,5 +155,43 @@ fn net_cost(positions: &[usize], stages: &[usize]) -> usize {
         32 * rows.len() + rows.last().unwrap() - rows.first().unwrap()
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recant_spice::lal2_chain::Op;
+
+    fn st(name: &str, bit: usize, level: usize, fwd: &[&str], rev: &[&str]) -> Stage {
+        Stage {
+            name: name.into(),
+            op: Op::Buf,
+            bit,
+            level,
+            fwd: fwd.iter().map(|s| (*s).into()).collect(),
+            rev: rev.iter().map(|s| (*s).into()).collect(),
+        }
+    }
+
+    #[test]
+    fn clusters_disjoint_components_into_separate_row_bands() {
+        let mut stages = vec![
+            st("a1_", 0, 1, &["x0_"], &["x2_"]),
+            st("b1_", 1, 1, &["y0_"], &["y2_"]),
+            st("a2_", 1, 2, &["a1_"], &["a1l3_"]),
+            st("b2_", 0, 2, &["b1_"], &["b1l3_"]),
+        ];
+        assert!(cluster(&mut stages));
+        let row = |name: &str| stages.iter().find(|s| s.name == name).unwrap().bit;
+        assert_eq!(row("a1_"), row("a2_"));
+        assert_eq!(row("b1_"), row("b2_"));
+        assert_ne!(row("a1_"), row("b1_"));
+
+        let mut single = vec![
+            st("a1_", 0, 1, &["x0_"], &["x2_"]),
+            st("a2_", 1, 2, &["a1_"], &["a1l3_"]),
+        ];
+        assert!(!cluster(&mut single));
     }
 }

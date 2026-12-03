@@ -51,6 +51,7 @@ const ROT_TOFFOLI4: &str = include_str!("../../../recant-netlist/kernels/rot_tof
 const ADDER2: &str = include_str!("../../../recant-netlist/kernels/adder2.chain");
 const ADDER4: &str = include_str!("../../../recant-netlist/kernels/adder4.chain");
 const BUTTERFLY4: &str = include_str!("../../../recant-netlist/kernels/butterfly4.chain");
+const BUTTERFLY4_J: &str = include_str!("../../../recant-netlist/kernels/butterfly4_j.chain");
 
 /// A kernel's chain (its text form `text`) with the stages of its first
 /// `bits` bit rows and the drivers they read.
@@ -147,11 +148,8 @@ fn flow(
     let (g, sp) = (md.join("swap.gds"), md.join("swap.sp"));
     std::fs::write(&g, gds::write(&m.layout(&r), r.dbu)).expect("gds");
     std::fs::write(&sp, m.schematic.spice(&r)).expect("sp");
-    let lvs = tools.lvs(&g, &sp, &[], &md).expect("lvs run");
-    assert!(
-        !lvs.matched,
-        "LVS matched a slice with two phase taps swapped"
-    );
+    let matched = tools.lvs_match(&g, &sp, &[], &md).expect("lvs run");
+    assert!(!matched, "LVS matched a slice with two phase taps swapped");
 
     // mutant 3: the M5 channels dropped (each row's M4 alone, still
     // labelled): LVS fails
@@ -161,8 +159,8 @@ fn flow(
         let (g, sp) = (md.join("open.gds"), md.join("open.sp"));
         std::fs::write(&g, gds::write(&m.layout(&r), r.dbu)).expect("gds");
         std::fs::write(&sp, m.schematic.spice(&r)).expect("sp");
-        let lvs = tools.lvs(&g, &sp, &[], &md).expect("lvs run");
-        assert!(!lvs.matched, "LVS matched a slice without its M5 channels");
+        let matched = tools.lvs_match(&g, &sp, &[], &md).expect("lvs run");
+        assert!(!matched, "LVS matched a slice without its M5 channels");
     }
 
     // mutant 2: the grid's netlist with its R dropped fails the Elmore
@@ -463,11 +461,11 @@ fn butterfly() -> Chain {
     c
 }
 
-fn check_butterfly_opens(s: &Slice) {
+fn check_butterfly_opens(tag: &str, s: &Slice) {
     let r = Rules::asap7();
     let t = asap7::tools_dir();
     let tools = Tools::locate(&t).expect("tools");
-    let d = dir("butterfly4-opens");
+    let d = dir(&format!("{tag}-opens"));
     let sp = d.join("slice.sp");
     std::fs::write(&sp, s.schematic.spice(&r)).expect("schematic");
     let mut bridge_open = s.layout(&r);
@@ -507,11 +505,60 @@ fn check_butterfly_opens(s: &Slice) {
     ] {
         let g = d.join(format!("{name}.gds"));
         std::fs::write(&g, gds::write(&layout, r.dbu)).expect("mutant layout");
-        let lvs = tools.lvs(&g, &sp, &[], &d).expect("lvs run");
-        assert!(!lvs.matched, "LVS matched {name}");
-        eprintln!("{name}: LVS mismatch");
+        let matched = tools.lvs_match(&g, &sp, &[], &d).expect("lvs run");
+        assert!(!matched, "LVS matched {name}");
+        eprintln!("{tag} {name}: LVS mismatch");
     }
+    let mut shifted = s.layout(&r);
+    let (_, v4) = shifted
+        .rects
+        .iter_mut()
+        .find(|(l, _)| *l == r.layers.v4)
+        .expect("v4 in layout");
+    let shift = r.v4_w / 2;
+    v4.x0 += shift;
+    v4.x1 += shift;
+    let g = d.join("via-shift.gds");
+    std::fs::write(&g, gds::write(&shifted, r.dbu)).expect("mutant layout");
+    let drc = tools.drc(&g, &d).expect("drc run");
+    assert!(!drc.is_empty(), "DRC passed via-shift");
+    eprintln!("{tag} via-shift: DRC {drc:?}");
     std::fs::remove_dir_all(&d).expect("clean up");
+}
+
+fn butterfly_j() -> Chain {
+    let c = lal2_chain_text::parse(BUTTERFLY4_J).expect("chain");
+    c.check().expect("chain timing and values");
+    let mut quads = std::collections::BTreeSet::new();
+    for w in 0..c.waves() {
+        let word = |bits| wave_word(&c, w, bits);
+        let ar = word(["ar_0_", "ar_1_", "ar_2_", "ar_3_"]);
+        let ai = word(["ai_0_", "ai_1_", "ai_2_", "ai_3_"]);
+        let br = word(["br_0_", "br_1_", "br_2_", "br_3_"]);
+        let bi = word(["bi_0_", "bi_1_", "bi_2_", "bi_3_"]);
+        assert_eq!(word(["g26_", "g29_", "g32_", "g35_"]), (ar + bi) & 15);
+        assert_eq!(
+            word(["~g16_", "g19_", "g22_", "g25_"]),
+            ar.wrapping_sub(bi) & 15
+        );
+        assert_eq!(
+            word(["~g46_", "g49_", "g52_", "g55_"]),
+            ai.wrapping_sub(br) & 15
+        );
+        assert_eq!(word(["g36_", "g39_", "g42_", "g45_"]), (ai + br) & 15);
+        assert_eq!(word(["ar_0_", "g83_", "g86_", "g89_"]), ar);
+        assert_eq!(word(["ai_0_", "g58_", "g61_", "g64_"]), ai);
+        assert_eq!(word(["br_0l2_", "br_1l3_", "br_2l4_", "br_3l5_"]), br);
+        assert_eq!(word(["bi_0l2_", "bi_1l3_", "bi_2l4_", "bi_3l5_"]), bi);
+        assert_eq!(word(["", "~g99_", "g102_", "g105_"]), 0);
+        assert_eq!(word(["", "~g74_", "g77_", "g80_"]), 0);
+        quads.insert((ar, ai, br, bi));
+    }
+    assert_eq!(
+        quads,
+        [(8, 8, 8, 8), (8, 7, 8, 7), (7, 8, 7, 8), (3, 1, 2, 1)].into()
+    );
+    c
 }
 
 #[test]
@@ -520,5 +567,14 @@ fn butterfly4_slice_is_clean_and_matches_at_10_mhz() {
     let c = butterfly();
     let s = flow("butterfly4", &c, (5150, 16, 196), 0);
     assert_eq!(s.stages.len(), 90);
-    check_butterfly_opens(&s);
+    check_butterfly_opens("butterfly4", &s);
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn butterfly4_j_slice_is_clean_and_matches_at_10_mhz() {
+    let c = butterfly_j();
+    let s = flow("butterfly4_j", &c, (10_300, 16, 392), 0);
+    assert_eq!(s.stages.len(), 180);
+    check_butterfly_opens("butterfly4_j", &s);
 }

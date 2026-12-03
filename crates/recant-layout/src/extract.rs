@@ -62,25 +62,29 @@ pub fn ground_features(g: &Geometry, net: &str) -> [f64; N] {
     f
 }
 
+fn lateral_slot(la: &str, lb: &str) -> Option<usize> {
+    if (la == "poly" && lb == "lisd") || (la == "lisd" && lb == "poly") {
+        Some(0)
+    } else if MOL.contains(&la) && MOL.contains(&lb) {
+        Some(1)
+    } else if la == "m1" && lb == "m1" {
+        Some(2)
+    } else {
+        None
+    }
+}
+
 /// The coupling features between nets `a` and `b` (symmetric).
 pub fn pair_features(g: &Geometry, a: &str, b: &str) -> [f64; N] {
     let base = 2 * GROUND_LAYERS.len();
     let mut f = [0.0; N];
     let ours = |x: &str, y: &str| (x == a && y == b) || (x == b && y == a);
     for (la, lb, x, y, v) in &g.lateral {
-        if !ours(x, y) {
-            continue;
+        if ours(x, y)
+            && let Some(k) = lateral_slot(la, lb)
+        {
+            f[base + k] += v;
         }
-        let k = if (la == "poly" && lb == "lisd") || (la == "lisd" && lb == "poly") {
-            0
-        } else if MOL.contains(&la.as_str()) && MOL.contains(&lb.as_str()) {
-            1
-        } else if la == "m1" && lb == "m1" {
-            2
-        } else {
-            continue;
-        };
-        f[base + k] += v;
     }
     for (up, lo, x, y, v) in &g.overlap {
         if ours(x, y) && up == "m1" && MOL.contains(&lo.as_str()) {
@@ -152,9 +156,47 @@ impl Model {
     /// Extract `g`.
     pub fn extract(&self, g: &Geometry) -> Parasitics {
         let nets = g.nets();
+        let base = 2 * GROUND_LAYERS.len();
+        let mut ground: BTreeMap<&str, [f64; N]> = BTreeMap::new();
+        for ((l, n), (a, per)) in &g.shapes {
+            if let Some(i) = GROUND_LAYERS.iter().position(|x| *x == layer_group(l)) {
+                let f = ground.entry(n.as_str()).or_insert([0.0; N]);
+                f[i] += a;
+                f[GROUND_LAYERS.len() + i] += per;
+            }
+        }
+        let mut pairs: BTreeMap<(&str, &str), [f64; N]> = BTreeMap::new();
+        for (la, lb, x, y, v) in &g.lateral {
+            if x != y
+                && let Some(k) = lateral_slot(la, lb)
+            {
+                let key = if x < y {
+                    (x.as_str(), y.as_str())
+                } else {
+                    (y.as_str(), x.as_str())
+                };
+                pairs.entry(key).or_insert([0.0; N])[base + k] += *v;
+            }
+        }
+        for (up, lo, x, y, v) in &g.overlap {
+            if x != y && up == "m1" && MOL.contains(&lo.as_str()) {
+                let key = if x < y {
+                    (x.as_str(), y.as_str())
+                } else {
+                    (y.as_str(), x.as_str())
+                };
+                pairs.entry(key).or_insert([0.0; N])[base + 3] += *v;
+            }
+        }
+        let rails: Vec<&str> = nets
+            .iter()
+            .map(String::as_str)
+            .filter(|m| is_rail(m))
+            .collect();
         let mut p = Parasitics::default();
         for n in nets.iter().filter(|n| !is_rail(n)) {
-            let mut c = dot(&ground_features(g, n), &self.theta) * 1e-18;
+            let gf = ground.get(n.as_str()).copied().unwrap_or([0.0; N]);
+            let mut c = dot(&gf, &self.theta) * 1e-18;
             for (l, per, w) in [
                 ("m2", self.m2_per_nm, self.m2_w),
                 ("m3", self.m3_per_nm, self.m3_w),
@@ -163,20 +205,25 @@ impl Model {
                     c += per * a / w;
                 }
             }
-            for m in nets.iter().filter(|m| is_rail(m)) {
-                c += dot(&pair_features(g, n, m), &self.theta) * 1e-18;
+            for &m in &rails {
+                let key = if n.as_str() < m {
+                    (n.as_str(), m)
+                } else {
+                    (m, n.as_str())
+                };
+                if let Some(f) = pairs.get(&key) {
+                    c += dot(f, &self.theta) * 1e-18;
+                }
             }
             p.ground.insert(n.clone(), c);
         }
-        for (i, a) in nets.iter().enumerate() {
-            for b in nets.iter().skip(i + 1) {
-                if is_rail(a) || is_rail(b) {
-                    continue;
-                }
-                let c = dot(&pair_features(g, a, b), &self.theta) * 1e-18;
-                if c > 0.0 {
-                    p.coupling.insert((a.clone(), b.clone()), c);
-                }
+        for ((a, b), f) in pairs {
+            if is_rail(a) || is_rail(b) {
+                continue;
+            }
+            let c = dot(&f, &self.theta) * 1e-18;
+            if c > 0.0 {
+                p.coupling.insert((a.to_string(), b.to_string()), c);
             }
         }
         p

@@ -172,6 +172,18 @@ impl Tools {
         std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))
     }
 
+    #[doc = "LVS topology and name check without geometry extraction."]
+    pub fn lvs_match(
+        &self,
+        gds: &Path,
+        schematic: &Path,
+        must_connect: &[(String, usize)],
+        dir: &Path,
+    ) -> Result<bool, String> {
+        let (matched, _, _) = self.run_lvs(gds, None, schematic, must_connect, dir, None)?;
+        Ok(matched)
+    }
+
     /// [`Tools::lvs`] of the top cell `cell` of `gds` (`None`: its only
     /// top cell).
     pub fn lvs_in(
@@ -182,10 +194,31 @@ impl Tools {
         must_connect: &[(String, usize)],
         dir: &Path,
     ) -> Result<Lvs, String> {
+        let geo = dir.join("geometry.geo");
+        let (matched, netlist, log) =
+            self.run_lvs(gds, cell, schematic, must_connect, dir, Some(&geo))?;
+        let extracted =
+            std::fs::read_to_string(&netlist).map_err(|e| format!("{}: {e}", netlist.display()))?;
+        Ok(Lvs {
+            matched,
+            extracted,
+            geometry: read_geometry(&geo)?,
+            log,
+        })
+    }
+
+    fn run_lvs(
+        &self,
+        gds: &Path,
+        cell: Option<&str>,
+        schematic: &Path,
+        must_connect: &[(String, usize)],
+        dir: &Path,
+        geo: Option<&Path>,
+    ) -> Result<(bool, PathBuf, String), String> {
         let deck = dir.join("lvs.lvs");
         std::fs::write(&deck, LVS_DECK).map_err(|e| e.to_string())?;
         let netlist = dir.join("extracted.sp");
-        let geo = dir.join("geometry.geo");
         let top = cell.map(PathBuf::from);
         let report = dir.join("lvs.lvsdb");
         let mut vars: Vec<(&str, &Path)> = vec![
@@ -193,8 +226,10 @@ impl Tools {
             ("schematic", schematic),
             ("report", &report),
             ("netlist", &netlist),
-            ("geometry", &geo),
         ];
+        if let Some(geo) = geo {
+            vars.push(("geometry", geo));
+        }
         if let Some(t) = &top {
             vars.push(("cell", t));
         }
@@ -208,14 +243,7 @@ impl Tools {
             Some("LVS-MISMATCH") => false,
             _ => return Err(format!("no LVS verdict in the log:\n{log}")),
         };
-        let extracted =
-            std::fs::read_to_string(&netlist).map_err(|e| format!("{}: {e}", netlist.display()))?;
-        Ok(Lvs {
-            matched,
-            extracted,
-            geometry: read_geometry(&geo)?,
-            log,
-        })
+        Ok((matched, netlist, log))
     }
 
     /// The net geometry of the official cell `<base>_ASAP7_75t_<suffix>`

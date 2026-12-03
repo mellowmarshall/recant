@@ -1,0 +1,7 @@
+edition "2027"
+const N = 3
+type Word = u32
+struct State { value: Word }
+enum Mode { Idle, Add(Word) }
+fn helper(x: &mut Word) { x += N }
+fn step(x: &mut Word) { cant helper(&mut x) }

@@ -1,0 +1,36 @@
+==================
+Type aliases and qualified module calls
+==================
+edition "2027"
+import "words.rc" as words
+type Word = u32
+type Block = [Word; words::N]
+x: words::Word
+fn main() { cant words::step(&mut x) }
+
+---
+
+(program
+  (edition_declaration (string_literal))
+  (import_declaration (string_literal) (identifier))
+  (type_alias (identifier) (modern_type (scalar_type)))
+  (type_alias (identifier) (modern_type (identifier) (const_word (qualified_name (identifier) (identifier)))))
+  (typed_declaration (identifier) (modern_type (qualified_name (identifier) (identifier))))
+  (modern_procedure (identifier) (parameter_list)
+    (block (cant_statement (qualified_name (identifier) (identifier))
+      (argument_list (borrow_argument (borrow_qualifier (mutable_qualifier)) (place (identifier))))))))
+
+==================
+Edition 2026 contextual type and as
+==================
+type as
+procedure main
+  type += as
+
+---
+
+(program
+  (variable_declaration (identifier))
+  (variable_declaration (identifier))
+  (procedure (identifier)
+    (statements (update_statement (place (identifier)) (place (identifier))))))

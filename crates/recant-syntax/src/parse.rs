@@ -283,8 +283,8 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
                 .map_err(|d| vec![d])?
                 .map(|e| e.name);
             Ok(Parsed {
+                tree: crate::ed2027_lower::normalize(tree, toks),
                 tokens: lexed.tokens,
-                tree,
                 edition,
             })
         }

@@ -1,0 +1,6 @@
+edition "2026"
+const N = 4
+struct State { u32 value }
+enum Mode { Idle, Add(u32) }
+procedure step(&mut u32 dst)
+  dst += N

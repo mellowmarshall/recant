@@ -58,7 +58,9 @@ module header = [ edition declaration ], { import declaration }, { declaration }
 
 edition declaration = "edition", string literal ;
 
-import declaration = "import", string literal ;
+import declaration = "import", string literal, [ "as", identifier ] ;
+
+qualified name = identifier, { namespace separator, identifier } ;
 
 declaration = const declaration
             | enum definition
@@ -75,7 +77,7 @@ declaration = const declaration
    R-WF-017 invalid-const. *)
 const declaration = "const", identifier, assign, expression ;
 
-const word = number | character literal | identifier ;
+const word = number | character literal | qualified name ;
 
 enum definition = "enum", identifier, left brace, [ enum variant, { comma, enum variant }, [ comma ] ], right brace ;
 
@@ -87,7 +89,7 @@ record variant = left brace, variant field, { comma, variant field }, right brac
 
 variant field = scalar type, identifier ;
 
-enum declaration = [ secret qualifier ], "enum", identifier, identifier ;
+enum declaration = [ secret qualifier ], "enum", qualified name, identifier ;
 
 struct definition = "struct", identifier, left brace, field list, right brace ;
 
@@ -95,7 +97,7 @@ field list = field declaration, { comma, field declaration } ;
 
 field declaration = array declaration | enum declaration | struct declaration | variable declaration ;
 
-struct declaration = [ secret qualifier ], "struct", identifier, identifier ;
+struct declaration = [ secret qualifier ], "struct", qualified name, identifier ;
 
 array declaration = [ secret qualifier ], "array", [ scalar type ], identifier, left bracket, const word, right bracket ;
 
@@ -126,7 +128,7 @@ left brace = "{" ;
 right brace = "}" ;
 dot = "." ;
 
-procedure = { attribute }, "procedure", identifier, [ parameter list ],
+procedure = { attribute }, "procedure", qualified name, [ parameter list ],
             { contract clause }, statements ;
 
 (* An attribute of the procedure it comes before (README.md, Attributes).
@@ -217,7 +219,7 @@ statement = skip statement
 skip statement = "skip" ;
 
 (* A scalar variable or nested struct field path (s.f, s.hdr.len, derived form). *)
-place = identifier, { dot, identifier } ;
+place = qualified name, { dot, identifier } ;
 
 (* x op= e: core SUpd{op, x, e} *)
 update = place, update operator, expression ;
@@ -306,7 +308,7 @@ tuple pattern = left parenthesis, identifier, { comma, identifier }, right paren
 
 record pattern = left brace, identifier, { comma, identifier }, right brace ;
 
-variant tag = identifier, namespace separator, identifier ;
+variant tag = identifier, namespace separator, identifier, { namespace separator, identifier } ;
 
 namespace separator = "::" ;
 
@@ -314,9 +316,9 @@ arrow = "=>" ;
 
 (* call p, uncall p: core SCall{p}, SUncall{p}; with arguments, a derived
    form specialized per call site under L2 disjoint aliasing *)
-call statement = "call", identifier, [ argument list ] ;
+call statement = "call", qualified name, [ argument list ] ;
 
-uncall statement = "uncall", identifier, [ argument list ] ;
+uncall statement = "uncall", qualified name, [ argument list ] ;
 
 argument list = left parenthesis, argument, { comma, argument }, right parenthesis ;
 
@@ -473,11 +475,11 @@ primary = number
         | byte literal read
         | byte length
         | byte string literal
-        | variant tag
         | old value
         | declassify value
         | memory read
         | array read
+        | variant tag
         | place
         | left parenthesis, expression, right parenthesis ;
 
@@ -505,7 +507,7 @@ array read = array element ;
 
 byte literal read = byte string literal, left bracket, expression, right bracket ;
 
-byte length = "len", left parenthesis, ( byte string literal | identifier ), right parenthesis ;
+byte length = "len", left parenthesis, ( byte string literal | qualified name ), right parenthesis ;
 
 left parenthesis = "(" ;
 right parenthesis = ")" ;
@@ -520,16 +522,22 @@ modern module header = [ modern edition ], { modern import }, { modern declarati
 
 modern edition = edition declaration, modern boundary ;
 modern import = import declaration, modern boundary ;
-modern declaration = ( modern struct definition | modern enum definition | modern typed declaration
+modern declaration = ( type alias | modern struct definition | modern enum definition | modern typed declaration
                      | const declaration | enum declaration | struct declaration
                      | array declaration | variable declaration ), modern boundary ;
 
 modern boundary = semicolon, { semicolon } | ? line boundary ? ;
 
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;
+type alias = "type", identifier, assign, modern type ;
+modern scalar type = scalar type | modern named type ;
+modern tuple variant = left parenthesis, modern scalar type, { comma, modern scalar type }, right parenthesis ;
+modern let = "let", [ secret qualifier ],
+             ( scalar type, identifier | identifier, [ colon, modern scalar type ] ), assign, expression ;
+
 modern type = [ secret qualifier ], ( modern array type | scalar type | modern named type ) ;
-modern array type = left bracket, scalar type, semicolon, const word, right bracket ;
-modern named type = [ "struct" | "enum" ], identifier ;
+modern array type = left bracket, modern scalar type, semicolon, const word, right bracket ;
+modern named type = [ "struct" | "enum" ], qualified name ;
 
 modern struct definition = "struct", identifier, left brace, modern fields, right brace ;
 modern fields = modern field, { comma, modern field }, [ comma ] ;
@@ -538,9 +546,9 @@ modern field = modern typed declaration | field declaration ;
 modern enum definition = "enum", identifier, left brace,
                          [ modern enum variant, { comma, modern enum variant }, [ comma ] ],
                          right brace ;
-modern enum variant = identifier, [ tuple variant | modern record variant ] ;
+modern enum variant = identifier, [ modern tuple variant | modern record variant ] ;
 modern record variant = left brace, modern variant field, { comma, modern variant field }, [ comma ], right brace ;
-modern variant field = ( identifier, colon, scalar type ) | variant field ;
+modern variant field = ( identifier, colon, modern scalar type ) | variant field ;
 
 modern procedure = modern procedure head, modern block ;
 modern procedure head = { attribute }, "fn", identifier, modern parameter list, { contract clause } ;
@@ -555,10 +563,10 @@ modern statement = skip statement | memory exchange | memory xor | array exchang
                  | array update | update | swap | park statement | wake statement
                  | burn statement | in exch statement | out commit statement | assert statement
                  | modern if | modern match | modern call | modern uncall | modern loop
-                 | modern local | modern for | modern with | let statement ;
+                 | modern local | modern for | modern with | modern let ;
 
-modern call = "cant", identifier, modern argument list ;
-modern uncall = "recant", identifier, modern argument list ;
+modern call = ( "cant" | "call" ), qualified name, modern argument list ;
+modern uncall = ( "recant" | "uncall" ), qualified name, modern argument list ;
 modern argument list = left parenthesis, [ argument, { comma, argument }, [ comma ] ], right parenthesis ;
 
 modern if = modern conditional, [ "fi", expression ] ;
@@ -571,7 +579,7 @@ modern loop = "from", expression, { loop clause }, modern block, [ "loop", moder
 modern with = "with", modern block, [ "do" ], modern block ;
 
 modern local = "local", [ secret qualifier ],
-               ( scalar type, identifier | identifier, [ colon, scalar type ] ),
+               ( scalar type, identifier | identifier, [ colon, modern scalar type ] ),
                assign, expression, modern block, "delocal", identifier, assign, expression ;
 
 (* The bounds are const words. The exclusive form requires lo < hi and runs

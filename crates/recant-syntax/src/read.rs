@@ -96,8 +96,11 @@ impl<'a> Reader<'a> {
         let n = leaf(n);
         match self.toks.get(n.start) {
             Some(t) if n.rule == Rule::Identifier && t.kind == Kind::Identifier => Ok(Name {
-                text: t.text.clone(),
-                span: t.span,
+                text: self.toks[n.start..n.end]
+                    .iter()
+                    .map(|t| t.text.as_str())
+                    .collect(),
+                span: self.span(n),
             }),
             _ => Err(self.odd(n)),
         }
@@ -152,7 +155,7 @@ impl<'a> Reader<'a> {
             let Some(file) = file else {
                 let ds = imports
                     .into_iter()
-                    .map(|(raw, span)| {
+                    .map(|(raw, span, _)| {
                         Diagnostic::new(
                             Code::Import,
                             span,
@@ -166,6 +169,17 @@ impl<'a> Reader<'a> {
             };
             return crate::imports::build_program(self, n, &imports, file);
         }
+        let mut tree = n.clone();
+        let mut tokens = self.toks.to_vec();
+        crate::type_alias::prepare(&mut tree, &mut tokens, &StructLayout::default())
+            .map_err(|d| vec![d])?;
+        let reader = Reader::new(&tokens);
+        let result = reader.prepared_program(&tree);
+        self.contracts.replace(reader.contracts.take());
+        result
+    }
+
+    fn prepared_program(&self, n: &Cst) -> Result<Program, Vec<Diagnostic>> {
         let mut decl_errors = Vec::new();
         let (vars, layout, raw_procs, span) =
             self.unscoped(n, &mut decl_errors).map_err(|d| vec![d])?;

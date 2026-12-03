@@ -43,10 +43,13 @@ impl Layout<'_> {
                 self.at[node.start].prefix = true;
                 self.at[node.start].tight_left = true;
             }
-            Rule::ArrayDeclaration => {
+            Rule::ArrayDeclaration | Rule::TypeAlias => {
                 for i in node.start + 1..node.end {
                     if self.tokens[i].text == "["
-                        && matches!(self.tokens[i - 1].text.as_str(), ":" | "mut" | "secret")
+                        && matches!(
+                            self.tokens[i - 1].text.as_str(),
+                            ":" | "mut" | "secret" | "="
+                        )
                     {
                         self.at[i].space_left = true;
                     }

@@ -23,12 +23,16 @@ module.exports = grammar({
 
   inline: $ => [
     $._update_operator,
+    $.modern_scalar_type,
   ],
 
   conflicts: $ => [
     [$.memory_xor, $._primary],
     [$.array_xor, $._primary],
     [$.borrow_qualifier],
+    [$.import_declaration],
+    [$.type_alias, $.identifier],
+    [$.qualified_name, $.variant_tag],
   ],
 
   rules: {
@@ -53,10 +57,11 @@ module.exports = grammar({
       field('version', $.string_literal),
     ),
 
-    import_declaration: $ => seq(
+    import_declaration: $ => prec.right(1, seq(
       'import',
       field('path', $.string_literal),
-    ),
+      optional(seq('as', field('alias', $.identifier))),
+    )),
 
     _declaration: $ => choice(
       $.const_declaration,
@@ -75,10 +80,13 @@ module.exports = grammar({
       field('value', $._expression),
     ),
 
+    qualified_name: $ => seq($.identifier, repeat1(seq('::', $.identifier))),
+    _qualified_identifier: $ => choice($.identifier, $.qualified_name),
+
     const_word: $ => choice(
       $.number,
       $.character_literal,
-      $.identifier,
+      $._qualified_identifier,
     ),
 
     struct_definition: $ => seq(
@@ -99,7 +107,7 @@ module.exports = grammar({
     struct_declaration: $ => seq(
       optional($.secret_qualifier),
       'struct',
-      field('type', $.identifier),
+      field('type', $._qualified_identifier),
       field('name', $.identifier),
     ),
 
@@ -310,7 +318,7 @@ module.exports = grammar({
     ),
 
     array_element: $ => seq(
-      field('array', $.place),
+      field('array', choice($.place, $.qualified_name)),
       '[',
       field('index', $._expression),
       ']',
@@ -351,13 +359,13 @@ module.exports = grammar({
 
     call_statement: $ => seq(
       'call',
-      field('callee', $.identifier),
+      field('callee', $._qualified_identifier),
       optional($.argument_list),
     ),
 
     uncall_statement: $ => seq(
       'uncall',
-      field('callee', $.identifier),
+      field('callee', $._qualified_identifier),
       optional($.argument_list),
     ),
 
@@ -446,6 +454,7 @@ module.exports = grammar({
     ...modern,
 
     identifier: $ => choice(
+      'type', 'as',
       $._identifier,
       'mut',
       'edition',

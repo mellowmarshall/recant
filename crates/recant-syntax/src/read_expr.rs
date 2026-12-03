@@ -168,6 +168,26 @@ impl Reader<'_> {
                 ConstValue::Wide(v) => wide_literal(v),
                 ConstValue::Bytes(_) => return Err(self.odd(n)),
             },
+            Rule::VariantTag
+                if {
+                    let (ty, variant) = self.variant_tag(n)?;
+                    self.locals.borrow().structs.consts.contains_key(&format!(
+                        "{}::{}",
+                        ty.text.trim_start_matches("enum "),
+                        variant.text
+                    ))
+                } =>
+            {
+                let (ty, variant) = self.variant_tag(n)?;
+                let locals = self.locals.borrow();
+                match &locals.structs.consts
+                    [&format!("{}::{}", ty.text.trim_start_matches("enum "), variant.text)]
+                {
+                    ConstValue::Word(v) => literal(*v),
+                    ConstValue::Wide(v) => wide_literal(*v),
+                    ConstValue::Bytes(_) => return Err(self.byte_operand_error(span)),
+                }
+            }
             Rule::ByteLiteralRead | Rule::ByteLength | Rule::VariantTag => {
                 let (expr, ty) = self.fold_word(n, self.const_expr(n)?)?;
                 Value::word(expr, ty, None)

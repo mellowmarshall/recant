@@ -1,0 +1,11 @@
+edition "2027"
+import "modules/alias_a.rc"
+type PublicWord = Word
+x: PublicWord
+key: Key
+mode: Mode
+state: State
+fn main() {
+  cant step(&mut x)
+  recant step(&mut x)
+}

@@ -71,16 +71,47 @@ pub struct Layout {
 
 #[doc = "Read layouts with the compiler's declaration and constant resolver. Imports are currently refused."]
 pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
-    let (tokens, tree) = crate::parse::concrete(src)?;
-    let reader = Reader::new(&tokens);
-    let imports = reader.import_decls(&tree).map_err(|d| vec![d])?;
-    if let Some((_, span)) = imports.first() {
-        return Err(vec![Diagnostic::new(
-            Code::Import,
-            *span,
-            "bindgen does not support imported declarations",
-        )]);
+    read_with(src, None)
+}
+
+#[doc = "Read host layouts with file-relative imports and type aliases."]
+pub fn read_file(path: &std::path::Path, src: &str) -> Result<Layout, Vec<Diagnostic>> {
+    let file = crate::parse::FileContext::new(path, &|p| std::fs::read_to_string(p))
+        .map_err(|d| vec![d])?;
+    read_with(src, Some(&file))
+}
+
+fn read_with(
+    src: &str,
+    file: Option<&crate::parse::FileContext<'_>>,
+) -> Result<Layout, Vec<Diagnostic>> {
+    let (mut tokens, mut tree) = crate::parse::concrete(src)?;
+    let imports = Reader::new(&tokens)
+        .import_decls(&tree)
+        .map_err(|d| vec![d])?;
+    let mut initial = structs::StructLayout::default();
+    if let Some((_, span, _)) = imports.first() {
+        let Some(file) = file else {
+            return Err(vec![Diagnostic::new(
+                Code::Import,
+                *span,
+                "imported host layouts require a source file path",
+            )]);
+        };
+        let (mut modules, mut errors) = crate::imports_load::load_graph(file, &imports);
+        initial = crate::imports_load::resolve_module_decls(&mut modules, &mut errors);
+        if !errors.is_empty() {
+            return Err(errors);
+        }
     }
+    crate::type_alias::prepare(&mut tree, &mut tokens, &initial).map_err(|d| vec![d])?;
+    let reader = Reader::new(&tokens);
+    let mut imported: Vec<_> = initial.types.iter().collect();
+    imported.sort_by_key(|(name, def)| (def.depth, *name));
+    let imported_records: Vec<_> = imported
+        .into_iter()
+        .map(|(name, def)| host_record(name, def))
+        .collect();
     let decls = header_kids(&tree, Rule::Declaration)
         .into_iter()
         .map(|d| reader.top_decl(d))
@@ -91,18 +122,13 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
         .collect_param_names(&proc_csts)
         .map_err(|d| vec![d])?;
     let mut errors = Vec::new();
-    let (_, arrays, layout) = structs::build_decls(
-        &decls,
-        &reserved,
-        structs::StructLayout::default(),
-        &mut errors,
-    );
+    let (_, arrays, layout) = structs::build_decls(&decls, &reserved, initial, &mut errors);
     if !errors.is_empty() {
         return Err(errors);
     }
     let borrowed_types = borrowed_records(&proc_csts, &tokens, &layout);
     let mut out = Layout {
-        records: Vec::new(),
+        records: imported_records,
         globals: Vec::new(),
         scalar_leaves: Vec::new(),
         wide_scalars: Vec::new(),
@@ -121,23 +147,8 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
                 )]);
             }
             TopDecl::StructDef { name, .. } | TopDecl::EnumDef { name, .. } => {
-                let fields = layout.types[&name.text]
-                    .fields
-                    .iter()
-                    .map(|f| Field {
-                        name: f.name.clone(),
-                        kind: match &f.kind {
-                            FieldKind::Scalar(t) => Kind::Word(t.name()),
-                            FieldKind::Array { len, elem_ty } => Kind::Array(*len, elem_ty.name()),
-                            FieldKind::Struct { type_name } => Kind::Record(record_name(type_name)),
-                            FieldKind::Invalid => unreachable!("declarations passed resolution"),
-                        },
-                    })
-                    .collect();
-                out.records.push(Record {
-                    name: record_name(&name.text),
-                    fields,
-                });
+                out.records
+                    .push(host_record(&name.text, &layout.types[&name.text]));
                 continue;
             }
             TopDecl::StructVar { name, .. } => {
@@ -211,7 +222,9 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
 }
 
 fn record_name(name: &str) -> String {
-    name.strip_prefix("enum ").unwrap_or(name).to_string()
+    name.strip_prefix("enum ")
+        .unwrap_or(name)
+        .replace("::", "__")
 }
 
 fn borrowed_records(
@@ -250,4 +263,23 @@ fn borrowed_records(
         }
     }
     found
+}
+
+fn host_record(name: &str, def: &structs::StructDef) -> Record {
+    Record {
+        name: record_name(name),
+        fields: def
+            .fields
+            .iter()
+            .map(|f| Field {
+                name: f.name.clone(),
+                kind: match &f.kind {
+                    FieldKind::Scalar(t) => Kind::Word(t.name()),
+                    FieldKind::Array { len, elem_ty } => Kind::Array(*len, elem_ty.name()),
+                    FieldKind::Struct { type_name } => Kind::Record(record_name(type_name)),
+                    FieldKind::Invalid => unreachable!("declarations passed resolution"),
+                },
+            })
+            .collect(),
+    }
 }

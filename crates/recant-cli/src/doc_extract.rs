@@ -50,6 +50,7 @@ pub(crate) fn extract_module(
                 .ok()
                 .and_then(|p| canon_map.get(&p).cloned());
             Some(ImportDoc {
+                alias: kid(imp, Rule::Identifier).map(|n| tok_text(&toks, n)),
                 raw: raw_imp,
                 target,
             })
@@ -80,6 +81,21 @@ pub(crate) fn extract_module(
         doc,
         edition,
         imports,
+        aliases: header_kids(&tree, Rule::Declaration)
+            .into_iter()
+            .filter_map(|d| {
+                let a = kid(d, Rule::TypeAlias)?;
+                let name = kid(a, Rule::Identifier)?;
+                let ty = kid(a, Rule::ModernType)?;
+                let span = cst_span(&toks, a);
+                Some(ConstDoc {
+                    name: tok_text(&toks, name),
+                    expr: norm_ws(lines.text(cst_span(&toks, ty))),
+                    doc: leading_doc(&lines, &raw_lines, span.start),
+                    line: lines.pos(span.start).line,
+                })
+            })
+            .collect(),
         consts,
         structs,
         enums,
@@ -348,8 +364,8 @@ fn cst_span(toks: &[Token], n: &Cst) -> Span {
 }
 
 pub(super) fn tok_text(toks: &[Token], n: &Cst) -> String {
-    toks.get(n.start)
-        .map(|t| t.text.clone())
+    toks.get(n.start..n.end)
+        .map(|ts| ts.iter().map(|t| t.text.as_str()).collect())
         .unwrap_or_default()
 }
 

@@ -165,6 +165,7 @@ pub(crate) struct StructInstance {
 /// Resolved compile-time constants, struct types, and lowered struct instances.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StructLayout {
+    pub(crate) aliases: HashMap<String, crate::type_alias::Alias>,
     pub(crate) consts: HashMap<String, ConstValue>,
     /// `const` names whose initializer was invalid (suppresses cascade errors).
     pub(crate) bad_consts: HashSet<String>,

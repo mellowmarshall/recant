@@ -233,3 +233,190 @@ fn modern_native_bindings_compile_and_round_trip() {
         );
     }
 }
+
+#[test]
+fn qualified_alias_modules_execute_on_both_engines_and_document_exports() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/lang/ed2027/qualified_aliases.rc");
+    let path = path.to_str().unwrap();
+    for engine in ["mir", "emu"] {
+        for direction in ["--forward", "--backward"] {
+            let mut args = vec!["run", path, "--engine", engine, "--store", "7,9,0,0,0,0"];
+            if engine == "mir" {
+                args.extend(["--fuel", "64", "--budget", "16"]);
+            }
+            if direction == "--backward" {
+                args.push(direction);
+            }
+            let run = recant(&args);
+            assert_eq!(run.code, Exit::Ok, "{run:?}");
+            assert!(run.out.contains("[7, 9, 0, 0, 0, 0]"), "{run:?}");
+        }
+    }
+    for cmd in ["check", "lint", "cost", "test"] {
+        let run = recant(&[cmd, path, "--json"]);
+        assert_eq!(run.code, Exit::Ok, "{cmd}: {run:?}");
+    }
+    let fuzz = recant(&[
+        "fuzz",
+        path,
+        "--engine",
+        "both",
+        "--seed",
+        "42",
+        "--iterations",
+        "8",
+        "--json",
+    ]);
+    assert_eq!(fuzz.code, Exit::Ok, "{fuzz:?}");
+    for format in [
+        vec!["--json"],
+        vec!["--format", "md"],
+        vec!["--format", "html"],
+    ] {
+        let mut args = vec!["doc", path];
+        args.extend(format);
+        let doc = recant(&args);
+        assert_eq!(doc.code, Exit::Ok, "{doc:?}");
+        assert!(
+            doc.out.contains("AliasEnum") && doc.out.contains("b::Mode"),
+            "{doc:?}"
+        );
+        assert!(doc.out.contains("enum AliasEnum"), "{doc:?}");
+    }
+    for lang in ["c", "rust"] {
+        let bindings = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
+        assert_eq!(bindings.code, Exit::Ok, "{bindings:?}");
+        let mut body = case(
+            lang,
+            &[
+                "x".into(),
+                "state.value".into(),
+                "mode.tag".into(),
+                "mode.p0".into(),
+            ],
+            &[7, 9, 0, 0],
+            &Outcome::Ok(vec![7, 9, 0, 0]),
+            false,
+        );
+        body += &case(
+            lang,
+            &[
+                "x".into(),
+                "state.value".into(),
+                "mode.tag".into(),
+                "mode.p0".into(),
+            ],
+            &[7, 9, 0, 0],
+            &Outcome::Ok(vec![7, 9, 0, 0]),
+            true,
+        );
+        compile_with_c_flags(lang, &bindings.out, &body, &[]);
+    }
+}
+
+#[test]
+fn qualified_cross_editions_arrays_constants_and_wide_aliases_run_both_ways() {
+    for file in [
+        "qualified_cross_edition.rc",
+        "qualified_legacy_caller.rc",
+        "qualified_types.rc",
+        "flat_aliases.rc",
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../spec/lang/ed2027")
+            .join(file);
+        let path = path.to_str().unwrap();
+        for engine in ["mir", "emu"] {
+            for backward in [false, true] {
+                let mut args = vec!["run", path, "--engine", engine];
+                if file == "qualified_types.rc" {
+                    args.extend(["--store", "0,0,0,0,0,0,0,0,0,0,0 m 0,0"]);
+                }
+                if engine == "mir" {
+                    args.extend(["--fuel", "128", "--budget", "32"]);
+                }
+                if backward {
+                    args.push("--backward");
+                }
+                let run = recant(&args);
+                assert_eq!(run.code, Exit::Ok, "{file} {engine} {backward}: {run:?}");
+                let outcome = recant_syntax::runs::outcome(run.out.trim()).unwrap();
+                assert!(
+                    matches!(outcome, Outcome::Ok(ref words) if words.iter().all(|w| *w == 0)),
+                    "{run:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn secret_aliases_run_with_array_and_enum_payloads_on_both_engines() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/lang/ed2027/secret_aliases.rc");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let program = recant_syntax::parse_file_checked(&path, &source).unwrap();
+    assert!(
+        program.vars.iter().any(|n| n.text == "mode__tag"),
+        "{:?}",
+        program.vars
+    );
+    for tag in 0..3 {
+        let result = if tag == 0 { 28 } else { 31 };
+        for engine in ["mir", "emu"] {
+            for backward in [false, true] {
+                let words: Vec<u32> = program
+                    .vars
+                    .iter()
+                    .map(|name| match name.text.as_str() {
+                        "key" => 5,
+                        "mode__tag" => tag,
+                        "mode__p0" => 3,
+                        "out" => {
+                            if backward {
+                                result
+                            } else {
+                                7
+                            }
+                        }
+                        _ => 0,
+                    })
+                    .collect();
+                let store = format!(
+                    "{} m 11,0",
+                    words
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                );
+                let mut args = vec![
+                    "run",
+                    path.to_str().unwrap(),
+                    "--engine",
+                    engine,
+                    "--store",
+                    &store,
+                ];
+                if engine == "mir" {
+                    args.extend(["--fuel", "128", "--budget", "32"]);
+                }
+                if backward {
+                    args.push("--backward");
+                }
+                let run = recant(&args);
+                assert_eq!(run.code, Exit::Ok, "{tag} {engine} {backward}: {run:?}");
+                let mut expected = words;
+                expected[program.vars.iter().position(|n| n.text == "out").unwrap()] =
+                    if backward { 7 } else { result };
+                expected.extend([11, 0]);
+                assert_eq!(
+                    recant_syntax::runs::outcome(run.out.trim()).unwrap(),
+                    Outcome::Ok(expected),
+                    "{run:?}"
+                );
+            }
+        }
+    }
+}

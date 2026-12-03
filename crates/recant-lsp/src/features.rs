@@ -128,15 +128,25 @@ fn signature<'a>(doc: &'a Analysis, file: usize, symbol: &Symbol) -> &'a str {
 pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
     let tokens = &doc.graph.files[0].tokens;
     let end = tokens.partition_point(|token| token.span.end <= offset);
-    let Some(start) = tokens[..end].windows(3).rposition(|t| {
-        t[0].kind == Kind::Terminal
-            && matches!(t[0].text.as_str(), "call" | "uncall" | "cant" | "recant")
-            && t[1].kind == Kind::Identifier
-            && t[2].text == "("
-    }) else {
+    let Some(open) = tokens[..end].iter().rposition(|t| t.text == "(") else {
         return Json::Null;
     };
-    let args = &tokens[start + 3..end];
+    let Some(callee) = open.checked_sub(1) else {
+        return Json::Null;
+    };
+    let mut first = callee;
+    while first >= 2 && tokens[first - 1].text == "::" {
+        first -= 2;
+    }
+    if first == 0
+        || !matches!(
+            tokens[first - 1].text.as_str(),
+            "call" | "uncall" | "cant" | "recant"
+        )
+    {
+        return Json::Null;
+    }
+    let args = &tokens[open + 1..end];
     if args
         .iter()
         .any(|t| t.kind != Kind::Identifier && !matches!(t.text.as_str(), "&" | "." | ","))
@@ -144,7 +154,7 @@ pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
         return Json::Null;
     }
     let Some(hit) = doc
-        .resolve(0, start + 1)
+        .resolve(0, callee)
         .filter(|hit| hit.symbol.class == Class::Procedure)
     else {
         return Json::Null;
@@ -220,6 +230,11 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
     };
     match context {
         Some("::") => {
+            if let Some(base) = previous.and_then(|i| i.checked_sub(1)) {
+                for hit in doc.module_members(0, base) {
+                    push_symbol(hit);
+                }
+            }
             if let Some(variants) = previous
                 .and_then(|i| i.checked_sub(1))
                 .and_then(|base| doc.variants(0, base, offset))

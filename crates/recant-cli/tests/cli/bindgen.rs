@@ -181,7 +181,6 @@ fn bindgen_core_operators_calls_loops_parks_and_horizons() {
 #[test]
 fn bindgen_unsupported_kernels_fail_without_output() {
     for (file, message) in [
-        ("scoped/q16_import.rc", "import"),
         ("rec_in_loop.rc", "recursive"),
         ("memory/array_reverse.rc", "raw data memory"),
     ] {
@@ -382,4 +381,23 @@ fn layout_assertions(kernel: &str, lang: &str) -> String {
         };
     }
     out
+}
+
+#[test]
+fn bindgen_imported_library_compiles_and_runs() {
+    let path = examples_dir().join("scoped/q16_import.rc");
+    for lang in ["c", "rust"] {
+        let result = recant(&[
+            "bindgen",
+            path.to_str().unwrap(),
+            "--lang",
+            lang,
+            "--name",
+            "kernel",
+        ]);
+        assert_eq!(result.code, Exit::Ok, "{result:?}");
+        let mut body = case(lang, &[], &[], &Outcome::Ok(vec![]), false);
+        body += &case(lang, &[], &[], &Outcome::Ok(vec![]), true);
+        compile(lang, &result.out, &body);
+    }
 }

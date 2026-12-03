@@ -141,7 +141,7 @@ module.exports = {
   byte_string_length: $ => seq(
     'len',
     '(',
-    field('string', choice($.byte_string_literal, $.identifier)),
+    field('string', choice($.byte_string_literal, $._qualified_identifier)),
     ')',
   ),
 

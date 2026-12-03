@@ -26,6 +26,9 @@ pub(crate) struct LoadedModule {
     pub(crate) tokens: Vec<Token>,
     pub(crate) cst: Cst,
     deps: Vec<usize>,
+    prefix: String,
+    exports: HashSet<String>,
+    own_aliases: HashMap<String, crate::type_alias::Alias>,
     pub(crate) closure: HashSet<usize>,
     own_consts: Vec<(String, crate::const_expr::ConstValue, Span)>,
     own_bad_consts: Vec<String>,
@@ -100,18 +103,18 @@ fn display_rel(root_dir: &Path, target: &Path, fallback: &str) -> String {
 /// load/parse/cycle errors.
 pub(crate) fn load_graph(
     file: &FileContext<'_>,
-    root_imports: &[(String, Span)],
+    root_imports: &[crate::imports_alias::Import],
 ) -> (Vec<LoadedModule>, Vec<Diagnostic>) {
     let from_dir = directory(file.path);
     let mut loader = Loader::new(file.path, from_dir);
-    loader.load_many(file, root_imports, None);
+    loader.load_many(file, root_imports, None, "");
     (loader.modules, loader.errors)
 }
 
 struct Loader {
     root_dir: PathBuf,
     modules: Vec<LoadedModule>,
-    by_key: HashMap<PathBuf, usize>,
+    by_key: HashMap<(PathBuf, String), usize>,
     visiting: Vec<(PathBuf, String)>,
     errors: Vec<Diagnostic>,
 }
@@ -135,13 +138,17 @@ impl Loader {
     fn load_many(
         &mut self,
         file: &FileContext<'_>,
-        imports: &[(String, Span)],
+        imports: &[crate::imports_alias::Import],
         anchor_override: Option<Span>,
+        prefix: &str,
     ) -> Vec<usize> {
         let mut deps = Vec::new();
-        for (raw, span) in imports {
+        for (raw, span, alias) in imports {
+            let namespace = alias
+                .as_ref()
+                .map_or_else(|| prefix.to_owned(), |a| format!("{prefix}{}::", a.text));
             let root_span = anchor_override.unwrap_or(*span);
-            if let Some(id) = self.load_one(file, raw, root_span)
+            if let Some(id) = self.load_one(file, raw, root_span, &namespace)
                 && !deps.contains(&id)
             {
                 deps.push(id);
@@ -150,7 +157,13 @@ impl Loader {
         deps
     }
 
-    fn load_one(&mut self, file: &FileContext<'_>, raw: &str, root_span: Span) -> Option<usize> {
+    fn load_one(
+        &mut self,
+        file: &FileContext<'_>,
+        raw: &str,
+        root_span: Span,
+        prefix: &str,
+    ) -> Option<usize> {
         let from_dir = directory(file.path);
         let target = match resolve(from_dir, file.manifest.as_ref(), raw) {
             Ok(path) => path,
@@ -179,7 +192,7 @@ impl Loader {
             ));
             return None;
         }
-        if let Some(&id) = self.by_key.get(&key) {
+        if let Some(&id) = self.by_key.get(&(key.clone(), prefix.to_owned())) {
             return Some(id);
         }
         if self.modules.len() + self.visiting.len() > MAX_MODULES {
@@ -226,7 +239,7 @@ impl Loader {
                 return None;
             }
         };
-        let (tokens, cst) = (parsed.tokens, parsed.tree);
+        let (mut tokens, mut cst) = (parsed.tokens, parsed.tree);
         let sub_reader = Reader::new(&tokens);
         let sub_imports = match sub_reader.import_decls(&cst) {
             Ok(list) => list,
@@ -235,12 +248,24 @@ impl Loader {
                 return None;
             }
         };
+        if let Err(d) = crate::imports_alias::check(&cst, &tokens, &sub_imports) {
+            self.errors.push(anchor(d, &display, &src, root_span));
+            return None;
+        }
         self.visiting.push((key.clone(), display.clone()));
-        let deps = self.load_many(&child, &sub_imports, Some(root_span));
+        let deps = self.load_many(&child, &sub_imports, Some(root_span), prefix);
         self.visiting.pop();
 
         let id = self.modules.len();
-        self.by_key.insert(key, id);
+        self.by_key.insert((key, prefix.to_owned()), id);
+        let mut exports = crate::imports_alias::exports(&cst, &tokens);
+        for dep in &deps {
+            exports.extend(self.modules[*dep].exports.iter().map(|n| {
+                let full = format!("{}{}", self.modules[*dep].prefix, n);
+                full.strip_prefix(prefix).unwrap_or(&full).to_owned()
+            }));
+        }
+        crate::imports_alias::qualify(&mut cst, &mut tokens, prefix, &exports);
         self.modules.push(LoadedModule {
             display,
             root_span,
@@ -248,6 +273,9 @@ impl Loader {
             tokens,
             cst,
             deps,
+            prefix: prefix.to_owned(),
+            exports,
+            own_aliases: HashMap::new(),
             closure: HashSet::new(),
             own_consts: Vec::new(),
             own_bad_consts: Vec::new(),
@@ -290,6 +318,20 @@ pub(crate) fn resolve_module_decls(
             );
         }
 
+        let module = &mut modules[i];
+        let aliases = match crate::type_alias::prepare(&mut module.cst, &mut module.tokens, &base) {
+            Ok(aliases) => aliases,
+            Err(d) => {
+                errors.push(anchor(d, &module.display, &module.src, module.root_span));
+                continue;
+            }
+        };
+        module.own_aliases = aliases
+            .iter()
+            .filter(|(name, _)| !base.aliases.contains_key(*name))
+            .map(|(n, a)| (n.clone(), a.clone()))
+            .collect();
+        base.aliases = aliases;
         let reader = Reader::new(&modules[i].tokens);
         let mut exported_decls = Vec::new();
         for d in header_kids(&modules[i].cst, Rule::Declaration) {
@@ -386,6 +428,20 @@ fn merge_exports(
     reported_dups: &mut HashSet<(usize, String)>,
     errors: &mut Vec<Diagnostic>,
 ) {
+    for (name, alias) in &m.own_aliases {
+        if let Some(previous) = origins.get(name) {
+            if reported_dups.insert((mod_idx, name.clone())) {
+                errors.push(Diagnostic::new(
+                    Code::Duplicate,
+                    m.root_span,
+                    format!("type alias {name} is already imported from {previous}"),
+                ));
+            }
+        } else {
+            origins.insert(name.clone(), m.display.clone());
+            target.aliases.insert(name.clone(), alias.clone());
+        }
+    }
     for (name, val, span) in &m.own_consts {
         if let Some(prev) = origins.get(name) {
             if reported_dups.insert((mod_idx, name.clone())) {

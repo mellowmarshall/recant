@@ -7,6 +7,7 @@ module.exports = {
   modern_edition: $ => seq('edition', field('version', alias('"2027"', $.string_literal))),
 
   _modern_declaration: $ => choice(
+    $.type_alias,
     $.const_declaration,
     $.array_declaration,
     $.struct_declaration,
@@ -16,6 +17,14 @@ module.exports = {
     alias($.modern_struct_definition, $.struct_definition),
     alias($.modern_enum_definition, $.enum_definition),
   ),
+
+  type_alias: $ => seq('type', field('name', $.identifier), '=', field('type', $.modern_type)),
+  modern_scalar_type: $ => choice($.scalar_type, $._qualified_identifier),
+  modern_tuple_variant: $ => seq('(', list($.modern_scalar_type), ')'),
+  modern_let: $ => seq('let', optional($.secret_qualifier), choice(
+    seq(field('type', $.scalar_type), field('name', $.identifier)),
+    seq(field('name', $.identifier), optional(seq(':', field('type', $.modern_scalar_type))))
+  ), '=', field('value', $._expression)),
 
   typed_declaration: $ => seq(
     optional($.secret_qualifier),
@@ -28,8 +37,8 @@ module.exports = {
     optional($.secret_qualifier),
     choice(
       $.scalar_type,
-      seq(optional(choice('struct', 'enum')), $.identifier),
-      seq('[', $.scalar_type, ';', field('length', $.const_word), ']'),
+      seq(optional(choice('struct', 'enum')), $._qualified_identifier),
+      seq('[', $.modern_scalar_type, ';', field('length', $.const_word), ']'),
     ),
   ),
 
@@ -47,12 +56,12 @@ module.exports = {
   ),
   modern_enum_variant: $ => seq(
     field('name', $.identifier),
-    optional(choice($.tuple_variant, alias($.modern_record_variant, $.record_variant))),
+    optional(choice(alias($.modern_tuple_variant, $.tuple_variant), alias($.modern_record_variant, $.record_variant))),
   ),
   modern_record_variant: $ => seq(
     '{', list(choice($.variant_field, alias($.modern_variant_field, $.variant_field))), '}',
   ),
-  modern_variant_field: $ => seq(field('name', $.identifier), ':', field('type', $.scalar_type)),
+  modern_variant_field: $ => seq(field('name', $.identifier), ':', field('type', $.modern_scalar_type)),
 
   modern_procedure: $ => seq(
     repeat($.attribute),
@@ -79,7 +88,7 @@ module.exports = {
     $.skip_statement, $.memory_exchange, $.memory_xor, $.array_exchange, $.array_xor,
     $.array_update, $.update_statement, $.swap_statement, $.park_statement, $.wake_statement,
     $.burn_statement, $.in_exch_statement, $.out_commit_statement, $.assert_statement,
-    $.let_statement, $.modern_if, $.modern_match, $.cant_statement, $.recant_statement,
+    alias($.modern_let, $.let_statement), $.modern_if, $.modern_match, $.cant_statement, $.recant_statement,
     $.modern_loop, $.modern_local, $.range_for_statement, $.modern_with,
   ),
 
@@ -97,8 +106,8 @@ module.exports = {
     '}',
   ),
   modern_match_arm: $ => seq(field('pattern', $.match_pattern), '=>', field('body', $.block)),
-  cant_statement: $ => seq('cant', field('callee', $.identifier), alias($.modern_arguments, $.argument_list)),
-  recant_statement: $ => seq('recant', field('callee', $.identifier), alias($.modern_arguments, $.argument_list)),
+  cant_statement: $ => seq(choice('cant', 'call'), field('callee', $._qualified_identifier), alias($.modern_arguments, $.argument_list)),
+  recant_statement: $ => seq(choice('recant', 'uncall'), field('callee', $._qualified_identifier), alias($.modern_arguments, $.argument_list)),
   modern_arguments: $ => seq('(', optionalList(choice($.place, $.borrow_argument)), ')'),
   modern_loop: $ => seq(
     'from', field('entry', $._expression), repeat($._loop_clause), field('body', $.block),
@@ -109,7 +118,7 @@ module.exports = {
     optional($.secret_qualifier),
     choice(
       seq(field('type', $.scalar_type), field('name', $.identifier)),
-      seq(field('name', $.identifier), optional(seq(':', field('type', $.scalar_type)))),
+      seq(field('name', $.identifier), optional(seq(':', field('type', $.modern_scalar_type)))),
     ),
     '=', field('initial', $._expression), field('body', $.block),
     'delocal', field('delocal_name', $.identifier), '=', field('final', $._expression),

@@ -1,0 +1,37 @@
+edition "2027"
+import "modules/alias_a.rc" as a
+const LIMIT = a::N
+type Word = a::Word
+type Block = a::Block
+type Mode = a::Mode
+struct Frame { data: Block, mode: Mode }
+key: a::Key
+wide: a::Wide
+frame: Frame
+out: Word
+#[budget(data <= a::N)]
+fn inspect(value: &Word) requires value < a::N {}
+fn take(k: &a::Key, dst: &mut Block, w: &mut Word, mode: &Mode) {
+  w += declassify(k)
+  dst[0] += w
+  dst[0] -= w
+  w -= declassify(k)
+}
+fn main() {
+  cant inspect(&out)
+  cant take(&key, &mut frame.data, &mut out, &frame.mode)
+  wide += a::WIDE
+  wide -= a::WIDE
+  for i in 0..a::N { out += 1 }
+  out -= LIMIT
+  local tmp: a::Word = 0 {} delocal tmp = 0
+  with { let tmp: Word = a::N } { out += tmp }
+  out -= LIMIT
+  cant a::byte_size(&mut out)
+  out -= LIMIT
+  out += len(a::BYTES)
+  out -= a::BYTES[0] - 95
+  frame.mode.tag ^= a::Mode::Add
+  match frame.mode { a::Mode::Idle => {}, a::Mode::Add(v) => { out += v } }
+  frame.mode.tag ^= a::Mode::Add
+}

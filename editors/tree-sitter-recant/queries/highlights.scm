@@ -242,3 +242,8 @@
   ":"
   "::"
 ] @punctuation.delimiter
+
+(type_alias name: (identifier) @type)
+(type_alias "type" @keyword)
+(import_declaration "as" @keyword.import alias: (identifier) @module)
+(qualified_name (identifier) @type)

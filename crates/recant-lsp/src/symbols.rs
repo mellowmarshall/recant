@@ -8,6 +8,7 @@ use recant_syntax::span::Span;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Class {
     Procedure,
+    TypeAlias,
     Struct,
     Enum,
     Variant,
@@ -21,7 +22,7 @@ impl Class {
     pub(crate) fn outline(self) -> u8 {
         match self {
             Self::Procedure => 12,
-            Self::Struct => 23,
+            Self::Struct | Self::TypeAlias => 23,
             Self::Enum => 10,
             Self::Variant => 22,
             Self::Array => 18,
@@ -34,7 +35,7 @@ impl Class {
     pub(crate) fn completion(self) -> u8 {
         match self {
             Self::Procedure => 3,
-            Self::Struct => 22,
+            Self::Struct | Self::TypeAlias => 22,
             Self::Enum => 13,
             Self::Variant => 20,
             Self::Const => 21,
@@ -47,6 +48,7 @@ impl Class {
         match self {
             Self::Procedure => "procedure",
             Self::Struct => "struct",
+            Self::TypeAlias => "type alias",
             Self::Enum => "enum",
             Self::Variant => "variant",
             Self::Array => "array",
@@ -81,7 +83,7 @@ impl Symbol {
             && self.name != "main"
             && matches!(
                 self.class,
-                Class::Const | Class::Struct | Class::Enum | Class::Procedure
+                Class::Const | Class::Struct | Class::Enum | Class::TypeAlias | Class::Procedure
             )
     }
 
@@ -228,7 +230,10 @@ pub(crate) fn index(source: &Source) -> Vec<Symbol> {
             &source.tokens,
         ))
     } else {
-        run_recovering(&tokens, Rule::Program, &RECOVERY).tree
+        recant_syntax::parse::concrete(&source.text)
+            .ok()
+            .map(|(_, tree)| tree)
+            .or_else(|| run_recovering(&tokens, Rule::Program, &RECOVERY).tree)
     };
     if let Some(header) = tree
         .as_ref()
@@ -317,6 +322,7 @@ impl Index<'_> {
         let Some(first) = names.next() else { return };
         let (name, class) = match node.rule {
             Rule::ConstDeclaration => (first, Class::Const),
+            Rule::TypeAlias => (first, Class::TypeAlias),
             Rule::ArrayDeclaration => (first, Class::Array),
             Rule::StructDefinition => (first, Class::Struct),
             Rule::EnumDefinition => (first, Class::Enum),
@@ -336,13 +342,17 @@ impl Index<'_> {
         }
         symbol.scope = scope;
         if matches!(node.rule, Rule::StructDeclaration | Rule::EnumDeclaration) {
-            symbol.struct_type = self.token(first).map(|token| {
+            symbol.struct_type = self.token(first).map(|_| {
+                let text: String = self.tokens[first.start..first.end]
+                    .iter()
+                    .map(|t| t.text.as_str())
+                    .collect();
                 if node.rule == Rule::EnumDeclaration {
-                    format!("enum {}", token.text)
+                    format!("enum {}", text)
                 } else if child(node, Rule::ModernNamedType).is_some() {
-                    format!("type {}", token.text)
+                    format!("type {}", text)
                 } else {
-                    token.text.clone()
+                    text
                 }
             });
         } else if matches!(

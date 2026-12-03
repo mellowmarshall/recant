@@ -1,0 +1,14 @@
+edition "2027"
+import "modules/alias_legacy.rc" as oldmod
+import "std/q16_sat.rc" as q16
+type State = oldmod::State
+state: State
+x
+right
+result: q16::Sat
+fn main() {
+  call oldmod::step(&mut state.value)
+  uncall oldmod::step(&mut state.value)
+  cant q16::q16_add(x, right, result)
+  recant q16::q16_add(x, right, result)
+}

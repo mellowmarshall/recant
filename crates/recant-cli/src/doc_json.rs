@@ -22,6 +22,7 @@ fn opt_str(s: Option<&str>) -> String {
 
 fn module_json(m: &ModuleDoc) -> String {
     let imports: Vec<String> = m.imports.iter().map(import_json).collect();
+    let aliases: Vec<String> = m.aliases.iter().map(const_json).collect();
     let consts: Vec<String> = m.consts.iter().map(const_json).collect();
     let structs: Vec<String> = m.structs.iter().map(struct_json).collect();
     let enums: Vec<String> = m
@@ -47,13 +48,14 @@ fn module_json(m: &ModuleDoc) -> String {
     let globals: Vec<String> = m.globals.iter().map(global_json).collect();
     let procs: Vec<String> = m.procs.iter().map(proc_json).collect();
     format!(
-        "{{\"path\":{},\"title\":{},\"doc\":{},\"edition\":{},\"imports\":[{}],\"consts\":[{}],\"structs\":[{}],\"enums\":[{}],\"arrays\":[{}],\"globals\":[{}],\"procedures\":[{}]}}",
+        "{{\"path\":{},\"title\":{},\"doc\":{},\"edition\":{},\"imports\":[{}],\"consts\":[{}],\"type_aliases\":[{}],\"structs\":[{}],\"enums\":[{}],\"arrays\":[{}],\"globals\":[{}],\"procedures\":[{}]}}",
         string(&m.path),
         string(&m.title),
         opt_str(m.doc.as_deref()),
         opt_str(m.edition.as_deref()),
         imports.join(","),
         consts.join(","),
+        aliases.join(","),
         structs.join(","),
         enums.join(","),
         arrays.join(","),
@@ -64,8 +66,9 @@ fn module_json(m: &ModuleDoc) -> String {
 
 fn import_json(i: &ImportDoc) -> String {
     format!(
-        "{{\"raw\":{},\"target\":{}}}",
+        "{{\"raw\":{},\"alias\":{},\"target\":{}}}",
         string(&i.raw),
+        opt_str(i.alias.as_deref()),
         opt_str(i.target.as_deref())
     )
 }

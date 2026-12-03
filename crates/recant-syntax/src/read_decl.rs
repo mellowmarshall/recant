@@ -8,7 +8,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::lexer::Token;
 use crate::params::RawProc;
-use crate::read::{Reader, kids, leaf};
+use crate::read::{Reader, kids};
 use crate::scoped::Locals;
 use crate::span::Span;
 use crate::structs::{self, ConstWord, FieldDecl, StructLayout, TopDecl};
@@ -46,7 +46,7 @@ impl Reader<'_> {
     pub(crate) fn scalar_type(&self, n: &Cst) -> Result<Option<ScalarType>, Diagnostic> {
         match &kids(n, Rule::ScalarType)[..] {
             [] => Ok(None),
-            [st] => ScalarType::from_rule(leaf(st).rule)
+            [st] => ScalarType::from_rule(st.kids[0].rule)
                 .map(Some)
                 .ok_or_else(|| self.odd(st)),
             _ => Err(self.odd(n)),
@@ -200,7 +200,10 @@ impl Reader<'_> {
             .ok_or_else(|| self.odd(n))
     }
 
-    pub(crate) fn import_decls(&self, n: &Cst) -> Result<Vec<(String, Span)>, Diagnostic> {
+    pub(crate) fn import_decls(
+        &self,
+        n: &Cst,
+    ) -> Result<Vec<crate::imports_alias::Import>, Diagnostic> {
         header_kids(n, Rule::ImportDeclaration)
             .into_iter()
             .map(|imp| {
@@ -215,7 +218,14 @@ impl Reader<'_> {
                     .strip_prefix('"')
                     .and_then(|s| s.strip_suffix('"'))
                     .ok_or_else(|| self.odd(lit))?;
-                Ok((raw.to_string(), self.span(imp)))
+                Ok((
+                    raw.to_string(),
+                    self.span(imp),
+                    kids(imp, Rule::Identifier)
+                        .first()
+                        .map(|n| self.name(n))
+                        .transpose()?,
+                ))
             })
             .collect()
     }

@@ -85,6 +85,7 @@ pub(crate) struct ModuleDoc {
     pub(crate) edition: Option<String>,
     pub(crate) imports: Vec<ImportDoc>,
     pub(crate) consts: Vec<ConstDoc>,
+    pub(crate) aliases: Vec<ConstDoc>,
     pub(crate) structs: Vec<StructDoc>,
     pub(crate) enums: Vec<EnumDoc>,
     pub(crate) arrays: Vec<ArrayDoc>,
@@ -93,6 +94,7 @@ pub(crate) struct ModuleDoc {
 }
 
 pub(crate) struct ImportDoc {
+    pub(crate) alias: Option<String>,
     pub(crate) raw: String,
     pub(crate) target: Option<String>,
 }
@@ -352,4 +354,12 @@ fn common_dir(dirs: &[&Path]) -> PathBuf {
         comps.truncate(keep);
     }
     comps.into_iter().collect()
+}
+
+impl ImportDoc {
+    pub(crate) fn label(&self) -> String {
+        self.alias
+            .as_ref()
+            .map_or_else(|| self.raw.clone(), |a| format!("{} as {a}", self.raw))
+    }
 }

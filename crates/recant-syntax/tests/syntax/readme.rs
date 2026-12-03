@@ -40,7 +40,7 @@ fn keywords_and_symbols_are_the_2026_terminals() {
     let (kw, sym): (Vec<&str>, Vec<&str>) = TERMINALS
         .iter()
         .copied()
-        .filter(|t| !matches!(*t, KW_EDITION | MUTABLE_QUALIFIER))
+        .filter(|t| !matches!(*t, KW_EDITION | MUTABLE_QUALIFIER | "as"))
         .filter(|t| !modern_only(t))
         .partition(|t| {
             t.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
@@ -57,7 +57,7 @@ fn the_2027_grammar_adds_only_the_new_edition_terminals() {
     let added: BTreeSet<_> = TERMINALS.into_iter().filter(|t| modern_only(t)).collect();
     assert_eq!(
         added,
-        BTreeSet::from(["fn", "cant", "recant", "in", "..", "..="])
+        BTreeSet::from(["fn", "cant", "recant", "in", "type", "..", "..="])
     );
 }
 

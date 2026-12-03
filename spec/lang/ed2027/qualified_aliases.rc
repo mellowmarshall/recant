@@ -1,0 +1,36 @@
+edition "2027"
+
+import "modules/alias_a.rc" as a
+import "modules/alias_b.rc" as b
+type Word = a::Word
+type Block = a::Block
+type AliasStruct = a::State
+type AliasEnum = b::Mode
+x: Word
+state: AliasStruct
+mode: AliasEnum
+blk: Block
+fn main() {
+  cant a::step(&mut x)
+  cant b::step(&mut x)
+  x -= a::N + b::N
+  local tmp: Word = 0 {
+    tmp += a::N;
+    tmp -= a::N
+  } delocal tmp = 0
+  with {
+    let tmp: Word = a::N
+  } {
+    state.value += tmp
+  }
+  state.value -= a::N
+  match mode {
+    b::Mode::Idle => {},
+    b::Mode::Add(v) => {
+      x += v
+    }
+  }
+}
+
+// run: [7, 9, 0, 0, 0, 0] -> [7, 9, 0, 0, 0, 0]
+// run: [7, 9, 1, 3, 0, 0] -> [10, 9, 1, 3, 0, 0]

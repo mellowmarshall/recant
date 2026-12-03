@@ -38,7 +38,7 @@ fn an_inline_symbol_needs_a_name() {
 #[test]
 fn an_undefined_name_is_refused() {
     refuses(
-        "call statement = \"call\", identifier, [ argument list ] ;",
+        "call statement = \"call\", qualified name, [ argument list ] ;",
         "call statement = \"call\", procedure name, [ argument list ] ;",
         "procedure name is not defined",
     );

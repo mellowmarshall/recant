@@ -100,7 +100,7 @@ fn both(
 /// A module with no flag always; one with a flag when it is well formed
 /// and the park-flag check finds no fault in it.
 pub fn parks_safe(m: &Module) -> bool {
-    !has_flags(m) || wf::check(m).is_ok_and(|c| park::check(&c).is_ok())
+    !m.has_io() && (!has_flags(m) || wf::check(m).is_ok_and(|c| park::check(&c).is_ok()))
 }
 
 /// May the passes keep `after`, a rewrite of `before` (#1049)? A module

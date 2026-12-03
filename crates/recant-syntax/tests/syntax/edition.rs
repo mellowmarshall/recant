@@ -17,13 +17,13 @@ fn l12_is_enforced_and_every_law_has_an_implementation() {
         LAWS.iter()
             .filter(|law| law.status == Status::Enforced)
             .count(),
-        6
+        7
     );
     assert_eq!(
         LAWS.iter()
             .filter(|law| law.status == Status::Partial)
             .count(),
-        6
+        5
     );
     assert!(LAWS.iter().all(|law| law.status != Status::Planned));
 }

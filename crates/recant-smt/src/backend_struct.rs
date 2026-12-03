@@ -296,6 +296,9 @@ pub fn check(c: &Checked, p: &Compiled) -> Result<Report, String> {
 /// a changed copy: a near miss).
 pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, String> {
     let m = c.module();
+    if m.has_io() {
+        return Err("the backend proof does not model I/O horizons".into());
+    }
     if m.vars.len() != p.layout.vars() {
         return Err("the module and the program have different variables".into());
     }

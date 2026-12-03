@@ -41,7 +41,7 @@
 //!
 //! BREAKEVEN, ERASURE and SITE are [`crate::analyze_json`]'s.
 
-use crate::analyze::{Analysis, ProcId, Tier, analyze, erasure_sites_of, tier};
+use crate::analyze::{Analysis, ProcId, Tier, analyze_io, erasure_sites_of, tier};
 use crate::analyze_json::{
     ProcFigure, breakeven_json, erasure_json, erasure_text, procs, site_json, site_text,
 };
@@ -54,7 +54,7 @@ use recant_syntax::ast::Name;
 use recant_syntax::diag::{Code, Diagnostic};
 use recant_syntax::laws::{laws_of, strings};
 use recant_syntax::render::string;
-use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, runs};
+use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, runs_with_io};
 use std::collections::HashMap;
 
 /// How many cost sites a refusal names.
@@ -330,11 +330,12 @@ pub fn diagnostics(
         cmos_rv32: None,
     };
     let (ps, _) = params(&e)?;
-    let lines = runs(src).map_err(|e| crate::stages::fail(Exit::Usage, format!("{file}: {e}")))?;
-    let starts: Vec<(Option<Vec<u32>>, u32, u32)> = match lines.is_empty() {
-        true => vec![(None, DEFAULT_FUEL, DEFAULT_BUDGET)],
+    let lines =
+        runs_with_io(src).map_err(|e| crate::stages::fail(Exit::Usage, format!("{file}: {e}")))?;
+    let starts = match lines.is_empty() {
+        true => vec![(None, DEFAULT_FUEL, DEFAULT_BUDGET, Vec::new())],
         false => (lines.into_iter())
-            .map(|r| (Some(r.start), r.fuel, r.budget))
+            .map(|v| (Some(v.run.start), v.run.fuel, v.run.budget, v.input))
             .collect(),
     };
     let governed = Governed {
@@ -343,7 +344,7 @@ pub fn diagnostics(
         origins: denied.origins.clone(),
     };
     let mut out = Vec::new();
-    for (store, fuel, budget) in starts {
+    for (store, fuel, budget, input) in starts {
         let o = RunOpts {
             store,
             backward: false,
@@ -352,7 +353,7 @@ pub fn diagnostics(
             budget,
             steps: DEFAULT_STEPS,
         };
-        let (a, _) = analyze(file, None, false, &o)?;
+        let (a, _) = analyze_io(file, None, false, &o, &input)?;
         let v = judge(&a, &ps, &e, governed.clone());
         let run = o
             .store

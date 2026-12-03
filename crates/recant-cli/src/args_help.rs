@@ -24,12 +24,12 @@ pub fn usage() -> String {
   recant mir FILE.rc [--opt]
   recant bindgen FILE.rc --lang c|rust [--out FILE] [--name PREFIX]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
-  recant run FILE.rc [--store W,W,...] [--backward] [--engine mir|emu]
+  recant run FILE.rc [--store W,W,...] [--input W,W,...] [--backward] [--engine mir|emu]
                      [--fuel N] [--budget N] [--steps N] [--opt]
-  recant profile FILE [--lift FUNC] [--store W,W,...] [--fuel N] [--budget N]
+  recant profile FILE [--lift FUNC] [--store W,W,...] [--input W,W,...] [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
-  recant analyze FILE [--lift FUNC [--opt]] [--store W,W,...] [--fuel N] [--budget N]
+  recant analyze FILE [--lift FUNC [--opt]] [--store W,W,...] [--input W,W,...] [--fuel N] [--budget N]
                       [--steps N] [--json] [--params PARAMS]
                       [--cmos-ops N | --cmos-rv32 CRATE.rs] [--deny-thermodynamic-loss]
   recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove]
@@ -74,7 +74,7 @@ pub fn usage() -> String {
              The data memory); run --engine emu takes it from --store
   run        run main and print the result as a run line writes it: the final store
              [w0, w1, ...], or `stop REASON`; on the emulator also `trap TRAP`,
-             `unclean [w0, ...]` or `limit N`
+             `unclean [w0, ...]` or `limit N`. Emitted words follow as `out [w0, ...]`.
   fuzz       test deterministic inputs (default 256, seed 0x524543414E540001, engine both).
              Keep scope slots zero; filter requires, then check ensures and reverse execution.
              --max-steps is a hard bound per engine run (default 100000); raw memory size
@@ -125,6 +125,7 @@ pub fn usage() -> String {
              method and its limits); a function it cannot count is refused, with no figure
   --store    the start store, one word (decimal or 0x hex) per variable (default all 0);
              a program that uses the data memory may add its words: W,W m W,W
+  --input    input stream words (decimal or 0x hex), in read order
   --backward run the inverse program (from a final store back to the start)
   --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
   --fuel N   R-MIR only (run --engine mir, profile): core.bend fuel (default {DEFAULT_FUEL})

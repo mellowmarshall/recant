@@ -51,9 +51,11 @@ impl<'a> Nodes<'a> {
                     self.names.push(x);
                     self.expr(e);
                 }
-                StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => {
-                    self.names.push(x)
-                }
+                StmtKind::Park { x, .. }
+                | StmtKind::Wake { x, .. }
+                | StmtKind::Burn(x)
+                | StmtKind::InExch(x)
+                | StmtKind::OutCommit(x) => self.names.push(x),
                 StmtKind::Call(p) | StmtKind::Uncall(p) => self.names.push(p),
                 StmtKind::If {
                     c: a,

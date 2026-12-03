@@ -45,11 +45,14 @@ pub(crate) struct Down {
 fn writes(body: &[Stmt], v: &str) -> bool {
     body.iter().any(|s| match &s.kind {
         StmtKind::Update { x, .. } | StmtKind::Mem { x, .. } => x.text == v,
-        StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => x.text == v,
+        StmtKind::Park { x, .. }
+        | StmtKind::Wake { x, .. }
+        | StmtKind::Burn(x)
+        | StmtKind::InExch(x) => x.text == v,
         StmtKind::Swap(a, b) => a.text == v || b.text == v,
         StmtKind::If { t, f, .. } => writes(t, v) || writes(f, v),
         StmtKind::Loop { b, r, .. } => writes(b, v) || writes(r, v),
-        StmtKind::Skip | StmtKind::Call(_) | StmtKind::Uncall(_) => false,
+        StmtKind::OutCommit(_) | StmtKind::Skip | StmtKind::Call(_) | StmtKind::Uncall(_) => false,
     })
 }
 

@@ -29,6 +29,10 @@ pub fn flag(op: FlagOp) -> FlagOp {
         FlagOp::Wake { z } => FlagOp::Park { z },
         FlagOp::Burn => FlagOp::Unburn,
         FlagOp::Unburn => FlagOp::Burn,
+        FlagOp::InExch => FlagOp::UnInExch,
+        FlagOp::OutCommit => FlagOp::UnOutCommit,
+        FlagOp::UnInExch => FlagOp::InExch,
+        FlagOp::UnOutCommit => FlagOp::OutCommit,
     }
 }
 

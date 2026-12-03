@@ -183,7 +183,7 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
                 }
             }
         }
-        (None, Meaning::Flag(op)) => flag_cases(op, d, (&regs, &park), &mut cases),
+        (None, Meaning::Flag(op)) => flag_cases(op, d, (&regs, &park), &mut cases)?,
         _ => return Err(format!("rule {}: no meaning", r.name)),
     }
     let mut w = Words::new(&mut s);
@@ -261,7 +261,7 @@ fn flag_cases(
     d: usize,
     (regs, park): (&[String], &[String]),
     cases: &mut Vec<(String, Want, Dir)>,
-) {
+) -> Result<(), String> {
     let set = |f: String| {
         let mut ps = park.to_vec();
         ps[d] = f;
@@ -329,7 +329,11 @@ fn flag_cases(
                 Dir::Backward,
             ));
         }
+        FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+            return Err("the memory lemma does not model I/O horizons".into());
+        }
     }
+    Ok(())
 }
 
 /// A `Bool`: the machine of stop `t` is the start (`regs`, `park`, the

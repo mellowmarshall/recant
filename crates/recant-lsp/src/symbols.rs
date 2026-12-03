@@ -131,6 +131,8 @@ pub(crate) fn keyword_detail(word: &str) -> &'static str {
         "do" => "Starts the body of a scoped statement.",
         "assert" => "Checks a condition during execution.",
         "burn" => "Erases a public word.",
+        "in_exch" => "Exchanges a zeroed public word with the next input stream word.",
+        "out_commit" => "Commits a public word to the output stream.",
         "skip" => "Leaves the store unchanged.",
         "m" => "Accesses a word in data memory.",
         _ => "Recant keyword.",

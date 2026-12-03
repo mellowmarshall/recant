@@ -150,44 +150,63 @@ pub fn run(
     copy: Option<(usize, usize)>,
     w: &mut dyn Watch,
 ) -> (Level, Exit, u32) {
+    run_io(b, m, (store, &[]), limit, copy, w)
+}
+
+pub(crate) fn run_io(
+    b: &Compiled,
+    m: &Module,
+    (store, input): (&[u32], &[u32]),
+    limit: u64,
+    copy: Option<(usize, usize)>,
+    w: &mut dyn Watch,
+) -> (Level, Exit, u32) {
     let p = Pieces::new(b, m, copy);
     let l = b.layout;
     let temps = l.first_temp()..l.first_temp() + l.temp_regs();
     let mut level = Level::default();
     let (mut stack, mut under) = (Vec::new(), 0usize);
     let (mut copied, mut after, mut peak) = (false, false, 0u32);
+    let mut start = b.load(store, Dir::Forward);
+    start.input.extend(input);
+    let mut output = Vec::new();
     let (out, work) = recant_meter::measure(|| {
-        b.run_seen(b.load(store, Dir::Forward), limit, |mach| {
-            let pc = step_pc(mach);
-            let i = mach
-                .prog
-                .get(pc as usize)
-                .map_or(Instr::Illegal, |w| decode(*w));
-            if let Some(&inv) = p.entries.get(&pc) {
-                stack.push(pc);
-                under += usize::from(inv);
-            }
-            match p.copy.as_ref().is_some_and(|c| c.contains(&pc)) {
-                true => copied = true,
-                false => after |= copied,
-            }
-            let data = match under > 0 || after {
-                true => Class::Uncompute,
-                false => Class::Forward,
-            };
-            let c = class(i, p.cond.contains(&pc), data);
-            level.add(i.mnemonic(), c);
-            w.pisa(pc, c, &stack);
-            for r in i.operands() {
-                if temps.contains(&r.bits()) {
-                    peak = peak.max(r.bits() - temps.start + 1);
+        b.run_observed(
+            start,
+            limit,
+            |mach| {
+                let pc = step_pc(mach);
+                let i = mach
+                    .prog
+                    .get(pc as usize)
+                    .map_or(Instr::Illegal, |w| decode(*w));
+                if let Some(&inv) = p.entries.get(&pc) {
+                    stack.push(pc);
+                    under += usize::from(inv);
                 }
-            }
-            if p.exits.contains(&pc) {
-                let inv = stack.pop().and_then(|e| p.entries.get(&e).copied());
-                under -= usize::from(inv.unwrap_or(false));
-            }
-        })
+                match p.copy.as_ref().is_some_and(|c| c.contains(&pc)) {
+                    true => copied = true,
+                    false => after |= copied,
+                }
+                let data = match under > 0 || after {
+                    true => Class::Uncompute,
+                    false => Class::Forward,
+                };
+                let c = class(i, p.cond.contains(&pc), data);
+                level.add(i.mnemonic(), c);
+                w.pisa(pc, c, &stack);
+                for r in i.operands() {
+                    if temps.contains(&r.bits()) {
+                        peak = peak.max(r.bits() - temps.start + 1);
+                    }
+                }
+                if p.exits.contains(&pc) {
+                    let inv = stack.pop().and_then(|e| p.entries.get(&e).copied());
+                    under -= usize::from(inv.unwrap_or(false));
+                }
+            },
+            |m| output.clone_from(&m.output),
+        )
     });
     level.stopped = match out {
         Emu::Done(_) | Emu::Unclean(_) => None,
@@ -197,6 +216,7 @@ pub fn run(
     };
     let (outcome, exit) = stages::emulated(b, out, limit);
     level.outcome = outcome;
+    level.output = output;
     level.steps = work.get(recant_meter::Unit::Emu);
     (level, exit, peak)
 }

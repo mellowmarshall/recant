@@ -118,7 +118,7 @@ fn list_or_bare(s: &str, what: &str) -> Result<Vec<u32>, String> {
 }
 
 /// The words of `w0, w1, ...`: none when it is blank.
-fn words(s: &str) -> Result<Vec<u32>, String> {
+pub fn words(s: &str) -> Result<Vec<u32>, String> {
     match s.trim() {
         "" => Ok(Vec::new()),
         s => s.split(',').map(word).collect(),
@@ -221,8 +221,40 @@ fn options(mut rest: &str) -> Result<(u32, u32, bool), String> {
     Ok((fuel, budget.unwrap_or(DEFAULT_BUDGET), horizon))
 }
 
+#[doc = "A run vector with its input and expected output streams."]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IoRun {
+    #[doc = "The store, outcome and limits."]
+    pub run: Run,
+    #[doc = "Words supplied before the forward run."]
+    pub input: Vec<u32>,
+    #[doc = "Words emitted during the forward run, even if it stops."]
+    pub output: Vec<u32>,
+}
+
+fn stream<'a>(rest: &'a str, key: &str) -> Result<(Vec<u32>, &'a str), String> {
+    match next_word(rest) {
+        (word, after) if word == key => list(after, key),
+        _ => Ok((Vec::new(), rest)),
+    }
+}
+
 /// The run lines of a program's source, in order.
 pub fn runs(src: &str) -> Result<Vec<Run>, String> {
+    runs_with_io(src)?
+        .into_iter()
+        .map(|v| {
+            if v.input.is_empty() && v.output.is_empty() {
+                Ok(v.run)
+            } else {
+                Err("I/O run vectors require an engine that checks input and output".into())
+            }
+        })
+        .collect()
+}
+
+#[doc = "Read run lines with optional in and out word lists after START and RESULT."]
+pub fn runs_with_io(src: &str) -> Result<Vec<IoRun>, String> {
     let mut out = Vec::new();
     for line in src.lines().filter_map(|l| l.strip_prefix("// run:")) {
         let at = |e: String| format!("{line:?}: {e}");
@@ -230,8 +262,10 @@ pub fn runs(src: &str) -> Result<Vec<Run>, String> {
             .split_once("->")
             .ok_or_else(|| at("want `START -> RESULT`".into()))?;
         let (start, after) = store_prefix(start).map_err(at)?;
+        let (input, after) = stream(after, "in").map_err(at)?;
         nothing_after(after, "the start store").map_err(at)?;
         let (want, rest) = result_prefix(rest).map_err(at)?;
+        let (output, rest) = stream(rest, "out").map_err(at)?;
         let (fuel, budget, horizon) = options(rest).map_err(at)?;
         // a run that stops has no inverse after it, so no horizon to state
         if horizon && matches!(want, Outcome::Stop(_)) {
@@ -239,12 +273,16 @@ pub fn runs(src: &str) -> Result<Vec<Run>, String> {
                 "`with horizon` on a run that stops (only a run that ends passes a burn whose inverse stops)".into(),
             ));
         }
-        out.push(Run {
-            start,
-            want,
-            fuel,
-            budget,
-            horizon,
+        out.push(IoRun {
+            run: Run {
+                start,
+                want,
+                fuel,
+                budget,
+                horizon,
+            },
+            input,
+            output,
         });
     }
     Ok(out)

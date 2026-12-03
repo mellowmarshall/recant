@@ -233,7 +233,11 @@ impl<'b> ZeroTrack<'b> {
                             self.open.insert(s, Open::at(*dst));
                         }
                     }
-                    FlagOp::Unburn => {
+                    FlagOp::Unburn
+                    | FlagOp::InExch
+                    | FlagOp::OutCommit
+                    | FlagOp::UnInExch
+                    | FlagOp::UnOutCommit => {
                         self.parked[s] = false;
                         self.known_zero[s] = false;
                     }

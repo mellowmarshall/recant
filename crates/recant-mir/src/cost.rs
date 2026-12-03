@@ -296,6 +296,7 @@ impl Events {
                 op: FlagOp::Burn | FlagOp::Unburn,
                 ..
             } => Events::one(1, WORD_BITS),
+            Oriented::Flag { op, .. } if op.is_io() => Events::one(4, 1),
             Oriented::Flag { .. } => Events::one(3, 1),
             Oriented::Call { .. } => Events::end(),
         }

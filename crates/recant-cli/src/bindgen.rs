@@ -142,6 +142,9 @@ struct Kernel {
 
 impl Kernel {
     fn new(m: &Module, layout: Layout, prefix: &str) -> Result<Self, String> {
+        if m.has_io() {
+            return Err("I/O horizon instructions are not supported in host bindings".into());
+        }
         let mut ty = prefix.to_string();
         ty[..1].make_ascii_uppercase();
         for r in &layout.records {

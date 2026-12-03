@@ -1,23 +1,19 @@
 #![doc = "Discovery and execution of project test vectors."]
 
-use crate::args_test::{Engines, TestCmd};
+use crate::args_test::TestCmd;
 use crate::check_gate::{Budgets, budgeted};
 use crate::check_prove::{Proofs, prove_file};
 use crate::exit::Exit;
 use crate::project;
 use crate::sarif::{self, OutputFormat, SarifResult};
 use crate::{energy_budget, stages, test_runner_json};
-use recant_backend::{Compiled, compile_mem};
-use recant_emu::machine::Dir as EmuDir;
-use recant_emu::step::DEFAULT_STEPS;
-use recant_mir::interp::{Stop, run};
-use recant_mir::ir::Dir;
-use recant_mir::wf::Checked;
 use recant_syntax::manifest::Manifest;
-use recant_syntax::runs::{Outcome, Run, runs};
+use recant_syntax::runs::runs_with_io;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+mod vectors;
 
 #[derive(Default)]
 pub(crate) struct FileResult {
@@ -309,16 +305,16 @@ fn test_file(
     {
         file.vectors_total += 1;
         let mut failures = Vec::new();
-        match runs(line) {
+        match runs_with_io(line) {
             Err(e) => failures.push(e),
             Ok(parsed) => {
                 for r in parsed {
                     if file.library {
                         failures.push("a run line needs a procedure main".into());
                     } else {
-                        vector(&checked, &mut compiled, &r, c.engine, &mut failures);
+                        vectors::vector(&checked, &mut compiled, &r, c.engine, &mut failures);
                     }
-                    lines.push(r);
+                    lines.push(r.run);
                 }
             }
         }
@@ -356,112 +352,6 @@ fn test_file(
             budgeted(path, budgets, params, false)
                 .map_err(|e| (format!("budget check failed for {budgets} ({e:?})"), false))?,
         );
-    }
-    Ok(())
-}
-
-fn inverse(r: &Run) -> Outcome {
-    if r.horizon {
-        Outcome::Stop(Stop::Horizon.name().into())
-    } else {
-        Outcome::Ok(r.start.clone())
-    }
-}
-
-fn compare(engine: &str, direction: &str, want: &Outcome, got: String) -> Result<(), String> {
-    if got == want.to_string() {
-        Ok(())
-    } else {
-        Err(format!("{engine} {direction}: want {want}, got {got}"))
-    }
-}
-
-fn vector(
-    checked: &Checked,
-    compiled: &mut BTreeMap<u32, Result<Compiled, String>>,
-    r: &Run,
-    engines: Engines,
-    failures: &mut Vec<String>,
-) {
-    let m = checked.module();
-    let Some(msize) = r
-        .start
-        .len()
-        .checked_sub(m.vars.len())
-        .filter(|&words| words == 0 || stages::uses_memory(m))
-        .and_then(|n| u32::try_from(n).ok())
-    else {
-        failures.push(format!(
-            "start store has {} words for {} variables",
-            r.start.len(),
-            m.vars.len()
-        ));
-        return;
-    };
-    let fuel_stop = matches!(&r.want, Outcome::Stop(s) if s == Stop::Fuel.name());
-    if engines != Engines::Emu || fuel_stop {
-        let mir = |dir, from: &[u32]| stages::result(run(checked, dir, r.fuel, r.budget, from)).0;
-        let forward = compare("mir", "forward", &r.want, mir(Dir::Forward, &r.start));
-        if let Err(e) = forward {
-            failures.push(e);
-        } else if let Outcome::Ok(end) = &r.want
-            && let Err(e) = compare("mir", "backward", &inverse(r), mir(Dir::Backward, end))
-        {
-            failures.push(e);
-        }
-    }
-    if engines == Engines::Mir {
-        return;
-    }
-    let build = compiled
-        .entry(msize)
-        .or_insert_with(|| compile_mem(checked, msize).map_err(|e| e.to_string()));
-    let b = match build {
-        Ok(b) => b,
-        Err(e) => {
-            failures.push(format!("emu compile: {e}"));
-            return;
-        }
-    };
-    if let Err(e) = emulator(checked, b, r, fuel_stop) {
-        failures.push(e);
-    }
-}
-
-fn emulator(c: &Checked, b: &Compiled, r: &Run, fuel_stop: bool) -> Result<(), String> {
-    let start = b.load(&r.start, EmuDir::Forward);
-    if fuel_stop {
-        let mut steps = 1u32;
-        let out = b.run_seen(start, DEFAULT_STEPS, |_| steps += 1);
-        let (got, exit) = stages::emulated(b, out, DEFAULT_STEPS);
-        if !matches!(exit, Exit::Ok | Exit::Stop) {
-            return Err(format!("emu forward: could not verify SFuel parity: {got}"));
-        }
-        let reference = run(c, Dir::Forward, steps, steps, &r.start);
-        let want = match reference {
-            Ok(end) => Outcome::Ok(end),
-            Err(Stop::Fuel) => {
-                return Err("emu forward: MIR reference still stops with SFuel".into());
-            }
-            Err(stop) => Outcome::Stop(stop.name().into()),
-        };
-        return compare("emu", "forward", &want, got);
-    }
-    let out = b.run(start, DEFAULT_STEPS);
-    compare(
-        "emu",
-        "forward",
-        &r.want,
-        stages::emulated(b, out, DEFAULT_STEPS).0,
-    )?;
-    if let Outcome::Ok(end) = &r.want {
-        let out = b.run(b.load(end, EmuDir::Backward), DEFAULT_STEPS);
-        compare(
-            "emu",
-            "backward",
-            &inverse(r),
-            stages::emulated(b, out, DEFAULT_STEPS).0,
-        )?;
     }
     Ok(())
 }

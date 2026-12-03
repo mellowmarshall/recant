@@ -87,6 +87,16 @@ fn stmt(s: &Stmt, depth: usize, o: &mut String) {
             &format!("{} {}", [WAKE, WAKE_ZERO][usize::from(*z)], x.text),
         ),
         StmtKind::Burn(x) => line(depth, o, &format!("{KW_BURN} {}", x.text)),
+        StmtKind::InExch(x) => line(
+            depth,
+            o,
+            &format!("{} {}", crate::grammar::INPUT_EXCHANGE, x.text),
+        ),
+        StmtKind::OutCommit(x) => line(
+            depth,
+            o,
+            &format!("{} {}", crate::grammar::OUTPUT_COMMIT, x.text),
+        ),
         StmtKind::If { c, t, f, d } => block(
             format!("{KW_IF} {} {KW_THEN}", expr(c)),
             t,

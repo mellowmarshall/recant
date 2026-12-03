@@ -263,7 +263,8 @@ impl Counterexample {
             Stop::Mem => "a memory address is out of range",
             Stop::Parked => "an operation used a word with the wrong park flag",
             Stop::Null => "a zero-park operation used a nonzero word",
-            Stop::Horizon => "the run tried to invert a burn",
+            Stop::Horizon => "the run tried to reverse across a horizon",
+            Stop::In => "the input stream is empty",
         };
         let mut v = Violation::new("stop", lines, span);
         v.message = Some(message);

@@ -1,0 +1,22 @@
+==================
+I/O horizons on struct fields
+==================
+
+procedure main
+  in_exch s.x;
+  out_commit s.x
+
+---
+
+(program
+  (procedure
+    name: (identifier)
+    body: (statements
+      (in_exch_statement
+        target: (place
+          base: (identifier)
+          field: (identifier)))
+      (out_commit_statement
+        target: (place
+          base: (identifier)
+          field: (identifier))))))

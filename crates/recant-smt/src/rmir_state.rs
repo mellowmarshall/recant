@@ -186,6 +186,12 @@ impl Side {
                         lit(32, 0),
                         machine::live(),
                     ),
+                    FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+                        return Err(EncodeError::Unencoded {
+                            proc: proc.to_string(),
+                            what: recant_mir::print::instr_word(i),
+                        });
+                    }
                     FlagOp::Unburn => (
                         vec![("true".to_string(), Code::Horizon.lit())],
                         x,

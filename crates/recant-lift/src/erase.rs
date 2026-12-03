@@ -196,13 +196,14 @@ fn writes(body: &[Stmt]) -> Vec<String> {
     for s in body {
         match &s.kind {
             StmtKind::Update { x, .. } | StmtKind::Mem { x, .. } => out.push(x.text.clone()),
-            StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => {
-                out.push(x.text.clone())
-            }
+            StmtKind::Park { x, .. }
+            | StmtKind::Wake { x, .. }
+            | StmtKind::Burn(x)
+            | StmtKind::InExch(x) => out.push(x.text.clone()),
             StmtKind::Swap(a, b) => out.extend([a.text.clone(), b.text.clone()]),
             StmtKind::If { t, f, .. } => out.extend(writes(t).into_iter().chain(writes(f))),
             StmtKind::Loop { b, r, .. } => out.extend(writes(b).into_iter().chain(writes(r))),
-            StmtKind::Skip | StmtKind::Call(_) | StmtKind::Uncall(_) => {}
+            StmtKind::OutCommit(_) | StmtKind::Skip | StmtKind::Call(_) | StmtKind::Uncall(_) => {}
         }
     }
     out
@@ -289,7 +290,7 @@ impl Eng<'_> {
             let mut next = Vec::new();
             for mut st in paths {
                 match &s.kind {
-                    StmtKind::Skip => next.push(st),
+                    StmtKind::OutCommit(_) | StmtKind::Skip => next.push(st),
                     StmtKind::Update { op, x, e } => {
                         let out = self.inp.outs.contains(&x.text);
                         if self.inp.inputs.contains(&x.text) || out != copy {

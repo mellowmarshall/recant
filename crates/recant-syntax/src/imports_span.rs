@@ -122,7 +122,11 @@ fn reanchor_core(st: &mut Stmt, span: Span) {
             x.span = span;
             y.span = span;
         }
-        StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => x.span = span,
+        StmtKind::Park { x, .. }
+        | StmtKind::Wake { x, .. }
+        | StmtKind::Burn(x)
+        | StmtKind::InExch(x)
+        | StmtKind::OutCommit(x) => x.span = span,
         StmtKind::Call(p) | StmtKind::Uncall(p) => p.span = span,
         StmtKind::If { c, t, f, d } => {
             reanchor_expr(c, span);

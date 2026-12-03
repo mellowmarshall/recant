@@ -11,6 +11,16 @@ use crate::span::Span;
 use crate::typecheck_cmp::{CmpKind, check_cmp};
 use crate::types::{ExprType, ScalarType};
 
+pub(crate) fn check_input(
+    x: &crate::ast::Name,
+    ty: Option<ScalarType>,
+    errors: &mut Vec<Diagnostic>,
+) {
+    if ty.is_some_and(|t| t.width() != Some(32)) {
+        err(x.span, "in_exch requires a 32-bit scalar".into(), errors);
+    }
+}
+
 pub(crate) fn err(span: Span, msg: String, errors: &mut Vec<Diagnostic>) -> ExprType {
     errors.push(Diagnostic::new(Code::TypeMismatch, span, msg));
     ExprType::Error

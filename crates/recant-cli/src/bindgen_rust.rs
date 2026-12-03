@@ -217,6 +217,9 @@ fn instruction(i: &Instr, k: &Kernel) -> String {
                 FlagOp::Wake { z } => (if *z { 2 } else { 1 }, 0, *z),
                 FlagOp::Burn => (0, 0, false),
                 FlagOp::Unburn => return "return Err(RecantStop::SHorizon);\n".into(),
+                FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+                    unreachable!("I/O horizon modules are refused before Rust codegen")
+                }
             };
             let mut out = format!("if f[{s}] != {want} {{ return Err(RecantStop::SParked); }}\n");
             if zero {

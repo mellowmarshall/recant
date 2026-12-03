@@ -39,62 +39,22 @@
 //! Calls do not nest Rust calls: the activations are an explicit stack, so
 //! any fuel runs without exhausting the thread's stack.
 
+use self::store::Effects;
 use crate::eval::{apply, eval};
 use crate::ids::IdMap;
 use crate::invert::{self, Oriented};
 use crate::ir::{Dir, Expr, Label, Link, Proc, Region, Value};
 use crate::wf::{Checked, ProcInfo};
-use std::fmt;
 
 mod before;
 mod bounded;
+mod stop;
 mod store;
 
 pub use before::Before;
-pub use bounded::run_bounded;
-pub use store::{Cell, State};
-
-/// Why a run stopped (core.bend `Stop`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stop {
-    /// A failed run-time check (R-CHK).
-    Check,
-    /// A failed `if` exit assertion or loop entry assertion.
-    Assert,
-    /// No fuel, or no iteration budget for a loop that must return to its
-    /// top.
-    Fuel,
-    /// A memory address at or past `msize` (R-MEM).
-    Mem,
-    /// A read or write of a parked value, or a park or wake with the wrong
-    /// flag (R-PARK).
-    Parked,
-    /// A `parkz` or `wakez` of a nonzero word (R-PARK).
-    Null,
-    /// The inverse of a `burn` (R-HORIZON).
-    Horizon,
-}
-
-impl Stop {
-    /// core.bend's name for the reason.
-    pub fn name(self) -> &'static str {
-        match self {
-            Stop::Check => "SCheck",
-            Stop::Assert => "SAssert",
-            Stop::Fuel => "SFuel",
-            Stop::Mem => "SMem",
-            Stop::Parked => "SParked",
-            Stop::Null => "SNull",
-            Stop::Horizon => "SHorizon",
-        }
-    }
-}
-
-impl fmt::Display for Stop {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
-}
+pub use bounded::{run_bounded, run_bounded_io};
+pub use stop::Stop;
+pub use store::{Cell, State, Streams};
 
 /// Run `main` of `c` in direction `dir` (backward runs the inverse program,
 /// core.bend `exec(ps, fuel, inv(main), budget, True, ROk{store})`) on the
@@ -173,6 +133,27 @@ pub fn run_seen(
     run_located(c, dir, fuel, budget, start, seen).map_err(|at| at.stop)
 }
 
+#[doc = "Run with shared I/O streams and a callback for each executed step."]
+pub fn run_seen_io(
+    c: &Checked,
+    dir: Dir,
+    (fuel, budget): (u32, u32),
+    start: State,
+    streams: &mut Streams,
+    seen: impl FnMut(Seen<'_>),
+) -> Result<State, Stop> {
+    run_with(
+        c,
+        dir,
+        fuel,
+        (budget, u64::MAX),
+        (start, streams),
+        seen,
+        &mut None,
+    )
+    .map_err(|at| at.stop)
+}
+
 #[doc = "A stop and its location in the procedure table."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StopAt {
@@ -193,7 +174,15 @@ pub fn run_located(
     start: State,
     seen: impl FnMut(Seen<'_>),
 ) -> Result<State, StopAt> {
-    run_with(c, dir, fuel, (budget, u64::MAX), start, seen, &mut None)
+    run_with(
+        c,
+        dir,
+        fuel,
+        (budget, u64::MAX),
+        (start, &mut Streams::default()),
+        seen,
+        &mut None,
+    )
 }
 
 /// [`run_state`], and on a stop the store before the step of `main` it
@@ -213,7 +202,7 @@ pub fn run_before_stop(
         dir,
         fuel,
         (budget, u64::MAX),
-        start,
+        (start, &mut Streams::default()),
         |_| {},
         &mut Some(&mut b),
     )
@@ -227,7 +216,7 @@ fn run_with(
     dir: Dir,
     fuel: u32,
     budget: (u32, u64),
-    start: State,
+    (start, streams): (State, &mut Streams),
     mut seen: impl FnMut(Seen<'_>),
     snap: &mut Option<&mut Before>,
 ) -> Result<State, StopAt> {
@@ -242,7 +231,10 @@ fn run_with(
     if start.vars.len() != c.module.vars.len() {
         return Err(at_start(Stop::Check));
     }
-    let mut mem = start.mem;
+    let mut effects = Effects {
+        mem: start.mem,
+        streams,
+    };
     let main =
         Act::start(&c.module.main, &c.main, dir, fuel, budget.0, start.vars).map_err(at_start)?;
     let mut stack = vec![main];
@@ -258,7 +250,9 @@ fn run_with(
             0 => snap.as_deref_mut(),
             _ => None,
         };
-        let step = match act.step(c, &mut mem, &mut steps, &mut here, &mut |s: Seen<'_>| {
+        let step = match act.step(c, &mut effects, &mut steps, &mut here, &mut |s: Seen<
+            '_,
+        >| {
             seen(Seen { depth, ..s })
         }) {
             Ok(s) => s,
@@ -299,7 +293,7 @@ fn run_with(
                     None => {
                         break Ok(State {
                             vars: ws,
-                            mem: std::mem::take(&mut mem),
+                            mem: std::mem::take(&mut effects.mem),
                         });
                     }
                 }
@@ -488,7 +482,7 @@ impl<'c, 'm> Act<'c, 'm> {
     fn step(
         &mut self,
         c: &'c Checked<'m>,
-        mem: &mut [u32],
+        effects: &mut Effects<'_>,
         steps: &mut (u64, u64),
         snap: &mut Option<&mut Before>,
         seen: &mut impl FnMut(Seen<'_>),
@@ -508,7 +502,7 @@ impl<'c, 'm> Act<'c, 'm> {
                 };
                 let i = Oriented::of(&block.body[k], self.dir);
                 if let Some(b) = snap.as_deref_mut() {
-                    b.keep(&self.env, mem, Some(i));
+                    b.keep(&self.env, &effects.mem, Some(i));
                 }
                 seen(Seen {
                     ran: Ran::Instr(i),
@@ -518,7 +512,7 @@ impl<'c, 'm> Act<'c, 'm> {
                     site: Site::Instr(self.block, k),
                 });
                 if let Some(callee) = self
-                    .instr(c, mem, i)
+                    .instr(c, effects, i)
                     .map_err(|e| (e, Site::Instr(self.block, k)))?
                 {
                     return Ok(Step::Call(callee));
@@ -527,7 +521,7 @@ impl<'c, 'm> Act<'c, 'm> {
             }
             let (_, tail) = invert::oriented(block, self.dir);
             if let Some(b) = snap.as_deref_mut() {
-                b.keep(&self.env, mem, None);
+                b.keep(&self.env, &effects.mem, None);
             }
             let site = match self.dir {
                 Dir::Forward => Site::Tail(self.block),
@@ -600,7 +594,7 @@ impl<'c, 'm> Act<'c, 'm> {
     fn instr(
         &mut self,
         c: &'c Checked<'m>,
-        mem: &mut [u32],
+        effects: &mut Effects<'_>,
         i: Oriented<'_>,
     ) -> Result<Option<Act<'c, 'm>>, Stop> {
         match i {
@@ -625,11 +619,11 @@ impl<'c, 'm> Act<'c, 'm> {
             Oriented::Mem { op, dst, src, addr } => {
                 let a = self.word_of(addr, src)?;
                 let x = self.take(src)?;
-                self.put(dst, store::mem(op, x, a, mem)?)?;
+                self.put(dst, store::mem(op, x, a, &mut effects.mem)?)?;
             }
             Oriented::Flag { op, dst, src } => {
                 let x = self.take(src)?;
-                self.put(dst, store::flag(op, x)?)?;
+                self.put(dst, store::flag(op, x, effects.streams)?)?;
             }
             Oriented::Call {
                 dir,

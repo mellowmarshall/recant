@@ -128,8 +128,11 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     }
     let proofs = match c.prove && clean {
         true => {
-            let lines = recant_syntax::runs::runs(&src)
-                .map_err(|e| stages::fail(Exit::Usage, format!("{}: {e}", c.file)))?;
+            let lines: Vec<_> = recant_syntax::runs::runs_with_io(&src)
+                .map_err(|e| stages::fail(Exit::Usage, format!("{}: {e}", c.file)))?
+                .into_iter()
+                .map(|v| v.run)
+                .collect();
             let prove = if c.explain {
                 prove_explained
             } else {

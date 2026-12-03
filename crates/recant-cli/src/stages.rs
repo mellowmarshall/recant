@@ -10,7 +10,7 @@ use recant_backend::exec::Outcome as Emu;
 use recant_backend::{Compiled, compile, compile_mem};
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::trace::step_pc;
-use recant_mir::interp::{Stop, run as interp};
+use recant_mir::interp::{State, Stop, Streams, run_seen_io};
 use recant_mir::ir::{Dir, Instr, Module};
 use recant_mir::{lower::lower_mapped, park, wf};
 use recant_syntax::diag::Diagnostic;
@@ -205,23 +205,43 @@ pub fn say(text: &str) -> Result<(), Exit> {
 /// Run `main` of `m` as `o` says. Print the result on stdout as a run
 /// line's RESULT (or, on the emulator, the trap, `unclean STORE` or the
 /// step limit); the exit says how the run ended.
-pub fn run(m: &Module, o: &RunOpts) -> Result<Exit, Exit> {
+pub fn run(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Exit, Exit> {
     let store = start(m, o)?;
+    let mut output = Vec::new();
     let (line, exit) = checked(m, |c| match o.engine {
         Engine::Mir => {
             let dir = [Dir::Forward, Dir::Backward][usize::from(o.backward)];
-            Ok(result(interp(c, dir, o.fuel, o.budget, &store)))
+            let start = State::flat(m.vars.len(), &store).ok_or(Exit::Internal)?;
+            let mut streams = Streams {
+                input: input.iter().copied().collect(),
+                output: Vec::new(),
+            };
+            let run = run_seen_io(c, dir, (o.fuel, o.budget), start, &mut streams, |_| {});
+            output = streams.output;
+            Ok(result(run.map(|s| s.words())))
         }
         Engine::Emu => {
             // the store's words past the variables are the data memory
             let msize = (store.len() - m.vars.len()) as u32;
             let b = build_mem(c, msize)?;
             let dir = [EmuDir::Forward, EmuDir::Backward][usize::from(o.backward)];
-            Ok(emulated(&b, b.run(b.load(&store, dir), o.steps), o.steps))
+            let mut start = b.load(&store, dir);
+            start.input.extend(input);
+            let run = b.run_observed(start, o.steps, |_| {}, |m| output.clone_from(&m.output));
+            Ok(emulated(&b, run, o.steps))
         }
     })?;
-    say(&format!("{line}\n"))?;
+    let output = output_suffix(&output);
+    say(&format!("{line}{output}\n"))?;
     Ok(exit)
+}
+
+pub(crate) fn output_suffix(output: &[u32]) -> String {
+    if output.is_empty() {
+        String::new()
+    } else {
+        format!(" out {output:?}")
+    }
 }
 
 /// An R-MIR result as a run line writes it, and its exit.

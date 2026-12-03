@@ -8,7 +8,7 @@
 
 use crate::ast::{BinOp, Expr, ExprKind, MemOp, Program, ShiftOp, Stmt, StmtKind, UpdateOp};
 use crate::check::{MAIN, Scope, check};
-use crate::diag::Diagnostic;
+use crate::diag::{Code, Diagnostic};
 
 /// A program as core.bend terms.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,9 +30,9 @@ pub fn lower(p: &Program) -> Result<CoreTerms, Vec<Diagnostic>> {
     let mut prog = String::new();
     for q in &p.procs {
         if q.name.text == MAIN {
-            prog = scope.seq(&q.body);
+            prog = scope.seq(&q.body).map_err(|d| vec![d])?;
         } else {
-            procs += &format!("PCon{{{}, ", scope.seq(&q.body));
+            procs += &format!("PCon{{{}, ", scope.seq(&q.body).map_err(|d| vec![d])?);
             close += "}";
         }
     }
@@ -61,19 +61,19 @@ impl Terms<'_, '_> {
 
     /// `SSeq{s1, SSeq{s2, ...}}`, built from the right with a loop, so a
     /// long body does not nest the recursion.
-    fn seq(&self, body: &[Stmt]) -> String {
+    fn seq(&self, body: &[Stmt]) -> Result<String, Diagnostic> {
         let Some((last, init)) = body.split_last() else {
-            return String::from("SSkip{}");
+            return Ok(String::from("SSkip{}"));
         };
         let mut head = String::new();
         for s in init {
-            head += &format!("SSeq{{{}, ", self.stmt(s));
+            head += &format!("SSeq{{{}, ", self.stmt(s)?);
         }
-        head + &self.stmt(last) + &"}".repeat(init.len())
+        Ok(head + &self.stmt(last)? + &"}".repeat(init.len()))
     }
 
-    fn stmt(&self, s: &Stmt) -> String {
-        match &s.kind {
+    fn stmt(&self, s: &Stmt) -> Result<String, Diagnostic> {
+        Ok(match &s.kind {
             StmtKind::Skip => String::from("SSkip{}"),
             StmtKind::Update { op, x, e } => {
                 let op = match op {
@@ -96,11 +96,18 @@ impl Terms<'_, '_> {
             StmtKind::Park { z, x } => format!("SPark{{{}, {}}}", flag(*z), self.var(&x.text)),
             StmtKind::Wake { z, x } => format!("SWake{{{}, {}}}", flag(*z), self.var(&x.text)),
             StmtKind::Burn(x) => format!("SBurn{{{}}}", self.var(&x.text)),
+            StmtKind::InExch(_) | StmtKind::OutCommit(_) => {
+                return Err(Diagnostic::new(
+                    Code::Syntax,
+                    s.span,
+                    "the core.bend target does not support I/O horizons",
+                ));
+            }
             StmtKind::If { c, t, f, d } => format!(
                 "SIf{{{}, {}, {}, {}}}",
                 self.expr(c),
-                self.seq(t),
-                self.seq(f),
+                self.seq(t)?,
+                self.seq(f)?,
                 self.expr(d)
             ),
             StmtKind::Call(p) => format!("SCall{{{}}}", self.proc(&p.text)),
@@ -108,11 +115,11 @@ impl Terms<'_, '_> {
             StmtKind::Loop { a, b, r, c } => format!(
                 "SLoop{{{}, {}, {}, {}}}",
                 self.expr(a),
-                self.seq(b),
-                self.seq(r),
+                self.seq(b)?,
+                self.seq(r)?,
                 self.expr(c)
             ),
-        }
+        })
     }
 
     fn proc(&self, p: &str) -> String {

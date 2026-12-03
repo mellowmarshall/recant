@@ -124,7 +124,12 @@ impl ParkPrice {
         match op {
             FlagOp::Park { z } => Some(if z { self.parkz_cost } else { self.park_cost }),
             FlagOp::Wake { z } => Some(if z { self.wakez_cost } else { self.wake_cost }),
-            FlagOp::Burn | FlagOp::Unburn => None,
+            FlagOp::Burn
+            | FlagOp::Unburn
+            | FlagOp::InExch
+            | FlagOp::OutCommit
+            | FlagOp::UnInExch
+            | FlagOp::UnOutCommit => None,
         }
     }
 

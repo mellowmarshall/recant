@@ -210,9 +210,10 @@ fn written(body: &[Stmt], out: &mut Vec<String>) {
     for s in body {
         match &s.kind {
             StmtKind::Update { x, .. } | StmtKind::Mem { x, .. } => out.push(x.text.clone()),
-            StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => {
-                out.push(x.text.clone())
-            }
+            StmtKind::Park { x, .. }
+            | StmtKind::Wake { x, .. }
+            | StmtKind::Burn(x)
+            | StmtKind::InExch(x) => out.push(x.text.clone()),
             StmtKind::Swap(a, b) => out.extend([a.text.clone(), b.text.clone()]),
             StmtKind::If { t, f, .. } => {
                 written(t, out);
@@ -222,7 +223,7 @@ fn written(body: &[Stmt], out: &mut Vec<String>) {
                 written(b, out);
                 written(r, out);
             }
-            StmtKind::Skip | StmtKind::Call(_) | StmtKind::Uncall(_) => {}
+            StmtKind::OutCommit(_) | StmtKind::Skip | StmtKind::Call(_) | StmtKind::Uncall(_) => {}
         }
     }
 }
@@ -296,7 +297,7 @@ impl Ck<'_> {
     fn one(&self, s: &Stmt, mut r: Run, phase: Phase) -> Result<Vec<Run>, String> {
         let erase = phase == Phase::Erase;
         match &s.kind {
-            StmtKind::Skip => {}
+            StmtKind::OutCommit(_) | StmtKind::Skip => {}
             StmtKind::Update { op, x, e } => {
                 let x = x.text.as_str();
                 if self.inputs.contains(&x) {

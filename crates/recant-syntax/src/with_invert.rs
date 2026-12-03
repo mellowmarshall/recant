@@ -125,9 +125,12 @@ fn invert_core(st: &Stmt) -> Stmt {
         },
         // self-inverse; a `burn` has no surface inverse, and R-WF-028
         // refuses a setup that holds one before the program is built
-        StmtKind::Skip | StmtKind::Swap(..) | StmtKind::Mem { .. } | StmtKind::Burn(_) => {
-            st.kind.clone()
-        }
+        StmtKind::Skip
+        | StmtKind::Swap(..)
+        | StmtKind::Mem { .. }
+        | StmtKind::Burn(_)
+        | StmtKind::InExch(_)
+        | StmtKind::OutCommit(_) => st.kind.clone(),
     };
     Stmt {
         kind,

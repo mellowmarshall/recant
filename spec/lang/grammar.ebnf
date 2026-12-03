@@ -179,6 +179,8 @@ statement = skip statement
           | park statement
           | wake statement
           | burn statement
+          | in exch statement
+          | out commit statement
           | assert statement
           | if statement
           | call statement
@@ -255,6 +257,10 @@ wake zero = "wakez" ;
 (* burn x: core SBurn{x}, the priced erasure x := 0, a horizon (PISA-T
    BURN). Its inverse stops with SHorizon and has no surface form. *)
 burn statement = "burn", place ;
+in exch statement = input exchange, place ;
+input exchange = "in_exch" ;
+out commit statement = output commit, place ;
+output commit = "out_commit" ;
 
 (* assert e: the symmetric assertion, a derived form: if 1 then skip else
    skip fi e. Forward and backward the run stops with SAssert when e is

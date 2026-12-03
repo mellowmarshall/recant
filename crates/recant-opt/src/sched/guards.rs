@@ -418,7 +418,12 @@ fn park_flags(members: &[Block], n: usize) -> (Vec<Option<bool>>, Vec<Option<boo
                 FlagOp::Wake { z } if !seen[s] => (entry[s], exit[s]) = (Some(z), None),
                 FlagOp::Wake { .. } => exit[s] = None,
                 FlagOp::Park { z } => exit[s] = Some(z),
-                FlagOp::Burn | FlagOp::Unburn => {}
+                FlagOp::Burn
+                | FlagOp::Unburn
+                | FlagOp::InExch
+                | FlagOp::OutCommit
+                | FlagOp::UnInExch
+                | FlagOp::UnOutCommit => {}
             }
             seen[s] = true;
         }

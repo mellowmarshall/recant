@@ -178,7 +178,7 @@ fn doctor_ignores_empty_path_entries_and_never_executes_cwd() {
     fs::create_dir(&bin).expect("create bin dir");
     fs::create_dir(&cwd).expect("create cwd dir");
     let standalone = bin.join("recant");
-    fs::copy(RECANT, &standalone).expect("copy recant outside target dir");
+    checked(Command::new("cp").arg(RECANT).arg(&standalone));
     let marker = p.join("ran");
     for name in ["recant-fmt", "clang"] {
         let script = cwd.join(name);

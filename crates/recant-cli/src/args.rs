@@ -13,7 +13,7 @@ use crate::doc;
 use crate::man::{self, ManCmd};
 use crate::sarif::OutputFormat;
 use recant_emu::step::DEFAULT_STEPS;
-use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
+use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word, words};
 use std::path::Path;
 
 #[path = "doctor.rs"]
@@ -108,6 +108,8 @@ pub enum Cmd {
         file: String,
         /// The options.
         opts: RunOpts,
+        #[doc = "Input words in stream order."]
+        input: Vec<u32>,
         /// Rewrite the linear regions first.
         opt: bool,
     },
@@ -120,6 +122,8 @@ pub enum Cmd {
         lift: Option<String>,
         /// The store, fuel, budget and step limit.
         opts: RunOpts,
+        #[doc = "Input words in stream order."]
+        input: Vec<u32>,
         /// Rewrite the linear regions first.
         opt: bool,
         /// The profile as JSON.
@@ -138,6 +142,8 @@ pub enum Cmd {
         opt: bool,
         /// The store, fuel, budget and step limit.
         opts: RunOpts,
+        #[doc = "Input words in stream order."]
+        input: Vec<u32>,
         /// The analysis as JSON.
         json: bool,
         /// The parameter set and the CMOS count.
@@ -345,6 +351,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             file,
             lift: val("--lift").map(String::from),
             opts: run_opts(&val, false, true)?,
+            input: input_words(val("--input"))?,
             opt: get("--opt").is_some(),
             json: get("--json").is_some(),
             energy: energy_opts(&val, get("--energy").is_some())?,
@@ -364,6 +371,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             lift: val("--lift").map(String::from),
             opt: get("--opt").is_some(),
             opts: run_opts(&val, false, true)?,
+            input: input_words(val("--input"))?,
             json: get("--json").is_some(),
             energy: energy_opts(&val, true)?.unwrap_or(EnergyOpts {
                 params: None,
@@ -375,6 +383,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         _ => Cmd::Run {
             file,
             opts: run_opts(&val, get("--backward").is_some(), false)?,
+            input: input_words(val("--input"))?,
             opt: get("--opt").is_some(),
         },
     }))
@@ -444,6 +453,10 @@ fn energy_opts<'a>(
 
 /// The options of `run` from its flag values; `both` (`profile`) runs
 /// both engines, so each engine's flags apply.
+fn input_words(value: Option<&str>) -> Result<Vec<u32>, String> {
+    words(value.unwrap_or_default()).map_err(|e| format!("--input: {e}"))
+}
+
 fn run_opts<'a>(
     val: &impl Fn(&str) -> Option<&'a str>,
     backward: bool,

@@ -222,6 +222,7 @@ impl Compiled {
         match t {
             Trap::TPark => Some(Stop::Parked),
             Trap::TNull => Some(Stop::Null),
+            Trap::TIn => Some(Stop::In),
             Trap::THorizon => Some(Stop::Horizon),
             Trap::TMem => self.stubs().contains(&step_pc(m)).then_some(Stop::Mem),
             _ => None,
@@ -237,8 +238,21 @@ impl Compiled {
     /// (`recant_emu::step::run_seen`); the program words are fetched from
     /// their decoded table (`recant_emu::step::run_code`).
     pub fn run_seen(&self, m: Machine, limit: u64, seen: impl FnMut(&Machine)) -> Outcome {
+        self.run_observed(m, limit, seen, |_| {})
+    }
+
+    #[doc = "Run with callbacks before each step and on the final machine, including on a stop or limit."]
+    pub fn run_observed(
+        &self,
+        m: Machine,
+        limit: u64,
+        seen: impl FnMut(&Machine),
+        finished: impl FnOnce(&Machine),
+    ) -> Outcome {
         let halt = self.program.labels.get(&Target::Main.exit()).copied();
-        let (trap, m) = match run_code(limit, Res::Run(m), self.program.code(), seen) {
+        let result = run_code(limit, Res::Run(m), self.program.code(), seen);
+        finished(result.machine());
+        let (trap, m) = match result {
             Res::Run(_) => return Outcome::Limit,
             Res::Stop(t, m) => (t, m),
         };

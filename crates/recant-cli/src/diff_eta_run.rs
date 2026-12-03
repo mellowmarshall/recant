@@ -141,7 +141,7 @@ fn measure(e: &Entry, l: &Lifted) -> Result<Measured, String> {
             file,
             Some(name),
             &prepared,
-            &start,
+            (&start, &[]),
             &[],
             &o,
             &mut (),

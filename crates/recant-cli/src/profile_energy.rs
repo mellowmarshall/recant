@@ -184,6 +184,9 @@ pub fn table(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         o += &format!("  assume {name:<16} [I]  {source}\n");
     }
     for (label, _, l) in levels(p) {
+        if !l.output.is_empty() {
+            o += &format!("{label} output: {:?}\n", l.output);
+        }
         let f = match figure(l, ps, e) {
             Ok(f) => f,
             Err(why) => {
@@ -357,7 +360,11 @@ pub fn json(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
                 Ok(f) => (figure_json(&f, ps), "null".to_string()),
                 Err(w) => ("null".to_string(), string(&w)),
             };
-            format!("{}:{{\"figure\":{fig},\"why_none\":{why}}}", string(key))
+            format!(
+                "{}:{{\"figure\":{fig},\"why_none\":{why}{}}}",
+                string(key),
+                crate::profile_json::output_field(l)
+            )
         })
         .collect();
     format!(

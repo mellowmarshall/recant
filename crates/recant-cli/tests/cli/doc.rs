@@ -135,8 +135,8 @@ fn doc_scoped_examples_both_formats_and_links() {
     let index_html = fs::read_to_string(out.path().join("index.html")).expect("index.html");
     for rc in &expected {
         let stem = rc.strip_suffix(".rc").expect(".rc");
-        let md = out.path().join(format!("{stem}.md"));
-        let html = out.path().join(format!("{stem}.html"));
+        let md = out.path().join(format!("modules/{stem}.md"));
+        let html = out.path().join(format!("modules/{stem}.html"));
         assert!(
             md.is_file() && fs::metadata(&md).expect("md").len() > 0,
             "{rc}"
@@ -145,9 +145,9 @@ fn doc_scoped_examples_both_formats_and_links() {
             html.is_file() && fs::metadata(&html).expect("html").len() > 0,
             "{rc}"
         );
-        assert!(index_md.contains(&format!("({stem}.md)")), "{rc}");
+        assert!(index_md.contains(&format!("(modules/{stem}.md)")), "{rc}");
         assert!(
-            index_html.contains(&format!("href=\"{stem}.html\"")),
+            index_html.contains(&format!("href=\"modules/{stem}.html\"")),
             "{rc}"
         );
     }
@@ -156,8 +156,9 @@ fn doc_scoped_examples_both_formats_and_links() {
     check_md_links(out.path());
 
     // secret_arx_mac.rc: secret qualifiers, contracts, energy bounds
-    let sec_md = fs::read_to_string(out.path().join("secret_arx_mac.md")).expect("sec md");
-    let sec_html = fs::read_to_string(out.path().join("secret_arx_mac.html")).expect("sec html");
+    let sec_md = fs::read_to_string(out.path().join("modules/secret_arx_mac.md")).expect("sec md");
+    let sec_html =
+        fs::read_to_string(out.path().join("modules/secret_arx_mac.html")).expect("sec html");
     assert!(sec_md.contains("`secret`"), "{sec_md}");
     assert!(sec_md.contains("secret struct State s"), "{sec_md}");
     assert!(sec_md.contains("ensures k == old(k)"), "{sec_md}");
@@ -168,8 +169,9 @@ fn doc_scoped_examples_both_formats_and_links() {
     assert!(sec_html.contains("ensures k == old(k)"), "{sec_html}");
 
     // with_feistel.rc: #[budget(...)] attributes, contracts, static energy bounds
-    let fei_md = fs::read_to_string(out.path().join("with_feistel.md")).expect("fei md");
-    let fei_html = fs::read_to_string(out.path().join("with_feistel.html")).expect("fei html");
+    let fei_md = fs::read_to_string(out.path().join("modules/with_feistel.md")).expect("fei md");
+    let fei_html =
+        fs::read_to_string(out.path().join("modules/with_feistel.html")).expect("fei html");
     assert!(
         fei_md.contains("#[budget(erased_bits <= 0, data <= 38, control <= 45)]"),
         "{fei_md}"
@@ -181,14 +183,13 @@ fn doc_scoped_examples_both_formats_and_links() {
         "{fei_html}"
     );
 
-    // q16_import.rc: cross-linked import to q16_sat
-    let imp_md = fs::read_to_string(out.path().join("q16_import.md")).expect("imp md");
-    let imp_html = fs::read_to_string(out.path().join("q16_import.html")).expect("imp html");
+    let imp_md = fs::read_to_string(out.path().join("modules/q16_import.md")).expect("imp md");
+    let imp_html =
+        fs::read_to_string(out.path().join("modules/q16_import.html")).expect("imp html");
     assert!(imp_md.contains("[q16_sat.rc](q16_sat.md)"), "{imp_md}");
     assert!(imp_html.contains("href=\"q16_sat.html\""), "{imp_html}");
 
-    // loop_inductive.rc: edition, loop invariants & decreases, bounded energy bounds
-    let lp_md = fs::read_to_string(out.path().join("loop_inductive.md")).expect("lp md");
+    let lp_md = fs::read_to_string(out.path().join("modules/loop_inductive.md")).expect("lp md");
     assert!(lp_md.contains("Edition: `2026`"), "{lp_md}");
     assert!(lp_md.contains("invariant i <= n"), "{lp_md}");
     assert!(lp_md.contains("decreases n - i"), "{lp_md}");
@@ -226,16 +227,18 @@ fn doc_nested_directories_and_library_module_links() {
     check_html_links(out.path());
     check_md_links(out.path());
 
-    let entry_md = fs::read_to_string(out.path().join("entry.md")).expect("entry.md");
-    let helper_md = fs::read_to_string(out.path().join("sub/helper.md")).expect("helper.md");
-    let helper_html = fs::read_to_string(out.path().join("sub/helper.html")).expect("helper.html");
+    let entry_md = fs::read_to_string(out.path().join("modules/entry.md")).expect("entry.md");
+    let helper_md =
+        fs::read_to_string(out.path().join("modules/sub/helper.md")).expect("helper.md");
+    let helper_html =
+        fs::read_to_string(out.path().join("modules/sub/helper.html")).expect("helper.html");
     assert!(
         entry_md.contains("[sub/helper.rc](sub/helper.md)"),
         "{entry_md}"
     );
-    assert!(helper_md.contains("[Index](../index.md)"), "{helper_md}");
+    assert!(helper_md.contains("[Index](../../index.md)"), "{helper_md}");
     assert!(
-        helper_html.contains("href=\"../index.html\""),
+        helper_html.contains("href=\"../../index.html\""),
         "{helper_html}"
     );
     assert!(
@@ -335,8 +338,8 @@ procedure main
     assert!(r.out.contains("\"kind\":\"bounded\""), "{}", r.out);
 
     let stem = f.path().file_stem().expect("stem").to_str().expect("utf8");
-    let html = fs::read_to_string(out.path().join(format!("{stem}.html"))).expect("html");
-    let md = fs::read_to_string(out.path().join(format!("{stem}.md"))).expect("md");
+    let html = fs::read_to_string(out.path().join(format!("modules/{stem}.html"))).expect("html");
+    let md = fs::read_to_string(out.path().join(format!("modules/{stem}.md"))).expect("md");
 
     // Doc comments extracted accurately
     assert!(md.contains("Module summary with <script>alert(1)</script> & special chars."));
@@ -425,9 +428,52 @@ fn doc_json_stdout_format_modes_and_errors() {
     ]);
     assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{r:?}");
     assert!(md_out.path().join("index.md").is_file());
-    assert!(md_out.path().join("with_feistel.md").is_file());
+    assert!(md_out.path().join("modules/with_feistel.md").is_file());
     assert!(!md_out.path().join("index.html").exists());
     let _ = fs::remove_dir_all(md_out.path());
+
+    // Root index.rc does not overwrite site index.md / index.html
+    let idx_dir = Temp::new("doc-index-collision");
+    let idx_src = idx_dir.path().join("src");
+    let idx_out = idx_dir.path().join("out");
+    fs::create_dir_all(&idx_src).expect("mkdir");
+    fs::write(
+        idx_src.join("index.rc"),
+        "//! Module named index.\nprocedure main\n  skip\n",
+    )
+    .expect("write index.rc");
+    fs::write(
+        idx_src.join("other.rc"),
+        "//! Other module.\nprocedure main\n  skip\n",
+    )
+    .expect("write other.rc");
+    let r = recant(&[
+        "doc",
+        idx_src.to_str().expect("utf8"),
+        "--out",
+        idx_out.to_str().expect("utf8"),
+        "--format",
+        "both",
+    ]);
+    assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{r:?}");
+    let root_md = fs::read_to_string(idx_out.join("index.md")).expect("root index.md");
+    assert!(root_md.contains("# Recant Documentation"), "{root_md}");
+    assert!(root_md.contains("modules/index.md"), "{root_md}");
+    let mod_md = fs::read_to_string(idx_out.join("modules/index.md")).expect("modules/index.md");
+    assert!(mod_md.contains("[Index](../index.md)"), "{mod_md}");
+    assert!(idx_out.join("index.html").is_file());
+    assert!(idx_out.join("modules/index.html").is_file());
+    let _ = fs::remove_dir_all(idx_dir.path());
+
+    // Syntax error in file without procedure main reports real error, not synthetic stub
+    let bad_nomain = Temp::with(
+        "bad_nomain.rc",
+        "u32 x\nprocedure foo\n  if x == 0 then\n    skip\n",
+    );
+    let r = recant(&["doc", bad_nomain.path().to_str().expect("utf8")]);
+    assert_eq!((r.code, r.out.as_str()), (Exit::Diagnostics, ""), "{r:?}");
+    assert!(!r.err.contains("found `procedure`"), "{r:?}");
+    assert!(!r.err.contains(":5:1:"), "{r:?}");
 
     // Error handling: missing path -> Exit::Io
     let missing = Temp::new("no_such_doc.rc");

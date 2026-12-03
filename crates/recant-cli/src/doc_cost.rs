@@ -18,19 +18,26 @@ pub(crate) fn check_and_cost(
     label: &str,
     src: &str,
 ) -> Result<(Contracted, Costed), Exit> {
-    let mut owned = src.to_string();
-    let mut parsed = contracts::parse_file(raw, &owned);
-    if parsed.is_err() {
-        let toks = lex(src).tokens;
-        let has_main = toks
-            .windows(2)
-            .any(|p| p[0].text == KW_PROCEDURE && p[1].text == "main");
-        if !has_main {
-            owned.push_str("\nprocedure main\n  skip\n");
-            parsed = contracts::parse_file(raw, &owned);
+    let (contracted, owned) = match contracts::parse_file(raw, src) {
+        Ok(c) => Ok((c, src.to_string())),
+        Err(orig_ds) => {
+            let toks = lex(src).tokens;
+            let has_main = toks
+                .windows(2)
+                .any(|p| p[0].text == KW_PROCEDURE && p[1].text == "main");
+            if !has_main {
+                let mut stubbed = src.to_string();
+                stubbed.push_str("\nprocedure main\n  skip\n");
+                match contracts::parse_file(raw, &stubbed) {
+                    Ok(c) => Ok((c, stubbed)),
+                    Err(_) => Err(orig_ds),
+                }
+            } else {
+                Err(orig_ds)
+            }
         }
     }
-    let contracted = parsed.map_err(|ds| {
+    .map_err(|ds| {
         stages::report(label, &ds, src);
         Exit::Diagnostics
     })?;

@@ -5,7 +5,10 @@ use crate::doc_html;
 use std::fmt::Write;
 
 pub(crate) fn mod_file(rel_rc: &str, ext: &str) -> String {
-    format!("{}.{ext}", rel_rc.strip_suffix(".rc").unwrap_or(rel_rc))
+    format!(
+        "modules/{}.{ext}",
+        rel_rc.strip_suffix(".rc").unwrap_or(rel_rc)
+    )
 }
 
 pub(crate) fn rel_href(from_file: &str, to_file: &str) -> String {

@@ -94,6 +94,10 @@ pub enum Code {
     /// setup burns, parks or wakes, directly or through a call, or the body
     /// writes a word, field, array or memory the setup reads or writes.
     WithUncompute,
+    #[doc = "Invalid enum definition."]
+    EnumDefinition,
+    #[doc = "An invalid or non-exhaustive match."]
+    MatchPattern,
     /// A secret decides control flow: an `if` condition or `fi` assertion, a
     /// loop's `from` assertion or `until` condition, or an `assert` (Law L8).
     SecretControl,

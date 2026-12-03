@@ -56,7 +56,7 @@ fn missing_until_condition() {
         Code::Syntax,
         At::Edit(0, 0, 8),
         "",
-        "expected \"!\", \"(\", \"-\", \"declassify\", \"m\", \"old\", \"~\", identifier or number, found the end of input",
+        "expected \"!\", \"(\", \"-\", \"declassify\", \"len\", \"m\", \"old\", \"~\", byte string literal, character literal, identifier or number, found the end of input",
     );
 }
 
@@ -153,11 +153,11 @@ fn literal_too_wide() {
     rejects(
         "expressions.rc",
         "0X0F0F0F0F",
-        "0X10F0F0F0F",
+        "0X10F0F0F0F0F0F0F0F",
         Code::BadLiteral,
         At::Edit(0, 0, 19),
-        "0X10F0F0F0F",
-        "must be below 2^32",
+        "0X10F0F0F0F0F0F0F0F",
+        "must be below 2^64",
     );
 }
 

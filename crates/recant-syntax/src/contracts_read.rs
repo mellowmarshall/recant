@@ -88,14 +88,18 @@ impl Reader<'_> {
             errors.push(err(Code::ContractEffect, span, m));
             return Ok(None);
         }
-        let (term, term_ty, _) = self.term(form, side, errors)?;
+        let (term, term_ty, _) = if self.has_wide_contract_terms(form) {
+            self.wide_contract_term(form, side, errors)?
+        } else {
+            self.term(form, side, errors)?
+        };
         Ok(Some((term, term_ty, span)))
     }
 
     /// The term of an expression production `n`, its inferred [`ExprType`],
     /// and its depth (the reading of [`Reader::expr_typed`], with `old` and
     /// memory reads).
-    fn term(
+    pub(crate) fn term(
         &self,
         n: &Cst,
         side: Side,
@@ -103,9 +107,16 @@ impl Reader<'_> {
     ) -> Result<(Term, ExprType, usize), Diagnostic> {
         let span = self.span(n);
         match n.rule {
-            Rule::Number => {
+            Rule::Number | Rule::CharacterLiteral => {
                 let v = self.number(n)?;
                 return Ok((Term::Lit(v), ExprType::Literal(v), 1));
+            }
+            Rule::ByteLiteralRead | Rule::ByteLength | Rule::VariantTag => {
+                let (word, ty) = self.fold_word(n, self.const_expr(n)?)?;
+                let crate::ast::ExprKind::Lit(value) = word.kind else {
+                    return Err(self.odd(n));
+                };
+                return Ok((Term::Lit(value), ty, 1));
             }
             Rule::Place => {
                 let (t, ty) = self
@@ -144,6 +155,13 @@ impl Reader<'_> {
                 let [el] = kids(n, Rule::ArrayElement)[..] else {
                     return Err(self.odd(n));
                 };
+                if let Some(expr) = self.named_byte_index(el, true)? {
+                    let (word, ty) = self.fold_word(n, expr)?;
+                    let crate::ast::ExprKind::Lit(value) = word.kind else {
+                        return Err(self.odd(n));
+                    };
+                    return Ok((Term::Lit(value), ty, 1));
+                }
                 let (a, i, elem_ty, d) = self.elem(el, side, errors)?;
                 return Ok((
                     Term::Elem(a, Box::new(i)),
@@ -385,6 +403,13 @@ impl Reader<'_> {
                 Code::MemoryRead,
                 "`m[e]` is not a value in a statement: move the word with `x <=> m[e]` (or `x ^= m[e]`), use it, and move it back",
             ),
+            Rule::ArrayRead
+                if kids(n, Rule::ArrayElement)
+                    .first()
+                    .is_some_and(|el| self.is_byte_index(el)) =>
+            {
+                return;
+            }
             Rule::ArrayRead => (
                 Code::MemoryRead,
                 "`a[e]` is not a value in a statement: move the element with `x <=> a[e]` (or `x ^= a[e]`), use it, and move it back",

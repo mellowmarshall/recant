@@ -1,5 +1,4 @@
-#[path = "bindgen_native.rs"]
-mod native;
+use crate::bindgen_native as native;
 use crate::support::{Temp, example, examples_dir, recant};
 use native::{case, compile, golden, native};
 use recant_cli::exit::Exit;

@@ -6,6 +6,8 @@
 ; Literals
 (number) @number
 (string_literal) @string
+(character_literal) @character
+(byte_string_literal) @string
 
 ; Types
 (scalar_type) @type.builtin
@@ -13,6 +15,15 @@
   name: (identifier) @type)
 (struct_declaration
   type: (identifier) @type)
+(enum_definition
+  name: (identifier) @type)
+(enum_declaration
+  type: (identifier) @type)
+(enum_variant
+  name: (identifier) @constant)
+(variant_tag
+  type: (identifier) @type
+  variant: (identifier) @constant)
 
 ; Procedures and calls
 (procedure
@@ -98,6 +109,7 @@
 [
   "const"
   "struct"
+  "enum"
   "array"
   "procedure"
   "local"
@@ -109,6 +121,7 @@
 
 [
   "if"
+  "match"
   "then"
   "else"
   "fi"
@@ -145,6 +158,7 @@
   "declassify"
 ] @keyword
 
+(byte_string_length "len" @function.builtin)
 (skip_statement) @keyword
 
 ; Operators
@@ -156,6 +170,7 @@
   "rotr="
   "<=>"
   "="
+  "=>"
   "||"
   "&&"
   "=="
@@ -200,4 +215,5 @@
   ";"
   "."
   ":"
+  "::"
 ] @punctuation.delimiter

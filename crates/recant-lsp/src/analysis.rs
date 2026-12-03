@@ -5,7 +5,7 @@ use crate::utf16::Lines;
 use recant_mir::{interp::Site, lower, park, wf};
 use recant_syntax::diag::{Code, Diagnostic};
 use recant_syntax::engine::Cst;
-use recant_syntax::grammar::{KW_EDITION, Rule};
+use recant_syntax::grammar::{KW_EDITION, KW_LEN, Rule};
 use recant_syntax::lexer::Kind;
 use recant_syntax::span::Span;
 
@@ -148,6 +148,9 @@ impl Analysis {
         {
             return None;
         }
+        if token.matches_terminal(KW_LEN) && tokens.get(index + 1).is_some_and(|t| t.text == "(") {
+            return None;
+        }
         if let Some(symbol) = self.indexes[file]
             .iter()
             .find(|symbol| symbol.selection == token.span)
@@ -170,6 +173,13 @@ impl Analysis {
                 self.named(file, token.span.start, &token.text, Some(Class::Procedure))
             }
             Some("struct") => self.named(file, token.span.start, &token.text, Some(Class::Struct)),
+            Some("enum") => self.named(file, token.span.start, &token.text, Some(Class::Enum)),
+            Some("::") => self
+                .variants(file, index.checked_sub(2)?, token.span.start)?
+                .find(|variant| variant.symbol.name == token.text),
+            _ if tokens.get(index + 1).is_some_and(|t| t.text == "::") => {
+                self.named(file, token.span.start, &token.text, Some(Class::Enum))
+            }
             _ => self.named(file, token.span.start, &token.text, None),
         }
     }
@@ -216,6 +226,30 @@ impl Analysis {
         None
     }
 
+    pub(crate) fn variants(
+        &self,
+        file: usize,
+        base: usize,
+        offset: usize,
+    ) -> Option<impl Iterator<Item = Resolved<'_>>> {
+        let token = self.graph.files[file].tokens.get(base)?;
+        let definition = self.named(file, offset, &token.text, Some(Class::Enum))?;
+        let file = definition.file;
+        let owner = definition.symbol;
+        Some(
+            self.indexes[file]
+                .iter()
+                .filter(move |symbol| {
+                    symbol.class == Class::Variant && symbol.owner.as_deref() == Some(&owner.name)
+                })
+                .map(move |symbol| Resolved {
+                    file,
+                    symbol,
+                    secret: false,
+                }),
+        )
+    }
+
     pub(crate) fn fields(
         &self,
         file: usize,
@@ -240,20 +274,22 @@ impl Analysis {
         &'a self,
         hit: &Resolved<'_>,
     ) -> Option<impl Iterator<Item = Resolved<'a>> + use<'a>> {
-        let name = hit.symbol.struct_type.as_deref()?;
-        let definition = self.named(
-            hit.file,
-            hit.symbol.selection.start,
-            name,
-            Some(Class::Struct),
-        )?;
+        let ty = hit.symbol.struct_type.as_deref()?;
+        let (name, class) = ty
+            .strip_prefix("enum ")
+            .map_or((ty, Class::Struct), |name| (name, Class::Enum));
+        let definition = self.named(hit.file, hit.symbol.selection.start, name, Some(class))?;
         let owner = definition.symbol;
         let file = definition.file;
         let secret = hit.secret;
         Some(
             self.indexes[file]
                 .iter()
-                .filter(move |symbol| symbol.owner.as_deref() == Some(&owner.name))
+                .filter(move |symbol| {
+                    symbol.owner.as_deref() == Some(&owner.name)
+                        && symbol.class != Class::Variant
+                        && (class == Class::Struct || symbol.name == "tag")
+                })
                 .map(move |symbol| Resolved {
                     file,
                     symbol,
@@ -289,7 +325,11 @@ impl Analysis {
         let depth = depth.checked_sub(1)?;
         let tokens = &self.graph.files[file].tokens;
         match expr.rule {
-            Rule::Number => Some(None),
+            Rule::Number
+            | Rule::CharacterLiteral
+            | Rule::VariantTag
+            | Rule::ByteLiteralRead
+            | Rule::ByteLength => Some(None),
             Rule::MemoryRead => Some(Some("word")),
             Rule::Place => {
                 let hit = self.resolve(file, expr.end.checked_sub(1)?)?;

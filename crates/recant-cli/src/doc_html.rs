@@ -178,6 +178,20 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
             let _ = writeln!(b, "</tbody></table>");
         }
     }
+    if !m.enums.is_empty() {
+        let _ = writeln!(b, "<h2>Enums</h2>");
+        for e in &m.enums {
+            let _ = writeln!(b, "<h3><code>enum {}</code></h3>", html_escape(&e.name));
+            if let Some(d) = &e.doc {
+                let _ = writeln!(b, "<div class=\"doc\">{}</div>", html_escape(d));
+            }
+            let _ = writeln!(b, "<ul>");
+            for variant in &e.variants {
+                let _ = writeln!(b, "<li><code>{}</code></li>", html_escape(variant));
+            }
+            let _ = writeln!(b, "</ul>");
+        }
+    }
     if !m.arrays.is_empty() {
         let _ = writeln!(
             b,

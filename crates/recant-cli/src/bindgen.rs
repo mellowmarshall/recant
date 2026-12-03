@@ -9,8 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 mod c;
 #[path = "bindgen_c_expr.rs"]
 mod c_expr;
+#[path = "bindgen_cells.rs"]
+mod cells;
 #[path = "bindgen_rust.rs"]
 mod rust;
+use cells::Cell;
 
 #[doc = "The bindgen command's arguments."]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,8 +138,8 @@ struct Kernel {
     layout: Layout,
     prefix: String,
     ty: String,
-    words: Vec<String>,
-    memory: Vec<String>,
+    words: Vec<Cell>,
+    memory: Vec<Cell>,
     slots: usize,
     funcs: Vec<(usize, Proc)>,
     entry: usize,
@@ -166,8 +169,22 @@ impl Kernel {
         }
         let mut scalar = BTreeMap::new();
         for (core, path) in &layout.scalar_leaves {
-            if scalar.insert(core.as_str(), path.clone()).is_some() {
+            if scalar
+                .insert(core.as_str(), Cell::word(path.clone()))
+                .is_some()
+            {
                 return Err(format!("duplicate host scalar layout for `{core}`"));
+            }
+        }
+        for field in &layout.wide_scalars {
+            for (word, cell) in field
+                .words
+                .iter()
+                .zip(Cell::pair(&field.path, field.signed))
+            {
+                if scalar.insert(word.as_str(), cell).is_some() {
+                    return Err(format!("duplicate host scalar layout for {word}"));
+                }
             }
         }
         let mut array_map = BTreeMap::new();
@@ -187,7 +204,7 @@ impl Kernel {
                 scalar.get(v.as_str()).cloned().unwrap_or_else(|| {
                     let path = format!("recant_slots[{slots}]");
                     slots += 1;
-                    path
+                    Cell::word(path)
                 })
             })
             .collect();
@@ -203,10 +220,19 @@ impl Kernel {
                 .get(name.as_str())
                 .copied()
                 .ok_or("host array layout does not match R-MIR")?;
-            if mapped_len != *len {
-                return Err("host array layout does not match R-MIR".into());
+            if let Some((_, signed)) = layout.wide_arrays.iter().find(|(key, _)| key == name) {
+                if mapped_len.checked_mul(2) != Some(*len) {
+                    return Err("host wide array layout does not match R-MIR".into());
+                }
+                memory.extend(
+                    (0..mapped_len).flat_map(|i| Cell::pair(&format!("{path}[{i}]"), *signed)),
+                );
+            } else {
+                if mapped_len != *len {
+                    return Err("host array layout does not match R-MIR".into());
+                }
+                memory.extend((0..*len).map(|i| Cell::word(format!("{path}[{i}]"))));
             }
-            memory.extend((0..*len).map(|i| format!("{path}[{i}]")));
         }
         if memory.is_empty() && stages::uses_memory(m) {
             return Err("raw data memory needs declared fixed arrays".into());

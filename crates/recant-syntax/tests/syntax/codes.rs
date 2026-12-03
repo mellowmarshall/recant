@@ -46,7 +46,7 @@ fn each_phase_reports_its_family() {
         env!("CARGO_MANIFEST_DIR")
     );
     let src = std::fs::read_to_string(path).expect("example");
-    let lexical = lex(&src.replacen("  x0 += x1", "  x0 += 0x1z @ 99999999999", 1));
+    let lexical = lex(&src.replacen("  x0 += x1", "  x0 += 0x1z @ 18446744073709551616", 1));
     assert_eq!(lexical.errors.len(), 3);
     assert!(
         lexical

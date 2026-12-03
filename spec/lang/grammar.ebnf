@@ -61,7 +61,9 @@ edition declaration = "edition", string literal ;
 import declaration = "import", string literal ;
 
 declaration = const declaration
+            | enum definition
             | struct definition
+            | enum declaration
             | struct declaration
             | array declaration
             | variable declaration ;
@@ -73,13 +75,25 @@ declaration = const declaration
    R-WF-017 invalid-const. *)
 const declaration = "const", identifier, assign, expression ;
 
-const word = number | identifier ;
+const word = number | character literal | identifier ;
+
+enum definition = "enum", identifier, left brace, [ enum variant, { comma, enum variant }, [ comma ] ], right brace ;
+
+enum variant = identifier, [ tuple variant | record variant ] ;
+
+tuple variant = left parenthesis, scalar type, { comma, scalar type }, right parenthesis ;
+
+record variant = left brace, variant field, { comma, variant field }, right brace ;
+
+variant field = scalar type, identifier ;
+
+enum declaration = [ secret qualifier ], "enum", identifier, identifier ;
 
 struct definition = "struct", identifier, left brace, field list, right brace ;
 
 field list = field declaration, { comma, field declaration } ;
 
-field declaration = array declaration | struct declaration | variable declaration ;
+field declaration = array declaration | enum declaration | struct declaration | variable declaration ;
 
 struct declaration = [ secret qualifier ], "struct", identifier, identifier ;
 
@@ -96,7 +110,7 @@ variable declaration = [ secret qualifier ], [ scalar type ], identifier ;
    lowering: the core terms are those of the same program without it. *)
 secret qualifier = "secret" ;
 
-scalar type = type bool | type i8 | type u8 | type i16 | type u16 | type i32 | type u32 ;
+scalar type = type bool | type i8 | type u8 | type i16 | type u16 | type i32 | type u32 | type i64 | type u64 ;
 
 type bool = "bool" ;
 type i8 = "i8" ;
@@ -105,6 +119,8 @@ type i16 = "i16" ;
 type u16 = "u16" ;
 type i32 = "i32" ;
 type u32 = "u32" ;
+type i64 = "i64" ;
+type u64 = "u64" ;
 
 left brace = "{" ;
 right brace = "}" ;
@@ -137,7 +153,7 @@ hash = "#" ;
 
 parameter list = left parenthesis, parameter, { comma, parameter }, right parenthesis ;
 
-parameter = array declaration | struct declaration | variable declaration ;
+parameter = array declaration | enum declaration | struct declaration | variable declaration ;
 
 comma = "," ;
 
@@ -183,6 +199,7 @@ statement = skip statement
           | out commit statement
           | assert statement
           | if statement
+          | match statement
           | call statement
           | uncall statement
           | loop statement
@@ -273,6 +290,22 @@ assert statement = "assert", expression ;
 if statement = "if", expression, "then", statements,
                [ "else", statements ], "fi", [ expression ] ;
 
+match statement = "match", place, left brace, [ match arm, { comma, match arm }, [ comma ] ], right brace ;
+
+match arm = match pattern, arrow, left brace, statements, right brace ;
+
+match pattern = variant tag, [ tuple pattern | record pattern ] | identifier ;
+
+tuple pattern = left parenthesis, identifier, { comma, identifier }, right parenthesis ;
+
+record pattern = left brace, identifier, { comma, identifier }, right brace ;
+
+variant tag = identifier, namespace separator, identifier ;
+
+namespace separator = "::" ;
+
+arrow = "=>" ;
+
 (* call p, uncall p: core SCall{p}, SUncall{p}; with arguments, a derived
    form specialized per call site under L2 disjoint aliasing *)
 call statement = "call", identifier, [ argument list ] ;
@@ -331,7 +364,8 @@ for statement = "for", identifier, assign, const word, "to", const word, "do",
    array or memory the setup reads or writes (R-WF-028 with-uncompute). *)
 with statement = "with", statements, "do", statements, "end" ;
 
-let statement = "let", [ secret qualifier ], identifier, [ colon, scalar type ],
+let statement = "let", [ secret qualifier ],
+                ( scalar type, identifier | identifier, [ colon, scalar type ] ),
                 assign, expression ;
 
 colon = ":" ;
@@ -427,6 +461,11 @@ not = "!" ;
 complement = "~" ;
 
 primary = number
+        | character literal
+        | byte literal read
+        | byte length
+        | byte string literal
+        | variant tag
         | old value
         | declassify value
         | memory read
@@ -456,6 +495,10 @@ memory read = memory word ;
    place, which shares its leading identifier. *)
 array read = array element ;
 
+byte literal read = byte string literal, left bracket, expression, right bracket ;
+
+byte length = "len", left parenthesis, ( byte string literal | identifier ), right parenthesis ;
+
 left parenthesis = "(" ;
 right parenthesis = ")" ;
 
@@ -478,7 +521,21 @@ string literal = '"', { string char }, '"' ;
 
 string char = ? any character except a line end ? - '"' ;
 
-(* A number is a 32-bit word: its value must be below 2^32. A "_" is a
+character literal = "'", ( character escape | character byte ), "'" ;
+
+byte string literal = 'b"', { byte string escape | string byte }, '"' ;
+
+literal escape = "n" | "r" | "t" | "0" | "\" | "x", hex digit, hex digit ;
+
+character escape = "\", ( literal escape | "'" ) ;
+
+byte string escape = "\", ( literal escape | '"' ) ;
+
+character byte = ? any character except a line end ? - ( "'" | "\" ) ;
+
+string byte = ? any character except a line end ? - ( '"' | "\" ) ;
+
+(* A number is an unsigned magnitude below 2^64. A "_" is a
    digit separator: it stands only between two digits of the literal, one
    at a time ("1_000_000", "0xDEAD_BEEF", "0b1010_0101"; not "1__0", "12_",
    "0x_1" or "0b_1"), and has no value. *)

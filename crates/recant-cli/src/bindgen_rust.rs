@@ -32,13 +32,13 @@ pub(super) fn generate(k: &Kernel) -> String {
         let words = k
             .words
             .iter()
-            .map(|p| format!("s.{p}"))
+            .map(|p| p.load_rust())
             .collect::<Vec<_>>()
             .join(", ");
         let memory = k
             .memory
             .iter()
-            .map(|p| format!("s.{p}"))
+            .map(|p| p.load_rust())
             .collect::<Vec<_>>()
             .join(", ");
         out += &format!(
@@ -50,10 +50,10 @@ pub(super) fn generate(k: &Kernel) -> String {
             k.function(id)
         );
         for (i, path) in k.words.iter().enumerate() {
-            out += &format!("s.{path} = w[{i}];\n");
+            out += &path.store_rust("w", i);
         }
         for (i, path) in k.memory.iter().enumerate() {
-            out += &format!("s.{path} = m[{i}];\n");
+            out += &path.store_rust("m", i);
         }
         out += "s.recant_flags = g;\nOk(())\n}\n";
     }
@@ -66,6 +66,8 @@ fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
     );
     for f in fields {
         out += &match &f.kind {
+            Kind::Word(t @ ("u64" | "i64")) => format!("pub {}: {t},\n", f.name),
+            Kind::Array(n, t @ ("u64" | "i64")) => format!("pub {}: [{t}; {n}],\n", f.name),
             Kind::Word(t) => format!(
                 "#[doc = \"Recant {t}, stored as a 32-bit runtime word.\"]\npub {}: u32,\n",
                 f.name

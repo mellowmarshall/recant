@@ -17,7 +17,7 @@
 
 use crate::arrays::{ArrayInfo, ArrayLayout};
 use crate::ast::Name;
-use crate::const_expr::ConstExpr;
+use crate::const_expr::{ConstExpr, ConstValue};
 use crate::diag::{Code, Diagnostic};
 use crate::span::Span;
 use crate::structs_instance::{define_struct, instantiate_struct};
@@ -74,6 +74,10 @@ pub(crate) enum FieldDecl {
 
 /// A top-level declaration in source order.
 pub(crate) enum TopDecl {
+    EnumDef {
+        name: Name,
+        variants: Vec<crate::enums::VariantDecl>,
+    },
     Const {
         name: Name,
         value: ConstExpr,
@@ -127,6 +131,7 @@ pub(crate) struct StructField {
 /// A named struct type definition: unique fields in declaration order.
 #[derive(Clone, Debug)]
 pub(crate) struct StructDef {
+    pub(crate) variants: Option<Vec<crate::enums::Variant>>,
     pub(crate) fields: Vec<StructField>,
     /// Total leaf fields (scalars + arrays) recursively expanded by this type.
     pub(crate) leaf_count: usize,
@@ -157,7 +162,7 @@ pub(crate) struct StructInstance {
 /// Resolved compile-time constants, struct types, and lowered struct instances.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StructLayout {
-    pub(crate) consts: HashMap<String, u32>,
+    pub(crate) consts: HashMap<String, ConstValue>,
     /// `const` names whose initializer was invalid (suppresses cascade errors).
     pub(crate) bad_consts: HashSet<String>,
     pub(crate) types: HashMap<String, StructDef>,
@@ -204,6 +209,9 @@ impl StructLayout {
         for f in &def.fields {
             let path = join_rel(prefix, &f.name);
             match &f.kind {
+                FieldKind::Scalar(ty) if ty.is_wide() => {
+                    out.extend(crate::wide_places::PARAM_LANES.map(|lane| format!("{path}{lane}")));
+                }
                 FieldKind::Scalar(_) => out.push(path),
                 FieldKind::Struct { type_name } => {
                     self.collect_leaf_scalars(type_name, &path, out);
@@ -227,6 +235,9 @@ impl StructLayout {
         for f in &def.fields {
             let path = join_rel(prefix, &f.name);
             match &f.kind {
+                FieldKind::Scalar(ty) if ty.is_wide() => {
+                    out.extend(crate::wide_places::PARAM_LANES.map(|lane| format!("{path}{lane}")));
+                }
                 FieldKind::Scalar(_) | FieldKind::Array { .. } => out.push(path),
                 FieldKind::Struct { type_name } => {
                     self.collect_leaf_paths(type_name, &path, out);
@@ -249,14 +260,14 @@ fn join_rel(prefix: &str, name: &str) -> String {
 /// if an identifier does not name a declared `const`.
 pub(crate) fn resolve_const(
     word: &ConstWord,
-    consts: &HashMap<String, u32>,
+    consts: &HashMap<String, ConstValue>,
     bad_consts: &HashSet<String>,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<u32> {
     match word {
         ConstWord::Lit(v, _) => Some(*v),
-        ConstWord::Ident(name) => match consts.get(&name.text) {
-            Some(&v) => Some(v),
+        ConstWord::Ident(name) => match consts.get(&name.text).and_then(ConstValue::word) {
+            Some(v) => Some(v),
             None => {
                 if !bad_consts.contains(&name.text) {
                     errors.push(Diagnostic::new(
@@ -294,8 +305,11 @@ pub(crate) fn build_decls(
 
     for decl in decls {
         match decl {
+            TopDecl::EnumDef { name, variants } => {
+                crate::enums::define(name, variants, &mut layout, &arrays, errors);
+            }
             TopDecl::Const { name, value } => {
-                let resolved = value.eval(&layout.consts, &layout.bad_consts, errors);
+                let resolved = value.eval(&layout, errors);
                 if let Some(what) = existing_kind(&name.text, &layout, &arrays) {
                     let msg = if what == "const" {
                         format!("const `{}` is declared twice", name.text)
@@ -396,7 +410,11 @@ pub(crate) fn build_decls(
                 } else {
                     layout.scalar_vars.insert(v.text.clone());
                     layout.scalar_types.entry(v.text.clone()).or_insert(*ty);
-                    vars.push(v.clone());
+                    if ty.is_wide() {
+                        crate::wide_places::allocate_global(v, &mut vars, &mut taken_store, errors);
+                    } else {
+                        vars.push(v.clone());
+                    }
                 }
             }
         }
@@ -437,7 +455,10 @@ fn declare_top_array(
     let len = resolved.unwrap_or(0);
     let base = *total_words;
     if valid_size {
-        match total_words.checked_add(len) {
+        match len
+            .checked_mul(elem_ty.words())
+            .and_then(|words| total_words.checked_add(words))
+        {
             Some(next) => *total_words = next,
             None => errors.push(Diagnostic::new(
                 Code::ArraySize,

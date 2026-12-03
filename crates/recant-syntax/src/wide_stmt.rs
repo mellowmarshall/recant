@@ -1,0 +1,223 @@
+use crate::arrays::ArrayAccessKind;
+use crate::ast::{BinOp, Expr, MemOp, Name, Stmt, StmtKind, UpdateOp};
+use crate::diag::{Code, Diagnostic};
+use crate::engine::Cst;
+use crate::grammar::Rule;
+use crate::params::RawStmt;
+use crate::read::{Reader, kids};
+use crate::scoped::{self, Locals};
+use crate::span::Span;
+use crate::types::ScalarType;
+use crate::wide_expr;
+use crate::wide64::{bin, lit, var};
+
+impl Reader<'_> {
+    pub(crate) fn wide_update(
+        &self,
+        op: UpdateOp,
+        target: &Name,
+        ty: ScalarType,
+        rhs: &Cst,
+        span: Span,
+    ) -> Result<Vec<RawStmt>, Diagnostic> {
+        let rotate = matches!(op, UpdateOp::Rotl | UpdateOp::Rotr);
+        let rhs = self.read_value(rhs, (!rotate).then_some(ty))?;
+        let locals = &mut *self.locals.borrow_mut();
+        locals.secret_update_wide(op, target, &rhs.taint);
+        let pair = locals.wide_words(target);
+        let operand = if rotate {
+            wide_expr::count(rhs, span)?
+        } else {
+            wide_expr::assign(rhs, ty, span)?
+        };
+        update_pair(op, pair, operand, span)
+    }
+
+    pub(crate) fn wide_array_update(
+        &self,
+        op: UpdateOp,
+        array: Name,
+        index: Expr,
+        ty: ScalarType,
+        rhs: &Cst,
+        span: Span,
+    ) -> Result<Vec<RawStmt>, Diagnostic> {
+        let rotate = matches!(op, UpdateOp::Rotl | UpdateOp::Rotr);
+        let rhs = self.read_value(rhs, (!rotate).then_some(ty))?;
+        let locals = &mut *self.locals.borrow_mut();
+        locals.secret_update(op, &array, &rhs.taint, true);
+        let operand = if rotate {
+            wide_expr::count(rhs, span)?
+        } else {
+            wide_expr::assign(rhs, ty, span)?
+        };
+        let pair = [
+            locals.fresh_temp("_arr_lo", span),
+            locals.fresh_temp("_arr_hi", span),
+        ];
+        let exchange = mem_pair(MemOp::Exch, pair.clone(), array, index, span)?;
+        let zero = |word| scoped::assert(bin(BinOp::Eq, var(word), lit(0, span), span), span);
+        let mut out: Vec<_> = pair.iter().map(zero).collect();
+        out.extend(exchange.iter().cloned());
+        out.extend(update_pair(op, pair.clone(), operand, span)?);
+        out.extend(exchange);
+        out.extend(pair.iter().map(zero));
+        Ok(out)
+    }
+
+    pub(crate) fn wide_local(&self, n: &Cst, ty: ScalarType) -> Result<Vec<RawStmt>, Diagnostic> {
+        let ([init, finish], [body], [x, y]) = (
+            &kids(n, Rule::Expression)[..],
+            &kids(n, Rule::Statements)[..],
+            &kids(n, Rule::Identifier)[..],
+        ) else {
+            return Err(self.odd(n));
+        };
+        let span = self.span(n);
+        let (x, y) = (self.name(x)?, self.name(y)?);
+        let init = self.read_value(init, Some(ty))?;
+        let init_taint = init.taint.clone();
+        let initial = wide_expr::assign(init, ty, span)?;
+        let (slot, pair) = {
+            let mut locals = self.locals.borrow_mut();
+            let slot = locals.open(&x, false, ty);
+            let pair = locals.wide_words(&slot);
+            if self.secret(n) {
+                mark_secret(&mut locals, &slot, &pair);
+            }
+            (slot, pair)
+        };
+        let body = self.stmts(body)?;
+        self.locals.borrow_mut().delocal(&x, &y);
+        let finish = self.read_value(finish, Some(ty))?;
+        let finish_taint = finish.taint.clone();
+        let final_value = wide_expr::assign(finish, ty, span)?;
+        let mut locals = self.locals.borrow_mut();
+        locals.secret_init(&slot, "this local", [&init_taint, &finish_taint]);
+        locals.close();
+        let [lo, hi] = pair;
+        let [init_lo, init_hi] = initial;
+        let [final_lo, final_hi] = final_value;
+        Ok(scoped::local(
+            &lo,
+            init_lo,
+            scoped::local(&hi, init_hi, body, final_hi, span),
+            final_lo,
+            span,
+        ))
+    }
+}
+
+pub(crate) fn mark_secret(locals: &mut Locals, slot: &Name, words: &[Name; 2]) {
+    locals.mark_secret(slot);
+    for word in words {
+        locals.mark_secret(word);
+    }
+}
+
+pub(crate) fn mem_pair(
+    op: MemOp,
+    pair: [Name; 2],
+    array: Name,
+    index: Expr,
+    span: Span,
+) -> Result<Vec<RawStmt>, Diagnostic> {
+    for word in &pair {
+        if let Some(at) = crate::arrays::expr_occurs(&word.text, &index) {
+            return Err(Diagnostic::new(
+                Code::SelfUpdate,
+                at,
+                "array address reads the 64-bit destination",
+            ));
+        }
+    }
+    Ok(pair
+        .into_iter()
+        .enumerate()
+        .map(|(lane, x)| RawStmt::ArrayAccess {
+            kind: ArrayAccessKind::Mem {
+                op,
+                x,
+                lane: lane as u32,
+            },
+            array: array.clone(),
+            index: index.clone(),
+            inverted: false,
+            span,
+        })
+        .collect())
+}
+
+fn update_pair(
+    op: UpdateOp,
+    [lo, hi]: [Name; 2],
+    [a, b]: [Expr; 2],
+    span: Span,
+) -> Result<Vec<RawStmt>, Diagnostic> {
+    for target in [&lo, &hi] {
+        if let Some(at) = [&a, &b]
+            .iter()
+            .find_map(|e| crate::arrays::expr_occurs(&target.text, e))
+        {
+            return Err(Diagnostic::new(
+                Code::SelfUpdate,
+                at,
+                "the update reads its 64-bit destination",
+            ));
+        }
+    }
+    let update = |op, x, e| scoped::update(op, x, e, span);
+    Ok(match op {
+        UpdateOp::Xor => vec![update(op, &lo, a), update(op, &hi, b)],
+        UpdateOp::Add | UpdateOp::Sub => {
+            let carry = bin(BinOp::Lt, var(&lo), a.clone(), span);
+            let high = update(op, &hi, bin(BinOp::Add, b, carry, span));
+            let low = update(op, &lo, a);
+            if op == UpdateOp::Add {
+                vec![low, high]
+            } else {
+                vec![high, low]
+            }
+        }
+        UpdateOp::Rotl | UpdateOp::Rotr => rotate(op, &lo, &hi, a, span),
+    })
+}
+
+fn rotate(op: UpdateOp, lo: &Name, hi: &Name, amount: Expr, span: Span) -> Vec<RawStmt> {
+    let amount = if op == UpdateOp::Rotr {
+        bin(BinOp::Sub, lit(0, span), amount, span)
+    } else {
+        amount
+    };
+    let shift = bin(BinOp::And, amount.clone(), lit(31, span), span);
+    let swap_all = bin(
+        BinOp::And,
+        bin(BinOp::Shr, amount, lit(5, span), span),
+        lit(1, span),
+        span,
+    );
+    let low_mask = bin(
+        BinOp::Sub,
+        bin(BinOp::Shl, lit(1, span), shift.clone(), span),
+        lit(1, span),
+        span,
+    );
+    let mask = bin(
+        BinOp::Xor,
+        low_mask,
+        bin(BinOp::Sub, lit(0, span), swap_all, span),
+        span,
+    );
+    let masked = |x| bin(BinOp::And, var(x), mask.clone(), span);
+    vec![
+        scoped::update(UpdateOp::Rotl, lo, shift.clone(), span),
+        scoped::update(UpdateOp::Rotl, hi, shift, span),
+        scoped::update(UpdateOp::Xor, lo, masked(hi), span),
+        scoped::update(UpdateOp::Xor, hi, masked(lo), span),
+        scoped::update(UpdateOp::Xor, lo, masked(hi), span),
+    ]
+}
+
+pub(crate) fn core(kind: StmtKind, span: Span) -> RawStmt {
+    RawStmt::Core(Stmt { kind, span })
+}

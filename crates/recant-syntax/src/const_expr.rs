@@ -17,22 +17,41 @@ use crate::derived_ops::Derived;
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
-use crate::read::{Reader, leaf, too_deep};
+use crate::read::{Reader, kids, leaf, too_deep};
 use crate::span::Span;
-use crate::structs::{self, ConstWord};
-use std::collections::{HashMap, HashSet};
+use crate::structs::StructLayout;
+use std::sync::Arc;
+
+#[derive(Clone, Debug)]
+pub(crate) enum ConstValue {
+    Word(u32),
+    Wide(u64),
+    Bytes(Arc<[u8]>),
+}
+
+impl ConstValue {
+    pub(crate) fn word(&self) -> Option<u32> {
+        match self {
+            Self::Word(value) => Some(*value),
+            _ => None,
+        }
+    }
+}
 
 /// A `const` expression as written, its operators by their productions.
 #[derive(Clone, Debug)]
 pub(crate) enum ConstExpr {
     /// A number.
-    Lit(u32),
+    Lit(ConstValue),
+    ByteIndex(Box<Self>, Box<Self>, Span),
+    ByteLength(Box<Self>, Span),
+    Variant(Name, Name),
     /// A name, which must be an earlier `const`.
     Name(Name),
     /// A form that is no constant, and what it is.
     NotConst(Span, String),
     /// A prefix operator: `!`, `~` or `-`.
-    Unary(Rule, Box<ConstExpr>),
+    Unary(Rule, Span, Box<ConstExpr>),
     /// A binary operator of two words.
     Bin(Rule, Span, Box<ConstExpr>, Box<ConstExpr>),
 }
@@ -88,38 +107,143 @@ impl ConstExpr {
     /// (a name whose own `const` failed, in `bad`, is not diagnosed again).
     pub(crate) fn eval(
         &self,
-        consts: &HashMap<String, u32>,
-        bad: &HashSet<String>,
+        layout: &StructLayout,
         errors: &mut Vec<Diagnostic>,
-    ) -> Option<u32> {
+    ) -> Option<ConstValue> {
         match self {
-            Self::Lit(v) => Some(*v),
+            Self::Lit(v) => Some(v.clone()),
+            Self::Variant(ty, variant) => crate::enums::tag(layout, ty, variant)
+                .map(ConstValue::Word)
+                .or_else(|| {
+                    errors.push(crate::enums::unknown_variant(ty, variant));
+                    None
+                }),
             Self::Name(name) => {
-                structs::resolve_const(&ConstWord::Ident(name.clone()), consts, bad, errors)
-            }
-            Self::NotConst(span, what) => {
-                let m = format!(
-                    "{what}, not a constant: a `const` expression reads only numbers, earlier `const` words and operators"
-                );
-                errors.push(Diagnostic::new(Code::InvalidConst, *span, m));
-                None
-            }
-            Self::Unary(op, a) => unary(*op, a.eval(consts, bad, errors)?),
-            Self::Bin(op, span, a, b) => {
-                let (a, b) = (a.eval(consts, bad, errors), b.eval(consts, bad, errors));
-                let value = binary(*op, a?, b?);
-                if value.is_none() {
-                    let text = op.terminal().unwrap_or_default();
+                if let Some(value) = layout.consts.get(&name.text) {
+                    return Some(value.clone());
+                }
+                if !layout.bad_consts.contains(&name.text) {
                     errors.push(Diagnostic::new(
                         Code::InvalidConst,
-                        *span,
-                        format!("invalid constant operands to '{text}'"),
+                        name.span,
+                        format!("`{}` is not a declared const", name.text),
                     ));
                 }
-                value
+                None
+            }
+            Self::NotConst(span, what) => invalid(
+                errors,
+                *span,
+                format!(
+                    "{what}, not a constant: a const expression reads only literals, earlier consts and operators"
+                ),
+            ),
+            Self::ByteIndex(bytes, index, span) => {
+                if let Self::Name(name) = bytes.as_ref()
+                    && !layout.consts.contains_key(&name.text)
+                    && !layout.bad_consts.contains(&name.text)
+                {
+                    return invalid(
+                        errors,
+                        *span,
+                        "`a[e]` reads an array element, not a constant".into(),
+                    );
+                }
+                let bytes = bytes.eval(layout, errors)?;
+                let index = index.eval(layout, errors)?.word();
+                if let (ConstValue::Bytes(bytes), Some(index)) = (bytes, index)
+                    && let Some(byte) = bytes.get(index as usize)
+                {
+                    return Some(ConstValue::Word(u32::from(*byte)));
+                }
+                invalid(
+                    errors,
+                    *span,
+                    "expected an in-bounds constant byte index".into(),
+                )
+            }
+            Self::ByteLength(bytes, span) => {
+                if let ConstValue::Bytes(bytes) = bytes.eval(layout, errors)?
+                    && let Ok(len) = u32::try_from(bytes.len())
+                {
+                    return Some(ConstValue::Word(len));
+                }
+                invalid(errors, *span, "len requires a byte string".into())
+            }
+            Self::Unary(op, span, a) => (match a.eval(layout, errors)? {
+                ConstValue::Word(a) => unary(*op, a).map(ConstValue::Word),
+                ConstValue::Wide(a) => match op {
+                    Rule::Not => Some(ConstValue::Word(bit(a == 0))),
+                    Rule::Complement => Some(ConstValue::Wide(!a)),
+                    Rule::Minus => Some(ConstValue::Wide(a.wrapping_neg())),
+                    _ => None,
+                },
+                ConstValue::Bytes(_) => None,
+            })
+            .or_else(|| invalid(errors, *span, "invalid constant operand".into())),
+            Self::Bin(op, span, a, b) => {
+                let (a, b) = (a.eval(layout, errors), b.eval(layout, errors));
+                let value = match (a?, b?) {
+                    (ConstValue::Word(a), ConstValue::Word(b)) => {
+                        binary(*op, a, b).map(ConstValue::Word)
+                    }
+                    (ConstValue::Wide(a), ConstValue::Word(b)) => wide_binary(*op, a, u64::from(b)),
+                    (ConstValue::Word(a), ConstValue::Wide(b)) => wide_binary(*op, u64::from(a), b),
+                    (ConstValue::Wide(a), ConstValue::Wide(b)) => wide_binary(*op, a, b),
+                    _ => None,
+                };
+                value.or_else(|| {
+                    invalid(
+                        errors,
+                        *span,
+                        format!(
+                            "invalid constant operands to '{}'",
+                            op.terminal().unwrap_or_default()
+                        ),
+                    )
+                })
             }
         }
     }
+}
+
+fn invalid(errors: &mut Vec<Diagnostic>, span: Span, message: String) -> Option<ConstValue> {
+    errors.push(Diagnostic::new(Code::InvalidConst, span, message));
+    None
+}
+
+pub(crate) fn wide_binary(op: Rule, a: u64, b: u64) -> Option<ConstValue> {
+    let (sa, sb) = (a as i64, b as i64);
+    let shift = u32::try_from(b).unwrap_or(u32::MAX);
+    let predicate = match op {
+        Rule::Equal => a == b,
+        Rule::NotEqual => a != b,
+        Rule::Less => a < b,
+        Rule::LessEqual => a <= b,
+        Rule::Greater => a > b,
+        Rule::GreaterEqual => a >= b,
+        Rule::SignedLess => sa < sb,
+        Rule::SignedLessEqual => sa <= sb,
+        Rule::SignedGreater => sa > sb,
+        Rule::SignedGreaterEqual => sa >= sb,
+        Rule::LogicalOr => a != 0 || b != 0,
+        Rule::LogicalAnd => a != 0 && b != 0,
+        _ => {
+            return Some(ConstValue::Wide(match op {
+                Rule::Plus => a.wrapping_add(b),
+                Rule::Minus => a.wrapping_sub(b),
+                Rule::Times => a.wrapping_mul(b),
+                Rule::And => a & b,
+                Rule::Or => a | b,
+                Rule::Xor => a ^ b,
+                Rule::ShiftLeft => a.checked_shl(shift).unwrap_or(0),
+                Rule::ShiftRight => a.checked_shr(shift).unwrap_or(0),
+                Rule::ArithmeticShiftRight => (sa >> shift.min(63)) as u64,
+                _ => return None,
+            }));
+        }
+    };
+    Some(ConstValue::Word(bit(predicate)))
 }
 
 impl Reader<'_> {
@@ -133,7 +257,22 @@ impl Reader<'_> {
     fn const_depth(&self, n: &Cst) -> Result<(ConstExpr, usize), Diagnostic> {
         let not_const = |what: String| Ok((ConstExpr::NotConst(self.span(n), what), 1));
         match n.rule {
-            Rule::Number => return Ok((ConstExpr::Lit(self.number(n)?), 1)),
+            Rule::Number | Rule::CharacterLiteral => {
+                return Ok((ConstExpr::Lit(self.number_value(n)?), 1));
+            }
+            Rule::ByteStringLiteral => {
+                return Ok((
+                    ConstExpr::Lit(ConstValue::Bytes(self.byte_string(n)?.into())),
+                    1,
+                ));
+            }
+            Rule::ByteLiteralRead | Rule::ByteLength => {
+                return Ok((self.byte_expr(n)?, 1));
+            }
+            Rule::VariantTag => {
+                let (ty, variant) = self.variant_tag(n)?;
+                return Ok((ConstExpr::Variant(ty, variant), 1));
+            }
             Rule::Place => {
                 let mut segs = self.place(n)?;
                 if segs.len() == 1 {
@@ -148,7 +287,15 @@ impl Reader<'_> {
             }
             Rule::OldValue => return not_const("`old` reads an entry state".into()),
             Rule::MemoryRead => return not_const("`m[e]` reads the data memory".into()),
-            Rule::ArrayRead => return not_const("`a[e]` reads an array element".into()),
+            Rule::ArrayRead => {
+                let [el] = kids(n, Rule::ArrayElement)[..] else {
+                    return Err(self.odd(n));
+                };
+                if let Some(value) = self.named_byte_index(el, false)? {
+                    return Ok((value, 1));
+                }
+                return not_const("`a[e]` reads an array element".into());
+            }
             Rule::DeclassifyValue => {
                 return not_const("`declassify` releases a secret when the program runs".into());
             }
@@ -162,7 +309,7 @@ impl Reader<'_> {
         };
         if let (Some(op), [a]) = (op_rule(first), rest) {
             let (a, d) = self.const_depth(a)?;
-            return Ok((ConstExpr::Unary(op, Box::new(a)), d + 1));
+            return Ok((ConstExpr::Unary(op, self.span(first), Box::new(a)), d + 1));
         }
         let (mut acc, mut depth) = self.const_depth(first)?;
         for pair in rest.chunks(2) {

@@ -491,3 +491,26 @@ fn negation_and_boolean_peepholes_agree_with_r_mir() {
         }
     }
 }
+
+#[test]
+fn tagged_payloads_invert_and_bad_tags_trap_on_pisa() {
+    let file = "scoped/tagged_state.rc";
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/lang/examples")
+        .join(file);
+    let src = std::fs::read_to_string(&path).expect("tagged example");
+    let m = module_file(file, &path, &src);
+    let b = build(file, &m);
+    let checked = wf::check(&m).expect("checked");
+    for trial in recant_syntax::runs::runs(&src).expect("run vectors") {
+        let mir = run(
+            &checked,
+            Dir::Forward,
+            trial.fuel,
+            trial.budget,
+            &trial.start,
+        );
+        assert_eq!(outcome(mir.clone()), trial.want, "{:?}", trial.start);
+        b.agrees(file, &trial.start, Dir::Forward, &mir);
+    }
+}

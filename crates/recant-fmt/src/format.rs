@@ -27,11 +27,20 @@ pub(crate) fn write(source: &str, tokens: &[Token], layout: &Layout<'_>) -> Stri
             out.line(depth, breaks);
         } else if i > 0 {
             let prev = &tokens[i - 1].text;
-            let tight_right = matches!(prev.as_str(), LEFT_PARENTHESIS | LEFT_BRACKET | DOT | HASH)
-                || layout.at[i - 1].prefix;
+            let tight_right = matches!(
+                prev.as_str(),
+                LEFT_PARENTHESIS | LEFT_BRACKET | DOT | HASH | "::"
+            ) || layout.at[i - 1].prefix;
             let tight_left = matches!(
                 token.text.as_str(),
-                RIGHT_PARENTHESIS | LEFT_BRACKET | RIGHT_BRACKET | DOT | COLON | COMMA | SEMICOLON
+                RIGHT_PARENTHESIS
+                    | LEFT_BRACKET
+                    | RIGHT_BRACKET
+                    | DOT
+                    | COLON
+                    | COMMA
+                    | SEMICOLON
+                    | "::"
             ) || place.tight_left;
             if !tight_right && !tight_left {
                 out.text.push(' ');

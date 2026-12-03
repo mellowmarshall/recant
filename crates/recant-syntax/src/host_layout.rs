@@ -1,4 +1,4 @@
-#![doc = "Source-ordered host layouts. All scalar types retain Recant's 32-bit runtime word representation."]
+#![doc = "Source-ordered host layouts for Recant's runtime word representation."]
 
 use crate::diag::{Code, Diagnostic};
 use crate::grammar::Rule;
@@ -35,6 +35,17 @@ pub struct Record {
     pub fields: Vec<Field>,
 }
 
+#[doc = "Exact core locations and host type of a 64-bit scalar."]
+#[derive(Clone, Debug)]
+pub struct WideScalar {
+    #[doc = "Core word names, low word first."]
+    pub words: [String; 2],
+    #[doc = "Dotted path in the host state."]
+    pub path: String,
+    #[doc = "Whether the host field uses a signed type."]
+    pub signed: bool,
+}
+
 #[doc = "Host-visible declarations and their concrete core memory mapping."]
 #[derive(Clone, Debug)]
 pub struct Layout {
@@ -44,6 +55,10 @@ pub struct Layout {
     pub globals: Vec<Field>,
     #[doc = "Exact lowered core scalar variable name to host dotted path."]
     pub scalar_leaves: Vec<(String, String)>,
+    #[doc = "Two-word scalar fields."]
+    pub wide_scalars: Vec<WideScalar>,
+    #[doc = "Two-word arrays by core key and signedness."]
+    pub wide_arrays: Vec<(String, bool)>,
     #[doc = "Exact lowered core array key, host dotted path, and element count."]
     pub array_leaves: Vec<(String, String, u32)>,
     #[doc = "Array core names and memory regions, in address order."]
@@ -85,12 +100,21 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
         records: Vec::new(),
         globals: Vec::new(),
         scalar_leaves: Vec::new(),
+        wide_scalars: Vec::new(),
+        wide_arrays: Vec::new(),
         array_leaves: Vec::new(),
         arrays: Vec::new(),
     };
     for d in decls {
         let (name, kind) = match d {
             TopDecl::Const { .. } => continue,
+            TopDecl::EnumDef { name, .. } => {
+                return Err(vec![Diagnostic::new(
+                    Code::StructKind,
+                    name.span,
+                    "bindgen does not support tagged enums",
+                )]);
+            }
             TopDecl::StructDef { name, .. } => {
                 let fields = layout.types[&name.text]
                     .fields
@@ -118,26 +142,54 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
                 let mut scalars: Vec<_> = inst.scalars.iter().collect();
                 scalars.sort_by_key(|(rel, _)| *rel);
                 for (rel, core) in scalars {
-                    out.scalar_leaves
-                        .push((core.clone(), format!("{}.{rel}", name.text)));
+                    if rel.contains(".$") {
+                        continue;
+                    }
+                    let path = format!("{}.{rel}", name.text);
+                    if let Some(ty) = layout.scalar_types.get(core).filter(|ty| ty.is_wide()) {
+                        let words = crate::wide_places::PARAM_LANES
+                            .map(|lane| inst.scalars[&format!("{rel}{lane}")].clone());
+                        out.wide_scalars.push(WideScalar {
+                            words,
+                            path,
+                            signed: ty.is_signed(),
+                        });
+                    } else {
+                        out.scalar_leaves.push((core.clone(), path));
+                    }
                 }
                 let mut inst_arrays: Vec<_> = inst.arrays.iter().collect();
                 inst_arrays.sort_by_key(|(rel, _)| *rel);
-                for (rel, (core, len, _)) in inst_arrays {
+                for (rel, (core, len, ty)) in inst_arrays {
+                    if ty.is_wide() {
+                        out.wide_arrays.push((core.clone(), ty.is_signed()));
+                    }
                     out.array_leaves
                         .push((core.clone(), format!("{}.{rel}", name.text), *len));
                 }
                 (name, Kind::Record(type_name.text))
             }
             TopDecl::Array { name, elem_ty, .. } => {
+                if elem_ty.is_wide() {
+                    out.wide_arrays
+                        .push((name.text.clone(), elem_ty.is_signed()));
+                }
                 let len = arrays.arrays[&name.text].len;
                 out.array_leaves
                     .push((name.text.clone(), name.text.clone(), len));
                 (name, Kind::Array(len, elem_ty.name()))
             }
             TopDecl::Scalar { name, ty, .. } => {
-                out.scalar_leaves
-                    .push((name.text.clone(), name.text.clone()));
+                if ty.is_wide() {
+                    out.wide_scalars.push(WideScalar {
+                        words: crate::wide_places::core_words(&name).map(|word| word.text),
+                        path: name.text.clone(),
+                        signed: ty.is_signed(),
+                    });
+                } else {
+                    out.scalar_leaves
+                        .push((name.text.clone(), name.text.clone()));
+                }
                 (name, Kind::Word(ty.name()))
             }
         };
@@ -149,7 +201,7 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
     out.arrays = arrays
         .arrays
         .into_iter()
-        .map(|(name, a)| (name, a.base, a.len))
+        .map(|(name, a)| (name, a.base, a.len * a.elem_ty.words()))
         .collect();
     out.arrays.sort_by_key(|a| a.1);
     Ok(out)

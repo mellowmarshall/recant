@@ -77,6 +77,7 @@ pub const LAWS: &[Law] = &[
             Code::UnmatchedDelocal,
             Code::IndexWrite,
             Code::IfConditionWrite,
+            Code::MatchPattern,
         ],
     },
     Law {
@@ -115,6 +116,7 @@ pub const LAWS: &[Law] = &[
             Code::UnknownStruct,
             Code::UnknownField,
             Code::StructKind,
+            Code::EnumDefinition,
             Code::Import,
             Code::TypeMismatch,
         ],

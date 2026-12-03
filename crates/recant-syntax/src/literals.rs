@@ -1,0 +1,48 @@
+pub(crate) fn quoted_extent(chars: &[char], start: usize) -> Option<(usize, bool)> {
+    let (quote, content) = match chars.get(start..)? {
+        ['\'', ..] => ('\'', start + 1),
+        ['b', '"', ..] => ('"', start + 2),
+        _ => return None,
+    };
+    let mut escaped = false;
+    for (offset, &ch) in chars[content..].iter().enumerate() {
+        if matches!(ch, '\n' | '\r') {
+            return Some((content + offset, quote == '"'));
+        }
+        if ch == quote && !escaped {
+            return Some((content + offset + 1, quote == '"'));
+        }
+        escaped = ch == '\\' && !escaped;
+    }
+    Some((chars.len(), quote == '"'))
+}
+
+pub(crate) fn decode(text: &str, byte_string: bool) -> Option<Vec<u8>> {
+    let quote = if byte_string { b'"' } else { b'\'' };
+    let prefix = if byte_string { "b\"" } else { "'" };
+    let body = text.strip_prefix(prefix)?.strip_suffix(char::from(quote))?;
+    let mut bytes = Vec::with_capacity(body.len());
+    let mut chars = body.bytes();
+    while let Some(byte) = chars.next() {
+        let value = match byte {
+            b'\\' => match chars.next()? {
+                b'n' => b'\n',
+                b'r' => b'\r',
+                b't' => b'\t',
+                b'0' => 0,
+                b'\\' => b'\\',
+                q if q == quote => q,
+                b'x' => {
+                    let hi = char::from(chars.next()?).to_digit(16)?;
+                    let lo = char::from(chars.next()?).to_digit(16)?;
+                    (16 * hi + lo) as u8
+                }
+                _ => return None,
+            },
+            b if b.is_ascii() && b != quote && !matches!(b, b'\r' | b'\n') => b,
+            _ => return None,
+        };
+        bytes.push(value);
+    }
+    (byte_string || bytes.len() == 1).then_some(bytes)
+}

@@ -414,9 +414,10 @@ impl Specializer<'_> {
                     .map_or(array.text.as_str(), String::as_str);
                 let &info = self.layout.arrays.get(concrete)?;
                 let subst_kind = match kind {
-                    ArrayAccessKind::Mem { op, x } => ArrayAccessKind::Mem {
+                    ArrayAccessKind::Mem { op, x, lane } => ArrayAccessKind::Mem {
                         op: *op,
                         x: subst_name(x, env),
+                        lane: *lane,
                     },
                     ArrayAccessKind::Update { op, slot, rhs } => ArrayAccessKind::Update {
                         op: *op,

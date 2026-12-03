@@ -30,7 +30,7 @@ pub(crate) fn proc_has_array_param(p: &Cst, toks: &[Token], structs: &StructLayo
         kids(pl, Rule::Parameter).into_iter().any(|param| {
             param.kids.iter().any(|k| match k.rule {
                 Rule::ArrayDeclaration => true,
-                Rule::StructDeclaration => kids(k, Rule::Identifier)
+                Rule::StructDeclaration | Rule::EnumDeclaration => kids(k, Rule::Identifier)
                     .first()
                     .and_then(|id| toks.get(id.start))
                     .is_some_and(|t| structs.type_has_arrays(&t.text)),
@@ -72,7 +72,13 @@ impl Reader<'_> {
 
     fn struct_decl(&self, n: &Cst) -> Result<(Name, Name), Diagnostic> {
         match &kids(n, Rule::Identifier)[..] {
-            [type_name, name] => Ok((self.name(type_name)?, self.name(name)?)),
+            [type_name, name] => {
+                let mut ty = self.name(type_name)?;
+                if n.rule == Rule::EnumDeclaration {
+                    ty.text = crate::enums::type_key(&ty.text);
+                }
+                Ok((ty, self.name(name)?))
+            }
             _ => Err(self.odd(n)),
         }
     }
@@ -97,7 +103,7 @@ impl Reader<'_> {
                     secret,
                 })
             }
-            Rule::StructDeclaration => {
+            Rule::StructDeclaration | Rule::EnumDeclaration => {
                 let (type_name, name) = self.struct_decl(child)?;
                 Ok(FieldDecl::Struct {
                     type_name,
@@ -134,7 +140,7 @@ impl Reader<'_> {
                     secret,
                 })
             }
-            Rule::StructDeclaration => {
+            Rule::StructDeclaration | Rule::EnumDeclaration => {
                 let (type_name, name) = self.struct_decl(child)?;
                 let valid_type = self
                     .locals
@@ -190,6 +196,7 @@ impl Reader<'_> {
         };
         let secret = self.secret(child);
         match child.rule {
+            Rule::EnumDefinition => self.enum_definition(child),
             Rule::ConstDeclaration => match (
                 &kids(child, Rule::Identifier)[..],
                 &kids(child, Rule::Expression)[..],
@@ -216,7 +223,7 @@ impl Reader<'_> {
                 }
                 _ => Err(self.odd(child)),
             },
-            Rule::StructDeclaration => {
+            Rule::StructDeclaration | Rule::EnumDeclaration => {
                 let (type_name, name) = self.struct_decl(child)?;
                 Ok(TopDecl::StructVar {
                     type_name,
@@ -259,7 +266,7 @@ impl Reader<'_> {
                                 .ok_or_else(|| self.odd(child))
                                 .and_then(|n| self.name(n))?
                         }
-                        Rule::StructDeclaration => {
+                        Rule::StructDeclaration | Rule::EnumDeclaration => {
                             let (_, name) = self.struct_decl(child)?;
                             name
                         }
@@ -305,7 +312,7 @@ impl Reader<'_> {
                 self.locals.borrow_mut().close_params();
                 let raw = RawProc {
                     name,
-                    params,
+                    params: crate::wide_places::expand_params(params),
                     params_span,
                     body,
                     span: self.proc_span(p),

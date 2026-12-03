@@ -181,6 +181,7 @@ pub struct Contract {
 #[derive(Debug, Default)]
 pub(crate) struct Found {
     pub(crate) declared: usize,
+    pub(crate) enum_tags: Vec<(usize, u32)>,
     pub(crate) arrays: Vec<Region>,
     pub(crate) list: Vec<Contract>,
     pub(crate) denied: Vec<Name>,
@@ -207,6 +208,7 @@ pub struct Contracted {
     /// Each specialized core procedure name mapped to its source procedure name.
     pub origins: HashMap<String, String>,
     declared: usize,
+    enum_tags: Vec<(usize, u32)>,
     arrays: Vec<Region>,
     loops: Loops,
 }
@@ -243,6 +245,7 @@ pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
         budgets: found.budgets,
         origins: found.origins,
         declared: found.declared,
+        enum_tags: found.enum_tags,
         arrays: found.arrays,
         loops: found.loops,
     })
@@ -272,12 +275,18 @@ pub fn parse_file_with(
         budgets: found.budgets,
         origins: found.origins,
         declared: found.declared,
+        enum_tags: found.enum_tags,
         arrays: found.arrays,
         loops: found.loops,
     })
 }
 
 impl Contracted {
+    #[doc = "The store indices and variant counts of declared enum tags."]
+    pub fn enum_tags(&self) -> &[(usize, u32)] {
+        &self.enum_tags
+    }
+
     #[doc = "The entry point, its clauses, arrays and required zero scope slots."]
     pub fn main_subject(&self) -> Subject {
         Subject {

@@ -10,7 +10,7 @@
 use crate::arrays::{ArrayInfo, Param, ParamKind};
 use crate::ast::{BinOp, Expr, ExprKind, Name, Stmt, StmtKind, UpdateOp};
 use crate::diag::{Code, Diagnostic};
-use crate::params::RawStmt;
+use crate::params::{Arg, RawStmt};
 use crate::span::Span;
 use crate::structs::{self, ConstWord, StructLayout};
 use crate::types::ScalarType;
@@ -52,6 +52,8 @@ pub(crate) struct Locals {
     slots: Vec<Name>,
     /// The locals in scope, innermost last.
     pub(crate) open: Vec<Open>,
+    pub(crate) arm_bindings: Vec<(String, Arg, ScalarType)>,
+    pub(crate) arm_word_pairs: Vec<[Name; 2]>,
     /// The names read outside every scope that are not declared.
     pub(crate) free: Vec<Name>,
     /// Names already diagnosed here so template checks do not cascade.
@@ -83,6 +85,11 @@ impl Locals {
         taken.extend(structs.instances.keys().cloned());
         taken.extend(structs.bad_vars.iter().cloned());
         taken.extend(structs.field_slots.iter().cloned());
+        for (name, ty) in &structs.scalar_types {
+            if ty.is_wide() {
+                taken.extend(crate::wide_places::CORE_LANES.map(|lane| format!("{name}{lane}")));
+            }
+        }
         taken.extend(structs.array_field_slots.iter().cloned());
         Locals {
             arrays,
@@ -109,7 +116,7 @@ impl Locals {
             || self.bad_struct_params.contains(name)
     }
 
-    fn declared_shadow_kind(&self, name: &str) -> Option<&'static str> {
+    pub(crate) fn declared_shadow_kind(&self, name: &str) -> Option<&'static str> {
         if self.structs.scalar_vars.contains(name) {
             Some("declared variable")
         } else if self.arrays.contains_key(name) {
@@ -118,6 +125,12 @@ impl Locals {
             Some("declared const")
         } else if self.structs.types.contains_key(name) || self.structs.bad_types.contains(name) {
             Some("declared struct type")
+        } else if self
+            .structs
+            .types
+            .contains_key(&crate::enums::type_key(name))
+        {
+            Some("declared enum type")
         } else if self.structs.vars.contains(name) || self.structs.bad_vars.contains(name) {
             Some("declared struct")
         } else {
@@ -230,6 +243,13 @@ impl Locals {
 
     /// Open the scope of `x`, named `what` in a refusal: its slot.
     pub(crate) fn open_as(&mut self, x: &Name, index: bool, ty: ScalarType, what: &str) -> Name {
+        if self.arm_bindings.iter().any(|(name, _, _)| name == &x.text) {
+            self.refuse(
+                Code::Shadow,
+                x.span,
+                format!("{what} {} shadows a match binding", x.text),
+            );
+        }
         if let Some(kind) = self.declared_shadow_kind(&x.text) {
             self.refuse(
                 Code::Shadow,
@@ -252,7 +272,11 @@ impl Locals {
                 ),
             );
         }
-        let name = self.fresh_temp(&x.text, x.span);
+        let name = if ty.is_wide() {
+            self.fresh_wide(x)
+        } else {
+            self.fresh_temp(&x.text, x.span)
+        };
         self.open.push(Open {
             source: x.text.clone(),
             slot: name.text.clone(),
@@ -260,6 +284,31 @@ impl Locals {
             ty,
         });
         name
+    }
+
+    fn fresh_wide(&mut self, name: &Name) -> Name {
+        for i in 0.. {
+            let text = if i == 0 {
+                name.text.clone()
+            } else {
+                format!("{}_{i}", name.text)
+            };
+            let core = Name {
+                text,
+                span: name.span,
+            };
+            let pair = crate::wide_places::core_words(&core);
+            if [&core, &pair[0], &pair[1]]
+                .iter()
+                .all(|n| !self.taken.contains(&n.text) && !self.is_param(&n.text))
+            {
+                self.taken.insert(core.text.clone());
+                self.reserve_taken(pair.iter().map(|name| name.text.clone()));
+                self.slots.extend(pair);
+                return core;
+            }
+        }
+        unreachable!()
     }
 
     /// Close the innermost scope.

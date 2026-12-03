@@ -46,8 +46,8 @@ fn three_mistakes_in_three_procedures() {
     );
     assert_eq!(
         human_all(&ds, &src),
-        "21:1: R-SYN-001 syntax: expected \"assert\", \"burn\", \"call\", \"for\", \"from\", \"if\", \"in_exch\", \"let\", \"local\", \"out_commit\", \"park\", \"parkz\", \"skip\", \"uncall\", \"wake\", \"wakez\", \"with\" or identifier, found `procedure`\n\
-         22:9: R-SYN-001 syntax: expected \"!\", \"(\", \"-\", \"declassify\", \"m\", \"old\", \"~\", identifier or number, found `+=`\n\
+        "21:1: R-SYN-001 syntax: expected \"assert\", \"burn\", \"call\", \"for\", \"from\", \"if\", \"in_exch\", \"let\", \"local\", \"match\", \"out_commit\", \"park\", \"parkz\", \"skip\", \"uncall\", \"wake\", \"wakez\", \"with\" or identifier, found `procedure`\n\
+         22:9: R-SYN-001 syntax: expected \"!\", \"(\", \"-\", \"declassify\", \"len\", \"m\", \"old\", \"~\", byte string literal, character literal, identifier or number, found `+=`\n\
          28:3: R-SYN-001 syntax: expected identifier, found `loop`\n"
     );
 }
@@ -299,15 +299,15 @@ fn a_lexical_error_then_a_syntax_error_in_the_same_block() {
     reports(
         "call_swap.rc",
         &[
-            ("    x1 += 1", "    x1 += 99999999999"),
+            ("    x1 += 1", "    x1 += 18446744073709551616"),
             ("  fi x0 == 12", "  x0 == 12"),
         ],
         &[
             want(
                 Code::BadLiteral,
                 At::Edit(0, 0, 11),
-                "99999999999",
-                "below 2^32",
+                "18446744073709551616",
+                "below 2^64",
             ),
             want(Code::Syntax, At::Edit(1, 0, 3), "x0", "found `x0`"),
         ],

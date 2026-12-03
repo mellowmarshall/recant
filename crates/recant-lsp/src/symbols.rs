@@ -9,6 +9,8 @@ use recant_syntax::span::Span;
 pub(crate) enum Class {
     Procedure,
     Struct,
+    Enum,
+    Variant,
     Array,
     Const,
     Variable,
@@ -20,6 +22,8 @@ impl Class {
         match self {
             Self::Procedure => 12,
             Self::Struct => 23,
+            Self::Enum => 10,
+            Self::Variant => 22,
             Self::Array => 18,
             Self::Const => 14,
             Self::Variable => 13,
@@ -31,6 +35,8 @@ impl Class {
         match self {
             Self::Procedure => 3,
             Self::Struct => 22,
+            Self::Enum => 13,
+            Self::Variant => 20,
             Self::Const => 21,
             Self::Field => 5,
             Self::Array | Self::Variable => 6,
@@ -41,6 +47,8 @@ impl Class {
         match self {
             Self::Procedure => "procedure",
             Self::Struct => "struct",
+            Self::Enum => "enum",
+            Self::Variant => "variant",
             Self::Array => "array",
             Self::Const => "constant",
             Self::Variable => "variable",
@@ -71,7 +79,10 @@ impl Symbol {
     pub(crate) fn exported(&self) -> bool {
         self.top_level()
             && self.name != "main"
-            && matches!(self.class, Class::Const | Class::Struct | Class::Procedure)
+            && matches!(
+                self.class,
+                Class::Const | Class::Struct | Class::Enum | Class::Procedure
+            )
     }
 
     pub(crate) fn visible(&self, offset: usize) -> bool {
@@ -90,7 +101,10 @@ pub(crate) fn token_at(tokens: &[Token], offset: usize) -> Option<usize> {
 }
 
 pub(crate) fn scalar(word: &str) -> bool {
-    matches!(word, "bool" | "i8" | "i16" | "i32" | "u8" | "u16" | "u32")
+    matches!(
+        word,
+        "bool" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
+    )
 }
 
 pub(crate) fn keywords() -> impl Iterator<Item = &'static str> {
@@ -102,8 +116,8 @@ pub(crate) fn keywords() -> impl Iterator<Item = &'static str> {
 pub(crate) fn keyword_detail(word: &str) -> &'static str {
     match word {
         "bool" => "Boolean scalar type with values 0 and 1.",
-        "u8" | "u16" | "u32" => "Unsigned integer scalar type.",
-        "i8" | "i16" | "i32" => "Signed integer scalar type.",
+        "u8" | "u16" | "u32" | "u64" => "Unsigned integer scalar type.",
+        "i8" | "i16" | "i32" | "i64" => "Signed integer scalar type.",
         "secret" => {
             "Marks data as secret. Secret data cannot control branches or memory addresses (L8)."
         }
@@ -125,6 +139,9 @@ pub(crate) fn keyword_detail(word: &str) -> &'static str {
         }
         "import" => "Makes exported declarations from a relative Recant file available here.",
         "edition" => "Declares the language edition for this module (L12).",
+        "enum" => "Defines a tagged enumeration or declares a value of that type.",
+        "match" => "Selects an exhaustive branch by the enum tag.",
+        "len" => "Returns the length of a constant byte string.",
         "struct" => "Defines a record type or declares a value of that type.",
         "array" => "Declares a fixed-size array.",
         "const" => "Declares a compile-time word constant.",
@@ -155,8 +172,13 @@ impl Stream for Tokens<'_> {
         let kind = self.0.get(index).map(|token| token.kind);
         match rule {
             Rule::Identifier => Some(matches!(kind, Some(Kind::Identifier | Kind::Error))),
-            Rule::Number => Some(matches!(kind, Some(Kind::Number(_) | Kind::Error))),
+            Rule::Number => Some(matches!(
+                kind,
+                Some(Kind::Number(_) | Kind::WideNumber(_) | Kind::Error)
+            )),
             Rule::StringLiteral => Some(matches!(kind, Some(Kind::String | Kind::Error))),
+            Rule::CharacterLiteral => Some(matches!(kind, Some(Kind::Character(_) | Kind::Error))),
+            Rule::ByteStringLiteral => Some(matches!(kind, Some(Kind::ByteString | Kind::Error))),
             _ => None,
         }
     }
@@ -276,7 +298,9 @@ impl Index<'_> {
             Rule::ConstDeclaration => (first, Class::Const),
             Rule::ArrayDeclaration => (first, Class::Array),
             Rule::StructDefinition => (first, Class::Struct),
-            Rule::StructDeclaration => {
+            Rule::EnumDefinition => (first, Class::Enum),
+            Rule::EnumVariant => (first, Class::Variant),
+            Rule::StructDeclaration | Rule::EnumDeclaration => {
                 let Some(name) = names.next() else { return };
                 (name, Class::Variable)
             }
@@ -290,8 +314,14 @@ impl Index<'_> {
             symbol.class = Class::Field;
         }
         symbol.scope = scope;
-        if node.rule == Rule::StructDeclaration {
-            symbol.struct_type = self.token(first).map(|token| token.text.clone());
+        if matches!(node.rule, Rule::StructDeclaration | Rule::EnumDeclaration) {
+            symbol.struct_type = self.token(first).map(|token| {
+                if node.rule == Rule::EnumDeclaration {
+                    format!("enum {}", token.text)
+                } else {
+                    token.text.clone()
+                }
+            });
         } else if matches!(
             symbol.class,
             Class::Const | Class::Array | Class::Variable | Class::Field
@@ -311,7 +341,23 @@ impl Index<'_> {
                 }
             }
         }
+        if class == Class::Enum {
+            for variant in node.kids.iter().filter(|n| n.rule == Rule::EnumVariant) {
+                self.declaration(variant, None, Some(&symbol.name));
+            }
+        }
+        let tag = if class == Class::Enum {
+            self.symbol(node, Class::Field, name).map(|mut tag| {
+                tag.name = "tag".into();
+                tag.scalar = Some("u32".into());
+                tag.owner = Some(symbol.name.clone());
+                tag
+            })
+        } else {
+            None
+        };
         self.symbols.push(symbol);
+        self.symbols.extend(tag);
     }
 
     fn procedure(&mut self, proc: &Cst) {
@@ -356,6 +402,11 @@ impl Index<'_> {
             if let Some(name) = child(form, Rule::Identifier) {
                 self.binding(form, name, with_end);
             }
+            if form.rule == Rule::MatchStatement {
+                for arm in form.kids.iter().filter(|arm| arm.rule == Rule::MatchArm) {
+                    self.match_arm(arm);
+                }
+            }
             let end = (form.rule == Rule::WithStatement)
                 .then(|| self.span(form).map(|span| span.end))
                 .flatten();
@@ -368,6 +419,23 @@ impl Index<'_> {
                 self.body(body, (index == 0).then_some(end).flatten());
             }
         }
+    }
+
+    fn match_arm(&mut self, arm: &Cst) {
+        let Some(body) = child(arm, Rule::Statements) else {
+            return;
+        };
+        let fields = child(arm, Rule::MatchPattern)
+            .and_then(|p| child(p, Rule::TuplePattern).or_else(|| child(p, Rule::RecordPattern)));
+        if let (Some(fields), Some(scope)) = (fields, self.span(body)) {
+            for name in fields.kids.iter().filter(|n| n.rule == Rule::Identifier) {
+                if let Some(mut symbol) = self.symbol(name, Class::Variable, name) {
+                    symbol.scope = Some(scope);
+                    self.symbols.push(symbol);
+                }
+            }
+        }
+        self.body(body, None);
     }
 
     fn binding(&mut self, node: &Cst, name: &Cst, with_end: Option<usize>) {

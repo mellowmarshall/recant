@@ -64,6 +64,9 @@ impl StructLayout {
             };
             let secret = all || f.secret;
             match &f.kind {
+                FieldKind::Scalar(ty) if secret && ty.is_wide() => {
+                    out.extend(crate::wide_places::PARAM_LANES.map(|lane| format!("{path}{lane}")));
+                }
                 FieldKind::Scalar(_) | FieldKind::Array { .. } if secret => out.push(path),
                 FieldKind::Struct { type_name } => {
                     self.collect_secret(type_name, &path, secret, out);
@@ -82,9 +85,16 @@ pub(crate) fn globals(decls: &[TopDecl], layout: &StructLayout) -> HashSet<Strin
     for d in decls {
         match d {
             TopDecl::Scalar {
-                name, secret: true, ..
+                name,
+                ty,
+                secret: true,
+            } => {
+                out.insert(name.text.clone());
+                if ty.is_wide() {
+                    out.extend(crate::wide_places::core_words(name).map(|word| word.text));
+                }
             }
-            | TopDecl::Array {
+            TopDecl::Array {
                 name, secret: true, ..
             } => {
                 out.insert(name.text.clone());
@@ -119,6 +129,12 @@ impl Locals {
         self.secret.contains(x) || self.secret_params.contains(x)
     }
 
+    pub(crate) fn is_wide_secret(&self, x: &Name) -> bool {
+        self.wide_words(x)
+            .iter()
+            .any(|word| self.is_secret(&word.text))
+    }
+
     /// Record a `local secret` or `let secret` slot.
     pub(crate) fn mark_secret(&mut self, slot: &Name) {
         self.secret.insert(slot.text.clone());
@@ -128,6 +144,13 @@ impl Locals {
     pub(crate) fn open_secret_params(&mut self, params: &[Param]) {
         for p in params {
             match &p.kind {
+                ParamKind::Scalar(ty) if p.secret && ty.is_wide() => {
+                    self.secret_params.insert(p.name.text.clone());
+                    self.secret_params.extend(
+                        crate::wide_places::PARAM_LANES
+                            .map(|lane| format!("{}{lane}", p.name.text)),
+                    );
+                }
                 ParamKind::Scalar(_) | ParamKind::Array { .. } if p.secret => {
                     self.secret_params.insert(p.name.text.clone());
                 }
@@ -217,6 +240,11 @@ impl Locals {
 
     /// `x op= e`, or `a[i] op= e` (`array`): a rotation by a secret amount
     /// (`R-SEC-003`), or a secret into a public `x` (`R-SEC-004`).
+    pub(crate) fn secret_update_wide(&mut self, op: UpdateOp, x: &Name, taint: &Taint) {
+        let low = self.wide_words(x)[0].clone();
+        self.secret_update(op, &low, taint, false);
+    }
+
     pub(crate) fn secret_update(&mut self, op: UpdateOp, x: &Name, taint: &Taint, array: bool) {
         let Some(k) = taint else {
             return;
@@ -300,11 +328,12 @@ impl Locals {
 impl Reader<'_> {
     /// The taint of the place `n`, read as `e`: the place as written when
     /// its word is secret.
-    pub(crate) fn place_taint(&self, n: &Cst, e: &Expr) -> Result<Taint, Diagnostic> {
+    pub(crate) fn place_taint(&self, n: &Cst, e: &Expr, wide: bool) -> Result<Taint, Diagnostic> {
         let ExprKind::Var(x) = &e.kind else {
             return Ok(None);
         };
-        if !self.locals.borrow().is_secret(&x.text) {
+        let locals = self.locals.borrow();
+        if !(locals.is_secret(&x.text) || wide && locals.is_wide_secret(x)) {
             return Ok(None);
         }
         let path = self.place(n)?;

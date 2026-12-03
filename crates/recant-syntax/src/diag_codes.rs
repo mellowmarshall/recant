@@ -17,7 +17,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::Lexical,
         2,
         "bad-literal",
-        "a number of 2^32 or more, or a number that runs into a name character",
+        "a number of 2^64 or more, or a number that runs into a name character",
         "`Word(32n)`",
     ),
     row(
@@ -259,6 +259,22 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         "with-uncompute",
         "a `with` whose setup cannot be uncomputed automatically: the setup burns, parks or wakes (directly or through a call), or the body writes a variable, `let` temporary, struct field, array or data memory that the setup reads or writes (Bennett disjointness)",
         "L6",
+    ),
+    row(
+        Code::EnumDefinition,
+        Kind::WellFormed,
+        29,
+        "enum-definition",
+        "an empty enum or an enum with too many variants",
+        "",
+    ),
+    row(
+        Code::MatchPattern,
+        Kind::WellFormed,
+        30,
+        "match-pattern",
+        "a match on a non-enum, a missing variant, or an invalid or unreachable pattern",
+        "R-IF",
     ),
     row(
         Code::SecretControl,

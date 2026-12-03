@@ -2,7 +2,7 @@ use crate::analysis::{Analysis, Report, Resolved};
 use crate::json::{Json, number, object, string};
 use crate::symbols::{self, Class, Symbol};
 use crate::utf16::{self, Position};
-use recant_syntax::grammar::KW_EDITION;
+use recant_syntax::grammar::{KW_EDITION, KW_LEN};
 use recant_syntax::laws::laws_of;
 use recant_syntax::lexer::Kind;
 use recant_syntax::span::Span;
@@ -56,6 +56,11 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
             notes.push(summary);
         }
     } else if (token.kind == Kind::Terminal
+        || (token.matches_terminal(KW_LEN)
+            && root
+                .tokens
+                .get(index + 1)
+                .is_some_and(|next| next.text == "("))
         || (index == 0
             && token.matches_terminal(KW_EDITION)
             && root
@@ -160,6 +165,14 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
         }
     };
     match context {
+        Some("::") => {
+            if let Some(variants) = previous
+                .and_then(|i| i.checked_sub(1))
+                .and_then(|base| doc.variants(0, base, offset))
+            {
+                variants.for_each(push_symbol);
+            }
+        }
         Some(".") => {
             if let Some(fields) = previous
                 .and_then(|index| index.checked_sub(1))
@@ -172,6 +185,7 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
             let class = match context {
                 Some("call" | "uncall") => Some(Class::Procedure),
                 Some("struct") => Some(Class::Struct),
+                Some("enum") => Some(Class::Enum),
                 _ => None,
             };
             for hit in doc.visible(0, offset) {

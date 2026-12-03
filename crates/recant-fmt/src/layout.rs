@@ -42,6 +42,14 @@ impl<'a> Layout<'a> {
             Rule::ModuleHeader => self.header(node),
             Rule::Procedure => self.procedure(node),
             Rule::StructDefinition => self.structure(node, depth),
+            Rule::EnumDefinition => self.enum_definition(node, depth),
+            Rule::MatchStatement => {
+                for arm in node.kids.iter().filter(|arm| arm.rule == Rule::MatchArm) {
+                    self.line(arm.start, depth + 1);
+                    self.block(arm, depth + 1);
+                }
+                self.boundary(node.end - 1, depth);
+            }
             Rule::Statements => {
                 for stmt in node.kids.iter().filter(|kid| kid.rule == Rule::Statement) {
                     self.line(stmt.start, depth);
@@ -54,9 +62,11 @@ impl<'a> Layout<'a> {
             | Rule::ForStatement
             | Rule::WithStatement => self.block(node, depth),
             Rule::Attribute => self.at[node.start + 3].tight_left = true,
-            Rule::ArgumentList | Rule::ParameterList => self.at[node.start].tight_left = true,
+            Rule::ArgumentList | Rule::ParameterList | Rule::TupleVariant | Rule::TuplePattern => {
+                self.at[node.start].tight_left = true
+            }
             Rule::PrefixOperator => self.at[node.start].prefix = true,
-            Rule::OldValue | Rule::DeclassifyValue => {
+            Rule::OldValue | Rule::DeclassifyValue | Rule::ByteLength => {
                 self.at[node.start + 1].tight_left = true;
                 self.children(node, depth);
             }
@@ -126,6 +136,22 @@ impl<'a> Layout<'a> {
             self.boundary(fields.end, depth);
         }
         self.visit(fields, depth);
+    }
+
+    fn enum_definition(&mut self, node: &Cst, depth: usize) {
+        let open = self.tokens[node.start + 2].span.end;
+        let close = self.tokens[node.end - 1].span.start;
+        if self.source[open..close].contains(['\r', '\n']) {
+            for variant in node
+                .kids
+                .iter()
+                .filter(|variant| variant.rule == Rule::EnumVariant)
+            {
+                self.line(variant.start, depth + 1);
+            }
+            self.boundary(node.end - 1, depth);
+        }
+        self.children(node, depth);
     }
 
     fn block(&mut self, node: &Cst, depth: usize) {

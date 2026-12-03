@@ -1,0 +1,20 @@
+enum State { Idle, Value(u64), Pair { u32 a, u32 b } }
+enum State state
+u64 total
+i64 signed_value
+const LABEL = b"OK"
+const WIDTH = len(LABEL)
+
+procedure main
+  total += LABEL[0];
+  signed_value += -9223372036854775808;
+  match state {
+    State::Idle => { total ^= '!' },
+    State::Value(value) => { value += 1; total += value },
+    State::Pair { a, b } => { a += 1; b ^= 2 },
+  }
+
+// run: [0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 110, 0, 0, 2147483648]
+// run: [1, 4294967295, 1, 0, 0, 0, 0] -> [1, 0, 2, 79, 2, 0, 2147483648]
+// run: [2, 5, 7, 0, 0, 0, 0] -> [2, 6, 5, 79, 0, 0, 2147483648]
+// run: [3, 0, 0, 0, 0, 0, 0] -> stop SAssert

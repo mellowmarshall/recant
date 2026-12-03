@@ -86,6 +86,7 @@ pub(crate) struct ModuleDoc {
     pub(crate) imports: Vec<ImportDoc>,
     pub(crate) consts: Vec<ConstDoc>,
     pub(crate) structs: Vec<StructDoc>,
+    pub(crate) enums: Vec<EnumDoc>,
     pub(crate) arrays: Vec<ArrayDoc>,
     pub(crate) globals: Vec<GlobalDoc>,
     pub(crate) procs: Vec<ProcDoc>,
@@ -99,6 +100,13 @@ pub(crate) struct ImportDoc {
 pub(crate) struct ConstDoc {
     pub(crate) name: String,
     pub(crate) expr: String,
+    pub(crate) doc: Option<String>,
+    pub(crate) line: u32,
+}
+
+pub(crate) struct EnumDoc {
+    pub(crate) name: String,
+    pub(crate) variants: Vec<String>,
     pub(crate) doc: Option<String>,
     pub(crate) line: u32,
 }

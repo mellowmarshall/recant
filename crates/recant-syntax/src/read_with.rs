@@ -120,12 +120,14 @@ impl Reader<'_> {
         let first_slot = self.locals.borrow().slot_count();
         let mut setup = Vec::new();
         let mut lets = Vec::new();
+        let mut scopes = 0;
         for item in kids(setup_cst, Rule::Statement) {
             match item.kids.as_slice() {
                 [l] if l.rule == Rule::LetStatement => {
-                    let (slot, update) = self.let_binding(l)?;
-                    lets.push(slot);
-                    setup.push(update);
+                    let (slots, updates) = self.let_binding(l)?;
+                    scopes += 1;
+                    lets.extend(slots);
+                    setup.extend(updates);
                 }
                 _ => setup.extend(self.stmt(item)?),
             }
@@ -133,7 +135,7 @@ impl Reader<'_> {
         let body = self.stmts(body_cst)?;
         if let Some(d) = expansion_limit(&setup, &body, lets.len(), span) {
             let mut locals = self.locals.borrow_mut();
-            lets.iter().for_each(|_| locals.close());
+            (0..scopes).for_each(|_| locals.close());
             return Err(d);
         }
         let block = {
@@ -146,7 +148,7 @@ impl Reader<'_> {
             let sources = (locals.open_sources())
                 .map(|(slot, src)| (slot.to_string(), src.to_string()))
                 .collect();
-            lets.iter().for_each(|_| locals.close());
+            (0..scopes).for_each(|_| locals.close());
             WithBlock {
                 setup,
                 body,
@@ -163,7 +165,7 @@ impl Reader<'_> {
     }
 
     /// `let x [: T] = e` in a setup: the slot of `x`, and `x ^= e`.
-    fn let_binding(&self, l: &Cst) -> Result<(Name, RawStmt), Diagnostic> {
+    fn let_binding(&self, l: &Cst) -> Result<(Vec<Name>, Vec<RawStmt>), Diagnostic> {
         let ([x], [e_cst]) = (
             &kids(l, Rule::Identifier)[..],
             &kids(l, Rule::Expression)[..],
@@ -171,8 +173,27 @@ impl Reader<'_> {
             return Err(self.odd(l));
         };
         let explicit = self.scalar_type(l)?;
-        let (e, init_ty, taint) = self.expr_typed(e_cst)?;
         let x = self.name(x)?;
+        if let Some(ty) = explicit.filter(|ty| ty.is_wide()) {
+            let span = self.span(l);
+            let init = self.read_value(e_cst, Some(ty))?;
+            let taint = init.taint.clone();
+            let init = crate::wide_expr::assign(init, ty, span)?;
+            let mut locals = self.locals.borrow_mut();
+            let slot = locals.open_as(&x, false, ty, "let temporary");
+            let words = locals.wide_words(&slot);
+            if self.secret(l) {
+                crate::wide_stmt::mark_secret(&mut locals, &slot, &words);
+            }
+            locals.secret_init(&slot, "this let", [&taint, &None]);
+            let updates = words
+                .iter()
+                .zip(init)
+                .map(|(word, value)| crate::scoped::update(UpdateOp::Xor, word, value, span))
+                .collect();
+            return Ok((words.into(), updates));
+        }
+        let (e, init_ty, taint) = self.expr_typed(e_cst)?;
         let mut locals = self.locals.borrow_mut();
         let ty = typecheck_stmt::check_local_init(
             explicit,
@@ -192,7 +213,7 @@ impl Reader<'_> {
             e,
         };
         let span = self.span(l);
-        Ok((slot, RawStmt::Core(Stmt { kind, span })))
+        Ok((vec![slot], vec![RawStmt::Core(Stmt { kind, span })]))
     }
 
     /// A `let` anywhere but the top level of a `with` setup.

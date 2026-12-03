@@ -33,7 +33,7 @@ module.exports = grammar({
       optional($.edition_declaration),
       repeat($.import_declaration),
       repeat($._declaration),
-      repeat1($.procedure),
+      repeat($.procedure),
     ),
 
     edition_declaration: $ => seq(

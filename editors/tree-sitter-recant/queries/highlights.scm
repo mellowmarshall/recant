@@ -91,10 +91,9 @@
   "m" @variable.builtin)
 
 ; Keywords
-[
-  "edition"
-  "import"
-] @keyword.import
+(edition_declaration
+  "edition" @keyword.import)
+"import" @keyword.import
 
 [
   "const"

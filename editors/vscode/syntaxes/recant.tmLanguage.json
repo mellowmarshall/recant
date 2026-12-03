@@ -162,7 +162,7 @@
       "patterns": [
         {
           "name": "keyword.operator.update.recant",
-          "match": "rotl=|rotr=|<=>|\\+=|-=|\\^="
+          "match": "\\b(?:rotl|rotr)=|<=>|\\+=|-=|\\^="
         },
         {
           "name": "keyword.operator.shift.recant",

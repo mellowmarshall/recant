@@ -1,6 +1,7 @@
 ; Scopes
 [
   (program)
+  (struct_definition)
   (procedure)
   (local_statement)
   (for_statement)

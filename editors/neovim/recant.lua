@@ -15,7 +15,9 @@ local function register_filetype()
     },
   })
 
+  local group = vim.api.nvim_create_augroup("RecantFileType", { clear = true })
   vim.api.nvim_create_autocmd("FileType", {
+    group = group,
     pattern = "recant",
     callback = function(args)
       vim.bo[args.buf].commentstring = "// %s"
@@ -31,14 +33,17 @@ local function register_treesitter(opts)
   if ok_parsers then
     local parser_config = parsers.get_parser_configs and parsers.get_parser_configs() or parsers
     local url = opts.grammar_dir or "https://github.com/mellowmarshall/recant"
+    local install_info = {
+      url = url,
+      files = { "src/parser.c" },
+      generate_requires_npm = false,
+      requires_generate_from_grammar = true,
+    }
+    if not opts.grammar_dir then
+      install_info.location = "editors/tree-sitter-recant"
+    end
     parser_config.recant = {
-      install_info = {
-        url = url,
-        location = opts.grammar_dir and nil or "editors/tree-sitter-recant",
-        files = { "src/parser.c" },
-        generate_requires_npm = false,
-        requires_generate_from_grammar = true,
-      },
+      install_info = install_info,
       filetype = "recant",
     }
   end
@@ -48,10 +53,8 @@ local function register_treesitter(opts)
     if vim.fn.isdirectory(query_dir) == 1 then
       local rtp_root = vim.fn.stdpath("data") .. "/recant-queries"
       local target = rtp_root .. "/queries/recant"
-      if vim.fn.isdirectory(target) == 0 then
-        vim.fn.mkdir(rtp_root .. "/queries", "p")
-        vim.fn.system({ "ln", "-s", query_dir, target })
-      end
+      vim.fn.mkdir(rtp_root .. "/queries", "p")
+      vim.fn.system({ "ln", "-sfn", query_dir, target })
       vim.opt.runtimepath:append(rtp_root)
     end
   end

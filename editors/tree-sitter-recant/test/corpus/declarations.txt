@@ -115,3 +115,34 @@ procedure main
         target: (place
           base: (identifier))
         value: (number)))))
+
+==================
+Header-only library module
+==================
+
+const N = 4
+struct S { u32 a }
+
+---
+
+(program
+  (const_declaration
+    name: (identifier)
+    value: (number))
+  (struct_definition
+    name: (identifier)
+    (field_declaration
+      (variable_declaration
+        type: (scalar_type)
+        name: (identifier)))))
+
+==================
+Comment-only module
+==================
+
+// just a comment
+
+---
+
+(program
+  (comment))

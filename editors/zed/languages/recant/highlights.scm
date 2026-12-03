@@ -89,8 +89,9 @@
   "m" @variable.special)
 
 ; Keywords
+(edition_declaration
+  "edition" @keyword)
 [
-  "edition"
   "import"
   "const"
   "struct"

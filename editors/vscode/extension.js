@@ -38,6 +38,7 @@ function toVsCompletionKind(kind) {
   if (kind === 21) return vscode.CompletionItemKind.Constant;
   if (kind === 5) return vscode.CompletionItemKind.Field;
   if (kind === 14) return vscode.CompletionItemKind.Keyword;
+  if (kind === 25) return vscode.CompletionItemKind.TypeParameter;
   return vscode.CompletionItemKind.Variable;
 }
 
@@ -60,13 +61,31 @@ function createClient(command, diagnostics) {
   let nextId = 1;
   let buffer = Buffer.alloc(0);
   let ready = null;
+  let closed = false;
   const pending = new Map();
 
+  if (proc.stdin) proc.stdin.on('error', () => {});
+  if (proc.stderr) proc.stderr.resume();
+
+  function closeClient(reason) {
+    if (closed) return;
+    closed = true;
+    const err = reason instanceof Error ? reason : new Error(String(reason));
+    for (const { reject } of pending.values()) {
+      reject(err);
+    }
+    pending.clear();
+  }
+
   function sendRaw(message) {
-    if (!proc.stdin || proc.stdin.destroyed) return;
+    if (closed || !proc.stdin || proc.stdin.destroyed || !proc.stdin.writable) return;
     const body = Buffer.from(JSON.stringify(message), 'utf8');
     const header = Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'ascii');
-    proc.stdin.write(Buffer.concat([header, body]));
+    try {
+      proc.stdin.write(Buffer.concat([header, body]));
+    } catch (err) {
+      closeClient(err);
+    }
   }
 
   function handleMessage(msg) {
@@ -123,9 +142,21 @@ function createClient(command, diagnostics) {
 
   proc.on('error', (err) => {
     vscode.window.showErrorMessage(`recant-lsp failed to start (${command}): ${err.message}`);
+    closeClient(err);
+  });
+
+  proc.on('exit', (code, signal) => {
+    closeClient(new Error(`recant-lsp exited (${code ?? signal ?? 'unknown'})`));
+  });
+
+  proc.on('close', (code, signal) => {
+    closeClient(new Error(`recant-lsp closed (${code ?? signal ?? 'unknown'})`));
   });
 
   function request(method, params) {
+    if (closed) {
+      return Promise.reject(new Error('recant-lsp client is closed'));
+    }
     const id = nextId++;
     return new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject });
@@ -134,10 +165,11 @@ function createClient(command, diagnostics) {
   }
 
   function notify(method, params) {
+    if (closed) return;
     sendRaw({ jsonrpc: '2.0', method, params });
   }
 
-  async function start() {
+  function start() {
     if (!ready) {
       ready = request('initialize', {
         processId: process.pid,
@@ -146,18 +178,35 @@ function createClient(command, diagnostics) {
       }).then(() => {
         notify('initialized', {});
       });
+      ready.catch(() => {});
     }
     return ready;
   }
 
   async function stop() {
-    try {
-      await request('shutdown', null);
-      notify('exit', null);
-    } catch (_) {
-      // Server may have already exited.
+    if (!closed) {
+      let timer = null;
+      try {
+        await Promise.race([
+          request('shutdown', null),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('shutdown timeout')), 1000);
+            if (typeof timer.unref === 'function') timer.unref();
+          }),
+        ]);
+        notify('exit', null);
+      } catch (_) {
+        // Server exited or did not respond to shutdown in time.
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      closeClient(new Error('recant-lsp client stopped'));
+      try {
+        proc.kill();
+      } catch (_) {
+        // Ignore already-exited process.
+      }
     }
-    proc.kill();
     diagnostics.clear();
   }
 
@@ -176,16 +225,18 @@ function activate(context) {
 
   function openDoc(doc) {
     if (doc.languageId !== 'recant') return;
-    ready.then(() => {
-      client.notify('textDocument/didOpen', {
-        textDocument: {
-          uri: doc.uri.toString(),
-          languageId: 'recant',
-          version: doc.version,
-          text: doc.getText(),
-        },
-      });
-    });
+    ready
+      .then(() => {
+        client.notify('textDocument/didOpen', {
+          textDocument: {
+            uri: doc.uri.toString(),
+            languageId: 'recant',
+            version: doc.version,
+            text: doc.getText(),
+          },
+        });
+      })
+      .catch(() => {});
   }
 
   vscode.workspace.textDocuments.forEach(openDoc);
@@ -196,20 +247,24 @@ function activate(context) {
     vscode.workspace.onDidChangeTextDocument((event) => {
       const doc = event.document;
       if (doc.languageId !== 'recant') return;
-      ready.then(() => {
-        client.notify('textDocument/didChange', {
-          textDocument: { uri: doc.uri.toString(), version: doc.version },
-          contentChanges: [{ text: doc.getText() }],
-        });
-      });
+      ready
+        .then(() => {
+          client.notify('textDocument/didChange', {
+            textDocument: { uri: doc.uri.toString(), version: doc.version },
+            contentChanges: [{ text: doc.getText() }],
+          });
+        })
+        .catch(() => {});
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       if (doc.languageId !== 'recant') return;
-      ready.then(() => {
-        client.notify('textDocument/didClose', {
-          textDocument: { uri: doc.uri.toString() },
-        });
-      });
+      ready
+        .then(() => {
+          client.notify('textDocument/didClose', {
+            textDocument: { uri: doc.uri.toString() },
+          });
+        })
+        .catch(() => {});
     }),
     vscode.languages.registerHoverProvider(selector, {
       provideHover: async (doc, pos) => {

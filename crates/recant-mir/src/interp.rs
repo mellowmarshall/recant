@@ -283,7 +283,7 @@ fn run_with(
                 match stack.last_mut() {
                     Some(caller) => {
                         let results = std::mem::take(&mut caller.waiting);
-                        if let Err(e) = caller.put_all(&results, ws) {
+                        if let Err(e) = caller.put_all(results, ws) {
                             break Err(StopAt {
                                 stop: e,
                                 proc: caller.proc,
@@ -339,7 +339,7 @@ struct Act<'c, 'm> {
     block: usize,
     pc: usize,
     /// The values a pending call's results go to.
-    waiting: Vec<Value>,
+    waiting: &'m [Value],
     /// It runs under an inverted call ([`Seen::uncalled`]).
     uncalled: bool,
     /// Its procedure ([`Seen::proc`]).
@@ -370,11 +370,11 @@ impl<'c, 'm> Act<'c, 'm> {
             dir,
             fuel,
             budget,
-            env: IdMap::default(),
+            env: IdMap::with_capacity_and_hasher(args.len(), Default::default()),
             loops: Vec::new(),
             block,
             pc: 0,
-            waiting: Vec::new(),
+            waiting: &[],
             uncalled: false,
             proc: None,
         };
@@ -399,7 +399,11 @@ impl<'c, 'm> Act<'c, 'm> {
     }
 
     fn take_all(&mut self, vs: &[Value]) -> Result<Vec<Cell>, Stop> {
-        vs.iter().map(|v| self.take(*v)).collect()
+        let mut words = Vec::with_capacity(vs.len());
+        for &v in vs {
+            words.push(self.take(v)?);
+        }
+        Ok(words)
     }
 
     fn put_all(&mut self, vs: &[Value], ws: Vec<Cell>) -> Result<(), Stop> {
@@ -559,7 +563,7 @@ impl<'c, 'm> Act<'c, 'm> {
         &mut self,
         c: &'c Checked<'m>,
         effects: &mut Effects<'_>,
-        i: Oriented<'_>,
+        i: Oriented<'m>,
     ) -> Result<Option<Act<'c, 'm>>, Stop> {
         match i {
             Oriented::Update { op, dst, src, e } => {
@@ -600,8 +604,7 @@ impl<'c, 'm> Act<'c, 'm> {
                 };
                 let ws = self.take_all(args)?;
                 let fuel = self.here().saturating_sub(1);
-                self.waiting.clear();
-                self.waiting.extend_from_slice(results);
+                self.waiting = results;
                 return Act::start(p, info, dir, fuel, fuel, ws).map(|mut a| {
                     a.proc = Some(proc);
                     Some(a)

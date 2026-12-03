@@ -60,17 +60,28 @@ fn is_contextual(text: &str) -> bool {
     matches!(text, KW_EDITION | KW_LEN | MUTABLE_QUALIFIER)
 }
 
-struct Chars<'a>(&'a [char], bool);
+struct Chars<'a> {
+    chars: &'a [char],
+    modern: bool,
+    source: &'a str,
+    offsets: &'a [usize],
+}
+
+impl Chars<'_> {
+    fn text(&self, start: usize, end: usize) -> &str {
+        &self.source[self.offsets[start]..self.offsets[end]]
+    }
+}
 
 impl Stream for Chars<'_> {
     fn size(&self) -> usize {
-        self.0.len()
+        self.chars.len()
     }
 
     fn terminal(&self, i: usize, t: &str) -> Option<usize> {
         let mut j = i;
         for c in t.chars() {
-            (self.0.get(j) == Some(&c)).then_some(())?;
+            (self.chars.get(j) == Some(&c)).then_some(())?;
             j += 1;
         }
         Some(j)
@@ -81,7 +92,7 @@ impl Stream for Chars<'_> {
     }
 
     fn special(&self, i: usize, s: Special) -> Option<usize> {
-        let c = *self.0.get(i)?;
+        let c = *self.chars.get(i)?;
         let hit = match s {
             Special::Tab => c == '\t',
             Special::LineFeed => c == '\n',
@@ -93,10 +104,10 @@ impl Stream for Chars<'_> {
     }
 
     fn is_keyword(&self, i: usize, j: usize) -> bool {
-        let text: String = self.0[i..j].iter().collect();
-        !is_contextual(&text)
-            && (self.1 || !crate::edition::modern_only(&text))
-            && TERMINALS.contains(&text.as_str())
+        let text = self.text(i, j);
+        !is_contextual(text)
+            && (self.modern || !crate::edition::modern_only(text))
+            && TERMINALS.contains(&text)
     }
 }
 
@@ -181,9 +192,9 @@ impl Lexer<'_> {
             } else {
                 Rule::CharacterLiteral
             };
-            let text: String = chars[i..end].iter().collect();
-            if engine::run(&self.input, rule, i).is_ok_and(|c| c.end == end)
-                && let Some(bytes) = crate::literals::decode(&text, byte_string)
+            let text = self.input.text(i, end);
+            if engine::run_end(&self.input, rule, i).is_ok_and(|at| at == end)
+                && let Some(bytes) = crate::literals::decode(text, byte_string)
             {
                 let kind = if byte_string {
                     Kind::ByteString
@@ -200,18 +211,34 @@ impl Lexer<'_> {
         }
         // the longest terminal (whatever the order of TERMINALS)
         let input = &self.input;
+        #[allow(
+            clippy::chars_next_cmp,
+            reason = "Direct character comparison avoids repeated UTF-8 encoding in this hot scan."
+        )]
         let term = TERMINALS
             .iter()
-            .filter(|t| input.1 || !crate::edition::modern_only(t))
+            .filter(|t| t.chars().next() == Some(chars[i]))
+            .filter(|t| input.modern || !crate::edition::modern_only(t))
             .filter_map(|t| input.terminal(i, t))
             .max()
             .unwrap_or(i);
-        let ident = engine::run(input, Rule::Identifier, i).map_or(i, |c| c.end);
-        let number = engine::run(input, Rule::Number, i).ok();
+        let ident = if chars[i].is_ascii_alphabetic() || chars[i] == '_' {
+            engine::run_end(input, Rule::Identifier, i).unwrap_or(i)
+        } else {
+            i
+        };
+        let number = chars[i]
+            .is_ascii_digit()
+            .then(|| engine::run(input, Rule::Number, i).ok())
+            .flatten();
         let num_end = number.as_ref().map_or(i, |c| c.end);
-        let str_end = engine::run(input, Rule::StringLiteral, i).map_or(i, |c| c.end);
+        let str_end = if chars[i] == '"' {
+            engine::run_end(input, Rule::StringLiteral, i).unwrap_or(i)
+        } else {
+            i
+        };
         let end = term.max(ident).max(num_end).max(str_end);
-        let text: String = chars[i..end].iter().collect();
+        let text = self.input.text(i, end);
         if end == i {
             return Next::Bad(
                 Code::BadCharacter,
@@ -230,11 +257,11 @@ impl Lexer<'_> {
                 .find(|&j| !(chars[j].is_ascii_alphanumeric() || chars[j] == '_'))
                 .unwrap_or(chars.len());
             if tail > end {
-                let whole: String = chars[i..tail].iter().collect();
-                let msg = run_on(&whole, text.chars().count(), radix);
+                let whole = self.input.text(i, tail);
+                let msg = run_on(whole, text.chars().count(), radix);
                 return Next::Bad(Code::BadLiteral, tail, msg);
             }
-            return match value(&text, radix) {
+            return match value(text, radix) {
                 Some(v) => Next::Token(
                     u32::try_from(v).map_or(Kind::WideNumber(v), Kind::Number),
                     end,
@@ -246,7 +273,7 @@ impl Lexer<'_> {
                 ),
             };
         }
-        let kind = match end == ident && (end > term || is_contextual(&text)) {
+        let kind = match end == ident && (end > term || is_contextual(text)) {
             true => Kind::Identifier,
             false => Kind::Terminal,
         };
@@ -262,7 +289,11 @@ impl Lexer<'_> {
 
     /// The end of the layout at `i`.
     fn layout(&self, i: usize) -> usize {
-        engine::run(&self.input, Rule::Layout, i).map_or(i, |c| c.end)
+        if matches!(self.chars.get(i), Some(' ' | '\t' | '\n' | '\r' | '/')) {
+            engine::run_end(&self.input, Rule::Layout, i).unwrap_or(i)
+        } else {
+            i
+        }
     }
 }
 
@@ -274,7 +305,12 @@ pub fn lex(src: &str) -> Lexed {
     offset.push(src.len());
     let mut lx = Lexer {
         chars: &chars,
-        input: Chars(&chars, false),
+        input: Chars {
+            chars: &chars,
+            modern: false,
+            source: src,
+            offsets: &offset,
+        },
     };
     let mut out = Lexed {
         tokens: Vec::new(),
@@ -302,11 +338,11 @@ pub fn lex(src: &str) -> Lexed {
         let span = Span::new(offset[i], offset[end]);
         out.tokens.push(Token {
             kind,
-            text: chars[i..end].iter().collect(),
+            text: src[offset[i]..offset[end]].to_owned(),
             span,
         });
         if out.tokens.len() == 2 {
-            lx.input.1 = crate::edition::is_modern(&out.tokens);
+            lx.input.modern = crate::edition::is_modern(&out.tokens);
         }
         out.end = span.end;
         i = end;

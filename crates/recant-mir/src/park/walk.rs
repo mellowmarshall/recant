@@ -17,12 +17,12 @@
 
 use super::charge::{Access, ChargeState};
 use super::{BlockFlags, Fault, Flag, Gives, Need, Summary, Sums};
+use crate::ids::IdMap;
 use crate::interp::Site;
 use crate::invert::{self, Oriented};
 use crate::ir::{Dir, Expr, Link, Proc, Region, Value};
 use crate::wf::{Checked, ProcInfo};
 use recant_syntax::diag::Code;
-use std::collections::HashMap;
 
 mod steps;
 
@@ -53,7 +53,7 @@ struct Walk<'c> {
     needs: Vec<Option<ChargeState>>,
     access: Vec<Access>,
     /// The flag and the variable (its store position) of each live value.
-    env: HashMap<Value, (F, usize)>,
+    env: IdMap<Value, (F, usize)>,
     /// The flags each block was entered with, once it was; for an `if`
     /// join, the first arm's flags until the second arm arrives.
     entered: Vec<Option<Vec<F>>>,
@@ -105,7 +105,7 @@ fn run(
         sums,
         needs: vec![None; n],
         access: vec![Access::Idle; n],
-        env: HashMap::new(),
+        env: IdMap::default(),
         entered: vec![None; n_blocks],
         end: None,
         trace: record.then(|| vec![None; n_blocks]),

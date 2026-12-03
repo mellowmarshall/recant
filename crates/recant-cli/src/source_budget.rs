@@ -85,6 +85,32 @@ pub fn read(file: &str, c: &Costed) -> Vec<Budget> {
     }
 }
 
+/// Check the in-source budgets of `k` against the already-lowered `c` in memory.
+pub fn diagnostics_checked(
+    file: &str,
+    src: &str,
+    k: &Contracted,
+    c: &Costed,
+) -> Result<Vec<Diagnostic>, Exit> {
+    if k.budgets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (bs, spans): (Vec<Budget>, Vec<Span>) = of(file, src, k, c).into_iter().unzip();
+    let notes = energy_budget::check(c, &bs).map_err(|e| fail(Exit::Usage, e))?;
+    Ok(notes
+        .into_iter()
+        .map(|n| {
+            let at = bs.iter().position(|b| b.proc == n.proc);
+            Diagnostic {
+                code: n.code,
+                span: n.span.or(at.map(|i| spans[i])).unwrap_or_default(),
+                message: n.message,
+                expected: Vec::new(),
+            }
+        })
+        .collect())
+}
+
 /// `recant check`'s gate of the clean program `file` (`src`): each
 /// refusal as a diagnostic, at its statement (else at its first budget), and
 /// whether the program has an in-source budget.
@@ -97,18 +123,5 @@ pub fn diagnostics(file: &str, src: &str) -> Result<(Vec<Diagnostic>, bool), Exi
         _ => return Ok((Vec::new(), false)),
     };
     let (c, _) = cost::costed(file, None)?;
-    let (bs, spans): (Vec<Budget>, Vec<Span>) = of(file, src, &k, &c).into_iter().unzip();
-    let notes = energy_budget::check(&c, &bs).map_err(|e| fail(Exit::Usage, e))?;
-    let out = (notes.into_iter())
-        .map(|n| {
-            let at = bs.iter().position(|b| b.proc == n.proc);
-            Diagnostic {
-                code: n.code,
-                span: n.span.or(at.map(|i| spans[i])).unwrap_or_default(),
-                message: n.message,
-                expected: Vec::new(),
-            }
-        })
-        .collect();
-    Ok((out, true))
+    Ok((diagnostics_checked(file, src, &k, &c)?, true))
 }

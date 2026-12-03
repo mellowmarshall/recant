@@ -194,4 +194,22 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_aes128_encrypt_ir_mutants_lift_to_programs_c1_catches",
         &[(Interp, 9_800_000), (Lift, 28_000), (LiftIr, 30_000_000)],
     ),
+    (
+        "tier2_aes128_decrypt_block_runs_fips_197_roundtrip_and_boundaries_on_both_engines",
+        &[
+            (Emu, 120_000_000),
+            (Interp, 26_000_000),
+            (Compile, 840_000),
+            (Lift, 27_000),
+            (LiftIr, 20_000_000),
+        ],
+    ),
+    (
+        "tier2_aes128_decrypt_near_misses_are_refused_by_name",
+        &[(LiftIr, 70_000_000)],
+    ),
+    (
+        "tier2_aes128_decrypt_ir_mutants_lift_to_programs_c1_catches",
+        &[(Interp, 13_000_000), (Lift, 70_000), (LiftIr, 40_000_000)],
+    ),
 ];

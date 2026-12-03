@@ -9,6 +9,7 @@ extern crate alloc;
 // published algorithms' tests, the solver suite's longest (#288), are in
 // the module whose name sorts first, so they start first (before #288
 // they started last and ran alone at the end of the suite).
+mod aes_decrypt;
 mod aes_encrypt;
 mod aes_round_expand;
 mod algorithms;

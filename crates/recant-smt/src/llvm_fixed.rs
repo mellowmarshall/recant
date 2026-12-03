@@ -339,6 +339,7 @@ pub fn rewrite(
     {
         return Err(format!("line {first}: {}", named(x)));
     }
+    let raw = crate::llvm_fixed_outline::outline(ir, head, raw);
     let (arrs, mut vals) = params(head).map_err(|e| format!("line {first}: {e}"))?;
     for (k, a) in arrs.iter().enumerate() {
         vals.insert(a.name.clone(), V::P(k, 0));

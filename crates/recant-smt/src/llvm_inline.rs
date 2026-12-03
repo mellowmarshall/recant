@@ -208,9 +208,6 @@ impl Run<'_> {
             .map_or(at, |e| at + e);
         let lines = &all[at..=end];
         let no = |why: &str| Err(format!("line {n}: the callee `@{sym}`: {why}"));
-        if lines.iter().any(|l| l.trim_start().starts_with("#dbg_")) {
-            return no("a debug record");
-        }
         if crate::llvm_panic_alloca::rewrite(lines, self.noreturn, self.target).is_some() {
             return no("panic-only setup the panic pass would drop");
         }
@@ -323,7 +320,7 @@ fn replace(
     };
     let clash = body
         .iter()
-        .filter_map(|(_, l)| words(l, t))
+        .filter_map(|(_, l)| words(l, t).filter(|(p, _)| *p != "debug"))
         .flat_map(|(_, w)| w)
         .find(|w| {
             w.starts_with('%')
@@ -336,14 +333,15 @@ fn replace(
     }
     let print = |(m, l): &Numbered| -> Option<Numbered> {
         let (p, w) = words(l, t)?;
+        if p == "blank" || p == "debug" {
+            return None;
+        }
         let w: Vec<String> = w.iter().map(to).collect();
         let w: Vec<&str> = w.iter().map(String::as_str).collect();
-        (p != "blank").then(|| {
-            (
-                *m,
-                crate::llvm_gate::llvm_printed(true, false, &w, p == "phi"),
-            )
-        })
+        Some((
+            *m,
+            crate::llvm_gate::llvm_printed(true, false, &w, p == "phi"),
+        ))
     };
     // the caller's lines after the call, to its terminator
     let stop = f[k + 1..]

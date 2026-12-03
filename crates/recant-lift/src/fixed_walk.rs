@@ -42,9 +42,12 @@ pub(crate) struct Walk<'a> {
     pub(crate) out: Out,
     pub(crate) runs: HashMap<String, usize>,
     labels: HashMap<String, usize>,
-    visits: usize,
+    pub(crate) visits: usize,
     /// The branches on data whose arms the walk is in.
     pub(crate) arms: usize,
+    /// Cross-visit CSE cache for pure integer instructions in the current stem block.
+    pub(crate) cse: HashMap<String, (Val, usize)>,
+    pub(crate) cse_block: usize,
 }
 
 impl<'a> Walk<'a> {
@@ -66,6 +69,8 @@ impl<'a> Walk<'a> {
             labels: HashMap::new(),
             visits: 0,
             arms: 0,
+            cse: HashMap::new(),
+            cse_block: 0,
         }
     }
 

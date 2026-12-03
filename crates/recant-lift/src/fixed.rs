@@ -351,6 +351,7 @@ pub(crate) fn rewrite(
     {
         return Err((first, made(&x)));
     }
+    let bs = crate::fixed_outline::outline(ir, head, bs);
     let (arrays, ints) = params(head).map_err(|e| (first, e))?;
     let out = Out::new(target.index());
     let mut w = crate::fixed_walk::Walk::new(ir, &bs, post_dominators(&bs), arrays, out);

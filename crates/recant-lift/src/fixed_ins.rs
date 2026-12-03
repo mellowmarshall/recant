@@ -297,11 +297,27 @@ impl Walk<'_> {
             last = e;
         }
         text.push_str(&rhs[last..]);
+        let pure = self.arms == 0 && ws[0] != "call" && ws[0] != "tail";
+        if pure {
+            if self.cse_block != self.out.blocks.len() {
+                self.cse.clear();
+                self.cse_block = self.out.blocks.len();
+            }
+            if let Some((val, seen)) = self.cse.get(&text)
+                && *seen < self.visits
+            {
+                return Ok(val.clone());
+            }
+        }
         let name = self.run_name(v);
         self.out
             .emit(n, format!("%{name} = {text}"))
             .map_err(|e| (n, e))?;
-        Ok(Val::Data(format!("%{name}"), w))
+        let val = Val::Data(format!("%{name}"), w);
+        if pure {
+            self.cse.entry(text).or_insert((val.clone(), self.visits));
+        }
+        Ok(val)
     }
 
     /// A line with no value: a store or an intrinsic call.

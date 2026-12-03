@@ -25,6 +25,8 @@ mod aes128 {
 mod aes_call_ir;
 #[path = "../support/aes_call_src.rs"]
 mod aes_call_src;
+#[path = "../support/aes_decrypt_ir.rs"]
+mod aes_decrypt_ir;
 #[path = "../support/aes_encrypt_ir.rs"]
 mod aes_encrypt_ir;
 #[path = "../support/aes_round_expand_ir.rs"]
@@ -93,6 +95,7 @@ mod two64_ir;
 mod xcorr_ir;
 
 mod aes_call;
+mod aes_decrypt;
 mod aes_encrypt;
 mod aes_round_expand;
 mod arrays;

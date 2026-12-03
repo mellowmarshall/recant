@@ -120,9 +120,9 @@ fn both_inliners_refuse_each_near_miss_by_name() {
             "is no function the module defines",
         ),
         (
-            "a callee with a debug record",
+            "a callee with a dangling debug record",
             module(
-                (&gp, &format!("start:\n{dbg}\n{store}\n  ret void")),
+                (&gp, &format!("start:\n{store}\n  ret void\n{dbg}")),
                 &caller,
                 "",
             ),

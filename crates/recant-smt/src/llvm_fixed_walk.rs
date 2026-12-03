@@ -7,7 +7,7 @@ use crate::llvm_fixed_ins::{Ins, Opnd};
 use crate::llvm_fixed_mem::{self as m, Arr, Mem, Text, V, spelled};
 use crate::llvm_fixed_step::mask;
 use crate::llvm_trip_fold::copy_name;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// A block: its label and its lines (number, text, parsed or why not).
 pub(crate) struct Block {
@@ -33,9 +33,12 @@ pub(crate) struct Walker<'a> {
     pub(crate) text: Text,
     pub(crate) names: HashMap<String, usize>,
     labels: HashMap<String, usize>,
-    runs: usize,
+    pub(crate) runs: usize,
     /// How deep in branches' arms the walk is.
     pub(crate) depth: usize,
+    /// Cross-visit CSE cache for pure integer instructions in the current stem block.
+    pub(crate) seen: BTreeMap<String, (V, usize)>,
+    pub(crate) seen_block: usize,
 }
 
 impl<'a> Walker<'a> {
@@ -56,6 +59,8 @@ impl<'a> Walker<'a> {
             labels: HashMap::new(),
             runs: 0,
             depth: 0,
+            seen: BTreeMap::new(),
+            seen_block: 0,
         }
     }
 

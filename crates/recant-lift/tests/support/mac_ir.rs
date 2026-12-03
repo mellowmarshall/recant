@@ -65,6 +65,11 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
         nm(
             "a product for the sum",
             (SUM, "%42 = mul i128 %41, %_10.sroa.4.sroa.0.0.copyload"),
+            "two-local `mul i128` requires `sext i32` operands",
+        ),
+        nm(
+            "a product with constant lhs",
+            (SUM, "%42 = mul i128 5, %41"),
             "(`mul i128`)",
         ),
         nm(
@@ -78,8 +83,8 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "(`shl i128`)",
         ),
         nm(
-            "a sum with a constant",
-            (SUM, "%42 = add i128 %41, 1"),
+            "a sum with constant lhs",
+            (SUM, "%42 = add i128 1, %41"),
             "(`add i128`)",
         ),
         NearMiss {

@@ -104,9 +104,7 @@ fn taken(head: &str, blocks: &[Blk]) -> bool {
     });
     // a pointer at a constant offset of a pointer parameter: the
     // parameter, or `getelementptr` of one by a literal index
-    let mut fixed: Vec<String> = params(head)
-        .map(|(arrays, _)| arrays.into_iter().map(|a| a.name).collect())
-        .unwrap_or_default();
+    let mut fixed: Vec<String> = ptr_params(head);
     for t in lines() {
         let Some((d, rhs)) = t.split_once(" = ") else {
             continue;
@@ -131,10 +129,11 @@ fn taken(head: &str, blocks: &[Blk]) -> bool {
             })
     };
     !back
-        && blocks.iter().any(|b| {
-            b.1.last().is_some_and(|(_, t)| t.starts_with("br "))
-                && b.1.iter().any(|(_, t)| constant_store(t))
-        })
+        && (has_tagged_sret(head)
+            || blocks.iter().any(|b| {
+                b.1.last().is_some_and(|(_, t)| t.starts_with("br "))
+                    && b.1.iter().any(|(_, t)| constant_store(t))
+            }))
 }
 
 /// Does `blocks` have a local `alloca [N x i8]` paired with either a
@@ -231,6 +230,92 @@ fn reserved(name: &str) -> bool {
     name.starts_with("fx.") || copy
 }
 
+/// Optional `initializes((lo, hi))` range on parameter `p`, validated against `bytes`.
+fn init_range(p: &str, bytes: u32) -> Result<Option<(u32, u32)>, String> {
+    let Some((_, rest)) = p.split_once(" initializes((") else {
+        return Ok(None);
+    };
+    let (inner, _) = rest
+        .split_once("))")
+        .ok_or_else(|| "malformed `initializes` attribute".to_string())?;
+    let (lo, hi) = inner
+        .split_once(',')
+        .ok_or_else(|| "malformed `initializes` attribute".to_string())?;
+    let lo = lo
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| "malformed `initializes` attribute".to_string())?;
+    let hi = hi
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| "malformed `initializes` attribute".to_string())?;
+    if lo >= hi || hi > bytes {
+        return Err(format!(
+            "invalid `initializes(({lo}, {hi}))` for {bytes} bytes"
+        ));
+    }
+    Ok(Some((lo, hi)))
+}
+
+/// Names of `ptr ... dereferenceable(N) ... %name` parameters of `head`,
+/// independent of `initializes` range validation so `rewrite` surfaces bad
+/// `initializes` ranges instead of silently skipping the walk.
+fn ptr_params(head: &str) -> Vec<String> {
+    let Some(at) = head.find('@') else {
+        return Vec::new();
+    };
+    let Some(open) = head[at..].find('(').map(|o| at + o) else {
+        return Vec::new();
+    };
+    let Some((ps, _)) = group(head, open) else {
+        return Vec::new();
+    };
+    parts(ps)
+        .into_iter()
+        .filter_map(|p| {
+            let ws: Vec<&str> = p.split_whitespace().collect();
+            let has_deref = ws.iter().any(|w| {
+                w.strip_prefix("dereferenceable(")
+                    .and_then(|r| r.strip_suffix(')'))
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .is_some()
+            });
+            (ws.first() == Some(&"ptr") && has_deref)
+                .then(|| {
+                    ws.last()
+                        .and_then(|n| n.strip_prefix('%'))
+                        .map(str::to_string)
+                })
+                .flatten()
+        })
+        .collect()
+}
+
+fn has_tagged_sret(head: &str) -> bool {
+    let Some(at) = head.find('@') else {
+        return false;
+    };
+    let Some(open) = head[at..].find('(').map(|o| at + o) else {
+        return false;
+    };
+    let Some((ps, _)) = group(head, open) else {
+        return false;
+    };
+    parts(ps).into_iter().any(|p| {
+        let ws: Vec<&str> = p.split_whitespace().collect();
+        let bytes = ws.iter().find_map(|w| {
+            w.strip_prefix("dereferenceable(")?
+                .strip_suffix(')')?
+                .parse::<u32>()
+                .ok()
+        });
+        ws.first() == Some(&"ptr")
+            && ws.contains(&"writeonly")
+            && p.contains(" sret([")
+            && bytes.is_some_and(|b| 1 < b && init_range(p, b).ok().flatten() == Some((0, 1)))
+    })
+}
+
 /// The parameters of `head`: the arrays (`ptr ... dereferenceable(N)`)
 /// and the integers (`iW ... %x`) as values.
 fn params(head: &str) -> Result<Params, String> {
@@ -251,18 +336,28 @@ fn params(head: &str) -> Result<Params, String> {
                 .ok()
         });
         match (ws[0], deref) {
-            ("ptr", Some(bytes)) => arrays.push(Array {
-                name: name.to_string(),
-                bytes,
-                local: false,
-                readonly: ws.contains(&"readonly"),
-                writeonly: ws.contains(&"writeonly"),
-                widths: Default::default(),
-            }),
+            ("ptr", Some(bytes)) => {
+                let writeonly = ws.contains(&"writeonly");
+                let init = init_range(p, bytes)?;
+                let tagged =
+                    writeonly && p.contains(" sret([") && init == Some((0, 1)) && 1 < bytes;
+                arrays.push(Array {
+                    name: name.to_string(),
+                    bytes,
+                    local: false,
+                    readonly: ws.contains(&"readonly"),
+                    writeonly,
+                    tagged,
+                    widths: Default::default(),
+                });
+            }
             ("ptr", None) => {
                 return Err(format!(
                     "a pointer parameter `%{name}` with no `dereferenceable` size"
                 ));
+            }
+            ("i128", _) => {
+                ints.push((name.to_string(), Val::Data(format!("%{name}"), 128)));
             }
             (t, _) => {
                 let w = width(t).ok_or_else(|| format!("a parameter of type `{t}`"))?;

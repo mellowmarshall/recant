@@ -23,7 +23,7 @@ use crate::llvm_wide128::{Group, Op};
 use crate::smtlib::{Script, Sort, and, app, eq, extract, ite, lit, not, or, sext, zext};
 
 /// A second 128-bit operand, `y` with its words `y_wK` (as `operand`).
-fn second(s: &mut Script) -> Operand {
+pub(crate) fn second(s: &mut Script) -> Operand {
     let x = s.declare("y", Sort::Bv(128));
     let p = s.declare("py", Sort::Bool);
     let (mut xs, mut qs, mut held) = (Vec::new(), Vec::new(), Vec::new());
@@ -115,6 +115,92 @@ pub(crate) fn sext_lemma(s: &mut Script, g: &Group) -> Result<(String, Vec<Strin
         gives.push(eq(&r, &bits(j as u32, &want)));
     }
     Ok((app("=>", &[&not(&p), &and(&gives)]), vec![x, lo, hi]))
+}
+
+/// The claim and inputs of the lemma of `sext i32 to i128` group `g`.
+pub(crate) fn sext32_lemma(s: &mut Script, g: &Group) -> Result<(String, Vec<String>), String> {
+    let x = s.declare("x", Sort::Bv(32));
+    let p = s.declare("p", Sort::Bool);
+    let xw = s.declare("x_w", Sort::Bv(32));
+    let qw = s.declare("q_w", Sort::Bool);
+    let held = [not(&qw), eq(&xw, &x)];
+    s.assert_named("operand", &app("=>", &[&not(&p), &and(&held)]));
+    let want = sext(96, &x);
+    let mut gives = Vec::new();
+    for (j, w) in by_place(&g.words, &g.value)?.into_iter().enumerate() {
+        if w.from != g.operand {
+            return Err(format!("`%{}` is not `%{}`", w.from, g.operand));
+        }
+        let r = match (w.off, w.c) {
+            (0, 0) => xw.clone(),
+            (31, 0) => app("bvashr", &[&xw, &lit(32, 31)]),
+            (off, c) => return Err(format!("`%{}`: fields {off} and {c}", w.name)),
+        };
+        gives.push(not(&qw));
+        gives.push(eq(&r, &bits(j as u32, &want)));
+    }
+    Ok((app("=>", &[&not(&p), &and(&gives)]), vec![x, xw]))
+}
+
+/// The claim and inputs of the lemma of `add i128 %a, C` group `g`.
+pub(crate) fn add_const(
+    s: &mut Script,
+    g: &Group,
+    c: u128,
+) -> Result<(String, Vec<String>), String> {
+    let a = operand(s);
+    let want = app("bvadd", &[&a.x, &format!("(_ bv{c} 128)")]);
+    let mut gives = Vec::new();
+    let mut carry: Option<String> = None;
+    for (j, w) in by_place(&g.words, &g.value)?.into_iter().enumerate() {
+        let from = place(&w.from, &g.operand)? as usize;
+        let cj = lit(32, u64::from(w.c));
+        gives.push(not(&a.qs[from]));
+        let t1 = app("bvadd", &[&a.xs[from], &cj]);
+        let sum = match (w.off, &carry) {
+            (0, _) => t1.clone(),
+            (1, Some(cy)) => app("bvadd", &[&t1, &ite(cy, &lit(32, 1), &lit(32, 0))]),
+            _ => return Err(format!("`%{}`: carry in {} with none below", w.name, w.off)),
+        };
+        let out = or(&[
+            app("bvult", &[&t1, &a.xs[from]]),
+            app("bvult", &[&sum, &t1]),
+        ]);
+        carry = Some(s.define("carry", Sort::Bool, &out));
+        gives.push(eq(&sum, &bits(j as u32, &want)));
+    }
+    Ok((app("=>", &[&not(&a.p), &and(&gives)]), a.inputs))
+}
+
+/// The claim and inputs of the lemma of `icmp ult i128 %a, C` group `g`.
+pub(crate) fn icmp_ult(
+    s: &mut Script,
+    g: &Group,
+    c: u128,
+) -> Result<(String, Vec<String>), String> {
+    let a = operand(s);
+    let want = app("bvult", &[&a.x, &format!("(_ bv{c} 128)")]);
+    let mut gives = Vec::new();
+    let mut acc: Option<String> = None;
+    for (j, w) in by_place(&g.words, &g.value)?.into_iter().enumerate() {
+        let from = place(&w.from, &g.operand)? as usize;
+        if w.off as usize != j {
+            return Err(format!("`%{}`: word {} != {j}", w.name, w.off));
+        }
+        let cj = lit(32, u64::from(w.c));
+        gives.push(not(&a.qs[from]));
+        let lt = app("bvult", &[&a.xs[from], &cj]);
+        acc = Some(match acc {
+            None => lt,
+            Some(prev) => {
+                let eqj = eq(&a.xs[from], &cj);
+                or(&[lt, and(&[eqj, prev])])
+            }
+        });
+    }
+    let res = acc.ok_or_else(|| "empty icmp_ult group".to_string())?;
+    gives.push(eq(&res, &want));
+    Ok((app("=>", &[&not(&a.p), &and(&gives)]), a.inputs))
 }
 
 /// The claim and inputs of the lemma of `shl` group `g` by `k`.

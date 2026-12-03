@@ -82,6 +82,39 @@ pub(crate) fn mul(v: &str, a: &str, c: u128) -> Vec<String> {
             }
         }
     }
+    reduce_columns(&mut out, v, a, cols);
+    out
+}
+
+/// Emit a 32x32 -> 64 unsigned product of two locals `%x` and `%y`,
+/// defining `%{p}.lo` and `%{p}.hi`.
+fn emit_mul_u32_pair(out: &mut Vec<String>, p: &str, x: &str, y: &str) {
+    out.push(format!("  %{p}.x0 = and i32 %{x}, 65535"));
+    out.push(format!("  %{p}.x1 = lshr i32 %{x}, 16"));
+    out.push(format!("  %{p}.y0 = and i32 %{y}, 65535"));
+    out.push(format!("  %{p}.y1 = lshr i32 %{y}, 16"));
+    out.push(format!("  %{p}.m00 = mul i32 %{p}.x0, %{p}.y0"));
+    out.push(format!("  %{p}.m01 = mul i32 %{p}.x0, %{p}.y1"));
+    out.push(format!("  %{p}.m10 = mul i32 %{p}.x1, %{p}.y0"));
+    out.push(format!("  %{p}.m11 = mul i32 %{p}.x1, %{p}.y1"));
+    out.push(format!("  %{p}.c0 = lshr i32 %{p}.m00, 16"));
+    out.push(format!("  %{p}.h01 = and i32 %{p}.m01, 65535"));
+    out.push(format!("  %{p}.h10 = and i32 %{p}.m10, 65535"));
+    out.push(format!("  %{p}.mid0 = add i32 %{p}.c0, %{p}.h01"));
+    out.push(format!("  %{p}.mid = add i32 %{p}.mid0, %{p}.h10"));
+    out.push(format!("  %{p}.s0 = shl i32 %{p}.mid, 16"));
+    out.push(format!("  %{p}.l0 = and i32 %{p}.m00, 65535"));
+    out.push(format!("  %{p}.lo = or i32 %{p}.s0, %{p}.l0"));
+    out.push(format!("  %{p}.u01 = lshr i32 %{p}.m01, 16"));
+    out.push(format!("  %{p}.u10 = lshr i32 %{p}.m10, 16"));
+    out.push(format!("  %{p}.u13 = lshr i32 %{p}.mid, 16"));
+    out.push(format!("  %{p}.hi0 = add i32 %{p}.m11, %{p}.u01"));
+    out.push(format!("  %{p}.hi1 = add i32 %{p}.hi0, %{p}.u10"));
+    out.push(format!("  %{p}.hi = add i32 %{p}.hi1, %{p}.u13"));
+}
+
+/// Reduce partial-product columns `0..4` with explicit unsigned carries.
+fn reduce_columns(out: &mut Vec<String>, v: &str, a: &str, mut cols: [Vec<String>; 4]) {
     for col in 0..4 {
         let terms = std::mem::take(&mut cols[col]);
         let dst = word(v, col as u32);
@@ -112,5 +145,25 @@ pub(crate) fn mul(v: &str, a: &str, c: u128) -> Vec<String> {
             }
         }
     }
+}
+
+/// The 32-bit lines of `%v = mul [nuw] [nsw] i128 %a, %b` where `%a` and `%b`
+/// are `sext i32` values (`w0` = source `i32`, `w1..w3` = `ashr w0, 31`):
+/// one unsigned 32x32->64 half-word product (`p.lo`, `p.hi`), signed high-word
+/// correction `p.hi - (a.w1 & b.w0) - (b.w1 & a.w0)`, and sign extension to
+/// words 2 and 3.
+pub(crate) fn mul_sext32(v: &str, a: &str, b: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let p = format!("{v}.p");
+    let (a0, a1) = (word(a, 0), word(a, 1));
+    let (b0, b1) = (word(b, 0), word(b, 1));
+    emit_mul_u32_pair(&mut out, &p, &a0, &b0);
+    out.push(format!("  %{v}.sa = and i32 %{a1}, %{b0}"));
+    out.push(format!("  %{v}.sb = and i32 %{b1}, %{a0}"));
+    out.push(format!("  %{v}.h0 = sub i32 %{p}.hi, %{v}.sa"));
+    out.push(format!("  %{} = sub i32 %{v}.h0, %{v}.sb", word(v, 1)));
+    out.push(format!("  %{} = freeze i32 %{p}.lo", word(v, 0)));
+    out.push(format!("  %{} = ashr i32 %{}, 31", word(v, 2), word(v, 1)));
+    out.push(format!("  %{} = ashr i32 %{}, 31", word(v, 3), word(v, 1)));
     out
 }

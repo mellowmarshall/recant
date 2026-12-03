@@ -207,14 +207,20 @@ fn rule(g: &Group) -> &'static str {
         Op::And(_) => "and",
         Op::Store => "store",
         Op::Lshr(_) => "lshr",
+        Op::Ashr(_) => "ashr",
         Op::Trunc => "trunc",
+        Op::Trunc32 => "trunc32",
         Op::Param => "param",
         Op::Zext => "zext",
         Op::Sext => "sext",
+        Op::Sext32 => "sext32",
         Op::Mul(_) => "mul",
+        Op::MulPair(_) => "mul_pair",
         Op::Shl(_) => "shl",
         Op::Or(_) => "or",
         Op::Add(_) => "add",
+        Op::AddConst(_) => "add_const",
+        Op::IcmpUlt(_) => "icmp_ult",
     }
 }
 
@@ -222,6 +228,9 @@ fn rule(g: &Group) -> &'static str {
 pub fn lemma(g: &Group) -> Result<Certificate, String> {
     if let Op::Mul(c) = g.op {
         return crate::lift_wide128_mul::lemma(g, c);
+    }
+    if matches!(g.op, Op::MulPair(_)) {
+        return crate::lift_wide128_mul_pair::lemma(g);
     }
     let mut s = Script::new();
     s.comment(&format!(
@@ -233,13 +242,18 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
         Op::Load => load_lemma(&mut s, g)?,
         Op::Store => store_lemma(&mut s, g)?,
         Op::Lshr(k) => crate::lift_wide128_shift::lemma(&mut s, g, k)?,
+        Op::Ashr(k) => crate::lift_wide128_shift::ashr_lemma(&mut s, g, k)?,
         Op::Trunc => crate::lift_wide128_two::trunc(&mut s, g)?,
+        Op::Trunc32 => crate::lift_wide128_two::trunc32(&mut s, g)?,
         Op::Param => crate::lift_wide128_two::param(&mut s, g)?,
         Op::Zext => crate::lift_wide128_arith::zext_lemma(&mut s, g)?,
         Op::Sext => crate::lift_wide128_arith::sext_lemma(&mut s, g)?,
-        Op::Mul(_) => unreachable!("handled above"),
+        Op::Sext32 => crate::lift_wide128_arith::sext32_lemma(&mut s, g)?,
+        Op::Mul(_) | Op::MulPair(_) => unreachable!("handled above"),
         Op::Shl(k) => crate::lift_wide128_arith::shl(&mut s, g, k)?,
         Op::Or(_) | Op::Add(_) => crate::lift_wide128_arith::pair(&mut s, g)?,
+        Op::AddConst(c) => crate::lift_wide128_arith::add_const(&mut s, g, c)?,
+        Op::IcmpUlt(c) => crate::lift_wide128_arith::icmp_ult(&mut s, g, c)?,
     };
     let premises = s.clone();
     s.assert_named("group_differs", &not(&claim));

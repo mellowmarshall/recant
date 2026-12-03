@@ -350,6 +350,8 @@ pub fn intrinsic(f: Intrinsic, w: u32, args: &[Arg]) -> Expr {
         (Intrinsic::Bswap, [a]) => crate::ops_bytes::bswap(&a.e),
         (Intrinsic::Ctpop, [a]) => ctpop(&a.e, w),
         (Intrinsic::Ctlz, [a]) => ctlz(a),
+        (Intrinsic::SaddOverflow, [a, b]) => crate::ops_bytes::sadd_overflow(&a.e, &b.e),
+        (Intrinsic::SsubOverflow, [a, b]) => crate::ops_bytes::ssub_overflow(&a.e, &b.e),
         (_, [a, b, rest @ ..]) => binary_intrinsic(f, w, a, b, rest),
         _ => lit(0),
     }

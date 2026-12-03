@@ -165,6 +165,12 @@ pub const RULES: &[Rule] = &[
         form: Form::Ctlz,
         pre: &[],
     },
+    ex("sadd.overflow", |w, aw, x| {
+        call(Intrinsic::SaddOverflow)(w, aw, x)
+    }),
+    ex("ssub.overflow", |w, aw, x| {
+        call(Intrinsic::SsubOverflow)(w, aw, x)
+    }),
     Rule {
         name: "udiv",
         form: Form::Divide(Div::Udiv),
@@ -242,6 +248,8 @@ pub fn name(op: &Op) -> &'static str {
             Intrinsic::Ctpop => "ctpop",
             Intrinsic::UsubSat => "usub.sat",
             Intrinsic::Ctlz => "ctlz",
+            Intrinsic::SaddOverflow => "sadd.overflow",
+            Intrinsic::SsubOverflow => "ssub.overflow",
         },
         Op::Div(Div::Udiv, _, _) => "udiv",
         Op::Div(Div::Urem, _, _) => "urem",

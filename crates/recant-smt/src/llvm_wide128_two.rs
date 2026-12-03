@@ -73,10 +73,25 @@ pub(crate) fn trunc(v: String, a: String) -> Group {
     }
 }
 
+/// The group of `%v = trunc i128 %a to i32`.
+pub(crate) fn trunc32(v: String, a: String) -> Group {
+    Group {
+        op: Op::Trunc32,
+        value: v.clone(),
+        operand: a.clone(),
+        words: vec![Word {
+            name: v,
+            from: format!("{a}.w0"),
+            off: 0,
+            c: 0,
+        }],
+    }
+}
+
 /// The 32-bit lines of a `trunc` group (a parameter's group has none).
 pub(crate) fn lines(g: &Group) -> Vec<String> {
     match g.op {
-        Op::Trunc => g
+        Op::Trunc | Op::Trunc32 => g
             .words
             .iter()
             .map(|w| format!("  %{} = freeze i32 %{}", w.name, w.from))

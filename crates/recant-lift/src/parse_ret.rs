@@ -36,8 +36,9 @@ pub(crate) enum Shape {
     Word(u32),
     /// `{ iN, ... }`, the fields' widths.
     Fields(Vec<u32>),
-    /// `void` with a return slot: the slot parameter and its bytes.
-    Slot(String, u32),
+    /// `void` with a return slot: the slot parameter, its bytes, and whether it
+    /// is a tagged `writeonly` slot (`initializes((0, 1))` with `1 < bytes`).
+    Slot(String, u32, bool),
     /// `void` with no return slot: the results are the stored words
     /// (`crate::memory`), if any.
     Nothing,
@@ -99,11 +100,42 @@ impl Reader {
             .and_then(|(_, r)| r.split_once(" x i8])"))
             .and_then(|(n, _)| n.trim().parse::<u32>().ok())
             .ok_or_else(|| self.syntax(line, "malformed `sret`"))?;
+        let init = if let Some((_, rest)) = p.split_once(" initializes((") {
+            let (inner, _) = rest
+                .split_once("))")
+                .ok_or_else(|| self.syntax(line, "malformed `initializes`"))?;
+            let (lo, hi) = inner
+                .split_once(',')
+                .ok_or_else(|| self.syntax(line, "malformed `initializes`"))?;
+            let lo = lo
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| self.syntax(line, "malformed `initializes`"))?;
+            let hi = hi
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| self.syntax(line, "malformed `initializes`"))?;
+            if lo >= hi || hi > bytes {
+                return Err(self.unsupported(
+                    line,
+                    format!("invalid `initializes(({lo}, {hi}))` for {bytes} bytes"),
+                ));
+            }
+            Some((lo, hi))
+        } else {
+            None
+        };
+        let tagged =
+            p.split_whitespace().any(|w| w == "writeonly") && init == Some((0, 1)) && 1 < bytes;
         let name = last_two(p)
             .1
             .and_then(|t| t.strip_prefix('%'))
             .ok_or_else(|| self.syntax(line, "expected a named return slot"))?;
-        Ok(Shape::Slot(name.trim_matches('"').to_string(), bytes))
+        Ok(Shape::Slot(
+            name.trim_matches('"').to_string(),
+            bytes,
+            tagged,
+        ))
     }
 
     /// Instruction `s` as a result write into `b`: `true` when it is one.
@@ -143,7 +175,7 @@ impl Reader {
             b.writes.aggs.insert(name, fields);
             return Ok(true);
         }
-        let Shape::Slot(slot, _) = &self.ret else {
+        let Shape::Slot(slot, _, _) = &self.ret else {
             return Ok(false);
         };
         let ptr =
@@ -239,15 +271,24 @@ impl Reader {
                 }
                 Ok((Term::Ret(Vec::new()), Vec::new()))
             }
-            Shape::Slot(_, bytes) => {
+            Shape::Slot(_, bytes, tagged) => {
                 if rest.trim() != "void" {
                     return Err(self.syntax(line, "expected `ret void`"));
                 }
                 let mut st = b.writes.stores.clone();
                 st.sort_by_key(|(at, _, _)| *at);
-                let mut next = 0;
+                let tag_local = st.first().is_some_and(|(at, w, v)| {
+                    *at == 0 && *w == 8 && matches!(v, Operand::Local(_))
+                });
+                let mut next: u32 = 0;
                 for (at, w, _) in &st {
-                    if *at != next || *w < 8 || at % (w / 8) != 0 {
+                    let size = *w / 8;
+                    let aligned_pad = *tagged
+                        && tag_local
+                        && next > 1
+                        && size > 1
+                        && *at == next.next_multiple_of(size);
+                    if (*at != next && !aligned_pad) || *w < 8 || at % size != 0 {
                         return Err(self.unsupported(
                             line,
                             format!(
@@ -255,7 +296,7 @@ impl Reader {
                             ),
                         ));
                     }
-                    next = at + w / 8;
+                    next = at + size;
                 }
                 let tail_pad = b.writes.max_align > 4
                     && next > 0

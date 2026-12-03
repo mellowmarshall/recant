@@ -2,8 +2,12 @@
 //! function around it).
 
 use crate::llvm_ir::{
-    Arg, Ins, Kind, Phi, Range, Term, arg, parens, range_with, split_top, width_with,
+    Arg, Ins, Kind, Param, Phi, Range, Term, arg, parens, range_with, split_top, width_with,
 };
+use std::collections::HashMap;
+
+/// Function-scoped `{ i32, i1 }` signed overflow calls (`is_add, a, b`).
+pub(crate) type Overflows = HashMap<String, (bool, Arg, Arg)>;
 
 /// What a line holds.
 pub(crate) enum Line {
@@ -56,6 +60,15 @@ fn typed(s: &str, allow_64: bool) -> Result<(u32, Arg), String> {
 
 /// Read one line (comments and metadata already cut).
 pub(crate) fn line_with(text: &str, allow_64: bool) -> Result<Line, String> {
+    line_with_overflows(text, allow_64, &mut Overflows::new())
+}
+
+/// Read one line, tracking `{ i32, i1 }` signed overflow aggregates in `overflows`.
+pub(crate) fn line_with_overflows(
+    text: &str,
+    allow_64: bool,
+    overflows: &mut Overflows,
+) -> Result<Line, String> {
     let (name, rest) = match text.split_once(" = ") {
         Some((n, r)) if n.starts_with('%') => (Some(n[1..].trim_matches('"').to_string()), r),
         _ => (None, text),
@@ -91,8 +104,54 @@ pub(crate) fn line_with(text: &str, allow_64: bool) -> Result<Line, String> {
             let (w, a) = typed(tail, allow_64)?;
             ins(Some(n), w, Kind::Freeze(a))
         }
-        (n, "call" | "tail") => call(n, rest, allow_64),
+        (Some(n), "extractvalue") => extractvalue(n, tail, overflows),
+        (n, "call" | "tail") => call(n, rest, allow_64, overflows),
         (_, o) => Err(format!("`{o}` is outside the subset")),
+    }
+}
+
+fn extractvalue(name: String, tail: &str, overflows: &Overflows) -> Result<Line, String> {
+    let rest = tail
+        .strip_prefix("{ i32, i1 } ")
+        .ok_or_else(|| "`extractvalue` of another type".to_string())?;
+    let ops = split_top(rest);
+    let [agg, idx] = ops.as_slice() else {
+        return Err("extractvalue form".to_string());
+    };
+    let agg = agg
+        .trim()
+        .strip_prefix('%')
+        .map(|n| n.trim_matches('"'))
+        .ok_or_else(|| "extractvalue aggregate".to_string())?;
+    let (is_add, a, b) = overflows
+        .get(agg)
+        .cloned()
+        .ok_or_else(|| format!("`extractvalue` of aggregate `%{agg}`"))?;
+    match idx.trim() {
+        "0" => ins(
+            Some(name),
+            32,
+            Kind::Bin {
+                op: if is_add { "add" } else { "sub" }.to_string(),
+                flags: Vec::new(),
+                a,
+                b,
+            },
+        ),
+        "1" => ins(
+            Some(name),
+            1,
+            Kind::Intrinsic(
+                if is_add {
+                    "sadd.overflow"
+                } else {
+                    "ssub.overflow"
+                }
+                .to_string(),
+                vec![(a, None), (b, None)],
+            ),
+        ),
+        other => Err(format!("`extractvalue` index `{other}` out of bounds")),
     }
 }
 
@@ -213,7 +272,12 @@ fn cast(name: String, op: &str, tail: &str, allow_64: bool) -> Result<Line, Stri
 const NOALIAS_SCOPE: &str = "llvm.experimental.noalias.scope.decl";
 
 /// `[tail] call [attributes] ty @llvm.<f>.<ty>(args)`.
-fn call(name: Option<String>, rest: &str, allow_64: bool) -> Result<Line, String> {
+fn call(
+    name: Option<String>,
+    rest: &str,
+    allow_64: bool,
+    overflows: &mut Overflows,
+) -> Result<Line, String> {
     let at = rest.find('@').ok_or("a call without a callee")?;
     let open = rest[at..].find('(').ok_or("call arguments")? + at;
     let callee = &rest[at + 1..open];
@@ -257,6 +321,28 @@ fn call(name: Option<String>, rest: &str, allow_64: bool) -> Result<Line, String
             _ => Err("llvm.assume form".to_string()),
         };
     }
+    if matches!(
+        callee,
+        "llvm.sadd.with.overflow.i32" | "llvm.ssub.with.overflow.i32"
+    ) {
+        if !rest[..at].trim_end().ends_with("{ i32, i1 }") {
+            return Err(format!("a call of @{callee}"));
+        }
+        return match (name, args.as_slice()) {
+            (Some(n), [(32, a, None), (32, b, None)]) => {
+                overflows.insert(
+                    n,
+                    (
+                        callee == "llvm.sadd.with.overflow.i32",
+                        a.clone(),
+                        b.clone(),
+                    ),
+                );
+                Ok(Line::Skip)
+            }
+            _ => Err(format!("@{callee} form")),
+        };
+    }
     let w = width_with(ret, allow_64)?;
     // `llvm.<f>.<ret>`, or `llvm.scmp.<ret>.<ret>`: this reading takes
     // the three-way compare only on operands of the result's width;
@@ -289,4 +375,29 @@ fn call(name: Option<String>, rest: &str, allow_64: bool) -> Result<Line, String
     }
     let args = args.into_iter().map(|(_, a, r)| (a, r)).collect();
     ins(name, w, Kind::Intrinsic(base.to_string(), args))
+}
+
+/// The implicit label of an unnamed entry block after numbered parameters `ps`.
+pub(crate) fn entry_slot(ps: &[&str]) -> String {
+    ps.iter()
+        .filter_map(|p| p.split_whitespace().last()?.strip_prefix('%'))
+        .filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+        .filter_map(|d| d.parse::<u32>().ok())
+        .fold(0u64, |acc, v| acc.max(u64::from(v) + 1))
+        .to_string()
+}
+
+/// Parse one scalar parameter of a `define` line.
+pub(crate) fn param(p: &str, allow_64: bool) -> Result<Param, String> {
+    let toks: Vec<&str> = p.split_whitespace().collect();
+    let name = toks
+        .last()
+        .and_then(|t| t.strip_prefix('%'))
+        .ok_or(format!("parameter `{p}` has no name"))?;
+    Ok(Param {
+        name: name.trim_matches('"').to_string(),
+        width: width_with(toks[0], allow_64)?,
+        noundef: toks.contains(&"noundef"),
+        range: range_with(p, allow_64)?,
+    })
 }

@@ -73,8 +73,11 @@ fn shl(v: &str, a: &str, k: u32) -> Group {
 }
 
 /// The group of `i128` line `text`, `None` for any other line, or why it
-/// is refused.
-fn read(text: &str) -> Result<Option<Group>, String> {
+/// is refused. `sext32` records `i128` locals defined by `sext i32 ... to i128`.
+fn read(
+    text: &str,
+    sext32: &mut std::collections::BTreeSet<String>,
+) -> Result<Option<Group>, String> {
     let Some((v, rhs)) = assigned(text) else {
         return Ok(None);
     };
@@ -102,6 +105,24 @@ fn read(text: &str) -> Result<Option<Group>, String> {
                 .collect();
             group(Op::Sext, &v, &a, ws)
         }
+        ["sext", "i32", a, "to", "i128"] => {
+            let a = value(a)?;
+            sext32.insert(v.clone());
+            let ws = [0, 31, 31, 31]
+                .iter()
+                .enumerate()
+                .map(|(j, off)| word(format!("{v}.w{j}"), a.clone(), *off, 0))
+                .collect();
+            group(Op::Sext32, &v, &a, ws)
+        }
+        ["mul", "i128", a, b] if b.starts_with('%') => {
+            let (a, b) = (value(a)?, value(b)?);
+            if sext32.contains(&a) && sext32.contains(&b) {
+                crate::llvm_wide128_mul::group_pair(&v, &a, &b)
+            } else {
+                return Err("two-local `mul i128` requires `sext i32` operands".into());
+            }
+        }
         ["mul", "i128", a, c] => {
             let a = value(a)?;
             match c.parse::<i128>() {
@@ -116,17 +137,60 @@ fn read(text: &str) -> Result<Option<Group>, String> {
                 _ => return Err(format!("an `i128` shift by `{k}`")),
             }
         }
-        ["or", "i128", a, b] | ["add", "i128", a, b] => {
+        ["or", "i128", a, b] => {
             let (a, b) = (value(a)?, value(b)?);
-            let add = t[0] == "add";
+            let ws = (0..4u32)
+                .map(|j| word(format!("{v}.w{j}"), format!("{a}.w{j}"), j, 0))
+                .collect();
+            group(Op::Or(b), &v, &a, ws)
+        }
+        ["add", "i128", a, b] if b.starts_with('%') => {
+            let (a, b) = (value(a)?, value(b)?);
             let ws = (0..4u32)
                 .map(|j| {
-                    let carry = u32::from(add && j > 0);
-                    word(format!("{v}.w{j}"), format!("{a}.w{j}"), j, carry)
+                    word(
+                        format!("{v}.w{j}"),
+                        format!("{a}.w{j}"),
+                        j,
+                        u32::from(j > 0),
+                    )
                 })
                 .collect();
-            let op = if add { Op::Add(b) } else { Op::Or(b) };
-            group(op, &v, &a, ws)
+            group(Op::Add(b), &v, &a, ws)
+        }
+        ["add", "i128", a, c] => {
+            let a = value(a)?;
+            let c = c
+                .parse::<i128>()
+                .map_err(|_| format!("an `i128` sum with `{c}`"))? as u128;
+            let ws = (0..4u32)
+                .map(|j| {
+                    word(
+                        format!("{v}.w{j}"),
+                        format!("{a}.w{j}"),
+                        u32::from(j > 0),
+                        (c >> (32 * j)) as u32,
+                    )
+                })
+                .collect();
+            group(Op::AddConst(c), &v, &a, ws)
+        }
+        ["icmp", "ult", "i128", a, c] => {
+            let a = value(a)?;
+            let c = c
+                .parse::<i128>()
+                .map_err(|_| format!("an `i128` compare with `{c}`"))? as u128;
+            let ws = (0..4u32)
+                .map(|j| {
+                    word(
+                        format!("{v}.w{j}"),
+                        format!("{a}.w{j}"),
+                        j,
+                        (c >> (32 * j)) as u32,
+                    )
+                })
+                .collect();
+            group(Op::IcmpUlt(c), &v, &a, ws)
         }
         _ => return Ok(None),
     };
@@ -145,14 +209,17 @@ fn prev(a: &str, from: &str) -> String {
 
 /// The 32-bit lines of group `g` of this module.
 pub(crate) fn lines(g: &Group) -> Vec<String> {
-    if let Op::Mul(c) = g.op {
-        return crate::llvm_wide128_mul::lines(g, c);
+    match &g.op {
+        Op::Mul(c) => return crate::llvm_wide128_mul::lines(g, *c),
+        Op::MulPair(b) => return crate::llvm_wide128_mul::lines_pair(g, b),
+        Op::IcmpUlt(_) => return icmp_ult_lines(g),
+        _ => {}
     }
     let mut out = Vec::new();
     for (j, w) in g.words.iter().enumerate() {
         let (n, from) = (&w.name, &w.from);
         match &g.op {
-            Op::Sext => match (w.off, w.c) {
+            Op::Sext | Op::Sext32 => match (w.off, w.c) {
                 (0, 0) => out.push(format!("  %{n} = freeze i32 %{from}")),
                 (31, 0) => out.push(format!("  %{n} = ashr i32 %{from}, 31")),
                 _ => {}
@@ -190,8 +257,56 @@ pub(crate) fn lines(g: &Group) -> Vec<String> {
                     out.push(format!("  %{n}.z = zext i1 %{n}.c to i32"));
                 }
             }
+            Op::AddConst(_) => {
+                let cj = w.c as i32;
+                if w.off == 0 {
+                    out.push(format!("  %{n} = add i32 %{from}, {cj}"));
+                    if j < 3 {
+                        out.push(format!("  %{n}.c = icmp ult i32 %{n}, %{from}"));
+                    }
+                } else {
+                    let carry = format!("{}.w{}.z", g.value, j.saturating_sub(1));
+                    out.push(format!("  %{n}.t1 = add i32 %{from}, {cj}"));
+                    out.push(format!("  %{n} = add i32 %{n}.t1, %{carry}"));
+                    if j < 3 {
+                        out.push(format!("  %{n}.t2 = icmp ult i32 %{n}.t1, %{from}"));
+                        out.push(format!("  %{n}.t3 = icmp ult i32 %{n}, %{n}.t1"));
+                        out.push(format!("  %{n}.c = or i1 %{n}.t2, %{n}.t3"));
+                    }
+                }
+                if j < 3 {
+                    out.push(format!("  %{n}.z = zext i1 %{n}.c to i32"));
+                }
+            }
             _ => {}
         }
+    }
+    out
+}
+
+fn icmp_ult_lines(g: &Group) -> Vec<String> {
+    let v = &g.value;
+    let mut out = vec![format!(
+        "  %{v}.lt0 = icmp ult i32 %{}, {}",
+        g.words[0].from, g.words[0].c as i32
+    )];
+    for (j, w) in g.words.iter().enumerate().take(4).skip(1) {
+        let prev = if j == 1 {
+            format!("{v}.lt0")
+        } else {
+            format!("{v}.r{}", j - 1)
+        };
+        let dst = if j == 3 {
+            v.clone()
+        } else {
+            format!("{v}.r{j}")
+        };
+        let from = &w.from;
+        let cj = w.c as i32;
+        out.push(format!("  %{v}.lt{j} = icmp ult i32 %{from}, {cj}"));
+        out.push(format!("  %{v}.eq{j} = icmp eq i32 %{from}, {cj}"));
+        out.push(format!("  %{v}.and{j} = and i1 %{v}.eq{j}, %{prev}"));
+        out.push(format!("  %{dst} = or i1 %{v}.lt{j}, %{v}.and{j}"));
     }
     out
 }
@@ -201,9 +316,10 @@ pub(crate) fn lines(g: &Group) -> Vec<String> {
 /// the groups; `Err` at the first line refused.
 pub(crate) fn lanes(numbered: &[(usize, String)]) -> Result<(Numbered, Vec<Group>), String> {
     let (mut out, mut groups) = (Vec::with_capacity(numbered.len()), Vec::new());
+    let mut sext32 = std::collections::BTreeSet::new();
     for (n, raw) in numbered {
         let text = crate::llvm_tail::text(raw).unwrap_or_default();
-        match read(text.trim()).map_err(|e| format!("line {n}: {e}"))? {
+        match read(text.trim(), &mut sext32).map_err(|e| format!("line {n}: {e}"))? {
             Some(g) => {
                 out.extend(lines(&g).into_iter().map(|l| (*n, l)));
                 groups.push(g);

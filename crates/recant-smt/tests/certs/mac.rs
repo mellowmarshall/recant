@@ -133,7 +133,13 @@ fn mac_lowers_alike_and_reads_in_both_readers() {
             Op::Store => "store",
             Op::And(_) => "and",
             Op::Lshr(_) => "lshr",
+            Op::Ashr(_) => "ashr",
             Op::Trunc => "trunc",
+            Op::Trunc32 => "trunc32",
+            Op::Sext32 => "sext32",
+            Op::MulPair(_) => "mul_pair",
+            Op::AddConst(_) => "add_const",
+            Op::IcmpUlt(_) => "icmp_ult",
             Op::Param => "param",
         })
         .collect();

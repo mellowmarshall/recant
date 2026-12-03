@@ -143,7 +143,22 @@ fn intrinsic_declare(c: &mut Cur) -> bool {
         }
         ok && c.p(')') && group(c)
     };
-    c.attempt(void_intr) || c.attempt(scmp_intr) || c.attempt(val_intr)
+    let overflow_intr = |c: &mut Cur| {
+        c.p('{')
+            && c.w("i32")
+            && c.p(',')
+            && c.w("i1")
+            && c.p('}')
+            && (c.global_is("llvm.sadd.with.overflow.i32")
+                || c.global_is("llvm.ssub.with.overflow.i32"))
+            && c.p('(')
+            && c.w("i32")
+            && c.p(',')
+            && c.w("i32")
+            && c.p(')')
+            && group(c)
+    };
+    c.attempt(void_intr) || c.attempt(scmp_intr) || c.attempt(overflow_intr) || c.attempt(val_intr)
 }
 
 /// `declare ...` for an `@llvm.*` intrinsic, `@rust_eh_personality` (x86-64

@@ -36,6 +36,7 @@ impl Walk<'_> {
                     local: true,
                     readonly: false,
                     writeonly: false,
+                    tagged: false,
                     widths: Default::default(),
                 });
                 st.cells.push(vec![Some(Byte::Unset); bytes as usize]);
@@ -84,7 +85,7 @@ impl Walk<'_> {
         if let Some((op, allowed)) = BINARY.iter().find(|(o, _)| *o == ws[0]) {
             let (fl, i) = val::flags(ws, 1, allowed);
             if ws.get(i) == Some(&"i128") {
-                if matches!(*op, "add" | "mul" | "lshr" | "shl" | "and" | "or") {
+                if matches!(*op, "add" | "mul" | "lshr" | "ashr" | "shl" | "and" | "or") {
                     return Ok(None);
                 }
                 return Err(format!(
@@ -106,8 +107,9 @@ impl Walk<'_> {
             if ws.get(i) == Some(&"i128") || ws.get(i + 3) == Some(&"i128") {
                 let ok = matches!(
                     (*op, ws.get(i).copied(), ws.get(i + 3).copied()),
-                    ("zext" | "sext", Some("i64"), Some("i128"))
-                        | ("trunc", Some("i128"), Some("i64"))
+                    ("zext", Some("i64"), Some("i128"))
+                        | ("sext", Some("i64" | "i32"), Some("i128"))
+                        | ("trunc", Some("i128"), Some("i64" | "i32"))
                 );
                 if ok {
                     return Ok(None);
@@ -130,6 +132,9 @@ impl Walk<'_> {
                 let (pred, ty) = (ws[i], ws[i + 1]);
                 if ty == "ptr" {
                     return self.ptr_test(env, pred, (ws[i + 2], ws[i + 3])).map(Some);
+                }
+                if ty == "i128" && pred == "ult" && fl.is_empty() {
+                    return Ok(None);
                 }
                 let w = width(ty).ok_or("a type")?;
                 let (a, b) = (
@@ -178,7 +183,7 @@ impl Walk<'_> {
                     _ => Err("a pointer as an operand of an integer instruction".into()),
                 }
             }
-            "call" | "tail" => Ok(None),
+            "call" | "tail" | "extractvalue" => Ok(None),
             op => Err(format!("an instruction the walk does not take: `{op}`")),
         }
     }
@@ -313,10 +318,15 @@ impl Walk<'_> {
         let w = match ws[0] {
             "icmp" => Some(1),
             "select" => width(ws[3]),
-            "call" | "tail" => ws
-                .iter()
-                .position(|x| x.starts_with('@'))
-                .and_then(|i| i.checked_sub(1).and_then(|j| width(ws[j]))),
+            "extractvalue" => ws.last().and_then(|k| match *k {
+                "0" => Some(32),
+                "1" => Some(1),
+                _ => None,
+            }),
+            "call" | "tail" => ws.iter().position(|x| x.starts_with('@')).and_then(|i| {
+                i.checked_sub(1)
+                    .and_then(|j| if ws[j] == "}" { Some(33) } else { width(ws[j]) })
+            }),
             _ if CASTS.iter().any(|(o, _)| *o == ws[0]) => ws.last().and_then(|t| inst_width(t)),
             _ => ws.iter().find_map(|t| inst_width(t)),
         };

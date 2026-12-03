@@ -106,6 +106,9 @@ pub fn check(f: &Func) -> Result<(), String> {
                     for (k, (a, _)) in args.iter().enumerate() {
                         match (f.as_str(), k) {
                             ("abs", 1) => at(a, 1, "`abs`'s flag")?,
+                            ("sadd.overflow" | "ssub.overflow", _) => {
+                                at(a, 32, "an overflow intrinsic's operand")?
+                            }
                             _ => at(a, w, "an intrinsic's argument")?,
                         }
                     }

@@ -56,6 +56,12 @@ pub(crate) fn lshr(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
+/// `%v = ashr i128 %a, K`, `K` from 0 to 127 as LLVM prints it.
+pub(crate) fn ashr(t: &[&str], _: Target) -> bool {
+    let read = || one(lit(one(lit(def(t)?, "ashr i128")?, local)?, ",")?, shift);
+    whole(read())
+}
+
 /// `%v = shl [nuw] [nsw] i128 %a, K`, `K` from 0 to 127.
 pub(crate) fn shl(t: &[&str], _: Target) -> bool {
     let read = || {
@@ -74,20 +80,35 @@ pub(crate) fn or(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// `%v = add [nuw] [nsw] i128 %a, %b`.
+/// `%v = add [nuw] [nsw] i128 %a, (%b | C)`.
 pub(crate) fn add(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = opt(opt(lit(def(t)?, "add")?, "nuw"), "nsw");
-        one(lit(one(lit(t, "i128")?, local)?, ",")?, local)
+        one(lit(one(lit(t, "i128")?, local)?, ",")?, |s| {
+            local(s) || int128(s)
+        })
     };
     whole(read())
 }
 
-/// `%v = mul [nuw] [nsw] i128 %a, C`, `C` a constant.
+/// `%v = mul [nuw] [nsw] i128 %a, (%b | C)`.
 pub(crate) fn mul(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = opt(opt(lit(def(t)?, "mul")?, "nuw"), "nsw");
-        one(lit(one(lit(t, "i128")?, local)?, ",")?, int128)
+        one(lit(one(lit(t, "i128")?, local)?, ",")?, |s| {
+            local(s) || int128(s)
+        })
+    };
+    whole(read())
+}
+
+/// `%v = icmp ult i128 %a, C`, `C` a constant.
+pub(crate) fn icmp(t: &[&str], _: Target) -> bool {
+    let read = || {
+        one(
+            lit(one(lit(def(t)?, "icmp ult i128")?, local)?, ",")?,
+            int128,
+        )
     };
     whole(read())
 }
@@ -98,17 +119,22 @@ pub(crate) fn zext(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// `%v = sext i64 %a to i128`.
+/// `%v = sext i32|i64 %a to i128`.
 pub(crate) fn sext(t: &[&str], _: Target) -> bool {
-    let read = || lit(one(lit(def(t)?, "sext i64")?, local)?, "to i128");
+    let read = || {
+        let t = lit(def(t)?, "sext")?;
+        let t = one(t, |s| s == "i64" || s == "i32")?;
+        lit(one(t, local)?, "to i128")
+    };
     whole(read())
 }
 
-/// `%v = trunc [nuw] [nsw] i128 %a to i64`.
+/// `%v = trunc [nuw] [nsw] i128 %a to i32|i64`.
 pub(crate) fn trunc(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = opt(opt(lit(def(t)?, "trunc")?, "nuw"), "nsw");
-        lit(one(lit(t, "i128")?, local)?, "to i64")
+        let t = lit(one(lit(t, "i128")?, local)?, "to")?;
+        one(t, |s| s == "i64" || s == "i32")
     };
     whole(read())
 }

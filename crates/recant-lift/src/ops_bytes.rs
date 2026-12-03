@@ -32,6 +32,34 @@ pub(crate) fn bswap(a: &Expr) -> Expr {
         .fold(low, |x, y| bin(BinOp::Or, x, y))
 }
 
+/// Signed 32-bit addition overflow flag (`((a ^ (a + b)) & (b ^ (a + b))) >> 31`).
+pub(crate) fn sadd_overflow(a: &Expr, b: &Expr) -> Expr {
+    let sum = bin(BinOp::Add, a.clone(), b.clone());
+    shift(
+        ShiftOp::Right,
+        bin(
+            BinOp::And,
+            bin(BinOp::Xor, a.clone(), sum.clone()),
+            bin(BinOp::Xor, b.clone(), sum),
+        ),
+        31,
+    )
+}
+
+/// Signed 32-bit subtraction overflow flag (`((a ^ b) & (a ^ (a - b))) >> 31`).
+pub(crate) fn ssub_overflow(a: &Expr, b: &Expr) -> Expr {
+    let diff = bin(BinOp::Sub, a.clone(), b.clone());
+    shift(
+        ShiftOp::Right,
+        bin(
+            BinOp::And,
+            bin(BinOp::Xor, a.clone(), b.clone()),
+            bin(BinOp::Xor, a.clone(), diff),
+        ),
+        31,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use crate::ops::{eval, lit};

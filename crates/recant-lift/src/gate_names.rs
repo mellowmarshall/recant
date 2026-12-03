@@ -64,6 +64,15 @@ fn ty(t: &Tok) -> Option<&str> {
     }
 }
 
+/// The aggregate type closed by `}` at index `close`.
+fn brace_ty(toks: &[Tok], close: usize) -> &'static str {
+    if matches!(toks.get(close.wrapping_sub(1)), Some(Tok::Word(w)) if w == "i1") {
+        "{ i32, i1 }"
+    } else {
+        "{ i32, i32 }"
+    }
+}
+
 /// The names line `t` of production `p` defines, each with its type.
 fn defined(p: &str, t: &[Tok]) -> Vec<(String, String)> {
     let mut out = Vec::new();
@@ -95,11 +104,20 @@ fn defined(p: &str, t: &[Tok]) -> Vec<(String, String)> {
                 "icmp" => Some("i1"),
                 "getelementptr" | "alloca" => Some("ptr"),
                 "insertvalue" => Some("{ i32, i32 }"),
+                "extractvalue" => match rest.last() {
+                    Some(Tok::Int(k)) if k == "0" => Some("i32"),
+                    Some(Tok::Int(k)) if k == "1" => Some("i1"),
+                    _ => None,
+                },
                 "cast" => types.last().copied(),
                 "select" => types.get(1).copied(),
-                "intrinsic" => callee
-                    .and_then(|c| c.checked_sub(1))
-                    .and_then(|k| ty(&rest[k])),
+                "intrinsic" => callee.and_then(|c| c.checked_sub(1)).and_then(|k| {
+                    if rest[k] == Tok::Punct('}') {
+                        Some(brace_ty(rest, k))
+                    } else {
+                        ty(&rest[k])
+                    }
+                }),
                 _ => types.first().copied(),
             };
             out.push((n.clone(), result.unwrap_or_default().to_string()));
@@ -129,6 +147,7 @@ fn used(p: &str, t: &[Tok]) -> Vec<(String, String)> {
                 let here = if block { "label" } else { at.as_str() };
                 out.push((n.clone(), here.to_string()));
             }
+            Tok::Punct('}') => at = brace_ty(t, k).to_string(),
             _ => {
                 if let Some(w) = ty(x) {
                     at = w.to_string();

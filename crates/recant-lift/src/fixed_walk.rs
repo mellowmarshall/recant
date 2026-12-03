@@ -339,13 +339,21 @@ impl<'a> Walk<'a> {
                     let line =
                         format!("%{name} = phi {ty} [ {tx}, %{} ], [ {tyv}, %{} ]", a.1, b.1);
                     self.out.emit(*n, line).map_err(|e| (*n, e))?;
+                    if ty == "i8"
+                        && let (Val::Int(ca, 8), Val::Int(cb, 8)) = (&x, &y)
+                        && (*ca as u8) != (*cb as u8)
+                    {
+                        self.out
+                            .tag_phis
+                            .insert(format!("%{name}"), (a.1.clone(), b.1.clone()));
+                    }
                     st.env
                         .insert(v, Val::Data(format!("%{name}"), width(&ty).unwrap_or(0)));
                 }
                 let n = self.line(at);
                 let cells = (&a.2.cells, &b.2.cells, &self.arrays[..]);
-                st.cells =
-                    mem::merge((&mut self.out, n), cells, (&a.1, &b.1)).map_err(|e| (n, e))?;
+                st.cells = crate::fixed_merge::merge((&mut self.out, n), cells, (&a.1, &b.1))
+                    .map_err(|e| (n, e))?;
                 Ok(st)
             }
         }

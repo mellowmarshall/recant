@@ -82,3 +82,54 @@ pub(crate) fn lines(g: &Group) -> Vec<String> {
     }
     out
 }
+
+/// The group of `%v = ashr i128 %a, k`, or `None` for `k` of 128 or more.
+pub(crate) fn ashr_group(v: String, a: String, k: u32) -> Option<Group> {
+    if k >= 128 {
+        return None;
+    }
+    let (q, r) = (k / 32, k % 32);
+    let words = (0..4u32)
+        .map(|j| {
+            let s = j + q;
+            let (from, off, c) = match s {
+                4.. => (3, 32, 0),
+                3 => (3, r, 0),
+                _ if r == 0 => (s, 0, 0),
+                _ => (s, r, 32 - r),
+            };
+            Word {
+                name: format!("{v}.w{j}"),
+                from: format!("{a}.w{from}"),
+                off,
+                c,
+            }
+        })
+        .collect();
+    Some(Group {
+        op: Op::Ashr(k),
+        value: v,
+        operand: a,
+        words,
+    })
+}
+
+/// The 32-bit lines of the `ashr` group `g`.
+pub(crate) fn ashr_lines(g: &Group) -> Vec<String> {
+    let mut out = Vec::new();
+    for w in &g.words {
+        let (n, from) = (&w.name, &w.from);
+        match (w.off, w.c) {
+            (32, 0) => out.push(format!("  %{n} = ashr i32 %{from}, 31")),
+            (0, 0) => out.push(format!("  %{n} = freeze i32 %{from}")),
+            (off, 0) => out.push(format!("  %{n} = ashr i32 %{from}, {off}")),
+            (off, c) => {
+                let up = next(&g.operand, from).unwrap_or_default();
+                out.push(format!("  %{n}.t1 = lshr i32 %{from}, {off}"));
+                out.push(format!("  %{n}.t2 = shl i32 %{up}, {c}"));
+                out.push(format!("  %{n} = or i32 %{n}.t1, %{n}.t2"));
+            }
+        }
+    }
+    out
+}

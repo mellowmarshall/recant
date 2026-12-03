@@ -66,7 +66,7 @@ const NAMED: [&str; 7] = [
 pub(crate) type Production = (&'static str, bool, fn(&mut Cur) -> bool);
 
 /// The productions of a function's lines, in the order they are tried.
-pub(crate) const PRODUCTIONS: [Production; 39] = [
+pub(crate) const PRODUCTIONS: [Production; 42] = [
     ("define", false, crate::gate_define::define),
     ("label", false, crate::gate_flow::label),
     ("end", false, crate::gate_flow::end),
@@ -77,6 +77,7 @@ pub(crate) const PRODUCTIONS: [Production; 39] = [
     ("cast", true, crate::gate_int::cast),
     ("freeze", true, crate::gate_int::freeze),
     ("intrinsic", true, crate::gate_int::intrinsic),
+    ("extractvalue", true, crate::gate_int::extractvalue),
     ("phi", true, crate::gate_flow::phi),
     ("load", true, crate::gate_mem::load),
     ("store", true, crate::gate_mem::store),
@@ -84,11 +85,13 @@ pub(crate) const PRODUCTIONS: [Production; 39] = [
     ("binary", true, crate::gate_wide128::and),
     ("store", true, crate::gate_wide128::store),
     ("binary", true, crate::gate_wide128::lshr),
+    ("binary", true, crate::gate_wide128::ashr),
     ("cast", true, crate::gate_wide128::trunc),
     ("binary", true, crate::gate_wide128::shl),
     ("binary", true, crate::gate_wide128::or),
     ("binary", true, crate::gate_wide128::add),
     ("binary", true, crate::gate_wide128::mul),
+    ("icmp", true, crate::gate_wide128::icmp),
     ("cast", true, crate::gate_wide128::zext),
     ("cast", true, crate::gate_wide128::sext),
     ("getelementptr", true, crate::gate_mem::getelementptr),

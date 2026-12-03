@@ -60,6 +60,15 @@ fn type_of(w: &str) -> Option<&str> {
     }
 }
 
+/// The aggregate type closed by `}` at index `close`.
+fn brace_type(w: &[&str], close: usize) -> &'static str {
+    if w.get(close.wrapping_sub(1)) == Some(&"i1") {
+        "{ i32, i1 }"
+    } else {
+        "{ i32, i32 }"
+    }
+}
+
 /// Each name the words `w` of a line of production `p` define, with its
 /// type.
 fn definitions(p: &str, w: &[&str]) -> Vec<(String, String)> {
@@ -96,12 +105,24 @@ fn definitions(p: &str, w: &[&str]) -> Vec<(String, String)> {
             "icmp" => Some("i1"),
             "getelementptr" | "alloca" => Some("ptr"),
             "insertvalue" => Some("{ i32, i32 }"),
+            "extractvalue" => match rest.last().copied() {
+                Some("0") => Some("i32"),
+                Some("1") => Some("i1"),
+                _ => None,
+            },
             "cast" => types.last().copied(),
             "select" => types.get(1).copied(),
             "intrinsic" => rest
                 .iter()
                 .position(|s| s.starts_with('@'))
-                .and_then(|c| type_of(rest[c.checked_sub(1)?])),
+                .and_then(|c| c.checked_sub(1))
+                .and_then(|k| {
+                    if rest[k] == "}" {
+                        Some(brace_type(rest, k))
+                    } else {
+                        type_of(rest[k])
+                    }
+                }),
             _ => types.first().copied(),
         };
         out.push((w[0].to_string(), result.unwrap_or_default().to_string()));
@@ -132,6 +153,7 @@ fn uses(p: &str, w: &[&str]) -> Vec<(String, String)> {
                 let block = p == "phi" && bracket && w[k - 1] == ",";
                 out.push((s.to_string(), if block { "label" } else { at }.to_string()));
             }
+            "}" => at = brace_type(w, k),
             s => at = type_of(s).unwrap_or(at),
         }
     }

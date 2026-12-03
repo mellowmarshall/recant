@@ -167,6 +167,18 @@ pub(crate) fn intrinsic(name: &str, args: &[&str], w: u32) -> Result<String, Str
                 _ => extract(w - 1, 0, &app("bvlshr", &[&ab, &s])),
             }
         }
+        // signed 32-bit add/sub overflow flag specified independently via 33-bit
+        // sign-extended arithmetic: sext33(a +/- b) != sext33(a) +/- sext33(b)
+        ("sadd.overflow", [a, b]) if w == 1 => {
+            let exact = app("bvadd", &[&sext(1, a), &sext(1, b)]);
+            let wrap = sext(1, &app("bvadd", &[a, b]));
+            ite(&not(&eq(&wrap, &exact)), &lit(1, 1), &lit(1, 0))
+        }
+        ("ssub.overflow", [a, b]) if w == 1 => {
+            let exact = app("bvsub", &[&sext(1, a), &sext(1, b)]);
+            let wrap = sext(1, &app("bvsub", &[a, b]));
+            ite(&not(&eq(&wrap, &exact)), &lit(1, 1), &lit(1, 0))
+        }
         _ => {
             return Err(format!(
                 "intrinsic llvm.{name} with {} arguments",

@@ -123,6 +123,11 @@ fn intrinsic_after_declare<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&
         let pat = format!("@llvm.scmp.i{w}.i{w} ( i{w} , i{w} )");
         return one(lit(rt, &pat)?, group);
     }
+    if let Some(ot) = lit(t, "{ i32 , i1 }") {
+        let tail = lit(ot, "@llvm.sadd.with.overflow.i32 ( i32 , i32 )")
+            .or_else(|| lit(ot, "@llvm.ssub.with.overflow.i32 ( i32 , i32 )"))?;
+        return one(tail, group);
+    }
     let (w, t) = width(t)?;
     (w > 1).then_some(())?;
     let (sym, mut t) = t.split_first()?;

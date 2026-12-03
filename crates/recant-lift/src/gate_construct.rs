@@ -34,7 +34,7 @@ use crate::lex::Tok;
 use crate::target::Target;
 
 /// The opcodes a production starts with (`crate::gate::PRODUCTIONS`).
-const TAKEN: [&str; 28] = [
+const TAKEN: [&str; 29] = [
     "add",
     "sub",
     "mul",
@@ -60,6 +60,7 @@ const TAKEN: [&str; 28] = [
     "getelementptr",
     "alloca",
     "insertvalue",
+    "extractvalue",
     "br",
     "ret",
     "unreachable",

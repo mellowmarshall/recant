@@ -40,6 +40,20 @@ pub(crate) fn trunc(s: &mut Script, g: &Group) -> Result<(String, Vec<String>), 
     Ok((app("=>", &[&not(&o.p), &and(&gives)]), o.inputs))
 }
 
+/// The claim and inputs of the lemma of `trunc i128 to i32` group `g`.
+pub(crate) fn trunc32(s: &mut Script, g: &Group) -> Result<(String, Vec<String>), String> {
+    let o = operand(s);
+    let [w] = g.words.as_slice() else {
+        return Err(format!("`%{}`: expected 1 word for trunc32", g.value));
+    };
+    if w.name != g.value {
+        return Err(format!("`%{}` is not `%{}`", w.name, g.value));
+    }
+    let from = place(&w.from, &g.operand)? as usize;
+    let gives = [not(&o.qs[from]), eq(&o.xs[from], &bits(0, &o.x))];
+    Ok((app("=>", &[&not(&o.p), &and(&gives)]), o.inputs))
+}
+
 /// The claim and inputs of the lemma of parameter group `g`.
 pub(crate) fn param(s: &mut Script, g: &Group) -> Result<(String, Vec<String>), String> {
     by_place(&g.words, &g.value)?;

@@ -323,7 +323,7 @@ pub(crate) fn run_coupled_deck(
         saved: Some(&kept),
     };
     let steer = prints(&names);
-    let (tab, out) = crate::ngspice::sized(SEG_BYTES, || {
+    let (tab, out) = crate::ngspice::sized_by_default(SEG_BYTES, || {
         steered_threads(cell.tools(), &run, 1, &text, ("", &steer), &cols)
     })?;
     let (start_st, end_st) = read_prints(&out, &names)?;

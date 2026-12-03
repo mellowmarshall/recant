@@ -472,7 +472,12 @@ impl SymtreeBench {
     }
 }
 
-fn summarize(d: &Design, all: &[Cycle], held: Option<usize>, max_restart_jump: f64) -> RunSummary {
+pub(crate) fn summarize(
+    d: &Design,
+    all: &[Cycle],
+    held: Option<usize>,
+    max_restart_jump: f64,
+) -> RunSummary {
     let vhalf = 0.5 * d.pick.vdd;
     let dv0: Vec<f64> = all.iter().map(|y| y.v[0].re - vhalf).collect();
     let init_dv0 = dv0[..4].iter().sum::<f64>() / 4.0;

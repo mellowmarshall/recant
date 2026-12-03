@@ -98,9 +98,71 @@ fn add(v: &str, a: &str, b: &str) -> Vec<String> {
     out
 }
 
+/// The 32-bit lines of `%v = add i128 %a, C`.
+fn add_const(v: &str, a: &str, c: u128) -> Vec<String> {
+    let (w, x) = (|j| word(v, j), |j| word(a, j));
+    let cj = |j: u32| ((c >> (32 * j)) as u32) as i32;
+    let mut out = vec![
+        format!("  %{} = add i32 %{}, {}", w(0), x(0), cj(0)),
+        format!("  %{}.c = icmp ult i32 %{}, %{}", w(0), w(0), x(0)),
+        format!("  %{}.z = zext i1 %{}.c to i32", w(0), w(0)),
+    ];
+    for j in 1..4 {
+        let t = w(j);
+        out.push(format!("  %{t}.t1 = add i32 %{}, {}", x(j), cj(j)));
+        out.push(format!("  %{t} = add i32 %{t}.t1, %{}.z", w(j - 1)));
+        if j < 3 {
+            out.push(format!("  %{t}.t2 = icmp ult i32 %{t}.t1, %{}", x(j)));
+            out.push(format!("  %{t}.t3 = icmp ult i32 %{t}, %{t}.t1"));
+            out.push(format!("  %{t}.c = or i1 %{t}.t2, %{t}.t3"));
+            out.push(format!("  %{t}.z = zext i1 %{t}.c to i32"));
+        }
+    }
+    out
+}
+
+/// The 32-bit lines of `%v = icmp ult i128 %a, C`.
+fn icmp_ult(v: &str, a: &str, c: u128) -> Vec<String> {
+    let cj = |j: u32| ((c >> (32 * j)) as u32) as i32;
+    let mut out = vec![format!(
+        "  %{v}.lt0 = icmp ult i32 %{}, {}",
+        word(a, 0),
+        cj(0)
+    )];
+    for j in 1..4u32 {
+        let prev = if j == 1 {
+            format!("{v}.lt0")
+        } else {
+            format!("{v}.r{}", j - 1)
+        };
+        let dst = if j == 3 {
+            v.to_string()
+        } else {
+            format!("{v}.r{j}")
+        };
+        out.push(format!(
+            "  %{v}.lt{j} = icmp ult i32 %{}, {}",
+            word(a, j),
+            cj(j)
+        ));
+        out.push(format!(
+            "  %{v}.eq{j} = icmp eq i32 %{}, {}",
+            word(a, j),
+            cj(j)
+        ));
+        out.push(format!("  %{v}.and{j} = and i1 %{v}.eq{j}, %{prev}"));
+        out.push(format!("  %{dst} = or i1 %{v}.lt{j}, %{v}.and{j}"));
+    }
+    out
+}
+
 /// The 32-bit lines of line `text`, `None` when it is no such `i128`
-/// line, or why it is refused.
-fn expand(text: &str) -> Result<Option<Vec<String>>, String> {
+/// line, or why it is refused. `sext32` records `i128` locals defined by
+/// `sext i32 ... to i128`.
+fn expand(
+    text: &str,
+    sext32: &mut std::collections::BTreeSet<String>,
+) -> Result<Option<Vec<String>>, String> {
     let Some((v, rhs)) = crate::line::assignment(text) else {
         return Ok(None);
     };
@@ -128,6 +190,24 @@ fn expand(text: &str) -> Result<Option<Vec<String>>, String> {
                 format!("  %{} = ashr i32 %{a}.hi, 31", word(&v, 3)),
             ]
         }
+        ["sext", "i32", a, "to", "i128"] => {
+            let a = local(a)?;
+            sext32.insert(v.clone());
+            vec![
+                format!("  %{} = freeze i32 %{a}", word(&v, 0)),
+                format!("  %{} = ashr i32 %{a}, 31", word(&v, 1)),
+                format!("  %{} = ashr i32 %{a}, 31", word(&v, 2)),
+                format!("  %{} = ashr i32 %{a}, 31", word(&v, 3)),
+            ]
+        }
+        ["mul", "i128", a, b] if b.starts_with('%') => {
+            let (a, b) = (local(a)?, local(b)?);
+            if sext32.contains(a) && sext32.contains(b) {
+                crate::wide128_mul::mul_sext32(&v, a, b)
+            } else {
+                return Err("two-local `mul i128` requires `sext i32` operands".into());
+            }
+        }
         ["mul", "i128", a, c] => match c.parse::<i128>() {
             Ok(c) => crate::wide128_mul::mul(&v, local(a)?, c as u128),
             Err(_) => return Err(format!("an `i128` product by `{c}`")),
@@ -149,7 +229,15 @@ fn expand(text: &str) -> Result<Option<Vec<String>>, String> {
                 })
                 .collect()
         }
-        ["add", "i128", a, b] => add(&v, local(a)?, local(b)?),
+        ["add", "i128", a, b] if b.starts_with('%') => add(&v, local(a)?, local(b)?),
+        ["add", "i128", a, c] => match c.parse::<i128>() {
+            Ok(c) => add_const(&v, local(a)?, c as u128),
+            Err(_) => return Err(format!("an `i128` sum with `{c}`")),
+        },
+        ["icmp", "ult", "i128", a, c] => match c.parse::<i128>() {
+            Ok(c) => icmp_ult(&v, local(a)?, c as u128),
+            Err(_) => return Err(format!("an `i128` compare with `{c}`")),
+        },
         _ => return Ok(None),
     };
     Ok(Some(lines))
@@ -160,9 +248,10 @@ fn expand(text: &str) -> Result<Option<Vec<String>>, String> {
 /// first line refused.
 pub(crate) fn lanes(numbered: &[(usize, String)]) -> Result<Vec<(usize, String)>, (usize, String)> {
     let mut out = Vec::with_capacity(numbered.len());
+    let mut sext32 = std::collections::BTreeSet::new();
     for (n, raw) in numbered {
         let text = crate::line::text(raw).unwrap_or_default();
-        match expand(text.trim()).map_err(|e| (*n, e))? {
+        match expand(text.trim(), &mut sext32).map_err(|e| (*n, e))? {
             Some(ls) => out.extend(ls.into_iter().map(|l| (*n, l))),
             None => out.push((*n, raw.clone())),
         }

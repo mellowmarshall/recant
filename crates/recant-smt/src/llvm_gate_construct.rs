@@ -31,12 +31,13 @@ use crate::llvm_target::Target;
 
 /// The opcodes with a production (`crate::llvm_gate::PRODUCTIONS`), but
 /// `call` (named by its callee).
-const OPCODES: [&str; 28] = [
+const OPCODES: [&str; 29] = [
     "add",
     "alloca",
     "and",
     "ashr",
     "br",
+    "extractvalue",
     "freeze",
     "getelementptr",
     "icmp",

@@ -473,7 +473,7 @@ pub(crate) fn read_at_gated(
     let ps = &params_text[usize::from(slot)..];
     for (k, p) in ps.iter().enumerate() {
         if !mem.param(p, ps.get(k + 1).copied())? {
-            params.push(param(p, allow_64)?);
+            params.push(crate::llvm_line::param(p, allow_64)?);
         }
     }
     crate::llvm_slice::check_options(slices, mem.slices())?;
@@ -486,7 +486,11 @@ pub(crate) fn read_at_gated(
     if let Some(x) = crate::llvm_names::twice(head, &fn_lines[1..]) {
         return Err(format!("`%{x}` is defined twice"));
     }
-    let (mut writes, mut rets) = (crate::llvm_ret::Writes::default(), None::<Vec<u32>>);
+    let (mut writes, mut rets, mut overflows) = (
+        crate::llvm_ret::Writes::default(),
+        None::<Vec<u32>>,
+        crate::llvm_line::Overflows::new(),
+    );
     let mut blocks = Vec::new();
     let mut cur: Option<(String, Vec<Phi>, Vec<Ins>)> = None;
     // the panic blocks (label, callee), and the current block's call of a
@@ -559,8 +563,13 @@ pub(crate) fn read_at_gated(
         if cur.is_none() && !blocks.is_empty() {
             return Err(format!("line {n}: an instruction after a terminator"));
         }
-        let (label, phis, insts) =
-            cur.get_or_insert_with(|| (entry_slot(&params_text), Vec::new(), Vec::new()));
+        let (label, phis, insts) = cur.get_or_insert_with(|| {
+            (
+                crate::llvm_line::entry_slot(&params_text),
+                Vec::new(),
+                Vec::new(),
+            )
+        });
         let line_err = |e: String| format!("line {n}: {e}: `{text}`");
         let (name, rest) = match text.split_once(" = ") {
             Some((v, r)) if v.starts_with('%') => (Some(v[1..].trim_matches('"')), r),
@@ -608,7 +617,8 @@ pub(crate) fn read_at_gated(
                     "line {n}: {w} in a block that branches, not the block that returns"
                 ));
             }
-            _ => crate::llvm_line::line_with(&text, allow_64).map_err(|e| why(n, line_err(e)))?,
+            _ => crate::llvm_line::line_with_overflows(&text, allow_64, &mut overflows)
+                .map_err(|e| why(n, line_err(e)))?,
         };
         if called.is_some() && !matches!(read, crate::llvm_line::Line::Unreachable) {
             return Err(format!(
@@ -655,27 +665,4 @@ pub(crate) fn read_at_gated(
         }
     }
     Err(format!("@{symbol_name} has no closing brace"))
-}
-
-fn entry_slot(ps: &[&str]) -> String {
-    ps.iter()
-        .filter_map(|p| p.split_whitespace().last()?.strip_prefix('%'))
-        .filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
-        .filter_map(|d| d.parse::<u32>().ok())
-        .fold(0u64, |acc, v| acc.max(u64::from(v) + 1))
-        .to_string()
-}
-
-fn param(p: &str, allow_64: bool) -> Result<Param, String> {
-    let toks: Vec<&str> = p.split_whitespace().collect();
-    let name = toks
-        .last()
-        .and_then(|t| t.strip_prefix('%'))
-        .ok_or(format!("parameter `{p}` has no name"))?;
-    Ok(Param {
-        name: name.trim_matches('"').to_string(),
-        width: width_with(toks[0], allow_64)?,
-        noundef: toks.contains(&"noundef"),
-        range: range_with(p, allow_64)?,
-    })
 }

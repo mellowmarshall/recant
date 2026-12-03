@@ -40,6 +40,8 @@ pub(crate) struct Array {
     pub(crate) readonly: bool,
     /// A `writeonly` parameter?
     pub(crate) writeonly: bool,
+    /// A tagged `writeonly` `sret` slot with `initializes((0, K))` (`K < bytes`)?
+    pub(crate) tagged: bool,
     /// The widths of the loads and stores the walk ran on it.
     pub(crate) widths: BTreeSet<u32>,
 }
@@ -272,12 +274,12 @@ pub(crate) fn load(
 ) -> Result<Val, String> {
     let a = &mut arrays[k];
     let at = inside(a, off, w / 8)?;
+    if a.writeonly {
+        return Err(format!("a load of `%{}`, which is `writeonly`", a.name));
+    }
     a.widths.insert(w);
     let bytes: Vec<Option<Byte>> = cells[k][at.clone()].to_vec();
     if bytes.iter().all(Option::is_none) {
-        if a.writeonly {
-            return Err(format!("a load of `%{}`, which is `writeonly`", a.name));
-        }
         let p = out.address(n, a, at.start as u32)?;
         out.emit(n, format!("%{def} = load i{w}, ptr {p}, align 1"))?;
         for (i, c) in cells[k][at].iter_mut().enumerate() {
@@ -358,6 +360,9 @@ pub(crate) fn copy(
     if d.readonly {
         return Err(format!("a copy into `%{}`, which is `readonly`", d.name));
     }
+    if s.writeonly {
+        return Err(format!("a load of `%{}`, which is `writeonly`", s.name));
+    }
     let from = inside(s, src.1, len)?;
     let to = inside(d, dst.1, len)?;
     let (mut bytes, mut read) = (Vec::new(), false);
@@ -419,6 +424,20 @@ pub(crate) fn finals(
                     if (at..a.bytes).all(|o| !stored(&cells[k][o as usize])) {
                         break;
                     }
+                    if a.tagged && !stored(&cells[k][at as usize]) {
+                        let next_at = (at + 1..a.bytes)
+                            .find(|&o| stored(&cells[k][o as usize]))
+                            .unwrap_or(a.bytes);
+                        let valid_pad = out.store_widths.get(&(k, next_at)).is_some_and(|&sw| {
+                            let sn = sw / 8;
+                            at > 0 && sn > 1 && at.next_multiple_of(sn) == next_at
+                        });
+                        if valid_pad {
+                            at = next_at;
+                            continue;
+                        }
+                        return Err(format!("a word of `%{}` partly stored", a.name));
+                    }
                     let Some(&sw) = out.store_widths.get(&(k, at)) else {
                         return Err(format!("a word of `%{}` partly stored", a.name));
                     };
@@ -465,48 +484,4 @@ fn words32(cells: &[Option<Byte>]) -> bool {
             ),
             _ => false,
         })
-}
-
-/// The bytes after a join of two arms (`a` from block `la`, `b` from
-/// `lb`): a byte the arms agree on stays; a caller's byte one arm read
-/// and the other did not is the caller's again; any other two bytes are
-/// one `i8` `phi` (array, then offset order), each a constant or a value
-/// of width 8. A byte of a wider value, or stored on one arm and the
-/// caller's on the other, is refused by name.
-pub(crate) fn merge(
-    (out, n): (&mut Out, usize),
-    (a, b, arrays): (&Cells, &Cells, &[Array]),
-    (la, lb): (&str, &str),
-) -> Result<Cells, String> {
-    let mut cells = a.clone();
-    for (k, (xs, ys)) in a.iter().zip(b).enumerate() {
-        for (i, (x, y)) in xs.iter().zip(ys).enumerate() {
-            if x == y {
-                continue;
-            }
-            let caller = |c: &Option<Byte>| matches!(c, None | Some(Byte::In(..)));
-            if caller(x) && caller(y) {
-                cells[k][i] = None;
-                continue;
-            }
-            let name = &arrays[k].name;
-            if caller(x) || caller(y) {
-                return Err(format!(
-                    "a byte of `%{name}` stored on one arm of a branch only"
-                ));
-            }
-            let eight = |c: &Option<Byte>| match c {
-                Some(Byte::Const(v)) => Ok(literal(u64::from(*v), 8)),
-                Some(Byte::In(v, 8, _) | Byte::Part(v, 8, _)) => Ok(v.clone()),
-                _ => Err(format!(
-                    "a byte of `%{name}` at a join that is no `i8` on both arms"
-                )),
-            };
-            let (vx, vy) = (eight(x)?, eight(y)?);
-            let p = out.name();
-            out.emit(n, format!("%{p} = phi i8 [ {vx}, %{la} ], [ {vy}, %{lb} ]"))?;
-            cells[k][i] = Some(Byte::Part(format!("%{p}"), 8, 0));
-        }
-    }
-    Ok(cells)
 }

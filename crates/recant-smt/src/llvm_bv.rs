@@ -161,12 +161,14 @@ pub(crate) fn parts(env: &HashMap<String, V>, i: &Ins) -> Result<(String, String
         }
         Kind::Freeze(a) => (operand(env, a, w)?.bits, "false".to_string()),
         Kind::Intrinsic(name, args) => {
-            // `llvm.abs`'s and `llvm.ctlz`'s flag is an `i1`; every other argument is `iw`
+            // `llvm.abs`'s and `llvm.ctlz`'s flag is an `i1`; overflow flags take `i32`;
+            // every other argument is `iw`
             let vs = args
                 .iter()
                 .enumerate()
                 .map(|(k, (a, _))| match (name.as_str(), k) {
                     ("abs" | "ctlz", 1) => operand(env, a, 1),
+                    ("sadd.overflow" | "ssub.overflow", _) => operand(env, a, 32),
                     _ => operand(env, a, w),
                 })
                 .collect::<Result<Vec<_>, _>>()?;

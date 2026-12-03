@@ -116,12 +116,19 @@ fn expand(p: &str, t: &[Tok], target: Target) -> Option<Vec<String>> {
         ("binary", [Local(v), _, Word(op), w, Local(a), _, Int(k)]) if i128(w) && op == "lshr" => {
             Some(crate::wide128_shift::lshr(v, a, k.parse().ok()?))
         }
+        ("binary", [Local(v), _, Word(op), w, Local(a), _, Int(k)]) if i128(w) && op == "ashr" => {
+            Some(crate::wide128_shift::ashr(v, a, k.parse().ok()?))
+        }
         // the source type `i128` stated (#1011 R1): the gate's `trunc`
         // production takes no other, and the lanes read none
-        ("cast", [Local(v), _, Word(op), .., w, Local(a), Word(to), Word(_)])
+        ("cast", [Local(v), _, Word(op), .., w, Local(a), Word(to), Word(dst)])
             if op == "trunc" && to == "to" && i128(w) =>
         {
-            Some(crate::wide128_two::trunc(v, a))
+            match dst.as_str() {
+                "i64" => Some(crate::wide128_two::trunc(v, a)),
+                "i32" => Some(vec![format!("  %{v} = freeze i32 %{}", word(a, 0))]),
+                _ => None,
+            }
         }
         ("binary", [Local(v), _, Word(op), w, Local(a), _, Int(c)]) if i128(w) && op == "and" => {
             let c = c.parse::<i128>().ok()? as u128;

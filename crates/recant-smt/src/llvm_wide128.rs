@@ -47,22 +47,34 @@ pub enum Op {
     Store,
     /// `%v = lshr i128 %a, K` (#1011, `crate::llvm_wide128_shift`).
     Lshr(u32),
+    /// `%v = ashr i128 %a, K` (#1193, `crate::llvm_wide128_shift`).
+    Ashr(u32),
     /// `%v = trunc i128 %a to i64` (#1011, `crate::llvm_wide128_two`).
     Trunc,
+    /// `%v = trunc i128 %a to i32` (#1193, `crate::llvm_wide128_two`).
+    Trunc32,
     /// A parameter `i128 noundef %v` (#1011, `crate::llvm_wide128_two`).
     Param,
     /// `%v = zext i64 %a to i128` (#1017, `crate::llvm_wide128_arith`).
     Zext,
     /// `%v = sext i64 %a to i128` (`crate::llvm_wide128_arith`).
     Sext,
+    /// `%v = sext i32 %a to i128` (#1193, `crate::llvm_wide128_arith`).
+    Sext32,
     /// `%v = mul [nuw] [nsw] i128 %a, C` (`crate::llvm_wide128_mul`).
     Mul(u128),
+    /// `%v = mul [nuw] [nsw] i128 %a, %b`, second operand `%b` (#1193).
+    MulPair(String),
     /// `%v = shl i128 %a, K` (#1017).
     Shl(u32),
     /// `%v = or i128 %a, %b`, the second operand `%b` (#1017).
     Or(String),
     /// `%v = add i128 %a, %b`, the second operand `%b` (#1017).
     Add(String),
+    /// `%v = add [nuw] [nsw] i128 %a, C` (#1193).
+    AddConst(u128),
+    /// `%v = icmp ult i128 %a, C` (#1193).
+    IcmpUlt(u128),
 }
 
 /// One of a group's 32-bit lines.
@@ -123,8 +135,14 @@ fn group(p: &str, t: &[&str]) -> Option<Group> {
         ("binary", [v, "=", "lshr", "i128", a, ",", k]) => {
             return crate::llvm_wide128_shift::group(name(v)?, name(a)?, k.parse().ok()?);
         }
+        ("binary", [v, "=", "ashr", "i128", a, ",", k]) => {
+            return crate::llvm_wide128_shift::ashr_group(name(v)?, name(a)?, k.parse().ok()?);
+        }
         ("cast", [v, "=", "trunc", .., "i128", a, "to", "i64"]) => {
             return Some(crate::llvm_wide128_two::trunc(name(v)?, name(a)?));
+        }
+        ("cast", [v, "=", "trunc", .., "i128", a, "to", "i32"]) => {
+            return Some(crate::llvm_wide128_two::trunc32(name(v)?, name(a)?));
         }
         ("binary", [v, "=", "and", "i128", a, ",", c]) => {
             let (v, a, c) = (name(v)?, name(a)?, c.parse::<i128>().ok()? as u128);
@@ -151,13 +169,22 @@ fn group(p: &str, t: &[&str]) -> Option<Group> {
 /// The 32-bit lines of group `g` at alignment `align` in a module of
 /// `target`.
 fn lines(g: &Group, align: u64, target: Target) -> Vec<String> {
-    match g.op {
+    match &g.op {
         Op::Lshr(_) => return crate::llvm_wide128_shift::lines(g),
-        Op::Trunc | Op::Param => return crate::llvm_wide128_two::lines(g),
-        Op::Zext | Op::Sext | Op::Shl(_) | Op::Or(_) | Op::Add(_) => {
+        Op::Ashr(_) => return crate::llvm_wide128_shift::ashr_lines(g),
+        Op::Trunc | Op::Trunc32 | Op::Param => return crate::llvm_wide128_two::lines(g),
+        Op::Zext
+        | Op::Sext
+        | Op::Sext32
+        | Op::Shl(_)
+        | Op::Or(_)
+        | Op::Add(_)
+        | Op::AddConst(_)
+        | Op::IcmpUlt(_) => {
             return crate::llvm_wide128_arith::lines(g);
         }
-        Op::Mul(c) => return crate::llvm_wide128_mul::lines(g, c),
+        Op::Mul(c) => return crate::llvm_wide128_mul::lines(g, *c),
+        Op::MulPair(b) => return crate::llvm_wide128_mul::lines_pair(g, b),
         Op::Load | Op::Store | Op::And(_) => {}
     }
     let mut out = Vec::new();

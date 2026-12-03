@@ -344,8 +344,8 @@ impl<'a> Walk<'a> {
                 }
                 let n = self.line(at);
                 let cells = (&a.2.cells, &b.2.cells, &self.arrays[..]);
-                st.cells =
-                    mem::merge((&mut self.out, n), cells, (&a.1, &b.1)).map_err(|e| (n, e))?;
+                st.cells = crate::fixed_merge::merge((&mut self.out, n), cells, (&a.1, &b.1))
+                    .map_err(|e| (n, e))?;
                 Ok(st)
             }
         }

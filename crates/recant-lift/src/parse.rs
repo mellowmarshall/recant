@@ -144,6 +144,7 @@ pub(crate) fn read_gated(
         target,
         sigs: crate::scall::signatures(ir, start),
         word_shift_counts: std::collections::BTreeSet::new(),
+        overflows: std::collections::HashMap::new(),
     };
     // the return shape first (the body's result writes need it); a
     // refused signature is reported after the body's own refusals
@@ -425,6 +426,8 @@ pub(crate) struct Reader {
     pub(crate) target: crate::target::Target,
     /// The signature of each function the module defines (`crate::scall`).
     pub(crate) sigs: std::collections::HashMap<String, crate::scall::Sig>,
+    /// `{ i32, i1 }` checked signed overflow calls (`sadd`/`ssub`, operands).
+    pub(crate) overflows: std::collections::HashMap<String, (bool, Operand, Operand)>,
 }
 
 impl Reader {
@@ -468,6 +471,13 @@ impl Reader {
             }
             if self.two64
                 && let Some(words) = self.two_param(line, p)?
+            {
+                params.extend(words);
+                continue;
+            }
+            if self.wide128
+                && !self.two64
+                && let Some(words) = crate::wide128_two::param(p)
             {
                 params.extend(words);
                 continue;

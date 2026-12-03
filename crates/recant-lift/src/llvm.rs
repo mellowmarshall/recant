@@ -133,6 +133,10 @@ pub enum Intrinsic {
     UsubSat,
     /// `llvm.ctlz.i32(..., i1 false)`: count leading zero bits (`ctlz(0) = 32`).
     Ctlz,
+    /// Signed 32-bit addition overflow bit (`extractvalue` 1 of `llvm.sadd.with.overflow.i32`).
+    SaddOverflow,
+    /// Signed 32-bit subtraction overflow bit (`extractvalue` 1 of `llvm.ssub.with.overflow.i32`).
+    SsubOverflow,
 }
 
 impl Intrinsic {

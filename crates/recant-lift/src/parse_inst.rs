@@ -92,7 +92,7 @@ impl Reader {
     }
 
     /// A value-defining instruction (or a dropped hint), added to `b`.
-    pub(crate) fn inst(&self, line: usize, s: &str, b: &mut Open) -> Result<(), Error> {
+    pub(crate) fn inst(&mut self, line: usize, s: &str, b: &mut Open) -> Result<(), Error> {
         let (name, rhs) = match s.split_once(" = ") {
             Some((n, r)) if n.starts_with('%') => (n[1..].trim_matches('"').to_string(), r.trim()),
             _ => (String::new(), s),
@@ -214,6 +214,46 @@ impl Reader {
                 let (w, x) = self.typed(line, rest)?;
                 (w, w, Op::Freeze(x))
             }
+            "extractvalue" => {
+                let tail = rest.strip_prefix("{ i32, i1 } ").ok_or_else(|| {
+                    self.unsupported(line, "`extractvalue` of another type".into())
+                })?;
+                let [agg, idx] = parts(tail)[..] else {
+                    return Err(self.syntax(line, "malformed `extractvalue`"));
+                };
+                let agg = agg
+                    .strip_prefix('%')
+                    .map(|n| n.trim_matches('"'))
+                    .ok_or_else(|| self.syntax(line, "expected `%agg`"))?;
+                let (is_add, x, y) = self.overflows.get(agg).cloned().ok_or_else(|| {
+                    self.unsupported(line, format!("`extractvalue` of aggregate `%{agg}`"))
+                })?;
+                match idx {
+                    "0" => (
+                        32,
+                        32,
+                        Op::Bin(if is_add { Bin::Add } else { Bin::Sub }, x, y),
+                    ),
+                    "1" => (
+                        1,
+                        32,
+                        Op::Intrinsic(
+                            if is_add {
+                                Intrinsic::SaddOverflow
+                            } else {
+                                Intrinsic::SsubOverflow
+                            },
+                            vec![x, y],
+                        ),
+                    ),
+                    _ => {
+                        return Err(self.unsupported(
+                            line,
+                            format!("`extractvalue` index `{idx}` out of bounds"),
+                        ));
+                    }
+                }
+            }
             _ => return Err(self.unsupported(line, format!("instruction `{op}`"))),
         };
         b.insts.push(Inst {
@@ -261,7 +301,7 @@ impl Reader {
     }
 
     pub(crate) fn call(
-        &self,
+        &mut self,
         line: usize,
         name: String,
         s: &str,
@@ -295,6 +335,24 @@ impl Reader {
         if !callee.starts_with("llvm.") {
             // a pure scalar function of the module (`crate::scall`, #1026)
             return self.scall(line, (name, callee), (args, ret), b);
+        }
+        if matches!(
+            callee,
+            "llvm.sadd.with.overflow.i32" | "llvm.ssub.with.overflow.i32"
+        ) {
+            if name.is_empty() || !s[..at].trim_end().ends_with("{ i32, i1 }") {
+                return Err(refuse());
+            }
+            let [a, c] = parts(args)[..] else {
+                return Err(self.syntax(line, "wrong number of intrinsic operands"));
+            };
+            let ((wa, xa), (wb, xb)) = (self.typed(line, a)?, self.typed(line, c)?);
+            if wa != 32 || wb != 32 {
+                return Err(self.syntax(line, "intrinsic operand of another width"));
+            }
+            self.overflows
+                .insert(name, (callee == "llvm.sadd.with.overflow.i32", xa, xb));
+            return Ok(());
         }
         let base = match callee.split('.').collect::<Vec<_>>()[..] {
             ["llvm", "usub", "sat", ..] => "llvm.usub.sat".to_string(),

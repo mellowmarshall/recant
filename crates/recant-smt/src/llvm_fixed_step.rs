@@ -130,6 +130,7 @@ impl Walker<'_> {
                     local: true,
                     ro: false,
                     wo: false,
+                    tagged: false,
                     init: None,
                 });
                 let k = self.arrs.len() - 1;
@@ -288,6 +289,9 @@ impl Walker<'_> {
                 if da.ro {
                     return Err(format!("a copy into `{}`, which is `readonly`", da.shown()));
                 }
+                if sa.wo {
+                    return Err(format!("a load of `%{}`, which is `writeonly`", sa.name));
+                }
                 let (from, to) = (within(sa, soff, n)?, within(da, doff, n)?);
                 if let Some(init) = sa.init.clone() {
                     for (o, src_o) in to.zip(from) {
@@ -359,7 +363,7 @@ impl Walker<'_> {
                 _ => Err("a pointer as an operand of an integer instruction".into()),
             };
         }
-        if op.width == Some(128) || op.result == 128 {
+        if op.width == Some(128) || op.result == 128 || op.code == "extractvalue" {
             return self.write(at, d, op.result, rhs, true);
         }
         if op.code != "call" {

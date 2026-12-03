@@ -83,6 +83,7 @@ impl<'a> Walker<'a> {
                 local: false,
                 ro: true,
                 wo: false,
+                tagged: false,
                 init: Some(bytes),
             });
             return Ok(V::P(self.arrs.len() - 1, 0));

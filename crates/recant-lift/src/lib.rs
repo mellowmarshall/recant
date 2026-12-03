@@ -29,6 +29,7 @@ pub mod error;
 pub mod fixed;
 mod fixed_ins;
 mod fixed_mem;
+mod fixed_merge;
 mod fixed_outline;
 mod fixed_outline_match;
 mod fixed_val;

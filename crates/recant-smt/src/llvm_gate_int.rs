@@ -157,8 +157,24 @@ pub(crate) fn value_intrinsic(sym: &str, w: u32) -> Option<(&'static str, usize,
 }
 
 /// `%v = tail call [noundef] [range(iK lo, hi)] iK @llvm.OP.iK(args)`, or
-/// `@llvm.scmp.iK.iK(iK a, iK b)`.
+/// `@llvm.scmp.iK.iK(iK a, iK b)`, or
+/// `%v = tail call { i32, i1 } @llvm.{sadd,ssub}.with.overflow.i32(i32 a, i32 b)`.
 pub(crate) fn intrinsic(t: &[&str], _: Target) -> bool {
+    let overflow = || {
+        let t = lit(def(t)?, "tail call { i32 , i1 }")?;
+        let t = one(t, |s| {
+            matches!(
+                s,
+                "@llvm.sadd.with.overflow.i32" | "@llvm.ssub.with.overflow.i32"
+            )
+        })?;
+        let t = value(lit(t, "( i32")?, 32)?;
+        let t = value(lit(t, ", i32")?, 32)?;
+        lit(t, ")")
+    };
+    if whole(overflow()) {
+        return true;
+    }
     let read = || {
         let t = opt(lit(def(t)?, "tail call")?, "noundef");
         let (k, t) = match range(t) {
@@ -193,6 +209,15 @@ pub(crate) fn intrinsic(t: &[&str], _: Target) -> bool {
             })?;
         }
         lit(t, ")")
+    };
+    whole(read())
+}
+
+/// `%v = extractvalue { i32, i1 } %agg, 0|1`.
+pub(crate) fn extractvalue(t: &[&str], _: Target) -> bool {
+    let read = || {
+        let t = one(lit(def(t)?, "extractvalue { i32 , i1 }")?, local)?;
+        one(lit(t, ",")?, |s| s == "0" || s == "1")
     };
     whole(read())
 }

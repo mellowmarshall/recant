@@ -55,6 +55,11 @@ pub(crate) fn lshr(c: &mut Cur) -> bool {
     c.def() && c.w("lshr i128") && c.local() && c.p(',') && shift(c)
 }
 
+/// `%v = ashr i128 %a, K`, `K` from 0 to 127.
+pub(crate) fn ashr(c: &mut Cur) -> bool {
+    c.def() && c.w("ashr i128") && c.local() && c.p(',') && shift(c)
+}
+
 /// `%v = shl [nuw] [nsw] i128 %a, K`, `K` from 0 to 127.
 pub(crate) fn shl(c: &mut Cur) -> bool {
     c.def()
@@ -72,7 +77,7 @@ pub(crate) fn or(c: &mut Cur) -> bool {
     c.def() && c.w("or") && c.opt("disjoint") && c.w("i128") && c.local() && c.p(',') && c.local()
 }
 
-/// `%v = add [nuw] [nsw] i128 %a, %b`.
+/// `%v = add [nuw] [nsw] i128 %a, (%b | C)`.
 pub(crate) fn add(c: &mut Cur) -> bool {
     c.def()
         && c.w("add")
@@ -81,10 +86,10 @@ pub(crate) fn add(c: &mut Cur) -> bool {
         && c.w("i128")
         && c.local()
         && c.p(',')
-        && c.local()
+        && (c.local() || int128(c))
 }
 
-/// `%v = mul [nuw] [nsw] i128 %a, C`, `C` a constant.
+/// `%v = mul [nuw] [nsw] i128 %a, (%b | C)`.
 pub(crate) fn mul(c: &mut Cur) -> bool {
     c.def()
         && c.w("mul")
@@ -93,7 +98,12 @@ pub(crate) fn mul(c: &mut Cur) -> bool {
         && c.w("i128")
         && c.local()
         && c.p(',')
-        && int128(c)
+        && (c.local() || int128(c))
+}
+
+/// `%v = icmp ult i128 %a, C`, `C` a constant.
+pub(crate) fn icmp(c: &mut Cur) -> bool {
+    c.def() && c.w("icmp ult i128") && c.local() && c.p(',') && int128(c)
 }
 
 /// `%v = zext i64 %a to i128`.
@@ -101,12 +111,12 @@ pub(crate) fn zext(c: &mut Cur) -> bool {
     c.def() && c.w("zext i64") && c.local() && c.w("to i128")
 }
 
-/// `%v = sext i64 %a to i128`.
+/// `%v = sext i32|i64 %a to i128`.
 pub(crate) fn sext(c: &mut Cur) -> bool {
-    c.def() && c.w("sext i64") && c.local() && c.w("to i128")
+    c.def() && c.w("sext") && (c.w("i64") || c.w("i32")) && c.local() && c.w("to i128")
 }
 
-/// `%v = trunc [nuw] [nsw] i128 %a to i64`.
+/// `%v = trunc [nuw] [nsw] i128 %a to i32|i64`.
 pub(crate) fn trunc(c: &mut Cur) -> bool {
     c.def()
         && c.w("trunc")
@@ -114,7 +124,8 @@ pub(crate) fn trunc(c: &mut Cur) -> bool {
         && c.opt("nsw")
         && c.w("i128")
         && c.local()
-        && c.w("to i64")
+        && c.w("to")
+        && (c.w("i64") || c.w("i32"))
 }
 
 /// A parameter `i128 noundef %v` of the `define` line.

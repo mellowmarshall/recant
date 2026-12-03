@@ -74,8 +74,8 @@ fn lifter_reads(ir: &str, sym: &str) -> (Vec<String>, bool) {
 }
 
 /// Both readers take the same functions of the RV32IM fixture, each read
-/// in a module of its own (each slice at capacity 8): 118 of the 162; the
-/// checker alone reads
+/// in a module of its own (each slice at capacity 8): 122 of the 162 (including
+/// `kernels::q16::{add,sub,mul,narrow}` #1193); the checker alone reads
 /// `refused_load`, as on the host (its run-time index the lifter does not
 /// bound, which the checker leaves to the certificates).
 #[test]
@@ -96,7 +96,7 @@ fn both_readers_take_the_same_rv32im_functions() {
     }
     assert_eq!(
         (both, checker_only),
-        (118, vec!["kernels::refused_load".to_string()])
+        (122, vec!["kernels::refused_load".to_string()])
     );
 }
 

@@ -44,6 +44,7 @@ pub(crate) struct Arr {
     pub(crate) local: bool,
     pub(crate) ro: bool,
     pub(crate) wo: bool,
+    pub(crate) tagged: bool,
     pub(crate) init: Option<Vec<u8>>,
 }
 
@@ -242,15 +243,15 @@ impl Text {
             }
             return Ok(V::K(val, w));
         }
+        if arrs[k].wo {
+            return Err(format!(
+                "a load of `%{}`, which is `writeonly`",
+                arrs[k].name
+            ));
+        }
         self.widths.entry(k).or_default().insert(w);
         let got: Vec<Option<&B>> = span.clone().map(|o| m.get(&(k, o))).collect();
         if got.iter().all(Option::is_none) {
-            if arrs[k].wo {
-                return Err(format!(
-                    "a load of `%{}`, which is `writeonly`",
-                    arrs[k].name
-                ));
-            }
             let p = self.addr(&arrs[k], span.start)?;
             self.put(format!("%{def} = load i{w}, ptr {p}, align 1"))?;
             for (i, o) in span.enumerate() {
@@ -309,6 +310,20 @@ pub(crate) fn finals(t: &mut Text, m: &Mem, arrs: &[Arr]) -> Result<(), String> 
                     if (at..a.size).all(|o| !put(m.get(&(k, o)))) {
                         break;
                     }
+                    if a.tagged && !put(m.get(&(k, at))) {
+                        let next_at = (at + 1..a.size)
+                            .find(|&o| put(m.get(&(k, o))))
+                            .unwrap_or(a.size);
+                        let valid_pad = t.store_widths.get(&(k, next_at)).is_some_and(|&sw| {
+                            let sn = sw / 8;
+                            at > 0 && sn > 1 && at.next_multiple_of(sn) == next_at
+                        });
+                        if valid_pad {
+                            at = next_at;
+                            continue;
+                        }
+                        return Err(format!("a word of `%{}` partly stored", a.name));
+                    }
                     let Some(&sw) = t.store_widths.get(&(k, at)) else {
                         return Err(format!("a word of `%{}` partly stored", a.name));
                     };
@@ -364,6 +379,104 @@ fn whole32(m: &Mem, k: usize, size: u32) -> bool {
         })
 }
 
+/// Extract a whole `sw`-bit operand from bytes at `k, i..i+sn` of `mem` on a
+/// tagged `writeonly` `sret` slot (missing bytes refine to canonical `0`).
+fn tagged_word(mem: &Mem, k: usize, i: u32, sw: u32) -> Option<String> {
+    let sn = sw / 8;
+    let slice: Vec<Option<&B>> = (i..i + sn).map(|o| mem.get(&(k, o))).collect();
+    if slice.iter().all(Option::is_none) {
+        return Some("0".to_string());
+    }
+    if slice.iter().all(|c| matches!(c, Some(B::K(_)))) {
+        let v = slice.iter().enumerate().fold(0u64, |acc, (j, c)| match c {
+            Some(B::K(b)) => acc | (u64::from(*b) << (8 * j)),
+            _ => acc,
+        });
+        return Some(lit(v, sw));
+    }
+    if let Some(B::Put(v, w, 0)) = slice[0]
+        && *w == sw
+        && slice.iter().enumerate().all(
+            |(j, c)| matches!(c, Some(B::Put(u, uw, pos)) if u == v && *uw == sw && *pos as usize == j),
+        )
+    {
+        return Some(v.clone());
+    }
+    None
+}
+
+/// Merge two branch arms on a tagged `writeonly` `sret` array `k`.
+fn join_tagged(
+    t: &mut Text,
+    m: &mut Mem,
+    (k, arr): (usize, &Arr),
+    (a, b): (&Mem, &Mem),
+    (la, lb): (&str, &str),
+) -> Result<(), String> {
+    let mut i = 0u32;
+    while i < arr.size {
+        let (x, y) = (a.get(&(k, i)), b.get(&(k, i)));
+        if x == y {
+            i += 1;
+            continue;
+        }
+        if let Some(&sw) = t.store_widths.get(&(k, i))
+            && matches!(sw, 16 | 32)
+        {
+            let sn = sw / 8;
+            if i.is_multiple_of(sn)
+                && i + sn <= arr.size
+                && let (Some(ox), Some(oy)) = (tagged_word(a, k, i, sw), tagged_word(b, k, i, sw))
+            {
+                if ox == oy {
+                    if x.is_none() {
+                        for o in i..i + sn {
+                            if let Some(v) = b.get(&(k, o)) {
+                                m.insert((k, o), v.clone());
+                            }
+                        }
+                    }
+                } else {
+                    let p = t.fresh();
+                    t.put(format!("%{p} = phi i{sw} [ {ox}, %{la} ], [ {oy}, %{lb} ]"))?;
+                    for j in 0..sn {
+                        m.insert((k, i + j), B::Put(format!("%{p}"), sw, j));
+                    }
+                }
+                i += sn;
+                continue;
+            }
+            return Err(format!(
+                "a byte of `%{}` at a join that is no `i8` on both arms",
+                arr.name
+            ));
+        }
+        let op = |c: Option<&B>| match c {
+            None => Ok("0".to_string()),
+            Some(B::K(v)) => Ok(lit(u64::from(*v), 8)),
+            Some(B::Put(v, 8, _)) => Ok(v.clone()),
+            _ => Err(format!(
+                "a byte of `%{}` at a join that is no `i8` on both arms",
+                arr.name
+            )),
+        };
+        let (ox, oy) = (op(x)?, op(y)?);
+        if ox == oy {
+            if x.is_none()
+                && let Some(v) = y
+            {
+                m.insert((k, i), v.clone());
+            }
+        } else {
+            let p = t.fresh();
+            t.put(format!("%{p} = phi i8 [ {ox}, %{la} ], [ {oy}, %{lb} ]"))?;
+            m.insert((k, i), B::Put(format!("%{p}"), 8, 0));
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
 /// The bytes after a join (the lifter's `fixed_mem::merge`).
 pub(crate) fn join(
     t: &mut Text,
@@ -371,8 +484,21 @@ pub(crate) fn join(
     (la, lb): (&str, &str),
 ) -> Result<Mem, String> {
     let mut m = a.clone();
+    let tagged_arrays: BTreeSet<usize> = arrs
+        .iter()
+        .enumerate()
+        .filter_map(|(k, arr)| arr.tagged.then_some(k))
+        .collect();
+    for &k in &tagged_arrays {
+        join_tagged(t, &mut m, (k, &arrs[k]), (a, b), (la, lb))?;
+    }
     // array, then offset order (the keys' own)
-    let keys: BTreeSet<(usize, u32)> = a.keys().chain(b.keys()).copied().collect();
+    let keys: BTreeSet<(usize, u32)> = a
+        .keys()
+        .chain(b.keys())
+        .copied()
+        .filter(|(k, _)| !tagged_arrays.contains(k))
+        .collect();
     for key in keys {
         let (x, y) = (a.get(&key), b.get(&key));
         if x == y {

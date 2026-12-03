@@ -31,18 +31,18 @@ const CRATES: [&str; 12] = [
 /// The functions that lift on the default target, RV32IM, per crate of
 /// [`CRATES`].
 const DEFAULT_LIFTS: [(&str, usize); 12] = [
-    ("kernels", 34),
+    ("kernels", 38),
     ("suite", 61),
     ("gaps", 14),
     ("outputs", 4),
     ("arrays", 18),
     ("adler32", 2),
-    ("q16", 1),
+    ("q16", 5),
     ("quant", 2),
     ("fir", 1),
     ("iir", 1),
     ("chacha20", 4),
-    ("deflate", 2),
+    ("deflate", 3),
 ];
 
 /// The functions that lift on the host, x86-64, per crate of [`CRATES`].

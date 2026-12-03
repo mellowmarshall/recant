@@ -83,6 +83,7 @@ pub mod lift_wide128;
 pub(crate) mod lift_wide128_arith;
 mod lift_wide128_mul;
 mod lift_wide128_mul_half;
+mod lift_wide128_mul_pair;
 mod lift_wide128_mul_ring;
 mod lift_wide128_shift;
 mod lift_wide128_two;

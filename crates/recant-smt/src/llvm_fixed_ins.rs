@@ -132,7 +132,7 @@ fn int(w: &[&str]) -> Result<Option<Op>, String> {
             return Err(format!("`{c}` of another shape"));
         };
         if *t == "i128" {
-            if !matches!(*c, "add" | "mul" | "lshr" | "shl" | "and" | "or") {
+            if !matches!(*c, "add" | "mul" | "lshr" | "ashr" | "shl" | "and" | "or") {
                 return Err(format!("an instruction the walk does not take: `{c} i128`"));
             }
             return Ok(Some(op(
@@ -154,8 +154,11 @@ fn int(w: &[&str]) -> Result<Option<Op>, String> {
         };
         if *j == "i128" || *k == "i128" {
             let (jw, kw) = match (*c, *j, *k) {
-                ("zext" | "sext", "i64", "i128") => (64, 128),
+                ("zext", "i64", "i128") => (64, 128),
+                ("sext", "i64", "i128") => (64, 128),
+                ("sext", "i32", "i128") => (32, 128),
                 ("trunc", "i128", "i64") => (128, 64),
+                ("trunc", "i128", "i32") => (128, 32),
                 _ => return Err(format!("an instruction the walk does not take: `{c} i128`")),
             };
             return Ok(Some(op(c, fl, "", Some(jw), kw, vec![opnd(a)?])));
@@ -182,8 +185,41 @@ fn int(w: &[&str]) -> Result<Option<Op>, String> {
             let [p, t, a, b] = r else {
                 return Err("`icmp` of another shape".into());
             };
+            if *t == "i128" {
+                if *p == "ult" && fl.is_empty() {
+                    return Ok(Some(op(
+                        "icmp",
+                        fl,
+                        p,
+                        Some(128),
+                        1,
+                        vec![opnd(a)?, opnd(b)?],
+                    )));
+                }
+                return Err(format!(
+                    "an instruction the walk does not take: `icmp {p} i128`"
+                ));
+            }
             let width = if *t == "ptr" { None } else { Some(ty(t)?) };
             Ok(Some(op("icmp", fl, p, width, 1, vec![opnd(a)?, opnd(b)?])))
+        }
+        "extractvalue" => {
+            let ["{", "i32,", "i1", "}", agg, idx] = &w[1..] else {
+                return Err("`extractvalue` of another shape".into());
+            };
+            let res = match *idx {
+                "0" => 32,
+                "1" => 1,
+                _ => return Err("`extractvalue` of another shape".into()),
+            };
+            Ok(Some(op(
+                "extractvalue",
+                Vec::new(),
+                "",
+                Some(33),
+                res,
+                vec![opnd(agg)?],
+            )))
         }
         "select" => {
             let ["i1", c, t, a, u, b] = &w[1..] else {
@@ -305,7 +341,7 @@ pub(crate) fn parse(t: &str) -> Result<Ins, String> {
                 .position(|x| x.starts_with('@'))
                 .filter(|&i| i >= 2)
                 .ok_or_else(|| format!("`{rhs}`"))?;
-            let w = ty(r[at - 1])?;
+            let w = if r[at - 1] == "}" { 33 } else { ty(r[at - 1])? };
             let op = Op {
                 code: "call".into(),
                 flags: Vec::new(),

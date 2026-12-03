@@ -32,8 +32,9 @@ pub enum Shape {
     Word(u32),
     /// An aggregate of words of these widths.
     Fields(Vec<u32>),
-    /// A return slot: its parameter and its size in bytes.
-    Slot(String, u32),
+    /// A return slot: its parameter, its size in bytes, and whether it is a
+    /// tagged `writeonly` slot (`initializes((0, K))` with `K < bytes`).
+    Slot(String, u32, bool),
     /// `void` and no slot: the results are the stored words of arrays
     /// ([`crate::llvm_mem`]), if any.
     Nothing,
@@ -64,12 +65,31 @@ pub fn shape(head: &str, first: Option<&str>) -> Result<Shape, String> {
         .and_then(|r| r.split(" x i8])").next())
         .and_then(|n| n.trim().parse().ok())
         .ok_or("malformed `sret`")?;
+    let init = if let Some((_, rest)) = p.split_once(" initializes((") {
+        let (inner, _) = rest.split_once("))").ok_or("malformed `initializes`")?;
+        let (lo, hi) = inner.split_once(',').ok_or("malformed `initializes`")?;
+        let lo: u32 = lo.trim().parse().map_err(|_| "malformed `initializes`")?;
+        let hi: u32 = hi.trim().parse().map_err(|_| "malformed `initializes`")?;
+        if lo >= hi || hi > bytes {
+            return Err(format!(
+                "invalid `initializes(({lo}, {hi}))` for {bytes} bytes"
+            ));
+        }
+        Some((lo, hi))
+    } else {
+        None
+    };
+    let tagged = p.contains(" writeonly ") && init.is_some_and(|(lo, hi)| lo == 0 && hi < bytes);
     let name = p
         .split_whitespace()
         .last()
         .and_then(|t| t.strip_prefix('%'))
         .ok_or("an unnamed return slot")?;
-    Ok(Shape::Slot(name.trim_matches('"').to_string(), bytes))
+    Ok(Shape::Slot(
+        name.trim_matches('"').to_string(),
+        bytes,
+        tagged,
+    ))
 }
 
 /// The result writes of the block being read.
@@ -143,7 +163,7 @@ impl Writes {
                 self.aggs.insert(n.to_string(), fields);
                 Ok(true)
             }
-            (Shape::Slot(slot, _), Some(n), "getelementptr") => {
+            (Shape::Slot(slot, _, _), Some(n), "getelementptr") => {
                 let rest = tail
                     .strip_prefix("inbounds nuw i8,")
                     .ok_or("a getelementptr not of bytes")?;
@@ -159,7 +179,7 @@ impl Writes {
                 self.geps.insert(n.to_string(), at);
                 Ok(true)
             }
-            (Shape::Slot(slot, _), None, "store") => {
+            (Shape::Slot(slot, _, _), None, "store") => {
                 let ps = split_top(tail);
                 let [v, p, ..] = ps.as_slice() else {
                     return Err("store form".to_string());
@@ -203,7 +223,7 @@ impl Writes {
                 "void" => Ok((Term::Ret(Vec::new()), Vec::new())),
                 _ => Err("expected `ret void`".to_string()),
             },
-            Shape::Slot(_, bytes) => {
+            Shape::Slot(_, bytes, tagged) => {
                 if tail.trim() != "void" {
                     return Err("expected `ret void`".to_string());
                 }
@@ -215,7 +235,9 @@ impl Writes {
                     if *at < next {
                         return Err(format!("the return slot's words overlap at byte {at}"));
                     }
-                    if *at > next {
+                    let aligned_pad =
+                        *tagged && next > 0 && size > 1 && *at == next.next_multiple_of(size);
+                    if *at > next && !aligned_pad {
                         return Err(format!("the return slot has a gap at bytes {next}..{at}"));
                     }
                     if size == 0 || at % size != 0 {

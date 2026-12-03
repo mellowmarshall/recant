@@ -170,18 +170,38 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
     };
     vec![
         nm_vec(
-            "mul i128 of two locals",
-            edit_fn(ir, &vec_sym, mul_line, ("667681663044", mul_arg)),
+            "mul i128 with constant lhs",
+            edit_fn(
+                ir,
+                &vec_sym,
+                mul_line,
+                (
+                    &format!("{mul_arg}, 667681663044"),
+                    &format!("667681663044, {mul_arg}"),
+                ),
+            ),
             "`mul i128`".into(),
         ),
         nm_vec(
-            "sext i32 to i128 (unsupported width)",
-            edit_fn(ir, &vec_sym, sext_line, ("sext i64 ", "sext i32 ")),
-            "`sext i32`".into(),
+            "sext i16 to i128 (unsupported width)",
+            edit_fn(ir, &vec_sym, sext_line, ("sext i64 ", "sext i16 ")),
+            "`sext i16`".into(),
         ),
         nm_vec(
-            "add i128 with constant operand",
-            edit_fn(ir, &vec_sym, add_line, (&format!(", {add_rhs}"), ", 1")),
+            "add i128 with constant lhs",
+            edit_fn(
+                ir,
+                &vec_sym,
+                add_line,
+                (
+                    add_line
+                        .split_once("add nuw nsw i128 ")
+                        .expect("add i128 operands")
+                        .1
+                        .trim(),
+                    &format!("1, {add_rhs}"),
+                ),
+            ),
             "`add i128`".into(),
         ),
         nm_vec(

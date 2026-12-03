@@ -115,10 +115,7 @@ fn takes(head: &str, bs: &[Raw]) -> bool {
     }
     // the pointer parameters, then each `getelementptr` of one of these by
     // a literal index, in text order
-    let mut at_constant: BTreeSet<String> = match params(head) {
-        Ok((arrs, _)) => arrs.into_iter().map(|a| format!("%{}", a.name)).collect(),
-        Err(_) => BTreeSet::new(),
-    };
+    let mut at_constant: BTreeSet<String> = ptr_params(head);
     for t in &texts {
         let Some((d, rhs)) = t.split_once(" = ") else {
             continue;
@@ -262,6 +259,67 @@ fn joins(bs: &[Raw]) -> Vec<Option<usize>> {
         .collect()
 }
 
+/// Optional `initializes((lo, hi))` attribute range on parameter `p`,
+/// validated against `size`.
+fn init_range(p: &str, size: u32) -> Result<Option<(u32, u32)>, String> {
+    let Some((_, rest)) = p.split_once(" initializes((") else {
+        return Ok(None);
+    };
+    let (inner, _) = rest
+        .split_once("))")
+        .ok_or_else(|| "malformed `initializes` attribute".to_string())?;
+    let (lo, hi) = inner
+        .split_once(',')
+        .ok_or_else(|| "malformed `initializes` attribute".to_string())?;
+    let lo = lo
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| "malformed `initializes` attribute".to_string())?;
+    let hi = hi
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| "malformed `initializes` attribute".to_string())?;
+    if lo >= hi || hi > size {
+        return Err(format!(
+            "invalid `initializes(({lo}, {hi}))` for {size} bytes"
+        ));
+    }
+    Ok(Some((lo, hi)))
+}
+
+/// Names (`%name`) of `ptr ... dereferenceable(N)` parameters of `head`,
+/// independent of `initializes` validation so `rewrite` rejects bad ranges.
+fn ptr_params(head: &str) -> BTreeSet<String> {
+    let Some(at) = head.find('@') else {
+        return BTreeSet::new();
+    };
+    let Some(open) = head[at..].find('(').map(|o| at + o) else {
+        return BTreeSet::new();
+    };
+    let Ok(inner) = crate::llvm_ir::parens(head, open) else {
+        return BTreeSet::new();
+    };
+    crate::llvm_ir::split_top(inner)
+        .into_iter()
+        .filter_map(|p| {
+            let w: Vec<&str> = p.split_whitespace().collect();
+            let has_deref = w.iter().any(|x| {
+                x.strip_prefix("dereferenceable(")
+                    .and_then(|r| r.strip_suffix(')'))
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .is_some()
+            });
+            (w.first() == Some(&"ptr") && has_deref)
+                .then(|| {
+                    w.last()
+                        .filter(|x| x.starts_with('%'))
+                        .map(|x| (*x).to_string())
+                })
+                .flatten()
+        })
+        .collect()
+}
+
 /// The parameters of `head`: arrays and integer values.
 fn params(head: &str) -> Result<(Vec<Arr>, HashMap<String, V>), String> {
     let at = head.find('@').ok_or("no symbol")?;
@@ -284,18 +342,26 @@ fn params(head: &str) -> Result<(Vec<Arr>, HashMap<String, V>), String> {
                 format!("a pointer parameter `%{name}` with no `dereferenceable` size")
             })?;
             let (ro, wo) = (w.contains(&"readonly"), w.contains(&"writeonly"));
+            let init = init_range(p, size)?;
+            let tagged =
+                wo && p.contains(" sret([") && init.is_some_and(|(lo, hi)| lo == 0 && hi < size);
             arrs.push(Arr {
                 name,
                 size,
                 local: false,
                 ro,
                 wo,
+                tagged,
                 init: None,
             });
             continue;
         }
-        let bits = crate::llvm_fixed_ins::int_type(w[0])
-            .ok_or_else(|| format!("a parameter of type `{}`", w[0]))?;
+        let bits = if w[0] == "i128" {
+            128
+        } else {
+            crate::llvm_fixed_ins::int_type(w[0])
+                .ok_or_else(|| format!("a parameter of type `{}`", w[0]))?
+        };
         vals.insert(name.clone(), V::T(format!("%{name}"), bits));
     }
     Ok((arrs, vals))

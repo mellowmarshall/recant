@@ -100,8 +100,17 @@ fn shape(i: &Ins) -> Result<Shape, String> {
             } else {
                 args.len()
             };
-            let vs = args.iter().take(n).map(|(a, _)| (a.clone(), w)).collect();
-            (name.clone(), vs, w)
+            let arg_w = if matches!(name.as_str(), "sadd.overflow" | "ssub.overflow") {
+                32
+            } else {
+                w
+            };
+            let vs = args
+                .iter()
+                .take(n)
+                .map(|(a, _)| (a.clone(), arg_w))
+                .collect();
+            (name.clone(), vs, arg_w)
         }
         Kind::Call(..) => ("call".into(), Vec::new(), w),
         Kind::Assume(_) => return Err("llvm.assume has no rule".into()),

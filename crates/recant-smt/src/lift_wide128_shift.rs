@@ -35,3 +35,37 @@ pub(crate) fn lemma(s: &mut Script, g: &Group, k: u32) -> Result<(String, Vec<St
     }
     Ok((app("=>", &[&not(&o.p), &and(&gives)]), o.inputs))
 }
+
+/// The claim and inputs of the lemma of `ashr` group `g` by `k`.
+pub(crate) fn ashr_lemma(
+    s: &mut Script,
+    g: &Group,
+    k: u32,
+) -> Result<(String, Vec<String>), String> {
+    let o = operand(s);
+    let want = app("bvashr", &[&o.x, &format!("(_ bv{k} 128)")]);
+    let mut gives = Vec::new();
+    for (j, w) in by_place(&g.words, &g.value)?.into_iter().enumerate() {
+        if w.off > 32 || w.c > 31 || (w.off == 32 && w.c > 0) {
+            return Err(format!("`%{}`: shifts {} and {}", w.name, w.off, w.c));
+        }
+        let from = place(&w.from, &g.operand)? as usize;
+        gives.push(not(&o.qs[from]));
+        let r = match (w.off, w.c) {
+            (32, 0) => app("bvashr", &[&o.xs[from], &lit(32, 31)]),
+            (0, 0) => o.xs[from].clone(),
+            (off, 0) => app("bvashr", &[&o.xs[from], &lit(32, u64::from(off))]),
+            (off, c) => {
+                let up = crate::llvm_wide128_shift::next(&g.operand, &w.from)
+                    .ok_or(format!("`%{}` is no word of `%{}`", w.from, g.operand))?;
+                let up = place(&up, &g.operand)? as usize;
+                let low = app("bvlshr", &[&o.xs[from], &lit(32, u64::from(off))]);
+                let high = app("bvshl", &[&o.xs[up], &lit(32, u64::from(c))]);
+                gives.push(not(&o.qs[up]));
+                app("bvor", &[&low, &high])
+            }
+        };
+        gives.push(eq(&r, &bits(j as u32, &want)));
+    }
+    Ok((app("=>", &[&not(&o.p), &and(&gives)]), o.inputs))
+}

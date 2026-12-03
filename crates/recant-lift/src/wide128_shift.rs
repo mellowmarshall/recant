@@ -45,3 +45,27 @@ pub(crate) fn lshr(v: &str, a: &str, k: u32) -> Vec<String> {
     }
     out
 }
+
+/// The 32-bit lines of `%v = ashr i128 %a, k` (`k < 128`), in word order.
+pub(crate) fn ashr(v: &str, a: &str, k: u32) -> Vec<String> {
+    let (q, r) = (k / 32, k % 32);
+    let mut out = Vec::new();
+    for j in 0..4 {
+        let (s, to) = (j + q, word(v, j));
+        match (s, r) {
+            (4.., _) => out.push(format!("  %{to} = ashr i32 %{}, 31", word(a, 3))),
+            (_, 0) => out.push(format!("  %{to} = freeze i32 %{}", word(a, s))),
+            (3, _) => out.push(format!("  %{to} = ashr i32 %{}, {r}", word(a, 3))),
+            _ => {
+                out.push(format!("  %{to}.t1 = lshr i32 %{}, {r}", word(a, s)));
+                out.push(format!(
+                    "  %{to}.t2 = shl i32 %{}, {}",
+                    word(a, s + 1),
+                    32 - r
+                ));
+                out.push(format!("  %{to} = or i32 %{to}.t1, %{to}.t2"));
+            }
+        }
+    }
+    out
+}

@@ -140,8 +140,29 @@ pub(crate) fn value_intrinsic(name: &str, w: u32) -> Option<(usize, bool)> {
 }
 
 /// `%v = tail call [noundef] [range(iK lo, hi)] iK @llvm.OP.iK(args)`, or
-/// `@llvm.scmp.iK.iK(iK a, iK b)`.
+/// `@llvm.scmp.iK.iK(iK a, iK b)`, or
+/// `%v = tail call { i32, i1 } @llvm.{sadd,ssub}.with.overflow.i32(i32 a, i32 b)`.
 pub(crate) fn intrinsic(c: &mut Cur) -> bool {
+    if c.attempt(|c| {
+        c.def()
+            && c.w("tail call")
+            && c.p('{')
+            && c.w("i32")
+            && c.p(',')
+            && c.w("i1")
+            && c.p('}')
+            && (c.global_is("llvm.sadd.with.overflow.i32")
+                || c.global_is("llvm.ssub.with.overflow.i32"))
+            && c.p('(')
+            && c.w("i32")
+            && c.val(32)
+            && c.p(',')
+            && c.w("i32")
+            && c.val(32)
+            && c.p(')')
+    }) {
+        return true;
+    }
     if !(c.def() && c.w("tail call") && c.opt("noundef")) {
         return false;
     }
@@ -175,4 +196,18 @@ pub(crate) fn intrinsic(c: &mut Cur) -> bool {
         ok = ok && c.p(',') && c.w("i1") && (c.w("false") || (!ctlz && c.w("true")));
     }
     ok && c.p(')')
+}
+
+/// `%v = extractvalue { i32, i1 } %agg, 0|1`.
+pub(crate) fn extractvalue(c: &mut Cur) -> bool {
+    c.def()
+        && c.w("extractvalue")
+        && c.p('{')
+        && c.w("i32")
+        && c.p(',')
+        && c.w("i1")
+        && c.p('}')
+        && c.local()
+        && c.p(',')
+        && c.next(|t| matches!(t, crate::lex::Tok::Int(k) if k == "0" || k == "1"))
 }

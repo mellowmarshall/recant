@@ -130,6 +130,8 @@ pub mod bank_slow_cost;
 pub mod bank_slow_gdc;
 pub mod bank_slow_gdc_bench;
 pub mod bank_slow_gdc_deck;
+#[doc = "Live closed-loop DC acquisition on the full 152-device SymTree plant."]
+pub mod bank_slow_gdc_full;
 pub mod bank_slow_parity;
 pub mod bank_slow_parity_run;
 pub mod bank_slow_run;

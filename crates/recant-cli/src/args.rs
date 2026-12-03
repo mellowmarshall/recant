@@ -8,6 +8,7 @@ use crate::args_lint::{self, LintCmd, USAGE as LINT_USAGE};
 use crate::args_onnx::{self, OnnxCmd};
 use crate::args_test::{self, TestCmd, USAGE as TEST_USAGE};
 use crate::diff;
+use crate::doc::{self, USAGE as DOC_USAGE};
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::DEFAULT_PATH;
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
@@ -29,7 +30,7 @@ pub fn usage() -> String {
         "usage:
   recant init [DIR] [--name NAME]
   recant check FILE.rc [--json] [--prove [--explain]] [--budgets FILE] [--params PARAMS]
-{TEST_USAGE}{LINT_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
+{TEST_USAGE}{LINT_USAGE}{DOC_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
                  [--prove] [--json]
   recant laws [--json]
   recant editions [--json]
@@ -260,6 +261,8 @@ pub enum Cmd {
     Harness(HarnessCmd),
     #[doc = "Run the tests in the selected files and directories."]
     Test(TestCmd),
+    /// `doc [PATH...] ...` (`crate::doc`).
+    Doc(doc::Args),
 }
 
 /// `check FILE ...` (`crate::check_gate`).
@@ -335,7 +338,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "laws" => return listing(cmd, rest).map(|json| Some(Cmd::Laws { json })),
         "editions" => return listing(cmd, rest).map(|json| Some(Cmd::Editions { json })),
         "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" | "harness"
-        | "test" | "lint" => {}
+        | "test" | "lint" | "doc" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
     }
     let mut files = Vec::new();
@@ -349,7 +352,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             continue;
         }
         if files_only || !a.starts_with('-') || a == "-" {
-            if !matches!(cmd, "test" | "lint") && !files.is_empty() {
+            if !matches!(cmd, "test" | "lint" | "doc") && !files.is_empty() {
                 return Err(format!("a second file `{a}`"));
             }
             files.push(a.to_owned());
@@ -383,6 +386,9 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     }
     if cmd == "lint" {
         return args_lint::lint(files, &get).map(|c| Some(Cmd::Lint(c)));
+    }
+    if cmd == "doc" {
+        return doc::parse_args(files, &get).map(|c| Some(Cmd::Doc(c)));
     }
     let file = files.pop().ok_or("no input file")?;
     if let Some(out) = val("-o")

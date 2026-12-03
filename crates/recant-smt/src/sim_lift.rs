@@ -57,15 +57,17 @@
 //! against `n`: it is 0 by the entry, `n + 1` by the back edge (crate
 //! README, Slice 4).
 
-use crate::cert::{Certificate, Claim, LiftError, each_check};
-use crate::lift_split::{split, whole};
+use crate::cert::{Certificate, LiftError};
+use crate::lift_split::whole;
+
+#[path = "sim_lift_finish.rs"]
+mod finish;
 use crate::llvm_bv::{V, value, within};
 use crate::llvm_div_bound::Bounds;
 use crate::llvm_ir::Func;
 use crate::llvm_low64::Fact;
 use crate::llvm_walk::walk;
 use crate::rmir_segment;
-use crate::sim_invert::{Mirror, mirrored};
 use crate::sim_lift_bound::Bound;
 use crate::sim_lift_erase::{ERASE_CLAIM, count_facts, end_words};
 use crate::sim_lift_even::{EVEN_CLAIM, evens};
@@ -132,8 +134,21 @@ pub fn lift_under(
     // checked module (core law L3)
     l.checked()
         .map_err(|e| refused(format!("the lifted module is not well-formed: {e:?}")))?;
+    let callees = crate::llvm_scall::called(f);
+    let calls =
+        if !callees.is_empty()
+            && (l.guarded_panics || callees.iter().any(|g| crate::llvm_scall::guarded(f, g)))
+        {
+            Some(crate::rmir_scall::Sites::of(f, l).ok_or_else(|| {
+                refused("a guarded call with no structurally checked site".into())
+            })?)
+        } else {
+            None
+        };
     let halves = match (l.contract, l.erased) {
-        (Contract::Copy, false) => split(&l.module.main, &l.outputs),
+        (Contract::Copy, false) => {
+            crate::lift_split::split_sites(&l.module.main, &l.outputs, calls.as_ref())
+        }
         // a closed-form erase: one half, the whole contract at the end
         (Contract::Copy, true) => crate::sim_lift_erase::halves(f, l),
         (Contract::Consume, false) => whole(&l.module.main),
@@ -158,6 +173,9 @@ pub fn lift_under(
         Some(m) => Some(crate::sim_lift_mem::data(&mut s, f, l, m.msize).map_err(refused)?),
         None => None,
     };
+    if calls.is_some() {
+        crate::llvm_scall::declare(&mut s, f);
+    }
     let mut q = Query {
         f,
         l,
@@ -175,6 +193,7 @@ pub fn lift_under(
         runs: Vec::new(),
         claims: Vec::new(),
         div,
+        calls: calls.as_ref(),
         short,
     };
     for h in &l.headers {
@@ -217,52 +236,7 @@ pub fn lift_under(
     for j in 0..q.tops.len() {
         q.segment(&mut s, Some(j))?;
     }
-    // with a run-time store, each block pair cut after each store
-    // (`crate::lift_split::pieces`); no other query changes
-    let cut = match q.mem.as_ref().is_some_and(Data::written) {
-        true => crate::lift_split::pieces(&halves),
-        false => None,
-    };
-    if let Some(inverse) = &halves.uncompute {
-        let (forward, inverse, labels) = match &cut {
-            Some((c, u, ls)) => (c, u, ls.clone()),
-            None => (&halves.undone, inverse, halves.labels.clone()),
-        };
-        let mirror = Mirror {
-            forward,
-            inverse,
-            labels,
-            machine: q.mem.is_some(),
-        };
-        let m = mirrored(&mut s, &mirror, "m").map_err(|e| refused(e.to_string()))?;
-        q.runs.extend(m.runs);
-        q.claims.extend(m.claims);
-        q.inputs.extend(m.inputs);
-    }
-    if !f.slices.is_empty() {
-        q.pre.sort_by_key(|(n, _)| !n.contains("slice_"));
-    }
-    for (n, t) in &q.pre {
-        s.assert_named(n, t);
-    }
-    let mut lemmas = crate::rmir_div::used(&mut s, div);
-    lemmas.extend(q.bound_lemma.take());
-    let mut premises = s.clone();
-    premises.assert_named("every_segment_can_run", &and(&q.runs));
-    if let Some(mut stepped) =
-        crate::lift_store_steps::sim(f, l, name, (&premises, &s, &q.claims, &q.inputs))
-    {
-        stepped.lemmas.extend(lemmas);
-        return Ok(stepped);
-    }
-    Ok(Certificate {
-        lemmas,
-        claim: Claim::LiftSim,
-        name: name.to_string(),
-        query: each_check(&premises, &s, &q.claims),
-        inputs: q.inputs,
-        refine: None,
-    })
+    q.finish(s, &halves, name)
 }
 
 /// The block of `c` that is the top of the loop of `h`: its head is a loop
@@ -314,6 +288,7 @@ struct Query<'q> {
     claims: Vec<String>,
     /// The division chains run as their effect.
     div: Option<&'q crate::rmir_div::Chains>,
+    calls: Option<&'q crate::rmir_scall::Sites>,
     /// The bounds stated at loop tops (`crate::sim_lift_div`).
     short: Option<Bounds>,
 }
@@ -504,13 +479,12 @@ impl Query<'_> {
             (Some(d), None) => (Some(d.mem.clone()), d.begin(self.f, &env).map_err(refused)?),
             (None, _) => (None, None),
         };
-        let seg = rmir_segment::segment(
+        let seg = rmir_segment::segment_with_calls(
             s,
-            &self.l.module,
-            self.compute,
+            (&self.l.module, self.compute),
             (start, &first),
             (&words, rmem.as_ref()),
-            (&self.cuts, self.div),
+            (&self.cuts, self.div, self.calls),
         )
         .map_err(|e| refused(e.to_string()))?;
         let llvm = walk(s, self.f, &tag, (block, env, lmem), &self.heads)

@@ -191,7 +191,7 @@ pub(crate) fn is_pure_foldable(op: &Op) -> bool {
 /// Compute live `(block, inst_idx)` instructions and live-only uses via
 /// backward reachability from returns, branch conditions, phis, self-loops,
 /// `ctpop_cmp` pairs, `rmw` triples, and non-pure-foldable instructions.
-pub(crate) fn compute_liveness(f: &Function, cfg: &Cfg) -> Liveness {
+pub(crate) fn compute_liveness(f: &Function, cfg: &Cfg, guarded: bool) -> Liveness {
     let mut def_of: HashMap<&str, (usize, usize)> = HashMap::new();
     for (b, blk) in f.blocks.iter().enumerate() {
         for (i, inst) in blk.insts.iter().enumerate() {
@@ -247,6 +247,11 @@ pub(crate) fn compute_liveness(f: &Function, cfg: &Cfg) -> Liveness {
             }
         }
     }
+    if guarded {
+        for p in &f.panics {
+            mark_op(&p.cond, &def_of, &mut live, &mut work);
+        }
+    }
     while let Some((b, i)) = work.pop() {
         for o in f.blocks[b].insts[i].op.operands() {
             mark_op(o, &def_of, &mut live, &mut work);
@@ -280,6 +285,11 @@ pub(crate) fn compute_liveness(f: &Function, cfg: &Cfg) -> Liveness {
                 }
             }
             Term::Br(_) | Term::Stop => {}
+        }
+    }
+    if guarded {
+        for p in &f.panics {
+            add(&p.cond, crate::cfg::Use::Other(cfg.index[&p.block]));
         }
     }
     Liveness {

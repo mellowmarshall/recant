@@ -308,6 +308,13 @@ pub(crate) fn dropped(
         let (_, toks) = crate::llvm_tail::text(was)
             .and_then(crate::llvm_lex::tokens)
             .map_err(|e| format!("line {n}: {e}"))?;
+        if toks.first().is_some_and(|t| t.0 == "store") {
+            for name in toks.iter().filter_map(|t| t.0.strip_prefix('@')) {
+                if !crate::llvm_gate_module::panic_store_symbol(ir, name, target) {
+                    return Err(format!("line {n}: invalid panic store symbol @{name}"));
+                }
+            }
+        }
         let named: Vec<Token> = toks
             .into_iter()
             .filter(|t| t.0.starts_with("@llvm."))

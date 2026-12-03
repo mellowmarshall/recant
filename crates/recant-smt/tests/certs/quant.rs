@@ -189,3 +189,260 @@ fn multiplier_proves_and_mutations_refute() {
     let outcome = verify(&solver, &cert, "two-word shift high-limb mutant").outcome;
     assert!(matches!(outcome, Outcome::Refuted(_)), "{outcome:?}");
 }
+
+fn requantize_certificates(dbg: u8) -> [Certificate; 5] {
+    use crate::quant_ir::REQUANTIZE;
+
+    let ir = ir(dbg);
+    let source = read(ir, REQUANTIZE);
+    let lift = recant_lift::lift(ir, REQUANTIZE).expect("lift requantize");
+    let mir = lift.checked().expect("check R-MIR");
+    let pisa = recant_backend::compile(&mir).expect("compile PISA-T");
+    [
+        whole(&source, &lift, REQUANTIZE),
+        lift_struct::certificate(&source, &lift, REQUANTIZE).expect("lift-struct"),
+        sim_lift::lift(&source, &lift, REQUANTIZE).expect("lift-sim"),
+        sim_backend::backend(&mir, &pisa, REQUANTIZE).expect("backend-sim"),
+        sim_backend::backend_back(&mir, &pisa, REQUANTIZE).expect("backend-back-sim"),
+    ]
+}
+
+#[test]
+fn requantize_builds_certificates() {
+    for dbg in [0, 2] {
+        let [whole, structur, sim, _, _] = requantize_certificates(dbg);
+        assert!(whole.query.contains("(declare-fun panic.scall."));
+        for cert in [whole, structur, sim] {
+            assert!(
+                cert.lemmas
+                    .iter()
+                    .any(|l| l.name.ends_with(": panic correspondence"))
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs Z3 (scripts/smt/setup.sh): quant requantize"]
+fn requantize_proves_all_five_certificates() {
+    let solver = z3();
+    let tmp = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("quant-requantize-cert-{}", std::process::id()));
+    for dbg in [0, 2] {
+        let cache = Cache::at(&tmp.join(dbg.to_string()), &recant_smt::solver::pin());
+        let certs = requantize_certificates(dbg);
+        let mut queries = std::collections::HashSet::new();
+        fn visit<'a>(cert: &'a Certificate, queries: &mut std::collections::HashSet<&'a str>) {
+            for lemma in &cert.lemmas {
+                queries.insert(&lemma.query);
+                visit(lemma, queries);
+            }
+        }
+        for cert in &certs {
+            visit(cert, &mut queries);
+        }
+        eprintln!(
+            "requantize dbg={dbg} {} distinct lemma queries",
+            queries.len()
+        );
+        for lemma in certs[2]
+            .lemmas
+            .iter()
+            .filter(|l| l.name.ends_with(": panic correspondence"))
+        {
+            let prefix = lemma.query.split_once("(check-sat)\n").unwrap().0;
+            let taken = prefix
+                .lines()
+                .find_map(|line| {
+                    let word = line
+                        .strip_prefix("(define-fun panic_taken")?
+                        .split_whitespace()
+                        .next()?;
+                    Some(format!("panic_taken{word}"))
+                })
+                .expect("panic predicate");
+            for polarity in [taken.clone(), format!("(not {taken})")] {
+                let query = format!("{prefix}(assert {polarity})\n(check-sat)\n");
+                let (answer, _, _) = cache.answers(&solver, &query, ATTEMPT_RLIMIT).unwrap();
+                assert_eq!(answer, ["sat"], "dbg={dbg} {}: {polarity}", lemma.name);
+            }
+        }
+        for cert in certs {
+            let start = std::time::Instant::now();
+            let verdict = if cert.claim == Claim::LiftSim {
+                cert_split::prove_in(&solver, &cache, &cert, ATTEMPT_RLIMIT)
+            } else {
+                recant_smt::cert::prove_in(&solver, &cache, &cert, ATTEMPT_RLIMIT)
+            }
+            .unwrap_or_else(|e| panic!("dbg={dbg} {:?}: {e}", cert.claim));
+            eprintln!(
+                "requantize dbg={dbg} {:?}: {:?}, rlimit={}, {:.3}s wall",
+                cert.claim,
+                verdict.outcome,
+                verdict.rlimit,
+                start.elapsed().as_secs_f64()
+            );
+            assert_eq!(
+                verdict.outcome,
+                Outcome::Proved,
+                "dbg={dbg} {:?}",
+                cert.claim
+            );
+        }
+    }
+}
+
+#[test]
+fn requantize_checker_refuses_real_ir_near_misses() {
+    use crate::quant_ir::{REQUANTIZE, requantize_near_misses};
+    for dbg in [0, 2] {
+        for (label, bad) in requantize_near_misses(dbg) {
+            let sym = symbol(&bad, REQUANTIZE);
+            llvm_two64::read(&bad, &sym).expect_err(label);
+            llvm_ir::read(&bad, &sym).expect_err(label);
+        }
+    }
+}
+
+#[test]
+fn requantize_checker_reads_nsw_truncation_and_smax_range() {
+    use crate::quant_ir::{REQUANTIZE, requantize_edit};
+    for dbg in [0, 2] {
+        let with_nsw = requantize_edit(dbg, "trunc i64 %max.self.i", "trunc nsw i64 %max.self.i");
+        let source = read(&with_nsw, REQUANTIZE);
+        assert!(source.groups.iter().any(|g| matches!(&g.wide.kind,
+            Kind::Cast { op, from: 64, flags, .. } if op == "trunc" && flags.iter().any(|flag| flag == "nsw")
+        )));
+        let with_max = ir(dbg).replace("@llvm.smin.i64", "@llvm.smax.i64");
+        let source = read(&with_max, REQUANTIZE);
+        assert!(source.groups.iter().any(|g| matches!(&g.wide.kind,
+            Kind::Intrinsic(op, args) if op == "smax" && args.iter().all(|(_, range)| range.is_some())
+        )));
+    }
+}
+
+#[test]
+#[ignore = "needs Z3 (scripts/smt/setup.sh): quant requantize mutants"]
+fn requantize_refutes_mutants() {
+    use crate::quant_ir::REQUANTIZE;
+    use recant_smt::cert::prove_in;
+
+    let solver = z3();
+    let tmp = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("quant-requantize-mutants-{}", std::process::id()));
+    for dbg in [0, 2] {
+        let cache = Cache::at(&tmp.join(dbg.to_string()), &recant_smt::solver::pin());
+        let source = read(ir(dbg), REQUANTIZE);
+        let mut sext = source
+            .groups
+            .iter()
+            .find(|g| {
+                matches!(&g.wide.kind,
+                    Kind::Cast { op, from: 8, a: llvm_ir::Arg::Local(n), .. }
+                        if op == "sext" && n == "output_zero_point"
+                )
+            })
+            .expect("signed zero point extension")
+            .clone();
+        let Kind::Cast { op, .. } = &mut sext.words[0].kind else {
+            panic!("the low word starts with an extension");
+        };
+        assert_eq!(op, "sext");
+        *op = "zext".into();
+        let sext = recant_smt::lift_two64::lemma(&sext).expect("signed extension lemma");
+
+        let mut clamp = source
+            .groups
+            .iter()
+            .find(|g| {
+                matches!(&g.wide.kind,
+                    Kind::Intrinsic(op, _) if op == "smin"
+                )
+            })
+            .expect("signed upper clamp")
+            .clone();
+        let Kind::Intrinsic(op, _) = &mut clamp.wide.kind else {
+            unreachable!();
+        };
+        *op = "smax".into();
+        let clamp = recant_smt::lift_two64::lemma(&clamp).expect("upper clamp lemma");
+
+        let [_, _, sim, _, _] = requantize_certificates(dbg);
+        let mut panic = sim
+            .lemmas
+            .iter()
+            .find(|lemma| {
+                lemma.name.ends_with(": panic correspondence")
+                    && lemma.name.contains("10requantize")
+            })
+            .expect("caller panic correspondence lemma")
+            .clone();
+
+        let needle = "(not (panic.scall.";
+        let mut rm_guards = 0;
+        panic.query = panic
+            .query
+            .lines()
+            .map(|line| {
+                if let Some(at) = line.find(needle) {
+                    let from = at + "(not ".len();
+                    let mut depth = 0;
+                    let end = line[from..]
+                        .char_indices()
+                        .find_map(|(i, ch)| {
+                            match ch {
+                                '(' => depth += 1,
+                                ')' => depth -= 1,
+                                _ => {}
+                            }
+                            (depth == 0).then_some(from + i + 1)
+                        })
+                        .expect("end of panic arguments");
+                    rm_guards += 1;
+                    format!("{}false{}", &line[..from], &line[end..])
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        assert!(rm_guards > 0, "mutate the R-MIR callee panic guard");
+
+        for (label, cert) in [
+            ("sext to zext", sext),
+            ("smin to smax", clamp),
+            ("lost callee panic guard", panic),
+        ] {
+            let start = std::time::Instant::now();
+            let v = prove_in(&solver, &cache, &cert, ATTEMPT_RLIMIT)
+                .unwrap_or_else(|e| panic!("dbg={dbg} {label}: {e}"));
+            eprintln!(
+                "requantize dbg={dbg} {label}: {:?}, {:.3}s wall",
+                v.outcome,
+                start.elapsed().as_secs_f64()
+            );
+            assert!(
+                matches!(v.outcome, Outcome::Refuted(_)),
+                "{label}: {:?}",
+                v.outcome
+            );
+        }
+    }
+}
+
+#[test]
+fn requantize_checker_validates_panic_store_definition() {
+    use crate::quant_ir::{REQUANTIZE, panic_store_constants};
+    for dbg in [0, 2] {
+        let [valid, invalid] = panic_store_constants(dbg);
+        read(&valid, REQUANTIZE);
+        let sym = symbol(&invalid, REQUANTIZE);
+        let error = llvm_two64::read(&invalid, &sym).expect_err("mutable panic data");
+        assert!(
+            error.contains("invalid panic store symbol @panic_data"),
+            "{error}"
+        );
+        llvm_ir::read(&invalid, &sym).expect_err("mutable panic data");
+    }
+}

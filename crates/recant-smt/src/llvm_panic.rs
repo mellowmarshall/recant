@@ -20,6 +20,8 @@
 use crate::llvm_ir::{Arg, Blk, Ins, Kind, Term};
 use recant_lift::Lifted;
 use recant_lift::llvm::Operand;
+use recant_lift::{ops, walk};
+use recant_syntax::ast::{Stmt, StmtKind, UpdateOp};
 
 /// The functions `ir` declares `noreturn`: in the attributes after the
 /// `declare` line's parameter list, or in an attribute group named there.
@@ -160,5 +162,44 @@ pub(crate) fn stated(
         false => Err(format!(
             "the guarded panic at the end of %{label} (@{callee}) is not stated by the lifter"
         )),
+    }
+}
+
+impl crate::lift_struct_path::St<'_> {
+    pub(crate) fn panic_assertion(
+        &self,
+        p: &mut crate::lift_struct_path::Path,
+        cond: &Arg,
+        on: bool,
+        stmts: &[Stmt],
+        at: &mut usize,
+    ) -> Result<(), String> {
+        let local = match cond {
+            Arg::Local(n) => Some(n.as_str()),
+            _ => None,
+        };
+        let (want, guard) = self.cond(p, cond, local, stmts, at)?;
+        let StmtKind::If { c, t, f, d } = &guard.kind else {
+            return Err("no reversible panic assertion".into());
+        };
+        let [arm] = t.as_slice() else {
+            return Err("a panic assertion with no single then update".into());
+        };
+        let StmtKind::Update { x, .. } = &arm.kind else {
+            return Err("a panic assertion with no then update".into());
+        };
+        let v = &x.text;
+        let one = || ops::lit(1);
+        let op = if on { UpdateOp::Add } else { UpdateOp::Sub };
+        if *c != want
+            || *d != ops::lit(u32::from(!on))
+            || !self.fresh_ancilla(p, v)
+            || *t != [walk::update(UpdateOp::Add, v, one())]
+            || *f != [walk::update(UpdateOp::Sub, v, one())]
+            || *self.next(stmts, at, "the panic assertion cleanup")? != walk::update(op, v, one())
+        {
+            return Err("a panic assertion that does not match the guarded branch".into());
+        }
+        Ok(())
     }
 }

@@ -54,6 +54,9 @@ impl St<'_> {
         }
         if let Kind::NoPanic { c, on, callee } = &i.kind {
             crate::llvm_panic::stated(self.l, &self.f.blocks[b].label, (c, *on), callee)?;
+            if self.l.guarded_panics {
+                self.panic_assertion(p, c, *on, stmts, at)?;
+            }
             return Ok(1);
         }
         if let Some(cc) = ctpop_pair(self.f, b, k) {

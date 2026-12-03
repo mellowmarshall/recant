@@ -233,7 +233,38 @@ pub(crate) fn procs(f: &Func, l: &Lifted, table: &[Func]) -> Result<Procs, Strin
             .ok_or("no reading")?;
         let found = crate::lift_struct::check_in(cf, &c.lifted, table)
             .map_err(|e| format!("the callee `@{}`: {e}", c.symbol))?;
-        lemmas.extend(found.lemmas.into_iter().map(|c| (c.query.clone(), c)));
+        let dependencies = flat(cf, table)?;
+        let direct_panic = crate::llvm_scall::direct_panic(cf);
+        if direct_panic
+            || dependencies
+                .iter()
+                .any(|f| crate::llvm_scall::direct_panic(f))
+        {
+            if direct_panic && !c.lifted.guarded_panics {
+                return Err(format!("the callee @{} has no panic assertions", c.symbol));
+            }
+            let mut source = cf.clone();
+            source.callees = dependencies.into_iter().cloned().collect();
+            let sites = if source.callees.is_empty() {
+                None
+            } else {
+                let found = found.clone();
+                Some(
+                    crate::rmir_scall::Sites::from_found(&source, &c.lifted, found)
+                        .ok_or("the guarded callee has no checked call sites")?,
+                )
+            };
+            let proof = crate::sim_lift_panic::certificate(&source, &c.lifted, sites.as_ref())?;
+            lemmas.insert(proof.query.clone(), proof);
+            let result = crate::lift_struct::certificate_from(
+                found,
+                &format!("{}: scalar result", c.symbol),
+                &format!("; guarded scalar callee @{}\n", c.symbol),
+            );
+            lemmas.insert(result.query.clone(), result);
+        } else {
+            lemmas.extend(found.lemmas.into_iter().map(|c| (c.query.clone(), c)));
+        }
         let renamed = renaming(&c.lifted, &p)?;
         theirs.extend(renamed.iter().map(|(_, to)| to.clone()));
         let map: HashMap<String, String> = renamed.into_iter().collect();

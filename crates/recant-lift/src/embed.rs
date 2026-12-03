@@ -24,11 +24,14 @@ use crate::walk::{RetVal, Role, Walk, ident, update};
 use crate::{bound, parse};
 use recant_mir::ir::Module;
 use recant_mir::lower::lower;
-use recant_mir::wf::{self, Checked, WfError};
+use recant_mir::wf;
 use recant_syntax::ast::{Name, Procedure, Program, Stmt, StmtKind, UpdateOp};
 use recant_syntax::check::MAIN;
 use recant_syntax::span::Span;
 use std::collections::BTreeMap;
+
+#[path = "embed_store.rs"]
+mod store;
 
 /// The fuel a lifted program needs: one unit for `main` and one for the
 /// loops it holds (they do not nest: a loop inside a loop is unrolled
@@ -105,11 +108,10 @@ pub struct Lifted {
     /// The variable of each LLVM value the program holds (its ancilla),
     /// by LLVM value.
     pub values: BTreeMap<String, String>,
-    /// The guarded panics of the function (`crate::panic`): each a
-    /// precondition of the lift, stated by name, never hidden. The program
-    /// has no panic path; on an input that would take one it computes as
-    /// if the guard were false.
+    /// The guarded panics of the function (`crate::panic`).
     pub panics: Vec<crate::panic::Panic>,
+    /// Whether the local panic paths stop with an assertion.
+    pub guarded_panics: bool,
     /// The read-only slice parameters given an external capacity
     /// (`crate::slice`): each a precondition `len <= capacity` of the lift,
     /// stated by name, never hidden.
@@ -124,50 +126,6 @@ pub struct Lifted {
     /// its own callees (#1026, `crate::scall`): their procedures come
     /// before `main`, their variables after its own.
     pub callees: Vec<crate::scall::Callee>,
-}
-
-impl Lifted {
-    /// The store index of the output of a one-word program under the copy
-    /// contract (the variable after the inputs). It panics on any other
-    /// program: a consuming program's results are in input variables and
-    /// a program of several words has several outputs ([`Lifted::outputs`]
-    /// names them all).
-    pub fn out(&self) -> usize {
-        assert!(
-            self.contract == Contract::Copy && self.outputs.len() == 1,
-            "Lifted::out: a one-word copy program only (contract {:?}, {} outputs)",
-            self.contract,
-            self.outputs.len()
-        );
-        self.outputs[0]
-    }
-
-    /// The start store: the inputs (each cut to its width), then zeros.
-    pub fn store(&self, args: &[u32]) -> Vec<u32> {
-        let mut s: Vec<u32> = args
-            .iter()
-            .zip(&self.inputs)
-            .map(|(a, w)| a & crate::ops::mask(*w))
-            .collect();
-        s.resize(self.module.vars.len(), 0);
-        s
-    }
-
-    /// The lifter's entry contract: per variable, the bits that
-    /// [`Lifted::store`] makes 0 for every input (each input's bits at and
-    /// above its width, all of every other variable), as
-    /// `recant_opt::pipeline::optimize_under` reads it. It is the
-    /// complement of the start store from all-ones inputs.
-    pub fn contract(&self) -> Vec<u32> {
-        let ones = vec![u32::MAX; self.inputs.len()];
-        self.store(&ones).iter().map(|w| !w).collect()
-    }
-
-    /// The checked R-MIR module, for `recant_mir::interp::run` (`lift`
-    /// already checked it once).
-    pub fn checked(&self) -> Result<Checked<'_>, Vec<WfError>> {
-        wf::check(&self.module)
-    }
 }
 
 /// The most instructions (phis and terminators counted) an unrolled
@@ -260,6 +218,14 @@ fn lift_in(
     let f = parse::function_with_gated(gated, name, slices)?;
     let lift = |c: &str, s: &[String]| lift_in(gated, (c, &[]), Contract::Copy, s);
     let callees = crate::scall_module::callees(&f, stack, &lift)?;
+    let guarded = !f.panics.is_empty()
+        && (!stack.is_empty() || callees.iter().any(|c| !c.lifted.panics.is_empty()));
+    if guarded && !unroll::loops(&f)?.is_empty() {
+        return Err(Error::Unstructured {
+            func: f.name.clone(),
+            msg: "a scalar panic assertion in a function with a loop".into(),
+        });
+    }
     let pos = Positions::of(gated.ir());
     let mut plan = Vec::new();
     // the loops of more than one block, the outermost first: unrolling a
@@ -293,7 +259,13 @@ fn lift_in(
         let insts = sized(&g, &f.name)?;
         recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
         let walk = |preserve: bool, down: Option<(String, String)>| {
-            build((&pos, &callees), &g, plan.clone(), most, (preserve, down))
+            build(
+                (&pos, &callees),
+                &g,
+                plan.clone(),
+                most,
+                (preserve, down, guarded),
+            )
         };
         let (e, at) = match walk(false, None) {
             // (erased here when the first walk changed no input:
@@ -402,7 +374,7 @@ fn build(
     f: &Function,
     unrolled: Vec<Unrolled>,
     most: Contract,
-    (preserve, down): (bool, Option<(String, String)>),
+    (preserve, down, guarded): (bool, Option<(String, String)>, bool),
 ) -> Result<(Lifted, bool), (Error, Option<usize>)> {
     let cfg = Cfg::new(f).map_err(|e| (e, None))?;
     let inputs: Vec<String> = f
@@ -411,7 +383,7 @@ fn build(
         .enumerate()
         .map(|(i, (p, _))| format!("in{i}_{}", ident(p)))
         .collect();
-    let mut w = Walk::new(f, cfg, &inputs);
+    let mut w = Walk::new(f, cfg, &inputs, guarded);
     w.copies = crate::scall_module::copies(callees);
     w.at = pos;
     w.preserve_inputs = preserve;
@@ -590,6 +562,7 @@ fn build(
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
         panics: f.panics.clone(),
+        guarded_panics: guarded,
         slices: f.slices.clone(),
         stats,
         memory: None,

@@ -8,7 +8,7 @@
 //! alone. A call of the function itself, or of a function on the chain of
 //! calls being lifted, is refused by name (`a recursive call of `@f``).
 //! A callee must lift alone under the copy contract, touch no array, have
-//! no guarded panic and no slice capacity, and return one word. The
+//! no slice capacity, and return one word. The
 //! caller may touch arrays (#1031): its wrap (`crate::wrap`) keeps the
 //! procedures, which touch none, before `main`.
 //!
@@ -75,8 +75,6 @@ pub(crate) fn callees(
         let l = lift(&sym, &inner)?;
         let why = if l.memory.is_some() {
             Some("touches an array")
-        } else if !l.panics.is_empty() {
-            Some("has a guarded panic")
         } else if !l.slices.is_empty() {
             Some("reads a slice")
         } else if l.outputs.len() != 1 {

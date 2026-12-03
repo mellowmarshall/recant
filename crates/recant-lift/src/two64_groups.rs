@@ -239,10 +239,10 @@ pub(crate) fn zext(v: &str, a: Operand, w: u32) -> Option<Vec<Inst>> {
     g.done()
 }
 
-/// `sext i16 a to i64`: `lo = sext i16 a to i32`, `hi = 0 - (lo >> 31)`.
-pub(crate) fn sext16(v: &str, a: Operand) -> Option<Vec<Inst>> {
+/// `sext iW a to i64`: `lo = sext iW a to i32`, `hi = 0 - (lo >> 31)`.
+pub(crate) fn sext_narrow(v: &str, a: Operand, width: u32) -> Option<Vec<Inst>> {
     let mut g = G::new(v);
-    g.push("lo", 32, 16, Op::Sext(a));
+    g.push("lo", 32, width, Op::Sext(a));
     g.bin("t1", Bin::Lshr, g.l("lo"), Operand::Const(31));
     g.bin("hi", Bin::Sub, Operand::Const(0), g.l("t1"));
     g.done()

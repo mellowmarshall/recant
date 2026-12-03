@@ -44,7 +44,7 @@ use std::collections::BTreeSet;
 
 /// What the refusals of the form say it is (shared by `recant-smt`'s independent
 /// `llvm_two64` reader as the single authoritative diagnostic text).
-pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `zext nneg i32` used as a `shl` count, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `or`, `shl` by 1 to 31 or by a `zext nneg i32` count, `lshr` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
+pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `zext nneg i32` used as a `shl` count, `sext i8`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `or`, `shl` by 1 to 31 or by a `zext nneg i32` count, `lshr` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.
@@ -271,7 +271,10 @@ impl Reader {
                         word.done()
                     }
                     ("zext", _, "i64") => return Err(refuse(op)),
-                    ("sext", Some("i16"), "i64") => g::sext16(name, narrow(from, 16)?),
+                    ("sext", Some(t @ ("i8" | "i16")), "i64") => {
+                        let w = self.ty(line, Some(t))?;
+                        g::sext_narrow(name, narrow(from, w)?, w)
+                    }
                     ("sext", Some("i32"), "i64") => g::sext(name, narrow(from, 32)?),
                     ("sext", _, "i64") => return Err(refuse(op)),
                     ("trunc", Some("i64"), to) => {

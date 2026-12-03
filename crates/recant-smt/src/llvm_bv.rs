@@ -311,3 +311,18 @@ fn cast(
         _ => Err(format!("cast `{op}` from i{from} to i{to}")),
     }
 }
+
+pub(crate) fn call_panic(
+    env: &HashMap<String, V>,
+    f: &str,
+    args: &[(u32, Arg)],
+) -> Result<(String, String), String> {
+    let values = args
+        .iter()
+        .map(|(w, a)| operand(env, a, *w))
+        .collect::<Result<Vec<_>, _>>()?;
+    let bits = values.iter().map(|v| v.bits.as_str()).collect::<Vec<_>>();
+    let panic = app(&crate::llvm_scall::panic_uf(f), &bits);
+    let poison = values.into_iter().map(|v| v.poison).collect::<Vec<_>>();
+    Ok((panic, or(&poison)))
+}

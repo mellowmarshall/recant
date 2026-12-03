@@ -16,7 +16,7 @@ pub(crate) fn verify_panic_block(
     block: &RawBlock,
     entry_allocas: &[Alloca],
     panic_allocas: &HashMap<String, usize>,
-    non_panic_defs: &HashSet<String>,
+    outside: (&HashSet<String>, &HashSet<String>),
     noreturn: &[String],
     target: Target,
 ) -> Option<(usize, usize, String, HashSet<usize>)> {
@@ -61,7 +61,7 @@ pub(crate) fn verify_panic_block(
             t,
             entry_allocas,
             panic_allocas,
-            non_panic_defs,
+            outside,
             &mut ptrs,
             &mut ints,
             &mut touched,
@@ -74,7 +74,7 @@ pub(crate) fn verify_panic_block(
         cleaned[call_line],
         &ptrs,
         &ints,
-        non_panic_defs,
+        outside.0,
         noreturn,
         &mut touched,
         target,
@@ -91,7 +91,7 @@ fn verify_setup_line(
     cleaned: &str,
     entry_allocas: &[Alloca],
     panic_allocas: &HashMap<String, usize>,
-    non_panic_defs: &HashSet<String>,
+    (non_panic_defs, entry_sexts): (&HashSet<String>, &HashSet<String>),
     ptrs: &mut HashMap<String, (usize, u64)>,
     ints: &mut HashMap<String, u32>,
     touched: &mut HashSet<usize>,
@@ -205,8 +205,11 @@ fn verify_setup_line(
             };
             let &(src_idx, _) = ptrs.get(v)?;
             touched.insert(src_idx);
-        } else if !c.global() {
-            return None;
+        } else {
+            let sym = c.global_name()?;
+            if !sym.starts_with("_RNvX") || !sym.ends_with("5Debug3fmt") {
+                return None;
+            }
         }
         u64::from(target.index_bits() / 8)
     } else {
@@ -226,7 +229,8 @@ fn verify_setup_line(
             // valid constant `ptrtoint (ptr @g to <index_ty>)`
         } else if c.val(w) {
             if let Tok::Local(v) = &toks[val_i] {
-                let ok = ints.get(v) == Some(&w) || non_panic_defs.contains(v);
+                let outside = if w == 64 { entry_sexts } else { non_panic_defs };
+                let ok = ints.get(v) == Some(&w) || outside.contains(v);
                 if !ok {
                     return None;
                 }

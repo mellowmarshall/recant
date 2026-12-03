@@ -10,9 +10,9 @@
 //!   marks every other function `dso_local`);
 //! - RESULT is `void`, `{ i32, i32 }`, or [`noundef`] [`range(iK lo, hi)`]
 //!   `iK` with `K` 8, 16 or 32 (the range's type the result's);
-//! - P is an integer parameter `iK` [`noundef`] [`zeroext`, `K` = 1; on
-//!   RV32IM `zeroext` or `signext`, `K` = 8 or 16 too (its calling
-//!   convention extends a narrow argument)] [`range(iK lo, hi)`] `%v`, `K`
+//! - P is an integer parameter `iK` [`noundef`] [`zeroext` for `i1`,
+//!   `signext` for `i8` and `i16`, or `zeroext` for those widths on
+//!   RV32IM] [`range(iK lo, hi)`] `%v`, `K`
 //!   1, 8, 16, 32 or 64, or `i128 noundef %v` (#1011,
 //!   `crate::gate_wide128::param`), or a pointer
 //!   parameter `ptr`, then the attributes of [`PTR_ATTRIBUTES`] in that
@@ -81,7 +81,8 @@ fn param(c: &mut Cur) -> bool {
     c.opt("noundef");
     if w == 1 {
         c.opt("zeroext");
-    } else if c.target == Target::Riscv32 && w < 32 && !c.attempt(|c| c.w("zeroext")) {
+    } else if matches!(w, 8 | 16) && !(c.target == Target::Riscv32 && c.attempt(|c| c.w("zeroext")))
+    {
         c.opt("signext");
     }
     // a malformed `range` stays, and `%v` is then not next

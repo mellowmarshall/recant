@@ -6,9 +6,9 @@
 //! [`!dbg !N`] [`!guid !N`] `{`. LINKAGE: [`internal fastcc`] on x86-64;
 //! `internal fastcc` or `dso_local` on RV32IM (#511). RESULT: `void`, `{ i32, i32 }`, or [`noundef`]
 //! [`range(iK lo, hi)`] `iK`, `K` 8, 16 or 32, the range's type the
-//! result's. P: `iK` [`noundef`] [`zeroext`, `i1`; `zeroext` or
-//! `signext`, `i8` and `i16` on RV32IM] [`range(iK lo,
-//! hi)`] `%v` (`K` 1 to 64), or `i128 noundef %v` (#1011,
+//! result's. P: `iK` [`noundef`] [`zeroext` for `i1`, `signext` for
+//! `i8` and `i16`, or `zeroext` for those widths on RV32IM]
+//! [`range(iK lo, hi)`] `%v` (`K` 1 to 64), or `i128 noundef %v` (#1011,
 //! `crate::llvm_gate_wide128::param`), or `ptr`, then each attribute of
 //! [`POINTER`] at most once in that order (`readonly` and `writeonly` not
 //! both), then `%v`.
@@ -68,6 +68,7 @@ fn param<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
     let t = match (w, target) {
         (1, _) => opt(t, "zeroext"),
         (8 | 16, Target::Riscv32) => lit(t, "zeroext").or_else(|| lit(t, "signext")).unwrap_or(t),
+        (8 | 16, _) => opt(t, "signext"),
         _ => t,
     };
     let t = match range(t) {

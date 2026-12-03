@@ -196,15 +196,15 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             lifter: "a line of no allowed shape",
             checker: Some("a line of no allowed shape"),
         },
-        // 3. `sext i8 to i64` (unsupported narrow width).
+        // 3. `sext i1 to i64` (unsupported narrow width).
         NearMiss {
-            what: "sext i8 to i64",
+            what: "sext i1 to i64",
             path: PID_PATH,
             ir: edit_func(
                 ir,
                 "3pid9round_sat",
                 "  %_0.i.i = sext i16 %lo to i64",
-                "  %lo8 = trunc i16 %lo to i8\n  %_0.i.i = sext i8 %lo8 to i64",
+                "  %lo1 = trunc i16 %lo to i1\n  %_0.i.i = sext i1 %lo1 to i64",
             ),
             lifter: "64-bit `sext` `%_0.i.i` outside the two-word form",
             checker: Some("64-bit instruction `%_0.i.i` outside the two-word form"),

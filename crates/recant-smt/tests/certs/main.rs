@@ -126,6 +126,7 @@ mod rewrite;
 mod rules;
 #[path = "aes_call.rs"]
 mod scall_aes_call;
+mod scall_domain;
 mod sched;
 mod segments;
 mod select_cswap;

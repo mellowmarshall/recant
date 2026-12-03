@@ -48,7 +48,7 @@ use crate::machine::{Code, Event};
 use crate::rmir::{Enc, EncodeError};
 use crate::rmir_div::var_level;
 use crate::rmir_state::Side;
-use crate::smtlib::{Sort, and, app, eq, extract, lit, not, zext};
+use crate::smtlib::{Sort, and, app, eq, extract, ite, lit, not, zext};
 use recant_lift::Lifted;
 use recant_mir::ir::{Dir, Instr, Value};
 use recant_syntax::ast::{Name, Procedure, Program, UpdateOp};
@@ -69,12 +69,14 @@ struct Lowered {
     clean: Vec<usize>,
     /// The callee's function and its result's width.
     f: (String, u32),
+    panic: Option<String>,
 }
 
 /// The checked sites of a lift, and the check's lemmas.
 #[derive(Clone, Debug)]
 pub struct Sites {
     list: Vec<Lowered>,
+    check_domain: bool,
     /// The structural check's lemmas, callees' included.
     pub lemmas: Vec<Certificate>,
 }
@@ -87,6 +89,19 @@ impl Sites {
             return None;
         }
         let found = crate::lift_struct::check(f, l).ok()?;
+        Self::from_found(f, l, found)
+    }
+
+    pub(crate) fn with_domain_checks(mut self) -> Self {
+        self.check_domain = true;
+        self
+    }
+
+    pub(crate) fn from_found(
+        f: &Func,
+        l: &Lifted,
+        found: crate::lift_struct::Found,
+    ) -> Option<Self> {
         let var = |x: &str| l.program.vars.iter().position(|v| v.text == x);
         let mut list = Vec::new();
         for (sym, t, site) in &found.calls {
@@ -125,6 +140,8 @@ impl Sites {
                     ins: ins.clone(),
                     clean: clean.clone(),
                     f: (crate::llvm_scall::uf(sym), *callee.rets.first()?),
+                    panic: crate::llvm_scall::guarded(f, sym)
+                        .then(|| crate::llvm_scall::panic_uf(sym)),
                 };
                 if !list
                     .iter()
@@ -136,6 +153,7 @@ impl Sites {
         }
         Some(Sites {
             list,
+            check_domain: false,
             lemmas: found.lemmas,
         })
     }
@@ -171,6 +189,7 @@ fn lowered(p: &Program, t: &str, (op, e): (UpdateOp, recant_syntax::ast::Expr)) 
 /// starts one, and the instructions it takes.
 pub(crate) struct Block {
     at: HashMap<usize, Lowered>,
+    check_domain: bool,
 }
 
 impl Block {
@@ -179,7 +198,10 @@ impl Block {
     pub(crate) fn new(sites: Option<&Sites>, slots: &[Value], body: &[Instr]) -> Self {
         let mut at = HashMap::new();
         let Some(sites) = sites else {
-            return Block { at };
+            return Block {
+                at,
+                check_domain: false,
+            };
         };
         let mut s = slots.to_vec();
         let mut levels = Vec::new();
@@ -208,7 +230,10 @@ impl Block {
                 at.insert(j, x.clone());
             }
         }
-        Block { at }
+        Block {
+            at,
+            check_domain: sites.check_domain,
+        }
     }
 
     /// Does a site start at instruction `j`?
@@ -258,6 +283,13 @@ impl Block {
             xs.push(extract(w - 1, 0, &words[k]));
         }
         let xs: Vec<&str> = xs.iter().map(String::as_str).collect();
+        let code = match self.check_domain {
+            true => ite(&and(&g), &Code::Assert.lit(), &lit(3, 0)),
+            false => Code::Assert.lit(),
+        };
+        if let Some(panic) = &x.panic {
+            g.push(not(&app(panic, &xs)));
+        }
         let (uf, rw) = &x.f;
         let r = zext(32 - rw, &app(uf, &xs));
         let (t, op) = x.t;
@@ -286,6 +318,6 @@ impl Block {
             );
         }
         side.put(results, &parks);
-        Ok((not(&and(&g)), Code::Assert.lit()))
+        Ok((not(&and(&g)), code))
     }
 }

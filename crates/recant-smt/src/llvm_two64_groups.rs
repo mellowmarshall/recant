@@ -383,9 +383,12 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
             g.put("hi", 32, Kind::Freeze(Arg::Int(0)));
         }
         Kind::Cast {
-            op, from: 16, a, ..
+            op,
+            from: from @ (8 | 16),
+            a,
+            ..
         } if op == "sext" && i.width == 64 => {
-            g.cast("lo", "sext", 32, 16, a.clone());
+            g.cast("lo", "sext", 32, *from, a.clone());
             g.bin("t1", "lshr", g.at("lo"), Arg::Int(31));
             g.bin("hi", "sub", Arg::Int(0), g.at("t1"));
         }

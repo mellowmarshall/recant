@@ -119,6 +119,14 @@ pub fn whole(main: &Proc) -> Result<Halves, String> {
 /// changed once, by its copy; the copies are one run of instructions of
 /// one block).
 pub fn split(main: &Proc, outputs: &[usize]) -> Result<Halves, String> {
+    split_sites(main, outputs, None)
+}
+
+pub(crate) fn split_sites(
+    main: &Proc,
+    outputs: &[usize],
+    sites: Option<&crate::rmir_scall::Sites>,
+) -> Result<Halves, String> {
     in_place(main)?;
     let mut copies = Vec::new();
     for (k, b) in main.blocks.iter().enumerate() {
@@ -129,6 +137,7 @@ pub fn split(main: &Proc, outputs: &[usize]) -> Result<Halves, String> {
                 outputs.iter().filter_map(move |o| now.get(*o).copied())
             })
             .collect();
+        let calls = crate::rmir_scall::Block::new(sites, b.head.values(), &b.body);
         for (i, ins) in b.body.iter().enumerate() {
             let copy = match ins {
                 Instr::Update { src, e, .. } => Some((src, e)),
@@ -163,7 +172,8 @@ pub fn split(main: &Proc, outputs: &[usize]) -> Result<Halves, String> {
                 // output's word: only an exchange from an output, refused
                 // here, could put one there)
                 Instr::Mem { src, addr, .. } => outs.contains(src) || reads(addr, &outs),
-                Instr::Call { .. } | Instr::Flag { .. } => true,
+                Instr::Call { .. } => !calls.taken(i),
+                Instr::Flag { .. } => true,
             };
             if touches {
                 return Err(format!(

@@ -335,12 +335,18 @@ fn mentions(body: &[Stmt], x: &str, reads: &dyn Fn(&Expr) -> bool) -> bool {
 /// its rule lemmas is.
 pub fn certificate(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, String> {
     let found = check(f, l).map_err(|e| format!("{name}: {e}"))?;
-    Ok(Certificate {
+    Ok(certificate_from(found, name, ""))
+}
+
+pub(crate) fn certificate_from(found: Found, name: &str, prefix: &str) -> Certificate {
+    Certificate {
         claim: Claim::LiftStruct,
         name: name.to_string(),
-        query: "; recant-smt structural lift certificate: proved when its rule lemmas are\n(check-sat)\n(reset)\n(assert false)\n(check-sat)\n".into(),
+        query: format!(
+            "{prefix}; recant-smt structural lift certificate: proved when its rule lemmas are\n(check-sat)\n(reset)\n(assert false)\n(check-sat)\n"
+        ),
         inputs: Vec::new(),
         lemmas: found.lemmas,
         refine: None,
-    })
+    }
 }

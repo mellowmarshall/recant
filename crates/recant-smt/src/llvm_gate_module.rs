@@ -157,6 +157,41 @@ fn each(
 /// The module lines that the gated function lines `read` of a module of
 /// `target` depend on, each a production (module doc); else the first
 /// that is not, and why.
+pub(crate) fn panic_store_symbol(ir: &str, name: &str, target: Target) -> bool {
+    let data = format!("@{name} = ");
+    let mut definitions = ir.lines().filter(|line| line.starts_with(&data));
+    if let Some(raw) = definitions.next() {
+        if definitions.next().is_some() || name.ends_with("5Debug3fmt") {
+            return false;
+        }
+        return matches!(
+            crate::llvm_tail::text(raw).and_then(|t| matched(t, &MODULE, target)),
+            Ok(("global" | "panic_location" | "panic_vtable", _))
+        );
+    }
+    if !name.starts_with("_RNvX") {
+        return false;
+    }
+    let declaration = name.ends_with("7Display3fmt");
+    let head = if declaration {
+        format!("declare dso_local noundef zeroext i1 @{name}(")
+    } else if name.ends_with("5Debug3fmt") {
+        format!("define internal noundef zeroext i1 @{name}(")
+    } else {
+        return false;
+    };
+    let open = head.len() - 1;
+    ir.lines()
+        .filter(|line| line.starts_with(&head) && (declaration || line.ends_with(" {")))
+        .filter_map(|line| crate::llvm_ir::parens(line, open).ok())
+        .filter(|args| {
+            matches!(crate::llvm_ir::split_top(args).as_slice(),
+            [a, b] if a.starts_with("ptr ") && b.starts_with("ptr "))
+        })
+        .count()
+        == 1
+}
+
 pub(crate) fn check(
     ir: &str,
     first: usize,

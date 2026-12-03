@@ -25,6 +25,7 @@ pub mod apps_battery_report;
 pub mod args;
 pub mod args_flags;
 pub mod args_harness;
+pub mod args_help;
 #[doc = "Arguments for the thermodynamic linter."]
 pub mod args_lint;
 pub mod args_onnx;
@@ -109,7 +110,7 @@ pub fn main_with(args: Vec<OsString>) -> Exit {
     };
     match parsed {
         Ok(None) => {
-            let help = format!("{}\n{}", args::usage(), exit::help());
+            let help = format!("{}\n{}", args_help::usage(), exit::help());
             stages::say(&help).err().unwrap_or(Exit::Ok)
         }
         Ok(Some(cmd)) => command(cmd).unwrap_or_else(|e| e),

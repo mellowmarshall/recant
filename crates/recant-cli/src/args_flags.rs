@@ -162,7 +162,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "fuzz",
         summary: "Fuzz a Recant kernel for contract, reversibility, and dual-engine bugs with shrinking",
         choices: &[],
-        flags: &["--iterations=", "--seed=", "--engine=", "--max-steps=", "--json"],
+        flags: &[
+            "--iterations=",
+            "--seed=",
+            "--engine=",
+            "--max-steps=",
+            "--json",
+        ],
     },
     CommandSpec {
         name: "completions",

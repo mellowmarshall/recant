@@ -141,7 +141,7 @@ fn bash_command(out: &mut String, spec: &CommandSpec) {
             "      COMPREPLY=($(compgen -W \"{}\" -- \"$cur\"))\n",
             spec.choices.join(" ")
         );
-    } else if !matches!(spec.name, "laws" | "editions") {
+    } else if !matches!(spec.name, "laws" | "editions" | "doctor") {
         *out += "      COMPREPLY=($(compgen -f -- \"$cur\"))\n";
     }
     *out += "      ;;\n";
@@ -213,7 +213,7 @@ fn zsh_command(out: &mut String, spec: &CommandSpec) {
     }
     if !spec.choices.is_empty() {
         *out += &format!(" \\\n            '1:target:({})'", spec.choices.join(" "));
-    } else if !matches!(spec.name, "laws" | "editions") {
+    } else if !matches!(spec.name, "laws" | "editions" | "doctor") {
         *out += " \\\n            '*:file:_files'";
     }
     *out += "\n          ;;\n";

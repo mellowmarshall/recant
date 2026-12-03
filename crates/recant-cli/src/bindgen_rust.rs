@@ -1,4 +1,4 @@
-use super::{Kernel, capacity, entry, landing, read_values, target};
+use super::{Kernel, block_transfers, capacity, entry, landing, read_values, target};
 use recant_mir::ir::{BinOp, Expr, FlagOp, Instr, Link, Proc, ShiftOp, UpdateOp, Value};
 use recant_syntax::host_layout::{Field, Kind};
 
@@ -260,8 +260,11 @@ fn procedure(id: usize, p: &Proc, k: &Kernel) -> String {
         entry(p)
     );
     for (b, block) in p.blocks.iter().enumerate() {
+        let (loads, stores) = block_transfers(block);
         out += &format!("{b} => {{\n");
-        out += &transfer(block.head.values(), true);
+        for (i, v) in loads {
+            out += &format!("v[{}] = w[{i}]; f[{}] = g[{i}];\n", v.0, v.0);
+        }
         if let Link::Fork(f) = &block.head {
             out += &live(read_values(&f.cond));
             out += &format!(
@@ -273,7 +276,9 @@ fn procedure(id: usize, p: &Proc, k: &Kernel) -> String {
         for i in &block.body {
             out += &instruction(i, k);
         }
-        out += &transfer(block.tail.values(), false);
+        for (i, v) in stores {
+            out += &format!("w[{i}] = v[{}]; g[{i}] = f[{}];\n", v.0, v.0);
+        }
         match &block.tail {
             Link::Ends(_) => out += "return Ok(());\n",
             Link::Jump(l, _) => out += &format!("edge = {}; pc = {};\n", l.0, landing(p, *l)),

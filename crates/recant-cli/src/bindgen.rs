@@ -316,6 +316,69 @@ fn read_values(e: &Expr) -> BTreeSet<Value> {
     });
     values
 }
+type Transfer = (usize, Value);
+
+fn block_transfers(block: &recant_mir::ir::Block) -> (Vec<Transfer>, Vec<Transfer>) {
+    let head = block.head.values();
+    let tail = block.tail.values();
+    if block.body.iter().any(|i| matches!(i, Instr::Call { .. })) {
+        return (
+            head.iter().copied().enumerate().collect(),
+            tail.iter().copied().enumerate().collect(),
+        );
+    }
+    let mut used = BTreeSet::new();
+    if let Link::Fork(f) = &block.head {
+        f.cond.each_value(&mut |v| {
+            used.insert(v);
+        });
+    }
+    for i in &block.body {
+        match i {
+            Instr::Update { src, e, .. } => {
+                used.insert(*src);
+                e.each_value(&mut |v| {
+                    used.insert(v);
+                });
+            }
+            Instr::Swap { src, .. } => {
+                used.insert(src.0);
+                used.insert(src.1);
+            }
+            Instr::Mem { src, addr, .. } => {
+                used.insert(*src);
+                addr.each_value(&mut |v| {
+                    used.insert(v);
+                });
+            }
+            Instr::Flag { src, .. } => {
+                used.insert(*src);
+            }
+            Instr::Call { .. } => unreachable!(),
+        }
+    }
+    if let Link::Fork(f) = &block.tail {
+        f.cond.each_value(&mut |v| {
+            used.insert(v);
+        });
+    }
+    let stores: Vec<(usize, Value)> = tail
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|&(i, v)| head.get(i) != Some(&v))
+        .collect();
+    for &(_, v) in &stores {
+        used.insert(v);
+    }
+    let loads: Vec<(usize, Value)> = head
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|&(_, v)| used.contains(&v))
+        .collect();
+    (loads, stores)
+}
 fn capacity(p: &Proc) -> usize {
     p.blocks
         .iter()

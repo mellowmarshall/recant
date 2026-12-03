@@ -99,15 +99,11 @@ pub(crate) fn globals(decls: &[TopDecl], layout: &StructLayout) -> HashSet<Strin
             } => {
                 out.insert(name.text.clone());
             }
-            TopDecl::StructVar {
-                type_name,
-                name,
-                secret,
-            } => {
+            TopDecl::StructVar { name, secret, .. } => {
                 let Some(inst) = layout.instances.get(&name.text) else {
                     continue;
                 };
-                for rel in layout.secret_leaves(&type_name.text, *secret) {
+                for rel in layout.secret_leaves(&inst.type_name, *secret) {
                     let word = (inst.scalars.get(&rel)).or(inst.arrays.get(&rel).map(|a| &a.0));
                     out.extend(word.cloned());
                 }

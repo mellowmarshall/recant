@@ -90,15 +90,20 @@ pub(crate) fn define_struct(
                     elem_ty: *elem_ty,
                 }
             }
-            FieldDecl::Struct { type_name, .. } => {
-                if let Some(sub) = layout.types.get(&type_name.text) {
+            FieldDecl::Struct {
+                type_name,
+                infer_enum,
+                ..
+            } => {
+                let key = layout.record_key(&type_name.text, *infer_enum);
+                if let Some(sub) = layout.types.get(key.as_ref()) {
                     leaf_count = leaf_count.saturating_add(sub.leaf_count);
                     depth = depth.max(sub.depth.saturating_add(1));
                     has_arrays |= sub.has_arrays;
                     FieldKind::Struct {
-                        type_name: type_name.text.clone(),
+                        type_name: key.into_owned(),
                     }
-                } else if layout.bad_types.contains(&type_name.text) {
+                } else if layout.bad_types.contains(key.as_ref()) {
                     has_invalid = true;
                     FieldKind::Invalid
                 } else {

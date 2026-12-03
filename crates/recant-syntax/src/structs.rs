@@ -22,6 +22,7 @@ use crate::diag::{Code, Diagnostic};
 use crate::span::Span;
 use crate::structs_instance::{define_struct, instantiate_struct};
 use crate::types::ScalarType;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// Maximum nesting depth allowed in one `struct` type definition.
@@ -69,6 +70,7 @@ pub(crate) enum FieldDecl {
         type_name: Name,
         name: Name,
         secret: bool,
+        infer_enum: bool,
     },
 }
 
@@ -90,6 +92,7 @@ pub(crate) enum TopDecl {
         type_name: Name,
         name: Name,
         secret: bool,
+        infer_enum: bool,
     },
     Array {
         name: Name,
@@ -189,6 +192,16 @@ pub(crate) struct StructLayout {
 }
 
 impl StructLayout {
+    pub(crate) fn record_key<'a>(&self, name: &'a str, infer_enum: bool) -> Cow<'a, str> {
+        if infer_enum && !self.types.contains_key(name) && !self.bad_types.contains(name) {
+            let key = crate::enums::type_key(name);
+            if self.types.contains_key(&key) || self.bad_types.contains(&key) {
+                return Cow::Owned(key);
+            }
+        }
+        Cow::Borrowed(name)
+    }
+
     /// Whether struct type `ty` contains any `array` field, directly or inside
     /// nested struct fields.
     pub(crate) fn type_has_arrays(&self, ty: &str) -> bool {
@@ -332,7 +345,10 @@ pub(crate) fn build_decls(
                 define_struct(name, fields, &mut layout, &arrays, errors);
             }
             TopDecl::StructVar {
-                type_name, name, ..
+                type_name,
+                name,
+                infer_enum,
+                ..
             } => {
                 if let Some(what) = existing_kind(&name.text, &layout, &arrays) {
                     let msg = if what == "struct" {
@@ -343,12 +359,12 @@ pub(crate) fn build_decls(
                     errors.push(Diagnostic::new(Code::Duplicate, name.span, msg));
                     continue;
                 }
-                if layout.bad_types.contains(&type_name.text) {
+                let key = layout.record_key(&type_name.text, *infer_enum);
+                if layout.bad_types.contains(key.as_ref()) {
                     layout.bad_vars.insert(name.text.clone());
                     continue;
                 }
-                let Some(def_leaves) = layout.types.get(&type_name.text).map(|d| d.leaf_count)
-                else {
+                let Some(def_leaves) = layout.types.get(key.as_ref()).map(|d| d.leaf_count) else {
                     errors.push(Diagnostic::new(
                         Code::UnknownStruct,
                         type_name.span,
@@ -371,7 +387,7 @@ pub(crate) fn build_decls(
                 }
                 total_leaves += def_leaves;
                 let inst = instantiate_struct(
-                    &type_name.text,
+                    &key,
                     &name.text,
                     name.span,
                     &mut layout,

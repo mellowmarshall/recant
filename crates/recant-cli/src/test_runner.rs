@@ -257,16 +257,12 @@ fn test_file(
             .and_then(|p| recant_mir::lower::lower_contracted(&p))
     };
     let mut module = lower(&src);
-    if module.is_err() {
-        let tokens = recant_syntax::lexer::lex(&src).tokens;
-        if !tokens
-            .windows(2)
-            .any(|pair| pair[0].text == "procedure" && pair[1].text == "main")
-        {
-            file.library = true;
-            src.push_str("\nprocedure main\n  skip\n");
-            module = lower(&src);
-        }
+    if module.is_err()
+        && let Some(stub) = crate::source_entry::library_stub(&src)
+    {
+        file.library = true;
+        src.push_str(stub);
+        module = lower(&src);
     }
     let diagnostics = |ds: &[recant_syntax::diag::Diagnostic]| {
         recant_syntax::render::human_all(ds, &src)

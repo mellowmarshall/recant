@@ -48,6 +48,8 @@ pub enum Special {
     AnyExceptLineEnd,
     /// `? keyword ?`: any terminal of the syntactic productions
     Keyword,
+    #[doc = "A line break before the next token, or the end of the input."]
+    LineBoundary,
 }
 
 /// A concrete syntax tree node: one application of a production, over the
@@ -151,6 +153,19 @@ pub fn run<S: Stream>(input: &S, r: Rule, i: usize) -> Result<Cst, Failure> {
     let mut kids = Vec::new();
     match e.node(&Node::Ref(r), i, &mut kids) {
         Some(_) => kids.pop().ok_or(e.fail),
+        None => Err(e.fail),
+    }
+}
+
+pub(crate) fn run_complete<S: Stream>(input: &S, r: Rule) -> Result<Cst, Failure> {
+    let mut e = Engine::new(input, true);
+    let mut kids = Vec::new();
+    match e.node(&Node::Ref(r), 0, &mut kids) {
+        Some(end) if end == input.size() && !e.halted() => kids.pop().ok_or(e.fail),
+        Some(end) => {
+            e.expect(end, Expected::End);
+            Err(e.fail)
+        }
         None => Err(e.fail),
     }
 }

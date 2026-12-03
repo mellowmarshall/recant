@@ -171,6 +171,9 @@ impl Analysis {
             Some("call" | "uncall") => {
                 self.named(file, token.span.start, &token.text, Some(Class::Procedure))
             }
+            Some("cant" | "recant") if recant_syntax::edition::is_modern(tokens) => {
+                self.named(file, token.span.start, &token.text, Some(Class::Procedure))
+            }
             Some("struct") => self.named(file, token.span.start, &token.text, Some(Class::Struct)),
             Some("enum") => self.named(file, token.span.start, &token.text, Some(Class::Enum)),
             Some("::") => self
@@ -274,11 +277,17 @@ impl Analysis {
         hit: &Resolved<'_>,
     ) -> Option<impl Iterator<Item = Resolved<'a>> + use<'a>> {
         let ty = hit.symbol.struct_type.as_deref()?;
-        let (name, class) = ty
-            .strip_prefix("enum ")
-            .map_or((ty, Class::Struct), |name| (name, Class::Enum));
-        let definition = self.named(hit.file, hit.symbol.selection.start, name, Some(class))?;
+        let lookup =
+            |name, class| self.named(hit.file, hit.symbol.selection.start, name, Some(class));
+        let definition = if let Some(name) = ty.strip_prefix("enum ") {
+            lookup(name, Class::Enum)
+        } else if let Some(name) = ty.strip_prefix("type ") {
+            lookup(name, Class::Struct).or_else(|| lookup(name, Class::Enum))
+        } else {
+            lookup(ty, Class::Struct)
+        }?;
         let owner = definition.symbol;
+        let class = owner.class;
         let file = definition.file;
         let secret = hit.secret;
         Some(

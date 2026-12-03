@@ -1,0 +1,158 @@
+==================
+Edition 2027 brace blocks, ranges, and typed borrows
+==================
+edition "2027";
+import "mix.rc";
+const N = 2
+struct Packet { count: u32, }
+packet: Packet
+fn add(x: &mut u32, v: &u32) { x += v }
+fn main() {
+  local k: u32 = 0 {
+    for i in 0..N {
+      cant add(&mut k, &i)
+      recant add(&mut k, &i);
+    }
+    with { let q: u32 = 1 } do {
+      if q == 0 {} else if q == 1 { skip } else {}
+    }
+  } delocal k = 0
+}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (import_declaration
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (number))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (identifier)))
+  (modern_procedure
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (borrow_qualifier
+          (mutable_qualifier))
+        (modern_type
+          (scalar_type)))
+      (parameter
+        (identifier)
+        (borrow_qualifier)
+        (modern_type
+          (scalar_type))))
+    (block
+      (update_statement
+        (place
+          (identifier))
+        (place
+          (identifier)))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (modern_local
+        (identifier)
+        (scalar_type)
+        (number)
+        (block
+          (range_for_statement
+            (identifier)
+            (const_word
+              (number))
+            (const_word
+              (identifier))
+            (block
+              (cant_statement
+                (identifier)
+                (argument_list
+                  (borrow_argument
+                    (borrow_qualifier
+                      (mutable_qualifier))
+                    (place
+                      (identifier)))
+                  (borrow_argument
+                    (borrow_qualifier)
+                    (place
+                      (identifier)))))
+              (recant_statement
+                (identifier)
+                (argument_list
+                  (borrow_argument
+                    (borrow_qualifier
+                      (mutable_qualifier))
+                    (place
+                      (identifier)))
+                  (borrow_argument
+                    (borrow_qualifier)
+                    (place
+                      (identifier)))))))
+          (modern_with
+            (block
+              (let_statement
+                (identifier)
+                (scalar_type)
+                (number)))
+            (block
+              (modern_if
+                (comparison_expression
+                  (place
+                    (identifier))
+                  (number))
+                (block)
+                (modern_if
+                  (comparison_expression
+                    (place
+                      (identifier))
+                    (number))
+                  (block
+                    (skip_statement))
+                  (block))))))
+        (identifier)
+        (number)))))
+
+==================
+Edition 2026 modern spellings remain identifiers
+==================
+edition "2026"
+fn cant recant in
+procedure main fn += cant + recant + in
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (variable_declaration
+    (identifier))
+  (variable_declaration
+    (identifier))
+  (variable_declaration
+    (identifier))
+  (variable_declaration
+    (identifier))
+  (procedure
+    (identifier)
+    (statements
+      (update_statement
+        (place
+          (identifier))
+        (binary_expression
+          (binary_expression
+            (place
+              (identifier))
+            (place
+              (identifier)))
+          (place
+            (identifier)))))))

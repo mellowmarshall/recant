@@ -2,11 +2,14 @@ use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::Token;
 
+mod ed2027_fmt;
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Placement {
     pub(crate) line: Option<usize>,
     pub(crate) leading: Option<usize>,
     pub(crate) tight_left: bool,
+    pub(crate) space_left: bool,
     pub(crate) prefix: bool,
     pub(crate) blank_before: bool,
 }
@@ -14,6 +17,7 @@ pub(crate) struct Placement {
 pub(crate) struct Layout<'a> {
     source: &'a str,
     tokens: &'a [Token],
+    modern: bool,
     pub(crate) at: Vec<Placement>,
 }
 
@@ -22,6 +26,7 @@ impl<'a> Layout<'a> {
         let mut layout = Self {
             source,
             tokens,
+            modern: recant_syntax::edition::is_modern(tokens),
             at: vec![Placement::default(); tokens.len()],
         };
         layout.visit(tree, 0);
@@ -38,6 +43,9 @@ impl<'a> Layout<'a> {
     }
 
     fn visit(&mut self, node: &Cst, depth: usize) {
+        if self.modern && self.modern_layout(node, depth) {
+            return;
+        }
         match node.rule {
             Rule::ModuleHeader => self.header(node),
             Rule::Procedure => self.procedure(node),

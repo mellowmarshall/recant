@@ -10,13 +10,13 @@ fn editions_lists_the_default_and_all_supported_editions() {
     assert_eq!((output.code, output.err.as_str()), (Exit::Ok, ""));
     assert_eq!(
         output.out,
-        "Default edition: 2026\n2026  supported\n     The first Recant edition.\n"
+        "Default edition: 2026\n2026  supported\n     The first Recant edition.\n2027  supported\n     Brace-delimited syntax with fn, cant, recant, and optional semicolons.\n"
     );
     let json = recant(&["editions", "--json"]);
     assert_eq!((json.code, json.err.as_str()), (Exit::Ok, ""));
     assert_eq!(
         json.out,
-        "{\n  \"default\": \"2026\",\n  \"editions\": [\n    {\"name\":\"2026\",\"status\":\"supported\",\"summary\":\"The first Recant edition.\"}\n  ]\n}\n"
+        "{\n  \"default\": \"2026\",\n  \"editions\": [\n    {\"name\":\"2026\",\"status\":\"supported\",\"summary\":\"The first Recant edition.\"},\n    {\"name\":\"2027\",\"status\":\"supported\",\"summary\":\"Brace-delimited syntax with fn, cant, recant, and optional semicolons.\"}\n  ]\n}\n"
     );
     for args in [
         &["editions", "--json", "--json"][..],
@@ -59,7 +59,7 @@ fn check_reports_unsupported_editions_and_l12() {
     assert_eq!((json.code, json.err.as_str()), (Exit::Diagnostics, ""));
     assert!(json.out.contains("\"code\":\"R-EDT-001\""));
     assert!(json.out.contains(&format!(
-        "\"span\":{{\"start\":{literal_at},\"end\":{}}},\"line\":{line},\"column\":9,\"expected\":[\"2026\"]",
+        "\"span\":{{\"start\":{literal_at},\"end\":{}}},\"line\":{line},\"column\":9,\"expected\":[\"2026\",\"2027\"]",
         literal_at + 6
     )), "{}", json.out);
     assert!(json.out.contains("\"laws\":[\"L12\"]"));

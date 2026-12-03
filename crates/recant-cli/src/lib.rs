@@ -94,6 +94,7 @@ mod scorecard_opt_md;
 mod scorecard_spec;
 pub mod scorecard_types;
 pub mod source_budget;
+mod source_entry;
 pub mod stages;
 pub mod test_runner;
 mod test_runner_json;

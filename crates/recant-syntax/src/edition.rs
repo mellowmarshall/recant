@@ -2,13 +2,18 @@
 
 use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
-use crate::grammar::{KW_EDITION, Rule};
+use crate::grammar::{
+    EXCLUSIVE_RANGE, INCLUSIVE_RANGE, KW_CANT, KW_EDITION, KW_FN, KW_IN, KW_RECANT, Rule,
+};
 use crate::lexer::{Kind, Token};
 use crate::read_decl::header_kids;
 use crate::render::string;
 
 #[doc = "The edition used when a module has no edition declaration."]
 pub const DEFAULT_EDITION: &str = "2026";
+
+#[doc = "The edition with brace-delimited blocks."]
+pub const MODERN_EDITION: &str = "2027";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc = "One edition in the Recant registry."]
@@ -24,11 +29,33 @@ pub struct Edition {
 const SUPPORTED: &str = "supported";
 
 #[doc = "The language edition registry, in order."]
-pub const EDITIONS: &[Edition] = &[Edition {
-    name: DEFAULT_EDITION,
-    status: SUPPORTED,
-    summary: "The first Recant edition.",
-}];
+pub const EDITIONS: &[Edition] = &[
+    Edition {
+        name: DEFAULT_EDITION,
+        status: SUPPORTED,
+        summary: "The first Recant edition.",
+    },
+    Edition {
+        name: MODERN_EDITION,
+        status: SUPPORTED,
+        summary: "Brace-delimited syntax with fn, cant, recant, and optional semicolons.",
+    },
+];
+
+#[doc = "Whether the leading tokens declare the brace-delimited edition."]
+pub fn is_modern(tokens: &[Token]) -> bool {
+    matches!(tokens, [first, literal, ..]
+        if first.matches_terminal(KW_EDITION) && literal.kind == Kind::String
+            && literal.text.strip_prefix('"').and_then(|s| s.strip_suffix('"')) == Some(MODERN_EDITION))
+}
+
+#[doc = "Whether this terminal is reserved in edition 2027 only."]
+pub fn modern_only(text: &str) -> bool {
+    matches!(
+        text,
+        KW_FN | KW_CANT | KW_RECANT | KW_IN | EXCLUSIVE_RANGE | INCLUSIVE_RANGE
+    )
+}
 
 #[doc = "Find an edition by name."]
 pub fn lookup(name: &str) -> Option<&'static Edition> {

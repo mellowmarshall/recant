@@ -6,57 +6,20 @@ use crate::doc::{
     ProcDoc, StructDoc,
 };
 use crate::doc_cost::{check_and_cost, proc_cost};
-use crate::doc_param::{decl_name_ty, read_param, scalar_name};
+use crate::doc_param::{collect_enum_names, decl_name_ty, read_param, scalar_name};
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
 use crate::stages::{self, fail};
 use recant_energy::Params;
 use recant_syntax::contracts::Contracted;
-use recant_syntax::engine::{self, Cst, Special, Stream};
-use recant_syntax::grammar::{HASH, KW_PROCEDURE, Rule};
-use recant_syntax::lexer::{Kind, Token, lex};
-use recant_syntax::parse::RECOVERY;
+use recant_syntax::engine::Cst;
+use recant_syntax::grammar::{KW_FN, Rule};
+use recant_syntax::lexer::{Token, lex};
+use recant_syntax::parse::concrete;
 use recant_syntax::span::{Lines, Span};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-
-struct Tokens<'a>(&'a [Token]);
-
-impl Stream for Tokens<'_> {
-    fn size(&self) -> usize {
-        self.0.len()
-    }
-    fn terminal(&self, i: usize, t: &str) -> Option<usize> {
-        self.0.get(i)?.matches_terminal(t).then_some(i + 1)
-    }
-    fn class(&self, i: usize, r: Rule) -> Option<bool> {
-        let want = |k: &Kind| match r {
-            Rule::Identifier => Some(matches!(k, Kind::Identifier | Kind::Error)),
-            Rule::Number => Some(matches!(
-                k,
-                Kind::Number(_) | Kind::WideNumber(_) | Kind::Error
-            )),
-            Rule::CharacterLiteral => Some(matches!(k, Kind::Character(_) | Kind::Error)),
-            Rule::ByteStringLiteral => Some(matches!(k, Kind::ByteString | Kind::Error)),
-            Rule::StringLiteral => Some(matches!(k, Kind::String | Kind::Error)),
-            _ => None,
-        };
-        match self.0.get(i) {
-            Some(t) => want(&t.kind),
-            None => want(&Kind::Terminal).map(|_| false),
-        }
-    }
-    fn special(&self, _: usize, _: Special) -> Option<usize> {
-        None
-    }
-    fn is_keyword(&self, _: usize, _: usize) -> bool {
-        false
-    }
-    fn is_error(&self, i: usize) -> bool {
-        self.0.get(i).is_some_and(|t| t.kind == Kind::Error)
-    }
-}
 
 pub(crate) fn extract_module(
     raw: &Path,
@@ -68,18 +31,8 @@ pub(crate) fn extract_module(
     let label = raw.to_string_lossy();
     let src = stages::read(&label)?;
     let (contracted, costed) = check_and_cost(raw, &label, &src)?;
-    let toks = lex(&src).tokens;
-    let has_proc = toks
-        .iter()
-        .any(|t| t.kind == Kind::Terminal && (t.text == KW_PROCEDURE || t.text == HASH));
-    let start = if has_proc {
-        Rule::Program
-    } else {
-        Rule::ModuleHeader
-    };
-    let tree = engine::run_recovering(&Tokens(&toks), start, &RECOVERY)
-        .tree
-        .ok_or_else(|| fail(Exit::Internal, format!("{label}: could not build CST")))?;
+    let (toks, tree) = concrete(&src)
+        .map_err(|_| fail(Exit::Internal, format!("{label}: could not build CST")))?;
     let lines = Lines::new(&src);
     let raw_lines: Vec<&str> = src.lines().collect();
     let doc = module_doc_comment(&src, &lines, toks.first().map(|t| t.span.start));
@@ -102,11 +55,24 @@ pub(crate) fn extract_module(
             })
         })
         .collect();
-    let (consts, structs, arrays, globals) = extract_decls(&tree, &toks, &lines, &raw_lines);
     let enums = extract_enums(&tree, &toks, &lines, &raw_lines);
+    let enum_names = collect_enum_names(canon, &tree, &toks, &enums);
+    let (consts, structs, arrays, globals) =
+        extract_decls(&tree, &toks, &lines, &raw_lines, &enum_names);
     let procs = kids(&tree, Rule::Procedure)
         .into_iter()
-        .map(|p| extract_proc(p, &toks, &lines, &raw_lines, &contracted, &costed, params))
+        .map(|p| {
+            extract_proc(
+                p,
+                &toks,
+                &lines,
+                &raw_lines,
+                &enum_names,
+                &contracted,
+                &costed,
+                params,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(ModuleDoc {
         path: rel.to_string(),
@@ -128,6 +94,7 @@ fn extract_decls(
     toks: &[Token],
     lines: &Lines<'_>,
     raw_lines: &[&str],
+    enums: &HashSet<String>,
 ) -> (Vec<ConstDoc>, Vec<StructDoc>, Vec<ArrayDoc>, Vec<GlobalDoc>) {
     let (mut consts, mut structs, mut arrays, mut globals) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -160,7 +127,7 @@ fn extract_decls(
                         .into_iter()
                         .filter_map(|fd| {
                             let c = fd.kids.first()?;
-                            let (name, ty) = decl_name_ty(toks, c)?;
+                            let (name, ty) = decl_name_ty(toks, c, enums)?;
                             Some(FieldDoc {
                                 name,
                                 ty,
@@ -191,7 +158,7 @@ fn extract_decls(
                 }
             }
             Rule::StructDeclaration | Rule::EnumDeclaration | Rule::VariableDeclaration => {
-                if let Some((name, ty)) = decl_name_ty(toks, child) {
+                if let Some((name, ty)) = decl_name_ty(toks, child, enums) {
                     globals.push(GlobalDoc {
                         name,
                         ty,
@@ -227,11 +194,13 @@ fn extract_enums(tree: &Cst, toks: &[Token], lines: &Lines<'_>, raw: &[&str]) ->
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_proc(
     p: &Cst,
     toks: &[Token],
     lines: &Lines<'_>,
     raw_lines: &[&str],
+    enums: &HashSet<String>,
     contracted: &Contracted,
     costed: &Costed,
     params: &Params,
@@ -248,9 +217,15 @@ fn extract_proc(
     let param_docs: Vec<_> = kids(p, Rule::ParameterList)
         .into_iter()
         .flat_map(|pl| kids(pl, Rule::Parameter))
-        .filter_map(|param| read_param(toks, param))
+        .filter_map(|param| read_param(toks, param, enums))
         .collect();
-    let signature = if param_docs.is_empty() {
+    let signature = if toks
+        .get(kw_tok)
+        .is_some_and(|tok| tok.matches_terminal(KW_FN))
+    {
+        let end = kid(p, Rule::ParameterList).map_or(full_sp.end, |pl| cst_span(toks, pl).end);
+        norm_ws(lines.text(Span::new(kw_byte, end)))
+    } else if param_docs.is_empty() {
         format!("procedure {name}")
     } else {
         let list: Vec<&str> = param_docs.iter().map(|pd| pd.sig.as_str()).collect();
@@ -343,7 +318,7 @@ fn collect_loops(n: &Cst, toks: &[Token], lines: &Lines<'_>, out: &mut Vec<LoopD
     }
 }
 
-fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {
+pub(super) fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {
     if n.rule == Rule::ModuleHeader {
         return kids(n, r);
     }
@@ -378,7 +353,7 @@ pub(super) fn tok_text(toks: &[Token], n: &Cst) -> String {
         .unwrap_or_default()
 }
 
-fn strip_quotes(s: &str) -> Option<String> {
+pub(super) fn strip_quotes(s: &str) -> Option<String> {
     s.strip_prefix('"')
         .and_then(|x| x.strip_suffix('"'))
         .map(String::from)

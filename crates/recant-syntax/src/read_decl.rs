@@ -90,11 +90,23 @@ impl Reader<'_> {
         !kids(n, Rule::SecretQualifier).is_empty()
     }
 
+    fn check_secret(&self, n: &Cst, what: &str) -> Result<bool, Diagnostic> {
+        let count = kids(n, Rule::SecretQualifier).len();
+        if count > 1 {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                self.span(n),
+                format!("duplicate `secret` qualifier on {what}"),
+            ));
+        }
+        Ok(count == 1)
+    }
+
     fn field_decl(&self, n: &Cst) -> Result<FieldDecl, Diagnostic> {
         let [child] = n.kids.as_slice() else {
             return Err(self.odd(n));
         };
-        let secret = self.secret(child);
+        let secret = self.check_secret(child, "field")?;
         match child.rule {
             Rule::ArrayDeclaration => {
                 let (name, elem_ty, size) = self.array_decl(child)?;
@@ -111,6 +123,7 @@ impl Reader<'_> {
                     type_name,
                     name,
                     secret,
+                    infer_enum: infer_enum(child),
                 })
             }
             Rule::VariableDeclaration => {
@@ -151,16 +164,15 @@ impl Reader<'_> {
             }
             Rule::StructDeclaration | Rule::EnumDeclaration => {
                 let (type_name, name) = self.struct_decl(child)?;
-                let valid_type = self
-                    .locals
-                    .borrow()
+                let locals = self.locals.borrow();
+                let key = locals
                     .structs
-                    .types
-                    .contains_key(&type_name.text);
+                    .record_key(&type_name.text, infer_enum(child));
+                let valid_type = locals.structs.types.contains_key(key.as_ref());
                 Ok(Param {
                     name,
                     kind: ParamKind::Struct {
-                        type_name: type_name.text,
+                        type_name: key.into_owned(),
                         valid_type,
                         type_span: type_name.span,
                     },
@@ -212,7 +224,7 @@ impl Reader<'_> {
         let [child] = d.kids.as_slice() else {
             return Err(self.odd(d));
         };
-        let secret = self.secret(child);
+        let secret = self.check_secret(child, "declaration")?;
         match child.rule {
             Rule::EnumDefinition => self.enum_definition(child),
             Rule::ConstDeclaration => match (
@@ -247,6 +259,7 @@ impl Reader<'_> {
                     type_name,
                     name,
                     secret,
+                    infer_enum: infer_enum(child),
                 })
             }
             Rule::ArrayDeclaration => {
@@ -402,4 +415,8 @@ impl Reader<'_> {
             ));
         }
     }
+}
+
+pub(crate) fn infer_enum(n: &Cst) -> bool {
+    n.kids.iter().any(|k| k.rule == Rule::ModernNamedType)
 }

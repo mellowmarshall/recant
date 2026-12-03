@@ -27,7 +27,7 @@ parser_lib="$build_dir/recant.so"
   tree-sitter test -l "$parser_lib" --lang-name recant
 )
 
-mapfile -t rc_files < <(find "$examples_dir" -type f -name '*.rc' | sort)
+mapfile -t rc_files < <(find "$examples_dir" "$repo_root/spec/lang/ed2027" -type f -name '*.rc' | sort)
 if [ "${#rc_files[@]}" -eq 0 ]; then
   echo "error: no .rc files found under $examples_dir" >&2
   exit 1

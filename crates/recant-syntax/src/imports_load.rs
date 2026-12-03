@@ -212,7 +212,12 @@ impl Loader {
             }
         };
         let child = match FileContext::new(&target, file.read).and_then(|child| {
-            parsed.project_edition(child.manifest.as_ref())?;
+            let manifest = child.manifest.as_ref().filter(|m| {
+                file.manifest
+                    .as_ref()
+                    .is_none_or(|parent| parent.path() != m.path())
+            });
+            parsed.project_edition(manifest)?;
             Ok(child)
         }) {
             Ok(child) => child,

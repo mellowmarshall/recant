@@ -132,6 +132,14 @@ impl Reader<'_> {
                 _ => setup.extend(self.stmt(item)?),
             }
         }
+        if setup_cst
+            .kids
+            .first()
+            .is_some_and(|k| k.rule == Rule::LeftBrace)
+            && kids(setup_cst, Rule::Statement).is_empty()
+        {
+            setup = self.stmts(setup_cst)?;
+        }
         let body = self.stmts(body_cst)?;
         if let Some(d) = expansion_limit(&setup, &body, lets.len(), span) {
             let mut locals = self.locals.borrow_mut();

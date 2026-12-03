@@ -32,6 +32,12 @@
   callee: (identifier) @function.call)
 (uncall_statement
   callee: (identifier) @function.call)
+(modern_procedure
+  name: (identifier) @function)
+(cant_statement
+  callee: (identifier) @function.call)
+(recant_statement
+  callee: (identifier) @function.call)
 
 ; Attributes
 (attribute
@@ -69,6 +75,12 @@
 (parameter
   (struct_declaration
     name: (identifier) @variable.parameter))
+(parameter
+  name: (identifier) @variable.parameter)
+(modern_type
+  (identifier) @type)
+(typed_declaration
+  name: (identifier) @variable)
 
 ; Struct fields and field access
 (field_declaration
@@ -92,6 +104,11 @@
   delocal_name: (identifier) @variable)
 (for_statement
   variable: (identifier) @variable)
+(range_for_statement
+  variable: (identifier) @variable)
+(modern_local
+  name: (identifier) @variable
+  delocal_name: (identifier) @variable)
 (let_statement
   name: (identifier) @variable)
 
@@ -114,6 +131,7 @@
   "enum"
   "array"
   "procedure"
+  "fn"
   "local"
   "delocal"
   "let"
@@ -135,6 +153,7 @@
   "loop"
   "until"
   "for"
+  "in"
   "to"
   "rof"
 ] @keyword.repeat
@@ -144,6 +163,8 @@
   "end"
   "call"
   "uncall"
+  "cant"
+  "recant"
   "park"
   "parkz"
   "wake"
@@ -173,6 +194,8 @@
   "<=>"
   "="
   "=>"
+  ".."
+  "..="
   "||"
   "&&"
   "=="

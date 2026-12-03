@@ -7,6 +7,7 @@
 
 const tagged = require("./grammar/tagged");
 const expressions = require('./grammar/expressions');
+const modern = require('./grammar/ed2027');
 
 module.exports = grammar({
   name: 'recant',
@@ -31,11 +32,20 @@ module.exports = grammar({
   ],
 
   rules: {
-    program: $ => seq(
-      optional($.edition_declaration),
-      repeat($.import_declaration),
-      repeat($._declaration),
-      repeat($.procedure),
+    program: $ => choice(
+      seq(
+        optional($.edition_declaration),
+        repeat($.import_declaration),
+        repeat($._declaration),
+        repeat($.procedure),
+      ),
+      seq(
+        alias($.modern_edition, $.edition_declaration),
+        repeat(';'),
+        repeat(seq($.import_declaration, repeat(';'))),
+        repeat(seq($._modern_declaration, repeat(';'))),
+        repeat($.modern_procedure),
+      ),
     ),
 
     edition_declaration: $ => seq(
@@ -433,6 +443,7 @@ module.exports = grammar({
 
     ...expressions,
     ...tagged,
+    ...modern,
 
     identifier: $ => choice(
       $._identifier,

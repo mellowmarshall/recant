@@ -31,12 +31,13 @@ const CLASSES: [&str; 5] = [
 const LAYOUT: &str = "layout";
 
 /// The special sequences and the engine's names for them.
-const SPECIALS: [(&str, &str); 5] = [
+const SPECIALS: [(&str, &str); 6] = [
     ("tab", "Tab"),
     ("line feed", "LineFeed"),
     ("carriage return", "CarriageReturn"),
     ("any character except a line end", "AnyExceptLineEnd"),
     ("keyword", "Keyword"),
+    ("line boundary", "LineBoundary"),
 ];
 
 /// The text of `grammar.rs` for the grammar `src`, read from `path` (named
@@ -57,7 +58,9 @@ pub fn generate(src: &str, path: &str) -> Result<String, String> {
             return Err(format!("the grammar has no production {root}"));
         }
     }
-    let syntactic = reach(&by_name, &[START], &CLASSES);
+    let mut roots = vec![START];
+    roots.extend(by_name.get("modern program").map(|_| "modern program"));
+    let syntactic = reach(&by_name, &roots, &CLASSES);
     let lexical = reach(&by_name, &[&[LAYOUT], CLASSES.as_slice()].concat(), &[]);
     for p in &prods {
         match (

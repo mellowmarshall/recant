@@ -67,7 +67,8 @@ fn empty(e: &Expr, set: &BTreeSet<String>) -> bool {
         Expr::Seq(xs) => xs.iter().all(|x| empty(x, set)),
         Expr::Alt(xs) => xs.iter().any(|x| empty(x, set)),
         Expr::Opt(_) | Expr::Rep(_) => true,
-        Expr::Term(_) | Expr::Special(_) => false,
+        Expr::Special(s) => s == "line boundary",
+        Expr::Term(_) => false,
         Expr::Ref(n) => set.contains(n),
         Expr::Except(a, _) => empty(a, set),
     }
@@ -173,6 +174,10 @@ fn specials(e: &Expr, lex: bool, except_right: bool) -> Result<(), String> {
         Expr::Special(s) if s == "keyword" && !(lex && except_right) => Err(String::from(
             "? keyword ? stands only on the right of \"-\" in a lexical production",
         )),
+        Expr::Special(s) if s == "line boundary" && lex => Err(String::from(
+            "? line boundary ? stands only in a syntactic production",
+        )),
+        Expr::Special(s) if s == "line boundary" => Ok(()),
         Expr::Special(s) if !lex => Err(format!(
             "? {s} ? stands only in a lexical production (the syntactic level reads tokens)"
         )),

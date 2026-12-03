@@ -1,0 +1,146 @@
+use crate::engine::Cst;
+use crate::grammar::Rule::{self, *};
+use crate::lexer::Token;
+
+pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
+    if matches!(node.rule, ModernEdition | ModernImport)
+        || (node.rule == ModernParameter && node.kids[0].rule == Parameter)
+        || (node.rule == ModernField && node.kids[0].rule == FieldDeclaration)
+        || (node.rule == ModernVariantField && node.kids[0].rule == VariantField)
+    {
+        return node.kids.remove(0);
+    }
+    if matches!(node.rule, ModernTypedDeclaration | ModernParameter) {
+        return typed(node, tokens);
+    }
+    if matches!(node.rule, ModernIf | ModernProcedure) {
+        let mut head = node.kids.remove(0);
+        head.kids.append(&mut node.kids);
+        node.kids = head.kids;
+    }
+    let modern_if = matches!(node.rule, ModernIf | ModernConditional);
+    node.rule = core_rule(node.rule);
+    node.kids = node
+        .kids
+        .into_iter()
+        .filter(|k| k.rule != ModernBoundary)
+        .map(|k| {
+            if modern_if && k.rule == ModernConditional {
+                let body = normalize(k, tokens);
+                let stmt = Cst {
+                    rule: Statement,
+                    start: body.start,
+                    end: body.end,
+                    kids: vec![body],
+                };
+                Cst {
+                    rule: Statements,
+                    start: stmt.start,
+                    end: stmt.end,
+                    kids: vec![stmt],
+                }
+            } else {
+                normalize(k, tokens)
+            }
+        })
+        .collect();
+    node
+}
+
+fn core_rule(rule: Rule) -> Rule {
+    match rule {
+        ModernProgram => Program,
+        ModernModuleHeader => ModuleHeader,
+        ModernDeclaration => Declaration,
+        ModernStructDefinition => StructDefinition,
+        ModernFields => FieldList,
+        ModernField => FieldDeclaration,
+        ModernEnumDefinition => EnumDefinition,
+        ModernEnumVariant => EnumVariant,
+        ModernRecordVariant => RecordVariant,
+        ModernVariantField => VariantField,
+        ModernProcedure | ModernProcedureHead => Procedure,
+        ModernParameterList => ParameterList,
+        ModernArgumentList => ArgumentList,
+        ModernBlock => Statements,
+        ModernStatement => Statement,
+        ModernIf | ModernConditional => IfStatement,
+        ModernLoop => LoopStatement,
+        ModernFor => ForStatement,
+        ModernWith => WithStatement,
+        ModernLocal => LocalStatement,
+        ModernMatch => MatchStatement,
+        ModernMatchArm => MatchArm,
+        ModernCall => CallStatement,
+        ModernUncall => UncallStatement,
+        other => other,
+    }
+}
+
+fn typed(mut node: Cst, tokens: &[Token]) -> Cst {
+    let mut ty = node.kids.pop().expect("modern type");
+    let name_index = node
+        .kids
+        .iter()
+        .position(|k| k.rule == Identifier)
+        .expect("declaration name");
+    let name = node.kids.remove(name_index);
+    let form = ty.kids.pop().expect("type form");
+    let param = node.rule == ModernParameter;
+    let (rule, parts) = match form.rule {
+        ModernArrayType => {
+            let mut parts = vec![name];
+            parts.extend(
+                form.kids
+                    .into_iter()
+                    .filter(|k| matches!(k.rule, ScalarType | ConstWord)),
+            );
+            (ArrayDeclaration, parts)
+        }
+        ModernNamedType => {
+            let spelling = tokens[form.start].text.as_str();
+            let rule = if spelling == "enum" {
+                EnumDeclaration
+            } else {
+                StructDeclaration
+            };
+            let type_name = form.kids.into_iter().next().expect("type name");
+            let mut parts = vec![type_name, name];
+            if !matches!(spelling, "enum" | "struct") {
+                parts.push(Cst {
+                    rule: ModernNamedType,
+                    start: form.start,
+                    end: form.end,
+                    kids: Vec::new(),
+                });
+            }
+            (rule, parts)
+        }
+        _ => (VariableDeclaration, vec![name, form]),
+    };
+    let mut kids = ty.kids;
+    kids.extend(parts);
+    if !param {
+        kids.extend(node.kids.into_iter().filter(|k| k.rule == SecretQualifier));
+        return Cst {
+            rule,
+            start: node.start,
+            end: node.end,
+            kids,
+        };
+    }
+    let decl = Cst {
+        rule,
+        start: node.start,
+        end: node.end,
+        kids,
+    };
+    node.rule = Parameter;
+    node.kids.push(Cst {
+        rule: ParameterDeclaration,
+        start: decl.start,
+        end: decl.end,
+        kids: vec![decl],
+    });
+    node
+}

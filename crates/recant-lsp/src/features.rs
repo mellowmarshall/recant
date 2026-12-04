@@ -66,7 +66,11 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
             && root
                 .tokens
                 .get(index + 1)
-                .is_some_and(|next| next.kind == Kind::Identifier))
+                .is_some_and(|next| next.kind == Kind::Identifier)
+            && root
+                .tokens
+                .get(index + 2)
+                .is_some_and(|next| next.text == "{"))
         || (token.matches_terminal(KW_LEN)
             && root
                 .tokens

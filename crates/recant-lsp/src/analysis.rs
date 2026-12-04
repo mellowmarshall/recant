@@ -150,6 +150,15 @@ impl Analysis {
         if token.matches_terminal(KW_LEN) && tokens.get(index + 1).is_some_and(|t| t.text == "(") {
             return None;
         }
+        if token.matches_terminal("impl")
+            && recant_syntax::edition::is_modern(tokens)
+            && tokens
+                .get(index + 1)
+                .is_some_and(|next| next.kind == Kind::Identifier)
+            && tokens.get(index + 2).is_some_and(|next| next.text == "{")
+        {
+            return None;
+        }
         if let Some(symbol) = self.indexes[file]
             .iter()
             .find(|symbol| symbol.selection == token.span)
@@ -167,14 +176,22 @@ impl Analysis {
             .checked_sub(1)
             .and_then(|prev| tokens.get(prev))
             .map(|token| token.text.as_str());
+        let next = tokens.get(index + 1).map(|token| token.text.as_str());
+        let qualified_member =
+            next == Some("::") && tokens.get(index + 2).is_some_and(|t| t.text != "<");
+        let dotted_receiver = next == Some(".");
         match prev {
             Some(".") => self
                 .fields(file, index.checked_sub(2)?, token.span.start)?
                 .find(|field| field.symbol.name == token.text),
-            Some("call" | "uncall") => {
+            Some("call" | "uncall") if !qualified_member && !dotted_receiver => {
                 self.named(file, token.span.start, &token.text, Some(Class::Procedure))
             }
-            Some("cant" | "recant") if recant_syntax::edition::is_modern(tokens) => {
+            Some("cant" | "recant")
+                if recant_syntax::edition::is_modern(tokens)
+                    && !qualified_member
+                    && !dotted_receiver =>
+            {
                 self.named(file, token.span.start, &token.text, Some(Class::Procedure))
             }
             Some("struct") => self.named(file, token.span.start, &token.text, Some(Class::Struct)),
@@ -182,7 +199,7 @@ impl Analysis {
             Some("::") => self
                 .variants(file, index.checked_sub(2)?, token.span.start)?
                 .find(|variant| variant.symbol.name == token.text),
-            _ if tokens.get(index + 1).is_some_and(|t| t.text == "::") => self
+            _ if qualified_member => self
                 .named(file, token.span.start, &token.text, Some(Class::Enum))
                 .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::Struct))),
             _ => self.named(file, token.span.start, &token.text, None),

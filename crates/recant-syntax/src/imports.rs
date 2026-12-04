@@ -56,6 +56,20 @@ pub(crate) fn build_program(
     root_imports: &[crate::imports_alias::Import],
     file: &FileContext<'_>,
 ) -> Result<Program, Vec<Diagnostic>> {
+    build_program_inner(root, root_cst, root_imports, file).map_err(|mut ds| {
+        for d in &mut ds {
+            d.message = crate::imports_span::strip_private_scope(&d.message);
+        }
+        ds
+    })
+}
+
+fn build_program_inner(
+    root: &Reader<'_>,
+    root_cst: &Cst,
+    root_imports: &[crate::imports_alias::Import],
+    file: &FileContext<'_>,
+) -> Result<Program, Vec<Diagnostic>> {
     crate::imports_alias::check(root_cst, root.toks, root_imports).map_err(|d| vec![d])?;
     let (mut modules, mut errors) = load_graph(file, root_imports);
     if errors.iter().any(|d| d.code == Code::UnknownEdition) {

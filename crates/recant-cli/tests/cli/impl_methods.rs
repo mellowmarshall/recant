@@ -261,7 +261,7 @@ fn impl_methods_header_only_contextual_impl_and_private_scope_errors() {
 
     std::fs::write(
         dir.path().join("leaf.rc"),
-        "edition \"2027\"\nstruct P { x: u32 }\nimpl P { fn init(q: &mut P) { q.x += 1 } }\n",
+        "edition \"2027\"\nstruct P { x: u32 }\nimpl P { fn add(&mut self, dx: &u32) { self.x += dx } fn init(q: &mut P) { q.x += 1 } }\n",
     )
     .unwrap();
     std::fs::write(
@@ -279,13 +279,22 @@ fn impl_methods_header_only_contextual_impl_and_private_scope_errors() {
             "cant w.inner.init()",
             "associated function `leaf::P::init` has no self receiver; use `::`",
         ),
+        ("cant w.inner.add()", "`leaf::P::add`"),
+        ("cant w.inner.add(&mut dx)", "`leaf::P::add`"),
+        ("cant w.inner.add(&w.inner.x)", "`leaf::P::add`"),
     ] {
         let src = format!(
-            "edition \"2027\"\nimport \"mid.rc\" as mid\nw: mid::W\nfn main() {{ {call} }}\n"
+            "edition \"2027\"\nimport \"mid.rc\" as mid\nw: mid::W\ndx: u32\nfn main() {{ {call} }}\n"
         );
         std::fs::write(&main, &src).unwrap();
         let ds = recant_syntax::parse_file_checked(&main, &src).unwrap_err();
-        assert!(ds.iter().any(|d| d.message.contains(want)), "{ds:?}");
-        assert!(ds.iter().all(|d| !d.message.contains("$0::")), "{ds:?}");
+        assert!(
+            ds.iter().any(|d| d.message.contains(want)),
+            "{call}: {ds:?}"
+        );
+        assert!(
+            ds.iter().all(|d| !d.message.contains("$0::")),
+            "{call}: {ds:?}"
+        );
     }
 }

@@ -45,8 +45,17 @@ fn impl_methods_stdio_features() {
         (12, "hover", "imp"),
         (13, "completion", "P::"),
         (14, "completion", "Mode::"),
+        (15, "hover", "cant P::"),
+        (16, "definition", "cant P::"),
+        (17, "hover", "cant Mod"),
+        (18, "definition", "cant Mod"),
+        (19, "hover", "cant p."),
     ] {
-        let end = src.find(marker).unwrap() + marker.len();
+        let end = match id {
+            15 | 16 => src.find(marker).unwrap() + "cant ".len(),
+            19 => src.find(marker).unwrap() + "cant ".len(),
+            _ => src.find(marker).unwrap() + marker.len(),
+        };
         let prefix = &src[..end];
         let line = prefix.bytes().filter(|b| *b == b'\n').count();
         let character = prefix.rsplit('\n').next().unwrap().encode_utf16().count();
@@ -176,6 +185,52 @@ fn impl_methods_stdio_features() {
         enum_assoc.contains(&"Idle") && enum_assoc.contains(&"step"),
         "{enum_assoc:?}"
     );
+    let p_hover = result(15)
+        .get("contents")
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .str()
+        .unwrap();
+    assert!(p_hover.contains("struct P"), "{p_hover}");
+    assert_eq!(
+        result(16)
+            .get("range")
+            .unwrap()
+            .get("start")
+            .unwrap()
+            .get("line")
+            .unwrap()
+            .integer(),
+        Some(1)
+    );
+    let mode_hover = result(17)
+        .get("contents")
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .str()
+        .unwrap();
+    assert!(mode_hover.contains("enum Mode"), "{mode_hover}");
+    assert_eq!(
+        result(18)
+            .get("range")
+            .unwrap()
+            .get("start")
+            .unwrap()
+            .get("line")
+            .unwrap()
+            .integer(),
+        Some(2)
+    );
+    let recv_hover = result(19)
+        .get("contents")
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .str()
+        .unwrap();
+    assert!(recv_hover.contains("p: P"), "{recv_hover}");
 }
 
 #[test]
@@ -240,4 +295,62 @@ fn impl_methods_partial_block_self_completion() {
             "{src}: {labels:?}"
         );
     }
+}
+
+#[test]
+fn impl_keyword_hover_not_shadowed_by_impl_variable() {
+    let src = "edition \"2027\"\nimpl: u32\nstruct P { x: u32 }\nimpl P { fn bump(&mut self) { self.x += 1 } }\nfn main() { impl += 1 }\n";
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recant-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut send = |message: String| {
+        write!(input, "Content-Length: {}\r\n\r\n{message}", message.len()).unwrap();
+    };
+    send(
+        json::object([
+            ("jsonrpc", json::string("2.0")),
+            ("id", json::number(1)),
+            ("method", json::string("initialize")),
+            ("params", json::object([])),
+        ])
+        .encode(),
+    );
+    send(format!(
+        r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file:///impl-shadow.rc","languageId":"recant","version":1,"text":{}}}}}}}"#,
+        string(src)
+    ));
+    let at = src.find("impl P").unwrap() + 1;
+    let prefix = &src[..at];
+    let line = prefix.bytes().filter(|b| *b == b'\n').count();
+    let character = prefix.rsplit('\n').next().unwrap().encode_utf16().count();
+    send(format!(
+        r#"{{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{{"textDocument":{{"uri":"file:///impl-shadow.rc"}},"position":{{"line":{line},"character":{character}}}}}}}"#
+    ));
+    send(r#"{"jsonrpc":"2.0","id":3,"method":"shutdown"}"#.into());
+    send(r#"{"jsonrpc":"2.0","method":"exit"}"#.into());
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let output = String::from_utf8(output.stdout).unwrap();
+    let messages: Vec<_> = output
+        .split("Content-Length: ")
+        .filter_map(|frame| frame.split_once("\r\n\r\n"))
+        .map(|(_, body)| json::parse(body.as_bytes()).unwrap())
+        .collect();
+    let value = messages
+        .iter()
+        .find(|m| m.get("id").and_then(Json::integer) == Some(2))
+        .unwrap()
+        .get("result")
+        .unwrap()
+        .get("contents")
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .str()
+        .unwrap();
+    assert!(value.contains("**impl**"), "{value}");
 }

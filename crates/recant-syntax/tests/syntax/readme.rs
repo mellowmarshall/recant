@@ -9,6 +9,33 @@ use recant_syntax::levels::levels;
 use std::collections::BTreeSet;
 
 const README: &str = include_str!("../../../../spec/lang/README.md");
+const GUIDE: &str = include_str!("../../../../spec/lang/AGENT_GUIDE.md");
+
+#[test]
+fn runnable_documentation_blocks_parse_and_typecheck() {
+    for (name, document) in [("README.md", README), ("AGENT_GUIDE.md", GUIDE)] {
+        let mut block = None;
+        let mut count = 0;
+        for (line, text) in document.lines().enumerate() {
+            match (&mut block, text.trim_end()) {
+                (None, "```recant") => block = Some((line + 1, String::new())),
+                (Some((start, source)), "```") => {
+                    recant_syntax::parse_checked(source)
+                        .unwrap_or_else(|ds| panic!("{name}:{start}: {ds:?}"));
+                    count += 1;
+                    block = None;
+                }
+                (Some((_, source)), text) => {
+                    source.push_str(text);
+                    source.push('\n');
+                }
+                (None, _) => {}
+            }
+        }
+        assert!(block.is_none(), "{name}: unclosed runnable fence");
+        assert!(count > 0, "{name}: no runnable blocks");
+    }
+}
 
 /// The backticked items of the README line that starts with `head`.
 fn line_items(head: &str) -> Vec<String> {

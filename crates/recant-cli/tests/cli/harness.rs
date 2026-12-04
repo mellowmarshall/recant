@@ -126,6 +126,19 @@ fn every_guide_block_checks_clean_and_passes_its_vectors() {
         if n == 0 {
             continue;
         }
+        let io = recant_syntax::runs::runs_with_io(src).expect("guide run lines");
+        if io
+            .iter()
+            .any(|v| !v.input.is_empty() || !v.output.is_empty())
+        {
+            let v = recant(&["test", &f, "--engine", "both", "--json"]);
+            assert_eq!(v.code, Exit::Ok, "block {i}: {v:?}");
+            strict_json(&v.out);
+            let want = format!("\"vectors_total\":{n},\"vectors_passed\":{n},\"vectors_failed\":0");
+            assert!(v.out.contains(&want), "block {i}: {}", v.out);
+            with_vectors += 1;
+            continue;
+        }
         let b = budget_for("guide.budgets", t.path(), "data<=4294967295");
         let v = harness(&no_tools(), &f, &["--vectors", &f, "--budgets", &path(&b)]);
         let want = format!("\"vector_count\":{n},\"passed\":{n},\"failed\":0,\"mismatch\":null}}");

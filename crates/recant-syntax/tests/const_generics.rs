@@ -231,3 +231,19 @@ fn const_generics_reject_const_param_as_place_and_isolate_branches() {
     let branches = "edition \"2027\"\ngx: u32\ngc: u32\nfn f<const N: u32>(x: &mut u32, c: &u32) {\n  if c != 0 {\n    with { let t: u32 = N } { x += t }\n  } else {\n    with { let t: u32 = N + 1 } { x += t }\n  }\n}\nfn main() { cant f::<4>(&mut gx, &gc) }";
     parse_checked(branches).expect("sibling if/else with-let bindings should not shadow");
 }
+
+#[test]
+fn const_generics_reject_record_enum_and_aliased_global_collisions() {
+    for source in [
+        "edition \"2027\"\nstruct Point { x: u32 }\nN: Point\nfn f<const N: u32>() {}\nfn main() {}",
+        "edition \"2027\"\nenum Mode { A, B }\nN: Mode\nfn f<const N: u32>() {}\nfn main() {}",
+        "edition \"2027\"\nstruct Point { x: u32 }\ntype Pts = [Point; 2]\nN: Pts\nfn f<const N: u32>() {}\nfn main() {}",
+        "edition \"2027\"\nstruct Point { x: u32 }\nN: [Point; 2]\nfn f<const N: u32>() {}\nfn main() {}",
+    ] {
+        let errs = parse_checked(source).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.code == Code::Duplicate),
+            "expected Duplicate for {source}, got {errs:?}"
+        );
+    }
+}

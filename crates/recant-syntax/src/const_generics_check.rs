@@ -60,7 +60,13 @@ pub(crate) fn validate(
         .chain(header_kids(tree, ImportDeclaration))
         .chain(kids(tree, Procedure))
     {
-        if let Some(id) = kids(node, Identifier).first() {
+        let ids = kids(node, Identifier);
+        let id = if matches!(node.rule, StructDeclaration | EnumDeclaration) {
+            ids.last()
+        } else {
+            ids.first()
+        };
+        if let Some(id) = id {
             let name = reader.name(id)?.text;
             if matches!(
                 node.rule,

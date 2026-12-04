@@ -198,3 +198,26 @@ fn const_generics_with_record_arrays_mir_emu_and_bindgen() {
     assert_eq!(bad_res.code, Exit::Diagnostics, "{bad_res:?}");
     assert!(bad_res.out.contains("array-size"), "{bad_res:?}");
 }
+
+#[test]
+fn const_generics_anchor_duplicate_imported_procedures_inside_root_file() {
+    let dir = Temp::new("const-generics-anchored-dup");
+    std::fs::create_dir_all(dir.path()).unwrap();
+    let a = dir.path().join("a.rc");
+    let b = dir.path().join("b.rc");
+    let main = dir.path().join("main.rc");
+    std::fs::write(&a, "edition \"2027\"\nfn g<const N: u32>() {}\n").unwrap();
+    let pad = "// filler\n".repeat(40);
+    std::fs::write(
+        &b,
+        format!("edition \"2027\"\n{pad}fn g<const N: u32>() {{}}\n"),
+    )
+    .unwrap();
+    let root_src = "edition \"2027\"\nimport \"a.rc\"\nimport \"b.rc\"\nfn main() {}\n";
+    std::fs::write(&main, root_src).unwrap();
+    let res = recant(&["check", main.to_str().unwrap(), "--json"]);
+    assert_eq!(res.code, Exit::Diagnostics, "{res:?}");
+    assert!(res.out.contains("in imported file"), "{res:?}");
+    assert!(res.out.contains("b.rc"), "{res:?}");
+    assert!(res.out.contains("\"line\":3"), "{res:?}");
+}

@@ -125,6 +125,14 @@ pub(crate) fn prepare(
         active: HashSet::new(),
         nodes: 0,
     };
+    let anchor = |unit: usize, d: Diagnostic| -> Vec<Diagnostic> {
+        vec![if unit < modules.len() {
+            let m = &modules[unit];
+            crate::imports_span::anchor(d, &m.display, &m.src, m.root_span)
+        } else {
+            d
+        }]
+    };
     for (unit, m) in expansion.units.iter().enumerate() {
         expansion
             .taken
@@ -139,25 +147,28 @@ pub(crate) fn prepare(
         for proc in kids(&m.tree, Procedure) {
             let name = Reader::new(&m.tokens)
                 .name(kids(proc, Identifier)[0])
-                .map_err(|d| vec![d])?;
+                .map_err(|d| anchor(unit, d))?;
             if unit != root && name.text == "main" {
                 continue;
             }
             let template = Template {
                 unit,
                 tree: proc.clone(),
-                params: parameters(proc, &m.tokens).map_err(|d| vec![d])?,
+                params: parameters(proc, &m.tokens).map_err(|d| anchor(unit, d))?,
             };
             if expansion
                 .templates
                 .insert(name.text.clone(), template)
                 .is_some()
             {
-                return Err(vec![Diagnostic::new(
-                    Code::Duplicate,
-                    name.span,
-                    format!("procedure `{}` is declared twice", name.text),
-                )]);
+                return Err(anchor(
+                    unit,
+                    Diagnostic::new(
+                        Code::Duplicate,
+                        name.span,
+                        format!("procedure `{}` is declared twice", name.text),
+                    ),
+                ));
             }
         }
     }
@@ -173,7 +184,7 @@ pub(crate) fn prepare(
             &expansion.units[unit].tokens,
             &visible,
         )
-        .map_err(|d| vec![d])?;
+        .map_err(|d| anchor(unit, d))?;
         let nodes = std::mem::take(&mut expansion.units[unit].tree.kids);
         for mut node in nodes {
             if node.rule == Procedure {
@@ -185,18 +196,13 @@ pub(crate) fn prepare(
                     continue;
                 }
                 if !parameters(&node, &expansion.units[unit].tokens)
-                    .map_err(|d| vec![d])?
+                    .map_err(|d| anchor(unit, d))?
                     .is_empty()
                 {
                     continue;
                 }
                 if let Err((owner, d)) = expansion.procedure(unit, &mut node) {
-                    return Err(vec![if owner < modules.len() {
-                        let m = &modules[owner];
-                        crate::imports_span::anchor(d, &m.display, &m.src, m.root_span)
-                    } else {
-                        d
-                    }]);
+                    return Err(anchor(owner, d));
                 }
             }
             expansion.units[unit].tree.kids.push(node);

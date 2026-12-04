@@ -77,7 +77,14 @@ declaration = const declaration
    R-WF-017 invalid-const. *)
 const declaration = "const", identifier, assign, expression ;
 
-const word = number | character literal | qualified name ;
+const word = const xor, { or, const xor } ;
+const xor = const and, { xor, const and } ;
+const and = const sum, { and, const sum } ;
+const sum = const product, { ( plus | minus ), const product } ;
+const product = const unary, { ( times | divide | remainder ), const unary } ;
+const unary = ( minus | complement ), const unary | const atom ;
+const atom = number | character literal | qualified name
+           | left parenthesis, expression, right parenthesis ;
 
 enum definition = "enum", identifier, left brace, [ enum variant, { comma, enum variant }, [ comma ] ], right brace ;
 

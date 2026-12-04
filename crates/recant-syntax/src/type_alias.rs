@@ -14,17 +14,27 @@ pub(crate) struct Alias {
     pub(crate) secret: bool,
 }
 
+impl Alias {
+    pub(crate) fn imported(&self) -> Self {
+        let mut copy = self.clone();
+        if let AliasKind::Array(_, length) = &mut copy.kind {
+            length.mark_imported();
+        }
+        copy
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum AliasKind {
     Scalar(Rule),
-    Array(Box<AliasKind>, Token),
+    Array(Box<AliasKind>, crate::const_word::Syntax),
     Named(String, bool),
 }
 
 pub(crate) fn prepare(
     tree: &mut Cst,
     tokens: &mut Vec<Token>,
-    layout: &StructLayout,
+    layout: &mut StructLayout,
 ) -> Result<HashMap<String, Alias>, Diagnostic> {
     let reader = Reader::new(tokens);
     let mut raw = HashMap::new();
@@ -116,6 +126,7 @@ pub(crate) fn prepare(
         }
     }
     expand(tree, tokens, &types)?;
+    crate::const_word::register_records(tree, tokens, layout)?;
     Ok(resolved)
 }
 
@@ -139,7 +150,7 @@ fn resolve(
             format!("cyclic type alias `{name}`"),
         ));
     }
-    let alias = read_type(node, reader, &mut |target, span| {
+    let mut alias = read_type(node, reader, &mut |target, span| {
         if raw.contains_key(target) || resolved.contains_key(target) {
             resolve(target, raw, structs, enums, reader, resolved, visiting)
         } else if structs.contains(target) {
@@ -160,6 +171,11 @@ fn resolve(
             ))
         }
     })?;
+    if let AliasKind::Array(_, length) = &mut alias.kind
+        && length.is_imported()
+    {
+        length.reanchor(reader.span(node));
+    }
     visiting.remove(name);
     resolved.insert(name.to_owned(), alias.clone());
     Ok(alias)
@@ -191,15 +207,9 @@ pub(crate) fn read_type(
                 ));
             };
             let size = kids(node, ConstWord)[0];
-            let leaf = crate::read::leaf(size);
-            let mut token = reader.toks[leaf.start].clone();
-            token.text = reader.toks[leaf.start..leaf.end]
-                .iter()
-                .map(|t| t.text.as_str())
-                .collect();
-            token.span = reader.span(size);
+            let syntax = crate::const_word::Syntax::capture(size, reader.toks);
             Alias {
-                kind: AliasKind::Array(Box::new(elem.kind), token),
+                kind: AliasKind::Array(Box::new(elem.kind), syntax),
                 secret: elem.secret,
             }
         }
@@ -367,24 +377,7 @@ fn expand(
                     }
                     AliasKind::Array(element, length) => {
                         node.rule = ArrayDeclaration;
-                        let rule_len = if length.kind == Kind::Identifier {
-                            Identifier
-                        } else {
-                            Number
-                        };
-                        let len = token_node(
-                            tokens,
-                            rule_len,
-                            length.text.clone(),
-                            length.kind,
-                            type_name.span,
-                        );
-                        let size = Cst {
-                            rule: ConstWord,
-                            start: len.start,
-                            end: len.end,
-                            kids: vec![len],
-                        };
+                        let size = length.insert(tokens, type_name.span);
                         parts.extend([
                             name,
                             crate::record_array_alias::array_type(tokens, element, type_name.span),

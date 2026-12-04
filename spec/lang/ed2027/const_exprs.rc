@@ -1,0 +1,43 @@
+edition "2027"
+
+const WIDTH = 4
+const K = 3
+struct Point { x: u32 }
+type Doubles = [Point; WIDTH * 2]
+samples: [u32; WIDTH]
+points: Doubles
+out: u32
+
+fn half<const H: u32>(dst: &mut u32) {
+  dst += H
+}
+
+#[budget(data <= N * 16)]
+fn stencil<const N: u32>(src: &[u32; N], dst: &mut u32) {
+  for i in 0..N - 1 {
+    local delta: u32 = 0 {
+      delta ^= src[i + 1]
+      dst += delta
+      delta ^= src[i + 1]
+      delta ^= src[i]
+      dst -= delta
+      delta ^= src[i]
+    } delocal delta = 0
+  }
+  cant half::<N / 2>(dst)
+}
+
+fn double<const N: u32>(src: &[u32; N], pts: &mut [Point; N * 2]) {
+  for i in 0..(N - 1) {
+    pts[i].x += (1 << K) - 1
+  }
+}
+
+fn main() {
+  cant stencil(&samples, &mut out)
+  cant double(&samples, &mut points)
+  cant half::<(WIDTH >> 1)>(&mut out)
+}
+
+// run: [5, 0, 0, 0, 0] m [3, 7, 8, 14, 0, 0, 0, 0, 0, 0, 0, 0] -> [20, 0, 0, 0, 0] m [3, 7, 8, 14, 7, 7, 7, 0, 0, 0, 0, 0] with fuel 64 with budget 16
+// run: [0, 0, 0, 0, 0] m [14, 8, 7, 3, 0, 0, 0, 0, 0, 0, 0, 0] -> [4294967289, 0, 0, 0, 0] m [14, 8, 7, 3, 7, 7, 7, 0, 0, 0, 0, 0] with fuel 64 with budget 16

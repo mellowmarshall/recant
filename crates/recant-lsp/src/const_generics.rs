@@ -38,9 +38,21 @@ pub(crate) fn callee(tokens: &[Token], open: usize) -> Option<usize> {
     if tokens[end].text != ">" {
         return Some(end);
     }
-    let start = tokens[..end].iter().rposition(|t| t.text == "<")?;
-    if start < 2 || tokens[start - 1].text != "::" {
-        return None;
+    let mut parens = 0usize;
+    let mut angles = 1usize;
+    for start in (0..end).rev() {
+        match tokens[start].text.as_str() {
+            ")" => parens += 1,
+            "(" => parens = parens.checked_sub(1)?,
+            ">" if parens == 0 => angles += 1,
+            "<" if parens == 0 => {
+                angles -= 1;
+                if angles == 0 {
+                    return (start >= 2 && tokens[start - 1].text == "::").then(|| start - 2);
+                }
+            }
+            _ => {}
+        }
     }
-    Some(start - 2)
+    None
 }

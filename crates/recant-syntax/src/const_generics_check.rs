@@ -270,20 +270,12 @@ fn substitute_inner(
     values: &HashMap<String, u32>,
     in_primary: bool,
 ) {
-    if node.rule == StructDeclaration
-        && let Some(id) = node.kids.iter_mut().find(|k| k.rule == Identifier)
-        && let Ok(name) = Reader::new(tokens).name(id)
-        && let Some((record, size)) = crate::record_arrays::parts(&name.text)
-        && let Some(value) = values.get(size)
-    {
-        replace(id, tokens, format!("[{record};{value}]"), None);
-    }
-    if node.rule == ConstWord || (node.rule == Place && in_primary) {
+    if matches!(node.rule, ConstWord | ConstAtom) || (node.rule == Place && in_primary) {
         let ids = kids(node, Identifier);
         if ids.len() == 1 && node.kids.len() == 1 {
             let name = Reader::new(tokens).name(ids[0]).expect("identifier");
             if let Some(value) = values.get(&name.text) {
-                if node.rule == ConstWord {
+                if matches!(node.rule, ConstWord | ConstAtom) {
                     replace(&mut node.kids[0], tokens, value.to_string(), Some(*value));
                 } else {
                     replace(node, tokens, value.to_string(), Some(*value));

@@ -74,7 +74,7 @@ pub(crate) fn define_struct(
             } => {
                 leaf_count = leaf_count.saturating_add(1);
                 has_arrays = true;
-                let resolved = resolve_const(size, &layout.consts, &layout.bad_consts, errors);
+                let resolved = resolve_const(size, layout, errors);
                 if resolved == Some(0) {
                     errors.push(Diagnostic::new(
                         Code::ArraySize,

@@ -188,10 +188,11 @@ fn a_limit_that_is_not_a_const_word_is_invalid_const() {
         assert_eq!(&src[d.span.start..d.span.end], name, "{with}");
         assert!(d.message.contains("is not a declared const"), "{d:?}");
     }
-    // a limit is a word: an expression does not parse
     let src = TWO.replace("data <= 3", "data <= 1 + 2");
-    let ds = parse(&src).expect_err("an expression");
-    assert_eq!(ds[0].code, Code::Syntax, "{ds:?}");
+    assert_eq!(
+        parse(&src).unwrap().unspanned(),
+        parse(TWO).unwrap().unspanned()
+    );
 }
 
 #[test]

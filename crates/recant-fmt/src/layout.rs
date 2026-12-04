@@ -69,7 +69,10 @@ impl<'a> Layout<'a> {
             | Rule::LocalStatement
             | Rule::ForStatement
             | Rule::WithStatement => self.block(node, depth),
-            Rule::Attribute => self.at[node.start + 3].tight_left = true,
+            Rule::Attribute => {
+                self.at[node.start + 3].tight_left = true;
+                self.children(node, depth);
+            }
             Rule::ArgumentList | Rule::ParameterList | Rule::TupleVariant | Rule::TuplePattern => {
                 self.at[node.start].tight_left = true;
                 self.children(node, depth);
@@ -78,6 +81,10 @@ impl<'a> Layout<'a> {
                 if let Some(prefix) = node.kids.iter().find(|k| k.rule == Rule::And) {
                     self.at[prefix.start].prefix = true;
                 }
+                self.children(node, depth);
+            }
+            Rule::ConstUnary if node.kids.len() == 2 => {
+                self.at[node.start].prefix = true;
                 self.children(node, depth);
             }
             Rule::PrefixOperator => self.at[node.start].prefix = true,

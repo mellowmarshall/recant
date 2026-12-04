@@ -174,13 +174,13 @@ fn extract_decls(
                                     format!(
                                         "array {}[{}]",
                                         scalar_name(toks, child),
-                                        tok_text(toks, sz)
+                                        spaced_text(toks, sz)
                                     )
                                 }
                             })
                             .unwrap_or_default(),
                         elem_ty: scalar_name(toks, child),
-                        len: tok_text(toks, sz),
+                        len: spaced_text(toks, sz),
                         secret,
                         doc,
                         line,
@@ -260,6 +260,16 @@ fn extract_proc(
     } else {
         let list: Vec<&str> = param_docs.iter().map(|pd| pd.sig.as_str()).collect();
         format!("procedure {name}({})", list.join(", "))
+    };
+    let signature = if kid(p, Rule::ConstParameters).is_some() {
+        let mut parts: Vec<_> = kids(p, Rule::Attribute)
+            .into_iter()
+            .map(|a| norm_ws(lines.text(cst_span(toks, a))))
+            .collect();
+        parts.push(signature);
+        parts.join("\n")
+    } else {
+        signature
     };
     let (mut requires, mut ensures) = (Vec::new(), Vec::new());
     for cc in kids(p, Rule::ContractClause) {
@@ -381,6 +391,19 @@ pub(super) fn tok_text(toks: &[Token], n: &Cst) -> String {
     toks.get(n.start..n.end)
         .map(|ts| ts.iter().map(|t| t.text.as_str()).collect())
         .unwrap_or_default()
+}
+
+pub(super) fn spaced_text(toks: &[Token], n: &Cst) -> String {
+    let mut out = String::new();
+    let mut end = 0;
+    for token in toks.get(n.start..n.end).into_iter().flatten() {
+        if !out.is_empty() && token.span.start > end {
+            out.push(' ');
+        }
+        out.push_str(&token.text);
+        end = token.span.end;
+    }
+    out
 }
 
 pub(super) fn strip_quotes(s: &str) -> Option<String> {

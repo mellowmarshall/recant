@@ -88,7 +88,7 @@ struct Expansion {
 pub(crate) fn prepare(
     tree: &mut Cst,
     tokens: &mut Vec<Token>,
-    base: &StructLayout,
+    base: &mut StructLayout,
     modules: &mut [LoadedModule],
 ) -> Result<(), Vec<Diagnostic>> {
     fn has_generics(n: &Cst) -> bool {
@@ -209,11 +209,13 @@ pub(crate) fn prepare(
         }
     }
     let root_unit = expansion.units.pop().expect("root unit");
+    base.record_lengths = root_unit.layout.record_lengths;
     *tree = root_unit.tree;
     *tokens = root_unit.tokens;
     for (module, unit) in modules.iter_mut().zip(expansion.units) {
         module.cst = unit.tree;
         module.tokens = unit.tokens;
+        module.visible_layout.record_lengths = unit.layout.record_lengths;
     }
     Ok(())
 }
@@ -342,6 +344,9 @@ impl Expansion {
                     .find(|k| k.rule == Identifier)
                     .expect("procedure name");
                 replace(id, tokens, concrete.clone(), None);
+                let m = &mut self.units[template.unit];
+                crate::const_word::register_records(&mut proc, &mut m.tokens, &mut m.layout)
+                    .map_err(|d| (template.unit, d))?;
                 self.procedure(template.unit, &mut proc)?;
                 self.units[template.unit].tree.kids.push(proc);
                 self.active.remove(&name.text);

@@ -41,6 +41,7 @@ pub(crate) const MAX_TOTAL_STRUCT_LEAVES: usize = 8192;
 pub(crate) enum ConstWord {
     Lit(u32, Span),
     Ident(Name),
+    Expr(ConstExpr, Span),
 }
 
 impl ConstWord {
@@ -48,6 +49,7 @@ impl ConstWord {
         match self {
             ConstWord::Lit(_, span) => *span,
             ConstWord::Ident(name) => name.span,
+            ConstWord::Expr(_, span) => *span,
         }
     }
 }
@@ -167,6 +169,7 @@ pub(crate) struct StructInstance {
 pub(crate) struct StructLayout {
     pub(crate) aliases: HashMap<String, crate::type_alias::Alias>,
     pub(crate) consts: HashMap<String, ConstValue>,
+    pub(crate) record_lengths: HashMap<String, ConstWord>,
     /// `const` names whose initializer was invalid (suppresses cascade errors).
     pub(crate) bad_consts: HashSet<String>,
     pub(crate) types: HashMap<String, StructDef>,
@@ -277,16 +280,16 @@ fn join_rel(prefix: &str, name: &str) -> String {
 /// if an identifier does not name a declared `const`.
 pub(crate) fn resolve_const(
     word: &ConstWord,
-    consts: &HashMap<String, ConstValue>,
-    bad_consts: &HashSet<String>,
+    layout: &StructLayout,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<u32> {
     match word {
         ConstWord::Lit(v, _) => Some(*v),
-        ConstWord::Ident(name) => match consts.get(&name.text).and_then(ConstValue::word) {
+        ConstWord::Expr(expr, span) => crate::const_word::evaluate(expr, *span, layout, errors),
+        ConstWord::Ident(name) => match layout.consts.get(&name.text).and_then(ConstValue::word) {
             Some(v) => Some(v),
             None => {
-                if !bad_consts.contains(&name.text) {
+                if !layout.bad_consts.contains(&name.text) {
                     errors.push(Diagnostic::new(
                         Code::InvalidConst,
                         name.span,
@@ -454,7 +457,7 @@ fn declare_top_array(
     errors: &mut Vec<Diagnostic>,
 ) {
     let size_span = size.span();
-    let resolved = resolve_const(size, &layout.consts, &layout.bad_consts, errors);
+    let resolved = resolve_const(size, layout, errors);
     let mut valid_size = resolved.is_some();
     if resolved == Some(0) {
         errors.push(Diagnostic::new(

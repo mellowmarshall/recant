@@ -36,28 +36,16 @@ pub(crate) fn prepare_params(
 }
 
 pub(crate) fn canonical(layout: &StructLayout, name: &str) -> Option<String> {
-    let (record, size) = parts(name)?;
-    let len = size
-        .parse::<u32>()
-        .ok()
-        .or_else(|| layout.consts.get(size)?.word())?;
+    let (record, _) = parts(name)?;
+    let len = length(layout, name, crate::span::Span::default(), &mut Vec::new())?;
     Some(format!("[{record};{len}]"))
 }
 
 pub(crate) fn ensure(layout: &mut StructLayout, name: &Name, errors: &mut Vec<Diagnostic>) {
-    let Some((record, size)) = parts(&name.text) else {
+    let Some((record, _)) = parts(&name.text) else {
         return;
     };
-    let size = size
-        .parse()
-        .map(|v| ConstWord::Lit(v, name.span))
-        .unwrap_or_else(|_| {
-            ConstWord::Ident(Name {
-                text: size.into(),
-                span: name.span,
-            })
-        });
-    let Some(len) = resolve_const(&size, &layout.consts, &layout.bad_consts, errors) else {
+    let Some(len) = length(layout, &name.text, name.span, errors) else {
         return;
     };
     let key = format!("[{record};{len}]");
@@ -122,4 +110,24 @@ pub(crate) fn ensure(layout: &mut StructLayout, name: &Name, errors: &mut Vec<Di
             has_arrays: true,
         },
     );
+}
+
+pub(crate) fn length(
+    layout: &StructLayout,
+    name: &str,
+    span: crate::span::Span,
+    errors: &mut Vec<Diagnostic>,
+) -> Option<u32> {
+    let (_, size) = parts(name)?;
+    let fallback = size
+        .parse()
+        .map(|v| ConstWord::Lit(v, span))
+        .unwrap_or_else(|_| {
+            ConstWord::Ident(Name {
+                text: size.into(),
+                span,
+            })
+        });
+    let word = layout.record_lengths.get(name).unwrap_or(&fallback);
+    resolve_const(word, layout, errors)
 }

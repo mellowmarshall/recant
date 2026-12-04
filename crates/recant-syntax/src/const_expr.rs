@@ -289,6 +289,7 @@ impl Reader<'_> {
                 let (ty, variant) = self.variant_tag(n)?;
                 return Ok((ConstExpr::Variant(ty, variant), 1));
             }
+            Rule::Identifier => return Ok((ConstExpr::Name(self.name(n)?), 1)),
             Rule::Place => {
                 let mut segs = self.place(n)?;
                 if segs.len() == 1 {

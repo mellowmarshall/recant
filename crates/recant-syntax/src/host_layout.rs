@@ -107,7 +107,7 @@ fn read_with(
         }
     }
     initial.aliases =
-        crate::type_alias::prepare(&mut tree, &mut tokens, &initial).map_err(|d| vec![d])?;
+        crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial).map_err(|d| vec![d])?;
     let imported_names: HashSet<String> = initial.types.keys().cloned().collect();
     let import_span = imports.first().map(|(_, s, _)| *s).unwrap_or_default();
     let reader = Reader::new(&tokens);
@@ -122,6 +122,7 @@ fn read_with(
         .map_err(|d| vec![d])?;
     let mut errors = Vec::new();
     let (_, arrays, mut layout) = structs::build_decls(&decls, &reserved, initial, &mut errors);
+    crate::const_word::validate_aliases(&layout, &mut errors);
     crate::record_arrays::prepare_params(&tree, &tokens, &mut layout, &mut errors);
     if !errors.is_empty() {
         return Err(errors);

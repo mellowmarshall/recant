@@ -24,6 +24,18 @@ pub enum Rule {
     ConstDeclaration,
     /// `const word`
     ConstWord,
+    /// `const xor`
+    ConstXor,
+    /// `const and`
+    ConstAnd,
+    /// `const sum`
+    ConstSum,
+    /// `const product`
+    ConstProduct,
+    /// `const unary`
+    ConstUnary,
+    /// `const atom`
+    ConstAtom,
     /// `enum definition`
     EnumDefinition,
     /// `enum variant`
@@ -464,7 +476,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 226] = [
+    pub const ALL: [Rule; 232] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -473,6 +485,12 @@ impl Rule {
         Rule::Declaration,
         Rule::ConstDeclaration,
         Rule::ConstWord,
+        Rule::ConstXor,
+        Rule::ConstAnd,
+        Rule::ConstSum,
+        Rule::ConstProduct,
+        Rule::ConstUnary,
+        Rule::ConstAtom,
         Rule::EnumDefinition,
         Rule::EnumVariant,
         Rule::TupleVariant,
@@ -704,6 +722,12 @@ impl Rule {
             Rule::Declaration => "declaration",
             Rule::ConstDeclaration => "const declaration",
             Rule::ConstWord => "const word",
+            Rule::ConstXor => "const xor",
+            Rule::ConstAnd => "const and",
+            Rule::ConstSum => "const sum",
+            Rule::ConstProduct => "const product",
+            Rule::ConstUnary => "const unary",
+            Rule::ConstAtom => "const atom",
             Rule::EnumDefinition => "enum definition",
             Rule::EnumVariant => "enum variant",
             Rule::TupleVariant => "tuple variant",
@@ -936,6 +960,12 @@ impl Rule {
             Rule::Declaration => &BODY_DECLARATION,
             Rule::ConstDeclaration => &BODY_CONST_DECLARATION,
             Rule::ConstWord => &BODY_CONST_WORD,
+            Rule::ConstXor => &BODY_CONST_XOR,
+            Rule::ConstAnd => &BODY_CONST_AND,
+            Rule::ConstSum => &BODY_CONST_SUM,
+            Rule::ConstProduct => &BODY_CONST_PRODUCT,
+            Rule::ConstUnary => &BODY_CONST_UNARY,
+            Rule::ConstAtom => &BODY_CONST_ATOM,
             Rule::EnumDefinition => &BODY_ENUM_DEFINITION,
             Rule::EnumVariant => &BODY_ENUM_VARIANT,
             Rule::TupleVariant => &BODY_TUPLE_VARIANT,
@@ -1240,7 +1270,13 @@ static BODY_IMPORT_DECLARATION: Node = Node::Seq(&[Node::Term("import"), Node::R
 static BODY_QUALIFIED_NAME: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::NamespaceSeparator), Node::Ref(Rule::Identifier)]))]);
 static BODY_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ConstDeclaration), Node::Ref(Rule::EnumDefinition), Node::Ref(Rule::StructDefinition), Node::Ref(Rule::EnumDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::VariableDeclaration)]);
 static BODY_CONST_DECLARATION: Node = Node::Seq(&[Node::Term("const"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
-static BODY_CONST_WORD: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::QualifiedName)]);
+static BODY_CONST_WORD: Node = Node::Seq(&[Node::Ref(Rule::ConstXor), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Or), Node::Ref(Rule::ConstXor)]))]);
+static BODY_CONST_XOR: Node = Node::Seq(&[Node::Ref(Rule::ConstAnd), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Xor), Node::Ref(Rule::ConstAnd)]))]);
+static BODY_CONST_AND: Node = Node::Seq(&[Node::Ref(Rule::ConstSum), Node::Rep(&Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::ConstSum)]))]);
+static BODY_CONST_SUM: Node = Node::Seq(&[Node::Ref(Rule::ConstProduct), Node::Rep(&Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Plus), Node::Ref(Rule::Minus)]), Node::Ref(Rule::ConstProduct)]))]);
+static BODY_CONST_PRODUCT: Node = Node::Seq(&[Node::Ref(Rule::ConstUnary), Node::Rep(&Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Times), Node::Ref(Rule::Divide), Node::Ref(Rule::Remainder)]), Node::Ref(Rule::ConstUnary)]))]);
+static BODY_CONST_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Minus), Node::Ref(Rule::Complement)]), Node::Ref(Rule::ConstUnary)]), Node::Ref(Rule::ConstAtom)]);
+static BODY_CONST_ATOM: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::QualifiedName), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
 static BODY_ENUM_DEFINITION: Node = Node::Seq(&[Node::Term("enum"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::EnumVariant), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::EnumVariant)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
 static BODY_ENUM_VARIANT: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Opt(&Node::Alt(&[Node::Ref(Rule::TupleVariant), Node::Ref(Rule::RecordVariant)]))]);
 static BODY_TUPLE_VARIANT: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::ScalarType), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ScalarType)])), Node::Ref(Rule::RightParenthesis)]);

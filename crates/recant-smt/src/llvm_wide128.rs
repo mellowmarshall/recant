@@ -94,6 +94,12 @@ pub enum Op {
     /// `%v = mul [nuw] [nsw] i128 %a, %b` of any two values, the second
     /// operand `%b` (#1211, `crate::llvm_wide128_mul`).
     MulGen(String),
+    /// `%v = sub [nuw] [nsw] i128 C, %b` of a constant `C` (#1224,
+    /// `crate::llvm_wide128_arith`): the operand is `%b`.
+    SubFrom(u128),
+    /// `%v = sdiv i128 %n, %d` by a `zext i32` value `%d` (#1224,
+    /// `crate::llvm_wide128_div`).
+    Sdiv(String),
 }
 
 /// An `i128` operand of a compare or a select (#1211): a local's name, or
@@ -215,7 +221,9 @@ fn lines(g: &Group, align: u64, target: Target) -> Vec<String> {
         | Op::Select(..)
         | Op::Zext32
         | Op::Zext1
-        | Op::MulGen(_) => {
+        | Op::MulGen(_)
+        | Op::SubFrom(_)
+        | Op::Sdiv(_) => {
             return crate::llvm_wide128_arith::lines(g);
         }
         Op::Mul(c) => return crate::llvm_wide128_mul::lines(g, *c),

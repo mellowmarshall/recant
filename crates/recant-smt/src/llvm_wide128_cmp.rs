@@ -6,13 +6,17 @@
 //! operand: `%b.wj`, or bits `32j` to `32j + 31` of a constant, printed
 //! signed.
 //!
-//! - `%v = icmp PRED i128 %a, B` ([`Op::Icmp`], `PRED` `eq`, `ult` or
-//!   `ugt`; `icmp ult` with a constant is [`Op::IcmpUlt`], the same lines):
+//! - `%v = icmp PRED i128 %a, B` ([`Op::Icmp`], `PRED` `eq`, `ult`,
+//!   `ugt`, or (#1224) `slt` or `sge`; `icmp ult` with a constant is
+//!   [`Op::IcmpUlt`], the same lines):
 //!   word `j` compares `from` (`%a.wj`) with `Bj` (`off` `j`, a constant's
 //!   word in `c`). For `ult` and `ugt` (tag `T`, `lt` or `gt`): `%v.T0 =
 //!   icmp PRED i32 from, B0`, then for `j` from 1 to 3 `%v.Tj`, `%v.eqj =
 //!   icmp eq i32 from, Bj`, `%v.andj = and i1 %v.eqj, P` and `R = or i1
-//!   %v.Tj, %v.andj`; for `eq`: `%v.eq0`, then `%v.eqj` and `R = and i1
+//!   %v.Tj, %v.andj`; `slt` (tag `lt`) compares words 0 to 2 by `ult`
+//!   and word 3 by `slt`, `sge` (tag `ge`) word 0 by `uge`, words 1 and 2
+//!   by `ugt` and word 3 by `sgt` ([`orders`]); for `eq`: `%v.eq0`, then
+//!   `%v.eqj` and `R = and i1
 //!   %v.eqj, P`. `P` is the word-0 compare for `j` = 1, else `%v.r(j-1)`;
 //!   `R` is `%v.rj`, `%v` itself for `j` = 3.
 //! - `%v = select i1 %c, i128 A, i128 B` ([`Op::Select`]): `%v.wj =
@@ -153,18 +157,31 @@ pub(crate) fn lines(g: &Group) -> Vec<String> {
     }
 }
 
+/// The tag of compare predicate `p` and its words' 32-bit predicates:
+/// word 0, then words 1 and 2, then word 3 (#1224: a signed order is the
+/// sign word's; `sge` holds of equal words, so word 0's is `uge`).
+pub(crate) fn orders(p: &str) -> Option<(&'static str, [&'static str; 3])> {
+    Some(match p {
+        "eq" => ("eq", ["eq"; 3]),
+        "ult" => ("lt", ["ult"; 3]),
+        "ugt" => ("gt", ["ugt"; 3]),
+        "slt" => ("lt", ["ult", "ult", "slt"]),
+        "sge" => ("ge", ["uge", "ugt", "sgt"]),
+        _ => return None,
+    })
+}
+
 /// The lines of a compare group of predicate `p`, second operand `b`.
 fn compare(g: &Group, p: &str, b: &Wide) -> Vec<String> {
     let v = &g.value;
-    let tag = match p {
-        "ult" => "lt",
-        "ugt" => "gt",
-        _ => "eq",
+    let Some((tag, ps)) = orders(p) else {
+        return Vec::new();
     };
     let bw = |w: &Word| arm(b, w.off as usize, w.c);
     let w0 = &g.words[0];
     let mut out = vec![format!(
-        "  %{v}.{tag}0 = icmp {p} i32 %{}, {}",
+        "  %{v}.{tag}0 = icmp {} i32 %{}, {}",
+        ps[0],
         w0.from,
         bw(w0)
     )];
@@ -179,7 +196,8 @@ fn compare(g: &Group, p: &str, b: &Wide) -> Vec<String> {
         };
         let (from, bj) = (&w.from, bw(w));
         if tag != "eq" {
-            out.push(format!("  %{v}.{tag}{j} = icmp {p} i32 %{from}, {bj}"));
+            let pj = if j == 3 { ps[2] } else { ps[1] };
+            out.push(format!("  %{v}.{tag}{j} = icmp {pj} i32 %{from}, {bj}"));
         }
         out.push(format!("  %{v}.eq{j} = icmp eq i32 %{from}, {bj}"));
         if tag == "eq" {

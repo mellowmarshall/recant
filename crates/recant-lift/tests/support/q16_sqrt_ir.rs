@@ -348,9 +348,9 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             false,
         ),
         nm(
-            "icmp slt i128 (unsupported predicate)",
+            "icmp sgt i128 (unsupported predicate)",
             &r,
-            edit(ir, &r, ugt, ("icmp ugt i128", "icmp slt i128")),
+            edit(ir, &r, ugt, ("icmp ugt i128", "icmp sgt i128")),
             "`icmp i128`".to_string(),
             true,
         ),

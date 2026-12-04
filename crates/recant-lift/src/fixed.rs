@@ -20,7 +20,9 @@
 //! (the gate refused `null`, and before #1025 an `undef` arm and a branch
 //! on a constant; the reading a store at a constant offset in a block that
 //! branches; a store at a run-time index, #387, is not one). A
-//! function whose lines do not parse into labelled blocks is not taken.
+//! function whose lines do not parse into labelled blocks is not taken,
+//! nor one the tagged slot's join takes first (`crate::tag_join::nested`,
+//! #1224: a slot joined from three arms or more).
 //!
 //! **The walk.** From the entry block, block by block, with every value
 //! known: a constant, a pointer into an array (a parameter `ptr ...
@@ -514,6 +516,9 @@ pub(crate) fn rewrite(
     target: Target,
 ) -> Result<Option<Lines>, (usize, String)> {
     let first = lines.first().map_or(0, |l| l.0);
+    if crate::tag_join::nested(head, lines) {
+        return Ok(None);
+    }
     let Some(bs) = blocks(lines).filter(|bs| !bs.is_empty() && taken(head, bs)) else {
         return Ok(None);
     };

@@ -67,13 +67,13 @@ fn lifts(ir: &str) -> usize {
     smalls.iter().filter(|(s, m)| lifted(m, s).is_ok()).count()
 }
 
-/// The kernels fixture's RV32IM IR: 40 of its 80 functions lift (including
-/// `q16::{add,sub,mul,narrow}` #1193 and `q16::{sqrt_round,sqrt}` #1211;
-/// the host: 33 of 76), and each that lifts on one target only, with its
-/// reason.
+/// The kernels fixture's RV32IM IR: 41 of its 80 functions lift (including
+/// `q16::{add,sub,mul,narrow}` #1193, `q16::{sqrt_round,sqrt}` #1211 and
+/// `q16::div` #1224; the host: 33 of 76), and each that lifts on one
+/// target only, with its reason.
 #[test]
 fn the_rv32im_kernels_lift_with_the_existing_forms() {
-    assert_eq!(lifts(KERNELS32), 40);
+    assert_eq!(lifts(KERNELS32), 41);
     // the slices are placed, the tables and the local arrays read
     let slices = lifted(KERNELS32, &symbol(KERNELS32, "5crc328checksum("));
     assert_eq!(slices, Ok(vec!["data.0".to_string()]));

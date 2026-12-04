@@ -24,6 +24,15 @@
 //!   in; else `or` of `.t2 = icmp ult .t1, from` and `.t3 = icmp ult
 //!   sum, .t1`) and `.z = zext i1 .c to i32`.
 //!
+//! - `%v = sub i128 C, %b` ([`Op::SubFrom`], #1224): word `j` is `Cj -
+//!   from` (`from` `%b.wj`, `Cj` in `c`), less the borrow out of word `j -
+//!   1` when `off` is 1 (through `.t1`); each word but word 3 states its
+//!   borrow out `.b`, `icmp ugt from, Cj` (or of `.t2 = icmp ugt from, Cj`
+//!   and `.t3 = icmp ult .t1, borrow in`), and `.z`.
+//! - `%v = sdiv i128 %n, %d` ([`Op::Sdiv`], #1224): `%d` a `zext i32`
+//!   value of this function, else refused by name
+//!   (`crate::llvm_wide128_div`).
+//!
 //! An operand that is no local value after the rewrite (a fill's 0) is
 //! refused by name. `crate::lift_wide128_arith` proves each group.
 
@@ -73,14 +82,15 @@ fn shl(v: &str, a: &str, k: u32) -> Group {
     group(Op::Shl(k), v, a, words)
 }
 
+/// The `i128` locals of a function defined by `sext i32`, `zext i64` and
+/// `zext i32 ... to i128`, in that order.
+type Defined = [std::collections::BTreeSet<String>; 3];
+
 /// The group of `i128` line `text`, `None` for any other line, or why it
-/// is refused. `sext32` and `zext64` record `i128` locals defined by
-/// `sext i32 ... to i128` and `zext i64 ... to i128`.
-fn read(
-    text: &str,
-    sext32: &mut std::collections::BTreeSet<String>,
-    zext64: &mut std::collections::BTreeSet<String>,
-) -> Result<Option<Group>, String> {
+/// is refused; `defined` records the `sext i32`, `zext i64` and `zext
+/// i32` values.
+fn read(text: &str, defined: &mut Defined) -> Result<Option<Group>, String> {
+    let [sext32, zext64, zext32] = defined;
     let Some((v, rhs)) = assigned(text) else {
         return Ok(None);
     };
@@ -181,10 +191,43 @@ fn read(
                 .collect();
             group(Op::AddConst(c), &v, &a, ws)
         }
-        ["icmp", p @ ("eq" | "ult" | "ugt"), "i128", a, b] => {
+        [
+            "icmp",
+            p @ ("eq" | "ult" | "ugt" | "slt" | "sge"),
+            "i128",
+            a,
+            b,
+        ] => {
             let a = value(a)?;
             let b = operand(b).ok_or_else(|| format!("an `i128` compare with `{b}`"))?;
             crate::llvm_wide128_cmp::icmp(&v, p, &a, b)
+        }
+        ["sub", "i128", c, b] if !c.starts_with('%') => {
+            let b = value(b)?;
+            let c = c
+                .parse::<i128>()
+                .map_err(|_| format!("an `i128` difference from `{c}`"))?
+                as u128;
+            let ws = (0..4u32)
+                .map(|j| {
+                    word(
+                        format!("{v}.w{j}"),
+                        format!("{b}.w{j}"),
+                        u32::from(j > 0),
+                        (c >> (32 * j)) as u32,
+                    )
+                })
+                .collect();
+            group(Op::SubFrom(c), &v, &b, ws)
+        }
+        ["sdiv", "i128", n, d] => {
+            let (n, d) = (value(n)?, value(d)?);
+            if !zext32.contains(&d) {
+                return Err(format!(
+                    "an `sdiv i128` by `%{d}`, no `zext i32` value (one word, below 2^32)"
+                ));
+            }
+            crate::llvm_wide128_div::group(&v, &n, &d)
         }
         ["sub", "i128", a, b] => {
             let (a, b) = (value(a)?, value(b)?);
@@ -201,6 +244,9 @@ fn read(
             group(Op::Sub(b), &v, &a, ws)
         }
         ["zext", w @ ("i1" | "i32"), a, "to", "i128"] => {
+            if *w == "i32" {
+                zext32.insert(v.clone());
+            }
             crate::llvm_wide128_cmp::zext(&v, &value(a)?, *w == "i1")
         }
         ["select", "i1", c, "i128", a, "i128", b] => {
@@ -236,6 +282,8 @@ pub(crate) fn lines(g: &Group) -> Vec<String> {
             return crate::llvm_wide128_cmp::lines(g);
         }
         Op::Sub(b) => return sub_lines(g, b),
+        Op::SubFrom(_) => return sub_from_lines(g),
+        Op::Sdiv(_) => return crate::llvm_wide128_div::lines(g),
         _ => {}
     }
     let mut out = Vec::new();
@@ -340,13 +388,40 @@ fn sub_lines(g: &Group, b: &str) -> Vec<String> {
     out
 }
 
+/// The lines of `sub i128 C, %b` group `g` (module docs): the constant's
+/// words printed signed.
+fn sub_from_lines(g: &Group) -> Vec<String> {
+    let mut out = Vec::new();
+    for (j, w) in g.words.iter().enumerate() {
+        let (n, from, cj) = (&w.name, &w.from, w.c as i32);
+        if w.off == 0 {
+            out.push(format!("  %{n} = sub i32 {cj}, %{from}"));
+            if j < 3 {
+                out.push(format!("  %{n}.b = icmp ugt i32 %{from}, {cj}"));
+            }
+        } else {
+            let borrow = format!("{}.w{}.z", g.value, j.saturating_sub(1));
+            out.push(format!("  %{n}.t1 = sub i32 {cj}, %{from}"));
+            out.push(format!("  %{n} = sub i32 %{n}.t1, %{borrow}"));
+            if j < 3 {
+                out.push(format!("  %{n}.t2 = icmp ugt i32 %{from}, {cj}"));
+                out.push(format!("  %{n}.t3 = icmp ult i32 %{n}.t1, %{borrow}"));
+                out.push(format!("  %{n}.b = or i1 %{n}.t2, %{n}.t3"));
+            }
+        }
+        if j < 3 {
+            out.push(format!("  %{n}.z = zext i1 %{n}.b to i32"));
+        }
+    }
+    out
+}
+
 /// The lines `numbered` after the local arrays' rewrite, each `i128` line
 /// of the module docs as its group's 32-bit lines of the same number, and
 /// the groups; `Err` at the first line refused.
 pub(crate) fn lanes(numbered: &[(usize, String)]) -> Result<(Numbered, Vec<Group>), String> {
     let (mut out, mut groups) = (Vec::with_capacity(numbered.len()), Vec::new());
-    let mut sext32 = std::collections::BTreeSet::new();
-    let mut zext64 = std::collections::BTreeSet::new();
+    let mut defined = Defined::default();
     for (n, raw) in numbered {
         let text = crate::llvm_tail::text(raw).unwrap_or_default();
         if let Some((v, rhs)) = assigned(text.trim())
@@ -357,7 +432,7 @@ pub(crate) fn lanes(numbered: &[(usize, String)]) -> Result<(Numbered, Vec<Group
             out.extend(ls.into_iter().map(|l| (*n, l)));
             continue;
         }
-        match read(text.trim(), &mut sext32, &mut zext64).map_err(|e| format!("line {n}: {e}"))? {
+        match read(text.trim(), &mut defined).map_err(|e| format!("line {n}: {e}"))? {
             Some(g) => {
                 out.extend(lines(&g).into_iter().map(|l| (*n, l)));
                 groups.push(g);

@@ -482,6 +482,9 @@ pub fn rewrite(
     target: Target,
 ) -> Result<Option<Lines>, String> {
     let first = lines.first().map_or(0, |l| l.0);
+    if crate::llvm_tag_join::nested(head, lines) {
+        return Ok(None);
+    }
     let Some(raw) = read_blocks(lines).filter(|r| !r.is_empty() && takes(head, r)) else {
         return Ok(None);
     };

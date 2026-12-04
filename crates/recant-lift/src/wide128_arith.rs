@@ -41,7 +41,15 @@
 //! (`lift_wide128_arith`).
 
 use crate::wide128::word;
-use crate::wide128_cmp::{icmp, phi, select, words};
+use crate::wide128_cmp::{Words, icmp, phi, select, words};
+
+/// The `i128` locals defined by `sext i32`, `zext i64` and `zext i32`.
+#[derive(Default)]
+struct Sets {
+    sext32: std::collections::BTreeSet<String>,
+    zext64: std::collections::BTreeSet<String>,
+    zext32: std::collections::BTreeSet<String>,
+}
 
 /// The flags the lines drop (each only adds poison).
 const FLAGS: [&str; 5] = ["nuw", "nsw", "disjoint", "nneg", "samesign"];
@@ -122,21 +130,28 @@ fn add_const(v: &str, a: &str, c: u128) -> Vec<String> {
     out
 }
 
-/// The 32-bit lines of `%v = sub i128 %a, %b`: the words' differences
-/// with the borrow out of each word but the top one (`.b`, `.z`).
-fn sub(v: &str, a: &str, b: &str) -> Vec<String> {
-    let (w, x, y) = (|j| word(v, j), |j| word(a, j), |j| word(b, j));
+/// The 32-bit lines of `%v = sub i128 A, %b`: the words' differences
+/// with the borrow out of each word but the top one (`.b`, `.z`). `A` is
+/// a local's words or a constant's (#1224); with a constant the borrow
+/// is `%b.wj` above `Aj` (`icmp ugt`, so no line compares a constant with
+/// a value).
+fn sub(v: &str, a: &Words, b: &str) -> Vec<String> {
+    let (w, x, y) = (|j| word(v, j), |j| a.at(j), |j| format!("%{}", word(b, j)));
+    let below = |j: u32| match a {
+        Words::Local(_) => format!("icmp ult i32 {}, {}", x(j), y(j)),
+        Words::Const(_) => format!("icmp ugt i32 {}, {}", y(j), x(j)),
+    };
     let mut out = vec![
-        format!("  %{} = sub i32 %{}, %{}", w(0), x(0), y(0)),
-        format!("  %{}.b = icmp ult i32 %{}, %{}", w(0), x(0), y(0)),
+        format!("  %{} = sub i32 {}, {}", w(0), x(0), y(0)),
+        format!("  %{}.b = {}", w(0), below(0)),
         format!("  %{}.z = zext i1 %{}.b to i32", w(0), w(0)),
     ];
     for j in 1..4 {
         let t = w(j);
-        out.push(format!("  %{t}.t1 = sub i32 %{}, %{}", x(j), y(j)));
+        out.push(format!("  %{t}.t1 = sub i32 {}, {}", x(j), y(j)));
         out.push(format!("  %{t} = sub i32 %{t}.t1, %{}.z", w(j - 1)));
         if j < 3 {
-            out.push(format!("  %{t}.t2 = icmp ult i32 %{}, %{}", x(j), y(j)));
+            out.push(format!("  %{t}.t2 = {}", below(j)));
             out.push(format!("  %{t}.t3 = icmp ult i32 %{t}.t1, %{}.z", w(j - 1)));
             out.push(format!("  %{t}.b = or i1 %{t}.t2, %{t}.t3"));
             out.push(format!("  %{t}.z = zext i1 %{t}.b to i32"));
@@ -146,13 +161,15 @@ fn sub(v: &str, a: &str, b: &str) -> Vec<String> {
 }
 
 /// The 32-bit lines of line `text`, `None` when it is no such `i128`
-/// line, or why it is refused. `sext32` and `zext64` record `i128` locals
-/// defined by `sext i32 ... to i128` and `zext i64 ... to i128`.
-fn expand(
-    text: &str,
-    sext32: &mut std::collections::BTreeSet<String>,
-    zext64: &mut std::collections::BTreeSet<String>,
-) -> Result<Option<Vec<String>>, String> {
+/// line, or why it is refused. `sext32`, `zext64` and `zext32` record
+/// `i128` locals defined by `sext i32`, `zext i64` and `zext i32 ... to
+/// i128`.
+fn expand(text: &str, sets: &mut Sets) -> Result<Option<Vec<String>>, String> {
+    let Sets {
+        sext32,
+        zext64,
+        zext32,
+    } = sets;
     let Some((v, rhs)) = crate::line::assignment(text) else {
         return Ok(None);
     };
@@ -227,13 +244,32 @@ fn expand(
             Ok(c) => add_const(&v, local(a)?, c as u128),
             Err(_) => return Err(format!("an `i128` sum with `{c}`")),
         },
-        ["icmp", p @ ("eq" | "ult" | "ugt"), "i128", a, b] => match words(b) {
+        [
+            "icmp",
+            p @ ("eq" | "ult" | "ugt" | "slt" | "sge"),
+            "i128",
+            a,
+            b,
+        ] => match words(b) {
             Some(b) => icmp(&v, p, local(a)?, &b),
             None => return Err(format!("an `i128` compare with `{b}`")),
         },
-        ["sub", "i128", a, b] => sub(&v, local(a)?, local(b)?),
+        ["sub", "i128", a, b] => match words(a) {
+            Some(x) => sub(&v, &x, local(b)?),
+            None => return Err(format!("an `i128` difference from `{a}`")),
+        },
+        ["sdiv", "i128", a, b] => {
+            let (a, b) = (local(a)?, local(b)?);
+            if !zext32.contains(b) {
+                return Err(format!(
+                    "an `sdiv i128` by `%{b}`, no `zext i32` value (one word, below 2^32)"
+                ));
+            }
+            crate::wide128_div::sdiv(&v, a, b)
+        }
         ["zext", "i32", a, "to", "i128"] => {
             let a = local(a)?;
+            zext32.insert(v.clone());
             let mut out = vec![format!("  %{} = freeze i32 %{a}", word(&v, 0))];
             out.extend((1..4).map(|j| format!("  %{} = and i32 %{a}, 0", word(&v, j))));
             out
@@ -262,11 +298,10 @@ fn expand(
 /// first line refused.
 pub(crate) fn lanes(numbered: &[(usize, String)]) -> Result<Vec<(usize, String)>, (usize, String)> {
     let mut out = Vec::with_capacity(numbered.len());
-    let mut sext32 = std::collections::BTreeSet::new();
-    let mut zext64 = std::collections::BTreeSet::new();
+    let mut sets = Sets::default();
     for (n, raw) in numbered {
         let text = crate::line::text(raw).unwrap_or_default();
-        match expand(text.trim(), &mut sext32, &mut zext64).map_err(|e| (*n, e))? {
+        match expand(text.trim(), &mut sets).map_err(|e| (*n, e))? {
             Some(ls) => out.extend(ls.into_iter().map(|l| (*n, l))),
             None => out.push((*n, raw.clone())),
         }

@@ -4,9 +4,10 @@
 //! each claim: when no operand is poison, what the group's lines compute
 //! from its fields is the 128-bit line's result.
 //!
-//! - **`icmp eq|ult|ugt i128 %a, B`**: from word 0 up, word `j` compares
-//!   its `from` word with `Bj` (`%b`'s word `off`, or the field `c`); a
-//!   word's order decides unless the words are equal, then the words
+//! - **`icmp eq|ult|ugt|slt|sge i128 %a, B`**: from word 0 up, word `j`
+//!   compares its `from` word with `Bj` (`%b`'s word `off`, or the field
+//!   `c`) by its own order (`crate::llvm_wide128_cmp::orders`: `slt` and
+//!   `sge` compare word 3 signed, #1224); a word's order decides unless the words are equal, then the words
 //!   below decide (`eq`: all equal). The result is the 128-bit compare of
 //!   `x` with `B` (the line's own constant). A compare that reads the
 //!   wrong word, a wrong constant word or the wrong predicate is refuted.
@@ -68,12 +69,18 @@ pub(crate) fn icmp(s: &mut Script, g: &Group, pred: &str, b: &Wide) -> Lemma {
     let ws = by_place(&g.words, &g.value)?;
     let cs: Vec<u32> = ws.iter().map(|w| w.c).collect();
     let y = arm(s, b, &cs, second);
-    let (word_op, wide_op) = match pred {
-        "ult" => ("bvult", "bvult"),
-        "ugt" => ("bvugt", "bvugt"),
-        "eq" => ("=", "="),
-        p => return Err(format!("an `icmp {p} i128` group")),
+    let (_, orders) = crate::llvm_wide128_cmp::orders(pred)
+        .ok_or_else(|| format!("an `icmp {pred} i128` group"))?;
+    let bv = |p: &str| match p {
+        "eq" => "=",
+        "ult" => "bvult",
+        "ugt" => "bvugt",
+        "uge" => "bvuge",
+        "slt" => "bvslt",
+        "sge" => "bvsge",
+        _ => "bvsgt",
     };
+    let wide_op = bv(pred);
     let mut gives = Vec::new();
     let mut acc: Option<String> = None;
     for (j, w) in ws.iter().enumerate() {
@@ -89,7 +96,12 @@ pub(crate) fn icmp(s: &mut Script, g: &Group, pred: &str, b: &Wide) -> Lemma {
         if let Some(q) = y.qs.get(w.off as usize) {
             gives.push(not(q));
         }
-        let cmp = app(word_op, &[&a.xs[from], yj]);
+        let order = orders[match j {
+            0 => 0,
+            3 => 2,
+            _ => 1,
+        }];
+        let cmp = app(bv(order), &[&a.xs[from], yj]);
         let same = eq(&a.xs[from], yj);
         acc = Some(match (acc, pred) {
             (None, _) => cmp,

@@ -74,9 +74,10 @@ fn lifter_reads(ir: &str, sym: &str) -> (Vec<String>, bool) {
 }
 
 /// Both readers take the same functions of the RV32IM fixture, each read
-/// in a module of its own (each slice at capacity 8): 124 of the 162 (including
-/// `kernels::q16::{add,sub,mul,narrow}` #1193 and
-/// `kernels::q16::{sqrt_round,sqrt}` #1211); the checker alone reads
+/// in a module of its own (each slice at capacity 8): 125 of the 162 (including
+/// `kernels::q16::{add,sub,mul,narrow}` #1193,
+/// `kernels::q16::{sqrt_round,sqrt}` #1211 and `kernels::q16::div` #1224);
+/// the checker alone reads
 /// `refused_load`, as on the host (its run-time index the lifter does not
 /// bound, which the checker leaves to the certificates).
 #[test]
@@ -97,7 +98,7 @@ fn both_readers_take_the_same_rv32im_functions() {
     }
     assert_eq!(
         (both, checker_only),
-        (124, vec!["kernels::refused_load".to_string()])
+        (125, vec!["kernels::refused_load".to_string()])
     );
 }
 
@@ -177,27 +178,40 @@ fn near_misses_of_the_32_bit_pointer_form_are_refused_by_the_checker() {
     }
 }
 
+/// Functions whose whole-run `lift` and `lift-sim` are undecided on Z3 5.3.3
+/// even split and at `LONG_RLIMIT`, so their lift is certified here by
+/// `lift-struct` (and `backend-sim`/`backend-back-sim` in their dedicated test
+/// module), like loop functions (#180) and `poly1305::mul_mod` (#998).
+const STRUCT_ONLY: &[(&str, &str)] = &[(
+    "kernels::q16::div",
+    "128-bit restoring sdiv + mul_gen + 4-word rounding chain: whole-run `lift` (1,158 parts; LONG_RLIMIT 2,035 s) and `lift-sim` claim 5 (split; LONG_RLIMIT 2,969 s) are `unknown` on Z3 5.3.3 (#1224; tracked in #1227)",
+)];
+
 /// The certificates the host's solver suite builds for a lifted function:
-/// `lift-struct` with its rule lemmas, `lift-sim` when it has no loop (a
-/// loop's is the audit's, `backend_audit`), `lift-mem` for a program with
-/// the data memory, and the whole-run `lift` where it builds (no loop);
-/// each that does not build, by why.
+/// `lift-struct` with its rule lemmas, `lift-sim` when it has no loop and is
+/// not in [`STRUCT_ONLY`] (a loop's is the audit's, `backend_audit`),
+/// `lift-mem` for a program with the data memory, and the whole-run `lift`
+/// where it builds (no loop, not in [`STRUCT_ONLY`]); each that does not build,
+/// by why.
 fn certificates(
     f: &llvm_ir::Func,
     l: &recant_lift::Lifted,
     what: &str,
 ) -> Vec<Result<Certificate, String>> {
     let c = l.checked().expect("checked");
+    let struct_only = STRUCT_ONLY.iter().any(|(w, _)| *w == what);
     let mut v = vec![lift_struct::certificate(f, l, what)];
     // `lift-sim` of a function with a loop is the audit's, not the solver
     // suite's (#180: the structural check proves its lift), as on the host
-    if l.headers.is_empty() && l.unrolled.is_empty() {
+    if !struct_only && l.headers.is_empty() && l.unrolled.is_empty() {
         v.push(sim_lift::lift(f, l, what).map_err(|e| format!("lift-sim: {e}")));
     }
     if l.memory.is_some() {
         v.push(lift_mem::wrapper(f, l, what).map_err(|e| format!("lift-mem: {e}")));
     }
-    v.push(cert_lift::lift(f, &c, &Io::of(l), what).map_err(|e| format!("lift: {e}")));
+    if !struct_only {
+        v.push(cert_lift::lift(f, &c, &Io::of(l), what).map_err(|e| format!("lift: {e}")));
+    }
     v
 }
 
@@ -283,7 +297,7 @@ fn the_rv32im_lifts_are_certified() {
     println!("rv32 certificates: {proved} proved, {not_built} not built, failed {failed:?}");
     assert!(failed.is_empty(), "{failed:#?}");
     if only.is_empty() {
-        assert_eq!((proved, not_built), (314, 25));
+        assert_eq!((proved, not_built), (315, 25));
     }
 }
 

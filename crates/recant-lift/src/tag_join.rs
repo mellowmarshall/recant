@@ -1,6 +1,10 @@
 //! The join of a tagged return slot written by its arms (#1211): the form
 //! of `q16::sqrt`, whose `Result<i32, Q16Error>` slot `%_0` is
-//! `writable writeonly sret([8 x i8])` with no `initializes` attribute,
+//! `writable writeonly sret([8 x i8])` with no `initializes` attribute
+//! (#1224: or with `initializes((0, 1))`, the tag byte, when the join has
+//! three arms or more, `q16::div`'s; the walk, `crate::fixed`, takes such
+//! a slot joined from two arms and refuses a branch that joins at an outer
+//! branch's join, so it leaves these to this pass, [`nested`]),
 //! each arm writing its payload (`Err(NotPositiveDefinite)` byte 1 = 2,
 //! `Err(Overflow)` byte 1 = 0, `Ok` bytes 4 to 7) and branching to the one
 //! returning block, which stores the arms' tag:
@@ -23,7 +27,8 @@
 //! every run stores its byte 0 in `J`.
 //!
 //! **Which functions.** A first parameter `ptr ... writeonly sret([N x
-//! i8]) ... %s` with `1 < N` and no `initializes`, one block that returns,
+//! i8]) ... %s` with `1 < N` and no `initializes` (or `initializes((0,
+//! 1))` and a tag phi of three entries or more), one block that returns,
 //! that block's first line a `phi i8` whose value its next line stores
 //! into `%s`, and a pointer into `%s` defined in another block. Any other
 //! function is not taken, and the reader's own refusals stand.
@@ -50,9 +55,10 @@ type Lines = Vec<(usize, String)>;
 /// A payload write of an arm: its byte offset, width and value text.
 type Field = (u32, u32, String);
 
-/// The slot parameter of `head`: name (no `%`), bytes and alignment, when
-/// it is a `writeonly sret` with no `initializes`.
-fn slot(head: &str) -> Option<(String, u32, String)> {
+/// The slot parameter of `head`: name (no `%`), bytes, alignment and
+/// whether it is `initializes((0, 1))` (#1224), when it is a `writeonly
+/// sret` with no other `initializes`.
+fn slot(head: &str) -> Option<(String, u32, String, bool)> {
     let at = head.find('@')?;
     let open = at + head[at..].find('(')?;
     let (ps, _) = group(head, open)?;
@@ -71,12 +77,47 @@ fn slot(head: &str) -> Option<(String, u32, String)> {
         .position(|w| *w == "align")
         .and_then(|i| ws.get(i + 1))?;
     let name = ws.last()?.strip_prefix('%')?;
+    let init = p
+        .split_once("initializes(")
+        .map(|(_, r)| r.starts_with("(0, 1)) "));
     let taken = ws.first() == Some(&"ptr")
         && ws.contains(&"writeonly")
-        && !p.contains("initializes(")
+        && init != Some(false)
         && 1 < bytes
         && !name.starts_with('"');
-    taken.then(|| (name.to_string(), bytes, align.to_string()))
+    taken.then(|| (name.to_string(), bytes, align.to_string(), init.is_some()))
+}
+
+/// The entries of the tag phi `t` (`%x = phi i8 [ .. ], ...`), or 0.
+fn arm_count(t: &str) -> usize {
+    t.split_once(" = phi i8 ")
+        .map_or(0, |(_, r)| r.matches('[').count())
+}
+
+/// Whether this pass, not the walk, joins the function of `head` and
+/// `lines`: its slot is `initializes((0, 1))` and its one returning
+/// block's first line is the tag phi of three entries or more (#1224).
+pub(crate) fn nested(head: &str, lines: &[(usize, String)]) -> bool {
+    if !slot(head).is_some_and(|s| s.3) {
+        return false;
+    }
+    let (mut first, mut joins) = (None, Vec::new());
+    for (_, raw) in lines {
+        let t = crate::line::text(raw).unwrap_or_default();
+        let t = t.trim_end();
+        if t.trim().is_empty() || t.trim_start().starts_with("#dbg_") || t == "}" {
+            continue;
+        }
+        if !t.starts_with(' ') && t.ends_with(':') {
+            first = None;
+        } else if first.is_none() {
+            first = Some(t.trim().to_string());
+        }
+        if t.trim_start().starts_with("ret ") {
+            joins.push(first.clone().unwrap_or_default());
+        }
+    }
+    matches!(&joins[..], [j] if arm_count(j) >= 3)
 }
 
 /// The tokens of line text `t`, commas apart.
@@ -94,7 +135,7 @@ pub(crate) fn rewrite(
     lines: &[(usize, String)],
     target: Target,
 ) -> Result<Option<Lines>, (usize, String)> {
-    let Some((s, bytes, align)) = slot(head) else {
+    let Some((s, bytes, align, init)) = slot(head) else {
         return Ok(None);
     };
     let ptr = format!("%{s}");
@@ -139,6 +180,9 @@ pub(crate) fn rewrite(
     else {
         return Ok(None);
     };
+    if init && arm_count(&phi) < 3 {
+        return Ok(None);
+    }
     let store = text(&lines[k_store].1);
     if !store.starts_with(&format!("store i8 %{tag}, ptr {ptr},")) {
         return Ok(None);

@@ -9,9 +9,12 @@
 //! each line is these 32-bit lines:
 //!
 //! ```text
-//! %v = icmp ult|ugt i128 %a, B:  T = lt (ult) or gt (ugt)
-//!                     %v.T0 = icmp ult|ugt i32 %a.w0, B0
-//!   j = 1 to 3:       %v.Tj = icmp ult|ugt i32 %a.wj, Bj
+//! %v = icmp P i128 %a, B:  P ult|ugt|slt|sge, T = lt (ult, slt), gt
+//!                     (ugt) or ge (sge); P0, P1 and P3 its words' orders
+//!                     (ult: ult ult ult, ugt: ugt ugt ugt, slt: ult ult
+//!                     slt, sge: uge ugt sgt; word 2 as word 1)
+//!                     %v.T0 = icmp P0 i32 %a.w0, B0
+//!   j = 1 to 3:       %v.Tj = icmp Pj i32 %a.wj, Bj
 //!                     %v.eqj = icmp eq i32 %a.wj, Bj
 //!                     %v.andj = and i1 %v.eqj, P
 //!                     R = or i1 %v.Tj, %v.andj
@@ -28,7 +31,9 @@
 //! `P` is `%v.T0` (or `%v.eq0`) for `j = 1`, else `%v.r(j-1)`; `R` is
 //! `%v.rj`, and `%v` itself for `j = 3`. The compare from word 0 up keeps
 //! the order of the words above: the result is the order of the highest
-//! word that differs. recant-smt writes the same lines apart
+//! word that differs (#1224: a signed order differs in the sign word
+//! alone, and `sge` holds of equal words, so its word 0 is `uge`).
+//! recant-smt writes the same lines apart
 //! (`llvm_wide128_cmp`) and proves the compares and the selections
 //! against their 128-bit reading (`lift_wide128_cmp`); a `phi`'s words
 //! are its reading.
@@ -62,16 +67,25 @@ pub(crate) fn words(t: &str) -> Option<Words<'_>> {
     }
 }
 
-/// The 32-bit lines of `%v = icmp PRED i128 %a, B` (`PRED` `eq`, `ult`
-/// or `ugt`).
+/// The tag of predicate `pred` and its words' orders: word 0, words 1
+/// and 2, word 3 (module docs).
+fn orders(pred: &str) -> (&'static str, [&'static str; 3]) {
+    match pred {
+        "ult" => ("lt", ["ult", "ult", "ult"]),
+        "ugt" => ("gt", ["ugt", "ugt", "ugt"]),
+        "slt" => ("lt", ["ult", "ult", "slt"]),
+        "sge" => ("ge", ["uge", "ugt", "sgt"]),
+        _ => ("eq", ["eq", "eq", "eq"]),
+    }
+}
+
+/// The 32-bit lines of `%v = icmp PRED i128 %a, B` (`PRED` `eq`, `ult`,
+/// `ugt`, `slt` or `sge`).
 pub(crate) fn icmp(v: &str, pred: &str, a: &str, b: &Words) -> Vec<String> {
-    let tag = match pred {
-        "ult" => "lt",
-        "ugt" => "gt",
-        _ => "eq",
-    };
+    let (tag, ps) = orders(pred);
     let mut out = vec![format!(
-        "  %{v}.{tag}0 = icmp {pred} i32 %{}, {}",
+        "  %{v}.{tag}0 = icmp {} i32 %{}, {}",
+        ps[0],
         word(a, 0),
         b.at(0)
     )];
@@ -86,7 +100,8 @@ pub(crate) fn icmp(v: &str, pred: &str, a: &str, b: &Words) -> Vec<String> {
         };
         let (aj, bj) = (word(a, j), b.at(j));
         if tag != "eq" {
-            out.push(format!("  %{v}.{tag}{j} = icmp {pred} i32 %{aj}, {bj}"));
+            let p = ps[if j == 3 { 2 } else { 1 }];
+            out.push(format!("  %{v}.{tag}{j} = icmp {p} i32 %{aj}, {bj}"));
         }
         out.push(format!("  %{v}.eq{j} = icmp eq i32 %{aj}, {bj}"));
         if tag == "eq" {

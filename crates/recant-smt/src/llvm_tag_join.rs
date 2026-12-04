@@ -1,12 +1,16 @@
 //! The join of a tagged return slot written by its arms (#1211), in the
 //! checker's reading, written apart from `recant_lift::tag_join`: the form
 //! of `q16::sqrt`, whose `writeonly sret([8 x i8])` slot has no
-//! `initializes` attribute and whose arms each write their payload, then
+//! `initializes` attribute (#1224: or `q16::div`'s `initializes((0, 1))`,
+//! the tag byte, with three arms or more: [`nested`], which the walk,
+//! `crate::llvm_fixed`, leaves to this join) and whose arms each write
+//! their payload, then
 //! branch to the one returning block `J`: `%t = phi i8 [ T1, %P1 ], ...`,
 //! `store i8 %t, ptr %s`, `ret void`. Trusted code.
 //!
 //! **Taken** when the first parameter is `ptr ... writeonly sret([N x
-//! i8]) ... %s` (`1 < N`, no `initializes`), one block returns, its first
+//! i8]) ... %s` (`1 < N`, no `initializes`, or `initializes((0, 1))` and
+//! a tag phi of three entries or more), one block returns, its first
 //! line is a `phi i8` that its second line stores into `%s`, and a block
 //! other than `J` defines a pointer into `%s`. Else the reading's own
 //! refusal of a result written outside the returning block stands.
@@ -45,7 +49,7 @@ pub(crate) fn rewrite(
     lines: &[(usize, String)],
     target: Target,
 ) -> Result<Option<Lines>, String> {
-    let Some((s, bytes, align)) = slot(head) else {
+    let Some((s, bytes, align, init)) = slot(head) else {
         return Ok(None);
     };
     let body: Vec<(usize, String)> = lines
@@ -91,6 +95,9 @@ pub(crate) fn rewrite(
     let Some((tag, entries)) = body[kp].1.split_once(" = phi i8 ") else {
         return Ok(None);
     };
+    if init && entries.matches('[').count() < 3 {
+        return Ok(None);
+    }
     let tag = tag.trim_start_matches('%').to_string();
     if !body[ks]
         .1
@@ -294,9 +301,11 @@ pub(crate) fn rewrite(
     Ok(Some(out))
 }
 
-/// The slot parameter of `head` (name, bytes, alignment) when it is the
-/// first, a `writeonly sret([N x i8])` with `1 < N` and no `initializes`.
-fn slot(head: &str) -> Option<(String, u32, u32)> {
+/// The slot of `head`: its name, bytes, alignment and whether it is
+/// `initializes((0, 1))` (#1224), when its parameter is the function's
+/// first, a `writeonly sret([N x i8])` with `1 < N` and no other
+/// `initializes`.
+fn slot(head: &str) -> Option<(String, u32, u32, bool)> {
     let open = head
         .find('@')
         .and_then(|a| head[a..].find('(').map(|o| a + o))?;
@@ -321,6 +330,42 @@ fn slot(head: &str) -> Option<(String, u32, u32)> {
         .last()?
         .strip_prefix('%')
         .filter(|n| !n.starts_with('"'))?;
-    (ws[0] == "ptr" && ws.contains(&"writeonly") && !p.contains("initializes(") && bytes > 1)
-        .then(|| (name.to_string(), bytes, align))
+    let init = match p.find("initializes(") {
+        None => Some(false),
+        Some(i) => p[i..].starts_with("initializes((0, 1)) ").then_some(true),
+    }?;
+    (ws[0] == "ptr" && ws.contains(&"writeonly") && bytes > 1)
+        .then(|| (name.to_string(), bytes, align, init))
+}
+
+/// Whether the join, not the walk, takes the function of `head` and
+/// `lines` (#1224): an `initializes((0, 1))` slot, and the one block that
+/// returns opens with the tag phi of three entries or more.
+pub(crate) fn nested(head: &str, lines: &[(usize, String)]) -> bool {
+    if !matches!(slot(head), Some((.., true))) {
+        return false;
+    }
+    let mut blocks: Vec<Vec<String>> = Vec::new();
+    for (_, raw) in lines {
+        let raw = crate::llvm_tail::text(raw).unwrap_or("");
+        let t = raw.trim();
+        if t.is_empty() || t.starts_with("#dbg_") || t == "}" {
+            continue;
+        }
+        if !raw.starts_with(' ') && t.ends_with(':') {
+            blocks.push(Vec::new());
+        } else if let Some(b) = blocks.last_mut() {
+            b.push(t.to_string());
+        }
+    }
+    let returns: Vec<&Vec<String>> = blocks
+        .iter()
+        .filter(|b| b.last().is_some_and(|l| l.starts_with("ret ")))
+        .collect();
+    let [b] = returns[..] else {
+        return false;
+    };
+    b.first()
+        .and_then(|l| l.split_once(" = phi i8 "))
+        .is_some_and(|(_, es)| es.matches('[').count() >= 3)
 }

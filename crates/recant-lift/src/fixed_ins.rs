@@ -109,7 +109,10 @@ impl Walk<'_> {
                         _ => return Ok(None),
                     }
                 }
-                if matches!(*op, "mul" | "lshr" | "ashr" | "shl" | "and" | "or") {
+                if matches!(
+                    *op,
+                    "mul" | "lshr" | "ashr" | "shl" | "and" | "or" | "sub" | "sdiv"
+                ) {
                     return Ok(None);
                 }
                 return Err(format!(
@@ -131,7 +134,7 @@ impl Walk<'_> {
             if ws.get(i) == Some(&"i128") || ws.get(i + 3) == Some(&"i128") {
                 let ok = matches!(
                     (*op, ws.get(i).copied(), ws.get(i + 3).copied()),
-                    ("zext", Some("i64"), Some("i128"))
+                    ("zext", Some("i64" | "i32" | "i1"), Some("i128"))
                         | ("sext", Some("i64" | "i32"), Some("i128"))
                         | ("trunc", Some("i128"), Some("i64" | "i32"))
                 );
@@ -157,7 +160,7 @@ impl Walk<'_> {
                 if ty == "ptr" {
                     return self.ptr_test(env, pred, (ws[i + 2], ws[i + 3])).map(Some);
                 }
-                if ty == "i128" && pred == "ult" && fl.is_empty() {
+                if ty == "i128" && ["ult", "slt", "sge"].contains(&pred) && fl.is_empty() {
                     return Ok(None);
                 }
                 let w = width(ty).ok_or("a type")?;
@@ -175,10 +178,10 @@ impl Walk<'_> {
             }
             "select" => {
                 let ty = ws[3];
-                let w = if ty == "ptr" {
-                    None
-                } else {
-                    Some(width(ty).ok_or("a type")?)
+                let w = match ty {
+                    "ptr" => None,
+                    "i128" => Some(128),
+                    _ => Some(width(ty).ok_or("a type")?),
                 };
                 match operand(ws[2], Some(1), env)? {
                     Val::Int(c, _) => {
@@ -341,7 +344,7 @@ impl Walk<'_> {
         };
         let w = match ws[0] {
             "icmp" => Some(1),
-            "select" => width(ws[3]),
+            "select" => inst_width(ws[3]),
             "extractvalue" => ws.last().and_then(|k| match *k {
                 "0" => Some(32),
                 "1" => Some(1),

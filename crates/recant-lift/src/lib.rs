@@ -114,6 +114,7 @@ mod walk_steps;
 pub(crate) mod wide128;
 pub mod wide128_arith;
 mod wide128_cmp;
+mod wide128_div;
 mod wide128_mul;
 mod wide128_shift;
 pub mod wide128_two;

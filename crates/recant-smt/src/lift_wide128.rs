@@ -17,6 +17,8 @@
 //!
 //! - **`lshr`, `trunc`, a parameter** (#1011): `crate::lift_wide128_shift`
 //!   and `crate::lift_wide128_two`.
+//! - **`sdiv` by a `zext i32` value** (#1224): `crate::lift_wide128_div`,
+//!   a certificate with its plan's lemmas.
 //!
 //! Each word's place in the value is the one its name gives (`.wJ`), so a
 //! word at the wrong offset, of the wrong operand word, or with the wrong
@@ -228,6 +230,8 @@ fn rule(g: &Group) -> &'static str {
         Op::Zext32 => "zext32",
         Op::Zext1 => "zext1",
         Op::MulGen(_) => "mul_gen",
+        Op::SubFrom(_) => "sub_from",
+        Op::Sdiv(_) => "sdiv",
     }
 }
 
@@ -244,6 +248,9 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
     }
     if matches!(g.op, Op::MulGen(_)) {
         return crate::lift_wide128_mul_gen::lemma(g);
+    }
+    if matches!(g.op, Op::Sdiv(_)) {
+        return crate::lift_wide128_div::lemma(g);
     }
     let mut s = Script::new();
     s.comment(&format!(
@@ -262,7 +269,7 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
         Op::Zext => crate::lift_wide128_arith::zext_lemma(&mut s, g)?,
         Op::Sext => crate::lift_wide128_arith::sext_lemma(&mut s, g)?,
         Op::Sext32 => crate::lift_wide128_arith::sext32_lemma(&mut s, g)?,
-        Op::Mul(_) | Op::MulPair(_) | Op::MulU64Pair(_) | Op::MulGen(_) => {
+        Op::Mul(_) | Op::MulPair(_) | Op::MulU64Pair(_) | Op::MulGen(_) | Op::Sdiv(_) => {
             unreachable!("handled above")
         }
         Op::Shl(k) => crate::lift_wide128_arith::shl(&mut s, g, k)?,
@@ -270,6 +277,7 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
         Op::AddConst(c) => crate::lift_wide128_arith::add_const(&mut s, g, c)?,
         Op::IcmpUlt(c) => crate::lift_wide128_arith::icmp_ult(&mut s, g, c)?,
         Op::Sub(_) => crate::lift_wide128_arith::sub(&mut s, g)?,
+        Op::SubFrom(c) => crate::lift_wide128_arith::sub_from(&mut s, g, c)?,
         Op::Icmp(ref p, ref b) => crate::lift_wide128_cmp::icmp(&mut s, g, p, b)?,
         Op::Select(_, ref a, ref b) => crate::lift_wide128_cmp::select(&mut s, g, a, b)?,
         Op::Zext32 | Op::Zext1 => crate::lift_wide128_cmp::zext_small(&mut s, g)?,

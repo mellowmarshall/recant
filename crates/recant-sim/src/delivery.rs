@@ -179,26 +179,22 @@ impl DeliveredTank {
         let (a, b) = (lt * ct * lp * cl, lt * ct + lt * cl + lp * cl);
         let d = (b * b - 4.0 * a).sqrt();
         // the lower root (b − d)/(2a), in the form without cancellation
-        let lossless: Vec<f64> = std::iter::once(2.0 / (b + d))
-            .chain((a > 0.0).then(|| (b + d) / (2.0 * a)))
-            .collect();
+        let lossless = [
+            2.0 / (b + d),
+            if a > 0.0 { (b + d) / (2.0 * a) } else { 0.0 },
+        ];
+        let count = if a > 0.0 { 2 } else { 1 };
         let w0 = 2.0 * PI * self.unshifted_hz();
         let rt = w0 * lt / q_tank;
-        let coefficients = |k: f64| {
-            let (rt, r) = (k * rt, k * r);
-            [
-                1.0,
-                rt * ct + r * cl + rt * cl,
-                lt * ct + lp * cl + lt * cl + r * rt * cl * ct,
-                r * cl * lt * ct + lp * cl * rt * ct,
-                lp * cl * lt * ct,
-            ]
-        };
-        let poles = lossless
-            .iter()
-            .map(|&x| continue_pole(&coefficients, x.sqrt()))
-            .collect::<Result<Vec<_>, _>>()?;
-        if let [Some(p), Some(q)] = poles[..]
+        let c1_k = rt * ct + r * cl + rt * cl;
+        let c2_k2 = r * rt * cl * ct;
+        let c3_k = r * cl * lt * ct + lp * cl * rt * ct;
+        let coefficients = |k: f64| [1.0, k * c1_k, b + (k * k) * c2_k2, k * c3_k, a];
+        let mut poles = [None; 2];
+        for k in 0..count {
+            poles[k] = continue_pole(&coefficients, lossless[k].sqrt())?;
+        }
+        if let [Some(p), Some(q)] = poles
             && (p.0 - q.0).hypot(p.1 - q.1) <= 1e-6 * p.0.hypot(p.1)
         {
             return Err(ModeError::Merged);
@@ -224,7 +220,7 @@ impl DeliveredTank {
         };
         Ok(Modes {
             in_phase: mode(0),
-            antiphase: (lossless.len() > 1).then(|| mode(1)).flatten(),
+            antiphase: (count > 1).then(|| mode(1)).flatten(),
         })
     }
 }
@@ -238,25 +234,42 @@ fn continue_pole(
     w: f64,
 ) -> Result<Option<(f64, f64)>, ModeError> {
     let newton = |c: &[f64; 5], z: (f64, f64)| {
-        let (mut p, mut dp) = ((0.0, 0.0), (0.0, 0.0));
-        for &ck in c.iter().rev() {
-            dp = add(mul(dp, z), p);
-            p = add(mul(p, z), (ck, 0.0));
+        let (zr, zi) = z;
+        let mut pr = c[4];
+        let mut pi = 0.0;
+        let mut dpr = 0.0;
+        let mut dpi = 0.0;
+        for ck in [c[3], c[2], c[1], c[0]] {
+            let ndpr = dpr * zr - dpi * zi + pr;
+            let ndpi = dpr * zi + dpi * zr + pi;
+            let npr = pr * zr - pi * zi + ck;
+            let npi = pr * zi + pi * zr;
+            dpr = ndpr;
+            dpi = ndpi;
+            pr = npr;
+            pi = npi;
         }
-        let step = div(p, dp);
-        (z.0 - step.0, z.1 - step.1)
+        let step = div((pr, pi), (dpr, dpi));
+        (zr - step.0, zi - step.1)
     };
     let steps = 1000;
+    let inv_steps = 1.0 / f64::from(steps);
     let mut z = (0.0, w);
     for i in 1..=steps {
-        let c = coefficients(f64::from(i) / f64::from(steps));
+        let c = coefficients(f64::from(i) * inv_steps);
         for _ in 0..8 {
-            z = newton(&c, z);
+            let next = newton(&c, z);
+            let scale = z.0.abs().max(z.1.abs());
+            let moved = (next.0 - z.0).abs().max((next.1 - z.1).abs());
+            z = next;
+            if moved <= 1e-14 * scale {
+                break;
+            }
         }
         if !(z.0.is_finite() && z.1.is_finite()) {
             return Err(ModeError::NoConvergence);
         }
-        if z.1 <= 1e-6 * z.0.hypot(z.1) {
+        if z.1 <= 0.0 || (z.1 <= 1.000001e-6 * z.0.abs() && z.1 <= 1e-6 * z.0.hypot(z.1)) {
             return Ok(None);
         }
     }

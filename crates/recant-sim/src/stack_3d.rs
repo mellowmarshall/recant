@@ -177,7 +177,8 @@ pub fn analyze_3d_stack(inp: &Stack3dInputs<'_>) -> Result<Stack3dResult, &'stat
     let z_hop = (r_hop, w * l_hop);
     let z_pkg = (r_pkg, w * l_pkg);
     let y_tier = (0.0, w * inp.tier_load_f);
-    let mut v_tiers = vec![(0.0, 0.0); inp.tiers as usize];
+    let mut v_tiers_buf = [(0.0, 0.0); MAX_STACK_TIERS as usize];
+    let v_tiers = &mut v_tiers_buf[..inp.tiers as usize];
     let last = (inp.tiers - 1) as usize;
     v_tiers[last] = (1.0, 0.0);
     let mut i_branch = c_mul(y_tier, v_tiers[last]);

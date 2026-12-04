@@ -95,8 +95,25 @@ impl Expansion {
                 } else {
                     (false, None)
                 };
-                for proc in kids(&node, Procedure) {
+                for proc in node
+                    .kids
+                    .iter()
+                    .filter(|n| matches!(n.rule, Procedure | ConstDeclaration))
+                {
                     let method = self.name(unit, kids(proc, Identifier)[0])?;
+                    if let Some(ty) = self.types.get(&name)
+                        && kids(&ty.tree, EnumVariant).iter().any(|v| {
+                            self.name(unit, kids(v, Identifier)[0])
+                                .is_ok_and(|n| n == method)
+                        })
+                    {
+                        return Err(self.error(
+                            unit,
+                            proc,
+                            Code::Duplicate,
+                            "associated item collides with an enum variant",
+                        ));
+                    }
                     let seen = names.entry((name.clone(), method.clone())).or_default();
                     if seen.iter().any(|prev| match (prev, &target) {
                         (None, _) | (_, None) => true,
@@ -135,7 +152,7 @@ impl Expansion {
                 }
             }
         }
-        Ok(())
+        crate::assoc_const_check::templates(self)
     }
 
     pub fn instantiate_impls(
@@ -196,6 +213,23 @@ impl Expansion {
             };
             crate::impl_methods::definitions(&mut tree, &mut self.units[unit].tokens)
                 .map_err(|d| (unit, d))?;
+            for declaration in header_kids(&tree, Declaration) {
+                let d = &declaration.kids[0];
+                if d.rule == ConstDeclaration
+                    && self
+                        .name(unit, kids(d, Identifier)[0])?
+                        .starts_with(&format!("{concrete}::"))
+                    && !header_kids(&self.units[unit].tree, Declaration)
+                        .iter()
+                        .any(|old| {
+                            old.kids[0].rule == ConstDeclaration
+                                && self.name(unit, kids(&old.kids[0], Identifier)[0]).ok()
+                                    == self.name(unit, kids(d, Identifier)[0]).ok()
+                        })
+                {
+                    self.add_decl(unit, declaration.clone());
+                }
+            }
             for proc in tree.kids.into_iter().filter(|n| n.rule == Procedure) {
                 if !kids(&proc, ConstParameters).is_empty() {
                     self.register_proc(unit, proc)?;

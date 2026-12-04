@@ -39,6 +39,7 @@ pub(crate) fn definitions(tree: &mut Cst, tokens: &mut Vec<Token>) -> Result<(),
             ))
         })
         .collect::<Result<_, Diagnostic>>()?;
+    crate::assoc_consts::extract(tree, tokens)?;
     let mut methods = HashSet::new();
     let mut out = Vec::new();
     for mut item in std::mem::take(&mut tree.kids) {

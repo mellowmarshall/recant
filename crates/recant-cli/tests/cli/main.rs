@@ -73,6 +73,7 @@ mod signed;
 mod source_budgets;
 mod stdlib;
 mod support;
+mod swaps_len;
 mod test_runner;
 mod tier_targets;
 mod tiers;

@@ -58,8 +58,9 @@ pub(crate) fn extract_module(
         .collect();
     let enums = extract_enums(&tree, &toks, &lines, &raw_lines);
     let enum_names = collect_enum_names(canon, &tree, &toks, &enums);
-    let (consts, structs, arrays, globals) =
+    let (mut consts, structs, arrays, globals) =
         extract_decls(&tree, &toks, &lines, &raw_lines, &enum_names);
+    crate::doc_generic::constants(&tree, &toks, &src, &mut consts);
     let mut procs = tree
         .kids
         .iter()
@@ -474,7 +475,11 @@ fn module_doc_comment(src: &str, lines: &Lines<'_>, first_tok: Option<usize>) ->
     trim_doc(out)
 }
 
-fn leading_doc(lines: &Lines<'_>, raw_lines: &[&str], byte_start: usize) -> Option<String> {
+pub(crate) fn leading_doc(
+    lines: &Lines<'_>,
+    raw_lines: &[&str],
+    byte_start: usize,
+) -> Option<String> {
     let pos = lines.pos(byte_start);
     let idx = (pos.line as usize).checked_sub(1)?;
     let prefix: String = raw_lines

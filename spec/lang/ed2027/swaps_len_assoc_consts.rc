@@ -1,0 +1,54 @@
+edition "2027"
+
+struct Point { x: u32, y: u32 }
+struct Ring<const N: u32> { buf: [u32; N], head: u32 }
+p: Point
+q: Point
+pts: [Point; 4]
+a: [u32; 4]
+r: Ring<4>
+x: u32
+
+impl Point {
+  const DIMS = 2
+}
+
+impl<const N: u32> Ring<N> {
+  const CAPACITY = N
+  fn reverse_ends(&mut self) {
+    self.buf[0] <=> self.buf[Self::CAPACITY - 1]
+    for i in 0..len(self.buf) {
+      self.buf[i] += 1
+    }
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn swaps() {
+  p <=> q
+  p <=> pts[1]
+  pts[1] <=> pts[2]
+  pts[1] <=> pts[1]
+  a[0] <=> a[3]
+  a[0] <=> a[0]
+  for i in 0..len(a) {
+    a[i] += Point::DIMS
+  }
+  x += len(pts) + Ring::<4>::CAPACITY
+  cant r.reverse_ends()
+}
+
+fn main() {
+  p.x += 3
+  q.y += 5
+  a[0] += 7
+  cant swaps()
+  recant swaps()
+  assert p.x == 3
+  assert q.y == 5
+  p.x -= 3
+  q.y -= 5
+  a[0] -= 7
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 256 with budget 64

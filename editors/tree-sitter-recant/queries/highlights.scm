@@ -263,3 +263,5 @@
 
 (type_const_arguments (const_word (identifier) @constant))
 (associated_target (identifier) @function.call)
+
+(associated_target (identifier) @constant)

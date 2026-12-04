@@ -15,7 +15,17 @@ impl Layout<'_> {
             Rule::ImplBlock => {
                 self.line(node.start, depth);
                 for child in &node.kids {
-                    self.visit(child, depth + usize::from(child.rule == Rule::Procedure));
+                    if child.rule == Rule::ConstDeclaration {
+                        self.line(child.start, depth + 1);
+                    }
+                    self.visit(
+                        child,
+                        depth
+                            + usize::from(matches!(
+                                child.rule,
+                                Rule::Procedure | Rule::ConstDeclaration
+                            )),
+                    );
                 }
                 self.boundary(node.end - 1, depth);
             }

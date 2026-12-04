@@ -191,6 +191,11 @@ impl Reader<'_> {
         if s.rule == Rule::MatchStatement {
             return self.match_stmt(s);
         }
+        if crate::edition::is_modern(self.toks)
+            && matches!(s.rule, Rule::Swap | Rule::IndexedSwap | Rule::ArrayExchange)
+        {
+            return self.composite_swap(s);
+        }
         if let Some(out) = self.derived(s, span)? {
             return Ok(out);
         }
@@ -227,30 +232,7 @@ impl Reader<'_> {
                     span,
                 })
             }
-            (Rule::Swap, [], [], [], [x, y]) => {
-                let (x, tx) = self.write_place(x)?;
-                let (y, ty) = self.write_place(y)?;
-                let mut locals = self.locals.borrow_mut();
-                if let (Some(tx), Some(ty)) = (tx, ty) {
-                    typecheck_stmt::check_same_type("swap", tx, ty, span, &mut locals.errors);
-                }
-                if tx.is_some_and(ScalarType::is_wide) && ty.is_some_and(ScalarType::is_wide) {
-                    let x = locals.wide_words(&x);
-                    let y = locals.wide_words(&y);
-                    locals.secret_move(&x[0], &y[0], false, span);
-                    return Ok(x
-                        .into_iter()
-                        .zip(y)
-                        .map(|(x, y)| crate::wide_stmt::core(StmtKind::Swap(x, y), span))
-                        .collect());
-                }
-                locals.secret_move(&x, &y, false, span);
-                drop(locals);
-                RawStmt::Core(Stmt {
-                    kind: StmtKind::Swap(x, y),
-                    span,
-                })
-            }
+            (Rule::Swap, [], [], [], [x, y]) => return self.scalar_swap(x, y, span),
             (Rule::MemoryExchange | Rule::MemoryXor, [], [], [], [x]) => {
                 let word = kids(s, Rule::MemoryWord);
                 let [w] = word.as_slice() else {

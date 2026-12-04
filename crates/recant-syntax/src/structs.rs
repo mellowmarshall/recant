@@ -169,6 +169,7 @@ pub(crate) struct StructInstance {
 pub(crate) struct StructLayout {
     pub(crate) aliases: HashMap<String, crate::type_alias::Alias>,
     pub(crate) consts: HashMap<String, ConstValue>,
+    pub(crate) array_lengths: HashMap<String, u32>,
     pub(crate) record_lengths: HashMap<String, ConstWord>,
     /// `const` names whose initializer was invalid (suppresses cascade errors).
     pub(crate) bad_consts: HashSet<String>,
@@ -423,6 +424,9 @@ pub(crate) fn build_decls(
                     &mut total_words,
                     errors,
                 );
+                if let Some(info) = arrays.get(&name.text) {
+                    layout.array_lengths.insert(name.text.clone(), info.len);
+                }
             }
             TopDecl::Scalar { name: v, ty, .. } => {
                 if let Some(what) = non_scalar_kind(&v.text, &layout, &arrays) {

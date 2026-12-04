@@ -83,7 +83,7 @@ const and = const sum, { and, const sum } ;
 const sum = const product, { ( plus | minus ), const product } ;
 const product = const unary, { ( times | divide | remainder ), const unary } ;
 const unary = ( minus | complement ), const unary | const atom ;
-const atom = number | character literal | qualified name
+const atom = number | character literal | byte length | associated target | qualified name
            | left parenthesis, expression, right parenthesis ;
 
 enum definition = "enum", identifier, left brace, [ enum variant, { comma, enum variant }, [ comma ] ], right brace ;
@@ -263,6 +263,7 @@ right bracket = "]" ;
    m[base + e] operations. Each comes before update and swap, which share
    its leading identifier. *)
 array exchange = place, swap operator, array element ;
+indexed swap = array element, swap operator, ( array element | place ) ;
 
 array xor = place, xor assign, array element ;
 
@@ -482,6 +483,7 @@ primary = number
         | character literal
         | byte literal read
         | byte length
+        | associated target
         | byte string literal
         | old value
         | declassify value
@@ -515,7 +517,7 @@ array read = array element ;
 
 byte literal read = byte string literal, left bracket, expression, right bracket ;
 
-byte length = "len", left parenthesis, ( byte string literal | qualified name ), right parenthesis ;
+byte length = "len", left parenthesis, ( byte string literal | place ), right parenthesis ;
 
 left parenthesis = "(" ;
 right parenthesis = ")" ;
@@ -526,7 +528,8 @@ right parenthesis = ")" ;
 
 modern program = modern module header, modern item, { modern item } ;
 modern item = impl block | modern procedure ;
-impl block = "impl", [ const parameters ], qualified name, [ type const arguments ], left brace, { modern procedure }, right brace ;
+impl block = "impl", [ const parameters ], qualified name, [ type const arguments ], left brace, { impl item }, right brace ;
+impl item = const declaration | modern procedure ;
 
 modern module header = [ modern edition ], { modern import }, { modern declaration } ;
 
@@ -571,7 +574,7 @@ modern block = left brace,
                [ modern statement, { modern boundary, modern statement }, { semicolon } ],
                right brace ;
 
-modern statement = skip statement | memory exchange | memory xor | array exchange | array xor
+modern statement = indexed swap | skip statement | memory exchange | memory xor | array exchange | array xor
                  | array update | update | swap | park statement | wake statement
                  | burn statement | in exch statement | out commit statement | assert statement
                  | modern if | modern match | modern call | modern uncall | modern loop

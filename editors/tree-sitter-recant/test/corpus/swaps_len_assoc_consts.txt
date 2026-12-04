@@ -1,0 +1,80 @@
+==================
+Composite and indexed swaps, lengths and impl constants
+==================
+edition "2027"
+struct P { x: u32 }
+a: [P; 2]
+b: P
+impl P { const DIMS = 2 }
+fn main() {
+  a[0] <=> a[1]
+  a[0] <=> b
+  b <=> a[1]
+  b.x += len(a) + P::DIMS
+}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (identifier)
+      (const_word
+        (number))))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (identifier)))
+  (impl_block
+    (identifier)
+    (const_declaration
+      (identifier)
+      (number)))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (indexed_swap
+        (array_element
+          (place
+            (identifier))
+          (number))
+        (array_element
+          (place
+            (identifier))
+          (number)))
+      (indexed_swap
+        (array_element
+          (place
+            (identifier))
+          (number))
+        (place
+          (identifier)))
+      (array_exchange
+        (place
+          (identifier))
+        (array_element
+          (place
+            (identifier))
+          (number)))
+      (update_statement
+        (place
+          (identifier)
+          (identifier))
+        (binary_expression
+          (byte_string_length
+            (place
+              (identifier)))
+          (variant_tag
+            (identifier)
+            (identifier)))))))

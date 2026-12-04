@@ -13,6 +13,24 @@ impl Index<'_> {
         let ty = owner.name.clone();
         crate::const_generics::index(block, self.tokens, owner.span, &mut self.symbols);
         owner.name = format!("impl {ty}");
+        for constant in block
+            .kids
+            .iter()
+            .filter(|n| n.rule == Rule::ConstDeclaration)
+        {
+            if let Some(id) = constant.kids.iter().find(|n| n.rule == Rule::Identifier)
+                && let Some(mut symbol) = self.symbol(constant, Class::Const, id)
+            {
+                symbol.owner = Some(ty.clone());
+                symbol.scope = Some(owner.span);
+                symbol.initializer = constant
+                    .kids
+                    .iter()
+                    .find(|n| n.rule == Rule::Expression)
+                    .cloned();
+                self.symbols.push(symbol);
+            }
+        }
         for proc in block.kids.iter().filter(|p| p.rule == Rule::Procedure) {
             let start = self.symbols.len();
             self.procedure(proc);

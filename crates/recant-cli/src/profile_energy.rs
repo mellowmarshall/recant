@@ -65,6 +65,8 @@ use recant_syntax::render::string;
 /// The schema's name and version.
 pub const SCHEMA: &str = "recant-energy/4";
 
+const _: () = assert!(recant_mir::cost::WORD_BITS == recant_energy::WORD_BITS);
+
 /// The gate's state `p` states, in words.
 pub fn gate(p: &Params) -> &'static str {
     if p.calibration.gate_closed {

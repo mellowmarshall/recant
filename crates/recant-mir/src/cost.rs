@@ -220,7 +220,9 @@ pub use blame::{over, statements};
 pub use bound::writes;
 pub use joint::Joint;
 pub use plan::{Plan, Step};
-use recant_energy::WORD_BITS;
+
+/// Bits per R-MIR machine word (checked at compile time against `recant_energy::WORD_BITS`).
+pub const WORD_BITS: u64 = 32;
 
 /// The event classes (module doc), in the order of [`Events`].
 pub const CLASSES: [&str; 6] = [

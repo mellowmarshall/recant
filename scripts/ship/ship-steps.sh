@@ -89,7 +89,7 @@ if isinstance(pkgs, list) and pkgs:
   setup_log="$work/setup.log"
   tools="$ci_data_root/recant-tools"
   cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-  t1_workers=$((cores >= 12 ? 4 : 2))
+  t1_workers=$((cores >= 2 ? 2 : 1))
   t1_threads=$((cores / t1_workers))
   [ "$t1_threads" -lt 1 ] && t1_threads=1
   heavy_active=$((need_t2 + need_t3))

@@ -206,8 +206,10 @@ fn the_64_bit_shl_steps_give_the_low_word_of_the_shift() {
 
 /// The near misses, rustc's IR with one line changed (each refusal keeps
 /// the first reading's `type `i64``, then the low-word check's reason):
-/// the high word read (`lshr`), an `i64` `add`, and `fix16_div`'s loop
-/// shift `%3 = shl i32 %bit, 1` as its low-word `i64` steps in the loop.
+/// the high word read (`lshr`), and `fix16_div`'s loop shift `%3 = shl i32
+/// %bit, 1` as low-word `i64` steps in the loop (a shift by 33, which no
+/// two-word group takes). An `i64` `add` of the `zext i32` count was one
+/// until #1229: it is a two-word value now, and lifts.
 /// A 64-bit value read by a 32-bit `xor` is IR that LLVM rejects: since
 /// #566 the gate's name table refuses it first (the low-word check's rule
 /// of a value read outside `shl i64` or `trunc` stays behind it as that
@@ -217,21 +219,16 @@ fn near_misses_of_the_low_word_form_are_refused() {
     let (ir, path) = &copies()[1];
     let at = "rounding_divide_by_pot";
     let shl = "%notmask = shl nsw i64 -1, %1";
-    for (old, new, why) in [
-        (shl, "%notmask = lshr i64 -1, %1", None),
-        (
-            shl,
-            "%notmask = add i64 -1, %1",
-            Some("64-bit instruction `%notmask`"),
-        ),
-    ] {
-        let c = refusal(&edited(ir, at, old, new), path);
-        assert!(c.starts_with("type `i64`"), "{new}: {c}");
-        match why {
-            Some(w) => assert!(c.contains(w), "{w:?} not in {c:?}"),
-            None => assert!(!c.contains("low-word"), "{new}: {c}"),
-        }
-    }
+    let c = refusal(&edited(ir, at, shl, "%notmask = lshr i64 -1, %1"), path);
+    assert!(
+        c.starts_with("type `i64`") && !c.contains("low-word"),
+        "{c}"
+    );
+    let add = edited(ir, at, shl, "%notmask = add i64 -1, %1");
+    assert!(
+        recant_lift::two64::read(&add, path).is_ok(),
+        "a two-word `add`"
+    );
     let xor = edited(
         ir,
         at,
@@ -242,7 +239,9 @@ fn near_misses_of_the_low_word_form_are_refused() {
     assert!(c.contains("a local name used at another type than its definition's: `%notmask` is `i64`, used as `i32`"), "{c}");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../recant-lift-suite/src/lib.rs");
     let suite = &ir::compile_crate_host(root.to_str().expect("utf8"), "suite", 0);
-    let low = "%w3 = zext i32 %bit.sroa.0.031 to i64\n  %s3 = shl i64 %w3, 1\n  %3 = trunc i64 %s3 to i32";
+    // a shift by 33, which no two-word group takes (#1229: by 1, the
+    // two-word reading takes the loop)
+    let low = "%w3 = zext i32 %bit.sroa.0.031 to i64\n  %s3 = shl i64 %w3, 33\n  %3 = trunc i64 %s3 to i32";
     let looped = edited(suite, "fix16_div", "%3 = shl i32 %bit.sroa.0.031, 1", low);
     let c = refusal(&looped, "suite::arith::fix16_div");
     assert!(

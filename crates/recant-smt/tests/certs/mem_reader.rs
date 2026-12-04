@@ -118,11 +118,11 @@ fn near_misses_of_the_memory_rules_are_refused() {
     )
     .expect("reads");
     assert_eq!(f.memory.expect("arrays").arrays[0].shadow, Some(4));
-    // a widening to `i64` that no `getelementptr` reads is outside the
-    // subset
+    // a widening of `i1` to `i64` is outside the subset (#1229: a `zext
+    // i32` that no `getelementptr` reads is a two-word value)
     refused(
         &arrays(
-            "start:\n  %i = zext i32 %y to i64\n  %t = trunc i64 %i to i32\n  store i32 %t, ptr %a, align 4\n  ret void\n",
+            "start:\n  %c = trunc i32 %y to i1\n  %i = zext i1 %c to i64\n  %t = trunc i64 %i to i32\n  store i32 %t, ptr %a, align 4\n  ret void\n",
         ),
         "i64",
     );

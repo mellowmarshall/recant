@@ -70,8 +70,8 @@ pub fn near_misses() -> [(String, &'static str, &'static str); 2] {
     [
         (
             replace("shl nsw i64 %_0.i, %0", "lshr i64 %_0.i, %0"),
-            "64-bit `zext` `%0` outside the two-word form",
-            "64-bit instruction `%0` outside the two-word form",
+            "64-bit `lshr` `%_12` outside the two-word form",
+            "64-bit instruction `%_12` outside the two-word form",
         ),
         (
             replace("@vtable.0 = private", "@vtable.9000 = private"),
@@ -196,7 +196,7 @@ pub fn whole_near_misses(ir: &str) -> [Edit; 5] {
                 "shl nsw i64 %_0.i, %0",
                 "lshr i64 %_0.i, %0",
             ),
-            "`%0` outside the two-word form",
+            "`%_12` outside the two-word form",
         ),
         edit(
             "TryFromIntError vtable with no definition",

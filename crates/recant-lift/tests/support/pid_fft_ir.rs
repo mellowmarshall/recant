@@ -31,7 +31,7 @@ pub struct NearMiss {
 /// Generate `fft_table.rs` once per process by compiling and running the
 /// production `crates/recant-workloads/build.rs` script (single source of
 /// truth for `MAX_LOG2`, scale, and `QUARTER_COS_Q15`).
-fn production_fft_table(manifest: &str, tmp: &str) -> &'static str {
+pub fn production_fft_table(manifest: &str, tmp: &str) -> &'static str {
     static TABLE: recant_meter::Once<String> = recant_meter::Once::new();
     TABLE.get_or_init(|| {
         let dir = Path::new(tmp).join(format!("workloads-fft-build-{}", std::process::id()));
@@ -72,10 +72,18 @@ fn production_fft_table(manifest: &str, tmp: &str) -> &'static str {
 /// Generate `fft_table.rs` via `crates/recant-workloads/build.rs` and compile
 /// `pid.rs` + `fft.rs` as crate `workloads` for RV32IM.
 pub fn compile_workloads(manifest: &str, tmp: &str, debuginfo: u8) -> String {
+    compile_modules(manifest, tmp, debuginfo, &["pid", "fft"])
+}
+
+/// Compile the workloads crate's own modules `mods` (each `src/<m>.rs` by
+/// `#[path]`) with the production `fft_table.rs` as the `no_std` crate
+/// `workloads` for RV32IM at `debuginfo`.
+pub fn compile_modules(manifest: &str, tmp: &str, debuginfo: u8, mods: &[&str]) -> String {
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = Path::new(tmp).join(format!(
-        "workloads-pid-fft-{}-{debuginfo}-{n}",
+        "workloads-{}-{}-{debuginfo}-{n}",
+        mods.join("-"),
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).expect("temporary directory");
@@ -85,12 +93,15 @@ pub fn compile_workloads(manifest: &str, tmp: &str, debuginfo: u8) -> String {
     std::fs::write(dir.join("fft_table.rs"), table).expect("write fft_table.rs");
 
     let base = Path::new(manifest).join("../recant-workloads/src");
-    let pid = base.join("pid.rs").canonicalize().expect("pid.rs");
-    let fft = base.join("fft.rs").canonicalize().expect("fft.rs");
+    let mut root = "#![no_std]\nextern crate alloc;\n".to_string();
+    for m in mods {
+        let path = base
+            .join(format!("{m}.rs"))
+            .canonicalize()
+            .expect("a workloads module");
+        root.push_str(&format!("#[path = {path:?}]\npub mod {m};\n"));
+    }
     let src = dir.join("lib.rs");
-    let root = format!(
-        "#![no_std]\nextern crate alloc;\n#[path = {pid:?}]\npub mod pid;\n#[path = {fft:?}]\npub mod fft;\n"
-    );
     std::fs::write(&src, root).expect("write lib.rs");
 
     let out = dir.join("workloads.ll");
@@ -110,7 +121,7 @@ pub fn compile_workloads(manifest: &str, tmp: &str, debuginfo: u8) -> String {
         .expect("rustc runs");
     assert!(
         status.success(),
-        "rustc --emit=llvm-ir failed for pid+fft (debuginfo={debuginfo})"
+        "rustc --emit=llvm-ir failed for {mods:?} (debuginfo={debuginfo})"
     );
     let text = std::fs::read_to_string(&out).expect("read IR");
     std::fs::remove_dir_all(&dir).ok();

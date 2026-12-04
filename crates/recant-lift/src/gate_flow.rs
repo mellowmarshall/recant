@@ -222,11 +222,12 @@ pub(crate) fn br(c: &mut Cur) -> bool {
         }) || c.w("label") && c.local())
 }
 
-/// `ret void`, `ret iK %v` (`K` 8, 16 or 32), or `ret { i32, i32 } %v`.
+/// `ret void`, `ret iK %v` (`K` 1 (#1229: a `zeroext i1` result), 8, 16
+/// or 32), or `ret { i32, i32 } %v`.
 pub(crate) fn ret(c: &mut Cur) -> bool {
     c.w("ret")
         && (c.w("void")
-            || c.attempt(|c| matches!(c.ty_int(), Some(8 | 16 | 32)) && c.local())
+            || c.attempt(|c| matches!(c.ty_int(), Some(1 | 8 | 16 | 32)) && c.local())
             || c.p('{') && c.w("i32") && c.p(',') && c.w("i32") && c.p('}') && c.local())
 }
 

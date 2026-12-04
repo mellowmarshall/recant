@@ -405,7 +405,7 @@ mod tests {
                 "a `ptr` parameter with `sret([4 x i32])`",
             ),
             (
-                "define noundef zeroext i1 @f(i32 %a) unnamed_addr #0 {",
+                "define noundef signext i1 @f(i32 %a) unnamed_addr #0 {",
                 "a `i1` result",
             ),
             (

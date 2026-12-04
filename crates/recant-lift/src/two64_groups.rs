@@ -29,6 +29,8 @@
 //!        v.t4 = and v.t2, v.t3;  v.lo = xor v.t4, b.lo;  t5, t6, hi the same on the high words
 //! icmp sgt (an i1 `v`):  v.t1 = icmp sgt a.hi, b.hi;  v.t2 = icmp eq a.hi, b.hi
 //!        v.t3 = icmp ugt a.lo, b.lo;  v.t4 = and v.t2, v.t3;  v = or v.t1, v.t4
+//! icmp ugt (#1229): as icmp sgt, with v.t1 = icmp ugt a.hi, b.hi
+//! zext i32 a (#1229):  v.lo = freeze a;  v.hi = freeze 0
 //! trunc to iK:  v = trunc a.lo to iK (K < 32), v = freeze a.lo (K = 32)
 //! ```
 
@@ -261,6 +263,15 @@ pub(crate) fn zext(v: &str, a: Operand, w: u32) -> Option<Vec<Inst>> {
     g.done()
 }
 
+/// `zext i32 a to i64` (#1229; `nneg` only adds poison): `lo = freeze a`,
+/// `hi = 0`.
+pub(crate) fn zext32(v: &str, a: Operand) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.push("lo", 32, 32, Op::Freeze(a));
+    g.push("hi", 32, 32, Op::Freeze(Operand::Const(0)));
+    g.done()
+}
+
 /// `sext iW a to i64`: `lo = sext iW a to i32`, `hi = 0 - (lo >> 31)`.
 pub(crate) fn sext_narrow(v: &str, a: Operand, width: u32) -> Option<Vec<Inst>> {
     let mut g = G::new(v);
@@ -438,8 +449,9 @@ pub(crate) fn select_val(v: &str, c: Operand, a: &Wide, b: &Wide) -> Option<Vec<
     g.done()
 }
 
-/// `icmp sgt i64 a, b` (`(Sgt, Ugt)`) or `icmp slt i64 a, b` (`(Slt, Ult)`).
-fn signed_cmp(v: &str, (high, low): (Pred, Pred), a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+/// `icmp sgt i64 a, b` (`(Sgt, Ugt)`), `icmp slt i64 a, b` (`(Slt, Ult)`)
+/// or `icmp ugt i64 a, b` (`(Ugt, Ugt)`).
+fn word_cmp(v: &str, (high, low): (Pred, Pred), a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
     let mut g = G::new(v);
     g.cmp("t1", high, a.hi(), b.hi());
     g.cmp("t2", Pred::Eq, a.hi(), b.hi());
@@ -449,14 +461,20 @@ fn signed_cmp(v: &str, (high, low): (Pred, Pred), a: &Wide, b: &Wide) -> Option<
     g.done()
 }
 
+/// `icmp ugt i64 a, b` (#1229), an `i1` named `v`: the high words
+/// greater, or equal and the low words greater, both unsigned.
+pub(crate) fn ugt(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+    word_cmp(v, (Pred::Ugt, Pred::Ugt), a, b)
+}
+
 /// `icmp sgt i64 a, b`, an `i1` named `v`.
 pub(crate) fn sgt(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
-    signed_cmp(v, (Pred::Sgt, Pred::Ugt), a, b)
+    word_cmp(v, (Pred::Sgt, Pred::Ugt), a, b)
 }
 
 /// `icmp slt i64 a, b`, an `i1` named `v`.
 pub(crate) fn slt(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
-    signed_cmp(v, (Pred::Slt, Pred::Ult), a, b)
+    word_cmp(v, (Pred::Slt, Pred::Ult), a, b)
 }
 
 /// `trunc i64 a to iK`: `None` above 32 bits.

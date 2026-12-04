@@ -145,8 +145,9 @@ fn the_checker_reads_low_word_values_and_builds_the_certificates() {
 
 /// The near misses on the checker's reading, rustc's IR with one line
 /// changed: each keeps the first reading's refusal, and the low-word
-/// form's reason follows (this reader reads a 64-bit `lshr`, which the
-/// lifter refuses as it reads it). A 64-bit value read by a 32-bit `xor`
+/// form's reason follows (this reader reads a 64-bit `lshr` and `ashr`,
+/// which the lifter refuses as it reads them; an `add` of the `zext i32`
+/// count is a two-word value since #1229, which both readers read). A 64-bit value read by a 32-bit `xor`
 /// is IR that LLVM rejects: since #566 the gate's name table refuses it
 /// first (the low-word form's own rule, a value read outside `shl i64` or
 /// `trunc`, stays behind it as that reading's condition).
@@ -164,7 +165,7 @@ fn near_misses_of_the_low_word_form_are_refused_by_the_checker() {
         ),
         (
             shl,
-            "%notmask = add i64 -1, %1",
+            "%notmask = ashr i64 -1, %1",
             "64-bit instruction `%notmask`",
         ),
     ] {
@@ -175,6 +176,11 @@ fn near_misses_of_the_low_word_form_are_refused_by_the_checker() {
             "{why:?} not in {e:?}"
         );
     }
+    let add = edited(ir, at, shl, "%notmask = add i64 -1, %1");
+    assert!(
+        recant_smt::llvm_two64::read(&add, &s).is_ok(),
+        "a two-word `add`"
+    );
     let xor = edited(
         ir,
         at,
@@ -186,7 +192,9 @@ fn near_misses_of_the_low_word_form_are_refused_by_the_checker() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../recant-lift-suite/src/lib.rs");
     let suite = ir::compile_crate_host(root.to_str().expect("utf8"), "suite", 0);
     let div = sym(&suite, "suite::arith::fix16_div");
-    let low = "%w3 = zext i32 %bit.sroa.0.031 to i64\n  %s3 = shl i64 %w3, 1\n  %3 = trunc i64 %s3 to i32";
+    // a shift by 33, which no two-word group takes (#1229: by 1, the
+    // two-word reading takes the loop)
+    let low = "%w3 = zext i32 %bit.sroa.0.031 to i64\n  %s3 = shl i64 %w3, 33\n  %3 = trunc i64 %s3 to i32";
     let looped = edited(&suite, "fix16_div", "%3 = shl i32 %bit.sroa.0.031, 1", low);
     let e = llvm_ir::read(&looped, &div).expect_err("a loop");
     assert!(

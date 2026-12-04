@@ -5,16 +5,16 @@
 //! refuse a function, the function is read at 64 bits and each `i64` value
 //! `%v` becomes two 32-bit words, `%v.lo` (bits 0 to 31) and `%v.hi` (bits
 //! 32 to 63). The values of the form: an `i64 noundef` parameter (the two
-//! parameters `%v.lo`, `%v.hi`), and `sext i32 a to i64`, `add i64 a, b`,
-//! `sub i64 a, b` (#536: RV32IM's `srem i64` is `sdiv`, `mul` and `sub`),
-//! `mul i64 a, b`, `or i64 a, b` (#1011), `ashr i64 a, k` (a constant `k` from 1 to 31, or 63),
+//! parameters `%v.lo`, `%v.hi`), and `sext i32 a to i64`, `zext i32 a to
+//! i64` (#1229), `add i64 a, b`, `sub i64 a, b` (#536: RV32IM's `srem
+//! i64` is `sdiv`, `mul` and `sub`), `mul i64 a, b`, `or i64 a, b` (#1011), `ashr i64 a, k` (a constant `k` from 1 to 31, or 63),
 //! `sdiv i64 a, 2^k` (`k` from 1 to 31), `sdiv` and `srem i64 a, d` (#498:
 //! a constant `d` from 3 to `2^31 - 1` that is no power of two), `select i1
 //! c, i64 a, i64 b` (both arms constants),
 //! `llvm.smax.i64` and `llvm.smin.i64`, each on such values or constants;
-//! `icmp sgt i64 a, b` and `trunc i64 a to iK` (`K <= 32`) read them. Each
-//! 64-bit instruction becomes its [`Group`] of 32-bit instructions
-//! (`crate::llvm_two64_groups` states each one).
+//! `icmp sgt`, `slt` or `ugt` (#1229) `i64 a, b` and `trunc i64 a to iK`
+//! (`K <= 32`) read them. Each 64-bit instruction becomes its [`Group`] of
+//! 32-bit instructions (`crate::llvm_two64_groups` states each one).
 //!
 //! The groups carry no flags (a flag only adds poison). The result is a
 //! 32-bit function, which every certificate reads as it is; each group is
@@ -205,9 +205,6 @@ pub(crate) fn expand_with(f: &Func, wide: bool, sliced: bool) -> Result<Func, St
             }
             let byte = matches!(&i.kind, Kind::Cast { op, from: 8, .. } if op == "zext");
             let word_shift = match &i.kind {
-                Kind::Cast { op, from: 32, .. } if op == "zext" && i.width == 64 => {
-                    i.name.as_deref().is_some_and(|n| word_counts.contains(n))
-                }
                 Kind::Bin {
                     op,
                     b: Arg::Local(n),

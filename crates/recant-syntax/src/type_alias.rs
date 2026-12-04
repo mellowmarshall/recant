@@ -14,6 +14,16 @@ pub(crate) struct Alias {
     pub(crate) secret: bool,
 }
 
+impl Alias {
+    pub(crate) fn imported(&self) -> Self {
+        let mut copy = self.clone();
+        if let AliasKind::Array(_, length) = &mut copy.kind {
+            length.mark_imported();
+        }
+        copy
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum AliasKind {
     Scalar(Rule),
@@ -140,7 +150,7 @@ fn resolve(
             format!("cyclic type alias `{name}`"),
         ));
     }
-    let alias = read_type(node, reader, &mut |target, span| {
+    let mut alias = read_type(node, reader, &mut |target, span| {
         if raw.contains_key(target) || resolved.contains_key(target) {
             resolve(target, raw, structs, enums, reader, resolved, visiting)
         } else if structs.contains(target) {
@@ -161,6 +171,11 @@ fn resolve(
             ))
         }
     })?;
+    if let AliasKind::Array(_, length) = &mut alias.kind
+        && length.is_imported()
+    {
+        length.reanchor(reader.span(node));
+    }
     visiting.remove(name);
     resolved.insert(name.to_owned(), alias.clone());
     Ok(alias)
@@ -362,7 +377,7 @@ fn expand(
                     }
                     AliasKind::Array(element, length) => {
                         node.rule = ArrayDeclaration;
-                        let size = length.insert(tokens);
+                        let size = length.insert(tokens, type_name.span);
                         parts.extend([
                             name,
                             crate::record_array_alias::array_type(tokens, element, type_name.span),

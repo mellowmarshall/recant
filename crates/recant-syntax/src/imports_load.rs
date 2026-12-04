@@ -481,7 +481,7 @@ fn merge_exports(
             }
         } else {
             origins.insert(name.clone(), m.display.clone());
-            target.aliases.insert(name.clone(), alias.clone());
+            target.aliases.insert(name.clone(), alias.imported());
         }
     }
     for (name, val, span) in &m.own_consts {

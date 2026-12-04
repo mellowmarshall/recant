@@ -117,6 +117,7 @@ fn build_loaded(
         .map_err(|d| vec![d])?;
     let (vars, layout, struct_layout) =
         structs::build_decls(&root_decls, &reserved, initial_layout, &mut errors);
+    crate::const_word::validate_aliases(&struct_layout, &mut errors);
     let program_has_arrays = !layout.arrays.is_empty()
         || has_imported_array_param
         || root_proc_csts

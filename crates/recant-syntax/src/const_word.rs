@@ -5,7 +5,7 @@ use crate::lexer::Token;
 use crate::read::Reader;
 use crate::span::Span;
 use crate::structs::StructLayout;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) fn evaluate(
     expr: &ConstExpr,
@@ -69,16 +69,39 @@ fn word_operands(
 pub(crate) struct Syntax {
     tree: Cst,
     tokens: Vec<Token>,
+    imported: bool,
 }
 
 impl Syntax {
     pub(crate) fn capture(node: &Cst, tokens: &[Token]) -> Self {
         let mut out = Vec::new();
         let tree = copy(node, tokens, &mut out);
-        Self { tree, tokens: out }
+        Self {
+            tree,
+            tokens: out,
+            imported: false,
+        }
+    }
+
+    pub(crate) fn mark_imported(&mut self) {
+        self.imported = true;
+    }
+
+    pub(crate) fn is_imported(&self) -> bool {
+        self.imported
+    }
+
+    pub(crate) fn reanchor(&mut self, span: Span) {
+        for token in &mut self.tokens {
+            token.span = span;
+        }
+        self.imported = false;
     }
 
     pub(crate) fn validate(&self, layout: &StructLayout, errors: &mut Vec<Diagnostic>) {
+        if self.imported {
+            return;
+        }
         match Reader::new(&self.tokens).const_word(&self.tree) {
             Ok(word) => {
                 if crate::structs::resolve_const(&word, layout, errors) == Some(0) {
@@ -93,8 +116,15 @@ impl Syntax {
         }
     }
 
-    pub(crate) fn insert(&self, tokens: &mut Vec<Token>) -> Cst {
-        copy(&self.tree, &self.tokens, tokens)
+    pub(crate) fn insert(&self, tokens: &mut Vec<Token>, span: Span) -> Cst {
+        let start = tokens.len();
+        let tree = copy(&self.tree, &self.tokens, tokens);
+        if self.imported {
+            for token in &mut tokens[start..] {
+                token.span = span;
+            }
+        }
+        tree
     }
 }
 
@@ -137,6 +167,16 @@ pub(crate) fn register_records(
     tokens: &mut Vec<Token>,
     layout: &mut StructLayout,
 ) -> Result<(), Diagnostic> {
+    let mut seen = HashSet::new();
+    register_records_in(node, tokens, layout, &mut seen)
+}
+
+fn register_records_in(
+    node: &mut Cst,
+    tokens: &mut Vec<Token>,
+    layout: &mut StructLayout,
+    seen: &mut HashSet<String>,
+) -> Result<(), Diagnostic> {
     use crate::grammar::Rule::{ConstWord, Identifier, StructDeclaration};
     if node.rule == StructDeclaration
         && let Some(size) = node.kids.iter().find(|n| n.rule == ConstWord)
@@ -147,12 +187,14 @@ pub(crate) fn register_records(
         let name = Reader::new(tokens).name(id)?;
         if let Some((record, _)) = crate::record_arrays::parts(&name.text) {
             let key = format!("[{record};{spelling}]");
-            layout.record_lengths.insert(key.clone(), value);
+            if seen.insert(key.clone()) {
+                layout.record_lengths.insert(key.clone(), value);
+            }
             crate::const_generics_check::replace(id, tokens, key, None);
         }
     }
     for child in &mut node.kids {
-        register_records(child, tokens, layout)?;
+        register_records_in(child, tokens, layout, seen)?;
     }
     Ok(())
 }

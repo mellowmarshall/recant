@@ -1,5 +1,5 @@
 use crate::doc::{EnumDoc, ParamDoc};
-use crate::doc_extract::{header_kids, kid, kids, strip_quotes, tok_text};
+use crate::doc_extract::{header_kids, kid, kids, spaced_text, strip_quotes, tok_text};
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::Token;
@@ -144,7 +144,7 @@ pub(super) fn read_param(toks: &[Token], n: &Cst, enums: &HashSet<String>) -> Op
     let prefix = format!("{borrow}{secrecy}");
     let sig = match child.rule {
         Rule::ArrayDeclaration => {
-            let sz = tok_text(toks, kid(child, Rule::ConstWord)?);
+            let sz = spaced_text(toks, kid(child, Rule::ConstWord)?);
             if is_record_array(toks, child, enums) {
                 return Some(ParamDoc {
                     name: name.clone(),
@@ -176,7 +176,7 @@ pub(super) fn decl_name_ty(
     match child.rule {
         Rule::ArrayDeclaration => {
             let n = tok_text(toks, kid(child, Rule::Identifier)?);
-            let sz = tok_text(toks, kid(child, Rule::ConstWord)?);
+            let sz = spaced_text(toks, kid(child, Rule::ConstWord)?);
             let ty = if is_record_array(toks, child, enums) {
                 format!("[{}; {sz}]", scalar_name(toks, child))
             } else {

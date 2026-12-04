@@ -386,6 +386,7 @@ impl Reader<'_> {
         let reserved = self.collect_param_names(&proc_csts)?;
         let (vars, layout, struct_layout) =
             structs::build_decls(&decls, &reserved, initial, decl_errors);
+        crate::const_word::validate_aliases(&struct_layout, decl_errors);
         self.contracts.borrow_mut().declared = vars.len();
         self.has_arrays.set(
             !layout.arrays.is_empty()

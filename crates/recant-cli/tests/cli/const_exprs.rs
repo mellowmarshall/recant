@@ -54,7 +54,16 @@ fn const_exprs_doc_signatures() {
         assert!(result.out.contains("[Point; N * 2]"), "{result:?}");
         assert!(result.out.contains("[u32; N * 2]"), "{result:?}");
         assert!(result.out.contains("N * 16"), "{result:?}");
+        assert!(!result.out.contains("N*2"), "{result:?}");
     }
+    let legacy = Temp::with(
+        "const-exprs-doc-ed2026.rc",
+        "const WIDTH = 4\narray a[WIDTH * 2]\nprocedure step(array u32 b[WIDTH * 2])\nskip\nprocedure main\nskip\n",
+    );
+    let result = recant(&["doc", legacy.path().to_str().unwrap(), "--json"]);
+    assert_eq!(result.code, Exit::Ok, "{result:?}");
+    assert!(result.out.contains("WIDTH * 2"), "{result:?}");
+    assert!(!result.out.contains("WIDTH*2"), "{result:?}");
 }
 
 #[test]
@@ -124,5 +133,94 @@ fn add<const H: u32>(dst: &mut u32) { dst += H }
         assert_eq!(result.code, Exit::Diagnostics, "{result:?}");
         assert!(result.out.contains("invalid-const"), "{result:?}");
         assert!(result.out.contains("in imported file"), "{result:?}");
+    }
+}
+
+#[test]
+fn const_exprs_padded_imported_aliases_never_leak_out_of_bounds_spans() {
+    let dir = Temp::new("const-exprs-padded-import-spans");
+    std::fs::create_dir_all(dir.path()).unwrap();
+    std::fs::write(
+        dir.path().join("leaf.rc"),
+        "edition \"2027\"\nconst N = 2\nstruct Point { x: u32 }\n",
+    )
+    .unwrap();
+    let pad = "// ".to_string() + &"x".repeat(72) + "\n";
+    let padding = pad.repeat(80);
+    let path = dir.path().join("main.rc");
+    for (mid_body, main_body, expected_code) in [
+        (
+            "type Bad = [u32; leaf::N / 0]",
+            "a: mid::Bad\nfn main() {}",
+            "R-WF-017",
+        ),
+        (
+            "type Bad = [leaf::Point; leaf::N / 0]",
+            "a: mid::Bad\nfn main() {}",
+            "R-WF-017",
+        ),
+        (
+            "struct S { pts: [leaf::Point; leaf::N / 0] }\ntype Bad = [leaf::Point; leaf::N / 0]",
+            "a: mid::Bad\nfn main() {}",
+            "R-WF-017",
+        ),
+        (
+            "type Bad = [u32; 2 - 2]",
+            "a: mid::Bad\nfn main() {}",
+            "R-WF-014",
+        ),
+        (
+            "type Bad = [leaf::Point; 2 - 2]",
+            "a: mid::Bad\nfn main() {}",
+            "R-WF-014",
+        ),
+        (
+            "type Bad = [u32; leaf::N / 0]",
+            "type Local = mid::Bad\nfn main() {}",
+            "R-WF-017",
+        ),
+    ] {
+        std::fs::write(
+            dir.path().join("mid.rc"),
+            format!("edition \"2027\"\nimport \"leaf.rc\" as leaf\n{padding}{mid_body}\n"),
+        )
+        .unwrap();
+        let main_src = format!("edition \"2027\"\nimport \"mid.rc\" as mid\n{main_body}\n");
+        std::fs::write(&path, &main_src).unwrap();
+        let result = recant(&["check", path.to_str().unwrap(), "--json"]);
+        assert_eq!(result.code, Exit::Diagnostics, "{mid_body}: {result:?}");
+        assert!(
+            result.out.contains(expected_code),
+            "{mid_body}: {}",
+            result.out
+        );
+        let diags = recant_syntax::parse_file_checked(&path, &main_src).unwrap_err();
+        assert!(!diags.is_empty(), "{mid_body}: {result:?}");
+        for d in &diags {
+            assert!(
+                d.span.start <= d.span.end && d.span.end <= main_src.len(),
+                "out-of-bounds span {:?} > {} in {mid_body}: {d:?}",
+                d.span,
+                main_src.len()
+            );
+        }
+        let mut rest = result.out.as_str();
+        let mut span_count = 0;
+        while let Some(at) = rest.find("\"span\":{\"start\":") {
+            rest = &rest[at + "\"span\":{\"start\":".len()..];
+            let comma = rest.find(",\"end\":").unwrap();
+            let start: usize = rest[..comma].parse().unwrap();
+            rest = &rest[comma + ",\"end\":".len()..];
+            let close = rest.find('}').unwrap();
+            let end: usize = rest[..close].parse().unwrap();
+            assert!(
+                start <= end && end <= main_src.len(),
+                "out-of-bounds JSON span {start}..{end} > {} in {mid_body}: {}",
+                main_src.len(),
+                result.out
+            );
+            span_count += 1;
+        }
+        assert!(span_count >= diags.len(), "{mid_body}: {}", result.out);
     }
 }

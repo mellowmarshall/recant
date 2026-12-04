@@ -155,3 +155,45 @@ fn const_exprs_aliases_preserve_disallowed_form_spans() {
         assert_eq!(&src[d.span.start..d.span.end], expr, "{errors:?}");
     }
 }
+
+#[test]
+fn const_exprs_unused_root_aliases_and_duplicate_record_spans() {
+    for (body, code, spelling) in [
+        (
+            "const N = 4\ntype Bad = [u32; N / 0]\nfn main() {}",
+            Code::InvalidConst,
+            "/",
+        ),
+        (
+            "type Bad = [u32; UNKNOWN + 1]\nfn main() {}",
+            Code::InvalidConst,
+            "UNKNOWN",
+        ),
+        (
+            "type Zero = [u32; 2 - 2]\nfn main() {}",
+            Code::ArraySize,
+            "2 - 2",
+        ),
+        (
+            "struct P { x: u32 }\ntype Zero = [P; 2 - 2]\nfn main() {}",
+            Code::ArraySize,
+            "2 - 2",
+        ),
+    ] {
+        let src = format!("edition \"2027\"\n{body}");
+        let errors = parse_checked(&src).unwrap_err();
+        let d = errors
+            .iter()
+            .find(|d| d.code == code)
+            .unwrap_or_else(|| panic!("{src}: {errors:?}"));
+        assert_eq!(&src[d.span.start..d.span.end], spelling, "{errors:?}");
+    }
+    let dup = "edition \"2027\"\nconst N = 4\nstruct Point { x: u32 }\na: [Point; N / 0]\nb: [Point; N / 0]\nfn main() {}";
+    let errors = parse_checked(dup).unwrap_err();
+    let first_slash = dup.find('/').unwrap();
+    let d = errors
+        .iter()
+        .find(|d| d.code == Code::InvalidConst)
+        .unwrap();
+    assert_eq!(d.span.start, first_slash, "{errors:?}");
+}

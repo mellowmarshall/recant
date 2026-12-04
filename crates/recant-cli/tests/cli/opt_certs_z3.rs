@@ -16,24 +16,6 @@ use recant_smt::cert::{self, Certificate, Outcome, Verdict};
 use recant_smt::cert_cache::Cache;
 use recant_smt::solver::{self, Z3};
 
-/// A cold certificate cache, removed when dropped (passed or not).
-struct Cold(Cache, std::path::PathBuf);
-
-impl Cold {
-    fn new(kind: &str) -> Cold {
-        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("opt25-{kind}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        Cold(Cache::at(&dir, &solver::pin()), dir)
-    }
-}
-
-impl Drop for Cold {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.1);
-    }
-}
-
 /// The simulation certificates of the optimized programs the pinned Z3
 /// does not prove (kernel, claim, index in `Built::sims`), each with the
 /// same claim of the unoptimized program unproved too (checked): the
@@ -155,8 +137,8 @@ fn every_opt_rewrite_and_its_program_prove_cold_in_z3_and_wrong_ones_are_refuted
     let bs = all_built(false);
     println!("counts: {:?}", bs.iter().map(counts).collect::<Vec<_>>());
     println!("invert-sim not made: {INVERT_UNMADE:?}");
-    let cold = Cold::new("rewrite");
-    let runs = recant_smt::cert_par::each(&bs, |b| cli_opt(b, &cold.0));
+    let cache = Cache::standard();
+    let runs = recant_smt::cert_par::each(&bs, |b| cli_opt(b, &cache));
     let mut kept = Vec::new();
     let mut undecided = Vec::new();
     for (b, (m, vs)) in bs.iter().zip(runs) {
@@ -184,15 +166,13 @@ fn every_opt_rewrite_and_its_program_prove_cold_in_z3_and_wrong_ones_are_refuted
         bs.iter().flat_map(|b| f(b).iter().cloned()).collect()
     };
     let whole = all(&|b| &b.whole);
-    let cold = Cold::new("whole");
-    for (c, v) in whole.iter().zip(decide("whole", &cold.0, &whole)) {
+    for (c, v) in whole.iter().zip(decide("whole", &cache, &whole)) {
         assert!(proved(&v), "whole {}: {v:?}", c.name);
     }
-    let cold = Cold::new("sim");
     let mut unproved = Vec::new();
     for b in bs.iter().filter(|b| !b.sims.is_empty()) {
         let k = b.kernel.name.as_str();
-        let vs = decide("sim", &cold.0, &b.sims);
+        let vs = decide("sim", &cache, &b.sims);
         let bad: Vec<usize> = (0..vs.len()).filter(|i| !proved(&vs[*i])).collect();
         if bad.is_empty() {
             continue;
@@ -206,7 +186,7 @@ fn every_opt_rewrite_and_its_program_prove_cold_in_z3_and_wrong_ones_are_refuted
             &ts,
         );
         let picked: Vec<Certificate> = bad.iter().map(|i| orig[*i].clone()).collect();
-        let os = decide("sim-original", &cold.0, &picked);
+        let os = decide("sim-original", &cache, &picked);
         for (i, o) in bad.into_iter().zip(os) {
             let c = &b.sims[i];
             println!("sim unproved: {} {:?}; unoptimized: {o:?}", c.name, c.claim);
@@ -215,10 +195,9 @@ fn every_opt_rewrite_and_its_program_prove_cold_in_z3_and_wrong_ones_are_refuted
         }
     }
 
-    let cold = Cold::new("wrong");
     let mut wrong = Vec::new();
     for b in bs.iter().filter(|b| !b.wrong.is_empty()) {
-        let vs = decide("wrong", &cold.0, &b.wrong);
+        let vs = decide("wrong", &cache, &b.wrong);
         let yes = vs.iter().filter(|v| proved(v)).count();
         assert_eq!(yes, vs.len() - 1, "{}: one block put off", b.kernel.name);
         let what = match vs.iter().find(|v| !proved(v)) {

@@ -8,6 +8,7 @@
 use crate::fixed::Blk;
 use crate::fixed_val::width;
 use crate::parse::{group, parts};
+use std::collections::HashMap;
 
 pub(crate) struct Callee {
     pub(crate) sym: String,
@@ -15,8 +16,17 @@ pub(crate) struct Callee {
     pub(crate) param_w: u32,
     pub(crate) ret_w: u32,
     pub(crate) blocks: Vec<(String, Vec<String>)>,
+    pub(crate) block_idx: HashMap<String, usize>,
+    pub(crate) first_sig: (bool, String, bool),
     pub(crate) exit_idx: usize,
     pub(crate) ret_local: String,
+}
+
+pub(crate) fn line_sig(line: &str) -> (bool, &str) {
+    match line.split_once(" = ") {
+        Some((_, rhs)) => (true, rhs.split_whitespace().next().unwrap_or("")),
+        None => (false, line.split_whitespace().next().unwrap_or("")),
+    }
 }
 
 /// Replace every alpha-equivalent inlined copy of a pure scalar multi-block
@@ -30,21 +40,24 @@ pub(crate) fn outline(ir: &str, head: &str, mut bs: Vec<Blk>) -> Vec<Blk> {
     if cands.is_empty() {
         return bs;
     }
-    while let Some(next) = outline_one(&bs, &cands) {
-        bs = next;
-    }
+    while outline_one(&mut bs, &cands) {}
     bs
 }
 
-fn outline_one(bs: &[Blk], cands: &[Callee]) -> Option<Vec<Blk>> {
+fn outline_one(bs: &mut Vec<Blk>, cands: &[Callee]) -> bool {
+    let b_idx: HashMap<String, usize> = bs
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.0.clone(), i))
+        .collect();
     for eb in 0..bs.len() {
         for c in cands {
-            if let Some(next) = crate::fixed_outline_match::match_at(bs, eb, c) {
-                return Some(next);
+            if crate::fixed_outline_match::match_at(bs, &b_idx, eb, c) {
+                return true;
             }
         }
     }
-    None
+    false
 }
 
 fn scalar_w(t: &str) -> Option<u32> {
@@ -169,12 +182,22 @@ fn candidates(ir: &str, skip: &str) -> Vec<Callee> {
         {
             continue;
         }
+        let block_idx: HashMap<String, usize> = blocks
+            .iter()
+            .enumerate()
+            .map(|(idx, (lbl, _))| (lbl.clone(), idx))
+            .collect();
+        let (has_def, op) = line_sig(&blocks[0].1[0]);
+        let cond_br = blocks[0].1.last().is_some_and(|t| t.starts_with("br i1 "));
+        let first_sig = (has_def, op.to_string(), cond_br);
         out.push(Callee {
             sym,
             param,
             param_w,
             ret_w,
             blocks,
+            block_idx,
+            first_sig,
             exit_idx,
             ret_local,
         });

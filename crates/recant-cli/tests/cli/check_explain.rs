@@ -193,17 +193,15 @@ fn replay_ensures(src: &str, file: &Temp, tools: &Path, text: &str) {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): explain refuted Feistel contract and replay on CLI"]
 fn feistel_counterexample_replays_on_the_cli() {
-    let tools = Temp::new("tools");
     let src = example("scoped/with_feistel.rc")
         .replace("keys[2] == old(keys[2])", "keys[2] != old(keys[2])");
     let file = Temp::with("feistel_refuted.rc", &src);
-    replay_ensures(&src, &file, &fresh_tools(&tools), "keys[2] != old(keys[2])");
+    replay_ensures(&src, &file, &solver::tools_dir(), "keys[2] != old(keys[2])");
 }
 
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): explain refuted loop-free contract and replay on CLI"]
 fn loop_free_counterexample_replays_on_the_cli() {
-    let tools = Temp::new("tools");
     let src = example("scoped/clamp_if.rc").replace(
         "s.val + s.excess == old(s.val)",
         "s.val + s.excess != old(s.val)",
@@ -212,7 +210,7 @@ fn loop_free_counterexample_replays_on_the_cli() {
     replay_ensures(
         &src,
         &file,
-        &fresh_tools(&tools),
+        &solver::tools_dir(),
         "s.val + s.excess != old(s.val)",
     );
 }
@@ -287,8 +285,7 @@ fn assertion_counterexample_replays_on_the_cli() {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): explain inductive loop obligation refutations"]
 fn induction_names_failed_obligations_and_reports_model_states() {
-    let temp = Temp::new("tools");
-    let tools = fresh_tools(&temp);
+    let tools = solver::tools_dir();
     let original = example("scoped/loop_inductive.rc");
     for (before, after, kind, clause, text) in [
         (

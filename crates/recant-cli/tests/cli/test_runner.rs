@@ -1,6 +1,6 @@
-use crate::check_gate::fresh_tools;
 use crate::support::{Ran, Temp, example, examples_dir, no_tools, recant, recant_in, recant_tools};
 use recant_cli::exit::Exit;
+use recant_smt::solver;
 use std::fs;
 use std::process::Command;
 
@@ -278,8 +278,7 @@ fn absent_solver_fails_requested_proof() {
 #[test]
 #[ignore = "needs Z3 to prove test-runner contracts and loop invariants on a fresh cache"]
 fn prove_checks_contracts_and_loop_invariants() {
-    let temp = Temp::new("test-tools");
-    let tools = fresh_tools(&temp);
+    let tools = solver::tools_dir();
     let dir = examples_dir().join("scoped");
     let pop = dir.join("popcount.rc");
     let loops = dir.join("loop_inductive.rc");
@@ -315,5 +314,4 @@ assert all(v['outcome'] == 'proved' for v in p['results'] + q['results'])",
         "v, = s['files'][0]['proofs']['results']
 assert v['outcome'] == 'refuted' and 'counterexample' in v['detail']",
     );
-    fs::remove_dir_all(tools).unwrap();
 }

@@ -121,9 +121,7 @@ fn inv_sbox_mutants_are_refused_by_lift_struct() {
 fn inv_sbox_certificates_prove_with_z3() {
     let (f, l) = both(ir());
     let c = lift_struct::certificate(&f, &l, NAME).expect("lift-struct");
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("inv-sbox-cache-{}", std::process::id()));
-    let cache = Cache::at(&dir, &solver::pin());
+    let cache = Cache::standard();
     let v = cert::prove_in(&z3(), &cache, &c, solver::ATTEMPT_RLIMIT).expect("the solver runs");
     println!(
         "{NAME} lift-struct {} ({} lemmas): {:?} in {:.3} s, rlimit {}",

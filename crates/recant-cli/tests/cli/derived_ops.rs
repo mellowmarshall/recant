@@ -8,12 +8,13 @@
 //! `recant check` diagnostics for bad literals and `const`s; and, live
 //! with Z3, `recant check --prove` on the codec's contracts.
 
-use crate::check_gate::{fresh_tools, proved};
+use crate::check_gate::proved;
 use crate::stdlib::Kernel;
 use crate::support::{Temp, example, examples_dir, recant, recant_tools};
 use recant_cli::exit::Exit;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::ir::Dir;
+use recant_smt::solver;
 
 /// The corner words: 0, 1, i32::MAX, i32::MIN and u32::MAX.
 const CORNERS: [u32; 5] = [0, 1, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF];
@@ -207,8 +208,7 @@ fn check_reports_bad_literals_and_bad_consts_with_their_codes() {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): recant check --prove on frame_codec.rc and a broken copy, live"]
 fn with_the_solver_check_prove_proves_the_frame_codec_and_refutes_a_broken_one() {
-    let t = Temp::new("tools-1054");
-    let tools = fresh_tools(&t);
+    let tools = solver::tools_dir();
     let file = examples_dir().join("scoped/frame_codec.rc");
     proved(&tools, &file.display().to_string(), &["encode", "decode"]);
     let src = example("scoped/frame_codec.rc");
@@ -225,5 +225,4 @@ fn with_the_solver_check_prove_proves_the_frame_codec_and_refutes_a_broken_one()
     assert!(r.out.contains(refuted), "{}", r.out);
     let one = "{\"procedure\":\"decode\",\"outcome\":\"proved\",";
     assert!(r.out.contains(one), "{}", r.out);
-    let _ = std::fs::remove_dir_all(t.path());
 }

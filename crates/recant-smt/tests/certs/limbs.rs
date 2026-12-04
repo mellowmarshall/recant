@@ -182,25 +182,7 @@ fn wrong_groups(f: &Func) -> Vec<(&'static str, Group)> {
     ]
 }
 
-/// A cold cache of the test `test`'s own, removed when dropped.
-struct ColdCache(Cache);
-
-impl ColdCache {
-    fn new(test: &str) -> ColdCache {
-        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("limbs-cache-{test}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        ColdCache(Cache::at(&dir, &solver::pin()))
-    }
-}
-
-impl Drop for ColdCache {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(self.0.dir());
-    }
-}
-
-/// Decide `c` on live Z3 in `cache`.
+/// Decide `c` on Z3 in `cache`.
 fn live(cache: &Cache, c: &Certificate) -> cert::Verdict {
     cert::prove_in(&z3(), cache, c, solver::ATTEMPT_RLIMIT).expect("the solver runs")
 }
@@ -209,9 +191,9 @@ fn live(cache: &Cache, c: &Certificate) -> cert::Verdict {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn limbs_certificates_prove_with_z3() {
     let (f, l) = both(ir());
-    let cache = ColdCache::new("proved");
+    let cache = Cache::standard();
     for c in certificates(&f, &l) {
-        let v = live(&cache.0, &c);
+        let v = live(&cache, &c);
         println!(
             "{NAME} {:?} {}: {:?} in {:.3} s, rlimit {}",
             c.claim, c.name, v.outcome, v.secs, v.rlimit
@@ -242,13 +224,13 @@ fn refuted(cache: &Cache, what: &str, c: &Certificate) {
 fn limbs_mutants_and_wrong_groups_are_refuted_with_z3() {
     let ir = ir();
     let (f, _) = both(ir);
-    let cache = ColdCache::new("refuted");
+    let cache = Cache::standard();
     for (what, m) in limbs_ir::mutants(ir) {
         let (_, l) = both(&m);
         let c = sim_lift::lift(&f, &l, what).expect("lift-sim built");
-        refuted(&cache.0, what, &c);
+        refuted(&cache, what, &c);
     }
     for (what, g) in wrong_groups(&f) {
-        refuted(&cache.0, what, &lift_wide128::lemma(&g).expect("built"));
+        refuted(&cache, what, &lift_wide128::lemma(&g).expect("built"));
     }
 }

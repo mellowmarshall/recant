@@ -8,12 +8,13 @@
 //! and, live with Z3, `recant check --prove` proves the cipher's contracts
 //! (checking L6 among its laws) and refutes a broken round.
 
-use crate::check_gate::{fresh_tools, proved};
+use crate::check_gate::proved;
 use crate::stdlib::Kernel;
 use crate::support::{Temp, example, examples_dir, recant, recant_tools};
 use recant_cli::exit::Exit;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::ir::Dir;
+use recant_smt::solver;
 
 /// A deterministic word generator (64-bit LCG, high word out).
 struct Words(u64);
@@ -203,8 +204,7 @@ fn check_names_with_uncompute_and_l6_is_enforced() {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): recant check --prove on the L6 Feistel cipher and a broken round, live"]
 fn with_the_solver_check_prove_proves_the_feistel_cipher_and_refutes_a_broken_round() {
-    let t = Temp::new("tools");
-    let tools = fresh_tools(&t);
+    let tools = solver::tools_dir();
     let file = examples_dir().join("scoped/with_feistel.rc");
     let file = file.to_str().expect("UTF-8 path");
     let out = proved(&tools, file, &["round", "main"]);
@@ -229,5 +229,4 @@ fn with_the_solver_check_prove_proves_the_feistel_cipher_and_refutes_a_broken_ro
         "{}",
         r.out
     );
-    let _ = std::fs::remove_dir_all(t.path());
 }

@@ -345,6 +345,23 @@ impl Kept {
             values = values - lifetimes[k].len() + new.len();
             lifetimes[k] = Arc::new(new);
         }
+        let max_id = if values == 0 {
+            None
+        } else if let Some(old_max) = info.value_cap.and_then(|c| c.checked_sub(1))
+            && changed
+                .iter()
+                .all(|&k| !info.lifetimes[k].contains_key(&Value(old_max as u32)))
+        {
+            let new_max = w.defined.iter().map(|v| v.0 as usize).max().unwrap_or(0);
+            Some(old_max.max(new_max))
+        } else {
+            lifetimes
+                .iter()
+                .flat_map(|ls| ls.keys())
+                .map(|v| v.0 as usize)
+                .max()
+        };
+        let value_cap = super::dense_cap(values, max_id);
         let mut infos = self.infos.clone();
         infos[i] = Arc::new(ProcInfo {
             heads: info.heads.clone(),
@@ -353,6 +370,8 @@ impl Kept {
             end: info.end,
             values,
             lifetimes,
+            value_cap,
+            active_slots: super::active_slots(new, m.vars.len(), proc.is_none()),
         });
         let main = infos.pop().expect("main");
         Ok(Checked {

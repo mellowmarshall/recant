@@ -42,6 +42,8 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+export RECANT_CERT_HELPERS="${RECANT_CERT_HELPERS:-3}"
+
 out=$(mktemp -d)
 flushed=0
 pids=()
@@ -59,11 +61,20 @@ flush_logs() {
 }
 
 # shellcheck disable=SC2329
-cleanup() {
+stop_tracks() {
   local pid
   for pid in "${pids[@]}"; do
-    kill "$pid" 2>/dev/null || true
+    kill -TERM "$pid" 2>/dev/null || true
   done
+  if [ "${#pids[@]}" -gt 0 ]; then
+    wait "${pids[@]}" 2>/dev/null || true
+  fi
+  pids=()
+}
+
+# shellcheck disable=SC2329
+cleanup() {
+  stop_tracks
   flush_logs
   rm -rf "$out"
 }
@@ -81,7 +92,7 @@ pkg_selected() {
 }
 
 run_tier3() {
-  local pkg="" track="" args=() prev="" a t0 t1 rc=0
+  local pkg="" track="" args=() prev="" a t0 t1 rc=0 cpid=""
   for a in "$@"; do
     if [ "$prev" = "-p" ]; then
       pkg="$a"
@@ -101,8 +112,21 @@ run_tier3() {
   args=(python3 scripts/ship/par-test.py --run-one)
   [ -n "$manifest" ] && args+=(--manifest "$manifest")
   [ -n "$test_threads" ] && args+=(--test-threads "$test_threads")
+  # shellcheck disable=SC2329
+  on_track_signal() {
+    if [ -n "$cpid" ]; then
+      kill -TERM "$cpid" 2>/dev/null || true
+      wait "$cpid" 2>/dev/null || true
+    fi
+    exit 143
+  }
+  trap on_track_signal TERM INT
   t0=$(date +%s%3N)
-  "${args[@]}" "$@" || rc=$?
+  "${args[@]}" "$@" &
+  cpid=$!
+  wait "$cpid" || rc=$?
+  cpid=""
+  trap - TERM INT
   t1=$(date +%s%3N)
   printf '%d\n' "$((t1 - t0))" >"$out/time-$track.ms"
   return "$rc"
@@ -147,10 +171,23 @@ run_tier3 -p recant-core-model --test model -- --ignored --exact \
 pids+=("$!")
 
 status=0
-for pid in "${pids[@]}"; do
-  wait "$pid" || status=1
+while [ "${#pids[@]}" -gt 0 ]; do
+  done_pid=""
+  done_rc=0
+  wait -n -p done_pid "${pids[@]}" || done_rc=$?
+  next_pids=()
+  for pid in "${pids[@]}"; do
+    if [ "$pid" != "$done_pid" ]; then
+      next_pids+=("$pid")
+    fi
+  done
+  pids=("${next_pids[@]}")
+  if [ "$done_rc" -ne 0 ]; then
+    status="$done_rc"
+    stop_tracks
+    break
+  fi
 done
-pids=()
 
 flush_logs
 t_wall1=$(date +%s%3N)

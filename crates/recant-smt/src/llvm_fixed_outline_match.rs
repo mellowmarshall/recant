@@ -2,8 +2,8 @@
 //! [`crate::llvm_fixed_outline`] (#1179): trusted code, written apart from
 //! `recant_lift::fixed_outline_match`.
 
-use crate::llvm_fixed_outline::{Raw, ScalarDef};
-use crate::llvm_trip_fold::{edges, names};
+use crate::llvm_fixed_outline::{Raw, ScalarDef, inst_shape};
+use crate::llvm_trip_fold::edges;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn branch_labels(term: &str) -> Vec<&str> {
@@ -83,8 +83,7 @@ fn record_defs(
 
 fn record_succs(
     def: &ScalarDef,
-    def_index: &BTreeMap<&str, usize>,
-    raw_index: &BTreeMap<&str, usize>,
+    raw_index: &BTreeMap<String, usize>,
     (dt, rt): (&str, &str),
     bm: &mut BTreeMap<String, usize>,
     bu: &mut BTreeSet<usize>,
@@ -95,7 +94,7 @@ fn record_succs(
         return false;
     }
     for (dl, rl) in dts.into_iter().zip(rts) {
-        let (Some(&di), Some(&ri)) = (def_index.get(dl), raw_index.get(rl)) else {
+        let (Some(&di), Some(&ri)) = (def.label_map.get(dl), raw_index.get(rl)) else {
             return false;
         };
         let key = &def.blocks[di].0;
@@ -114,30 +113,32 @@ fn record_succs(
     true
 }
 
-/// Match `def` starting at the suffix of `raw[entry]` and splice a scalar call.
-pub(crate) fn match_region(raw: &[Raw], entry: usize, def: &ScalarDef) -> Option<Vec<Raw>> {
+/// Match `def` starting at the suffix of `raw[entry]` and splice a scalar call in place.
+pub(crate) fn match_region(
+    raw: &mut Vec<Raw>,
+    raw_index: &BTreeMap<String, usize>,
+    entry: usize,
+    def: &ScalarDef,
+) -> bool {
     let n0 = def.blocks[0].1.len();
     if raw[entry].1.len() < n0 {
-        return None;
+        return false;
     }
     let start_at = raw[entry].1.len() - n0;
+    let (assigned, opcode) = inst_shape(&raw[entry].1[start_at].1);
+    let two_way = raw[entry]
+        .1
+        .last()
+        .is_some_and(|(_, t)| t.starts_with("br i1 "));
+    if assigned != def.head_shape.0 || opcode != def.head_shape.1 || two_way != def.head_shape.2 {
+        return false;
+    }
     if raw[entry].1[start_at..]
         .iter()
         .any(|(_, t)| t.contains(" = phi "))
     {
-        return None;
+        return false;
     }
-    let def_index: BTreeMap<&str, usize> = def
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(i, (l, _))| (l.as_str(), i))
-        .collect();
-    let raw_index: BTreeMap<&str, usize> = raw
-        .iter()
-        .enumerate()
-        .map(|(i, (l, _))| (l.as_str(), i))
-        .collect();
 
     let mut bmap: BTreeMap<String, usize> = BTreeMap::from([(def.blocks[0].0.clone(), entry)]);
     let mut bused: BTreeSet<usize> = BTreeSet::from([entry]);
@@ -145,6 +146,9 @@ pub(crate) fn match_region(raw: &[Raw], entry: usize, def: &ScalarDef) -> Option
     let mut vused: BTreeSet<String> = BTreeSet::new();
     let mut work: Vec<usize> = Vec::new();
 
+    let (Some(d_end), Some((_, r_end))) = (def.blocks[0].1.last(), raw[entry].1.last()) else {
+        return false;
+    };
     if !record_defs(
         &def.blocks[0].1,
         &raw[entry].1[start_at..],
@@ -152,21 +156,22 @@ pub(crate) fn match_region(raw: &[Raw], entry: usize, def: &ScalarDef) -> Option
         &mut vused,
     ) || !record_succs(
         def,
-        &def_index,
-        &raw_index,
-        (def.blocks[0].1.last()?, &raw[entry].1.last()?.1),
+        raw_index,
+        (d_end, r_end),
         &mut bmap,
         &mut bused,
         &mut work,
     ) {
-        return None;
+        return false;
     }
     let exit_keep = def.blocks[def.exit_block].1.len() - 1;
     let mut cursor = 0;
     while cursor < work.len() {
         let di = work[cursor];
         cursor += 1;
-        let ri = *bmap.get(def.blocks[di].0.as_str())?;
+        let Some(&ri) = bmap.get(def.blocks[di].0.as_str()) else {
+            return false;
+        };
         if di == def.exit_block {
             if raw[ri].1.len() <= exit_keep
                 || !record_defs(
@@ -176,49 +181,61 @@ pub(crate) fn match_region(raw: &[Raw], entry: usize, def: &ScalarDef) -> Option
                     &mut vused,
                 )
             {
-                return None;
+                return false;
             }
-        } else if raw[ri].1.len() != def.blocks[di].1.len()
-            || !record_defs(&def.blocks[di].1, &raw[ri].1, &mut vmap, &mut vused)
-            || !record_succs(
-                def,
-                &def_index,
-                &raw_index,
-                (def.blocks[di].1.last()?, &raw[ri].1.last()?.1),
-                &mut bmap,
-                &mut bused,
-                &mut work,
-            )
-        {
-            return None;
+        } else {
+            let (Some(d_term), Some((_, r_term))) = (def.blocks[di].1.last(), raw[ri].1.last())
+            else {
+                return false;
+            };
+            if raw[ri].1.len() != def.blocks[di].1.len()
+                || !record_defs(&def.blocks[di].1, &raw[ri].1, &mut vmap, &mut vused)
+                || !record_succs(
+                    def,
+                    raw_index,
+                    (d_term, r_term),
+                    &mut bmap,
+                    &mut bused,
+                    &mut work,
+                )
+            {
+                return false;
+            }
         }
     }
     if bmap.len() != def.blocks.len() {
-        return None;
+        return false;
     }
-    let exit_ri = *bmap.get(def.blocks[def.exit_block].0.as_str())?;
+    let Some(&exit_ri) = bmap.get(def.blocks[def.exit_block].0.as_str()) else {
+        return false;
+    };
     if exit_ri == entry {
-        return None;
+        return false;
     }
 
-    let arg = check_body(raw, (entry, start_at), def, exit_keep, &bmap, &vmap, &vused)?;
-    let ret_name = vmap.get(def.ret_local.as_str())?.clone();
+    let Some(arg) = check_body(raw, (entry, start_at), def, exit_keep, &bmap, &vmap, &vused) else {
+        return false;
+    };
+    let Some(ret_name) = vmap.get(def.ret_local.as_str()).cloned() else {
+        return false;
+    };
     let dropped: BTreeSet<usize> = bused.iter().copied().filter(|&i| i != entry).collect();
     if !check_isolation(
         raw,
-        &raw_index,
+        raw_index,
         (entry, start_at, exit_ri, exit_keep),
         (&bused, &dropped, &vused, &ret_name),
     ) {
-        return None;
+        return false;
     }
-    Some(rewrite_region(
+    rewrite_region(
         raw,
         (entry, start_at, exit_ri, exit_keep),
         &dropped,
         def,
         (&arg, &ret_name),
-    ))
+    );
+    true
 }
 
 fn check_body(
@@ -337,9 +354,33 @@ fn check_body(
     arg_name
 }
 
+fn has_leaked_local(line: &str, ret_name: &str, vused: &BTreeSet<String>) -> bool {
+    let b = line.as_bytes();
+    let mut pos = 0;
+    while pos < b.len() {
+        if b[pos] == b'%' {
+            let lo = pos + 1;
+            let mut hi = lo;
+            while hi < b.len()
+                && (b[hi].is_ascii_alphanumeric() || matches!(b[hi], b'.' | b'_' | b'$' | b'-'))
+            {
+                hi += 1;
+            }
+            let ident = &line[lo..hi];
+            if ident != ret_name && vused.contains(ident) {
+                return true;
+            }
+            pos = hi;
+        } else {
+            pos += 1;
+        }
+    }
+    false
+}
+
 fn check_isolation(
     raw: &[Raw],
-    raw_index: &BTreeMap<&str, usize>,
+    raw_index: &BTreeMap<String, usize>,
     (entry, start_at, exit_ri, exit_keep): (usize, usize, usize, usize),
     (bused, dropped, vused, ret_name): (
         &BTreeSet<usize>,
@@ -368,10 +409,8 @@ fn check_isolation(
     }
     let ok_surviving = |ls: &[(usize, String)]| -> bool {
         for (_, l) in ls {
-            for (_, _, x) in names(l) {
-                if x != ret_name && vused.contains(x) {
-                    return false;
-                }
+            if has_leaked_local(l, ret_name, vused) {
+                return false;
             }
             if let Some((_, rhs)) = l.split_once(" = phi ") {
                 let es = edges(&format!("phi {rhs}"));
@@ -399,13 +438,14 @@ fn check_isolation(
 }
 
 fn rewrite_region(
-    raw: &[Raw],
+    raw: &mut Vec<Raw>,
     (entry, start_at, exit_ri, exit_keep): (usize, usize, usize, usize),
     dropped: &BTreeSet<usize>,
     def: &ScalarDef,
     (arg, ret_name): (&str, &str),
-) -> Vec<Raw> {
-    let (exit_lbl, entry_lbl) = (raw[exit_ri].0.as_str(), raw[entry].0.as_str());
+) {
+    let exit_lbl = raw[exit_ri].0.clone();
+    let entry_lbl = raw[entry].0.clone();
     let zext = if def.param_bits < 32 { "zeroext " } else { "" };
     let call_ins = (
         raw[entry].1[start_at].0,
@@ -414,25 +454,21 @@ fn rewrite_region(
             def.ret_bits, def.symbol, def.param_bits
         ),
     );
-    let mut out = Vec::with_capacity(raw.len() - dropped.len());
-    for (ri, (lbl, ls)) in raw.iter().enumerate() {
-        if dropped.contains(&ri) {
-            continue;
-        }
-        let mut kept: Vec<(usize, String)> = if ri == entry {
-            let mut combined = raw[entry].1[..start_at].to_vec();
-            combined.push(call_ins.clone());
-            combined.extend_from_slice(&raw[exit_ri].1[exit_keep..]);
-            combined
-        } else {
-            ls.clone()
-        };
-        for (_, l) in &mut kept {
-            if l.contains(" = phi ") {
-                *l = replace_phi_pred(l, exit_lbl, entry_lbl);
+    let mut tail_lines = std::mem::take(&mut raw[exit_ri].1);
+    raw[entry].1.truncate(start_at);
+    raw[entry].1.push(call_ins);
+    raw[entry].1.extend(tail_lines.drain(exit_keep..));
+    let mut pos = 0;
+    raw.retain_mut(|(_, ls)| {
+        let keep = !dropped.contains(&pos);
+        pos += 1;
+        if keep {
+            for (_, l) in ls {
+                if l.contains(" = phi ") && l.contains(exit_lbl.as_str()) {
+                    *l = replace_phi_pred(l, &exit_lbl, &entry_lbl);
+                }
             }
         }
-        out.push((lbl.clone(), kept));
-    }
-    out
+        keep
+    });
 }

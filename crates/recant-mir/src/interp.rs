@@ -39,15 +39,16 @@
 //! Calls do not nest Rust calls: the activations are an explicit stack, so
 //! any fuel runs without exhausting the thread's stack.
 
+use self::env::Env;
 use self::store::Effects;
 use crate::eval::apply;
-use crate::ids::IdMap;
 use crate::invert::{self, Oriented};
 use crate::ir::{Dir, Label, Link, Proc, Region, Value};
 use crate::wf::{Checked, ProcInfo};
 
 mod before;
 mod bounded;
+mod env;
 mod stop;
 mod store;
 mod words;
@@ -236,9 +237,18 @@ fn run_with(
         mem: start.mem,
         streams,
     };
-    let main =
-        Act::start(&c.module.main, &c.main, dir, fuel, budget.0, start.vars).map_err(at_start)?;
+    let main = Act::start(
+        &c.module.main,
+        &c.main,
+        dir,
+        fuel,
+        budget.0,
+        start.vars,
+        None,
+    )
+    .map_err(at_start)?;
     let mut stack = vec![main];
+    let mut pool: Vec<Option<Env>> = (0..c.module.procs.len()).map(|_| None).collect();
     // the steps run, charged once (recant-meter, scripts/ship/tiers.md)
     let mut steps = (0u64, budget.1);
     let r = loop {
@@ -251,11 +261,14 @@ fn run_with(
             0 => snap.as_deref_mut(),
             _ => None,
         };
-        let step = match act.step(c, &mut effects, &mut steps, &mut here, &mut |s: Seen<
-            '_,
-        >| {
-            seen(Seen { depth, ..s })
-        }) {
+        let step = match act.step(
+            c,
+            &mut effects,
+            &mut pool,
+            &mut steps,
+            &mut here,
+            &mut |s: Seen<'_>| seen(Seen { depth, ..s }),
+        ) {
             Ok(s) => s,
             Err((stop, site)) => {
                 break Err(StopAt {
@@ -279,11 +292,23 @@ fn run_with(
                 stack.push(callee)
             }
             Step::Return(ws) => {
-                stack.pop();
+                if let Some(done) = stack.pop()
+                    && let Some(p) = done.proc
+                    && done.env.is_empty()
+                {
+                    pool[p] = Some(done.env);
+                }
                 match stack.last_mut() {
                     Some(caller) => {
                         let results = std::mem::take(&mut caller.waiting);
-                        if let Err(e) = caller.put_all(results, ws) {
+                        let put = match caller.waiting_slots.take() {
+                            None => {
+                                caller.scratch = ws;
+                                caller.put_from_scratch(results)
+                            }
+                            Some(slots) => caller.put_selected(results, slots, ws),
+                        };
+                        if let Err(e) = put {
                             break Err(StopAt {
                                 stop: e,
                                 proc: caller.proc,
@@ -332,7 +357,8 @@ struct Act<'c, 'm> {
     /// The budget for a loop outside every loop.
     budget: u32,
     /// The cells of the live values.
-    env: IdMap<Value, Cell>,
+    env: Env,
+    scratch: Vec<Cell>,
     /// The loops the run is in, innermost last.
     loops: Vec<Frame>,
     /// The block the run is in, and the next instruction in run order.
@@ -340,6 +366,7 @@ struct Act<'c, 'm> {
     pc: usize,
     /// The values a pending call's results go to.
     waiting: &'m [Value],
+    waiting_slots: Option<&'c [usize]>,
     /// It runs under an inverted call ([`Seen::uncalled`]).
     uncalled: bool,
     /// Its procedure ([`Seen::proc`]).
@@ -356,6 +383,7 @@ impl<'c, 'm> Act<'c, 'm> {
         fuel: u32,
         budget: u32,
         args: Vec<Cell>,
+        reused: Option<Env>,
     ) -> Result<Self, Stop> {
         if fuel == 0 {
             return Err(Stop::Fuel);
@@ -364,21 +392,26 @@ impl<'c, 'm> Act<'c, 'm> {
             Dir::Forward => info.begin,
             Dir::Backward => info.end,
         };
+        let env = reused
+            .filter(Env::is_empty)
+            .unwrap_or_else(|| Env::new(info.value_cap, args.len()));
         let mut a = Act {
             p,
             info,
             dir,
             fuel,
             budget,
-            env: IdMap::with_capacity_and_hasher(args.len(), Default::default()),
+            env,
+            scratch: args,
             loops: Vec::new(),
             block,
             pc: 0,
             waiting: &[],
+            waiting_slots: None,
             uncalled: false,
             proc: None,
         };
-        a.enter(None, args)?;
+        a.enter(None)?;
         Ok(a)
     }
 
@@ -387,38 +420,12 @@ impl<'c, 'm> Act<'c, 'm> {
         self.fuel.saturating_sub(self.loops.len() as u32)
     }
 
-    fn take(&mut self, v: Value) -> Result<Cell, Stop> {
-        self.env.remove(&v).ok_or(Stop::Check)
-    }
-
-    fn put(&mut self, v: Value, w: Cell) -> Result<(), Stop> {
-        match self.env.insert(v, w) {
-            None => Ok(()),
-            Some(_) => Err(Stop::Check),
-        }
-    }
-
-    fn take_all(&mut self, vs: &[Value]) -> Result<Vec<Cell>, Stop> {
-        let mut words = Vec::with_capacity(vs.len());
-        for &v in vs {
-            words.push(self.take(v)?);
-        }
-        Ok(words)
-    }
-
-    fn put_all(&mut self, vs: &[Value], ws: Vec<Cell>) -> Result<(), Stop> {
-        if vs.len() != ws.len() {
-            return Err(Stop::Check);
-        }
-        vs.iter().zip(ws).try_for_each(|(v, w)| self.put(*v, w))
-    }
-
     /// Enter the current block at its head by label `via` (none for the
-    /// procedure's start) with the words `ws`.
-    fn enter(&mut self, via: Option<Label>, ws: Vec<Cell>) -> Result<(), Stop> {
+    /// procedure's start) with the words in `self.scratch`.
+    fn enter(&mut self, via: Option<Label>) -> Result<(), Stop> {
         let (head, _) = invert::oriented(&self.p.blocks[self.block], self.dir);
         self.pc = 0;
-        self.put_all(head.values(), ws)?;
+        self.put_link(head.values())?;
         let Link::Fork(f) = head else {
             return Ok(());
         };
@@ -464,6 +471,7 @@ impl<'c, 'm> Act<'c, 'm> {
         &mut self,
         c: &'c Checked<'m>,
         effects: &mut Effects<'_>,
+        pool: &mut [Option<Env>],
         steps: &mut (u64, u64),
         snap: &mut Option<&mut Before>,
         seen: &mut impl FnMut(Seen<'_>),
@@ -493,7 +501,7 @@ impl<'c, 'm> Act<'c, 'm> {
                     site: Site::Instr(self.block, k),
                 });
                 if let Some(callee) = self
-                    .instr(c, effects, i)
+                    .instr(c, effects, pool, i)
                     .map_err(|e| (e, Site::Instr(self.block, k)))?
                 {
                     return Ok(Step::Call(callee));
@@ -517,7 +525,12 @@ impl<'c, 'm> Act<'c, 'm> {
                 site,
             });
             let label = match tail {
-                Link::Ends(vs) => return self.take_all(vs).map(Step::Return).map_err(at),
+                Link::Ends(vs) => {
+                    return self
+                        .take_link(vs)
+                        .map(|()| Step::Return(std::mem::take(&mut self.scratch)))
+                        .map_err(at);
+                }
                 Link::Jump(l, _) => *l,
                 Link::Fork(f) => {
                     let cond = self.truth(&f.cond).map_err(at)?;
@@ -533,7 +546,7 @@ impl<'c, 'm> Act<'c, 'm> {
                     f.labels[usize::from(!cond)]
                 }
             };
-            let ws = self.take_all(tail.values()).map_err(at)?;
+            self.take_link(tail.values()).map_err(at)?;
             let next = match self.dir {
                 Dir::Forward => self.info.heads.get(&label),
                 Dir::Backward => self.info.tails.get(&label),
@@ -543,7 +556,7 @@ impl<'c, 'm> Act<'c, 'm> {
                 Dir::Forward => Site::Head(self.block),
                 Dir::Backward => Site::Tail(self.block),
             };
-            self.enter(Some(label), ws).map_err(|e| (e, site))?;
+            self.enter(Some(label)).map_err(|e| (e, site))?;
         }
     }
 
@@ -563,6 +576,7 @@ impl<'c, 'm> Act<'c, 'm> {
         &mut self,
         c: &'c Checked<'m>,
         effects: &mut Effects<'_>,
+        pool: &mut [Option<Env>],
         i: Oriented<'m>,
     ) -> Result<Option<Act<'c, 'm>>, Stop> {
         match i {
@@ -602,10 +616,10 @@ impl<'c, 'm> Act<'c, 'm> {
                 let (Some(p), Some(info)) = (c.module.procs.get(proc), c.procs.get(proc)) else {
                     return Err(Stop::Check);
                 };
-                let ws = self.take_all(args)?;
+                let ws = self.prepare_call(&info.active_slots, args, results)?;
                 let fuel = self.here().saturating_sub(1);
-                self.waiting = results;
-                return Act::start(p, info, dir, fuel, fuel, ws).map(|mut a| {
+                let reused = pool.get_mut(proc).and_then(Option::take);
+                return Act::start(p, info, dir, fuel, fuel, ws, reused).map(|mut a| {
                     a.proc = Some(proc);
                     Some(a)
                 });

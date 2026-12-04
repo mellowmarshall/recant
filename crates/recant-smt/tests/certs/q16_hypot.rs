@@ -12,7 +12,7 @@
 #[path = "../../../recant-lift/tests/support/q16_hypot_ir.rs"]
 pub(crate) mod q16_hypot_ir;
 
-use crate::aes_round_expand::{Cold, walked};
+use crate::aes_round_expand::walked;
 use crate::cordic::cordic_ir;
 use crate::key_gen_ir;
 use crate::support::z3;
@@ -183,12 +183,7 @@ fn q16_and_hypot_readers_agree_refuse_near_misses_and_build_certificates() {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): q16::{add,sub,narrow,mul} and cordic::hypot certificates"]
 fn q16_and_hypot_certificates_prove_with_z3() {
-    let cold = Cold(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("q16-hypot-z3-cache-{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&cold.0);
-    let cache = Cache::at(&cold.0, &solver::pin());
+    let cache = Cache::standard();
     let ir = ir();
     let start = std::time::Instant::now();
     let mut proved = 0usize;
@@ -244,12 +239,7 @@ fn q16_and_hypot_certificates_prove_with_z3() {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): q16 and hypot mutant refutation"]
 fn q16_and_hypot_mutants_refute_with_z3() {
-    let cold = Cold(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("q16-hypot-mutants-cache-{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&cold.0);
-    let cache = Cache::at(&cold.0, &solver::pin());
+    let cache = Cache::standard();
     let solver = z3();
     let ir = ir();
 

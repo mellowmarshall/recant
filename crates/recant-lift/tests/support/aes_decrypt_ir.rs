@@ -59,10 +59,11 @@ pub fn decrypt(ir: &str) -> String {
     sym(ir, "decrypt_block")
 }
 
-/// Edit the unique line of `decrypt_block` matching `needle`.
+/// Edit the unique line of `decrypt_block` matching `needle`, sliced to what
+/// `decrypt_block` reaches.
 fn edit_dec(ir: &str, needle: &str, (from, to): (&str, &str)) -> String {
     let s = decrypt(ir);
-    key_gen_ir::edit_whole(ir, &s, needle, |l| {
+    key_gen_ir::edit(ir, &s, needle, |l| {
         assert!(l.contains(from), "`{from}` in `{l}`");
         l.replacen(from, to, 1)
     })
@@ -256,8 +257,12 @@ pub fn mutants(ir: &str) -> Vec<(&'static str, String)> {
         .collect();
     assert_eq!(dec_xor5s.len(), 2);
     for line in &dec_xor5s {
-        bad_inv_sbox = edit_dec(&bad_inv_sbox, line, (", 5", ", 4"));
+        bad_inv_sbox = key_gen_ir::edit_whole(&bad_inv_sbox, &read, line, |l| {
+            assert!(l.contains(", 5"), "`, 5` in `{l}`");
+            l.replacen(", 5", ", 4", 1)
+        });
     }
+    let bad_inv_sbox = key_gen_ir::slice(&bad_inv_sbox, &[&read, &inv_sym]);
 
     vec![
         (

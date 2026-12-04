@@ -2,7 +2,7 @@ use crate::support::demangled;
 use recant_smt::cert::{Certificate, Outcome, prove_in};
 use recant_smt::cert_cache::Cache;
 use recant_smt::llvm_ir;
-use recant_smt::solver::{ATTEMPT_RLIMIT, pin};
+use recant_smt::solver::ATTEMPT_RLIMIT;
 use std::process::Command;
 
 fn panic_lemma() -> (Certificate, String) {
@@ -75,9 +75,7 @@ fn panic_correspondence_checks_unguarded_call_domain() {
 fn dirty_unguarded_call_cannot_match_later_panic() {
     let (good, pure) = panic_lemma();
     let solver = crate::support::z3();
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("scall-domain-{}", std::process::id()));
-    let cache = Cache::at(&path, &pin());
+    let cache = Cache::standard();
     let prove = |cert: &Certificate| {
         let at = std::time::Instant::now();
         let v = prove_in(&solver, &cache, cert, ATTEMPT_RLIMIT).expect("Z3 result");

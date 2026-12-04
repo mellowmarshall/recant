@@ -54,10 +54,24 @@ const B: [&str; 3] = [
 /// The forward R-MIR steps and PISA-T instructions of one call.
 type Steps = (u64, u64);
 
+struct Prepared<'a> {
+    l: &'a Lifted,
+    c: recant_mir::wf::Checked<'a>,
+    pisa: Option<recant_backend::Compiled>,
+}
+
+fn prepare(l: &Lifted, pisa: bool) -> Prepared<'_> {
+    let w = l.memory.as_ref().expect("a function of arrays");
+    let c = recant_mir::wf::check(&w.module).expect("checked");
+    let pisa = pisa.then(|| recant_backend::compile_mem(&c, w.msize()).expect("compiles"));
+    Prepared { l, c, pisa }
+}
+
 /// The lifted `encrypt_block` on `key` and `plaintext` forward and back
-/// on R-MIR and, when `pisa`, on PISA-T (each backward run giving the
+/// on R-MIR and, when compiled, on PISA-T (each backward run giving the
 /// start back, the inputs kept): the ciphertext and the steps.
-fn encrypt(l: &Lifted, (key, plain): (&[u8; 16], &[u8; 16]), pisa: bool) -> ([u8; 16], Steps) {
+fn encrypt(prep: &Prepared<'_>, (key, plain): (&[u8; 16], &[u8; 16])) -> ([u8; 16], Steps) {
+    let l = prep.l;
     let w = l.memory.as_ref().expect("a function of arrays");
     let arrays = &w.memory.arrays;
     let named: Vec<(&str, u32, u32)> = arrays
@@ -76,15 +90,16 @@ fn encrypt(l: &Lifted, (key, plain): (&[u8; 16], &[u8; 16]), pisa: bool) -> ([u8
             start[vars + a.base as usize + k] = u32::from_le_bytes(le);
         }
     }
-    let c = recant_mir::wf::check(&w.module).expect("checked");
     let fuel = l.fuel();
-    let (end, rmir) = recant_meter::measure(|| run(&c, Dir::Forward, fuel, 64, &start));
+    let (end, rmir) = recant_meter::measure(|| run(&prep.c, Dir::Forward, fuel, 64, &start));
     let end = end.expect("runs forward");
-    assert_eq!(run(&c, Dir::Backward, fuel, 64, &end), Ok(start.clone()));
+    assert_eq!(
+        run(&prep.c, Dir::Backward, fuel, 64, &end),
+        Ok(start.clone())
+    );
     assert_eq!(end[vars..], start[vars..], "the key and plaintext stay");
     let mut pisa_steps = 0;
-    if pisa {
-        let p = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+    if let Some(p) = &prep.pisa {
         for (from, to, dir) in [
             (&start[..], &end[..], EmuDir::Forward),
             (&end[..], &start[..], EmuDir::Backward),
@@ -153,9 +168,10 @@ fn encrypt_block_lifts_whole_on_one_sbox_procedure() {
 fn tier2_aes128_encrypt_block_runs_fips_197_and_boundaries_on_both_engines() {
     let _budget = recant_meter_budgets::budget!();
     let l = lift(ir());
+    let prep = prepare(&l, true);
     for v in [C1, B] {
         let (key, plain) = (bytes(v[0]), bytes(v[1]));
-        let (got, steps) = encrypt(&l, (&key, &plain), true);
+        let (got, steps) = encrypt(&prep, (&key, &plain));
         assert_eq!(got, aes128::encrypt_block(&key, &plain));
         assert_eq!(got, bytes::<16>(v[2]), "FIPS-197 key {}", v[0]);
         println!(
@@ -166,7 +182,7 @@ fn tier2_aes128_encrypt_block_runs_fips_197_and_boundaries_on_both_engines() {
     for (key, plain) in [([0u8; 16], [0u8; 16]), ([0xff; 16], [0xff; 16])] {
         let want = aes128::encrypt_block(&key, &plain);
         assert_eq!(
-            encrypt(&l, (&key, &plain), true).0,
+            encrypt(&prep, (&key, &plain)).0,
             want,
             "{key:02x?} {plain:02x?}"
         );
@@ -192,7 +208,9 @@ fn tier2_aes128_encrypt_ir_mutants_lift_to_programs_c1_catches() {
     let ir = ir();
     let (key, plain) = (bytes(C1[0]), bytes(C1[1]));
     for (what, m) in enc::mutants(ir) {
-        let got = encrypt(&lift(&m), (&key, &plain), false).0;
+        let lifted = lift(&m);
+        let prep = prepare(&lifted, false);
+        let got = encrypt(&prep, (&key, &plain)).0;
         assert_ne!(got, bytes::<16>(C1[2]), "{what}");
     }
 }

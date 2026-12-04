@@ -247,14 +247,7 @@ fn wrong_groups(f: &Func) -> Vec<(&'static str, Group)> {
     ]
 }
 
-/// A cache of the test `test`'s own (no kept answer).
-fn cache(test: &str) -> Cache {
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("mul-mod-cache-{test}-{}", std::process::id()));
-    Cache::at(&dir, &solver::pin())
-}
-
-/// Decide `c` on live Z3 in `cache`.
+/// Decide `c` on Z3 in `cache`.
 fn live(cache: &Cache, c: &Certificate) -> cert::Verdict {
     cert::prove_in(&z3(), cache, c, solver::ATTEMPT_RLIMIT).expect("the solver runs")
 }
@@ -263,7 +256,7 @@ fn live(cache: &Cache, c: &Certificate) -> cert::Verdict {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn mul_mod_certificates_prove_with_z3() {
     let (f, l) = both(ir());
-    let cache = cache("proved");
+    let cache = Cache::standard();
     let bounded = [Claim::Lift, Claim::LiftSim];
     let proved = certificates(&f, &l)
         .into_iter()
@@ -284,7 +277,6 @@ fn mul_mod_certificates_prove_with_z3() {
             v.outcome
         );
     }
-    let _ = std::fs::remove_dir_all(cache.dir());
 }
 
 #[test]
@@ -325,7 +317,7 @@ fn refuted(cache: &Cache, what: &str, c: &Certificate) {
 fn mul_mod_mutants_and_wrong_groups_are_refuted_with_z3() {
     let ir = ir();
     let (f, _) = both(ir);
-    let cache = cache("refuted");
+    let cache = Cache::standard();
     for (what, m) in mul_mod_ir::mutants(ir) {
         let (_, l) = both(&m);
         let c = sim_lift::lift(&f, &l, what).expect("lift-sim built");
@@ -334,5 +326,4 @@ fn mul_mod_mutants_and_wrong_groups_are_refuted_with_z3() {
     for (what, g) in wrong_groups(&f) {
         refuted(&cache, what, &lift_two64::lemma(&g).expect("built"));
     }
-    let _ = std::fs::remove_dir_all(cache.dir());
 }

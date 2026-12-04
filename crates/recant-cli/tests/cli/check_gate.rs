@@ -249,8 +249,7 @@ pub(crate) fn proved(tools: &Path, file: &str, procs: &[&str]) -> String {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): recant check --prove on the Stdlib v0 contracts and a broken one, live"]
 fn with_the_solver_check_prove_proves_the_stdlib_and_refutes_a_broken_contract() {
-    let t = Temp::new("tools");
-    let tools = fresh_tools(&t);
+    let tools = solver::tools_dir();
     let modern = Temp::with("ed2027-proof.rc", crate::ed2027::MIX);
     proved(&tools, modern.path().to_str().unwrap(), &["add"]);
     proved(
@@ -286,5 +285,4 @@ fn with_the_solver_check_prove_proves_the_stdlib_and_refutes_a_broken_contract()
         let one = format!("{{\"procedure\":\"{p}\",\"outcome\":\"proved\",");
         assert!(r.out.contains(&one), "{p}: {}", r.out);
     }
-    let _ = std::fs::remove_dir_all(t.path());
 }

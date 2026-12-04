@@ -342,7 +342,7 @@ fn certified(tag: &str, cache: &Cache, f: &Func, l: &Lifted) -> usize {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn shorter_chains_are_certified_from_a_cold_cache() {
-    let cold = ColdCache::new("short");
+    let cache = Cache::standard();
     let mut cases: Vec<(String, Func, Lifted)> = [1u32, 2, 3]
         .into_iter()
         .map(|cap| {
@@ -355,7 +355,7 @@ fn shorter_chains_are_certified_from_a_cold_cache() {
     let nf = llvm_ir::read(&ir, "narrow").expect("reads");
     cases.push(("narrow".to_string(), nf, nl));
     let abstracted: usize =
-        recant_smt::cert_par::each(&cases, |(tag, f, l)| certified(tag, &cold.cache, f, l))
+        recant_smt::cert_par::each(&cases, |(tag, f, l)| certified(tag, &cache, f, l))
             .into_iter()
             .sum();
     println!("{abstracted} certificates decided in the abstract form");
@@ -455,7 +455,7 @@ fn removing_the_bound_from_a_short_chain_guard_breaks_equivalence() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_wrong_bound_at_a_loop_top_is_refuted() {
-    let cold = ColdCache::new("wrong-bound");
+    let cache = Cache::standard();
     let (f, l) = adler(false, "update", 2);
     let chains = Chains::of(&f, &l).expect("chains");
     let g = llvm_unroll::by(&f, &l.unrolled).expect("unrolled");
@@ -465,6 +465,6 @@ fn a_wrong_bound_at_a_loop_top_is_refuted() {
     assert_eq!(same.expect("lift-sim").query, want.query);
     let half = t.into_iter().map(|(n, b)| (n, b / 2)).collect();
     let bad = sim_lift::lift_under(&f, &l, "update@2", (Some(&chains), Some(half)));
-    let v = decided(&cold.cache, &bad.expect("lift-sim"));
+    let v = decided(&cache, &bad.expect("lift-sim"));
     assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
 }

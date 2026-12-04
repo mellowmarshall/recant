@@ -2,7 +2,7 @@
 //! `crate::fixed_outline` (#1179).
 
 use crate::fixed::{Blk, targets};
-use crate::fixed_outline::Callee;
+use crate::fixed_outline::{Callee, line_sig};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 fn def_name(line: &str) -> Option<&str> {
@@ -101,8 +101,7 @@ fn bind_defs(
 
 fn bind_term(
     c: &Callee,
-    c_idx: &HashMap<&str, usize>,
-    b_idx: &HashMap<&str, usize>,
+    b_idx: &HashMap<String, usize>,
     (ct, bt): (&str, &str),
     bm: &mut HashMap<String, usize>,
     bu: &mut HashSet<usize>,
@@ -113,7 +112,7 @@ fn bind_term(
         return false;
     }
     for (cl, bl) in cts.iter().zip(&bts) {
-        let (Some(&ci), Some(&bi)) = (c_idx.get(cl.as_str()), b_idx.get(bl.as_str())) else {
+        let (Some(&ci), Some(&bi)) = (c.block_idx.get(cl.as_str()), b_idx.get(bl.as_str())) else {
             return false;
         };
         let key = &c.blocks[ci].0;
@@ -132,27 +131,29 @@ fn bind_term(
     true
 }
 
-/// Match `c` starting at the suffix of `bs[eb]` and splice a scalar call.
-pub(crate) fn match_at(bs: &[Blk], eb: usize, c: &Callee) -> Option<Vec<Blk>> {
+/// Match `c` starting at the suffix of `bs[eb]` and splice a scalar call in place.
+pub(crate) fn match_at(
+    bs: &mut Vec<Blk>,
+    b_idx: &HashMap<String, usize>,
+    eb: usize,
+    c: &Callee,
+) -> bool {
     let m0 = c.blocks[0].1.len();
     if bs[eb].1.len() < m0 {
-        return None;
+        return false;
     }
     let k = bs[eb].1.len() - m0;
-    if bs[eb].1[k..].iter().any(|(_, l)| l.contains(" = phi ")) {
-        return None;
+    let (has_def, op) = line_sig(&bs[eb].1[k].1);
+    let cond_br = bs[eb]
+        .1
+        .last()
+        .is_some_and(|(_, t)| t.starts_with("br i1 "));
+    if has_def != c.first_sig.0 || op != c.first_sig.1 || cond_br != c.first_sig.2 {
+        return false;
     }
-    let c_idx: HashMap<&str, usize> = c
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.0.as_str(), i))
-        .collect();
-    let b_idx: HashMap<&str, usize> = bs
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.0.as_str(), i))
-        .collect();
+    if bs[eb].1[k..].iter().any(|(_, l)| l.contains(" = phi ")) {
+        return false;
+    }
 
     let mut blk_map: HashMap<String, usize> = HashMap::from([(c.blocks[0].0.clone(), eb)]);
     let mut blk_used: HashSet<usize> = HashSet::from([eb]);
@@ -161,22 +162,26 @@ pub(crate) fn match_at(bs: &[Blk], eb: usize, c: &Callee) -> Option<Vec<Blk>> {
     let mut queue: VecDeque<usize> = VecDeque::new();
 
     if !bind_defs(&c.blocks[0].1, &bs[eb].1[k..], &mut val_map, &mut val_used) {
-        return None;
+        return false;
     }
+    let (Some(c_last), Some((_, b_last))) = (c.blocks[0].1.last(), bs[eb].1.last()) else {
+        return false;
+    };
     if !bind_term(
         c,
-        &c_idx,
-        &b_idx,
-        (c.blocks[0].1.last()?, &bs[eb].1.last()?.1),
+        b_idx,
+        (c_last, b_last),
         &mut blk_map,
         &mut blk_used,
         &mut queue,
     ) {
-        return None;
+        return false;
     }
     let exit_prefix = c.blocks[c.exit_idx].1.len() - 1;
     while let Some(ci) = queue.pop_front() {
-        let bi = *blk_map.get(c.blocks[ci].0.as_str())?;
+        let Some(&bi) = blk_map.get(c.blocks[ci].0.as_str()) else {
+            return false;
+        };
         if ci == c.exit_idx {
             if bs[bi].1.len() <= exit_prefix
                 || !bind_defs(
@@ -186,49 +191,61 @@ pub(crate) fn match_at(bs: &[Blk], eb: usize, c: &Callee) -> Option<Vec<Blk>> {
                     &mut val_used,
                 )
             {
-                return None;
+                return false;
             }
-        } else if bs[bi].1.len() != c.blocks[ci].1.len()
-            || !bind_defs(&c.blocks[ci].1, &bs[bi].1, &mut val_map, &mut val_used)
-            || !bind_term(
-                c,
-                &c_idx,
-                &b_idx,
-                (c.blocks[ci].1.last()?, &bs[bi].1.last()?.1),
-                &mut blk_map,
-                &mut blk_used,
-                &mut queue,
-            )
-        {
-            return None;
+        } else {
+            let (Some(c_term), Some((_, b_term))) = (c.blocks[ci].1.last(), bs[bi].1.last()) else {
+                return false;
+            };
+            if bs[bi].1.len() != c.blocks[ci].1.len()
+                || !bind_defs(&c.blocks[ci].1, &bs[bi].1, &mut val_map, &mut val_used)
+                || !bind_term(
+                    c,
+                    b_idx,
+                    (c_term, b_term),
+                    &mut blk_map,
+                    &mut blk_used,
+                    &mut queue,
+                )
+            {
+                return false;
+            }
         }
     }
     if blk_map.len() != c.blocks.len() {
-        return None;
+        return false;
     }
-    let exit_cb = *blk_map.get(c.blocks[c.exit_idx].0.as_str())?;
+    let Some(&exit_cb) = blk_map.get(c.blocks[c.exit_idx].0.as_str()) else {
+        return false;
+    };
     if exit_cb == eb {
-        return None;
+        return false;
     }
 
-    let arg = verify_instructions(bs, (eb, k), c, exit_prefix, &blk_map, &val_map, &val_used)?;
-    let ret_caller = val_map.get(c.ret_local.as_str())?.clone();
+    let Some(arg) = verify_instructions(bs, (eb, k), c, exit_prefix, &blk_map, &val_map, &val_used)
+    else {
+        return false;
+    };
+    let Some(ret_caller) = val_map.get(c.ret_local.as_str()).cloned() else {
+        return false;
+    };
     let removed: HashSet<usize> = blk_used.iter().copied().filter(|&bi| bi != eb).collect();
     if !verify_isolation(
         bs,
-        &b_idx,
+        b_idx,
         (eb, k, exit_cb, exit_prefix),
         (&blk_used, &removed, &val_used, &ret_caller),
     ) {
-        return None;
+        return false;
     }
-    Some(splice_call(
+    splice_call(
         bs,
         (eb, k, exit_cb, exit_prefix),
         &removed,
         c,
         (&arg, &ret_caller),
-    ))
+    );
+    true
 }
 
 fn verify_instructions(
@@ -339,9 +356,34 @@ fn verify_instructions(
     arg_local
 }
 
+fn mentions_used_local(line: &str, ret_caller: &str, val_used: &HashSet<String>) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric()
+                    || matches!(bytes[end], b'.' | b'_' | b'$' | b'-'))
+            {
+                end += 1;
+            }
+            let x = &line[start..end];
+            if x != ret_caller && val_used.contains(x) {
+                return true;
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
 fn verify_isolation(
     bs: &[Blk],
-    b_idx: &HashMap<&str, usize>,
+    b_idx: &HashMap<String, usize>,
     (eb, k, exit_cb, exit_prefix): (usize, usize, usize, usize),
     (blk_used, removed, val_used, ret_caller): (
         &HashSet<usize>,
@@ -370,10 +412,8 @@ fn verify_isolation(
     }
     let check_surviving = |lines: &[(usize, String)]| -> bool {
         for (_, l) in lines {
-            for (_, _, x) in crate::trip_fold::locals(l) {
-                if x != ret_caller && val_used.contains(&x) {
-                    return false;
-                }
+            if mentions_used_local(l, ret_caller, val_used) {
+                return false;
             }
             if l.contains(" = phi ") {
                 let Some((_, es)) = phi_parts(l) else {
@@ -400,13 +440,14 @@ fn verify_isolation(
 }
 
 fn splice_call(
-    bs: &[Blk],
+    bs: &mut Vec<Blk>,
     (eb, k, exit_cb, exit_prefix): (usize, usize, usize, usize),
     removed: &HashSet<usize>,
     c: &Callee,
     (arg, ret_caller): (&str, &str),
-) -> Vec<Blk> {
-    let (exit_label, eb_label) = (bs[exit_cb].0.as_str(), bs[eb].0.as_str());
+) {
+    let exit_label = bs[exit_cb].0.clone();
+    let eb_label = bs[eb].0.clone();
     let ext = if c.param_w < 32 { "zeroext " } else { "" };
     let call_line = (
         bs[eb].1[k].0,
@@ -415,25 +456,21 @@ fn splice_call(
             c.ret_w, c.sym, c.param_w
         ),
     );
-    let mut out = Vec::with_capacity(bs.len() - removed.len());
-    for (bi, b) in bs.iter().enumerate() {
-        if removed.contains(&bi) {
-            continue;
-        }
-        let mut lines: Vec<(usize, String)> = if bi == eb {
-            let mut ls = bs[eb].1[..k].to_vec();
-            ls.push(call_line.clone());
-            ls.extend_from_slice(&bs[exit_cb].1[exit_prefix..]);
-            ls
-        } else {
-            b.1.clone()
-        };
-        for (_, l) in &mut lines {
-            if l.contains(" = phi ") {
-                *l = rewrite_phi_label(l, exit_label, eb_label);
+    let mut exit_lines = std::mem::take(&mut bs[exit_cb].1);
+    bs[eb].1.truncate(k);
+    bs[eb].1.push(call_line);
+    bs[eb].1.extend(exit_lines.drain(exit_prefix..));
+    let mut idx = 0;
+    bs.retain_mut(|b| {
+        let keep = !removed.contains(&idx);
+        idx += 1;
+        if keep {
+            for (_, l) in &mut b.1 {
+                if l.contains(" = phi ") && l.contains(exit_label.as_str()) {
+                    *l = rewrite_phi_label(l, &exit_label, &eb_label);
+                }
             }
         }
-        out.push((b.0.clone(), lines));
-    }
-    out
+        keep
+    });
 }

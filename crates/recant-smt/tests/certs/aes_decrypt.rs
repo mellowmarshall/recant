@@ -11,7 +11,7 @@
 #[path = "../../../recant-lift/tests/support/aes_decrypt_ir.rs"]
 pub(crate) mod aes_decrypt_ir;
 
-use crate::aes_round_expand::{Cold, site_mutants_are_refused, walked};
+use crate::aes_round_expand::{site_mutants_are_refused, walked};
 use crate::key_gen_ir;
 use crate::support::z3;
 use aes_decrypt_ir as dec;
@@ -152,12 +152,7 @@ fn tier2_aes128_decrypt_certificates_and_lifted_mutants() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn aes_decrypt_certificates_prove_with_z3() {
     let ir = ir();
-    let cold = Cold(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("aes-decrypt-cache-{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&cold.0);
-    let cache = Cache::at(&cold.0, &solver::pin());
+    let cache = Cache::standard();
     let (f, l) = both(ir);
     let certs = certificates(ir, (&f, &l));
     let start = std::time::Instant::now();

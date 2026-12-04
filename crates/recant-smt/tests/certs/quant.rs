@@ -226,10 +226,8 @@ fn requantize_builds_certificates() {
 #[ignore = "needs Z3 (scripts/smt/setup.sh): quant requantize"]
 fn requantize_proves_all_five_certificates() {
     let solver = z3();
-    let tmp = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("quant-requantize-cert-{}", std::process::id()));
+    let cache = Cache::standard();
     for dbg in [0, 2] {
-        let cache = Cache::at(&tmp.join(dbg.to_string()), &recant_smt::solver::pin());
         let certs = requantize_certificates(dbg);
         let mut queries = std::collections::HashSet::new();
         fn visit<'a>(cert: &'a Certificate, queries: &mut std::collections::HashSet<&'a str>) {
@@ -328,10 +326,8 @@ fn requantize_refutes_mutants() {
     use recant_smt::cert::prove_in;
 
     let solver = z3();
-    let tmp = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("quant-requantize-mutants-{}", std::process::id()));
+    let cache = Cache::standard();
     for dbg in [0, 2] {
-        let cache = Cache::at(&tmp.join(dbg.to_string()), &recant_smt::solver::pin());
         let source = read(ir(dbg), REQUANTIZE);
         let mut sext = source
             .groups

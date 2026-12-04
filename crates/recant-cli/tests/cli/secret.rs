@@ -6,12 +6,13 @@
 //! `recant check --prove` proves the tag's contracts (checking L8 among its
 //! laws) and refutes a broken round.
 
-use crate::check_gate::{fresh_tools, proved};
+use crate::check_gate::proved;
 use crate::stdlib::Kernel;
 use crate::support::{Temp, example, examples_dir, recant, recant_tools};
 use recant_cli::exit::Exit;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::ir::Dir;
+use recant_smt::solver;
 
 /// A deterministic word generator (64-bit LCG, high word out).
 struct Words(u64);
@@ -120,8 +121,7 @@ fn check_names_each_secret_code_and_l8_is_enforced() {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): recant check --prove on the L8 keyed tag and a broken round, live"]
 fn with_the_solver_check_prove_proves_the_secret_tag_and_refutes_a_broken_round() {
-    let t = Temp::new("tools");
-    let tools = fresh_tools(&t);
+    let tools = solver::tools_dir();
     let file = examples_dir().join("scoped/secret_arx_mac.rc");
     let file = file.to_str().expect("UTF-8 path");
     let out = proved(&tools, file, &["round", "release", "main"]);
@@ -144,5 +144,4 @@ fn with_the_solver_check_prove_proves_the_secret_tag_and_refutes_a_broken_round(
         let ok = format!("{{\"procedure\":\"{p}\",\"outcome\":\"proved\",");
         assert!(r.out.contains(&ok), "{p}: {}", r.out);
     }
-    let _ = std::fs::remove_dir_all(t.path());
 }

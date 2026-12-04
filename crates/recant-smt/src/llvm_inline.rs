@@ -94,6 +94,7 @@ pub(crate) fn read(
     }
     let mut run = Run {
         ir,
+        all: ir.lines().collect(),
         target,
         noreturn,
         sites: 0,
@@ -135,6 +136,7 @@ pub fn inlined(ir: &str, symbol: &str) -> Result<Vec<String>, String> {
 
 struct Run<'a> {
     ir: &'a str,
+    all: Vec<&'a str>,
     target: Target,
     noreturn: &'a [String],
     sites: usize,
@@ -192,7 +194,7 @@ impl Run<'_> {
 
     /// Callee `@sym`'s lines (its call on line `n`), gated whole.
     fn callee(&self, n: usize, sym: &str) -> Result<Vec<Numbered>, String> {
-        let all: Vec<&str> = self.ir.lines().collect();
+        let all = &self.all;
         let head = format!("@{sym}(");
         let Some(at) = all
             .iter()

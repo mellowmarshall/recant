@@ -11,7 +11,7 @@
 #[path = "../../../recant-lift/tests/support/sha256_ir.rs"]
 pub(crate) mod sha256_ir;
 
-use crate::aes_round_expand::{Cold, walked};
+use crate::aes_round_expand::walked;
 use crate::key_gen_ir;
 use crate::support::z3;
 use recant_backend::compile_mem_under;
@@ -174,12 +174,7 @@ fn sha256_compress_fixed_walks_agree_and_refuse_near_misses() {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): sha256::compress fixed-walk certificates"]
 fn sha256_compress_fixed_certificates_prove_with_z3() {
-    let cold = Cold(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("sha256-fixed-cache-{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&cold.0);
-    let cache = Cache::at(&cold.0, &solver::pin());
+    let cache = Cache::standard();
     let (f, l) = both(opt2_ir());
     let certs = certificates(&f, &l);
     let start = std::time::Instant::now();
@@ -211,12 +206,7 @@ fn sha256_compress_fixed_certificates_prove_with_z3() {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): sha256::compress fixed-walk mutant refutation"]
 fn sha256_compress_fixed_mutants_refute_with_z3() {
-    let cold = Cold(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("sha256-fixed-mutants-cache-{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&cold.0);
-    let cache = Cache::at(&cold.0, &solver::pin());
+    let cache = Cache::standard();
     let solver = z3();
     let ir = opt2_ir();
     let cut = sha256_ir::cut_rounds(ir, 2);

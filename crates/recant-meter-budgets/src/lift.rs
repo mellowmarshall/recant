@@ -161,7 +161,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 57_000_000),
             (Interp, 6_200_000),
-            (Compile, 1_900_000),
+            (Compile, 71_000),
             (Lift, 5_600),
             (LiftIr, 10_000_000),
         ],
@@ -171,7 +171,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 35_000_000),
             (Interp, 3_800_000),
-            (Compile, 500_000),
+            (Compile, 83_000),
             (Lift, 7_000),
             (LiftIr, 10_000_000),
         ],
@@ -181,35 +181,35 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 120_000_000),
             (Interp, 13_000_000),
-            (Compile, 470_000),
+            (Compile, 120_000),
             (Lift, 9_300),
             (LiftIr, 10_000_000),
         ],
     ),
     (
         "tier2_aes128_encrypt_near_misses_are_refused_by_name",
-        &[(LiftIr, 50_000_000)],
+        &[(LiftIr, 760_000)],
     ),
     (
         "tier2_aes128_encrypt_ir_mutants_lift_to_programs_c1_catches",
-        &[(Interp, 9_800_000), (Lift, 28_000), (LiftIr, 30_000_000)],
+        &[(Interp, 9_800_000), (Lift, 28_000), (LiftIr, 460_000)],
     ),
     (
         "tier2_aes128_decrypt_block_runs_fips_197_roundtrip_and_boundaries_on_both_engines",
         &[
             (Emu, 120_000_000),
             (Interp, 26_000_000),
-            (Compile, 840_000),
+            (Compile, 210_000),
             (Lift, 27_000),
             (LiftIr, 20_000_000),
         ],
     ),
     (
         "tier2_aes128_decrypt_near_misses_are_refused_by_name",
-        &[(LiftIr, 70_000_000)],
+        &[(LiftIr, 1_200_000)],
     ),
     (
         "tier2_aes128_decrypt_ir_mutants_lift_to_programs_c1_catches",
-        &[(Interp, 13_000_000), (Lift, 70_000), (LiftIr, 40_000_000)],
+        &[(Interp, 13_000_000), (Lift, 70_000), (LiftIr, 660_000)],
     ),
 ];

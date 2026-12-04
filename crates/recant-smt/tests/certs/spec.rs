@@ -91,14 +91,10 @@ pub(crate) fn certificate(name: &str, sub: &Subject, k: &Kernel) -> Certificate 
     cert
 }
 
-/// Decide `cert` by a live Z3 run: a fresh cache, removed after.
 pub(crate) fn decide(cert: &Certificate) -> (Outcome, f64) {
-    let dir =
-        std::env::temp_dir().join(format!("recant-spec-{}-{}", std::process::id(), cert.name));
-    let cache = Cache::at(&dir, &solver::pin());
-    let v = prove_in(&z3(), &cache, cert, solver::LONG_RLIMIT);
-    let _ = std::fs::remove_dir_all(&dir);
-    let v = v.unwrap_or_else(|e| panic!("{}: {e}", cert.name));
+    let cache = Cache::standard();
+    let v = prove_in(&z3(), &cache, cert, solver::LONG_RLIMIT)
+        .unwrap_or_else(|e| panic!("{}: {e}", cert.name));
     (v.outcome, v.secs)
 }
 

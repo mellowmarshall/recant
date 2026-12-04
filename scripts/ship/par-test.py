@@ -21,8 +21,10 @@ import concurrent.futures
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -182,62 +184,93 @@ def write_manifest(path: Path, binaries: list[dict[str, object]]) -> None:
     os.replace(tmp, path)
 
 
-def run_binary(label: str, exe: str, cwd: Path, args: list[str]) -> tuple[str, int, float, str, str]:
+class _Runner:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cancel = threading.Event()
+        self._active: set[subprocess.Popen[str]] = set()
+        self._aborted: set[int] = set()
+
+    def abort_all(self) -> None:
+        with self._lock:
+            self._cancel.set()
+            procs = list(self._active)
+            for proc in procs:
+                self._aborted.add(proc.pid)
+        for proc in procs:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+
+    def run(
+        self,
+        label: str,
+        cmd: list[str],
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+    ) -> tuple[str, int, float, str, str, bool]:
+        with self._lock:
+            if self._cancel.is_set():
+                return (label, 0, 0.0, "", "", True)
+            sys.stderr.write(f"par-test: start {label}\n")
+            sys.stderr.flush()
+            t0 = time.monotonic()
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(cwd) if cwd is not None else None,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            )
+            self._active.add(proc)
+        out, err = proc.communicate()
+        elapsed = time.monotonic() - t0
+        with self._lock:
+            self._active.discard(proc)
+            was_aborted = proc.pid in self._aborted
+        if not was_aborted:
+            sys.stderr.write(f"par-test: done  {label} ({elapsed:.1f}s, exit {proc.returncode})\n")
+            sys.stderr.flush()
+        return (label, proc.returncode, elapsed, out, err, was_aborted)
+
+
+def run_binary(
+    runner: _Runner, label: str, exe: str, cwd: Path, args: list[str]
+) -> tuple[str, int, float, str, str, bool]:
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(cwd)
-    sys.stderr.write(f"par-test: start {label}\n")
-    sys.stderr.flush()
-    t0 = time.monotonic()
-    proc = subprocess.run(
-        [exe, *args],
-        cwd=str(cwd),
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    elapsed = time.monotonic() - t0
-    sys.stderr.write(f"par-test: done  {label} ({elapsed:.1f}s, exit {proc.returncode})\n")
-    sys.stderr.flush()
-    return (label, proc.returncode, elapsed, proc.stdout, proc.stderr)
+    return runner.run(label, [exe, *args], cwd=cwd, env=env)
 
 
-def run_doctests(packages: list[str] | None = None) -> tuple[str, int, float, str, str]:
-    sys.stderr.write("par-test: start workspace::doc\n")
-    sys.stderr.flush()
-    t0 = time.monotonic()
+def run_doctests(
+    runner: _Runner, packages: list[str] | None = None
+) -> tuple[str, int, float, str, str, bool]:
     cmd = ["cargo", "test"]
     if packages:
         doc_pkgs = [p for p in packages if p != "recant-baseline-firmware"]
         if not doc_pkgs:
+            sys.stderr.write("par-test: start workspace::doc\n")
             sys.stderr.write("par-test: done  workspace::doc (0.0s, exit 0)\n")
             sys.stderr.flush()
-            return ("workspace::doc", 0, 0.0, "", "")
+            return ("workspace::doc", 0, 0.0, "", "", False)
         for pkg in doc_pkgs:
             cmd.extend(["-p", pkg])
     else:
         cmd.append("--workspace")
     cmd.extend(["--locked", "--doc"])
-    proc = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    elapsed = time.monotonic() - t0
-    sys.stderr.write(f"par-test: done  workspace::doc ({elapsed:.1f}s, exit {proc.returncode})\n")
-    sys.stderr.flush()
-    return ("workspace::doc", proc.returncode, elapsed, proc.stdout, proc.stderr)
+    return runner.run("workspace::doc", cmd)
 
 
-def run_cli_invariants() -> tuple[str, int, float, str, str]:
+def run_cli_invariants(runner: _Runner) -> tuple[str, int, float, str, str, bool]:
     """Run workspace-wide tier, budget, and trust invariants when a scoped run omits recant-cli."""
-    sys.stderr.write("par-test: start recant-cli::invariants\n")
-    sys.stderr.flush()
-    t0 = time.monotonic()
-    proc = subprocess.run(
+    return runner.run(
+        "recant-cli::invariants",
         [
             "cargo",
             "test",
@@ -249,15 +282,51 @@ def run_cli_invariants() -> tuple[str, int, float, str, str]:
             "--",
             *CLI_INVARIANT_FILTERS,
         ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
     )
-    elapsed = time.monotonic() - t0
-    sys.stderr.write(f"par-test: done  recant-cli::invariants ({elapsed:.1f}s, exit {proc.returncode})\n")
-    sys.stderr.flush()
-    return ("recant-cli::invariants", proc.returncode, elapsed, proc.stdout, proc.stderr)
+
+
+class _SignalExit(BaseException):
+    def __init__(self, signum: int) -> None:
+        super().__init__()
+        self.signum = signum
+
+
+def _run_passthrough(
+    cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+) -> int:
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd) if cwd is not None else None,
+        env=env,
+        start_new_session=True,
+    )
+    prev_term = signal.getsignal(signal.SIGTERM)
+    prev_int = signal.getsignal(signal.SIGINT)
+
+    def _forward(signum: int, _frame: object) -> None:
+        try:
+            os.killpg(proc.pid, signum)
+        except OSError:
+            pass
+        raise _SignalExit(signum)
+
+    signal.signal(signal.SIGTERM, _forward)
+    signal.signal(signal.SIGINT, _forward)
+    try:
+        return proc.wait()
+    except _SignalExit as exc:
+        try:
+            proc.wait(timeout=2)
+        except (subprocess.TimeoutExpired, _SignalExit):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            proc.wait()
+        return 128 + exc.signum
+    finally:
+        signal.signal(signal.SIGTERM, prev_term)
+        signal.signal(signal.SIGINT, prev_int)
 
 
 def run_one(
@@ -273,11 +342,9 @@ def run_one(
     ):
         run_args.extend(["--test-threads", str(test_threads)])
     if manifest is None:
-        proc = subprocess.run(
-            ["cargo", "test", "--locked", "-p", pkg, "--test", target, "--", *run_args],
-            check=False,
+        return _run_passthrough(
+            ["cargo", "test", "--locked", "-p", pkg, "--test", target, "--", *run_args]
         )
-        return proc.returncode
 
     binaries = load_manifest(manifest)
     matches = [
@@ -298,8 +365,7 @@ def run_one(
     exe = str(entry["exe"])
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(cwd)
-    proc = subprocess.run([exe, *run_args], cwd=str(cwd), env=env, check=False)
-    return proc.returncode
+    return _run_passthrough([exe, *run_args], cwd=cwd, env=env)
 
 
 def schedule_order(binaries: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -377,7 +443,9 @@ def main(argv: list[str]) -> int:
         return run_one(manifest, one_pkg, one_target, libtest_args, test_threads_arg)
 
     all_binaries = load_manifest(manifest) if manifest is not None else discover_binaries(packages_arg)
-    invariants_entry = next((b for b in all_binaries if b.get("invariants_only")), None)
+    invariants_entry = next(
+        (b for b in all_binaries if b.get("invariants_only") or b.get("label") == "recant-cli::cli"), None
+    )
     binaries = [b for b in all_binaries if not b.get("invariants_only")]
     if packages_arg:
         pkg_set = set(packages_arg)
@@ -393,37 +461,58 @@ def main(argv: list[str]) -> int:
     t_run0 = time.monotonic()
     results: list[tuple[str, int, float, str, str]] = []
     ordered = schedule_order(binaries)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures: list[concurrent.futures.Future[tuple[str, int, float, str, str]]] = []
-        # Start doc tests (and scoped workspace invariants) first so Cargo's
-        # target lock is released quickly for playbook overlap.
-        if include_docs:
-            futures.append(pool.submit(run_doctests, packages_arg))
-            if packages_arg and "recant-cli" not in packages_arg:
-                if invariants_entry is not None:
-                    futures.append(
-                        pool.submit(
-                            run_binary,
-                            "recant-cli::invariants",
-                            str(invariants_entry["exe"]),
-                            Path(str(invariants_entry["cwd"])),
-                            list(CLI_INVARIANT_FILTERS),
+    runner = _Runner()
+    prev_term = signal.getsignal(signal.SIGTERM)
+    prev_int = signal.getsignal(signal.SIGINT)
+
+    def _on_signal(signum: int, _frame: object) -> None:
+        runner.abort_all()
+        sys.exit(128 + signum)
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            futures: list[concurrent.futures.Future[tuple[str, int, float, str, str, bool]]] = []
+            # Start doc tests (and scoped workspace invariants) first so Cargo's
+            # target lock is released quickly for playbook overlap.
+            if include_docs:
+                futures.append(pool.submit(run_doctests, runner, packages_arg))
+                if packages_arg and "recant-cli" not in packages_arg:
+                    if invariants_entry is not None:
+                        futures.append(
+                            pool.submit(
+                                run_binary,
+                                runner,
+                                "recant-cli::invariants",
+                                str(invariants_entry["exe"]),
+                                Path(str(invariants_entry["cwd"])),
+                                list(CLI_INVARIANT_FILTERS),
+                            )
                         )
-                    )
-                else:
-                    futures.append(pool.submit(run_cli_invariants))
-        futures.extend(
-            pool.submit(
-                run_binary,
-                str(entry["label"]),
-                str(entry["exe"]),
-                Path(str(entry["cwd"])),
-                run_args,
+                    else:
+                        futures.append(pool.submit(run_cli_invariants, runner))
+            futures.extend(
+                pool.submit(
+                    run_binary,
+                    runner,
+                    str(entry["label"]),
+                    str(entry["exe"]),
+                    Path(str(entry["cwd"])),
+                    run_args,
+                )
+                for entry in ordered
             )
-            for entry in ordered
-        )
-        for fut in concurrent.futures.as_completed(futures):
-            results.append(fut.result())
+            for fut in concurrent.futures.as_completed(futures):
+                label, rc, elapsed, out, err, was_aborted = fut.result()
+                if was_aborted:
+                    continue
+                results.append((label, rc, elapsed, out, err))
+                if rc != 0:
+                    runner.abort_all()
+    finally:
+        signal.signal(signal.SIGTERM, prev_term)
+        signal.signal(signal.SIGINT, prev_int)
 
     wall = time.monotonic() - t_run0
     slowest = sorted(results, key=lambda r: r[2], reverse=True)[:5]

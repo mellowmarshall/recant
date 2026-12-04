@@ -13,7 +13,7 @@
 #[path = "../../../recant-lift/tests/support/x25519_ir.rs"]
 pub(crate) mod x25519_ir;
 
-use crate::aes_round_expand::{Cold, walked};
+use crate::aes_round_expand::walked;
 use crate::key_gen_ir;
 use crate::support::z3;
 use recant_lift::Lifted;
@@ -259,12 +259,7 @@ fn x25519_readers_agree_refuse_near_misses_and_build_certificates() {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): x25519::clamp_scalar and x25519::Fe::mul certificates"]
 fn x25519_certificates_prove_with_z3() {
-    let cold = Cold(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("x25519-z3-cache-{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&cold.0);
-    let cache = Cache::at(&cold.0, &solver::pin());
+    let cache = Cache::standard();
     let wk_ir = workloads_ir();
     let s0_ir = dbg0_ir();
     let start = std::time::Instant::now();
@@ -313,12 +308,7 @@ fn x25519_certificates_prove_with_z3() {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): x25519 mutant refutation"]
 fn x25519_mutants_refute_with_z3() {
-    let cold = Cold(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("x25519-mutants-cache-{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&cold.0);
-    let cache = Cache::at(&cold.0, &solver::pin());
+    let cache = Cache::standard();
     let solver = z3();
     let wk_ir = workloads_ir();
     let s0_ir = dbg0_ir();

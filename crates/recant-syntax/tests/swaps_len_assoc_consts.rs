@@ -153,3 +153,14 @@ fn associated_constants_across_impl_blocks() {
 fn array_length_as_generic_type_argument() {
     parse_checked("edition \"2027\"\nstruct Ring<const N: u32> { buf: [u32; N] }\na: [u32; 4]\nr: Ring<len(a)>\nfn main() { r.buf[0] <=> r.buf[3] }").unwrap();
 }
+
+#[test]
+fn aliased_and_nested_associated_constants_in_const_words() {
+    for src in [
+        "edition \"2027\"\nstruct Ring<const N: u32> { buf: [u32; N] }\ntype Ring4 = Ring<4>\na: [u32; Ring4::DOUBLE]\nr: Ring<Ring4::CAP>\nimpl<const N: u32> Ring<N> { const CAP = N\n const DOUBLE = Self::CAP * 2 }\nfn main() { a[0] <=> a[len(a) - 1] }",
+        "edition \"2027\"\nstruct Ring<const N: u32> { buf: [u32; N] }\nr: Ring<Ring::<4>::CAP>\nimpl<const N: u32> Ring<N> { const CAP = N }\nfn main() { r.buf[0] <=> r.buf[3] }",
+        "edition \"2027\"\nstruct Ring<const N: u32> { buf: [u32; N] }\nstruct Point { x: u32 }\ntype P2 = Point\na: [u32; P2::DIMS]\nimpl Point { const DIMS = 2 }\nfn main() { a[0] += P2::DIMS }",
+    ] {
+        parse_checked(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+    }
+}

@@ -175,7 +175,7 @@ pub(crate) fn templates(
                         Rule::ConstWord,
                     )
                     .into_iter()
-                    .map(|n| expansion.word(unit, n))
+                    .map(|n| expansion.word(sibling.unit, n))
                     .collect::<Result<Vec<_>, _>>()?;
                     if values.as_ref() != Some(&found) {
                         continue;

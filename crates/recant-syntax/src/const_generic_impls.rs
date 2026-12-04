@@ -119,11 +119,16 @@ impl Expansion {
                         (None, _) | (_, None) => true,
                         (Some(a), Some(b)) => a == b,
                     }) {
+                        let kind = if proc.rule == ConstDeclaration {
+                            "associated item"
+                        } else {
+                            "method"
+                        };
                         return Err(self.error(
                             unit,
                             proc,
                             Code::Duplicate,
-                            format!("method `{name}::{method}` is declared twice"),
+                            format!("{kind} `{name}::{method}` is declared twice"),
                         ));
                     }
                     seen.push(target.clone());

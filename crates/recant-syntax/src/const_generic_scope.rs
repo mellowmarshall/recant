@@ -111,6 +111,24 @@ impl Expansion {
         }
     }
 
+    pub fn rewrite_const_alias(&mut self, unit: usize, node: &mut Cst) -> Result<(), Failure> {
+        if let Some(id) = node.kids.iter_mut().find(|n| n.rule == Identifier) {
+            let text = self.name(unit, id)?;
+            if let Some((owner, member)) = text.rsplit_once("::") {
+                let resolved = self.alias_type(unit, owner, 0)?;
+                if resolved != owner {
+                    crate::const_generics_check::replace(
+                        id,
+                        &mut self.units[unit].tokens,
+                        format!("{resolved}::{member}"),
+                        None,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn place_type(&self, unit: usize, place: &Cst, scope: &Scope) -> Result<String, Failure> {
         let ids = kids(place, Identifier);
         let head = self.name(unit, ids[0])?;

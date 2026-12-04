@@ -297,6 +297,9 @@ impl Expansion {
             let name = self.alias_type(unit, &self.name(unit, id)?, 0)?;
             replace(id, &mut self.units[unit].tokens, name, None);
         }
+        if node.rule == ConstAtom {
+            self.rewrite_const_alias(unit, node)?;
+        }
         if matches!(
             node.rule,
             StructDeclaration | EnumDeclaration | ModernNamedType | AssociatedTarget
@@ -309,6 +312,11 @@ impl Expansion {
             } else {
                 TypeConstArguments
             };
+            for child in &mut node.kids {
+                if child.rule == arg_rule {
+                    self.rewrite_types(unit, child)?;
+                }
+            }
             let args = kids(node, arg_rule).first().copied().cloned();
             if args.is_some() || self.types.contains_key(&name) {
                 let Some(template) = self

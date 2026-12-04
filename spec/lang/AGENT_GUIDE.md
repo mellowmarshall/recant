@@ -194,6 +194,28 @@ fn main() {
 
 `type Word = u32`, `type P = Point` and `type Points = [P; 2]` are aliases, not new types or conversions. `import "path.rc" as lib` exposes `lib::Word`, `lib::Point`, `lib::Mode::Add` and `cant lib::step(...)`. Without `as`, names are flat. Each module keeps its own import aliases, store and `main` private. Use [ed2027/qualified_aliases.rc](ed2027/qualified_aliases.rc) as a complete multi-file example; `recant.toml` provides named package dependencies.
 
+## Scoped records, indexed calls and generic types
+
+With #1220, use `local tmp: Point { ... } delocal tmp` for a zero record, or `let tmp: Point` inside a `with` setup. Restore every leaf before `delocal`; `with` uncomputes its setup automatically. Scalar locals still need `= expression`. Structs, enums, nested records and wide leaves are supported. Borrow an SoA element directly with `cant points[i].add(&delta)` or `cant Point::add(&mut points[i], &delta)`. `recant` reverses either form. Indices are public and bounds checked. Exclusive array receivers cannot overlap another argument. See [the runnable record example](ed2027/local_records_and_indexed_methods.rc).
+
+With #1222, declare `struct Ring<const N: u32> { buf: [u32; N], head: u32 }`, then use `Ring<4>` or `type Ring4 = Ring<4>`. Enums accept the same parameters, including nested payload types such as `enum Choice<const N: u32> { Empty, Data(Ring<N>) }`. `impl<const N: u32> Ring<N>` supplies generic methods. A method can introduce further const parameters. Disjoint concrete blocks such as `impl Ring<2>` and `impl Ring<4>` can reuse a method name; overlapping definitions cannot. Implementations belong in the type's defining module. See [the runnable generic-type example](ed2027/const_generic_types.rc).
+
+## Reuse the edition 2027 library
+
+Use qualified imports such as `import "std/bits.rc" as bits` and `cant bits::gray_encode(&mut word)`. These resolve to the modules below in `examples/scoped/`, or to `RECANT_STDLIB` when set. [stdlib_showcase.rc](ed2027/stdlib_showcase.rc) is the complete consumer: run `recant test spec/lang/ed2027/stdlib_showcase.rc --engine both`. Its vectors test both directions. The CLI suite also compiles and executes generated C99 with UBSan and safe Rust bindings.
+
+| Module | Use |
+|---|---|
+| [`std/bits.rc`](examples/scoped/bits.rc) | Gray encode/decode through `cant`/`recant`, bit reversal, population count, parity, ARX mixing and const-generic prefix XOR |
+| [`std/vec.rc`](examples/scoped/vec.rc) | `Vec2`/`Vec3` arithmetic, `dot_acc`, `scale_acc<K>` into a disjoint vector, and `translate_all2<N>`/`translate_all3<N>` over SoA arrays |
+| [`std/fixed.rc`](examples/scoped/fixed.rc) | Raw `Q16` add/subtract, absolute/clamp/half accumulators, and `PidState::step<KP, KI, KD>` |
+| [`std/crypto.rc`](examples/scoped/crypto.rc) | Secret-safe RFC 8439 ChaCha quarter round, keyed Feistel rounds and 32-bit HalfSipHash round |
+| [`std/ring.rc`](examples/scoped/ring.rc) | `Ring<N>` write/peek XOR and wrapping advance; Adler-32 and XOR block checksums |
+
+All core methods have zero-erasure budgets. Use disjoint accumulators and retain inputs needed by the inverse. `Q16::half_acc` uses signed floor division by two; `abs_acc` wraps for `INT_MIN`. PID gains are shift counts. `step` takes mutable `err`, accumulates the genuine new-minus-previous error derivative, then swaps `err` with `prev_err`. The returned `err` is the displaced previous sample and must be kept for `recant`.
+
+Use positive ring lengths and a head below the length. `peek_acc` uses XOR. Adler inputs are byte-valued words and state fields are residues below 65521; initialize `a=1, b=0` for the standard digest. Crypto functions are round primitives rather than complete security protocols. Secret keys use the array qualifier syntax `secret keys: &[u32; R]`; loop bounds and indices remain public.
+
 ## Conditions and loops
 
 `if c { ... } else { ... } fi d` checks `c` at entry and `d` at exit. Omit `else` for an empty arm. Omit `fi d` when neither arm changes a word read by `c`. In a `with` setup, the compiler can save a changed condition in a branch token and clear it during uncomputation. Otherwise, state the exit assertion explicitly.

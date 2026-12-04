@@ -30,7 +30,10 @@ fn examples() -> Vec<(String, PathBuf, String)> {
             .file_name()
             .map(|f| f.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let src = std::fs::read_to_string(&p).expect("example is readable");
+        let src = executable(
+            &p,
+            std::fs::read_to_string(&p).expect("example is readable"),
+        );
         (name, p, src)
     })
     .collect();
@@ -99,4 +102,17 @@ fn with_horizon_on_a_run_that_stops_is_refused() {
     assert!(e.contains("with horizon"), "{e}");
     let ok = runs("// run: [3, 0] -> [0, 3] with horizon\n").expect("a run that ends");
     assert!(ok[0].horizon);
+}
+
+pub(super) fn executable(path: &std::path::Path, mut source: String) -> String {
+    if let Err(ds) = parse_file_checked(path, &source)
+        && ds
+            .iter()
+            .all(|d| d.code == recant_syntax::diag::Code::NoMain)
+    {
+        assert!(recant_syntax::runs::runs(&source).unwrap().is_empty());
+        assert!(is_modern(&lex(&source).tokens));
+        source.push_str("\nfn main() {}\n");
+    }
+    source
 }

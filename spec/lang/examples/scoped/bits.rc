@@ -1,0 +1,70 @@
+//! Reversible 32-bit word operations. Accumulators retain their input.
+edition "2027"
+
+/// Encode binary as reflected Gray code; recant performs exact Gray decode.
+#[budget(erased_bits <= 0)]
+fn gray_encode(x: &mut u32) {
+  local t: u32 = x {
+    x ^= t >> 1
+    t ^= x
+    for i in 1..32 {
+      t ^= x >> i
+    }
+  } delocal t = 0
+}
+
+/// XOR the reversed bits into out without changing x.
+#[budget(erased_bits <= 0)]
+fn bitrev_acc(x: &u32, out: &mut u32) {
+  for i in 0..32 {
+    out ^= ((x >> i) & 1) << (31 - i)
+  }
+}
+
+/// Reverse all 32 bits in place. This operation is its own inverse.
+#[budget(erased_bits <= 0)]
+fn bitrev32(x: &mut u32) {
+  local t: u32 = 0 {
+    cant bitrev_acc(x, &mut t)
+    x <=> t
+    recant bitrev_acc(x, &mut t)
+  } delocal t = 0
+}
+
+/// Add the population count of x to out, modulo 2^32.
+#[budget(erased_bits <= 0)]
+fn popcount_acc(x: &u32, out: &mut u32) {
+  for i in 0..32 {
+    out += (x >> i) & 1
+  }
+}
+
+/// XOR the parity bit of x into out.
+#[budget(erased_bits <= 0)]
+fn parity_acc(x: &u32, out: &mut u32) {
+  for i in 0..32 {
+    out ^= (x >> i) & 1
+  }
+}
+
+/// Add, rotate by seven, then XOR two disjoint words.
+#[budget(erased_bits <= 0)]
+fn rot_mix(a: &mut u32, b: &mut u32) {
+  a += b
+  a rotl= 7
+  b ^= a
+}
+
+/// Replace each word with the XOR of the input prefix ending there.
+#[budget(erased_bits <= 0)]
+fn prefix_xor<const N: u32>(buf: &mut [u32; N]) {
+  for i in 0..N {
+    if i > 0 {
+      local t: u32 = 0 {
+        t ^= buf[i - 1]
+        buf[i] ^= t
+        t ^= buf[i - 1]
+      } delocal t = 0
+    }
+  }
+}

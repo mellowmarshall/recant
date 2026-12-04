@@ -1,0 +1,89 @@
+//! Integer vectors with wrapping arithmetic and reversible accumulators.
+edition "2027"
+
+/// A 2-component signed vector.
+struct Vec2 { x: i32, y: i32 }
+
+/// A 3-component signed vector.
+struct Vec3 { x: i32, y: i32, z: i32 }
+
+impl Vec2 {
+  /// Add each component of d.
+  #[budget(erased_bits <= 0)]
+  fn add(&mut self, d: &Vec2) {
+    self.x += d.x
+    self.y += d.y
+  }
+  /// Subtract each component of d.
+  #[budget(erased_bits <= 0)]
+  fn sub(&mut self, d: &Vec2) {
+    self.x -= d.x
+    self.y -= d.y
+  }
+  /// Exchange the x and y components.
+  #[budget(erased_bits <= 0)]
+  fn swap_xy(&mut self) {
+    self.x <=> self.y
+  }
+  /// Add the dot product to out, modulo 2^32.
+  #[budget(erased_bits <= 0)]
+  fn dot_acc(&self, d: &Vec2, out: &mut i32) {
+    out += self.x * d.x + self.y * d.y
+  }
+  /// Add K times this vector to a disjoint output vector.
+  #[budget(erased_bits <= 0)]
+  fn scale_acc<const K: u32>(&self, out: &mut Vec2) {
+    out.x += self.x * K
+    out.y += self.y * K
+  }
+}
+
+impl Vec3 {
+  /// Add each component of d.
+  #[budget(erased_bits <= 0)]
+  fn add(&mut self, d: &Vec3) {
+    self.x += d.x
+    self.y += d.y
+    self.z += d.z
+  }
+  /// Subtract each component of d.
+  #[budget(erased_bits <= 0)]
+  fn sub(&mut self, d: &Vec3) {
+    self.x -= d.x
+    self.y -= d.y
+    self.z -= d.z
+  }
+  /// Exchange the x and y components.
+  #[budget(erased_bits <= 0)]
+  fn swap_xy(&mut self) {
+    self.x <=> self.y
+  }
+  /// Add the dot product to out, modulo 2^32.
+  #[budget(erased_bits <= 0)]
+  fn dot_acc(&self, d: &Vec3, out: &mut i32) {
+    out += self.x * d.x + self.y * d.y + self.z * d.z
+  }
+  /// Add K times this vector to a disjoint output vector.
+  #[budget(erased_bits <= 0)]
+  fn scale_acc<const K: u32>(&self, out: &mut Vec3) {
+    out.x += self.x * K
+    out.y += self.y * K
+    out.z += self.z * K
+  }
+}
+
+/// Translate each Vec2 through a reversible indexed method call.
+#[budget(erased_bits <= 0)]
+fn translate_all2<const N: u32>(pts: &mut [Vec2; N], d: &Vec2) {
+  for i in 0..N {
+    cant pts[i].add(d)
+  }
+}
+
+/// Translate each Vec3 through a reversible indexed method call.
+#[budget(erased_bits <= 0)]
+fn translate_all3<const N: u32>(pts: &mut [Vec3; N], d: &Vec3) {
+  for i in 0..N {
+    cant pts[i].add(d)
+  }
+}

@@ -86,6 +86,36 @@ An `impl Point { ... }` attaches functions to a struct or enum defined in that m
 
 A function without `self`, such as `fn init(dst: &mut Point)`, is associated with the type and called as `cant Point::init(&mut p)`. It is not a constructor that returns a value. Methods support contracts and attributes. An imported type or an alias cannot own a new `impl`; put methods on the original type in its defining module. Duplicate methods are errors. L2 includes the receiver: `cant p.add(&p.x)` conflicts with `&mut self`, even if the method only writes another field.
 
+### Scoped records and indexed methods (#1220)
+
+`local tmp: Point { ... } delocal tmp` creates a zero struct or enum record. Every leaf must be zero again at exit. A `with` setup can instead declare `let tmp: Point`; its setup is undone after the body. Composite locals can contain nested records, enum payloads and wide scalar fields. Scalar locals still require an initializer, such as `local t: u32 = 0 { ... } delocal t = 0`.
+
+A record-array element can be borrowed directly: `cant pts[i].add(&delta)` and `cant Point::add(&mut pts[i], &delta)` select the same receiver. `recant` reverses either call. Nested forms such as `mesh.pts[i].sum::<2>(&mut out)` are supported. The index is public and bounds checked. The receiver remains exclusive: another argument cannot borrow an overlapping part of the same array. See [local records and indexed methods](ed2027/local_records_and_indexed_methods.rc).
+
+### Const-generic types and implementations (#1222)
+
+Types can declare word parameters: `struct Ring<const N: u32> { buf: [u32; N], head: u32 }` and `enum Choice<const N: u32> { Empty, Data(Ring<N>) }`. Use a concrete type such as `Ring<4>` in storage declarations, parameters and aliases (`type Ring4 = Ring<4>`). Array lengths and nested type arguments can use constant expressions. This parameterizes values, not arbitrary element types.
+
+`impl<const N: u32> Ring<N> { ... }` defines methods for all valid specializations. A method can also have its own parameters, called as `r.repeat::<2>(&value)` or `Ring::<4>::repeat::<2>(&mut r, &value)`. Concrete disjoint implementations such as `impl Ring<2>` and `impl Ring<4>` can define the same method name for their respective types. Overlapping implementations cannot define duplicate methods. Define implementations in the type's own module. See [const-generic types](ed2027/const_generic_types.rc).
+
+### Edition 2027 standard library (#1226)
+
+Import a module with `import "std/bits.rc" as bits`, then call `cant bits::gray_encode(&mut word)`. `std/` resolves to `spec/lang/examples/scoped/`; `RECANT_STDLIB` can select another library directory. Qualified imports keep type and function names separate. These are reusable declaration modules; [the complete showcase](ed2027/stdlib_showcase.rc) imports all five and has checked forward and inverse vectors.
+
+| Import | Types and operations |
+|---|---|
+| [`std/bits.rc`](examples/scoped/bits.rc) | `gray_encode` (inverse is Gray decode), `bitrev32`, `bitrev_acc`, `popcount_acc`, `parity_acc`, `rot_mix`, `prefix_xor<N>` |
+| [`std/vec.rc`](examples/scoped/vec.rc) | `Vec2`, `Vec3`: `add`, `sub`, `swap_xy`, `dot_acc`, `scale_acc<K>`; `translate_all2<N>` and `translate_all3<N>` use indexed SoA methods |
+| [`std/fixed.rc`](examples/scoped/fixed.rc) | `Q16`: `add`, `sub`, `abs_acc`, `clamp_acc`, `half_acc`; `PidState::step<KP, KI, KD>` |
+| [`std/crypto.rc`](examples/scoped/crypto.rc) | Secret `ChaChaQuad::quarter_round` (RFC 8439), `FeistelBlock::round` and `rounds<R>`, `SipState::sip_round` (32-bit HalfSipHash) |
+| [`std/ring.rc`](examples/scoped/ring.rc) | `Ring<N>`: `write_xor`, `peek_acc`, `advance`; `Adler32` and `XorChecksum`: single-input and `feed_block<N>` methods |
+
+Core operations declare `#[budget(erased_bits <= 0)]`. Accumulators keep their source inputs. Addition wraps modulo 2^32; parity and checksum accumulation use XOR. `scale_acc<K>` adds a scaled vector to a disjoint vector. `Q16` stores raw signed Q16.16 bits; `half_acc` rounds toward negative infinity, and `abs_acc` preserves the modular `INT_MIN` bit pattern. Clamp bounds must be ordered signed values.
+
+PID gains are shift counts: `step` adds the new error to the integral, adds `(err << KP) + (integ << KI) + ((err - prev_err) << KD)` to the output, then exchanges `prev_err` and mutable `err`. Thus `err` holds the displaced previous sample on exit. Keep it for `recant`; replacing it would lose the history required by the inverse. Secret crypto methods use public bounds and fixed rotations without secret-dependent branches or addresses. They are round primitives, not complete ciphers or MACs.
+
+`Ring<N>` requires a positive length and `head < N`; advancing wraps modulo N. `peek_acc` XORs the selected slot into its output. `Adler32` requires residues below 65521 and input words below 256; initialize `a=1, b=0` for standard Adler-32 and read `(b << 16) | a` as the digest. Retain input blocks to reverse checksum updates.
+
 ### I/O horizons
 
 `in_exch x` consumes a 32-bit input word into a zero, live target (`SNull` if nonzero, `SIn` if input is empty). `out_commit x` appends a public word to the output log and leaves `x` unchanged. Both stop with `SHorizon` in reverse; neither belongs in a `with` setup. Run lines can add `in [words]`, `out [words]` and `with horizon`; [ed2027/pipeline.rc](ed2027/pipeline.rc) is a complete example.

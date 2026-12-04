@@ -364,7 +364,18 @@ fn scoped_examples_run_forward_and_backward_on_both_engines() {
     assert!(files.len() >= 11, "scoped examples exist: {}", files.len());
     let mut lines = 0usize;
     for path in files {
-        let src = std::fs::read_to_string(&path).expect("readable");
+        let mut src = std::fs::read_to_string(&path).expect("readable");
+        if let Err(ds) = recant_syntax::parse_file_checked(&path, &src)
+            && ds
+                .iter()
+                .all(|d| d.code == recant_syntax::diag::Code::NoMain)
+        {
+            assert!(recant_syntax::runs::runs(&src).unwrap().is_empty());
+            assert!(recant_syntax::edition::is_modern(
+                &recant_syntax::lexer::lex(&src).tokens
+            ));
+            src.push_str("\nfn main() {}\n");
+        }
         let nvars = recant_syntax::parse_file(&path, &src)
             .expect("parses")
             .vars

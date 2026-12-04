@@ -7,7 +7,7 @@ impl Act<'_, '_> {
     /// a read of a value that is not live, or of `not`, is `SCheck`; then
     /// a read of a parked value is `SParked`).
     fn word(&self, e: &Expr, not: Option<Value>) -> Result<u32, Stop> {
-        let get = |v| (Some(v) != not).then(|| self.env.get(&v)).flatten();
+        let get = |v| (Some(v) != not).then(|| self.env.get(v)).flatten();
         // one walk of the expression when every value it reads is live
         // and unparked (#282)
         let live = |v| get(v).filter(|c| c.park.is_none()).map(|c| c.w);
@@ -32,7 +32,7 @@ impl Act<'_, '_> {
     /// that is not live, or `src` is not live; then `SParked` when `src` or
     /// a value `e` reads is parked.
     pub(super) fn word_of(&self, e: &Expr, src: Value) -> Result<u32, Stop> {
-        let x = self.env.get(&src).ok_or(Stop::Check)?;
+        let x = self.env.get(src).ok_or(Stop::Check)?;
         let operand = self.word(e, Some(src));
         if x.park.is_some() && !matches!(&operand, Err(Stop::Check)) {
             return Err(Stop::Parked);

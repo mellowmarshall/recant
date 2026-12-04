@@ -1,5 +1,6 @@
 use crate::support::{Ran, Temp, example, examples_dir, no_tools, recant, recant_in, recant_tools};
 use recant_cli::exit::Exit;
+use recant_smt::solver;
 use std::process::Command;
 
 fn kernel() -> String {
@@ -213,8 +214,7 @@ fn diff_zero_store_fallback_and_custom_parameters() {
 #[test]
 #[ignore = "needs Z3: live proof transitions on the committed ChaCha quarter round"]
 fn diff_live_z3_proved_refuted_unknown_and_no_contracts() {
-    let temp = Temp::new("diff-z3");
-    let tools = crate::check_gate::fresh_tools(&temp);
+    let tools = solver::tools_dir();
     let file = kernel();
     let src = example("scoped/chacha_qr_proc.rc");
     let refuted = Temp::with(
@@ -257,7 +257,6 @@ fn diff_live_z3_proved_refuted_unknown_and_no_contracts() {
             ),
         );
     }
-    std::fs::remove_dir_all(tools).unwrap();
 }
 
 #[test]

@@ -110,11 +110,8 @@ fn clamp_r_near_misses_are_refused_by_name_by_the_checker() {
     }
 }
 
-/// Decide `c` on live Z3, with a cache of its own (no kept answer).
 fn live(c: &Certificate) -> cert::Verdict {
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("wide128-cache-{}", std::process::id()));
-    let cache = Cache::at(&dir, &solver::pin());
+    let cache = Cache::standard();
     cert::prove_in(&z3(), &cache, c, solver::ATTEMPT_RLIMIT).expect("the solver runs")
 }
 

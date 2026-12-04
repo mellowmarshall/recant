@@ -434,12 +434,20 @@ fn params(head: &str) -> Result<Params, String> {
 /// Each block's immediate post-dominator (`None`: none but the exit).
 fn post_dominators(bs: &[Blk]) -> Vec<Option<usize>> {
     let n = bs.len();
-    let at = |l: &str| bs.iter().position(|b| b.0 == l);
+    let words = n.div_ceil(64);
+    let at: std::collections::HashMap<&str, usize> = bs
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.0.as_str(), i))
+        .collect();
     let succ: Vec<Vec<usize>> = bs
         .iter()
         .map(|b| {
             b.1.last().map_or(Vec::new(), |(_, t)| {
-                targets(t).iter().filter_map(|l| at(l)).collect()
+                targets(t)
+                    .iter()
+                    .filter_map(|l| at.get(l.as_str()).copied())
+                    .collect()
             })
         })
         .collect();
@@ -447,27 +455,51 @@ fn post_dominators(bs: &[Blk]) -> Vec<Option<usize>> {
         .iter()
         .map(|b| b.1.last().is_some_and(|(_, t)| t.starts_with("ret")))
         .collect();
-    let mut pd: Vec<Vec<bool>> = (0..n)
-        .map(|b| (0..n).map(|d| !exit[b] || d == b).collect())
+    let mut full = vec![!0u64; words];
+    if let Some(last) = full.last_mut()
+        && !n.is_multiple_of(64)
+    {
+        *last = (1u64 << (n % 64)) - 1;
+    }
+    let mut pd: Vec<Vec<u64>> = (0..n)
+        .map(|b| {
+            if exit[b] {
+                let mut row = vec![0u64; words];
+                row[b / 64] |= 1u64 << (b % 64);
+                row
+            } else {
+                full.clone()
+            }
+        })
         .collect();
     let mut changed = true;
     while changed {
         changed = false;
-        for b in (0..n).filter(|&b| !exit[b] && !succ[b].is_empty()) {
-            let mut next: Vec<bool> = (0..n).map(|d| succ[b].iter().all(|&s| pd[s][d])).collect();
-            next[b] = true;
-            if next != pd[b] {
-                pd[b] = next;
-                changed = true;
+        for b in (0..n).rev().filter(|&b| !exit[b] && !succ[b].is_empty()) {
+            for w in 0..words {
+                let mut acc = !0u64;
+                for &s in &succ[b] {
+                    acc &= pd[s][w];
+                }
+                if w == b / 64 {
+                    acc |= 1u64 << (b % 64);
+                }
+                if acc != pd[b][w] {
+                    pd[b][w] = acc;
+                    changed = true;
+                }
             }
         }
     }
-    let size = |d: usize| pd[d].iter().filter(|x| **x).count();
+    let sizes: Vec<usize> = pd
+        .iter()
+        .map(|row| row.iter().map(|w| w.count_ones() as usize).sum())
+        .collect();
     (0..n)
         .map(|b| {
             (0..n)
-                .filter(|&d| d != b && pd[b][d] && size(d) < n)
-                .max_by_key(|&d| size(d))
+                .filter(|&d| d != b && (pd[b][d / 64] & (1u64 << (d % 64))) != 0 && sizes[d] < n)
+                .max_by_key(|&d| sizes[d])
         })
         .collect()
 }

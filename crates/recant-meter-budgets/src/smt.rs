@@ -417,7 +417,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_aes128_encrypt_near_misses_and_mutants_in_both_readers",
-        &[(LiftIr, 110_000_000), (SmtIr, 110_000_000)],
+        &[(LiftIr, 1_700_000), (SmtIr, 1_700_000)],
     ),
     (
         "tier2_aes128_encrypt_certificates_and_lifted_mutants",
@@ -430,7 +430,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_aes128_decrypt_near_misses_and_mutants_in_both_readers",
-        &[(LiftIr, 150_000_000), (SmtIr, 150_000_000)],
+        &[(LiftIr, 2_500_000), (SmtIr, 2_500_000)],
     ),
     (
         "tier2_aes128_decrypt_certificates_and_lifted_mutants",

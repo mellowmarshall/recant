@@ -70,6 +70,8 @@ pub struct ProcInfo {
     /// Each value's lifetime, by the block it lives in (a value lives in
     /// the block that defines it).
     pub lifetimes: Vec<Arc<HashMap<Value, Lifetime>>>,
+    pub(crate) value_cap: Option<usize>,
+    pub(crate) active_slots: Option<(Vec<usize>, Vec<bool>)>,
 }
 
 /// A well-formed module, with what the check found out. Only [`check`]
@@ -136,6 +138,7 @@ pub fn check(m: &Module) -> Result<Checked<'_>, Vec<WfError>> {
 struct Walk<'a> {
     width: usize,
     procs: usize,
+    is_main: bool,
     p: &'a Proc,
     errs: Vec<(Option<usize>, String)>,
     defined: HashSet<Value, BuildHasherDefault<IdHasher>>,
@@ -152,6 +155,7 @@ impl<'a> Walk<'a> {
         Walk {
             width: m.vars.len(),
             procs: m.procs.len(),
+            is_main: std::ptr::eq(p, &m.main),
             p,
             errs: Vec::new(),
             defined: HashSet::default(),
@@ -175,13 +179,17 @@ impl<'a> Walk<'a> {
             crate::regions::check(self.p, &heads, begin, &mut rs);
             self.errs.extend(rs.into_iter().map(|(b, m)| (Some(b), m)));
             if self.errs.is_empty() {
+                let values = self.defined.len();
+                let max_id = self.defined.iter().map(|v| v.0 as usize).max();
                 return Ok(ProcInfo {
                     heads,
                     tails,
                     begin,
                     end,
-                    values: self.defined.len(),
+                    values,
                     lifetimes: self.lifetimes.into_iter().map(Arc::new).collect(),
+                    value_cap: dense_cap(values, max_id),
+                    active_slots: active_slots(self.p, self.width, self.is_main),
                 });
             }
         }
@@ -370,4 +378,59 @@ impl<'a> Walk<'a> {
             self.err(format!("%{v} is never consumed"));
         }
     }
+}
+
+pub(super) fn dense_cap(values: usize, max_id: Option<usize>) -> Option<usize> {
+    match max_id {
+        None => Some(0),
+        Some(m) => (m < values.saturating_mul(4).saturating_add(64)).then_some(m + 1),
+    }
+}
+
+pub(super) fn active_slots(
+    p: &Proc,
+    width: usize,
+    is_main: bool,
+) -> Option<(Vec<usize>, Vec<bool>)> {
+    if is_main || width <= 32 {
+        return None;
+    }
+    if p.blocks
+        .iter()
+        .flat_map(|b| &b.body)
+        .any(|i| matches!(i, Instr::Call { .. }))
+    {
+        return None;
+    }
+    let mut active = vec![false; width];
+    let mut head_slot: IdMap<Value, usize> = IdMap::default();
+    for b in &p.blocks {
+        head_slot.clear();
+        for (s, &v) in b.head.values().iter().enumerate() {
+            if b.tail.values()[s] != v {
+                active[s] = true;
+            } else if !active[s] {
+                head_slot.insert(v, s);
+            }
+        }
+        let mut mark = |v: Value| {
+            if let Some(&s) = head_slot.get(&v) {
+                active[s] = true;
+            }
+        };
+        if let Link::Fork(f) = &b.head {
+            f.cond.each_value(&mut mark);
+        }
+        for ins in &b.body {
+            match ins {
+                Instr::Update { e, .. } | Instr::Mem { addr: e, .. } => e.each_value(&mut mark),
+                Instr::Swap { .. } | Instr::Flag { .. } | Instr::Call { .. } => {}
+            }
+        }
+        if let Link::Fork(f) = &b.tail {
+            f.cond.each_value(&mut mark);
+        }
+    }
+    let slots: Vec<usize> = (0..width).filter(|&s| active[s]).collect();
+    (slots.len() * 2 < width).then_some((slots, active))
 }

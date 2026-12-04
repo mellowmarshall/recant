@@ -29,21 +29,34 @@ fn lift(ir: &str, func: &str) -> Lifted {
     recant_lift::lift(ir, &s).unwrap_or_else(|e| panic!("aes128::{func}: {e}"))
 }
 
-/// `l` run from `start` forward and backward on R-MIR, and on PISA-T when
-/// `pisa`, through its data memory (each backward run giving the start
-/// back): the end, the forward R-MIR steps and PISA-T instructions.
-fn engines(l: &Lifted, start: &[u32], pisa: bool) -> (Vec<u32>, (u64, u64)) {
+struct Prepared<'a> {
+    l: &'a Lifted,
+    c: recant_mir::wf::Checked<'a>,
+    pisa: Option<recant_backend::Compiled>,
+}
+
+fn prepare(l: &Lifted, pisa: bool) -> Prepared<'_> {
     let w = l.memory.as_ref().expect("a function of arrays");
     let c = recant_mir::wf::check(&w.module).expect("checked");
-    let fuel = l.fuel();
-    let (end, rmir) = recant_meter::measure(|| run(&c, Dir::Forward, fuel, 64, start));
+    let pisa = pisa.then(|| recant_backend::compile_mem(&c, w.msize()).expect("compiles"));
+    Prepared { l, c, pisa }
+}
+
+/// `prep` run from `start` forward and backward on R-MIR, and on PISA-T when
+/// compiled, through its data memory (each backward run giving the start
+/// back): the end, the forward R-MIR steps and PISA-T instructions.
+fn engines(prep: &Prepared<'_>, start: &[u32]) -> (Vec<u32>, (u64, u64)) {
+    let fuel = prep.l.fuel();
+    let (end, rmir) = recant_meter::measure(|| run(&prep.c, Dir::Forward, fuel, 64, start));
     let end = end.expect("runs forward");
-    assert_eq!(run(&c, Dir::Backward, fuel, 64, &end), Ok(start.to_vec()));
+    assert_eq!(
+        run(&prep.c, Dir::Backward, fuel, 64, &end),
+        Ok(start.to_vec())
+    );
     let rmir = rmir.get(recant_meter::Unit::Interp);
-    if !pisa {
+    let Some(p) = &prep.pisa else {
         return (end, (rmir, 0));
-    }
-    let p = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+    };
     let mut pisa = 0;
     for (from, to, dir) in [
         (start, &end[..], EmuDir::Forward),
@@ -64,18 +77,17 @@ fn engines(l: &Lifted, start: &[u32], pisa: bool) -> (Vec<u32>, (u64, u64)) {
 /// The lifted `round` on `state`, `key` and `last`: the state after it
 /// (the words of `%state` in the data memory), the key's words kept.
 fn round(
-    l: &Lifted,
+    prep: &Prepared<'_>,
     (state, key, last): (&[u8; 16], &[u8; 16], bool),
-    pisa: bool,
 ) -> ([u8; 16], (u64, u64)) {
-    let w = l.memory.as_ref().expect("arrays");
+    let w = prep.l.memory.as_ref().expect("arrays");
     let arrays = &w.memory.arrays;
     let named: Vec<(&str, u32, u32)> = arrays
         .iter()
         .map(|a| (a.param.as_str(), a.bytes, a.width))
         .collect();
     assert_eq!(named, [("state", 16, 8), ("round_key", 16, 8)]);
-    let mut start = w.store(l, &[u32::from(last)]);
+    let mut start = w.store(prep.l, &[u32::from(last)]);
     let vars = start.len();
     start.resize(vars + w.msize() as usize, 0);
     for (a, bytes) in [(0, state), (1, key)] {
@@ -83,7 +95,7 @@ fn round(
             start[vars + arrays[a].base as usize + k] = u32::from(*b);
         }
     }
-    let (end, steps) = engines(l, &start, pisa);
+    let (end, steps) = engines(prep, &start);
     let at = |a: usize, k: usize| end[vars + arrays[a].base as usize + k];
     let mut out = [0u8; 16];
     for (k, o) in out.iter_mut().enumerate() {
@@ -95,26 +107,26 @@ fn round(
 }
 
 /// The lifted `expand_key` on `key`: its 176 bytes (44 result words).
-fn expand(l: &Lifted, key: &[u8; 16], pisa: bool) -> ([u8; 176], (u64, u64)) {
-    let w = l.memory.as_ref().expect("arrays");
+fn expand(prep: &Prepared<'_>, key: &[u8; 16]) -> ([u8; 176], (u64, u64)) {
+    let w = prep.l.memory.as_ref().expect("arrays");
     let arrays = &w.memory.arrays;
     let named: Vec<(&str, u32, u32)> = arrays
         .iter()
         .map(|a| (a.param.as_str(), a.bytes, a.width))
         .collect();
     assert_eq!(named, [("key", 16, 32)]);
-    let mut start = w.store(l, &[]);
+    let mut start = w.store(prep.l, &[]);
     let vars = start.len();
     start.resize(vars + w.msize() as usize, 0);
     for (k, word) in key.chunks(4).enumerate() {
         start[vars + arrays[0].base as usize + k] = u32::from_le_bytes(word.try_into().expect("4"));
     }
-    let (end, steps) = engines(l, &start, pisa);
+    let (end, steps) = engines(prep, &start);
     assert_eq!(end[vars..], start[vars..], "the key stays");
-    assert_eq!(l.outputs.len(), 44, "44 result words");
+    assert_eq!(prep.l.outputs.len(), 44, "44 result words");
     let mut out = [0u8; 176];
-    for (k, &o) in l.outputs.iter().enumerate() {
-        let v = w.var(l, o).expect("a result word");
+    for (k, &o) in prep.l.outputs.iter().enumerate() {
+        let v = w.var(prep.l, o).expect("a result word");
         out[4 * k..4 * k + 4].copy_from_slice(&end[v].to_le_bytes());
     }
     (out, steps)
@@ -165,7 +177,8 @@ fn round_runs_fips_197_appendix_b_round_1_on_both_engines() {
         "16 sites, each `call; uncall` in `C` and in `inv(C)`"
     );
     let keys = aes128::expand_key(&bytes(KEY_A1));
-    let got = round(&l, (&bytes(ROUND1_B), &keys[1], false), true).0;
+    let prep = prepare(&l, true);
+    let got = round(&prep, (&bytes(ROUND1_B), &keys[1], false)).0;
     assert_eq!(
         got,
         bytes::<16>("a49c7ff2689f352b6b5bea43026a5049"),
@@ -180,6 +193,7 @@ fn tier2_aes128_round_runs_fips_197_appendix_b_and_c1_on_both_engines() {
     let ir = ir();
     let l = lift(ir, "round");
     assert!(l.stats.llvm_instructions < recant_lift::embed::MAX_UNROLLED);
+    let prep = prepare(&l, true);
     let mut steps = Vec::new();
     // FIPS-197 Appendix B (key A.1) and C.1, round by round
     for (key, plain) in [(KEY_A1, PLAIN_B), (KEY_C1, PLAIN_C1)] {
@@ -194,7 +208,7 @@ fn tier2_aes128_round_runs_fips_197_appendix_b_and_c1_on_both_engines() {
         for (r, k) in keys.iter().enumerate().skip(1) {
             let mut want = s;
             aes128::round(&mut want, k, r == 10);
-            let (got, st) = round(&l, (&s, k, r == 10), true);
+            let (got, st) = round(&prep, (&s, k, r == 10));
             assert_eq!(got, want, "round {r} of key {key}");
             steps.push(st);
             s = got;
@@ -222,7 +236,7 @@ fn tier2_aes128_round_runs_fips_197_appendix_b_and_c1_on_both_engines() {
             let mut want = state;
             aes128::round(&mut want, &key, last);
             assert_eq!(
-                round(&l, (&state, &key, last), true).0,
+                round(&prep, (&state, &key, last)).0,
                 want,
                 "{state:02x?} last {last}"
             );
@@ -262,15 +276,16 @@ fn tier2_aes128_expand_key_runs_fips_197_appendix_a1_and_c1_on_both_engines() {
         "40 sites (4 each fourth word), `call; uncall` in `C` and `inv(C)`"
     );
     assert!(l.stats.llvm_instructions < recant_lift::embed::MAX_UNROLLED);
-    let (a1, steps) = expand(&l, &bytes(KEY_A1), true);
+    let prep = prepare(&l, true);
+    let (a1, steps) = expand(&prep, &bytes(KEY_A1));
     // FIPS-197 Appendix A.1: w[4] and w[40..44]; Appendix C.1: w[40..44]
     assert_eq!(a1[16..20], bytes::<4>("a0fafe17"));
     assert_eq!(a1[160..], bytes::<16>("d014f9a8c9ee2589e13f0cc8b6630ca6"));
-    let c1 = expand(&l, &bytes(KEY_C1), true).0;
+    let c1 = expand(&prep, &bytes(KEY_C1)).0;
     assert_eq!(c1[160..], bytes::<16>("13111d7fe3944a17f307a78b4d2b30c5"));
     for key in [bytes(KEY_A1), bytes(KEY_C1), [0u8; 16], [0xff; 16]] {
         let want: Vec<u8> = aes128::expand_key(&key).concat();
-        assert_eq!(expand(&l, &key, true).0[..], want[..], "{key:02x?}");
+        assert_eq!(expand(&prep, &key).0[..], want[..], "{key:02x?}");
     }
     println!(
         "aes128::expand_key: {} LLVM instructions, {} R-MIR instructions (main {}), R-MIR {} steps, PISA-T {} instructions",
@@ -305,13 +320,14 @@ fn ir_mutants_lift_to_programs_the_vectors_catch() {
     let keys = aes128::expand_key(&key);
     for (what, func, m) in aes::mutants(ir) {
         let l = lift(&m, func);
+        let prep = prepare(&l, false);
         let caught = match func {
-            "expand_key" => expand(&l, &key, false).0[..] != keys.concat()[..],
+            "expand_key" => expand(&prep, &key).0[..] != keys.concat()[..],
             _ => {
                 let s: [u8; 16] = bytes(ROUND1_B);
                 let mut want = s;
                 aes128::round(&mut want, &keys[1], false);
-                round(&l, (&s, &keys[1], false), false).0 != want
+                round(&prep, (&s, &keys[1], false)).0 != want
             }
         };
         assert!(caught, "{what}");

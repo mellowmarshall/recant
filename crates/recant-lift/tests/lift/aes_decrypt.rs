@@ -50,12 +50,26 @@ const B: [&str; 3] = [
 
 type Steps = (u64, u64);
 
+struct Prepared<'a> {
+    l: &'a Lifted,
+    c: recant_mir::wf::Checked<'a>,
+    pisa: Option<recant_backend::Compiled>,
+}
+
+fn prepare(l: &Lifted, pisa: bool) -> Prepared<'_> {
+    let w = l.memory.as_ref().expect("a function of arrays");
+    let c = recant_mir::wf::check(&w.module).expect("checked");
+    let pisa = pisa.then(|| recant_backend::compile_mem(&c, w.msize()).expect("compiles"));
+    Prepared { l, c, pisa }
+}
+
 fn run_block(
-    l: &Lifted,
+    prep: &Prepared<'_>,
     (key, input): (&[u8; 16], &[u8; 16]),
     want_param: &str,
-    pisa: bool,
+    with_pisa: bool,
 ) -> ([u8; 16], Steps) {
+    let l = prep.l;
     let w = l.memory.as_ref().expect("a function of arrays");
     let arrays = &w.memory.arrays;
     let named: Vec<(&str, u32, u32)> = arrays
@@ -74,11 +88,13 @@ fn run_block(
             start[vars + a.base as usize + k] = u32::from_le_bytes(le);
         }
     }
-    let c = recant_mir::wf::check(&w.module).expect("checked");
     let fuel = l.fuel();
-    let (end, rmir) = recant_meter::measure(|| run(&c, Dir::Forward, fuel, 64, &start));
+    let (end, rmir) = recant_meter::measure(|| run(&prep.c, Dir::Forward, fuel, 64, &start));
     let end = end.expect("runs forward");
-    assert_eq!(run(&c, Dir::Backward, fuel, 64, &end), Ok(start.clone()));
+    assert_eq!(
+        run(&prep.c, Dir::Backward, fuel, 64, &end),
+        Ok(start.clone())
+    );
     assert_eq!(end[vars..], start[vars..], "the key and input block stay");
     let out_end = l.inputs.len() + l.outputs.len();
     assert!(
@@ -86,8 +102,8 @@ fn run_block(
         "clean ancilla recovery"
     );
     let mut pisa_steps = 0;
-    if pisa {
-        let p = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+    if with_pisa {
+        let p = prep.pisa.as_ref().expect("compiled");
         for (from, to, dir) in [
             (&start[..], &end[..], EmuDir::Forward),
             (&end[..], &start[..], EmuDir::Backward),
@@ -167,14 +183,16 @@ fn tier2_aes128_decrypt_block_runs_fips_197_roundtrip_and_boundaries_on_both_eng
     let ir = ir();
     let l_dec = lift(ir);
     let l_enc = recant_lift::lift(ir, &dec::sym(ir, "encrypt_block")).expect("encrypt_block lifts");
+    let p_dec = prepare(&l_dec, true);
+    let p_enc = prepare(&l_enc, false);
     for v in [C1, B] {
         let (key, plain, cipher) = (bytes(v[0]), bytes(v[1]), bytes(v[2]));
-        let (got, steps) = run_block(&l_dec, (&key, &cipher), "ciphertext", true);
+        let (got, steps) = run_block(&p_dec, (&key, &cipher), "ciphertext", true);
         assert_eq!(got, aes128::decrypt_block(&key, &cipher));
         assert_eq!(got, plain, "FIPS-197 decrypt key {}", v[0]);
-        let (ct, _) = run_block(&l_enc, (&key, &plain), "plaintext", false);
+        let (ct, _) = run_block(&p_enc, (&key, &plain), "plaintext", false);
         assert_eq!(ct, cipher, "FIPS-197 encrypt key {}", v[0]);
-        let (rt, _) = run_block(&l_dec, (&key, &ct), "ciphertext", false);
+        let (rt, _) = run_block(&p_dec, (&key, &ct), "ciphertext", false);
         assert_eq!(rt, plain, "round-trip decrypt(encrypt(pt)) key {}", v[0]);
         println!(
             "aes128::decrypt_block key {}: {} LLVM instructions, {} R-MIR instructions, R-MIR {} steps, PISA-T {} instructions",
@@ -184,7 +202,7 @@ fn tier2_aes128_decrypt_block_runs_fips_197_roundtrip_and_boundaries_on_both_eng
     for (key, block) in [([0u8; 16], [0u8; 16]), ([0xff; 16], [0xff; 16])] {
         let want = aes128::decrypt_block(&key, &block);
         assert_eq!(
-            run_block(&l_dec, (&key, &block), "ciphertext", true).0,
+            run_block(&p_dec, (&key, &block), "ciphertext", true).0,
             want,
             "{key:02x?} {block:02x?}"
         );
@@ -210,7 +228,9 @@ fn tier2_aes128_decrypt_ir_mutants_lift_to_programs_c1_catches() {
     let ir = ir();
     let (key, plain, cipher) = (bytes(C1[0]), bytes::<16>(C1[1]), bytes(C1[2]));
     for (what, m) in dec::mutants(ir) {
-        let got = run_block(&lift(&m), (&key, &cipher), "ciphertext", false).0;
+        let lifted = lift(&m);
+        let prep = prepare(&lifted, false);
+        let got = run_block(&prep, (&key, &cipher), "ciphertext", false).0;
         assert_ne!(got, plain, "{what}");
     }
 }

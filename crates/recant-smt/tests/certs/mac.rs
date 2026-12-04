@@ -279,25 +279,7 @@ fn wrong_groups(f: &Func) -> Vec<(&'static str, Group)> {
     ]
 }
 
-/// A cold cache of the test `test`'s own, removed when dropped.
-struct ColdCache(Cache);
-
-impl ColdCache {
-    fn new(test: &str) -> ColdCache {
-        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("mac-cache-{test}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        ColdCache(Cache::at(&dir, &solver::pin()))
-    }
-}
-
-impl Drop for ColdCache {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(self.0.dir());
-    }
-}
-
-/// Decide `c` on live Z3 in `cache`.
+/// Decide `c` on Z3 in `cache`.
 fn live(cache: &Cache, c: &Certificate) -> cert::Verdict {
     cert::prove_in(&z3(), cache, c, solver::ATTEMPT_RLIMIT).expect("the solver runs")
 }
@@ -306,10 +288,10 @@ fn live(cache: &Cache, c: &Certificate) -> cert::Verdict {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn mac_certificates_prove_with_z3() {
     let (f, l) = both(ir());
-    let cache = ColdCache::new("proved");
+    let cache = Cache::standard();
     let certs = certificates(&f, &l);
     let verdicts = recant_smt::cert_par::each(&certs, |c| {
-        let v = live(&cache.0, c);
+        let v = live(&cache, c);
         println!(
             "{NAME} {:?} {} ({} lemmas): {:?} in {:.3} s, rlimit {}",
             c.claim,
@@ -344,11 +326,11 @@ fn mac_at_capacity_34_certificates_prove_with_z3() {
     let e = cert_lift::lift(&f, &l.checked().expect("checked"), &Io::of(&l), NAME)
         .expect_err("the whole-run `lift` takes no loop");
     assert!(format!("{e:?}").contains("no cut point breaks"), "{e:?}");
-    let cache = ColdCache::new("proved34");
+    let cache = Cache::standard();
     let certs = certificates(&f, &l);
     let start = std::time::Instant::now();
     let verdicts = recant_smt::cert_par::each(&certs, |c| {
-        let v = live(&cache.0, c);
+        let v = live(&cache, c);
         println!(
             "{NAME} at 34 {:?} {} ({} lemmas): {:?} in {:.3} s, rlimit {}",
             c.claim,
@@ -374,10 +356,10 @@ fn mac_at_capacity_34_certificates_prove_with_z3() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn mac_wrong_groups_are_refuted_with_z3() {
     let (f, _) = both(ir());
-    let cache = ColdCache::new("refuted");
+    let cache = Cache::standard();
     for (what, g) in wrong_groups(&f) {
         let c = lift_wide128::lemma(&g).expect("built");
-        let v = live(&cache.0, &c);
+        let v = live(&cache, &c);
         let shown: String = format!("{:?}", v.outcome).chars().take(48).collect();
         println!("{NAME} {what}: {shown} in {:.3} s", v.secs);
         assert!(

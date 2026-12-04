@@ -232,25 +232,11 @@ fn lifted_mutants_are_refused_by_lift_struct_by_name() {
     }
 }
 
-/// A cold certificate cache, removed when the test ends (passed or not).
-pub(crate) struct Cold(pub(crate) std::path::PathBuf);
-
-impl Drop for Cold {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn round_and_expand_key_certificates_prove_with_z3() {
     let ir = ir();
-    let cold = Cold(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("aes-round-expand-cache-{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&cold.0);
-    let cache = Cache::at(&cold.0, &solver::pin());
+    let cache = Cache::standard();
     let z3 = z3();
     for (kind, c) in certificates(ir) {
         let v = cert::prove_in(&z3, &cache, &c, solver::ATTEMPT_RLIMIT).expect("the solver runs");

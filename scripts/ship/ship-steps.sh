@@ -27,12 +27,12 @@ body() { # BODYFILE
 
 ci() (
   local rc=0 ci_data_root tools work manifest cores
-  local t1_threads t1_workers heavy_active heavy_budget heavy_threads heavy_workers
+  local t1_threads t1_workers t1_helpers heavy_active heavy_budget heavy_threads heavy_workers heavy_helpers
   local sel_json sel_suites sel_packages suite need_t1=0 need_t2=0 need_t3=0
   local setup_log
   local setup_pid="" t1_pid="" t2_pid="" t3_pid="" pb_pid=""
   local setup_rc=0 fail_rc=0
-  local pkg_args=()
+  local pkg_args=() idle_prefix=(nice -n 19)
 
   # Skip DWARF debuginfo on CI dev/test builds to cut compile and link time
   # without altering incremental compilation or workload IR emission.
@@ -89,14 +89,19 @@ if isinstance(pkgs, list) and pkgs:
   setup_log="$work/setup.log"
   tools="$ci_data_root/recant-tools"
   cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-  t1_workers=$((cores >= 2 ? 2 : 1))
+  t1_workers=$((cores >= 12 ? 3 : 2))
   t1_threads=$((cores / t1_workers))
   [ "$t1_threads" -lt 1 ] && t1_threads=1
+  t1_helpers=$((cores >= 8 ? 4 : 2))
   heavy_active=$((need_t2 + need_t3))
   [ "$heavy_active" -lt 1 ] && heavy_active=1
   heavy_budget=$((cores > heavy_active ? cores / heavy_active : 1))
   heavy_workers=$((heavy_budget >= 8 ? 3 : 2))
   heavy_threads=$((heavy_budget > heavy_workers ? heavy_budget / heavy_workers : 1))
+  heavy_helpers=2
+  if chrt -i 0 true >/dev/null 2>&1; then
+    idle_prefix=(chrt -i 0 nice -n 19)
+  fi
 
   # Stage 1 (when at least one test tier is selected): overlap Z3 setup (only
   # if Tier 3 is selected) with scoped test-binary compilation.
@@ -133,19 +138,19 @@ if isinstance(pkgs, list) and pkgs:
   # once Tier 1 finishes. Each timeout is a hang guard (§15: 5x the 60 s, 3 min,
   # and 5 min targets), never the tier's bound.
   if [ "$need_t1" -eq 1 ]; then
-    runlog --ci-suite tier1 -- runlog --name tier1 -- timeout 300 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$t1_workers" --test-threads "$t1_threads" "${pkg_args[@]}" &
+    runlog --ci-suite tier1 -- runlog --name tier1 -- timeout 300 env RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$t1_workers" --test-threads "$t1_threads" "${pkg_args[@]}" &
     t1_pid=$!
   fi
   if [ "$need_t2" -eq 1 ]; then
-    runlog --ci-suite tier2 -- runlog --name tier2 -- nice -n 19 timeout 900 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$heavy_workers" --test-threads "$heavy_threads" "${pkg_args[@]}" -- --ignored tier2_ &
+    runlog --ci-suite tier2 -- runlog --name tier2 -- "${idle_prefix[@]}" timeout 900 env RECANT_CERT_HELPERS="$heavy_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$heavy_workers" --test-threads "$heavy_threads" "${pkg_args[@]}" -- --ignored tier2_ &
     t2_pid=$!
   fi
   if [ "$need_t3" -eq 1 ]; then
-    runlog --ci-suite tier3 -- runlog --name tier3 -- nice -n 19 timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$heavy_budget" "${pkg_args[@]}" &
+    runlog --ci-suite tier3 -- runlog --name tier3 -- "${idle_prefix[@]}" timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$heavy_budget" "${pkg_args[@]}" &
     t3_pid=$!
   fi
 
-  runlog --ci-suite playbook -- nice -n 10 playbook check --ship &
+  runlog --ci-suite playbook -- "${idle_prefix[@]}" playbook check --ship &
   pb_pid=$!
 
   # Fail fast: wait for suites as they finish; on any non-zero exit, abort all

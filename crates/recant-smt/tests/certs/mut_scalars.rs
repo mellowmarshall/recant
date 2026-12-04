@@ -21,7 +21,6 @@
 #[path = "../../../recant-lift/tests/support/mut_scalars_ir.rs"]
 mod mut_scalars_ir;
 
-use crate::aes_round_expand::Cold;
 use crate::support::{ir, z3};
 use mut_scalars_ir::{KERNELS, MUTANTS, NEAR_MISSES, SOURCE, STEP_NEAR_MISSES, edit, sym};
 use recant_backend::compile_mem;
@@ -165,12 +164,7 @@ fn mut_scalar_mutants_are_refused_by_lift_struct() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn mut_scalar_certificates_prove_with_z3() {
     let ir = scalars_ir();
-    let cold = Cold(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("mut-scalars-cache-{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&cold.0);
-    let cache = Cache::at(&cold.0, &solver::pin());
+    let cache = Cache::standard();
     let z3 = z3();
     let certs: Vec<(String, Certificate)> = KERNELS
         .iter()

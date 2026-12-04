@@ -42,6 +42,8 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+export RECANT_CERT_HELPERS="${RECANT_CERT_HELPERS:-3}"
+
 out=$(mktemp -d)
 flushed=0
 pids=()
@@ -62,6 +64,7 @@ flush_logs() {
 cleanup() {
   local pid
   for pid in "${pids[@]}"; do
+    pkill -P "$pid" 2>/dev/null || true
     kill "$pid" 2>/dev/null || true
   done
   flush_logs
@@ -147,10 +150,28 @@ run_tier3 -p recant-core-model --test model -- --ignored --exact \
 pids+=("$!")
 
 status=0
-for pid in "${pids[@]}"; do
-  wait "$pid" || status=1
+while [ "${#pids[@]}" -gt 0 ]; do
+  done_pid=""
+  done_rc=0
+  wait -n -p done_pid "${pids[@]}" || done_rc=$?
+  next_pids=()
+  for pid in "${pids[@]}"; do
+    if [ "$pid" != "$done_pid" ]; then
+      next_pids+=("$pid")
+    fi
+  done
+  pids=("${next_pids[@]}")
+  if [ "$done_rc" -ne 0 ]; then
+    status="$done_rc"
+    for pid in "${pids[@]}"; do
+      pkill -P "$pid" 2>/dev/null || true
+      kill "$pid" 2>/dev/null || true
+    done
+    wait 2>/dev/null || true
+    pids=()
+    break
+  fi
 done
-pids=()
 
 flush_logs
 t_wall1=$(date +%s%3N)

@@ -9,9 +9,10 @@
 //! there is no run line, and proved for the run line's fuel and budget when
 //! there is one.
 
-use crate::check_gate::{fresh_tools, proved};
+use crate::check_gate::proved;
 use crate::support::{Temp, examples_dir, recant_tools};
 use recant_cli::exit::Exit;
+use recant_smt::solver;
 
 const PROCS: [&str; 5] = ["sum_to", "div_rem", "xor_prefix", "pairs", "band_count"];
 
@@ -31,8 +32,7 @@ fn no_runs(src: &str) -> String {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): recant check --prove on annotated loops, live"]
 fn annotated_loops_are_proved_with_no_fuel_and_no_run_line() {
-    let t = Temp::new("tools");
-    let tools = fresh_tools(&t);
+    let tools = solver::tools_dir();
     let file = Temp::with("loop_inductive.rc", &no_runs(&source()));
     let f = file.path().display().to_string();
     let out = proved(&tools, &f, &PROCS);

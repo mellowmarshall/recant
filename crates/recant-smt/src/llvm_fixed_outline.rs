@@ -7,6 +7,7 @@
 
 use crate::llvm_fixed_ins::int_type;
 use crate::llvm_ir::{parens, split_top};
+use std::collections::BTreeMap;
 
 pub(crate) type Raw = (String, Vec<(usize, String)>);
 
@@ -16,8 +17,17 @@ pub(crate) struct ScalarDef {
     pub(crate) param_bits: u32,
     pub(crate) ret_bits: u32,
     pub(crate) blocks: Vec<(String, Vec<String>)>,
+    pub(crate) label_map: BTreeMap<String, usize>,
+    pub(crate) head_shape: (bool, String, bool),
     pub(crate) exit_block: usize,
     pub(crate) ret_local: String,
+}
+
+pub(crate) fn inst_shape(line: &str) -> (bool, &str) {
+    match line.split_once(" = ") {
+        Some((_, rhs)) => (true, rhs.split_whitespace().next().unwrap_or("")),
+        None => (false, line.split_whitespace().next().unwrap_or("")),
+    }
 }
 
 /// Outline every alpha-equivalent inlined copy of a pure scalar multi-block
@@ -31,21 +41,24 @@ pub(crate) fn outline(ir: &str, head: &str, mut raw: Vec<Raw>) -> Vec<Raw> {
     if defs.is_empty() {
         return raw;
     }
-    while let Some(rewritten) = try_once(&raw, &defs) {
-        raw = rewritten;
-    }
+    while try_once(&mut raw, &defs) {}
     raw
 }
 
-fn try_once(raw: &[Raw], defs: &[ScalarDef]) -> Option<Vec<Raw>> {
+fn try_once(raw: &mut Vec<Raw>, defs: &[ScalarDef]) -> bool {
+    let raw_index: BTreeMap<String, usize> = raw
+        .iter()
+        .enumerate()
+        .map(|(i, (l, _))| (l.clone(), i))
+        .collect();
     for entry in 0..raw.len() {
         for def in defs {
-            if let Some(next) = crate::llvm_fixed_outline_match::match_region(raw, entry, def) {
-                return Some(next);
+            if crate::llvm_fixed_outline_match::match_region(raw, &raw_index, entry, def) {
+                return true;
             }
         }
     }
-    None
+    false
 }
 
 fn narrow_bits(t: &str) -> Option<u32> {
@@ -172,12 +185,22 @@ fn collect_defs(ir: &str, own: &str) -> Vec<ScalarDef> {
         if narrow_bits(ty) != Some(ret_bits) {
             continue;
         }
+        let label_map: BTreeMap<String, usize> = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, (l, _))| (l.clone(), i))
+            .collect();
+        let (assigned, opcode) = inst_shape(&blocks[0].1[0]);
+        let two_way = blocks[0].1.last().is_some_and(|t| t.starts_with("br i1 "));
+        let head_shape = (assigned, opcode.to_string(), two_way);
         defs.push(ScalarDef {
             symbol,
             param_name,
             param_bits,
             ret_bits,
             blocks,
+            label_map,
+            head_shape,
             exit_block,
             ret_local,
         });

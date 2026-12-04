@@ -290,25 +290,11 @@ fn whole_run_lift_runs_each_checked_site_as_its_effect() {
     );
 }
 
-/// A cold certificate cache, removed when the test ends (passed or not).
-struct Cold(std::path::PathBuf);
-
-impl Drop for Cold {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn call_certificates_prove_with_z3() {
     let ir = ir();
-    let cold = Cold(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("aes-call-cache-{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&cold.0);
-    let cache = Cache::at(&cold.0, &solver::pin());
+    let cache = Cache::standard();
     let z3 = z3();
     for c in certificates(ir) {
         let v = cert::prove_in(&z3, &cache, &c, solver::ATTEMPT_RLIMIT).expect("the solver runs");

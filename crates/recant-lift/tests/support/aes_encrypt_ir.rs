@@ -14,10 +14,10 @@ pub fn encrypt(ir: &str) -> String {
     sym(ir, "encrypt_block")
 }
 
-/// The whole module `ir` with the one line of `encrypt_block` that holds
-/// `needle` changed from `from` to `to` (`key_gen_ir::edit_whole`).
+/// `ir` with the one line of `encrypt_block` that holds `needle` changed
+/// from `from` to `to`, sliced to what `encrypt_block` reaches.
 fn line(ir: &str, needle: &str, (from, to): (&str, &str)) -> String {
-    key_gen_ir::edit_whole(ir, &encrypt(ir), needle, |l| {
+    key_gen_ir::edit(ir, &encrypt(ir), needle, |l| {
         assert!(l.contains(from), "`{from}` in `{l}`");
         l.replacen(from, to, 1)
     })

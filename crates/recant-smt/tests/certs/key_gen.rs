@@ -124,11 +124,8 @@ fn a_call_of_minus_one_and_42_for_x_and_x1_inlines_alike() {
     llvm_ir::read(ir, &sym).unwrap_or_else(|e| panic!("checker: {e}"));
 }
 
-/// Decide `c` on live Z3, with a cache of its own (no kept answer).
 fn live(c: &Certificate) -> cert::Verdict {
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("key-gen-cache-{}", std::process::id()));
-    let cache = Cache::at(&dir, &solver::pin());
+    let cache = Cache::standard();
     cert::prove_in(&z3(), &cache, c, solver::ATTEMPT_RLIMIT).expect("the solver runs")
 }
 

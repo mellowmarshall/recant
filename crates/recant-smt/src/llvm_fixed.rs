@@ -262,6 +262,7 @@ fn local_loop(bs: &[Raw], texts: &[&str]) -> bool {
 /// end in `ret` (a block that reaches none post-dominates by every block).
 fn joins(bs: &[Raw]) -> Vec<Option<usize>> {
     let n = bs.len();
+    let words = n.div_ceil(64);
     let index: HashMap<&str, usize> = bs
         .iter()
         .enumerate()
@@ -280,11 +281,18 @@ fn joins(bs: &[Raw]) -> Vec<Option<usize>> {
                 .collect()
         })
         .collect();
-    let all: BTreeSet<usize> = (0..n).collect();
-    let mut set: Vec<BTreeSet<usize>> = (0..n)
+    let mut all = vec![!0u64; words];
+    if let Some(tail) = all.last_mut()
+        && !n.is_multiple_of(64)
+    {
+        *tail = (1u64 << (n % 64)) - 1;
+    }
+    let mut set: Vec<Vec<u64>> = (0..n)
         .map(|b| {
             if ends[b].starts_with("ret") {
-                BTreeSet::from([b])
+                let mut row = vec![0u64; words];
+                row[b / 64] |= 1u64 << (b % 64);
+                row
             } else {
                 all.clone()
             }
@@ -293,23 +301,38 @@ fn joins(bs: &[Raw]) -> Vec<Option<usize>> {
     let mut moved = true;
     while moved {
         moved = false;
-        for b in (0..n).filter(|&b| !ends[b].starts_with("ret") && !next[b].is_empty()) {
-            let mut s = next[b]
-                .iter()
-                .skip(1)
-                .fold(set[next[b][0]].clone(), |acc, &x| &acc & &set[x]);
-            s.insert(b);
-            if s != set[b] {
-                set[b] = s;
-                moved = true;
+        for b in (0..n)
+            .rev()
+            .filter(|&b| !ends[b].starts_with("ret") && !next[b].is_empty())
+        {
+            for w in 0..words {
+                let mut acc = !0u64;
+                for &x in &next[b] {
+                    acc &= set[x][w];
+                }
+                if w == b / 64 {
+                    acc |= 1u64 << (b % 64);
+                }
+                if acc != set[b][w] {
+                    set[b][w] = acc;
+                    moved = true;
+                }
             }
         }
     }
+    let lens: Vec<usize> = set
+        .iter()
+        .map(|row| row.iter().map(|w| w.count_ones() as usize).sum())
+        .collect();
     (0..n)
         .map(|b| {
             let mut best: Option<usize> = None;
-            for &d in set[b].iter().filter(|&&d| d != b && set[d].len() < n) {
-                if best.is_none_or(|x| set[d].len() > set[x].len()) {
+            for d in 0..n {
+                if d != b
+                    && (set[b][d / 64] & (1u64 << (d % 64))) != 0
+                    && lens[d] < n
+                    && best.is_none_or(|x| lens[d] > lens[x])
+                {
                     best = Some(d);
                 }
             }

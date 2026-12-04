@@ -129,42 +129,53 @@ struct Lowered {
 }
 
 /// The chains of one lifted function, and which an encoder ran as their
-/// effect.
+/// effect; with the four-word groups it may run as theirs
+/// ([`crate::rmir_wide`]).
 #[derive(Debug)]
 pub struct Chains {
     list: Vec<Lowered>,
     used: RefCell<BTreeSet<usize>>,
     runs: Cell<usize>,
     words: Cell<usize>,
+    wide: Option<crate::rmir_wide::Groups>,
 }
 
 impl Chains {
-    /// The chains of the lift `l` of `f`: none when `f` has no `udiv` or
-    /// `urem`, when the structural check refuses the lift, or when it
-    /// matched no chain.
+    /// The chains of the lift `l` of `f`, and its four-word groups: none
+    /// when `f` has neither a `udiv` or `urem` nor a group, when the
+    /// structural check refuses the lift, or when it matched no chain and
+    /// kept no group.
     pub fn of(f: &Func, l: &Lifted) -> Option<Chains> {
         let divides = f
             .blocks
             .iter()
             .flat_map(|b| &b.insts)
             .any(|i| matches!(&i.kind, Kind::Bin { op, .. } if op == "udiv" || op == "urem"));
-        if !divides {
+        if !divides && f.wide.is_empty() {
             return None;
         }
+        let found = check(f, l).ok()?;
+        let wide = crate::rmir_wide::Groups::of(f, l, &found);
         let mut list: Vec<Lowered> = Vec::new();
-        for c in check(f, l).ok()?.chains {
+        for c in found.chains.into_iter().filter(|_| divides) {
             if let Some(x) = lowered(&l.program, c)
                 && !list.iter().any(|y| y.code == x.code)
             {
                 list.push(x);
             }
         }
-        (!list.is_empty()).then(|| Chains {
+        (!list.is_empty() || wide.is_some()).then(|| Chains {
             list,
             used: RefCell::default(),
             runs: Cell::new(0),
             words: Cell::new(0),
+            wide,
         })
+    }
+
+    /// The four-word groups an encoder may run as their effect.
+    pub fn wide(&self) -> Option<&crate::rmir_wide::Groups> {
+        self.wide.as_ref()
     }
 
     /// The chain whose code starts at instruction `j` of a block whose
@@ -218,15 +229,11 @@ impl Chains {
             ),
         };
         let end = j + c.code.len();
-        Ok(Effect {
-            k,
-            wraps: [
-                (end - 2, (g.clone(), of("bvudiv"))),
-                (end - 1, (g, of("bvurem"))),
-            ],
-            end,
-            made: 0,
-        })
+        let wraps = vec![
+            (end - 2, (g.clone(), of("bvudiv"))),
+            (end - 1, (g, of("bvurem"))),
+        ];
+        Ok(Effect::new(k, wraps, end, By::Chain))
     }
 
     /// A word of chain `k` was defined as its effect: the chain's lemmas
@@ -251,7 +258,7 @@ impl Chains {
         self.list.len()
     }
 
-    /// Whether there is none (never: [`Chains::of`] gives none then).
+    /// Whether there is none (a lift with four-word groups only).
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
     }
@@ -261,15 +268,21 @@ impl Chains {
         !self.used.borrow().is_empty()
     }
 
-    /// The lemmas of the chains run as their effect, one per distinct
-    /// query.
+    /// Did an encoder run a four-word group as its effect?
+    pub fn wide_used(&self) -> bool {
+        self.wide.as_ref().is_some_and(|w| w.used())
+    }
+
+    /// The lemmas of the chains run as their effect, then the structural
+    /// check's when a group ran as its effect, one per distinct query.
     pub fn lemmas(&self) -> Vec<Certificate> {
         let mut out: Vec<Certificate> = Vec::new();
-        for k in self.used.borrow().iter() {
-            for c in &self.list[*k].lemmas {
-                if !out.iter().any(|o| o.query == c.query) {
-                    out.push(c.clone());
-                }
+        let chains = self.used.borrow();
+        let chains = chains.iter().flat_map(|k| &self.list[*k].lemmas);
+        let wide = self.wide.iter().filter(|w| w.used());
+        for c in chains.chain(wide.flat_map(|w| w.lemmas())) {
+            if !out.iter().any(|o| o.query == c.query) {
+                out.push(c.clone());
             }
         }
         out
@@ -305,16 +318,41 @@ pub fn guard_under(
     and(&g)
 }
 
+/// What an [`Effect`] runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum By {
+    /// A division chain.
+    Chain,
+    /// A four-word group's walk ([`crate::rmir_wide`]).
+    Group,
+    /// A four-word group's walk undone.
+    Undo,
+}
+
 /// One chain's effect while an encoder runs it: at the last carry and the
-/// last take, the term that wraps the word they define.
+/// last take, the term that wraps the word they define; or a four-word
+/// group walk's, or its undoing's ([`By`]).
 pub(crate) struct Effect {
     k: usize,
-    wraps: [(usize, (String, String)); 2],
+    wraps: Vec<(usize, (String, String))>,
     end: usize,
     made: usize,
+    by: By,
 }
 
 impl Effect {
+    /// The effect of chain (or group walk) `k`: its wraps, by instruction,
+    /// and the instruction after its code.
+    pub(crate) fn new(k: usize, wraps: Vec<(usize, (String, String))>, end: usize, by: By) -> Self {
+        Effect {
+            k,
+            wraps,
+            end,
+            made: 0,
+            by,
+        }
+    }
+
     /// The wrap of instruction `j`'s word: the guard and the effect's word.
     pub(crate) fn wrap(&self, j: usize) -> Option<(String, String)> {
         self.wraps
@@ -328,15 +366,22 @@ impl Effect {
     /// chain's end, the occurrence counts as run as its effect when both
     /// words were.
     pub(crate) fn ran(&mut self, chains: &Chains, j: usize, made: bool) -> bool {
+        let wide = chains.wide.as_ref();
         if made {
-            chains.mark(self.k);
+            match (self.by, wide) {
+                (By::Chain, _) => chains.mark(self.k),
+                (_, Some(w)) => w.mark(self.k),
+                (_, None) => {}
+            }
             self.made += 1;
         }
         if j + 1 < self.end {
             return false;
         }
-        if self.made == 2 {
-            chains.runs.set(chains.runs.get() + 1);
+        match (self.by, wide, self.made == self.wraps.len()) {
+            (By::Chain, _, true) => chains.runs.set(chains.runs.get() + 1),
+            (by, Some(w), true) => w.ran(by),
+            _ => {}
         }
         true
     }
@@ -360,7 +405,7 @@ pub(crate) fn var_level(slots: &[Value], i: &Instr) -> Option<Instr> {
 }
 
 /// `e` with each value mapped by `at`.
-fn mapped(e: &IExpr, at: &dyn Fn(Value) -> Option<Value>) -> Option<IExpr> {
+pub(crate) fn mapped(e: &IExpr, at: &dyn Fn(Value) -> Option<Value>) -> Option<IExpr> {
     Some(match e {
         IExpr::Lit(k) => IExpr::Lit(*k),
         IExpr::Val(v) => IExpr::Val(at(*v)?),
@@ -370,27 +415,11 @@ fn mapped(e: &IExpr, at: &dyn Fn(Value) -> Option<Value>) -> Option<IExpr> {
     })
 }
 
-/// `c` lowered by the lifter's lowering on the store variables of `p`.
-fn lowered(p: &Program, c: Chain) -> Option<Lowered> {
-    if c.bits == 0 || c.bits > c.width {
-        return None;
-    }
-    let n = 1 + 2 * c.bits as usize;
-    let name = |st: &Stmt| match &st.kind {
-        StmtKind::Update { x, .. } => Some(x.text.clone()),
-        _ => None,
-    };
-    let (r, q) = (name(c.steps.first()?)?, name(c.steps.get(1)?)?);
-    if c.steps.len() != n || r == q {
-        return None;
-    }
-    let mut body = c.steps.clone();
-    // one more statement: the divisor's read, lowered the same way
-    body.push(recant_lift::walk::update(
-        UpdateOp::Xor,
-        &r,
-        c.divisor.clone(),
-    ));
+/// `body` as `main` of a program of the store variables of `p`, lowered
+/// by the lifter's lowering ([`recant_mir::lower::lower`]) and read by
+/// store variable ([`var_level`]); `None` when it is not one block of
+/// updates.
+pub(crate) fn var_code(p: &Program, body: Vec<Stmt>) -> Option<Vec<Instr>> {
     let main = Procedure {
         name: Name {
             text: recant_syntax::check::MAIN.to_string(),
@@ -414,6 +443,31 @@ fn lowered(p: &Program, c: Chain) -> Option<Lowered> {
         code.push(var_level(&slots, i)?);
         advance(&mut slots, i);
     }
+    Some(code)
+}
+
+/// `c` lowered by the lifter's lowering on the store variables of `p`.
+fn lowered(p: &Program, c: Chain) -> Option<Lowered> {
+    if c.bits == 0 || c.bits > c.width {
+        return None;
+    }
+    let n = 1 + 2 * c.bits as usize;
+    let name = |st: &Stmt| match &st.kind {
+        StmtKind::Update { x, .. } => Some(x.text.clone()),
+        _ => None,
+    };
+    let (r, q) = (name(c.steps.first()?)?, name(c.steps.get(1)?)?);
+    if c.steps.len() != n || r == q {
+        return None;
+    }
+    let mut body = c.steps.clone();
+    // one more statement: the divisor's read, lowered the same way
+    body.push(recant_lift::walk::update(
+        UpdateOp::Xor,
+        &r,
+        c.divisor.clone(),
+    ));
+    let mut code = var_code(p, body)?;
     let Some(Instr::Update { e: divisor, .. }) = code.pop() else {
         return None;
     };
@@ -451,17 +505,21 @@ fn lowered(p: &Program, c: Chain) -> Option<Lowered> {
     })
 }
 
-/// The lemmas a certificate takes for the chains of `div` its encoding
-/// ran as their effect, with [`MARK`] in `s` when there are any (none
+/// The lemmas a certificate takes for the chains and the four-word groups
+/// of `div` its encoding ran as their effect, with [`MARK`] (chains) and
+/// [`crate::rmir_wide::MARK`] (groups) in `s` when there are any (none
 /// when it ran none: the query is as without this module).
 pub(crate) fn used(s: &mut Script, div: Option<&Chains>) -> Vec<Certificate> {
-    match div.filter(|d| d.used()) {
-        Some(d) => {
-            s.comment(MARK);
-            d.lemmas()
-        }
-        None => Vec::new(),
+    let Some(d) = div.filter(|d| d.used() || d.wide_used()) else {
+        return Vec::new();
+    };
+    if d.used() {
+        s.comment(MARK);
     }
+    if d.wide_used() {
+        s.comment(crate::rmir_wide::MARK);
+    }
+    d.lemmas()
 }
 
 /// [`crate::rmir::encode`], each chain of `div` run as its effect.
@@ -550,25 +608,47 @@ impl<'d> Block<'d> {
         let Some(d) = self.div else {
             return Ok(());
         };
-        if self.effect.is_none()
-            && let Some(k) = d.at(&self.code, j)
-        {
+        if self.effect.is_none() {
             let flags = &e.known.flags;
             let words = Words { proc, env, flags };
-            self.effect = Some(d.start(k, e.s, &words, slots, (j, i))?);
+            // a group walk's inverse after the walk is its undoing, first
+            let undo = (d.wide.as_ref())
+                .and_then(|w| Some((w, w.undo_at(&self.code, j)?)))
+                .and_then(|(w, k)| Some((w, k, e.known.walks.get(&k)?)));
+            if let Some(k) = d.at(&self.code, j) {
+                self.effect = Some(d.start(k, e.s, &words, slots, (j, i))?);
+            } else if let Some((w, k, ends)) = undo {
+                self.effect = Some(w.undo(k, e.s, &words, slots, (j, ends))?);
+            } else if let Some(w) = &d.wide
+                && let Some(k) = w.at(&self.code, j)
+            {
+                let (x, start) = w.start(k, e.s, &words, slots, j)?;
+                self.effect = Some(x);
+                e.known.walks.insert(k, (start.clone(), start));
+            }
         }
         e.known.wrap = self.effect.as_ref().and_then(|x| x.wrap(j));
         self.wrapped = e.known.wrap.is_some();
         Ok(())
     }
 
-    /// After instruction `j`: whether it defined its word wrapped (an
-    /// update that folds back defines none), and the chain's end.
-    pub(crate) fn after(&mut self, e: &mut Enc, j: usize) {
+    /// After instruction `j`, with the live words `env` and each store
+    /// variable's value `slots`: whether it defined its word wrapped (an
+    /// update that folds back defines none), and the chain's end (a group
+    /// walk's: the words it ends with, for its undoing).
+    pub(crate) fn after(
+        &mut self,
+        e: &mut Enc,
+        j: usize,
+        (env, slots): (&HashMap<Value, String>, &[Value]),
+    ) {
         let made = self.wrapped && e.known.wrap.take().is_none();
         if let (Some(d), Some(x)) = (self.div, &mut self.effect)
             && x.ran(d, j, made)
         {
+            if let (By::Group, Some(w)) = (x.by, &d.wide) {
+                w.ended(x.k, &mut e.known.walks, (env, slots));
+            }
             self.effect = None;
         }
     }

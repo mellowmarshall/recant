@@ -47,6 +47,8 @@ pub(crate) struct St<'a> {
     pub(crate) sites: HashMap<String, crate::lift_call::Site>,
     /// Each call site matched: its callee and its value's ancilla.
     pub(crate) calls: Vec<(String, String, crate::lift_call::Site)>,
+    /// The planned four-word groups and their walks ([`crate::lift_struct_wide`]).
+    pub(crate) wide: crate::lift_struct_wide::Wide,
 }
 
 /// Upper bound on AST nodes in any single cached [`Loc::Pure`] expression so
@@ -449,6 +451,7 @@ start:
             seen: Vec::new(),
             sites: HashMap::new(),
             calls: Vec::new(),
+            wide: crate::lift_struct_wide::Wide::new(Vec::new()),
         };
         let mut p = Path {
             env: HashMap::from([("a".into(), Loc::Var("x0".into()))]),

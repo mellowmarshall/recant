@@ -439,8 +439,8 @@ impl<'p> Body<'p> {
                 chains.before(e, (&self.p.name, &env, &slots), (j, i))?;
                 let before = snap(&env, &side, &slots);
                 self.instr(e, &guard, (&mut env, &mut side), (i, before))?;
-                chains.after(e, j);
                 advance(&mut slots, i);
+                chains.after(e, j, (&env, &slots));
             }
             let vals = block.tail.values();
             let words = vals

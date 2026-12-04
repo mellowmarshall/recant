@@ -156,7 +156,13 @@ pub fn lift_with(
     let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
     // two-word `i64` and four-word `i128` group lemmas
     let cert = crate::lift_two64::attach(f, cert).map_err(refused)?;
-    crate::lift_wide128::attach(&f.wide, cert).map_err(refused)
+    let mut cert = crate::lift_wide128::attach(&f.wide, cert).map_err(refused)?;
+    // a group run as its effect carries the check's lemmas, these among them
+    if div.is_some_and(|d| d.wide_used()) {
+        let mut seen = std::collections::HashSet::new();
+        cert.lemmas.retain(|c| seen.insert(c.query.clone()));
+    }
+    Ok(cert)
 }
 
 fn lift_words(
@@ -191,7 +197,11 @@ fn lift_words(
     if !f.callees.is_empty() && calls.is_none() {
         return Err(refused("a call with no structurally checked site".into()));
     }
-    let llvm = llvm_walk::encode_poison(&mut s, f, "p").map_err(|e| match e {
+    // with a four-word group run as its effect, the reading defines its
+    // outputs as their functions (`crate::rmir_wide`)
+    let summed = div.and_then(|d| d.wide()).map(|w| w.reading(f));
+    let reading = summed.as_ref().unwrap_or(f);
+    let llvm = llvm_walk::encode_poison(&mut s, reading, "p").map_err(|e| match e {
         LlvmError::Loop(m) => LiftError::Loop(m),
         LlvmError::Unreachable(m) | LlvmError::Refused(m) => LiftError::Refused(m),
     })?;

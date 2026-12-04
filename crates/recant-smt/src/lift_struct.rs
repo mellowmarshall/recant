@@ -84,6 +84,12 @@ pub struct Found {
     /// Each call site matched: its callee, its value's ancilla and what
     /// it was checked against ([`crate::lift_call`], #1026).
     pub(crate) calls: Vec<(String, String, crate::lift_call::Site)>,
+    /// The planned four-word groups ([`crate::rmir_wide_plan`]) and each
+    /// walk of one ([`crate::lift_struct_wide`], #1227).
+    pub(crate) wide: (
+        Vec<Option<crate::rmir_wide_plan::Part>>,
+        Vec<crate::lift_struct_wide::Site>,
+    ),
 }
 
 /// Check the lifted `l` against `f` (the reading of the same function):
@@ -168,6 +174,7 @@ fn check_unrolled_in(f: &Func, l: &Lifted, table: &[Func]) -> Result<Found, Stri
         seen: Vec::new(),
         sites,
         calls: Vec::new(),
+        wide: crate::lift_struct_wide::Wide::new(crate::rmir_wide_plan::parts(f)),
     };
     let inputs = || f.params.iter().zip(&vars);
     let mut p = Path {
@@ -276,6 +283,7 @@ fn check_unrolled_in(f: &Func, l: &Lifted, table: &[Func]) -> Result<Found, Stri
         has_short_div: st.chains.iter().any(|c| c.bits < c.width),
         chains: st.chains,
         calls: st.calls,
+        wide: (st.wide.parts, st.wide.sites),
     })
 }
 

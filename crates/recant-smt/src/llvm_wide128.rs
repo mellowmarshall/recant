@@ -251,6 +251,16 @@ fn lines(g: &Group, align: u64, target: Target) -> Vec<String> {
     out
 }
 
+/// The values group `g`'s 32-bit lines define (a load's or store's
+/// pointers and words included), in line order.
+pub(crate) fn names(g: &Group) -> Vec<String> {
+    lines(g, 4, Target::Riscv32)
+        .iter()
+        .filter_map(|l| l.trim_start().strip_prefix('%')?.split_once(" = "))
+        .map(|(n, _)| n.to_string())
+        .collect()
+}
+
 /// Lines with their (1-based) line numbers.
 type Numbered = Vec<(usize, String)>;
 

@@ -259,7 +259,7 @@ fn note(a: &Arg, defs: &BTreeMap<String, u32>, out: &mut BTreeSet<String>) {
 }
 
 /// The operands of an instruction.
-fn args(k: &Kind) -> Vec<&Arg> {
+pub(crate) fn args(k: &Kind) -> Vec<&Arg> {
     match k {
         Kind::Bin { a, b, .. } | Kind::Icmp { a, b, .. } => vec![a, b],
         Kind::Select(c, a, b) => vec![c, a, b],

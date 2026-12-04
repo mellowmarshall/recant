@@ -5,7 +5,13 @@
 //! mutant; the checker keeps a group of each new kind (`sdiv`, `sub` from
 //! a constant, `icmp slt`, `icmp sge`); both readers refuse every near
 //! miss by name; `lift-struct`, `backend-sim` and `backend-back-sim` are
-//! deterministic, with zero backend fallbacks.
+//! deterministic, with zero backend fallbacks. The whole-run `lift` and
+//! `lift-sim` run its four-word groups as their effect (#1227,
+//! `recant_smt::rmir_wide`): 15 walks of 15 groups, 44 outputs, each walk
+//! run as its effect (and undone, in `lift`), each certificate built
+//! twice to the same text; no group of a semantic IR mutant, or of a lift
+//! with a walk's statement changed, runs as its effect (the structural
+//! check refuses them).
 //!
 //! Tier 3, live Z3 5.3.3 (`Cache::standard()`): `lift-struct` (every rule
 //! lemma and every `lift-wide128` lemma it rests on, the `sdiv` group's
@@ -16,14 +22,12 @@
 //! against `bvsdiv` proves at 3 bits a word; each semantic mutant is
 //! refused by `lift-struct` against the real lifted program; each new
 //! group with a field changed is refuted (an `sdiv` group in the plan
-//! lemma that reads the broken line).
-//!
-//! **Not decided, so not proved:** the whole-run `lift` (943 KB, 17
-//! lemmas) is `unknown` at the attempt limit after about 150 s and at the
-//! long limit (`LONG_RLIMIT`) after about 2,040 s; `lift-sim` (1.9 MB, 21
-//! claims) leaves its claim 5 `unknown` at the attempt limit, whole
-//! (about 150 s) and split one check per claim (`cert_split`, about
-//! 210 s), and split at the long limit (about 2,970 s of solver time).
+//! lemma that reads the broken line). The whole-run `lift` and `lift-sim`
+//! prove at the attempt limit, each with the structural check's lemmas.
+//! With the real lift's groups, a program with a walk's statement changed
+//! (its code no longer the generator's, so it runs as its own code) and
+//! one with the result's copy outside every group changed are refuted, and the
+//! `lift` with one of its lemmas replaced by a refuted one is not proved.
 //! `lift-mem` has no memory to cover (a pure scalar function).
 
 #[path = "../../../recant-lift/tests/support/q16_div_ir.rs"]
@@ -34,10 +38,13 @@ use crate::support::z3;
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::cert_cache::Cache;
+use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::llvm_wide128::{Group, Op};
+use recant_smt::rmir_div::Chains;
 use recant_smt::sim_backend::{self, Fallbacks};
-use recant_smt::{lift_struct, lift_wide128, lift_wide128_div_plan, solver};
+use recant_smt::{lift_struct, lift_wide128, lift_wide128_div_plan, sim_lift, solver};
+use recant_syntax::ast::{ExprKind, Stmt, StmtKind};
 
 fn ir() -> &'static str {
     key_gen_ir::ir(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"))
@@ -73,8 +80,9 @@ fn same_cert(a: &Certificate, b: &Certificate) {
     }
 }
 
-/// `lift-struct`, `backend-sim` and `backend-back-sim` of `q16::div`,
-/// each built twice to the same text, with zero backend fallbacks.
+/// `lift-struct`, `backend-sim`, `backend-back-sim`, the whole-run `lift`
+/// and `lift-sim` of `q16::div`, each built twice to the same text, with
+/// zero backend fallbacks.
 fn certificates(f: &Func, l: &Lifted) -> Vec<(&'static str, Certificate)> {
     let checked = l.checked().expect("checked R-MIR");
     let pisa = recant_backend::compile(&checked).expect("compiles to PISA-T");
@@ -88,16 +96,24 @@ fn certificates(f: &Func, l: &Lifted) -> Vec<(&'static str, Certificate)> {
     let build = |k: &str| match k {
         "lift-struct" => lift_struct::certificate(f, l, "q16::div").expect(k),
         "backend-sim" => sim_backend::backend(&checked, &pisa, "q16::div").expect(k),
-        _ => sim_backend::backend_back(&checked, &pisa, "q16::div").expect(k),
+        "backend-back-sim" => sim_backend::backend_back(&checked, &pisa, "q16::div").expect(k),
+        "lift" => cert_lift::lift(f, &checked, &Io::of(l), "q16::div").expect(k),
+        _ => sim_lift::lift(f, l, "q16::div").expect(k),
     };
-    ["lift-struct", "backend-sim", "backend-back-sim"]
-        .into_iter()
-        .map(|k| {
-            let c = build(k);
-            same_cert(&c, &build(k));
-            (k, c)
-        })
-        .collect()
+    [
+        "lift-struct",
+        "backend-sim",
+        "backend-back-sim",
+        "lift",
+        "lift-sim",
+    ]
+    .into_iter()
+    .map(|k| {
+        let c = build(k);
+        same_cert(&c, &build(k));
+        (k, c)
+    })
+    .collect()
 }
 
 #[test]
@@ -158,7 +174,11 @@ fn q16_div_readers_agree_refuse_near_misses_and_build_certificates() {
     );
     for m in q16_div_ir::mutants(ir) {
         let _ = lowered(&m.ir, &m.sym);
+        let f_bad = llvm_ir::read(&m.ir, &m.sym).unwrap_or_else(|e| panic!("{}: {e}", m.what));
+        no_summary(&f_bad, &l, m.what);
     }
+    groups_run_as_their_effect(&f, &l);
+    no_summary(&f, &shifted(&l, "_q_i_i_e6"), "a walk's statement changed");
     for m in q16_div_ir::near_misses(ir) {
         let (lifter, checker) = match m.lowered {
             false => (
@@ -182,6 +202,89 @@ fn q16_div_readers_agree_refuse_near_misses_and_build_certificates() {
             m.what
         );
     }
+}
+
+/// The groups of `q16::div` are kept, and each walk runs as its effect in
+/// `lift` (and is undone there) and in `lift-sim`.
+fn groups_run_as_their_effect(f: &Func, l: &Lifted) {
+    let checked = l.checked().expect("checked R-MIR");
+    let d = Chains::of(f, l).expect("the groups");
+    let w = d.wide().expect("four-word groups");
+    assert_eq!(
+        (d.len(), w.len(), w.outputs()),
+        (0, 15, 44),
+        "walks, outputs"
+    );
+    let lift = cert_lift::lift_with(f, &checked, &Io::of(l), "q16::div", Some(&d)).expect("lift");
+    assert_eq!(
+        (w.runs(), w.undone()),
+        (15, 15),
+        "lift: walks run and undone"
+    );
+    assert!(
+        lift.query.contains(recant_smt::rmir_wide::MARK),
+        "lift marked"
+    );
+    let d = Chains::of(f, l).expect("the groups");
+    let sim = sim_lift::lift_with(f, l, "q16::div", Some(&d)).expect("lift-sim");
+    let w = d.wide().expect("four-word groups");
+    assert_eq!((w.runs(), w.undone()), (15, 0), "lift-sim: walks run");
+    assert!(
+        sim.query.contains(recant_smt::rmir_wide::MARK),
+        "lift-sim marked"
+    );
+    same_cert(
+        &lift,
+        &cert_lift::lift(f, &checked, &Io::of(l), "q16::div").expect("again"),
+    );
+    same_cert(&sim, &sim_lift::lift(f, l, "q16::div").expect("again"));
+    for c in [&lift, &sim] {
+        let names: Vec<&str> = c.lemmas.iter().map(|m| m.name.as_str()).collect();
+        assert!(
+            names.contains(&"lift-wide128 sdiv"),
+            "{}: the check's lemmas",
+            c.name
+        );
+        let mut queries: Vec<&str> = c.lemmas.iter().map(|m| m.query.as_str()).collect();
+        queries.sort_unstable();
+        queries.dedup();
+        assert_eq!(queries.len(), c.lemmas.len(), "{}: each lemma once", c.name);
+    }
+}
+
+/// No group of a lift of `f` that the structural check refuses runs as
+/// its effect: `l` has no chain and no group.
+fn no_summary(f: &Func, l: &Lifted, what: &str) {
+    assert!(Chains::of(f, l).is_none(), "{what}: a summary");
+}
+
+/// `l` with the shift of the first statement that updates a variable
+/// named `..{var}` one more, its module lowered again.
+fn shifted(l: &Lifted, var: &str) -> Lifted {
+    changed(l, var, &|k| match k {
+        ExprKind::Shift(_, _, n) => *n += 1,
+        k => panic!("not a shift: {k:?}"),
+    })
+}
+
+/// `l` with the first statement that updates a variable named `..{var}`
+/// changed by `edit`, its module lowered again.
+fn changed(l: &Lifted, var: &str, edit: &dyn Fn(&mut ExprKind)) -> Lifted {
+    fn first(body: &mut [Stmt], var: &str, edit: &dyn Fn(&mut ExprKind)) -> bool {
+        body.iter_mut().any(|s| match &mut s.kind {
+            StmtKind::Update { x, e, .. } if x.text.ends_with(var) => {
+                edit(&mut e.kind);
+                true
+            }
+            StmtKind::If { t, f, .. } => first(t, var, edit) || first(f, var, edit),
+            _ => false,
+        })
+    }
+    let mut m = l.clone();
+    let main = m.program.procs.last_mut().expect("main");
+    assert!(first(&mut main.body, var, edit), "a statement of `{var}`");
+    m.module = recant_mir::lower::lower(&m.program).expect("lowers");
+    m
 }
 
 fn prove(c: &Certificate) -> cert::Verdict {
@@ -217,7 +320,7 @@ fn q16_div_certificates_prove_with_z3() {
     );
     assert_eq!(v.outcome, Outcome::Proved, "pin");
     println!(
-        "q16::div: 6 certificates and the pin proved in {:.2} s",
+        "q16::div: 10 certificates and the pin proved in {:.2} s",
         start.elapsed().as_secs_f64()
     );
 }
@@ -297,4 +400,66 @@ fn q16_div_mutants_and_bad_groups_refute_with_z3() {
         };
         assert!(refuted, "{what}: {:?}", v.outcome);
     }
+}
+
+/// With the real lift's groups (`Chains::of` of the real lift), a program
+/// whose walk has a statement changed runs that walk as its own code (its
+/// code is not the generator's) and is refuted, and so is a program with
+/// the result's copy outside every group changed; the real `lift` with its
+/// `sub_from` group lemma replaced by a refuted one is not proved.
+#[test]
+#[ignore = "needs Z3 (scripts/smt/setup.sh): q16::div summaries never prove a broken lift"]
+fn q16_div_summaries_refute_broken_walks_and_lemmas_with_z3() {
+    let ir = ir();
+    let (f, l) = both(ir, &q16_div_ir::div(ir));
+    let refuted = |what: &str, v: &cert::Verdict| {
+        println!(
+            "{what}: {:?} in {:.3} s, rlimit {}",
+            v.outcome, v.secs, v.rlimit
+        );
+        assert!(
+            matches!(v.outcome, Outcome::Refuted(_)),
+            "{what}: {:?}",
+            v.outcome
+        );
+    };
+    let broken = [
+        ("a walk's shift one more", shifted(&l, "_q_i_i_e6")),
+        (
+            "the result's copy 0",
+            changed(&l, "out2", &|k| *k = ExprKind::Lit(0)),
+        ),
+    ];
+    for (what, bad) in broken {
+        let checked = bad.checked().expect("checked R-MIR");
+        let d = Chains::of(&f, &l).expect("the real lift's groups");
+        let lift = cert_lift::lift_with(&f, &checked, &Io::of(&bad), what, Some(&d)).expect("lift");
+        refuted(&format!("{what}: lift"), &prove(&lift));
+        let d = Chains::of(&f, &l).expect("the real lift's groups");
+        let sim = sim_lift::lift_with(&f, &bad, what, Some(&d)).expect("lift-sim");
+        refuted(&format!("{what}: lift-sim"), &prove(&sim));
+    }
+    let checked = l.checked().expect("checked R-MIR");
+    let mut lift = cert_lift::lift(&f, &checked, &Io::of(&l), "q16::div").expect("lift");
+    let (_, good) = bad(&f, "sub_from", |g| matches!(g.op, Op::SubFrom(_)), |_| {});
+    let (what, wrong) = bad(
+        &f,
+        "sub_from: word 1 drops its borrow",
+        |g| matches!(g.op, Op::SubFrom(_)),
+        |g| g.words[1].off = 0,
+    );
+    let good = lift_wide128::lemma(&good).expect("the group lemma");
+    let at = lift
+        .lemmas
+        .iter()
+        .position(|m| m.query == good.query)
+        .expect("attached");
+    lift.lemmas[at] = lift_wide128::lemma(&wrong).expect("the broken lemma");
+    let v = prove(&lift);
+    println!("lift with `{what}`: {:?} in {:.3} s", v.outcome, v.secs);
+    assert!(
+        matches!(&v.outcome, Outcome::Unknown(m) if m.contains("Refuted")),
+        "{what}: {:?}",
+        v.outcome
+    );
 }

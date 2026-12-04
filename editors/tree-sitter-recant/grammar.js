@@ -27,6 +27,7 @@ module.exports = grammar({
   ],
 
   conflicts: $ => [
+    [$._qualified_identifier, $.place],
     [$.memory_xor, $._primary],
     [$.array_xor, $._primary],
     [$.borrow_qualifier],
@@ -385,7 +386,7 @@ module.exports = grammar({
       ')',
     ),
 
-    borrow_argument: $ => seq($.borrow_qualifier, $.place),
+    borrow_argument: $ => seq($.borrow_qualifier, choice($.array_element, $.place)),
 
     loop_statement: $ => seq(
       'from',

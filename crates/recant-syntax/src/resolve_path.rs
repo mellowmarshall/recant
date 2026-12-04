@@ -47,6 +47,9 @@ impl Locals {
     }
 
     pub(crate) fn resolve_field_path(&mut self, path: &[Name], payload: bool) -> PathTarget {
+        let mut resolved = path.to_vec();
+        self.record_path(&mut resolved);
+        let path = resolved.as_slice();
         let full = path_span(path);
         let key = path_text(path);
         let invalid = Name {

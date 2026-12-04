@@ -149,10 +149,9 @@ pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
     let Some(callee) = crate::const_generics::callee(tokens, open) else {
         return Json::Null;
     };
-    let mut first = callee;
-    while first >= 2 && matches!(tokens[first - 1].text.as_str(), "::" | ".") {
-        first -= 2;
-    }
+    let Some(first) = crate::record_array_symbols::call_start(tokens, callee) else {
+        return Json::Null;
+    };
     if first == 0
         || !matches!(
             tokens[first - 1].text.as_str(),

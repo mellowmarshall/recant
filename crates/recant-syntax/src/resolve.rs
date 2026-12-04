@@ -12,6 +12,7 @@ use crate::types::{ExprType, ScalarType};
 
 impl Locals {
     pub(crate) fn struct_type_of(&self, name: &str) -> Option<&str> {
+        let name = self.record_slot(name).unwrap_or(name);
         self.struct_params
             .get(name)
             .map(String::as_str)
@@ -41,7 +42,13 @@ impl Locals {
                 Some(*ty),
             );
         }
-        if let Some(o) = self.open.iter().rev().find(|o| o.source == x.text) {
+        if let Some(o) = self
+            .open
+            .iter()
+            .rev()
+            .find(|o| o.source == x.text)
+            .filter(|o| o.record.is_none())
+        {
             let name = Name {
                 text: o.slot.clone(),
                 span: x.span,
@@ -312,6 +319,7 @@ impl Locals {
 
     /// A variable, array, struct, or nested field passed as a call argument.
     pub(crate) fn arg_place(&mut self, mut path: Vec<Name>) -> Arg {
+        self.record_path(&mut path);
         if path.len() > 1 {
             let source = path_text(&path);
             return match self.resolve_path(&path) {
@@ -323,6 +331,7 @@ impl Locals {
                     source,
                     kind,
                     secret: Vec::new(),
+                    indexed: None,
                 },
                 PathTarget::Invalid(name) => Arg {
                     borrow: crate::borrow::Borrow::Bare,
@@ -330,6 +339,7 @@ impl Locals {
                     source,
                     kind: VarKind::Invalid,
                     secret: Vec::new(),
+                    indexed: None,
                 },
             };
         }
@@ -359,6 +369,7 @@ impl Locals {
                     ty: o.ty,
                 },
                 secret: Vec::new(),
+                indexed: None,
             };
         }
         let kind = if let Some(&ty) = self.scalar_params.get(&base.text) {
@@ -416,6 +427,7 @@ impl Locals {
             source,
             kind,
             secret: Vec::new(),
+            indexed: None,
         }
     }
 

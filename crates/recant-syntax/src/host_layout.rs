@@ -339,6 +339,9 @@ fn borrowed_records(
             }
         })
         .collect();
+    for proc in procs {
+        crate::local_records::collect_types(proc, tokens, &mut todo);
+    }
     let mut found = HashSet::new();
     while let Some(name) = todo.pop() {
         if let Some(def) = layout.types.get(&name)

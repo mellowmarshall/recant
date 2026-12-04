@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 
 /// A local in scope.
 pub(crate) struct Open {
+    pub(crate) record: Option<String>,
     /// Its name in the source.
     pub(crate) source: String,
     /// Its slot.
@@ -45,11 +46,11 @@ pub(crate) struct Locals {
     /// Struct parameters whose type was undefined (suppresses cascades).
     pub(crate) bad_struct_params: HashSet<String>,
     /// Store names already taken (declared names, lowered fields, slots).
-    taken: HashSet<String>,
+    pub(crate) taken: HashSet<String>,
     /// Private slots owned by imported procedures (invisible to the root file).
     foreign_slots: HashSet<String>,
     /// The slots, in source order.
-    slots: Vec<Name>,
+    pub(crate) slots: Vec<Name>,
     /// The locals in scope, innermost last.
     pub(crate) open: Vec<Open>,
     pub(crate) arm_bindings: Vec<(String, Arg, ScalarType)>,
@@ -276,6 +277,7 @@ impl Locals {
             self.fresh_temp(&x.text, x.span)
         };
         self.open.push(Open {
+            record: None,
             source: x.text.clone(),
             slot: name.text.clone(),
             index,

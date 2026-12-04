@@ -151,23 +151,36 @@ fn calls(
         let ids = kids(target, Identifier);
         let (method, receiver) = ids.split_last().expect("method target");
         let method_name = reader.name(method)?;
-        let path = receiver
-            .iter()
-            .map(|id| reader.name(id))
-            .collect::<Result<Vec<_>, _>>()?;
+        let indexed = kids(target, Place).first().copied();
+        let (path, fields) = if let Some(place) = indexed {
+            (
+                reader.place(place)?,
+                receiver
+                    .iter()
+                    .map(|id| reader.name(id))
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        } else {
+            (
+                receiver
+                    .iter()
+                    .map(|id| reader.name(id))
+                    .collect::<Result<Vec<_>, _>>()?,
+                Vec::new(),
+            )
+        };
         let mut ty = scope.get(&path[0].text).cloned();
         for field in &path[1..] {
+            ty = field_type(layout, ty.as_deref(), &field.text);
+        }
+        if indexed.is_some() {
             ty = ty
-                .as_ref()
-                .and_then(|ty| layout.types.get(ty))
-                .and_then(|d| d.fields.iter().find(|f| f.name == field.text))
-                .and_then(|f| {
-                    if let FieldKind::Struct { type_name } = &f.kind {
-                        Some(type_name.clone())
-                    } else {
-                        None
-                    }
-                });
+                .as_deref()
+                .and_then(crate::record_arrays::parts)
+                .map(|(record, _)| record.to_owned());
+            for field in &fields {
+                ty = field_type(layout, ty.as_deref(), &field.text);
+            }
         }
         let Some(ty) = ty.filter(|ty| layout.types.contains_key(ty) && !ty.starts_with('[')) else {
             return Err(Diagnostic::new(
@@ -196,19 +209,27 @@ fn calls(
                 format!("associated function `{display}` has no self receiver; use `::`"),
             ));
         };
-        let first = receiver.first().expect("receiver");
-        let last = receiver.last().expect("receiver");
-        let span = path[0].span.to(path.last().expect("receiver").span);
-        let place = Cst {
-            rule: Place,
-            start: first.start,
-            end: last.end,
-            kids: receiver.iter().map(|n| (*n).clone()).collect(),
+        let mut place = if let Some(indexed) = indexed {
+            let mut element = target.clone();
+            element.rule = ArrayElement;
+            element.kids.pop();
+            element.kids.pop();
+            element.end = element.kids.last().map_or(indexed.end, |k| k.end);
+            element
+        } else {
+            Cst {
+                rule: Place,
+                start: receiver[0].start,
+                end: receiver.last().expect("receiver").end,
+                kids: receiver.iter().map(|n| (*n).clone()).collect(),
+            }
         };
+        let span = reader.span(&place);
+        place.end = place.kids.last().map_or(place.end, |k| k.end);
         let mut arg = Cst {
             rule: Argument,
-            start: first.start,
-            end: last.end,
+            start: place.start,
+            end: place.end,
             kids: vec![place],
         };
         if *borrow != Borrow::Bare {
@@ -233,13 +254,51 @@ fn calls(
         return Ok(());
     }
     let mut scope = scope.clone();
+    bind_local(node, tokens, &mut scope)?;
+    for child in &mut node.kids {
+        calls(child, tokens, layout, methods, &scope)?;
+        if child.rule == Statement
+            && let Some(binding) = child.kids.first().filter(|n| n.rule == LetStatement)
+        {
+            bind_local(binding, tokens, &mut scope)?;
+        }
+        if node.rule == WithStatement && child.rule == Statements {
+            for statement in kids(child, Statement) {
+                if let Some(binding) = statement.kids.first().filter(|n| n.rule == LetStatement) {
+                    bind_local(binding, tokens, &mut scope)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn bind_local(
+    node: &Cst,
+    tokens: &[Token],
+    scope: &mut HashMap<String, String>,
+) -> Result<(), Diagnostic> {
     if matches!(node.rule, LocalStatement | ForStatement | LetStatement)
         && let Some(id) = kids(node, Identifier).first()
     {
-        scope.remove(&Reader::new(tokens).name(id)?.text);
-    }
-    for child in &mut node.kids {
-        calls(child, tokens, layout, methods, &scope)?;
+        let reader = Reader::new(tokens);
+        let name = reader.name(id)?.text;
+        scope.remove(&name);
+        if let Some(ty) = kids(node, ModernNamedType).first() {
+            scope.insert(name, reader.name(kids(ty, Identifier)[0])?.text);
+        }
     }
     Ok(())
+}
+
+fn field_type(layout: &StructLayout, ty: Option<&str>, field: &str) -> Option<String> {
+    ty.and_then(|ty| layout.types.get(ty))
+        .and_then(|d| d.fields.iter().find(|f| f.name == field))
+        .and_then(|f| {
+            if let FieldKind::Struct { type_name } = &f.kind {
+                Some(type_name.clone())
+            } else {
+                None
+            }
+        })
 }

@@ -1,0 +1,106 @@
+==================
+Scoped records and indexed calls
+==================
+edition "2027"
+fn main() {
+  local secret tmp: Point { tmp.x += 1; tmp.x -= 1 } delocal tmp
+  with { let tmp: Point } do { cant tmp.sum(&out) }
+  cant pts[i].sum::<N * 2>(&mut out)
+  recant mesh.pts[i].origin.sum(&out)
+  cant Point::step(&mut pts[i], &mesh.pts[i])
+}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (modern_local
+        (secret_qualifier)
+        (identifier)
+        (identifier)
+        (block
+          (update_statement
+            (place
+              (identifier)
+              (identifier))
+            (number))
+          (update_statement
+            (place
+              (identifier)
+              (identifier))
+            (number)))
+        (identifier))
+      (modern_with
+        (block
+          (let_statement
+            (identifier)
+            (identifier)))
+        (block
+          (cant_statement
+            (method_target
+              (identifier)
+              (identifier))
+            (argument_list
+              (borrow_argument
+                (borrow_qualifier)
+                (place
+                  (identifier)))))))
+      (cant_statement
+        (method_target
+          (place
+            (identifier))
+          (place
+            (identifier))
+          (identifier))
+        (const_arguments
+          (const_word
+            (const_binary_expression
+              (const_word
+                (identifier))
+              (const_word
+                (number)))))
+        (argument_list
+          (borrow_argument
+            (borrow_qualifier
+              (mutable_qualifier))
+            (place
+              (identifier)))))
+      (recant_statement
+        (method_target
+          (place
+            (identifier)
+            (identifier))
+          (place
+            (identifier))
+          (identifier)
+          (identifier))
+        (argument_list
+          (borrow_argument
+            (borrow_qualifier)
+            (place
+              (identifier)))))
+      (cant_statement
+        (qualified_name
+          (identifier)
+          (identifier))
+        (argument_list
+          (borrow_argument
+            (borrow_qualifier
+              (mutable_qualifier))
+            (array_element
+              (place
+                (identifier))
+              (place
+                (identifier))))
+          (borrow_argument
+            (borrow_qualifier)
+            (array_element
+              (place
+                (identifier)
+                (identifier))
+              (place
+                (identifier)))))))))

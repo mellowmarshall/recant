@@ -71,8 +71,9 @@ pub(crate) fn index(src: &str, tokens: &[Token]) -> Cst {
         }
         if token.matches_terminal(KW_FN) || token.matches_terminal(HASH) {
             let proc = engine::run(&stream, Rule::ModernProcedure, at)
-                .or_else(|_| engine::run(&stream, Rule::ModernProcedureHead, at));
-            if let Ok(proc) = proc {
+                .ok()
+                .or_else(|| partial_proc(&stream, tokens, at, tokens.len()));
+            if let Some(proc) = proc {
                 at = proc.end;
                 kids.push(proc);
                 continue;
@@ -157,19 +158,9 @@ fn partial_impl(stream: &Tokens<'_>, tokens: &[Token], at: usize) -> Option<Cst>
                 kids.push(proc);
                 continue;
             }
-            if let Ok(head) = engine::run(stream, Rule::ModernProcedureHead, cursor) {
-                let proc_end = if tokens.get(head.end).is_some_and(|t| t.text == "{") {
-                    block_end(tokens, head.end).min(end)
-                } else {
-                    head.end
-                };
-                cursor = proc_end;
-                kids.push(Cst {
-                    rule: Rule::ModernProcedure,
-                    start: head.start,
-                    end: proc_end,
-                    kids: vec![head],
-                });
+            if let Some(proc) = partial_proc(stream, tokens, cursor, end) {
+                cursor = proc.end;
+                kids.push(proc);
                 continue;
             }
         }
@@ -181,4 +172,123 @@ fn partial_impl(stream: &Tokens<'_>, tokens: &[Token], at: usize) -> Option<Cst>
         end,
         kids,
     })
+}
+
+fn partial_proc(stream: &Tokens<'_>, tokens: &[Token], at: usize, limit: usize) -> Option<Cst> {
+    let head = engine::run(stream, Rule::ModernProcedureHead, at).ok()?;
+    let (proc_end, body) = if tokens.get(head.end).is_some_and(|t| t.text == "{") {
+        let end = block_end(tokens, head.end).min(limit);
+        let body = partial_block(stream, tokens, head.end, end);
+        (end, Some(body))
+    } else {
+        (head.end, None)
+    };
+    let mut kids = vec![head];
+    kids.extend(body);
+    Some(Cst {
+        rule: Rule::ModernProcedure,
+        start: at,
+        end: proc_end,
+        kids,
+    })
+}
+
+fn partial_block(stream: &Tokens<'_>, tokens: &[Token], open: usize, end: usize) -> Cst {
+    let mut stmts = Vec::new();
+    let mut cursor = open + 1;
+    while cursor < end {
+        let token = &tokens[cursor];
+        if token.matches_terminal("local") {
+            let mut at = cursor + 1;
+            let mut kids = Vec::new();
+            if tokens.get(at).is_some_and(|t| t.matches_terminal("secret")) {
+                kids.push(Cst {
+                    rule: Rule::SecretQualifier,
+                    start: at,
+                    end: at + 1,
+                    kids: Vec::new(),
+                });
+                at += 1;
+            }
+            if tokens.get(at).is_some_and(|t| t.kind == Kind::Identifier)
+                && tokens.get(at + 1).is_some_and(|t| t.text == ":")
+                && let Ok(ty) = engine::run(stream, Rule::ModernScalarType, at + 2)
+                && tokens.get(ty.end).is_some_and(|t| t.text == "{")
+            {
+                let body_end = block_end(tokens, ty.end).min(end);
+                let inner = partial_block(stream, tokens, ty.end, body_end);
+                kids.push(Cst {
+                    rule: Rule::Identifier,
+                    start: at,
+                    end: at + 1,
+                    kids: Vec::new(),
+                });
+                kids.push(ty);
+                kids.push(inner);
+                let local = Cst {
+                    rule: Rule::LocalStatement,
+                    start: cursor,
+                    end: body_end,
+                    kids,
+                };
+                stmts.push(Cst {
+                    rule: Rule::Statement,
+                    start: cursor,
+                    end: body_end,
+                    kids: vec![local],
+                });
+                cursor = body_end;
+                continue;
+            }
+        }
+        if token.matches_terminal("with") && tokens.get(cursor + 1).is_some_and(|t| t.text == "{") {
+            let setup_end = block_end(tokens, cursor + 1).min(end);
+            let setup = partial_block(stream, tokens, cursor + 1, setup_end);
+            let mut do_at = setup_end;
+            if tokens.get(do_at).is_some_and(|t| t.matches_terminal("do")) {
+                do_at += 1;
+            }
+            let (with_end, kids) = if tokens.get(do_at).is_some_and(|t| t.text == "{") {
+                let with_end = block_end(tokens, do_at).min(end);
+                let body = partial_block(stream, tokens, do_at, with_end);
+                (with_end, vec![setup, body])
+            } else {
+                (setup_end, vec![setup])
+            };
+            let with = Cst {
+                rule: Rule::WithStatement,
+                start: cursor,
+                end: with_end,
+                kids,
+            };
+            stmts.push(Cst {
+                rule: Rule::Statement,
+                start: cursor,
+                end: with_end,
+                kids: vec![with],
+            });
+            cursor = with_end;
+            continue;
+        }
+        if token.matches_terminal("let")
+            && let Ok(stmt) = engine::run(stream, Rule::ModernLet, cursor)
+        {
+            let stmt_end = stmt.end;
+            stmts.push(Cst {
+                rule: Rule::Statement,
+                start: cursor,
+                end: stmt_end,
+                kids: vec![stmt],
+            });
+            cursor = stmt_end;
+            continue;
+        }
+        cursor += 1;
+    }
+    Cst {
+        rule: Rule::Statements,
+        start: open,
+        end,
+        kids: stmts,
+    }
 }

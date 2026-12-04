@@ -258,3 +258,5 @@
 (impl_block type: (identifier) @type)
 (method_target (identifier) @function.method .)
 (impl_block (modern_procedure name: (identifier) @function.method))
+(modern_local type: (identifier) @type)
+(let_statement type: (identifier) @type)

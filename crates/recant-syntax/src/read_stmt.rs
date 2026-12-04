@@ -27,7 +27,7 @@ impl Reader<'_> {
     }
 
     /// A place (`x`, `a`, `s`, or nested field) passed as a `call` or `uncall` argument.
-    fn arg_place(&self, n: &Cst) -> Result<Vec<Arg>, Diagnostic> {
+    pub(crate) fn arg_place(&self, n: &Cst) -> Result<Vec<Arg>, Diagnostic> {
         let [place] = kids(n, Rule::Place)[..] else {
             return Err(self.odd(n));
         };
@@ -55,8 +55,27 @@ impl Reader<'_> {
 
     pub(crate) fn stmts(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
         let mut out = Vec::new();
+        let mut records = Vec::new();
         for s in kids(n, Rule::Statement) {
-            out.extend(self.stmt(s)?);
+            if let Some(binding) = s
+                .kids
+                .first()
+                .filter(|b| b.rule == Rule::LetStatement && kids(b, Rule::Expression).is_empty())
+            {
+                let slots = self.record_binding(binding)?;
+                out.extend(
+                    slots
+                        .iter()
+                        .map(|slot| scoped::zero(slot, self.span(binding))),
+                );
+                records.push(slots);
+            } else {
+                out.extend(self.stmt(s)?);
+            }
+        }
+        for slots in records.into_iter().rev() {
+            out.extend(slots.iter().map(|slot| scoped::zero(slot, self.span(n))));
+            self.locals.borrow_mut().close();
         }
         if n.kids.first().is_some_and(|k| k.rule == Rule::LeftBrace)
             && n.kids.last().is_some_and(|k| k.rule == Rule::RightBrace)
@@ -70,6 +89,9 @@ impl Reader<'_> {
     /// A derived form ([`crate::scoped`]) as its core statements, or
     /// `None` for a core form.
     fn derived(&self, s: &Cst, span: Span) -> Result<Option<Vec<RawStmt>>, Diagnostic> {
+        if s.rule == Rule::LocalStatement && kids(s, Rule::Expression).is_empty() {
+            return self.local_record(s).map(Some);
+        }
         let exprs = kids(s, Rule::Expression);
         let bodies = kids(s, Rule::Statements);
         let names = kids(s, Rule::Identifier);
@@ -439,24 +461,7 @@ impl Reader<'_> {
                 }
             }
             (Rule::CallStatement | Rule::UncallStatement, [], [], [p], []) => {
-                let arg_lists = kids(s, Rule::ArgumentList);
-                let args = match &arg_lists[..] {
-                    [] => Vec::new(),
-                    [al] => kids(al, Rule::Argument)
-                        .into_iter()
-                        .map(|place| self.arg_place(place))
-                        .collect::<Result<Vec<_>, _>>()?
-                        .into_iter()
-                        .flatten()
-                        .collect(),
-                    _ => return Err(self.odd(s)),
-                };
-                RawStmt::Call {
-                    uncall: s.rule == Rule::UncallStatement,
-                    proc: self.name(p)?,
-                    args,
-                    span,
-                }
+                return self.record_call(s, p, span);
             }
             // an omitted loop part is `loop skip`
             (Rule::LoopStatement, [a_cst, c_cst], [b, r @ ..], [], []) if r.len() <= 1 => {

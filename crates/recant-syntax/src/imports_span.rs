@@ -107,8 +107,12 @@ fn reanchor_stmts(body: &mut [RawStmt], span: Span) {
             } => {
                 *sp = span;
                 proc.span = span;
-                for Arg { name, .. } in args {
+                for Arg { name, indexed, .. } in args {
                     name.span = span;
+                    if let Some(indexed) = indexed {
+                        indexed.array.name.span = span;
+                        reanchor_expr(&mut indexed.index, span);
+                    }
                 }
             }
             RawStmt::ArrayAccess {

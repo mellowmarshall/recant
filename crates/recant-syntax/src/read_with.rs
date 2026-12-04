@@ -187,6 +187,10 @@ impl Reader<'_> {
     }
 
     fn let_binding_inner(&self, l: &Cst) -> Result<(Vec<Name>, Vec<RawStmt>), Diagnostic> {
+        if kids(l, Rule::Expression).is_empty() {
+            let slots = self.record_binding(l)?;
+            return Ok((slots, Vec::new()));
+        }
         let ([x], [e_cst]) = (
             &kids(l, Rule::Identifier)[..],
             &kids(l, Rule::Expression)[..],

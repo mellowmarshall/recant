@@ -63,6 +63,7 @@ pub(crate) enum VarKind {
 /// One argument of a `call` or `uncall` statement.
 #[derive(Clone, Debug)]
 pub(crate) struct Arg {
+    pub(crate) indexed: Option<Box<crate::indexed_calls::IndexedBorrow>>,
     /// Resolved store/parameter name, with the argument token's span.
     pub(crate) name: Name,
     /// Source spelling (before slot/field lowering).
@@ -445,6 +446,15 @@ impl<'a> ProcTable<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let callee = &self.procs[callee_idx];
+        crate::indexed_borrows::check(
+            args,
+            callee,
+            &self.procs[caller].params,
+            self.graph.globals(callee_idx, borrow::Borrow::Bare),
+            self.graph.globals(callee_idx, borrow::Borrow::Shared),
+            self.structs,
+            errors,
+        );
         let mut seen = CallBorrows::default();
         for (k, arg) in args.iter().enumerate() {
             if !structs_args::check_arg_kind(&callee.params[k], arg, &callee.name.text, errors) {

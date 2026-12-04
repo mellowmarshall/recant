@@ -180,3 +180,35 @@ fn local_records_nested_wide_and_enum_native_round_trips() {
         );
     }
 }
+
+#[test]
+fn local_records_and_indexed_calls_meet_zero_erasure_budget() {
+    let source = concat!(
+        "edition \"2027\"\n",
+        "struct Point { x: u32, y: u32 }\n",
+        "pts: [Point; 4]\n",
+        "i: u32\n",
+        "sx: u32\n",
+        "sy: u32\n",
+        "out: u32\n",
+        "impl Point {\n",
+        "  #[budget(erased_bits <= 0)]\n",
+        "  fn translate(&mut self, dx: &u32, dy: &u32) { self.x += dx; self.y += dy }\n",
+        "}\n",
+        "#[budget(erased_bits <= 0)]\n",
+        "fn main() {\n",
+        "  local tmp: Point {\n",
+        "    tmp.x += sx\n",
+        "    cant tmp.translate(&sx, &sy)\n",
+        "    out += tmp.x\n",
+        "    recant tmp.translate(&sx, &sy)\n",
+        "    tmp.x -= sx\n",
+        "  } delocal tmp\n",
+        "  cant pts[i].translate(&sx, &sy)\n",
+        "  recant Point::translate(&mut pts[i], &sx, &sy)\n",
+        "}\n",
+    );
+    let file = Temp::with("local-records-zero-erasure.rc", source);
+    let checked = recant(&["check", file.path().to_str().unwrap()]);
+    assert_eq!(checked.code, Exit::Ok, "{checked:?}");
+}

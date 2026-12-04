@@ -405,11 +405,16 @@ impl Index<'_> {
                 continue;
             };
             if let Some(name) = child(form, Rule::Identifier) {
-                self.binding(
-                    form,
-                    name,
-                    with_end.or_else(|| self.span(node).map(|s| s.end)),
-                );
+                let end = with_end.or_else(|| {
+                    self.span(node).map(|s| {
+                        if node.end == self.tokens.len() {
+                            s.end.saturating_add(1)
+                        } else {
+                            s.end
+                        }
+                    })
+                });
+                self.binding(form, name, end);
             }
             if form.rule == Rule::MatchStatement {
                 for arm in form.kids.iter().filter(|arm| arm.rule == Rule::MatchArm) {
@@ -451,7 +456,7 @@ impl Index<'_> {
         let Some(mut symbol) = self.symbol(node, Class::Variable, name) else {
             return;
         };
-        let scope = match node.rule {
+        let mut scope = match node.rule {
             Rule::LetStatement => with_end.map(|end| Span::new(symbol.span.end, end)),
             Rule::LocalStatement => child(node, Rule::Statements)
                 .and_then(|body| self.span(body))
@@ -462,6 +467,11 @@ impl Index<'_> {
             }
             _ => return,
         };
+        if let Some(span) = &mut scope
+            && node.end == self.tokens.len()
+        {
+            span.end = span.end.saturating_add(1);
+        }
         let Some(scope) = scope else { return };
         let header_end = match node.rule {
             Rule::ForStatement => name.end,

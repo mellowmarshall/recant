@@ -122,3 +122,89 @@ fn local_records_and_indexed_method_stdio_features() {
         );
     }
 }
+
+#[test]
+fn local_records_completion_during_incomplete_typing() {
+    for (source, marker) in [
+        (
+            "edition \"2027\"\nstruct Point { x: u32 }\nimpl Point { fn add(&mut self, d: &u32) { self.x += d } }\nfn main() { local tmp: Point { tmp. } delocal tmp }\n",
+            "tmp.",
+        ),
+        (
+            "edition \"2027\"\nstruct Point { x: u32 }\nimpl Point { fn add(&mut self, d: &u32) { self.x += d } }\nfn main() { local tmp: Point { tmp.",
+            "tmp.",
+        ),
+        (
+            "edition \"2027\"\nstruct Point { x: u32 }\nimpl Point { fn add(&mut self, d: &u32) { self.x += d } }\nfn main() { with { let value: Point } do { value. } }\n",
+            "value.",
+        ),
+        (
+            "edition \"2027\"\nstruct Point { x: u32 }\nimpl Point { fn add(&mut self, d: &u32) { self.x += d } }\nfn main() { let value: Point\n value.",
+            "value.",
+        ),
+        (
+            "edition \"2027\"\nstruct Point { x: u32 }\nimpl Point { fn add(&mut self, d: &u32) { self.x += d }\n fn work(&mut self) { local tmp: Point { tmp. } delocal tmp } }\n",
+            "tmp.",
+        ),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_recant-lsp"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut send = |message: String| {
+            write!(input, "Content-Length: {}\r\n\r\n{message}", message.len()).unwrap();
+        };
+        send(
+            json::object([
+                ("jsonrpc", json::string("2.0")),
+                ("id", json::number(1)),
+                ("method", json::string("initialize")),
+                ("params", json::object([])),
+            ])
+            .encode(),
+        );
+        send(format!(
+            r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file:///partial-local.rc","languageId":"recant","version":1,"text":{}}}}}}}"#,
+            string(source)
+        ));
+        let at = source.rfind(marker).unwrap() + marker.len();
+        let prefix = &source[..at];
+        let line = prefix.bytes().filter(|b| *b == b'\n').count();
+        let character = prefix.rsplit('\n').next().unwrap().encode_utf16().count();
+        send(format!(
+            r#"{{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{{"textDocument":{{"uri":"file:///partial-local.rc"}},"position":{{"line":{line},"character":{character}}}}}}}"#
+        ));
+        send(r#"{"jsonrpc":"2.0","id":3,"method":"shutdown"}"#.into());
+        send(r#"{"jsonrpc":"2.0","method":"exit"}"#.into());
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        let messages: Vec<_> = text
+            .split("Content-Length: ")
+            .filter_map(|frame| frame.split_once("\r\n\r\n"))
+            .map(|(_, body)| json::parse(body.as_bytes()).unwrap())
+            .collect();
+        let result = messages
+            .iter()
+            .find(|m| m.get("id").and_then(Json::integer) == Some(2))
+            .unwrap()
+            .get("result")
+            .unwrap();
+        let items = result
+            .get("items")
+            .and_then(Json::array)
+            .or_else(|| result.array())
+            .unwrap();
+        for label in ["x", "add"] {
+            assert!(
+                items
+                    .iter()
+                    .any(|i| i.get("label").and_then(Json::str) == Some(label)),
+                "missing {label} for `{source}`: {text}"
+            );
+        }
+    }
+}

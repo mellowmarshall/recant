@@ -11,6 +11,7 @@ impl Index<'_> {
             return;
         };
         let ty = owner.name.clone();
+        crate::const_generics::index(block, self.tokens, owner.span, &mut self.symbols);
         owner.name = format!("impl {ty}");
         for proc in block.kids.iter().filter(|p| p.rule == Rule::Procedure) {
             let start = self.symbols.len();

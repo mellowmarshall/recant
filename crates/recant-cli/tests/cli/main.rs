@@ -82,4 +82,5 @@ mod with_uncompute;
 mod wide_language;
 
 mod const_exprs;
+mod const_generic_types;
 mod const_generics;

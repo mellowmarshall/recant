@@ -1,0 +1,178 @@
+use crate::const_generic_procs::Scope;
+use crate::const_generic_types::{Expansion, Failure};
+use crate::diag::Code;
+use crate::engine::Cst;
+use crate::grammar::Rule::*;
+use crate::read::kids;
+use crate::read_decl::header_kids;
+
+impl Expansion {
+    pub fn global_scope(&self, unit: usize) -> Result<Scope, Failure> {
+        let mut scope = Scope::new();
+        for d in header_kids(&self.units[unit].tree, Declaration) {
+            self.bind_scope(unit, d, &mut scope)?;
+        }
+        Ok(scope)
+    }
+
+    pub fn bind_scope(&self, unit: usize, node: &Cst, scope: &mut Scope) -> Result<(), Failure> {
+        let ids = kids(node, Identifier);
+        match node.rule {
+            StructDeclaration | EnumDeclaration if ids.len() >= 2 => {
+                scope.insert(
+                    self.name(unit, ids[1])?,
+                    self.alias_type(unit, &self.name(unit, ids[0])?, 0)?,
+                );
+            }
+            ArrayDeclaration => {
+                let element = kids(node, ModernScalarType)
+                    .first()
+                    .and_then(|n| kids(n, ModernNamedType).first().copied())
+                    .and_then(|n| kids(n, Identifier).first().copied());
+                let ty = element
+                    .map(|n| self.name(unit, n))
+                    .transpose()?
+                    .unwrap_or_else(|| "u32".to_owned());
+                let len = self.word(unit, kids(node, ConstWord)[0])?;
+                scope.insert(self.name(unit, ids[0])?, format!("[{ty};{len}]"));
+            }
+            LocalStatement | LetStatement => {
+                if let Some(ty) = kids(node, ModernScalarType)
+                    .first()
+                    .and_then(|n| kids(n, ModernNamedType).first().copied())
+                    .or_else(|| kids(node, ModernNamedType).first().copied())
+                {
+                    scope.insert(
+                        self.name(unit, ids[0])?,
+                        self.alias_type(unit, &self.name(unit, kids(ty, Identifier)[0])?, 0)?,
+                    );
+                }
+            }
+            Declaration | ParameterList | Parameter | ParameterDeclaration => {
+                for k in &node.kids {
+                    self.bind_scope(unit, k, scope)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn alias_type(&self, unit: usize, name: &str, depth: usize) -> Result<String, Failure> {
+        if depth >= 64 {
+            return Err(self.error(
+                unit,
+                &self.units[unit].tree,
+                Code::UnknownStruct,
+                "cyclic type alias",
+            ));
+        }
+        for i in 0..self.units.len() {
+            if !self.units[unit].visible.contains(&i) {
+                continue;
+            }
+            for d in header_kids(&self.units[i].tree, Declaration) {
+                let d = &d.kids[0];
+                if d.rule != TypeAlias || self.name(i, kids(d, Identifier)[0])? != name {
+                    continue;
+                }
+                let ty = kids(d, ModernType)[0];
+                if let Some(array) = kids(ty, ModernArrayType).first() {
+                    let elem = kids(array, ModernScalarType)
+                        .first()
+                        .and_then(|t| kids(t, ModernNamedType).first().copied())
+                        .and_then(|t| kids(t, Identifier).first().copied());
+                    let elem = elem
+                        .map(|id| self.name(i, id))
+                        .transpose()?
+                        .unwrap_or_else(|| "u32".into());
+                    return Ok(format!(
+                        "[{elem};{}]",
+                        self.word(i, kids(array, ConstWord)[0])?
+                    ));
+                }
+                if let Some(named) = kids(ty, ModernNamedType).first() {
+                    return self.alias_type(
+                        i,
+                        &self.name(i, kids(named, Identifier)[0])?,
+                        depth + 1,
+                    );
+                }
+            }
+        }
+        Ok(name.to_owned())
+    }
+
+    pub fn resolve_associated(&self, unit: usize, name: &str) -> Result<String, Failure> {
+        if let Some((ty, method)) = name.rsplit_once("::") {
+            Ok(format!("{}::{method}", self.alias_type(unit, ty, 0)?))
+        } else {
+            Ok(name.to_owned())
+        }
+    }
+
+    pub fn place_type(&self, unit: usize, place: &Cst, scope: &Scope) -> Result<String, Failure> {
+        let ids = kids(place, Identifier);
+        let head = self.name(unit, ids[0])?;
+        let mut ty = scope.get(&head).cloned().unwrap_or_default();
+        for id in &ids[1..] {
+            ty = self
+                .field_type(&ty, &self.name(unit, id)?)?
+                .unwrap_or_default();
+        }
+        Ok(ty)
+    }
+
+    pub fn receiver_type(
+        &self,
+        unit: usize,
+        target: &Cst,
+        scope: &Scope,
+    ) -> Result<String, Failure> {
+        let ids = kids(target, Identifier);
+        let mut ty;
+        let fields;
+        if let Some(place) = kids(target, Place).first() {
+            ty = self.place_type(unit, place, scope)?;
+            ty = crate::record_arrays::parts(&ty)
+                .map(|(t, _)| t.to_owned())
+                .unwrap_or(ty);
+            fields = &ids[..ids.len() - 1];
+        } else {
+            ty = scope
+                .get(&self.name(unit, ids[0])?)
+                .cloned()
+                .unwrap_or_default();
+            fields = &ids[1..ids.len() - 1];
+        }
+        for id in fields {
+            ty = self
+                .field_type(&ty, &self.name(unit, id)?)?
+                .unwrap_or_default();
+        }
+        Ok(ty)
+    }
+
+    fn field_type(&self, ty: &str, field: &str) -> Result<Option<String>, Failure> {
+        for (unit, u) in self.units.iter().enumerate() {
+            for d in header_kids(&u.tree, Declaration) {
+                let d = &d.kids[0];
+                if d.rule != StructDefinition || self.name(unit, kids(d, Identifier)[0])? != ty {
+                    continue;
+                }
+                for list in kids(d, FieldList) {
+                    for f in kids(list, FieldDeclaration) {
+                        let mut scope = Scope::new();
+                        for child in &f.kids {
+                            self.bind_scope(unit, child, &mut scope)?;
+                        }
+                        if let Some(ty) = scope.remove(field) {
+                            return Ok(Some(ty));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+}

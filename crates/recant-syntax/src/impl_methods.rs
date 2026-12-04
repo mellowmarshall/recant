@@ -2,7 +2,6 @@ use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule::{self, *};
 use crate::lexer::{Kind, Token};
-use crate::parse::Parsed;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
 use crate::span::Span;
@@ -25,15 +24,6 @@ pub(crate) fn token(tokens: &mut Vec<Token>, rule: Rule, text: &str, span: Span)
         end: start + 1,
         kids: Vec::new(),
     }
-}
-
-pub(crate) fn module(mut parsed: Parsed) -> Result<Parsed, Vec<Diagnostic>> {
-    definitions(&mut parsed.tree, &mut parsed.tokens).map_err(|d| vec![d])?;
-    Ok(parsed)
-}
-
-pub(crate) fn present(node: &Cst) -> bool {
-    matches!(node.rule, ImplBlock | ReceiverParameter) || node.kids.iter().any(present)
 }
 
 pub(crate) fn definitions(tree: &mut Cst, tokens: &mut Vec<Token>) -> Result<(), Diagnostic> {

@@ -1,0 +1,115 @@
+==================
+Const generic types and associated calls
+==================
+edition "2027"
+struct Ring<const N: u32> { buf: [u32; N], x: u32 }
+enum Choice<const N: u32> { Empty, Data(Ring<N>) }
+type Ring4 = Ring<4>
+r: Ring4
+impl<const N: u32> Ring<N> {
+  fn repeat<const K: u32>(&mut self) { self.x += N * K }
+}
+fn main() { cant Ring::<4>::repeat::<2>(&mut r); recant r.repeat::<2>() }
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (struct_definition
+    (identifier)
+    (const_parameters
+      (const_parameter
+        (identifier)))
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)
+          (const_word
+            (identifier)))))
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (enum_definition
+    (identifier)
+    (const_parameters
+      (const_parameter
+        (identifier)))
+    (enum_variant
+      (identifier))
+    (enum_variant
+      (identifier)
+      (tuple_variant
+        (identifier)
+        (type_const_arguments
+          (const_word
+            (identifier))))))
+  (type_alias
+    (identifier)
+    (modern_type
+      (identifier)
+      (type_const_arguments
+        (const_word
+          (number)))))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (identifier)))
+  (impl_block
+    (const_parameters
+      (const_parameter
+        (identifier)))
+    (identifier)
+    (type_const_arguments
+      (const_word
+        (identifier)))
+    (modern_procedure
+      (identifier)
+      (const_parameters
+        (const_parameter
+          (identifier)))
+      (parameter_list
+        (receiver_parameter
+          (borrow_qualifier
+            (mutable_qualifier))))
+      (block
+        (update_statement
+          (place
+            (identifier)
+            (identifier))
+          (binary_expression
+            (place
+              (identifier))
+            (place
+              (identifier)))))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (cant_statement
+        (associated_target
+          (identifier)
+          (const_arguments
+            (const_word
+              (number)))
+          (identifier))
+        (const_arguments
+          (const_word
+            (number)))
+        (argument_list
+          (borrow_argument
+            (borrow_qualifier
+              (mutable_qualifier))
+            (place
+              (identifier)))))
+      (recant_statement
+        (method_target
+          (identifier)
+          (identifier))
+        (const_arguments
+          (const_word
+            (number)))
+        (argument_list)))))

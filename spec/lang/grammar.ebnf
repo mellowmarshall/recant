@@ -526,7 +526,7 @@ right parenthesis = ")" ;
 
 modern program = modern module header, modern item, { modern item } ;
 modern item = impl block | modern procedure ;
-impl block = "impl", identifier, left brace, { modern procedure }, right brace ;
+impl block = "impl", [ const parameters ], qualified name, [ type const arguments ], left brace, { modern procedure }, right brace ;
 
 modern module header = [ modern edition ], { modern import }, { modern declaration } ;
 
@@ -547,13 +547,14 @@ modern let = "let", [ secret qualifier ],
 
 modern type = [ secret qualifier ], ( modern array type | scalar type | modern named type ) ;
 modern array type = left bracket, modern scalar type, semicolon, const word, right bracket ;
-modern named type = [ "struct" | "enum" ], qualified name ;
+modern named type = [ "struct" | "enum" ], qualified name, [ type const arguments ] ;
+type const arguments = less, const word, { comma, const word }, greater ;
 
-modern struct definition = "struct", identifier, left brace, modern fields, right brace ;
+modern struct definition = "struct", identifier, [ const parameters ], left brace, modern fields, right brace ;
 modern fields = modern field, { comma, modern field }, [ comma ] ;
 modern field = modern typed declaration | field declaration ;
 
-modern enum definition = "enum", identifier, left brace,
+modern enum definition = "enum", identifier, [ const parameters ], left brace,
                          [ modern enum variant, { comma, modern enum variant }, [ comma ] ],
                          right brace ;
 modern enum variant = identifier, [ modern tuple variant | modern record variant ] ;
@@ -578,8 +579,9 @@ modern statement = skip statement | memory exchange | memory xor | array exchang
 
 method target = place, left bracket, expression, right bracket, dot, identifier, { dot, identifier }
               | qualified name, dot, identifier, { dot, identifier } ;
-modern call = ( "cant" | "call" ), ( method target | qualified name ), [ const arguments ], modern argument list ;
-modern uncall = ( "recant" | "uncall" ), ( method target | qualified name ), [ const arguments ], modern argument list ;
+associated target = qualified name, const arguments, namespace separator, identifier ;
+modern call = ( "cant" | "call" ), ( method target | associated target | qualified name ), [ const arguments ], modern argument list ;
+modern uncall = ( "recant" | "uncall" ), ( method target | associated target | qualified name ), [ const arguments ], modern argument list ;
 modern argument list = left parenthesis, [ argument, { comma, argument }, [ comma ] ], right parenthesis ;
 
 modern if = modern conditional, [ "fi", expression ] ;

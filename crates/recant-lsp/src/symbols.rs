@@ -294,6 +294,7 @@ impl Index<'_> {
             symbol.class = Class::Field;
         }
         symbol.scope = scope;
+        crate::const_generics::index(node, self.tokens, symbol.span, &mut self.symbols);
         if node.rule == Rule::TypeAlias
             && let Some(ty) = child(node, Rule::ModernType)
         {

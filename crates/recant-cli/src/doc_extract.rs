@@ -60,7 +60,7 @@ pub(crate) fn extract_module(
     let enum_names = collect_enum_names(canon, &tree, &toks, &enums);
     let (consts, structs, arrays, globals) =
         extract_decls(&tree, &toks, &lines, &raw_lines, &enum_names);
-    let procs = tree
+    let mut procs = tree
         .kids
         .iter()
         .flat_map(|node| {
@@ -90,6 +90,7 @@ pub(crate) fn extract_module(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
+    crate::doc_generic::methods(&tree, &toks, &mut procs);
     Ok(ModuleDoc {
         path: rel.to_string(),
         title: rel.strip_suffix(".rc").unwrap_or(rel).to_string(),
@@ -167,6 +168,7 @@ fn extract_decls(
                         })
                         .collect();
                     structs.push(StructDoc {
+                        signature: crate::doc_generic::type_signature(child, toks),
                         name: tok_text(toks, n),
                         fields,
                         doc,
@@ -227,6 +229,7 @@ fn extract_enums(tree: &Cst, toks: &[Token], lines: &Lines<'_>, raw: &[&str]) ->
             let name = tok_text(toks, kid(node, Rule::Identifier)?);
             let start = cst_span(toks, decl).start;
             Some(EnumDoc {
+                signature: crate::doc_generic::type_signature(node, toks),
                 name,
                 variants: kids(node, Rule::EnumVariant)
                     .into_iter()

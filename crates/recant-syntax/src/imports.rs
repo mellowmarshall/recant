@@ -75,9 +75,11 @@ fn build_program_inner(
     if errors.iter().any(|d| d.code == Code::UnknownEdition) {
         return Err(crate::diag::sorted_unique(errors));
     }
-    let mut initial_layout = resolve_module_decls(&mut modules, &mut errors);
     let mut tokens = root.toks.to_vec();
     let mut tree = root_cst.clone();
+    crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
+    crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
+    let mut initial_layout = resolve_module_decls(&mut modules, &mut errors);
     initial_layout.aliases =
         crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial_layout)
             .map_err(|d| vec![d])?;

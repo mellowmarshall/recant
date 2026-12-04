@@ -5,7 +5,7 @@ use recant_syntax::grammar::Rule;
 impl Layout<'_> {
     pub(super) fn modern_layout(&mut self, node: &Cst, depth: usize) -> bool {
         match node.rule {
-            Rule::ConstParameters | Rule::ConstArguments => {
+            Rule::ConstParameters | Rule::ConstArguments | Rule::TypeConstArguments => {
                 let open = node.start + usize::from(node.rule == Rule::ConstArguments);
                 self.at[open].tight_left = true;
                 self.at[open].prefix = true;
@@ -14,8 +14,8 @@ impl Layout<'_> {
             }
             Rule::ImplBlock => {
                 self.line(node.start, depth);
-                for method in node.kids.iter().filter(|k| k.rule == Rule::Procedure) {
-                    self.visit(method, depth + 1);
+                for child in &node.kids {
+                    self.visit(child, depth + usize::from(child.rule == Rule::Procedure));
                 }
                 self.boundary(node.end - 1, depth);
             }

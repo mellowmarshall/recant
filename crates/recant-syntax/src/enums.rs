@@ -19,7 +19,7 @@ pub(crate) enum Payload<T> {
 
 pub(crate) struct VariantDecl {
     name: Name,
-    payload: Payload<(ScalarType, bool)>,
+    payload: Payload<(crate::enum_records::PayloadType, bool)>,
 }
 
 #[derive(Clone, Debug)]
@@ -35,10 +35,11 @@ pub(crate) enum VariantFields {
     Record(Vec<(String, Field)>),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Field {
     pub(crate) offset: usize,
     pub(crate) ty: ScalarType,
+    pub(crate) record: Option<String>,
 }
 
 pub(crate) fn type_key(name: &str) -> String {
@@ -93,13 +94,11 @@ impl Reader<'_> {
             &kids(n, Rule::RecordVariant)[..],
         ) {
             ([tuple], []) => Payload::Tuple(
-                kids(tuple, Rule::ScalarType)
-                    .into_iter()
-                    .map(|ty| {
-                        ScalarType::from_rule(ty.kids[0].rule)
-                            .map(|scalar| (scalar, !kids(ty, Rule::SecretQualifier).is_empty()))
-                            .ok_or_else(|| self.odd(ty))
-                    })
+                tuple
+                    .kids
+                    .iter()
+                    .filter(|n| matches!(n.rule, Rule::ScalarType | Rule::ModernNamedType))
+                    .map(|ty| crate::enum_records::payload(self, ty))
                     .collect::<Result<_, _>>()?,
             ),
             ([], [record]) => Payload::Record(
@@ -109,11 +108,12 @@ impl Reader<'_> {
                         let [name] = kids(f, Rule::Identifier)[..] else {
                             return Err(self.odd(f));
                         };
-                        let ty = self.scalar_type(f)?.ok_or_else(|| self.odd(f))?;
-                        let secret = kids(f, Rule::ScalarType)
+                        let ty = f
+                            .kids
                             .iter()
-                            .any(|ty| !kids(ty, Rule::SecretQualifier).is_empty());
-                        Ok((self.name(name)?, (ty, secret)))
+                            .find(|n| matches!(n.rule, Rule::ScalarType | Rule::ModernNamedType))
+                            .ok_or_else(|| self.odd(f))?;
+                        Ok((self.name(name)?, crate::enum_records::payload(self, ty)?))
                     })
                     .collect::<Result<_, _>>()?,
             ),
@@ -170,19 +170,47 @@ pub(crate) fn define(
             continue;
         }
         let mut offset = 0;
-        let mut field = |(ty, secret): (ScalarType, bool)| {
+        let mut payload_errors = Vec::new();
+        let mut field = |(ty, secret): &(crate::enum_records::PayloadType, bool)| {
             let start = offset;
-            offset += ty.words() as usize;
-            if secret {
-                secret_words.extend(start..offset);
+            let (ty, record) = match ty {
+                crate::enum_records::PayloadType::Scalar(ty) => {
+                    offset += ty.words() as usize;
+                    if *secret {
+                        secret_words.extend(start..offset);
+                    }
+                    (*ty, None)
+                }
+                crate::enum_records::PayloadType::Record(name) => {
+                    if let Some(leaves) =
+                        crate::enum_records::leaves(layout, &name.text, "", *secret)
+                    {
+                        for (_, ty, secret) in leaves {
+                            let begin = offset;
+                            offset += ty.words() as usize;
+                            if secret {
+                                secret_words.extend(begin..offset);
+                            }
+                        }
+                    } else {
+                        payload_errors.push(Diagnostic::new(
+                            Code::UnknownStruct,
+                            name.span,
+                            "enum record payload must be a known record without arrays",
+                        ));
+                    }
+                    (ScalarType::Word, Some(name.text.clone()))
+                }
+            };
+            Field {
+                offset: start,
+                ty,
+                record,
             }
-            Field { offset: start, ty }
         };
         let fields = match &declaration.payload {
             Payload::Unit => VariantFields::Unit,
-            Payload::Tuple(types) => {
-                VariantFields::Tuple(types.iter().copied().map(field).collect())
-            }
+            Payload::Tuple(types) => VariantFields::Tuple(types.iter().map(field).collect()),
             Payload::Record(types) => {
                 let mut fields = HashSet::new();
                 let named = types
@@ -195,12 +223,13 @@ pub(crate) fn define(
                                 format!("variant field {} is declared twice", name.text),
                             ));
                         }
-                        (name.text.clone(), field(*ty))
+                        (name.text.clone(), field(ty))
                     })
                     .collect();
                 VariantFields::Record(named)
             }
         };
+        errors.extend(payload_errors);
         max_words = max_words.max(offset);
         variants.push(Variant {
             name: declaration.name.text.clone(),

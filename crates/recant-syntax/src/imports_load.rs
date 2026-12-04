@@ -25,7 +25,7 @@ pub(crate) struct LoadedModule {
     pub(crate) src: String,
     pub(crate) tokens: Vec<Token>,
     pub(crate) cst: Cst,
-    deps: Vec<usize>,
+    pub(crate) deps: Vec<usize>,
     prefix: String,
     exports: HashSet<String>,
     own_aliases: HashMap<String, crate::type_alias::Alias>,
@@ -227,7 +227,7 @@ impl Loader {
             }
         };
         recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
-        let parsed = match parse_tokens(&src, true).and_then(crate::impl_methods::module) {
+        let parsed = match parse_tokens(&src, true) {
             Ok(parsed) => parsed,
             Err(ds) => {
                 for d in ds {

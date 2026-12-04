@@ -1,0 +1,67 @@
+edition "2027"
+
+struct Ring<const N: u32> { buf: [u32; N], head: u32 }
+struct Pair<const N: u32> { x: u32, y: u32 }
+enum Choice<const N: u32> { Empty, Data(Pair<N>) }
+type Ring4 = Ring<4>
+r: Ring4
+x: u32
+pairs: [Pair<2>; 2]
+choice: Choice<2>
+i: u32
+
+impl<const N: u32> Ring<N> {
+  #[budget(erased_bits <= 0)]
+  fn write_xor(&mut self, v: &u32) {
+    self.buf[self.head] ^= v
+  }
+  fn repeat<const K: u32>(&mut self, v: &u32) {
+    for j in 0..K {
+      cant self.write_xor(v)
+    }
+  }
+  fn init(target: &mut Ring<N>) {
+    target.head += 1
+  }
+}
+
+impl<const N: u32> Pair<N> {
+  fn bump(&mut self) {
+    self.x += N
+  }
+}
+
+impl<const N: u32> Choice<N> {
+  fn inspect(&self) {}
+}
+
+fn apply<const N: u32>(ring: &mut Ring<N>, v: &u32) {
+  cant ring.write_xor(v)
+}
+
+fn exercise() {
+  cant Ring4::init(&mut r)
+  cant apply(&mut r, &x)
+  cant Ring::<4>::repeat::<2>(&mut r, &x)
+  cant pairs[i].bump()
+  local tmp: Pair<2> {
+    cant tmp.bump()
+    recant tmp.bump()
+  } delocal tmp
+  with {
+    let tmp: Pair<2>
+  } do {
+    cant tmp.bump()
+    recant tmp.bump()
+  }
+}
+
+fn main() {
+  x += 7
+  cant exercise()
+  recant exercise()
+  x -= 7
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0] with fuel 256 with budget 256
+// run: [0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 19, 0, 0, 0, 0, 0, 0] -> [0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 19, 0, 0, 0, 0, 0, 0] with fuel 256 with budget 256

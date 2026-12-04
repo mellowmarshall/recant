@@ -254,9 +254,15 @@ impl Analysis {
         base: usize,
         offset: usize,
     ) -> Option<impl Iterator<Item = Resolved<'_>>> {
-        let definition = self
-            .qualified(file, base, offset)
-            .filter(|hit| matches!(hit.symbol.class, Class::Enum | Class::Struct))?;
+        let mut definition = self.qualified(file, base, offset)?;
+        if definition.symbol.class == Class::TypeAlias {
+            definition = self
+                .resolve_record(definition.file, offset, &definition.symbol.name, false)?
+                .0;
+        }
+        if !matches!(definition.symbol.class, Class::Enum | Class::Struct) {
+            return None;
+        }
         let file = definition.file;
         let owner = definition.symbol;
         Some(

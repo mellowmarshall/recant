@@ -134,22 +134,27 @@ fn block_end(tokens: &[Token], open: usize) -> usize {
 }
 
 fn partial_impl(stream: &Tokens<'_>, tokens: &[Token], at: usize) -> Option<Cst> {
-    if !tokens.get(at)?.matches_terminal("impl")
-        || !tokens
-            .get(at + 1)
-            .is_some_and(|t| t.kind == Kind::Identifier)
-        || !tokens.get(at + 2).is_some_and(|t| t.text == "{")
-    {
+    if !tokens.get(at)?.matches_terminal("impl") {
         return None;
     }
-    let end = block_end(tokens, at + 2);
-    let mut kids = vec![Cst {
-        rule: Rule::Identifier,
-        start: at + 1,
-        end: at + 2,
-        kids: Vec::new(),
-    }];
-    let mut cursor = at + 3;
+    let mut cursor = at + 1;
+    let mut kids = Vec::new();
+    if let Ok(params) = engine::run(stream, Rule::ConstParameters, cursor) {
+        cursor = params.end;
+        kids.push(params);
+    }
+    let name = engine::run(stream, Rule::QualifiedName, cursor).ok()?;
+    cursor = name.end;
+    kids.push(name);
+    if let Ok(args) = engine::run(stream, Rule::TypeConstArguments, cursor) {
+        cursor = args.end;
+        kids.push(args);
+    }
+    if tokens.get(cursor)?.text != "{" {
+        return None;
+    }
+    let end = block_end(tokens, cursor);
+    cursor += 1;
     while cursor < end {
         let token = &tokens[cursor];
         if token.matches_terminal(KW_FN) || token.matches_terminal(HASH) {

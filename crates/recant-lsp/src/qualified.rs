@@ -4,14 +4,14 @@ use crate::symbols::Class;
 impl Analysis {
     fn path_parts(&self, file: usize, end: usize) -> Vec<&str> {
         let tokens = &self.graph.files[file].tokens;
-        let mut start = end;
-        while start >= 2 && tokens[start - 1].text == "::" {
-            start -= 2;
+        let mut at = crate::const_generics::callee(tokens, end + 1).unwrap_or(end);
+        let mut parts = vec![tokens[at].text.as_str()];
+        while at >= 2 && tokens[at - 1].text == "::" {
+            at = crate::const_generics::callee(tokens, at - 1).unwrap_or(at - 2);
+            parts.push(tokens[at].text.as_str());
         }
-        (start..=end)
-            .step_by(2)
-            .map(|i| tokens[i].text.as_str())
-            .collect()
+        parts.reverse();
+        parts
     }
 
     pub(crate) fn module(&self, file: usize, alias: &str) -> Option<usize> {
@@ -67,9 +67,12 @@ impl Analysis {
                 if let Some(target) = self.module(file, first) {
                     return self.exported_in(target, second, &[]);
                 }
-                let ty = self
-                    .named(file, offset, first, Some(Class::Enum))
-                    .or_else(|| self.named(file, offset, first, Some(Class::Struct)))?;
+                let (ty, _) = self
+                    .resolve_record(file, offset, first, false)
+                    .or_else(|| {
+                        self.named(file, offset, first, Some(Class::Enum))
+                            .map(|r| (r, false))
+                    })?;
                 self.variant_of(ty, second)
             }
             [alias, owner, variant] => {

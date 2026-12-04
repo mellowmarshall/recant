@@ -46,6 +46,7 @@ pub mod diff_eta_run;
 pub mod doc;
 mod doc_cost;
 mod doc_extract;
+mod doc_generic;
 mod doc_html;
 mod doc_json;
 mod doc_param;

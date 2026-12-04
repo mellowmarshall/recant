@@ -44,8 +44,10 @@ impl Walk<'_> {
             }
             "getelementptr" => self.gep(st, rhs).map_err(fail)?,
             "load" => {
-                let w =
-                    width(ws[1].trim_end_matches(',')).ok_or_else(|| fail(format!("`{rhs}`")))?;
+                let w = match ws[1].trim_end_matches(',') {
+                    "i128" => 128,
+                    t => width(t).ok_or_else(|| fail(format!("`{rhs}`")))?,
+                };
                 match self.ptr_operand(ws[3], &st.env).map_err(fail)? {
                     Val::Ptr(k, off) => {
                         let name = copy_name(&v, self.runs.get(&v).copied().unwrap_or(0));
@@ -85,7 +87,29 @@ impl Walk<'_> {
         if let Some((op, allowed)) = BINARY.iter().find(|(o, _)| *o == ws[0]) {
             let (fl, i) = val::flags(ws, 1, allowed);
             if ws.get(i) == Some(&"i128") {
-                if matches!(*op, "add" | "mul" | "lshr" | "ashr" | "shl" | "and" | "or") {
+                if *op == "add" {
+                    let a = operand(ws[i + 1], Some(128), env)?;
+                    let b = operand(ws[i + 2], Some(128), env)?;
+                    match (a, b) {
+                        (Val::Int128(0), v @ Val::Data(_, 128))
+                        | (v @ Val::Data(_, 128), Val::Int128(0)) => return Ok(Some(v)),
+                        (Val::Int128(x), Val::Int128(y)) => {
+                            if fl.contains(&"nuw") && x.checked_add(y).is_none() {
+                                return Err(
+                                    "`nuw` that the constants violate (a poison value)".into()
+                                );
+                            }
+                            if fl.contains(&"nsw") && (x as i128).checked_add(y as i128).is_none() {
+                                return Err(
+                                    "`nsw` that the constants violate (a poison value)".into()
+                                );
+                            }
+                            return Ok(Some(Val::Int128(x.wrapping_add(y))));
+                        }
+                        _ => return Ok(None),
+                    }
+                }
+                if matches!(*op, "mul" | "lshr" | "ashr" | "shl" | "and" | "or") {
                     return Ok(None);
                 }
                 return Err(format!(
@@ -368,7 +392,10 @@ impl Walk<'_> {
         let fail = |e: String| (n, e);
         let ws = val::words(ins);
         if ws[0] == "store" {
-            let w = width(ws[1]).ok_or_else(|| fail(format!("`{ins}`")))?;
+            let w = match ws[1] {
+                "i128" => 128,
+                t => width(t).ok_or_else(|| fail(format!("`{ins}`")))?,
+            };
             let v = operand(ws[2], Some(w), &st.env).map_err(fail)?;
             return match self.ptr_operand(ws[4], &st.env).map_err(fail)? {
                 Val::Ptr(k, off) => mem::store(

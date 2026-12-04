@@ -65,7 +65,7 @@ const OPCODES: [&str; 29] = [
 
 /// A pointer parameter's attribute words and the operands the `define`
 /// production takes after them (`N` a count).
-const POINTER: [(&str, &str); 13] = [
+const POINTER: [(&str, &str); 14] = [
     ("dead_on_unwind", ""),
     ("noalias", ""),
     ("nofree", ""),
@@ -77,6 +77,7 @@ const POINTER: [(&str, &str); 13] = [
     ("sret", "([N x i8])"),
     ("align", ""),
     ("captures", "(none)|(address)"),
+    ("dead_on_return", ""),
     ("dereferenceable", "(N)"),
     ("initializes", "((N, N))"),
 ];
@@ -366,8 +367,12 @@ mod tests {
             ),
             ("    #dbg_label(!4, !5)", "a debug record `#dbg_label`"),
             (
+                "define void @f(ptr swiftself noalias %x) unnamed_addr #0 {",
+                "a `ptr` parameter with `swiftself`",
+            ),
+            (
                 "define void @f(ptr dead_on_return noalias %x) unnamed_addr #0 {",
-                "a `ptr` parameter with `dead_on_return`",
+                "a `define` line of no production's order",
             ),
             (
                 "define void @f(ptr noalias nofree readonly captures(address, read_provenance) %x) unnamed_addr #0 {",

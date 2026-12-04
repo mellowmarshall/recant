@@ -157,11 +157,12 @@ fn icmp_ult(v: &str, a: &str, c: u128) -> Vec<String> {
 }
 
 /// The 32-bit lines of line `text`, `None` when it is no such `i128`
-/// line, or why it is refused. `sext32` records `i128` locals defined by
-/// `sext i32 ... to i128`.
+/// line, or why it is refused. `sext32` and `zext64` record `i128` locals
+/// defined by `sext i32 ... to i128` and `zext i64 ... to i128`.
 fn expand(
     text: &str,
     sext32: &mut std::collections::BTreeSet<String>,
+    zext64: &mut std::collections::BTreeSet<String>,
 ) -> Result<Option<Vec<String>>, String> {
     let Some((v, rhs)) = crate::line::assignment(text) else {
         return Ok(None);
@@ -174,6 +175,7 @@ fn expand(
     let lines = match w[..] {
         ["zext", "i64", a, "to", "i128"] => {
             let a = local(a)?;
+            zext64.insert(v.clone());
             let mut out = vec![
                 format!("  %{} = freeze i32 %{a}.lo", word(&v, 0)),
                 format!("  %{} = freeze i32 %{a}.hi", word(&v, 1)),
@@ -204,8 +206,13 @@ fn expand(
             let (a, b) = (local(a)?, local(b)?);
             if sext32.contains(a) && sext32.contains(b) {
                 crate::wide128_mul::mul_sext32(&v, a, b)
+            } else if zext64.contains(a) && zext64.contains(b) {
+                crate::wide128_mul::mul_zext64(&v, a, b)
             } else {
-                return Err("two-local `mul i128` requires `sext i32` operands".into());
+                return Err(
+                    "two-local `mul i128` requires `sext i32` operands (or `zext i64` operands)"
+                        .into(),
+                );
             }
         }
         ["mul", "i128", a, c] => match c.parse::<i128>() {
@@ -249,9 +256,10 @@ fn expand(
 pub(crate) fn lanes(numbered: &[(usize, String)]) -> Result<Vec<(usize, String)>, (usize, String)> {
     let mut out = Vec::with_capacity(numbered.len());
     let mut sext32 = std::collections::BTreeSet::new();
+    let mut zext64 = std::collections::BTreeSet::new();
     for (n, raw) in numbered {
         let text = crate::line::text(raw).unwrap_or_default();
-        match expand(text.trim(), &mut sext32).map_err(|e| (*n, e))? {
+        match expand(text.trim(), &mut sext32, &mut zext64).map_err(|e| (*n, e))? {
             Some(ls) => out.extend(ls.into_iter().map(|l| (*n, l))),
             None => out.push((*n, raw.clone())),
         }

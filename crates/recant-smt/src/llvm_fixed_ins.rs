@@ -88,6 +88,11 @@ fn ty(t: &str) -> Result<u32, String> {
     int_type(t.trim_end_matches(',')).ok_or_else(|| format!("a type `{t}`"))
 }
 
+fn mem_ty(t: &str) -> Result<u32, String> {
+    let t = t.trim_end_matches(',');
+    if t == "i128" { Ok(128) } else { ty(t) }
+}
+
 const BINARY: [(&str, &[&str]); 10] = [
     ("add", &["nuw", "nsw"]),
     ("sub", &["nuw", "nsw"]),
@@ -269,7 +274,7 @@ pub(crate) fn parse(t: &str) -> Result<Ins, String> {
                 b.trim_start_matches('%').to_string(),
             )),
             ["unreachable"] => Ok(Ins::Unreachable),
-            ["store", t, v, "ptr", p, "align", _] => Ok(Ins::Store(ty(t)?, opnd(v)?, opnd(p)?)),
+            ["store", t, v, "ptr", p, "align", _] => Ok(Ins::Store(mem_ty(t)?, opnd(v)?, opnd(p)?)),
             ["call" | "tail", ..] if t.contains("call void @") => {
                 let (name, a) = args(t)?;
                 Ok(Ins::Void(name, a))
@@ -333,7 +338,7 @@ pub(crate) fn parse(t: &str) -> Result<Ins, String> {
             let ["load", t, "ptr", p, "align", _] = r.as_slice() else {
                 return Err(format!("`{rhs}`"));
             };
-            Ok(Ins::Load(d, ty(t)?, opnd(p)?))
+            Ok(Ins::Load(d, mem_ty(t)?, opnd(p)?))
         }
         "call" | "tail" => {
             let at = r

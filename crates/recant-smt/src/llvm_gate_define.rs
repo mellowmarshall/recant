@@ -18,7 +18,7 @@ use crate::llvm_target::Target;
 
 /// A pointer parameter's attributes in LLVM's order, each with the tokens
 /// of its operand (`N` a count, `A` an alignment).
-const POINTER: [&str; 13] = [
+const POINTER: [&str; 14] = [
     "dead_on_unwind",
     "noalias",
     "nofree",
@@ -30,6 +30,7 @@ const POINTER: [&str; 13] = [
     "sret ( [ N x i8 ] )",
     "align A",
     "captures ( none|address )",
+    "dead_on_return",
     "dereferenceable ( N )",
     "initializes ( ( N , N ) )",
 ];

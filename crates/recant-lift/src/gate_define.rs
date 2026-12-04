@@ -26,7 +26,7 @@ use crate::target::Target;
 /// word, or a word and its operand (`sret([N x i8])`, `align N`,
 /// `captures(none)` or `captures(address)`, `dereferenceable(N)`,
 /// `initializes((N, N))`). `readonly` and `writeonly` exclude each other.
-pub(crate) const PTR_ATTRIBUTES: [&str; 13] = [
+pub(crate) const PTR_ATTRIBUTES: [&str; 14] = [
     "dead_on_unwind",
     "noalias",
     "nofree",
@@ -38,6 +38,7 @@ pub(crate) const PTR_ATTRIBUTES: [&str; 13] = [
     "sret",
     "align",
     "captures",
+    "dead_on_return",
     "dereferenceable",
     "initializes",
 ];

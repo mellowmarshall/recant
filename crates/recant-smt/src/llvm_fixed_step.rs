@@ -205,6 +205,20 @@ impl Walker<'_> {
                 self.arrs[k].shown()
             ));
         }
+        if w == 128 {
+            if !self.arrs[k].local {
+                return Err(format!(
+                    "a store of `i128` into `{}`, no local array",
+                    self.arrs[k].shown()
+                ));
+            }
+            if off % 8 != 0 {
+                return Err(format!(
+                    "a misaligned `i128` access at offset {off} of `%{}`",
+                    self.arrs[k].name
+                ));
+            }
+        }
         self.text.widths.entry(k).or_default().insert(w);
         if self.arrs[k].wo {
             for o in span.clone() {
@@ -214,10 +228,12 @@ impl Walker<'_> {
         }
         for (i, o) in span.enumerate() {
             let b = match &x {
-                V::K(c, _) => B::K((c >> (8 * i)) as u8),
+                V::K(c, _) if w <= 64 => B::K((c >> (8 * i)) as u8),
+                V::K128(c) if w == 128 => B::K((c >> (8 * i)) as u8),
                 V::T(t, _) => B::Put(t.clone(), w, i as u32),
                 V::U => return Err(crate::llvm_fixed_mem::UNDEF.into()),
-                _ => return Err("a store of a pointer".into()),
+                V::P(..) | V::Nul => return Err("a store of a pointer".into()),
+                _ => return Err(format!("a store of width `i{w}` with mismatched value")),
             };
             at.mem.insert((k, o), b);
         }
@@ -362,6 +378,25 @@ impl Walker<'_> {
                 V::T(..) => self.write(at, d, op.result, rhs, true),
                 _ => Err("a pointer as an operand of an integer instruction".into()),
             };
+        }
+        if op.code == "add" && op.width == Some(128) {
+            let a = self.val(&op.args[0], Some(128), at)?;
+            let b = self.val(&op.args[1], Some(128), at)?;
+            match (a, b) {
+                (V::K128(0), v @ V::T(_, 128)) | (v @ V::T(_, 128), V::K128(0)) => return Ok(v),
+                (V::K128(x), V::K128(y)) => {
+                    if op.flags.iter().any(|f| f == "nuw") && x.checked_add(y).is_none() {
+                        return Err(poison("nuw"));
+                    }
+                    if op.flags.iter().any(|f| f == "nsw")
+                        && (x as i128).checked_add(y as i128).is_none()
+                    {
+                        return Err(poison("nsw"));
+                    }
+                    return Ok(V::K128(x.wrapping_add(y)));
+                }
+                _ => {}
+            }
         }
         if op.width == Some(128) || op.result == 128 || op.code == "extractvalue" {
             return self.write(at, d, op.result, rhs, true);

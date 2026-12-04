@@ -138,6 +138,7 @@ fn mac_lowers_alike_and_reads_in_both_readers() {
             Op::Trunc32 => "trunc32",
             Op::Sext32 => "sext32",
             Op::MulPair(_) => "mul_pair",
+            Op::MulU64Pair(_) => "mul_u64_pair",
             Op::AddConst(_) => "add_const",
             Op::IcmpUlt(_) => "icmp_ult",
             Op::Param => "param",

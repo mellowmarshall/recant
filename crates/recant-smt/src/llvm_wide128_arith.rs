@@ -73,10 +73,12 @@ fn shl(v: &str, a: &str, k: u32) -> Group {
 }
 
 /// The group of `i128` line `text`, `None` for any other line, or why it
-/// is refused. `sext32` records `i128` locals defined by `sext i32 ... to i128`.
+/// is refused. `sext32` and `zext64` record `i128` locals defined by
+/// `sext i32 ... to i128` and `zext i64 ... to i128`.
 fn read(
     text: &str,
     sext32: &mut std::collections::BTreeSet<String>,
+    zext64: &mut std::collections::BTreeSet<String>,
 ) -> Result<Option<Group>, String> {
     let Some((v, rhs)) = assigned(text) else {
         return Ok(None);
@@ -89,6 +91,7 @@ fn read(
     let g = match t.as_slice() {
         ["zext", "i64", a, "to", "i128"] => {
             let a = value(a)?;
+            zext64.insert(v.clone());
             let ws = [("lo", 0), ("hi", 0), ("hi", 32), ("hi", 32)]
                 .iter()
                 .enumerate()
@@ -119,8 +122,13 @@ fn read(
             let (a, b) = (value(a)?, value(b)?);
             if sext32.contains(&a) && sext32.contains(&b) {
                 crate::llvm_wide128_mul::group_pair(&v, &a, &b)
+            } else if zext64.contains(&a) && zext64.contains(&b) {
+                crate::llvm_wide128_mul::group_u64_pair(&v, &a, &b)
             } else {
-                return Err("two-local `mul i128` requires `sext i32` operands".into());
+                return Err(
+                    "two-local `mul i128` requires `sext i32` operands (or `zext i64` operands)"
+                        .into(),
+                );
             }
         }
         ["mul", "i128", a, c] => {
@@ -212,6 +220,7 @@ pub(crate) fn lines(g: &Group) -> Vec<String> {
     match &g.op {
         Op::Mul(c) => return crate::llvm_wide128_mul::lines(g, *c),
         Op::MulPair(b) => return crate::llvm_wide128_mul::lines_pair(g, b),
+        Op::MulU64Pair(b) => return crate::llvm_wide128_mul::lines_u64_pair(g, b),
         Op::IcmpUlt(_) => return icmp_ult_lines(g),
         _ => {}
     }
@@ -317,9 +326,10 @@ fn icmp_ult_lines(g: &Group) -> Vec<String> {
 pub(crate) fn lanes(numbered: &[(usize, String)]) -> Result<(Numbered, Vec<Group>), String> {
     let (mut out, mut groups) = (Vec::with_capacity(numbered.len()), Vec::new());
     let mut sext32 = std::collections::BTreeSet::new();
+    let mut zext64 = std::collections::BTreeSet::new();
     for (n, raw) in numbered {
         let text = crate::llvm_tail::text(raw).unwrap_or_default();
-        match read(text.trim(), &mut sext32).map_err(|e| format!("line {n}: {e}"))? {
+        match read(text.trim(), &mut sext32, &mut zext64).map_err(|e| format!("line {n}: {e}"))? {
             Some(g) => {
                 out.extend(lines(&g).into_iter().map(|l| (*n, l)));
                 groups.push(g);

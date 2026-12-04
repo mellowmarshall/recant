@@ -196,3 +196,41 @@ pub(crate) fn lines_pair(g: &Group, b: &str) -> Vec<String> {
     out.push(format!("  %{v}.w3 = ashr i32 %{v}.w1, 31"));
     out
 }
+
+/// Build the four-word group for `%v = mul [nuw] [nsw] i128 %a, %b` (`zext i64`).
+pub(crate) fn group_u64_pair(v: &str, a: &str, b: &str) -> Group {
+    let words = (0..4u32)
+        .map(|j| Word {
+            name: format!("{v}.w{j}"),
+            from: format!("{a}.w{j}"),
+            off: j,
+            c: j,
+        })
+        .collect();
+    Group {
+        op: Op::MulU64Pair(b.to_string()),
+        value: v.to_string(),
+        operand: a.to_string(),
+        words,
+    }
+}
+
+/// The 32-bit lines of an `Op::MulU64Pair(b)` group (both operands `zext i64`).
+pub(crate) fn lines_u64_pair(g: &Group, b: &str) -> Vec<String> {
+    let (v, a) = (g.value.as_str(), g.operand.as_str());
+    let mut out = Vec::new();
+    let mut cols: [Vec<String>; 4] = Default::default();
+    for i in 0..2u32 {
+        for j in 0..2u32 {
+            let p = format!("{v}.p{i}{j}");
+            let x = format!("{a}.w{i}");
+            let y = format!("{b}.w{j}");
+            mul32x32_pair(&mut out, &p, &x, &y);
+            let col = (i + j) as usize;
+            cols[col].push(format!("{p}.lo"));
+            cols[col + 1].push(format!("{p}.hi"));
+        }
+    }
+    reduce_cols(&mut out, g, cols);
+    out
+}

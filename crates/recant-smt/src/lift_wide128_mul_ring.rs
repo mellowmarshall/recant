@@ -13,7 +13,7 @@ fn mul128(a: &str, b: &str) -> String {
     app("mul128", &[a, b])
 }
 
-fn shift_col(u: &str, col: usize) -> String {
+pub(crate) fn shift_col(u: &str, col: usize) -> String {
     match col {
         0 => u.to_string(),
         1 => app("concat", &[&extract(95, 0, u), &lit(32, 0)]),
@@ -85,7 +85,7 @@ fn expand_ring_lemma() -> Certificate {
     )
 }
 
-fn shift_mul_lemma() -> Certificate {
+pub(crate) fn shift_mul_lemma() -> Certificate {
     let claim = and(&[
         eq(&app("bvmul", &["u", B32]), &shift_col("u", 1)),
         eq(&app("bvmul", &["u", B64]), &shift_col("u", 2)),
@@ -190,7 +190,7 @@ fn expand_ring_s_lemma() -> Certificate {
     }
 }
 
-fn zext_mul_lemma() -> Certificate {
+pub(crate) fn zext_mul_lemma() -> Certificate {
     let lhs = app("bvmul", &[&zext(96, "w"), &zext(96, "k")]);
     let rhs = zext(64, &app("bvmul", &[&zext(32, "w"), &zext(32, "k")]));
     general(

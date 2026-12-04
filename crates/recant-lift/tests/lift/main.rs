@@ -95,6 +95,8 @@ mod two64_div_ir;
 #[allow(dead_code)] // the checker's refusals serve recant-smt
 #[path = "../support/two64_ir.rs"]
 mod two64_ir;
+#[path = "../support/x25519_ir.rs"]
+mod x25519_ir;
 #[path = "../support/xcorr_ir.rs"]
 mod xcorr_ir;
 
@@ -152,4 +154,5 @@ mod two64_div;
 mod two64_mul;
 mod wavelet;
 mod wide128;
+mod x25519;
 mod xcorr_fft_len;

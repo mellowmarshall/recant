@@ -7,7 +7,7 @@ use crate::imports_load::LoadedModule;
 use crate::lexer::Token;
 use crate::read::kids;
 use crate::read_decl::header_kids;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub(crate) fn lower_modules(
     tree: &mut Cst,
@@ -31,7 +31,7 @@ pub(crate) fn lower_modules(
 impl Expansion {
     pub fn collect_impls(&mut self) -> Result<(), Failure> {
         for unit in 0..self.units.len() {
-            let mut names = HashSet::new();
+            let mut names: HashMap<(String, String), Vec<Option<Vec<u32>>>> = HashMap::new();
             let nodes = std::mem::take(&mut self.units[unit].tree.kids);
             for node in nodes {
                 if node.rule != ImplBlock {
@@ -41,31 +41,7 @@ impl Expansion {
                 let name = self.name(unit, kids(&node, Identifier)[0])?;
                 let params = parameters(&node, &self.units[unit].tokens).map_err(|d| (unit, d))?;
                 self.validate_params(unit, &node, &params)?;
-                for proc in kids(&node, Procedure) {
-                    let method = self.name(unit, kids(proc, Identifier)[0])?;
-                    if !names.insert((name.clone(), method.clone())) {
-                        return Err(self.error(
-                            unit,
-                            proc,
-                            Code::Duplicate,
-                            format!("method `{name}::{method}` is declared twice"),
-                        ));
-                    }
-                    let method_params =
-                        parameters(proc, &self.units[unit].tokens).map_err(|d| (unit, d))?;
-                    if method_params
-                        .iter()
-                        .any(|m| params.iter().any(|p| p.text == m.text))
-                    {
-                        return Err(self.error(
-                            unit,
-                            proc,
-                            Code::Duplicate,
-                            "method const parameter conflicts with impl parameter",
-                        ));
-                    }
-                }
-                if let Some(ty) = self.types.get(&name) {
+                let (generic, target) = if let Some(ty) = self.types.get(&name) {
                     if ty.unit != unit {
                         return Err(self.error(
                             unit,
@@ -88,7 +64,7 @@ impl Expansion {
                             "impl const parameter arity does not match its type",
                         ));
                     }
-                    if !params.is_empty() {
+                    let target = if !params.is_empty() {
                         for (p, a) in params.iter().zip(args) {
                             let leaf = crate::read::leaf(a);
                             if leaf.rule != Identifier || self.name(unit, leaf)? != p.text {
@@ -100,12 +76,15 @@ impl Expansion {
                                 ));
                             }
                         }
-                    }
-                    self.impls.entry(name).or_default().push(Template {
-                        unit,
-                        tree: node,
-                        params,
-                    });
+                        None
+                    } else {
+                        Some(
+                            args.into_iter()
+                                .map(|w| self.word(unit, w))
+                                .collect::<Result<Vec<_>, _>>()?,
+                        )
+                    };
+                    (true, target)
                 } else if !params.is_empty() || !kids(&node, TypeConstArguments).is_empty() {
                     return Err(self.error(
                         unit,
@@ -113,6 +92,44 @@ impl Expansion {
                         Code::UnknownStruct,
                         "generic impl requires a generic type defined in this module",
                     ));
+                } else {
+                    (false, None)
+                };
+                for proc in kids(&node, Procedure) {
+                    let method = self.name(unit, kids(proc, Identifier)[0])?;
+                    let seen = names.entry((name.clone(), method.clone())).or_default();
+                    if seen.iter().any(|prev| match (prev, &target) {
+                        (None, _) | (_, None) => true,
+                        (Some(a), Some(b)) => a == b,
+                    }) {
+                        return Err(self.error(
+                            unit,
+                            proc,
+                            Code::Duplicate,
+                            format!("method `{name}::{method}` is declared twice"),
+                        ));
+                    }
+                    seen.push(target.clone());
+                    let method_params =
+                        parameters(proc, &self.units[unit].tokens).map_err(|d| (unit, d))?;
+                    if method_params
+                        .iter()
+                        .any(|m| params.iter().any(|p| p.text == m.text))
+                    {
+                        return Err(self.error(
+                            unit,
+                            proc,
+                            Code::Duplicate,
+                            "method const parameter conflicts with impl parameter",
+                        ));
+                    }
+                }
+                if generic {
+                    self.impls.entry(name).or_default().push(Template {
+                        unit,
+                        tree: node,
+                        params,
+                    });
                 } else {
                     self.units[unit].tree.kids.push(node);
                 }

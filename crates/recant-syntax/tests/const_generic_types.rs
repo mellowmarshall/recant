@@ -225,3 +225,36 @@ fn generic_types_import_failures_are_anchored_and_private() {
             .any(|d| d.message.contains("defined in this module"))
     );
 }
+
+#[test]
+fn generic_types_allow_disjoint_concrete_impls_and_reject_overlaps() {
+    let ok = concat!(
+        "edition \"2027\"\n",
+        "struct Ring<const N: u32> { x: u32 }\n",
+        "r4: Ring<4>\n",
+        "r8: Ring<8>\n",
+        "impl<const N: u32> Ring<N> { fn shared(&mut self) { self.x += N } }\n",
+        "impl Ring<4> { fn bump(&mut self) { self.x += 4 } }\n",
+        "impl Ring<8> { fn bump(&mut self) { self.x += 8 } }\n",
+        "fn main() { cant r4.shared(); cant r4.bump(); cant r8.shared(); cant r8.bump() }\n",
+    );
+    parse_checked(ok).unwrap();
+
+    for overlapping in [
+        "impl Ring<4> { fn bump(&mut self) { self.x += 4 } }\nimpl Ring<2 * 2> { fn bump(&mut self) { self.x += 4 } }\n",
+        "impl<const N: u32> Ring<N> { fn bump(&mut self) { self.x += N } }\nimpl Ring<4> { fn bump(&mut self) { self.x += 4 } }\n",
+        "impl Ring<4> { fn bump(&mut self) { self.x += 4 } }\nimpl<const N: u32> Ring<N> { fn bump(&mut self) { self.x += N } }\n",
+        "impl<const N: u32> Ring<N> { fn bump(&mut self) { self.x += N } }\nimpl<const M: u32> Ring<M> { fn bump(&mut self) { self.x += M } }\n",
+    ] {
+        let src = format!(
+            "edition \"2027\"\nstruct Ring<const N: u32> {{ x: u32 }}\nr: Ring<4>\n{overlapping}fn main() {{ cant r.bump() }}\n"
+        );
+        let errors = parse_checked(&src).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.code == recant_syntax::diag::Code::Duplicate),
+            "{overlapping}: {errors:?}"
+        );
+    }
+}

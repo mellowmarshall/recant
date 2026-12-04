@@ -44,6 +44,17 @@ impl Unit {
             .map(|(n, a)| (n.clone(), a.len))
             .collect();
         for (name, instance) in &layout.instances {
+            if let Some((_, size)) = crate::record_arrays::parts(&instance.type_name)
+                && let Ok(len) = size.parse::<u32>()
+            {
+                lengths.insert(name.clone(), len);
+            }
+            crate::const_generics_infer::record_arrays(
+                &instance.type_name,
+                name,
+                &layout,
+                &mut lengths,
+            );
             for (field, (_, len, _)) in &instance.arrays {
                 lengths.insert(format!("{name}.{field}"), *len);
             }

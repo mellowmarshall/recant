@@ -24,6 +24,13 @@ pub(crate) fn word(node: &Cst, tokens: &[Token], layout: &StructLayout) -> Resul
     }
 }
 
+fn record_array_len(ty: &str, layout: &StructLayout) -> Option<u32> {
+    let (_, size) = crate::record_arrays::parts(ty)?;
+    size.parse::<u32>()
+        .ok()
+        .or_else(|| layout.consts.get(size)?.word())
+}
+
 pub(crate) fn scope(
     proc: &Cst,
     tokens: &[Token],
@@ -48,6 +55,9 @@ pub(crate) fn scope(
         } else if matches!(decl.rule, StructDeclaration | EnumDeclaration) {
             let ty = reader.name(ids[0])?;
             let name = reader.name(ids[1])?;
+            if let Some(len) = record_array_len(&ty.text, layout) {
+                arrays.insert(name.text.clone(), len);
+            }
             let key = if decl.rule == EnumDeclaration {
                 crate::enums::type_key(&ty.text)
             } else {
@@ -63,7 +73,12 @@ pub(crate) fn scope(
     Ok(arrays)
 }
 
-fn record_arrays(ty: &str, prefix: &str, layout: &StructLayout, out: &mut HashMap<String, u32>) {
+pub(crate) fn record_arrays(
+    ty: &str,
+    prefix: &str,
+    layout: &StructLayout,
+    out: &mut HashMap<String, u32>,
+) {
     if let Some(def) = layout.types.get(ty) {
         for field in &def.fields {
             let path = format!("{prefix}.{}", field.name);
@@ -71,7 +86,12 @@ fn record_arrays(ty: &str, prefix: &str, layout: &StructLayout, out: &mut HashMa
                 FieldKind::Array { len, .. } => {
                     out.insert(path, *len);
                 }
-                FieldKind::Struct { type_name } => record_arrays(type_name, &path, layout, out),
+                FieldKind::Struct { type_name } => {
+                    if let Some(len) = record_array_len(type_name, layout) {
+                        out.insert(path.clone(), len);
+                    }
+                    record_arrays(type_name, &path, layout, out);
+                }
                 _ => {}
             }
         }
@@ -120,15 +140,22 @@ pub(crate) fn arguments(
         else {
             continue;
         };
-        if decl.rule != ArrayDeclaration {
+        let param_name = if decl.rule == ArrayDeclaration {
+            let length = leaf(kids(decl, ConstWord)[0]);
+            if length.rule != Identifier {
+                continue;
+            }
+            Reader::new(template_tokens).name(length)?.text
+        } else if decl.rule == StructDeclaration {
+            let ty = Reader::new(template_tokens).name(kids(decl, Identifier)[0])?;
+            let Some((_, size)) = crate::record_arrays::parts(&ty.text) else {
+                continue;
+            };
+            size.to_owned()
+        } else {
             continue;
-        }
-        let length = leaf(kids(decl, ConstWord)[0]);
-        if length.rule != Identifier {
-            continue;
-        }
-        let name = Reader::new(template_tokens).name(length)?;
-        if !params.iter().any(|p| p.text == name.text) {
+        };
+        if !params.iter().any(|p| p.text == param_name) {
             continue;
         }
         let Some(place) = kids(arg, Place).first().copied() else {
@@ -141,16 +168,13 @@ pub(crate) fn arguments(
             .collect::<Vec<_>>()
             .join(".");
         if let Some(len) = arrays.get(&path)
-            && let Some(previous) = values.insert(name.text.clone(), *len)
+            && let Some(previous) = values.insert(param_name.clone(), *len)
             && previous != *len
         {
             return Err(Diagnostic::new(
                 Code::ArraySize,
                 reader.span(place),
-                format!(
-                    "const parameter `{}` requires length {previous}, found {len}",
-                    name.text
-                ),
+                format!("const parameter `{param_name}` requires length {previous}, found {len}"),
             ));
         }
     }

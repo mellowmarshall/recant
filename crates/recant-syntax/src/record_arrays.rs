@@ -16,6 +16,9 @@ pub(crate) fn prepare_params(
     use crate::read::{Reader, kids};
     let reader = Reader::new(tokens);
     for proc in kids(tree, Rule::Procedure) {
+        if !kids(proc, Rule::ConstParameters).is_empty() {
+            continue;
+        }
         for list in kids(proc, Rule::ParameterList) {
             for param in kids(list, Rule::Parameter) {
                 if let Some(decl) = kids(param, Rule::ParameterDeclaration)

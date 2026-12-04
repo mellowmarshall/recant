@@ -264,6 +264,14 @@ fn substitute_inner(
     values: &HashMap<String, u32>,
     in_primary: bool,
 ) {
+    if node.rule == StructDeclaration
+        && let Some(id) = node.kids.iter_mut().find(|k| k.rule == Identifier)
+        && let Ok(name) = Reader::new(tokens).name(id)
+        && let Some((record, size)) = crate::record_arrays::parts(&name.text)
+        && let Some(value) = values.get(size)
+    {
+        replace(id, tokens, format!("[{record};{value}]"), None);
+    }
     if node.rule == ConstWord || (node.rule == Place && in_primary) {
         let ids = kids(node, Identifier);
         if ids.len() == 1 && node.kids.len() == 1 {

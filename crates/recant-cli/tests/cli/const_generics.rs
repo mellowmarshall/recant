@@ -123,3 +123,78 @@ fn const_generics_imported_names_cannot_capture_parameters() {
         }
     }
 }
+
+const GENERIC_RECORD_ARRAYS: &str = r#"edition "2027"
+struct Point { x: u32, y: u32 }
+struct Mesh { pts: [Point; 2] }
+enum Mode { Idle, Step(u32) }
+mesh: Mesh
+more: [Point; 3]
+modes: [Mode; 2]
+scratch: Mode
+dx: u32
+total: u32
+fn translate<const N: u32>(pts: &mut [Point; N], delta: &u32) {
+  for i in 0..N {
+    pts[i].x += delta
+    pts[i].y += N
+  }
+}
+fn sum_modes<const N: u32>(ms: &mut [Mode; N], cur: &mut Mode, out: &mut u32) {
+  for i in 0..N {
+    with {
+      cur <=> ms[i]
+    } {
+      match cur {
+        Mode::Idle => {},
+        Mode::Step(v) => { out += v },
+      }
+    }
+  }
+}
+fn main() {
+  cant translate(&mut mesh.pts, &dx)
+  cant translate::<3>(&mut more, &dx)
+  cant sum_modes(&mut modes, &mut scratch, &mut total)
+}
+"#;
+
+#[test]
+fn const_generics_with_record_arrays_mir_emu_and_bindgen() {
+    let file = Temp::with("const-generics-record-arrays.rc", GENERIC_RECORD_ARRAYS);
+    let checked = recant(&["check", file.path().to_str().unwrap()]);
+    assert_eq!(checked.code, Exit::Ok, "{checked:?}");
+    let run_src = format!(
+        "{GENERIC_RECORD_ARRAYS}\n// run: [0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 2, 10, 20, 100, 200, 300, 1, 2, 3, 0, 1, 0, 9] -> [0, 0, 5, 9, 0, 0, 0, 0, 0, 0, 0] m [6, 7, 12, 22, 105, 205, 305, 4, 5, 6, 0, 1, 0, 9]\n"
+    );
+    let run_file = Temp::with("const-generics-record-arrays-run.rc", &run_src);
+    let tested = recant(&[
+        "test",
+        run_file.path().to_str().unwrap(),
+        "--engine",
+        "both",
+    ]);
+    assert_eq!(tested.code, Exit::Ok, "{tested:?}");
+    for lang in ["c", "rust"] {
+        let bindings = recant(&[
+            "bindgen",
+            file.path().to_str().unwrap(),
+            "--lang",
+            lang,
+            "--name",
+            "mesh",
+        ]);
+        assert_eq!(bindings.code, Exit::Ok, "{bindings:?}");
+        let body = if lang == "c" {
+            "MeshState s = {0}; s.dx = 5; s.mesh.pts[0].x = 1; s.mesh.pts[1].x = 2; s.more[2].x = 30; s.modes[1].tag = 1; s.modes[1].p0 = 9;\nassert(mesh_forward(&s) == 0); assert(s.mesh.pts[0].x == 6); assert(s.mesh.pts[0].y == 2); assert(s.more[2].x == 35); assert(s.more[2].y == 3); assert(s.total == 9);\nassert(mesh_backward(&s) == 0); assert(s.mesh.pts[0].x == 1); assert(s.mesh.pts[0].y == 0); assert(s.more[2].x == 30); assert(s.more[2].y == 0); assert(s.total == 0);\n"
+        } else {
+            "let mut s = MeshState::default(); s.dx = 5; s.mesh.pts[0].x = 1; s.mesh.pts[1].x = 2; s.more[2].x = 30; s.modes[1].tag = 1; s.modes[1].p0 = 9;\nlet before = s.clone(); assert_eq!(mesh_forward(&mut s), Ok(())); assert_eq!(s.mesh.pts[0].x, 6); assert_eq!(s.mesh.pts[0].y, 2); assert_eq!(s.more[2].x, 35); assert_eq!(s.more[2].y, 3); assert_eq!(s.total, 9);\nassert_eq!(mesh_backward(&mut s), Ok(())); assert_eq!(s, before);\n"
+        };
+        compile_with_c_flags(lang, &bindings.out, body, &["-fsanitize=undefined"]);
+    }
+    let bad = "edition \"2027\"\nstruct Point { x: u32 }\nmore: [Point; 3]\ndx: u32\nfn translate<const N: u32>(pts: &mut [Point; N], delta: &u32) { for i in 0..N { pts[i].x += delta } }\nfn main() { cant translate::<4>(&mut more, &dx) }\n";
+    let bad_file = Temp::with("const-generics-record-arrays-bad.rc", bad);
+    let bad_res = recant(&["check", bad_file.path().to_str().unwrap(), "--json"]);
+    assert_eq!(bad_res.code, Exit::Diagnostics, "{bad_res:?}");
+    assert!(bad_res.out.contains("array-size"), "{bad_res:?}");
+}

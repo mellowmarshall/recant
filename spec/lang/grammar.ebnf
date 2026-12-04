@@ -329,7 +329,8 @@ uncall statement = "uncall", qualified name, [ argument list ] ;
 
 argument list = left parenthesis, argument, { comma, argument }, right parenthesis ;
 
-argument = and, mutable qualifier, place | and, place | place ;
+argument = and, mutable qualifier, array element | and, array element | array element
+         | and, mutable qualifier, place | and, place | place ;
 
 (* from a do b [loop r] until c: core SLoop{a, b, r, c}; an omitted loop
    part is loop skip *)
@@ -542,7 +543,7 @@ type alias = "type", identifier, assign, modern type ;
 modern scalar type = scalar type | modern named type ;
 modern tuple variant = left parenthesis, modern scalar type, { comma, modern scalar type }, right parenthesis ;
 modern let = "let", [ secret qualifier ],
-             ( scalar type, identifier | identifier, [ colon, modern scalar type ] ), assign, expression ;
+             ( scalar type, identifier | identifier, [ colon, modern scalar type ] ), [ assign, expression ] ;
 
 modern type = [ secret qualifier ], ( modern array type | scalar type | modern named type ) ;
 modern array type = left bracket, modern scalar type, semicolon, const word, right bracket ;
@@ -575,7 +576,8 @@ modern statement = skip statement | memory exchange | memory xor | array exchang
                  | modern if | modern match | modern call | modern uncall | modern loop
                  | modern local | modern for | modern with | modern let ;
 
-method target = qualified name, dot, identifier, { dot, identifier } ;
+method target = place, left bracket, expression, right bracket, dot, identifier, { dot, identifier }
+              | qualified name, dot, identifier, { dot, identifier } ;
 modern call = ( "cant" | "call" ), ( method target | qualified name ), [ const arguments ], modern argument list ;
 modern uncall = ( "recant" | "uncall" ), ( method target | qualified name ), [ const arguments ], modern argument list ;
 modern argument list = left parenthesis, [ argument, { comma, argument }, [ comma ] ], right parenthesis ;
@@ -591,7 +593,8 @@ modern with = "with", modern block, [ "do" ], modern block ;
 
 modern local = "local", [ secret qualifier ],
                ( scalar type, identifier | identifier, [ colon, modern scalar type ] ),
-               assign, expression, modern block, "delocal", identifier, assign, expression ;
+               ( assign, expression, modern block, "delocal", identifier, assign, expression
+               | modern block, "delocal", identifier ) ;
 
 (* The bounds are const words. The exclusive form requires lo < hi and runs
    through hi - 1. The inclusive form requires lo <= hi and runs through hi. *)

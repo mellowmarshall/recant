@@ -24,7 +24,7 @@ module.exports = {
   modern_let: $ => seq('let', optional($.secret_qualifier), choice(
     seq(field('type', $.scalar_type), field('name', $.identifier)),
     seq(field('name', $.identifier), optional(seq(':', field('type', $.modern_scalar_type))))
-  ), '=', field('value', $._expression)),
+  ), optional(seq('=', field('value', $._expression)))),
 
   typed_declaration: $ => seq(
     optional($.secret_qualifier),
@@ -113,10 +113,10 @@ module.exports = {
     '}',
   ),
   modern_match_arm: $ => seq(field('pattern', $.match_pattern), '=>', field('body', $.block)),
-  method_target: $ => seq($._qualified_identifier, '.', $.identifier, repeat(seq('.', $.identifier))),
+  method_target: $ => seq(choice($._qualified_identifier, seq($.place, '[', $._expression, ']')), '.', $.identifier, repeat(seq('.', $.identifier))),
   cant_statement: $ => seq(choice('cant', 'call'), field('callee', choice($.method_target, $._qualified_identifier)), optional($.const_arguments), alias($.modern_arguments, $.argument_list)),
   recant_statement: $ => seq(choice('recant', 'uncall'), field('callee', choice($.method_target, $._qualified_identifier)), optional($.const_arguments), alias($.modern_arguments, $.argument_list)),
-  modern_arguments: $ => seq('(', optionalList(choice($.place, $.borrow_argument)), ')'),
+  modern_arguments: $ => seq('(', optionalList(choice($.array_element, $.place, $.borrow_argument)), ')'),
   modern_loop: $ => seq(
     'from', field('entry', $._expression), repeat($._loop_clause), field('body', $.block),
     optional(seq('loop', field('step', $.block))), 'until', field('exit', $._expression),
@@ -128,8 +128,11 @@ module.exports = {
       seq(field('type', $.scalar_type), field('name', $.identifier)),
       seq(field('name', $.identifier), optional(seq(':', field('type', $.modern_scalar_type)))),
     ),
-    '=', field('initial', $._expression), field('body', $.block),
-    'delocal', field('delocal_name', $.identifier), '=', field('final', $._expression),
+    choice(
+      seq('=', field('initial', $._expression), field('body', $.block),
+        'delocal', field('delocal_name', $.identifier), '=', field('final', $._expression)),
+      seq(field('body', $.block), 'delocal', field('delocal_name', $.identifier)),
+    ),
   ),
   range_for_statement: $ => seq(
     'for', field('variable', $.identifier), 'in',

@@ -405,7 +405,11 @@ impl Index<'_> {
                 continue;
             };
             if let Some(name) = child(form, Rule::Identifier) {
-                self.binding(form, name, with_end);
+                self.binding(
+                    form,
+                    name,
+                    with_end.or_else(|| self.span(node).map(|s| s.end)),
+                );
             }
             if form.rule == Rule::MatchStatement {
                 for arm in form.kids.iter().filter(|arm| arm.rule == Rule::MatchArm) {
@@ -465,9 +469,13 @@ impl Index<'_> {
                 .kids
                 .iter()
                 .find(|child| child.rule == Rule::Assign)
-                .map_or(name.end, |node| node.start),
+                .map_or_else(
+                    || child(node, Rule::Statements).map_or(node.end, |body| body.start),
+                    |node| node.start,
+                ),
         };
         symbol.signature.end = self.tokens[header_end - 1].span.end;
+        symbol.struct_type = crate::record_array_symbols::record_type(self.tokens, node);
         symbol.initializer = child(node, Rule::Expression).cloned();
         symbol.scope = Some(scope);
         self.symbols.push(symbol);

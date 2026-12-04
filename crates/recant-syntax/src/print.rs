@@ -34,7 +34,11 @@ pub fn print(p: &Program) -> String {
 }
 
 fn printable_slots(p: &Program, text: String) -> String {
-    let private = p.vars.iter().filter(|name| name.text.starts_with('$'));
+    let private = p
+        .vars
+        .iter()
+        .chain(p.procs.iter().map(|proc| &proc.name))
+        .filter(|name| name.text.contains('$'));
     if private.clone().next().is_none() {
         return text;
     }
@@ -57,7 +61,17 @@ fn printable_slots(p: &Program, text: String) -> String {
                 }
             }
         } else {
-            let base = format!("_{}", &slot.text[1..]);
+            let base: String = slot
+                .text
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
             if taken.insert(base.clone()) {
                 base
             } else {
@@ -73,7 +87,7 @@ fn printable_slots(p: &Program, text: String) -> String {
         aliases.insert(slot.text.as_str(), name);
     }
     let mut out = String::with_capacity(text.len());
-    let delimiter = |c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    let delimiter = |c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.' | ':'));
     for piece in text.split_inclusive(delimiter) {
         let word = piece.trim_end_matches(delimiter);
         if let Some(alias) = aliases.get(word) {

@@ -57,3 +57,25 @@ pub(crate) fn field_path(tokens: &[Token], mut end: usize) -> Option<Vec<&str>> 
     names.reverse();
     Some(names)
 }
+
+pub(crate) fn call_start(tokens: &[Token], mut at: usize) -> Option<usize> {
+    loop {
+        if tokens.get(at)?.text == "]" {
+            let mut depth = 1;
+            while depth > 0 {
+                at = at.checked_sub(1)?;
+                match tokens[at].text.as_str() {
+                    "]" => depth += 1,
+                    "[" => depth -= 1,
+                    _ => {}
+                }
+            }
+            at = at.checked_sub(1)?;
+        }
+        if at >= 2 && matches!(tokens[at - 1].text.as_str(), "." | "::") {
+            at -= 2;
+        } else {
+            return Some(at);
+        }
+    }
+}

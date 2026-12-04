@@ -247,6 +247,7 @@ fn bind(locals: &mut Locals, binding: Name, field: Field, path: &[Name]) -> Resu
             Vec::new()
         };
     let arg = Arg {
+        indexed: None,
         borrow: crate::borrow::Borrow::Bare,
         name,
         source: source.clone(),

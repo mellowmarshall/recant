@@ -331,6 +331,15 @@ impl Specializer<'_> {
                 for (rel, sub_key) in &inst.sub_structs {
                     env.insert(format!("{}.{rel}", p.name.text), sub_key.clone());
                 }
+            } else if let ParamKind::Struct { type_name, .. } = &p.kind {
+                crate::local_records::specialize_fields(
+                    &mut env,
+                    &mut borrowed,
+                    self.structs,
+                    p,
+                    a,
+                    type_name,
+                );
             }
         }
         if !borrowed.is_empty() {

@@ -64,6 +64,10 @@ pub(crate) fn writes(stmt: &RawStmt) -> [Option<&Name>; 2] {
 }
 
 pub(crate) fn check_writes(stmt: &RawStmt, params: &[Param], errors: &mut Vec<Diagnostic>) {
+    if matches!(stmt, RawStmt::ArrayAccess { kind: ArrayAccessKind::Mem { x, .. }, .. } if x.text.starts_with("$indexed_record"))
+    {
+        return;
+    }
     for name in writes(stmt).into_iter().flatten() {
         if is_shared(params, &name.text) {
             errors.push(Diagnostic::new(

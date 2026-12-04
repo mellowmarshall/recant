@@ -1,0 +1,49 @@
+edition "2027"
+
+struct Point { x: u32, y: u32 }
+struct Mesh { pts: [Point; 4] }
+enum Mode { Idle, Add(u32) }
+const N = 2
+pts: [Point; 4]
+mesh: Mesh
+i: u32
+dx: u32
+out: u32
+impl Point {
+  fn translate(&mut self, d: &u32) {
+    self.x += d
+  }
+  fn sum<const K: u32>(&self, dst: &mut u32) {
+    dst += self.x + K
+  }
+}
+fn main() {
+  local tmp: Point {
+    tmp.x += dx
+    out += tmp.x
+    tmp.x -= dx
+  } delocal tmp
+  local tmp: Mode {
+    match tmp {
+      Mode::Idle => {},
+      Mode::Add(value) => {
+        out += value
+      }
+    }
+  } delocal tmp
+  with {
+    let tmp: Point;
+    tmp.x += dx
+  } do {
+    out += tmp.x
+  }
+  cant pts[i].translate(&dx)
+  recant pts[i].translate(&dx)
+  cant mesh.pts[i].sum::<N * 2>(&mut out)
+  cant Point::translate(&mut pts[i], &dx)
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 128 with budget 128
+
+// run: [2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0] -> [2, 3, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0] with fuel 128 with budget 128
+// run: [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SAssert with fuel 128 with budget 128

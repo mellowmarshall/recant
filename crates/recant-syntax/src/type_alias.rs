@@ -298,6 +298,7 @@ fn expand(
             ));
         }
     }
+    crate::local_records::expand_type(node, tokens, aliases)?;
     if node.rule == ModernScalarType {
         let span = Reader::new(tokens).span(node);
         let alias = read_type(node, &Reader::new(tokens), &mut |name, span| {

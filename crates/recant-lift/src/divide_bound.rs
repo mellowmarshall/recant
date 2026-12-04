@@ -147,6 +147,7 @@ mod tests {
             panics: Vec::new(),
             slices: Vec::new(),
             memory: None,
+            wide: false,
         }
     }
 

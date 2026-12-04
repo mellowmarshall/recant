@@ -29,12 +29,13 @@
 
 use crate::llvm_tail::assigned;
 use crate::llvm_wide128::{Group, Op, Word};
+use crate::llvm_wide128_cmp::operand;
 
 /// Lines with their (1-based) line numbers.
 type Numbered = Vec<(usize, String)>;
 
 /// The flags the lines drop.
-const FLAGS: [&str; 3] = ["nuw", "nsw", "disjoint"];
+const FLAGS: [&str; 5] = ["nuw", "nsw", "disjoint", "nneg", "samesign"];
 
 fn value(t: &str) -> Result<String, String> {
     match t.strip_prefix('%') {
@@ -125,10 +126,7 @@ fn read(
             } else if zext64.contains(&a) && zext64.contains(&b) {
                 crate::llvm_wide128_mul::group_u64_pair(&v, &a, &b)
             } else {
-                return Err(
-                    "two-local `mul i128` requires `sext i32` operands (or `zext i64` operands)"
-                        .into(),
-                );
+                crate::llvm_wide128_mul::group_gen(&v, &a, &b)
             }
         }
         ["mul", "i128", a, c] => {
@@ -183,22 +181,34 @@ fn read(
                 .collect();
             group(Op::AddConst(c), &v, &a, ws)
         }
-        ["icmp", "ult", "i128", a, c] => {
+        ["icmp", p @ ("eq" | "ult" | "ugt"), "i128", a, b] => {
             let a = value(a)?;
-            let c = c
-                .parse::<i128>()
-                .map_err(|_| format!("an `i128` compare with `{c}`"))? as u128;
+            let b = operand(b).ok_or_else(|| format!("an `i128` compare with `{b}`"))?;
+            crate::llvm_wide128_cmp::icmp(&v, p, &a, b)
+        }
+        ["sub", "i128", a, b] => {
+            let (a, b) = (value(a)?, value(b)?);
             let ws = (0..4u32)
                 .map(|j| {
                     word(
                         format!("{v}.w{j}"),
                         format!("{a}.w{j}"),
                         j,
-                        (c >> (32 * j)) as u32,
+                        u32::from(j > 0),
                     )
                 })
                 .collect();
-            group(Op::IcmpUlt(c), &v, &a, ws)
+            group(Op::Sub(b), &v, &a, ws)
+        }
+        ["zext", w @ ("i1" | "i32"), a, "to", "i128"] => {
+            crate::llvm_wide128_cmp::zext(&v, &value(a)?, *w == "i1")
+        }
+        ["select", "i1", c, "i128", a, "i128", b] => {
+            let c = value(c)?;
+            match (operand(a), operand(b)) {
+                (Some(a), Some(b)) => crate::llvm_wide128_cmp::select(&v, &c, a, b),
+                _ => return Err(format!("an `i128` select of `{a}` and `{b}`")),
+            }
         }
         _ => return Ok(None),
     };
@@ -221,7 +231,11 @@ pub(crate) fn lines(g: &Group) -> Vec<String> {
         Op::Mul(c) => return crate::llvm_wide128_mul::lines(g, *c),
         Op::MulPair(b) => return crate::llvm_wide128_mul::lines_pair(g, b),
         Op::MulU64Pair(b) => return crate::llvm_wide128_mul::lines_u64_pair(g, b),
-        Op::IcmpUlt(_) => return icmp_ult_lines(g),
+        Op::MulGen(b) => return crate::llvm_wide128_mul::lines_gen(g, b),
+        Op::IcmpUlt(_) | Op::Icmp(..) | Op::Select(..) | Op::Zext32 | Op::Zext1 => {
+            return crate::llvm_wide128_cmp::lines(g);
+        }
+        Op::Sub(b) => return sub_lines(g, b),
         _ => {}
     }
     let mut out = Vec::new();
@@ -293,29 +307,35 @@ pub(crate) fn lines(g: &Group) -> Vec<String> {
     out
 }
 
-fn icmp_ult_lines(g: &Group) -> Vec<String> {
-    let v = &g.value;
-    let mut out = vec![format!(
-        "  %{v}.lt0 = icmp ult i32 %{}, {}",
-        g.words[0].from, g.words[0].c as i32
-    )];
-    for (j, w) in g.words.iter().enumerate().take(4).skip(1) {
-        let prev = if j == 1 {
-            format!("{v}.lt0")
+/// The lines of `sub` group `g`, second operand `%b`: word `j` is `from -
+/// %b.wK` (`K` its `off`), less the borrow out of word `j - 1` when `c`
+/// is 1 (through `.t1`); every word but word 3 states its borrow out,
+/// `.b` (`icmp ult` of `from` and `%b.wK`, with a borrow in `or` of `.t2
+/// = icmp ult from, %b.wK` and `.t3 = icmp ult .t1, borrow in`), and `.z
+/// = zext i1 .b to i32`.
+fn sub_lines(g: &Group, b: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (j, w) in g.words.iter().enumerate() {
+        let (n, from) = (&w.name, &w.from);
+        let bw = format!("{b}.w{}", w.off);
+        if w.c == 0 {
+            out.push(format!("  %{n} = sub i32 %{from}, %{bw}"));
+            if j < 3 {
+                out.push(format!("  %{n}.b = icmp ult i32 %{from}, %{bw}"));
+            }
         } else {
-            format!("{v}.r{}", j - 1)
-        };
-        let dst = if j == 3 {
-            v.clone()
-        } else {
-            format!("{v}.r{j}")
-        };
-        let from = &w.from;
-        let cj = w.c as i32;
-        out.push(format!("  %{v}.lt{j} = icmp ult i32 %{from}, {cj}"));
-        out.push(format!("  %{v}.eq{j} = icmp eq i32 %{from}, {cj}"));
-        out.push(format!("  %{v}.and{j} = and i1 %{v}.eq{j}, %{prev}"));
-        out.push(format!("  %{dst} = or i1 %{v}.lt{j}, %{v}.and{j}"));
+            let borrow = format!("{}.w{}.z", g.value, j.saturating_sub(1));
+            out.push(format!("  %{n}.t1 = sub i32 %{from}, %{bw}"));
+            out.push(format!("  %{n} = sub i32 %{n}.t1, %{borrow}"));
+            if j < 3 {
+                out.push(format!("  %{n}.t2 = icmp ult i32 %{from}, %{bw}"));
+                out.push(format!("  %{n}.t3 = icmp ult i32 %{n}.t1, %{borrow}"));
+                out.push(format!("  %{n}.b = or i1 %{n}.t2, %{n}.t3"));
+            }
+        }
+        if j < 3 {
+            out.push(format!("  %{n}.z = zext i1 %{n}.b to i32"));
+        }
     }
     out
 }
@@ -329,6 +349,14 @@ pub(crate) fn lanes(numbered: &[(usize, String)]) -> Result<(Numbered, Vec<Group
     let mut zext64 = std::collections::BTreeSet::new();
     for (n, raw) in numbered {
         let text = crate::llvm_tail::text(raw).unwrap_or_default();
+        if let Some((v, rhs)) = assigned(text.trim())
+            && let Some(rest) = rhs.strip_prefix("phi i128 ")
+        {
+            let ls =
+                crate::llvm_wide128_cmp::phi(&v, rest).map_err(|e| format!("line {n}: {e}"))?;
+            out.extend(ls.into_iter().map(|l| (*n, l)));
+            continue;
+        }
         match read(text.trim(), &mut sext32, &mut zext64).map_err(|e| format!("line {n}: {e}"))? {
             Some(g) => {
                 out.extend(lines(&g).into_iter().map(|l| (*n, l)));
@@ -341,7 +369,8 @@ pub(crate) fn lanes(numbered: &[(usize, String)]) -> Result<(Numbered, Vec<Group
 }
 
 /// The body lines of function `@symbol` of `ir` after every pass before
-/// the four-word reading reads them (#1017): the inliner, the four-word
+/// the four-word reading reads them (#1017): the inliner, the walk or the
+/// tagged slot's join (`crate::llvm_tag_join`, #1211), the four-word
 /// lines (`crate::llvm_wide128::lanes`), the fold (`crate::llvm_trip_fold`,
 /// on a 32-bit target), the local arrays' rewrite (`crate::llvm_alloca`),
 /// then this module's lines, numbered from the `define` line's next. The
@@ -352,7 +381,7 @@ pub fn lowered(ir: &str, symbol: &str) -> Result<Vec<(usize, String)>, String> {
     let numbered: Vec<(usize, String)> = (2..).zip(text[1..].iter().cloned()).collect();
     let numbered = match crate::llvm_fixed::rewrite(ir, &text[0], &numbered, target)? {
         Some(walked) => walked,
-        None => numbered,
+        None => crate::llvm_tag_join::rewrite(&text[0], &numbered, target)?.unwrap_or(numbered),
     };
     let (numbered, _) = crate::llvm_wide128::lanes(&numbered, target)?;
     let folded = match target.bits() {

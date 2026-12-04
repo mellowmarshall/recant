@@ -138,6 +138,15 @@ pub struct Lifted {
 /// bytes); `gaps::refused_nested`'s 7,991 stay refused.
 pub const MAX_UNROLLED: usize = 7_000;
 
+/// [`MAX_UNROLLED`] for a function read with each `i128` value as four
+/// words (`crate::wide128`, #1211), where each `i128` line is up to 20
+/// lines of 32-bit words: `q16::isqrt`'s two loops, inlined into
+/// `q16::sqrt_round` and `q16::sqrt`, each shift a four-word value to 0
+/// by 2 bits (65 iterations, `crate::bound_wide`), and unroll to 9,344
+/// and 9,398 instructions. A function of 32-bit words keeps
+/// [`MAX_UNROLLED`].
+pub const MAX_UNROLLED_WIDE: usize = 10_000;
+
 /// What the bound rules are, for a refusal (`crate::bound`).
 const RULES: &str = "a constant trip count, a word shifted to zero, a Newton step for the square root, a Euclid step, or a counter up to a slice length";
 
@@ -346,18 +355,24 @@ fn countdown<E>(
 }
 
 /// The instructions of the unrolled function `g` (phis and terminators
-/// counted), or its refusal past [`MAX_UNROLLED`].
+/// counted), or its refusal past [`MAX_UNROLLED`] ([`MAX_UNROLLED_WIDE`]
+/// for a four-word reading).
 fn sized(g: &Function, func: &str) -> Result<usize, Error> {
     let insts: usize = g
         .blocks
         .iter()
         .map(|b| b.phis.len() + b.insts.len() + 1)
         .sum();
-    if insts > MAX_UNROLLED {
+    let most = if g.wide {
+        MAX_UNROLLED_WIDE
+    } else {
+        MAX_UNROLLED
+    };
+    if insts > most {
         return Err(Error::Unstructured {
             func: func.to_string(),
             msg: format!(
-                "the unrolled function has {insts} instructions, more than the lifter's limit of {MAX_UNROLLED}"
+                "the unrolled function has {insts} instructions, more than the lifter's limit of {most}"
             ),
         });
     }

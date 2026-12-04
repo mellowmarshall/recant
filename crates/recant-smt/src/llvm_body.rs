@@ -10,7 +10,8 @@
 //! the four-word reading (`crate::llvm_wide128`, #964), its `i128`
 //! parameters as four words in the `define` line (#1011); (5) a function
 //! of fixed arrays walked on its constants (`crate::llvm_fixed`, #1031),
-//! else loops with a constant trip count folded on
+//! else a tagged return slot's arms joined (`crate::llvm_tag_join`,
+//! #1211), then loops with a constant trip count folded on
 //! a 32-bit target (`crate::llvm_trip_fold`, #540, #722), then the local
 //! arrays rewritten (`crate::llvm_alloca`, #503) on the folded lines: the
 //! fold gives them the constant offsets they read; (6) in the four-word
@@ -34,6 +35,9 @@ pub(crate) struct Body {
     pub(crate) alloca: Result<Lines, String>,
     /// The groups of a four-word `i128` reading (`crate::llvm_wide128`).
     pub(crate) wide: Vec<crate::llvm_wide128::Group>,
+    /// Whether a tagged return slot's arms were joined
+    /// (`crate::llvm_tag_join`, #1211).
+    pub(crate) joined: bool,
 }
 
 /// The passes on the function `fn_lines` (its `define` line at 0-based
@@ -51,10 +55,17 @@ pub(crate) fn read(
     let mut lines = crate::llvm_inline::read(ir, fn_lines, at, noreturn, target)?;
     let mut numbered: Vec<(usize, String)> = (at + 2..).zip(lines[1..].iter().cloned()).collect();
     // fixed arrays walked on their constants (`crate::llvm_fixed`, #1031)
+    let mut joined = false;
     if let Some(walked) = crate::llvm_fixed::rewrite(ir, &lines[0], &numbered, target)? {
         lines.truncate(1);
         lines.extend(walked.iter().map(|(_, l)| l.clone()));
         numbered = walked;
+    } else if let Some(j) = crate::llvm_tag_join::rewrite(&lines[0], &numbered, target)? {
+        // a tagged return slot written by its arms (`crate::llvm_tag_join`)
+        lines.truncate(1);
+        lines.extend(j.iter().map(|(_, l)| l.clone()));
+        numbered = j;
+        joined = true;
     }
     let wide = match wide {
         true => {
@@ -105,5 +116,6 @@ pub(crate) fn read(
         folded: fold.map(|f| f.is_some()),
         alloca,
         wide,
+        joined,
     })
 }

@@ -7,9 +7,13 @@
 //! `or [disjoint]` or an `add` of two locals), each a production of its
 //! kind's name (`load`, `binary`, `cast`, `store`) so that kind's metadata
 //! and name rules hold on it, and the parameter `i128 noundef %v`
-//! (`crate::llvm_gate_define`). Every other `i128` line (a shift by a
-//! value or by 128 or more, `ashr`, `mul`, `sub`, an `add` with flags, a
-//! return, ...) matches no production.
+//! (`crate::llvm_gate_define`). #1193 and #1201 add `ashr`, `sext`,
+//! `mul`, an `add` of a constant, `icmp ult` of a constant and `trunc` to
+//! `i32`; #1211 adds `q16::isqrt`'s `sub`, `select`, `phi`, `icmp
+//! eq|ult|ugt` of a constant or of another value, and `zext` of an `i1` or
+//! an `i32`. Every other `i128` line (a shift by a value or by 128 or
+//! more, a division, a compare of a value with itself, a return, ...)
+//! matches no production.
 
 use crate::llvm_gate::{def, lit, local, nat, one, opt, pow2, whole};
 use crate::llvm_target::Target;
@@ -102,20 +106,71 @@ pub(crate) fn mul(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// `%v = icmp ult i128 %a, C`, `C` a constant.
+/// `%v = icmp [samesign] eq|ult|ugt i128 %a, B`, `B` a constant or a
+/// local other than `%a` (#1211: a value compared with itself matches
+/// nothing).
 pub(crate) fn icmp(t: &[&str], _: Target) -> bool {
     let read = || {
-        one(
-            lit(one(lit(def(t)?, "icmp ult i128")?, local)?, ",")?,
-            int128,
-        )
+        let t = opt(lit(def(t)?, "icmp")?, "samesign");
+        let t = lit(one(t, |p| ["eq", "ult", "ugt"].contains(&p))?, "i128")?;
+        let a = *t.first()?;
+        one(lit(one(t, local)?, ",")?, |b| {
+            int128(b) || (local(b) && b != a)
+        })
     };
     whole(read())
 }
 
-/// `%v = zext i64 %a to i128`.
+/// `%v = zext [nneg] i1|i32|i64 %a to i128` (#1211 adds `i1` and `i32`).
 pub(crate) fn zext(t: &[&str], _: Target) -> bool {
-    let read = || lit(one(lit(def(t)?, "zext i64")?, local)?, "to i128");
+    let read = || {
+        let t = opt(lit(def(t)?, "zext")?, "nneg");
+        let t = one(t, |w| ["i1", "i32", "i64"].contains(&w))?;
+        lit(one(t, local)?, "to i128")
+    };
+    whole(read())
+}
+
+/// `%v = sub [nuw] [nsw] i128 %a, %b` (#1211).
+pub(crate) fn sub(t: &[&str], _: Target) -> bool {
+    let read = || {
+        let t = opt(opt(lit(def(t)?, "sub")?, "nuw"), "nsw");
+        one(lit(one(lit(t, "i128")?, local)?, ",")?, local)
+    };
+    whole(read())
+}
+
+/// An `i128` operand: a local or a constant.
+fn operand(s: &str) -> bool {
+    local(s) || int128(s)
+}
+
+/// `%v = select i1 %c, i128 A, i128 B` (#1211).
+pub(crate) fn select(t: &[&str], _: Target) -> bool {
+    let read = || {
+        let t = lit(one(lit(def(t)?, "select i1")?, local)?, ", i128")?;
+        one(lit(one(t, operand)?, ", i128")?, operand)
+    };
+    whole(read())
+}
+
+/// `%v = phi i128 [ v, %l ] (, [ v, %l ])*`, each `v` a local or a
+/// constant (#1211).
+pub(crate) fn phi(t: &[&str], _: Target) -> bool {
+    let read = || {
+        let mut t = lit(def(t)?, "phi i128")?;
+        let mut first = true;
+        loop {
+            if !first {
+                match lit(t, ",") {
+                    Some(rest) => t = rest,
+                    None => return Some(t),
+                }
+            }
+            first = false;
+            t = lit(one(lit(one(lit(t, "[")?, operand)?, ",")?, local)?, "]")?;
+        }
+    };
     whole(read())
 }
 

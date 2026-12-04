@@ -386,7 +386,7 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "`sext i16`",
         ),
         nm(
-            "two-local mul i128 with non-sext32 operands",
+            "two-local udiv i128 (#1211: a two-local product lifts)",
             &narrow_sym,
             edit_fn(
                 ir,
@@ -394,10 +394,10 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
                 narrow_add,
                 (
                     &format!("add i128 {narrow_val}, -2147483648"),
-                    &format!("mul i128 {narrow_val}, {narrow_val}"),
+                    &format!("udiv i128 {narrow_val}, {narrow_val}"),
                 ),
             ),
-            "type `i128`",
+            "`udiv i128`",
         ),
     ]
 }

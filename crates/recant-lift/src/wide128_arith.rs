@@ -41,9 +41,10 @@
 //! (`lift_wide128_arith`).
 
 use crate::wide128::word;
+use crate::wide128_cmp::{icmp, phi, select, words};
 
-/// The flags the lines drop.
-const FLAGS: [&str; 3] = ["nuw", "nsw", "disjoint"];
+/// The flags the lines drop (each only adds poison).
+const FLAGS: [&str; 5] = ["nuw", "nsw", "disjoint", "nneg", "samesign"];
 
 /// A local operand `%a` (unquoted) of the line, or why not.
 fn local(t: &str) -> Result<&str, String> {
@@ -121,37 +122,25 @@ fn add_const(v: &str, a: &str, c: u128) -> Vec<String> {
     out
 }
 
-/// The 32-bit lines of `%v = icmp ult i128 %a, C`.
-fn icmp_ult(v: &str, a: &str, c: u128) -> Vec<String> {
-    let cj = |j: u32| ((c >> (32 * j)) as u32) as i32;
-    let mut out = vec![format!(
-        "  %{v}.lt0 = icmp ult i32 %{}, {}",
-        word(a, 0),
-        cj(0)
-    )];
-    for j in 1..4u32 {
-        let prev = if j == 1 {
-            format!("{v}.lt0")
-        } else {
-            format!("{v}.r{}", j - 1)
-        };
-        let dst = if j == 3 {
-            v.to_string()
-        } else {
-            format!("{v}.r{j}")
-        };
-        out.push(format!(
-            "  %{v}.lt{j} = icmp ult i32 %{}, {}",
-            word(a, j),
-            cj(j)
-        ));
-        out.push(format!(
-            "  %{v}.eq{j} = icmp eq i32 %{}, {}",
-            word(a, j),
-            cj(j)
-        ));
-        out.push(format!("  %{v}.and{j} = and i1 %{v}.eq{j}, %{prev}"));
-        out.push(format!("  %{dst} = or i1 %{v}.lt{j}, %{v}.and{j}"));
+/// The 32-bit lines of `%v = sub i128 %a, %b`: the words' differences
+/// with the borrow out of each word but the top one (`.b`, `.z`).
+fn sub(v: &str, a: &str, b: &str) -> Vec<String> {
+    let (w, x, y) = (|j| word(v, j), |j| word(a, j), |j| word(b, j));
+    let mut out = vec![
+        format!("  %{} = sub i32 %{}, %{}", w(0), x(0), y(0)),
+        format!("  %{}.b = icmp ult i32 %{}, %{}", w(0), x(0), y(0)),
+        format!("  %{}.z = zext i1 %{}.b to i32", w(0), w(0)),
+    ];
+    for j in 1..4 {
+        let t = w(j);
+        out.push(format!("  %{t}.t1 = sub i32 %{}, %{}", x(j), y(j)));
+        out.push(format!("  %{t} = sub i32 %{t}.t1, %{}.z", w(j - 1)));
+        if j < 3 {
+            out.push(format!("  %{t}.t2 = icmp ult i32 %{}, %{}", x(j), y(j)));
+            out.push(format!("  %{t}.t3 = icmp ult i32 %{t}.t1, %{}.z", w(j - 1)));
+            out.push(format!("  %{t}.b = or i1 %{t}.t2, %{t}.t3"));
+            out.push(format!("  %{t}.z = zext i1 %{t}.b to i32"));
+        }
     }
     out
 }
@@ -167,8 +156,8 @@ fn expand(
     let Some((v, rhs)) = crate::line::assignment(text) else {
         return Ok(None);
     };
-    let rhs = rhs.replace(',', " ");
-    let w: Vec<&str> = rhs
+    let spaced = rhs.replace(',', " ");
+    let w: Vec<&str> = spaced
         .split_whitespace()
         .filter(|t| !FLAGS.contains(t))
         .collect();
@@ -209,10 +198,7 @@ fn expand(
             } else if zext64.contains(a) && zext64.contains(b) {
                 crate::wide128_mul::mul_zext64(&v, a, b)
             } else {
-                return Err(
-                    "two-local `mul i128` requires `sext i32` operands (or `zext i64` operands)"
-                        .into(),
-                );
+                crate::wide128_mul::mul_pair(&v, a, b)
             }
         }
         ["mul", "i128", a, c] => match c.parse::<i128>() {
@@ -241,10 +227,31 @@ fn expand(
             Ok(c) => add_const(&v, local(a)?, c as u128),
             Err(_) => return Err(format!("an `i128` sum with `{c}`")),
         },
-        ["icmp", "ult", "i128", a, c] => match c.parse::<i128>() {
-            Ok(c) => icmp_ult(&v, local(a)?, c as u128),
-            Err(_) => return Err(format!("an `i128` compare with `{c}`")),
+        ["icmp", p @ ("eq" | "ult" | "ugt"), "i128", a, b] => match words(b) {
+            Some(b) => icmp(&v, p, local(a)?, &b),
+            None => return Err(format!("an `i128` compare with `{b}`")),
         },
+        ["sub", "i128", a, b] => sub(&v, local(a)?, local(b)?),
+        ["zext", "i32", a, "to", "i128"] => {
+            let a = local(a)?;
+            let mut out = vec![format!("  %{} = freeze i32 %{a}", word(&v, 0))];
+            out.extend((1..4).map(|j| format!("  %{} = and i32 %{a}, 0", word(&v, j))));
+            out
+        }
+        ["zext", "i1", a, "to", "i128"] => {
+            let (a, w0) = (local(a)?, word(&v, 0));
+            let mut out = vec![format!("  %{w0} = zext i1 %{a} to i32")];
+            out.extend((1..4).map(|j| format!("  %{} = and i32 %{w0}, 0", word(&v, j))));
+            out
+        }
+        ["select", "i1", c, "i128", a, "i128", b] => match (words(a), words(b)) {
+            (Some(a), Some(b)) => select(&v, c, &a, &b),
+            _ => return Err(format!("an `i128` select of `{a}` and `{b}`")),
+        },
+        ["phi", "i128", ..] => {
+            let at = rhs.find('[').ok_or("an `i128` phi with no entry")?;
+            phi(&v, &rhs[at..])?
+        }
         _ => return Ok(None),
     };
     Ok(Some(lines))
@@ -268,7 +275,8 @@ pub(crate) fn lanes(numbered: &[(usize, String)]) -> Result<Vec<(usize, String)>
 }
 
 /// The body lines of function `symbol` of `ir` after every pass before
-/// the four-word reading reads them (#1017): the inliner, the four-word
+/// the four-word reading reads them (#1017): the inliner, the walk or the
+/// tagged slot's join (`crate::tag_join`, #1211), the four-word
 /// lines (`crate::wide128::lanes`), the fold (`crate::trip_fold`), the
 /// local arrays' pass (`crate::local`), then this module's lines,
 /// numbered from the `define` line's next; `Err` at the line refused.
@@ -279,7 +287,7 @@ pub fn lowered(ir: &str, symbol: &str) -> Result<Vec<(usize, String)>, (usize, S
     let numbered: Vec<(usize, String)> = (2..).zip(lines[1..].iter().cloned()).collect();
     let numbered = match crate::fixed::rewrite(ir, &lines[0], &numbered, target)? {
         Some(walked) => walked,
-        None => numbered,
+        None => crate::tag_join::rewrite(&lines[0], &numbered, target)?.unwrap_or(numbered),
     };
     let numbered = crate::wide128::lanes(&numbered, target)?;
     let folded = crate::trip_fold::of(&numbered, &lines[0], target)?;

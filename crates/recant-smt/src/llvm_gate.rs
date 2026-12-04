@@ -56,7 +56,7 @@ pub(crate) const EXPRESSIONS: [&str; 18] = [
 pub(crate) type Production = (&'static str, bool, fn(&[&str], Target) -> bool);
 
 /// The productions of a function's lines, in the order they are tried.
-pub(crate) const PRODUCTIONS: [Production; 42] = [
+pub(crate) const PRODUCTIONS: [Production; 45] = [
     ("define", false, crate::llvm_gate_define::define),
     ("label", false, crate::llvm_gate_flow::label),
     ("end", false, crate::llvm_gate_flow::end),
@@ -84,6 +84,9 @@ pub(crate) const PRODUCTIONS: [Production; 42] = [
     ("icmp", true, crate::llvm_gate_wide128::icmp),
     ("cast", true, crate::llvm_gate_wide128::zext),
     ("cast", true, crate::llvm_gate_wide128::sext),
+    ("binary", true, crate::llvm_gate_wide128::sub),
+    ("select", true, crate::llvm_gate_wide128::select),
+    ("phi", true, crate::llvm_gate_wide128::phi),
     ("getelementptr", true, crate::llvm_gate_mem::getelementptr),
     ("alloca", true, crate::llvm_gate_mem::alloca),
     ("insertvalue", true, crate::llvm_gate_mem::insertvalue),

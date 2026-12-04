@@ -2,6 +2,7 @@
 
 pub mod bound;
 mod bound_slice;
+mod bound_wide;
 pub mod cfg;
 pub mod clang;
 mod clang_bound;
@@ -94,6 +95,7 @@ pub(crate) mod slice_ptr;
 pub mod store;
 pub mod straight;
 pub mod table;
+mod tag_join;
 pub mod target;
 pub mod trip_fold;
 mod trip_fold_eval;
@@ -111,6 +113,7 @@ mod walk_read;
 mod walk_steps;
 pub(crate) mod wide128;
 pub mod wide128_arith;
+mod wide128_cmp;
 mod wide128_mul;
 mod wide128_shift;
 pub mod wide128_two;

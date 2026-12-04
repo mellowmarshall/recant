@@ -189,3 +189,31 @@ pub(crate) fn mul_zext64(v: &str, a: &str, b: &str) -> Vec<String> {
     reduce_columns(&mut out, v, a, cols);
     out
 }
+
+/// The 32-bit lines of `%v = mul [nuw] [nsw] i128 %a, %b` for any two
+/// values (#1211): the low 128 bits of the product, the ten word products
+/// `%a.wi * %b.wj` with `i + j <= 3` (`i` then `j` ascending), each below
+/// column 3 a 32x32 -> 64 unsigned product (`p.lo` in column `i + j`,
+/// `p.hi` in the next), each in column 3 its low word (`mul i32`),
+/// reduced column by column with explicit unsigned carries.
+pub(crate) fn mul_pair(v: &str, a: &str, b: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cols: [Vec<String>; 4] = Default::default();
+    for i in 0..4u32 {
+        for j in 0..(4 - i) {
+            let p = format!("{v}.p{i}{j}");
+            let (x, y) = (word(a, i), word(b, j));
+            let col = (i + j) as usize;
+            if col == 3 {
+                out.push(format!("  %{p}.lo = mul i32 %{x}, %{y}"));
+                cols[3].push(format!("{p}.lo"));
+            } else {
+                emit_mul_u32_pair(&mut out, &p, &x, &y);
+                cols[col].push(format!("{p}.lo"));
+                cols[col + 1].push(format!("{p}.hi"));
+            }
+        }
+    }
+    reduce_columns(&mut out, v, a, cols);
+    out
+}

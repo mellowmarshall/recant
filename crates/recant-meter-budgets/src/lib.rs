@@ -126,7 +126,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Egraph, 3_300_000),
             (Parse, 37_042_000),
             (Compile, 311_548_000),
-            (Lift, 640_300),
+            (Lift, 800_100),
             (Deflate, 1_400_000),
             (Extern, 2_200_000),
             (Core, 30_898_000),

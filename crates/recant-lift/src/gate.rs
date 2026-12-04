@@ -66,7 +66,7 @@ const NAMED: [&str; 7] = [
 pub(crate) type Production = (&'static str, bool, fn(&mut Cur) -> bool);
 
 /// The productions of a function's lines, in the order they are tried.
-pub(crate) const PRODUCTIONS: [Production; 42] = [
+pub(crate) const PRODUCTIONS: [Production; 45] = [
     ("define", false, crate::gate_define::define),
     ("label", false, crate::gate_flow::label),
     ("end", false, crate::gate_flow::end),
@@ -94,6 +94,9 @@ pub(crate) const PRODUCTIONS: [Production; 42] = [
     ("icmp", true, crate::gate_wide128::icmp),
     ("cast", true, crate::gate_wide128::zext),
     ("cast", true, crate::gate_wide128::sext),
+    ("binary", true, crate::gate_wide128::sub),
+    ("select", true, crate::gate_wide128::select),
+    ("phi", true, crate::gate_wide128::phi),
     ("getelementptr", true, crate::gate_mem::getelementptr),
     ("alloca", true, crate::gate_mem::alloca),
     ("insertvalue", true, crate::gate_mem::insertvalue),

@@ -6,9 +6,13 @@
 //! `and` with a constant, a `store`, an `lshr` or a `shl [nuw] [nsw]` by a
 //! constant from 0 to 127, a `trunc` to `i64`, a `zext` of an `i64`, an
 //! `or [disjoint]` and an `add` of two values, and a parameter `i128
-//! noundef %v` (`crate::gate_define`). Every other line of `i128` (a shift
-//! by a value or by 128 or more, `ashr`, `mul`, `sub`, an `add` with
-//! flags, another cast, an `icmp`, a `phi`, a return) matches no
+//! noundef %v` (`crate::gate_define`). #1193 and #1201 add `q16::mul`'s
+//! and `x25519`'s lines (`ashr`, `sext`, `mul`, an `add` of a constant,
+//! `icmp ult` of a constant, `trunc` to `i32`); #1211 adds `q16::isqrt`'s
+//! (`sub`, `select`, `phi`, `icmp eq|ult|ugt` of a constant or of another
+//! value, `zext` of an `i1` or an `i32`, a product of two values). Every
+//! other line of `i128` (a shift by a value or by 128 or more, a division,
+//! a compare of a value with itself, another cast, a return) matches no
 //! production and is refused by the gate with its construct's name. Each is a production of its kind's name (`load`, `binary`,
 //! `cast`, `store`), so the metadata and name rules of those kinds hold
 //! on it too. The lifter reads these
@@ -101,14 +105,75 @@ pub(crate) fn mul(c: &mut Cur) -> bool {
         && (c.local() || int128(c))
 }
 
-/// `%v = icmp ult i128 %a, C`, `C` a constant.
+/// `%v = icmp [samesign] eq|ult|ugt i128 %a, B`, `B` a constant or a
+/// local other than `%a` (#1211: a value compared with itself is refused).
 pub(crate) fn icmp(c: &mut Cur) -> bool {
-    c.def() && c.w("icmp ult i128") && c.local() && c.p(',') && int128(c)
+    if !(c.def() && c.w("icmp") && c.opt("samesign")) {
+        return false;
+    }
+    if !(c.w("eq") || c.w("ult") || c.w("ugt")) || !c.w("i128") {
+        return false;
+    }
+    let a = c.t.get(c.i).cloned();
+    c.local() && c.p(',') && (int128(c) || (c.t.get(c.i) != a.as_ref() && c.local()))
 }
 
-/// `%v = zext i64 %a to i128`.
+/// `%v = zext [nneg] i1|i32|i64 %a to i128` (#1211 adds `i1` and `i32`).
 pub(crate) fn zext(c: &mut Cur) -> bool {
-    c.def() && c.w("zext i64") && c.local() && c.w("to i128")
+    c.def()
+        && c.w("zext")
+        && c.opt("nneg")
+        && (c.w("i64") || c.w("i32") || c.w("i1"))
+        && c.local()
+        && c.w("to i128")
+}
+
+/// `%v = sub [nuw] [nsw] i128 %a, %b` (#1211).
+pub(crate) fn sub(c: &mut Cur) -> bool {
+    c.def()
+        && c.w("sub")
+        && c.opt("nuw")
+        && c.opt("nsw")
+        && c.w("i128")
+        && c.local()
+        && c.p(',')
+        && c.local()
+}
+
+/// An `i128` operand: a local or a constant.
+fn operand(c: &mut Cur) -> bool {
+    c.local() || int128(c)
+}
+
+/// `%v = select i1 %c, i128 A, i128 B` (#1211).
+pub(crate) fn select(c: &mut Cur) -> bool {
+    c.def()
+        && c.w("select i1")
+        && c.local()
+        && c.p(',')
+        && c.w("i128")
+        && operand(c)
+        && c.p(',')
+        && c.w("i128")
+        && operand(c)
+}
+
+/// `%v = phi i128 [ v, %l ] (, [ v, %l ])*`, each `v` a local or a
+/// constant (#1211).
+pub(crate) fn phi(c: &mut Cur) -> bool {
+    if !(c.def() && c.w("phi i128")) {
+        return false;
+    }
+    let mut first = true;
+    loop {
+        if !first && !c.p(',') {
+            return true;
+        }
+        first = false;
+        if !(c.p('[') && operand(c) && c.p(',') && c.local() && c.p(']')) {
+            return false;
+        }
+    }
 }
 
 /// `%v = sext i32|i64 %a to i128`.

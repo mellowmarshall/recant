@@ -315,4 +315,8 @@ pub struct Function {
     /// are its last parameters and, the stored ones, its last result
     /// words.
     pub memory: Option<crate::memory::Memory>,
+    /// Whether it was read with each `i128` value as four words
+    /// (`crate::wide128`): its unrolled size limit is
+    /// [`crate::embed::MAX_UNROLLED_WIDE`].
+    pub wide: bool,
 }

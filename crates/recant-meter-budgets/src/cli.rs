@@ -21,15 +21,15 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program",
         &[
-            (Compile, 420_000),
-            (Lift, 5_200),
-            (Core, 13_000_000),
+            (Compile, 650_000),
+            (Lift, 37_000),
+            (Core, 21_000_000),
             (LiftIr, 490_000),
         ],
     ),
     (
         "tier2_worst_cases_cover_seeded_runs_of_every_lifted_program",
-        &[(Interp, 410_000), (Lift, 5_200), (LiftIr, 490_000)],
+        &[(Interp, 580_000), (Lift, 37_000), (LiftIr, 490_000)],
     ),
     (
         "tier2_a_program_that_does_not_compile",
@@ -48,7 +48,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_gcd_joint_plan_heaviest_and_passes_match_worst",
-        &[(Lift, 5_800), (LiftIr, 490_000)],
+        &[(Lift, 37_000), (LiftIr, 490_000)],
     ),
     (
         "tier2_usage_errors_say_one_line",

@@ -239,16 +239,18 @@ fn x25519_readers_agree_refuse_near_misses_and_build_certificates() {
         assert!(lifter.contains(&m.names), "lifter, {}: {lifter}", m.what);
         let checker = llvm_ir::read(&m.ir, &m.read).expect_err(m.what);
         assert!(checker.contains(&m.names), "checker, {}: {checker}", m.what);
-        if m.what.contains("sext i64 * zext i64") || m.what.contains("mixed sext i32 local") {
+        // #1211: a product of any two values lifts; a quotient or a
+        // remainder of two values is refused by both four-word readings
+        if m.what.contains("two-local udiv") || m.what.contains("mixed sext i32 local srem") {
             let (_, le) = recant_lift::wide128_arith::lowered(&m.ir, &m.read).expect_err(m.what);
             assert!(
-                le.contains("two-local `mul i128` requires `sext i32` operands"),
+                le.contains(&m.names),
                 "lifter wide128_arith, {}: {le}",
                 m.what
             );
             let ce = recant_smt::llvm_wide128_arith::lowered(&m.ir, &m.read).expect_err(m.what);
             assert!(
-                ce.contains("two-local `mul i128` requires `sext i32` operands"),
+                ce.contains(&m.names),
                 "checker wide128_arith, {}: {ce}",
                 m.what
             );

@@ -88,10 +88,12 @@ fn read_with(
     file: Option<&crate::parse::FileContext<'_>>,
 ) -> Result<Layout, Vec<Diagnostic>> {
     let (mut tokens, mut tree) = crate::parse::concrete(src)?;
+    crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
     let imports = Reader::new(&tokens)
         .import_decls(&tree)
         .map_err(|d| vec![d])?;
     let mut initial = structs::StructLayout::default();
+    let mut borrowed_imports = HashSet::new();
     if let Some((_, span, _)) = imports.first() {
         let Some(file) = file else {
             return Err(vec![Diagnostic::new(
@@ -102,6 +104,13 @@ fn read_with(
         };
         let (mut modules, mut errors) = crate::imports_load::load_graph(file, &imports);
         initial = crate::imports_load::resolve_module_decls(&mut modules, &mut errors);
+        for module in &modules {
+            borrowed_imports.extend(borrowed_records(
+                &kids(&module.cst, Rule::Procedure),
+                &module.tokens,
+                &module.visible_layout,
+            ));
+        }
         if !errors.is_empty() {
             return Err(errors);
         }
@@ -127,7 +136,8 @@ fn read_with(
     if !errors.is_empty() {
         return Err(errors);
     }
-    let borrowed_types = borrowed_records(&proc_csts, &tokens, &layout);
+    let mut borrowed_types = borrowed_records(&proc_csts, &tokens, &layout);
+    borrowed_types.extend(borrowed_imports);
     let used_types = used_records(&decls, &borrowed_types, &layout, import_span);
     let mut imported: Vec<_> = imported_names
         .iter()
@@ -304,7 +314,14 @@ fn borrowed_records(
         .iter()
         .flat_map(|p| kids(p, Rule::ParameterList))
         .flat_map(|p| kids(p, Rule::Parameter))
-        .filter(|p| Borrow::read(p) != Borrow::Bare)
+        .filter(|p| {
+            Borrow::read(p) != Borrow::Bare
+                || kids(p, Rule::ParameterDeclaration)
+                    .first()
+                    .and_then(|d| d.kids.first())
+                    .and_then(|d| kids(d, Rule::Identifier).last().copied())
+                    .is_some_and(|id| reader.name(id).is_ok_and(|n| n.text == "self"))
+        })
         .filter_map(|p| kids(p, Rule::ParameterDeclaration).first()?.kids.first())
         .filter_map(|decl| {
             let name = reader

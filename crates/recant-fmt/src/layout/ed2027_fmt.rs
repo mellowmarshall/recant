@@ -12,6 +12,13 @@ impl Layout<'_> {
                 self.at[node.end - 1].tight_left = true;
                 self.children(node, depth);
             }
+            Rule::ImplBlock => {
+                self.line(node.start, depth);
+                for method in node.kids.iter().filter(|k| k.rule == Rule::Procedure) {
+                    self.visit(method, depth + 1);
+                }
+                self.boundary(node.end - 1, depth);
+            }
             Rule::ModuleHeader => self.modern_header(node),
             Rule::Procedure
             | Rule::IfStatement

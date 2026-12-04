@@ -227,7 +227,7 @@ impl Loader {
             }
         };
         recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
-        let parsed = match parse_tokens(&src, true) {
+        let parsed = match parse_tokens(&src, true).and_then(crate::impl_methods::module) {
             Ok(parsed) => parsed,
             Err(ds) => {
                 for d in ds {

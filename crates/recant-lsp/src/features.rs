@@ -47,15 +47,30 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
     let mut notes = Vec::new();
     if let Some(hit) = doc.resolve(0, index) {
         notes.push(describe(doc, &hit));
-        if hit.symbol.class == Class::Procedure
-            && let Some(summary) = doc
+        if hit.symbol.class == Class::Procedure {
+            let energy_name = match &hit.symbol.owner {
+                Some(owner) => format!("{owner}::{}", hit.symbol.name),
+                None => hit.symbol.name.clone(),
+            };
+            if let Some(summary) = doc
                 .energy
                 .as_ref()
-                .and_then(|energy| energy.procedure(&hit.symbol.name))
-        {
-            notes.push(summary);
+                .and_then(|energy| energy.procedure(&energy_name))
+            {
+                notes.push(summary);
+            }
         }
     } else if (token.kind == Kind::Terminal
+        || (token.matches_terminal("impl")
+            && recant_syntax::edition::is_modern(&root.tokens)
+            && root
+                .tokens
+                .get(index + 1)
+                .is_some_and(|next| next.kind == Kind::Identifier)
+            && root
+                .tokens
+                .get(index + 2)
+                .is_some_and(|next| next.text == "{"))
         || (token.matches_terminal(KW_LEN)
             && root
                 .tokens
@@ -135,7 +150,7 @@ pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
         return Json::Null;
     };
     let mut first = callee;
-    while first >= 2 && tokens[first - 1].text == "::" {
+    while first >= 2 && matches!(tokens[first - 1].text.as_str(), "::" | ".") {
         first -= 2;
     }
     if first == 0
@@ -149,7 +164,7 @@ pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
     let args = &tokens[open + 1..end];
     if args
         .iter()
-        .any(|t| t.kind != Kind::Identifier && !matches!(t.text.as_str(), "&" | "." | ","))
+        .any(|t| t.kind != Kind::Identifier && !matches!(t.text.as_str(), "&" | "mut" | "." | ","))
     {
         return Json::Null;
     }
@@ -160,6 +175,20 @@ pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
         return Json::Null;
     };
     let label = signature(doc, hit.file, hit.symbol);
+    let dotted = callee > 0 && tokens[callee - 1].text == ".";
+    let label = if dotted {
+        label
+            .split_once('(')
+            .map(|(head, tail)| {
+                let tail = tail
+                    .split_once(',')
+                    .map_or(")", |(_, rest)| rest.trim_start());
+                format!("{head}({tail}")
+            })
+            .unwrap_or_else(|| label.to_owned())
+    } else {
+        label.to_owned()
+    };
     let Some((_, params)) = label.split_once('(') else {
         return Json::Null;
     };
@@ -202,7 +231,11 @@ pub(crate) fn outline(doc: &Analysis) -> Json {
                 ];
                 let children = doc.indexes[0]
                     .iter()
-                    .filter(|child| child.class == Class::Const && child.scope == Some(symbol.span))
+                    .filter(|child| {
+                        (child.class == Class::Const
+                            || (symbol.class == Class::Impl && child.class == Class::Procedure))
+                            && child.scope == Some(symbol.span)
+                    })
                     .map(|child| {
                         object([
                             ("name", string(&child.name)),

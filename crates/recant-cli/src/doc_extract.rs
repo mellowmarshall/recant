@@ -60,11 +60,26 @@ pub(crate) fn extract_module(
     let enum_names = collect_enum_names(canon, &tree, &toks, &enums);
     let (consts, structs, arrays, globals) =
         extract_decls(&tree, &toks, &lines, &raw_lines, &enum_names);
-    let procs = kids(&tree, Rule::Procedure)
-        .into_iter()
-        .map(|p| {
+    let procs = tree
+        .kids
+        .iter()
+        .flat_map(|node| {
+            if node.rule == Rule::ImplBlock {
+                let owner = kid(node, Rule::Identifier).map(|id| tok_text(&toks, id));
+                kids(node, Rule::Procedure)
+                    .into_iter()
+                    .map(|p| (p, owner.clone()))
+                    .collect::<Vec<_>>()
+            } else if node.rule == Rule::Procedure {
+                vec![(node, None)]
+            } else {
+                Vec::new()
+            }
+        })
+        .map(|(p, owner)| {
             extract_proc(
                 p,
+                owner.as_deref(),
                 &toks,
                 &lines,
                 &raw_lines,
@@ -227,6 +242,7 @@ fn extract_enums(tree: &Cst, toks: &[Token], lines: &Lines<'_>, raw: &[&str]) ->
 #[allow(clippy::too_many_arguments)]
 fn extract_proc(
     p: &Cst,
+    owner: Option<&str>,
     toks: &[Token],
     lines: &Lines<'_>,
     raw_lines: &[&str],
@@ -238,6 +254,7 @@ fn extract_proc(
     let name = kid(p, Rule::Identifier)
         .map(|n| tok_text(toks, n))
         .unwrap_or_default();
+    let name = owner.map_or_else(|| name.clone(), |owner| format!("{owner}::{name}"));
     let full_sp = cst_span(toks, p);
     let kw_tok = kids(p, Rule::Attribute).last().map_or(p.start, |a| a.end);
     let kw_byte = toks.get(kw_tok).map_or(full_sp.start, |t| t.span.start);
@@ -246,8 +263,12 @@ fn extract_proc(
     let line = lines.pos(kw_byte).line;
     let param_docs: Vec<_> = kids(p, Rule::ParameterList)
         .into_iter()
-        .flat_map(|pl| kids(pl, Rule::Parameter))
-        .filter_map(|param| read_param(toks, param, enums))
+        .flat_map(|pl| {
+            pl.kids
+                .iter()
+                .filter(|p| matches!(p.rule, Rule::Parameter | Rule::ReceiverParameter))
+        })
+        .filter_map(|param| read_param(toks, param, enums, owner))
         .collect();
     let signature = if toks
         .get(kw_tok)
@@ -299,10 +320,20 @@ fn extract_proc(
             }
         }
     }
+    let declaration = kid(p, Rule::Identifier)
+        .map(|id| cst_span(toks, id))
+        .unwrap_or_default();
     let budgets = contracted
         .budgets
         .iter()
-        .find(|b| b.proc.text == name)
+        .find(|b| {
+            b.proc.text == name
+                || contracted
+                    .origins
+                    .get(&b.proc.text)
+                    .is_some_and(|o| o == &name)
+                || b.proc.span == declaration
+        })
         .map(|b| {
             b.limits
                 .iter()
@@ -313,7 +344,7 @@ fn extract_proc(
                 .collect()
         })
         .unwrap_or_default();
-    let cost = proc_cost(&name, contracted, costed, params)?;
+    let cost = proc_cost(&name, declaration, contracted, costed, params)?;
     Ok(ProcDoc {
         name,
         signature,

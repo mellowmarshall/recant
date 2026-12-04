@@ -164,6 +164,7 @@ pub(crate) struct BudgetDoc {
 
 pub(crate) enum CostDoc {
     Bounded {
+        tier: Option<&'static str>,
         events: [u64; 6],
         aj_lo: f64,
         aj_hi: f64,

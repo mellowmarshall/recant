@@ -63,6 +63,9 @@ module.exports = {
   ),
   modern_variant_field: $ => seq(field('name', $.identifier), ':', field('type', $.modern_scalar_type)),
 
+  impl_block: $ => seq('impl', field('type', $.identifier), '{', repeat($.modern_procedure), '}'),
+  receiver_parameter: $ => seq(optional($.secret_qualifier), optional($.borrow_qualifier), optional($.secret_qualifier), 'self'),
+
   modern_procedure: $ => seq(
     repeat($.attribute),
     'fn',
@@ -76,7 +79,7 @@ module.exports = {
   const_parameter: $ => seq('const', field('name', $.identifier), ':', 'u32'),
   const_arguments: $ => seq('::', '<', field('value', $.const_word), repeat(seq(',', field('value', $.const_word))), '>'),
   modern_parameter_list: $ => seq(
-    '(', optionalList(choice($.parameter, alias($.typed_parameter, $.parameter))), ')',
+    '(', optionalList(choice($.receiver_parameter, $.parameter, alias($.typed_parameter, $.parameter))), ')',
   ),
   typed_parameter: $ => seq(
     optional($.secret_qualifier),
@@ -110,8 +113,9 @@ module.exports = {
     '}',
   ),
   modern_match_arm: $ => seq(field('pattern', $.match_pattern), '=>', field('body', $.block)),
-  cant_statement: $ => seq(choice('cant', 'call'), field('callee', $._qualified_identifier), optional($.const_arguments), alias($.modern_arguments, $.argument_list)),
-  recant_statement: $ => seq(choice('recant', 'uncall'), field('callee', $._qualified_identifier), optional($.const_arguments), alias($.modern_arguments, $.argument_list)),
+  method_target: $ => seq($._qualified_identifier, '.', $.identifier, repeat(seq('.', $.identifier))),
+  cant_statement: $ => seq(choice('cant', 'call'), field('callee', choice($.method_target, $._qualified_identifier)), optional($.const_arguments), alias($.modern_arguments, $.argument_list)),
+  recant_statement: $ => seq(choice('recant', 'uncall'), field('callee', choice($.method_target, $._qualified_identifier)), optional($.const_arguments), alias($.modern_arguments, $.argument_list)),
   modern_arguments: $ => seq('(', optionalList(choice($.place, $.borrow_argument)), ')'),
   modern_loop: $ => seq(
     'from', field('entry', $._expression), repeat($._loop_clause), field('body', $.block),

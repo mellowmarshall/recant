@@ -252,3 +252,9 @@
 
 (const_binary_expression operator: _ @operator)
 (const_unary_expression operator: _ @operator)
+
+"impl" @keyword
+"self" @variable.builtin
+(impl_block type: (identifier) @type)
+(method_target (identifier) @function.method .)
+(impl_block (modern_procedure name: (identifier) @function.method))

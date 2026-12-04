@@ -1,0 +1,188 @@
+==================
+Inherent receivers and reversible method calls
+==================
+edition "2027"
+struct P { x: u32 }
+impl P {
+  fn sum<const K: u32>(&self, out: &mut u32) ensures out == old(out) + K {
+    cant self.helper::<K * 2>(&mut out)
+    recant mesh.origin.sum::<K>(&mut out)
+    cant geom::P::sum::<4>(&self, &mut out)
+  }
+  fn a(&mut self) {}
+  fn b(self) {}
+  fn c(secret &self) {}
+  fn d(secret &mut self) {}
+  fn e(secret self) {}
+  fn f(&secret self) {}
+  fn g(&mut secret self) {}
+  fn init(p: &mut P) {}
+}
+fn main() {}
+impl P {}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (impl_block
+    (identifier)
+    (modern_procedure
+      (identifier)
+      (const_parameters
+        (const_parameter
+          (identifier)))
+      (parameter_list
+        (receiver_parameter
+          (borrow_qualifier))
+        (parameter
+          (identifier)
+          (borrow_qualifier
+            (mutable_qualifier))
+          (modern_type
+            (scalar_type))))
+      (ensures_clause
+        (comparison_expression
+          (place
+            (identifier))
+          (binary_expression
+            (old_expression
+              (place
+                (identifier)))
+            (place
+              (identifier)))))
+      (block
+        (cant_statement
+          (method_target
+            (identifier)
+            (identifier))
+          (const_arguments
+            (const_word
+              (const_binary_expression
+                (const_word
+                  (identifier))
+                (const_word
+                  (number)))))
+          (argument_list
+            (borrow_argument
+              (borrow_qualifier
+                (mutable_qualifier))
+              (place
+                (identifier)))))
+        (recant_statement
+          (method_target
+            (identifier)
+            (identifier)
+            (identifier))
+          (const_arguments
+            (const_word
+              (identifier)))
+          (argument_list
+            (borrow_argument
+              (borrow_qualifier
+                (mutable_qualifier))
+              (place
+                (identifier)))))
+        (cant_statement
+          (qualified_name
+            (identifier)
+            (identifier)
+            (identifier))
+          (const_arguments
+            (const_word
+              (number)))
+          (argument_list
+            (borrow_argument
+              (borrow_qualifier)
+              (place
+                (identifier)))
+            (borrow_argument
+              (borrow_qualifier
+                (mutable_qualifier))
+              (place
+                (identifier)))))))
+    (modern_procedure
+      (identifier)
+      (parameter_list
+        (receiver_parameter
+          (borrow_qualifier
+            (mutable_qualifier))))
+      (block))
+    (modern_procedure
+      (identifier)
+      (parameter_list
+        (receiver_parameter))
+      (block))
+    (modern_procedure
+      (identifier)
+      (parameter_list
+        (receiver_parameter
+          (secret_qualifier)
+          (borrow_qualifier)))
+      (block))
+    (modern_procedure
+      (identifier)
+      (parameter_list
+        (receiver_parameter
+          (secret_qualifier)
+          (borrow_qualifier
+            (mutable_qualifier))))
+      (block))
+    (modern_procedure
+      (identifier)
+      (parameter_list
+        (receiver_parameter
+          (secret_qualifier)))
+      (block))
+    (modern_procedure
+      (identifier)
+      (parameter_list
+        (receiver_parameter
+          (borrow_qualifier)
+          (secret_qualifier)))
+      (block))
+    (modern_procedure
+      (identifier)
+      (parameter_list
+        (receiver_parameter
+          (borrow_qualifier
+            (mutable_qualifier))
+          (secret_qualifier)))
+      (block))
+    (modern_procedure
+      (identifier)
+      (parameter_list
+        (parameter
+          (identifier)
+          (borrow_qualifier
+            (mutable_qualifier))
+          (modern_type
+            (identifier))))
+      (block)))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block))
+  (impl_block
+    (identifier)))
+
+==================
+Edition 2026 impl and self remain identifiers
+==================
+impl self
+procedure main
+  impl += self
+---
+
+(program
+  (variable_declaration (identifier))
+  (variable_declaration (identifier))
+  (procedure (identifier)
+    (statements (update_statement (place (identifier)) (place (identifier))))))

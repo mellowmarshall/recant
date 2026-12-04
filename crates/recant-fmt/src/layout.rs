@@ -77,7 +77,7 @@ impl<'a> Layout<'a> {
                 self.at[node.start].tight_left = true;
                 self.children(node, depth);
             }
-            Rule::Parameter | Rule::Argument => {
+            Rule::Parameter | Rule::ReceiverParameter | Rule::Argument => {
                 if let Some(prefix) = node.kids.iter().find(|k| k.rule == Rule::And) {
                     self.at[prefix.start].prefix = true;
                 }

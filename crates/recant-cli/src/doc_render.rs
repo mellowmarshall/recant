@@ -248,11 +248,17 @@ fn write_proc_md(o: &mut String, p: &ProcDoc) {
         let _ = writeln!(o, "**Energy Bounds (`recant-mir::cost`):**\n");
         match c {
             CostDoc::Bounded {
+                tier,
                 events,
                 aj_lo,
                 aj_hi,
                 label,
             } => {
+                let _ = writeln!(
+                    o,
+                    "Static tier (forward-count reference): {}\n",
+                    tier.unwrap_or("undefined")
+                );
                 let _ = writeln!(
                     o,
                     "| data | erased_bits | fanouts | parks | memory | control |"

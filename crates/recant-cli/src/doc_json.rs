@@ -157,6 +157,7 @@ fn budget_json(b: &BudgetDoc) -> String {
 fn cost_json(c: &CostDoc) -> String {
     match c {
         CostDoc::Bounded {
+            tier,
             events,
             aj_lo,
             aj_hi,
@@ -168,11 +169,12 @@ fn cost_json(c: &CostDoc) -> String {
                 .map(|(k, v)| format!("{}:{v}", string(k)))
                 .collect();
             format!(
-                "{{\"kind\":\"bounded\",\"events\":{{{}}},\"aj\":{{\"lo\":{:e},\"hi\":{:e}}},\"label\":{}}}",
+                "{{\"kind\":\"bounded\",\"events\":{{{}}},\"aj\":{{\"lo\":{:e},\"hi\":{:e}}},\"label\":{},\"static_tier\":{},\"tier_reference\":\"forward-count\"}}",
                 kv.join(","),
                 aj_lo,
                 aj_hi,
-                string(label)
+                string(label),
+                opt_str(*tier)
             )
         }
         CostDoc::Unbounded { reason } => {

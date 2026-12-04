@@ -48,7 +48,7 @@ impl Analysis {
 
     fn variant_of(&self, ty: Resolved<'_>, variant: &str) -> Option<Resolved<'_>> {
         let symbol = self.indexes[ty.file].iter().find(|s| {
-            s.class == Class::Variant
+            matches!(s.class, Class::Variant | Class::Procedure)
                 && s.owner.as_deref() == Some(ty.symbol.name.as_str())
                 && s.name == variant
         })?;
@@ -67,12 +67,14 @@ impl Analysis {
                 if let Some(target) = self.module(file, first) {
                     return self.exported_in(target, second, &[]);
                 }
-                let ty = self.named(file, offset, first, Some(Class::Enum))?;
+                let ty = self
+                    .named(file, offset, first, Some(Class::Enum))
+                    .or_else(|| self.named(file, offset, first, Some(Class::Struct)))?;
                 self.variant_of(ty, second)
             }
             [alias, owner, variant] => {
                 let target = self.module(file, alias)?;
-                let ty = self.exported_in(target, owner, &[Class::Enum])?;
+                let ty = self.exported_in(target, owner, &[Class::Enum, Class::Struct])?;
                 self.variant_of(ty, variant)
             }
             _ => None,

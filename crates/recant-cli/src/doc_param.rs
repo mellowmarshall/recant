@@ -128,7 +128,20 @@ fn gather(
     }
 }
 
-pub(super) fn read_param(toks: &[Token], n: &Cst, enums: &HashSet<String>) -> Option<ParamDoc> {
+pub(super) fn read_param(
+    toks: &[Token],
+    n: &Cst,
+    enums: &HashSet<String>,
+    owner: Option<&str>,
+) -> Option<ParamDoc> {
+    if n.rule == Rule::ReceiverParameter {
+        return Some(ParamDoc {
+            name: "self".into(),
+            ty: owner?.into(),
+            secret: kid(n, Rule::SecretQualifier).is_some(),
+            sig: spaced_text(toks, n),
+        });
+    }
     let child = kid(n, Rule::ParameterDeclaration)?.kids.first()?;
     let secret =
         kid(child, Rule::SecretQualifier).is_some() || kid(n, Rule::SecretQualifier).is_some();

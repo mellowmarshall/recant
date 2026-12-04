@@ -50,7 +50,7 @@ module.exports = grammar({
         repeat(';'),
         repeat(seq($.import_declaration, repeat(';'))),
         repeat(seq($._modern_declaration, repeat(';'))),
-        repeat($.modern_procedure),
+        repeat(choice($.impl_block, $.modern_procedure)),
       ),
     ),
 

@@ -67,6 +67,7 @@ pub(crate) fn build_program(
     initial_layout.aliases =
         crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial_layout)
             .map_err(|d| vec![d])?;
+    crate::method_calls::prepare(&mut tree, &mut tokens, &initial_layout, &mut modules)?;
     crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial_layout, &mut modules)?;
     let reader = Reader::new(&tokens);
     let result = build_loaded(&reader, &tree, modules, initial_layout, errors);

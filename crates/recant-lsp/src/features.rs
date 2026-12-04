@@ -135,7 +135,7 @@ pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
         return Json::Null;
     };
     let mut first = callee;
-    while first >= 2 && tokens[first - 1].text == "::" {
+    while first >= 2 && matches!(tokens[first - 1].text.as_str(), "::" | ".") {
         first -= 2;
     }
     if first == 0
@@ -149,7 +149,7 @@ pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
     let args = &tokens[open + 1..end];
     if args
         .iter()
-        .any(|t| t.kind != Kind::Identifier && !matches!(t.text.as_str(), "&" | "." | ","))
+        .any(|t| t.kind != Kind::Identifier && !matches!(t.text.as_str(), "&" | "mut" | "." | ","))
     {
         return Json::Null;
     }
@@ -160,6 +160,20 @@ pub(crate) fn signature_help(doc: &Analysis, offset: usize) -> Json {
         return Json::Null;
     };
     let label = signature(doc, hit.file, hit.symbol);
+    let dotted = callee > 0 && tokens[callee - 1].text == ".";
+    let label = if dotted {
+        label
+            .split_once('(')
+            .map(|(head, tail)| {
+                let tail = tail
+                    .split_once(',')
+                    .map_or(")", |(_, rest)| rest.trim_start());
+                format!("{head}({tail}")
+            })
+            .unwrap_or_else(|| label.to_owned())
+    } else {
+        label.to_owned()
+    };
     let Some((_, params)) = label.split_once('(') else {
         return Json::Null;
     };
@@ -202,7 +216,11 @@ pub(crate) fn outline(doc: &Analysis) -> Json {
                 ];
                 let children = doc.indexes[0]
                     .iter()
-                    .filter(|child| child.class == Class::Const && child.scope == Some(symbol.span))
+                    .filter(|child| {
+                        (child.class == Class::Const
+                            || (symbol.class == Class::Impl && child.class == Class::Procedure))
+                            && child.scope == Some(symbol.span)
+                    })
                     .map(|child| {
                         object([
                             ("name", string(&child.name)),

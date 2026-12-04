@@ -8,6 +8,7 @@ use recant_syntax::span::Span;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Class {
     Procedure,
+    Impl,
     TypeAlias,
     Struct,
     Enum,
@@ -22,6 +23,7 @@ impl Class {
     pub(crate) fn outline(self) -> u8 {
         match self {
             Self::Procedure => 12,
+            Self::Impl => 5,
             Self::Struct | Self::TypeAlias => 23,
             Self::Enum => 10,
             Self::Variant => 22,
@@ -35,6 +37,7 @@ impl Class {
     pub(crate) fn completion(self) -> u8 {
         match self {
             Self::Procedure => 3,
+            Self::Impl => 22,
             Self::Struct | Self::TypeAlias => 22,
             Self::Enum => 13,
             Self::Variant => 20,
@@ -47,6 +50,7 @@ impl Class {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Procedure => "procedure",
+            Self::Impl => "impl",
             Self::Struct => "struct",
             Self::TypeAlias => "type alias",
             Self::Enum => "enum",
@@ -181,8 +185,13 @@ pub(crate) fn index(source: &Source) -> Vec<Symbol> {
         index.header(&header);
     }
     if let Some(tree) = tree {
-        for proc in tree.kids.iter().filter(|node| node.rule == Rule::Procedure) {
-            index.procedure(proc);
+        for node in &tree.kids {
+            if node.rule == Rule::ImplBlock {
+                index.impl_block(node);
+            }
+            if node.rule == Rule::Procedure {
+                index.procedure(node);
+            }
         }
     } else {
         for (start, token) in source.tokens.iter().enumerate() {
@@ -197,9 +206,9 @@ pub(crate) fn index(source: &Source) -> Vec<Symbol> {
     index.symbols
 }
 
-struct Index<'a> {
-    tokens: &'a [Token],
-    symbols: Vec<Symbol>,
+pub(crate) struct Index<'a> {
+    pub(crate) tokens: &'a [Token],
+    pub(crate) symbols: Vec<Symbol>,
 }
 
 impl Index<'_> {
@@ -226,7 +235,7 @@ impl Index<'_> {
             .collect()
     }
 
-    fn symbol(&self, node: &Cst, class: Class, name: &Cst) -> Option<Symbol> {
+    pub(crate) fn symbol(&self, node: &Cst, class: Class, name: &Cst) -> Option<Symbol> {
         let token = self.token(name)?;
         let span = self.span(node)?;
         (token.kind == Kind::Identifier).then(|| Symbol {
@@ -344,7 +353,7 @@ impl Index<'_> {
         self.symbols.extend(tag);
     }
 
-    fn procedure(&mut self, proc: &Cst) {
+    pub(crate) fn procedure(&mut self, proc: &Cst) {
         let Some(name) = child(proc, Rule::Identifier) else {
             return;
         };

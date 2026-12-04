@@ -135,3 +135,6 @@ mod const_generics;
 mod const_generics_check;
 mod const_generics_infer;
 mod record_array_alias;
+
+mod impl_methods;
+mod method_calls;

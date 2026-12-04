@@ -1,0 +1,63 @@
+edition "2027"
+
+struct Point { x: u32, y: u32 }
+struct Mesh { origin: Point }
+enum Mode { Idle, Add(u32) }
+mesh: Mesh
+mode: Mode
+delta: u32
+total: u32
+
+impl Point {
+  #[deny(thermodynamic_loss)]
+  fn translate(&mut self, dx: &u32) ensures self.x == old(self.x) + dx {
+    self.x += dx
+  }
+
+  #[budget(erased_bits <= 0)]
+  fn sum<const K: u32>(&self, out: &mut u32) {
+    for i in 0..K {
+      out += self.x + self.y
+    }
+  }
+
+  fn init(p: &mut Point) {
+    p.x += 2
+  }
+}
+
+fn accumulate<const N: u32>(p: &Point, out: &mut u32) {
+  cant p.sum::<N * 2>(&mut out)
+}
+
+impl Mode {
+  fn step(&mut self) {
+    match self {
+      Mode::Idle => {},
+      Mode::Add(value) => {
+        value += 1
+      }
+    }
+  }
+}
+
+impl Mesh {
+  fn translate(&mut self, dx: &u32) {
+    cant self.origin.translate(&dx)
+  }
+}
+
+fn main() {
+  cant Point::init(&mut mesh.origin)
+  cant mesh.translate(&delta)
+  recant mesh.translate(&delta)
+  cant mesh.origin.sum::<2>(&mut total)
+  recant mesh.origin.sum::<2>(&mut total)
+  cant accumulate::<2>(&mesh.origin, &mut total)
+  cant mode.step()
+  recant mode.step()
+  recant Point::init(&mut mesh.origin)
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 8, 0, 0] with fuel 64 with budget 64
+// run: [4, 2, 1, 9, 3, 0, 0, 0] -> [4, 2, 1, 9, 3, 32, 0, 0] with fuel 64 with budget 64

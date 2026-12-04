@@ -57,7 +57,9 @@ fn the_2027_grammar_adds_only_the_new_edition_terminals() {
     let added: BTreeSet<_> = TERMINALS.into_iter().filter(|t| modern_only(t)).collect();
     assert_eq!(
         added,
-        BTreeSet::from(["fn", "cant", "recant", "in", "type", "..", "..="])
+        BTreeSet::from([
+            "fn", "cant", "recant", "in", "type", "impl", "self", "..", "..="
+        ])
     );
 }
 

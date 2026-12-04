@@ -523,7 +523,9 @@ right parenthesis = ")" ;
 (* Edition 2027                                                     *)
 (* ---------------------------------------------------------------- *)
 
-modern program = modern module header, modern procedure, { modern procedure } ;
+modern program = modern module header, modern item, { modern item } ;
+modern item = impl block | modern procedure ;
+impl block = "impl", identifier, left brace, { modern procedure }, right brace ;
 
 modern module header = [ modern edition ], { modern import }, { modern declaration } ;
 
@@ -560,7 +562,8 @@ modern variant field = ( identifier, colon, modern scalar type ) | variant field
 modern procedure = modern procedure head, modern block ;
 modern procedure head = { attribute }, "fn", identifier, [ const parameters ], modern parameter list, { contract clause } ;
 modern parameter list = left parenthesis, [ modern parameter, { comma, modern parameter }, [ comma ] ], right parenthesis ;
-modern parameter = [ secret qualifier ], identifier, colon, [ and, [ mutable qualifier ] ], modern type | parameter ;
+receiver parameter = [ secret qualifier ], [ and, [ mutable qualifier ] ], [ secret qualifier ], "self" ;
+modern parameter = receiver parameter | [ secret qualifier ], identifier, colon, [ and, [ mutable qualifier ] ], modern type | parameter ;
 
 modern block = left brace,
                [ modern statement, { modern boundary, modern statement }, { semicolon } ],
@@ -572,8 +575,9 @@ modern statement = skip statement | memory exchange | memory xor | array exchang
                  | modern if | modern match | modern call | modern uncall | modern loop
                  | modern local | modern for | modern with | modern let ;
 
-modern call = ( "cant" | "call" ), qualified name, [ const arguments ], modern argument list ;
-modern uncall = ( "recant" | "uncall" ), qualified name, [ const arguments ], modern argument list ;
+method target = qualified name, dot, identifier, { dot, identifier } ;
+modern call = ( "cant" | "call" ), ( method target | qualified name ), [ const arguments ], modern argument list ;
+modern uncall = ( "recant" | "uncall" ), ( method target | qualified name ), [ const arguments ], modern argument list ;
 modern argument list = left parenthesis, [ argument, { comma, argument }, [ comma ] ], right parenthesis ;
 
 modern if = modern conditional, [ "fi", expression ] ;

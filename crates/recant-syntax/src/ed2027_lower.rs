@@ -20,8 +20,9 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
         node.kids = vec![first, last];
         return node;
     }
-    if matches!(node.rule, ModernEdition | ModernImport)
-        || (node.rule == ModernParameter && node.kids[0].rule == Parameter)
+    if matches!(node.rule, ModernEdition | ModernImport | ModernItem)
+        || (node.rule == ModernParameter
+            && matches!(node.kids[0].rule, Parameter | ReceiverParameter))
         || (node.rule == ModernField && node.kids[0].rule == FieldDeclaration)
         || (node.rule == ModernVariantField && node.kids[0].rule == VariantField)
     {

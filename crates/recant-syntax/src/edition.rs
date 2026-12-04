@@ -53,7 +53,15 @@ pub fn is_modern(tokens: &[Token]) -> bool {
 pub fn modern_only(text: &str) -> bool {
     matches!(
         text,
-        KW_FN | KW_CANT | KW_RECANT | KW_IN | EXCLUSIVE_RANGE | INCLUSIVE_RANGE | "type"
+        KW_FN
+            | KW_CANT
+            | KW_RECANT
+            | KW_IN
+            | EXCLUSIVE_RANGE
+            | INCLUSIVE_RANGE
+            | "type"
+            | "impl"
+            | "self"
     )
 }
 

@@ -22,3 +22,5 @@ mod qualified;
 mod const_generics;
 mod keyword_docs;
 mod record_array_symbols;
+
+mod impl_symbols;

@@ -290,7 +290,10 @@ impl Analysis {
                 .filter(move |symbol| {
                     symbol.owner.as_deref() == Some(&owner.name)
                         && symbol.class != Class::Variant
-                        && (class == Class::Struct || symbol.name == "tag")
+                        && (class == Class::Struct
+                            || symbol.name == "tag"
+                            || symbol.class == Class::Procedure)
+                        && (symbol.class != Class::Procedure || symbol.struct_type.is_some())
                 })
                 .map(move |symbol| Resolved {
                     file,

@@ -19,9 +19,10 @@ pub(crate) fn parse(
         toks: &tokens,
         source: Some(src),
     };
-    let has_proc = tokens
-        .iter()
-        .any(|t| t.kind == Kind::Terminal && matches!(t.text.as_str(), KW_FN | HASH));
+    let has_proc = tokens.iter().any(|t| {
+        t.matches_terminal("impl")
+            || (t.kind == Kind::Terminal && matches!(t.text.as_str(), KW_FN | HASH))
+    });
     let start = if allow_header_only && !has_proc {
         Rule::ModernModuleHeader
     } else {
@@ -63,6 +64,13 @@ pub(crate) fn index(src: &str, tokens: &[Token]) -> Cst {
     let mut at = header.as_ref().map_or(0, |h| h.end);
     let mut kids: Vec<_> = header.into_iter().collect();
     while let Some(token) = tokens.get(at) {
+        if token.matches_terminal("impl")
+            && let Ok(block) = engine::run(&stream, Rule::ImplBlock, at)
+        {
+            at = block.end;
+            kids.push(block);
+            continue;
+        }
         if token.matches_terminal(KW_FN) || token.matches_terminal(HASH) {
             let proc = engine::run(&stream, Rule::ModernProcedure, at)
                 .or_else(|_| engine::run(&stream, Rule::ModernProcedureHead, at));

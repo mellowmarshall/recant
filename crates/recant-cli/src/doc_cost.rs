@@ -52,13 +52,22 @@ pub(crate) fn check_and_cost(
 
 pub(crate) fn proc_cost(
     name: &str,
+    declaration: recant_syntax::span::Span,
     contracted: &Contracted,
     costed: &Costed,
     params: &Params,
 ) -> Result<Option<CostDoc>, Exit> {
     let matching: Vec<_> = costed
         .procs()
-        .filter(|(_, mir)| *mir == name || contracted.origins.get(*mir).is_some_and(|o| o == name))
+        .filter(|(_, mir)| {
+            *mir == name
+                || contracted.origins.get(*mir).is_some_and(|o| o == name)
+                || contracted
+                    .program
+                    .procs
+                    .iter()
+                    .any(|p| p.name.text == *mir && p.name.span == declaration)
+        })
         .collect();
     if !matching.is_empty() {
         let mut worst = [0u64; 6];
@@ -98,7 +107,24 @@ pub(crate) fn proc_cost(
 
 fn priced_doc(params: &Params, ev: Events) -> Result<CostDoc, Exit> {
     let (r, label) = cost::priced(params, &ev).map_err(|e| fail(Exit::Usage, e))?;
+    let [data, bits, _, parks, memory, control] = ev.0;
+    let counts = [
+        ("forward", data),
+        ("uncompute", 0),
+        ("burn", bits / recant_energy::WORD_BITS),
+        ("park", parks),
+        ("memory", memory),
+        ("control", control),
+    ];
+    let tier = if data == 0 {
+        None
+    } else {
+        let estimate = recant_energy::estimate(params, &counts, "forward", None)
+            .map_err(|e| fail(Exit::Usage, e))?;
+        crate::analyze::tier(&estimate).map(|(tier, _, _)| tier.name())
+    };
     Ok(CostDoc::Bounded {
+        tier,
         events: ev.0,
         aj_lo: r.lo,
         aj_hi: r.hi,

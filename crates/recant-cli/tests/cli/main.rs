@@ -46,6 +46,7 @@ mod examples;
 mod fleet_reads;
 mod fuzz;
 mod harness;
+mod impl_methods;
 mod init_manifest;
 mod io;
 mod lifted_opt;

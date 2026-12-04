@@ -149,6 +149,23 @@ impl<'a> Reader<'a> {
         n: &Cst,
         file: Option<&FileContext<'_>>,
     ) -> Result<Program, Vec<Diagnostic>> {
+        if !crate::impl_methods::present(n) {
+            return self.program_lowered(n, file);
+        }
+        let mut tree = n.clone();
+        let mut tokens = self.toks.to_vec();
+        crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
+        let reader = Reader::new(&tokens);
+        let result = reader.program_lowered(&tree, file);
+        self.contracts.replace(reader.contracts.take());
+        result
+    }
+
+    fn program_lowered(
+        &self,
+        n: &Cst,
+        file: Option<&FileContext<'_>>,
+    ) -> Result<Program, Vec<Diagnostic>> {
         let imports = self.import_decls(n).map_err(|d| vec![d])?;
         if !imports.is_empty() {
             let Some(file) = file else {
@@ -173,6 +190,7 @@ impl<'a> Reader<'a> {
         let mut initial = StructLayout::default();
         initial.aliases = crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial)
             .map_err(|d| vec![d])?;
+        crate::method_calls::prepare(&mut tree, &mut tokens, &initial, &mut [])?;
         crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial, &mut [])?;
         let reader = Reader::new(&tokens);
         let result = reader.prepared_program(&tree, initial);

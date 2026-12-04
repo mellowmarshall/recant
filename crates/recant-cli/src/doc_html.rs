@@ -322,11 +322,17 @@ fn write_proc_html(b: &mut String, p: &ProcDoc) {
         let _ = writeln!(b, "<h4>Static Energy Bounds</h4>");
         match c {
             CostDoc::Bounded {
+                tier,
                 events,
                 aj_lo,
                 aj_hi,
                 label,
             } => {
+                let _ = writeln!(
+                    b,
+                    "<p>Static tier (forward-count reference): {}</p>",
+                    tier.unwrap_or("undefined")
+                );
                 let _ = write!(b, "<table><thead><tr>");
                 for cls in CLASSES {
                     let _ = write!(b, "<th>{cls}</th>");

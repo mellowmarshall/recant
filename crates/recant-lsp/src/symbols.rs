@@ -422,7 +422,12 @@ impl Index<'_> {
                 }
             }
             let end = (form.rule == Rule::WithStatement)
-                .then(|| self.span(form).map(|span| span.end))
+                .then(|| {
+                    self.span(form).map(|span| {
+                        span.end
+                            .saturating_add(usize::from(form.end == self.tokens.len()))
+                    })
+                })
                 .flatten();
             for (index, body) in form
                 .kids

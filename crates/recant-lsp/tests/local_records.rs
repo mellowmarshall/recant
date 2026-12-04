@@ -139,6 +139,10 @@ fn local_records_completion_during_incomplete_typing() {
             "value.",
         ),
         (
+            "edition \"2027\"\nstruct Point { x: u32 }\nimpl Point { fn add(&mut self, d: &u32) { self.x += d } }\nfn main() { with { let value: Point } do { value.",
+            "value.",
+        ),
+        (
             "edition \"2027\"\nstruct Point { x: u32 }\nimpl Point { fn add(&mut self, d: &u32) { self.x += d } }\nfn main() { let value: Point\n value.",
             "value.",
         ),

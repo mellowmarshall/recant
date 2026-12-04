@@ -11,9 +11,10 @@
 //! `mul`, an `add` of a constant, `icmp ult` of a constant and `trunc` to
 //! `i32`; #1211 adds `q16::isqrt`'s `sub`, `select`, `phi`, `icmp
 //! eq|ult|ugt` of a constant or of another value, and `zext` of an `i1` or
-//! an `i32`. Every other `i128` line (a shift by a value or by 128 or
-//! more, a division, a compare of a value with itself, a return, ...)
-//! matches no production.
+//! an `i32`; #1224 adds `q16::div`'s `sub` from a constant, `icmp slt|sge`
+//! and `sdiv` of two locals. Every other `i128` line (a shift by a value
+//! or by 128 or more, another division, a compare of a value with itself,
+//! a return, ...) matches no production.
 
 use crate::llvm_gate::{def, lit, local, nat, one, opt, pow2, whole};
 use crate::llvm_target::Target;
@@ -106,13 +107,16 @@ pub(crate) fn mul(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// `%v = icmp [samesign] eq|ult|ugt i128 %a, B`, `B` a constant or a
-/// local other than `%a` (#1211: a value compared with itself matches
-/// nothing).
+/// `%v = icmp [samesign] eq|ult|ugt|slt|sge i128 %a, B` (#1224 adds
+/// `slt` and `sge`), `B` a constant or a local other than `%a` (#1211: a
+/// value compared with itself matches nothing).
 pub(crate) fn icmp(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = opt(lit(def(t)?, "icmp")?, "samesign");
-        let t = lit(one(t, |p| ["eq", "ult", "ugt"].contains(&p))?, "i128")?;
+        let t = lit(
+            one(t, |p| ["eq", "ult", "ugt", "slt", "sge"].contains(&p))?,
+            "i128",
+        )?;
         let a = *t.first()?;
         one(lit(one(t, local)?, ",")?, |b| {
             int128(b) || (local(b) && b != a)
@@ -131,12 +135,20 @@ pub(crate) fn zext(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// `%v = sub [nuw] [nsw] i128 %a, %b` (#1211).
+/// `%v = sub [nuw] [nsw] i128 A, %b`, `A` a local (#1211) or a constant
+/// (#1224).
 pub(crate) fn sub(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = opt(opt(lit(def(t)?, "sub")?, "nuw"), "nsw");
-        one(lit(one(lit(t, "i128")?, local)?, ",")?, local)
+        one(lit(one(lit(t, "i128")?, operand)?, ",")?, local)
     };
+    whole(read())
+}
+
+/// `%v = sdiv i128 %a, %b` of two locals (#1224); the four-word reading
+/// takes `%b` only as a `zext i32` value (`crate::llvm_wide128_div`).
+pub(crate) fn sdiv(t: &[&str], _: Target) -> bool {
+    let read = || one(lit(one(lit(def(t)?, "sdiv i128")?, local)?, ",")?, local);
     whole(read())
 }
 

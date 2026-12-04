@@ -10,9 +10,11 @@
 //! and `x25519`'s lines (`ashr`, `sext`, `mul`, an `add` of a constant,
 //! `icmp ult` of a constant, `trunc` to `i32`); #1211 adds `q16::isqrt`'s
 //! (`sub`, `select`, `phi`, `icmp eq|ult|ugt` of a constant or of another
-//! value, `zext` of an `i1` or an `i32`, a product of two values). Every
-//! other line of `i128` (a shift by a value or by 128 or more, a division,
-//! a compare of a value with itself, another cast, a return) matches no
+//! value, `zext` of an `i1` or an `i32`, a product of two values); #1224
+//! adds `q16::div`'s (`sub` from a constant, `icmp slt|sge`, `sdiv` of two
+//! values). Every other line of `i128` (a shift by a value or by 128 or
+//! more, another division, a compare of a value with itself, another cast,
+//! a return) matches no
 //! production and is refused by the gate with its construct's name. Each is a production of its kind's name (`load`, `binary`,
 //! `cast`, `store`), so the metadata and name rules of those kinds hold
 //! on it too. The lifter reads these
@@ -105,13 +107,15 @@ pub(crate) fn mul(c: &mut Cur) -> bool {
         && (c.local() || int128(c))
 }
 
-/// `%v = icmp [samesign] eq|ult|ugt i128 %a, B`, `B` a constant or a
-/// local other than `%a` (#1211: a value compared with itself is refused).
+/// `%v = icmp [samesign] eq|ult|ugt|slt|sge i128 %a, B`, `B` a constant
+/// or a local other than `%a` (#1211: a value compared with itself is
+/// refused; #1224 adds `slt` and `sge`).
 pub(crate) fn icmp(c: &mut Cur) -> bool {
     if !(c.def() && c.w("icmp") && c.opt("samesign")) {
         return false;
     }
-    if !(c.w("eq") || c.w("ult") || c.w("ugt")) || !c.w("i128") {
+    let pred = ["eq", "ult", "ugt", "slt", "sge"].iter().any(|p| c.w(p));
+    if !pred || !c.w("i128") {
         return false;
     }
     let a = c.t.get(c.i).cloned();
@@ -128,16 +132,23 @@ pub(crate) fn zext(c: &mut Cur) -> bool {
         && c.w("to i128")
 }
 
-/// `%v = sub [nuw] [nsw] i128 %a, %b` (#1211).
+/// `%v = sub [nuw] [nsw] i128 A, %b`, `A` a local (#1211) or a constant
+/// (#1224: `q16::div`'s `0 - n`).
 pub(crate) fn sub(c: &mut Cur) -> bool {
     c.def()
         && c.w("sub")
         && c.opt("nuw")
         && c.opt("nsw")
         && c.w("i128")
-        && c.local()
+        && operand(c)
         && c.p(',')
         && c.local()
+}
+
+/// `%v = sdiv i128 %a, %b` of two values (#1224); the four-word reading
+/// takes `%b` only as a `zext i32` value (`crate::wide128_div`).
+pub(crate) fn sdiv(c: &mut Cur) -> bool {
+    c.def() && c.w("sdiv i128") && c.local() && c.p(',') && c.local()
 }
 
 /// An `i128` operand: a local or a constant.

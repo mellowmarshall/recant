@@ -137,7 +137,10 @@ fn int(w: &[&str]) -> Result<Option<Op>, String> {
             return Err(format!("`{c}` of another shape"));
         };
         if *t == "i128" {
-            if !matches!(*c, "add" | "mul" | "lshr" | "ashr" | "shl" | "and" | "or") {
+            let wide = [
+                "add", "mul", "lshr", "ashr", "shl", "and", "or", "sub", "sdiv",
+            ];
+            if !wide.contains(c) {
                 return Err(format!("an instruction the walk does not take: `{c} i128`"));
             }
             return Ok(Some(op(
@@ -160,6 +163,8 @@ fn int(w: &[&str]) -> Result<Option<Op>, String> {
         if *j == "i128" || *k == "i128" {
             let (jw, kw) = match (*c, *j, *k) {
                 ("zext", "i64", "i128") => (64, 128),
+                ("zext", "i32", "i128") => (32, 128),
+                ("zext", "i1", "i128") => (1, 128),
                 ("sext", "i64", "i128") => (64, 128),
                 ("sext", "i32", "i128") => (32, 128),
                 ("trunc", "i128", "i64") => (128, 64),
@@ -191,7 +196,7 @@ fn int(w: &[&str]) -> Result<Option<Op>, String> {
                 return Err("`icmp` of another shape".into());
             };
             if *t == "i128" {
-                if *p == "ult" && fl.is_empty() {
+                if ["ult", "slt", "sge"].contains(p) && fl.is_empty() {
                     return Ok(Some(op(
                         "icmp",
                         fl,
@@ -233,7 +238,7 @@ fn int(w: &[&str]) -> Result<Option<Op>, String> {
             if t != u {
                 return Err("a `select` of two types".into());
             }
-            let width = if *t == "ptr" { None } else { Some(ty(t)?) };
+            let width = if *t == "ptr" { None } else { Some(mem_ty(t)?) };
             let args = vec![opnd(c)?, opnd(a)?, opnd(b)?];
             Ok(Some(op(
                 "select",

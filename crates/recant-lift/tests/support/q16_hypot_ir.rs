@@ -346,13 +346,13 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "partly stored",
         ),
         nm(
-            "icmp slt i128 (unsupported predicate)",
+            "icmp sgt i128 (unsupported predicate)",
             &narrow_sym,
             edit_fn(
                 ir,
                 &narrow_sym,
                 icmp_line,
-                ("icmp ult i128", "icmp slt i128"),
+                ("icmp ult i128", "icmp sgt i128"),
             ),
             "`icmp i128`",
         ),

@@ -134,13 +134,14 @@ fn copy(node: &Cst, tokens: &[Token], out: &mut Vec<Token>) -> Cst {
         out.extend_from_slice(&tokens[node.start..node.end]);
         Vec::new()
     } else {
-        let reader = Reader::new(tokens);
-        if reader.span(node).start < reader.span(&node.kids[0]).start {
-            out.push(tokens[node.start].clone());
+        let first = &node.kids[0];
+        if node.start < first.start && first.start < node.end {
+            out.extend_from_slice(&tokens[node.start..first.start]);
         }
         let kids = node.kids.iter().map(|n| copy(n, tokens, out)).collect();
-        if reader.span(node).end > reader.span(node.kids.last().unwrap()).end {
-            out.push(tokens[node.end - 1].clone());
+        let last = node.kids.last().unwrap();
+        if last.end > node.start && last.end < node.end {
+            out.extend_from_slice(&tokens[last.end..node.end]);
         }
         kids
     };

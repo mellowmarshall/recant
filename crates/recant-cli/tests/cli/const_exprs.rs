@@ -224,3 +224,23 @@ fn const_exprs_padded_imported_aliases_never_leak_out_of_bounds_spans() {
         assert!(span_count >= diags.len(), "{mid_body}: {}", result.out);
     }
 }
+
+#[test]
+fn const_exprs_imported_byte_length_alias_keeps_len_token() {
+    let dir = Temp::new("const-exprs-imported-len-token");
+    std::fs::create_dir_all(dir.path()).unwrap();
+    std::fs::write(
+        dir.path().join("mid.rc"),
+        "edition \"2027\"\nstruct Point { x: u32 }\ntype A = [Point; (len(b\"abc\"))]\n",
+    )
+    .unwrap();
+    let path = dir.path().join("main.rc");
+    std::fs::write(
+        &path,
+        "edition \"2027\"\nimport \"mid.rc\" as mid\na: mid::A\nb: [mid::Point; ((b\"abc\"))]\nfn main() {}\n",
+    )
+    .unwrap();
+    let result = recant(&["check", path.to_str().unwrap(), "--json"]);
+    assert_eq!(result.code, Exit::Diagnostics, "{result:?}");
+    assert!(result.out.contains("R-WF-017"), "{result:?}");
+}

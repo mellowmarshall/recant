@@ -125,6 +125,7 @@ mod q16_sqrt;
 mod quant;
 #[path = "../../../recant-lift/tests/support/quant_ir.rs"]
 mod quant_ir;
+mod quant_whole;
 mod refused;
 mod ret_reader;
 mod rewrite;

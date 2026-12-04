@@ -101,7 +101,7 @@ fn with_proved_equalities(cert: &Certificate, at: usize, equalities: [&str; 2]) 
     certified
 }
 
-fn verify(solver: &Z3, cert: &Certificate, label: &str) -> Verdict {
+pub(crate) fn verify(solver: &Z3, cert: &Certificate, label: &str) -> Verdict {
     let cache = Cache::standard();
     let v = match cert.claim {
         Claim::Lift => {

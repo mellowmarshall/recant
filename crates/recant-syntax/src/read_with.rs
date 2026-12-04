@@ -174,6 +174,19 @@ impl Reader<'_> {
 
     /// `let x [: T] = e` in a setup: the slot of `x`, and `x ^= e`.
     fn let_binding(&self, l: &Cst) -> Result<(Vec<Name>, Vec<RawStmt>), Diagnostic> {
+        let ((mut slots, mut updates), reads) = self.capture_reads(|| self.let_binding_inner(l))?;
+        if !reads.is_empty() {
+            let mut read_slots = crate::record_array_ops::read_slots(&reads);
+            read_slots.extend(slots);
+            slots = read_slots;
+            let mut combined = reads;
+            combined.extend(updates);
+            updates = combined;
+        }
+        Ok((slots, updates))
+    }
+
+    fn let_binding_inner(&self, l: &Cst) -> Result<(Vec<Name>, Vec<RawStmt>), Diagnostic> {
         let ([x], [e_cst]) = (
             &kids(l, Rule::Identifier)[..],
             &kids(l, Rule::Expression)[..],

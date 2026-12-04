@@ -193,7 +193,7 @@ impl Locals {
 
     /// The source spelling of the resolved word `x`: a struct field's path,
     /// a local's name, or `x`.
-    fn shown(&self, x: &str) -> String {
+    pub(crate) fn shown(&self, x: &str) -> String {
         if let Some(path) = self.structs.field_display.get(x) {
             return path.clone();
         }

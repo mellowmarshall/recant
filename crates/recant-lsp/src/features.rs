@@ -67,13 +67,13 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
                 .tokens
                 .get(1)
                 .is_some_and(|next| next.kind == Kind::String)))
-        && symbols::keywords(recant_syntax::edition::is_modern(&root.tokens))
+        && crate::keyword_docs::keywords(recant_syntax::edition::is_modern(&root.tokens))
             .any(|keyword| keyword == token.text)
     {
         notes.push(format!(
             "**{}**\n\n{}",
             token.text,
-            symbols::keyword_detail(&token.text)
+            crate::keyword_docs::keyword_detail(&token.text)
         ));
     }
     if let Some(procedure) = doc.indexes[0]
@@ -267,13 +267,15 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
             }
             if class.is_none() {
                 let modern = recant_syntax::edition::is_modern(&root.tokens);
-                for keyword in symbols::keywords(modern).filter(|word| word.starts_with(prefix)) {
+                for keyword in
+                    crate::keyword_docs::keywords(modern).filter(|word| word.starts_with(prefix))
+                {
                     if seen.insert(keyword.into()) {
                         let kind = if symbols::scalar(keyword) { 25 } else { 14 };
                         items.push(completion_item(
                             keyword,
                             kind,
-                            symbols::keyword_detail(keyword),
+                            crate::keyword_docs::keyword_detail(keyword),
                         ));
                     }
                 }

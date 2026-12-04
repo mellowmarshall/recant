@@ -41,6 +41,9 @@ impl Reader<'_> {
     }
 
     pub(crate) fn is_byte_index(&self, el: &Cst) -> bool {
+        if !kids(el, Rule::Identifier).is_empty() {
+            return false;
+        }
         kids(el, Rule::Place)
             .first()
             .and_then(|place| self.place(place).ok())
@@ -54,6 +57,9 @@ impl Reader<'_> {
         el: &Cst,
         require_byte_const: bool,
     ) -> Result<Option<ConstExpr>, Diagnostic> {
+        if !kids(el, Rule::Identifier).is_empty() {
+            return Ok(None);
+        }
         let ([place], [index]) = (&kids(el, Rule::Place)[..], &kids(el, Rule::Expression)[..])
         else {
             return Err(self.odd(el));

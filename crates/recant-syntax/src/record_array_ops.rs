@@ -1,0 +1,271 @@
+use crate::arrays::ArrayAccessKind;
+use crate::ast::{Expr, MemOp, Name};
+use crate::diag::{Code, Diagnostic};
+use crate::engine::Cst;
+use crate::grammar::Rule;
+use crate::params::{RawStmt, VarKind};
+use crate::read::{Reader, kids};
+use crate::read_expr::Value;
+use crate::span::Span;
+use crate::types::{ExprType, ScalarType};
+
+impl Reader<'_> {
+    pub(crate) fn array_path(&self, n: &Cst) -> Result<Vec<Name>, Diagnostic> {
+        let [p] = kids(n, Rule::Place)[..] else {
+            return Err(self.odd(n));
+        };
+        let mut path = self.place(p)?;
+        let fields = kids(n, Rule::Identifier);
+        if !fields.is_empty() {
+            let arg = self.locals.borrow_mut().arg_place(path.clone());
+            if !matches!(arg.kind, VarKind::Invalid)
+                && !matches!(&arg.kind, VarKind::GlobalStruct(ty) | VarKind::StructParam(ty) if crate::record_arrays::parts(ty).is_some())
+            {
+                return Err(Diagnostic::new(
+                    Code::ArrayKind,
+                    self.span(n),
+                    "indexed fields require an array of records",
+                ));
+            }
+            path.extend(
+                fields
+                    .into_iter()
+                    .map(|f| self.name(f))
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
+        }
+        Ok(path)
+    }
+
+    pub(crate) fn array_index(&self, n: &Cst) -> Result<Expr, Diagnostic> {
+        let [e] = kids(n, Rule::Expression)[..] else {
+            return Err(self.odd(n));
+        };
+        let (index, ty, taint) = self.expr_typed(e)?;
+        let mut locals = self.locals.borrow_mut();
+        crate::typecheck_stmt::check_array_index(ty, self.span(e), &mut locals.errors);
+        locals.secret_address(&taint, "an array element");
+        Ok(index)
+    }
+
+    pub(crate) fn array_element(
+        &self,
+        n: &Cst,
+    ) -> Result<(Name, Option<ScalarType>, Expr), Diagnostic> {
+        let path = self.array_path(n)?;
+        let (array, ty) = self.locals.borrow_mut().array_place(path);
+        Ok((array, ty, self.array_index(n)?))
+    }
+
+    pub(crate) fn record_exchange(
+        &self,
+        target: &Cst,
+        el: &Cst,
+        op: MemOp,
+        span: Span,
+    ) -> Result<Option<Vec<RawStmt>>, Diagnostic> {
+        if !kids(el, Rule::Identifier).is_empty() || self.is_byte_index(el) {
+            return Ok(None);
+        }
+        let [place] = kids(el, Rule::Place)[..] else {
+            return Err(self.odd(el));
+        };
+        let path = self.place(place)?;
+        if self.locals.borrow().struct_type_of(&path[0].text).is_none() {
+            return Ok(None);
+        }
+        let array = self.locals.borrow_mut().arg_place(path);
+        let (VarKind::GlobalStruct(array_ty) | VarKind::StructParam(array_ty)) = &array.kind else {
+            return Ok(None);
+        };
+        let Some((record, _)) = crate::record_arrays::parts(array_ty) else {
+            return Ok(None);
+        };
+        let record = record.to_owned();
+        if op != MemOp::Exch {
+            return Err(Diagnostic::new(
+                Code::StructKind,
+                span,
+                "whole-record XOR is not supported; exchange the element or update a scalar field",
+            ));
+        }
+        let target = self.locals.borrow_mut().arg_place(self.place(target)?);
+        if !matches!(&target.kind, VarKind::GlobalStruct(ty) | VarKind::StructParam(ty) if ty == &record)
+        {
+            return Err(Diagnostic::new(
+                Code::TypeMismatch,
+                span,
+                format!("record element exchange requires exactly {record}"),
+            ));
+        }
+        let index = self.array_index(el)?;
+        let mut locals = self.locals.borrow_mut();
+        let leaves = locals.structs.leaf_scalars(&record);
+        let mut out = Vec::new();
+        for rel in leaves {
+            let x = match &target.kind {
+                VarKind::GlobalStruct(_) => {
+                    locals.structs.instances[&target.name.text].scalars[&rel].clone()
+                }
+                _ => format!("{}.{rel}", target.name.text),
+            };
+            if let Some(at) = crate::arrays::expr_occurs(&x, &index) {
+                return Err(Diagnostic::new(
+                    Code::SelfUpdate,
+                    at,
+                    "record array address reads a leaf of the exchanged record",
+                ));
+            }
+            let (rel, lane) = if let Some(rel) = rel.strip_suffix(".$lo") {
+                (rel, 0)
+            } else if let Some(rel) = rel.strip_suffix(".$hi") {
+                (rel, 1)
+            } else {
+                (rel.as_str(), 0)
+            };
+            let array_name = match &array.kind {
+                VarKind::GlobalStruct(_) => locals.structs.instances[&array.name.text].arrays[rel]
+                    .0
+                    .clone(),
+                _ => format!("{}.{rel}", array.name.text),
+            };
+            let x = Name { text: x, span };
+            let array = Name {
+                text: array_name,
+                span,
+            };
+            locals.secret_move(&x, &array, false, span);
+            out.push(RawStmt::ArrayAccess {
+                kind: ArrayAccessKind::Mem { op, x, lane },
+                array,
+                index: index.clone(),
+                inverted: false,
+                span,
+            });
+        }
+        Ok(Some(out))
+    }
+
+    pub(crate) fn record_array_value(&self, el: &Cst) -> Result<Value, Diagnostic> {
+        let span = self.span(el);
+        let (array, ty, index) = self.array_element(el)?;
+        let mut locals = self.locals.borrow_mut();
+        let ty = ty.unwrap_or_default();
+        let secret = locals.is_secret(&array.text);
+        let taint = secret.then(|| Name {
+            text: locals.shown(&array.text),
+            span,
+        });
+        let mut words = Vec::new();
+        for lane in 0..ty.words() {
+            let x = locals.fresh_temp("$record_read", span);
+            if secret {
+                locals.mark_secret(&x);
+            }
+            self.array_reads.borrow_mut().push(RawStmt::ArrayAccess {
+                kind: ArrayAccessKind::Mem {
+                    op: MemOp::Xor,
+                    x: x.clone(),
+                    lane,
+                },
+                array: array.clone(),
+                index: index.clone(),
+                inverted: false,
+                span,
+            });
+            words.push(crate::wide64::var(&x));
+        }
+        Ok(if ty.is_wide() {
+            Value::wide(words.try_into().expect("two wide lanes"), ty, taint, false)
+        } else {
+            Value::word(words.remove(0), ExprType::Known(ty), taint)
+        })
+    }
+
+    pub(crate) fn capture_reads<T>(
+        &self,
+        f: impl FnOnce() -> Result<T, Diagnostic>,
+    ) -> Result<(T, Vec<RawStmt>), Diagnostic> {
+        let previous = self.array_reads.take();
+        let result = f();
+        let reads = self.array_reads.replace(previous);
+        Ok((result?, reads))
+    }
+
+    pub(crate) fn wrap_reads(
+        &self,
+        setup: Vec<RawStmt>,
+        body: Vec<RawStmt>,
+        first: usize,
+        span: Span,
+    ) -> Result<Vec<RawStmt>, Diagnostic> {
+        if setup.is_empty() {
+            return Ok(body);
+        }
+        let lets = read_slots(&setup);
+        if let Some(error) = crate::read_with::expansion_limit(&setup, &body, lets.len(), span) {
+            return Err(error);
+        }
+        let locals = self.locals.borrow();
+        let names: Vec<_> = lets.iter().map(|x| x.text.clone()).collect();
+        let inner = locals
+            .slots_since(first)
+            .filter(|x| !names.iter().any(|n| n == x))
+            .map(str::to_owned)
+            .collect();
+        Ok(vec![RawStmt::PendingWith(Box::new(
+            crate::read_with::PendingWith {
+                block: crate::with_uncompute::WithBlock {
+                    setup,
+                    body,
+                    lets: names,
+                    inner,
+                    sources: locals
+                        .open_sources()
+                        .map(|(slot, source)| (slot.to_owned(), source.to_owned()))
+                        .collect(),
+                    span,
+                },
+                lets,
+            },
+        ))])
+    }
+
+    pub(crate) fn forbid_reads<T>(
+        &self,
+        span: Span,
+        where_msg: &str,
+        f: impl FnOnce() -> Result<T, Diagnostic>,
+    ) -> Result<T, Diagnostic> {
+        let (value, reads) = self.capture_reads(f)?;
+        if !reads.is_empty() {
+            return Err(Diagnostic::new(
+                Code::ArrayKind,
+                span,
+                format!(
+                    "record array field reads are not allowed in {where_msg}; bind the field in a variable or `with` block"
+                ),
+            ));
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn stmt(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
+        let first = self.locals.borrow().slot_count();
+        let (body, setup) = self.capture_reads(|| self.stmt_inner(n))?;
+        self.wrap_reads(setup, body, first, self.span(n))
+    }
+}
+
+pub(crate) fn read_slots(reads: &[RawStmt]) -> Vec<Name> {
+    reads
+        .iter()
+        .filter_map(|s| match s {
+            RawStmt::ArrayAccess {
+                kind: ArrayAccessKind::Mem { x, .. },
+                ..
+            } => Some(x.clone()),
+            _ => None,
+        })
+        .collect()
+}

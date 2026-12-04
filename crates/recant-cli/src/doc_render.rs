@@ -164,10 +164,9 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
             let sec = if a.secret { "`secret`" } else { "public" };
             let _ = writeln!(
                 o,
-                "| `{}` | `array {}[{}]` | {sec} | {} |",
+                "| `{}` | `{}` | {sec} | {} |",
                 a.name,
-                a.elem_ty,
-                a.len,
+                a.ty,
                 md_cell(a.doc.as_deref().unwrap_or(""))
             );
         }

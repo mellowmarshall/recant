@@ -75,10 +75,11 @@ impl Reader<'_> {
         };
         let span = self.span(n);
         let (x, y) = (self.name(x)?, self.name(y)?);
-        let init = self.read_value(init, Some(ty))?;
-        let init_taint = init.taint.clone();
-        let initial = wide_expr::assign(init, ty, span)?;
-        let (slot, pair) = {
+        let init_first = self.locals.borrow().slot_count();
+        let (init_val, init_reads) = self.capture_reads(|| self.read_value(init, Some(ty)))?;
+        let init_taint = init_val.taint.clone();
+        let [init_lo, init_hi] = wide_expr::assign(init_val, ty, span)?;
+        let (slot, [lo, hi]) = {
             let mut locals = self.locals.borrow_mut();
             let slot = locals.open(&x, false, ty);
             let pair = locals.wide_words(&slot);
@@ -87,24 +88,41 @@ impl Reader<'_> {
             }
             (slot, pair)
         };
+        let init_stmts = self.wrap_reads(
+            init_reads,
+            vec![
+                scoped::update(UpdateOp::Xor, &lo, init_lo, span),
+                scoped::update(UpdateOp::Xor, &hi, init_hi, span),
+            ],
+            init_first,
+            self.span(init),
+        )?;
         let body = self.stmts(body)?;
         self.locals.borrow_mut().delocal(&x, &y);
-        let finish = self.read_value(finish, Some(ty))?;
-        let finish_taint = finish.taint.clone();
-        let final_value = wide_expr::assign(finish, ty, span)?;
+        let finish_first = self.locals.borrow().slot_count();
+        let (finish_val, finish_reads) =
+            self.capture_reads(|| self.read_value(finish, Some(ty)))?;
+        let finish_taint = finish_val.taint.clone();
+        let [final_lo, final_hi] = wide_expr::assign(finish_val, ty, span)?;
         let mut locals = self.locals.borrow_mut();
         locals.secret_init(&slot, "this local", [&init_taint, &finish_taint]);
         locals.close();
-        let [lo, hi] = pair;
-        let [init_lo, init_hi] = initial;
-        let [final_lo, final_hi] = final_value;
-        Ok(scoped::local(
-            &lo,
-            init_lo,
-            scoped::local(&hi, init_hi, body, final_hi, span),
-            final_lo,
-            span,
-        ))
+        drop(locals);
+        let finish_stmts = self.wrap_reads(
+            finish_reads,
+            vec![
+                scoped::update(UpdateOp::Xor, &hi, final_hi, span),
+                scoped::update(UpdateOp::Xor, &lo, final_lo, span),
+            ],
+            finish_first,
+            self.span(finish),
+        )?;
+        let mut out = vec![scoped::zero(&lo, span), scoped::zero(&hi, span)];
+        out.extend(init_stmts);
+        out.extend(body);
+        out.extend(finish_stmts);
+        out.extend([scoped::zero(&hi, span), scoped::zero(&lo, span)]);
+        Ok(out)
     }
 }
 

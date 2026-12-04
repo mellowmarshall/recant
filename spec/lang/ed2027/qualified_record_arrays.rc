@@ -1,0 +1,41 @@
+edition "2027"
+
+import "modules/record_array_types.rc" as a
+type P = a::Point
+type Points = [P; a::N]
+pts: [a::Point; a::N]
+other: Points
+scene: a::Scene
+modes: [a::Mode; a::N]
+mixed: [a::Mixed; a::N]
+item: a::Mixed
+md: a::Mode
+out: u32
+wide: i64
+fn tag(values: &[a::Mode; a::N], dst: &mut u32) {
+  dst += values[0].tag
+}
+fn main() {
+  item <=> mixed[0]
+  item <=> mixed[0]
+  out += mixed[0].mode.tag
+  cant a::bump(&mut pts)
+  cant a::value(&other, &mut out)
+  pts[0].wide += -1
+  wide += pts[0].wide
+  out += pts[0].x
+  out += other[0].x
+  out += scene.pts[0].x
+  modes[0].tag ^= a::Mode::Add
+  with {
+    md <=> modes[0]
+  } {
+    match md {
+      a::Mode::Idle => {},
+      a::Mode::Add(amount) => {
+        out += amount
+      },
+    }
+  }
+  cant tag(&modes, &mut out)
+}

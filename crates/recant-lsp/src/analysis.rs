@@ -263,15 +263,13 @@ impl Analysis {
         offset: usize,
     ) -> Option<impl Iterator<Item = Resolved<'_>>> {
         let tokens = &self.graph.files[file].tokens;
-        let mut first = base;
-        while first >= 2 && tokens[first - 1].text == "." {
-            first -= 2;
-        }
-        let mut hit = self.named(file, offset, &tokens.get(first)?.text, None)?;
-        for part in (first + 2..=base).step_by(2) {
+        let path = crate::record_array_symbols::field_path(tokens, base)?;
+        let mut names = path.into_iter();
+        let mut hit = self.named(file, offset, names.next()?, None)?;
+        for name in names {
             hit = self
                 .members(&hit)?
-                .find(|field| field.symbol.name == tokens[part].text)?;
+                .find(|field| field.symbol.name == name)?;
         }
         self.members(&hit)
     }

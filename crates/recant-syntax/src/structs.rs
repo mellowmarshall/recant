@@ -194,6 +194,9 @@ pub(crate) struct StructLayout {
 
 impl StructLayout {
     pub(crate) fn record_key<'a>(&self, name: &'a str, infer_enum: bool) -> Cow<'a, str> {
+        if let Some(key) = crate::record_arrays::canonical(self, name) {
+            return Cow::Owned(key);
+        }
         if infer_enum && !self.types.contains_key(name) && !self.bad_types.contains(name) {
             let key = crate::enums::type_key(name);
             if self.types.contains_key(&key) || self.bad_types.contains(&key) {
@@ -360,6 +363,7 @@ pub(crate) fn build_decls(
                     errors.push(Diagnostic::new(Code::Duplicate, name.span, msg));
                     continue;
                 }
+                crate::record_arrays::ensure(&mut layout, type_name, errors);
                 let key = layout.record_key(&type_name.text, *infer_enum);
                 if layout.bad_types.contains(key.as_ref()) {
                     layout.bad_vars.insert(name.text.clone());

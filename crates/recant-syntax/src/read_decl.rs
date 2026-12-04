@@ -34,7 +34,9 @@ pub(crate) fn proc_has_array_param(p: &Cst, toks: &[Token], structs: &StructLayo
                     Rule::StructDeclaration | Rule::EnumDeclaration => kids(k, Rule::Identifier)
                         .first()
                         .and_then(|id| Reader::new(toks).name(id).ok())
-                        .is_some_and(|n| structs.type_has_arrays(&n.text)),
+                        .is_some_and(|n| {
+                            n.text.starts_with('[') || structs.type_has_arrays(&n.text)
+                        }),
                     _ => false,
                 })
             })
@@ -164,7 +166,10 @@ impl Reader<'_> {
             }
             Rule::StructDeclaration | Rule::EnumDeclaration => {
                 let (type_name, name) = self.struct_decl(child)?;
-                let locals = self.locals.borrow();
+                let mut locals = self.locals.borrow_mut();
+                let mut errors = Vec::new();
+                crate::record_arrays::ensure(&mut locals.structs, &type_name, &mut errors);
+                locals.errors.extend(errors);
                 let key = locals
                     .structs
                     .record_key(&type_name.text, infer_enum(child));

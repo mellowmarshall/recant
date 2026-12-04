@@ -17,7 +17,7 @@ pub(crate) struct Alias {
 #[derive(Clone, Debug)]
 pub(crate) enum AliasKind {
     Scalar(Rule),
-    Array(Rule, Token),
+    Array(Box<AliasKind>, Token),
     Named(String, bool),
 }
 
@@ -106,7 +106,16 @@ pub(crate) fn prepare(
             &mut HashSet::new(),
         )?;
     }
-    expand(tree, tokens, &resolved)?;
+    let mut types = resolved.clone();
+    for (names, is_enum) in [(&structs, false), (&enums, true)] {
+        for name in names {
+            types.entry(name.clone()).or_insert_with(|| Alias {
+                kind: AliasKind::Named(name.clone(), is_enum),
+                secret: false,
+            });
+        }
+    }
+    expand(tree, tokens, &types)?;
     Ok(resolved)
 }
 
@@ -156,7 +165,7 @@ fn resolve(
     Ok(alias)
 }
 
-fn read_type(
+pub(crate) fn read_type(
     node: &Cst,
     reader: &Reader<'_>,
     lookup: &mut impl FnMut(&str, Span) -> Result<Alias, Diagnostic>,
@@ -174,11 +183,11 @@ fn read_type(
                 .find(|k| matches!(k.rule, ModernScalarType | ScalarType))
                 .unwrap();
             let elem = read_type(element, reader, lookup)?;
-            let AliasKind::Scalar(rule) = elem.kind else {
+            if matches!(elem.kind, AliasKind::Array(..)) {
                 return Err(Diagnostic::new(
                     Code::TypeMismatch,
                     reader.span(element),
-                    "array element type must be scalar",
+                    "nested array element types are not supported",
                 ));
             };
             let size = kids(node, ConstWord)[0];
@@ -190,7 +199,7 @@ fn read_type(
                 .collect();
             token.span = reader.span(size);
             Alias {
-                kind: AliasKind::Array(rule, token),
+                kind: AliasKind::Array(Box::new(elem.kind), token),
                 secret: elem.secret,
             }
         }
@@ -225,7 +234,13 @@ fn read_type(
     Ok(alias)
 }
 
-fn token_node(tokens: &mut Vec<Token>, rule: Rule, text: String, kind: Kind, span: Span) -> Cst {
+pub(crate) fn token_node(
+    tokens: &mut Vec<Token>,
+    rule: Rule,
+    text: String,
+    kind: Kind,
+    span: Span,
+) -> Cst {
     let start = tokens.len();
     tokens.push(Token { kind, text, span });
     Cst {
@@ -236,7 +251,7 @@ fn token_node(tokens: &mut Vec<Token>, rule: Rule, text: String, kind: Kind, spa
     }
 }
 
-fn scalar(tokens: &mut Vec<Token>, rule: Rule, span: Span) -> Cst {
+pub(crate) fn scalar(tokens: &mut Vec<Token>, rule: Rule, span: Span) -> Cst {
     let text = crate::types::ScalarType::from_rule(rule)
         .unwrap()
         .name()
@@ -350,7 +365,7 @@ fn expand(
                         node.rule = VariableDeclaration;
                         parts.extend([name, scalar(tokens, *rule, type_name.span)]);
                     }
-                    AliasKind::Array(rule, length) => {
+                    AliasKind::Array(element, length) => {
                         node.rule = ArrayDeclaration;
                         let rule_len = if length.kind == Kind::Identifier {
                             Identifier
@@ -370,7 +385,11 @@ fn expand(
                             end: len.end,
                             kids: vec![len],
                         };
-                        parts.extend([name, scalar(tokens, *rule, type_name.span), size]);
+                        parts.extend([
+                            name,
+                            crate::record_array_alias::array_type(tokens, element, type_name.span),
+                            size,
+                        ]);
                     }
                     AliasKind::Named(target, is_enum) => {
                         node.rule = if *is_enum {
@@ -393,6 +412,9 @@ fn expand(
                 node.kids = parts;
             }
         }
+    }
+    if node.rule == ArrayDeclaration {
+        crate::record_array_alias::expand_array(node, tokens, aliases)?;
     }
     for child in &mut node.kids {
         expand(child, tokens, aliases)?;

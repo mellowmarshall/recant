@@ -1,5 +1,5 @@
 use super::c_expr::expr;
-use super::{Kernel, capacity, entry, landing, read_values, target};
+use super::{Kernel, block_transfers, capacity, entry, landing, read_values, target};
 use recant_mir::ir::{FlagOp, Instr, Link, Proc, UpdateOp, Value};
 use recant_syntax::host_layout::{Field, Kind};
 
@@ -77,6 +77,7 @@ fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
             Kind::Word(t) => format!("{} {};\n", c_type(t), f.name),
             Kind::Array(n, t) => format!("{} {}[{n}];\n", c_type(t), f.name),
             Kind::Record(t) => format!("{}{} {};\n", k.ty, t, f.name),
+            Kind::RecordArray(n, t) => format!("{}{} {}[{n}];\n", k.ty, t, f.name),
         };
     }
     if fields.is_empty() && extras.is_empty() {
@@ -204,8 +205,11 @@ fn procedure(id: usize, p: &Proc, k: &Kernel) -> String {
         entry(p)
     );
     for (b, block) in p.blocks.iter().enumerate() {
+        let (loads, stores) = block_transfers(block);
         out += &format!("case {b}: {{\n");
-        out += &transfer(block.head.values(), true);
+        for (i, v) in loads {
+            out += &format!("v[{}] = w[{i}]; f[{}] = g[{i}];\n", v.0, v.0);
+        }
         if let Link::Fork(f) = &block.head {
             out += &live(read_values(&f.cond));
             out += "{\n";
@@ -218,7 +222,9 @@ fn procedure(id: usize, p: &Proc, k: &Kernel) -> String {
         for i in &block.body {
             out += &instruction(i, k);
         }
-        out += &transfer(block.tail.values(), false);
+        for (i, v) in stores {
+            out += &format!("w[{i}] = v[{}]; g[{i}] = f[{}];\n", v.0, v.0);
+        }
         match &block.tail {
             Link::Ends(_) => out += "return 0;\n",
             Link::Jump(l, _) => {

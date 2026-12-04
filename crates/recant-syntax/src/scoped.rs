@@ -464,7 +464,7 @@ pub(crate) fn assert(e: Expr, span: Span) -> RawStmt {
 }
 
 /// `assert x == 0`.
-fn zero(x: &Name, span: Span) -> RawStmt {
+pub(crate) fn zero(x: &Name, span: Span) -> RawStmt {
     assert(equals(x, 0, span), span)
 }
 

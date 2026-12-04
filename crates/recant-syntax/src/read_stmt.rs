@@ -53,22 +53,6 @@ impl Reader<'_> {
             .collect())
     }
 
-    /// `a[e]`: the array, its element type and the index, whose taint is an
-    /// address (`R-SEC-002`).
-    fn array_element(&self, n: &Cst) -> Result<(Name, Option<ScalarType>, Expr), Diagnostic> {
-        match (&kids(n, Rule::Place)[..], &kids(n, Rule::Expression)[..]) {
-            ([p], [e]) => {
-                let (array, elem_ty) = self.locals.borrow_mut().array_place(self.place(p)?);
-                let (index, idx_ty, taint) = self.expr_typed(e)?;
-                let mut locals = self.locals.borrow_mut();
-                typecheck_stmt::check_array_index(idx_ty, self.span(e), &mut locals.errors);
-                locals.secret_address(&taint, "an array element");
-                Ok((array, elem_ty, index))
-            }
-            _ => Err(self.odd(n)),
-        }
-    }
-
     pub(crate) fn stmts(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
         let mut out = Vec::new();
         for s in kids(n, Rule::Statement) {
@@ -96,7 +80,9 @@ impl Reader<'_> {
                 if let Some(ty) = explicit.filter(|ty| ty.is_wide()) {
                     return Ok(Some(self.wide_local(s, ty)?));
                 }
-                let (e, init_ty, e_taint) = self.expr_typed(e_cst)?;
+                let init_first = self.locals.borrow().slot_count();
+                let ((e, init_ty, e_taint), init_reads) =
+                    self.capture_reads(|| self.expr_typed(e_cst))?;
                 let (x, y) = (self.name(x)?, self.name(y)?);
                 let ty = typecheck_stmt::check_local_init(
                     explicit,
@@ -108,15 +94,34 @@ impl Reader<'_> {
                 if self.secret(s) {
                     self.locals.borrow_mut().mark_secret(&slot);
                 }
+                let init_stmts = self.wrap_reads(
+                    init_reads,
+                    vec![scoped::update(UpdateOp::Xor, &slot, e, span)],
+                    init_first,
+                    self.span(e_cst),
+                )?;
                 let b = self.stmts(b)?;
                 self.locals.borrow_mut().delocal(&x, &y);
-                let (d, delocal_ty, d_taint) = self.expr_typed(d_cst)?;
+                let delocal_first = self.locals.borrow().slot_count();
+                let ((d, delocal_ty, d_taint), delocal_reads) =
+                    self.capture_reads(|| self.expr_typed(d_cst))?;
                 let mut locals = self.locals.borrow_mut();
                 typecheck_stmt::check_assign(ty, delocal_ty, self.span(d_cst), &mut locals.errors);
                 locals.secret_init(&slot, "this `local`", [&e_taint, &d_taint]);
                 locals.close();
                 drop(locals);
-                scoped::local(&slot, e, b, d, span)
+                let delocal_stmts = self.wrap_reads(
+                    delocal_reads,
+                    vec![scoped::update(UpdateOp::Xor, &slot, d, span)],
+                    delocal_first,
+                    self.span(d_cst),
+                )?;
+                let mut out = vec![scoped::zero(&slot, span)];
+                out.extend(init_stmts);
+                out.extend(b);
+                out.extend(delocal_stmts);
+                out.push(scoped::zero(&slot, span));
+                out
             }
             (Rule::ForStatement, [], [b], [i]) => {
                 let [lo_cst, hi_cst] = consts[..] else {
@@ -156,7 +161,7 @@ impl Reader<'_> {
         }))
     }
 
-    pub(crate) fn stmt(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
+    pub(crate) fn stmt_inner(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
         let [s] = n.kids.as_slice() else {
             return Err(self.odd(n));
         };
@@ -259,6 +264,14 @@ impl Reader<'_> {
                 let [el] = kids(s, Rule::ArrayElement)[..] else {
                     return Err(self.odd(s));
                 };
+                let op = if s.rule == Rule::ArrayExchange {
+                    MemOp::Exch
+                } else {
+                    MemOp::Xor
+                };
+                if let Some(out) = self.record_exchange(x, el, op, span)? {
+                    return Ok(out);
+                }
                 if s.rule == Rule::ArrayXor
                     && let Some(out) = self.byte_index_xor(x, el, span)?
                 {
@@ -399,7 +412,10 @@ impl Reader<'_> {
                 };
                 let (d, fi_span) = match rest {
                     [d_cst] => {
-                        let (d_expr, d_ty, taint) = self.expr_typed(d_cst)?;
+                        let (d_expr, d_ty, taint) =
+                            self.forbid_reads(self.span(d_cst), "`fi` exit assertions", || {
+                                self.expr_typed(d_cst)
+                            })?;
                         let mut locals = self.locals.borrow_mut();
                         typecheck_stmt::check_cond(d_ty, self.span(d_cst), &mut locals.errors);
                         locals.secret_control(&taint, "the `fi` assertion of this `if`");
@@ -444,7 +460,10 @@ impl Reader<'_> {
             }
             // an omitted loop part is `loop skip`
             (Rule::LoopStatement, [a_cst, c_cst], [b, r @ ..], [], []) if r.len() <= 1 => {
-                let (a, a_ty, taint) = self.expr_typed(a_cst)?;
+                let (a, a_ty, taint) =
+                    self.forbid_reads(self.span(a_cst), "`from` loop entry assertions", || {
+                        self.expr_typed(a_cst)
+                    })?;
                 let mut locals = self.locals.borrow_mut();
                 typecheck_stmt::check_cond(a_ty, self.span(a_cst), &mut locals.errors);
                 locals.secret_control(&taint, "the `from` assertion of this loop");
@@ -459,7 +478,10 @@ impl Reader<'_> {
                         span,
                     })],
                 };
-                let (c, c_ty, taint) = self.expr_typed(c_cst)?;
+                let (c, c_ty, taint) =
+                    self.forbid_reads(self.span(c_cst), "`until` loop exit conditions", || {
+                        self.expr_typed(c_cst)
+                    })?;
                 let mut locals = self.locals.borrow_mut();
                 typecheck_stmt::check_cond(c_ty, self.span(c_cst), &mut locals.errors);
                 locals.secret_control(&taint, "the `until` condition of this loop");

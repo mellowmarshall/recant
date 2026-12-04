@@ -165,6 +165,20 @@ fn extract_decls(
                 {
                     arrays.push(ArrayDoc {
                         name: tok_text(toks, n),
+                        ty: decl_name_ty(toks, child, enums)
+                            .map(|(_, ty)| ty)
+                            .map(|ty| {
+                                if ty.starts_with('[') {
+                                    ty
+                                } else {
+                                    format!(
+                                        "array {}[{}]",
+                                        scalar_name(toks, child),
+                                        tok_text(toks, sz)
+                                    )
+                                }
+                            })
+                            .unwrap_or_default(),
                         elem_ty: scalar_name(toks, child),
                         len: tok_text(toks, sz),
                         secret,

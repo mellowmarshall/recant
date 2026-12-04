@@ -1,0 +1,10 @@
+edition "2027"
+const N = 2
+struct Point { x: u32, wide: i64 }
+enum Mode { Idle, Add(u32) }
+struct Mixed { point: Point, mode: Mode }
+type P = Point
+type Points = [P; N]
+struct Scene { pts: Points }
+fn bump(points: &mut Points) { points[0].x += 2 }
+fn value(points: &[Point; N], out: &mut u32) { out += points[0].x }

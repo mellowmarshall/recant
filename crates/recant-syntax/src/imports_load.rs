@@ -371,8 +371,14 @@ pub(crate) fn resolve_module_decls(
         let pre_bad: HashSet<String> = base.bad_consts.iter().cloned().collect();
         let pre_types: HashSet<String> = base.types.keys().cloned().collect();
         let pre_bad_types: HashSet<String> = base.bad_types.iter().cloned().collect();
-        let (_, _, layout) =
+        let (_, _, mut layout) =
             structs::build_decls(&exported_decls, &reserved, base, &mut mod_errors);
+        crate::record_arrays::prepare_params(
+            &modules[i].cst,
+            &modules[i].tokens,
+            &mut layout,
+            &mut mod_errors,
+        );
 
         let mut own_consts = Vec::new();
         let mut own_bad_consts = Vec::new();
@@ -447,6 +453,14 @@ fn merge_exports(
     reported_dups: &mut HashSet<(usize, String)>,
     errors: &mut Vec<Diagnostic>,
 ) {
+    for (name, def) in &m.visible_layout.types {
+        if crate::record_arrays::parts(name).is_some() {
+            target
+                .types
+                .entry(name.clone())
+                .or_insert_with(|| def.clone());
+        }
+    }
     for (name, alias) in &m.own_aliases {
         if let Some(previous) = origins.get(name) {
             if reported_dups.insert((mod_idx, name.clone())) {

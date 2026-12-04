@@ -224,6 +224,9 @@ impl Reader<'_> {
                 let [el] = kids(n, Rule::ArrayElement)[..] else {
                     return Err(self.odd(n));
                 };
+                if !kids(el, Rule::Identifier).is_empty() {
+                    return self.record_array_value(el).map(Some);
+                }
                 if let Some(expr) = self.named_byte_index(el, true)? {
                     let (expr, ty) = self.fold_word(n, expr)?;
                     Value::word(expr, ty, None)

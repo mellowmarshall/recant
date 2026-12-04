@@ -130,7 +130,7 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
     if !m.structs.is_empty() {
         let _ = writeln!(o, "## Structs\n");
         for s in &m.structs {
-            let _ = writeln!(o, "### `struct {}`\n", s.name);
+            let _ = writeln!(o, "### `{}`\n", s.signature);
             if let Some(d) = &s.doc {
                 let _ = writeln!(o, "{d}\n");
             }
@@ -146,7 +146,7 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
     if !m.enums.is_empty() {
         let _ = writeln!(o, "## Enums\n");
         for e in &m.enums {
-            let _ = writeln!(o, "### `enum {}`\n", e.name);
+            let _ = writeln!(o, "### `{}`\n", e.signature);
             if let Some(d) = &e.doc {
                 let _ = writeln!(o, "{d}\n");
             }

@@ -141,3 +141,9 @@ mod record_array_alias;
 
 mod impl_methods;
 mod method_calls;
+
+mod const_generic_impls;
+mod const_generic_procs;
+mod const_generic_scope;
+mod const_generic_types;
+mod enum_records;

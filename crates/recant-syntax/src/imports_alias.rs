@@ -130,7 +130,19 @@ fn visit(
     bound: &HashSet<String>,
 ) {
     let mut scope = bound.clone();
-    if node.rule == Procedure {
+    if node.rule == ImplBlock {
+        for method in kids(node, Procedure) {
+            if let Some(id) = kids(method, Identifier).first()
+                && let Ok(name) = Reader::new(tokens).name(id)
+            {
+                scope.insert(name.text);
+            }
+        }
+    }
+    if matches!(
+        node.rule,
+        Procedure | StructDefinition | EnumDefinition | ImplBlock
+    ) {
         for params in kids(node, ConstParameters) {
             bind(params, tokens, &mut scope);
         }
@@ -198,23 +210,32 @@ fn visit(
             ) && id_index == 0
                 && name.text != "main";
             let reference = match parent {
-                StructDeclaration | EnumDeclaration | ModernNamedType | CallStatement
-                | UncallStatement | VariantTag => id_index == 0,
+                StructDeclaration | EnumDeclaration | ModernNamedType | ImplBlock
+                | AssociatedTarget | CallStatement | UncallStatement | VariantTag => id_index == 0,
                 ConstWord | ConstAtom => !scope.contains(&name.text),
                 Place | ByteLength => id_index == 0 && !scope.contains(&name.text),
                 _ => false,
             };
-            if declaration {
+            if declaration && !(parent == Procedure && bound.contains(&name.text)) {
                 if !prefix.is_empty() {
                     rename(child, tokens, prefix);
                 }
             } else if reference {
                 if let Some((head, tail)) = name.text.split_once("::")
                     && let Some((target_prefix, target_exports)) = private_aliases.get(head)
-                    && target_exports.contains(tail)
+                    && (target_exports.contains(tail)
+                        || tail
+                            .split_once("::")
+                            .is_some_and(|(head, _)| target_exports.contains(head)))
                 {
                     replace_name(child, tokens, format!("{target_prefix}{tail}"));
-                } else if !prefix.is_empty() && exports.contains(&name.text) {
+                } else if !prefix.is_empty()
+                    && (exports.contains(&name.text)
+                        || name
+                            .text
+                            .split_once("::")
+                            .is_some_and(|(head, _)| exports.contains(head)))
+                {
                     rename(child, tokens, prefix);
                 }
             }

@@ -205,9 +205,13 @@ pub(super) fn decl_name_ty(
             let [ty, n] = ids.as_slice() else {
                 return None;
             };
-            let ty_name = tok_text(toks, ty);
+            let base_name = tok_text(toks, ty);
+            let mut ty_name = base_name.clone();
+            if let Some(args) = kid(child, Rule::TypeConstArguments) {
+                ty_name.push_str(&crate::doc_generic::arguments(args, toks));
+            }
             let is_enum = child.rule == Rule::EnumDeclaration
-                || (kid(child, Rule::ModernNamedType).is_some() && enums.contains(&ty_name));
+                || (kid(child, Rule::ModernNamedType).is_some() && enums.contains(&base_name));
             if !is_enum && enums.contains(&format!("alias {ty_name}")) {
                 return Some((tok_text(toks, n), ty_name));
             }

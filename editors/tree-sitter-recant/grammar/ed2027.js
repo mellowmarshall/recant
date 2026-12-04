@@ -19,7 +19,8 @@ module.exports = {
   ),
 
   type_alias: $ => seq('type', field('name', $.identifier), '=', field('type', $.modern_type)),
-  modern_scalar_type: $ => choice($.scalar_type, $._qualified_identifier),
+  modern_scalar_type: $ => choice($.scalar_type, $._modern_named_type),
+  _modern_named_type: $ => seq(optional(choice('struct', 'enum')), $._qualified_identifier, optional($.type_const_arguments)),
   modern_tuple_variant: $ => seq('(', list($.modern_scalar_type), ')'),
   modern_let: $ => seq('let', optional($.secret_qualifier), choice(
     seq(field('type', $.scalar_type), field('name', $.identifier)),
@@ -37,20 +38,20 @@ module.exports = {
     optional($.secret_qualifier),
     choice(
       $.scalar_type,
-      seq(optional(choice('struct', 'enum')), $._qualified_identifier),
+      $._modern_named_type,
       seq('[', $.modern_scalar_type, ';', field('length', $.const_word), ']'),
     ),
   ),
 
   modern_struct_definition: $ => seq(
-    'struct', field('name', $.identifier), '{',
+    'struct', field('name', $.identifier), optional($.const_parameters), '{',
     list(choice($.field_declaration, alias($.modern_field, $.field_declaration))),
     '}',
   ),
   modern_field: $ => $.typed_declaration,
 
   modern_enum_definition: $ => seq(
-    'enum', field('name', $.identifier), '{',
+    'enum', field('name', $.identifier), optional($.const_parameters), '{',
     optionalList(alias($.modern_enum_variant, $.enum_variant)),
     '}',
   ),
@@ -63,7 +64,7 @@ module.exports = {
   ),
   modern_variant_field: $ => seq(field('name', $.identifier), ':', field('type', $.modern_scalar_type)),
 
-  impl_block: $ => seq('impl', field('type', $.identifier), '{', repeat($.modern_procedure), '}'),
+  impl_block: $ => seq('impl', optional($.const_parameters), field('type', $._qualified_identifier), optional($.type_const_arguments), '{', repeat($.modern_procedure), '}'),
   receiver_parameter: $ => seq(optional($.secret_qualifier), optional($.borrow_qualifier), optional($.secret_qualifier), 'self'),
 
   modern_procedure: $ => seq(
@@ -114,8 +115,9 @@ module.exports = {
   ),
   modern_match_arm: $ => seq(field('pattern', $.match_pattern), '=>', field('body', $.block)),
   method_target: $ => seq(choice($._qualified_identifier, seq($.place, '[', $._expression, ']')), '.', $.identifier, repeat(seq('.', $.identifier))),
-  cant_statement: $ => seq(choice('cant', 'call'), field('callee', choice($.method_target, $._qualified_identifier)), optional($.const_arguments), alias($.modern_arguments, $.argument_list)),
-  recant_statement: $ => seq(choice('recant', 'uncall'), field('callee', choice($.method_target, $._qualified_identifier)), optional($.const_arguments), alias($.modern_arguments, $.argument_list)),
+  associated_target: $ => seq($._qualified_identifier, $.const_arguments, '::', $.identifier),
+  cant_statement: $ => seq(choice('cant', 'call'), field('callee', choice($.method_target, $.associated_target, $._qualified_identifier)), optional($.const_arguments), alias($.modern_arguments, $.argument_list)),
+  recant_statement: $ => seq(choice('recant', 'uncall'), field('callee', choice($.method_target, $.associated_target, $._qualified_identifier)), optional($.const_arguments), alias($.modern_arguments, $.argument_list)),
   modern_arguments: $ => seq('(', optionalList(choice($.array_element, $.place, $.borrow_argument)), ')'),
   modern_loop: $ => seq(
     'from', field('entry', $._expression), repeat($._loop_clause), field('body', $.block),

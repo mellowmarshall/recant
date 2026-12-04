@@ -48,6 +48,15 @@ impl Locals {
 
     pub(crate) fn resolve_field_path(&mut self, path: &[Name], payload: bool) -> PathTarget {
         let mut resolved = path.to_vec();
+        if let Some((_, arg, _)) = self
+            .arm_bindings
+            .iter()
+            .rev()
+            .find(|(n, _, _)| n == &resolved[0].text)
+            && matches!(arg.kind, VarKind::GlobalStruct(_) | VarKind::StructParam(_))
+        {
+            resolved[0].text = arg.name.text.clone();
+        }
         self.record_path(&mut resolved);
         let path = resolved.as_slice();
         let full = path_span(path);

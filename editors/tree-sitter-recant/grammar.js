@@ -86,6 +86,7 @@ module.exports = grammar({
     qualified_name: $ => seq($.identifier, repeat1(seq('::', $.identifier))),
     _qualified_identifier: $ => choice($.identifier, $.qualified_name),
 
+    type_const_arguments: $ => seq('<', $.const_word, repeat(seq(',', $.const_word)), '>'),
     const_word: $ => choice(
       $.number,
       $.character_literal,

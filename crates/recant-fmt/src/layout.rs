@@ -157,7 +157,7 @@ impl<'a> Layout<'a> {
             }
             self.boundary(fields.end, depth);
         }
-        self.visit(fields, depth);
+        self.children(node, depth);
     }
 
     fn enum_definition(&mut self, node: &Cst, depth: usize) {

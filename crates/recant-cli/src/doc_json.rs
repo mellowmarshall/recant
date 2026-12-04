@@ -36,8 +36,9 @@ fn module_json(m: &ModuleDoc) -> String {
                 .collect::<Vec<_>>()
                 .join(",");
             format!(
-                "{{\"name\":{},\"variants\":[{}],\"doc\":{},\"line\":{}}}",
+                "{{\"name\":{},\"signature\":{},\"variants\":[{}],\"doc\":{},\"line\":{}}}",
                 string(&e.name),
+                string(&e.signature),
                 variants,
                 opt_str(e.doc.as_deref()),
                 e.line,
@@ -86,8 +87,9 @@ fn const_json(c: &ConstDoc) -> String {
 fn struct_json(s: &StructDoc) -> String {
     let fields: Vec<String> = s.fields.iter().map(field_json).collect();
     format!(
-        "{{\"name\":{},\"fields\":[{}],\"doc\":{},\"line\":{}}}",
+        "{{\"name\":{},\"signature\":{},\"fields\":[{}],\"doc\":{},\"line\":{}}}",
         string(&s.name),
+        string(&s.signature),
         fields.join(","),
         opt_str(s.doc.as_deref()),
         s.line

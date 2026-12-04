@@ -171,7 +171,7 @@ impl Reader<'_> {
                 names
                     .into_iter()
                     .zip(fields)
-                    .map(|(name, field)| Ok((self.name(name)?, *field)))
+                    .map(|(name, field)| Ok((self.name(name)?, field.clone())))
                     .collect()
             }
             (VariantFields::Record(fields), [], [record]) => {
@@ -193,7 +193,7 @@ impl Reader<'_> {
                             .ok_or_else(|| {
                                 pattern(name.span, format!("unknown variant field {}", name.text))
                             })?;
-                        Ok((name, field.1))
+                        Ok((name, field.1.clone()))
                     })
                     .collect()
             }
@@ -203,7 +203,7 @@ impl Reader<'_> {
 }
 
 fn bind(locals: &mut Locals, binding: Name, field: Field, path: &[Name]) -> Result<(), Diagnostic> {
-    let source = binding.text;
+    let source = binding.text.clone();
     if locals.declared_shadow_kind(&source).is_some()
         || locals.is_param(&source)
         || locals.open.iter().any(|local| local.source == source)
@@ -217,6 +217,9 @@ fn bind(locals: &mut Locals, binding: Name, field: Field, path: &[Name]) -> Resu
             binding.span,
             format!("match binding {source} must be fresh"),
         ));
+    }
+    if let Some(ty) = &field.record {
+        return crate::enum_records::bind(locals, binding, &field, path, ty);
     }
     let PathTarget::Scalar { name, kind, .. } = locals.resolve_field_path(path, true) else {
         return Err(pattern(binding.span, "cannot resolve the variant payload"));

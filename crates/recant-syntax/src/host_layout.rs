@@ -88,7 +88,6 @@ fn read_with(
     file: Option<&crate::parse::FileContext<'_>>,
 ) -> Result<Layout, Vec<Diagnostic>> {
     let (mut tokens, mut tree) = crate::parse::concrete(src)?;
-    crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
     let imports = Reader::new(&tokens)
         .import_decls(&tree)
         .map_err(|d| vec![d])?;
@@ -103,6 +102,8 @@ fn read_with(
             )]);
         };
         let (mut modules, mut errors) = crate::imports_load::load_graph(file, &imports);
+        crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
+        crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
         initial = crate::imports_load::resolve_module_decls(&mut modules, &mut errors);
         for module in &modules {
             borrowed_imports.extend(borrowed_records(
@@ -114,6 +115,9 @@ fn read_with(
         if !errors.is_empty() {
             return Err(errors);
         }
+    } else {
+        crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut [])?;
+        crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
     }
     initial.aliases =
         crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial).map_err(|d| vec![d])?;

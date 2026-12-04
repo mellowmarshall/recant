@@ -169,7 +169,7 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
     if !m.structs.is_empty() {
         let _ = writeln!(b, "<h2>Structs</h2>");
         for s in &m.structs {
-            let _ = writeln!(b, "<h3><code>struct {}</code></h3>", html_escape(&s.name));
+            let _ = writeln!(b, "<h3><code>{}</code></h3>", html_escape(&s.signature));
             if let Some(d) = &s.doc {
                 let _ = writeln!(b, "<div class=\"doc\">{}</div>", html_escape(d));
             }
@@ -192,7 +192,7 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
     if !m.enums.is_empty() {
         let _ = writeln!(b, "<h2>Enums</h2>");
         for e in &m.enums {
-            let _ = writeln!(b, "<h3><code>enum {}</code></h3>", html_escape(&e.name));
+            let _ = writeln!(b, "<h3><code>{}</code></h3>", html_escape(&e.signature));
             if let Some(d) = &e.doc {
                 let _ = writeln!(b, "<div class=\"doc\">{}</div>", html_escape(d));
             }

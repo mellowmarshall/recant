@@ -124,8 +124,10 @@ fn typed(mut node: Cst, tokens: &[Token]) -> Cst {
             } else {
                 StructDeclaration
             };
-            let type_name = form.kids.into_iter().next().expect("type name");
+            let mut forms = form.kids.into_iter();
+            let type_name = forms.next().expect("type name");
             let mut parts = vec![type_name, name];
+            parts.extend(forms);
             if !matches!(spelling, "enum" | "struct") {
                 parts.push(Cst {
                     rule: ModernNamedType,

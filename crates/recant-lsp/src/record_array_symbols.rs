@@ -60,6 +60,9 @@ pub(crate) fn field_path(tokens: &[Token], mut end: usize) -> Option<Vec<&str>> 
 
 pub(crate) fn call_start(tokens: &[Token], mut at: usize) -> Option<usize> {
     loop {
+        if tokens.get(at)?.text == ">" {
+            at = crate::const_generics::callee(tokens, at + 1)?;
+        }
         if tokens.get(at)?.text == "]" {
             let mut depth = 1;
             while depth > 0 {

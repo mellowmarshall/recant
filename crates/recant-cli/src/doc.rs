@@ -107,6 +107,7 @@ pub(crate) struct ConstDoc {
 }
 
 pub(crate) struct EnumDoc {
+    pub(crate) signature: String,
     pub(crate) name: String,
     pub(crate) variants: Vec<String>,
     pub(crate) doc: Option<String>,
@@ -114,6 +115,7 @@ pub(crate) struct EnumDoc {
 }
 
 pub(crate) struct StructDoc {
+    pub(crate) signature: String,
     pub(crate) name: String,
     pub(crate) fields: Vec<FieldDoc>,
     pub(crate) doc: Option<String>,

@@ -1,0 +1,213 @@
+use crate::const_generic_types::{Expansion, Failure, Template};
+use crate::const_generics_check::{parameters, replace, substitute};
+use crate::diag::{Code, Diagnostic};
+use crate::engine::Cst;
+use crate::grammar::Rule::*;
+use crate::imports_load::LoadedModule;
+use crate::lexer::Token;
+use crate::read::kids;
+use crate::read_decl::header_kids;
+use std::collections::{HashMap, HashSet};
+
+pub(crate) fn lower_modules(
+    tree: &mut Cst,
+    tokens: &mut Vec<Token>,
+    modules: &mut [LoadedModule],
+) -> Result<(), Vec<Diagnostic>> {
+    crate::impl_methods::definitions(tree, tokens).map_err(|d| vec![d])?;
+    for m in modules {
+        crate::impl_methods::definitions(&mut m.cst, &mut m.tokens).map_err(|d| {
+            vec![crate::imports_span::anchor(
+                d,
+                &m.display,
+                &m.src,
+                m.root_span,
+            )]
+        })?;
+    }
+    Ok(())
+}
+
+impl Expansion {
+    pub fn collect_impls(&mut self) -> Result<(), Failure> {
+        for unit in 0..self.units.len() {
+            let mut names = HashSet::new();
+            let nodes = std::mem::take(&mut self.units[unit].tree.kids);
+            for node in nodes {
+                if node.rule != ImplBlock {
+                    self.units[unit].tree.kids.push(node);
+                    continue;
+                }
+                let name = self.name(unit, kids(&node, Identifier)[0])?;
+                let params = parameters(&node, &self.units[unit].tokens).map_err(|d| (unit, d))?;
+                self.validate_params(unit, &node, &params)?;
+                for proc in kids(&node, Procedure) {
+                    let method = self.name(unit, kids(proc, Identifier)[0])?;
+                    if !names.insert((name.clone(), method.clone())) {
+                        return Err(self.error(
+                            unit,
+                            proc,
+                            Code::Duplicate,
+                            format!("method `{name}::{method}` is declared twice"),
+                        ));
+                    }
+                    let method_params =
+                        parameters(proc, &self.units[unit].tokens).map_err(|d| (unit, d))?;
+                    if method_params
+                        .iter()
+                        .any(|m| params.iter().any(|p| p.text == m.text))
+                    {
+                        return Err(self.error(
+                            unit,
+                            proc,
+                            Code::Duplicate,
+                            "method const parameter conflicts with impl parameter",
+                        ));
+                    }
+                }
+                if let Some(ty) = self.types.get(&name) {
+                    if ty.unit != unit {
+                        return Err(self.error(
+                            unit,
+                            &node,
+                            Code::UnknownStruct,
+                            "impl requires a type defined in this module",
+                        ));
+                    }
+                    let args = kids(&node, TypeConstArguments)
+                        .first()
+                        .map(|a| kids(a, ConstWord))
+                        .unwrap_or_default();
+                    if args.len() != ty.params.len()
+                        || (!params.is_empty() && params.len() != args.len())
+                    {
+                        return Err(self.error(
+                            unit,
+                            &node,
+                            Code::InvalidConst,
+                            "impl const parameter arity does not match its type",
+                        ));
+                    }
+                    if !params.is_empty() {
+                        for (p, a) in params.iter().zip(args) {
+                            let leaf = crate::read::leaf(a);
+                            if leaf.rule != Identifier || self.name(unit, leaf)? != p.text {
+                                return Err(self.error(
+                                    unit,
+                                    a,
+                                    Code::InvalidConst,
+                                    "parameterized impl must bind each type argument in order",
+                                ));
+                            }
+                        }
+                    }
+                    self.impls.entry(name).or_default().push(Template {
+                        unit,
+                        tree: node,
+                        params,
+                    });
+                } else if !params.is_empty() || !kids(&node, TypeConstArguments).is_empty() {
+                    return Err(self.error(
+                        unit,
+                        &node,
+                        Code::UnknownStruct,
+                        "generic impl requires a generic type defined in this module",
+                    ));
+                } else {
+                    self.units[unit].tree.kids.push(node);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn instantiate_impls(
+        &mut self,
+        name: &str,
+        concrete: &str,
+        values: &[u32],
+    ) -> Result<(), Failure> {
+        for template in self.impls.get(name).cloned().unwrap_or_default() {
+            let unit = template.unit;
+            if template.params.is_empty() {
+                let args = kids(&template.tree, TypeConstArguments)[0];
+                let found = kids(args, ConstWord)
+                    .into_iter()
+                    .map(|w| self.word(unit, w))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if found != values {
+                    continue;
+                }
+            }
+            let bound: HashMap<_, _> = template
+                .params
+                .iter()
+                .zip(values)
+                .map(|(p, v)| (p.text.clone(), *v))
+                .collect();
+            let mut block = template.tree;
+            block
+                .kids
+                .retain(|n| !matches!(n.rule, ConstParameters | TypeConstArguments));
+            substitute(&mut block, &mut self.units[unit].tokens, &bound);
+            owner_references(&mut block, &mut self.units[unit].tokens, name, concrete);
+            replace(
+                block
+                    .kids
+                    .iter_mut()
+                    .find(|n| n.rule == Identifier)
+                    .unwrap(),
+                &mut self.units[unit].tokens,
+                concrete.to_owned(),
+                None,
+            );
+            self.rewrite_types(unit, &mut block)?;
+            let header = Cst {
+                rule: ModuleHeader,
+                start: block.start,
+                end: block.end,
+                kids: header_kids(&self.units[unit].tree, Declaration)
+                    .into_iter()
+                    .cloned()
+                    .collect(),
+            };
+            let mut tree = Cst {
+                rule: Program,
+                start: block.start,
+                end: block.end,
+                kids: vec![header, block],
+            };
+            crate::impl_methods::definitions(&mut tree, &mut self.units[unit].tokens)
+                .map_err(|d| (unit, d))?;
+            for proc in tree.kids.into_iter().filter(|n| n.rule == Procedure) {
+                if !kids(&proc, ConstParameters).is_empty() {
+                    self.register_proc(unit, proc)?;
+                } else {
+                    self.units[unit].tree.kids.push(proc);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn lower_impls(&mut self) -> Result<(), Failure> {
+        for (unit, u) in self.units.iter_mut().enumerate() {
+            crate::impl_methods::definitions(&mut u.tree, &mut u.tokens).map_err(|d| (unit, d))?;
+        }
+        Ok(())
+    }
+}
+
+fn owner_references(node: &mut Cst, tokens: &mut Vec<Token>, owner: &str, concrete: &str) {
+    if node.rule == VariantTag
+        && let Some(id) = node.kids.iter_mut().find(|n| n.rule == Identifier)
+        && crate::read::Reader::new(tokens)
+            .name(id)
+            .is_ok_and(|n| n.text == owner)
+    {
+        replace(id, tokens, concrete.to_owned(), None);
+    }
+    for child in &mut node.kids {
+        owner_references(child, tokens, owner, concrete);
+    }
+}

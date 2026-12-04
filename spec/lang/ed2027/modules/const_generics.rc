@@ -1,0 +1,19 @@
+edition "2027"
+
+const TWO = 2
+type Word = u32
+
+fn sum<const N: u32>(a: &[Word; N], out: &mut Word) {
+  for i in 0..N {
+    with {
+      let word: Word = 0
+      word ^= a[i]
+    } {
+      out += word
+    }
+  }
+}
+
+fn nested<const N: u32>(a: &[Word; N], out: &mut Word) {
+  cant sum(a, out)
+}

@@ -49,6 +49,8 @@
   class: (identifier) @property)
 
 ; Constants
+(const_parameter
+  name: (identifier) @constant)
 (const_declaration
   name: (identifier) @constant)
 

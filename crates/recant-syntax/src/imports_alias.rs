@@ -99,6 +99,7 @@ fn bind(node: &Cst, tokens: &[Token], bound: &mut HashSet<String>) {
             | ArrayDeclaration
             | StructDeclaration
             | EnumDeclaration
+            | ConstParameter
             | LocalStatement
             | LetStatement
             | ForStatement
@@ -130,6 +131,9 @@ fn visit(
 ) {
     let mut scope = bound.clone();
     if node.rule == Procedure {
+        for params in kids(node, ConstParameters) {
+            bind(params, tokens, &mut scope);
+        }
         for params in kids(node, ParameterList) {
             bind(params, tokens, &mut scope);
         }

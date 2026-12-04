@@ -551,7 +551,7 @@ modern record variant = left brace, modern variant field, { comma, modern varian
 modern variant field = ( identifier, colon, modern scalar type ) | variant field ;
 
 modern procedure = modern procedure head, modern block ;
-modern procedure head = { attribute }, "fn", identifier, modern parameter list, { contract clause } ;
+modern procedure head = { attribute }, "fn", identifier, [ const parameters ], modern parameter list, { contract clause } ;
 modern parameter list = left parenthesis, [ modern parameter, { comma, modern parameter }, [ comma ] ], right parenthesis ;
 modern parameter = [ secret qualifier ], identifier, colon, [ and, [ mutable qualifier ] ], modern type | parameter ;
 
@@ -565,8 +565,8 @@ modern statement = skip statement | memory exchange | memory xor | array exchang
                  | modern if | modern match | modern call | modern uncall | modern loop
                  | modern local | modern for | modern with | modern let ;
 
-modern call = ( "cant" | "call" ), qualified name, modern argument list ;
-modern uncall = ( "recant" | "uncall" ), qualified name, modern argument list ;
+modern call = ( "cant" | "call" ), qualified name, [ const arguments ], modern argument list ;
+modern uncall = ( "recant" | "uncall" ), qualified name, [ const arguments ], modern argument list ;
 modern argument list = left parenthesis, [ argument, { comma, argument }, [ comma ] ], right parenthesis ;
 
 modern if = modern conditional, [ "fi", expression ] ;
@@ -647,3 +647,7 @@ letter = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k"
        | "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K"
        | "L" | "M" | "N" | "O" | "P" | "Q" | "R" | "S" | "T" | "U" | "V"
        | "W" | "X" | "Y" | "Z" ;
+
+const parameters = less, const parameter, { comma, const parameter }, greater ;
+const parameter = "const", identifier, colon, type u32 ;
+const arguments = namespace separator, less, const word, { comma, const word }, greater ;

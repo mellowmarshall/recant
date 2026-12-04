@@ -1,0 +1,84 @@
+==================
+Const parameters, turbofish and comparison operators
+==================
+edition "2027"
+fn sum<const N: u32, const K: u32>(a: &[u32; N], out: &mut u32) {
+  for i in 0..N { out += a[i] }
+  if K < N { cant lib::sum::<N, K>(a, out) }
+  recant sum::<4, 'A'>(a, out)
+}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (modern_procedure
+    (identifier)
+    (const_parameters
+      (const_parameter
+        (identifier))
+      (const_parameter
+        (identifier)))
+    (parameter_list
+      (parameter
+        (identifier)
+        (borrow_qualifier)
+        (modern_type
+          (scalar_type)
+          (const_word
+            (identifier))))
+      (parameter
+        (identifier)
+        (borrow_qualifier
+          (mutable_qualifier))
+        (modern_type
+          (scalar_type))))
+    (block
+      (range_for_statement
+        (identifier)
+        (const_word
+          (number))
+        (const_word
+          (identifier))
+        (block
+          (update_statement
+            (place
+              (identifier))
+            (array_element
+              (place
+                (identifier))
+              (place
+                (identifier))))))
+      (modern_if
+        (comparison_expression
+          (place
+            (identifier))
+          (place
+            (identifier)))
+        (block
+          (cant_statement
+            (qualified_name
+              (identifier)
+              (identifier))
+            (const_arguments
+              (const_word
+                (identifier))
+              (const_word
+                (identifier)))
+            (argument_list
+              (place
+                (identifier))
+              (place
+                (identifier))))))
+      (recant_statement
+        (identifier)
+        (const_arguments
+          (const_word
+            (number))
+          (const_word
+            (character_literal)))
+        (argument_list
+          (place
+            (identifier))
+          (place
+            (identifier)))))))

@@ -1,0 +1,42 @@
+edition "2027"
+
+import "modules/const_generics.rc" as lib
+
+type Word = u32
+struct Frame { buf: [Word; 4] }
+frame: Frame
+a: [Word; 2]
+out: Word
+
+#[budget(erased_bits <= N)]
+fn add<const N: u32, const K: u32>(dst: &mut Word) ensures dst == old(dst) + N + K {
+  local tmp: Word = N {
+    dst += tmp
+  } delocal tmp = N
+  with {
+    let k: Word = K
+  } {
+    dst += k
+  }
+}
+
+fn forward<const N: u32>(buf: &[Word; N], dst: &mut Word) {
+  cant lib::sum::<N>(buf, dst)
+}
+
+fn main() {
+  a[0] += 3
+  a[1] += 5
+  frame.buf[0] += 7
+  frame.buf[3] += 11
+  cant lib::sum(&a, &mut out)
+  cant lib::sum::<lib::TWO>(&a, &mut out)
+  recant lib::sum(&a, &mut out)
+  cant forward(&frame.buf, &mut out)
+  cant lib::nested(&frame.buf, &mut out)
+  recant lib::nested::<4>(&frame.buf, &mut out)
+  cant add::<4, 2>(&mut out)
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0] -> [32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [7, 0, 0, 11, 3, 5] with fuel 16 with budget 8
+// run: [10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0] -> [42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [7, 0, 0, 11, 3, 5] with fuel 16 with budget 8

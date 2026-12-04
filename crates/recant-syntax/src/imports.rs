@@ -66,6 +66,7 @@ pub(crate) fn build_program(
     let mut tree = root_cst.clone();
     initial_layout.aliases =
         crate::type_alias::prepare(&mut tree, &mut tokens, &initial_layout).map_err(|d| vec![d])?;
+    crate::const_generics::prepare(&mut tree, &mut tokens, &initial_layout, &mut modules)?;
     let reader = Reader::new(&tokens);
     let result = build_loaded(&reader, &tree, modules, initial_layout, errors);
     root.contracts.replace(reader.contracts.take());

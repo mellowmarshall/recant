@@ -130,4 +130,7 @@ pub fn parse_file_checked(
 mod imports_alias;
 mod type_alias;
 
+mod const_generics;
+mod const_generics_check;
+mod const_generics_infer;
 mod record_array_alias;

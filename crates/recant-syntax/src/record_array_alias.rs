@@ -53,11 +53,7 @@ pub(crate) fn expand_array(
     match alias.kind {
         AliasKind::Scalar(rule) => node.kids[at] = scalar(tokens, rule, span),
         AliasKind::Named(name, is_enum) => {
-            let size = Reader::new(tokens).const_word(kids(node, ConstWord)[0])?;
-            let size = match size {
-                crate::structs::ConstWord::Lit(v, _) => v.to_string(),
-                crate::structs::ConstWord::Ident(n) => n.text,
-            };
+            let size = crate::const_word::text(kids(node, ConstWord)[0], tokens);
             let name = if is_enum {
                 crate::enums::type_key(&name)
             } else {
@@ -71,7 +67,6 @@ pub(crate) fn expand_array(
                 span,
             );
             node.kids.remove(at);
-            node.kids.retain(|k| k.rule != ConstWord);
             node.kids.insert(0, ty);
             node.rule = StructDeclaration;
         }

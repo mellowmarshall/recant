@@ -128,14 +128,11 @@ impl<'a> Reader<'a> {
     }
 
     pub(crate) fn const_word(&self, n: &Cst) -> Result<ConstWord, Diagnostic> {
-        let n = leaf(n);
-        match n.rule {
-            Rule::Number | Rule::CharacterLiteral => {
-                Ok(ConstWord::Lit(self.number(n)?, self.span(n)))
-            }
-            Rule::Identifier => Ok(ConstWord::Ident(self.name(n)?)),
-            _ => Err(self.odd(n)),
+        let atom = leaf(n);
+        if matches!(atom.rule, Rule::Number | Rule::CharacterLiteral) {
+            return Ok(ConstWord::Lit(self.number(atom)?, self.span(atom)));
         }
+        Ok(ConstWord::Expr(self.const_expr(n)?, self.span(n)))
     }
 
     pub(crate) fn place(&self, n: &Cst) -> Result<Vec<Name>, Diagnostic> {
@@ -174,9 +171,9 @@ impl<'a> Reader<'a> {
         let mut tree = n.clone();
         let mut tokens = self.toks.to_vec();
         let mut initial = StructLayout::default();
-        initial.aliases =
-            crate::type_alias::prepare(&mut tree, &mut tokens, &initial).map_err(|d| vec![d])?;
-        crate::const_generics::prepare(&mut tree, &mut tokens, &initial, &mut [])?;
+        initial.aliases = crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial)
+            .map_err(|d| vec![d])?;
+        crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial, &mut [])?;
         let reader = Reader::new(&tokens);
         let result = reader.prepared_program(&tree, initial);
         self.contracts.replace(reader.contracts.take());

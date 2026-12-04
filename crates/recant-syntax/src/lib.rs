@@ -37,6 +37,7 @@ mod branch_tokens;
 mod callgraph;
 pub mod check;
 mod const_expr;
+mod const_word;
 pub mod contracts;
 mod contracts_read;
 mod contracts_template;

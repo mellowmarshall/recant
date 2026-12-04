@@ -261,6 +261,16 @@ fn extract_proc(
         let list: Vec<&str> = param_docs.iter().map(|pd| pd.sig.as_str()).collect();
         format!("procedure {name}({})", list.join(", "))
     };
+    let signature = if kid(p, Rule::ConstParameters).is_some() {
+        let mut parts: Vec<_> = kids(p, Rule::Attribute)
+            .into_iter()
+            .map(|a| norm_ws(lines.text(cst_span(toks, a))))
+            .collect();
+        parts.push(signature);
+        parts.join("\n")
+    } else {
+        signature
+    };
     let (mut requires, mut ensures) = (Vec::new(), Vec::new());
     for cc in kids(p, Rule::ContractClause) {
         if let Some(cl) = cc.kids.first()

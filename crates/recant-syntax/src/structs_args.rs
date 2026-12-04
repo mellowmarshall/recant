@@ -198,7 +198,10 @@ pub(crate) fn check_arg_kind(
                 true
             } else {
                 errors.push(Diagnostic::new(
-                    Code::StructKind,
+                    match (crate::record_arrays::parts(got), crate::record_arrays::parts(want)) {
+                        (Some((a, _)), Some((b, _))) if a == b => Code::ArraySize,
+                        _ => Code::StructKind,
+                    },
                     arg.name.span,
                     format!(
                         "argument `{}` has type `struct {got}`, expected `struct {want}` for parameter `{}` of `{callee}`",

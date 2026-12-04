@@ -1,0 +1,151 @@
+==================
+Constant expressions in types loops calls and budgets
+==================
+edition "2027"
+const K = 2
+type Dbl = [Point; N * 2]
+struct Point { x: u32 }
+a: [u32; (1 << K) - 1]
+#[budget(data <= N * 16)]
+fn f<const N: u32>(pts: &mut [Point; N * 2]) {
+  for i in 0..N - 1 {}
+  for j in 0..(N - 1) {}
+  cant f::<N / 2>(pts)
+  recant f::<(N >> 1)>(pts)
+  cant g::<~0 & 7 | 2 ^ 1>()
+}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (number))
+  (type_alias
+    (identifier)
+    (modern_type
+      (identifier)
+      (const_word
+        (const_binary_expression
+          (const_word
+            (identifier))
+          (const_word
+            (number))))))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (const_binary_expression
+          (const_word
+            (parenthesized_expression
+              (shift_expression
+                (number)
+                (place
+                  (identifier)))))
+          (const_word
+            (number))))))
+  (modern_procedure
+    (attribute
+      (identifier)
+      (attribute_args
+        (budget_limit
+          (identifier)
+          (const_word
+            (const_binary_expression
+              (const_word
+                (identifier))
+              (const_word
+                (number)))))))
+    (identifier)
+    (const_parameters
+      (const_parameter
+        (identifier)))
+    (parameter_list
+      (parameter
+        (identifier)
+        (borrow_qualifier
+          (mutable_qualifier))
+        (modern_type
+          (identifier)
+          (const_word
+            (const_binary_expression
+              (const_word
+                (identifier))
+              (const_word
+                (number)))))))
+    (block
+      (range_for_statement
+        (identifier)
+        (const_word
+          (number))
+        (const_word
+          (const_binary_expression
+            (const_word
+              (identifier))
+            (const_word
+              (number))))
+        (block))
+      (range_for_statement
+        (identifier)
+        (const_word
+          (number))
+        (const_word
+          (parenthesized_expression
+            (binary_expression
+              (place
+                (identifier))
+              (number))))
+        (block))
+      (cant_statement
+        (identifier)
+        (const_arguments
+          (const_word
+            (const_binary_expression
+              (const_word
+                (identifier))
+              (const_word
+                (number)))))
+        (argument_list
+          (place
+            (identifier))))
+      (recant_statement
+        (identifier)
+        (const_arguments
+          (const_word
+            (parenthesized_expression
+              (shift_expression
+                (place
+                  (identifier))
+                (number)))))
+        (argument_list
+          (place
+            (identifier))))
+      (cant_statement
+        (identifier)
+        (const_arguments
+          (const_word
+            (const_binary_expression
+              (const_word
+                (const_binary_expression
+                  (const_word
+                    (const_unary_expression
+                      (const_word
+                        (number))))
+                  (const_word
+                    (number))))
+              (const_word
+                (const_binary_expression
+                  (const_word
+                    (number))
+                  (const_word
+                    (number)))))))
+        (argument_list)))))

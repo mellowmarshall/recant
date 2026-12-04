@@ -200,7 +200,7 @@ fn visit(
             let reference = match parent {
                 StructDeclaration | EnumDeclaration | ModernNamedType | CallStatement
                 | UncallStatement | VariantTag => id_index == 0,
-                ConstWord => true,
+                ConstWord | ConstAtom => !scope.contains(&name.text),
                 Place | ByteLength => id_index == 0 && !scope.contains(&name.text),
                 _ => false,
             };

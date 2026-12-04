@@ -80,6 +80,10 @@ impl<'a> Layout<'a> {
                 }
                 self.children(node, depth);
             }
+            Rule::ConstUnary if node.kids.len() == 2 => {
+                self.at[node.start].prefix = true;
+                self.children(node, depth);
+            }
             Rule::PrefixOperator => self.at[node.start].prefix = true,
             Rule::OldValue | Rule::DeclassifyValue | Rule::ByteLength => {
                 self.at[node.start + 1].tight_left = true;

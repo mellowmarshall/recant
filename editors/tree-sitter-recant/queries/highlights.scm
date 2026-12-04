@@ -249,3 +249,6 @@
 (type_alias "type" @keyword)
 (import_declaration "as" @keyword.import alias: (identifier) @module)
 (qualified_name (identifier) @type)
+
+(const_binary_expression operator: _ @operator)
+(const_unary_expression operator: _ @operator)

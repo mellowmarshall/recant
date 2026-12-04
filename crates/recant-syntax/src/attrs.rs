@@ -22,7 +22,6 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::read::{Reader, kids};
 use crate::span::Span;
-use crate::structs::ConstWord;
 
 /// The deny attribute's kind.
 pub const DENY: &str = "deny";
@@ -175,13 +174,10 @@ impl Reader<'_> {
                 &kids(b, Rule::Identifier)[..],
                 &kids(b, Rule::ConstWord)[..],
             ) {
-                ([c], [w]) => (self.name(c)?, self.const_word(w)?),
+                ([c], [w]) => (self.name(c)?, *w),
                 _ => return Err(self.odd(b)),
             };
-            let n = match word {
-                ConstWord::Lit(v, _) => v.to_string(),
-                ConstWord::Ident(n) => n.text,
-            };
+            let n = crate::const_word::text(word, self.toks);
             words.push(format!("{} <= {n}", class.text));
         }
         Ok(words.join(", "))

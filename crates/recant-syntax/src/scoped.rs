@@ -102,12 +102,7 @@ impl Locals {
 
     /// Resolve a compile-time [`ConstWord`] against declared `const`s.
     pub(crate) fn const_word(&mut self, word: &ConstWord) -> Option<u32> {
-        structs::resolve_const(
-            word,
-            &self.structs.consts,
-            &self.structs.bad_consts,
-            &mut self.errors,
-        )
+        structs::resolve_const(word, &self.structs, &mut self.errors)
     }
 
     pub(crate) fn is_param(&self, name: &str) -> bool {

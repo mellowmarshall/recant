@@ -74,7 +74,7 @@ module.exports = {
   ),
   const_parameters: $ => seq('<', $.const_parameter, repeat(seq(',', $.const_parameter)), '>'),
   const_parameter: $ => seq('const', field('name', $.identifier), ':', 'u32'),
-  const_arguments: $ => seq('::', '<', $.const_word, repeat(seq(',', $.const_word)), '>'),
+  const_arguments: $ => seq('::', '<', field('value', $.const_word), repeat(seq(',', field('value', $.const_word))), '>'),
   modern_parameter_list: $ => seq(
     '(', optionalList(choice($.parameter, alias($.typed_parameter, $.parameter))), ')',
   ),

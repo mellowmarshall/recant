@@ -3,32 +3,25 @@ use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::lexer::Token;
 use crate::read::{Reader, kids, leaf};
-use crate::structs::{ConstWord, FieldKind, StructLayout};
+use crate::structs::{FieldKind, StructLayout};
 use std::collections::HashMap;
 
 pub(crate) fn word(node: &Cst, tokens: &[Token], layout: &StructLayout) -> Result<u32, Diagnostic> {
-    let reader = Reader::new(tokens);
-    match reader.const_word(node)? {
-        ConstWord::Lit(value, _) => Ok(value),
-        ConstWord::Ident(name) => layout
-            .consts
-            .get(&name.text)
-            .and_then(|v| v.word())
-            .ok_or_else(|| {
+    let mut errors = Vec::new();
+    crate::structs::resolve_const(&Reader::new(tokens).const_word(node)?, layout, &mut errors)
+        .ok_or_else(|| {
+            errors.into_iter().next().unwrap_or_else(|| {
                 Diagnostic::new(
                     Code::InvalidConst,
-                    name.span,
-                    format!("`{}` is not a u32 const", name.text),
+                    Reader::new(tokens).span(node),
+                    "invalid const word",
                 )
-            }),
-    }
+            })
+        })
 }
 
 fn record_array_len(ty: &str, layout: &StructLayout) -> Option<u32> {
-    let (_, size) = crate::record_arrays::parts(ty)?;
-    size.parse::<u32>()
-        .ok()
-        .or_else(|| layout.consts.get(size)?.word())
+    crate::record_arrays::length(layout, ty, crate::span::Span::default(), &mut Vec::new())
 }
 
 pub(crate) fn scope(

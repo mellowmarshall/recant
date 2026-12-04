@@ -342,13 +342,14 @@ pub(crate) fn resolve_module_decls(
         }
 
         let module = &mut modules[i];
-        let aliases = match crate::type_alias::prepare(&mut module.cst, &mut module.tokens, &base) {
-            Ok(aliases) => aliases,
-            Err(d) => {
-                errors.push(anchor(d, &module.display, &module.src, module.root_span));
-                continue;
-            }
-        };
+        let aliases =
+            match crate::type_alias::prepare(&mut module.cst, &mut module.tokens, &mut base) {
+                Ok(aliases) => aliases,
+                Err(d) => {
+                    errors.push(anchor(d, &module.display, &module.src, module.root_span));
+                    continue;
+                }
+            };
         module.own_aliases = aliases
             .iter()
             .filter(|(name, _)| !base.aliases.contains_key(*name))
@@ -377,6 +378,7 @@ pub(crate) fn resolve_module_decls(
         let pre_bad_types: HashSet<String> = base.bad_types.iter().cloned().collect();
         let (_, _, mut layout) =
             structs::build_decls(&exported_decls, &reserved, base, &mut mod_errors);
+        crate::const_word::validate_aliases(&layout, &mut mod_errors);
         crate::record_arrays::prepare_params(
             &modules[i].cst,
             &modules[i].tokens,
@@ -457,6 +459,9 @@ fn merge_exports(
     reported_dups: &mut HashSet<(usize, String)>,
     errors: &mut Vec<Diagnostic>,
 ) {
+    target
+        .record_lengths
+        .extend(m.visible_layout.record_lengths.clone());
     for (name, def) in &m.visible_layout.types {
         if crate::record_arrays::parts(name).is_some() {
             target

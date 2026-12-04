@@ -71,6 +71,8 @@ mod pid_fft_ir;
 mod pid_step_ir;
 #[path = "../support/q16_hypot_ir.rs"]
 mod q16_hypot_ir;
+#[path = "../support/q16_sqrt_ir.rs"]
+mod q16_sqrt_ir;
 #[path = "../support/rules_ir.rs"]
 mod rules_ir;
 #[path = "../support/shift_loop.rs"]
@@ -130,6 +132,7 @@ mod pid_step;
 mod pure_fold;
 mod pure_fold_bitwise;
 mod q16_hypot;
+mod q16_sqrt;
 mod quant;
 #[path = "../support/quant_ir.rs"]
 mod quant_ir;

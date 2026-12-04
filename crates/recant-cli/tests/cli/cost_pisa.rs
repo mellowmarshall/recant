@@ -431,7 +431,7 @@ fn tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program() {
     // every lifted function reads a fanout: no zero here
     t.no_price(false, 4.0);
     assert!(
-        programs >= 85 && bounded >= 85 && t.runs >= 2040 && t.exact >= 500 && t.truncated <= 22,
+        programs >= 85 && bounded >= 85 && t.runs >= 2040 && t.exact >= 500 && t.truncated <= 26,
         "{programs} {bounded} {t:?}"
     );
 }

@@ -120,6 +120,7 @@ mod pisa;
 mod proofs;
 mod pure_fold_bitwise;
 mod q16_hypot;
+mod q16_sqrt;
 mod quant;
 #[path = "../../../recant-lift/tests/support/quant_ir.rs"]
 mod quant_ir;

@@ -160,6 +160,10 @@ pub(crate) fn read_gated(
     let mut mem = crate::memory::Reading::new(ir, &body, slices);
     mem.folded = prepared.folded;
     let params = r.signature(start + 1, lines[start], &mut mem);
+    if let (true, crate::parse_ret::Shape::Slot(s, bytes, _)) = (prepared.joined, &r.ret) {
+        // every run stores the joined slot's tag byte (`crate::tag_join`)
+        r.ret = crate::parse_ret::Shape::Slot(s.clone(), *bytes, true);
+    }
     if let Some(e) = mem.refusal() {
         return Err(e);
     }
@@ -309,6 +313,7 @@ pub(crate) fn read_gated(
         panics,
         slices,
         memory,
+        wide: r.wide128,
     })
 }
 

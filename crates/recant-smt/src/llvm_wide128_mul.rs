@@ -234,3 +234,51 @@ pub(crate) fn lines_u64_pair(g: &Group, b: &str) -> Vec<String> {
     reduce_cols(&mut out, g, cols);
     out
 }
+
+/// Build the four-word group for `%v = mul [nuw] [nsw] i128 %a, %b` of any
+/// two values (#1211): word `j`'s `from` is `%a`'s word `j` and its `c`
+/// `%b`'s word `j` (the operands' words by column), `off` its column.
+pub(crate) fn group_gen(v: &str, a: &str, b: &str) -> Group {
+    let words = (0..4u32)
+        .map(|j| Word {
+            name: format!("{v}.w{j}"),
+            from: format!("{a}.w{j}"),
+            off: j,
+            c: j,
+        })
+        .collect();
+    Group {
+        op: Op::MulGen(b.to_string()),
+        value: v.to_string(),
+        operand: a.to_string(),
+        words,
+    }
+}
+
+/// The 32-bit lines of an `Op::MulGen(b)` group: the low 128 bits of the
+/// product, the ten word products `x_i * y_j` with `i + j <= 3` (`i` then
+/// `j` ascending; `x_i` word `i`'s `from`, `y_j` `%b`'s word `c` of word
+/// `j`), each below column 3 a 32x32 -> 64 product (`p.lo` in column `i +
+/// j`, `p.hi` in the next), each in column 3 its low word (`mul i32`),
+/// the columns summed with explicit unsigned carries.
+pub(crate) fn lines_gen(g: &Group, b: &str) -> Vec<String> {
+    let v = g.value.as_str();
+    let mut out = Vec::new();
+    let mut cols: [Vec<String>; 4] = Default::default();
+    for (i, wi) in g.words.iter().enumerate() {
+        for (j, wj) in g.words.iter().enumerate().take(4 - i) {
+            let p = format!("{v}.p{i}{j}");
+            let (x, y) = (wi.from.as_str(), format!("{b}.w{}", wj.c));
+            if i + j == 3 {
+                out.push(format!("  %{p}.lo = mul i32 %{x}, %{y}"));
+                cols[3].push(format!("{p}.lo"));
+            } else {
+                mul32x32_pair(&mut out, &p, x, &y);
+                cols[i + j].push(format!("{p}.lo"));
+                cols[i + j + 1].push(format!("{p}.hi"));
+            }
+        }
+    }
+    reduce_cols(&mut out, g, cols);
+    out
+}

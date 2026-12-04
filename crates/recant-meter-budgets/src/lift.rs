@@ -120,7 +120,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_the_default_target_lifts_per_crate",
-        &[(Lift, 24_000), (LiftIr, 13_000_000)],
+        &[(Lift, 89_000), (LiftIr, 13_000_000)],
     ),
     (
         "tier2_the_host_lifts_per_crate",

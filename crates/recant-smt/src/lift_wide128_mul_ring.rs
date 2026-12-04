@@ -99,7 +99,7 @@ pub(crate) fn shift_mul_lemma() -> Certificate {
     )
 }
 
-fn expand_ring_s_lemma() -> Certificate {
+pub(crate) fn expand_ring_s_lemma() -> Certificate {
     let mut s = Script::new();
     s.comment("recant-smt lift-wide128 mul plan: ring_s\nclaim: 4-limb 128-bit distributivity with word shifts");
     s.raw(&mul_exact(128));

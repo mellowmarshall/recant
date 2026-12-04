@@ -8,7 +8,8 @@
 //! inlined text, in the module with the function's lines replaced by it,
 //! with no call taken, each `i128` line then as its four words in the
 //! four-word reading (`crate::wide128`, #964); (5) a function of fixed
-//! arrays walked on its constants (`crate::fixed`, #1031), else loops with a constant trip count folded
+//! arrays walked on its constants (`crate::fixed`, #1031), else a tagged
+//! return slot's arms joined (`crate::tag_join`, #1211), then loops with a constant trip count folded
 //! (`crate::trip_fold`, #540, #722), then the local arrays and copies
 //! rewritten (`crate::local`, #503) on the folded lines, then in the
 //! four-word reading the `i128` arithmetic as its words
@@ -32,6 +33,8 @@ pub(crate) struct Prepared {
     /// The fold's refusal (its line and why), given after the local
     /// arrays' pass's own.
     pub(crate) fold_refusal: Option<(usize, String)>,
+    /// Whether a tagged return slot's arms were joined (`crate::tag_join`).
+    pub(crate) joined: bool,
 }
 
 /// The lines of function `body` (its `define` line, at 0-based line
@@ -50,8 +53,13 @@ pub(crate) fn prepare(
     let lines = gated[1..].iter().cloned();
     let mut numbered: Vec<(usize, String)> = (start + 2..).zip(lines).collect();
     // fixed arrays walked on their constants (`crate::fixed`, #1031)
+    let mut joined = false;
     if let Some(walked) = crate::fixed::rewrite(ir, head, &numbered, target).map_err(refuse)? {
         numbered = walked;
+    } else if let Some(j) = crate::tag_join::rewrite(head, &numbered, target).map_err(refuse)? {
+        // a tagged return slot written by its arms (`crate::tag_join`, #1211)
+        numbered = j;
+        joined = true;
     }
     if r.wide128 {
         numbered = crate::wide128::lanes(&numbered, target).map_err(refuse)?;
@@ -82,5 +90,6 @@ pub(crate) fn prepare(
         folded: folded.is_some(),
         local,
         fold_refusal,
+        joined,
     })
 }

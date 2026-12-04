@@ -77,6 +77,33 @@ pub enum Op {
     AddConst(u128),
     /// `%v = icmp ult i128 %a, C` (#1193).
     IcmpUlt(u128),
+    /// `%v = sub [nuw] [nsw] i128 %a, %b`, the second operand `%b`
+    /// (#1211, `crate::llvm_wide128_arith`).
+    Sub(String),
+    /// `%v = icmp [samesign] PRED i128 %a, B` (#1211,
+    /// `crate::llvm_wide128_cmp`): `PRED` `eq`, `ult` or `ugt`, and `B`
+    /// (a constant's words also in the words' `c`).
+    Icmp(String, Wide),
+    /// `%v = select i1 %c, i128 A, i128 B` (#1211): the condition and the
+    /// arms (a constant's words also in the words' `off` (A) and `c` (B)).
+    Select(String, Wide, Wide),
+    /// `%v = zext [nneg] i32 %a to i128` (#1211).
+    Zext32,
+    /// `%v = zext i1 %a to i128` (#1211).
+    Zext1,
+    /// `%v = mul [nuw] [nsw] i128 %a, %b` of any two values, the second
+    /// operand `%b` (#1211, `crate::llvm_wide128_mul`).
+    MulGen(String),
+}
+
+/// An `i128` operand of a compare or a select (#1211): a local's name, or
+/// a constant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wide {
+    /// `%b`.
+    Local(String),
+    /// A constant.
+    Const(u128),
 }
 
 /// One of a group's 32-bit lines.
@@ -182,7 +209,13 @@ fn lines(g: &Group, align: u64, target: Target) -> Vec<String> {
         | Op::Or(_)
         | Op::Add(_)
         | Op::AddConst(_)
-        | Op::IcmpUlt(_) => {
+        | Op::IcmpUlt(_)
+        | Op::Sub(_)
+        | Op::Icmp(..)
+        | Op::Select(..)
+        | Op::Zext32
+        | Op::Zext1
+        | Op::MulGen(_) => {
             return crate::llvm_wide128_arith::lines(g);
         }
         Op::Mul(c) => return crate::llvm_wide128_mul::lines(g, *c),

@@ -20,6 +20,9 @@
 //!    loop that runs longer (the fixture's `wrong_bound`) stops with
 //!    `SAssert` there, and its lift certificate is refuted.
 //!
+//!    A word of a four-word `i128` value (#1211) is not one: the value
+//!    is, by its own words' shift (`crate::bound_wide`).
+//!
 //! 3. **A word an inner loop shifts to zero.** A loop with a loop inside
 //!    it (`crate::unroll`: the outer loop is unrolled first), where a phi
 //!    of the inner loop's header that rule 2 bounds by `n` takes, from the
@@ -117,6 +120,7 @@ pub enum Steps {
 /// with the steps it proposes.
 pub(crate) fn bound(f: &Function, lp: &Loop) -> Option<(usize, Option<Steps>)> {
     trips(f, lp)
+        .or_else(|| crate::bound_wide::shifted(f, lp))
         .or_else(|| shifted(f, lp).map(|(_, n)| n).min())
         .or_else(|| inner(f, lp))
         .map(|n| (n, None))
@@ -395,6 +399,9 @@ fn shifted<'a>(f: &'a Function, lp: &'a Loop) -> impl Iterator<Item = (usize, us
     };
     let header = &f.blocks[lp.header];
     header.phis.iter().enumerate().filter_map(move |(i, p)| {
+        if crate::bound_wide::of(p, &header.phis).is_some() {
+            return None;
+        }
         let mut ks = lp.latches.iter().map(|&l| {
             let (o, _) = p
                 .incoming

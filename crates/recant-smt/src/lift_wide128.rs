@@ -222,6 +222,12 @@ fn rule(g: &Group) -> &'static str {
         Op::Add(_) => "add",
         Op::AddConst(_) => "add_const",
         Op::IcmpUlt(_) => "icmp_ult",
+        Op::Sub(_) => "sub",
+        Op::Icmp(..) => "icmp",
+        Op::Select(..) => "select",
+        Op::Zext32 => "zext32",
+        Op::Zext1 => "zext1",
+        Op::MulGen(_) => "mul_gen",
     }
 }
 
@@ -235,6 +241,9 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
     }
     if matches!(g.op, Op::MulU64Pair(_)) {
         return crate::lift_wide128_mul_u64::lemma(g);
+    }
+    if matches!(g.op, Op::MulGen(_)) {
+        return crate::lift_wide128_mul_gen::lemma(g);
     }
     let mut s = Script::new();
     s.comment(&format!(
@@ -253,11 +262,17 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
         Op::Zext => crate::lift_wide128_arith::zext_lemma(&mut s, g)?,
         Op::Sext => crate::lift_wide128_arith::sext_lemma(&mut s, g)?,
         Op::Sext32 => crate::lift_wide128_arith::sext32_lemma(&mut s, g)?,
-        Op::Mul(_) | Op::MulPair(_) | Op::MulU64Pair(_) => unreachable!("handled above"),
+        Op::Mul(_) | Op::MulPair(_) | Op::MulU64Pair(_) | Op::MulGen(_) => {
+            unreachable!("handled above")
+        }
         Op::Shl(k) => crate::lift_wide128_arith::shl(&mut s, g, k)?,
         Op::Or(_) | Op::Add(_) => crate::lift_wide128_arith::pair(&mut s, g)?,
         Op::AddConst(c) => crate::lift_wide128_arith::add_const(&mut s, g, c)?,
         Op::IcmpUlt(c) => crate::lift_wide128_arith::icmp_ult(&mut s, g, c)?,
+        Op::Sub(_) => crate::lift_wide128_arith::sub(&mut s, g)?,
+        Op::Icmp(ref p, ref b) => crate::lift_wide128_cmp::icmp(&mut s, g, p, b)?,
+        Op::Select(_, ref a, ref b) => crate::lift_wide128_cmp::select(&mut s, g, a, b)?,
+        Op::Zext32 | Op::Zext1 => crate::lift_wide128_cmp::zext_small(&mut s, g)?,
     };
     let premises = s.clone();
     s.assert_named("group_differs", &not(&claim));

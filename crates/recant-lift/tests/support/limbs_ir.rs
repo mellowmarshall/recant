@@ -56,7 +56,11 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "ashr i128 %0, %0",
             "a line of no allowed shape: `%_15 = ashr i128 %0, %0` (`ashr i128`)",
         ),
-        nm("a product of two values", "mul i128 %0, %0", "type `i128`"),
+        nm(
+            "a quotient of two values (#1211: a product of two values lifts)",
+            "udiv i128 %0, %0",
+            "a line of no allowed shape: `%_15 = udiv i128 %0, %0` (`udiv i128`)",
+        ),
         nm(
             "a product with constant lhs",
             "mul i128 104, %0",

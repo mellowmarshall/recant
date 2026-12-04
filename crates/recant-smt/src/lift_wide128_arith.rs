@@ -265,3 +265,36 @@ pub(crate) fn pair(s: &mut Script, g: &Group) -> Result<(String, Vec<String>), S
     let none = and(&[not(&a.p), not(&b.p)]);
     Ok((app("=>", &[&none, &and(&gives)]), inputs))
 }
+
+/// The claim and inputs of the lemma of `sub i128 %a, %b` group `g`
+/// (#1211): in place order, `t1 = from - y.w(off)`, the difference `t1`
+/// less (when `c` is 1) the borrow out of the word below, the borrow out
+/// `from < y.w(off) or t1 < borrow in` (unsigned); the result is `x - y`
+/// (mod 2^128).
+pub(crate) fn sub(s: &mut Script, g: &Group) -> Result<(String, Vec<String>), String> {
+    let (a, b) = (operand(s), second(s));
+    let want = app("bvsub", &[&a.x, &b.x]);
+    let mut gives = Vec::new();
+    let mut borrow: Option<String> = None;
+    for (j, w) in by_place(&g.words, &g.value)?.into_iter().enumerate() {
+        let from = place(&w.from, &g.operand)? as usize;
+        let k = w.off as usize;
+        let yk = b.xs.get(k).ok_or(format!("`%{}`: no word {k}", w.name))?;
+        gives.push(not(&a.qs[from]));
+        gives.push(not(&b.qs[k]));
+        let t1 = app("bvsub", &[&a.xs[from], yk]);
+        let bin = match (w.c, &borrow) {
+            (0, _) => lit(32, 0),
+            (1, Some(c)) => ite(c, &lit(32, 1), &lit(32, 0)),
+            _ => return Err(format!("`%{}`: borrow in {} with none below", w.name, w.c)),
+        };
+        let diff = app("bvsub", &[&t1, &bin]);
+        let out = or(&[app("bvult", &[&a.xs[from], yk]), app("bvult", &[&t1, &bin])]);
+        borrow = Some(s.define("borrow", Sort::Bool, &out));
+        gives.push(eq(&diff, &bits(j as u32, &want)));
+    }
+    let mut inputs = a.inputs;
+    inputs.extend(b.inputs);
+    let none = and(&[not(&a.p), not(&b.p)]);
+    Ok((app("=>", &[&none, &and(&gives)]), inputs))
+}

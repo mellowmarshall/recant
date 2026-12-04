@@ -142,6 +142,12 @@ fn mac_lowers_alike_and_reads_in_both_readers() {
             Op::AddConst(_) => "add_const",
             Op::IcmpUlt(_) => "icmp_ult",
             Op::Param => "param",
+            Op::Sub(_) => "sub",
+            Op::Icmp(..) => "icmp",
+            Op::Select(..) => "select",
+            Op::Zext32 => "zext32",
+            Op::Zext1 => "zext1",
+            Op::MulGen(_) => "mul_gen",
         })
         .collect();
     let new: Vec<&str> = ops

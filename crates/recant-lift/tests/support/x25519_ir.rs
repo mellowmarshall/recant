@@ -327,9 +327,6 @@ pub fn near_misses(clamp_ir: &str, mul_ir: &str) -> Vec<NearMiss> {
             "getelementptr inbounds nuw i8, ptr {t_name}, i32 16"
         ))
     });
-    let first_zext = first_line(mul_body, "first zext i64 to i128", |l| {
-        l.contains(" = zext i64 ") && l.contains(" to i128")
-    });
     let first_mul_u64 = first_line(mul_body, "first mul nuw i128", |l| {
         l.contains(" = mul nuw i128 ")
     });
@@ -425,10 +422,18 @@ pub fn near_misses(clamp_ir: &str, mul_ir: &str) -> Vec<NearMiss> {
             &format!("a store of `i128` into `{ret_slot}`, no local array"),
         ),
         nm(
-            "sext i64 * zext i64 mul i128 refused",
+            "two-local udiv i128 refused (#1211: any two-local product lifts)",
             &mul_sym,
-            edit_fn(mul_ir, &mul_sym, first_zext, ("zext i64 ", "sext i64 ")),
-            "type `i64`",
+            edit_fn(
+                mul_ir,
+                &mul_sym,
+                first_mul_u64,
+                (
+                    &format!("mul nuw i128 {mul_lhs}, {mul_rhs}"),
+                    &format!("udiv i128 {mul_lhs}, {mul_rhs}"),
+                ),
+            ),
+            "`udiv i128`",
         ),
         nm(
             "mixed sext i32 const * zext i64 mul i128 refused",
@@ -452,7 +457,7 @@ pub fn near_misses(clamp_ir: &str, mul_ir: &str) -> Vec<NearMiss> {
             "`sext i32`",
         ),
         nm(
-            "mixed sext i32 local * zext i64 mul i128 refused",
+            "mixed sext i32 local srem zext i64 i128 refused (#1211: their product lifts)",
             &mul_sym,
             edit_fn(
                 mul_ir,
@@ -464,13 +469,13 @@ pub fn near_misses(clamp_ir: &str, mul_ir: &str) -> Vec<NearMiss> {
                         "  %mix.i32 = trunc i128 {mul_lhs} to i32\n  %mix.s = sext i32 %mix.i32 to i128\n{}",
                         first_mul_u64.replacen(
                             &format!("mul nuw i128 {mul_lhs}, {mul_rhs}"),
-                            &format!("mul nuw i128 %mix.s, {mul_rhs}"),
+                            &format!("srem i128 %mix.s, {mul_rhs}"),
                             1
                         )
                     ),
                 ),
             ),
-            "type `i64`",
+            "`srem i128`",
         ),
         nm(
             "constant-lhs mul nuw i128 refused",

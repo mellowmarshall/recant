@@ -61,8 +61,19 @@ fn read(sub: &str) -> Vec<Example> {
                 .file_name()
                 .map(|f| f.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let src = std::fs::read_to_string(&p).expect("readable");
+            let mut src = std::fs::read_to_string(&p).expect("readable");
             let runs = runs(&src).unwrap_or_else(|e| panic!("{file}: {e}"));
+            if let Err(ds) = recant_syntax::parse_file_checked(&p, &src)
+                && ds
+                    .iter()
+                    .all(|d| d.code == recant_syntax::diag::Code::NoMain)
+            {
+                assert!(runs.is_empty(), "{file}: a runnable example needs main");
+                assert!(recant_syntax::edition::is_modern(
+                    &recant_syntax::lexer::lex(&src).tokens
+                ));
+                src.push_str("\nfn main() {}\n");
+            }
             Example {
                 file,
                 path: p,

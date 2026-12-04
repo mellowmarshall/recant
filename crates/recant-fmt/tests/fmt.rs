@@ -210,10 +210,8 @@ fn all_examples_preserve_source_and_lowering() {
     for (path, source, formatted_path) in programs {
         let file = path.to_str().unwrap();
         let after = fs::read_to_string(&formatted_path).unwrap();
-        let before =
-            contracts::parse_file(path, &source).unwrap_or_else(|err| panic!("{file}: {err:?}"));
-        let after = contracts::parse_file(&formatted_path, &after)
-            .unwrap_or_else(|err| panic!("{file}: {err:?}"));
+        let before = parse_example(path, &source);
+        let after = parse_example(&formatted_path, &after);
         assert_lowering(&before.program, &after.program, file);
         assert_contracts(&before, &after, file);
     }
@@ -473,4 +471,21 @@ fn unsupported_edition_with_future_syntax_reports_unknown_edition() {
         panic!("{diagnostics:?}");
     };
     assert_eq!(diagnostic.code.id(), "R-EDT-001");
+}
+
+fn parse_example(path: &Path, source: &str) -> Contracted {
+    match contracts::parse_file(path, source) {
+        Ok(program) => program,
+        Err(ds)
+            if ds
+                .iter()
+                .all(|d| d.code == recant_syntax::diag::Code::NoMain) =>
+        {
+            assert!(runs(source).unwrap().is_empty());
+            assert!(recant_syntax::edition::is_modern(&lex(source).tokens));
+            contracts::parse_file(path, &format!("{source}\nfn main() {{}}\n"))
+                .unwrap_or_else(|ds| panic!("{}: {ds:?}", path.display()))
+        }
+        Err(ds) => panic!("{}: {ds:?}", path.display()),
+    }
 }

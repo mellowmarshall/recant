@@ -1,0 +1,76 @@
+//! Secret-safe constant-power ARX primitives with public loop bounds.
+//! These rounds are building blocks, not complete encryption or MAC schemes.
+edition "2027"
+
+/// Four secret words for the RFC 8439 ChaCha20 quarter round.
+struct ChaChaQuad { a: secret u32, b: secret u32, c: secret u32, d: secret u32 }
+/// Two secret halves for an add-rotate-XOR Feistel permutation.
+struct FeistelBlock { left: secret u32, right: secret u32 }
+/// Four secret 32-bit words for HalfSipHash, not the 64-bit SipHash round.
+struct SipState { v0: secret u32, v1: secret u32, v2: secret u32, v3: secret u32 }
+
+impl ChaChaQuad {
+  /// Apply the exact RFC 8439 quarter round, with rotations 16, 12, 8, 7.
+  #[budget(erased_bits <= 0)]
+  fn quarter_round(&mut self) {
+    self.a += self.b
+    self.d ^= self.a
+    self.d rotl= 16
+    self.c += self.d
+    self.b ^= self.c
+    self.b rotl= 12
+    self.a += self.b
+    self.d ^= self.a
+    self.d rotl= 8
+    self.c += self.d
+    self.b ^= self.c
+    self.b rotl= 7
+  }
+}
+
+impl FeistelBlock {
+  /// Map (L,R) to (R,L XOR rotl(R+key,7)); recant decrypts one round.
+  #[budget(erased_bits <= 0)]
+  fn round(&mut self, key: &secret u32) {
+    with {
+      let secret t: u32 = self.right + key;
+      t rotl= 7
+    } do {
+      self.left ^= t
+    }
+    self.left <=> self.right
+  }
+  /// Apply R rounds with retained keys and a public index.
+  #[budget(erased_bits <= 0)]
+  fn rounds<const R: u32>(&mut self, secret keys: &[u32; R]) {
+    for i in 0..R {
+      with {
+        let secret key: u32 = 0;
+        key ^= keys[i]
+      } do {
+        cant self.round(&key)
+      }
+    }
+  }
+}
+
+impl SipState {
+  /// Apply the 32-bit HalfSipHash round with rotations 5, 16, 8, 7, 13, 16.
+  #[budget(erased_bits <= 0)]
+  fn sip_round(&mut self) {
+    self.v0 += self.v1
+    self.v1 rotl= 5
+    self.v1 ^= self.v0
+    self.v0 rotl= 16
+    self.v2 += self.v3
+    self.v3 rotl= 8
+    self.v3 ^= self.v2
+    self.v0 += self.v3
+    self.v3 rotl= 7
+    self.v3 ^= self.v0
+    self.v2 += self.v1
+    self.v1 rotl= 13
+    self.v1 ^= self.v2
+    self.v2 rotl= 16
+  }
+}

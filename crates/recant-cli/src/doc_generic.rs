@@ -42,7 +42,8 @@ pub(crate) fn type_signature(node: &Cst, tokens: &[Token]) -> String {
     format!("{kind} {name}{}", parameters(node, tokens))
 }
 
-pub(crate) fn methods(tree: &Cst, tokens: &[Token], docs: &mut [ProcDoc]) {
+pub(crate) fn methods(tree: &Cst, tokens: &[Token], source: &str, docs: &mut [ProcDoc]) {
+    let lines = recant_syntax::span::Lines::new(source);
     for block in kids(tree, Rule::ImplBlock) {
         if kid(block, Rule::ConstParameters).is_none()
             && kid(block, Rule::TypeConstArguments).is_none()
@@ -57,11 +58,35 @@ pub(crate) fn methods(tree: &Cst, tokens: &[Token], docs: &mut [ProcDoc]) {
             .map(|a| arguments(a, tokens))
             .unwrap_or_default();
         let head = format!("impl{} {owner}{args}", parameters(block, tokens));
-        for doc in docs
-            .iter_mut()
-            .filter(|d| d.name.starts_with(&format!("{owner}::")))
-        {
-            doc.signature = format!("{head}\n{}", doc.signature);
+        for method in kids(block, Rule::Procedure) {
+            let attributes = kids(method, Rule::Attribute);
+            let keyword = attributes.last().map_or(method.start, |a| a.end);
+            let line = lines.pos(tokens[keyword].span.start).line;
+            let Some(id) = kid(method, Rule::Identifier) else {
+                continue;
+            };
+            let name = format!("{owner}::{}", tok_text(tokens, id));
+            let Some(doc) = docs
+                .iter_mut()
+                .find(|d| d.name == name && d.line == line && !d.signature.starts_with("impl"))
+            else {
+                continue;
+            };
+            let mut parts = vec![head.clone()];
+            if kid(method, Rule::ConstParameters).is_none() {
+                for attribute in attributes {
+                    let start = tokens[attribute.start].span.start;
+                    let end = tokens[attribute.end - 1].span.end;
+                    parts.push(
+                        source[start..end]
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    );
+                }
+            }
+            parts.push(doc.signature.clone());
+            doc.signature = parts.join("\n");
         }
     }
 }

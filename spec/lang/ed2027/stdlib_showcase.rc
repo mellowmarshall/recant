@@ -1,0 +1,47 @@
+//! Edition 2027 standard library: imported methods and exact inverses.
+edition "2027"
+
+import "std/bits.rc" as bits
+import "std/vec.rc" as vec
+import "std/fixed.rc" as fixed
+import "std/crypto.rc" as crypto
+import "std/ring.rc" as ring
+
+/// A word transformed to Gray code.
+word: u32
+/// An XOR accumulator for the current ring slot.
+peek: u32
+/// A translated point and its retained displacement.
+p: vec::Vec2
+delta: vec::Vec2
+/// A retained fixed-point input and signed output accumulator.
+q: fixed::Q16
+out: i32
+/// Secret ChaCha state.
+quad: crypto::ChaChaQuad
+/// Four ring slots with a public head.
+r: ring::Ring<4>
+/// Streaming XOR checksum.
+checksum: ring::XorChecksum
+
+/// Use all five modules, including a forward/inverse pair and a scoped record.
+#[budget(erased_bits <= 0)]
+fn main() {
+  cant bits::gray_encode(&mut word)
+  recant bits::gray_encode(&mut word)
+  cant bits::gray_encode(&mut word)
+  local tmp: vec::Vec2 {
+    cant tmp.add(&delta)
+    recant tmp.add(&delta)
+  } delocal tmp
+  cant p.add(&delta)
+  cant q.half_acc(&mut out)
+  cant quad.quarter_round()
+  cant r.write_xor(&word)
+  cant r.peek_acc(&mut peek)
+  cant r.advance()
+  cant checksum.feed(&word)
+}
+
+// run: [42, 5, 1, 2, 3, 4, 4294967293, 0, 286331153, 16909060, 2609737539, 19088743, 3, 8, 0, 0, 0, 0, 0] m [0, 0, 0, 9] -> [63, 51, 4, 6, 3, 4, 4294967293, 4294967294, 3928658676, 3407673550, 1166100270, 1484899515, 0, 55, 0, 0, 0, 0, 0] m [0, 0, 0, 54] with fuel 4096 with budget 4096
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0] with fuel 4096 with budget 4096

@@ -1,0 +1,85 @@
+//! Reversible ring storage and streaming checksums with retained inputs.
+edition "2027"
+
+/// A ring with N positive slots and a public head in 0..N.
+struct Ring<const N: u32> { buf: [u32; N], head: u32 }
+/// Adler-32 residues modulo 65521. Initialize a=1 and b=0 for a standard digest.
+struct Adler32 { a: u32, b: u32 }
+/// An XOR checksum accumulator.
+struct XorChecksum { acc: u32 }
+
+impl<const N: u32> Ring<N> {
+  /// XOR val into the current slot, preserving val and head.
+  #[budget(erased_bits <= 0)]
+  fn write_xor(&mut self, val: &u32) {
+    self.buf[self.head] ^= val
+  }
+  /// XOR the current slot into out.
+  #[budget(erased_bits <= 0)]
+  fn peek_acc(&self, out: &mut u32) {
+    out ^= self.buf[self.head]
+  }
+  /// Advance head modulo N. recant moves to the preceding slot.
+  #[budget(erased_bits <= 0)]
+  fn advance(&mut self) {
+    assert self.head < N
+    if self.head == N - 1 {
+      self.head -= N - 1
+    } else {
+      self.head += 1
+    } fi self.head == 0
+    assert self.head < N
+  }
+}
+
+impl Adler32 {
+  /// Add one byte to canonical Adler residues, preserving the byte.
+  #[budget(erased_bits <= 0)]
+  fn feed_byte(&mut self, byte: &u32) {
+    assert byte < 256
+    assert self.a < 65521
+    assert self.b < 65521
+    self.a += byte
+    if self.a >= 65521 {
+      self.a -= 65521
+    } fi self.a < byte
+    self.b += self.a
+    if self.b >= 65521 {
+      self.b -= 65521
+    } fi self.b < self.a
+    assert self.a < 65521
+    assert self.b < 65521
+  }
+  /// Feed N words, each in the byte range 0..256.
+  #[budget(erased_bits <= 0)]
+  fn feed_block<const N: u32>(&mut self, data: &[u32; N]) {
+    for i in 0..N {
+      with {
+        let byte: u32 = 0;
+        byte ^= data[i]
+      } do {
+        cant self.feed_byte(&byte)
+      }
+    }
+  }
+}
+
+impl XorChecksum {
+  /// XOR one retained word into the checksum.
+  #[budget(erased_bits <= 0)]
+  fn feed(&mut self, word: &u32) {
+    self.acc ^= word
+  }
+  /// XOR each of N retained words into the checksum.
+  #[budget(erased_bits <= 0)]
+  fn feed_block<const N: u32>(&mut self, data: &[u32; N]) {
+    for i in 0..N {
+      with {
+        let word: u32 = 0;
+        word ^= data[i]
+      } do {
+        cant self.feed(&word)
+      }
+    }
+  }
+}

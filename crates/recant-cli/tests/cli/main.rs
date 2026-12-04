@@ -84,3 +84,7 @@ mod wide_language;
 mod const_exprs;
 mod const_generic_types;
 mod const_generics;
+
+mod stdlib_ed2027;
+
+mod stdlib_ed2027_artifacts;

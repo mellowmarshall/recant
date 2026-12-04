@@ -320,10 +320,20 @@ fn extract_proc(
             }
         }
     }
+    let declaration = kid(p, Rule::Identifier)
+        .map(|id| cst_span(toks, id))
+        .unwrap_or_default();
     let budgets = contracted
         .budgets
         .iter()
-        .find(|b| b.proc.text == name)
+        .find(|b| {
+            b.proc.text == name
+                || contracted
+                    .origins
+                    .get(&b.proc.text)
+                    .is_some_and(|o| o == &name)
+                || b.proc.span == declaration
+        })
         .map(|b| {
             b.limits
                 .iter()
@@ -333,9 +343,6 @@ fn extract_proc(
                 })
                 .collect()
         })
-        .unwrap_or_default();
-    let declaration = kid(p, Rule::Identifier)
-        .map(|id| cst_span(toks, id))
         .unwrap_or_default();
     let cost = proc_cost(&name, declaration, contracted, costed, params)?;
     Ok(ProcDoc {

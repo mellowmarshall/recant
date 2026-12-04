@@ -22,7 +22,7 @@ pub(crate) fn anchor(mut d: Diagnostic, display: &str, src: &str, root_span: Spa
     d
 }
 
-fn strip_private_scope(msg: &str) -> String {
+pub(crate) fn strip_private_scope(msg: &str) -> String {
     let mut out = String::with_capacity(msg.len());
     let mut rest = msg;
     while let Some(pos) = rest.find('$') {

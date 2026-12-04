@@ -181,18 +181,19 @@ fn calls(
             ty.strip_prefix("enum ").unwrap_or(&ty),
             method_name.text
         );
+        let display = crate::imports_span::strip_private_scope(&full);
         let Some(borrow) = methods.get(&full) else {
             return Err(Diagnostic::new(
                 Code::UnknownProcedure,
                 method_name.span,
-                format!("unknown method `{full}`"),
+                format!("unknown method `{display}`"),
             ));
         };
         let Some(borrow) = borrow else {
             return Err(Diagnostic::new(
                 Code::WrongArity,
                 method_name.span,
-                format!("associated function `{full}` has no self receiver; use `::`"),
+                format!("associated function `{display}` has no self receiver; use `::`"),
             ));
         };
         let first = receiver.first().expect("receiver");

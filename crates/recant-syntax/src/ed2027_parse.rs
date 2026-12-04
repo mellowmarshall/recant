@@ -19,11 +19,7 @@ pub(crate) fn parse(
         toks: &tokens,
         source: Some(src),
     };
-    let has_proc = tokens.iter().any(|t| {
-        t.matches_terminal("impl")
-            || (t.kind == Kind::Terminal && matches!(t.text.as_str(), KW_FN | HASH))
-    });
-    let start = if allow_header_only && !has_proc {
+    let start = if allow_header_only && !has_modern_item(&tokens) {
         Rule::ModernModuleHeader
     } else {
         Rule::ModernProgram
@@ -65,7 +61,9 @@ pub(crate) fn index(src: &str, tokens: &[Token]) -> Cst {
     let mut kids: Vec<_> = header.into_iter().collect();
     while let Some(token) = tokens.get(at) {
         if token.matches_terminal("impl")
-            && let Ok(block) = engine::run(&stream, Rule::ImplBlock, at)
+            && let Some(block) = engine::run(&stream, Rule::ImplBlock, at)
+                .ok()
+                .or_else(|| partial_impl(&stream, tokens, at))
         {
             at = block.end;
             kids.push(block);
@@ -91,4 +89,96 @@ pub(crate) fn index(src: &str, tokens: &[Token]) -> Cst {
         },
         tokens,
     )
+}
+
+fn has_modern_item(tokens: &[Token]) -> bool {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate() {
+        if token.kind == Kind::Terminal && matches!(token.text.as_str(), KW_FN | HASH) {
+            return true;
+        }
+        match token.text.as_str() {
+            "{" => depth += 1,
+            "}" => depth = depth.saturating_sub(1),
+            _ if depth == 0
+                && token.matches_terminal("impl")
+                && tokens
+                    .get(index + 1)
+                    .is_some_and(|t| t.kind == Kind::Identifier)
+                && tokens.get(index + 2).is_some_and(|t| t.text == "{") =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn block_end(tokens: &[Token], open: usize) -> usize {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(open) {
+        match token.text.as_str() {
+            "{" => depth += 1,
+            "}" => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return index + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+fn partial_impl(stream: &Tokens<'_>, tokens: &[Token], at: usize) -> Option<Cst> {
+    if !tokens.get(at)?.matches_terminal("impl")
+        || !tokens
+            .get(at + 1)
+            .is_some_and(|t| t.kind == Kind::Identifier)
+        || !tokens.get(at + 2).is_some_and(|t| t.text == "{")
+    {
+        return None;
+    }
+    let end = block_end(tokens, at + 2);
+    let mut kids = vec![Cst {
+        rule: Rule::Identifier,
+        start: at + 1,
+        end: at + 2,
+        kids: Vec::new(),
+    }];
+    let mut cursor = at + 3;
+    while cursor < end {
+        let token = &tokens[cursor];
+        if token.matches_terminal(KW_FN) || token.matches_terminal(HASH) {
+            if let Ok(proc) = engine::run(stream, Rule::ModernProcedure, cursor) {
+                cursor = proc.end;
+                kids.push(proc);
+                continue;
+            }
+            if let Ok(head) = engine::run(stream, Rule::ModernProcedureHead, cursor) {
+                let proc_end = if tokens.get(head.end).is_some_and(|t| t.text == "{") {
+                    block_end(tokens, head.end).min(end)
+                } else {
+                    head.end
+                };
+                cursor = proc_end;
+                kids.push(Cst {
+                    rule: Rule::ModernProcedure,
+                    start: head.start,
+                    end: proc_end,
+                    kids: vec![head],
+                });
+                continue;
+            }
+        }
+        cursor += 1;
+    }
+    Some(Cst {
+        rule: Rule::ImplBlock,
+        start: at,
+        end,
+        kids,
+    })
 }

@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 
 #[test]
 fn impl_methods_stdio_features() {
-    let src = "edition \"2027\"\nstruct P { x: u32 }\nenum Mode { Idle }\np: P\nmode: Mode\ndelta: u32\ntotal: u32\nimpl P { fn add(&mut self, dx: &u32, out: &mut u32) { self.x += dx; out += dx } fn init(target: &mut P) {} }\nimpl Mode { fn step(&mut self) {} }\nfn main() { cant p.add(&delta, &mut total); cant P::add(&mut p, &delta, &mut total); cant mode.step() }\n";
+    let src = "edition \"2027\"\nstruct P { x: u32 }\nenum Mode { Idle }\np: P\nmode: Mode\ndelta: u32\ntotal: u32\nimpl P { fn add(&mut self, dx: &u32, out: &mut u32) { self.x += dx; out += dx } fn init(target: &mut P) {} }\nimpl Mode { fn step(&mut self) {} }\nfn main() { cant p.add(&delta, &mut total); cant P::add(&mut p, &delta, &mut total); cant mode.step(); cant Mode::step(&mut mode) }\n";
     let mut child = Command::new(env!("CARGO_BIN_EXE_recant-lsp"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -41,6 +41,10 @@ fn impl_methods_stdio_features() {
         (6, "completion", "mode."),
         (7, "signatureHelp", "p.add(&delta,"),
         (8, "signatureHelp", "P::add(&mut p, &delta,"),
+        (11, "hover", "fn ad"),
+        (12, "hover", "imp"),
+        (13, "completion", "P::"),
+        (14, "completion", "Mode::"),
     ] {
         let end = src.find(marker).unwrap() + marker.len();
         let prefix = &src[..end];
@@ -133,4 +137,107 @@ fn impl_methods_stdio_features() {
         .find(|s| s.get("name").unwrap().str() == Some("impl P"))
         .unwrap();
     assert_eq!(block.get("children").unwrap().array().unwrap().len(), 2);
+    let def_hover = result(11)
+        .get("contents")
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .str()
+        .unwrap();
+    assert!(
+        def_hover.contains("Worst-case energy events:"),
+        "{def_hover}"
+    );
+    let kw_hover = result(12)
+        .get("contents")
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .str()
+        .unwrap();
+    assert!(kw_hover.contains("**impl**"), "{kw_hover}");
+    let struct_assoc: Vec<_> = result(13)
+        .array()
+        .unwrap()
+        .iter()
+        .map(|x| x.get("label").unwrap().str().unwrap())
+        .collect();
+    assert!(
+        struct_assoc.contains(&"add") && struct_assoc.contains(&"init"),
+        "{struct_assoc:?}"
+    );
+    let enum_assoc: Vec<_> = result(14)
+        .array()
+        .unwrap()
+        .iter()
+        .map(|x| x.get("label").unwrap().str().unwrap())
+        .collect();
+    assert!(
+        enum_assoc.contains(&"Idle") && enum_assoc.contains(&"step"),
+        "{enum_assoc:?}"
+    );
+}
+
+#[test]
+fn impl_methods_partial_block_self_completion() {
+    for src in [
+        "edition \"2027\"\nstruct Point { x: u32 }\nimpl Point {\n    fn bump(&mut self) { self.x += 1 }\n    fn work(&mut self) { cant self. }\n}\n",
+        "edition \"2027\"\nstruct Point { x: u32 }\nimpl Point {\n    fn bump(&mut self) { self.x += 1 }\n    fn work(&mut self) { cant self.",
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_recant-lsp"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut send = |message: String| {
+            write!(input, "Content-Length: {}\r\n\r\n{message}", message.len()).unwrap();
+        };
+        send(
+            json::object([
+                ("jsonrpc", json::string("2.0")),
+                ("id", json::number(1)),
+                ("method", json::string("initialize")),
+                ("params", json::object([])),
+            ])
+            .encode(),
+        );
+        send(format!(
+            r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file:///partial-impl.rc","languageId":"recant","version":1,"text":{}}}}}}}"#,
+            string(src)
+        ));
+        let end = src.find("cant self.").unwrap() + "cant self.".len();
+        let prefix = &src[..end];
+        let line = prefix.bytes().filter(|b| *b == b'\n').count();
+        let character = prefix.rsplit('\n').next().unwrap().encode_utf16().count();
+        send(format!(
+            r#"{{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{{"textDocument":{{"uri":"file:///partial-impl.rc"}},"position":{{"line":{line},"character":{character}}}}}}}"#
+        ));
+        send(r#"{"jsonrpc":"2.0","id":3,"method":"shutdown"}"#.into());
+        send(r#"{"jsonrpc":"2.0","method":"exit"}"#.into());
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let output = String::from_utf8(output.stdout).unwrap();
+        let messages: Vec<_> = output
+            .split("Content-Length: ")
+            .filter_map(|frame| frame.split_once("\r\n\r\n"))
+            .map(|(_, body)| json::parse(body.as_bytes()).unwrap())
+            .collect();
+        let labels: Vec<_> = messages
+            .iter()
+            .find(|m| m.get("id").and_then(Json::integer) == Some(2))
+            .unwrap()
+            .get("result")
+            .unwrap()
+            .array()
+            .unwrap()
+            .iter()
+            .map(|x| x.get("label").unwrap().str().unwrap())
+            .collect();
+        assert!(
+            labels.contains(&"x") && labels.contains(&"bump"),
+            "{src}: {labels:?}"
+        );
+    }
 }

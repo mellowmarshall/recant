@@ -182,9 +182,9 @@ impl Analysis {
             Some("::") => self
                 .variants(file, index.checked_sub(2)?, token.span.start)?
                 .find(|variant| variant.symbol.name == token.text),
-            _ if tokens.get(index + 1).is_some_and(|t| t.text == "::") => {
-                self.named(file, token.span.start, &token.text, Some(Class::Enum))
-            }
+            _ if tokens.get(index + 1).is_some_and(|t| t.text == "::") => self
+                .named(file, token.span.start, &token.text, Some(Class::Enum))
+                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::Struct))),
             _ => self.named(file, token.span.start, &token.text, None),
         }
     }
@@ -239,14 +239,15 @@ impl Analysis {
     ) -> Option<impl Iterator<Item = Resolved<'_>>> {
         let definition = self
             .qualified(file, base, offset)
-            .filter(|hit| hit.symbol.class == Class::Enum)?;
+            .filter(|hit| matches!(hit.symbol.class, Class::Enum | Class::Struct))?;
         let file = definition.file;
         let owner = definition.symbol;
         Some(
             self.indexes[file]
                 .iter()
                 .filter(move |symbol| {
-                    symbol.class == Class::Variant && symbol.owner.as_deref() == Some(&owner.name)
+                    matches!(symbol.class, Class::Variant | Class::Procedure)
+                        && symbol.owner.as_deref() == Some(&owner.name)
                 })
                 .map(move |symbol| Resolved {
                     file,

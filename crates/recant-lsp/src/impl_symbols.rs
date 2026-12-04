@@ -37,7 +37,13 @@ impl Index<'_> {
                     kids: Vec::new(),
                 };
                 if let Some(mut symbol) = self.symbol(receiver, Class::Variable, &name) {
-                    symbol.scope = scope;
+                    symbol.scope = scope.map(|span| {
+                        if proc.end == self.tokens.len() {
+                            recant_syntax::span::Span::new(span.start, span.end.saturating_add(1))
+                        } else {
+                            span
+                        }
+                    });
                     symbol.struct_type = Some(format!("type {ty}"));
                     self.symbols.push(symbol);
                 }

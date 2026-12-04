@@ -47,15 +47,26 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
     let mut notes = Vec::new();
     if let Some(hit) = doc.resolve(0, index) {
         notes.push(describe(doc, &hit));
-        if hit.symbol.class == Class::Procedure
-            && let Some(summary) = doc
+        if hit.symbol.class == Class::Procedure {
+            let energy_name = match &hit.symbol.owner {
+                Some(owner) => format!("{owner}::{}", hit.symbol.name),
+                None => hit.symbol.name.clone(),
+            };
+            if let Some(summary) = doc
                 .energy
                 .as_ref()
-                .and_then(|energy| energy.procedure(&hit.symbol.name))
-        {
-            notes.push(summary);
+                .and_then(|energy| energy.procedure(&energy_name))
+            {
+                notes.push(summary);
+            }
         }
     } else if (token.kind == Kind::Terminal
+        || (token.matches_terminal("impl")
+            && recant_syntax::edition::is_modern(&root.tokens)
+            && root
+                .tokens
+                .get(index + 1)
+                .is_some_and(|next| next.kind == Kind::Identifier))
         || (token.matches_terminal(KW_LEN)
             && root
                 .tokens

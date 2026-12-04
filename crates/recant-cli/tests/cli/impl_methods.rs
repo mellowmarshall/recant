@@ -198,6 +198,10 @@ fn impl_methods_doc_prices_generic_instantiations() {
         .0;
     assert!(sum.contains("\"cost\":{\"kind\":\"bounded\""), "{sum}");
     assert!(sum.contains("\"static_tier\":"), "{sum}");
+    assert!(
+        sum.contains("\"budgets\":[{\"class\":\"erased_bits\",\"limit\":0}]"),
+        "{sum}"
+    );
 }
 
 #[test]
@@ -235,4 +239,53 @@ fn impl_methods_import_diagnostics_are_anchored() {
             .iter()
             .any(|d| d.message.contains("defined in this module"))
     );
+}
+
+#[test]
+fn impl_methods_header_only_contextual_impl_and_private_scope_errors() {
+    let dir = Temp::new("impl-methods-contextual-private");
+    std::fs::create_dir_all(dir.path()).unwrap();
+    std::fs::write(
+        dir.path().join("field_lib.rc"),
+        "edition \"2027\"\nstruct S { impl: u32 }\n",
+    )
+    .unwrap();
+    let field_main = dir.path().join("field_main.rc");
+    std::fs::write(
+        &field_main,
+        "edition \"2027\"\nimport \"field_lib.rc\"\ns: S\nfn main() { s.impl += 1 }\n// run: [3] -> [4] with fuel 16 with budget 16\n",
+    )
+    .unwrap();
+    let tested = recant(&["test", field_main.to_str().unwrap(), "--engine", "both"]);
+    assert_eq!(tested.code, Exit::Ok, "{tested:?}");
+
+    std::fs::write(
+        dir.path().join("leaf.rc"),
+        "edition \"2027\"\nstruct P { x: u32 }\nimpl P { fn init(q: &mut P) { q.x += 1 } }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("mid.rc"),
+        "edition \"2027\"\nimport \"leaf.rc\" as leaf\nstruct W { inner: leaf::P }\n",
+    )
+    .unwrap();
+    let main = dir.path().join("main.rc");
+    for (call, want) in [
+        (
+            "cant w.inner.missing()",
+            "unknown method `leaf::P::missing`",
+        ),
+        (
+            "cant w.inner.init()",
+            "associated function `leaf::P::init` has no self receiver; use `::`",
+        ),
+    ] {
+        let src = format!(
+            "edition \"2027\"\nimport \"mid.rc\" as mid\nw: mid::W\nfn main() {{ {call} }}\n"
+        );
+        std::fs::write(&main, &src).unwrap();
+        let ds = recant_syntax::parse_file_checked(&main, &src).unwrap_err();
+        assert!(ds.iter().any(|d| d.message.contains(want)), "{ds:?}");
+        assert!(ds.iter().all(|d| !d.message.contains("$0::")), "{ds:?}");
+    }
 }

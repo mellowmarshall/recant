@@ -285,6 +285,50 @@ def run_cli_invariants(runner: _Runner) -> tuple[str, int, float, str, str, bool
     )
 
 
+class _SignalExit(BaseException):
+    def __init__(self, signum: int) -> None:
+        super().__init__()
+        self.signum = signum
+
+
+def _run_passthrough(
+    cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+) -> int:
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd) if cwd is not None else None,
+        env=env,
+        start_new_session=True,
+    )
+    prev_term = signal.getsignal(signal.SIGTERM)
+    prev_int = signal.getsignal(signal.SIGINT)
+
+    def _forward(signum: int, _frame: object) -> None:
+        try:
+            os.killpg(proc.pid, signum)
+        except OSError:
+            pass
+        raise _SignalExit(signum)
+
+    signal.signal(signal.SIGTERM, _forward)
+    signal.signal(signal.SIGINT, _forward)
+    try:
+        return proc.wait()
+    except _SignalExit as exc:
+        try:
+            proc.wait(timeout=2)
+        except (subprocess.TimeoutExpired, _SignalExit):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            proc.wait()
+        return 128 + exc.signum
+    finally:
+        signal.signal(signal.SIGTERM, prev_term)
+        signal.signal(signal.SIGINT, prev_int)
+
+
 def run_one(
     manifest: Path | None,
     pkg: str,
@@ -298,11 +342,9 @@ def run_one(
     ):
         run_args.extend(["--test-threads", str(test_threads)])
     if manifest is None:
-        proc = subprocess.run(
-            ["cargo", "test", "--locked", "-p", pkg, "--test", target, "--", *run_args],
-            check=False,
+        return _run_passthrough(
+            ["cargo", "test", "--locked", "-p", pkg, "--test", target, "--", *run_args]
         )
-        return proc.returncode
 
     binaries = load_manifest(manifest)
     matches = [
@@ -323,8 +365,7 @@ def run_one(
     exe = str(entry["exe"])
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(cwd)
-    proc = subprocess.run([exe, *run_args], cwd=str(cwd), env=env, check=False)
-    return proc.returncode
+    return _run_passthrough([exe, *run_args], cwd=cwd, env=env)
 
 
 def schedule_order(binaries: list[dict[str, object]]) -> list[dict[str, object]]:

@@ -172,6 +172,30 @@ fn runtime_for_all_write_forms_and_borrows() {
 }
 
 #[test]
+fn narrow_typed_bounds_reject_out_of_range_literals() {
+    for src in [
+        "edition \"2027\"\nn: u8\nacc: u8\nfn main() { for i in (n..=256).rev() { acc += i } }",
+        "edition \"2027\"\nn: u8\nacc: u8\nfn main() { for i in n..256 { acc += i } }",
+        "edition \"2027\"\nn: u8\nacc: u8\nfn main() { for i in 256..n { acc += i } }",
+        "edition \"2027\"\nn: u8\nacc: u8\nfn main() { for i in n..=(128 + 128) { acc += i } }",
+        "edition \"2027\"\nn: u16\nacc: u16\nfn main() { for i in n..=65536 { acc += i } }",
+    ] {
+        let errors = parse_checked(src).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.code == Code::TypeMismatch),
+            "{src}: {errors:?}"
+        );
+    }
+    for src in [
+        "edition \"2027\"\nn: u8\nacc: u8\nfn main() { for i in (n..=255).rev() { acc += i } }",
+        "edition \"2027\"\nn: u8\nacc: u8\nfn main() { for i in 0..=n { acc += i } }",
+        "edition \"2027\"\nn: u16\nacc: u16\nfn main() { for i in (n..=65535).rev() { acc += i } }",
+    ] {
+        parse_checked(src).unwrap();
+    }
+}
+
+#[test]
 fn legacy_rev_identifier_and_constant_loop_unchanged() {
     parse_checked("edition \"2026\"\nrev\nprocedure main\nfor i = 0 to 2 do rev += i rof\n")
         .unwrap();

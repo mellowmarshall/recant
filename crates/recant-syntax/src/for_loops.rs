@@ -92,6 +92,13 @@ impl Reader<'_> {
                 }
                 _ => ScalarType::Word,
             };
+            if index_ty != ScalarType::Word {
+                for (ty, span) in [(lt, lo.span), (ht, hi.span)] {
+                    if let ExprType::Literal(v) = ty {
+                        crate::typecheck::check_lit(index_ty, v, span, &mut locals.errors);
+                    }
+                }
+            }
             (lo, hi, constant, bounds, index_ty)
         };
         if let Some((lo, hi)) = constant {

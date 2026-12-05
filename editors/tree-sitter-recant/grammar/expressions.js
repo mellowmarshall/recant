@@ -112,7 +112,10 @@ module.exports = {
     field('operand', $._unary),
   ),
 
+  scalar_limit: $ => seq($.scalar_type, "::", $.identifier),
+
   _primary: $ => choice(
+    $.scalar_limit,
     $.associated_target,
     $.number,
     $.character_literal,
@@ -142,7 +145,7 @@ module.exports = {
   byte_string_length: $ => seq(
     'len',
     '(',
-    field('string', choice($.byte_string_literal, $.place, $.qualified_name)),
+    field('string', choice($.byte_string_literal, $.associated_target, $.place, $.qualified_name)),
     ')',
   ),
 

@@ -269,7 +269,7 @@ array xor = place, xor assign, array element ;
 
 array update = array element, update operator, expression ;
 
-array element = place, left bracket, expression, right bracket, { dot, identifier } ;
+array element = ( associated target | place ), left bracket, expression, right bracket, { dot, identifier } ;
 
 (* park x, parkz x: core SPark{False, x}, SPark{True, x}; wake x, wakez x:
    core SWake{False, x}, SWake{True, x} (PISA-T PARK, PARKZ, WAKE, WAKEZ) *)
@@ -479,16 +479,17 @@ not = "!" ;
 (* ~e: the bitwise complement, a derived form: e ^ 0xFFFFFFFF *)
 complement = "~" ;
 
-primary = number
+primary = scalar limit
+        | number
         | character literal
         | byte literal read
         | byte length
-        | associated target
         | byte string literal
         | old value
         | declassify value
         | memory read
         | array read
+        | associated target
         | variant tag
         | place
         | left parenthesis, expression, right parenthesis ;
@@ -517,7 +518,7 @@ array read = array element ;
 
 byte literal read = byte string literal, left bracket, expression, right bracket ;
 
-byte length = "len", left parenthesis, ( byte string literal | place ), right parenthesis ;
+byte length = "len", left parenthesis, ( byte string literal | associated target | place ), right parenthesis ;
 
 left parenthesis = "(" ;
 right parenthesis = ")" ;
@@ -529,17 +530,20 @@ right parenthesis = ")" ;
 modern program = modern module header, modern item, { modern item } ;
 modern item = impl block | modern procedure ;
 impl block = "impl", [ const parameters ], qualified name, [ type const arguments ], left brace, { impl item }, right brace ;
-impl item = const declaration | modern procedure ;
+impl item = modern const declaration | modern procedure ;
 
 modern module header = [ modern edition ], { modern import }, { modern declaration } ;
 
 modern edition = edition declaration, modern boundary ;
 modern import = import declaration, modern boundary ;
 modern declaration = ( type alias | modern struct definition | modern enum definition | modern typed declaration
-                     | const declaration | enum declaration | struct declaration
+                     | modern const declaration | enum declaration | struct declaration
                      | array declaration | variable declaration ), modern boundary ;
 
 modern boundary = semicolon, { semicolon } | ? line boundary ? ;
+
+modern const declaration = "const", identifier, [ colon, modern type ], assign, ( const array literal | expression ) ;
+const array literal = left bracket, ( expression, semicolon, expression | [ expression, { comma, expression }, [ comma ] ] ), right bracket ;
 
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;
 type alias = "type", identifier, assign, modern type ;
@@ -677,3 +681,5 @@ letter = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k"
 const parameters = less, const parameter, { comma, const parameter }, greater ;
 const parameter = "const", identifier, colon, type u32 ;
 const arguments = namespace separator, less, const word, { comma, const word }, greater ;
+
+scalar limit = ? modern edition ?, scalar type, "::", identifier ;

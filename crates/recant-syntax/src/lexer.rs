@@ -103,7 +103,7 @@ impl Stream for Chars<'_> {
             Special::LineFeed => c == '\n',
             Special::CarriageReturn => c == '\r',
             Special::AnyExceptLineEnd => c != '\n' && c != '\r',
-            Special::Keyword | Special::LineBoundary => false,
+            Special::Keyword | Special::LineBoundary | Special::ModernEdition => false,
         };
         hit.then_some(i + 1)
     }

@@ -407,7 +407,9 @@ impl Reader<'_> {
             ),
             Rule::ArrayRead
                 if kids(n, Rule::ArrayElement).first().is_some_and(|el| {
-                    self.is_byte_index(el) || !kids(el, Rule::Identifier).is_empty()
+                    self.is_byte_index(el)
+                        || self.is_const_array_index(el)
+                        || !kids(el, Rule::Identifier).is_empty()
                 }) =>
             {
                 return;

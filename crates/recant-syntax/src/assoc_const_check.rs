@@ -21,7 +21,7 @@ pub(crate) fn validate(
         .map(|n| {
             Ok((
                 reader.name(kids(n, Rule::Identifier)[0])?.text,
-                reader.const_expr(kids(n, Rule::Expression)[0])?,
+                reader.const_initializer(n)?,
             ))
         })
         .collect::<Result<HashMap<_, _>, Diagnostic>>()?;
@@ -83,7 +83,23 @@ impl Check<'_> {
 
     fn expr(&mut self, expr: &ConstExpr) -> Result<bool, Diagnostic> {
         let dynamic = match expr {
-            ConstExpr::Lit(_) => false,
+            ConstExpr::Lit(_) | ConstExpr::Boolean(..) => false,
+            ConstExpr::Typed(ty, value, span) => {
+                let mut dynamic = self.expr(value)?;
+                if let crate::type_alias::AliasKind::Array(_, length) = &ty.kind {
+                    let mut tokens = Vec::new();
+                    let node = length.insert(&mut tokens, *span);
+                    dynamic |= self.expr(&Reader::new(&tokens).const_expr(&node)?)?;
+                }
+                dynamic
+            }
+            ConstExpr::Array(values, count, _) => {
+                let mut dynamic = false;
+                for value in values.iter().chain(count.as_deref()) {
+                    dynamic |= self.expr(value)?;
+                }
+                return Ok(dynamic);
+            }
             ConstExpr::ArrayLength(_, _) => return self.fold(expr).map(|_| false),
             ConstExpr::Name(name) => {
                 if self.params.iter().any(|p| p.text == name.text) {

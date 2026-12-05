@@ -166,7 +166,9 @@ impl Reader<'_> {
             Rule::Number | Rule::CharacterLiteral => match self.number_value(n)? {
                 ConstValue::Word(v) => literal(v),
                 ConstValue::Wide(v) => wide_literal(v),
-                ConstValue::Bytes(_) => return Err(self.odd(n)),
+                ConstValue::Bytes(_) | ConstValue::Scalar(..) | ConstValue::Array(..) => {
+                    return Err(self.odd(n));
+                }
             },
             Rule::VariantTag
                 if {
@@ -185,8 +187,19 @@ impl Reader<'_> {
                 {
                     ConstValue::Word(v) => literal(*v),
                     ConstValue::Wide(v) => wide_literal(*v),
-                    ConstValue::Bytes(_) => return Err(self.byte_operand_error(span)),
+                    ConstValue::Scalar(ty, v) => crate::const_array_lut::scalar(*ty, *v, span),
+                    ConstValue::Bytes(_) | ConstValue::Array(..) => {
+                        return Err(self.byte_operand_error(span));
+                    }
                 }
+            }
+            Rule::ScalarLimit => {
+                let crate::const_expr::ConstExpr::Lit(ConstValue::Scalar(ty, value)) =
+                    self.scalar_limit(n)?
+                else {
+                    return Err(self.odd(n));
+                };
+                crate::const_array_lut::scalar(ty, value, span)
             }
             Rule::ByteLiteralRead | Rule::ByteLength | Rule::VariantTag => {
                 let (expr, ty) = self.fold_word(n, self.const_expr(n)?)?;
@@ -200,7 +213,10 @@ impl Reader<'_> {
                     return Ok(Some(match value {
                         ConstValue::Word(v) => literal(*v),
                         ConstValue::Wide(v) => wide_literal(*v),
-                        ConstValue::Bytes(_) => return Err(self.byte_operand_error(span)),
+                        ConstValue::Scalar(ty, v) => crate::const_array_lut::scalar(*ty, *v, span),
+                        ConstValue::Bytes(_) | ConstValue::Array(..) => {
+                            return Err(self.byte_operand_error(span));
+                        }
                     }));
                 }
                 let (expr, ty) = self.read_place(n)?;
@@ -224,6 +240,9 @@ impl Reader<'_> {
                 let [el] = kids(n, Rule::ArrayElement)[..] else {
                     return Err(self.odd(n));
                 };
+                if let Some(value) = self.const_array_value(el)? {
+                    return Ok(Some(value));
+                }
                 if !kids(el, Rule::Identifier).is_empty() {
                     return self.record_array_value(el).map(Some);
                 }

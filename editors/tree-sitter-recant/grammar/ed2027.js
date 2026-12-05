@@ -8,7 +8,7 @@ module.exports = {
 
   _modern_declaration: $ => choice(
     $.type_alias,
-    $.const_declaration,
+    alias($.modern_const_declaration, $.const_declaration),
     $.array_declaration,
     $.struct_declaration,
     $.enum_declaration,
@@ -17,6 +17,9 @@ module.exports = {
     alias($.modern_struct_definition, $.struct_definition),
     alias($.modern_enum_definition, $.enum_definition),
   ),
+
+  modern_const_declaration: $ => seq('const', field('name', $.identifier), optional(seq(':', $.modern_type)), '=', field('value', choice($.const_array_literal, $._expression))),
+  const_array_literal: $ => seq('[', choice(seq($._expression, ';', $._expression), optionalList($._expression)), ']'),
 
   type_alias: $ => seq('type', field('name', $.identifier), '=', field('type', $.modern_type)),
   modern_scalar_type: $ => choice($.scalar_type, $._modern_named_type),
@@ -64,7 +67,7 @@ module.exports = {
   ),
   modern_variant_field: $ => seq(field('name', $.identifier), ':', field('type', $.modern_scalar_type)),
 
-  impl_block: $ => seq('impl', optional($.const_parameters), field('type', $._qualified_identifier), optional($.type_const_arguments), '{', repeat(choice($.const_declaration, $.modern_procedure)), '}'),
+  impl_block: $ => seq('impl', optional($.const_parameters), field('type', $._qualified_identifier), optional($.type_const_arguments), '{', repeat(choice(alias($.modern_const_declaration, $.const_declaration), $.modern_procedure)), '}'),
   receiver_parameter: $ => seq(optional($.secret_qualifier), optional($.borrow_qualifier), optional($.secret_qualifier), 'self'),
 
   modern_procedure: $ => seq(

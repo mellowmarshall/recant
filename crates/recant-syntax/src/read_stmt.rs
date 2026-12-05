@@ -17,7 +17,16 @@ impl Reader<'_> {
     /// A place (`x`, `const`, or `s.f` / `s.a.b`) read in an expression.
     pub(crate) fn read_place(&self, n: &Cst) -> Result<(Expr, ExprType), Diagnostic> {
         let path = self.place(n)?;
-        Ok(self.locals.borrow_mut().read_place(path))
+        let (expr, ty) = self.locals.borrow_mut().read_place(path);
+        if let recant_ast::ast::ExprKind::Var(name) = &expr.kind
+            && let Some(value) = self.locals.borrow().constant_indices.get(&name.text)
+        {
+            return Ok((
+                crate::wide64::lit(*value, expr.span),
+                ExprType::Literal(*value),
+            ));
+        }
+        Ok((expr, ty))
     }
 
     /// A place (`x` or `s.f` / `s.a.b`) written by a statement.
@@ -178,6 +187,9 @@ impl Reader<'_> {
                     .first()
                     .and_then(|o| crate::read_ops::from_rule::<UpdateOp>(leaf(o).rule))
                     .ok_or_else(|| self.odd(s))?;
+                if let Some(out) = self.const_array_update(x, e_cst, op, span)? {
+                    return Ok(out);
+                }
                 if let Some(out) = self.byte_array_update(x, e_cst, op, span)? {
                     return Ok(out);
                 }
@@ -238,6 +250,11 @@ impl Reader<'_> {
                 } else {
                     MemOp::Xor
                 };
+                if s.rule == Rule::ArrayXor
+                    && let Some(out) = self.const_array_xor(x, el, span)?
+                {
+                    return Ok(out);
+                }
                 if let Some(out) = self.record_exchange(x, el, op, span)? {
                     return Ok(out);
                 }

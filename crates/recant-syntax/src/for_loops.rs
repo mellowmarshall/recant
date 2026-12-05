@@ -113,15 +113,23 @@ impl Reader<'_> {
                 locals.bounds(lo, hi, bounds);
             }
         }
+        if let Some((lo, hi)) = constant
+            && (!exclusive || lo < hi)
+            && let Some(unrolled) = self.const_table_loop(
+                body,
+                index,
+                (lo, hi.saturating_sub(u32::from(exclusive))),
+                reversed,
+                index_ty,
+                span,
+            )?
+        {
+            return Ok(unrolled);
+        }
         let mut reads = HashSet::new();
         expr_reads(&lo, &mut reads);
         expr_reads(&hi, &mut reads);
-        for read in self.array_reads.borrow().iter() {
-            if let RawStmt::ArrayAccess { array, index, .. } = read {
-                reads.insert(array.text.clone());
-                expr_reads(index, &mut reads);
-            }
-        }
+        crate::const_array_lut::dependencies(&self.array_reads.borrow(), &mut reads);
         let slot = self
             .locals
             .borrow_mut()
@@ -300,7 +308,7 @@ fn ascending(
     scoped::local(index, start, body, end, span)
 }
 
-fn expr_reads(expr: &Expr, reads: &mut HashSet<String>) {
+pub(crate) fn expr_reads(expr: &Expr, reads: &mut HashSet<String>) {
     match &expr.kind {
         ExprKind::Var(name) => {
             reads.insert(name.text.clone());

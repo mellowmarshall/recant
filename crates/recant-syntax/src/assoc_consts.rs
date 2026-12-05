@@ -233,7 +233,11 @@ fn emit(
         return Ok(());
     };
     active.insert(name.to_owned());
-    for expr in kids(&decl.kids[0], Expression) {
+    for expr in decl.kids[0]
+        .kids
+        .iter()
+        .filter(|n| matches!(n.rule, Expression | ConstArrayLiteral | ModernType))
+    {
         emit_dependencies(expr, tokens, owners, pending, active, out)?;
     }
     active.remove(name);
@@ -271,7 +275,7 @@ pub(crate) fn seed(tree: &Cst, tokens: &[Token], layout: &mut crate::structs::St
         if d.rule == ConstDeclaration
             && let (Ok(name), Ok(expr)) = (
                 reader.name(kids(d, Identifier)[0]),
-                reader.const_expr(kids(d, Expression)[0]),
+                reader.const_initializer(d),
             )
             && let Some(value) = expr.eval(layout, &mut Vec::new())
         {

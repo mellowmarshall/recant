@@ -32,6 +32,15 @@ fn stdlib_ed2027_docs_preserve_module_items_and_budgets() {
             "Reversible operations on bounded slices",
             6,
         ),
+        ("dsp", "haar_forward", "Lossless integer lifting", 4),
+        ("hash", "chacha20_block", "Reversible ChaCha20 blocks", 4),
+        (
+            "search",
+            "binary_search_acc",
+            "Reversible prefix queries",
+            6,
+        ),
+        ("stdlib_v2_showcase", "main", "Wave 9 standard library", 1),
         (
             "stdlib_showcase",
             "main",
@@ -39,8 +48,8 @@ fn stdlib_ed2027_docs_preserve_module_items_and_budgets() {
             1,
         ),
     ] {
-        let path = if module == "stdlib_showcase" {
-            showcase()
+        let path = if module.starts_with("stdlib_") {
+            examples_dir().join(format!("../ed2027/{module}.rc"))
         } else {
             examples_dir().join(format!("scoped/{module}.rc"))
         };
@@ -101,10 +110,13 @@ fn stdlib_ed2027_sources_are_canonical() {
     let formatter = Path::new(env!("CARGO_BIN_EXE_recant")).with_file_name("recant-fmt");
     let mut command = Command::new(formatter);
     command.arg("--check");
-    for module in ["bits", "vec", "fixed", "crypto", "ring", "slice"] {
+    for module in [
+        "bits", "vec", "fixed", "crypto", "ring", "slice", "dsp", "hash", "search",
+    ] {
         command.arg(examples_dir().join(format!("scoped/{module}.rc")));
     }
     command.arg(showcase());
+    command.arg(examples_dir().join("../ed2027/stdlib_v2_showcase.rc"));
     command.arg(examples_dir().join("../ed2027/self_and_slices.rc"));
     native(&mut command);
 }

@@ -1,0 +1,30 @@
+//! Wave 9 standard library: lossless lifting, CRC accumulation and reversible search.
+edition "2027"
+
+import "std/dsp.rc" as dsp
+import "std/hash.rc" as hash
+import "std/search.rc" as search
+
+/// Number of samples and words in the active prefix.
+n: u32
+/// Retained byte and running CRC.
+byte: u32
+crc: u32
+/// Retained search key and accumulated result.
+target: u32
+found: bool
+index: u32
+/// Signed wavelet samples and sorted unsigned search input.
+samples: [i32; 4]
+words: [u32; 4]
+
+/// Transform samples, feed a byte and locate the first matching word with zero erasure.
+#[budget(erased_bits <= 0)]
+fn main() {
+  cant dsp::haar_forward(&mut samples, &n)
+  cant hash::crc32_byte(&mut crc, &byte)
+  cant search::binary_search_acc(&words, &n, &target, &mut found, &mut index)
+}
+
+// run: [4, 49, 4294967295, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [5, 4294967294, 4294967289, 8, 1, 3, 5, 7] -> [4, 49, 2082672712, 5, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 4294967289, 0, 15, 1, 3, 5, 7] with fuel 65536 with budget 65536
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0] with fuel 65536 with budget 65536

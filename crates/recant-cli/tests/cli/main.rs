@@ -78,6 +78,7 @@ mod signed;
 mod source_budgets;
 mod stdlib;
 mod stdlib_slice;
+mod stdlib_v2;
 mod support;
 mod swaps_len;
 mod test_runner;

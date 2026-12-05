@@ -1,0 +1,103 @@
+//! Lossless integer lifting, signed FIR accumulation and reversible rotation.
+edition "2027"
+
+/// Rounded Q16.16 tangent of half the angles 0, 15, 30, 45, 60, 75, 90, -45 degrees.
+const TAN_HALF_Q16: [i32; 8] = [0, 8628, 17560, 27146, 37837, 50288, 65536, -27146]
+/// Rounded Q16.16 sine of the same eight angles.
+const SIN_Q16: [i32; 8] = [0, 16962, 32768, 46341, 56756, 63303, 65536, -46341]
+
+/// Transform adjacent pairs to interleaved Haar averages and differences.
+/// n must be even and in bounds; recant restores every input bit.
+#[budget(erased_bits <= 0)]
+fn haar_forward<const N: u32>(a: &mut [i32; N], n: &u32) {
+  assert n <= len(a) && (n & 1) == 0
+  for i in 0..(n >> 1) {
+    local x: i32 = 0 {
+      x ^= a[2 * i]
+      a[2 * i + 1] -= x
+      x ^= a[2 * i]
+    } delocal x = 0
+    local d: i32 = 0 {
+      d ^= a[2 * i + 1]
+      a[2 * i] += d >>$ 1
+      d ^= a[2 * i + 1]
+    } delocal d = 0
+  }
+}
+
+/// JPEG 2000 integer 5/3 lifting with whole-sample symmetric end extension.
+/// Keep low and high coefficients interleaved; n is even and at least four.
+/// Signed sums wrap at 32 bits; recant is exact even when arithmetic wraps.
+#[budget(erased_bits <= 0)]
+fn cdf53_forward<const N: u32>(a: &mut [i32; N], n: &u32) {
+  assert n >= 4 && n <= len(a) && (n & 1) == 0
+  for i in 0..(n >> 1) {
+    local left: i32 = 0 {
+      local right: i32 = 0 {
+        left ^= a[2 * i]
+        if 2 * i + 2 < n {
+          right ^= a[2 * i + 2]
+        } else {
+          right ^= a[2 * i]
+        }
+        a[2 * i + 1] -= (left + right) >>$ 1
+        if 2 * i + 2 < n {
+          right ^= a[2 * i + 2]
+        } else {
+          right ^= a[2 * i]
+        }
+        left ^= a[2 * i]
+      } delocal right = 0
+    } delocal left = 0
+  }
+  for i in 0..(n >> 1) {
+    local left: i32 = 0 {
+      local right: i32 = 0 {
+        right ^= a[2 * i + 1]
+        if i > 0 {
+          left ^= a[2 * i - 1]
+        } else {
+          left ^= a[1]
+        }
+        a[2 * i] += (left + right + 2) >>$ 2
+        if i > 0 {
+          left ^= a[2 * i - 1]
+        } else {
+          left ^= a[1]
+        }
+        right ^= a[2 * i + 1]
+      } delocal right = 0
+    } delocal left = 0
+  }
+}
+
+/// Add the signed dot product modulo 2^32, retaining samples and taps.
+#[budget(erased_bits <= 0)]
+fn fir_acc<const K: u32>(samples: &[i32; K], taps: &[i32; K], out: &mut i32) {
+  for i in 0..K {
+    with {
+      let sample: i32 = 0;
+      sample ^= samples[i]
+      let tap: i32 = 0;
+      tap ^= taps[i]
+    } do {
+      out += sample * tap
+    }
+  }
+}
+
+/// Counterclockwise Paeth rotation at 0, 15, 30, 45, 60, 75, 90, -45 degrees.
+/// step selects the angle; integer coordinates use Q16.16 shear coefficients.
+/// Products must fit signed 32 bits for geometric accuracy; recant always restores bits.
+#[budget(erased_bits <= 0)]
+fn rotate_q16(x: &mut i32, y: &mut i32, step: &u32) {
+  assert step < len(TAN_HALF_Q16)
+  with {
+    let tangent: i32 = TAN_HALF_Q16[step]
+    let sine: i32 = SIN_Q16[step]
+  } do {
+    x -= (y * tangent) >>$ 16
+    y += (x * sine) >>$ 16
+    x -= (y * tangent) >>$ 16
+  }
+}

@@ -154,7 +154,6 @@ fn read_with(
         .filter_map(|name| layout.types.get(name).map(|def| (name.as_str(), def)))
         .collect();
     imported.sort_by_key(|(name, def)| (def.depth, *name));
-    let mut imported_records = Vec::with_capacity(imported.len());
     for (name, def) in imported {
         if def.variants.is_some() && !borrowed_types.contains(name) {
             return Err(vec![Diagnostic::new(
@@ -163,10 +162,9 @@ fn read_with(
                 "bindgen does not support tagged enums",
             )]);
         }
-        imported_records.push(host_record(name, def));
     }
     let mut out = Layout {
-        records: imported_records,
+        records: Vec::new(),
         globals: Vec::new(),
         scalar_leaves: Vec::new(),
         wide_scalars: Vec::new(),
@@ -185,11 +183,7 @@ fn read_with(
                     "bindgen does not support tagged enums",
                 )]);
             }
-            TopDecl::StructDef { name, .. } | TopDecl::EnumDef { name, .. } => {
-                out.records
-                    .push(host_record(&name.text, &layout.types[&name.text]));
-                continue;
-            }
+            TopDecl::StructDef { .. } | TopDecl::EnumDef { .. } => continue,
             TopDecl::StructVar { name, .. } => {
                 let inst = &layout.instances[&name.text];
                 let mut scalars: Vec<_> = inst.scalars.iter().collect();
@@ -198,7 +192,8 @@ fn read_with(
                     if rel.contains(".$") {
                         continue;
                     }
-                    let path = format!("{}.{rel}", name.text);
+                    let path =
+                        crate::record_array_host::path(&layout, &inst.type_name, &name.text, rel);
                     if let Some(ty) = layout.scalar_types.get(core).filter(|ty| ty.is_wide()) {
                         let words = crate::wide_places::PARAM_LANES
                             .map(|lane| inst.scalars[&format!("{rel}{lane}")].clone());
@@ -257,6 +252,18 @@ fn read_with(
             kind,
         });
     }
+    let mut records: Vec<_> = layout
+        .types
+        .iter()
+        .filter(|(name, _)| {
+            used_types.contains_key(*name) && crate::record_arrays::parts(name).is_none()
+        })
+        .collect();
+    records.sort_by_key(|(name, def)| (def.depth, *name));
+    out.records = records
+        .into_iter()
+        .map(|(name, def)| host_record(name, def))
+        .collect();
     out.arrays = arrays
         .arrays
         .into_iter()
@@ -277,6 +284,9 @@ fn read_with(
 }
 
 pub(crate) fn record_name(name: &str) -> String {
+    if let Some(name) = crate::tuples::host_name(name) {
+        return name;
+    }
     let bare = name.strip_prefix("enum ").unwrap_or(name);
     let clean = bare
         .strip_prefix('$')
@@ -389,7 +399,7 @@ fn host_record(name: &str, def: &structs::StructDef) -> Record {
             .fields
             .iter()
             .map(|f| Field {
-                name: f.name.clone(),
+                name: crate::tuples::host_field(&f.name),
                 kind: match &f.kind {
                     FieldKind::Scalar(t) => Kind::Word(t.name()),
                     FieldKind::Array { dims, elem_ty, .. } => array_kind(dims, elem_ty.name()),

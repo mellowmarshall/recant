@@ -20,7 +20,7 @@ pub(crate) fn path(layout: &StructLayout, ty: &str, root: &str, relative: &str) 
     };
     for name in relative.split('.') {
         out.push('.');
-        out.push_str(name);
+        out.push_str(&crate::tuples::host_field(name));
         if let Some(field) = layout
             .types
             .get(ty)

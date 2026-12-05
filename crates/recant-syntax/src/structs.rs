@@ -170,6 +170,7 @@ pub(crate) struct StructInstance {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StructLayout {
     pub(crate) aliases: HashMap<String, crate::type_alias::Alias>,
+    pub(crate) tuple_keys: HashMap<String, String>,
     pub(crate) consts: HashMap<String, ConstValue>,
     pub(crate) array_dims: HashMap<String, Vec<u32>>,
     pub(crate) array_lengths: HashMap<String, u32>,
@@ -201,6 +202,9 @@ pub(crate) struct StructLayout {
 
 impl StructLayout {
     pub(crate) fn record_key<'a>(&self, name: &'a str, infer_enum: bool) -> Cow<'a, str> {
+        if let Some(key) = self.tuple_keys.get(name) {
+            return Cow::Owned(key.clone());
+        }
         if let Some(key) = crate::record_arrays::canonical(self, name) {
             return Cow::Owned(key);
         }

@@ -27,7 +27,7 @@ impl Reader<'_> {
         let b = self.whole_composite(right)?.ok_or_else(|| mismatch(span))?;
         if a.overlaps(&b) {
             return Err(Diagnostic::new(
-                if a.is_array() {
+                if a.is_array() || a.is_tuple() {
                     Code::SelfUpdate
                 } else {
                     Code::SelfSwap

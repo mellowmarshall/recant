@@ -8,6 +8,7 @@ mod imports;
 mod json;
 mod rpc;
 mod symbols;
+mod tuple_symbols;
 mod utf16;
 
 use std::io::{self, BufRead, Write};

@@ -34,11 +34,12 @@ pub(crate) fn expand_type(
         return Ok(());
     }
     let span = Reader::new(tokens).span(node);
-    let Some(at) = node
-        .kids
-        .iter()
-        .position(|k| matches!(k.rule, ModernScalarType | ModernArrayType | ScalarType))
-    else {
+    let Some(at) = node.kids.iter().position(|k| {
+        matches!(
+            k.rule,
+            ModernScalarType | ModernArrayType | ScalarType | ModernTupleType
+        )
+    }) else {
         if kids(node, Expression).is_empty() {
             return Err(Diagnostic::new(
                 Code::StructKind,
@@ -144,6 +145,20 @@ impl Locals {
         span: Span,
         secret: bool,
     ) -> Result<(Name, Vec<Name>), Diagnostic> {
+        let mut errors = Vec::new();
+        crate::record_arrays::ensure(
+            &mut self.structs,
+            &Name {
+                text: ty.into(),
+                span,
+            },
+            &mut errors,
+        );
+        if let Some(error) = errors.into_iter().next() {
+            return Err(error);
+        }
+        let canonical = self.structs.record_key(ty, false).into_owned();
+        let ty = canonical.as_str();
         let Some(_) = self.structs.types.get(ty) else {
             return Err(Diagnostic::new(
                 Code::UnknownStruct,

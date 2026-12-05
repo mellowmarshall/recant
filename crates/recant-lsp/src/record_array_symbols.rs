@@ -3,6 +3,9 @@ use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::{Kind, Token};
 
 pub(crate) fn record_type(tokens: &[Token], node: &Cst) -> Option<String> {
+    if node.rule == Rule::ModernTupleType {
+        return Some(crate::tuple_symbols::key(node));
+    }
     if node.rule == Rule::ModernNamedType {
         let id = node.kids.iter().find(|k| k.rule == Rule::Identifier)?;
         let text: String = tokens[id.start..id.end]
@@ -21,6 +24,7 @@ pub(crate) fn record_type(tokens: &[Token], node: &Cst) -> Option<String> {
             matches!(
                 k.rule,
                 Rule::ModernNamedType
+                    | Rule::ModernTupleType
                     | Rule::ModernArrayType
                     | Rule::ModernScalarType
                     | Rule::ModernType
@@ -45,7 +49,7 @@ pub(crate) fn field_path(tokens: &[Token], mut end: usize) -> Option<Vec<&str>> 
             end = end.checked_sub(1)?;
         }
         let token = tokens.get(end)?;
-        if token.kind != Kind::Identifier {
+        if token.kind != Kind::Identifier && !crate::tuple_symbols::positional(tokens, end) {
             return None;
         }
         names.push(token.text.as_str());

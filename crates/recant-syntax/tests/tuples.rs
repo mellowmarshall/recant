@@ -1,0 +1,187 @@
+#![doc = "Structural tuple source programs and diagnostics."]
+
+use recant_ast::diag::Code;
+use recant_syntax::{host_layout, parse_checked};
+
+fn program(head: &str, body: &str) -> String {
+    format!("edition \"2027\"\n{head}\nfn main() {{ {body} }}")
+}
+
+#[test]
+fn tuples_source_operations() {
+    let head = "type Pair = (u32, u32)\np: Pair\nq: (u32, u32,)\nnested: ((u32, u32), u64)\nstruct Node { pos: Pair }\nnode: Node\npairs: [Pair; 4]\nother: [(u32, u32); 4]\ni: u32\nj: u32\nout: u32";
+    for body in [
+        "p.0 += 1; out += p.1; p.0 += p.1; nested.0.1 += 2; node.pos.1 += 4",
+        "pairs[i].0 += 2; pairs[i].0 <=> pairs[j].1",
+        "p.0 <=> p.1; p <=> q; pairs[i] <=> pairs[j]; pairs <=> other; pairs[0] <=> p",
+        "p += q; p -= q; p ^= q",
+        "local t: (u32, u32) { t.0 += 1; t.0 -= 1 } delocal t",
+        "with { let t: (u32, u32); t.0 += 1 } { out += t.0 }",
+    ] {
+        parse_checked(&program(head, body)).unwrap_or_else(|e| panic!("{body}: {e:?}"));
+    }
+}
+
+#[test]
+fn tuples_parameters_and_const_arrays() {
+    for head in [
+        "p: (u32, u64)\nfn bump(value: &mut (u32, u64)) { value.0 += 1 }",
+        "p: ([u32; 2], u32)\nfn bump<const N: u32>(value: &mut ([u32; N], u32)) { value.0[0] += 1 }",
+    ] {
+        let call = if head.contains("const N") {
+            "cant bump::<2>(&mut p)"
+        } else {
+            "cant bump(&mut p)"
+        };
+        parse_checked(&program(head, call)).unwrap_or_else(|e| panic!("{head}: {e:?}"));
+    }
+}
+
+#[test]
+fn tuples_reject_invalid_access_and_types() {
+    for (head, body, code) in [
+        ("p: (u32, u32)", "p.2 += 1", Code::UnknownField),
+        ("p: (u32, u32)", "p.x += 1", Code::UnknownField),
+        ("p: (u32, u32)", "p.01 += 1", Code::UnknownField),
+        ("p: (u32, u32)", "p.0x1 += 1", Code::UnknownField),
+        ("p: (u32, u32)", "p.1_0 += 1", Code::UnknownField),
+        (
+            "p: (u32, u32)\nq: (u32, u32, u32)",
+            "p <=> q",
+            Code::TypeMismatch,
+        ),
+        (
+            "p: (u32, u64)\nq: (u64, u32)",
+            "p <=> q",
+            Code::TypeMismatch,
+        ),
+        ("p: (u32, u32)", "p += p", Code::SelfUpdate),
+        ("p: (u32, u32)", "p <=> p", Code::SelfUpdate),
+        ("p: (u32, u32)", "p.0 <=> p.0", Code::SelfUpdate),
+        (
+            "nested: ((u32, u32), u64)",
+            "nested.0 += nested.0",
+            Code::SelfUpdate,
+        ),
+        ("p: (u32, u32)", "p.0 += p.0", Code::SelfUpdate),
+        (
+            "p: (bool, u32)\nq: (bool, u32)",
+            "p += q",
+            Code::TypeMismatch,
+        ),
+        (
+            "enum Phase { Off, On }\np: (Phase, u32)\nq: (Phase, u32)",
+            "p ^= q",
+            Code::StructKind,
+        ),
+        (
+            "p: secret (u32, u32)\nout: u32",
+            "out += p.1",
+            Code::SecretFlow,
+        ),
+        (
+            "p: (u32, u32)\nfn bump(value: &(u32, u32)) { value.0 += 1 }",
+            "cant bump(&p)",
+            Code::BorrowMutation,
+        ),
+    ] {
+        let errors = parse_checked(&program(head, body)).expect_err(body);
+        assert!(errors.iter().any(|d| d.code == code), "{body}: {errors:?}");
+    }
+    for source in [
+        "edition \"2027\"\np: ()\nfn main() {}",
+        "edition \"2027\"\np: (u32)\nfn main() {}",
+        "edition \"2027\"\np: (u32,)\nfn main() {}",
+        "word p\nprocedure main p.0 += 1",
+        "edition \"2026\"\np: (u32, u32)\nprocedure main skip",
+        "edition \"2027\"\nx: u32\nfn main() { x.0 += 1 }",
+        "edition \"2027\"\nstruct Point { x: u32 }\np: Point\nfn main() { p.0 += 1 }",
+    ] {
+        assert!(parse_checked(source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn tuples_host_layout() {
+    let source = program(
+        "p: ((u32, u64), i64)\npairs: [(u32, u64); 2]\nstruct Node { pos: (u32, u32) }\nn: Node",
+        "p.0.0 += 1",
+    );
+    let layout = host_layout::read(&source).unwrap();
+    assert!(layout.records.iter().any(|r| r.name.starts_with("Tuple")));
+    assert!(
+        layout
+            .scalar_leaves
+            .iter()
+            .any(|(_, path)| path == "p.f0.f0")
+    );
+    assert!(layout.wide_scalars.iter().any(|f| f.path == "p.f0.f1"));
+    assert!(
+        layout
+            .array_leaves
+            .iter()
+            .any(|(_, path, _)| path == "pairs[].f1")
+    );
+}
+
+#[test]
+fn tuples_canonical_array_lengths_and_nested_arrays() {
+    parse_checked(&program(
+        "const N = 2\na: ([u32; N], u32)\nb: ([u32; 2], u32)",
+        "a <=> b",
+    ))
+    .unwrap();
+    parse_checked(&program(
+        "a: ([u32; 2], u32)\nb: ([u32; 1 + 1], u32)",
+        "a <=> b",
+    ))
+    .unwrap();
+    parse_checked(&program("p: ([(u32, u64); 2], u32)", "p.0[1].0 += 2")).unwrap();
+    parse_checked(&program(
+        "p: [((u32, u64), i64); 2]",
+        "p[1].0.0 += 2; p[0].0.1 += 4294967297; p[1].1 -= 3",
+    ))
+    .unwrap();
+}
+
+#[test]
+fn tuples_limits_and_leaf_secrecy() {
+    let many = std::iter::repeat_n("u32", 1025)
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut nested = "(u32,u32)".to_owned();
+    for _ in 0..33 {
+        nested = format!("({nested},u32)");
+    }
+    for ty in [format!("({many})"), nested] {
+        let errors = parse_checked(&program(&format!("p: {ty}"), "")).unwrap_err();
+        assert!(errors.iter().any(|d| d.code == Code::TooDeep), "{errors:?}");
+    }
+    let mut aliases = "type T0 = (u32, u32)\n".to_owned();
+    for i in 1..20 {
+        aliases += &format!("type T{i} = ([T{}; 1], [T{}; 1])\n", i - 1, i - 1);
+    }
+    let errors = parse_checked(&program(&aliases, "")).unwrap_err();
+    assert!(errors.iter().any(|d| d.code == Code::TooDeep), "{errors:?}");
+    for (head, body, code) in [
+        (
+            "p: (secret u32, u32)\nout: u32",
+            "out += p.0",
+            Code::SecretFlow,
+        ),
+        (
+            "p: secret (u32, u32)\na: [u32; 4]\nout: u32",
+            "out += a[p.0]",
+            Code::SecretAddress,
+        ),
+        (
+            "p: secret (u32, u32)",
+            "if p.0 == 0 { p.1 += 1 }",
+            Code::SecretControl,
+        ),
+    ] {
+        let errors = parse_checked(&program(head, body)).unwrap_err();
+        assert!(errors.iter().any(|d| d.code == code), "{errors:?}");
+    }
+    parse_checked(&program("p: (secret u32, u32)\nout: u32", "out += p.1")).unwrap();
+}

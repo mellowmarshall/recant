@@ -278,3 +278,5 @@
 
 (scalar_pattern_atom (identifier) @constant)
 (scalar_pattern_range [".." "..="] @operator)
+
+(tuple_index) @property

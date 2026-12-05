@@ -380,6 +380,10 @@ pub enum Rule {
     TypeAlias,
     /// `modern scalar type`
     ModernScalarType,
+    /// `tuple index`
+    TupleIndex,
+    /// `modern tuple type`
+    ModernTupleType,
     /// `modern tuple variant`
     ModernTupleVariant,
     /// `modern let`
@@ -524,7 +528,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 256] = [
+    pub const ALL: [Rule; 258] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -711,6 +715,8 @@ impl Rule {
         Rule::ModernTypedDeclaration,
         Rule::TypeAlias,
         Rule::ModernScalarType,
+        Rule::TupleIndex,
+        Rule::ModernTupleType,
         Rule::ModernTupleVariant,
         Rule::ModernLet,
         Rule::ModernType,
@@ -972,6 +978,8 @@ impl Rule {
             Rule::ModernTypedDeclaration => "modern typed declaration",
             Rule::TypeAlias => "type alias",
             Rule::ModernScalarType => "modern scalar type",
+            Rule::TupleIndex => "tuple index",
+            Rule::ModernTupleType => "modern tuple type",
             Rule::ModernTupleVariant => "modern tuple variant",
             Rule::ModernLet => "modern let",
             Rule::ModernType => "modern type",
@@ -1234,6 +1242,8 @@ impl Rule {
             Rule::ModernTypedDeclaration => &BODY_MODERN_TYPED_DECLARATION,
             Rule::TypeAlias => &BODY_TYPE_ALIAS,
             Rule::ModernScalarType => &BODY_MODERN_SCALAR_TYPE,
+            Rule::TupleIndex => &BODY_TUPLE_INDEX,
+            Rule::ModernTupleType => &BODY_MODERN_TUPLE_TYPE,
             Rule::ModernTupleVariant => &BODY_MODERN_TUPLE_VARIANT,
             Rule::ModernLet => &BODY_MODERN_LET,
             Rule::ModernType => &BODY_MODERN_TYPE,
@@ -1444,7 +1454,7 @@ static BODY_STATEMENTS: Node = Node::Seq(&[Node::Ref(Rule::Statement), Node::Rep
 static BODY_SEMICOLON: Node = Node::Term(";");
 static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::InExchStatement), Node::Ref(Rule::OutCommitStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::MatchStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement), Node::Ref(Rule::WithStatement), Node::Ref(Rule::LetStatement)]);
 static BODY_SKIP_STATEMENT: Node = Node::Term("skip");
-static BODY_PLACE: Node = Node::Seq(&[Node::Ref(Rule::QualifiedName), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier)]))]);
+static BODY_PLACE: Node = Node::Seq(&[Node::Ref(Rule::QualifiedName), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Alt(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::TupleIndex)])]))]);
 static BODY_UPDATE: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::UpdateOperator), Node::Ref(Rule::Expression)]);
 static BODY_UPDATE_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::AddAssign), Node::Ref(Rule::SubtractAssign), Node::Ref(Rule::XorAssign), Node::Ref(Rule::RotateLeftAssign), Node::Ref(Rule::RotateRightAssign)]);
 static BODY_ADD_ASSIGN: Node = Node::Term("+=");
@@ -1464,7 +1474,7 @@ static BODY_ARRAY_EXCHANGE: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref
 static BODY_INDEXED_SWAP: Node = Node::Seq(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::SwapOperator), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)])]);
 static BODY_ARRAY_XOR: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::XorAssign), Node::Ref(Rule::ArrayElement)]);
 static BODY_ARRAY_UPDATE: Node = Node::Seq(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::UpdateOperator), Node::Ref(Rule::Expression)]);
-static BODY_ARRAY_ELEMENT: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::Place)]), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket), Node::Rep(&Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)])), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier)]))]);
+static BODY_ARRAY_ELEMENT: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::Place)]), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket), Node::Rep(&Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)])), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Alt(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::TupleIndex)])]))]);
 static BODY_PARK_STATEMENT: Node = Node::Seq(&[Node::Ref(Rule::ParkOperator), Node::Ref(Rule::Place)]);
 static BODY_PARK_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Park), Node::Ref(Rule::ParkZero)]);
 static BODY_PARK: Node = Node::Term("park");
@@ -1570,10 +1580,12 @@ static BODY_CONST_ARRAY_VALUE: Node = Node::Alt(&[Node::Ref(Rule::ConstArrayLite
 static BODY_MODERN_TYPED_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]);
 static BODY_TYPE_ALIAS: Node = Node::Seq(&[Node::Term("type"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ModernType)]);
 static BODY_MODERN_SCALAR_TYPE: Node = Node::Alt(&[Node::Ref(Rule::ScalarType), Node::Ref(Rule::ModernNamedType)]);
+static BODY_TUPLE_INDEX: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::Number)]);
+static BODY_MODERN_TUPLE_TYPE: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::ModernType), Node::Ref(Rule::Comma), Node::Ref(Rule::ModernType), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ModernType)])), Node::Opt(&Node::Ref(Rule::Comma)), Node::Ref(Rule::RightParenthesis)]);
 static BODY_MODERN_TUPLE_VARIANT: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::ModernScalarType), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ModernScalarType)])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_MODERN_LET: Node = Node::Seq(&[Node::Term("let"), Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ScalarType), Node::Ref(Rule::Identifier)]), Node::Seq(&[Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]))])]), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]))]);
-static BODY_MODERN_TYPE: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Alt(&[Node::Ref(Rule::ModernArrayType), Node::Ref(Rule::ScalarType), Node::Ref(Rule::ModernNamedType)])]);
-static BODY_MODERN_ARRAY_TYPE: Node = Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Alt(&[Node::Ref(Rule::ModernArrayType), Node::Ref(Rule::ModernScalarType)]), Node::Ref(Rule::Semicolon), Node::Ref(Rule::ConstWord), Node::Ref(Rule::RightBracket)]);
+static BODY_MODERN_TYPE: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Alt(&[Node::Ref(Rule::ModernTupleType), Node::Ref(Rule::ModernArrayType), Node::Ref(Rule::ScalarType), Node::Ref(Rule::ModernNamedType)])]);
+static BODY_MODERN_ARRAY_TYPE: Node = Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Alt(&[Node::Ref(Rule::ModernTupleType), Node::Ref(Rule::ModernArrayType), Node::Ref(Rule::ModernScalarType)]), Node::Ref(Rule::Semicolon), Node::Ref(Rule::ConstWord), Node::Ref(Rule::RightBracket)]);
 static BODY_MODERN_NAMED_TYPE: Node = Node::Seq(&[Node::Opt(&Node::Alt(&[Node::Term("struct"), Node::Term("enum")])), Node::Ref(Rule::QualifiedName), Node::Opt(&Node::Ref(Rule::TypeConstArguments))]);
 static BODY_TYPE_CONST_ARGUMENTS: Node = Node::Seq(&[Node::Ref(Rule::Less), Node::Ref(Rule::ConstWord), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstWord)])), Node::Ref(Rule::Greater)]);
 static BODY_MODERN_STRUCT_DEFINITION: Node = Node::Seq(&[Node::Term("struct"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ConstParameters)), Node::Ref(Rule::LeftBrace), Node::Ref(Rule::ModernFields), Node::Ref(Rule::RightBrace)]);

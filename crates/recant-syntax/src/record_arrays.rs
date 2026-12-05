@@ -15,6 +15,18 @@ pub(crate) fn prepare_params(
     use crate::grammar::Rule;
     use crate::read::{Reader, kids};
     let reader = Reader::new(tokens);
+    let mut local_types = Vec::new();
+    crate::local_records::collect_types(tree, tokens, &mut local_types);
+    for text in local_types {
+        ensure(
+            layout,
+            &Name {
+                text,
+                span: reader.span(tree),
+            },
+            errors,
+        );
+    }
     for proc in kids(tree, Rule::Procedure) {
         if !kids(proc, Rule::ConstParameters).is_empty() {
             continue;
@@ -43,16 +55,26 @@ pub(crate) fn canonical(layout: &StructLayout, name: &str) -> Option<String> {
         recant_ast::span::Span::default(),
         &mut Vec::new(),
     )?;
-    Some(format!("[{record};{len}]"))
+    Some(format!("[{};{len}]", layout.record_key(record, false)))
 }
 
 pub(crate) fn ensure(layout: &mut StructLayout, name: &Name, errors: &mut Vec<Diagnostic>) {
+    crate::tuples::ensure(layout, name, errors);
     let Some((record, _)) = parts(&name.text) else {
         return;
     };
     let Some(len) = length(layout, &name.text, name.span, errors) else {
         return;
     };
+    ensure(
+        layout,
+        &Name {
+            text: record.into(),
+            span: name.span,
+        },
+        errors,
+    );
+    let record = layout.record_key(record, false).into_owned();
     let key = format!("[{record};{len}]");
     if layout.types.contains_key(&key) || layout.bad_types.contains(&key) {
         return;
@@ -66,7 +88,7 @@ pub(crate) fn ensure(layout: &mut StructLayout, name: &Name, errors: &mut Vec<Di
         layout.bad_types.insert(key);
         return;
     }
-    let Some(def) = layout.types.get(record).cloned() else {
+    let Some(def) = layout.types.get(&record).cloned() else {
         errors.push(Diagnostic::new(
             Code::UnknownStruct,
             name.span,

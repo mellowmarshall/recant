@@ -71,7 +71,11 @@ impl Reader<'_> {
             for y in &b {
                 if x.index.is_none() && y.index.is_none() && x.name.text == y.name.text {
                     return Err(Diagnostic::new(
-                        Code::SelfSwap,
+                        if crate::tuples::contains_index(left, self.toks) {
+                            Code::SelfUpdate
+                        } else {
+                            Code::SelfSwap
+                        },
                         span,
                         "swap operands overlap",
                     ));

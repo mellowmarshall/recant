@@ -1,0 +1,70 @@
+//! Reversible operations on bounded slices of fixed-size arrays.
+edition "2027"
+
+/// Reverse a[lo..hi), with lo <= hi <= len(a).
+#[budget(erased_bits <= 0)]
+fn reverse<const N: u32>(a: &mut [u32; N], lo: &u32, hi: &u32) {
+  assert lo <= hi && hi <= len(a)
+  for i in 0..((hi - lo) >> 1) {
+    a[lo + i] <=> a[hi - 1 - i]
+  }
+}
+
+/// Reverse every element of a.
+#[budget(erased_bits <= 0)]
+fn reverse_all<const N: u32>(a: &mut [u32; N]) {
+  local lo: u32 = 0 {
+    local hi: u32 = len(a) {
+      cant reverse(&mut a, &lo, &hi)
+    } delocal hi = len(a)
+  } delocal lo = 0
+}
+
+/// Rotate left by k elements; recant rotates right by k.
+#[budget(erased_bits <= 0)]
+fn rotate_left<const N: u32>(a: &mut [u32; N], k: &u32) {
+  assert k <= len(a)
+  local lo: u32 = 0 {
+    local hi: u32 = len(a) {
+      cant reverse(&mut a, &lo, &k)
+      cant reverse(&mut a, &k, &hi)
+      cant reverse(&mut a, &lo, &hi)
+    } delocal hi = len(a)
+  } delocal lo = 0
+}
+
+/// Exchange two disjoint ranges of count elements, with checked bounds.
+#[budget(erased_bits <= 0)]
+fn swap_ranges<const N: u32>(a: &mut [u32; N], lo1: &u32, lo2: &u32, count: &u32) {
+  assert count <= len(a) && lo1 <= len(a) - count && lo2 <= len(a) - count
+  assert lo1 + count <= lo2 || lo2 + count <= lo1
+  for i in 0..count {
+    a[lo1 + i] <=> a[lo2 + i]
+  }
+}
+
+/// Compute wrapping prefix sums in a[0..n); recant restores all elements.
+#[budget(erased_bits <= 0)]
+fn prefix_sum<const N: u32>(a: &mut [u32; N], n: &u32) {
+  assert n <= len(a)
+  for i in 1..n {
+    local t: u32 = 0 {
+      t ^= a[i - 1]
+      a[i] += t
+      t ^= a[i - 1]
+    } delocal t = 0
+  }
+}
+
+/// XOR src[lo..hi) into dst[lo..hi), preserving src.
+#[budget(erased_bits <= 0)]
+fn xor_range<const N: u32>(dst: &mut [u32; N], src: &[u32; N], lo: &u32, hi: &u32) {
+  assert lo <= hi && hi <= len(dst)
+  for i in lo..hi {
+    local t: u32 = 0 {
+      t ^= src[i]
+      dst[i] ^= t
+      t ^= src[i]
+    } delocal t = 0
+  }
+}

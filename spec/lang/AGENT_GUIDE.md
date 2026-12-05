@@ -211,6 +211,15 @@ Use qualified imports such as `import "std/bits.rc" as bits` and `cant bits::gra
 | [`std/fixed.rc`](examples/scoped/fixed.rc) | Raw `Q16` add/subtract, absolute/clamp/half accumulators, and `PidState::step<KP, KI, KD>` |
 | [`std/crypto.rc`](examples/scoped/crypto.rc) | Secret-safe RFC 8439 ChaCha quarter round, keyed Feistel rounds and 32-bit HalfSipHash round |
 | [`std/ring.rc`](examples/scoped/ring.rc) | `Ring<N>` write/peek XOR and wrapping advance; Adler-32 and XOR block checksums |
+| [`std/slice.rc`](examples/scoped/slice.rc) | `reverse<N>`, `reverse_all<N>`, `rotate_left<N>`, `swap_ranges<N>`, `prefix_sum<N>` and `xor_range<N>` on bounded regions of fixed arrays |
+
+Wave 6 supports whole-record and array-element swaps, including `p <=> q`, `p <=> points[i]` and `a[i] <=> a[j]`. Bounds are checked in both directions. `len(a)` and `len(self.buf)` return fixed array lengths. An `impl` can define associated constants such as `const CAPACITY = N`; use `Ring::<4>::CAPACITY`, an alias, or `Self::CAPACITY` inside the implementation.
+
+In Wave 7, `Self` names the owning struct or enum within an `impl`, including generic and concrete specializations. It works in shared, mutable and secret parameter types, arrays of records, local records and `let` records. Existing record-layout restrictions still apply. Use `Self::Variant` for enum patterns and tag values. Use `cant Self::method(...)` and `recant Self::method(...)`, with optional method const arguments `::<K>`. Type aliases support the same associated calls, including imported `lib::Alias::method`. Edition 2027 rejects `Self` outside an implementation; edition 2026 keeps the old variable spelling.
+
+Import `std/slice.rc` for six zero-erasure array operations. `reverse` takes half-open `lo` and `hi` bounds; `reverse_all` covers the whole array. `rotate_left` takes a count from zero through the length; `recant` rotates right. `swap_ranges` requires in-bounds, disjoint regions and checks bounds without overflow. `prefix_sum` accepts zero through the length and uses wrapping addition. `xor_range` keeps its source array. Bounds are shared public `u32` references. Invalid bounds or overlap stop with `SAssert`; empty and singleton regions are valid. Fixed arrays still require positive lengths.
+
+Run [self_and_slices.rc](ed2027/self_and_slices.rc) for the complete example, and [runtime_for_loops.rc](ed2027/runtime_for_loops.rc) for runtime and reversed iteration. The six standard modules are `bits`, `crypto`, `fixed`, `ring`, `vec` and `slice`.
 
 All core methods have zero-erasure budgets. Use disjoint accumulators and retain inputs needed by the inverse. `Q16::half_acc` uses signed floor division by two; `abs_acc` wraps for `INT_MIN`. PID gains are shift counts. `step` takes mutable `err`, accumulates the genuine new-minus-previous error derivative, then swaps `err` with `prev_err`. The returned `err` is the displaced previous sample and must be kept for `recant`.
 
@@ -220,7 +229,7 @@ Use positive ring lengths and a head below the length. `peek_acc` uses XOR. Adle
 
 `if c { ... } else { ... } fi d` checks `c` at entry and `d` at exit. Omit `else` for an empty arm. Omit `fi d` when neither arm changes a word read by `c`. In a `with` setup, the compiler can save a changed condition in a branch token and clear it during uncomputation. Otherwise, state the exit assertion explicitly.
 
-`for i in lo..hi` excludes `hi`; `lo..=hi` includes it. Bounds must be compile-time values, with `lo < hi` or `lo <= hi` respectively. The body cannot write `i`. A `from a { body } loop { repeat } until c` loop instead checks an entry condition and an exit condition; `loop { repeat }` is optional. Use counted loops when a static budget needs a known bound.
+`for i in lo..hi` excludes `hi`; `lo..=hi` includes it. Public unsigned 32-bit runtime expressions are supported. Empty or descending runtime ranges do no work; equal inclusive bounds run once. Constant bounds retain `lo < hi` or `lo <= hi`. The body cannot write `i` or storage read by either bound, including through calls. `(lo..hi).rev()` and `(lo..=hi).rev()` reverse iteration; `recant` reverses the chosen order. A `from a { body } loop { repeat } until c` loop instead checks an entry condition and an exit condition; `loop { repeat }` is optional. Use counted loops when a static budget needs a known bound.
 
 ```recant
 edition "2027"

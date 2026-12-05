@@ -27,6 +27,12 @@ fn stdlib_ed2027_docs_preserve_module_items_and_budgets() {
         ),
         ("ring", "Ring::advance", "Reversible ring storage", 7),
         (
+            "slice",
+            "prefix_sum",
+            "Reversible operations on bounded slices",
+            6,
+        ),
+        (
             "stdlib_showcase",
             "main",
             "Edition 2027 standard library",
@@ -95,9 +101,10 @@ fn stdlib_ed2027_sources_are_canonical() {
     let formatter = Path::new(env!("CARGO_BIN_EXE_recant")).with_file_name("recant-fmt");
     let mut command = Command::new(formatter);
     command.arg("--check");
-    for module in ["bits", "vec", "fixed", "crypto", "ring"] {
+    for module in ["bits", "vec", "fixed", "crypto", "ring", "slice"] {
         command.arg(examples_dir().join(format!("scoped/{module}.rc")));
     }
     command.arg(showcase());
+    command.arg(examples_dir().join("../ed2027/self_and_slices.rc"));
     native(&mut command);
 }

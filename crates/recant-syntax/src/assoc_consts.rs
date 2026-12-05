@@ -6,6 +6,26 @@ use crate::read_decl::header_kids;
 use recant_ast::diag::{Code, Diagnostic};
 use std::collections::HashSet;
 
+pub(crate) fn check_self_context(node: &Cst, tokens: &[Token]) -> Result<(), Diagnostic> {
+    if node.rule == ImplBlock {
+        return Ok(());
+    }
+    if node.rule == Identifier {
+        let name = Reader::new(tokens).name(node)?;
+        if name.text == "Self" || name.text.starts_with("Self::") {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                name.span,
+                "`Self` is only valid inside an `impl` block",
+            ));
+        }
+    }
+    for child in &node.kids {
+        check_self_context(child, tokens)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn self_references(node: &mut Cst, tokens: &mut Vec<Token>, owner: &str) {
     if node.rule == Identifier
         && let Ok(name) = Reader::new(tokens).name(node)
@@ -121,7 +141,10 @@ pub(crate) fn aliases(
     tokens: &mut Vec<Token>,
     aliases: &std::collections::HashMap<String, crate::type_alias::Alias>,
 ) {
-    if !matches!(node.rule, VariantTag | Place | ConstAtom) {
+    if !matches!(
+        node.rule,
+        VariantTag | Place | ConstAtom | CallStatement | UncallStatement
+    ) {
         return;
     }
     let Some(id) = node.kids.iter_mut().find(|n| n.rule == Identifier) else {

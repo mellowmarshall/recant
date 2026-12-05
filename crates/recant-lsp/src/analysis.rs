@@ -169,7 +169,9 @@ impl Analysis {
                 secret: symbol.secret,
             });
         }
-        if index >= 2 && tokens[index - 1].text == "::" {
+        if (index >= 2 && tokens[index - 1].text == "::")
+            || (token.text == "Self" && recant_syntax::edition::is_modern(tokens))
+        {
             return self.qualified(file, index, token.span.start);
         }
         let prev = index

@@ -51,7 +51,7 @@ fn main() {
 - Character literals such as `'a'` are byte values. `b"abc"` is a byte sequence: use `b"abc"[1]`, `len(b"abc")`, or `const MSG = b"abc"` and `len(MSG)`. Literal indices are compile-time constants. See [Lexical rules](#lexical-rules) for escapes and array updates.
 - Shifts accept variable expressions. `/` and `%` are unsigned division and remainder; `/$` and `%$` are signed. Signed quotients truncate toward zero. Invalid division stops with `SAssert`. See [Expressions](#expressions) for precedence and shift limits.
 - `if c { ... } else { ... } fi d` uses `c` on entry and `d` on exit. Omit `else` for an empty arm. Omit `fi d` when neither arm changes the words read by `c`. Inside a `with` setup, the compiler can instead retain the decision in a branch token and clear it during uncomputation; this adds scratch storage. Outside that supported setup, a changed condition needs an explicit exit assertion (`R-WF-026`).
-- `for i in lo..hi { ... }` excludes `hi` and requires `lo < hi`; `lo..=hi` includes `hi` and requires `lo <= hi`. Bounds are compile-time expressions, and the body cannot write `i`. Reverse the enclosing function to run the loop backward.
+- `for i in lo..hi { ... }` excludes `hi`; `lo..=hi` includes it. Bounds may be public unsigned 32-bit runtime expressions. Empty or descending runtime ranges do no work; equal inclusive bounds run once. The body cannot change the index or storage read by either bound, including through calls. Use `(lo..hi).rev()` or `(lo..=hi).rev()` for descending iteration. `recant` reverses the iteration order. Constant ranges retain the checks `lo < hi` or `lo <= hi`.
 - `local t: u32 = e { ... } delocal t = d` checks and clears a fresh scratch word. `with { let t: u32 = e; ... } do { ... }` computes the setup, runs the body, then undoes the setup. `do` is optional. `let` is valid only in the setup. The body may read setup values but cannot change anything the setup reads or writes. The setup cannot contain charge transitions, erasure or I/O horizons, including through calls.
 
 ### Tagged enums and reversible match
@@ -98,9 +98,17 @@ Types can declare word parameters: `struct Ring<const N: u32> { buf: [u32; N], h
 
 `impl<const N: u32> Ring<N> { ... }` defines methods for all valid specializations. A method can also have its own parameters, called as `r.repeat::<2>(&value)` or `Ring::<4>::repeat::<2>(&mut r, &value)`. Concrete disjoint implementations such as `impl Ring<2>` and `impl Ring<4>` can define the same method name for their respective types. Overlapping implementations cannot define duplicate methods. Define implementations in the type's own module. See [const-generic types](ed2027/const_generic_types.rc).
 
-### Edition 2027 standard library (#1226)
+### Self and associated items (Wave 7)
 
-Import a module with `import "std/bits.rc" as bits`, then call `cant bits::gray_encode(&mut word)`. `std/` resolves to `spec/lang/examples/scoped/`; `RECANT_STDLIB` can select another library directory. Qualified imports keep type and function names separate. These are reusable declaration modules; [the complete showcase](ed2027/stdlib_showcase.rc) imports all five and has checked forward and inverse vectors.
+Inside an `impl`, `Self` is the owning struct or enum, including the bound specialization of a const-generic type. Use it in parameter types (`other: &Self`, `other: &mut Self`, `items: &[Self; K]`), secret parameters, and supported local or `let` record declarations. Existing record layout and borrow rules still apply. `Self::Variant` works in match patterns and tag comparisons; `Self::CONST` names an associated constant. Associated constants may use impl const parameters.
+
+Call `cant Self::method(...)` or `recant Self::method(...)`, with optional method arguments such as `::<2>`. Type aliases select the original implementation: `cant PointAlias::swap_axes(&mut p)`, `recant Ring4::reset(&mut r)` and imported `lib::Alias::method` calls use the same rules. An alias does not define a new type or implementation. Outside an `impl`, edition 2027 rejects `Self` with a context diagnostic. Edition 2026 still accepts `Self` as a variable name.
+
+Wave 6 also supports whole-record and array-element swaps (`p <=> q`, `a[i] <=> a[j]`), array lengths (`len(a)` and `len(self.buf)`), and associated constants in expressions and constant arguments. Bounds are checked, secret addresses are rejected, and overlapping exclusive operands are rejected except an identical array-element swap, which is a no-op. See [swaps, lengths and constants](ed2027/swaps_len_assoc_consts.rc) and [runtime and reversed loops](ed2027/runtime_for_loops.rc).
+
+### Edition 2027 standard library
+
+Import a module with `import "std/bits.rc" as bits`, then call `cant bits::gray_encode(&mut word)`. `std/` resolves to `spec/lang/examples/scoped/`; `RECANT_STDLIB` can select another library directory. Qualified imports keep type and function names separate. These are reusable declaration modules; [the standard library showcase](ed2027/stdlib_showcase.rc) imports the first five and has checked forward and inverse vectors. [Self and slices](ed2027/self_and_slices.rc) adds the sixth module.
 
 | Import | Types and operations |
 |---|---|
@@ -109,6 +117,9 @@ Import a module with `import "std/bits.rc" as bits`, then call `cant bits::gray_
 | [`std/fixed.rc`](examples/scoped/fixed.rc) | `Q16`: `add`, `sub`, `abs_acc`, `clamp_acc`, `half_acc`; `PidState::step<KP, KI, KD>` |
 | [`std/crypto.rc`](examples/scoped/crypto.rc) | Secret `ChaChaQuad::quarter_round` (RFC 8439), `FeistelBlock::round` and `rounds<R>`, `SipState::sip_round` (32-bit HalfSipHash) |
 | [`std/ring.rc`](examples/scoped/ring.rc) | `Ring<N>`: `write_xor`, `peek_acc`, `advance`; `Adler32` and `XorChecksum`: single-input and `feed_block<N>` methods |
+| [`std/slice.rc`](examples/scoped/slice.rc) | `reverse<N>`, `reverse_all<N>`, `rotate_left<N>`, `swap_ranges<N>`, `prefix_sum<N>` and `xor_range<N>` on bounded regions of fixed arrays |
+
+`slice` bounds are public `u32` references. Ranges are half-open. Empty and singleton ranges are valid; array lengths remain positive. `swap_ranges` checks bounds without overflow and requires disjoint ranges. `rotate_left` accepts zero and the full length; its inverse rotates right. `prefix_sum` uses wrapping addition and its inverse restores each original element. Invalid bounds or overlap stop with `SAssert`.
 
 Core operations declare `#[budget(erased_bits <= 0)]`. Accumulators keep their source inputs. Addition wraps modulo 2^32; parity and checksum accumulation use XOR. `scale_acc<K>` adds a scaled vector to a disjoint vector. `Q16` stores raw signed Q16.16 bits; `half_acc` rounds toward negative infinity, and `abs_acc` preserves the modular `INT_MIN` bit pattern. Clamp bounds must be ordered signed values.
 
@@ -411,6 +422,12 @@ The edition 2027 showcases are listed first; the later table is relative to `exa
 | [ed2027/const_generics.rc](ed2027/const_generics.rc) | Explicit and inferred const parameters across modules. |
 | [ed2027/const_exprs.rc](ed2027/const_exprs.rc) | Expressions in lengths, ranges, const arguments and budgets. |
 | [ed2027/impl_methods.rc](ed2027/impl_methods.rc) | Receivers, associated functions, nested calls, const methods and contracts. |
+| [ed2027/local_records_and_indexed_methods.rc](ed2027/local_records_and_indexed_methods.rc) | Scoped records and indexed receivers. |
+| [ed2027/const_generic_types.rc](ed2027/const_generic_types.rc) | Generic structs, enums and implementations. |
+| [ed2027/stdlib_showcase.rc](ed2027/stdlib_showcase.rc) | Bits, vectors, fixed-point, crypto and ring modules. |
+| [ed2027/swaps_len_assoc_consts.rc](ed2027/swaps_len_assoc_consts.rc) | Composite swaps, array lengths and associated constants. |
+| [ed2027/runtime_for_loops.rc](ed2027/runtime_for_loops.rc) | Runtime bounds and reversed iteration. |
+| [ed2027/self_and_slices.rc](ed2027/self_and_slices.rc) | Self types, variants and calls, type-alias calls and all six slice operations. |
 | [io/stream.rc](io/stream.rc), [arithmetic/words.rc](arithmetic/words.rc) | I/O boundaries and variable arithmetic. |
 
 Run a showcase with `recant check FILE` and `recant test FILE --engine both`; add `--prove` for contracts. See [AGENT_GUIDE.md](AGENT_GUIDE.md#toolchain-workflow) for formatting, documentation, host bindings and the language server.

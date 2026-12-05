@@ -1,0 +1,175 @@
+//! Reversible prefix queries, binary lifting and a four-word sorting network.
+edition "2027"
+
+/// XOR true into out exactly when a[0..n) is non-decreasing, including empty input.
+#[budget(erased_bits <= 0)]
+fn is_sorted_acc<const N: u32>(a: &[u32; N], n: &u32, out: &mut bool) {
+  assert n <= len(a)
+  with {
+    let descents: u32 = 0
+    for i in 1..n {
+      with {
+        let left: u32 = 0;
+        left ^= a[i - 1]
+        let right: u32 = 0;
+        right ^= a[i]
+      } do {
+        if left > right {
+          descents += 1
+        }
+      }
+    }
+  } do {
+    out ^= descents == 0
+  }
+}
+
+/// Add the number of occurrences of target in a[0..n), modulo 2^32.
+#[budget(erased_bits <= 0)]
+fn count_eq_acc<const N: u32>(a: &[u32; N], n: &u32, target: &u32, count: &mut u32) {
+  assert n <= len(a)
+  for i in 0..n {
+    with {
+      let value: u32 = 0;
+      value ^= a[i]
+    } do {
+      if value == target {
+        count += 1
+      }
+    }
+  }
+}
+
+/// Record previous extreme indices while scanning a nonempty prefix.
+#[budget(erased_bits <= 0)]
+fn extrema_scan<const N: u32>(a: &[u32; N], n: &u32, low: &mut u32, high: &mut u32, lows: &mut [u32; N], highs: &mut [u32; N]) {
+  for i in 1..n {
+    lows[i] ^= low
+    highs[i] ^= high
+    with {
+      let previous_low: u32 = 0;
+      previous_low ^= lows[i]
+      let previous_high: u32 = 0;
+      previous_high ^= highs[i]
+      let minimum: u32 = 0;
+      minimum ^= a[previous_low]
+      let maximum: u32 = 0;
+      maximum ^= a[previous_high]
+      let value: u32 = 0;
+      value ^= a[i]
+    } do {
+      if value < minimum {
+        low ^= previous_low ^ i
+      }
+      if value > maximum {
+        high ^= previous_high ^ i
+      }
+    }
+  }
+}
+
+/// XOR the first argmin and first argmax into caller outputs; n must be positive.
+/// Retain previous indices in scoped history and uncompute the complete scan.
+#[budget(erased_bits <= 0)]
+fn min_max_index_acc<const N: u32>(a: &[u32; N], n: &u32, min_idx: &mut u32, max_idx: &mut u32) {
+  assert n > 0 && n <= len(a)
+  with {
+    let low: u32 = 0
+    let high: u32 = 0
+    let lows: [u32; N]
+    let highs: [u32; N]
+    cant extrema_scan(a, n, &mut low, &mut high, &mut lows, &mut highs)
+  } do {
+    min_idx ^= low
+    max_idx ^= high
+  }
+}
+
+/// Record ten binary-lifting decisions for a sorted prefix of at most 1024 words.
+/// pos counts skipped words, capped at 1023; taken holds the reversible decisions.
+#[budget(erased_bits <= 0)]
+fn binary_lift<const N: u32>(a: &[u32; N], n: &u32, target: &u32, pos: &mut u32, taken: &mut u32) {
+  for bit in (0..10).rev() {
+    if pos + (1 << bit) <= n {
+      with {
+        let value: u32 = 0;
+        value ^= a[pos + (1 << bit) - 1]
+      } do {
+        if value < target {
+          taken ^= 1 << bit
+        }
+      }
+    }
+    if (taken & (1 << bit)) != 0 {
+      pos += 1 << bit
+    }
+  }
+}
+
+/// Search a sorted non-decreasing prefix with ten binary-lifting steps.
+/// XOR true and the first matching index on success; leave both outputs on a miss.
+/// n is at most 1024; empty prefixes are valid. Sortedness is a caller precondition.
+#[budget(erased_bits <= 0)]
+fn binary_search_acc<const N: u32>(a: &[u32; N], n: &u32, target: &u32, found: &mut bool, index: &mut u32) {
+  assert n <= len(a) && n <= 1024
+  with {
+    let pos: u32 = 0
+    let taken: u32 = 0
+    cant binary_lift(a, n, target, &mut pos, &mut taken)
+  } do {
+    if pos < n {
+      with {
+        let value: u32 = 0;
+        value ^= a[pos]
+      } do {
+        if value == target {
+          found ^= 1;
+          index ^= pos
+        }
+      }
+    }
+  }
+}
+
+/// Sort two unsigned words and record the decision; swapped must start false.
+#[budget(erased_bits <= 0)]
+fn cswap_u32(a: &mut u32, b: &mut u32, swapped: &mut bool) {
+  assert !swapped
+  swapped ^= a > b
+  if swapped {
+    a <=> b
+  }
+}
+
+/// Sort a pair and store its comparison in a caller-selected clear history bit.
+#[budget(erased_bits <= 0)]
+fn compare_bit<const BIT: u32, const I: u32, const J: u32>(words: &mut [u32; 4], hist: &mut u32) {
+  local a: u32 = 0 {
+    local b: u32 = 0 {
+      a <=> words[I]
+      b <=> words[J]
+      if a > b {
+        hist ^= 1 << BIT
+      }
+      if (hist & (1 << BIT)) != 0 {
+        a <=> b
+      }
+      b <=> words[J]
+      a <=> words[I]
+    } delocal b = 0
+  } delocal a = 0
+}
+
+/// Sort four unsigned words; the low six history bits must start clear.
+/// Bits 0 through 5 record successive comparators; upper bits are preserved.
+/// recant restores the original order and clears all six comparison bits.
+#[budget(erased_bits <= 0)]
+fn bitonic_sort4(a: &mut [u32; 4], hist: &mut u32) {
+  assert (hist & 63) == 0
+  cant compare_bit::<0, 0, 1>(&mut a, &mut hist)
+  cant compare_bit::<1, 3, 2>(&mut a, &mut hist)
+  cant compare_bit::<2, 0, 2>(&mut a, &mut hist)
+  cant compare_bit::<3, 1, 3>(&mut a, &mut hist)
+  cant compare_bit::<4, 0, 1>(&mut a, &mut hist)
+  cant compare_bit::<5, 2, 3>(&mut a, &mut hist)
+}

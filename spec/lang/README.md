@@ -122,6 +122,17 @@ Import a module with `import "std/bits.rc" as bits`, then call `cant bits::gray_
 | [`std/crypto.rc`](examples/scoped/crypto.rc) | Secret `ChaChaQuad::quarter_round` (RFC 8439), `FeistelBlock::round` and `rounds<R>`, `SipState::sip_round` (32-bit HalfSipHash) |
 | [`std/ring.rc`](examples/scoped/ring.rc) | `Ring<N>`: `write_xor`, `peek_acc`, `advance`; `Adler32` and `XorChecksum`: single-input and `feed_block<N>` methods |
 | [`std/slice.rc`](examples/scoped/slice.rc) | `reverse<N>`, `reverse_all<N>`, `rotate_left<N>`, `swap_ranges<N>`, `prefix_sum<N>` and `xor_range<N>` on bounded regions of fixed arrays |
+| [`std/dsp.rc`](examples/scoped/dsp.rc) | Integer Haar and CDF 5/3 wavelets, signed FIR accumulation and eight Paeth rotation angles |
+| [`std/hash.rc`](examples/scoped/hash.rc) | RFC 8439 ChaCha20 blocks, IEEE CRC-32 byte/block updates and PRESENT nibble substitution |
+| [`std/search.rc`](examples/scoped/search.rc) | Sortedness, count, first extrema, binary search and reversible four-word sorting |
+
+[Wave 9 showcase](ed2027/stdlib_v2_showcase.rc) combines the three new modules. Each is an edition 2027 library without a main procedure. Every procedure has a zero-erasure budget. The CLI suite checks published hash vectors, numerical outputs and exact inverse recovery on R-MIR, PISA-T, generated C99 with UBSan and safe Rust bindings.
+
+The wavelets keep coefficients interleaved. Haar accepts even prefixes, including zero. CDF 5/3 requires at least four samples and uses whole-sample symmetric extension. Signed sums wrap at 32 bits. FIR preserves both input arrays. Rotation steps 0 through 7 select 0, 15, 30, 45, 60, 75, 90 and -45 degrees. Coordinates are integers; shear coefficients are Q16.16. Keep products within signed 32-bit range for geometric accuracy. Inverse recovery is exact even when values wrap.
+
+ChaCha20 XORs sixteen little-endian block words into the output and clears local state. This API declares the key public. CRC uses reflected polynomial 0xEDB88320; start at 0xFFFFFFFF and apply a final XOR with 0xFFFFFFFF. Input words must be bytes. PRESENT accepts nibbles below 16 and clears saved input with its inverse table.
+
+Binary search requires a sorted non-decreasing prefix of at most 1024 words. Ten binary-lifting decisions locate the first match; a miss leaves both outputs unchanged. Extrema require a nonempty prefix and retain first indices on ties. The pair comparator requires a false history flag. The four-word sort requires six clear low history bits and preserves upper bits. Keep its history for inverse recovery of the original order. Invalid bounds, bytes, nibbles, rotation steps or initial history stop with SAssert.
 
 `slice` bounds are public `u32` references. Ranges are half-open. Empty and singleton ranges are valid; array lengths remain positive. `swap_ranges` checks bounds without overflow and requires disjoint ranges. `rotate_left` accepts zero and the full length; its inverse rotates right. `prefix_sum` uses wrapping addition and its inverse restores each original element. Invalid bounds or overlap stop with `SAssert`.
 
@@ -432,6 +443,7 @@ The edition 2027 showcases are listed first; the later table is relative to `exa
 | [ed2027/const_arrays.rc](ed2027/const_arrays.rc) | Typed constant tables, reversible runtime lookup and bulk array updates. |
 | [ed2027/const_generic_types.rc](ed2027/const_generic_types.rc) | Generic structs, enums and implementations. |
 | [ed2027/stdlib_showcase.rc](ed2027/stdlib_showcase.rc) | Bits, vectors, fixed-point, crypto and ring modules. |
+| [ed2027/stdlib_v2_showcase.rc](ed2027/stdlib_v2_showcase.rc) | Wave 9 wavelets, hashing and reversible search. |
 | [ed2027/swaps_len_assoc_consts.rc](ed2027/swaps_len_assoc_consts.rc) | Composite swaps, array lengths and associated constants. |
 | [ed2027/runtime_for_loops.rc](ed2027/runtime_for_loops.rc) | Runtime bounds and reversed iteration. |
 | [ed2027/self_and_slices.rc](ed2027/self_and_slices.rc) | Self types, variants and calls, type-alias calls and all six slice operations. |

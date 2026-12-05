@@ -1,0 +1,156 @@
+//! Reversible ChaCha20 blocks, IEEE CRC-32 updates and PRESENT substitution.
+edition "2027"
+
+/// RFC 8439 little-endian words for "expand 32-byte k".
+const CHACHA_SIGMA: [u32; 4] = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574]
+/// ISO/IEC 29192-2 PRESENT nibble permutation.
+const PRESENT_SBOX: [u8; 16] = [12, 5, 6, 11, 9, 0, 10, 13, 3, 14, 15, 8, 4, 7, 1, 2]
+/// Inverse PRESENT nibble permutation, used to clear retained input.
+const PRESENT_SBOX_INV: [u8; 16] = [5, 14, 15, 8, 12, 1, 2, 13, 11, 4, 6, 3, 0, 7, 9, 10]
+
+/// RFC 8439 quarter round on four disjoint public words.
+#[budget(erased_bits <= 0)]
+fn chacha_quarter<const A: u32, const B: u32, const C: u32, const D: u32>(work: &mut [u32; 16]) {
+  local a: u32 = 0 {
+    local b: u32 = 0 {
+      local c: u32 = 0 {
+        local d: u32 = 0 {
+          a <=> work[A]
+          b <=> work[B]
+          c <=> work[C]
+          d <=> work[D]
+          a += b
+          d ^= a
+          d rotl= 16
+          c += d
+          b ^= c
+          b rotl= 12
+          a += b
+          d ^= a
+          d rotl= 8
+          c += d
+          b ^= c
+          b rotl= 7
+          d <=> work[D]
+          c <=> work[C]
+          b <=> work[B]
+          a <=> work[A]
+        } delocal d = 0
+      } delocal c = 0
+    } delocal b = 0
+  } delocal a = 0
+}
+
+/// Initialize a ChaCha state by XOR, preserving the key, counter and nonce.
+#[budget(erased_bits <= 0)]
+fn chacha_init(key: &[u32; 8], counter: &u32, nonce: &[u32; 3], work: &mut [u32; 16]) {
+  for i in 0..4 {
+    work[i] ^= CHACHA_SIGMA[i]
+  }
+  for i in 0..8 {
+    with {
+      let word: u32 = 0;
+      word ^= key[i]
+    } do {
+      work[i + 4] ^= word
+    }
+  }
+  work[12] ^= counter
+  for i in 0..3 {
+    with {
+      let word: u32 = 0;
+      word ^= nonce[i]
+    } do {
+      work[i + 13] ^= word
+    }
+  }
+}
+
+/// Apply ten column/diagonal double rounds to an initialized ChaCha state.
+#[budget(erased_bits <= 0)]
+fn chacha_rounds(work: &mut [u32; 16]) {
+  for round in 0..10 {
+    cant chacha_quarter::<0, 4, 8, 12>(&mut work)
+    cant chacha_quarter::<1, 5, 9, 13>(&mut work)
+    cant chacha_quarter::<2, 6, 10, 14>(&mut work)
+    cant chacha_quarter::<3, 7, 11, 15>(&mut work)
+    cant chacha_quarter::<0, 5, 10, 15>(&mut work)
+    cant chacha_quarter::<1, 6, 11, 12>(&mut work)
+    cant chacha_quarter::<2, 7, 8, 13>(&mut work)
+    cant chacha_quarter::<3, 4, 9, 14>(&mut work)
+  }
+}
+
+/// XOR the RFC 8439 twenty-round block into out and clear the work state.
+/// Words are little-endian; this public-data API does not mark the key secret.
+#[budget(erased_bits <= 0)]
+fn chacha20_block(key: &[u32; 8], counter: &u32, nonce: &[u32; 3], out: &mut [u32; 16]) {
+  local work: [u32; 16] {
+    cant chacha_init(key, counter, nonce, &mut work)
+    cant chacha_rounds(&mut work)
+    with {
+      let init: [u32; 16]
+      cant chacha_init(key, counter, nonce, &mut init)
+    } do {
+      for i in 0..16 {
+        with {
+          let word: u32 = 0;
+          word ^= work[i]
+          let initial: u32 = 0;
+          initial ^= init[i]
+        } do {
+          out[i] ^= word + initial
+        }
+      }
+    }
+    recant chacha_rounds(&mut work)
+    recant chacha_init(key, counter, nonce, &mut work)
+  } delocal work
+}
+
+/// Feed one byte through reflected IEEE CRC-32 polynomial 0xEDB88320.
+/// Use initial CRC 0xFFFFFFFF and final XOR 0xFFFFFFFF for the standard digest.
+#[budget(erased_bits <= 0)]
+fn crc32_byte(crc: &mut u32, byte: &u32) {
+  assert byte < 256
+  crc ^= byte
+  for bit in 0..8 {
+    crc rotr= 1
+    if (crc & 0x80000000) != 0 {
+      crc ^= 0x6DB88320
+    } fi (crc & 0x80000000) != 0
+  }
+}
+
+/// Feed data[0..n) as bytes, preserving the input; recant restores the CRC.
+#[budget(erased_bits <= 0)]
+fn crc32_block<const N: u32>(crc: &mut u32, data: &[u32; N], n: &u32) {
+  assert n <= len(data)
+  for i in 0..n {
+    with {
+      let byte: u32 = 0;
+      byte ^= data[i]
+    } do {
+      cant crc32_byte(&mut crc, &byte)
+    }
+  }
+}
+
+/// Apply PRESENT substitution to buf[0..n); every input must be a nibble.
+#[budget(erased_bits <= 0)]
+fn present_sbox_apply<const N: u32>(buf: &mut [u8; N], n: &u32) {
+  assert n <= len(buf)
+  for i in 0..n {
+    local previous: u8 = 0 {
+      previous <=> buf[i]
+      assert previous < 16
+      buf[i] ^= PRESENT_SBOX[previous]
+      with {
+        let value: u8 = 0;
+        value ^= buf[i]
+      } do {
+        previous ^= PRESENT_SBOX_INV[value]
+      }
+    } delocal previous = 0
+  }
+}

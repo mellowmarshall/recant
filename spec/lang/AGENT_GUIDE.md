@@ -226,6 +226,13 @@ Use qualified imports such as `import "std/bits.rc" as bits` and `cant bits::gra
 | [`std/crypto.rc`](examples/scoped/crypto.rc) | Secret-safe RFC 8439 ChaCha quarter round, keyed Feistel rounds and 32-bit HalfSipHash round |
 | [`std/ring.rc`](examples/scoped/ring.rc) | `Ring<N>` write/peek XOR and wrapping advance; Adler-32 and XOR block checksums |
 | [`std/slice.rc`](examples/scoped/slice.rc) | `reverse<N>`, `reverse_all<N>`, `rotate_left<N>`, `swap_ranges<N>`, `prefix_sum<N>` and `xor_range<N>` on bounded regions of fixed arrays |
+| [`std/dsp.rc`](examples/scoped/dsp.rc) | Integer Haar and CDF 5/3 wavelets, signed FIR accumulation and eight Paeth rotation angles |
+| [`std/hash.rc`](examples/scoped/hash.rc) | RFC 8439 ChaCha20 blocks, IEEE CRC-32 byte/block updates and PRESENT nibble substitution |
+| [`std/search.rc`](examples/scoped/search.rc) | Sortedness, count, first extrema, binary search and reversible four-word sorting |
+
+Run [Wave 9 showcase](ed2027/stdlib_v2_showcase.rc) for the three new libraries. Wavelet coefficients stay interleaved; CDF 5/3 uses whole-sample symmetric extension. Rotation steps 0 through 7 mean 0, 15, 30, 45, 60, 75, 90 and -45 degrees. Coordinates are integers with Q16.16 shear coefficients; keep products in signed 32-bit range for geometric accuracy. Every operation has zero erasure and exact inverse recovery.
+
+ChaCha20 XORs sixteen little-endian block words into the output; the API declares its key public. CRC needs initial and final XOR values of 0xFFFFFFFF and byte-valued input words. PRESENT needs nibbles below 16. Binary search needs a sorted prefix of at most 1024 words, returns the first match and leaves outputs unchanged on a miss. Extrema need a nonempty prefix and return first indices on ties. Pair sorting needs a false history flag; four-word sorting needs clear low six history bits. Keep the returned history for recant. The CLI suite checks both interpreters and compiled C99/UBSan and safe Rust bindings.
 
 Wave 6 supports whole-record and array-element swaps, including `p <=> q`, `p <=> points[i]` and `a[i] <=> a[j]`. Bounds are checked in both directions. `len(a)` and `len(self.buf)` return fixed array lengths. An `impl` can define associated constants such as `const CAPACITY = N`; use `Ring::<4>::CAPACITY`, an alias, or `Self::CAPACITY` inside the implementation.
 
@@ -233,7 +240,7 @@ In Wave 7, `Self` names the owning struct or enum within an `impl`, including ge
 
 Import `std/slice.rc` for six zero-erasure array operations. `reverse` takes half-open `lo` and `hi` bounds; `reverse_all` covers the whole array. `rotate_left` takes a count from zero through the length; `recant` rotates right. `swap_ranges` requires in-bounds, disjoint regions and checks bounds without overflow. `prefix_sum` accepts zero through the length and uses wrapping addition. `xor_range` keeps its source array. Bounds are shared public `u32` references. Invalid bounds or overlap stop with `SAssert`; empty and singleton regions are valid. Fixed arrays still require positive lengths.
 
-Run [self_and_slices.rc](ed2027/self_and_slices.rc) for the complete example, and [runtime_for_loops.rc](ed2027/runtime_for_loops.rc) for runtime and reversed iteration. The six standard modules are `bits`, `crypto`, `fixed`, `ring`, `vec` and `slice`.
+Run [self_and_slices.rc](ed2027/self_and_slices.rc) for the complete example, and [runtime_for_loops.rc](ed2027/runtime_for_loops.rc) for runtime and reversed iteration. The nine standard modules are `bits`, `crypto`, `fixed`, `ring`, `vec`, `slice`, `dsp`, `hash` and `search`.
 
 All core methods have zero-erasure budgets. Use disjoint accumulators and retain inputs needed by the inverse. `Q16::half_acc` uses signed floor division by two; `abs_acc` wraps for `INT_MIN`. PID gains are shift counts. `step` takes mutable `err`, accumulates the genuine new-minus-previous error derivative, then swaps `err` with `prev_err`. The returned `err` is the displaced previous sample and must be kept for `recant`.
 

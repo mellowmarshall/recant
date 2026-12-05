@@ -418,6 +418,7 @@ The edition 2027 showcases are listed first; the later table is relative to `exa
 | [ed2027/range_totals.rc](ed2027/range_totals.rc) | Exclusive and inclusive ranges. |
 | [ed2027/qualified_aliases.rc](ed2027/qualified_aliases.rc) | Aliases and qualified imports with private module namespaces. |
 | [ed2027/secret_aliases.rc](ed2027/secret_aliases.rc) | Secrecy through aliases, arrays and enum payloads. |
+| [ed2027/pattern_matching.rc](ed2027/pattern_matching.rc) | Reversible if let, OR-patterns, partial payloads and indexed enum subjects. |
 | [ed2027/record_arrays.rc](ed2027/record_arrays.rc) | SoA structs/enums, nested records, wide leaves and whole-element exchanges. |
 | [ed2027/const_generics.rc](ed2027/const_generics.rc) | Explicit and inferred const parameters across modules. |
 | [ed2027/const_exprs.rc](ed2027/const_exprs.rc) | Expressions in lengths, ranges, const arguments and budgets. |

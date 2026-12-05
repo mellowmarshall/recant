@@ -1,10 +1,8 @@
 use crate::engine::Cst;
-use crate::enums::{Field, VariantFields};
 use crate::grammar::Rule;
-use crate::params::{Arg, RawStmt, VarKind};
+use crate::params::{RawStmt, VarKind};
 use crate::read::{Reader, kids};
-use crate::resolve_path::PathTarget;
-use crate::scoped::{self, Locals};
+use crate::scoped;
 use recant_ast::ast::{BinOp, Expr, ExprKind, Name, Stmt, StmtKind};
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
@@ -12,11 +10,14 @@ use std::collections::HashSet;
 
 impl Reader<'_> {
     pub(crate) fn match_stmt(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
+        if let Some(el) = kids(n, Rule::ArrayElement).first() {
+            return self.indexed_match(n, el);
+        }
         let [place] = kids(n, Rule::Place)[..] else {
             return Err(self.odd(n));
         };
         let span = self.span(n);
-        let mut path = self.place(place)?;
+        let path = self.place(place)?;
         let subject = self.locals.borrow_mut().arg_place(path.clone());
         let ty = match subject.kind {
             VarKind::GlobalStruct(ty) | VarKind::StructParam(ty) => ty,
@@ -43,11 +44,29 @@ impl Reader<'_> {
             (variants, tag)
         };
 
+        self.match_place(n, path, ty, variants, tag)
+    }
+
+    pub(crate) fn match_place(
+        &self,
+        n: &Cst,
+        mut path: Vec<Name>,
+        ty: String,
+        variants: Vec<crate::enums::Variant>,
+        tag: Name,
+    ) -> Result<Vec<RawStmt>, Diagnostic> {
+        let span = self.span(n);
+        let if_let = n.rule == Rule::ModernIfLet;
         let mut covered = HashSet::new();
         let mut arms = Vec::new();
         let mut otherwise = None;
-        for arm in kids(n, Rule::MatchArm) {
-            let ([pat], [body]) = (
+        let arm_nodes = if if_let {
+            vec![n]
+        } else {
+            kids(n, Rule::MatchArm)
+        };
+        for arm in arm_nodes {
+            let ([pat], [body, ..]) = (
                 &kids(arm, Rule::MatchPattern)[..],
                 &kids(arm, Rule::Statements)[..],
             ) else {
@@ -60,29 +79,54 @@ impl Reader<'_> {
                 ));
             }
             let pat_span = self.span(pat);
-            let Some(discriminant) = kids(pat, Rule::VariantTag).first().copied() else {
-                let [wildcard] = kids(pat, Rule::Identifier)[..] else {
-                    return Err(self.odd(pat));
-                };
-                if self.name(wildcard)?.text != "_" {
-                    return Err(pattern(pat_span, "expected an enum variant or _"));
-                }
-                otherwise = Some(self.stmts(body)?);
-                continue;
+            let alternatives = kids(pat, Rule::ModernPatternAlternative);
+            let alternatives = if alternatives.is_empty() {
+                vec![*pat]
+            } else {
+                alternatives
             };
-            let (arm_ty, variant) = self.variant_tag(discriminant)?;
-            let tag = variants
-                .iter()
-                .position(|v| v.name == variant.text)
-                .filter(|_| arm_ty.text == ty)
-                .ok_or_else(|| crate::enums::unknown_variant(&arm_ty, &variant))?;
-            if !covered.insert(tag) {
-                return Err(pattern(
-                    pat_span,
-                    format!("variant {} is matched twice", variant.text),
-                ));
+            let mut tags = Vec::new();
+            let mut bindings = Vec::new();
+            for alternative in &alternatives {
+                let Some(discriminant) = kids(alternative, Rule::VariantTag).first().copied()
+                else {
+                    let [wildcard] = kids(alternative, Rule::Identifier)[..] else {
+                        return Err(self.odd(alternative));
+                    };
+                    if self.name(wildcard)?.text != "_" || if_let || alternatives.len() > 1 {
+                        return Err(pattern(
+                            pat_span,
+                            "expected a variant; wildcard cannot be used in if let or an OR-pattern",
+                        ));
+                    }
+                    otherwise = Some(self.stmts(body)?);
+                    continue;
+                };
+                let (arm_ty, variant) = self.variant_tag(discriminant)?;
+                let tag = variants
+                    .iter()
+                    .position(|v| v.name == variant.text)
+                    .filter(|_| arm_ty.text == ty)
+                    .ok_or_else(|| crate::enums::unknown_variant(&arm_ty, &variant))?;
+                if !covered.insert(tag) {
+                    return Err(pattern(
+                        pat_span,
+                        format!("variant {} is matched twice", variant.text),
+                    ));
+                }
+                let bound = self.pattern_bindings(alternative, &variants[tag].fields)?;
+                if alternatives.len() > 1 && !bound.is_empty() {
+                    return Err(pattern(
+                        pat_span,
+                        "OR-patterns cannot bind payload variables",
+                    ));
+                }
+                bindings.extend(bound);
+                tags.push(tag as u32);
             }
-            let bindings = self.pattern_bindings(pat, &variants[tag].fields)?;
+            if tags.is_empty() {
+                continue;
+            }
             let (before, before_pairs) = {
                 let locals = self.locals.borrow();
                 (locals.arm_bindings.len(), locals.arm_word_pairs.len())
@@ -93,7 +137,12 @@ impl Reader<'_> {
                         text: format!("p{}", field.offset),
                         span: binding.span,
                     });
-                    let bound = bind(&mut self.locals.borrow_mut(), binding, field, &path);
+                    let bound = crate::match_patterns::bind(
+                        &mut self.locals.borrow_mut(),
+                        binding,
+                        field,
+                        &path,
+                    );
                     path.pop();
                     bound?;
                 }
@@ -104,9 +153,15 @@ impl Reader<'_> {
                 locals.arm_bindings.truncate(before);
                 locals.arm_word_pairs.truncate(before_pairs);
             }
-            arms.push((tag as u32, arm_body?, pat_span));
+            arms.push((tags, arm_body?, pat_span));
         }
 
+        if if_let {
+            otherwise = Some(match kids(n, Rule::Statements).get(1) {
+                Some(body) => self.stmts(body)?,
+                None => vec![skip(span)],
+            });
+        }
         let wildcard = otherwise.is_some();
         if !wildcard && covered.len() != variants.len() {
             let missing = variants
@@ -131,137 +186,33 @@ impl Reader<'_> {
             );
             out = vec![branch(c, out, vec![skip(span)], span)];
         } else {
-            for (discriminant, body, pat_span) in arms.into_iter().rev() {
+            for (discriminants, body, pat_span) in arms.into_iter().rev() {
                 out = vec![branch(
-                    compare(BinOp::Eq, &tag, discriminant),
+                    discriminants
+                        .into_iter()
+                        .map(|v| compare(BinOp::Eq, &tag, v))
+                        .reduce(|a, b| crate::wide64::bin(BinOp::Or, a, b, pat_span))
+                        .expect("variant"),
                     body,
                     out,
                     pat_span,
                 )];
             }
         }
-        if !wildcard {
+        if !wildcard || if_let {
             let in_range = compare(BinOp::Lt, &tag, variants.len() as u32);
             out.insert(0, scoped::assert(in_range.clone(), span));
             out.push(scoped::assert(in_range, span));
         }
-        Ok(out)
-    }
-
-    fn pattern_bindings(
-        &self,
-        n: &Cst,
-        fields: &VariantFields,
-    ) -> Result<Vec<(Name, Field)>, Diagnostic> {
-        let mismatch = || {
-            pattern(
-                self.span(n),
-                "pattern must bind exactly the declared variant fields",
-            )
-        };
-        let tuple = kids(n, Rule::TuplePattern);
-        let record = kids(n, Rule::RecordPattern);
-        match (fields, tuple.as_slice(), record.as_slice()) {
-            (VariantFields::Unit, [], []) => Ok(Vec::new()),
-            (VariantFields::Tuple(fields), [tuple], []) => {
-                let names = kids(tuple, Rule::Identifier);
-                if names.len() != fields.len() {
-                    return Err(mismatch());
-                }
-                names
-                    .into_iter()
-                    .zip(fields)
-                    .map(|(name, field)| Ok((self.name(name)?, field.clone())))
-                    .collect()
-            }
-            (VariantFields::Record(fields), [], [record]) => {
-                let names = kids(record, Rule::Identifier);
-                let mut seen = HashSet::new();
-                if names.len() != fields.len() {
-                    return Err(mismatch());
-                }
-                names
-                    .into_iter()
-                    .map(|n| {
-                        let name = self.name(n)?;
-                        if !seen.insert(name.text.clone()) {
-                            return Err(pattern(name.span, "a field is bound twice"));
-                        }
-                        let field = fields
-                            .iter()
-                            .find(|(field, _)| field == &name.text)
-                            .ok_or_else(|| {
-                                pattern(name.span, format!("unknown variant field {}", name.text))
-                            })?;
-                        Ok((name, field.1.clone()))
-                    })
-                    .collect()
-            }
-            _ => Err(mismatch()),
-        }
-    }
-}
-
-fn bind(locals: &mut Locals, binding: Name, field: Field, path: &[Name]) -> Result<(), Diagnostic> {
-    let source = binding.text.clone();
-    if locals.declared_shadow_kind(&source).is_some()
-        || locals.is_param(&source)
-        || locals.open.iter().any(|local| local.source == source)
-        || locals
-            .arm_bindings
-            .iter()
-            .any(|(name, _, _)| *name == source)
-    {
-        return Err(Diagnostic::new(
-            Code::Shadow,
-            binding.span,
-            format!("match binding {source} must be fresh"),
-        ));
-    }
-    if let Some(ty) = &field.record {
-        return crate::enum_records::bind(locals, binding, &field, path, ty);
-    }
-    let PathTarget::Scalar { name, kind, .. } = locals.resolve_field_path(path, true) else {
-        return Err(pattern(binding.span, "cannot resolve the variant payload"));
-    };
-    let kind = match kind {
-        VarKind::ParamField(_) => VarKind::ParamField(field.ty),
-        _ => VarKind::GlobalField(field.ty),
-    };
-    if field.ty.is_wide() {
-        let mut high_path = path.to_vec();
-        let Some(high) = high_path.last_mut() else {
-            return Err(pattern(binding.span, "missing payload field"));
-        };
-        high.text = format!("p{}", field.offset + 1);
-        let PathTarget::Scalar { name: high, .. } = locals.resolve_field_path(&high_path, true)
-        else {
-            return Err(pattern(
-                binding.span,
-                "cannot resolve the high payload word",
-            ));
-        };
-        locals.arm_word_pairs.push([name.clone(), high]);
-    }
-    let secret =
-        if locals.is_secret(&name.text) || field.ty.is_wide() && locals.is_wide_secret(&name) {
-            vec![String::new()]
+        Ok(if if_let {
+            crate::match_indexed::guard_tag(out, tag, span)
         } else {
-            Vec::new()
-        };
-    let arg = Arg {
-        indexed: None,
-        borrow: crate::borrow::Borrow::Bare,
-        name,
-        source: source.clone(),
-        kind,
-        secret,
-    };
-    locals.arm_bindings.push((source, arg, field.ty));
-    Ok(())
+            out
+        })
+    }
 }
 
-fn pattern(span: Span, message: impl Into<String>) -> Diagnostic {
+pub(crate) fn pattern(span: Span, message: impl Into<String>) -> Diagnostic {
     Diagnostic::new(Code::MatchPattern, span, message)
 }
 

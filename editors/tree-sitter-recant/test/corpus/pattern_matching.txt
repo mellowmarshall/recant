@@ -1,0 +1,112 @@
+==================
+Edition 2027 if let, OR patterns, partial payloads and indexed subjects
+==================
+edition "2027"
+fn main() {
+  if let State::Triple(x, _, z) = mesh.states[i + 1] {
+    out += x + z
+  } else if let State::Pair { a, .. } = s {
+    out += a
+  } else if i == 0 {} else {}
+  match states[i] {
+    State::Idle | State::Done => {},
+    State::Value(_) | State::Pair { .. } => {},
+    State::Triple(_, _, _) => {},
+  }
+}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (modern_if
+        (if_let
+          (modern_match_pattern
+            (variant_tag
+              (identifier)
+              (identifier))
+            (tuple_pattern
+              (identifier)
+              (identifier)
+              (identifier)))
+          (array_element
+            (place
+              (identifier)
+              (identifier))
+            (binary_expression
+              (place
+                (identifier))
+              (number)))
+          (block
+            (update_statement
+              (place
+                (identifier))
+              (binary_expression
+                (place
+                  (identifier))
+                (place
+                  (identifier)))))
+          (if_let
+            (modern_match_pattern
+              (variant_tag
+                (identifier)
+                (identifier))
+              (record_pattern
+                (identifier)))
+            (place
+              (identifier))
+            (block
+              (update_statement
+                (place
+                  (identifier))
+                (place
+                  (identifier))))
+            (modern_if
+              (comparison_expression
+                (place
+                  (identifier))
+                (number))
+              (block)
+              (block)))))
+      (modern_match
+        (array_element
+          (place
+            (identifier))
+          (place
+            (identifier)))
+        (match_arm
+          (match_pattern
+            (variant_tag
+              (identifier)
+              (identifier))
+            (variant_tag
+              (identifier)
+              (identifier)))
+          (block))
+        (match_arm
+          (match_pattern
+            (variant_tag
+              (identifier)
+              (identifier))
+            (tuple_pattern
+              (identifier))
+            (variant_tag
+              (identifier)
+              (identifier))
+            (record_pattern))
+          (block))
+        (match_arm
+          (match_pattern
+            (variant_tag
+              (identifier)
+              (identifier))
+            (tuple_pattern
+              (identifier)
+              (identifier)
+              (identifier)))
+          (block))))))

@@ -216,6 +216,7 @@ impl Reader<'_> {
         Ok(vec![RawStmt::PendingWith(Box::new(
             crate::read_with::PendingWith {
                 block: crate::with_uncompute::WithBlock {
+                    pattern: None,
                     setup,
                     body,
                     lets: names,

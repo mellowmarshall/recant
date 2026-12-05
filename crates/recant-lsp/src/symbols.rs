@@ -1,3 +1,5 @@
+#[path = "pattern_symbols.rs"]
+mod pattern_symbols;
 use crate::imports::Source;
 use recant_ast::span::Span;
 use recant_syntax::engine::{Cst, Special, Stream, run, run_recovering};
@@ -417,6 +419,9 @@ impl Index<'_> {
                 });
                 self.binding(form, name, end);
             }
+            if form.rule == Rule::ModernIfLet {
+                self.pattern_bindings(form);
+            }
             if form.rule == Rule::MatchStatement {
                 for arm in form.kids.iter().filter(|arm| arm.rule == Rule::MatchArm) {
                     self.match_arm(arm);
@@ -445,16 +450,7 @@ impl Index<'_> {
         let Some(body) = child(arm, Rule::Statements) else {
             return;
         };
-        let fields = child(arm, Rule::MatchPattern)
-            .and_then(|p| child(p, Rule::TuplePattern).or_else(|| child(p, Rule::RecordPattern)));
-        if let (Some(fields), Some(scope)) = (fields, self.span(body)) {
-            for name in fields.kids.iter().filter(|n| n.rule == Rule::Identifier) {
-                if let Some(mut symbol) = self.symbol(name, Class::Variable, name) {
-                    symbol.scope = Some(scope);
-                    self.symbols.push(symbol);
-                }
-            }
-        }
+        self.pattern_bindings(arm);
         self.body(body, None);
     }
 

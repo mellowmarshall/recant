@@ -153,7 +153,7 @@ impl Reader<'_> {
             return Err(self.odd(n));
         };
         let span = self.span(n);
-        if s.rule == Rule::MatchStatement {
+        if matches!(s.rule, Rule::MatchStatement | Rule::ModernIfLet) {
             return self.match_stmt(s);
         }
         if crate::edition::is_modern(self.toks)

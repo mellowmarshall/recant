@@ -35,9 +35,13 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// The key of data memory `m` (a keyword, so no name collides with it).
 const MEMORY: &str = "m";
 
+#[path = "match_guard.rs"]
+mod match_guard;
+
 /// One `with` as read, for the check.
 #[derive(Clone, Debug)]
 pub(crate) struct WithBlock {
+    pub(crate) pattern: Option<crate::match_indexed::Guard>,
     /// The setup as read (its `let`s as `x ^= e`).
     pub(crate) setup: Vec<RawStmt>,
     /// The body as read.
@@ -64,6 +68,7 @@ enum Key {
 /// What a procedure reads and writes, transitively.
 #[derive(Clone, Default)]
 struct Summary {
+    accesses: BTreeSet<Key>,
     reads: BTreeSet<Key>,
     writes: BTreeSet<Key>,
     /// The first `burn`, `park`, `parkz`, `wake` or `wakez` it runs.
@@ -92,6 +97,7 @@ impl Ordered {
 /// The effects of some statements, in the names of their procedure.
 #[derive(Default)]
 struct Effects {
+    accesses: Ordered,
     reads: Ordered,
     writes: Ordered,
     /// The first irreversible statement: its span, its keyword, and the
@@ -149,7 +155,7 @@ pub(crate) fn check_from(
     let table = Table::new(procs, structs, slots);
     for p in procs.iter().skip(check_from) {
         for w in &p.withs {
-            table.check(w, errors);
+            table.check(w, &p.params, errors);
         }
     }
 }
@@ -169,7 +175,7 @@ pub(crate) fn check_imported(
     for (i, p) in procs.iter().enumerate() {
         for w in &p.withs {
             let mut errors = Vec::new();
-            table.check(w, &mut errors);
+            table.check(w, &p.params, &mut errors);
             out.extend(errors.into_iter().map(|d| (i, d)));
         }
     }
@@ -221,6 +227,9 @@ impl<'a> Table<'a> {
                         .then(|| Key::Global(name.clone()))
                 };
                 let sum = &mut t.sums[i];
+                for k in e.accesses.order.iter().filter_map(key) {
+                    changed |= sum.accesses.insert(k);
+                }
                 for k in e.reads.order.iter().filter_map(key) {
                     changed |= sum.reads.insert(k);
                 }
@@ -347,8 +356,19 @@ impl<'a> Table<'a> {
         let Some(&dst) = self.by_name.get(proc.text.as_str()) else {
             return;
         };
+        for arg in args {
+            let source = arg.indexed.as_ref().map_or(arg, |i| &i.array);
+            for name in self.structs.arg_footprint(source) {
+                e.accesses.insert(&name);
+            }
+        }
         let sum = &self.sums[dst];
         let arity = args.len() == self.procs[dst].params.len();
+        for k in &sum.accesses {
+            for name in self.names(k, args, arity) {
+                e.accesses.insert(&name);
+            }
+        }
         for k in &sum.reads {
             for name in self.names(k, args, arity) {
                 e.reads.insert(&name);
@@ -424,7 +444,11 @@ impl<'a> Table<'a> {
         format!("`{}`", shown.map_or(name, String::as_str))
     }
 
-    fn check(&self, w: &WithBlock, errors: &mut Vec<Diagnostic>) {
+    fn check(&self, w: &WithBlock, params: &[crate::arrays::Param], errors: &mut Vec<Diagnostic>) {
+        if let Some(guard) = &w.pattern {
+            self.check_match(w, guard, params, errors);
+            return;
+        }
         let mut setup = Effects::default();
         self.walk(&w.setup, &mut setup);
         if let Some((span, what, via)) = &setup.irreversible {

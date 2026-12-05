@@ -12,7 +12,7 @@ pub(crate) struct Occurrence {
     pub(crate) range: Json,
 }
 
-fn key(uri: &str) -> String {
+pub(crate) fn key(uri: &str) -> String {
     file_path(uri).map_or_else(|| uri.into(), |path| file_uri(&path_key(&path)))
 }
 

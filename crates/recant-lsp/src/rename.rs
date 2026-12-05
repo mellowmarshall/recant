@@ -70,8 +70,56 @@ fn collides(symbol: &Symbol, other: &Symbol, symbols: &[Symbol]) -> bool {
     match (procedure(symbol, symbols), procedure(other, symbols)) {
         (Some(a), Some(b)) => a == b,
         (None, None) => symbol.scope == other.scope,
-        _ => false,
+        (Some(_), None) | (None, Some(_)) => true,
     }
+}
+
+fn captures(
+    doc: &Analysis,
+    target: &Resolved<'_>,
+    name: &str,
+    analyses: &BTreeMap<String, Analysis>,
+) -> bool {
+    if target.symbol.owner.is_some() {
+        return false;
+    }
+    let target_key = references::key(&doc.graph.files[target.file].uri);
+    for analysis in std::iter::once(doc).chain(analyses.values()) {
+        for (file, source) in analysis.graph.files.iter().enumerate() {
+            for (index, token) in source.tokens.iter().enumerate() {
+                if token.text != target.symbol.name
+                    || matches!(token.text.as_str(), "self" | "Self")
+                {
+                    continue;
+                }
+                if index > 0 && matches!(source.tokens[index - 1].text.as_str(), "::" | ".") {
+                    continue;
+                }
+                let Some(hit) = analysis.resolve(file, index) else {
+                    continue;
+                };
+                if hit.symbol.selection != target.symbol.selection
+                    || references::key(&analysis.graph.files[hit.file].uri) != target_key
+                {
+                    continue;
+                }
+                let source_key = references::key(&source.uri);
+                if analysis.visible(file, token.span.start).any(|other| {
+                    other.symbol.name == name
+                        && !(other.symbol.selection == target.symbol.selection
+                            && references::key(&analysis.graph.files[other.file].uri) == target_key)
+                }) || (source_key != target_key
+                    && target.symbol.top_level()
+                    && analysis.indexes[file]
+                        .iter()
+                        .any(|other| other.owner.is_none() && other.name == name))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 pub(crate) fn edits(
@@ -89,7 +137,8 @@ pub(crate) fn edits(
         other.selection != hit.symbol.selection
             && other.name == name
             && collides(hit.symbol, other, symbols)
-    }) {
+    }) || captures(doc, &hit, name, analyses)
+    {
         return None;
     }
     let mut changes: BTreeMap<String, Vec<Json>> = BTreeMap::new();

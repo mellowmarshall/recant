@@ -640,3 +640,47 @@ fn semantic_aliases_arrays_contextual_names_and_operators() {
     }
     client.close();
 }
+
+#[test]
+fn rename_rejects_lexical_shadowing_and_cross_file_capture() {
+    let single = "edition \"2027\"\nx: u32\nfn f(y: &mut u32) {\n  local z: u32 = 0 {\n    x += y + z\n  } delocal z = 0\n}\nfn main() {}\n";
+    recant_syntax::contracts::parse(single).unwrap();
+    let mut client = Client::start();
+    client.initialize();
+    client.open(URI, single);
+    for (marker, target) in [
+        ("x: u32", "y"),
+        ("x: u32", "z"),
+        ("y: &mut", "x"),
+        ("y: &mut", "z"),
+        ("z: u32", "x"),
+        ("z: u32", "y"),
+    ] {
+        invalid(&client.request(
+            "textDocument/rename",
+            rename(URI, single, single.find(marker).unwrap(), target),
+        ));
+    }
+    let library_uri = "file:///capture/lib.rc";
+    let main_uri = "file:///capture/main.rc";
+    let library = "edition \"2027\"\nfn increment(a: &mut u32) { a += 1 }\n";
+    let main = "edition \"2027\"\nimport \"lib.rc\"\nfn other() {}\nfn caller(y: &mut u32) { cant increment(y) }\nfn main() {}\n";
+    client.open(library_uri, library);
+    client.open(main_uri, main);
+    for bad in ["y", "other"] {
+        invalid(&client.request(
+            "textDocument/rename",
+            rename(
+                library_uri,
+                library,
+                library.find("increment").unwrap(),
+                bad,
+            ),
+        ));
+        invalid(&client.request(
+            "textDocument/rename",
+            rename(main_uri, main, main.find("increment").unwrap(), bad),
+        ));
+    }
+    client.close();
+}

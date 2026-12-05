@@ -1,0 +1,150 @@
+//! Wave 7: Self types, associated calls and reversible slice operations.
+edition "2027"
+
+import "std/slice.rc" as slice
+
+struct Point { x: u32, y: u32 }
+struct Ring<const N: u32> { buf: [u32; N] }
+enum Phase { Idle, Pair { left: u32, right: u32 } }
+enum Packet<const N: u32> { Idle, Pair { left: u32, right: u32 } }
+type PointAlias = Point
+type Ring4 = Ring<4>
+type Packet4 = Packet<4>
+p: Point
+q: Point
+r: Ring4
+s: Phase
+packet: Packet<4>
+a: [u32; 4]
+src: [u32; 4]
+lo: u32
+hi: u32
+k: u32
+
+impl Point {
+  const DIMS = 2
+  fn swap_axes(&mut self) {
+    self.x <=> self.y
+  }
+  fn exchange(&mut self, other: &mut Self) {
+    self <=> other
+  }
+  fn add<const K: u32>(&mut self, other: &Self) {
+    self.x += other.x * K
+    self.y += other.y * K
+  }
+  fn demonstrate(&mut self, other: &mut Self) {
+    local tmp: Self {
+      tmp <=> self
+      tmp <=> self
+    } delocal tmp
+    with {
+      let tmp: Self
+    } do {
+      assert tmp.x == 0
+    }
+    cant Self::exchange(&mut self, &mut other)
+    recant Self::exchange(&mut self, &mut other)
+    cant Self::add::<2>(&mut self, &other)
+    recant Self::add::<2>(&mut self, &other)
+  }
+}
+
+impl<const N: u32> Ring<N> {
+  const CAPACITY = N
+  fn reverse(&mut self) {
+    cant slice::reverse_all(&mut self.buf)
+  }
+  fn demonstrate(&mut self) {
+    cant Self::reverse(&mut self)
+    recant Self::reverse(&mut self)
+  }
+}
+
+impl Phase {
+  fn exchange(&mut self, other: &mut Self) {
+    self <=> other
+  }
+  fn flip(&mut self) {
+    match self {
+      Self::Idle => {},
+      Self::Pair { left, right } => {
+        left <=> right
+      }
+    }
+  }
+}
+
+impl<const N: u32> Packet<N> {
+  const CAPACITY = N
+  fn flip(&mut self) {
+    match self {
+      Self::Idle => {},
+      Self::Pair { left, right } => {
+        left <=> right
+      }
+    }
+  }
+  fn demonstrate(&mut self, other: &mut Self) {
+    local tmp: Self {
+      tmp <=> self
+      tmp <=> self
+    } delocal tmp
+    self <=> other
+    cant Self::flip(&mut self)
+    recant Self::flip(&mut self)
+    self <=> other
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn slices() {
+  cant slice::reverse(&mut a, &lo, &hi)
+  cant slice::reverse_all(&mut a)
+  cant slice::rotate_left(&mut a, &k)
+  cant slice::swap_ranges(&mut a, &lo, &k, &k)
+  cant slice::prefix_sum(&mut a, &hi)
+  cant slice::xor_range(&mut a, &src, &lo, &hi)
+}
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  p.x += 3
+  q.y += 5
+  cant p.demonstrate(&mut q)
+  cant PointAlias::swap_axes(&mut p)
+  assert p.y == 3
+  recant PointAlias::swap_axes(&mut p)
+  cant PointAlias::add::<2>(&mut p, &q)
+  recant PointAlias::add::<2>(&mut p, &q)
+  cant Ring4::demonstrate(&mut r)
+  recant Ring4::demonstrate(&mut r)
+  s.tag ^= Phase::Pair
+  cant s.flip()
+  recant s.flip()
+  s.tag ^= Phase::Pair
+  packet.tag ^= Packet4::Pair
+  local tmp: Packet<4> {
+    cant packet.demonstrate(&mut tmp)
+    recant packet.demonstrate(&mut tmp)
+  } delocal tmp
+  packet.tag ^= Packet4::Pair
+  hi += 4
+  for i in 0..hi {
+    a[i] += i + 1
+    src[i] += 8 + i
+  }
+  k += 2
+  cant slices()
+  recant slices()
+  k -= 2
+  for i in (0..hi).rev() {
+    src[i] -= 8 + i
+    a[i] -= i + 1
+  }
+  hi -= 4
+  q.y -= 5
+  p.x -= 3
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 4096 with budget 4096

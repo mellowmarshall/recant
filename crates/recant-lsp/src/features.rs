@@ -321,6 +321,14 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
             }
             if class.is_none() {
                 let modern = recant_syntax::edition::is_modern(&root.tokens);
+                if modern
+                    && "Self".starts_with(prefix)
+                    && let Some(owner) = doc.indexes[0].iter().find(|symbol| {
+                        symbol.class == Class::Impl && symbols::contains(symbol.span, offset)
+                    })
+                {
+                    items.push(completion_item("Self", 22, &owner.name));
+                }
                 for keyword in
                     crate::keyword_docs::keywords(modern).filter(|word| word.starts_with(prefix))
                 {

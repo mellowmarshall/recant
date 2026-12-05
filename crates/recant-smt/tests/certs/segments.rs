@@ -12,6 +12,7 @@
 //! and a loop that must return to its top with no budget left. Needs Z3.
 
 use crate::support::{EXAMPLE_PROCEDURES, RUN_LINES, as_main, examples, solved, targets};
+use recant_ast::runs::Outcome as Run;
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_mir::wf;
@@ -21,7 +22,6 @@ use recant_smt::core_terms::{self, Core, Stmt, inv};
 use recant_smt::machine::{self, Code, first};
 use recant_smt::model::{Response, Val, responses};
 use recant_smt::smtlib::{Script, Sort, lit};
-use recant_syntax::runs::Outcome as Run;
 
 /// The solver's values of `names` in `s`.
 fn values(s: &Script, names: &[String]) -> Vec<Val> {
@@ -201,7 +201,7 @@ fn chained_segments_give_the_stated_results() {
     // every run line, then the runs at once (#222)
     let mut lines = Vec::new();
     for ex in examples() {
-        let t = recant_syntax::lower::lower(&ex.program).expect("lowered");
+        let t = recant_ast::lower::lower(&ex.program).expect("lowered");
         let core = core_terms::read(&t).expect("read");
         lines.extend(
             ex.runs
@@ -238,7 +238,7 @@ fn chained_segments_agree_with_the_interpreter() {
     let (mut runs, mut procs) = (Vec::new(), 0);
     let mut cores = Vec::new();
     for ex in examples() {
-        let t = recant_syntax::lower::lower(&ex.program).expect("lowered");
+        let t = recant_ast::lower::lower(&ex.program).expect("lowered");
         cores.push((ex, core_terms::read(&t).expect("read")));
     }
     for (ex, core) in &cores {

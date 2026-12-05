@@ -1,9 +1,9 @@
 use super::{Checked, Edit, Finding, Rule, burn, fix};
+use recant_ast::span::Span;
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule as Syntax;
 use recant_syntax::lexer::{Kind, Token};
 use recant_syntax::parse::concrete;
-use recant_syntax::span::Span;
 use std::collections::BTreeMap;
 use std::path::Path;
 

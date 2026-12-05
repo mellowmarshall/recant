@@ -33,9 +33,7 @@ fn main() -> ExitCode {
             }
         };
         let checked = recant_syntax::parse_file_checked(std::path::Path::new(f), &src);
-        let lowered = checked
-            .as_ref()
-            .map(|p| (p, recant_syntax::lower::lower(p)));
+        let lowered = checked.as_ref().map(|p| (p, recant_ast::lower::lower(p)));
         let ds = match lowered {
             Ok((p, Ok(terms))) => {
                 if print {

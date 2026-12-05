@@ -3,9 +3,7 @@
 //! [`RECOVERY`]), then reads the concrete tree into the AST
 //! ([`crate::read`]) when there is no error.
 
-use crate::ast::Program;
 use crate::contracts::Found;
-use crate::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, bound};
 use crate::edition::{self, DEFAULT_EDITION};
 use crate::engine::{self, Cst, Expected, Rules, Special, Stream};
 use crate::grammar::{
@@ -14,7 +12,9 @@ use crate::grammar::{
 };
 use crate::lexer::{Kind, Token, lex};
 use crate::read::{Reader, too_deep};
-use crate::span::Span;
+use recant_ast::ast::Program;
+use recant_ast::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, bound};
+use recant_ast::span::Span;
 use std::path::Path;
 
 /// The reading rules of recovery (spec/lang/README.md, Diagnostics): a

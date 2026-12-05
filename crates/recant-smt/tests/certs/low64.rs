@@ -9,6 +9,7 @@
 //! 32-bit shift steps for the 64-bit `shl`.
 
 use crate::support::{ir, prove, z3};
+use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind};
 use recant_lift::Lifted;
 use recant_lift::llvm::Bin;
 use recant_smt::cert::Outcome;
@@ -17,7 +18,6 @@ use recant_smt::lift_rules::{Template, matched};
 use recant_smt::llvm_ir::{self, Func, Kind};
 use recant_smt::llvm_low64::{Fact, REFUSED};
 use recant_smt::{lift_rules64, lift_struct, sim_lift};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind};
 use std::path::Path;
 
 const PATH: &str = "kernels::quant::rounding_divide_by_pot";

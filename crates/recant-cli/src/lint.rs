@@ -9,13 +9,13 @@ mod rules;
 use crate::args_lint::LintCmd;
 use crate::exit::Exit;
 use crate::stages;
+use recant_ast::ast::Program;
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
 use recant_mir::ir::Module;
 use recant_mir::lower::{SourceMap, lower_contracted};
 use recant_mir::{park, wf};
-use recant_syntax::ast::Program;
 use recant_syntax::contracts;
-use recant_syntax::diag::Diagnostic;
-use recant_syntax::span::Span;
 use std::borrow::Cow;
 use std::path::Path;
 

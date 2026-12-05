@@ -428,8 +428,9 @@ fn outside_min_refuses_wrapping_add_on_i32_and_narrow_widths() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn adler32_slices_run_on_core_bend() {
-    use recant_syntax::corebend::{Exec, exec_all};
-    use recant_syntax::runs::Outcome;
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
+    use recant_ast::runs::Outcome;
 
     let rfc = b"Wikipedia";
     let core = include_str!("../../../../spec/core/core.bend");
@@ -442,7 +443,7 @@ fn adler32_slices_run_on_core_bend() {
     )
     .expect("checksum");
     let wc = lc.memory.as_ref().expect("mem");
-    let tc = recant_syntax::lower::lower(&wc.program).expect("core terms");
+    let tc = recant_ast::lower::lower(&wc.program).expect("core terms");
     let (mut execs, mut want) = (Vec::new(), Vec::new());
     for len in [0usize, 1, 4, 9] {
         let mut mem = vec![0x5au32; slots(&lc)];
@@ -471,7 +472,7 @@ fn adler32_slices_run_on_core_bend() {
     // 2. `adler32::update` at capacity 9 with incremental state chaining.
     let lu = lift_with(suite_ir(), "suite::adler32::update", &[("data.0", 9)]).expect("update");
     let wu = lu.memory.as_ref().expect("mem");
-    let tu = recant_syntax::lower::lower(&wu.program).expect("core terms");
+    let tu = recant_ast::lower::lower(&wu.program).expect("core terms");
     let (mut execs, mut want) = (Vec::new(), Vec::new());
     let after_wiki = adler32::update(1, &rfc[..4]);
     for (seed, chunk) in [

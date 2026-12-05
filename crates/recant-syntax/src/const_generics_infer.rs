@@ -1,9 +1,9 @@
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::lexer::Token;
 use crate::read::{Reader, kids, leaf};
 use crate::structs::{FieldKind, StructLayout};
+use recant_ast::diag::{Code, Diagnostic};
 use std::collections::HashMap;
 
 pub(crate) fn word(node: &Cst, tokens: &[Token], layout: &StructLayout) -> Result<u32, Diagnostic> {
@@ -21,7 +21,12 @@ pub(crate) fn word(node: &Cst, tokens: &[Token], layout: &StructLayout) -> Resul
 }
 
 fn record_array_len(ty: &str, layout: &StructLayout) -> Option<u32> {
-    crate::record_arrays::length(layout, ty, crate::span::Span::default(), &mut Vec::new())
+    crate::record_arrays::length(
+        layout,
+        ty,
+        recant_ast::span::Span::default(),
+        &mut Vec::new(),
+    )
 }
 
 pub(crate) fn scope(
@@ -97,7 +102,7 @@ pub(crate) fn arguments(
     layout: &StructLayout,
     template: &Cst,
     template_tokens: &[Token],
-    params: &[crate::ast::Name],
+    params: &[recant_ast::ast::Name],
     arrays: &HashMap<String, u32>,
 ) -> Result<Vec<u32>, Diagnostic> {
     let reader = Reader::new(tokens);

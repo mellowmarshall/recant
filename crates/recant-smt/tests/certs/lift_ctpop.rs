@@ -3,6 +3,7 @@
 //! cases, structural near misses, and Z3 proofs and wrong-builder
 //! refutations across `i32`, `i16` and `i8`.
 
+use recant_ast::ast::{BinOp, Expr, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_lift::ops::{self, Arg};
 use recant_smt::cert::{self, Outcome};
@@ -10,7 +11,6 @@ use recant_smt::lift_cfg::inv;
 use recant_smt::lift_struct::{certificate, check, ctpop_lemma, ctpop_pair};
 use recant_smt::llvm_ir::{self, Arg as LArg, Func, Ins, Kind, Range};
 use recant_smt::sim_lift;
-use recant_syntax::ast::{BinOp, Expr, StmtKind, UpdateOp};
 
 const CTPOPS: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 define noundef i32 @ctpops(i32 noundef %a, i16 noundef %h, i8 noundef %b) unnamed_addr {
@@ -309,7 +309,7 @@ fn structural_near_misses_of_ctpop_cmp_are_refused() {
             let mut c = body[..n].to_vec();
             let copy = body[n].clone();
             if let StmtKind::Update { e, .. } = &mut c[0].kind
-                && let recant_syntax::ast::ExprKind::Bin(_, _, le1) = &e.kind
+                && let recant_ast::ast::ExprKind::Bin(_, _, le1) = &e.kind
             {
                 *e = (**le1).clone();
             }

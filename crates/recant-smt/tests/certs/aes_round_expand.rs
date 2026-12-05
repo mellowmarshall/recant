@@ -17,13 +17,13 @@ pub(crate) mod aes_round_expand_ir;
 use crate::key_gen_ir;
 use crate::support::z3;
 use aes_round_expand_ir as aes;
+use recant_ast::ast::{ExprKind, Stmt, StmtKind};
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::cert_cache::Cache;
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::{lift_mem, lift_struct, solver};
-use recant_syntax::ast::{ExprKind, Stmt, StmtKind};
 
 fn ir() -> &'static str {
     key_gen_ir::ir(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"))

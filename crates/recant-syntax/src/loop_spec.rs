@@ -12,31 +12,28 @@
 //!   at most one (`R-WF-022`). Like a contract, a loop clause is proved and
 //!   never run, so it reads `secret` words freely (Law L8).
 //! - **Erasure.** The spec rides on the reading's loop
-//!   ([`RawStmt::Loop`]'s `spec`) and never reaches the [`crate::ast`]: the
+//!   ([`RawStmt::Loop`]'s `spec`) and never reaches the [`recant_ast::ast`]: the
 //!   program, its core terms, R-MIR, PISA-T and energy are those of the
 //!   same program without the clauses. A `for` loop and a loop made by
 //!   inverting a `with` setup ([`crate::with_invert`]) have none; an
 //!   imported procedure's are dropped, as its contract is.
 //! - **Table.** For each core procedure (a specialized one under its own
 //!   name), the specs of its loops in pre-order ([`raw_loops`], renamed as
-//!   [`crate::specialize`] renames the body); [`aligned`] lays them onto a
+//!   [`crate::specialize`] renames the body); [`recant_ast::contracts::Contracted::subject`] lays them onto a
 //!   subject's procedures, the order in which core terms number the forms.
 
-use crate::ast::{Program, Stmt, StmtKind};
-use crate::contracts::{LoopSpec, Side};
-use crate::diag::{Code, Diagnostic};
+use recant_ast::contracts::LoopSpec;
+
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
-use crate::span::Span;
 use crate::typecheck_stmt;
 use crate::types::{ExprType, ScalarType};
-use std::collections::{BTreeMap, HashMap};
-
-/// The loop specs of each core procedure, by name: one entry per loop of
-/// its body, in pre-order.
-pub(crate) type Loops = BTreeMap<String, Vec<Option<LoopSpec>>>;
+use recant_ast::contracts::Side;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
+use std::collections::HashMap;
 
 impl Reader<'_> {
     /// The spec of the loop statement `s`, or `None` when it has no
@@ -127,29 +124,4 @@ fn collect(body: &[RawStmt], env: &HashMap<String, String>, out: &mut Vec<Option
             }
         }
     }
-}
-
-/// The number of loops of `body`.
-fn count(body: &[Stmt]) -> usize {
-    (body.iter())
-        .map(|s| match &s.kind {
-            StmtKind::If { t, f, .. } => count(t) + count(f),
-            StmtKind::Loop { b, r, .. } => 1 + count(b) + count(r),
-            _ => 0,
-        })
-        .sum()
-}
-
-/// The specs of each procedure of `program`, from `table`: a procedure
-/// whose entry does not match its loops has none.
-pub(crate) fn aligned(program: &Program, table: &Loops) -> Vec<Vec<Option<LoopSpec>>> {
-    (program.procs.iter())
-        .map(|q| {
-            let n = count(&q.body);
-            (table.get(&q.name.text))
-                .filter(|l| l.len() == n)
-                .cloned()
-                .unwrap_or_else(|| vec![None; n])
-        })
-        .collect()
 }

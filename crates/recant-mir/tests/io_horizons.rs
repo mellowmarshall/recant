@@ -52,7 +52,7 @@ fn io_horizons_check_zero_before_consuming_input_and_reject_parked_targets() {
         let (module, map) = lower::lower_mapped(&recant_syntax::parse(&source).unwrap()).unwrap();
         let checked = wf::check(&module).unwrap();
         let diagnostics = park::diagnostics(&checked, &map);
-        assert_eq!(diagnostics[0].code, recant_syntax::diag::Code::ParkedAccess);
+        assert_eq!(diagnostics[0].code, recant_ast::diag::Code::ParkedAccess);
         assert!(diagnostics[0].message.contains(op));
     }
 

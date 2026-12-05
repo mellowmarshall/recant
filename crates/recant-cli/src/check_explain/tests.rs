@@ -1,5 +1,6 @@
 use super::*;
-use recant_syntax::{contracts, runs};
+use recant_ast::runs;
+use recant_syntax::contracts;
 
 #[test]
 fn replay_and_render_a_feistel_memory_clause() {

@@ -10,6 +10,7 @@
 use crate::slices::both_with;
 use crate::support::suite;
 use crate::target32::target32_ir::OTHERS32;
+use recant_ast::ast::{Stmt, StmtKind};
 use recant_backend::exec::Outcome as EmuOutcome;
 use recant_emu::machine::Dir as EmuDir;
 use recant_lift::{Contract, Lifted};
@@ -21,7 +22,6 @@ use recant_smt::lift_struct::{Found, check};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::rmir_div::Chains;
 use recant_smt::{cert_split, llvm_div_bound, llvm_unroll, sim_lift, solver};
-use recant_syntax::ast::{Stmt, StmtKind};
 
 /// RFC 1950's example and the 43-byte pangram, with their Adler-32s.
 const WIKI: &[u8] = b"Wikipedia";

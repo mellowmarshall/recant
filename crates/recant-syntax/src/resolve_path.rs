@@ -1,12 +1,12 @@
 //! Dotted struct field path resolution (`a.b.c`) on [`crate::scoped::Locals`].
 
-use crate::ast::Name;
-use crate::diag::Code;
 use crate::params::VarKind;
 use crate::scoped::Locals;
-use crate::span::Span;
 use crate::structs::FieldKind;
 use crate::types::ScalarType;
+use recant_ast::ast::Name;
+use recant_ast::diag::Code;
+use recant_ast::span::Span;
 
 /// Result of resolving a dotted struct field path `base.f1.f2...`.
 pub(crate) enum PathTarget {

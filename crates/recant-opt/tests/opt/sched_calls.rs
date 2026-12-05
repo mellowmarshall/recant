@@ -2,10 +2,10 @@ use super::guarded::assert_chains_hazard_free;
 use super::*;
 
 pub(super) fn ok_starts(name: &str, src: &str) -> Vec<Vec<u32>> {
-    let runs = recant_syntax::runs::runs(src).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let runs = recant_ast::runs::runs(src).unwrap_or_else(|e| panic!("{name}: {e}"));
     let starts: Vec<Vec<u32>> = runs
         .into_iter()
-        .filter(|r| matches!(r.want, recant_syntax::runs::Outcome::Ok(_)))
+        .filter(|r| matches!(r.want, recant_ast::runs::Outcome::Ok(_)))
         .map(|r| r.start)
         .collect();
     assert!(!starts.is_empty(), "{name}: expected run vectors");
@@ -386,8 +386,8 @@ fn multi_call_kernel_gains_pairs_only_with_exact_call_footprints_and_keeps_parit
     // Bit-exact: each stated run vector on both modules, then forward and
     // backward R-MIR and recant-emu parity.
     let (ca, cb) = (wf::check(&orig).expect("wf"), wf::check(&out).expect("wf"));
-    for r in recant_syntax::runs::runs(MULTI_CALL_ARX).expect("runs") {
-        let recant_syntax::runs::Outcome::Ok(want) = &r.want else {
+    for r in recant_ast::runs::runs(MULTI_CALL_ARX).expect("runs") {
+        let recant_ast::runs::Outcome::Ok(want) = &r.want else {
             panic!("{name}: every run returns");
         };
         assert_eq!(run(&ca, Dir::Forward, 4, 4, &r.start).as_ref(), Ok(want));

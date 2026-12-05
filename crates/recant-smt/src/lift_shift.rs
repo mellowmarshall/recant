@@ -30,11 +30,11 @@ use crate::lift_struct_path::{Path, St};
 use crate::llvm_ir::Arg as LArg;
 use crate::rmir_word::update;
 use crate::smtlib::{Script, Sort, lit};
+use recant_ast::ast::{Expr, Stmt, StmtKind};
 use recant_lift::llvm::{Bin, Intrinsic};
 use recant_lift::ops::{self, Arg};
 use recant_lift::rules::{Form, ctlz_steps, funnel_rotate_steps, funnel_steps, shift_steps};
 use recant_mir::ir::Value;
-use recant_syntax::ast::{Expr, Stmt, StmtKind};
 use std::collections::HashMap;
 
 /// The steps of the shift `op` of `a` by the value `n` at width `w`, on

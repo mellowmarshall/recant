@@ -7,6 +7,7 @@
 use crate::lift_checker_cases::{checked, rebuild, renamed};
 use crate::proofs::prove_all;
 use crate::support::{accepted, demangled, ir, lifted};
+use recant_ast::ast::{Expr, ExprKind, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_lift::rules::{Form, RULES, Rule, rule};
 use recant_smt::cert::{self, Outcome};
@@ -14,7 +15,6 @@ use recant_smt::lift_cfg::inv;
 use recant_smt::lift_rules::{self, matched_in};
 use recant_smt::lift_struct::check;
 use recant_smt::llvm_ir::{self, Func};
-use recant_syntax::ast::{Expr, ExprKind, StmtKind, UpdateOp};
 
 /// A hand-written loop-free function (rustc's form) for what the real
 /// fixtures lack in loop-free code: phis of the constants 0 and 1 (the
@@ -527,7 +527,7 @@ fn the_division_lemmas_need_their_precondition() {
 fn copies_of_constant_phi_inputs_are_checked() {
     let (_, f, l) = phis();
     check(&f, &l).unwrap_or_else(|e| panic!("phis: {e}"));
-    let edit = |change: &dyn Fn(&mut Vec<recant_syntax::ast::Stmt>, &str)| {
+    let edit = |change: &dyn Fn(&mut Vec<recant_ast::ast::Stmt>, &str)| {
         let mut bad = l.clone();
         let p = l.values["p"].clone();
         let body = &mut bad.program.procs[0].body;
@@ -559,7 +559,7 @@ fn copies_of_constant_phi_inputs_are_checked() {
             .any(|s| matches!(&s.kind, StmtKind::Update { x, .. } if x.text == p))
         {
             arm.push(recant_lift::walk::update(
-                recant_syntax::ast::UpdateOp::Xor,
+                recant_ast::ast::UpdateOp::Xor,
                 p,
                 recant_lift::ops::lit(0),
             ));
@@ -569,7 +569,7 @@ fn copies_of_constant_phi_inputs_are_checked() {
 }
 
 /// Every statement of `body`, the arms of `if`s included, in order.
-fn each(body: &mut [recant_syntax::ast::Stmt], f: &mut dyn FnMut(&mut recant_syntax::ast::Stmt)) {
+fn each(body: &mut [recant_ast::ast::Stmt], f: &mut dyn FnMut(&mut recant_ast::ast::Stmt)) {
     for st in body.iter_mut() {
         f(st);
         if let StmtKind::If { t, f: e, .. } = &mut st.kind {
@@ -582,9 +582,7 @@ fn each(body: &mut [recant_syntax::ast::Stmt], f: &mut dyn FnMut(&mut recant_syn
 /// [`PHIS`] with its compute half changed by `change` (and its uncompute
 /// half the change inverted, the module lowered again): the check's
 /// verdict.
-fn phis_changed(
-    change: &mut dyn FnMut(&mut recant_syntax::ast::Stmt, &Lifted),
-) -> Result<(), String> {
+fn phis_changed(change: &mut dyn FnMut(&mut recant_ast::ast::Stmt, &Lifted)) -> Result<(), String> {
     let (_, f, l) = phis();
     let mut bad = l.clone();
     let body = &mut bad.program.procs[0].body;
@@ -607,11 +605,11 @@ fn phis_changed(
 /// self-update).
 #[test]
 fn near_misses_of_copies_assertions_and_scratch_are_refused() {
-    let is_p = |st: &recant_syntax::ast::Stmt, l: &Lifted, k: u32| {
+    let is_p = |st: &recant_ast::ast::Stmt, l: &Lifted, k: u32| {
         matches!(&st.kind, StmtKind::Update { x, e, .. }
             if x.text == l.values["p"] && matches!(e.kind, ExprKind::Lit(v) if v == k))
     };
-    let set = |st: &mut recant_syntax::ast::Stmt, to: Expr| {
+    let set = |st: &mut recant_ast::ast::Stmt, to: Expr| {
         if let StmtKind::Update { e, .. } = &mut st.kind {
             *e = to;
         }

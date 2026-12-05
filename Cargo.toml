@@ -2,7 +2,7 @@
 resolver = "3"
 # The baseline firmware is a member so the workspace checks see it; it builds
 # for the host as well as for riscv32im-unknown-none-elf (its src/main.rs).
-members = ["crates/*", "crates/recant-baseline/firmware"]
+members = ["crates/recant-ast", "crates/*", "crates/recant-baseline/firmware"]
 
 [workspace.package]
 edition = "2024"
@@ -61,3 +61,6 @@ opt-level = 3
 opt-level = 2
 [profile.dev.package.recant-cli]
 opt-level = 2
+
+[profile.dev.package.recant-ast]
+opt-level = 3

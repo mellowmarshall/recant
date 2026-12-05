@@ -18,12 +18,12 @@
 //! refutes their near misses.
 
 use crate::support::{prove, z3};
+use recant_ast::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_lift::relation::Holds;
 use recant_smt::cert::Outcome;
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::{lift_load_loop, lift_loop_crc, lift_struct};
-use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 
 const SUITE: &str = include_str!("../../../recant-lift-kernels/ir32/suite.ll");
 pub(crate) const KERNELS: &str = include_str!("../../../recant-lift-kernels/ir32/kernels.ll");

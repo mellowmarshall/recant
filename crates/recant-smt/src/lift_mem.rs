@@ -59,11 +59,11 @@ use crate::llvm_ir::Func;
 use crate::machine::{self, Mem};
 use crate::rmir::{self, Start, Target};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, zext};
+use recant_ast::ast::{Expr, ExprKind, MemOp, Name, Procedure, Program, Stmt, StmtKind};
+use recant_ast::check::MAIN;
+use recant_ast::span::Span;
 use recant_lift::{Contract, Lifted};
 use recant_mir::ir::Dir;
-use recant_syntax::ast::{Expr, ExprKind, MemOp, Name, Procedure, Program, Stmt, StmtKind};
-use recant_syntax::check::MAIN;
-use recant_syntax::span::Span;
 use std::collections::HashSet;
 
 /// The claim's added part for a narrow array read at a run-time index.

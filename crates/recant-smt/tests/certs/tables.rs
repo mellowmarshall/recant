@@ -12,6 +12,7 @@ use crate::support::tables_ir::{
     NARROW_TAKEN, NOT_DEFINITIVE, global_def, global_ir, lookup_ir, narrow_ir, stored_ir,
 };
 use crate::support::{arrays_ir, demangled, prove, z3};
+use recant_ast::ast::{BinOp, Expr, ExprKind, MemOp, Stmt, StmtKind};
 use recant_lift::Lifted;
 use recant_lift::ops;
 use recant_smt::cert::{Certificate, Claim, LiftError, Outcome};
@@ -20,7 +21,6 @@ use recant_smt::llvm_ir::{self, Func};
 use recant_smt::llvm_mem;
 use recant_smt::smtlib::{Script, Sort};
 use recant_smt::{lift_mem, lift_struct, sim_lift};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, MemOp, Stmt, StmtKind};
 
 /// The checker's reading and the lifted program of `path` in `text`
 /// (a Rust path of the fixture, or a symbol).
@@ -173,7 +173,7 @@ fn readdressed(l: &Lifted, updates: bool, change: impl Fn(&mut Expr)) -> Lifted 
             }
         }
     }
-    let edit = |p: &mut recant_syntax::ast::Program| {
+    let edit = |p: &mut recant_ast::ast::Program| {
         for proc in p.procs.iter_mut().filter(|p| p.name.text == "main") {
             stmts(&mut proc.body, updates, &change);
         }
@@ -308,7 +308,7 @@ fn near_misses_of_the_scalar_certificates_are_refuted() {
     let (_, m7) = both_in(&two_ir(7), "f");
     let g8 = llvm_ir::read(&two_ir(8), "f").expect("the checker reads it");
     let mut into = m7.clone();
-    let edit_updates = |p: &mut recant_syntax::ast::Program| {
+    let edit_updates = |p: &mut recant_ast::ast::Program| {
         for proc in p.procs.iter_mut().filter(|p| p.name.text == "main") {
             for s in &mut proc.body {
                 if let StmtKind::Update { e, .. } = &mut s.kind {
@@ -608,10 +608,10 @@ fn forwarded_return_load_near_misses_are_refused() {
     let out0 = lp.program.vars[lp.outputs[0]].text.clone();
     let out1 = lp.program.vars[lp.outputs[1]].text.clone();
     stale.program.procs[0].body = vec![
-        recant_lift::walk::update(recant_syntax::ast::UpdateOp::Xor, &i_var, ops::lit(1)),
+        recant_lift::walk::update(recant_ast::ast::UpdateOp::Xor, &i_var, ops::lit(1)),
         recant_lift::rules::load(&out0, (0, 8), ops::var(&i_var)),
-        recant_lift::walk::update(recant_syntax::ast::UpdateOp::Xor, &out1, ops::var(&i_var)),
-        recant_lift::walk::update(recant_syntax::ast::UpdateOp::Xor, &i_var, ops::lit(1)),
+        recant_lift::walk::update(recant_ast::ast::UpdateOp::Xor, &out1, ops::var(&i_var)),
+        recant_lift::walk::update(recant_ast::ast::UpdateOp::Xor, &i_var, ops::lit(1)),
     ];
     stale.module = recant_mir::lower::lower(&stale.program).expect("lowers");
     let e = lift_struct::check(&fp, &stale).expect_err("stale idx refused");
@@ -695,7 +695,7 @@ fn forwarded_return_load_near_misses_are_refused() {
         .position(|s| matches!(s.kind, StmtKind::Mem { .. }))
         .expect("forwarded copy");
     let spacer = recant_lift::walk::update(
-        recant_syntax::ast::UpdateOp::Xor,
+        recant_ast::ast::UpdateOp::Xor,
         &lp.program.vars[0].text,
         ops::lit(0),
     );
@@ -761,7 +761,7 @@ fn forwarded_return_load_mixed_return_is_certified() {
     let out_name = dropped.program.vars[dropped.outputs[0]].text.clone();
     let i_name = dropped.program.vars[0].text.clone();
     dropped.program.procs[0].body = vec![recant_lift::walk::update(
-        recant_syntax::ast::UpdateOp::Xor,
+        recant_ast::ast::UpdateOp::Xor,
         &out_name,
         ops::var(&i_name),
     )];

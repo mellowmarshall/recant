@@ -194,7 +194,7 @@ pub struct Kernel {
     /// The entry contract.
     pub zero: Vec<u32>,
     /// The stated runs from starts that meet the contract.
-    pub runs: Vec<recant_syntax::runs::Run>,
+    pub runs: Vec<recant_ast::runs::Run>,
 }
 
 /// `src` as a [`Kernel`] under `zero`, or, when `zero` is `None`, under
@@ -202,7 +202,7 @@ pub struct Kernel {
 /// clean ancilla.
 pub fn kernel(name: &'static str, src: &str, zero: Option<&[u32]>) -> Kernel {
     let module = lowered(src);
-    let runs = recant_syntax::runs::runs(src).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let runs = recant_ast::runs::runs(src).unwrap_or_else(|e| panic!("{name}: {e}"));
     let zero: Vec<u32> = match zero {
         Some(z) => z.to_vec(),
         None => (0..module.vars.len())
@@ -212,7 +212,7 @@ pub fn kernel(name: &'static str, src: &str, zero: Option<&[u32]>) -> Kernel {
             })
             .collect(),
     };
-    let meets = |r: &recant_syntax::runs::Run| zero.iter().zip(&r.start).all(|(z, w)| z & w == 0);
+    let meets = |r: &recant_ast::runs::Run| zero.iter().zip(&r.start).all(|(z, w)| z & w == 0);
     let runs: Vec<_> = runs.into_iter().filter(meets).collect();
     assert!(!runs.is_empty(), "{name}: no run line meets the contract");
     Kernel {

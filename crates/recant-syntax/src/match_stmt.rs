@@ -1,5 +1,3 @@
-use crate::ast::{BinOp, Expr, ExprKind, Name, Stmt, StmtKind};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::enums::{Field, VariantFields};
 use crate::grammar::Rule;
@@ -7,7 +5,9 @@ use crate::params::{Arg, RawStmt, VarKind};
 use crate::read::{Reader, kids};
 use crate::resolve_path::PathTarget;
 use crate::scoped::{self, Locals};
-use crate::span::Span;
+use recant_ast::ast::{BinOp, Expr, ExprKind, Name, Stmt, StmtKind};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::HashSet;
 
 impl Reader<'_> {

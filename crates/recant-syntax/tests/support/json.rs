@@ -2,10 +2,10 @@
 //! check that the JSON rendering of diagnostics reads back to the
 //! diagnostics (included by the tests that use it).
 
-use recant_syntax::diag::Diagnostic;
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Lines;
 use recant_syntax::laws::laws_of;
 use recant_syntax::render::{SEVERITY, json_all};
-use recant_syntax::span::Lines;
 use std::collections::BTreeMap;
 
 /// A JSON value.

@@ -1,5 +1,5 @@
+use recant_ast::ast::Spelled;
 use recant_mir::ir::{BinOp, Expr, ShiftOp};
-use recant_syntax::ast::Spelled;
 use std::fmt::Write as _;
 
 pub(super) fn expr(out: &mut String, e: &Expr) -> String {
@@ -34,7 +34,7 @@ impl CExpr<'_> {
                 } else if *op == BinOp::Mul {
                     format!("((uint32_t)((uint64_t)({a}) * (uint64_t)({b})))")
                 } else {
-                    format!("((uint32_t)({a} {} {b}))", op.text())
+                    format!("((uint32_t)({a} {} {b}))", op.spelling())
                 }
             }
         }
@@ -46,7 +46,7 @@ impl CExpr<'_> {
         let (x, y) = (format!("{t}_a"), format!("{t}_b"));
         let _ = writeln!(self.out, "uint32_t {x} = {a}, {y} = {b};");
         let value = match op {
-            BinOp::Shl | BinOp::Shr => format!("{y} < 32 ? {x} {} {y} : 0", op.text()),
+            BinOp::Shl | BinOp::Shr => format!("{y} < 32 ? {x} {} {y} : 0", op.spelling()),
             BinOp::Sar => {
                 let _ = writeln!(self.out, "{y} = {y} < 31 ? {y} : 31;");
                 format!("(({x} ^ UINT32_C(0x80000000)) >> {y}) - (UINT32_C(0x80000000) >> {y})")
@@ -66,7 +66,7 @@ impl CExpr<'_> {
                         r.to_string()
                     }
                 };
-                let symbol = &op.text()[..1];
+                let symbol = &op.spelling()[..1];
                 format!("{} {symbol} {}", operand(&x), operand(&y))
             }
             _ => unreachable!(),

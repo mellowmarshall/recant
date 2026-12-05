@@ -1,6 +1,7 @@
 use crate::imports::TempDir;
-use recant_syntax::contracts::{self, Contracted};
-use recant_syntax::diag::{Code, Diagnostic};
+use recant_ast::contracts::Contracted;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_syntax::contracts;
 use recant_syntax::edition::DEFAULT_EDITION;
 use recant_syntax::manifest::Manifest;
 use std::fs;

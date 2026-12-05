@@ -3,8 +3,11 @@
 //! stack before the depth limit), and the same shapes just inside the
 //! limit, which every pass (check, print, lower) must handle.
 
-use recant_syntax::diag::Code;
-use recant_syntax::{lower::lower, parse, parse_checked, print::print};
+use recant_ast::diag::Code;
+use recant_ast::lower::lower;
+use recant_syntax::parse;
+use recant_syntax::parse_checked;
+use recant_syntax::print::print;
 
 fn program(body: &str) -> String {
     format!("x y\n\nprocedure main\n  {body}\n")

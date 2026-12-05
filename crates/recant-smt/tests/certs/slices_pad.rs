@@ -20,6 +20,7 @@ use crate::crc32_rv32::{CAP, SLOTS, both, rv32_ir};
 use crate::slices::both_with;
 use crate::slices_ptr::unrolled_func;
 use crate::support::{arrays_ir, prove, suite, z3};
+use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind};
 use recant_backend::compile_mem;
 use recant_lift::Lifted;
 use recant_mir::wf;
@@ -27,7 +28,6 @@ use recant_smt::backend_cert::{self, BackendError};
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::llvm_ir::{Arg, Func, Kind};
 use recant_smt::{cert_split, lift_mem, lift_struct, lift_trips, sim_backend, sim_lift};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind};
 
 /// Apply `f` to every `Mem` statement's address (not a literal one)
 /// in `body`, its branches and its loops.

@@ -9,13 +9,13 @@
 
 use crate::sha256_rv32::{both, edit_all, rv32_ir, sym};
 use crate::support::{prove, z3};
+use recant_ast::ast::{BinOp, Expr, ExprKind, ShiftOp};
+use recant_ast::span::Span;
 use recant_lift::ops;
 use recant_smt::cert::Outcome;
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::lift_rules::{self, Template};
 use recant_smt::llvm_ir::{self, Kind};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, ShiftOp};
-use recant_syntax::span::Span;
 
 /// A near miss: what it is, its IR, and the text both refusals hold.
 pub(crate) struct NearMiss {

@@ -183,7 +183,7 @@ fn worst_cases_cover_every_example_run() {
         }
         let src = &c.source.as_ref().expect("native").0;
         let n = c.module.vars.len();
-        for run in recant_syntax::runs::runs(src).expect("run lines") {
+        for run in recant_ast::runs::runs(src).expect("run lines") {
             let start = State::flat(n, &run.start).expect("a store");
             let words: Vec<u32> = run.start.iter().map(|_| seed.next().unwrap_or(0)).collect();
             let seeded = State::flat(n, &words).expect("a store");
@@ -255,7 +255,7 @@ fn tier2_worst_cases_cover_seeded_runs_of_every_lifted_program() {
                     start,
                     seeded,
                     recant_lift::FUEL,
-                    recant_syntax::runs::DEFAULT_BUDGET,
+                    recant_ast::runs::DEFAULT_BUDGET,
                 );
             }
             programs += 1;

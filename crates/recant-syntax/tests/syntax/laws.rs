@@ -3,8 +3,8 @@
 //! of the workspace, and spec/lang/laws.json is written from the table.
 
 use crate::json::{Value, parse};
-use recant_syntax::diag::CODES;
-use recant_syntax::laws::{LAWS, Status, laws_json, laws_of};
+use recant_ast::diag::CODES;
+use recant_syntax::laws::{BY_CHECK, LAWS, Status, laws_json, laws_of};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -66,6 +66,10 @@ fn every_pass_a_law_names_is_in_the_workspace() {
     for l in LAWS {
         for by in l.enforced_by {
             let path = by.split(' ').next().unwrap_or_default();
+            let path = match path {
+                BY_CHECK => "recant_ast::check",
+                path => path,
+            };
             let Some(krate) = path.split("::").next().filter(|k| k.starts_with("recant_")) else {
                 assert_eq!(*by, "core.bend exec", "{}", l.id);
                 assert!(root().join("spec/core/core.bend").is_file());

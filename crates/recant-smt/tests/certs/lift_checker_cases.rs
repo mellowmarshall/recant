@@ -6,13 +6,13 @@ use crate::lift_checker::{phis, refuse_in};
 use crate::support::opt_programs::Real;
 use crate::support::suite::{Expect, algos};
 use crate::support::{Accepted, accepted, demangled, examples, ir, words};
+use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_lift::rules::{Form, Pre, RULES, Rule, rule};
 use recant_smt::lift_cfg::inv;
 use recant_smt::lift_rules::{self, matched_in};
 use recant_smt::lift_struct::{Found, check};
 use recant_smt::llvm_ir::{self, Func};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 
 /// Lift a single function by demangled name from `ir_text`.
 pub(super) fn lift_sym(ir_text: &str, name: &str) -> (String, Func, Lifted) {
@@ -403,8 +403,8 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
             renamed(&mut c[i + 1..], &t, &x);
             // a later update of `x` that reads `x` would be no update
             // (R-MIR's lowering refuses it): not this one
-            if recant_mir::lower::lower(&recant_syntax::ast::Program {
-                procs: vec![recant_syntax::ast::Procedure {
+            if recant_mir::lower::lower(&recant_ast::ast::Program {
+                procs: vec![recant_ast::ast::Procedure {
                     body: c.clone(),
                     ..program.procs[0].clone()
                 }],
@@ -667,8 +667,7 @@ start:
         .unwrap_or_else(|| big_l.program.vars[big_l.outputs[0]].text.clone());
     let mut big_expr = recant_lift::ops::var(&av0);
     for _ in 0..9 {
-        big_expr =
-            recant_lift::ops::bin(recant_syntax::ast::BinOp::Add, big_expr.clone(), big_expr);
+        big_expr = recant_lift::ops::bin(recant_ast::ast::BinOp::Add, big_expr.clone(), big_expr);
     }
     let bn = big_l.program.procs[0].body.len() / 2;
     let oi = big_l.program.procs[0].body[..=bn]
@@ -683,12 +682,10 @@ start:
     else {
         panic!("`%out` must be an update");
     };
-    let recant_syntax::ast::ExprKind::Bin(recant_syntax::ast::BinOp::Mul, u_expr, _) = &out_e.kind
-    else {
+    let recant_ast::ast::ExprKind::Bin(recant_ast::ast::BinOp::Mul, u_expr, _) = &out_e.kind else {
         panic!("`%out` RHS must be a mul");
     };
-    let out_mul =
-        recant_lift::ops::bin(recant_syntax::ast::BinOp::Mul, (**u_expr).clone(), big_expr);
+    let out_mul = recant_lift::ops::bin(recant_ast::ast::BinOp::Mul, (**u_expr).clone(), big_expr);
     big_l.program.procs[0].body[oi] = recant_lift::walk::update(*out_op, &outv0, out_mul);
     rebuild(&mut big_l);
     big_l.module = recant_mir::lower::lower(&big_l.program).expect("lowers");

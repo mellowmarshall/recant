@@ -16,13 +16,13 @@
 use crate::ir;
 use crate::target32_ir;
 
+use recant_ast::corebend::{Exec, exec_all};
+use recant_ast::runs::Outcome;
 use recant_backend::exec::Outcome as EmuOutcome;
 use recant_emu::machine::Dir as EmuDir;
 use recant_lift::{FUEL, Lifted, lift_with};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
-use recant_syntax::corebend::{Exec, exec_all};
-use recant_syntax::runs::Outcome;
 
 /// What core.bend's runs of one function gave.
 enum Bend {
@@ -165,7 +165,7 @@ fn bend_runs(l: &Lifted, starts: &[Vec<u32>], ends: &[Vec<u32>]) -> (Vec<Exec>, 
         Some(m) => &m.program,
         None => &l.program,
     };
-    let t = recant_syntax::lower::lower(program).expect("core terms");
+    let t = recant_ast::lower::lower(program).expect("core terms");
     let exec = |inverse, and_back, from: &[u32]| Exec {
         procs: t.procs.clone(),
         prog: t.prog.clone(),
@@ -486,7 +486,7 @@ fn deep_split_preserves_lifted_core_terms() {
             continue;
         }
         let (l, _) = lifted(&small, &sym).expect("lifts");
-        let t = recant_syntax::lower::lower(&l.program).expect("core terms");
+        let t = recant_ast::lower::lower(&l.program).expect("core terms");
         let exec = Exec {
             procs: t.procs.clone(),
             prog: t.prog.clone(),
@@ -497,7 +497,7 @@ fn deep_split_preserves_lifted_core_terms() {
             start: vec![],
             vars: t.vars,
         };
-        let src = recant_syntax::corebend::source("", &[exec]);
+        let src = recant_ast::corebend::source("", &[exec]);
         if is_small {
             assert!(!src.contains("def c0_0()"), "{sym} should not split");
         } else {

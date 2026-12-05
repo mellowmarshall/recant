@@ -1,11 +1,11 @@
-use crate::ast::{BinOp, Expr, ExprKind, Name, UpdateOp};
-use crate::diag::{Code, Diagnostic};
 use crate::params::{RawProc, RawStmt};
 use crate::read_with::PendingWith;
 use crate::scoped;
-use crate::span::Span;
 use crate::with_invert;
 use crate::with_uncompute::WithBlock;
+use recant_ast::ast::{BinOp, Expr, ExprKind, Name, UpdateOp};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 
 const MAX_BITS: u32 = 8192;
 const WORD_BITS: u32 = u32::BITS;

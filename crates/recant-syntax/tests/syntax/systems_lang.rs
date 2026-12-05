@@ -4,15 +4,21 @@
 //! semantics (and the forms `R-WF-017` refuses), the symmetric
 //! `assert e`, and `from ... until` without its `loop` part.
 
-use recant_syntax::contracts::{self, Words};
-use recant_syntax::diag::Code;
-use recant_syntax::{lower::lower, parse, parse_checked, parse_file_checked, print::print};
+use recant_syntax::contracts;
+
+use recant_ast::contracts::Words;
+use recant_ast::diag::Code;
+use recant_ast::lower::lower;
+use recant_syntax::parse;
+use recant_syntax::parse_checked;
+use recant_syntax::parse_file_checked;
+use recant_syntax::print::print;
 
 fn program(stmt: &str) -> String {
     format!("x s y\nprocedure main\n  {stmt}\n")
 }
 
-fn tree(src: &str) -> recant_syntax::ast::Program {
+fn tree(src: &str) -> recant_ast::ast::Program {
     parse_checked(src)
         .unwrap_or_else(|d| panic!("{src}: {d:?}"))
         .unspanned()

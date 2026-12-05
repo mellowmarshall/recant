@@ -29,9 +29,9 @@
 use crate::lift_load_loop::counter;
 use crate::lift_struct_path::{Loc, Path, St};
 use crate::llvm_ir::Arg as LArg;
+use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::ops;
 use recant_lift::walk::update;
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 
 /// A countdown loop met: its countdown, its counter (the ancilla of the
 /// counter phi) and the slice's length parameter.

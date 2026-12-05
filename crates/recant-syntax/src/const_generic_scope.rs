@@ -1,10 +1,10 @@
 use crate::const_generic_procs::Scope;
 use crate::const_generic_types::{Expansion, Failure};
-use crate::diag::Code;
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::read::kids;
 use crate::read_decl::header_kids;
+use recant_ast::diag::Code;
 
 impl Expansion {
     pub fn global_scope(&self, unit: usize) -> Result<Scope, Failure> {

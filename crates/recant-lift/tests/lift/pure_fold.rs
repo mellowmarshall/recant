@@ -2,7 +2,7 @@
 //! cross-block/same-block pure pinning against `straight`, additive fresh
 //! updates, and loop-cut header preservation (#648, #672).
 
-use recant_syntax::ast::{Stmt, StmtKind, UpdateOp};
+use recant_ast::ast::{Stmt, StmtKind, UpdateOp};
 
 const PURE_PIN_IR: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 define noundef i32 @pure_pin(i32 noundef %a, i32 noundef %b) unnamed_addr {
@@ -405,9 +405,12 @@ start:
 
 #[test]
 fn const_arm_select_simplifications_cover_equal_complement_pow2_and_narrow_guards() {
+    use recant_ast::ast::BinOp;
+    use recant_ast::ast::Expr;
+    use recant_ast::ast::ExprKind;
+    use recant_ast::ast::ShiftOp;
+    use recant_ast::span::Span;
     use recant_lift::ops::{Arg, bin, lit, not, select, select_args, var};
-    use recant_syntax::ast::{BinOp, Expr, ExprKind, ShiftOp};
-    use recant_syntax::span::Span;
 
     let c = Arg {
         e: var("c"),

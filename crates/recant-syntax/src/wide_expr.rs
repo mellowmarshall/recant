@@ -1,10 +1,10 @@
-use crate::ast::BinOp;
-use crate::diag::{Code, Diagnostic};
 use crate::grammar::Rule;
 use crate::read_expr::Value;
-use crate::span::Span;
 use crate::types::{ExprType, ScalarType};
 use crate::wide64::{self, Pair};
+use recant_ast::ast::BinOp;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 
 pub(crate) fn mismatch(span: Span, message: impl Into<String>) -> Diagnostic {
     Diagnostic::new(Code::TypeMismatch, span, message)

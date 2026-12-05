@@ -240,11 +240,11 @@ mod tests {
         let p = recant_syntax::parse_checked(src).unwrap();
         let m = recant_mir::lower::lower(&p).unwrap();
         let n = generate(&m, 32, &[]).unwrap();
-        let run = &recant_syntax::runs::runs(src).unwrap()[0];
+        let run = &recant_ast::runs::runs(src).unwrap()[0];
         n.verify(&m, std::slice::from_ref(&run.start)).unwrap();
         let vals = n.values(&run.start);
         assert_eq!(
-            recant_syntax::runs::Outcome::Ok(n.words(&n.mid, &vals)),
+            recant_ast::runs::Outcome::Ok(n.words(&n.mid, &vals)),
             run.want
         );
         assert!(generate(&m, 4, &[]).unwrap_err().contains("width 32"));

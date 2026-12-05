@@ -1,10 +1,10 @@
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule::{self, *};
 use crate::lexer::{Kind, Token};
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
-use crate::span::Span;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn token(tokens: &mut Vec<Token>, rule: Rule, text: &str, span: Span) -> Cst {

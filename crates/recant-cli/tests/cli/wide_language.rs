@@ -1,8 +1,8 @@
 use crate::bindgen_native as native;
 
 use crate::support::{Temp, examples_dir, recant};
+use recant_ast::runs::Outcome;
 use recant_cli::exit::Exit;
-use recant_syntax::runs::Outcome;
 
 fn words(values: &[u64]) -> Vec<u32> {
     values

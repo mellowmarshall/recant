@@ -43,12 +43,12 @@
 use crate::consume::Contract;
 use crate::embed::Lifted;
 use crate::memory::{Memory, Word};
+use recant_ast::ast::{BinOp, Expr, ExprKind, MemOp, Name, Procedure, Program, Stmt, StmtKind};
+use recant_ast::check::MAIN;
+use recant_ast::span::Span;
 use recant_mir::ir::Module;
 use recant_mir::lower::lower;
 use recant_mir::wf;
-use recant_syntax::ast::{BinOp, Expr, ExprKind, MemOp, Name, Procedure, Program, Stmt, StmtKind};
-use recant_syntax::check::MAIN;
-use recant_syntax::span::Span;
 
 /// The fuel the wrapped program needs: the scalar program's (the moves
 /// are inline straight-line memory statements).

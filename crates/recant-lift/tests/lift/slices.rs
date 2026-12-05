@@ -510,8 +510,9 @@ fn all_three_copies_of_crc32_checksum_and_checksum_table_lift_and_run() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn crc32_slices_run_on_core_bend() {
-    use recant_syntax::corebend::{Exec, exec_all};
-    use recant_syntax::runs::Outcome;
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
+    use recant_ast::runs::Outcome;
 
     let rfc = b"123456789";
     for (func, tag) in [
@@ -530,7 +531,7 @@ fn crc32_slices_run_on_core_bend() {
             .skip(1)
             .flat_map(|a| a.init.clone().unwrap_or_default())
             .collect();
-        let t = recant_syntax::lower::lower(&w.program).expect("core terms");
+        let t = recant_ast::lower::lower(&w.program).expect("core terms");
         let (mut execs, mut want) = (Vec::new(), Vec::new());
         for len in [0usize, 4, 9] {
             let mut mem = vec![0x5au32; 9];

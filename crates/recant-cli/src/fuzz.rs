@@ -3,9 +3,10 @@
 use crate::args_test::Engines;
 use crate::exit::Exit;
 use crate::stages;
-use recant_syntax::contracts::{self, Side, Subject, Term, Words};
+use recant_ast::contracts::{Side, Subject, Term, Words};
+use recant_ast::runs::{Outcome, runs};
+use recant_syntax::contracts;
 use recant_syntax::render::string;
-use recant_syntax::runs::{Outcome, runs};
 use std::path::Path;
 
 #[path = "fuzz_engine.rs"]

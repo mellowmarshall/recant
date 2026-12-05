@@ -17,9 +17,9 @@
 //!   `j` from 0 (the word itself) to 31 (the sign fill). A shift by `k` ≥ 31
 //!   is the sign fill, as `>>` by `k` ≥ 32 gives 0.
 
-use crate::ast::{BinOp, Expr, ExprKind, ShiftOp};
-use crate::contracts::Term;
-use crate::span::Span;
+use recant_ast::ast::{BinOp, Expr, ExprKind, ShiftOp};
+use recant_ast::contracts::Term;
+use recant_ast::span::Span;
 
 /// The sign bit: the bias of the signed forms.
 const SIGN_BIT: u32 = 0x8000_0000;

@@ -20,10 +20,11 @@ use crate::energy_budget::{self, Budget};
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
 use crate::stages::fail;
+use recant_ast::contracts::Contracted;
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::{Lines, Span};
 use recant_mir::cost::class;
-use recant_syntax::contracts::{self, Contracted};
-use recant_syntax::diag::Diagnostic;
-use recant_syntax::span::{Lines, Span};
+use recant_syntax::contracts;
 use std::path::Path;
 
 /// Whether `src` may hold an attribute: a program with no `#` and no

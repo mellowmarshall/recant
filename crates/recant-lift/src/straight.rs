@@ -48,7 +48,7 @@
 
 use crate::llvm::{Bin, Intrinsic, Op, Operand};
 use crate::walk::{Bind, Walk};
-use recant_syntax::ast::{Expr, UpdateOp};
+use recant_ast::ast::{Expr, UpdateOp};
 
 /// The reversible in-place forms of `op`: `(u, e, op=)`, the operand the
 /// update's variable holds, the operand it adds (xors, subtracts, turns

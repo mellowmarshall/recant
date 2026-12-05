@@ -3,9 +3,14 @@
 version = 4
 
 [[package]]
+name = "recant-ast"
+version = "0.1.0"
+
+[[package]]
 name = "recant-backend"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-emu",
  "recant-meter",
  "recant-meter-budgets",
@@ -34,6 +39,7 @@ dependencies = [
 name = "recant-cli"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-backend",
  "recant-baseline",
  "recant-core-model",
@@ -41,6 +47,7 @@ dependencies = [
  "recant-energy",
  "recant-engine",
  "recant-lift",
+ "recant-lift-kernels",
  "recant-meter",
  "recant-meter-budgets",
  "recant-mir",
@@ -56,6 +63,7 @@ dependencies = [
 name = "recant-core-model"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-backend",
  "recant-baseline",
  "recant-emu",
@@ -89,6 +97,7 @@ dependencies = [
 name = "recant-engine"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-baseline",
  "recant-emu",
  "recant-energy",
@@ -108,6 +117,7 @@ dependencies = [
 name = "recant-fmt"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-meter",
  "recant-mir",
  "recant-syntax",
@@ -130,6 +140,7 @@ dependencies = [
 name = "recant-lift"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-backend",
  "recant-emu",
  "recant-lift-kernels",
@@ -137,7 +148,6 @@ dependencies = [
  "recant-meter",
  "recant-meter-budgets",
  "recant-mir",
- "recant-syntax",
  "recant-workloads",
 ]
 
@@ -153,6 +163,7 @@ version = "0.1.0"
 name = "recant-lsp"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-meter",
  "recant-mir",
  "recant-syntax",
@@ -173,6 +184,7 @@ dependencies = [
 name = "recant-mir"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-meter",
  "recant-meter-budgets",
  "recant-syntax",
@@ -182,6 +194,7 @@ dependencies = [
 name = "recant-netlist"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-mir",
  "recant-spice",
  "recant-syntax",
@@ -191,6 +204,7 @@ dependencies = [
 name = "recant-onnx"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-backend",
  "recant-emu",
  "recant-meter-budgets",
@@ -203,6 +217,7 @@ dependencies = [
 name = "recant-opt"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-backend",
  "recant-energy",
  "recant-meter",
@@ -219,6 +234,7 @@ version = "0.1.0"
 name = "recant-smt"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-backend",
  "recant-emu",
  "recant-lift",
@@ -244,6 +260,7 @@ dependencies = [
 name = "recant-syntax"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-meter",
  "recant-meter-budgets",
 ]
@@ -252,6 +269,7 @@ dependencies = [
 name = "recant-viz"
 version = "0.1.0"
 dependencies = [
+ "recant-ast",
  "recant-backend",
  "recant-emu",
  "recant-energy",

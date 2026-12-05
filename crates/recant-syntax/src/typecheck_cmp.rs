@@ -3,11 +3,11 @@
 //! [`crate::typecheck`], `R-WF-027` `type-mismatch`, issue #1061).
 
 use crate::derived_ops::{Binary, Logic, Unsigned};
-use crate::diag::Diagnostic;
 use crate::signed::Signed;
-use crate::span::Span;
 use crate::typecheck::{check_lit, check_untyped_int, err};
 use crate::types::{ExprType, ScalarType};
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
 
 /// Comparison family for [`check_cmp`].
 #[derive(Clone, Copy, PartialEq, Eq)]

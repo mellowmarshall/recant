@@ -16,13 +16,13 @@
 
 use crate::lift_loop_crc::{CHECKSUM, KERNELS, around, both, mutant, two_loops, var_at, var_named};
 use crate::support::{prove, z3};
+use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::relation::Holds;
 use recant_lift::walk::{Role, update};
 use recant_lift::{Lifted, ops};
 use recant_smt::cert::Outcome;
 use recant_smt::llvm_ir::Func;
 use recant_smt::{lift_erase_loop, lift_struct, sim_lift};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 
 const SUITE: &str = include_str!("../../../recant-lift-kernels/ir32/suite.ll");
 const OPS_LOOPS: &str = "7kernels9ops_loops(";

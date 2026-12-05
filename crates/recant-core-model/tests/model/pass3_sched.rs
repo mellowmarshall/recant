@@ -473,10 +473,10 @@ fn heterogeneous_5_thread_barrel_mix_staggers_cleanly_in_lockstep() {
 /// 5 barrel-thread start stores from the returning run vectors of `src`
 /// (variables then data memory), cycled.
 fn stdlib_stores(name: &str, src: &str) -> Vec<Vec<u32>> {
-    let starts: Vec<Vec<u32>> = recant_syntax::runs::runs(src)
+    let starts: Vec<Vec<u32>> = recant_ast::runs::runs(src)
         .unwrap_or_else(|e| panic!("{name}: {e}"))
         .into_iter()
-        .filter(|r| matches!(r.want, recant_syntax::runs::Outcome::Ok(_)))
+        .filter(|r| matches!(r.want, recant_ast::runs::Outcome::Ok(_)))
         .map(|r| r.start)
         .collect();
     assert!(!starts.is_empty(), "{name}: run vectors");

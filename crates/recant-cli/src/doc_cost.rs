@@ -5,10 +5,11 @@ use crate::doc::CostDoc;
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
 use crate::stages::{self, fail};
+use recant_ast::contracts::Contracted;
 use recant_energy::Params;
 use recant_mir::cost::{Events, infer};
 use recant_mir::lower::{lower_contracted, lower_mapped};
-use recant_syntax::contracts::{self, Contracted};
+use recant_syntax::contracts;
 use std::path::Path;
 
 pub(crate) fn check_and_cost(
@@ -52,7 +53,7 @@ pub(crate) fn check_and_cost(
 
 pub(crate) fn proc_cost(
     name: &str,
-    declaration: recant_syntax::span::Span,
+    declaration: recant_ast::span::Span,
     contracted: &Contracted,
     costed: &Costed,
     params: &Params,

@@ -8,15 +8,16 @@
 use crate::arrays::{
     self, ArrayAccessKind, ArrayLayout, ParamKind, check_scalar_expr, check_scalar_var, expr_occurs,
 };
-use crate::ast::{Expr, ExprKind, Name, Procedure, Stmt, StmtKind};
 use crate::borrow::Borrows;
-use crate::check::MAIN;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::MAX_DEPTH;
-use crate::loop_spec::{Loops, raw_loops};
+use crate::loop_spec::raw_loops;
 use crate::params::{RawProc, RawStmt};
-use crate::span::Span;
 use crate::structs::StructLayout;
+use recant_ast::ast::{Expr, ExprKind, Name, Procedure, Stmt, StmtKind};
+use recant_ast::check::MAIN;
+use recant_ast::contracts::Loops;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
 /// Peel a 0-arg `RawProc` directly into a core [`Procedure`], lowering any
@@ -270,18 +271,6 @@ pub(crate) struct Specializer<'a> {
 }
 
 impl Specializer<'_> {
-    fn fresh_name(&mut self, base: &str, args: &[String]) -> String {
-        let stem = format!("{base}__{}", args.join("_"));
-        let mut name = stem.clone();
-        let mut k = 0usize;
-        while self.taken.contains(&name) {
-            k += 1;
-            name = format!("{stem}_{k}");
-        }
-        self.taken.insert(name.clone());
-        name
-    }
-
     fn specialize(
         &mut self,
         callee_idx: usize,

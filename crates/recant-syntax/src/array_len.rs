@@ -1,9 +1,9 @@
 use crate::const_expr::{ConstExpr, ConstValue};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::VarKind;
 use crate::read::{Reader, kids};
+use recant_ast::diag::{Code, Diagnostic};
 
 impl Reader<'_> {
     pub(crate) fn array_length(&self, n: &Cst) -> Result<Option<ConstExpr>, Diagnostic> {
@@ -43,8 +43,8 @@ impl Reader<'_> {
 
 pub(crate) fn evaluate(
     layout: &crate::structs::StructLayout,
-    path: &[crate::ast::Name],
-    span: crate::span::Span,
+    path: &[recant_ast::ast::Name],
+    span: recant_ast::span::Span,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<ConstValue> {
     let base = &path[0].text;

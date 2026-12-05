@@ -41,7 +41,7 @@ use crate::llvm::Div;
 use crate::ops::{self, Arg};
 use crate::rules::{div_carry, div_const, div_end, div_load, div_take};
 use crate::walk::update;
-use recant_syntax::ast::{Expr, Stmt, UpdateOp};
+use recant_ast::ast::{Expr, Stmt, UpdateOp};
 
 /// The division `a / b` (`Udiv`) or `a % b` (`Urem`) at width `w`: the
 /// steps, on the scratch ancillas `scratch` gives by index (each 0, asked

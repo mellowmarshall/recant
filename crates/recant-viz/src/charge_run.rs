@@ -15,11 +15,12 @@
 //! (`recant_emu::machine::PEAK` or `NULL_ZERO`), else whether its word
 //! holds charge (not 0).
 
+use recant_ast::runs::Outcome as Want;
+use recant_ast::runs::runs;
 use recant_backend::compile_mem;
 use recant_backend::exec::Outcome;
 use recant_backend::regs::Home;
 use recant_emu::machine::{Dir, LIVE, Machine, NULL_ZERO, PEAK};
-use recant_syntax::runs::{Outcome as Want, runs};
 
 /// The most emulator steps of one run.
 pub const LIMIT: u64 = 1_000_000;

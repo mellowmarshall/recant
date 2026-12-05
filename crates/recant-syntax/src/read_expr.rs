@@ -1,17 +1,17 @@
-use crate::ast::{BinOp, Expr, ExprKind, ShiftOp, Spelled};
 use crate::const_expr::ConstValue;
 use crate::derived_ops::{self, Derived};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
 use crate::read::{Reader, kids, leaf, too_deep};
 use crate::secret::Taint;
 use crate::signed::{self, At};
-use crate::span::Span;
 use crate::typecheck;
 use crate::typecheck_cmp;
 use crate::types::{ExprType, ScalarType};
 use crate::wide64::{self, Pair};
+use recant_ast::ast::{BinOp, Expr, ExprKind, ShiftOp};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 
 #[derive(Clone)]
 pub(crate) struct Value {
@@ -74,7 +74,7 @@ impl Value {
 
 fn operator(n: &Cst) -> Option<Rule> {
     let rule = leaf(n).rule;
-    let known = BinOp::from_rule(rule).is_some()
+    let known = crate::read_ops::from_rule::<BinOp>(rule).is_some()
         || Derived::from_rule(rule).is_some()
         || matches!(rule, Rule::Not | Rule::Complement);
     known.then_some(rule)
@@ -142,7 +142,7 @@ impl Reader<'_> {
                 return Err(self.odd(n));
             };
             let rule = operator(op).ok_or_else(|| self.odd(op))?;
-            let hint = if BinOp::from_rule(rule).is_some_and(BinOp::is_shift) {
+            let hint = if crate::read_ops::from_rule::<BinOp>(rule).is_some_and(BinOp::is_shift) {
                 None
             } else {
                 acc.wide_type().filter(|_| !acc.adaptable).or(wide)
@@ -304,7 +304,7 @@ impl Reader<'_> {
         hint: Option<ScalarType>,
         at: At,
     ) -> Result<Value, Diagnostic> {
-        let op = BinOp::from_rule(rule);
+        let op = crate::read_ops::from_rule::<BinOp>(rule);
         let depth = a.depth.max(b.depth) + 1;
         if depth > MAX_DEPTH {
             return Err(too_deep(at.op, false));

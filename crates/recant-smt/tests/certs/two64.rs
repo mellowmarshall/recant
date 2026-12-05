@@ -10,13 +10,13 @@
 
 use crate::support::two64_ir::{self, PATHS};
 use crate::support::{ir, prove, z3};
+use recant_ast::ast::{ExprKind, Stmt, StmtKind};
 use recant_lift::Lifted;
 use recant_smt::cert::Outcome;
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Arg, Func, Kind};
 use recant_smt::llvm_two64::{self, Group, REFUSED};
 use recant_smt::{lift_struct, lift_two64, sim_lift};
-use recant_syntax::ast::{ExprKind, Stmt, StmtKind};
 use std::path::Path;
 
 /// The crate `workloads` of `fir.rs` and `iir.rs` alone, compiled once.
@@ -91,7 +91,7 @@ fn the_checker_reads_two_word_values_and_builds_the_certificates() {
 
 /// `l` with the literal `from` changed to `to` in its `main`, both halves.
 fn changed(l: &Lifted, from: u32, to: u32) -> Lifted {
-    fn walk(e: &mut recant_syntax::ast::Expr, from: u32, to: u32, n: &mut usize) {
+    fn walk(e: &mut recant_ast::ast::Expr, from: u32, to: u32, n: &mut usize) {
         match &mut e.kind {
             ExprKind::Lit(v) if *v == from => {
                 *v = to;

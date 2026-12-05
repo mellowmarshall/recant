@@ -5,12 +5,12 @@ use crate::lift_loops::{
     by_two, changed, counter_of, cycles, each, first, recount_stmt, rotates, two_for_one,
 };
 use crate::support::{gaps_ir, suite};
+use recant_ast::ast::{Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_lift::relation::Holds;
 use recant_smt::lift_rules;
 use recant_smt::lift_struct::check;
 use recant_smt::llvm_ir::{self, Arg, Func};
-use recant_syntax::ast::{Stmt, StmtKind, UpdateOp};
 
 pub(super) fn check_nested_near_misses(f: &Func, l: &Lifted) {
     check(f, l).expect("the lifter's statements pass");

@@ -1,5 +1,5 @@
 //! The `lower-sim` certificate: the R-MIR that `recant_mir::lower` makes of
-//! a procedure against the core terms that `recant_syntax::lower` makes of
+//! a procedure against the core terms that `recant_ast::lower` makes of
 //! it, the semantics of record (spec/core/core.bend `exec`), loops and
 //! recursion included; by simulation (crate README, Slice 5).
 //!
@@ -45,10 +45,10 @@ use crate::rmir_block::{Blocks, Exit, Via};
 use crate::rmir_state::Side;
 use crate::sim_lower_calls::{Match, Record};
 use crate::smtlib::{Script, Sort, and, app, eq, not, or};
+use recant_ast::lower::CoreTerms;
 use recant_mir::invert;
 use recant_mir::ir::{Instr, Label, Link, Module, Proc};
 use recant_mir::wf::Checked;
-use recant_syntax::lower::CoreTerms;
 use std::collections::HashMap;
 use std::fmt;
 

@@ -340,7 +340,7 @@ pub fn source(net: &Net, rom: &Rom, lay: &Layout) -> String {
 /// Check `src` as the toolchain does: parse and check, lower to R-MIR,
 /// R-MIR well-formedness and the park-flag check.
 pub fn verify(src: &str) -> Result<(), ImportError> {
-    let show = |ds: Vec<recant_syntax::diag::Diagnostic>| {
+    let show = |ds: Vec<recant_ast::diag::Diagnostic>| {
         let first = ds.first().map(|d| format!("{d:?}")).unwrap_or_default();
         ImportError::Emit(format!("{} diagnostics, first {first}", ds.len()))
     };

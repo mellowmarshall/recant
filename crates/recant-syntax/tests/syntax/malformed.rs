@@ -5,7 +5,7 @@
 use crate::cases;
 
 use cases::{At, expect, want};
-use recant_syntax::diag::Code;
+use recant_ast::diag::Code;
 
 /// Edit the first line of code of example `name` that contains `from`, and
 /// expect one diagnostic.

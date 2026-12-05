@@ -1,13 +1,13 @@
 use crate::arrays::ArrayAccessKind;
-use crate::ast::{Expr, MemOp, Name};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::{RawStmt, VarKind};
 use crate::read::{Reader, kids};
 use crate::read_expr::Value;
-use crate::span::Span;
 use crate::types::{ExprType, ScalarType};
+use recant_ast::ast::{Expr, MemOp, Name};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 
 impl Reader<'_> {
     pub(crate) fn array_path(&self, n: &Cst) -> Result<Vec<Name>, Diagnostic> {

@@ -33,7 +33,7 @@ use crate::error::Error;
 use crate::llvm::{Bin, Block, Inst, Op, Operand, Pred};
 use crate::ops;
 use crate::walk::Walk;
-use recant_syntax::ast::Expr;
+use recant_ast::ast::Expr;
 
 /// The high bit the polynomial must have.
 const TOP: u32 = 0x8000_0000;

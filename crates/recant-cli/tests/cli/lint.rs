@@ -1,8 +1,8 @@
 use crate::support::{Ran, Temp, csv, example, examples_dir, recant, recant_in};
+use recant_ast::runs::{Outcome, Run, runs};
 use recant_cli::exit::Exit;
 use recant_energy::{WORD_BITS, calibrate::PICKS};
 use recant_engine::prices::{Prices, Tables};
-use recant_syntax::runs::{Outcome, Run, runs};
 use std::fs;
 use std::path::Path;
 use std::process::Command;

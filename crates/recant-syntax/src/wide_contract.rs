@@ -1,15 +1,15 @@
-use crate::ast::{BinOp, Expr, ExprKind, Name, ShiftOp};
 use crate::const_expr::ConstValue;
-use crate::contracts::{Side, Term};
-use crate::diag::Diagnostic;
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::lexer::Kind;
 use crate::read::Reader;
 use crate::read_expr::Value;
-use crate::span::Span;
 use crate::structs::FieldKind;
 use crate::types::{ExprType, ScalarType};
+use recant_ast::ast::{BinOp, Expr, ExprKind, Name, ShiftOp};
+use recant_ast::contracts::{Side, Term};
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]

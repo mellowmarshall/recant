@@ -8,7 +8,6 @@
 //! program and its printed form) are compared through
 //! [`Program::unspanned`], the same tree with every span empty.
 
-use crate::grammar::Rule;
 use crate::span::Span;
 
 /// A name where it occurs.
@@ -217,33 +216,36 @@ pub enum ExprKind {
     Shift(ShiftOp, Box<Expr>, u32),
 }
 
-/// The grammar production of each operator, the one place the AST and the
-/// grammar meet: the parser maps a production to its operator and the
-/// printer writes the production's terminal.
+#[doc = "The canonical text of a core operator."]
 pub trait Spelled: Sized + Copy + 'static {
-    /// Every operator of the kind.
+    #[doc = "Every operator of the kind."]
     const ALL: &'static [Self];
-    /// The production whose terminal spells it.
-    fn rule(self) -> Rule;
-    /// The operator a production spells.
-    fn from_rule(r: Rule) -> Option<Self> {
-        Self::ALL.iter().copied().find(|o| o.rule() == r)
-    }
-    /// Its text.
-    fn text(self) -> &'static str {
-        self.rule().terminal().unwrap_or_default()
+    #[doc = "Its text."]
+    fn spelling(&self) -> &'static str;
+}
+
+#[doc = "The logical not operator."]
+pub const NOT_OP: &str = "!";
+
+impl MemOp {
+    #[doc = "Its text."]
+    pub fn spelling(&self) -> &'static str {
+        match self {
+            Self::Exch => "<=>",
+            Self::Xor => "^=",
+        }
     }
 }
 
 impl Spelled for UpdateOp {
     const ALL: &'static [Self] = &[Self::Add, Self::Sub, Self::Xor, Self::Rotl, Self::Rotr];
-    fn rule(self) -> Rule {
+    fn spelling(&self) -> &'static str {
         match self {
-            Self::Add => Rule::AddAssign,
-            Self::Sub => Rule::SubtractAssign,
-            Self::Xor => Rule::XorAssign,
-            Self::Rotl => Rule::RotateLeftAssign,
-            Self::Rotr => Rule::RotateRightAssign,
+            Self::Add => "+=",
+            Self::Sub => "-=",
+            Self::Xor => "^=",
+            Self::Rotl => "rotl=",
+            Self::Rotr => "rotr=",
         }
     }
 }
@@ -266,33 +268,33 @@ impl Spelled for BinOp {
         Self::SDiv,
         Self::SRem,
     ];
-    fn rule(self) -> Rule {
+    fn spelling(&self) -> &'static str {
         match self {
-            Self::Add => Rule::Plus,
-            Self::Sub => Rule::Minus,
-            Self::Xor => Rule::Xor,
-            Self::And => Rule::And,
-            Self::Or => Rule::Or,
-            Self::Eq => Rule::Equal,
-            Self::Lt => Rule::Less,
-            Self::Mul => Rule::Times,
-            Self::Shl => Rule::ShiftLeft,
-            Self::Shr => Rule::ShiftRight,
-            Self::Sar => Rule::ArithmeticShiftRight,
-            Self::Div => Rule::Divide,
-            Self::Rem => Rule::Remainder,
-            Self::SDiv => Rule::SignedDivide,
-            Self::SRem => Rule::SignedRemainder,
+            Self::Add => "+",
+            Self::Sub => "-",
+            Self::Xor => "^",
+            Self::And => "&",
+            Self::Or => "|",
+            Self::Eq => "==",
+            Self::Lt => "<",
+            Self::Mul => "*",
+            Self::Shl => "<<",
+            Self::Shr => ">>",
+            Self::Sar => ">>$",
+            Self::Div => "/",
+            Self::Rem => "%",
+            Self::SDiv => "/$",
+            Self::SRem => "%$",
         }
     }
 }
 
 impl Spelled for ShiftOp {
     const ALL: &'static [Self] = &[Self::Left, Self::Right];
-    fn rule(self) -> Rule {
+    fn spelling(&self) -> &'static str {
         match self {
-            Self::Left => Rule::ShiftLeft,
-            Self::Right => Rule::ShiftRight,
+            Self::Left => "<<",
+            Self::Right => ">>",
         }
     }
 }

@@ -83,9 +83,9 @@ use crate::rmir_div::{By, Effect, mapped, var_code};
 use crate::rmir_wide_plan::{Out, Part};
 use crate::rmir_word::Words;
 use crate::smtlib::{Script, Sort, and, app, eq, extract, lit, zext};
+use recant_ast::ast::{Program, Stmt, UpdateOp};
 use recant_lift::{Lifted, ops};
 use recant_mir::ir::{Expr as IExpr, Instr, Value};
-use recant_syntax::ast::{Program, Stmt, UpdateOp};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

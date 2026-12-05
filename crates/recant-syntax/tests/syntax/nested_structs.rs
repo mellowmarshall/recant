@@ -1,9 +1,9 @@
 //! Tests for nested `struct` fields and fixed-length `array` fields inside
 //! `struct` definitions (#1058).
 
+use recant_ast::diag::Code;
+use recant_ast::lower::lower;
 use recant_syntax::contracts;
-use recant_syntax::diag::Code;
-use recant_syntax::lower::lower;
 use recant_syntax::{parse, parse_checked, parse_file_checked};
 use std::fs;
 use std::path::PathBuf;

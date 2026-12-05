@@ -14,11 +14,11 @@ use crate::support::stores_ir::{
     at, branch_ir, poison_ir, put_ir, rmw_ir, scoped_ir, store_fn, update_ir,
 };
 use crate::support::{arrays_ir, prove, z3};
+use recant_ast::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
 use recant_lift::Lifted;
 use recant_smt::cert::Outcome;
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::{lift_rmw, lift_struct};
-use recant_syntax::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
 
 /// The structural check's refusal of `l` against `f`, which must name
 /// `want`.
@@ -345,10 +345,11 @@ fn a_store_past_its_array_is_refuted_by_its_bound_lemma() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_wrong_read_modify_write_is_refuted_by_its_lemma() {
+    use recant_ast::ast::StmtKind;
+    use recant_ast::ast::UpdateOp::Add;
+    use recant_ast::ast::UpdateOp::Sub;
     use recant_lift::ops;
     use recant_lift::walk::update;
-    use recant_syntax::ast::StmtKind;
-    use recant_syntax::ast::UpdateOp::{Add, Sub};
     let z3 = z3();
     let sub: lift_rmw::Steps = |w, h, a, c| {
         let mut v = recant_lift::rules::rmw(w, h, a, c);

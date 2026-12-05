@@ -1,7 +1,7 @@
-use crate::ast::{BinOp, Expr, ExprKind, Name, ShiftOp};
 use crate::grammar::Rule;
-use crate::span::Span;
 use crate::types::ScalarType;
+use recant_ast::ast::{BinOp, Expr, ExprKind, Name, ShiftOp};
+use recant_ast::span::Span;
 
 pub(crate) type Pair = [Expr; 2];
 

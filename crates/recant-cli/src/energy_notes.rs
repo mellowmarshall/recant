@@ -17,11 +17,11 @@
 //! procedure's worst case (R-NRG-003).
 
 use crate::energy_programs::Costed;
+use recant_ast::diag::Code;
+use recant_ast::span::Span;
 use recant_mir::cost::{CLASSES, Events, ProcId, statements};
 use recant_mir::interp::Site;
-use recant_syntax::diag::Code;
 use recant_syntax::render::string;
-use recant_syntax::span::Span;
 
 /// One diagnostic of the family.
 #[derive(Clone, Debug, PartialEq, Eq)]

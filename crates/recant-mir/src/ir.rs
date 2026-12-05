@@ -6,7 +6,7 @@
 //! [`ShiftOp`], [`MemOp`]), which are core.bend's `Op` and `Exp` constructors, so no
 //! operator list is restated here.
 
-pub use recant_syntax::ast::{BinOp, MemOp, ShiftOp, UpdateOp};
+pub use recant_ast::ast::{BinOp, MemOp, ShiftOp, UpdateOp};
 use std::sync::Arc;
 
 /// An SSA value of a procedure: defined once, consumed once.

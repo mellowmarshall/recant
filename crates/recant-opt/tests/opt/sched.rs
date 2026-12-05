@@ -181,10 +181,10 @@ fn real_examples_schedule_safely_with_forward_and_backward_rmir_and_emu_parity()
             }
         }
 
-        let runs = recant_syntax::runs::runs(src).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let runs = recant_ast::runs::runs(src).unwrap_or_else(|e| panic!("{name}: {e}"));
         let starts: Vec<Vec<u32>> = runs
             .into_iter()
-            .filter(|r| matches!(r.want, recant_syntax::runs::Outcome::Ok(_)))
+            .filter(|r| matches!(r.want, recant_ast::runs::Outcome::Ok(_)))
             .map(|r| r.start)
             .collect();
         assert!(!starts.is_empty(), "{name}: expected run vectors");

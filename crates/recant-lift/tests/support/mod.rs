@@ -84,3 +84,35 @@ pub fn check_words(l: &Lifted, what: &str, args: &[u32], want: &[u32], budget: u
         .unwrap_or_else(|s| panic!("{what}{args:x?}: backward stopped with {s}"));
     assert_eq!(back, start, "{what}{args:x?}: backward end");
 }
+
+pub fn memory_ops(program: &recant_ast::ast::Program, op: recant_ast::ast::MemOp) -> usize {
+    memory_addresses(program, op).len()
+}
+
+pub fn memory_addresses(
+    program: &recant_ast::ast::Program,
+    op: recant_ast::ast::MemOp,
+) -> Vec<&recant_ast::ast::Expr> {
+    use recant_ast::ast::{Expr, Stmt, StmtKind};
+    fn collect<'a>(body: &'a [Stmt], op: recant_ast::ast::MemOp, out: &mut Vec<&'a Expr>) {
+        for stmt in body {
+            match &stmt.kind {
+                StmtKind::Mem { op: found, e, .. } if *found == op => out.push(e),
+                StmtKind::If { t, f, .. } => {
+                    collect(t, op, out);
+                    collect(f, op, out);
+                }
+                StmtKind::Loop { b, r, .. } => {
+                    collect(b, op, out);
+                    collect(r, op, out);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for procedure in &program.procs {
+        collect(&procedure.body, op, &mut out);
+    }
+    out
+}

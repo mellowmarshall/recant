@@ -38,9 +38,9 @@ use crate::llvm_bv::{self, V};
 use crate::llvm_ir::{Arg, Func, Ins, Kind, Term};
 use crate::llvm_store::Mem;
 use crate::smtlib::{Script, Sort, and, app, eq, ite, lit, not, or};
+use recant_ast::ast::{Expr, MemOp, Stmt, StmtKind};
 use recant_lift::ops;
 use recant_mir::ir::Value;
-use recant_syntax::ast::{Expr, MemOp, Stmt, StmtKind};
 use std::collections::HashMap;
 
 /// A read-modify-write: the load, the add, the store, and the operand

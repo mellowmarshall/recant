@@ -1,7 +1,7 @@
 //! Procedure attributes (#52, #1015, #1104; spec/lang/README.md,
 //! Attributes), before a procedure's `procedure`. The reader knows two:
 //!
-//! - `#[deny(thermodynamic_loss)]`: [`crate::contracts::Contracted::denied`]
+//! - `#[deny(thermodynamic_loss)]`: [`recant_ast::contracts::Contracted::denied`]
 //!   names the procedures under it; recant-cli's `analyze_deny` enforces it
 //!   (`R-NRG-004`).
 //! - `#[budget(CLASS <= N, ...)]`: a limit on some of the procedure's
@@ -9,19 +9,20 @@
 //!   (recant_mir::cost::CLASSES, in its order) and each N a `const word`
 //!   (a number or a declared `const`, else `R-WF-017`). The limits of every
 //!   `#[budget(...)]` on one procedure add up, in source order, on
-//!   [`crate::contracts::Contracted::budgets`]; recant-cli's
+//!   [`recant_ast::contracts::Contracted::budgets`]; recant-cli's
 //!   `source_budget` enforces them (`R-NRG-002`, `R-NRG-003`).
 //!
 //! Any other attribute is `R-SYN-001`, naming both. An attribute is read
 //! and then erased, as a contract is ([`crate::contracts`]): the program
 //! [`crate::parse`] gives has no trace of it.
 
-use crate::ast::Name;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::read::{Reader, kids};
-use crate::span::Span;
+use recant_ast::ast::Name;
+use recant_ast::contracts::{BUDGET_CLASSES, BudgetLimit, ProcBudget};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 
 /// The deny attribute's kind.
 pub const DENY: &str = "deny";
@@ -37,38 +38,6 @@ pub const BUDGET: &str = "budget";
 
 /// The budget attribute's form.
 pub const BUDGET_FORM: &str = "#[budget(CLASS <= N, ...)]";
-
-/// The classes a budget limits: recant_mir::cost::CLASSES, in its order
-/// (recant-cli pins the two equal).
-pub const BUDGET_CLASSES: [&str; 6] = [
-    "data",
-    "erased_bits",
-    "fanouts",
-    "parks",
-    "memory",
-    "control",
-];
-
-/// One `CLASS <= N` of a `#[budget(...)]`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BudgetLimit {
-    /// The class, one of [`BUDGET_CLASSES`].
-    pub class: String,
-    /// N, resolved.
-    pub limit: u64,
-    /// `CLASS <= N` in the source (an imported procedure's: its `import`).
-    pub span: Span,
-}
-
-/// The budget of one procedure: the limits of its `#[budget(...)]`
-/// attributes, in source order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProcBudget {
-    /// The procedure, at its name.
-    pub proc: Name,
-    /// Its limits.
-    pub limits: Vec<BudgetLimit>,
-}
 
 /// Add `b` to `list`: its limits after those of the same procedure.
 pub(crate) fn add_budget(list: &mut Vec<ProcBudget>, b: ProcBudget) {

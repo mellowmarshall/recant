@@ -6,9 +6,9 @@
 use crate::cert::Certificate;
 use crate::lift_rules::{self, Matched, Template, operand};
 use crate::llvm_ir::{Arg as LArg, Func};
+use recant_ast::ast::{Expr, ExprKind, Stmt, UpdateOp};
 use recant_lift::Lifted;
 use recant_lift::ops;
-use recant_syntax::ast::{Expr, ExprKind, Stmt, UpdateOp};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 

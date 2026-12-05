@@ -8,12 +8,12 @@
 //! [`crate::resolve`].
 
 use crate::arrays::{ArrayInfo, Param, ParamKind};
-use crate::ast::{BinOp, Expr, ExprKind, Name, Stmt, StmtKind, UpdateOp};
-use crate::diag::{Code, Diagnostic};
 use crate::params::{Arg, RawStmt};
-use crate::span::Span;
 use crate::structs::{self, ConstWord, StructLayout};
 use crate::types::ScalarType;
+use recant_ast::ast::{BinOp, Expr, ExprKind, Name, Stmt, StmtKind, UpdateOp};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
 /// A local in scope.

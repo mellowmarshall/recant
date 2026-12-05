@@ -2,16 +2,16 @@
 //! ([`crate::read::Reader`]).
 
 use crate::arrays::ArrayAccessKind;
-use crate::ast::{Expr, MemOp, Name, Spelled, Stmt, StmtKind, UpdateOp};
-use crate::diag::Diagnostic;
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::{Arg, RawStmt};
 use crate::read::{Reader, kids, leaf};
 use crate::scoped;
-use crate::span::Span;
 use crate::typecheck_stmt;
 use crate::types::{ExprType, ScalarType};
+use recant_ast::ast::{Expr, MemOp, Name, Stmt, StmtKind, UpdateOp};
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
 
 impl Reader<'_> {
     /// A place (`x`, `const`, or `s.f` / `s.a.b`) read in an expression.
@@ -157,7 +157,7 @@ impl Reader<'_> {
                 if let (Some(lo), Some(hi)) = (lo, hi) {
                     if exclusive && lo >= hi {
                         self.locals.borrow_mut().refuse(
-                            crate::diag::Code::ForBounds,
+                            recant_ast::diag::Code::ForBounds,
                             bounds,
                             format!(
                                 "the lower bound {lo} must be below the exclusive upper bound {hi}"
@@ -211,7 +211,7 @@ impl Reader<'_> {
             (Rule::Update, [e_cst], [], [], [x]) => {
                 let op = kids(s, Rule::UpdateOperator)
                     .first()
-                    .and_then(|o| UpdateOp::from_rule(leaf(o).rule))
+                    .and_then(|o| crate::read_ops::from_rule::<UpdateOp>(leaf(o).rule))
                     .ok_or_else(|| self.odd(s))?;
                 if let Some(out) = self.byte_array_update(x, e_cst, op, span)? {
                     return Ok(out);
@@ -313,7 +313,7 @@ impl Reader<'_> {
                 let (array, elem_ty, index) = self.array_element(el)?;
                 let op = kids(s, Rule::UpdateOperator)
                     .first()
-                    .and_then(|o| UpdateOp::from_rule(leaf(o).rule))
+                    .and_then(|o| crate::read_ops::from_rule::<UpdateOp>(leaf(o).rule))
                     .ok_or_else(|| self.odd(s))?;
                 if let Some(ty) = elem_ty.filter(|ty| ty.is_wide()) {
                     return self.wide_array_update(op, array, index, ty, rhs_cst, span);

@@ -97,7 +97,7 @@ pub fn examples() -> Vec<(String, Machine)> {
     for p in files {
         let file = p.file_name().unwrap().to_string_lossy().into_owned();
         let src = std::fs::read_to_string(&p).expect("readable");
-        let runs = recant_syntax::runs::runs(&src).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let runs = recant_ast::runs::runs(&src).unwrap_or_else(|e| panic!("{file}: {e}"));
         let parsed = recant_syntax::parse(&src).unwrap_or_else(|d| panic!("{file}: {d:?}"));
         let m = recant_mir::lower::lower(&parsed).unwrap_or_else(|d| panic!("{file}: {d:?}"));
         let checked = recant_mir::wf::check(&m).unwrap_or_else(|e| panic!("{file}: {e:?}"));

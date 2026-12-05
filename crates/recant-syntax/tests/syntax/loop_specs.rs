@@ -16,9 +16,10 @@
 //!   runs (read on the loop's exit state, where the run leaves the head).
 
 use crate::cases::{At, example, expect, want};
-use recant_syntax::contracts::{self, Contracted, LoopSpec, Subject, Term};
-use recant_syntax::diag::Code;
-use recant_syntax::lower::lower;
+use recant_ast::contracts::{Contracted, LoopSpec, Subject, Term};
+use recant_ast::diag::Code;
+use recant_ast::lower::lower;
+use recant_syntax::contracts;
 use recant_syntax::{parse, parse_checked};
 
 const LOOPS: &str = "scoped/loop_inductive.rc";

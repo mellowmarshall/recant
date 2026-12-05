@@ -6,7 +6,7 @@
 //! checked in its own file.
 
 use crate::secret::{accepted, refuses};
-use recant_syntax::diag::Code;
+use recant_ast::diag::Code;
 use recant_syntax::parse_file_checked;
 
 const FLOW: Code = Code::SecretFlow;

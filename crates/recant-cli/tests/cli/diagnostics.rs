@@ -5,9 +5,9 @@
 //! and `mir` at recant-syntax's.
 
 use crate::support::{Temp, example, examples, recant};
+use recant_ast::diag::{CODES, Code, Diagnostic, Kind};
 use recant_cli::exit::Exit;
 use recant_mir::{lower::lower_mapped, park, wf};
-use recant_syntax::diag::{CODES, Code, Diagnostic, Kind};
 use recant_syntax::render::{human_all, json_all};
 use recant_syntax::{parse_file, parse_file_checked};
 use std::collections::BTreeSet;

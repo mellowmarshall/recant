@@ -80,7 +80,7 @@ pub fn command(c: &OnnxCmd) -> Result<Exit, Exit> {
         "the graph",
         ends(&model).ok_or("no input or output".into()),
     )?;
-    let diags = |ds: Vec<recant_syntax::diag::Diagnostic>| format!("{} diagnostics", ds.len());
+    let diags = |ds: Vec<recant_ast::diag::Diagnostic>| format!("{} diagnostics", ds.len());
     let p = checked(
         file,
         "the emitted program",

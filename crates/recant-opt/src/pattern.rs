@@ -4,7 +4,7 @@
 //! A pattern is written as R-MIR prints an expression
 //! (`recant_mir::print::expr`): every binary operation in parentheses,
 //! `!` for logical not, operators spelled as in the surface syntax
-//! (`recant_syntax::ast::Spelled`, so no operator list is restated here).
+//! (`recant_ast::ast::Spelled`, so no operator list is restated here).
 //! It adds:
 //!
 //! - `?x`: any expression (a *variable*);
@@ -21,10 +21,9 @@
 //! `disjoint(?x, ?y)`: the two words never both set one bit
 //! (`crate::egraph` decides it from what it knows of each class).
 
+use recant_ast::ast::{NOT_OP, Spelled};
 use recant_mir::eval::eval;
 use recant_mir::ir::{BinOp, Expr, ShiftOp};
-use recant_syntax::ast::Spelled;
-use recant_syntax::grammar::Rule as Production;
 use std::fmt;
 
 /// A pattern.
@@ -202,11 +201,11 @@ struct Reader<'s> {
 /// The tokens of a pattern: parentheses, `,`, operators (the longest
 /// spelling first), and words.
 fn tokens(s: &str) -> Result<Vec<&str>, String> {
-    let not = Production::Not.terminal().unwrap_or_default();
+    let not = NOT_OP;
     let mut ops: Vec<&str> = BinOp::ALL
         .iter()
         .filter(|o| !o.is_partial())
-        .map(|o| o.text())
+        .map(|o| o.spelling())
         .collect();
     ops.extend(["(", ")", ",", not]);
     ops.sort_by_key(|o| std::cmp::Reverse(o.len()));
@@ -257,7 +256,7 @@ impl<'s> Reader<'s> {
     }
 
     fn pat(&mut self) -> Result<Pat, String> {
-        let not = Production::Not.terminal().unwrap_or_default();
+        let not = NOT_OP;
         let t = self.next()?;
         if t == not {
             return Ok(Pat::Not(Box::new(self.pat()?)));
@@ -274,12 +273,12 @@ impl<'s> Reader<'s> {
             let b = self.pat()?;
             self.expect(")")?;
             let (a, b) = (Box::new(a), Box::new(b));
-            if let Some(o) = ShiftOp::ALL.iter().find(|o| o.text() == op) {
+            if let Some(o) = ShiftOp::ALL.iter().find(|o| o.spelling() == op) {
                 return Ok(Pat::Shift(*o, a, b));
             }
             if let Some(o) = BinOp::ALL
                 .iter()
-                .find(|o| !o.is_partial() && o.text() == op)
+                .find(|o| !o.is_partial() && o.spelling() == op)
             {
                 return Ok(Pat::Bin(*o, a, b));
             }
@@ -387,14 +386,14 @@ impl Rule {
 
 impl fmt::Display for Pat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let not = Production::Not.terminal().unwrap_or_default();
+        let not = NOT_OP;
         match self {
             Pat::Var(i) => write!(f, "?{i}"),
             Pat::Param(i) => write!(f, "${i}"),
             Pat::Lit(k) => write!(f, "{k}"),
-            Pat::Bin(op, a, b) => write!(f, "({a} {} {b})", op.text()),
+            Pat::Bin(op, a, b) => write!(f, "({a} {} {b})", op.spelling()),
             Pat::Not(a) => write!(f, "{not}{a}"),
-            Pat::Shift(op, a, k) => write!(f, "({a} {} {k})", op.text()),
+            Pat::Shift(op, a, k) => write!(f, "({a} {} {k})", op.spelling()),
             Pat::Ctz(a) => write!(f, "{CTZ}({a})"),
         }
     }

@@ -3,9 +3,11 @@
 //! (spec/lang/DIAGNOSTICS.md). Lines and columns come from
 //! [`Lines`]; nothing else computes them.
 
-use crate::diag::{CODES, Diagnostic};
+use recant_ast::diag::CODES;
+
 use crate::laws::{laws_of, strings};
-use crate::span::Lines;
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Lines;
 
 /// The severity every diagnostic has.
 pub const SEVERITY: &str = "error";

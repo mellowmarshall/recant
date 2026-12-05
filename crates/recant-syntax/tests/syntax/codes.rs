@@ -2,9 +2,14 @@
 //! distinct identifiers; each code in the family of the phase that reports
 //! it; and spec/lang/DIAGNOSTICS.md written from the table.
 
-use recant_syntax::diag::{CODES, Code, Kind};
+use recant_ast::diag::{CODES, Code};
+
+use recant_ast::check::check;
+use recant_ast::diag::Kind;
+use recant_syntax::lexer::lex;
+use recant_syntax::parse;
+use recant_syntax::parse_checked;
 use recant_syntax::render::codes_markdown;
-use recant_syntax::{check::check, lexer::lex, parse, parse_checked};
 use std::collections::BTreeSet;
 
 #[test]

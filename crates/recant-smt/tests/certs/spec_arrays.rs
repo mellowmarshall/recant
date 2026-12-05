@@ -22,13 +22,14 @@
 //! - `old(a[k])` reads `k` at entry, proved and refuted on one program.
 
 use crate::spec::{Kernel, certificate, confirm, decide, source, word};
+use recant_ast::contracts::Subject;
+use recant_ast::diag::Code;
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_mir::wf;
 use recant_smt::cert::Outcome;
 use recant_smt::spec_cert::spec;
-use recant_syntax::contracts::{self, Subject};
-use recant_syntax::diag::Code;
+use recant_syntax::contracts;
 
 /// `fir_array`'s run: its run lines' budget, data memory `x` then `h`.
 const FIR: Kernel = Kernel {

@@ -3,19 +3,20 @@
 //! checked (`R-WF-021` to `R-WF-024`), `old`, memory and array reads
 //! found in a body, and the record of a contract.
 
-use crate::ast::{BinOp, Expr, ExprKind, Name, ShiftOp, Spelled};
-use crate::contracts::{Clause, Contract, Side, Term};
+use recant_ast::ast::{BinOp, Expr, ExprKind, Name, ShiftOp};
+
 use crate::derived_ops::{self, Derived};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
 use crate::read::{Reader, kids, leaf, too_deep};
 use crate::signed::{self, At};
-use crate::span::Span;
 use crate::typecheck;
 use crate::typecheck_cmp;
 use crate::typecheck_stmt;
 use crate::types::{ExprType, ScalarType};
+use recant_ast::contracts::{Clause, Contract, Side, Term};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 
 /// An operator node of an expression production.
 enum Op {
@@ -27,7 +28,7 @@ enum Op {
 
 fn op(n: &Cst) -> Option<Op> {
     let r = leaf(n).rule;
-    (BinOp::from_rule(r).map(Op::Bin))
+    (crate::read_ops::from_rule::<BinOp>(r).map(Op::Bin))
         .or(Derived::from_rule(r).map(Op::Derived))
         .or((r == Rule::Not).then_some(Op::Not))
         .or((r == Rule::Complement).then_some(Op::Complement))
@@ -113,7 +114,7 @@ impl Reader<'_> {
             }
             Rule::ByteLiteralRead | Rule::ByteLength | Rule::VariantTag => {
                 let (word, ty) = self.fold_word(n, self.const_expr(n)?)?;
-                let crate::ast::ExprKind::Lit(value) = word.kind else {
+                let recant_ast::ast::ExprKind::Lit(value) = word.kind else {
                     return Err(self.odd(n));
                 };
                 return Ok((Term::Lit(value), ty, 1));
@@ -157,7 +158,7 @@ impl Reader<'_> {
                 };
                 if let Some(expr) = self.named_byte_index(el, true)? {
                     let (word, ty) = self.fold_word(n, expr)?;
-                    let crate::ast::ExprKind::Lit(value) = word.kind else {
+                    let recant_ast::ast::ExprKind::Lit(value) = word.kind else {
                         return Err(self.odd(n));
                     };
                     return Ok((Term::Lit(value), ty, 1));

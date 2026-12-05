@@ -2,7 +2,7 @@
 //! table of the codes: the identifiers (`R-SYN-001`), the names, the
 //! meanings and the core rules all come from it, and so does
 //! spec/lang/DIAGNOSTICS.md (`scripts/generate/all.sh` runs
-//! `recant-codes`). [`crate::render`] writes diagnostics for people and as
+//! `recant-codes`). `recant_syntax::render` writes diagnostics for people and as
 //! JSON.
 
 use crate::span::Span;
@@ -268,7 +268,8 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    pub(crate) fn new(code: Code, span: Span, message: impl Into<String>) -> Self {
+    #[doc = "Create a diagnostic without expected terminals."]
+    pub fn new(code: Code, span: Span, message: impl Into<String>) -> Self {
         Diagnostic {
             code,
             span,
@@ -295,16 +296,16 @@ impl fmt::Display for Diagnostic {
 }
 
 /// `ds` in source order, each diagnostic once ([`unique`]).
-pub(crate) fn sorted_unique(mut ds: Vec<Diagnostic>) -> Vec<Diagnostic> {
+pub fn sorted_unique(mut ds: Vec<Diagnostic>) -> Vec<Diagnostic> {
     ds.sort_by_key(|d| d.span.start);
     unique(ds)
 }
 
 /// `ds` in their order, each diagnostic once: a `with` setup is read once
 /// but stands twice in the lowered program (as itself and as its inverse,
-/// [`crate::with_invert`]), so a check after the reading can find the same
+/// `recant_syntax::with_invert`), so a check after the reading can find the same
 /// fault at the same span twice.
-pub(crate) fn unique(ds: Vec<Diagnostic>) -> Vec<Diagnostic> {
+pub fn unique(ds: Vec<Diagnostic>) -> Vec<Diagnostic> {
     let mut out: Vec<Diagnostic> = Vec::with_capacity(ds.len());
     for d in ds {
         if !out.contains(&d) {

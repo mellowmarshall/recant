@@ -5,7 +5,7 @@
 use crate::error::Error;
 use crate::llvm::{Bin, Div, Intrinsic, Operand};
 use crate::walk::{Role, Walk, update};
-use recant_syntax::ast::{Stmt, UpdateOp};
+use recant_ast::ast::{Stmt, UpdateOp};
 
 impl Walk<'_> {
     /// The mark of iteration `j` of the unrolled loop at `head`

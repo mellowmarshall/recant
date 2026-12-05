@@ -149,11 +149,12 @@ fn real_ir_near_misses_are_refused() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn multiplier_runs_on_core_bend() {
-    use recant_syntax::corebend::{Exec, exec_all};
-    use recant_syntax::runs::Outcome as Core;
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
+    use recant_ast::runs::Outcome as Core;
 
     let lift = recant_lift::lift(ir(0), PATH).expect("lift");
-    let program = recant_syntax::lower::lower(&lift.program).expect("core terms");
+    let program = recant_ast::lower::lower(&lift.program).expect("core terms");
     let (mut execs, mut want) = (Vec::new(), Vec::new());
     for (args, output) in multiplier_cases()
         .into_iter()
@@ -324,12 +325,13 @@ fn requantize_reads_nsw_truncation_and_smax_range() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn requantize_runs_on_core_bend() {
-    use recant_syntax::corebend::{Exec, exec_all};
-    use recant_syntax::runs::Outcome as Core;
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
+    use recant_ast::runs::Outcome as Core;
 
     for dbg in [0, 2] {
         let lift = recant_lift::lift(ir(dbg), REQUANTIZE).expect("lift requantize");
-        let program = recant_syntax::lower::lower(&lift.program).expect("core terms");
+        let program = recant_ast::lower::lower(&lift.program).expect("core terms");
         let (mut execs, mut want) = (Vec::new(), Vec::new());
         for (args, output) in requantize_cases() {
             let (start, end) = stores(&lift, &args, output.unwrap_or_default());

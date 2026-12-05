@@ -1,4 +1,5 @@
-use recant_syntax::{diag::Code, parse_checked};
+use recant_ast::diag::Code;
+use recant_syntax::parse_checked;
 
 fn refuse(source: &str, code: Code) {
     let ds = parse_checked(source).expect_err("program must be refused");

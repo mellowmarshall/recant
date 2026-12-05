@@ -1,6 +1,8 @@
 #![doc = "Scoped record and indexed call integration tests."]
 
-use recant_syntax::{diag::Code, parse_checked};
+use recant_ast::diag::Code;
+
+use recant_syntax::parse_checked;
 
 fn program(body: &str) -> String {
     format!(

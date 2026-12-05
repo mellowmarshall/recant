@@ -1,10 +1,10 @@
 use crate::const_expr::{ConstExpr, ConstValue};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::lexer::Token;
 use crate::read::Reader;
-use crate::span::Span;
 use crate::structs::StructLayout;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn evaluate(

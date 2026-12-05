@@ -1,6 +1,8 @@
 #![doc = "Constant expressions in compile-time word positions."]
 
-use recant_syntax::{diag::Code, parse_checked};
+use recant_ast::diag::Code;
+
+use recant_syntax::parse_checked;
 
 fn check(body: &str) {
     parse_checked(&format!("edition \"2027\"\n{body}")).unwrap();

@@ -1,7 +1,7 @@
 //! `recant-codes OUT.md [--check]`
 //! `recant-codes --laws OUT.json [--check]`
 //!
-//! Writes the diagnostic code table (`recant_syntax::diag::CODES`) to
+//! Writes the diagnostic code table (`recant_ast::diag::CODES`) to
 //! OUT.md (spec/lang/DIAGNOSTICS.md) as Markdown, or with `--laws` the law
 //! table (`recant_syntax::laws::LAWS`) to OUT.json (spec/lang/laws.json).
 //! With `--check` it writes nothing and fails if OUT differs from what it

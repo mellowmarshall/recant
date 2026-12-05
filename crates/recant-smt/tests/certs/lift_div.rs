@@ -7,12 +7,12 @@
 
 use crate::lift_checker::{loop_free, phis};
 use crate::proofs::prove_all;
+use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind};
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Outcome};
 use recant_smt::lift_cfg::inv;
 use recant_smt::lift_struct::check;
 use recant_smt::llvm_ir::{self, Func};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind};
 
 /// A loop-free function with a 32-bit run-time `udiv` and `urem`.
 const DIV32: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
@@ -101,7 +101,7 @@ fn near_misses_of_the_division_chain_are_refused() {
     });
     refuse("a carry at the bit above its own", &|c| {
         both(c, carry(5), &mut |e| {
-            if let ExprKind::Shift(recant_syntax::ast::ShiftOp::Right, _, k) = &mut e.kind {
+            if let ExprKind::Shift(recant_ast::ast::ShiftOp::Right, _, k) = &mut e.kind {
                 *k += 1;
             }
         });

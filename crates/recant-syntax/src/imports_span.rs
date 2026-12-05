@@ -4,10 +4,10 @@
 //! onto the root `import` directive once imported-module checks finish.
 
 use crate::arrays::{ArrayAccessKind, ParamKind};
-use crate::ast::{Expr, ExprKind, Stmt, StmtKind};
-use crate::diag::Diagnostic;
 use crate::params::{Arg, RawProc, RawStmt};
-use crate::span::{Lines, Span};
+use recant_ast::ast::{Expr, ExprKind, Stmt, StmtKind};
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::{Lines, Span};
 
 /// Anchor diagnostic `d` (originating in imported `src` at `display`) onto
 /// `root_span` in the root file, preserving the imported `line:column` in its

@@ -32,7 +32,7 @@
 use crate::error::Error;
 use crate::llvm::{Bin, Function, Inst, Intrinsic, Op, Operand, Pred, Term};
 use crate::walk::{Role, Walk};
-use recant_syntax::ast::Stmt;
+use recant_ast::ast::Stmt;
 
 /// A read-modify-write the walk found: the store's array, element and
 /// index, the operand `c`, and the names of the load, the add and the

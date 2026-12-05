@@ -1,10 +1,10 @@
 #![doc = "Expression and scope checks for reversible arithmetic."]
 
-use recant_syntax::{
-    ast::{ExprKind, StmtKind},
-    diag::Code,
-    parse,
-};
+use recant_ast::ast::{ExprKind, StmtKind};
+
+use recant_ast::diag::Code;
+
+use recant_syntax::parse;
 
 #[test]
 fn constants_follow_arithmetic_precedence_and_trap_on_invalid_division() {

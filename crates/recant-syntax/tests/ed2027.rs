@@ -1,6 +1,6 @@
 #![doc = "Edition 2027 syntax and original source spans."]
 
-use recant_syntax::diag::Code;
+use recant_ast::diag::Code;
 use recant_syntax::edition::{EDITIONS, MODERN_EDITION, is_supported};
 use recant_syntax::{contracts, parse_checked};
 

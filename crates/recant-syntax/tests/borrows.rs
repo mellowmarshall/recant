@@ -1,6 +1,8 @@
 #![doc = "Borrow checks on surface Recant procedures."]
 
-use recant_syntax::{diag::Code, parse_checked};
+use recant_ast::diag::Code;
+
+use recant_syntax::parse_checked;
 
 fn refuses(src: &str, code: Code) {
     let errors = parse_checked(src).unwrap_err();

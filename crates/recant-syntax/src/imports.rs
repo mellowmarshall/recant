@@ -9,9 +9,6 @@
 //! [`Reader::finish_program`].
 
 use crate::arrays::ParamKind;
-use crate::ast::{Name, Program};
-use crate::check::MAIN;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::imports_load::{LoadedModule, load_graph, resolve_module_decls};
@@ -22,9 +19,12 @@ use crate::parse::FileContext;
 use crate::read::{Reader, kids};
 use crate::read_decl::{header_kids, proc_has_array_param};
 use crate::scoped::Locals;
-use crate::span::Span;
 use crate::specialize::check_template_body;
 use crate::structs::{self, StructLayout, TopDecl};
+use recant_ast::ast::{Name, Program};
+use recant_ast::check::MAIN;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// One non-`main` procedure defined in an imported module.
@@ -73,7 +73,7 @@ fn build_program_inner(
     crate::imports_alias::check(root_cst, root.toks, root_imports).map_err(|d| vec![d])?;
     let (mut modules, mut errors) = load_graph(file, root_imports);
     if errors.iter().any(|d| d.code == Code::UnknownEdition) {
-        return Err(crate::diag::sorted_unique(errors));
+        return Err(recant_ast::diag::sorted_unique(errors));
     }
     let mut tokens = root.toks.to_vec();
     let mut tree = root_cst.clone();
@@ -262,7 +262,7 @@ fn build_loaded(
     errors.extend(loc_errs);
     suppressed.extend(imported_suppressed);
     if had_import_errors {
-        return Err(crate::diag::sorted_unique(errors));
+        return Err(recant_ast::diag::sorted_unique(errors));
     }
 
     let mut all_slots = imported_slots;

@@ -2,17 +2,17 @@
 //! procedure headers from the concrete syntax tree ([`crate::read::Reader`]).
 
 use crate::arrays::{ArrayLayout, Param, ParamKind};
-use crate::ast::Name;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::lexer::Token;
 use crate::params::RawProc;
 use crate::read::{Reader, kids};
 use crate::scoped::Locals;
-use crate::span::Span;
 use crate::structs::{self, ConstWord, FieldDecl, StructLayout, TopDecl};
 use crate::types::ScalarType;
+use recant_ast::ast::Name;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::HashSet;
 
 pub(crate) fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {

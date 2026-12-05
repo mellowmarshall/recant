@@ -19,12 +19,12 @@ use crate::support::stores_ir::{
     branch_ir, looped_ir, poison_ir, put_ir, rmw_ir, scoped_ir, update_ir,
 };
 use crate::support::{arrays_ir, prove, z3};
+use recant_ast::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
 use recant_lift::Lifted;
 use recant_mir::ir::Instr;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::{lift_split, sim_lift};
-use recant_syntax::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
 
 /// The functions with a run-time store that `lift-sim` certifies: the
 /// kernel, the store forms, and the loop forms.
@@ -188,7 +188,7 @@ fn near_misses() -> Vec<(&'static str, Func, Lifted)> {
                     span: e.span,
                 },
             );
-            *e = recant_lift::ops::bin(recant_syntax::ast::BinOp::Add, x, recant_lift::ops::lit(1));
+            *e = recant_lift::ops::bin(recant_ast::ast::BinOp::Add, x, recant_lift::ops::lit(1));
         }
     });
     out.push(("a store one word off", f.clone(), off));
@@ -268,7 +268,7 @@ fn swap_each_pass(text: &str) -> String {
 /// `l` (of `looped_ir(false)`) with both its `main`s (scalar and wrapped)
 /// changed by [`swap_each_pass`]: a lifter that wrote them so.
 fn swapped_each_pass(l: &Lifted) -> Lifted {
-    let retext = |p: &recant_syntax::ast::Program| {
+    let retext = |p: &recant_ast::ast::Program| {
         let text = swap_each_pass(&recant_syntax::print::print(p));
         let p = recant_syntax::parse::parse(&text).unwrap_or_else(|e| panic!("{e:?}"));
         let m = recant_mir::lower::lower(&p).expect("lowers");

@@ -61,8 +61,8 @@ use crate::error::Error;
 use crate::memory::{Array, Memory};
 use crate::parse::Reader;
 use crate::walk::stmt;
-use recant_syntax::ast::{BinOp, Expr, ExprKind, MemOp, Name, Stmt, StmtKind, UpdateOp};
-use recant_syntax::span::Span;
+use recant_ast::ast::{BinOp, Expr, ExprKind, MemOp, Name, Stmt, StmtKind, UpdateOp};
+use recant_ast::span::Span;
 
 /// The refusal of a store at a run-time index in a loop (the module
 /// documentation), at line `line` of `func`.

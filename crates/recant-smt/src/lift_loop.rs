@@ -57,9 +57,9 @@ use crate::lift_marks;
 use crate::lift_rules::{self, Step};
 use crate::lift_struct_path::{Loc, Path, St};
 use crate::llvm_ir::{Arg as LArg, Ins, Kind, Term};
+use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::relation::Holds;
 use recant_lift::{ops, rules};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use std::collections::HashSet;
 
 impl St<'_> {

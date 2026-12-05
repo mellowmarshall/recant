@@ -47,7 +47,7 @@ pub(crate) struct Parked {
 fn memory(name: &'static str) -> Parked {
     let src = example(&format!("memory/{name}.rc"));
     let module = lowered(&src);
-    let runs = recant_syntax::runs::runs(&src).expect("run lines");
+    let runs = recant_ast::runs::runs(&src).expect("run lines");
     let n = module.vars.len();
     Parked {
         name,

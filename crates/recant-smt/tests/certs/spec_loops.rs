@@ -28,10 +28,11 @@
 //!   core terms, R-MIR and PISA-T.
 
 use crate::spec::{Kernel, confirm, decide, source};
+use recant_ast::contracts::Subject;
 use recant_mir::wf;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::spec_cert::{SpecError, spec};
-use recant_syntax::contracts::{self, Subject};
+use recant_syntax::contracts;
 
 const FILE: &str = "loop_inductive.rc";
 
@@ -414,7 +415,7 @@ fn loop_clauses_lower_to_the_same_rmir_and_pisa() {
     let a = recant_syntax::parse(&src).unwrap_or_else(|d| panic!("{d:?}"));
     let b = recant_syntax::parse(&plain).unwrap_or_else(|d| panic!("{d:?}"));
     assert_eq!(a.unspanned(), b.unspanned());
-    let lower = |p| recant_syntax::lower::lower(p).unwrap_or_else(|d| panic!("{d:?}"));
+    let lower = |p| recant_ast::lower::lower(p).unwrap_or_else(|d| panic!("{d:?}"));
     assert_eq!(lower(&a), lower(&b), "the core terms");
     let ma = recant_mir::lower::lower(&a).unwrap_or_else(|d| panic!("{d:?}"));
     let mb = recant_mir::lower::lower(&b).unwrap_or_else(|d| panic!("{d:?}"));

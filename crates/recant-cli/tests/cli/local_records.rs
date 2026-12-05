@@ -10,7 +10,7 @@ fn local_records_showcase_both_engines_and_native_round_trips() {
     let result = recant(&["test", file, "--engine", "both", "--json"]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");
     let source = std::fs::read_to_string(&path).unwrap();
-    let vectors = recant_syntax::runs::runs(&source).unwrap();
+    let vectors = recant_ast::runs::runs(&source).unwrap();
     let (profile, exit) = recant_cli::profile::profile(
         file,
         None,

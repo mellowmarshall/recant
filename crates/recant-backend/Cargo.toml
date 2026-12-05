@@ -13,6 +13,7 @@ recant-emu = { path = "../recant-emu" }
 recant-mir = { path = "../recant-mir" }
 
 [dev-dependencies]
+recant-ast = { path = "../recant-ast" }
 recant-meter-budgets = { path = "../recant-meter-budgets" }
 recant-syntax = { path = "../recant-syntax" }
 

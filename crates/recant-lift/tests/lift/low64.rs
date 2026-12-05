@@ -14,13 +14,13 @@ use crate::low64_ir;
 use crate::support;
 
 use edit::edited;
+use recant_ast::ast::{BinOp, Expr, ExprKind, ShiftOp, StmtKind, UpdateOp};
 use recant_backend::exec::Outcome;
 use recant_emu::machine::Dir as EmuDir;
 use recant_lift::llvm::Bin;
 use recant_lift::ops::{self, Arg};
 use recant_lift::{Error, Lifted};
 use recant_lift_kernels::quant;
-use recant_syntax::ast::{BinOp, Expr, ExprKind, ShiftOp, StmtKind, UpdateOp};
 use std::collections::HashMap;
 use std::path::Path;
 use support::{check, ir, words};
@@ -102,11 +102,12 @@ fn rounding_divide_by_pot_runs_on_the_interpreter_and_the_emulator() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn rounding_divide_by_pot_runs_on_core_bend() {
-    use recant_syntax::corebend::{Exec, exec_all};
-    use recant_syntax::runs::Outcome as Core;
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
+    use recant_ast::runs::Outcome as Core;
     let (ir, path) = &copies()[1];
     let l = recant_lift::lift(ir, path).expect("lifts");
-    let t = recant_syntax::lower::lower(&l.program).expect("core terms");
+    let t = recant_ast::lower::lower(&l.program).expect("core terms");
     let (mut execs, mut want) = (Vec::new(), Vec::new());
     for (x, e) in [
         (0xdead_beef, 0),

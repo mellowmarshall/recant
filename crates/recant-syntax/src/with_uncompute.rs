@@ -24,12 +24,12 @@
 //! arguments.
 
 use crate::arrays::ArrayAccessKind;
-use crate::ast::{Expr, ExprKind, MemOp, Name, Stmt, StmtKind};
-use crate::check::MAIN;
-use crate::diag::{Code, Diagnostic};
 use crate::params::{Arg, RawProc, RawStmt, VarKind};
-use crate::span::Span;
 use crate::structs::StructLayout;
+use recant_ast::ast::{Expr, ExprKind, MemOp, Name, Stmt, StmtKind};
+use recant_ast::check::MAIN;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The key of data memory `m` (a keyword, so no name collides with it).

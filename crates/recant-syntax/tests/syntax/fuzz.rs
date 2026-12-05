@@ -6,7 +6,7 @@
 
 use crate::json;
 
-use recant_syntax::diag::MAX_DIAGNOSTICS;
+use recant_ast::diag::MAX_DIAGNOSTICS;
 use recant_syntax::render::human_all;
 use recant_syntax::{parse, parse_checked, print::print};
 use std::path::PathBuf;

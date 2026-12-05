@@ -45,10 +45,10 @@ use crate::lift_struct_path::{Loc, Path, St};
 use crate::llvm_bv::{self, V};
 use crate::llvm_ir::{Arg as LArg, Blk, Func, Ins, Kind};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, zext};
+use recant_ast::ast::{Expr, Stmt, StmtKind, UpdateOp};
 use recant_lift::relation::Holds;
 use recant_lift::{ops, rules};
 use recant_mir::ir::Value;
-use recant_syntax::ast::{Expr, Stmt, StmtKind, UpdateOp};
 use std::collections::{HashMap, HashSet};
 
 /// The bit the polynomial must have.

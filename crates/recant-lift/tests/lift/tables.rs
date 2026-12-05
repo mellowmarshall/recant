@@ -95,8 +95,7 @@ fn check(l: &Lifted, args: &[u32], mem: &[u32], rets: &[u32]) -> (Vec<u32>, Vec<
 /// The MXORs of the scalar program's `main` (the compute half's and the
 /// uncompute half's), by their address expressions.
 fn mxors(l: &Lifted) -> usize {
-    let text = recant_syntax::print::print(&l.program);
-    text.matches("^= m[").count()
+    crate::support::memory_ops(&l.program, recant_ast::ast::MemOp::Xor)
 }
 
 /// `t[i & 7]`: the index bounded by the mask; #683 forwards the single-return
@@ -224,11 +223,12 @@ fn near_misses_of_the_index_rules_are_refused() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn crc32_table_block_runs_on_core_bend() {
-    use recant_syntax::corebend::{Exec, exec_all};
-    use recant_syntax::runs::Outcome;
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
+    use recant_ast::runs::Outcome;
     let l = lifted("arrays::crc32::update_block");
     let w = wrapped(&l);
-    let t = recant_syntax::lower::lower(&w.program).expect("core terms");
+    let t = recant_ast::lower::lower(&w.program).expect("core terms");
     let mut execs = Vec::new();
     let mut want = Vec::new();
     for (crc, data) in [

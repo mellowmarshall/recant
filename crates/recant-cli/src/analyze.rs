@@ -61,12 +61,12 @@ use crate::profile::{CLASSES, Class, CompiledCache, Profile, watched_input, watc
 use crate::profile_input::{Prepared, prepare_lifted};
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
+use recant_ast::ast::Program;
 use recant_backend::Compiled;
 use recant_energy::{Estimate, Params, Reference};
 use recant_mir::interp::Seen;
 use recant_mir::ir::Module;
 use recant_mir::lower::Form;
-use recant_syntax::ast::Program;
 use std::collections::BTreeMap;
 
 /// A procedure: an index of the module's table, or `None` for `main`.

@@ -16,11 +16,11 @@
 //! and, for a run-time divisor, undone) and one per result expression
 //! evaluated.
 
+use recant_ast::ast::{Expr, StmtKind, UpdateOp};
 use recant_lift::divide::divide;
 use recant_lift::embed::invert;
 use recant_lift::llvm::Div;
 use recant_lift::ops::{self, Arg};
-use recant_syntax::ast::{Expr, StmtKind, UpdateOp};
 
 /// Every width checked.
 const WIDTHS: [u32; 14] = [1, 2, 3, 5, 7, 8, 9, 12, 15, 16, 17, 24, 31, 32];
@@ -232,7 +232,7 @@ fn tier2_every_restoring_division_agrees_with_the_reference_and_undoes() {
 
 /// `x op= e` on the words in `env` (R-MIR's wrapping `+=`, `-=`, `^=`),
 /// counted in `work` (one step per statement run).
-fn run(s: &recant_syntax::ast::Stmt, env: &mut Env, work: &mut u64) {
+fn run(s: &recant_ast::ast::Stmt, env: &mut Env, work: &mut u64) {
     *work += 1;
     let StmtKind::Update { op, x, e } = &s.kind else {
         panic!("a division step is not an update");

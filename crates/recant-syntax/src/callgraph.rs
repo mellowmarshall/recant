@@ -4,11 +4,11 @@
 //! parameter-write flow (for `for` loop index protection).
 
 use crate::arrays::ArrayAccessKind;
-use crate::ast::{Expr, ExprKind, Name, StmtKind};
 use crate::borrow::{self, Borrow};
-use crate::check::MAIN;
 use crate::params::{RawProc, RawStmt, VarKind};
 use crate::structs::StructLayout;
+use recant_ast::ast::{Expr, ExprKind, Name, StmtKind};
+use recant_ast::check::MAIN;
 use std::collections::{HashMap, HashSet};
 
 /// Transitive call-graph facts over a program's procedures.

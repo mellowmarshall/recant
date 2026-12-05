@@ -19,6 +19,7 @@
 //! A is `ekf_q16` scaled from its [`EKF_STEPS`] steps to
 //! [`STREAM_STEPS`]: a 4-state range-bearing EKF, another filter [I].
 
+use recant_ast::runs::{Outcome, runs};
 use recant_engine::apps_orbital::mid_eta;
 use recant_engine::apps_tank::{self, TankProfile};
 use recant_engine::baseline::Baseline;
@@ -29,7 +30,6 @@ use recant_engine::map::map_mem;
 use recant_engine::prices::Prices;
 use recant_mir::ir::Dir;
 use recant_mir::wf;
-use recant_syntax::runs::{Outcome, runs};
 
 use crate::apps_auv::{EKF_STEPS, TICK_HZ};
 

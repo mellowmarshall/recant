@@ -4,8 +4,8 @@ use crate::model::{Response, Val, responses};
 use crate::smtlib::{Sort, app, lit, not};
 use crate::solver::{LONG_RLIMIT, Z3};
 use crate::spec_cert::build;
-use recant_syntax::contracts::{LoopSpec, Subject};
-use recant_syntax::span::Span;
+use recant_ast::contracts::{LoopSpec, Subject};
+use recant_ast::span::Span;
 use std::collections::BTreeMap;
 
 #[doc = "Concrete words of a specification state."]

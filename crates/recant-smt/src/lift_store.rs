@@ -64,9 +64,9 @@ use crate::llvm_bv::{self, V};
 use crate::llvm_ir::{Arg, Func, Ins, Kind};
 use crate::llvm_store::Mem;
 use crate::smtlib::{Script, Sort, and, app, eq, ite, lit, not, zext};
+use recant_ast::ast::{Expr, MemOp, Name, Stmt, StmtKind};
+use recant_ast::span::Span;
 use recant_lift::ops;
-use recant_syntax::ast::{Expr, MemOp, Name, Stmt, StmtKind};
-use recant_syntax::span::Span;
 use std::collections::HashMap;
 
 fn mem(op: MemOp, x: &str, e: Expr) -> Stmt {

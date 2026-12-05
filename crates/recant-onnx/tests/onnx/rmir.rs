@@ -1,18 +1,18 @@
 //! The emitted programs, run: on the R-MIR interpreter forward and
 //! backward against every committed ORT row, through `// run:` lines
-//! (`recant_syntax::runs`) on R-MIR and on PISA-T (the backend and the
+//! (`recant_ast::runs`) on R-MIR and on PISA-T (the backend and the
 //! emulator), and with `infer` alone, whose end parks the zeroed buffers
 //! NullZero.
 
 use crate::{CHAIN_ORT, DIGITS_ORT, Row, TIE_ORT, chain, conv_tie, digits, pools, rows, tie};
+use recant_ast::corebend::{Exec, exec_all};
+use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, MEMORY, Outcome, runs};
 use recant_backend::exec::Outcome as Pisa;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::interp::{self, State};
 use recant_mir::ir::{Dir, Module};
 use recant_mir::park::{Gives, Need, summaries};
 use recant_onnx::Imported;
-use recant_syntax::corebend::{Exec, exec_all};
-use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, MEMORY, Outcome, runs};
 
 pub(crate) fn module(src: &str) -> Module {
     let p = recant_syntax::parse_checked(src).expect("the emitted program checks");
@@ -223,7 +223,7 @@ fn with_runs(m: &Imported, src: &str, picked: &[Row]) -> String {
 }
 
 /// A subset of rows as `// run:` lines appended to the emitted source,
-/// read back by `recant_syntax::runs`, each run forward and backward on
+/// read back by `recant_ast::runs`, each run forward and backward on
 /// R-MIR (the program as emitted) and on PISA-T (the tie program as
 /// emitted, the digits program [`unparked`]).
 #[test]
@@ -294,7 +294,7 @@ fn tie_run_lines_hold_on_core_bend() {
     let m = tie();
     let src = with_runs(&m, &m.source, &rows(TIE_ORT));
     let p = recant_syntax::parse(&src).expect("parses");
-    let t = recant_syntax::lower::lower(&p).expect("core terms");
+    let t = recant_ast::lower::lower(&p).expect("core terms");
     let lines = runs(&src).expect("run lines");
     let execs: Vec<Exec> = lines
         .iter()

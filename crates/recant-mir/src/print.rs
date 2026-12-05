@@ -23,9 +23,8 @@
 //! expression is in parentheses; `!` is logical not. Operators are spelled
 //! as in the surface syntax (the grammar's terminals).
 
-use crate::ir::{Block, Dir, Expr, FlagOp, Fork, Instr, Link, MemOp, Module, Region, Value};
-use recant_syntax::ast::Spelled;
-use recant_syntax::grammar::Rule;
+use crate::ir::{Block, Dir, Expr, FlagOp, Fork, Instr, Link, Module, Region, Value};
+use recant_ast::ast::{NOT_OP, Spelled};
 
 /// The text of a module.
 pub fn print(m: &Module) -> String {
@@ -56,9 +55,9 @@ pub fn expr(e: &Expr) -> String {
     match e {
         Expr::Lit(v) => v.to_string(),
         Expr::Val(v) => format!("%{}", v.0),
-        Expr::Bin(op, a, b) => format!("({} {} {})", expr(a), op.text(), expr(b)),
-        Expr::Not(a) => format!("{}{}", Rule::Not.terminal().unwrap_or_default(), expr(a)),
-        Expr::Shift(op, a, k) => format!("({} {} {k})", expr(a), op.text()),
+        Expr::Bin(op, a, b) => format!("({} {} {})", expr(a), op.spelling(), expr(b)),
+        Expr::Not(a) => format!("{}{}", NOT_OP, expr(a)),
+        Expr::Shift(op, a, k) => format!("({} {} {k})", expr(a), op.spelling()),
     }
 }
 
@@ -107,7 +106,7 @@ fn block(m: &Module, b: &Block, out: &mut String) {
 fn instr(m: &Module, i: &Instr) -> String {
     match i {
         Instr::Update { op, dst, src, e } => {
-            format!("%{} := %{} {} {}", dst.0, src.0, op.text(), expr(e))
+            format!("%{} := %{} {} {}", dst.0, src.0, op.spelling(), expr(e))
         }
         Instr::Swap { dst, src } => format!(
             "{} := swap{}",
@@ -132,7 +131,7 @@ fn instr(m: &Module, i: &Instr) -> String {
                 "%{} := %{} {} {MEM} {}",
                 dst.0,
                 src.0,
-                mem_op(*op),
+                op.spelling(),
                 expr(addr)
             )
         }
@@ -152,21 +151,13 @@ pub fn instr_word(i: &Instr) -> &'static str {
         Instr::Call {
             dir: Dir::Backward, ..
         } => "uncall",
-        Instr::Mem { op, .. } => mem_op(*op),
+        Instr::Mem { op, .. } => op.spelling(),
         Instr::Flag { op, .. } => flag_op(*op),
     }
 }
 
 /// The word that marks a data-memory operand: `%1 := %0 <=> mem %2`.
 pub const MEM: &str = "mem";
-
-/// The operator of a memory instruction, spelled as in the surface syntax.
-pub fn mem_op(op: MemOp) -> &'static str {
-    match op {
-        MemOp::Exch => Rule::SwapOperator.terminal().unwrap_or_default(),
-        MemOp::Xor => Rule::XorAssign.terminal().unwrap_or_default(),
-    }
-}
 
 /// The word of a flag instruction (`unburn` is R-MIR's own: the surface
 /// syntax has no inverse of `burn`).

@@ -8,10 +8,12 @@
 //! bad number with the name characters it runs into), its diagnostic is
 //! recorded, and lexing goes on after it.
 
-use crate::diag::{Code, Diagnostic};
+use recant_ast::diag::Code;
+
 use crate::engine::{self, Special, Stream};
 use crate::grammar::{KW_EDITION, KW_LEN, MUTABLE_QUALIFIER, Rule, TERMINALS};
-use crate::span::Span;
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
 
 /// What a token is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

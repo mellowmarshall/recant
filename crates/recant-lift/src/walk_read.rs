@@ -5,7 +5,7 @@ use crate::error::Error;
 use crate::llvm::{Inst, Operand};
 use crate::ops::{self, Arg};
 use crate::walk::{Bind, MAX_EXPR, RetVal, Walk};
-use recant_syntax::ast::Expr;
+use recant_ast::ast::Expr;
 
 impl Walk<'_> {
     /// The expression that reads operand `o`, in loop context `ctx`.

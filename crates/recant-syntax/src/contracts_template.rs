@@ -26,17 +26,15 @@
 //!   `m[e]` (`R-WF-015`), so no statement reads past the regions.
 
 use crate::arrays::{ArrayInfo, ArrayLayout, ParamKind};
-use crate::ast::StmtKind as K;
-use crate::ast::{Expr, ExprKind, Name, Procedure, Program, Stmt};
-use crate::check::MAIN;
-use crate::contracts::{Contract, Region, Template};
-use crate::loop_spec::{Loops, raw_loops};
+use crate::loop_spec::raw_loops;
 use crate::params::RawProc;
-use crate::span::Span;
 use crate::specialize::Specializer;
 use crate::structs::{FieldKind, StructInstance, StructLayout};
+use recant_ast::ast::{Name, Procedure};
+use recant_ast::check::MAIN;
+use recant_ast::contracts::{Contract, Loops, Region, Template};
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 
 /// A checked program as its reading gives it, for building templates.
 pub(crate) struct Expanded<'a> {
@@ -326,105 +324,5 @@ impl TplCtx<'_> {
             .instances
             .insert(stand_in.clone(), inst.clone());
         Ok((stand_in, inst))
-    }
-}
-
-/// The slots (store indexes `slots`) of `program` that are zero when its
-/// `main`, the subject, starts: exactly those of `main` and the
-/// procedures it reaches, since a local's slot is zero outside its scope
-/// and no scope of theirs is open at the subject's entry, less those of a
-/// procedure that reaches `owner` (the subject procedure of a contract
-/// without parameters, whose recursive call may enter it inside a scope).
-/// A parameterized procedure is never recursive (`R-WF-013`): its owner
-/// is `None`.
-pub(crate) fn entry_zero(
-    program: &Program,
-    slots: Range<usize>,
-    owner: Option<&str>,
-) -> Vec<usize> {
-    let by: HashMap<&str, &Procedure> = (program.procs.iter())
-        .map(|p| (p.name.text.as_str(), p))
-        .collect();
-    let main = by.get(MAIN).map_or(&[][..], |p| &p.body[..]);
-    let (used, _) = closure(&by, main);
-    let mut open: HashSet<&str> = HashSet::new();
-    if let Some(q) = owner {
-        for p in program.procs.iter().filter(|p| p.name.text != MAIN) {
-            if closure(&by, &p.body).1.contains(q) {
-                names(&p.body, &mut open, &mut Vec::new());
-            }
-        }
-    }
-    slots
-        .filter(|&i| {
-            let w = program.vars[i].text.as_str();
-            used.contains(w) && !open.contains(w)
-        })
-        .collect()
-}
-
-/// The store words `body` and the procedures it reaches name, and the
-/// procedures it reaches.
-fn closure<'a>(
-    by: &HashMap<&str, &'a Procedure>,
-    body: &'a [Stmt],
-) -> (HashSet<&'a str>, HashSet<&'a str>) {
-    let (mut words, mut calls, mut seen) = (HashSet::new(), Vec::new(), HashSet::new());
-    names(body, &mut words, &mut calls);
-    while let Some(c) = calls.pop() {
-        if seen.insert(c)
-            && let Some(p) = by.get(c)
-        {
-            names(&p.body, &mut words, &mut calls);
-        }
-    }
-    (words, seen)
-}
-
-/// The store words `b` names into `words`, the procedures it calls into
-/// `calls`.
-fn names<'a>(b: &'a [Stmt], words: &mut HashSet<&'a str>, calls: &mut Vec<&'a str>) {
-    for s in b {
-        match &s.kind {
-            K::Skip => {}
-            K::Update { x, e, .. } | K::Mem { x, e, .. } => {
-                words.insert(&x.text);
-                expr_names(e, words);
-            }
-            K::Swap(x, y) => {
-                words.insert(&x.text);
-                words.insert(&y.text);
-            }
-            K::Park { x, .. } | K::Wake { x, .. } | K::Burn(x) | K::InExch(x) | K::OutCommit(x) => {
-                words.insert(&x.text);
-            }
-            K::If { c, t, f, d } => {
-                expr_names(c, words);
-                expr_names(d, words);
-                names(t, words, calls);
-                names(f, words, calls);
-            }
-            K::Loop { a, b, r, c } => {
-                expr_names(a, words);
-                expr_names(c, words);
-                names(b, words, calls);
-                names(r, words, calls);
-            }
-            K::Call(p) | K::Uncall(p) => calls.push(&p.text),
-        }
-    }
-}
-
-fn expr_names<'a>(e: &'a Expr, words: &mut HashSet<&'a str>) {
-    match &e.kind {
-        ExprKind::Lit(_) => {}
-        ExprKind::Var(x) => {
-            words.insert(&x.text);
-        }
-        ExprKind::Bin(_, a, b) => {
-            expr_names(a, words);
-            expr_names(b, words);
-        }
-        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => expr_names(a, words),
     }
 }

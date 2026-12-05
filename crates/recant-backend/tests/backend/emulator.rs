@@ -5,6 +5,7 @@
 #[path = "../../../recant-mir/tests/support/mod.rs"]
 mod support;
 
+use recant_ast::runs::Outcome as Want;
 use recant_backend::exec::Outcome;
 use recant_backend::{Compiled, compile};
 use recant_emu::check::check;
@@ -12,7 +13,6 @@ use recant_emu::machine::{Dir as EmuDir, Trap};
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::{Dir, Module, Proc};
 use recant_mir::{lower::lower, wf};
-use recant_syntax::runs::Outcome as Want;
 use support::{examples, outcome, programs};
 
 /// The hard step limit of every emulator run.
@@ -502,7 +502,7 @@ fn tagged_payloads_invert_and_bad_tags_trap_on_pisa() {
     let m = module_file(file, &path, &src);
     let b = build(file, &m);
     let checked = wf::check(&m).expect("checked");
-    for trial in recant_syntax::runs::runs(&src).expect("run vectors") {
+    for trial in recant_ast::runs::runs(&src).expect("run vectors") {
         let mir = run(
             &checked,
             Dir::Forward,

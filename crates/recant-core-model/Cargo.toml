@@ -14,6 +14,7 @@ recant-meter = { path = "../recant-meter" }
 recant-spice = { path = "../recant-spice" }
 
 [dev-dependencies]
+recant-ast = { path = "../recant-ast" }
 recant-meter-budgets = { path = "../recant-meter-budgets" }
 recant-backend = { path = "../recant-backend" }
 recant-baseline = { path = "../recant-baseline" }

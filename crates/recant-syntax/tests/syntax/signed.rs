@@ -7,10 +7,14 @@
 //! `exec` in Bend 2 forward and backward.
 
 use crate::cases::example;
-use recant_syntax::contracts::{self, Term, Words};
-use recant_syntax::diag::Code;
-use recant_syntax::runs::Outcome;
-use recant_syntax::{lower::lower, parse, parse_checked, print::print};
+use recant_ast::contracts::{Term, Words};
+use recant_ast::diag::Code;
+use recant_ast::lower::lower;
+use recant_ast::runs::Outcome;
+use recant_syntax::contracts;
+use recant_syntax::parse;
+use recant_syntax::parse_checked;
+use recant_syntax::print::print;
 
 /// The corner words: i32::MIN, i32::MIN + 1, -1, 0, 1, i32::MAX - 1 and
 /// i32::MAX.
@@ -22,7 +26,7 @@ fn program(stmt: &str) -> String {
 }
 
 /// The span-free tree of [`program`]`(stmt)`.
-fn tree(stmt: &str) -> recant_syntax::ast::Program {
+fn tree(stmt: &str) -> recant_ast::ast::Program {
     let src = program(stmt);
     parse_checked(&src)
         .unwrap_or_else(|d| panic!("{stmt}: {d:?}"))
@@ -254,7 +258,8 @@ fn pid_struct_states_its_integrator_bound_signed() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn signed_forms_hold_on_core_bend_on_every_corner_forward_and_backward() {
-    use recant_syntax::corebend::{Exec, exec_all};
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
     let t = lower(&parse(&kernel()).expect("parses")).expect("lowers");
     let all: Vec<(i32, i32)> = pairs().collect();
     let execs: Vec<Exec> = all

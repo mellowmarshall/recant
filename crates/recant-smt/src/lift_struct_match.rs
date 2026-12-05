@@ -16,9 +16,9 @@ use crate::lift_struct_path::{Loc, Path, St, xor};
 use crate::llvm_bv::{self, V};
 use crate::llvm_ir::{Arg as LArg, Func, Ins, Kind};
 use crate::smtlib::{Script, Sort, and, app, eq, not, zext};
+use recant_ast::ast::{Expr, ExprKind, Stmt, StmtKind};
 use recant_lift::ops::{self, Arg};
 use recant_mir::ir::Value;
-use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind};
 use std::collections::HashMap;
 
 /// Template step `s` with its placeholders renamed by `to`.
@@ -169,7 +169,7 @@ impl St<'_> {
                 let ok = !ops::reads(&e, &t)
                     && (*got == xor(&t, e.clone())
                         || *got
-                            == recant_lift::walk::update(recant_syntax::ast::UpdateOp::Add, &t, e));
+                            == recant_lift::walk::update(recant_ast::ast::UpdateOp::Add, &t, e));
                 if !ok {
                     return Err(format!(
                         "`%{name}`: not its rule {}'s instance",

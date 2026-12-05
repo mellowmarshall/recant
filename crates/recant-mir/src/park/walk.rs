@@ -22,7 +22,7 @@ use crate::interp::Site;
 use crate::invert::{self, Oriented};
 use crate::ir::{Dir, Expr, Link, Proc, Region, Value};
 use crate::wf::{Checked, ProcInfo};
-use recant_syntax::diag::Code;
+use recant_ast::diag::Code;
 
 mod steps;
 

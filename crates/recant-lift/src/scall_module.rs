@@ -28,8 +28,8 @@ use crate::embed::{FUEL, Lifted};
 use crate::error::Error;
 use crate::llvm::{Function, Op};
 use crate::scall::{Callee, proc_name, var_name};
-use recant_syntax::ast::{Expr, ExprKind, Name, Procedure, Stmt, StmtKind, UpdateOp};
-use recant_syntax::span::Span;
+use recant_ast::ast::{Expr, ExprKind, Name, Procedure, Stmt, StmtKind, UpdateOp};
+use recant_ast::span::Span;
 use std::collections::HashMap;
 
 /// The lift of a callee under the copy contract, with the lifts under way.
@@ -131,7 +131,7 @@ pub(crate) fn split(l: &Lifted) -> Option<(&[Stmt], &Stmt)> {
         .program
         .procs
         .iter()
-        .find(|p| p.name.text == recant_syntax::check::MAIN)?;
+        .find(|p| p.name.text == recant_ast::check::MAIN)?;
     let writes = |s: &Stmt| matches!(&s.kind, StmtKind::Update { x, .. } if x.text == *out);
     let at = main.body.iter().position(writes)?;
     Some((&main.body[..at], &main.body[at]))

@@ -2,12 +2,12 @@ use crate::energy::Energy;
 use crate::imports::{Buffers, Graph};
 use crate::symbols::{self, Class, Symbol};
 use crate::utf16::Lines;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use recant_mir::{interp::Site, lower, park, wf};
-use recant_syntax::diag::{Code, Diagnostic};
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::{KW_EDITION, KW_LEN, Rule};
 use recant_syntax::lexer::Kind;
-use recant_syntax::span::Span;
 
 pub(crate) struct Analysis {
     pub(crate) graph: Graph,

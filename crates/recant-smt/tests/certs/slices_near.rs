@@ -6,11 +6,11 @@
 use crate::slices::{both_with, head_ir, two_slices_ir};
 use crate::stores::edited;
 use crate::support::{arrays_ir, prove, z3};
+use recant_ast::ast::{BinOp, Expr, ExprKind, MemOp, Stmt, StmtKind, UpdateOp};
 use recant_lift::ops::{bin, lit};
 use recant_smt::cert::Outcome;
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::{cert_split, lift_struct, sim_lift};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, MemOp, Stmt, StmtKind, UpdateOp};
 
 fn relit(e: &mut Expr, from: u32, to: u32) {
     match &mut e.kind {

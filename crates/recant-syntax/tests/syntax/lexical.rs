@@ -2,9 +2,11 @@
 //! layout or spelling change gives the same tree (or the same core terms),
 //! and positions count lines however they end.
 
-use recant_syntax::diag::Code;
-use recant_syntax::span::{Lines, Pos};
-use recant_syntax::{lower::lower, parse, parse_checked};
+use recant_ast::diag::Code;
+use recant_ast::lower::lower;
+use recant_ast::span::{Lines, Pos};
+use recant_syntax::parse;
+use recant_syntax::parse_checked;
 
 fn example(name: &str) -> String {
     let path = format!(

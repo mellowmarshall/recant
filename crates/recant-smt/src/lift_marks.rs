@@ -34,9 +34,9 @@ use crate::llvm_walk;
 use crate::rmir::EncodeError;
 use crate::rmir_segment;
 use crate::smtlib::{Script, Sort, and, eq, lit, not, or};
+use recant_ast::ast::{Name, Procedure, Program, Stmt};
+use recant_ast::span::Span;
 use recant_mir::ir::{Label, Link, Module, Region};
-use recant_syntax::ast::{Name, Procedure, Program, Stmt};
-use recant_syntax::span::Span;
 use std::collections::HashSet;
 
 /// The template `t` on the variables `[v, x]`, lowered.

@@ -24,7 +24,7 @@ use crate::error::Error;
 use crate::llvm::{Bin, Function, Op, Operand, Pred, Term};
 use crate::ops;
 use crate::walk::{Role, Walk, update};
-use recant_syntax::ast::{Expr, Stmt, UpdateOp};
+use recant_ast::ast::{Expr, Stmt, UpdateOp};
 
 /// An open load bracket: its temporary, its index and its statement.
 struct Bracket {

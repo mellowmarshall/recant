@@ -9,6 +9,7 @@
 use crate::grammar::symbol;
 use crate::lift_div::each_expr;
 use crate::target32::target32_ir::{KERNELS32, OTHERS32, small_modules};
+use recant_ast::ast::{BinOp, ExprKind, ShiftOp, Stmt, StmtKind};
 use recant_lift::Lifted;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::cert_lift::{self, Io};
@@ -17,7 +18,6 @@ use recant_smt::lift_struct::check;
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::rmir_div::{Chains, MARK, guard};
 use recant_smt::sim_lift;
-use recant_syntax::ast::{BinOp, ExprKind, ShiftOp, Stmt, StmtKind};
 
 /// A certificate's query and its lemmas', as one text (the #548 table's).
 fn flat(c: &Certificate, out: &mut String) {
@@ -259,7 +259,7 @@ fn miss(k: usize, c: &mut Vec<Stmt>, st: &[Stmt]) {
     let j = at + 1 + 2 * (w - 1 - 3);
     let copy = at + st.len();
     let twin = |j: usize| 2 * copy - j;
-    let mut each = |js: [usize; 2], f: &mut dyn FnMut(&mut recant_syntax::ast::Expr)| {
+    let mut each = |js: [usize; 2], f: &mut dyn FnMut(&mut recant_ast::ast::Expr)| {
         for j in js {
             if let StmtKind::Update { e, .. } = &mut c[j].kind {
                 each_expr(e, f);

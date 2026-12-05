@@ -38,7 +38,7 @@ use super::{Loc, LoopCtx};
 use crate::llvm::{Bin, Block, Op, Operand, Pred};
 use crate::ops;
 use crate::walk::Walk;
-use recant_syntax::ast::{Expr, Stmt};
+use recant_ast::ast::{Expr, Stmt};
 use std::collections::HashSet;
 
 /// Where a byte chain reads its byte.

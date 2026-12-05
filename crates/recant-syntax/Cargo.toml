@@ -9,6 +9,7 @@ repository.workspace = true
 default-run = "recant-syntax"
 
 [dependencies]
+recant-ast = { path = "../recant-ast" }
 recant-meter = { path = "../recant-meter" }
 
 [lints]

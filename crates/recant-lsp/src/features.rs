@@ -2,10 +2,10 @@ use crate::analysis::{Analysis, Report, Resolved};
 use crate::json::{Json, number, object, string};
 use crate::symbols::{self, Class, Symbol};
 use crate::utf16::{self, Position};
+use recant_ast::span::Span;
 use recant_syntax::grammar::{KW_EDITION, KW_LEN};
 use recant_syntax::laws::laws_of;
 use recant_syntax::lexer::Kind;
-use recant_syntax::span::Span;
 use std::collections::BTreeSet;
 
 pub(crate) const SHOW_HINT: &str = "recant.showDiagnosticHint";

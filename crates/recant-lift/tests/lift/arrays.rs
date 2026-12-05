@@ -380,10 +380,11 @@ fn chacha20_rounds_runs_on_core_bend() {
 /// from the end gives the start. `tag` names the run's files: each test
 /// needs its own, as tests run in parallel.
 fn on_core_bend(l: &Lifted, ends: &[(Vec<u32>, Vec<u32>)], tag: &str) {
-    use recant_syntax::corebend::{Exec, exec_all};
-    use recant_syntax::runs::Outcome;
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
+    use recant_ast::runs::Outcome;
     let w = wrapped(l);
-    let t = recant_syntax::lower::lower(&w.program).expect("core terms");
+    let t = recant_ast::lower::lower(&w.program).expect("core terms");
     let mut execs = Vec::new();
     let mut want = Vec::new();
     for (mem, end) in ends {
@@ -437,10 +438,13 @@ fn aes_sub_bytes_table_lifts_and_matches_the_golden_model() {
     assert_eq!(w.memory.tables(), vec![(16, &sbox[..])]);
     assert_eq!((w.msize(), w.memory.words.len()), (16 + 256, 16));
     assert!(w.memory.words.iter().all(|w| w.stored));
-    let text = recant_syntax::print::print(&l.program);
+
     // #683 forwards each single-return SBOX load directly into its output copy
     // (16 MXORs total instead of 16 compute + 16 uncompute).
-    assert_eq!(text.matches("^= m[").count(), 16);
+    assert_eq!(
+        crate::support::memory_ops(&l.program, recant_ast::ast::MemOp::Xor),
+        16
+    );
     assert_eq!(l.stats.ancillas, 0);
     println!("sub_bytes_table: {:?} {:?}", l.contract, l.stats);
     for (i, state) in aes_states().iter().enumerate() {
@@ -540,7 +544,7 @@ fn count_lengths_lifts_and_matches_the_golden_model() {
     assert_eq!((w.msize(), w.memory.words.len()), (48, 32));
     assert_eq!(w.memory.words.iter().filter(|w| w.stored).count(), 16);
     assert_eq!(l.contract, Contract::Copy);
-    let text = recant_syntax::print::print(&l.program);
+
     assert_eq!(
         l.roles
             .iter()
@@ -557,8 +561,14 @@ fn count_lengths_lifts_and_matches_the_golden_model() {
     );
     // each direction: 16 shadow moves and two exchanges per read-modify-write;
     // 16 copies out (once), and no load of `counts`
-    assert_eq!(text.matches("<=> m[").count(), 2 * (16 + 2 * 16));
-    assert_eq!(text.matches("^= m[").count(), 16);
+    assert_eq!(
+        crate::support::memory_ops(&l.program, recant_ast::ast::MemOp::Exch),
+        2 * (16 + 2 * 16)
+    );
+    assert_eq!(
+        crate::support::memory_ops(&l.program, recant_ast::ast::MemOp::Xor),
+        16
+    );
     println!("count_lengths: {:?} {:?}", l.contract, l.stats);
     for (i, (lengths, counts)) in count_inputs().iter().enumerate() {
         let mut want = *counts;

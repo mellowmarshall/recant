@@ -1,9 +1,9 @@
 use crate::symbols::contains;
+use recant_ast::span::Span;
 use recant_mir::cost::{self, CLASSES, Costs, ProcId, Worst};
 use recant_mir::interp::Site;
 use recant_mir::ir::Module;
 use recant_mir::lower::{Form, SourceMap};
-use recant_syntax::span::Span;
 use std::cell::RefCell;
 use std::collections::HashMap;
 

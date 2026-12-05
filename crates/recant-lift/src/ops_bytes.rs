@@ -5,7 +5,7 @@
 //! uncompute half clears it again: no word is erased.
 
 use crate::ops::{bin, lit, shift};
-use recant_syntax::ast::{BinOp, Expr, ShiftOp};
+use recant_ast::ast::{BinOp, Expr, ShiftOp};
 
 /// `llvm.bitreverse` at width `w`: bit `i` moved to bit `w - 1 - i`, one
 /// masked shift per bit, the disjoint words or-ed.
@@ -63,7 +63,8 @@ pub(crate) fn ssub_overflow(a: &Expr, b: &Expr) -> Expr {
 #[cfg(test)]
 mod tests {
     use crate::ops::{eval, lit};
-    use recant_syntax::ast::{Expr, ExprKind};
+    use recant_ast::ast::Expr;
+    use recant_ast::ast::ExprKind;
 
     /// `e` with every variable read replaced by the literal `v`.
     fn at(e: &Expr, v: u32) -> Expr {

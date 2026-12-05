@@ -1,9 +1,9 @@
 use crate::imports::Source;
+use recant_ast::span::Span;
 use recant_syntax::engine::{Cst, Special, Stream, run, run_recovering};
 use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::{Kind, Token};
 use recant_syntax::parse::RECOVERY;
-use recant_syntax::span::Span;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Class {

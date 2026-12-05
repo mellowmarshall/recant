@@ -6,7 +6,7 @@ use crate::error::Error;
 use crate::llvm::{Bin, Intrinsic, Op, Operand};
 use crate::ops;
 use crate::walk::{Bind, Role, Walk, update};
-use recant_syntax::ast::{Stmt, UpdateOp};
+use recant_ast::ast::{Stmt, UpdateOp};
 
 impl Walk<'_> {
     /// The steps of the instructions of block `cur` (outside loops), in

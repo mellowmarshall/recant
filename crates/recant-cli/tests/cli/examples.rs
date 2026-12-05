@@ -4,6 +4,7 @@
 //! assembly assembles.
 
 use crate::support::{Temp, csv, examples, no_tools, recant, recant_tools};
+use recant_ast::runs::{Outcome, outcome};
 use recant_backend::compile;
 use recant_cli::certify::NO_Z3;
 use recant_cli::exit::Exit;
@@ -11,7 +12,6 @@ use recant_emu::asm::assemble;
 use recant_mir::interp::Stop;
 use recant_mir::{lower::lower, print::print, wf};
 use recant_opt::pipeline::optimize;
-use recant_syntax::runs::{Outcome, outcome};
 use std::path::Path;
 
 /// Fuel and budget for running again a line that stops with `SFuel`: on
@@ -217,7 +217,8 @@ fn stage_text(opt: bool) {
 /// lines' (a line without `with` runs at the same fuel and budget).
 #[test]
 fn defaults_are_a_zero_store_and_the_run_line_defaults() {
-    use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL};
+    use recant_ast::runs::DEFAULT_BUDGET;
+    use recant_ast::runs::DEFAULT_FUEL;
     for ex in examples() {
         let p = ex.path.to_str().expect("UTF-8 path");
         let prog = recant_syntax::parse(&ex.src).expect("the example parses");
@@ -366,11 +367,9 @@ fn scoped_examples_run_forward_and_backward_on_both_engines() {
     for path in files {
         let mut src = std::fs::read_to_string(&path).expect("readable");
         if let Err(ds) = recant_syntax::parse_file_checked(&path, &src)
-            && ds
-                .iter()
-                .all(|d| d.code == recant_syntax::diag::Code::NoMain)
+            && ds.iter().all(|d| d.code == recant_ast::diag::Code::NoMain)
         {
-            assert!(recant_syntax::runs::runs(&src).unwrap().is_empty());
+            assert!(recant_ast::runs::runs(&src).unwrap().is_empty());
             assert!(recant_syntax::edition::is_modern(
                 &recant_syntax::lexer::lex(&src).tokens
             ));
@@ -387,7 +386,7 @@ fn scoped_examples_run_forward_and_backward_on_both_engines() {
             }
         };
         let p = path.to_str().expect("UTF-8 path");
-        for r in recant_syntax::runs::runs(&src).expect("run lines") {
+        for r in recant_ast::runs::runs(&src).expect("run lines") {
             let name = format!("{} {:?}", path.display(), r.start);
             let start = store_arg(&r.start);
             let (f, b) = (r.fuel.to_string(), r.budget.to_string());

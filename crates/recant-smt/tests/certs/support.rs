@@ -39,6 +39,8 @@ pub mod two64_ir;
 pub mod xcorr_ir;
 pub use support_lists::*;
 
+use recant_ast::ast::Program;
+use recant_ast::runs::{Run, runs};
 use recant_lift::Lifted;
 use recant_mir::ir::Module;
 use recant_mir::lower::lower;
@@ -47,8 +49,6 @@ use recant_smt::cert_cache::Cache;
 use recant_smt::cert_lock_record::Recorder;
 use recant_smt::rmir::Target;
 use recant_smt::solver::{self, Answer, Z3};
-use recant_syntax::ast::Program;
-use recant_syntax::runs::{Run, runs};
 use std::path::PathBuf;
 
 /// An example of spec/lang/examples.

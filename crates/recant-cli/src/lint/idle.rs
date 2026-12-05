@@ -1,11 +1,11 @@
 use super::{Checked, Finding, Rule, idle_flow};
 use crate::exit::Exit;
 use crate::stages::fail;
+use recant_ast::span::Span;
 use recant_energy::{Params, WORD_BITS, calibrate::PICKS};
 use recant_engine::ledger::null_stop_decision;
 use recant_engine::prices::{Prices, Tables};
 use recant_mir::{park, wf};
-use recant_syntax::span::Span;
 use std::collections::BTreeSet;
 
 pub(super) struct Price {

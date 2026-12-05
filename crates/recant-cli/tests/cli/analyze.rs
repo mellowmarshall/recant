@@ -9,13 +9,13 @@
 
 use crate::profile::{LIFT_BUDGET, opts, suite_ir};
 use crate::support::{Temp, examples, examples_dir, recant};
+use recant_ast::runs::DEFAULT_FUEL;
 use recant_cli::analyze::{Analysis, Counts, Tier, analyze, tier};
 use recant_cli::analyze_json::{SCHEMA, json, procs};
 use recant_cli::args::{EnergyOpts, RunOpts};
 use recant_cli::exit::Exit;
 use recant_cli::profile::{Class, profile};
 use recant_energy::{DEFAULT_PATH, default_set};
-use recant_syntax::runs::DEFAULT_FUEL;
 
 /// The default options: the default set, N_CMOS from the counts.
 const DEFAULT: EnergyOpts = EnergyOpts {

@@ -4,7 +4,7 @@
 //! Trusted code, pinned by the `lift_checker` tests.
 
 use crate::llvm_ir::{Func, Term};
-use recant_syntax::ast::{Stmt, StmtKind, UpdateOp};
+use recant_ast::ast::{Stmt, StmtKind, UpdateOp};
 use std::collections::{BTreeSet, HashMap};
 
 /// Does block `b` of `f` jump to itself (an in-place loop,

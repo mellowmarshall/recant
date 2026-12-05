@@ -27,6 +27,11 @@
 //! A program with no contract has `contract_count: 0` and no results.
 
 use crate::check_explain::{self, Counterexample};
+use recant_ast::check::MAIN;
+use recant_ast::contracts::{Contracted, Subject, Term};
+use recant_ast::runs::Outcome as Want;
+use recant_ast::runs::Run;
+use recant_ast::span::Lines;
 use recant_mir::ir::{Instr, Module};
 use recant_mir::lower::lower;
 use recant_smt::cert::{Outcome, prove_in};
@@ -35,11 +40,8 @@ use recant_smt::model::Val;
 use recant_smt::solver::{self, Z3};
 use recant_smt::spec_cert::spec;
 use recant_smt::spec_explain::witness;
-use recant_syntax::check::MAIN;
-use recant_syntax::contracts::{self, Contracted, Subject, Term};
+use recant_syntax::contracts;
 use recant_syntax::render::string;
-use recant_syntax::runs::{Outcome as Want, Run};
-use recant_syntax::span::Lines;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -277,7 +279,7 @@ fn one(
     z3: &Z3,
     cache: &Cache,
     c: &Contracted,
-    k: &contracts::Contract,
+    k: &recant_ast::contracts::Contract,
     lines: &[Run],
     source: Option<&Lines<'_>>,
 ) -> Proof {

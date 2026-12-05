@@ -34,8 +34,8 @@
 use crate::cert::Certificate;
 use crate::lift_struct_path::{Loc, Path, St, xor};
 use crate::llvm_ir::{Func, Ins, Kind};
+use recant_ast::ast::{Expr, ExprKind, Name, Procedure, Stmt, StmtKind, UpdateOp};
 use recant_lift::{Contract, Lifted};
-use recant_syntax::ast::{Expr, ExprKind, Name, Procedure, Stmt, StmtKind, UpdateOp};
 use std::collections::{BTreeMap, HashMap};
 
 /// What a call site of a callee is checked against.
@@ -128,7 +128,7 @@ pub(crate) fn renaming(l: &Lifted, p: &str) -> Result<Vec<(String, String)>, Str
 /// the statements before the first that writes the output, and that one.
 pub(crate) fn halves(l: &Lifted) -> Result<(&Procedure, usize), String> {
     let main = (l.program.procs.last())
-        .filter(|p| p.name.text == recant_syntax::check::MAIN)
+        .filter(|p| p.name.text == recant_ast::check::MAIN)
         .ok_or("no `main` last")?;
     let out = (l.outputs.first())
         .and_then(|&o| l.program.vars.get(o))
@@ -198,7 +198,7 @@ pub(crate) type Procs = (HashMap<String, Site>, Vec<Certificate>, usize);
 /// the lemmas of the callees' own checks, and the count of `l`'s own
 /// variables.
 pub(crate) fn procs(f: &Func, l: &Lifted, table: &[Func]) -> Result<Procs, String> {
-    if l.program.procs.last().map(|p| p.name.text.as_str()) != Some(recant_syntax::check::MAIN) {
+    if l.program.procs.last().map(|p| p.name.text.as_str()) != Some(recant_ast::check::MAIN) {
         return Err("no `main` last".into());
     }
     let want: Vec<&str> = flat(f, table)?.iter().map(|c| c.name.as_str()).collect();

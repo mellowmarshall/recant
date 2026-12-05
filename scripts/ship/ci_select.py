@@ -50,7 +50,7 @@ PLAYBOOK_ONLY_PREFIXES = (
     "scripts/spice/",
 )
 SPEC_SEEDS: dict[str, tuple[str, ...]] = {
-    "spec/core/": ("crates/recant-syntax", "crates/recant-mir", "crates/recant-smt"),
+    "spec/core/": ("crates/recant-ast", "crates/recant-syntax", "crates/recant-mir", "crates/recant-smt"),
     "spec/lang/": ("crates/recant-syntax",),
     "spec/isa/": (
         "crates/recant-emu",

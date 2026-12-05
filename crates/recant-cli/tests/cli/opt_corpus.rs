@@ -9,6 +9,7 @@
 //! checks that the CLI's rule gives this module.
 
 use crate::analyze_lifted::kernels_ir;
+use recant_ast::runs::{Outcome, Run};
 use recant_cli::profile_trace::LIFT_BUDGET;
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::{Dir, Module};
@@ -16,7 +17,6 @@ use recant_mir::{lower::lower, wf};
 use recant_opt::pipeline::optimize_checked;
 use recant_smt::cert::Certificate;
 use recant_smt::rewrite_cert::rewrite;
-use recant_syntax::runs::{Outcome, Run};
 
 /// Every Stdlib v0 kernel (#44; `spec/lang/README.md`): the eleven of
 /// Pass 2's calibrated test (`recant-opt`'s `pebble_fixtures::STDLIB`)
@@ -172,7 +172,7 @@ pub fn stdlib(file: &str) -> Kernel {
     let src = crate::support::example(&path);
     let prog = recant_syntax::parse(&src).unwrap_or_else(|d| panic!("{file}: {d:?}"));
     let module = lower(&prog).unwrap_or_else(|d| panic!("{file}: {d:?}"));
-    let runs = recant_syntax::runs::runs(&src).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let runs = recant_ast::runs::runs(&src).unwrap_or_else(|e| panic!("{file}: {e}"));
     let n = module.vars.len();
     let msize = (runs[0].start.len() - n) as u32;
     assert!(

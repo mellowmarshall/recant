@@ -17,13 +17,13 @@ use crate::support::locals_ir::{
 mod locals_mutants;
 use crate::support::{demangled, ir, prove, z3};
 use locals_mutants::line_mutants;
+use recant_ast::ast::{ExprKind, StmtKind};
+use recant_ast::check::MAIN;
 use recant_lift::Lifted;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func, Term};
 use recant_smt::{lift_mem, lift_struct, sim_lift};
-use recant_syntax::ast::{ExprKind, StmtKind};
-use recant_syntax::check::MAIN;
 use std::path::Path;
 
 /// The IR of the crate of `path`.
@@ -73,7 +73,7 @@ fn certificates(f: &Func, l: &Lifted, what: &str) -> Vec<Certificate> {
         lift_mem::wrapper(f, l, what).unwrap_or_else(|e| panic!("{what}: {e}")),
     ];
     let w = l.memory.as_ref().expect("the data memory");
-    let t = recant_syntax::lower::lower(&w.program).expect("core terms");
+    let t = recant_ast::lower::lower(&w.program).expect("core terms");
     let wc = recant_mir::wf::check(&w.module).expect("checked");
     for (name, target) in crate::support::targets(&wc) {
         let what = format!("{what} wrapped {name}");

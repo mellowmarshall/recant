@@ -5,10 +5,10 @@ use crate::check_gate::Budgets;
 use crate::check_prove::Proofs;
 use crate::energy_notes::Note;
 use crate::test_runner::FileResult;
-use recant_syntax::diag::{CODES, Code, CodeInfo, Diagnostic};
+use recant_ast::diag::{CODES, Code, CodeInfo, Diagnostic};
+use recant_ast::span::{Lines, Span};
 use recant_syntax::laws::{laws_of, strings};
 use recant_syntax::render::string;
-use recant_syntax::span::{Lines, Span};
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 

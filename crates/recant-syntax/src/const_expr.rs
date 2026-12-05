@@ -12,14 +12,15 @@
 //! ([`crate::structs::build_decls`] folds it in declaration order), so a
 //! name stays a name until then.
 
-use crate::ast::{BinOp, Name, Spelled};
+use recant_ast::ast::{BinOp, Name};
+
 use crate::derived_ops::Derived;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
 use crate::read::{Reader, kids, leaf, too_deep};
-use crate::span::Span;
 use crate::structs::StructLayout;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -60,7 +61,7 @@ pub(crate) enum ConstExpr {
 /// The production of an operator node, if `n` is one.
 fn op_rule(n: &Cst) -> Option<Rule> {
     let r = leaf(n).rule;
-    let known = BinOp::from_rule(r).is_some()
+    let known = crate::read_ops::from_rule::<BinOp>(r).is_some()
         || Derived::from_rule(r).is_some()
         || matches!(r, Rule::Not | Rule::Complement);
     known.then_some(r)
@@ -82,7 +83,7 @@ fn unary(op: Rule, a: u32) -> Option<u32> {
 
 /// The word of the binary operator `op` on `a` and `b`.
 fn binary(op: Rule, a: u32, b: u32) -> Option<u32> {
-    if let Some(op) = BinOp::from_rule(op) {
+    if let Some(op) = crate::read_ops::from_rule::<BinOp>(op) {
         return op.word(a, b);
     }
     let (sa, sb) = (a as i32, b as i32);

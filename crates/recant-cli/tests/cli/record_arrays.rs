@@ -218,8 +218,8 @@ fn ed2027_record_array_staged_let_and_local_reads_run_on_both_engines() {
         }
         let fwd = recant(&args);
         assert_eq!(fwd.code, Exit::Ok, "{engine} fwd: {fwd:?}");
-        let out_words = match recant_syntax::runs::outcome(fwd.out.trim()).unwrap() {
-            recant_syntax::runs::Outcome::Ok(ws) => ws,
+        let out_words = match recant_ast::runs::outcome(fwd.out.trim()).unwrap() {
+            recant_ast::runs::Outcome::Ok(ws) => ws,
             other => panic!("{engine}: {other:?}"),
         };
         assert_eq!(out_words[1], 486, "{engine}: {out_words:?}");
@@ -258,8 +258,8 @@ fn ed2027_record_array_staged_let_and_local_reads_run_on_both_engines() {
         }
         let bwd = recant(&bwd_args);
         assert_eq!(bwd.code, Exit::Ok, "{engine} bwd: {bwd:?}");
-        let back_words = match recant_syntax::runs::outcome(bwd.out.trim()).unwrap() {
-            recant_syntax::runs::Outcome::Ok(ws) => ws,
+        let back_words = match recant_ast::runs::outcome(bwd.out.trim()).unwrap() {
+            recant_ast::runs::Outcome::Ok(ws) => ws,
             other => panic!("{engine} bwd: {other:?}"),
         };
         assert!(

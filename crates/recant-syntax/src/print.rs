@@ -7,7 +7,8 @@
 //! prints as `skip`: the source must have a statement there, and `skip`
 //! lowers to the same R-MIR as nothing.
 
-use crate::ast::{Expr, ExprKind, MemOp, Program, Spelled, Stmt, StmtKind};
+use recant_ast::ast::{Expr, ExprKind, MemOp, Program, Spelled, Stmt};
+
 use crate::grammar::{
     KW_BURN, KW_CALL, KW_DO, KW_ELSE, KW_FI, KW_FROM, KW_IF, KW_LOOP, KW_PROCEDURE, KW_THEN,
     KW_UNCALL, KW_UNTIL, LEFT_BRACKET, LEFT_PARENTHESIS, MEMORY, NOT, PARK, PARK_ZERO,
@@ -15,6 +16,7 @@ use crate::grammar::{
     XOR_ASSIGN,
 };
 use crate::levels::{Level, levels};
+use recant_ast::ast::StmtKind;
 use std::collections::{HashMap, HashSet};
 
 /// The source text of `p`.
@@ -132,9 +134,11 @@ fn stmt(s: &Stmt, depth: usize, o: &mut String) {
     };
     match &s.kind {
         StmtKind::Skip => line(depth, o, SKIP_STATEMENT),
-        StmtKind::Update { op, x, e } => {
-            line(depth, o, &format!("{} {} {}", x.text, op.text(), expr(e)))
-        }
+        StmtKind::Update { op, x, e } => line(
+            depth,
+            o,
+            &format!("{} {} {}", x.text, op.spelling(), expr(e)),
+        ),
         StmtKind::Swap(x, y) => line(depth, o, &format!("{} {SWAP_OPERATOR} {}", x.text, y.text)),
         StmtKind::Mem { op, x, e } => {
             let op = match op {
@@ -196,8 +200,8 @@ fn table() -> &'static [Level] {
 fn level(e: &Expr) -> Option<usize> {
     let op = match &e.kind {
         ExprKind::Lit(_) | ExprKind::Var(_) => return None,
-        ExprKind::Bin(op, ..) => op.text(),
-        ExprKind::Shift(op, ..) => op.text(),
+        ExprKind::Bin(op, ..) => op.spelling(),
+        ExprKind::Shift(op, ..) => op.spelling(),
         ExprKind::Not(_) => return table().iter().position(|l| l.prefix),
     };
     table()
@@ -225,9 +229,14 @@ fn expr(e: &Expr) -> String {
         ExprKind::Lit(v) => v.to_string(),
         ExprKind::Var(x) => x.text.clone(),
         ExprKind::Bin(op, a, b) => {
-            format!("{} {} {}", operand(a, left), op.text(), operand(b, right))
+            format!(
+                "{} {} {}",
+                operand(a, left),
+                op.spelling(),
+                operand(b, right)
+            )
         }
         ExprKind::Not(a) => format!("{NOT}{}", operand(a, |l| l >= here)),
-        ExprKind::Shift(op, a, k) => format!("{} {} {k}", operand(a, left), op.text()),
+        ExprKind::Shift(op, a, k) => format!("{} {} {k}", operand(a, left), op.spelling()),
     }
 }

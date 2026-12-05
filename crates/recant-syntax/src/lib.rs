@@ -13,43 +13,36 @@
 //!
 //! A syntax error does not stop the parse: it recovers at statement and
 //! procedure boundaries and reports every independent error
-//! (`engine/recover.rs`). Every token and AST node has a byte [`span`];
+//! (`engine/recover.rs`). Every token and AST node has a byte [`recant_ast::span`];
 //! every diagnostic has a stable code from the one table
-//! [`diag::CODES`], with a fix hint, and [`render`] writes diagnostics for
+//! [`recant_ast::diag::CODES`], with a fix hint, and [`render`] writes diagnostics for
 //! people and as JSON. [`laws`] is the table of the built-in laws L1 to L12
 //! and the codes that report a break of each.
 //!
-//! [`check`] is core.bend's static well-formedness `wf` on the named
-//! program, reporting every violation, [`print`](mod@print) writes a program back as source, and [`lower`] writes
-//! it as core.bend terms. [`runs`] reads a program's stated results (its
-//! `// run:` lines) and [`corebend`] runs lowered programs on core.bend's
+//! [`recant_ast::check`] is core.bend's static well-formedness `wf` on the named
+//! program, reporting every violation, [`print`](mod@print) writes a program back as source, and [`recant_ast::lower`] writes
+//! it as core.bend terms. [`recant_ast::runs`] reads a program's stated results (its
+//! `// run:` lines) and [`recant_ast::corebend`] runs lowered programs on core.bend's
 //! `exec` in Bend 2, for the real-tool tests. [`contracts`] reads a
 //! procedure's `requires`/`ensures` clauses and erases them from the
 //! program, keeping them for the prover; [`attrs`] does the same for a
 //! procedure's `#[deny(thermodynamic_loss)]`.
 
-mod arithmetic;
 mod array_len;
 mod arrays;
 mod assoc_const_check;
 mod assoc_consts;
-pub mod ast;
 pub mod attrs;
 mod borrow;
 mod branch_tokens;
 mod callgraph;
-pub mod check;
 mod composite_swaps;
 mod const_expr;
 mod const_word;
 pub mod contracts;
 mod contracts_read;
 mod contracts_template;
-pub mod corebend;
 mod derived_ops;
-pub mod diag;
-mod diag_codes;
-mod diag_hints;
 pub mod ebnf;
 mod ed2027_lower;
 mod ed2027_parse;
@@ -76,7 +69,6 @@ pub mod lexer;
 mod literals;
 mod local_records;
 mod loop_spec;
-pub mod lower;
 pub mod manifest;
 mod match_stmt;
 mod params;
@@ -92,11 +84,9 @@ mod read_with;
 pub mod render;
 mod resolve;
 mod resolve_path;
-pub mod runs;
 mod scoped;
 mod secret;
 mod signed;
-pub mod span;
 mod specialize;
 mod structs;
 mod structs_args;
@@ -118,9 +108,11 @@ pub use parse::{parse, parse_file};
 
 /// Parse `src` and run the static check: the program, or every diagnostic.
 /// A program with a lexical or syntax error is not checked.
-pub fn parse_checked(src: &str) -> Result<ast::Program, Vec<diag::Diagnostic>> {
+pub fn parse_checked(
+    src: &str,
+) -> Result<recant_ast::ast::Program, Vec<recant_ast::diag::Diagnostic>> {
     let p = parse(src)?;
-    check::check(&p)?;
+    recant_ast::check::check(&p)?;
     Ok(p)
 }
 
@@ -129,9 +121,9 @@ pub fn parse_checked(src: &str) -> Result<ast::Program, Vec<diag::Diagnostic>> {
 pub fn parse_file_checked(
     path: &std::path::Path,
     src: &str,
-) -> Result<ast::Program, Vec<diag::Diagnostic>> {
+) -> Result<recant_ast::ast::Program, Vec<recant_ast::diag::Diagnostic>> {
     let p = parse_file(path, src)?;
-    check::check(&p)?;
+    recant_ast::check::check(&p)?;
     Ok(p)
 }
 
@@ -151,3 +143,7 @@ mod const_generic_procs;
 mod const_generic_scope;
 mod const_generic_types;
 mod enum_records;
+
+mod read_ops;
+
+mod specialize_names;

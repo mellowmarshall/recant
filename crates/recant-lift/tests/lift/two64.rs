@@ -132,12 +132,13 @@ const TWO64_WORDS: usize = 164;
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn round_sat_runs_on_core_bend() {
-    use recant_syntax::corebend::{Exec, exec_all};
-    use recant_syntax::runs::Outcome as Core;
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
+    use recant_ast::runs::Outcome as Core;
     let (mut execs, mut want) = (Vec::new(), Vec::new());
     for (k, path) in PATHS.iter().enumerate() {
         let l = recant_lift::lift(dsp_ir(), path).expect("lifts");
-        let t = recant_syntax::lower::lower(&l.program).expect("core terms");
+        let t = recant_ast::lower::lower(&l.program).expect("core terms");
         let s = 15 - k as i64;
         for acc in [
             (32768i64 << s) - (1 << (s - 1)),

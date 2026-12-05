@@ -42,8 +42,8 @@ use crate::lift_rules::{self, Template};
 use crate::lift_struct_path::{Loc, Path, St};
 use crate::llvm_ir::{Arg as LArg, Func, Ins, Kind, Term};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
+use recant_ast::ast::{Stmt, StmtKind};
 use recant_lift::ops;
-use recant_syntax::ast::{Stmt, StmtKind};
 use std::collections::HashSet;
 
 /// The current value of a closed bracket's temporary: no LLVM value has

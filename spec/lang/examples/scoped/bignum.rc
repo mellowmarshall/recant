@@ -1,0 +1,160 @@
+edition "2027"
+
+#[budget(erased_bits <= 0)]
+fn add_limbs<const N: u32>(dst: &mut [u32; N], src: &[u32; N], carry_out: &mut u32) {
+  local carries: [u32; N] {
+    for i in 0..N {
+      local c_in: u32 = 0 {
+        c_in ^= carries[((i as u32) - 1) + ((i == 0) as u32) * N]
+        if i + 1 < N {
+          carries[i] ^= (((dst[i] as u64) + (src[i] as u64) + (c_in as u64)) >> 32) as u32
+        } else {
+          carry_out ^= (((dst[i] as u64) + (src[i] as u64) + (c_in as u64)) >> 32) as u32
+        }
+        dst[i] += src[i] + c_in
+        c_in ^= carries[((i as u32) - 1) + ((i == 0) as u32) * N]
+      } delocal c_in = 0
+    }
+    if N > 1 {
+      for i in (0..((N - 1) as u32)).rev() {
+        local c_in: u32 = 0 {
+          c_in ^= carries[((i as u32) - 1) + ((i == 0) as u32) * N]
+          carries[i] ^= (((dst[i] as u64) < (src[i] as u64) + (c_in as u64)) as u32)
+          c_in ^= carries[((i as u32) - 1) + ((i == 0) as u32) * N]
+        } delocal c_in = 0
+      }
+    }
+  } delocal carries
+}
+
+#[budget(erased_bits <= 0)]
+fn add_limbs_wrap<const N: u32>(dst: &mut [u32; N], src: &[u32; N]) {
+  local carries: [u32; N] {
+    for i in 0..N {
+      local c_in: u32 = 0 {
+        c_in ^= carries[((i as u32) - 1) + ((i == 0) as u32) * N]
+        if i + 1 < N {
+          carries[i] ^= (((dst[i] as u64) + (src[i] as u64) + (c_in as u64)) >> 32) as u32
+        }
+        dst[i] += src[i] + c_in
+        c_in ^= carries[((i as u32) - 1) + ((i == 0) as u32) * N]
+      } delocal c_in = 0
+    }
+    if N > 1 {
+      for i in (0..((N - 1) as u32)).rev() {
+        local c_in: u32 = 0 {
+          c_in ^= carries[((i as u32) - 1) + ((i == 0) as u32) * N]
+          carries[i] ^= (((dst[i] as u64) < (src[i] as u64) + (c_in as u64)) as u32)
+          c_in ^= carries[((i as u32) - 1) + ((i == 0) as u32) * N]
+        } delocal c_in = 0
+      }
+    }
+  } delocal carries
+}
+
+#[budget(erased_bits <= 0)]
+fn sub_limbs<const N: u32>(dst: &mut [u32; N], src: &[u32; N], borrow_out: &mut u32) {
+  recant add_limbs::<N>(dst, src, borrow_out)
+}
+
+#[budget(erased_bits <= 0)]
+fn cmp_lt_limbs<const N: u32>(a: &[u32; N], b: &[u32; N], lt_out: &mut u32) {
+  local tmp: [u32; N] {
+    local flag: u32 = 0 {
+      tmp ^= a
+      cant sub_limbs::<N>(&mut tmp, b, &mut flag)
+      lt_out ^= flag
+      recant sub_limbs::<N>(&mut tmp, b, &mut flag)
+      tmp ^= a
+    } delocal flag = 0
+  } delocal tmp
+}
+
+#[budget(erased_bits <= 0)]
+fn eq_limbs<const N: u32>(a: &[u32; N], b: &[u32; N], eq_out: &mut u32) {
+  with {
+    let different: u32 = 0
+    for i in 0..N {
+      different += (a[i] != b[i]) as u32
+    }
+  } do {
+    eq_out ^= (different == 0) as u32
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn is_zero_limbs<const N: u32>(a: &[u32; N], out: &mut u32) {
+  with {
+    let nonzero: u32 = 0
+    for i in 0..N {
+      nonzero += (a[i] != 0) as u32
+    }
+  } do {
+    out ^= (nonzero == 0) as u32
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn rotl1_limbs<const N: u32>(buf: &mut [u32; N]) {
+  for i in 0..N {
+    buf[i] rotl= 1
+  }
+  if N > 1 {
+    for i in (1..(N as u32)).rev() {
+      local diff: u32 = 0 {
+        diff ^= (buf[i] ^ buf[i - 1]) & 1
+        buf[i] ^= diff
+        buf[i - 1] ^= diff
+        diff ^= (buf[i] ^ buf[i - 1]) & 1
+      } delocal diff = 0
+    }
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn mul_acc_limbs<const N: u32, const M: u32>(a: &[u32; N], b: &[u32; N], out: &mut [u32; M]) {
+  assert M == N + N
+  for i in 0..N {
+    for j in 0..N {
+      with {
+        let product: u64 = 0
+        product ^= (a[i] as u64) * (b[j] as u64)
+      } do {
+        local term: [u32; M] {
+          term[i + j] ^= product as u32
+          term[i + j + 1] ^= (product >> 32) as u32
+          cant add_limbs_wrap::<M>(out, &term)
+          term[i + j + 1] ^= (product >> 32) as u32
+          term[i + j] ^= product as u32
+        } delocal term
+      }
+    }
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn mod_add_limbs<const N: u32>(dst: &mut [u32; N], src: &[u32; N], modulus: &[u32; N]) {
+  with {
+    let dst_lt: u32 = 0
+    let src_lt: u32 = 0
+    cant cmp_lt_limbs::<N>(dst, modulus, &mut dst_lt)
+    cant cmp_lt_limbs::<N>(src, modulus, &mut src_lt)
+  } do {
+    assert dst_lt == 1 && src_lt == 1
+  }
+  local carry: u32 = 0 {
+    local reduced: u32 = 0 {
+      cant add_limbs::<N>(dst, src, &mut carry)
+      with {
+        let lt: u32 = 0
+        cant cmp_lt_limbs::<N>(dst, modulus, &mut lt)
+      } do {
+        reduced ^= carry | (1 - lt)
+      }
+      if reduced == 1 {
+        recant add_limbs::<N>(dst, modulus, &mut carry)
+      } fi reduced == 1
+      cant cmp_lt_limbs::<N>(dst, src, &mut reduced)
+    } delocal reduced = 0
+  } delocal carry = 0
+}

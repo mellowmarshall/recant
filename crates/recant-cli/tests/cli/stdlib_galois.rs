@@ -398,12 +398,22 @@ fn stdlib_galois_doc_lint_fmt_and_showcase() {
             assert_eq!(result.code, Exit::Ok, "{result:?}");
         }
     }
+    let showcase = examples_dir().join("../ed2027/galois_showcase.rc");
+    let both = recant(&["test", showcase.to_str().unwrap(), "--engine", "both"]);
+    assert_eq!(both.code, Exit::Ok, "{both:?}");
     let source = include_str!("../../../../spec/lang/ed2027/galois_showcase.rc");
     let text = source
         .lines()
         .filter(|line| !line.starts_with("// run:"))
         .collect::<Vec<_>>()
         .join("\n");
-    run_source(text, 0, &[], &[(vec![], Some(vec![]))], false);
+    let mut start = vec![0xFFFFFFFF, 0x80];
+    start.extend_from_slice(&INPUT);
+    let mut want = vec![0xCBF43926, 0x48];
+    want.extend_from_slice(&MIXED);
+    let fields = (0..16).map(|i| format!("state[{i}]")).collect::<Vec<_>>();
+    let mut paths = vec!["crc", "syn"];
+    paths.extend(fields.iter().map(String::as_str));
+    run_source(text, 2, &paths, &[(start, Some(want))], false);
     run_source("edition \"2027\"\nimport \"std/galois.rc\"\nx: u8\ny: u8\n#[budget(erased_bits <= 0)]\nfn main() { assert SBOX[0x53] == 0xed; cant gf256_xtime_acc(&mut y,&x) }".into(),2,&["x","y"],&[(vec![0x80,0x5a],Some(vec![0x80,0x41]))],true);
 }

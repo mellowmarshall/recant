@@ -322,6 +322,70 @@ class ParTestFailFastTests(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(grandchild_pid, 0)
 
+    def test_tier3_solver_bounds_threads_within_shard_budget(self) -> None:
+        tier3 = PAR_TEST.parent / "tier3-solver.sh"
+        repo_root = PAR_TEST.parent.parent.parent
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            log_file = root / "threads.log"
+            probe = root / "probe.sh"
+            probe.write_text(
+                "#!/usr/bin/env bash\n"
+                "prev=''\n"
+                "threads=''\n"
+                "for a in \"$@\"; do\n"
+                "  if [ \"$prev\" = '--test-threads' ]; then threads=\"$a\"; fi\n"
+                "  prev=\"$a\"\n"
+                "done\n"
+                f"echo \"$threads\" >> {log_file}\n",
+                encoding="utf-8",
+            )
+            probe.chmod(probe.stat().st_mode | stat.S_IEXEC)
+            manifest = root / "manifest.json"
+            manifest.write_text(
+                json.dumps(
+                    [
+                        {
+                            "label": label,
+                            "pkg": pkg,
+                            "target": target,
+                            "kind": ["test"],
+                            "exe": str(probe),
+                            "cwd": str(root),
+                        }
+                        for label, pkg, target in [
+                            ("recant-smt::certs", "recant-smt", "certs"),
+                            ("recant-cli::cli", "recant-cli", "cli"),
+                            ("recant-core-model::model", "recant-core-model", "model"),
+                        ]
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            for budget in (1, 2, 4, 8, 10):
+                log_file.unlink(missing_ok=True)
+                proc = subprocess.run(
+                    [
+                        "bash",
+                        str(tier3),
+                        "--manifest",
+                        str(manifest),
+                        "--test-threads",
+                        str(budget),
+                    ],
+                    cwd=str(repo_root),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                recorded = [int(x) for x in log_file.read_text(encoding="utf-8").splitlines() if x]
+                self.assertEqual(len(recorded), 3, f"budget={budget}: {recorded}")
+                if budget < 3:
+                    self.assertTrue(all(t == budget for t in recorded), f"budget={budget}: {recorded}")
+                else:
+                    self.assertEqual(sum(recorded), budget, f"budget={budget}: {recorded}")
+
 
 if __name__ == "__main__":
     unittest.main()

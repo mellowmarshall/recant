@@ -47,11 +47,12 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-export RECANT_CERT_HELPERS="${RECANT_CERT_HELPERS:-3}"
+export RECANT_CERT_HELPERS="${RECANT_CERT_HELPERS:-2}"
 
 out=$(mktemp -d)
 flushed=0
 pids=()
+status=0
 
 flush_logs() {
   if [ "$flushed" -eq 0 ]; then
@@ -96,8 +97,41 @@ pkg_selected() {
   esac
 }
 
+sel_certs=0
+sel_cli=0
+sel_model=0
+pkg_selected recant-smt && sel_certs=1
+pkg_selected recant-cli && sel_cli=1
+pkg_selected recant-core-model && sel_model=1
+active_tracks=$((sel_certs + sel_cli + sel_model))
+sequential_tracks=0
+certs_threads="$test_threads"
+cli_threads="$test_threads"
+model_threads="$test_threads"
+if [ -n "$test_threads" ] && [ "$active_tracks" -gt 1 ]; then
+  if [ "$test_threads" -lt "$active_tracks" ]; then
+    sequential_tracks=1
+  else
+    remaining="$test_threads"
+    if [ "$sel_model" -eq 1 ]; then
+      model_threads=1
+      remaining=$((remaining - 1))
+    fi
+    if [ "$sel_cli" -eq 1 ] && [ "$sel_certs" -eq 1 ]; then
+      cli_threads=$((remaining / 4))
+      [ "$cli_threads" -lt 1 ] && cli_threads=1
+      certs_threads=$((remaining - cli_threads))
+    elif [ "$sel_cli" -eq 1 ]; then
+      cli_threads="$remaining"
+    elif [ "$sel_certs" -eq 1 ]; then
+      certs_threads="$remaining"
+    fi
+  fi
+fi
+
 run_tier3() {
-  local pkg="" track="" args=() prev="" a t0 t1 rc=0 cpid=""
+  [ "$status" -ne 0 ] && return 0
+  local pkg="" track="" track_threads="" args=() prev="" a t0 t1 rc=0 cpid=""
   for a in "$@"; do
     if [ "$prev" = "-p" ]; then
       pkg="$a"
@@ -109,14 +143,26 @@ run_tier3() {
     return 0
   fi
   case "$pkg" in
-    recant-smt) track="certs" ;;
-    recant-cli) track="cli" ;;
-    recant-core-model) track="core-model" ;;
-    *) track="${pkg:-track}" ;;
+    recant-smt)
+      track="certs"
+      track_threads="$certs_threads"
+      ;;
+    recant-cli)
+      track="cli"
+      track_threads="$cli_threads"
+      ;;
+    recant-core-model)
+      track="core-model"
+      track_threads="$model_threads"
+      ;;
+    *)
+      track="${pkg:-track}"
+      track_threads="$test_threads"
+      ;;
   esac
   args=(python3 scripts/ship/par-test.py --run-one)
   [ -n "$manifest" ] && args+=(--manifest "$manifest")
-  [ -n "$test_threads" ] && args+=(--test-threads "$test_threads")
+  [ -n "$track_threads" ] && args+=(--test-threads "$track_threads")
   [ -n "$shard" ] && args+=(--shard "$shard")
   # shellcheck disable=SC2329
   on_track_signal() {
@@ -138,6 +184,24 @@ run_tier3() {
   return "$rc"
 }
 
+wait_tracks() {
+  while [ "${#pids[@]}" -gt 0 ]; do
+    local done_pid="" done_rc=0 next_pids=() pid
+    wait -n -p done_pid "${pids[@]}" || done_rc=$?
+    for pid in "${pids[@]}"; do
+      if [ "$pid" != "$done_pid" ]; then
+        next_pids+=("$pid")
+      fi
+    done
+    pids=("${next_pids[@]}")
+    if [ "$done_rc" -ne 0 ]; then
+      status="$done_rc"
+      stop_tracks
+      break
+    fi
+  done
+}
+
 t_wall0=$(date +%s%3N)
 
 run_tier3 -p recant-smt --test certs -- --ignored \
@@ -147,6 +211,7 @@ run_tier3 -p recant-smt --test certs -- --ignored \
   --skip lower::a_call_given_the_wrong_words_is_refuted \
   --skip lower::shifts_of_32_and_more_agree_with_bend_and_are_certified >"$out/01-certs.log" 2>&1 &
 pids+=("$!")
+[ "$sequential_tracks" -eq 1 ] && wait_tracks
 
 run_tier3 -p recant-cli --test cli -- --ignored --exact \
   check_explain::feistel_counterexample_replays_on_the_cli \
@@ -170,30 +235,13 @@ run_tier3 -p recant-cli --test cli -- --ignored --exact \
   test_runner::prove_checks_contracts_and_loop_invariants \
   with_uncompute::with_the_solver_check_prove_proves_the_feistel_cipher_and_refutes_a_broken_round >"$out/02-cli.log" 2>&1 &
 pids+=("$!")
+[ "$sequential_tracks" -eq 1 ] && wait_tracks
 
 run_tier3 -p recant-core-model --test model -- --ignored --exact \
   lifted::the_optimized_crc32_step_is_proved_by_its_lift_certificate \
   table_crc::the_table_crc32_certificates_prove >"$out/03-model.log" 2>&1 &
 pids+=("$!")
-
-status=0
-while [ "${#pids[@]}" -gt 0 ]; do
-  done_pid=""
-  done_rc=0
-  wait -n -p done_pid "${pids[@]}" || done_rc=$?
-  next_pids=()
-  for pid in "${pids[@]}"; do
-    if [ "$pid" != "$done_pid" ]; then
-      next_pids+=("$pid")
-    fi
-  done
-  pids=("${next_pids[@]}")
-  if [ "$done_rc" -ne 0 ]; then
-    status="$done_rc"
-    stop_tracks
-    break
-  fi
-done
+wait_tracks
 
 flush_logs
 t_wall1=$(date +%s%3N)

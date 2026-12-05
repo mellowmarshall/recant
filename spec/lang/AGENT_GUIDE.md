@@ -192,6 +192,12 @@ Declare a fixed table with `const K: [u32; 4] = [1, 2, 3, 4]` or `const PAD: [u8
 
 Use nested fixed arrays such as `[[u32; 4]; 3]` for scalar matrices in edition 2027. Each axis must be positive; total memory must fit a 32-bit address. Index every axis for scalar operations. Each index has its own bounds check before address multiplication. Shapes must match exactly at calls and bulk constant updates. `len(mat)` gives the outer dimension; `len(mat[0])` gives the next dimension. Nested constant initializers must match every axis and contain at most 1024 scalar elements. See [the matrix example](ed2027/multi_dim_arrays.rc).
 
+Use `a <=> b` in edition 2027 to swap whole fixed arrays with the same element type and exact shape. Scalar matrices, wide values, record arrays and enum arrays are supported. Whole-record swaps include every array field. Both operands must be mutable and disjoint, with secrecy matched leaf by leaf.
+
+Use `dst += src`, `dst -= src` or `dst ^= src` for whole arrays and structs. The source must be a bare place of the same type and shape, and can use a shared borrow. The destination must be mutable. Each scalar leaf and array element is updated, with 64-bit carry and borrow preserved. Boolean leaves support only `^=`. Rotations, overlap, enums and any direct or transitive enum fields (including enum arrays) are refused. Secret sources require secret destination leaves; public sources may update secret leaves. Constant-array and byte-string updates retain their existing rules.
+
+Globals, nested fields, locals, `self`, and const-generic functions and types all support these operations. Each operation covers at most 4096 physical leaf words; larger operations receive `TooDeep`. Zeroed scratch words and automatic uncomputation give zero erasure and no loop budget. See [bulk_composite_ops.rc](ed2027/bulk_composite_ops.rc) for forward and reverse vectors and `with` setup updates.
+
 `[Point; N]` and `[Mode; N]` use Structure of Arrays (SoA): each scalar leaf, including enum tag and payload lanes, has its own array. Access `points[i].x`, or exchange a whole element with `point <=> points[i]`. For enum arrays, exchange into an enum variable, match it, then exchange back. Record elements can contain nested records and wide scalars, but not fixed-array fields. All element accesses are bounds checked.
 
 ```recant

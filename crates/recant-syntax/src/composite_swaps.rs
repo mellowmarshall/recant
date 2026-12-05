@@ -55,6 +55,9 @@ impl Reader<'_> {
             return Err(self.odd(node));
         };
         let span = self.span(node);
+        if let Some(out) = self.bulk_swap(left, right, span)? {
+            return Ok(out);
+        }
         let (a_ty, a) = self.swap_operand(left)?;
         let (b_ty, b) = self.swap_operand(right)?;
         if a_ty != b_ty || a.len() != b.len() {

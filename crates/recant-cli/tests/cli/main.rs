@@ -16,6 +16,7 @@ mod bindgen;
 mod bindgen_native;
 mod borrows;
 mod budgets;
+mod bulk_composite_ops;
 mod cert_trust;
 mod chacha_reg;
 mod check_explain;

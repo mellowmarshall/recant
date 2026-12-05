@@ -46,6 +46,8 @@ fn stdlib_ed2027_docs_preserve_module_items_and_budgets() {
             "Reversible signed matrix operations",
             10,
         ),
+        ("codec", "zigzag_encode_u64", "Reversible word codecs", 15),
+        ("codec_showcase", "main", "Reversible codec pipeline", 1),
         ("matrix_showcase", "main", "Reversible matrix products", 1),
         ("stdlib_v2_showcase", "main", "Wave 9 standard library", 1),
         (
@@ -119,10 +121,12 @@ fn stdlib_ed2027_sources_are_canonical() {
     command.arg("--check");
     for module in [
         "bits", "vec", "fixed", "crypto", "ring", "slice", "dsp", "hash", "search", "matrix",
+        "codec",
     ] {
         command.arg(examples_dir().join(format!("scoped/{module}.rc")));
     }
     command.arg(showcase());
+    command.arg(examples_dir().join("../ed2027/codec_showcase.rc"));
     command.arg(examples_dir().join("../ed2027/matrix_showcase.rc"));
     command.arg(examples_dir().join("../ed2027/stdlib_v2_showcase.rc"));
     command.arg(examples_dir().join("../ed2027/self_and_slices.rc"));

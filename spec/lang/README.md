@@ -144,6 +144,11 @@ Import a module with `import "std/bits.rc" as bits`, then call `cant bits::gray_
 | [`std/hash.rc`](examples/scoped/hash.rc) | RFC 8439 ChaCha20 blocks, IEEE CRC-32 byte/block updates and PRESENT nibble substitution |
 | [`std/search.rc`](examples/scoped/search.rc) | Sortedness, count, first extrema, binary search and reversible four-word sorting |
 | [`std/matrix.rc`](examples/scoped/matrix.rc) | Square transpose, rectangular transpose/add/product accumulation, trace, row/column swaps and row shear |
+| [`std/codec.rc`](examples/scoped/codec.rc) | ZigZag, Morton interleaving, byte packing, delta coding, Gray code and packet whitening |
+
+The [codec showcase](ed2027/codec_showcase.rc) runs a zero-erasure codec pipeline. ZigZag uses unsigned `u32` and `u64` containers for signed two's-complement bit patterns, including each signed minimum. Encoders and decoders XOR into outputs; start outputs at zero for the encoded or decoded value. `recant` restores the previous output. Morton encoding requires two 16-bit inputs; byte packing requires four values below 256. Invalid inputs stop with SAssert. Delta coding works in place with wrapping subtraction; `recant` restores the original series. Packet whitening uses four sweeps of adjacent Feistel pairs with addition, rotation and XOR. A one-word packet is unchanged. Whitening is reversible scrambling, not authenticated encryption.
+
+`recant bindgen` supports file-relative imports, `std/` imports and named imports from `recant.toml`. It emits C99 or safe Rust bindings for the combined kernel. Recursion and I/O horizons are refused.
 
 [Wave 9 showcase](ed2027/stdlib_v2_showcase.rc) combines the three new modules. Each is an edition 2027 library without a main procedure. Every procedure has a zero-erasure budget. The CLI suite checks published hash vectors, numerical outputs and exact inverse recovery on R-MIR, PISA-T, generated C99 with UBSan and safe Rust bindings.
 

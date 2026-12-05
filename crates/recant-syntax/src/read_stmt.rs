@@ -196,6 +196,9 @@ impl Reader<'_> {
                 if let Some(out) = self.byte_array_update(x, e_cst, op, span)? {
                     return Ok(out);
                 }
+                if let Some(out) = self.bulk_update(x, e_cst, op, span)? {
+                    return Ok(out);
+                }
                 let (x, tx) = self.write_place(x)?;
                 if let Some(ty) = tx.filter(|ty| ty.is_wide()) {
                     return self.wide_update(op, &x, ty, e_cst, span);

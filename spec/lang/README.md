@@ -54,6 +54,14 @@ fn main() {
 - `for i in lo..hi { ... }` excludes `hi`; `lo..=hi` includes it. Bounds may be public unsigned 32-bit runtime expressions. Empty or descending runtime ranges do no work; equal inclusive bounds run once. The body cannot change the index or storage read by either bound, including through calls. Use `(lo..hi).rev()` or `(lo..=hi).rev()` for descending iteration. `recant` reverses the iteration order. Constant ranges retain the checks `lo < hi` or `lo <= hi`.
 - `local t: u32 = e { ... } delocal t = d` checks and clears a fresh scratch word. `with { let t: u32 = e; ... } do { ... }` computes the setup, runs the body, then undoes the setup. `do` is optional. `let` is valid only in the setup. The body may read setup values but cannot change anything the setup reads or writes. The setup cannot contain charge transitions, erasure or I/O horizons, including through calls.
 
+### Whole-array and whole-record operations
+
+In edition 2027, `a <=> b` swaps whole fixed arrays of the same element type and exact shape, including scalar matrices, wide values, records and enums. Whole-record swaps also include every array field. Both operands must be mutable and disjoint. Secret and public leaves cannot be swapped with each other.
+
+Use `dst += src`, `dst -= src` or `dst ^= src` for whole arrays and structs of the same type and shape. The source must be a bare place and can use a shared borrow; the destination must be mutable. Updates apply to every scalar leaf and array element, including both lanes of 64-bit values with carry or borrow. `bool` leaves support only `^=`. Rotations, overlapping operands, enums and records containing enums (also in array fields) are refused. Public values can update secret destinations, but secret values cannot update public destinations. Constant-array and byte-string updates keep their existing rules.
+
+These operations work with globals, nested fields, local storage, `self`, and const-generic functions and types. Lowering uses zeroed scratch words and uncomputes each read, with no erasure and no loop budget. One operation can cover at most 4096 physical leaf words; larger operations receive `TooDeep`. See [bulk_composite_ops.rc](ed2027/bulk_composite_ops.rc) for forward and reverse examples, including `with` uncomputation.
+
 ### Tagged enums and reversible match
 
 `enum Mode { Idle, Add(u32), Pair { x: u32, y: u32 } }` has a unit, tuple and record variant. Tags start at zero in declaration order. `mode: Mode` stores a tag plus shared payload slots large enough for the largest variant; `mode.tag` reads the tag, and `Mode::Add` is its numeric constant.

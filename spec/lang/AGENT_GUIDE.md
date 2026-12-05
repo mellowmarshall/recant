@@ -41,13 +41,13 @@ Save the kernel as `kernel.rc`, then use:
 ```sh
 recant check kernel.rc --json
 recant test kernel.rc --engine both --prove
-recant-fmt --check kernel.rc
+recant fmt --check kernel.rc
 recant doc kernel.rc --out docs --format html
 recant bindgen kernel.rc --lang c --out kernel.h
 recant bindgen kernel.rc --lang rust --out kernel.rs
 ```
 
-`check` reports diagnostics; an empty JSON array and exit 0 mean the check passed. `test` runs `// run:` vectors forward and backward on both engines; `--prove` also proves contracts with Z3. Fix the first diagnostic using its `hint`, then repeat. `recant-fmt kernel.rc` formats in place; `--stdout` prints without writing. `recant doc` extracts documentation, contracts and costs. `bindgen` emits host bindings. Configure the editor to start `recant-lsp` over standard input/output for diagnostics and navigation. `recant doctor`, `recant editions --json` and `recant --help` show tools, editions and options.
+`check` reports diagnostics; an empty JSON array and exit 0 mean the check passed. `test` runs `// run:` vectors forward and backward on both engines; `--prove` also proves contracts with Z3. Fix the first diagnostic using its `hint`, then repeat. `recant fmt kernel.rc` prints canonical source; `recant fmt -` reads stdin. `recant fmt --check [PATH...]` lists files with formatting drift. `recant fmt --write [PATH...]` updates changed files after all inputs parse. Both flags accept recursive directories, skip hidden directories and target, and default to manifest test roots or the current directory. The standalone `recant-fmt` tool remains available. `recant doc` extracts documentation, contracts and costs. `bindgen` emits host bindings. Configure the editor to start `recant-lsp` over standard input/output for diagnostics and navigation. `recant doctor`, `recant editions --json` and `recant --help` show tools, editions and options.
 
 For task-owned acceptance inputs, use `recant harness kernel.rc --vectors VECTORS.txt --budgets BUDGETS.txt --prove --json`. It checks static rules, both engines, contracts and budgets; the candidate cannot replace the supplied vectors with its own. Use `recant test --engine both` for I/O vectors: the acceptance harness does not support input/output streams. `recant run kernel.rc --store 5,7,0,0,0 --engine emu` runs one input; add `--backward` to reverse it.
 
@@ -231,6 +231,9 @@ Use qualified imports such as `import "std/bits.rc" as bits` and `cant bits::gra
 | [`std/dsp.rc`](examples/scoped/dsp.rc) | Integer Haar and CDF 5/3 wavelets, signed FIR accumulation and eight Paeth rotation angles |
 | [`std/hash.rc`](examples/scoped/hash.rc) | RFC 8439 ChaCha20 blocks, IEEE CRC-32 byte/block updates and PRESENT nibble substitution |
 | [`std/search.rc`](examples/scoped/search.rc) | Sortedness, count, first extrema, binary search and reversible four-word sorting |
+| [`std/matrix.rc`](examples/scoped/matrix.rc) | Square transpose, rectangular transpose/add/product accumulation, trace, row/column swaps and row shear |
+
+The [matrix showcase](ed2027/matrix_showcase.rc) combines a rectangular product, signed row shear and trace. Accumulators preserve inputs and subtract on inverse execution. Equal indices make row/column swaps no-ops; row shear requires distinct rows. Invalid indices stop with SAssert. Signed arithmetic wraps modulo 2^32 with exact inverse recovery.
 
 Run [Wave 9 showcase](ed2027/stdlib_v2_showcase.rc) for the three new libraries. Wavelet coefficients stay interleaved; CDF 5/3 uses whole-sample symmetric extension. Rotation steps 0 through 7 mean 0, 15, 30, 45, 60, 75, 90 and -45 degrees. Coordinates are integers with Q16.16 shear coefficients; keep products in signed 32-bit range for geometric accuracy. Every operation has zero erasure and exact inverse recovery.
 

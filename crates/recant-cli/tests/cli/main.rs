@@ -103,3 +103,6 @@ mod lift_native_qr;
 mod lift_support;
 
 mod multi_dim;
+
+mod fmt_cmd;
+mod stdlib_matrix;

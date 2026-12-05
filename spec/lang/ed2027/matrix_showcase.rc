@@ -1,0 +1,22 @@
+//! Reversible matrix products and a signed row shear with exact inverse recovery.
+edition "2027"
+
+import "std/matrix.rc" as matrix
+
+dst_row: u32
+src_row: u32
+scale: i32
+trace: i32
+a: [[i32; 3]; 2]
+b: [[i32; 2]; 3]
+out: [[i32; 2]; 2]
+
+/// Accumulate a rectangular product, shear its rows and accumulate its trace.
+#[budget(erased_bits <= 0)]
+fn main() {
+  cant matrix::matmul_acc(&a, &b, &mut out)
+  cant matrix::row_shear_add(&mut out, &dst_row, &src_row, &scale)
+  cant matrix::trace_acc(&out, &mut trace)
+}
+
+// run: [0, 1, 4294967294, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 4294967294, 3, 4294967292, 5, 4294967290, 7, 4294967288, 4294967287, 10, 11, 4294967284, 1, 2, 3, 4] -> [0, 1, 4294967294, 496, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 4294967294, 3, 4294967292, 5, 4294967290, 7, 4294967288, 4294967287, 10, 11, 4294967284, 331, 4294966918, 4294967160, 158] with fuel 65536 with budget 65536

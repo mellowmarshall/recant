@@ -46,6 +46,7 @@ dependencies = [
  "recant-emu",
  "recant-energy",
  "recant-engine",
+ "recant-fmt",
  "recant-lift",
  "recant-lift-kernels",
  "recant-meter",

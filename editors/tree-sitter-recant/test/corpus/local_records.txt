@@ -21,7 +21,8 @@ fn main() {
       (modern_local
         (secret_qualifier)
         (identifier)
-        (identifier)
+        (modern_type
+          (identifier))
         (block
           (update_statement
             (place
@@ -38,7 +39,8 @@ fn main() {
         (block
           (let_statement
             (identifier)
-            (identifier)))
+            (modern_type
+              (identifier))))
         (block
           (cant_statement
             (method_target

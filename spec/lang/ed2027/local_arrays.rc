@@ -1,0 +1,45 @@
+edition "2027"
+
+import "std/slice.rc" as slice
+
+struct Ring<const N: u32> { buf: [u32; N] }
+data: [u32; 4]
+out: u32
+
+impl<const N: u32> Ring<N> {
+  fn advance(&mut self) {
+    self.buf[0] += 3
+  }
+  fn inspect(&self, dst: &mut u32) {
+    local tmp: Self {
+      cant tmp.advance()
+      dst ^= tmp.buf[0]
+      recant tmp.advance()
+    } delocal tmp
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  local buf: [u32; 4] {
+    buf[0] += 7
+    cant slice::reverse_all(&mut buf)
+    out ^= buf[3]
+    recant slice::reverse_all(&mut buf)
+    buf[0] -= 7
+  } delocal buf
+  with {
+    let scratch: [u32; 4];
+    scratch[0] += 5
+  } do {
+    out ^= scratch[0]
+  }
+  local r: Ring<4> {
+    cant r.inspect(&mut out)
+  } delocal r
+  let clean: [u32; 4];
+  clean[0] <=> data[0]
+  clean[0] <=> data[0]
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 4096 with budget 4096

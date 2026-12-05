@@ -4,7 +4,7 @@ use crate::grammar::Rule::*;
 use crate::lexer::{Kind, Token};
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
-use crate::scoped::{self, Locals, Open};
+use crate::scoped::{Locals, Open};
 use crate::structs::StructLayout;
 use crate::type_alias::{Alias, AliasKind, read_type, token_node};
 use recant_ast::ast::Name;
@@ -30,32 +30,76 @@ pub(crate) fn expand_type(
     tokens: &mut Vec<Token>,
     aliases: &HashMap<String, Alias>,
 ) -> Result<(), Diagnostic> {
-    if !matches!(node.rule, LocalStatement | LetStatement) || !kids(node, Expression).is_empty() {
+    if !matches!(node.rule, LocalStatement | LetStatement) {
         return Ok(());
     }
     let span = Reader::new(tokens).span(node);
-    let at = node
+    let Some(at) = node
         .kids
         .iter()
-        .position(|k| k.rule == ModernScalarType)
-        .ok_or_else(|| {
-            Diagnostic::new(
+        .position(|k| matches!(k.rule, ModernScalarType | ModernArrayType | ScalarType))
+    else {
+        if kids(node, Expression).is_empty() {
+            return Err(Diagnostic::new(
                 Code::StructKind,
                 span,
-                "a zero local requires a record type; scalar locals require = expression",
-            )
-        })?;
+                "a zero local requires an array or record type",
+            ));
+        }
+        return Ok(());
+    };
     let alias = read_type(&node.kids[at], &Reader::new(tokens), &mut |name, span| {
         aliases.get(name).cloned().ok_or_else(|| {
             Diagnostic::new(Code::UnknownStruct, span, format!("unknown type `{name}`"))
         })
     })?;
-    let AliasKind::Named(name, is_enum) = alias.kind else {
+    if matches!(alias.kind, AliasKind::Scalar(_)) {
+        if kids(node, Expression).is_empty() {
+            return Err(Diagnostic::new(
+                Code::StructKind,
+                span,
+                "scalar locals require = expression",
+            ));
+        }
+        return Ok(());
+    }
+    if !kids(node, Expression).is_empty() {
         return Err(Diagnostic::new(
-            Code::StructKind,
-            span,
-            "a zero local requires a struct or enum type; scalar locals require = expression",
+            Code::TypeMismatch,
+            Reader::new(tokens).span(&node.kids[at]),
+            "array and record locals are zero-initialized; remove = expression",
         ));
+    }
+    if alias.secret && kids(node, SecretQualifier).is_empty() {
+        node.kids.push(token_node(
+            tokens,
+            SecretQualifier,
+            "secret".into(),
+            Kind::Terminal,
+            span,
+        ));
+    }
+    if let AliasKind::Array(element, length) = alias.kind {
+        let AliasKind::Scalar(rule) = *element else {
+            return Err(Diagnostic::new(
+                Code::StructKind,
+                span,
+                "local arrays of records are not supported; use a record with scalar array fields",
+            ));
+        };
+        node.kids[at] = Cst {
+            rule: ModernArrayType,
+            start: node.start,
+            end: node.end,
+            kids: vec![
+                crate::type_alias::scalar(tokens, rule, span),
+                length.insert(tokens, span),
+            ],
+        };
+        return Ok(());
+    }
+    let AliasKind::Named(name, is_enum) = alias.kind else {
+        unreachable!()
     };
     let name = if is_enum {
         crate::enums::type_key(&name)
@@ -69,15 +113,6 @@ pub(crate) fn expand_type(
         end: id.end,
         kids: vec![id],
     };
-    if alias.secret && kids(node, SecretQualifier).is_empty() {
-        node.kids.push(token_node(
-            tokens,
-            SecretQualifier,
-            "secret".into(),
-            Kind::Terminal,
-            span,
-        ));
-    }
     Ok(())
 }
 
@@ -105,21 +140,14 @@ impl Locals {
         span: Span,
         secret: bool,
     ) -> Result<(Name, Vec<Name>), Diagnostic> {
-        let Some(def) = self.structs.types.get(ty) else {
+        let Some(_) = self.structs.types.get(ty) else {
             return Err(Diagnostic::new(
                 Code::UnknownStruct,
                 span,
                 format!("unknown record type `{ty}`"),
             ));
         };
-        if def.has_arrays {
-            return Err(Diagnostic::new(
-                Code::StructKind,
-                span,
-                "local records cannot contain fixed-length array fields",
-            ));
-        }
-        let leaves = self.structs.leaf_scalars(ty);
+        let leaves = self.structs.leaf_paths(ty);
         let root = loop {
             let root = self.fresh_temp(stem, span);
             self.slots.pop();
@@ -141,6 +169,7 @@ impl Locals {
             self.slots.push(name.clone());
             slots.push(name);
         }
+        slots.extend(self.allocate_record_arrays(&root, ty));
         for rel in self.structs.secret_leaves(ty, secret) {
             let key = format!("{}.{rel}", root.text);
             self.secret.insert(key.clone());
@@ -152,6 +181,9 @@ impl Locals {
 
 impl Reader<'_> {
     pub(crate) fn record_binding(&self, n: &Cst) -> Result<Vec<Name>, Diagnostic> {
+        if !kids(n, ModernArrayType).is_empty() {
+            return self.array_binding(n);
+        }
         let name = self.name(kids(n, Identifier)[0])?;
         let ty = self.name(kids(kids(n, ModernNamedType)[0], Identifier)[0])?;
         let mut locals = self.locals.borrow_mut();
@@ -192,9 +224,10 @@ impl Reader<'_> {
             .delocal(&self.name(names[0])?, &self.name(names[1])?);
         let body = self.stmts(kids(n, Statements)[0]);
         self.locals.borrow_mut().close();
-        let mut out: Vec<_> = slots.iter().map(|s| scoped::zero(s, span)).collect();
+        let checks = self.local_zeroes(&slots, span);
+        let mut out = checks.clone();
         out.extend(body?);
-        out.extend(slots.iter().map(|s| scoped::zero(s, span)));
+        out.extend(checks);
         Ok(out)
     }
 }
@@ -207,12 +240,13 @@ pub(crate) fn specialize_fields(
     actual: &str,
     ty: &str,
 ) {
-    for rel in layout.leaf_scalars(ty) {
+    let scalars = layout.leaf_scalars(ty);
+    for rel in layout.leaf_paths(ty) {
         let mut path = rel.as_str();
         loop {
             let value = format!("{actual}.{path}");
             env.insert(format!("{}.{path}", param.name.text), value.clone());
-            if param.borrow.shared() && path == rel {
+            if param.borrow.shared() && path == rel && scalars.contains(&rel) {
                 borrowed.push(value);
             }
             let Some((parent, _)) = path.rsplit_once('.') else {

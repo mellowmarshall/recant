@@ -217,7 +217,8 @@ impl<'a> Table<'a> {
                     {
                         return Some(Key::Param(k, Some(rel.to_string())));
                     }
-                    (!slots.contains(name.as_str())).then(|| Key::Global(name.clone()))
+                    (!slots.contains(name.as_str()) && !name.starts_with("$local_"))
+                        .then(|| Key::Global(name.clone()))
                 };
                 let sum = &mut t.sums[i];
                 for k in e.reads.order.iter().filter_map(key) {

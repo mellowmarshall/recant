@@ -96,6 +96,33 @@ pub(crate) fn record_arrays(
     }
 }
 
+pub(crate) fn local_scope(
+    node: &Cst,
+    tokens: &[Token],
+    layout: &StructLayout,
+    arrays: &mut HashMap<String, u32>,
+) -> Result<(), Diagnostic> {
+    if node.rule == Statement {
+        if let Some(binding) = node.kids.first().filter(|n| n.rule == LetStatement) {
+            local_scope(binding, tokens, layout, arrays)?;
+        }
+    } else if matches!(node.rule, LocalStatement | LetStatement) {
+        let reader = Reader::new(tokens);
+        let name = reader.name(kids(node, Identifier)[0])?.text;
+        if let Some(ty) = kids(node, ModernArrayType).first() {
+            let mut scope = layout.clone();
+            scope.array_lengths.extend(arrays.clone());
+            arrays.insert(name, word(kids(ty, ConstWord)[0], tokens, &scope)?);
+        } else if let Some(ty) = kids(node, ModernNamedType).first() {
+            let ty = reader.name(kids(ty, Identifier)[0])?.text;
+            record_arrays(&ty, &name, layout, arrays);
+        } else {
+            arrays.remove(&name);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn arguments(
     call: &Cst,
     tokens: &[Token],

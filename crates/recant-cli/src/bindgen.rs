@@ -221,6 +221,10 @@ impl Kernel {
             if *base as usize != memory.len() {
                 return Err("noncontiguous data memory layout".into());
             }
+            if name.starts_with("$local_") && !array_map.contains_key(name.as_str()) {
+                memory.extend((0..*len).map(|_| Cell::Zero));
+                continue;
+            }
             let (path, mapped_len) = array_map
                 .get(name.as_str())
                 .copied()

@@ -26,6 +26,9 @@ pub(crate) fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {
 }
 
 pub(crate) fn proc_has_array_param(p: &Cst, toks: &[Token], structs: &StructLayout) -> bool {
+    if crate::local_arrays::present(p, toks, structs) {
+        return true;
+    }
     kids(p, Rule::ParameterList).into_iter().any(|pl| {
         kids(pl, Rule::Parameter).into_iter().any(|param| {
             param.kids.last().is_some_and(|decl| {
@@ -384,7 +387,7 @@ impl Reader<'_> {
             .collect::<Result<_, _>>()?;
         let proc_csts = kids(n, Rule::Procedure);
         let reserved = self.collect_param_names(&proc_csts)?;
-        let (vars, layout, struct_layout) =
+        let (vars, mut layout, struct_layout) =
             structs::build_decls(&decls, &reserved, initial, decl_errors);
         crate::const_word::validate_aliases(&struct_layout, decl_errors);
         self.contracts.borrow_mut().declared = vars.len();
@@ -402,6 +405,7 @@ impl Reader<'_> {
             .into_iter()
             .map(|p| self.read_proc(p, true, decl_errors))
             .collect::<Result<_, _>>()?;
+        self.locals.borrow_mut().append_local_arrays(&mut layout);
         Ok((vars, layout, procs, self.span(n)))
     }
 

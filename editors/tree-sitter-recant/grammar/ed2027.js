@@ -24,7 +24,7 @@ module.exports = {
   modern_tuple_variant: $ => seq('(', list($.modern_scalar_type), ')'),
   modern_let: $ => seq('let', optional($.secret_qualifier), choice(
     seq(field('type', $.scalar_type), field('name', $.identifier)),
-    seq(field('name', $.identifier), optional(seq(':', field('type', $.modern_scalar_type))))
+    seq(field('name', $.identifier), optional(seq(':', field('type', $.modern_type))))
   ), optional(seq('=', field('value', $._expression)))),
 
   typed_declaration: $ => seq(
@@ -128,7 +128,7 @@ module.exports = {
     optional($.secret_qualifier),
     choice(
       seq(field('type', $.scalar_type), field('name', $.identifier)),
-      seq(field('name', $.identifier), optional(seq(':', field('type', $.modern_scalar_type)))),
+      seq(field('name', $.identifier), optional(seq(':', field('type', $.modern_type)))),
     ),
     choice(
       seq('=', field('initial', $._expression), field('body', $.block),

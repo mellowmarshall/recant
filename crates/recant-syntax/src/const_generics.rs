@@ -361,8 +361,26 @@ impl Expansion {
             replace(id, &mut self.units[unit].tokens, concrete, None);
             return Ok(());
         }
+        let mut arrays = arrays.clone();
+        let m = &self.units[unit];
+        crate::const_generics_infer::local_scope(node, &m.tokens, &m.layout, &mut arrays)
+            .map_err(|d| (unit, d))?;
         for child in &mut node.kids {
-            self.calls(unit, child, arrays)?;
+            self.calls(unit, child, &arrays)?;
+            let m = &self.units[unit];
+            crate::const_generics_infer::local_scope(child, &m.tokens, &m.layout, &mut arrays)
+                .map_err(|d| (unit, d))?;
+            if node.rule == WithStatement && child.rule == Statements {
+                for statement in kids(child, Statement) {
+                    crate::const_generics_infer::local_scope(
+                        statement,
+                        &m.tokens,
+                        &m.layout,
+                        &mut arrays,
+                    )
+                    .map_err(|d| (unit, d))?;
+                }
+            }
         }
         Ok(())
     }

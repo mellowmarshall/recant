@@ -32,6 +32,7 @@ pub(crate) struct Open {
 /// The scopes of one reading.
 #[derive(Default)]
 pub(crate) struct Locals {
+    pub(crate) local_arrays: Vec<(Name, u32, ScalarType)>,
     /// Declared top-level arrays and their `(length, element_type)`.
     pub(crate) arrays: HashMap<String, (u32, ScalarType)>,
     /// Declared `const` words, `struct` definitions, `struct` variables, and

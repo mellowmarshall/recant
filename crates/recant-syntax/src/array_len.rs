@@ -10,7 +10,8 @@ impl Reader<'_> {
         let [place] = kids(n, Rule::Place)[..] else {
             return Ok(None);
         };
-        let path = self.place(place)?;
+        let mut path = self.place(place)?;
+        self.locals.borrow().record_path(&mut path);
         if !self.locals.borrow().arrays.contains_key(&path[0].text)
             && !self
                 .locals

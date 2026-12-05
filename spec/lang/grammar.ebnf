@@ -546,7 +546,7 @@ type alias = "type", identifier, assign, modern type ;
 modern scalar type = scalar type | modern named type ;
 modern tuple variant = left parenthesis, modern scalar type, { comma, modern scalar type }, right parenthesis ;
 modern let = "let", [ secret qualifier ],
-             ( scalar type, identifier | identifier, [ colon, modern scalar type ] ), [ assign, expression ] ;
+             ( scalar type, identifier | identifier, [ colon, modern type ] ), [ assign, expression ] ;
 
 modern type = [ secret qualifier ], ( modern array type | scalar type | modern named type ) ;
 modern array type = left bracket, modern scalar type, semicolon, const word, right bracket ;
@@ -597,7 +597,7 @@ modern loop = "from", expression, { loop clause }, modern block, [ "loop", moder
 modern with = "with", modern block, [ "do" ], modern block ;
 
 modern local = "local", [ secret qualifier ],
-               ( scalar type, identifier | identifier, [ colon, modern scalar type ] ),
+               ( scalar type, identifier | identifier, [ colon, modern type ] ),
                ( assign, expression, modern block, "delocal", identifier, assign, expression
                | modern block, "delocal", identifier ) ;
 

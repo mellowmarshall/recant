@@ -44,6 +44,7 @@ impl ScalarType {
     /// Decode a `scalar type` grammar leaf rule.
     pub(crate) fn from_rule(r: Rule) -> Option<Self> {
         match r {
+            Rule::Identifier => Some(ScalarType::Word),
             Rule::TypeBool => Some(ScalarType::Bool),
             Rule::TypeI8 => Some(ScalarType::I8),
             Rule::TypeU8 => Some(ScalarType::U8),

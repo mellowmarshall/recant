@@ -51,6 +51,33 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
             })
             .collect();
     }
+    if matches!(node.rule, ModernLocal | ModernLet) {
+        node.kids = node
+            .kids
+            .into_iter()
+            .flat_map(|child| {
+                if child.rule != ModernType {
+                    return vec![child];
+                }
+                child
+                    .kids
+                    .into_iter()
+                    .map(|form| {
+                        if form.rule == ModernNamedType {
+                            Cst {
+                                rule: ModernScalarType,
+                                start: form.start,
+                                end: form.end,
+                                kids: vec![form],
+                            }
+                        } else {
+                            form
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+    }
     let modern_if = matches!(node.rule, ModernIf | ModernConditional);
     node.rule = core_rule(node.rule);
     node.kids = node

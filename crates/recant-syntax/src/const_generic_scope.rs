@@ -37,6 +37,23 @@ impl Expansion {
                 scope.insert(self.name(unit, ids[0])?, format!("[{ty};{len}]"));
             }
             LocalStatement | LetStatement => {
+                if let Some(array) = kids(node, ModernArrayType).first() {
+                    let mut layout = self.units[unit].layout.clone();
+                    for (name, ty) in scope.iter() {
+                        if let Some((_, len)) = crate::record_arrays::parts(ty)
+                            && let Ok(len) = len.parse()
+                        {
+                            layout.array_lengths.insert(name.clone(), len);
+                        }
+                    }
+                    let len = crate::const_generics_infer::word(
+                        kids(array, ConstWord)[0],
+                        &self.units[unit].tokens,
+                        &layout,
+                    )
+                    .map_err(|d| (unit, d))?;
+                    scope.insert(self.name(unit, ids[0])?, format!("[u32;{len}]"));
+                }
                 if let Some(ty) = kids(node, ModernScalarType)
                     .first()
                     .and_then(|n| kids(n, ModernNamedType).first().copied())

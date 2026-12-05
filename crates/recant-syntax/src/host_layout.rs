@@ -255,6 +255,16 @@ fn read_with(
         .map(|(name, a)| (name, a.base, a.len * a.elem_ty.words()))
         .collect();
     out.arrays.sort_by_key(|a| a.1);
+    let parsed = match file {
+        Some(file) => crate::contracts::parse_file_with(file.path, src, file.read),
+        None => crate::contracts::parse(src),
+    }?;
+    for region in parsed.arrays {
+        if !out.arrays.iter().any(|(name, _, _)| name == &region.name) {
+            out.arrays.push((region.name, region.base, region.len));
+        }
+    }
+    out.arrays.sort_by_key(|a| a.1);
     Ok(out)
 }
 

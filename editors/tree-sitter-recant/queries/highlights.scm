@@ -258,8 +258,8 @@
 (impl_block type: (identifier) @type)
 (method_target (identifier) @function.method .)
 (impl_block (modern_procedure name: (identifier) @function.method))
-(modern_local type: (identifier) @type)
-(let_statement type: (identifier) @type)
+(modern_local type: (modern_type (identifier) @type))
+(let_statement type: (modern_type (identifier) @type))
 
 (type_const_arguments (const_word (identifier) @constant))
 (associated_target (identifier) @function.call)

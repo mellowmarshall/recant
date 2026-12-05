@@ -1,0 +1,43 @@
+edition "2027";
+
+type Byte = u8;
+const NEG = -1 as u64;
+const LOW = 0x1_0000_0005 as u32;
+const SMALL = 255 as i8;
+const bytes: [u8; 4] = [18, 52, 86, 120];
+signed: i32;
+wide: u64;
+secret flag: bool;
+out: u32;
+big: u64;
+secret mask: u32;
+
+fn main() {
+  out ^= ((signed << 1) as u32) ^ ((signed >>$ 31) as u32)
+  out ^= (signed as u32) as i32 as u32
+  out ^= wide as u32
+  out ^= (wide >> 32) as u32
+  out ^= LOW
+  out ^= SMALL as i32 as u32
+  out ^= (65535 as u16) as u32
+  out ^= (65535 as i16) as i32 as u32
+  out ^= (255 as Byte) as u32
+  for i in 0..4 {
+    out ^= (bytes[i] as u32) << (i * 8)
+  }
+  big ^= signed as i64 as u64
+  big ^= (SMALL as i64) as u64
+  big ^= (65535 as i16) as u64
+  big ^= (65535 as u16) as u64
+  big ^= (255 as Byte) as u64
+  big ^= NEG
+  mask ^= flag as u32
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 2018954007, 4294902015, 4294967295, 0, 0]
+
+// run: [4294967295, 2596069104, 305419896, 1, 0, 0, 0, 0, 0] -> [4294967295, 2596069104, 305419896, 1, 253869153, 65280, 0, 1, 0]
+
+// run: [2147483648, 5, 1, 1, 0, 0, 0, 0, 0] -> [2147483648, 5, 1, 1, 128529644, 2147418367, 0, 1, 0]
+
+// run: [2147483647, 4294967295, 4294967295, 0, 0, 0, 0, 0, 0] -> [2147483647, 4294967295, 4294967295, 0, 4166437654, 2147548928, 4294967295, 0, 0]

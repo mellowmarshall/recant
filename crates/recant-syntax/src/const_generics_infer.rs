@@ -8,16 +8,17 @@ use std::collections::HashMap;
 
 pub(crate) fn word(node: &Cst, tokens: &[Token], layout: &StructLayout) -> Result<u32, Diagnostic> {
     let mut errors = Vec::new();
-    crate::structs::resolve_const(&Reader::new(tokens).const_word(node)?, layout, &mut errors)
-        .ok_or_else(|| {
-            errors.into_iter().next().unwrap_or_else(|| {
-                Diagnostic::new(
-                    Code::InvalidConst,
-                    Reader::new(tokens).span(node),
-                    "invalid const word",
-                )
-            })
+    let reader = Reader::new(tokens);
+    reader.locals.borrow_mut().structs = layout.clone();
+    crate::structs::resolve_const(&reader.const_word(node)?, layout, &mut errors).ok_or_else(|| {
+        errors.into_iter().next().unwrap_or_else(|| {
+            Diagnostic::new(
+                Code::InvalidConst,
+                Reader::new(tokens).span(node),
+                "invalid const word",
+            )
         })
+    })
 }
 
 fn record_array_len(ty: &str, layout: &StructLayout) -> Option<u32> {

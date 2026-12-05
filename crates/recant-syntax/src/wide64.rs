@@ -34,6 +34,13 @@ pub(crate) fn bin(op: BinOp, a: Expr, b: Expr, span: Span) -> Expr {
     {
         return lit(0, span);
     }
+    if let ExprKind::Lit(amount) = b.kind {
+        match op {
+            BinOp::Shl => return shift(a, ShiftOp::Left, amount, span),
+            BinOp::Shr => return shift(a, ShiftOp::Right, amount, span),
+            _ => {}
+        }
+    }
     Expr {
         kind: ExprKind::Bin(op, Box::new(a), Box::new(b)),
         span,

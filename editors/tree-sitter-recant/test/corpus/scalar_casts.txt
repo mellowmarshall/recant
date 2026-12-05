@@ -1,0 +1,63 @@
+==================
+Scalar casts bind between unary and product and chain left
+==================
+edition "2027"
+type Byte = u8
+const C = -1 as u64
+x: [u8; 4 as u32]
+fn main() {
+  out ^= ~a as u32 * b as u32
+  out ^= a as Byte as u32 << 8
+}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (type_alias
+    (identifier)
+    (modern_type
+      (scalar_type)))
+  (const_declaration
+    (identifier)
+    (cast_expression
+      (unary_expression
+        (number))
+      (scalar_type)))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (const_cast_expression
+          (const_word
+            (number))
+          (scalar_type)))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (update_statement
+        (place
+          (identifier))
+        (binary_expression
+          (cast_expression
+            (unary_expression
+              (place
+                (identifier)))
+            (scalar_type))
+          (cast_expression
+            (place
+              (identifier))
+            (scalar_type))))
+      (update_statement
+        (place
+          (identifier))
+        (shift_expression
+          (cast_expression
+            (cast_expression
+              (place
+                (identifier))
+              (identifier))
+            (scalar_type))
+          (number))))))

@@ -18,6 +18,9 @@ pub(crate) fn keywords(modern: bool) -> impl Iterator<Item = &'static str> {
 
 pub(crate) fn keyword_detail(word: &str) -> &'static str {
     match word {
+        "as" => {
+            "Converts a scalar value explicitly in edition 2027. Preserves secret data and the source value. Also names an import alias."
+        }
         "bool" => "Boolean scalar type with values 0 and 1.",
         "u8" | "u16" | "u32" | "u64" => "Unsigned integer scalar type.",
         "i8" | "i16" | "i32" | "i64" => "Signed integer scalar type.",

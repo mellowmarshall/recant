@@ -32,6 +32,8 @@ pub enum Rule {
     ConstSum,
     /// `const product`
     ConstProduct,
+    /// `const cast`
+    ConstCast,
     /// `const unary`
     ConstUnary,
     /// `const atom`
@@ -306,6 +308,10 @@ pub enum Rule {
     Minus,
     /// `product`
     Product,
+    /// `cast`
+    Cast,
+    /// `cast type`
+    CastType,
     /// `product operator`
     ProductOperator,
     /// `times`
@@ -514,7 +520,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 251] = [
+    pub const ALL: [Rule; 254] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -527,6 +533,7 @@ impl Rule {
         Rule::ConstAnd,
         Rule::ConstSum,
         Rule::ConstProduct,
+        Rule::ConstCast,
         Rule::ConstUnary,
         Rule::ConstAtom,
         Rule::EnumDefinition,
@@ -664,6 +671,8 @@ impl Rule {
         Rule::Plus,
         Rule::Minus,
         Rule::Product,
+        Rule::Cast,
+        Rule::CastType,
         Rule::ProductOperator,
         Rule::Times,
         Rule::Divide,
@@ -783,6 +792,7 @@ impl Rule {
             Rule::ConstAnd => "const and",
             Rule::ConstSum => "const sum",
             Rule::ConstProduct => "const product",
+            Rule::ConstCast => "const cast",
             Rule::ConstUnary => "const unary",
             Rule::ConstAtom => "const atom",
             Rule::EnumDefinition => "enum definition",
@@ -920,6 +930,8 @@ impl Rule {
             Rule::Plus => "plus",
             Rule::Minus => "minus",
             Rule::Product => "product",
+            Rule::Cast => "cast",
+            Rule::CastType => "cast type",
             Rule::ProductOperator => "product operator",
             Rule::Times => "times",
             Rule::Divide => "divide",
@@ -1040,6 +1052,7 @@ impl Rule {
             Rule::ConstAnd => &BODY_CONST_AND,
             Rule::ConstSum => &BODY_CONST_SUM,
             Rule::ConstProduct => &BODY_CONST_PRODUCT,
+            Rule::ConstCast => &BODY_CONST_CAST,
             Rule::ConstUnary => &BODY_CONST_UNARY,
             Rule::ConstAtom => &BODY_CONST_ATOM,
             Rule::EnumDefinition => &BODY_ENUM_DEFINITION,
@@ -1177,6 +1190,8 @@ impl Rule {
             Rule::Plus => &BODY_PLUS,
             Rule::Minus => &BODY_MINUS,
             Rule::Product => &BODY_PRODUCT,
+            Rule::Cast => &BODY_CAST,
+            Rule::CastType => &BODY_CAST_TYPE,
             Rule::ProductOperator => &BODY_PRODUCT_OPERATOR,
             Rule::Times => &BODY_TIMES,
             Rule::Divide => &BODY_DIVIDE,
@@ -1370,7 +1385,8 @@ static BODY_CONST_WORD: Node = Node::Seq(&[Node::Ref(Rule::ConstXor), Node::Rep(
 static BODY_CONST_XOR: Node = Node::Seq(&[Node::Ref(Rule::ConstAnd), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Xor), Node::Ref(Rule::ConstAnd)]))]);
 static BODY_CONST_AND: Node = Node::Seq(&[Node::Ref(Rule::ConstSum), Node::Rep(&Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::ConstSum)]))]);
 static BODY_CONST_SUM: Node = Node::Seq(&[Node::Ref(Rule::ConstProduct), Node::Rep(&Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Plus), Node::Ref(Rule::Minus)]), Node::Ref(Rule::ConstProduct)]))]);
-static BODY_CONST_PRODUCT: Node = Node::Seq(&[Node::Ref(Rule::ConstUnary), Node::Rep(&Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Times), Node::Ref(Rule::Divide), Node::Ref(Rule::Remainder)]), Node::Ref(Rule::ConstUnary)]))]);
+static BODY_CONST_PRODUCT: Node = Node::Seq(&[Node::Ref(Rule::ConstCast), Node::Rep(&Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Times), Node::Ref(Rule::Divide), Node::Ref(Rule::Remainder)]), Node::Ref(Rule::ConstCast)]))]);
+static BODY_CONST_CAST: Node = Node::Seq(&[Node::Ref(Rule::ConstUnary), Node::Rep(&Node::Seq(&[Node::Term("as"), Node::Ref(Rule::CastType)]))]);
 static BODY_CONST_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Minus), Node::Ref(Rule::Complement)]), Node::Ref(Rule::ConstUnary)]), Node::Ref(Rule::ConstAtom)]);
 static BODY_CONST_ATOM: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::ByteLength), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::QualifiedName), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
 static BODY_ENUM_DEFINITION: Node = Node::Seq(&[Node::Term("enum"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::EnumVariant), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::EnumVariant)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
@@ -1507,7 +1523,9 @@ static BODY_SUM: Node = Node::Seq(&[Node::Ref(Rule::Product), Node::Rep(&Node::S
 static BODY_SUM_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Plus), Node::Ref(Rule::Minus)]);
 static BODY_PLUS: Node = Node::Term("+");
 static BODY_MINUS: Node = Node::Term("-");
-static BODY_PRODUCT: Node = Node::Seq(&[Node::Ref(Rule::Unary), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ProductOperator), Node::Ref(Rule::Unary)]))]);
+static BODY_PRODUCT: Node = Node::Seq(&[Node::Ref(Rule::Cast), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ProductOperator), Node::Ref(Rule::Cast)]))]);
+static BODY_CAST: Node = Node::Seq(&[Node::Ref(Rule::Unary), Node::Rep(&Node::Seq(&[Node::Term("as"), Node::Ref(Rule::CastType)]))]);
+static BODY_CAST_TYPE: Node = Node::Ref(Rule::ModernScalarType);
 static BODY_PRODUCT_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Times), Node::Ref(Rule::Divide), Node::Ref(Rule::Remainder), Node::Ref(Rule::SignedDivide), Node::Ref(Rule::SignedRemainder)]);
 static BODY_TIMES: Node = Node::Term("*");
 static BODY_DIVIDE: Node = Node::Term("/");

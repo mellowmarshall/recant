@@ -95,12 +95,14 @@ module.exports = grammar({
       $._qualified_identifier,
       $.const_binary_expression,
       $.const_unary_expression,
+      $.const_cast_expression,
       $.parenthesized_expression,
     ),
     const_binary_expression: $ => choice(
       ...[['|', 1], ['^', 2], ['&', 3], ['+', 4], ['-', 4], ['*', 5], ['/', 5], ['%', 5]].map(([op, rank]) =>
         prec.left(rank, seq(field('left', $.const_word), field('operator', op), field('right', $.const_word))))),
-    const_unary_expression: $ => prec(6, seq(field('operator', choice('-', '~')), $.const_word)),
+    const_cast_expression: $ => prec.left(6, seq(field('value', $.const_word), 'as', field('type', choice($.scalar_type, $._qualified_identifier)))),
+    const_unary_expression: $ => prec(7, seq(field('operator', choice('-', '~')), $.const_word)),
 
     struct_definition: $ => seq(
       'struct',

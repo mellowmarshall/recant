@@ -278,9 +278,10 @@ impl<S: Stream> Engine<'_, S> {
             return None;
         }
         let mut inner = Vec::new();
-        self.depth += 1;
+        let cost = usize::from(!matches!(r, Rule::Cast | Rule::ConstCast));
+        self.depth += cost;
         let end = self.node(r.body(), i, &mut inner);
-        self.depth -= 1;
+        self.depth -= cost;
         let end = end?;
         if self.tree {
             kids.push(Cst {

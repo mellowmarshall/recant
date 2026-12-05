@@ -200,6 +200,7 @@ impl Reader<'_> {
                     return Ok(out);
                 }
                 let (x, tx) = self.write_place(x)?;
+                self.check_unsigned_literal(e_cst, tx)?;
                 if let Some(ty) = tx.filter(|ty| ty.is_wide()) {
                     return self.wide_update(op, &x, ty, e_cst, span);
                 }

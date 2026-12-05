@@ -46,13 +46,13 @@ pub fn levels() -> Vec<Level> {
     loop {
         match r.body() {
             Node::Seq([Node::Ref(next), tail @ (Node::Opt(_) | Node::Rep(_))]) => {
-                let (Node::Opt(Node::Seq([Node::Ref(op), _]))
-                | Node::Rep(Node::Seq([Node::Ref(op), _]))) = tail
-                else {
+                let (Node::Opt(Node::Seq([op, _])) | Node::Rep(Node::Seq([op, _]))) = tail else {
                     return out;
                 };
+                let mut operators = Vec::new();
+                terms(op, &mut operators);
                 out.push(Level {
-                    ops: ops(*op),
+                    ops: operators,
                     chains: matches!(tail, Node::Rep(_)),
                     prefix: false,
                 });

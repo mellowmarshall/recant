@@ -379,7 +379,11 @@ procedure release(secret struct State s, u32 out)
 
 Expressions are core `Exp` and are read-only (R-EXP). There are exactly the core operators, and the derived forms `~`, unary `-`, `!=`, `>`, `<=`, `>=`, `&&`, `||`, `<$`, `<=$`, `>$`, `>=$` and `>>$`, which the reader writes as core operators in statements and contract clauses alike (`crates/recant-syntax/src/derived_ops.rs`, `crates/recant-syntax/src/signed.rs`), so the check, the printer, the lowerings, PISA-T and the contract prover see core operators only, and a derived form costs what its core operators cost. `old(x)` and raw memory reads `m[e]` are expressions of [contracts](#contracts) only. Scalar-array reads use dedicated xor/exchange statements; record-array field expressions are also supported (see [Edition 2027](#edition-2027)). A word is true when it is not zero; `!`, every comparison, `&&` and `||` give 1 or 0.
 
-**Precedence**, loosest first: `||` · `&&` · `==` `!=` `<` `<=` `>` `>=` `<$` `<=$` `>$` `>=$` · `|` · `^` · `&` · `<<` `>>` `>>$` · `+` `-` · `*` `/` `%` `/$` `%$` · `!` `~` `-`
+**Precedence**, loosest first: `||` · `&&` · `==` `!=` `<` `<=` `>` `>=` `<$` `<=$` `>$` `>=$` · `|` · `^` · `&` · `<<` `>>` `>>$` · `+` `-` · `*` `/` `%` `/$` `%$` · `as` · `!` `~` `-`
+
+Edition `"2027"` supports explicit scalar conversions: `expr as T`. The target is `bool`, an integer scalar type, or a scalar type alias. Casts chain to the left and bind between unary operators and multiplication. They preserve the source and erase no bits of stored state. They preserve secret taint; only `declassify` releases a secret. Contracts currently reject casts.
+
+Conversion to `bool` tests the whole value for nonzero and produces 0 or 1. Conversion from `bool` first normalizes it to 0 or 1. Narrow unsigned targets mask the low bits; narrow signed targets sign-extend the low bits into their 32-bit store word. Widening an integer normalizes its declared width, then sign-extends signed sources or zero-extends unsigned sources. A 64-bit to 32-bit cast keeps the low word. Same-width signed and unsigned casts preserve the bit pattern. Thus `-1 as u64` is `0xFFFF_FFFF_FFFF_FFFF`, `255 as i8` is -1, and `(w >> 32) as u32` extracts the high word of a `u64`. Constant expressions use the same conversion rules. See [scalar_casts.rc](ed2027/scalar_casts.rc) for executable examples.
 
 (This line is checked against the expression levels of `grammar.ebnf` by `tests/readme.rs`.)
 

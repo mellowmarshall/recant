@@ -111,6 +111,9 @@ impl Reader<'_> {
         if let Some(value) = atoms(n) {
             return Ok(value);
         }
+        if n.rule == Rule::Cast && !kids(n, Rule::CastType).is_empty() {
+            return self.read_cast(n, atoms);
+        }
         if let Some(value) = self.atom(n, span)? {
             return Ok(value);
         }

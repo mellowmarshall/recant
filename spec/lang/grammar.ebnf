@@ -81,7 +81,8 @@ const word = const xor, { or, const xor } ;
 const xor = const and, { xor, const and } ;
 const and = const sum, { and, const sum } ;
 const sum = const product, { ( plus | minus ), const product } ;
-const product = const unary, { ( times | divide | remainder ), const unary } ;
+const product = const cast, { ( times | divide | remainder ), const cast } ;
+const cast = const unary, { "as", cast type } ;
 const unary = ( minus | complement ), const unary | const atom ;
 const atom = number | character literal | byte length | associated target | qualified name
            | left parenthesis, expression, right parenthesis ;
@@ -456,7 +457,9 @@ sum operator = plus | minus ;
 plus = "+" ;
 minus = "-" ;
 
-product = unary, { product operator, unary } ;
+product = cast, { product operator, cast } ;
+cast = unary, { "as", cast type } ;
+cast type = modern scalar type ;
 
 product operator = times | divide | remainder | signed divide | signed remainder ;
 

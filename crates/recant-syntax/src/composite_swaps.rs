@@ -314,6 +314,7 @@ impl Reader<'_> {
                         span,
                     };
                     out.push(RawStmt::If {
+                        for_bounds: false,
                         c: cond.clone(),
                         t: body,
                         f: vec![crate::wide_stmt::core(StmtKind::Skip, span)],

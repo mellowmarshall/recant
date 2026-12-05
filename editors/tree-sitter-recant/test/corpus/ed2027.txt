@@ -70,9 +70,8 @@ fn main() {
         (block
           (range_for_statement
             (identifier)
-            (const_word
-              (number))
-            (const_word
+            (number)
+            (place
               (identifier))
             (block
               (cant_statement

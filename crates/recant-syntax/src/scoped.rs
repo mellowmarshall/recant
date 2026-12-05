@@ -451,6 +451,7 @@ fn equals(x: &Name, v: u32, span: Span) -> Expr {
 pub(crate) fn assert(e: Expr, span: Span) -> RawStmt {
     let skip = || vec![RawStmt::Core(stmt(StmtKind::Skip, span))];
     RawStmt::If {
+        for_bounds: false,
         c: expr(ExprKind::Lit(1), span),
         t: skip(),
         f: skip(),

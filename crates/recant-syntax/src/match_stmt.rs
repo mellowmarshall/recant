@@ -290,6 +290,7 @@ fn skip(span: Span) -> RawStmt {
 
 fn branch(c: Expr, t: Vec<RawStmt>, f: Vec<RawStmt>, span: Span) -> RawStmt {
     RawStmt::If {
+        for_bounds: false,
         c,
         t,
         f,

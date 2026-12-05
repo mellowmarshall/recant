@@ -493,6 +493,20 @@ impl Index<'_> {
         symbol.signature.end = self.tokens[header_end - 1].span.end;
         symbol.struct_type = crate::record_array_symbols::record_type(self.tokens, node);
         symbol.initializer = child(node, Rule::Expression).cloned();
+        if node.rule == Rule::ForStatement && symbol.initializer.is_some() {
+            symbol.scalar = None;
+            symbol.initializer = Some(Cst {
+                rule: Rule::ModernForRange,
+                start: name.end,
+                end: node.end,
+                kids: node
+                    .kids
+                    .iter()
+                    .filter(|n| n.rule == Rule::Expression)
+                    .cloned()
+                    .collect(),
+            });
+        }
         symbol.scope = Some(scope);
         self.symbols.push(symbol);
     }

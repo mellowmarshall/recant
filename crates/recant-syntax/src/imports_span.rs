@@ -71,6 +71,7 @@ fn reanchor_stmts(body: &mut [RawStmt], span: Span) {
                 d,
                 fi_span,
                 span: sp,
+                ..
             } => {
                 *sp = span;
                 *fi_span = span;

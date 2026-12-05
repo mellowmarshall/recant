@@ -41,6 +41,9 @@ impl Layout<'_> {
                     self.line(node.start, depth);
                 }
                 for child in &node.kids {
+                    if node.rule == Rule::ForStatement && child.rule == Rule::Dot {
+                        self.at[child.start + 2].tight_left = true;
+                    }
                     if node.rule == Rule::Procedure && child.rule == Rule::Attribute {
                         self.line(child.start, depth);
                         self.line(child.end, depth);

@@ -434,6 +434,8 @@ pub enum Rule {
     ModernLocal,
     /// `modern for`
     ModernFor,
+    /// `modern for range`
+    ModernForRange,
     /// `exclusive range`
     ExclusiveRange,
     /// `inclusive range`
@@ -492,7 +494,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 240] = [
+    pub const ALL: [Rule; 241] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -706,6 +708,7 @@ impl Rule {
         Rule::ModernWith,
         Rule::ModernLocal,
         Rule::ModernFor,
+        Rule::ModernForRange,
         Rule::ExclusiveRange,
         Rule::InclusiveRange,
         Rule::Layout,
@@ -951,6 +954,7 @@ impl Rule {
             Rule::ModernWith => "modern with",
             Rule::ModernLocal => "modern local",
             Rule::ModernFor => "modern for",
+            Rule::ModernForRange => "modern for range",
             Rule::ExclusiveRange => "exclusive range",
             Rule::InclusiveRange => "inclusive range",
             Rule::Layout => "layout",
@@ -1197,6 +1201,7 @@ impl Rule {
             Rule::ModernWith => &BODY_MODERN_WITH,
             Rule::ModernLocal => &BODY_MODERN_LOCAL,
             Rule::ModernFor => &BODY_MODERN_FOR,
+            Rule::ModernForRange => &BODY_MODERN_FOR_RANGE,
             Rule::ExclusiveRange => &BODY_EXCLUSIVE_RANGE,
             Rule::InclusiveRange => &BODY_INCLUSIVE_RANGE,
             Rule::Layout => &BODY_LAYOUT,
@@ -1515,7 +1520,8 @@ static BODY_MODERN_MATCH_ARM: Node = Node::Seq(&[Node::Ref(Rule::MatchPattern), 
 static BODY_MODERN_LOOP: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Rep(&Node::Ref(Rule::LoopClause)), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Seq(&[Node::Term("loop"), Node::Ref(Rule::ModernBlock)])), Node::Term("until"), Node::Ref(Rule::Expression)]);
 static BODY_MODERN_WITH: Node = Node::Seq(&[Node::Term("with"), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Term("do")), Node::Ref(Rule::ModernBlock)]);
 static BODY_MODERN_LOCAL: Node = Node::Seq(&[Node::Term("local"), Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ScalarType), Node::Ref(Rule::Identifier)]), Node::Seq(&[Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernScalarType)]))])]), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Assign), Node::Ref(Rule::Expression), Node::Ref(Rule::ModernBlock), Node::Term("delocal"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]), Node::Seq(&[Node::Ref(Rule::ModernBlock), Node::Term("delocal"), Node::Ref(Rule::Identifier)])])]);
-static BODY_MODERN_FOR: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::ConstWord), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::ConstWord), Node::Ref(Rule::ModernBlock)]);
+static BODY_MODERN_FOR: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::ModernForRange), Node::Ref(Rule::ModernBlock)]);
+static BODY_MODERN_FOR_RANGE: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis), Node::Ref(Rule::Dot), Node::Term("rev"), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::RightParenthesis)]), Node::Seq(&[Node::Ref(Rule::Expression), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::Expression)])]);
 static BODY_EXCLUSIVE_RANGE: Node = Node::Term("..");
 static BODY_INCLUSIVE_RANGE: Node = Node::Term("..=");
 static BODY_LAYOUT: Node = Node::Rep(&Node::Alt(&[Node::Ref(Rule::WhiteSpace), Node::Ref(Rule::Comment)]));
@@ -1545,7 +1551,7 @@ static BODY_CONST_PARAMETER: Node = Node::Seq(&[Node::Term("const"), Node::Ref(R
 static BODY_CONST_ARGUMENTS: Node = Node::Seq(&[Node::Ref(Rule::NamespaceSeparator), Node::Ref(Rule::Less), Node::Ref(Rule::ConstWord), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstWord)])), Node::Ref(Rule::Greater)]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 111] = [
+pub static TERMINALS: [&str; 112] = [
     "declassify",
     "out_commit",
     "decreases",
@@ -1601,6 +1607,7 @@ pub static TERMINALS: [&str; 111] = [
     "let",
     "mut",
     "old",
+    "rev",
     "rof",
     "u16",
     "u32",
@@ -1919,6 +1926,9 @@ pub const KW_RECANT: &str = "recant";
 
 /// The terminal `requires`.
 pub const KW_REQUIRES: &str = "requires";
+
+/// The terminal `rev`.
+pub const KW_REV: &str = "rev";
 
 /// The terminal `rof`.
 pub const KW_ROF: &str = "rof";

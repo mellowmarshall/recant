@@ -1,14 +1,127 @@
 import json
+import importlib.util
+import io
 import os
+import re
 import stat
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 PAR_TEST = Path(__file__).resolve().parent / "par-test.py"
+sys.path.insert(0, str(PAR_TEST.parent))
+spec = importlib.util.spec_from_file_location("par_test", PAR_TEST)
+par_test = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(par_test)
+
+
+class ParShardTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.temp.name)
+        cls.entries = []
+        for target, names in (
+            ("multi", ["zeta", "alpha", "beta", "tier2_a", "tier2_b", "tier2_c", "solver"]),
+            ("single", ["tier2_single"]),
+            ("empty", []),
+        ):
+            source = cls.root / f"{target}.rs"
+            source.write_text("\n".join(
+                '#[test]\n' + ('#[ignore]\n' if name.startswith("tier2_") or name == "solver" else '')
+                + f'fn {name}() {{ assert_eq!(std::env::current_dir().unwrap(), '
+                'std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())); }'
+                for name in names
+            ))
+            exe = cls.root / target
+            subprocess.run(["rustc", "--test", str(source), "-o", str(exe)], check=True, capture_output=True)
+            for suffix in (range(4) if target == "single" else range(1)):
+                label = f"pkg::{target}{suffix}"
+                cls.entries.append(dict(label=label, pkg="pkg", target=target + str(suffix),
+                                        kind=["test"], exe=str(exe), cwd=str(cls.root)))
+        cls.manifest = cls.root / "manifest.json"
+        cls.manifest.write_text(json.dumps(list(reversed(cls.entries))))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.temp.cleanup()
+
+    def test_partition_preserves_real_libtest_filters_and_single_binary_balance(self) -> None:
+        for args, multi, single in (
+            ([], ["alpha", "beta", "solver", "tier2_a", "tier2_b", "tier2_c", "zeta"], ["tier2_single"]),
+            (["--ignored", "tier2_"], ["tier2_a", "tier2_b", "tier2_c"], ["tier2_single"]),
+            (["--ignored", "--exact", "tier2_a", "tier2_c", "solver", "--skip", "solver"], ["tier2_a", "tier2_c"], []),
+            (["--ignored", "--skip", "tier2_b", "--skip", "solver"], ["tier2_a", "tier2_c"], ["tier2_single"]),
+        ):
+            for count in (1, 2, 3, 8):
+                with self.subTest(args=args, count=count):
+                    full = par_test.shard_tests(self.entries, args, (0, 1))
+                    self.assertEqual(full["pkg::multi0"], multi)
+                    self.assertEqual(full["pkg::single0"], single)
+                    self.assertEqual(full["pkg::empty0"], [])
+                    all_shards = [par_test.shard_tests(list(reversed(self.entries)), args, (k, count))
+                                  for k in range(count)]
+                    for label, expected in full.items():
+                        joined = [name for shard in all_shards for name in shard[label]]
+                        self.assertEqual(sorted(joined), expected)
+                        self.assertEqual(len(joined), len(set(joined)))
+                    singles = sorted(label for label, names in full.items() if len(names) == 1)
+                    for index, label in enumerate(singles):
+                        self.assertEqual(all_shards[index % count][label], full[label])
+                    for k, selected in enumerate(all_shards):
+                        executed = []
+                        original = par_test.run_binary
+
+                        def record(runner, label, exe, cwd, command):
+                            executed.extend((label, name) for name in command[command.index("--test-threads") + 2:])
+                            return original(runner, label, exe, cwd, command)
+
+                        with mock.patch.object(par_test, "run_binary", side_effect=record), \
+                                mock.patch.object(par_test, "run_doctests", return_value=("doc", 0, 0, "", "", False)), \
+                                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                            rc = par_test.main([str(PAR_TEST), "--manifest", str(self.manifest),
+                                                "--workers", "2", "--shard", f"{k}/{count}", "--", *args])
+                        self.assertEqual(rc, 0)
+                        self.assertEqual(sorted(executed), sorted((label, name) for label, names in selected.items() for name in names))
+
+    def test_run_one_exact_ignored_skip_and_empty_selection(self) -> None:
+        for target, names in (("multi0", ["tier2_a", "tier2_c"]), ("single0", ["tier2_single"])):
+            executed = []
+            for k in range(2):
+                proc = subprocess.run([
+                    sys.executable, "-B", str(PAR_TEST), "--run-one", "--manifest", str(self.manifest),
+                    "--shard", f"{k}/2", "-p", "pkg", "--test", target, "--",
+                    "--ignored", "--exact", *names, "solver", "--skip", "solver",
+                ], text=True, capture_output=True, check=True)
+                executed.extend(re.findall(r"^test (\S+) \.\.\. ok$", proc.stdout, re.MULTILINE))
+            self.assertEqual(sorted(executed), names)
+
+    def test_invalid_shards_and_empty_chunk_never_run_all_tests(self) -> None:
+        for value in ("-1/2", "2/2", "0/0", "1", "0/2/3", "x/2"):
+            with self.assertRaises(ValueError):
+                par_test.parse_shard(value)
+        self.assertEqual(par_test.shard_commands([], [], 2), [])
+        names = [f"test_{i}_" + "x" * 10000 for i in range(100)]
+        chunks = par_test.shard_commands(names, ["--ignored"], 3)
+        self.assertGreater(len(chunks), 1)
+        self.assertEqual([name for chunk in chunks for name in chunk[4:]], names)
+
+    def test_docs_and_scoped_invariants_use_opposite_shards(self) -> None:
+        for k in range(2):
+            result = ("extra", 0, 0, "", "", False)
+            with mock.patch.object(par_test, "run_doctests", return_value=result) as docs, \
+                    mock.patch.object(par_test, "run_cli_invariants", return_value=result) as invariants, \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                rc = par_test.main([str(PAR_TEST), "--manifest", str(self.manifest),
+                                    "--packages", "absent", "--shard", f"{k}/2"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(docs.call_count, int(k == 0))
+            self.assertEqual(invariants.call_count, int(k == 1))
 
 
 class ParTestFailFastTests(unittest.TestCase):

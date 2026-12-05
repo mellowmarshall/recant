@@ -6,13 +6,22 @@ test binary. `ci()` selects the required suites and workspace package closure
 (`packages`) from the committed diff via [ci_select.py](ci_select.py)
 (`playbook.json` `ci.select`), prints `ci-select: <JSON>` once, builds the
 selected test binaries first when any test tier is selected so a tier's time
-is its tests, and runs each selected suite in parallel through
-`runlog --ci-suite <name>` alongside `playbook check --ship` (`ci.always`,
-started concurrently with the test tiers) with fail-fast cancellation across
-sibling suites on the first failure or timeout. Tier 1 runs at normal CPU
-priority with full host threads while Tier 2, Tier 3 (`nice -n 19`), and
-`playbook` (`nice -n 10`) yield CPU so heavy/solver tracks do not starve
-Tier 1's 300 s hang guard. When `ci_select.py` returns
+is its tests. It then runs `playbook check --ship` alone and fails fast.
+Selected tiers run in order: Tier 1, then Tier 2, then Tier 3. Each tier runs
+two parallel shards at normal priority: `tier1-0`/`tier1-1`,
+`tier2-0`/`tier2-1`, or `tier3-0`/`tier3-1`. Both shards must pass before the
+next tier starts. A failed shard stops its sibling. Each shard owns half the
+CPU budget; no tiers overlap. Each binary's matching tests are sorted and
+split by index modulo two. Single-test binaries alternate between shards;
+empty selections run nothing. Doc tests run in shard 0; scoped CLI invariants
+run in shard 1.
+
+For worktrees under `/home/`, CI creates a fresh target directory under
+`$SHIP_QUEUE_DATA_ROOT/recant/ci-targets/` (default `/data/Dev`) and removes it
+on exit. Other worktrees use their own `target/`. CI overrides inherited
+`CARGO_TARGET_DIR` in both cases so no jobs share Cargo output.
+
+When `ci_select.py` returns
 a scoped package list that omits `recant-cli`, Stage 1 still pre-builds
 `recant-cli --test cli` and Tier 1 runs the workspace-wide invariants
 (`tiers::`, `budgets::`, `cert_trust::`, `fleet_reads::`, `ship_select::`)
@@ -23,9 +32,9 @@ check; recant treats the compile as setup, not as a tier (#171).
 | Tier | What | Command (in `ci()`) | Bound |
 |------|------|---------------------|-------|
 | build | compile every selected `--lib --test '*' --bin workloads` binary and write its manifest (setup, not a tier; skipped when no test tier is selected) | `python3 scripts/ship/par-test.py --write-manifest <file>` (with `--packages` when scoped, overlapped with `scripts/smt/setup.sh` when Tier 3 is selected) | not timed against §15 |
-| 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `runlog --ci-suite tier1 -- runlog --name tier1 -- timeout 300 python3 scripts/ship/par-test.py --manifest <file>` | its work limits (below); under 60 s is §15's, for information |
-| 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | `runlog --ci-suite tier2 -- runlog --name tier2 -- timeout 900 python3 scripts/ship/par-test.py --manifest <file> -- --ignored tier2_` | its work limits (below); under 3 minutes is §15's, for information |
-| 3 | the Z3 solver certificate suite (`#[ignore = "needs Z3..."]`, #557): `recant-smt --test certs`, CLI solver tests, and `recant-core-model --test model` solver tests, run concurrently with host-wide `SolverGate` (`flock` slots under `RECANT_TOOLS/z3-slots`) capping live Z3 processes on x86-64 CI hosts (`ship_ci_arch=x86_64`) | `runlog --ci-suite tier3 -- runlog --name tier3 -- timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest <file>` (with pinned Z3 from `scripts/smt/z3.pin` bootstrapped into `$SHIP_QUEUE_DATA_ROOT/recant-tools`) | Z3's deterministic `rlimit` per query (capped host-wide at <= 6 live Z3 processes on cache misses) |
+| 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `runlog --ci-suite tier1-K -- runlog --name tier1-K -- timeout 300 python3 scripts/ship/par-test.py --manifest <file> --shard K/2` | its work limits (below); under 60 s is §15's, for information |
+| 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | `runlog --ci-suite tier2-K -- runlog --name tier2-K -- timeout 900 python3 scripts/ship/par-test.py --manifest <file> --shard K/2 -- --ignored tier2_` | its work limits (below); under 3 minutes is §15's, for information |
+| 3 | the Z3 solver certificate suite (`#[ignore = "needs Z3..."]`, #557): `recant-smt --test certs`, CLI solver tests, and `recant-core-model --test model` solver tests, run concurrently with host-wide `SolverGate` (`flock` slots under `RECANT_TOOLS/z3-slots`) capping live Z3 processes on x86-64 CI hosts (`ship_ci_arch=x86_64`) | `runlog --ci-suite tier3-K -- runlog --name tier3-K -- timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest <file> --shard K/2` (with pinned Z3 from `scripts/smt/z3.pin` bootstrapped into `$SHIP_QUEUE_DATA_ROOT/recant-tools`) | Z3's deterministic `rlimit` per query (capped host-wide at <= 6 live Z3 processes on cache misses) |
 | playbook | repo playbook gates (`ci.always: ["playbook"]`, always runs) | `runlog --ci-suite playbook -- playbook check --ship` | PLAYBOOK §15 |
 | opt-in | the tests that need an external tool that is not a declared CI tool (Bend 2 `bun`, SPICE, Icarus Verilog, KLayout), or audits past every bound | none: run them by hand with `--ignored` | none |
 

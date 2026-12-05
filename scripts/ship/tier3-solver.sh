@@ -21,6 +21,7 @@ set -euo pipefail
 manifest=""
 packages=""
 test_threads=""
+shard=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --manifest)
@@ -29,6 +30,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --packages)
       packages="${2:-}"
+      shift 2
+      ;;
+    --shard)
+      shard="${2:?usage: tier3-solver.sh --shard K/N}"
       shift 2
       ;;
     --test-threads)
@@ -112,6 +117,7 @@ run_tier3() {
   args=(python3 scripts/ship/par-test.py --run-one)
   [ -n "$manifest" ] && args+=(--manifest "$manifest")
   [ -n "$test_threads" ] && args+=(--test-threads "$test_threads")
+  [ -n "$shard" ] && args+=(--shard "$shard")
   # shellcheck disable=SC2329
   on_track_signal() {
     if [ -n "$cpid" ]; then

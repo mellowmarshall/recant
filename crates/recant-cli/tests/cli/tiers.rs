@@ -81,40 +81,45 @@ pub(crate) fn root() -> PathBuf {
 /// The ship step that runs Tier 2: its name filter and its `timeout` in
 /// seconds, from the `--name tier2 ` line of `ci()` in ship-steps.sh.
 pub(crate) fn tier2_step() -> (String, u32) {
-    let path = root().join("scripts/ship/ship-steps.sh");
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
-    let lines: Vec<&str> = text
-        .lines()
-        .filter(|l| l.contains("--name tier2 "))
-        .collect();
-    assert_eq!(lines.len(), 1, "one Tier 2 line in {path:?}: {lines:?}");
-    let words: Vec<&str> = lines[0].split_whitespace().collect();
-    let after = |w: &str| {
-        let i = words.iter().position(|x| *x == w);
-        i.and_then(|i| words.get(i + 1))
-            .unwrap_or_else(|| panic!("no word after {w} in {:?}", lines[0]))
-            .to_string()
-    };
-    let secs = after("timeout").parse().expect("timeout seconds");
-    (after("--ignored"), secs)
+    let (lines, secs) = named_step_guard("tier2");
+    for line in lines.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let at = words.iter().position(|w| *w == "--ignored");
+        assert_eq!(at.and_then(|i| words.get(i + 1)), Some(&"tier2_"));
+    }
+    ("tier2_".to_string(), secs)
 }
 
-/// The `timeout` in seconds of the named ship step (`--name <name> `) in
-/// `ci()` of `scripts/ship/ship-steps.sh`.
 fn named_step_guard(step: &str) -> (String, u32) {
     let path = root().join("scripts/ship/ship-steps.sh");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
-    let marker = format!("--name {step} ");
-    let lines: Vec<&str> = text.lines().filter(|l| l.contains(&marker)).collect();
-    assert_eq!(lines.len(), 1, "one {step} line in {path:?}: {lines:?}");
-    let words: Vec<&str> = lines[0].split_whitespace().collect();
-    let at = words.iter().position(|w| *w == "timeout");
-    let secs = at
-        .and_then(|i| words.get(i + 1))
-        .unwrap_or_else(|| panic!("no timeout on the {step} line {:?}", lines[0]))
-        .parse()
-        .expect("timeout seconds");
-    (lines[0].to_string(), secs)
+    let mut lines = Vec::new();
+    let mut guards = Vec::new();
+    for shard in 0..2 {
+        let marker = format!("--name {step}-{shard} ");
+        let matches: Vec<&str> = text.lines().filter(|l| l.contains(&marker)).collect();
+        assert_eq!(matches.len(), 1, "one {step}-{shard} line in {path:?}");
+        let line = matches[0];
+        assert!(line.contains(&format!("--ci-suite {step}-{shard} --")));
+        assert!(line.contains(&format!("--shard {shard}/2 ")));
+        let runner = if step == "tier3" {
+            "scripts/ship/tier3-solver.sh"
+        } else {
+            "scripts/ship/par-test.py"
+        };
+        assert!(line.contains(runner), "{step}-{shard} must run {runner}");
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let at = words.iter().position(|w| *w == "timeout");
+        let secs: u32 = at
+            .and_then(|i| words.get(i + 1))
+            .expect("timeout seconds")
+            .parse()
+            .expect("numeric timeout");
+        guards.push(secs);
+        lines.push(line);
+    }
+    assert_eq!(guards[0], guards[1], "both {step} shard hang guards");
+    (lines.join("\n"), guards[0])
 }
 
 /// A `#[test]` function: where it is, its name, and its ignore reason

@@ -24,9 +24,11 @@ import re
 import signal
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
+
+from par_process import _Runner, _run_passthrough
+from par_shard import parse_shard, shard_commands, shard_tests
 
 # Heaviest test binaries start first so tail latency is minimized.
 PRIORITY: dict[str, int] = {
@@ -184,62 +186,6 @@ def write_manifest(path: Path, binaries: list[dict[str, object]]) -> None:
     os.replace(tmp, path)
 
 
-class _Runner:
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._cancel = threading.Event()
-        self._active: set[subprocess.Popen[str]] = set()
-        self._aborted: set[int] = set()
-
-    def abort_all(self) -> None:
-        with self._lock:
-            self._cancel.set()
-            procs = list(self._active)
-            for proc in procs:
-                self._aborted.add(proc.pid)
-        for proc in procs:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except OSError:
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
-
-    def run(
-        self,
-        label: str,
-        cmd: list[str],
-        cwd: Path | None = None,
-        env: dict[str, str] | None = None,
-    ) -> tuple[str, int, float, str, str, bool]:
-        with self._lock:
-            if self._cancel.is_set():
-                return (label, 0, 0.0, "", "", True)
-            sys.stderr.write(f"par-test: start {label}\n")
-            sys.stderr.flush()
-            t0 = time.monotonic()
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(cwd) if cwd is not None else None,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                start_new_session=True,
-            )
-            self._active.add(proc)
-        out, err = proc.communicate()
-        elapsed = time.monotonic() - t0
-        with self._lock:
-            self._active.discard(proc)
-            was_aborted = proc.pid in self._aborted
-        if not was_aborted:
-            sys.stderr.write(f"par-test: done  {label} ({elapsed:.1f}s, exit {proc.returncode})\n")
-            sys.stderr.flush()
-        return (label, proc.returncode, elapsed, out, err, was_aborted)
-
-
 def run_binary(
     runner: _Runner, label: str, exe: str, cwd: Path, args: list[str]
 ) -> tuple[str, int, float, str, str, bool]:
@@ -267,7 +213,7 @@ def run_doctests(
     return runner.run("workspace::doc", cmd)
 
 
-def run_cli_invariants(runner: _Runner) -> tuple[str, int, float, str, str, bool]:
+def run_cli_invariants(runner: _Runner, test_threads: int | None = None) -> tuple[str, int, float, str, str, bool]:
     """Run workspace-wide tier, budget, and trust invariants when a scoped run omits recant-cli."""
     return runner.run(
         "recant-cli::invariants",
@@ -281,52 +227,9 @@ def run_cli_invariants(runner: _Runner) -> tuple[str, int, float, str, str, bool
             "cli",
             "--",
             *CLI_INVARIANT_FILTERS,
+            *(["--test-threads", str(test_threads)] if test_threads is not None else []),
         ],
     )
-
-
-class _SignalExit(BaseException):
-    def __init__(self, signum: int) -> None:
-        super().__init__()
-        self.signum = signum
-
-
-def _run_passthrough(
-    cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
-) -> int:
-    proc = subprocess.Popen(
-        cmd,
-        cwd=str(cwd) if cwd is not None else None,
-        env=env,
-        start_new_session=True,
-    )
-    prev_term = signal.getsignal(signal.SIGTERM)
-    prev_int = signal.getsignal(signal.SIGINT)
-
-    def _forward(signum: int, _frame: object) -> None:
-        try:
-            os.killpg(proc.pid, signum)
-        except OSError:
-            pass
-        raise _SignalExit(signum)
-
-    signal.signal(signal.SIGTERM, _forward)
-    signal.signal(signal.SIGINT, _forward)
-    try:
-        return proc.wait()
-    except _SignalExit as exc:
-        try:
-            proc.wait(timeout=2)
-        except (subprocess.TimeoutExpired, _SignalExit):
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            proc.wait()
-        return 128 + exc.signum
-    finally:
-        signal.signal(signal.SIGTERM, prev_term)
-        signal.signal(signal.SIGINT, prev_int)
 
 
 def run_one(
@@ -335,18 +238,22 @@ def run_one(
     target: str,
     libtest_args: list[str],
     test_threads: int | None = None,
+    shard: tuple[int, int] | None = None,
 ) -> int:
     run_args = list(libtest_args)
     if test_threads is not None and not any(
         a == "--test-threads" or a.startswith("--test-threads=") for a in run_args
     ):
         run_args.extend(["--test-threads", str(test_threads)])
-    if manifest is None:
+    if manifest is None and shard is None:
         return _run_passthrough(
             ["cargo", "test", "--locked", "-p", pkg, "--test", target, "--", *run_args]
         )
 
-    binaries = load_manifest(manifest)
+    binaries = load_manifest(manifest) if manifest is not None else _compile_test_artifacts([
+        "cargo", "test", "--locked", "-p", pkg, "--test", target,
+        "--no-run", "--message-format=json",
+    ])
     matches = [
         b
         for b in binaries
@@ -365,7 +272,15 @@ def run_one(
     exe = str(entry["exe"])
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(cwd)
-    return _run_passthrough([exe, *run_args], cwd=cwd, env=env)
+    commands = [run_args]
+    if shard is not None:
+        names = shard_tests(matches, libtest_args, shard)[str(entry["label"])]
+        commands = shard_commands(names, libtest_args, test_threads or 1)
+    for command in commands:
+        rc = _run_passthrough([exe, *command], cwd=cwd, env=env)
+        if rc:
+            return rc
+    return 0
 
 
 def schedule_order(binaries: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -383,6 +298,7 @@ def schedule_order(binaries: list[dict[str, object]]) -> list[dict[str, object]]
 def main(argv: list[str]) -> int:
     manifest: Path | None = None
     write_path: Path | None = None
+    shard: tuple[int, int] | None = None
     one_mode = False
     one_pkg: str | None = None
     one_target: str | None = None
@@ -399,6 +315,13 @@ def main(argv: list[str]) -> int:
             break
         if arg == "--manifest" and i + 1 < len(argv):
             manifest = Path(argv[i + 1])
+            i += 2
+        elif arg == "--shard":
+            try:
+                shard = parse_shard(argv[i + 1] if i + 1 < len(argv) else "")
+            except ValueError as exc:
+                sys.stderr.write(f"par-test: {exc}\n")
+                return 2
             i += 2
         elif arg == "--write-manifest" and i + 1 < len(argv):
             write_path = Path(argv[i + 1])
@@ -440,7 +363,7 @@ def main(argv: list[str]) -> int:
         if not one_pkg or not one_target:
             sys.stderr.write("par-test: --run-one requires -p PKG --test TARGET\n")
             return 2
-        return run_one(manifest, one_pkg, one_target, libtest_args, test_threads_arg)
+        return run_one(manifest, one_pkg, one_target, libtest_args, test_threads_arg, shard)
 
     all_binaries = load_manifest(manifest) if manifest is not None else discover_binaries(packages_arg)
     invariants_entry = next(
@@ -461,6 +384,7 @@ def main(argv: list[str]) -> int:
     t_run0 = time.monotonic()
     results: list[tuple[str, int, float, str, str]] = []
     ordered = schedule_order(binaries)
+    selections = shard_tests(binaries, libtest_args, shard) if shard is not None else None
     runner = _Runner()
     prev_term = signal.getsignal(signal.SIGTERM)
     prev_int = signal.getsignal(signal.SIGINT)
@@ -474,10 +398,9 @@ def main(argv: list[str]) -> int:
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             futures: list[concurrent.futures.Future[tuple[str, int, float, str, str, bool]]] = []
-            # Start doc tests (and scoped workspace invariants) first so Cargo's
-            # target lock is released quickly for playbook overlap.
-            if include_docs:
+            if include_docs and (shard is None or shard[0] == 0):
                 futures.append(pool.submit(run_doctests, runner, packages_arg))
+            if include_docs and (shard is None or shard[0] == shard[1] - 1):
                 if packages_arg and "recant-cli" not in packages_arg:
                     if invariants_entry is not None:
                         futures.append(
@@ -487,11 +410,11 @@ def main(argv: list[str]) -> int:
                                 "recant-cli::invariants",
                                 str(invariants_entry["exe"]),
                                 Path(str(invariants_entry["cwd"])),
-                                list(CLI_INVARIANT_FILTERS),
+                                [*CLI_INVARIANT_FILTERS, "--test-threads", str(test_threads_arg or 1)],
                             )
                         )
                     else:
-                        futures.append(pool.submit(run_cli_invariants, runner))
+                        futures.append(pool.submit(run_cli_invariants, runner, test_threads_arg))
             futures.extend(
                 pool.submit(
                     run_binary,
@@ -499,9 +422,14 @@ def main(argv: list[str]) -> int:
                     str(entry["label"]),
                     str(entry["exe"]),
                     Path(str(entry["cwd"])),
-                    run_args,
+                    command,
                 )
                 for entry in ordered
+                for command in (
+                    [run_args] if selections is None else shard_commands(
+                        selections[str(entry["label"])], libtest_args, test_threads_arg or 1,
+                    )
+                )
             )
             for fut in concurrent.futures.as_completed(futures):
                 label, rc, elapsed, out, err, was_aborted = fut.result()

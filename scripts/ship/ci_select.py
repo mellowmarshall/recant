@@ -6,7 +6,7 @@ Reads committed changes from `git diff --name-only --no-renames -z <base>...HEAD
 crate reverse-dependency graph and tier inventory directly from tracked files at
 `HEAD`, and prints exactly one JSON line on stdout:
 
-    {"suites": ["tier1", ...], "full": bool, "reason": "..."}
+    {"suites": ["tier1-0", "tier1-1", ...], "full": bool, "reason": "..."}
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ import re
 import subprocess
 import sys
 
-ALL_SUITES = ("tier1", "tier2", "tier3")
+TIERS = ("tier1", "tier2", "tier3")
+ALL_SUITES = tuple(f"{tier}-{shard}" for tier in TIERS for shard in range(2))
 FULL_PATHS = frozenset(
     (
         "Cargo.toml",
@@ -38,6 +39,7 @@ PLAYBOOK_ONLY_FILES = frozenset(
     )
 )
 PLAYBOOK_ONLY_PREFIXES = (
+    "editors/",
     "config/contracts/",
     "scripts/lint/",
     "scripts/generate/",
@@ -155,10 +157,11 @@ def _longest_manifest(path: str, manifest_dirs: set[str]) -> str | None:
 def build_graph(
     manifests: dict[str, str],
     rs_sources: dict[str, str],
-) -> tuple[dict[str, set[str]], dict[str, set[str]], bool]:
-    """Build (reverse_deps, direct_suites, has_workspace_dep) keyed by manifest dir."""
+) -> tuple[dict[str, set[str]], dict[str, set[str]], dict[str, set[str]], bool]:
+    """Build (normal_rev_deps, dev_rev_deps, direct_suites, has_workspace_dep)."""
     manifest_dirs = set(manifests)
-    rev_deps: dict[str, set[str]] = {d: set() for d in manifest_dirs}
+    normal_rev_deps: dict[str, set[str]] = {d: set() for d in manifest_dirs}
+    dev_rev_deps: dict[str, set[str]] = {d: set() for d in manifest_dirs}
     direct_suites: dict[str, set[str]] = {d: {"tier1"} for d in manifest_dirs}
     has_workspace_dep = False
 
@@ -167,10 +170,11 @@ def build_graph(
     for d in manifest_dirs:
         parent = _longest_manifest(d, manifest_dirs - {d})
         if parent is not None:
-            rev_deps[d].add(parent)
+            normal_rev_deps[d].add(parent)
 
     for d, text in manifests.items():
         in_dep = False
+        is_dev = False
         for raw in text.splitlines():
             line = _strip_comment(raw).strip()
             if not line:
@@ -178,6 +182,7 @@ def build_graph(
             m = HEADER_RE.match(line)
             if m:
                 in_dep = _is_dep_section(m.group(1))
+                is_dev = "dev-dependencies" in _header_segments(m.group(1))
                 continue
             if not in_dep:
                 continue
@@ -186,7 +191,8 @@ def build_graph(
             for rel in PATH_RE.findall(line):
                 target = posixpath.normpath(posixpath.join(d, rel))
                 if target in manifest_dirs and target != d:
-                    rev_deps[target].add(d)
+                    graph = dev_rev_deps if is_dev else normal_rev_deps
+                    graph[target].add(d)
 
     for path, text in rs_sources.items():
         owner = _longest_manifest(path, manifest_dirs)
@@ -198,30 +204,32 @@ def build_graph(
         if TIER3_PREFIX in text:
             suites.add("tier3")
 
-    return rev_deps, direct_suites, has_workspace_dep
+    return normal_rev_deps, dev_rev_deps, direct_suites, has_workspace_dep
 
 
 def _closure_dirs(
     seeds: list[str],
-    rev_deps: dict[str, set[str]],
+    normal_rev_deps: dict[str, set[str]],
+    dev_rev_deps: dict[str, set[str]],
 ) -> set[str]:
     seen: set[str] = set()
-    stack = [s for s in seeds if s in rev_deps]
+    stack = [s for s in seeds if s in normal_rev_deps]
     while stack:
         cur = stack.pop()
         if cur in seen:
             continue
         seen.add(cur)
-        stack.extend(rev_deps[cur] - seen)
-    return seen
+        stack.extend(normal_rev_deps[cur] - seen)
+    return seen | {dependent for d in seen for dependent in dev_rev_deps[d]}
 
 
 def _closure_suites(
     seeds: list[str],
-    rev_deps: dict[str, set[str]],
+    normal_rev_deps: dict[str, set[str]],
+    dev_rev_deps: dict[str, set[str]],
     direct_suites: dict[str, set[str]],
 ) -> tuple[set[str], set[str]]:
-    seen = _closure_dirs(seeds, rev_deps)
+    seen = _closure_dirs(seeds, normal_rev_deps, dev_rev_deps)
     out: set[str] = set()
     for d in seen:
         out.update(direct_suites[d])
@@ -229,7 +237,7 @@ def _closure_suites(
 
 
 def _ordered(suites: set[str]) -> list[str]:
-    return [s for s in ALL_SUITES if s in suites]
+    return [f"{t}-{k}" for t in TIERS if t in suites for k in range(2)]
 
 
 def select_paths(
@@ -257,7 +265,7 @@ def select_paths(
             "reason": f"root pin: {', '.join(full_hits)}",
         }
 
-    rev_deps, direct_suites, has_workspace_dep = build_graph(manifests, rs_sources)
+    normal_rev_deps, dev_rev_deps, direct_suites, has_workspace_dep = build_graph(manifests, rs_sources)
     manifest_dirs = set(manifests)
     pkg_names = {d: _package_name(txt, d) for d, txt in manifests.items()}
     suites: set[str] = set()
@@ -270,12 +278,12 @@ def select_paths(
 
     def select_all(label: str) -> None:
         nonlocal selected_dirs
-        suites.update(ALL_SUITES)
+        suites.update(TIERS)
         selected_dirs = None
         add_reason(label)
 
     def select_closure(seeds: list[str], label: str) -> None:
-        s_suites, s_dirs = _closure_suites(seeds, rev_deps, direct_suites)
+        s_suites, s_dirs = _closure_suites(seeds, normal_rev_deps, dev_rev_deps, direct_suites)
         suites.update(s_suites)
         if selected_dirs is not None:
             selected_dirs.update(s_dirs)

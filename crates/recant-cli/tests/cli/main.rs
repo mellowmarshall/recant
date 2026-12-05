@@ -118,6 +118,7 @@ mod stdlib_matrix;
 
 mod stdlib_bignum;
 
+mod composite_locals;
 mod const_fn;
 mod const_records;
 

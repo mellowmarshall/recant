@@ -575,7 +575,7 @@ tuple index = ? modern edition ?, number ;
 modern tuple type = left parenthesis, modern type, comma, modern type, { comma, modern type }, [ comma ], right parenthesis ;
 modern tuple variant = left parenthesis, modern scalar type, { comma, modern scalar type }, right parenthesis ;
 modern let = "let", [ secret qualifier ],
-             ( scalar type, identifier | identifier, [ colon, modern type ] ), [ assign, expression ] ;
+             ( scalar type, identifier | identifier, [ colon, modern type ] ), [ assign, const array value ] ;
 
 modern type = [ secret qualifier ], ( modern tuple type | modern array type | scalar type | modern named type ) ;
 modern array type = left bracket, ( modern tuple type | modern array type | modern scalar type ), semicolon, const word, right bracket ;
@@ -639,8 +639,8 @@ modern with = "with", modern block, [ "do" ], modern block ;
 
 modern local = "local", [ secret qualifier ],
                ( scalar type, identifier | identifier, [ colon, modern type ] ),
-               ( assign, expression, modern block, "delocal", identifier, assign, expression
-               | modern block, "delocal", identifier ) ;
+               ( assign, const array value, modern block | assign, expression, modern block | modern block ),
+               "delocal", identifier, [ assign, const array value ] ;
 
 (* The bounds are const words. The exclusive form requires lo < hi and runs
    through hi - 1. The inclusive form requires lo <= hi and runs through hi. *)

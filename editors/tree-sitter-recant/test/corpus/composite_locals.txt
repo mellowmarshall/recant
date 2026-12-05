@@ -1,0 +1,128 @@
+==================
+Initialized composite locals
+==================
+edition "2027"
+struct Point { x: u32, y: u32 }
+fn main() {
+  with {
+    let p: Point = Point { y: 2, x: 1, }
+    let t: (u32, u64) = (p.x, 3,)
+    let a: [Point; 2] = [p; 2]
+  } do {}
+  local p: Point = Point { x: 1, y: 2 } {
+    p.x += 1
+  } delocal p = Point { x: 2, y: 2 }
+  local a: [u32; 2] = [1, 2] {} delocal a
+  local t: (u32, u32) {} delocal t = (1, 2)
+}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type))))
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (modern_with
+        (block
+          (let_statement
+            (identifier)
+            (modern_type
+              (identifier))
+            (const_record_literal
+              (identifier)
+              (const_record_field
+                (identifier)
+                (number))
+              (const_record_field
+                (identifier)
+                (number))))
+          (let_statement
+            (identifier)
+            (modern_type
+              (tuple_type
+                (modern_type
+                  (scalar_type))
+                (modern_type
+                  (scalar_type))))
+            (const_tuple_literal
+              (place
+                (identifier)
+                (identifier))
+              (number)))
+          (let_statement
+            (identifier)
+            (modern_type
+              (identifier)
+              (const_word
+                (number)))
+            (const_array_literal
+              (place
+                (identifier))
+              (number))))
+        (block))
+      (modern_local
+        (identifier)
+        (modern_type
+          (identifier))
+        (const_record_literal
+          (identifier)
+          (const_record_field
+            (identifier)
+            (number))
+          (const_record_field
+            (identifier)
+            (number)))
+        (block
+          (update_statement
+            (place
+              (identifier)
+              (identifier))
+            (number)))
+        (identifier)
+        (const_record_literal
+          (identifier)
+          (const_record_field
+            (identifier)
+            (number))
+          (const_record_field
+            (identifier)
+            (number))))
+      (modern_local
+        (identifier)
+        (modern_type
+          (scalar_type)
+          (const_word
+            (number)))
+        (const_array_literal
+          (number)
+          (number))
+        (block)
+        (identifier))
+      (modern_local
+        (identifier)
+        (modern_type
+          (tuple_type
+            (modern_type
+              (scalar_type))
+            (modern_type
+              (scalar_type))))
+        (block)
+        (identifier)
+        (const_tuple_literal
+          (number)
+          (number))))))

@@ -35,6 +35,7 @@ pub(crate) fn guarded(
 ) -> Vec<RawStmt> {
     vec![RawStmt::PendingWith(Box::new(PendingWith {
         block: WithBlock {
+            initializers: Vec::new(),
             pattern: Some(guard),
             setup,
             body,

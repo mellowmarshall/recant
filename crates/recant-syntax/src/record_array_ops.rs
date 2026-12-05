@@ -249,6 +249,7 @@ impl Reader<'_> {
         Ok(vec![RawStmt::PendingWith(Box::new(
             crate::read_with::PendingWith {
                 block: crate::with_uncompute::WithBlock {
+                    initializers: Vec::new(),
                     pattern: lets
                         .iter()
                         .any(|n| n.text.starts_with("$array_read"))

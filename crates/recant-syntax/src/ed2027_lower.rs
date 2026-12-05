@@ -64,6 +64,9 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
             .kids
             .into_iter()
             .flat_map(|child| {
+                if child.rule == ConstArrayValue && child.kids[0].rule == Expression {
+                    return child.kids;
+                }
                 if child.rule != ModernType {
                     return vec![child];
                 }

@@ -187,3 +187,7 @@ mod const_record_reads;
 mod const_record_ops;
 
 mod const_fn_types;
+
+mod composite_init;
+mod composite_init_values;
+mod composite_local_lower;

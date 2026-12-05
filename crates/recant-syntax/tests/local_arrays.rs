@@ -99,13 +99,9 @@ fn local_arrays_invalid_declarations_are_diagnostics() {
         let errors = parse_checked(&src).expect_err(body);
         assert!(errors.iter().all(|e| e.span.end <= src.len()), "{errors:?}");
     }
-    let errors = parse_checked("edition \"2027\"\nstruct Point { x: u32 }\nfn main() { local pts: [Point; 4] {} delocal pts }").unwrap_err();
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.code == Code::StructKind && e.message.contains("local arrays of records")),
-        "{errors:?}"
-    );
+    let records = recant_syntax::contracts::parse("edition \"2027\"\nstruct Point { x: u32 }\nfn main() { local pts: [Point; 4] {} delocal pts }").unwrap();
+    assert_eq!(records.arrays.len(), 1);
+    assert_eq!(records.arrays[0].len, 4);
     let errors = parse_checked(
         "edition \"2027\"\nx: u32\nfn main() { x ^= m[0]; local b: [u32; 4] {} delocal b }",
     )

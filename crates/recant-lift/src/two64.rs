@@ -2,19 +2,20 @@
 //! hold `i64` values whose high words it reads, each as two 32-bit words.
 //!
 //! **The form.** An `i64` value is a parameter `i64 noundef %v`, or the
-//! result of `sext i32 a to i64`, `add i64 a, b`, `sub i64 a, b` (#536:
-//! RV32IM's split of `srem i64`), `mul i64 a, b`, `or i64 a, b` (#1011), `ashr
+//! result of `sext i32 a to i64`, `zext i32 a to i64` (#1229), `add i64
+//! a, b`, `sub i64 a, b` (#536: RV32IM's split of `srem i64`), `mul i64 a, b`, `or i64 a, b` (#1011), `ashr
 //! i64 a, k` (a constant `k` from 1 to 31, or 63), `sdiv i64 a, 2^k` (`k`
 //! from 1 to 31), `sdiv` or `srem i64 a, d` (#498: a constant `d` from 3
 //! to `2^31 - 1` that is no power of two, `crate::two64_div`), `select i1 c, i64 a, i64 b` (`a`, `b` constants), or `call i64 @llvm.smax.i64(a, b)`
 //! / `@llvm.smin.i64(a, b)`, its operands such values or constants. It is
-//! read only by these, by `icmp sgt i64 a, b` and by `trunc i64 a to iK`
-//! (`K <= 32`). The real programs are `fir::round_sat_q15` and
+//! read only by these, by `icmp sgt`, `slt` or `ugt` (#1229) `i64 a, b`
+//! and by `trunc i64 a to iK` (`K <= 32`). The real programs are `fir::round_sat_q15` and
 //! `iir::round_sat_q14` (`(acc + 2^(s-1)) >> s` clamped to `i16`), and
 //! `quant::saturating_rounding_doubling_high_mul` (the 64-bit product of
 //! two `sext` words, `icmp sgt`, `select`, `sdiv` by `2^31`), and
 //! `q16::wrap_angle` (`sdiv` and `srem` by 411,774; on RV32IM LLVM writes
-//! the `srem` as `sdiv`, `mul` and `sub`).
+//! the `srem` as `sdiv`, `mul` and `sub`), and `harmonic::exceeds`
+//! (`den·p > num·p1`: two products of `zext i32` words, `icmp ugt`).
 //!
 //! **The reading.** Each `i64` value `%v` is the two words `%v.lo` (bits 0
 //! to 31) and `%v.hi` (bits 32 to 63), and each 64-bit instruction is a
@@ -24,9 +25,9 @@
 //!
 //! An `i64` parameter is the two parameters `%v.lo`, `%v.hi`, in that
 //! order. The flags (`nuw nsw exact samesign`) only add poison; the groups
-//! carry none. Every other construct of `i64` (a `phi`, `zext`, an
-//! `icmp` other than `sgt`, a return word, ...) is refused by the 32-bit
-//! reading itself, or by the group's reader here.
+//! carry none. Every other construct of `i64` (a `phi`, a `zext` of `i1`,
+//! an `icmp` other than `sgt`, `slt` or `ugt`, a return word, ...) is
+//! refused by the 32-bit reading itself, or by the group's reader here.
 //!
 //! **Where it applies.** The parser reads `i64` this way only when the
 //! normal reading and the low-word reading (`crate::low64`) refuse a
@@ -44,7 +45,7 @@ use std::collections::BTreeSet;
 
 /// What the refusals of the form say it is (shared by `recant-smt`'s independent
 /// `llvm_two64` reader as the single authoritative diagnostic text).
-pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `zext nneg i32` used as a `shl` count, `sext i8`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `or`, `shl` by 1 to 31 or by a `zext nneg i32` count, `lshr` by 1 to 31, `ashr` by 0 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `freeze`, `select`, `abs`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
+pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `zext i32`, `sext i8`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `or`, `shl` by 1 to 31 or by a `zext nneg i32` count, `lshr` by 1 to 31, `ashr` by 0 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `freeze`, `select`, `abs`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, `icmp slt` or `icmp ugt` or by `trunc` to 32 bits or fewer";
 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.
@@ -265,12 +266,7 @@ impl Reader {
                     ("zext", Some("i8"), "i64") if self.wide128 => {
                         g::zext(name, narrow(from, 8)?, 8)
                     }
-                    ("zext", Some("i32"), "i64") if self.word_shift_counts.contains(name) => {
-                        let mut word = g::G::new(name);
-                        word.push("lo", 32, 32, Op::Freeze(narrow(from, 32)?));
-                        word.push("hi", 32, 32, Op::Freeze(Operand::Const(0)));
-                        word.done()
-                    }
+                    ("zext", Some("i32"), "i64") => g::zext32(name, narrow(from, 32)?),
                     ("zext", _, "i64") => return Err(refuse(op)),
                     ("sext", Some(t @ ("i8" | "i16")), "i64") => {
                         let w = self.ty(line, Some(t))?;
@@ -298,6 +294,7 @@ impl Reader {
                 match pred {
                     Some("sgt") => g::sgt(name, &wide(a)?, &wide(c)?),
                     Some("slt") => g::slt(name, &wide(a)?, &wide(c)?),
+                    Some("ugt") => g::ugt(name, &wide(a)?, &wide(c)?),
                     _ => return Err(refuse(op)),
                 }
             }

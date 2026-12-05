@@ -30,7 +30,10 @@
 //!   per bit, then the sign (`crate::llvm_two64_div` states it).
 //! - `select c` of two constants: a mask per word, `b ^ ((0 - zext c) &
 //!   (a ^ b))`; with non-constant arms, `select` per word.
-//! - `icmp sgt` (a 1-bit result `v`): as `smax`'s choice.
+//! - `icmp sgt` (a 1-bit result `v`): as `smax`'s choice; `icmp ugt`
+//!   (#1229): the same with the high words compared unsigned.
+//! - `zext i32 a` (#1229; `nneg` only adds poison): `lo = freeze a`, `hi
+//!   = freeze 0`.
 //! - `trunc` to `iK`: `trunc a.lo` (`K < 32`), `freeze a.lo` (`K = 32`).
 
 use crate::llvm_ir::{Arg, Ins, Kind};
@@ -364,11 +367,11 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
         }
         Kind::Icmp {
             pred, w: 64, a, b, ..
-        } if pred == "sgt" || pred == "slt" => {
-            let preds = if pred == "sgt" {
-                ("sgt", "ugt")
-            } else {
-                ("slt", "ult")
+        } if matches!(pred.as_str(), "sgt" | "slt" | "ugt") => {
+            let preds = match pred.as_str() {
+                "sgt" => ("sgt", "ugt"),
+                "slt" => ("slt", "ult"),
+                _ => ("ugt", "ugt"),
             };
             g.choice(preds, &words(a)?, &words(b)?, "");
         }

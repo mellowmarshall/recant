@@ -203,7 +203,8 @@ pub(crate) fn br(t: &[&str], _: Target) -> bool {
     whole(two()) || whole(lit(t, "br label").and_then(|t| one(t, local)))
 }
 
-/// `ret void`, `ret iK %v` (`K` 8, 16 or 32), or `ret { i32, i32 } %v`.
+/// `ret void`, `ret iK %v` (`K` 1 (#1229: a `zeroext i1` result), 8, 16
+/// or 32), or `ret { i32, i32 } %v`.
 pub(crate) fn ret(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = lit(t, "ret")?;
@@ -211,7 +212,7 @@ pub(crate) fn ret(t: &[&str], _: Target) -> bool {
             return Some(rest);
         }
         let t = match width(t) {
-            Some((8 | 16 | 32, rest)) => rest,
+            Some((1 | 8 | 16 | 32, rest)) => rest,
             Some(_) => return None,
             None => lit(t, "{ i32 , i32 }")?,
         };

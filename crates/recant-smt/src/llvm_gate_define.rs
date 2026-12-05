@@ -4,7 +4,8 @@
 //! `define` LINKAGE RESULT `@f(` [P (`, ` P)*] `)`
 //! [`unnamed_addr`] [`#N`] [`personality ptr @rust_eh_personality`]
 //! [`!dbg !N`] [`!guid !N`] `{`. LINKAGE: [`internal fastcc`] on x86-64;
-//! `internal fastcc` or `dso_local` on RV32IM (#511). RESULT: `void`, `{ i32, i32 }`, or [`noundef`]
+//! `internal fastcc` or `dso_local` on RV32IM (#511). RESULT: `void`,
+//! `{ i32, i32 }`, [`noundef`] `zeroext i1` (#1229: a `bool`), or [`noundef`]
 //! [`range(iK lo, hi)`] `iK`, `K` 8, 16 or 32, the range's type the
 //! result's. P: `iK` [`noundef`] [`zeroext` for `i1`, `signext` for
 //! `i8` and `i16`, or `zeroext` for those widths on RV32IM]
@@ -85,6 +86,9 @@ fn result<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
         return Some(t);
     }
     let t = opt(t, "noundef");
+    if let Some(t) = lit(t, "zeroext i1") {
+        return Some(t);
+    }
     let (k, t) = match range(t) {
         Some((k, rest)) => (Some(k), rest),
         None => (None, t),

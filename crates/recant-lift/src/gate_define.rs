@@ -8,8 +8,9 @@
 //! - LINKAGE is [`internal fastcc`] on x86-64, and `internal fastcc` or
 //!   `dso_local` on RV32IM (#511: rustc's static relocation model there
 //!   marks every other function `dso_local`);
-//! - RESULT is `void`, `{ i32, i32 }`, or [`noundef`] [`range(iK lo, hi)`]
-//!   `iK` with `K` 8, 16 or 32 (the range's type the result's);
+//! - RESULT is `void`, `{ i32, i32 }`, [`noundef`] `zeroext i1` (#1229:
+//!   a `bool`), or [`noundef`] [`range(iK lo, hi)`] `iK` with `K` 8, 16
+//!   or 32 (the range's type the result's);
 //! - P is an integer parameter `iK` [`noundef`] [`zeroext` for `i1`,
 //!   `signext` for `i8` and `i16`, or `zeroext` for those widths on
 //!   RV32IM] [`range(iK lo, hi)`] `%v`, `K`
@@ -96,6 +97,9 @@ fn result(c: &mut Cur) -> bool {
         return true;
     }
     c.opt("noundef");
+    if c.attempt(|c| c.w("zeroext") && c.w("i1")) {
+        return true;
+    }
     let k = c.range();
     let w = c.ty_int();
     k.is_none_or(|k| Some(k) == w) && matches!(w, Some(8 | 16 | 32))

@@ -43,6 +43,8 @@ mod cordic_ir;
 mod edit;
 #[path = "../support/grammar_ir.rs"]
 mod grammar_ir;
+#[path = "../support/harmonic_ir.rs"]
+mod harmonic_ir;
 #[path = "../support/key_gen_ir.rs"]
 mod key_gen_ir;
 #[path = "../support/limbs_ir.rs"]
@@ -117,6 +119,7 @@ mod erase;
 #[path = "gaps.rs"]
 mod gaps_tests;
 mod grammar;
+mod harmonic;
 mod inv_sbox;
 mod kernels;
 mod key_gen;

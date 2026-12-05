@@ -251,9 +251,9 @@ pub fn mul_near_misses(ir: &str) -> Vec<NearMiss> {
             "64-bit instruction `%_7` outside the two-word form",
         ),
         one(
-            "zext",
+            "zext from i1",
             sext,
-            "%_0.i1 = zext i32 %a to i64",
+            "%a1 = trunc i32 %a to i1\n  %_0.i1 = zext i1 %a1 to i64",
             "64-bit `zext` `%_0.i1` outside the two-word form",
             "64-bit instruction `%_0.i1` outside the two-word form",
         ),

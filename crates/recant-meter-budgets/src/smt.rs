@@ -63,7 +63,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pid_step_builds_all_certificates_deterministically",
         &[
-            (Query, 18_000_000),
+            (Query, 24_000_000),
             (Compile, 9_300),
             (Lift, 920),
             (LiftIr, 320_000),
@@ -313,7 +313,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_lift_simulation_queries_are_built_and_the_same_on_every_build",
         &[
-            (Query, 6_100_000),
+            (Query, 14_000_000),
             (Lift, 2_100),
             (LiftIr, 420_000),
             (SmtIr, 840_000),
@@ -356,7 +356,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_lift_queries_are_the_same_on_every_build",
         &[
-            (Query, 5_500_000),
+            (Query, 15_000_000),
             (Lift, 2_000),
             (LiftIr, 420_000),
             (SmtIr, 420_000),

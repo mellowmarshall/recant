@@ -64,20 +64,46 @@ fn certificates_of(items: &[(String, recant_lift::Lifted)]) -> (Vec<Certificate>
     (certs, looped)
 }
 
+fn check_parts(x: &Certificate) {
+    // one query per claim (#196): each the premises' check and its
+    // claim's, the claims in order
+    let parts = cert_split::split(x).expect("one check per claim");
+    let checks = x.query.matches("(check-sat)").count();
+    assert_eq!(parts.len() + 1, checks, "{}", x.name);
+    for i in 0..parts.len() {
+        let p = parts.part(i);
+        assert_eq!(p.query.matches("(check-sat)").count(), 2, "{}", x.name);
+        assert!(!p.query.contains("(push)"), "{}", x.name);
+    }
+}
+
+fn check_same(x: &Certificate, y: &Certificate) {
+    assert_eq!(x.name, y.name);
+    assert_eq!(x.query, y.query, "{}", x.name);
+    assert_eq!(x.lemmas.len(), y.lemmas.len(), "{}", x.name);
+    for (lx, ly) in x.lemmas.iter().zip(&y.lemmas) {
+        check_same(lx, ly);
+    }
+}
+
 fn check_lift_sim_queries(items: &[(String, Lifted)]) -> usize {
     let (a, looped) = certificates_of(items);
     let (b, _) = certificates_of(items);
     for (x, y) in a.iter().zip(&b) {
-        assert_eq!(x.query, y.query, "{}", x.name);
-        // one query per claim (#196): each the premises' check and its
-        // claim's, the claims in order
-        let parts = cert_split::split(x).expect("one check per claim");
-        let checks = x.query.matches("(check-sat)").count();
-        assert_eq!(parts.len() + 1, checks, "{}", x.name);
-        for i in 0..parts.len() {
-            let p = parts.part(i);
-            assert_eq!(p.query.matches("(check-sat)").count(), 2, "{}", x.name);
-            assert!(!p.query.contains("(push)"), "{}", x.name);
+        check_same(x, y);
+        if x.lemmas.is_empty() {
+            check_parts(x);
+        } else {
+            assert!(
+                cert_split::split(x).is_none(),
+                "{}: split must refuse certificates carrying lemmas",
+                x.name
+            );
+            let bare = Certificate {
+                lemmas: Vec::new(),
+                ..x.clone()
+            };
+            check_parts(&bare);
         }
     }
     looped

@@ -1,5 +1,6 @@
 #[derive(Clone)]
 pub(super) enum Cell {
+    Zero,
     Word(String),
     Low(String),
     High { path: String, signed: bool },
@@ -22,6 +23,7 @@ impl Cell {
 
     pub(super) fn load_rust(&self) -> String {
         match self {
+            Self::Zero => "0u32".into(),
             Self::Word(path) => format!("s.{path}"),
             Self::Low(path) => format!("s.{path} as u32"),
             Self::High { path, .. } => format!("((s.{path} as u64) >> 32) as u32"),
@@ -30,6 +32,7 @@ impl Cell {
 
     pub(super) fn load_c(&self) -> String {
         match self {
+            Self::Zero => "0".into(),
             Self::Word(path) => format!("s->{path}"),
             Self::Low(path) => format!("(uint32_t)s->{path}"),
             Self::High { path, .. } => format!("(uint32_t)((uint64_t)s->{path} >> 32)"),
@@ -38,6 +41,7 @@ impl Cell {
 
     pub(super) fn store_rust(&self, bank: &str, i: usize) -> String {
         match self {
+            Self::Zero => String::new(),
             Self::Word(path) => format!("s.{path} = {bank}[{i}];\n"),
             Self::Low(_) => String::new(),
             Self::High { path, signed } => {
@@ -57,6 +61,7 @@ impl Cell {
 
     pub(super) fn store_c(&self, bank: &str, i: usize) -> String {
         match self {
+            Self::Zero => String::new(),
             Self::Word(path) => format!("s->{path} = {bank}[{i}];\n"),
             Self::Low(_) => String::new(),
             Self::High { path, signed } => {

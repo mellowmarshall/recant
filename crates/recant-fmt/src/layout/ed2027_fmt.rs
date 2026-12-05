@@ -5,6 +5,10 @@ use recant_syntax::grammar::Rule;
 impl Layout<'_> {
     pub(super) fn modern_layout(&mut self, node: &Cst, depth: usize) -> bool {
         match node.rule {
+            Rule::ModernArrayType => {
+                self.at[node.start].space_left = true;
+                self.children(node, depth);
+            }
             Rule::ConstParameters | Rule::ConstArguments | Rule::TypeConstArguments => {
                 let open = node.start + usize::from(node.rule == Rule::ConstArguments);
                 self.at[open].tight_left = true;

@@ -65,7 +65,8 @@ fn main() {
     (block
       (modern_local
         (identifier)
-        (scalar_type)
+        (modern_type
+          (scalar_type))
         (number)
         (block
           (range_for_statement
@@ -102,7 +103,8 @@ fn main() {
             (block
               (let_statement
                 (identifier)
-                (scalar_type)
+                (modern_type
+                  (scalar_type))
                 (number)))
             (block
               (modern_if

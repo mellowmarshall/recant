@@ -132,7 +132,7 @@ fn build_loaded(
         .map(|d| root.top_decl(d))
         .collect::<Result<_, _>>()
         .map_err(|d| vec![d])?;
-    let (vars, layout, struct_layout) =
+    let (vars, mut layout, struct_layout) =
         structs::build_decls(&root_decls, &reserved, initial_layout, &mut errors);
     crate::const_word::validate_aliases(&struct_layout, &mut errors);
     let program_has_arrays = !layout.arrays.is_empty()
@@ -180,6 +180,7 @@ fn build_loaded(
         }
         read_one_imported(
             root,
+            &mut layout,
             ip.mod_idx,
             m,
             ip.cst,
@@ -258,6 +259,7 @@ fn build_loaded(
         let raw = root.read_proc(p, true, &mut errors).map_err(|d| vec![d])?;
         root_procs.push(raw);
     }
+    root.locals.borrow_mut().append_local_arrays(&mut layout);
     let (root_slots, struct_layout, mut suppressed, loc_errs) = root.locals.take().finish();
     errors.extend(loc_errs);
     suppressed.extend(imported_suppressed);
@@ -422,6 +424,7 @@ fn find_reachable_procs(
 #[allow(clippy::too_many_arguments)]
 fn read_one_imported(
     root: &Reader<'_>,
+    layout: &mut crate::arrays::ArrayLayout,
     mod_idx: usize,
     m: &LoadedModule,
     proc_cst: &Cst,
@@ -448,7 +451,14 @@ fn read_one_imported(
             return;
         }
     };
-    let locals_done = sub.locals.take();
+    let mut locals_done = sub.locals.take();
+    locals_done.append_local_arrays(layout);
+    shared_taken.extend(
+        locals_done
+            .local_arrays
+            .iter()
+            .map(|(n, _, _)| n.text.clone()),
+    );
     let free_globals = locals_done.free_globals();
     let (mut slots, _, sup, mut loc_errs) = locals_done.finish();
     mod_errors.append(&mut loc_errs);

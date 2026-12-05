@@ -235,7 +235,7 @@ fn partial_block(stream: &Tokens<'_>, tokens: &[Token], open: usize, end: usize)
             }
             if tokens.get(at).is_some_and(|t| t.kind == Kind::Identifier)
                 && tokens.get(at + 1).is_some_and(|t| t.text == ":")
-                && let Ok(ty) = engine::run(stream, Rule::ModernScalarType, at + 2)
+                && let Ok(ty) = engine::run(stream, Rule::ModernType, at + 2)
                 && tokens.get(ty.end).is_some_and(|t| t.text == "{")
             {
                 let body_end = block_end(tokens, ty.end).min(end);

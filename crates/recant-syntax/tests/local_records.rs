@@ -84,7 +84,6 @@ fn local_records_reject_invalid_types_and_global_index_mutation() {
     for source in [
         program("local tmp: Point = 0 {} delocal tmp = 0"),
         program("local tmp: Missing {} delocal tmp"),
-        program("local tmp: Mesh {} delocal tmp"),
         program("cant dx[0].translate(&dx)"),
         program("cant missing[0].translate(&dx)"),
         program("cant pts[0].absent()"),

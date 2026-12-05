@@ -68,6 +68,7 @@ pub mod laws;
 pub mod levels;
 pub mod lexer;
 mod literals;
+mod local_arrays;
 mod local_records;
 mod loop_spec;
 pub mod manifest;

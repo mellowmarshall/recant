@@ -53,6 +53,7 @@ mod lifted_opt;
 mod lifted_opt_mem;
 mod lifted_store_mixed;
 mod lint;
+mod local_arrays;
 mod local_records;
 mod onnx;
 mod opt;

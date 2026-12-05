@@ -1,0 +1,86 @@
+==================
+Scoped scalar arrays and array-backed records
+==================
+edition "2027"
+fn main() {
+  local secret buf: [u64; N * 2] { buf[0] ^= 1; buf[0] ^= 1 } delocal buf
+  with { let scratch: secret [u32; len(a)] } do { out ^= scratch[0] }
+  local ring: Ring<4> { cant ring.advance(); recant ring.advance() } delocal ring
+  let clean: Buf4
+}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (modern_local
+        (secret_qualifier)
+        (identifier)
+        (modern_type
+          (scalar_type)
+          (const_word
+            (const_binary_expression
+              (const_word
+                (identifier))
+              (const_word
+                (number)))))
+        (block
+          (array_update
+            (array_element
+              (place
+                (identifier))
+              (number))
+            (number))
+          (array_update
+            (array_element
+              (place
+                (identifier))
+              (number))
+            (number)))
+        (identifier))
+      (modern_with
+        (block
+          (let_statement
+            (identifier)
+            (modern_type
+              (secret_qualifier)
+              (scalar_type)
+              (const_word
+                (byte_string_length
+                  (place
+                    (identifier)))))))
+        (block
+          (array_xor
+            (place
+              (identifier))
+            (array_element
+              (place
+                (identifier))
+              (number)))))
+      (modern_local
+        (identifier)
+        (modern_type
+          (identifier)
+          (type_const_arguments
+            (const_word
+              (number))))
+        (block
+          (cant_statement
+            (method_target
+              (identifier)
+              (identifier))
+            (argument_list))
+          (recant_statement
+            (method_target
+              (identifier)
+              (identifier))
+            (argument_list)))
+        (identifier))
+      (let_statement
+        (identifier)
+        (modern_type
+          (identifier))))))

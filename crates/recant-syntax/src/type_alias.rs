@@ -125,6 +125,10 @@ pub(crate) fn prepare(
             });
         }
     }
+    types.entry("word".into()).or_insert(Alias {
+        kind: AliasKind::Scalar(Identifier),
+        secret: false,
+    });
     expand(tree, tokens, &types)?;
     crate::const_word::register_records(tree, tokens, layout)?;
     Ok(resolved)
@@ -161,6 +165,11 @@ fn resolve(
         } else if enums.contains(target) {
             Ok(Alias {
                 kind: AliasKind::Named(target.to_owned(), true),
+                secret: false,
+            })
+        } else if target == "word" {
+            Ok(Alias {
+                kind: AliasKind::Scalar(Identifier),
                 secret: false,
             })
         } else {

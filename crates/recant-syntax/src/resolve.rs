@@ -69,7 +69,12 @@ impl Locals {
                 .unwrap_or_default();
             return (x, false, Some(ty));
         }
-        if self.array_params.contains_key(&x.text) || self.arrays.contains_key(&x.text) {
+        if self
+            .record_slot(&x.text)
+            .is_some_and(|s| self.arrays.contains_key(s))
+            || self.array_params.contains_key(&x.text)
+            || self.arrays.contains_key(&x.text)
+        {
             self.suppressed.insert(x.text.clone());
             self.refuse(
                 Code::ArrayKind,
@@ -265,6 +270,7 @@ impl Locals {
                 PathTarget::Invalid(name) => (name, None),
             };
         }
+        self.record_path(&mut path);
         let a = path.pop().expect("non-empty place");
         if let Some(&(_, elem_ty)) = self.array_params.get(&a.text) {
             return (a, Some(elem_ty));

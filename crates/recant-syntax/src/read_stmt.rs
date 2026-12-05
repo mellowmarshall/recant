@@ -63,18 +63,14 @@ impl Reader<'_> {
                 .filter(|b| b.rule == Rule::LetStatement && kids(b, Rule::Expression).is_empty())
             {
                 let slots = self.record_binding(binding)?;
-                out.extend(
-                    slots
-                        .iter()
-                        .map(|slot| scoped::zero(slot, self.span(binding))),
-                );
+                out.extend(self.local_zeroes(&slots, self.span(binding)));
                 records.push(slots);
             } else {
                 out.extend(self.stmt(s)?);
             }
         }
         for slots in records.into_iter().rev() {
-            out.extend(slots.iter().map(|slot| scoped::zero(slot, self.span(n))));
+            out.extend(self.local_zeroes(&slots, self.span(n)));
             self.locals.borrow_mut().close();
         }
         if n.kids.first().is_some_and(|k| k.rule == Rule::LeftBrace)

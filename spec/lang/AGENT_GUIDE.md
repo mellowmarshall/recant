@@ -420,3 +420,28 @@ with boolean leaves permit only `^=`. Enum constant literals are rejected.
 Imports and associated constants preserve these rules. Constant values do not
 appear in bindgen State fields. Use `ed2027/const_records.rc` as the execution,
 formatter, documentation, and language-server reference.
+
+
+### Strided ranges
+
+Edition "2027" ranges accept .step_by(K), .step_by(K).rev(), and
+.rev().step_by(K) in for loops, const fn loops, and array comprehensions.
+K must be a positive compile-time integer (literal, const, or const fn call).
+Runtime loops require K <= u32::MAX. Zero, negative, and runtime strides
+are rejected with InvalidConst.
+
+Modifier order matters: (0..11).step_by(3).rev() visits 9, 6, 3, 0;
+(0..11).rev().step_by(3) visits 10, 7, 4, 1. Inclusive ranges include the
+upper endpoint before modifiers apply. Empty strided loops do nothing.
+Constant strided loops expand at compile time, with a limit of 4096 expanded
+iterations. Dynamic bounds use a nonempty guard and a zero-based trip counter,
+so the cursor cannot wrap at u32::MAX. A stride of one uses the unit-stride
+lowering. Power-of-two strides use shifts for offsets. The body must not write
+the bounds or loop index. Secret runtime bounds are rejected.
+
+Comprehensions must be nonempty and match their declared dimensions. Scalar,
+nested, record, and tuple arrays retain the 1024-element or scalar-leaf limit,
+checked before allocation. Constant function loops use signed i128 cursors
+and retain the MAX_CONST_STEPS execution limit. Strides and range types are
+checked even in unused constant functions. See
+[strided_loops.rc](ed2027/strided_loops.rc).

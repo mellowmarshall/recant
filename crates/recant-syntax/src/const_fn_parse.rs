@@ -75,6 +75,7 @@ impl Reader<'_> {
                         self.const_expr(exprs[0])?,
                         self.const_expr(exprs[1])?,
                         !kids(n, Rule::InclusiveRange).is_empty(),
+                        self.range_modifiers(n)?,
                         self.const_block(kids(n, Rule::ConstBlock)[0])?,
                     ),
                     Rule::ConstReturn => {

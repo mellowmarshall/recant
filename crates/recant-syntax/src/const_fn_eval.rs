@@ -347,12 +347,14 @@ impl<'a> Evaluator<'a> {
                 }
                 return self.block(if bits == 0 { no } else { yes });
             }
-            Statement::For(name, lo, hi, inclusive, body) => {
+            Statement::For(name, lo, hi, inclusive, mods, body) => {
                 let (start, end, ty) = self.range(lo, hi, *inclusive, name.span)?;
                 if self.locals.contains_key(&name.text) {
                     return Err(invalid(name.span, "loop variable shadows a binding"));
                 }
-                for cursor in start..end {
+                let sequence = mods.sequence(start, end, self.stride(mods, name.span)?);
+                for index in 0..sequence.count {
+                    let cursor = sequence.at(index);
                     self.step(name.span)?;
                     self.bind(name, self.cursor(ty, cursor), false)?;
                     let result = self.block(body)?;

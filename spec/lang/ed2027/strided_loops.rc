@@ -1,0 +1,75 @@
+edition "2027"
+
+const STRIDE = 3
+const fn stride() -> u32 {
+  STRIDE
+}
+const fn sum() -> u32 {
+  let mut total: u32 = 0
+  for i in (0..11).step_by(stride()) {
+    total += i
+  }
+  total
+}
+const TABLE: [u32; 4] = [i for i in (0..11).step_by(STRIDE).rev()]
+const REVERSE: [u32; 4] = [i for i in (0..11).rev().step_by(STRIDE)]
+n: u32
+lo: u32
+hi: u32
+acc: u32
+
+#[budget(erased_bits <= 0)]
+fn constants() {
+  for i in (0..11).step_by(3) {
+    acc += i
+  }
+  assert acc == sum()
+  acc -= sum()
+  for i in (0..11).step_by(3).rev() {
+    acc rotl= 3;
+    acc ^= i
+  }
+  assert acc == 5016
+  for i in (0..11).step_by(3) {
+    acc ^= i;
+    acc rotr= 3
+  }
+  for i in (0..11).rev().step_by(3) {
+    acc rotl= 3;
+    acc ^= i
+  }
+  assert acc == 5601
+  for i in (1..11).step_by(3) {
+    acc ^= i;
+    acc rotr= 3
+  }
+  acc += TABLE[0] + REVERSE[0]
+  assert acc == 19
+  acc -= 19
+}
+
+#[budget(erased_bits <= 0)]
+fn dynamic() {
+  for i in (0..n).step_by(3) {
+    acc += i
+  }
+  for i in (lo..=hi).step_by(5) {
+    acc += 1
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  cant constants()
+  n += 11
+  lo += 4294967293
+  hi += 4294967295
+  cant dynamic()
+  assert acc == 19
+  recant dynamic()
+  hi -= 4294967295
+  lo -= 4294967293
+  n -= 11
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 4096 with budget 4096

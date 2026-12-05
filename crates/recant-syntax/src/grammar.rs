@@ -500,6 +500,12 @@ pub enum Rule {
     ModernFor,
     /// `modern for range`
     ModernForRange,
+    /// `range modifiers`
+    RangeModifiers,
+    /// `step by`
+    StepBy,
+    /// `reverse range`
+    ReverseRange,
     /// `exclusive range`
     ExclusiveRange,
     /// `inclusive range`
@@ -556,11 +562,13 @@ pub enum Rule {
     ConstArguments,
     /// `scalar limit`
     ScalarLimit,
+    /// `step keyword`
+    StepKeyword,
 }
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 274] = [
+    pub const ALL: [Rule; 278] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -807,6 +815,9 @@ impl Rule {
         Rule::ModernLocal,
         Rule::ModernFor,
         Rule::ModernForRange,
+        Rule::RangeModifiers,
+        Rule::StepBy,
+        Rule::ReverseRange,
         Rule::ExclusiveRange,
         Rule::InclusiveRange,
         Rule::Layout,
@@ -835,6 +846,7 @@ impl Rule {
         Rule::ConstParameter,
         Rule::ConstArguments,
         Rule::ScalarLimit,
+        Rule::StepKeyword,
     ];
 
     /// The production's name in the grammar file.
@@ -1086,6 +1098,9 @@ impl Rule {
             Rule::ModernLocal => "modern local",
             Rule::ModernFor => "modern for",
             Rule::ModernForRange => "modern for range",
+            Rule::RangeModifiers => "range modifiers",
+            Rule::StepBy => "step by",
+            Rule::ReverseRange => "reverse range",
             Rule::ExclusiveRange => "exclusive range",
             Rule::InclusiveRange => "inclusive range",
             Rule::Layout => "layout",
@@ -1114,6 +1129,7 @@ impl Rule {
             Rule::ConstParameter => "const parameter",
             Rule::ConstArguments => "const arguments",
             Rule::ScalarLimit => "scalar limit",
+            Rule::StepKeyword => "step keyword",
         }
     }
 
@@ -1366,6 +1382,9 @@ impl Rule {
             Rule::ModernLocal => &BODY_MODERN_LOCAL,
             Rule::ModernFor => &BODY_MODERN_FOR,
             Rule::ModernForRange => &BODY_MODERN_FOR_RANGE,
+            Rule::RangeModifiers => &BODY_RANGE_MODIFIERS,
+            Rule::StepBy => &BODY_STEP_BY,
+            Rule::ReverseRange => &BODY_REVERSE_RANGE,
             Rule::ExclusiveRange => &BODY_EXCLUSIVE_RANGE,
             Rule::InclusiveRange => &BODY_INCLUSIVE_RANGE,
             Rule::Layout => &BODY_LAYOUT,
@@ -1394,6 +1413,7 @@ impl Rule {
             Rule::ConstParameter => &BODY_CONST_PARAMETER,
             Rule::ConstArguments => &BODY_CONST_ARGUMENTS,
             Rule::ScalarLimit => &BODY_SCALAR_LIMIT,
+            Rule::StepKeyword => &BODY_STEP_KEYWORD,
         }
     }
 
@@ -1469,6 +1489,7 @@ impl Rule {
             Rule::ThinArrow => Some("->"),
             Rule::ExclusiveRange => Some(".."),
             Rule::InclusiveRange => Some("..="),
+            Rule::StepKeyword => Some("step_by"),
             _ => None,
         }
     }
@@ -1669,10 +1690,10 @@ static BODY_CONST_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::ConstLet), Node:
 static BODY_CONST_LET: Node = Node::Seq(&[Node::Term("let"), Node::Opt(&Node::Ref(Rule::MutableQualifier)), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernScalarType)])), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_CONST_ASSIGNMENT: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Alt(&[Node::Ref(Rule::Assign), Node::Ref(Rule::AddAssign), Node::Ref(Rule::SubtractAssign), Node::Ref(Rule::XorAssign)]), Node::Ref(Rule::Expression)]);
 static BODY_CONST_IF: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Ref(Rule::ConstBlock), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ConstIf), Node::Ref(Rule::ConstBlock)])]))]);
-static BODY_CONST_FOR: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::Expression), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::Expression), Node::Ref(Rule::ConstBlock)]);
+static BODY_CONST_FOR: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::ModernForRange), Node::Ref(Rule::ConstBlock)]);
 static BODY_CONST_RETURN: Node = Node::Seq(&[Node::Term("return"), Node::Ref(Rule::Expression)]);
 static BODY_CONST_CALL: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::QualifiedName), Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Expression), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Expression)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis)]);
-static BODY_CONST_COMPREHENSION: Node = Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::Expression), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::Expression)]);
+static BODY_CONST_COMPREHENSION: Node = Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::ModernForRange)]);
 static BODY_MODERN_TYPED_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]);
 static BODY_TYPE_ALIAS: Node = Node::Seq(&[Node::Term("type"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ModernType)]);
 static BODY_MODERN_SCALAR_TYPE: Node = Node::Alt(&[Node::Ref(Rule::ScalarType), Node::Ref(Rule::ModernNamedType)]);
@@ -1719,7 +1740,10 @@ static BODY_MODERN_LOOP: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::
 static BODY_MODERN_WITH: Node = Node::Seq(&[Node::Term("with"), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Term("do")), Node::Ref(Rule::ModernBlock)]);
 static BODY_MODERN_LOCAL: Node = Node::Seq(&[Node::Term("local"), Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ScalarType), Node::Ref(Rule::Identifier)]), Node::Seq(&[Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]))])]), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Assign), Node::Ref(Rule::ConstArrayValue), Node::Ref(Rule::ModernBlock)]), Node::Seq(&[Node::Ref(Rule::Assign), Node::Ref(Rule::Expression), Node::Ref(Rule::ModernBlock)]), Node::Ref(Rule::ModernBlock)]), Node::Term("delocal"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Assign), Node::Ref(Rule::ConstArrayValue)]))]);
 static BODY_MODERN_FOR: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::ModernForRange), Node::Ref(Rule::ModernBlock)]);
-static BODY_MODERN_FOR_RANGE: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis), Node::Ref(Rule::Dot), Node::Term("rev"), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::RightParenthesis)]), Node::Seq(&[Node::Ref(Rule::Expression), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::Expression)])]);
+static BODY_MODERN_FOR_RANGE: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis), Node::Ref(Rule::RangeModifiers)]), Node::Seq(&[Node::Ref(Rule::Expression), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::Expression)])]);
+static BODY_RANGE_MODIFIERS: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::StepBy), Node::Opt(&Node::Ref(Rule::ReverseRange))]), Node::Seq(&[Node::Ref(Rule::ReverseRange), Node::Opt(&Node::Ref(Rule::StepBy))])]);
+static BODY_STEP_BY: Node = Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::StepKeyword), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
+static BODY_REVERSE_RANGE: Node = Node::Seq(&[Node::Ref(Rule::Dot), Node::Term("rev"), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::RightParenthesis)]);
 static BODY_EXCLUSIVE_RANGE: Node = Node::Term("..");
 static BODY_INCLUSIVE_RANGE: Node = Node::Term("..=");
 static BODY_LAYOUT: Node = Node::Rep(&Node::Alt(&[Node::Ref(Rule::WhiteSpace), Node::Ref(Rule::Comment)]));
@@ -1748,9 +1772,10 @@ static BODY_CONST_PARAMETERS: Node = Node::Seq(&[Node::Ref(Rule::Less), Node::Re
 static BODY_CONST_PARAMETER: Node = Node::Seq(&[Node::Term("const"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::TypeU32)]);
 static BODY_CONST_ARGUMENTS: Node = Node::Seq(&[Node::Ref(Rule::NamespaceSeparator), Node::Ref(Rule::Less), Node::Ref(Rule::ConstWord), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstWord)])), Node::Ref(Rule::Greater)]);
 static BODY_SCALAR_LIMIT: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::ScalarType), Node::Term("::"), Node::Ref(Rule::Identifier)]);
+static BODY_STEP_KEYWORD: Node = Node::Term("step_by");
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 115] = [
+pub static TERMINALS: [&str; 116] = [
     "declassify",
     "out_commit",
     "decreases",
@@ -1761,6 +1786,7 @@ pub static TERMINALS: [&str; 115] = [
     "edition",
     "ensures",
     "in_exch",
+    "step_by",
     "assert",
     "import",
     "recant",
@@ -2158,6 +2184,9 @@ pub const KW_SELF: &str = "self";
 
 /// The terminal `skip`.
 pub const SKIP_STATEMENT: &str = "skip";
+
+/// The terminal `step_by`.
+pub const STEP_KEYWORD: &str = "step_by";
 
 /// The terminal `struct`.
 pub const KW_STRUCT: &str = "struct";

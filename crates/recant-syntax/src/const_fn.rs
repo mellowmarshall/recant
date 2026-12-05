@@ -24,7 +24,14 @@ pub(crate) enum Statement {
     Let(Name, bool, Option<Alias>, ConstExpr),
     Assign(Name, Rule, ConstExpr),
     If(ConstExpr, Vec<Self>, Vec<Self>, Span),
-    For(Name, ConstExpr, ConstExpr, bool, Vec<Self>),
+    For(
+        Name,
+        ConstExpr,
+        ConstExpr,
+        bool,
+        crate::strided_range::Modifiers,
+        Vec<Self>,
+    ),
     Return(ConstExpr, Span),
 }
 
@@ -126,7 +133,7 @@ fn check_block(body: &[Statement], mut names: HashSet<String>) -> Result<(), Dia
                 check_block(yes, names.clone())?;
                 check_block(no, names.clone())?;
             }
-            Statement::For(name, _, _, _, body) => {
+            Statement::For(name, _, _, _, _, body) => {
                 let mut inner = names.clone();
                 bind(&mut inner, name)?;
                 check_block(body, inner)?;

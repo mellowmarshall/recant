@@ -113,10 +113,25 @@ fn block(
                 merge_locals(locals, &no_locals, *span)?;
                 returns |= yes_returns && no_returns;
             }
-            Statement::For(name, lo, hi, _, body) => {
+            Statement::For(name, lo, hi, _, mods, body) => {
+                if let Some(stride) = &mods.stride {
+                    if crate::strided_range::reads_local(stride, &|name| locals.contains_key(name))
+                    {
+                        return Err(invalid(
+                            name.span,
+                            "step_by stride must not depend on const fn locals or parameters",
+                        ));
+                    }
+                    let ty = expr(stride, layout, locals, 0)?;
+                    let _ = range_type(&ty, &ty, name.span)?;
+                    mods.stride(layout, name.span)?;
+                }
                 let lo_ty = expr(lo, layout, locals, 0)?;
                 let hi_ty = expr(hi, layout, locals, 0)?;
                 let cursor_ty = range_type(&lo_ty, &hi_ty, name.span)?;
+                if mods.stride.is_some() && cursor_ty == ExprType::Scalar(ScalarType::Bool) {
+                    return Err(invalid(name.span, "strided range requires integer bounds"));
+                }
                 let mut inner = locals.clone();
                 inner.insert(name.text.clone(), (cursor_ty, false));
                 let _ = block(body, result, layout, &mut inner)?;

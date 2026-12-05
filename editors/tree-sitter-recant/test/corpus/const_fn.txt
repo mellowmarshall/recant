@@ -9,17 +9,111 @@ fn main() {}
 ---
 
 (program
-  (edition_declaration (string_literal))
+  (edition_declaration
+    (string_literal))
   (const_function
     (identifier)
-    (const_function_parameter (identifier) (scalar_type))
+    (const_function_parameter
+      (identifier)
+      (scalar_type))
     (scalar_type)
-    (const_block (binary_expression (place (identifier)) (number))))
+    (const_block
+      (binary_expression
+        (place
+          (identifier))
+        (number))))
   (const_declaration
     (identifier)
-    (modern_type (scalar_type) (const_word (number)))
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
     (const_array_literal
       (const_comprehension
-        (const_call (identifier) (place (identifier)))
-        (identifier) (number) (number))))
-  (modern_procedure (identifier) (parameter_list) (block)))
+        (const_call
+          (identifier)
+          (place
+            (identifier)))
+        (identifier)
+        (number)
+        (number))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))
+
+==================
+Strided ranges in loops and comprehensions
+==================
+edition "2027"
+const K = 3
+const fn stride() -> u32 { K }
+const fn sum() -> u32 { let mut x: u32 = 0; for i in (0..=11).step_by(stride()).rev() { x += i }; x }
+const T: [u32; 4] = [i for i in (0..11).rev().step_by(K)]
+fn main() { for i in (0..11).step_by(3) {} }
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (number))
+  (const_function
+    (identifier)
+    (scalar_type)
+    (const_block
+      (place
+        (identifier))))
+  (const_function
+    (identifier)
+    (scalar_type)
+    (const_block
+      (const_let
+        (identifier)
+        (scalar_type)
+        (number))
+      (const_for
+        (identifier)
+        (number)
+        (number)
+        (step_by
+          (const_call
+            (identifier)))
+        (reverse_range)
+        (const_block
+          (const_assignment
+            (identifier)
+            (place
+              (identifier)))))
+      (place
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
+    (const_array_literal
+      (const_comprehension
+        (place
+          (identifier))
+        (identifier)
+        (number)
+        (number)
+        (reverse_range)
+        (step_by
+          (place
+            (identifier))))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (range_for_statement
+        (identifier)
+        (number)
+        (number)
+        (step_by
+          (number))
+        (block)))))

@@ -136,18 +136,18 @@ impl Evaluator<'_> {
             return Ok(());
         }
         match expr {
-            ConstExpr::Comprehension(name, lo, hi, inclusive, value, at) => {
+            ConstExpr::Comprehension(name, lo, hi, inclusive, mods, value, at) => {
                 let (start, end, cursor_ty) = self.range(lo, hi, *inclusive, *at)?;
-                let count = end
-                    .checked_sub(start)
-                    .ok_or_else(|| invalid(*at, "constant range overflow"))?;
+                let sequence = mods.sequence(start, end, self.stride(mods, *at)?);
+                let count = sequence.count;
                 if count <= 0 || count > 1024 || count != i128::from(dims[0]) {
                     return Err(invalid(
                         *at,
                         "comprehension must be nonempty, match its axis, and have at most 1024 elements",
                     ));
                 }
-                for cursor in start..end {
+                for index in 0..sequence.count {
+                    let cursor = sequence.at(index);
                     self.step(*at)?;
                     self.bind(name, self.cursor(cursor_ty, cursor), false)?;
                     self.flatten(ty, value, &dims[1..], *at, words)?;

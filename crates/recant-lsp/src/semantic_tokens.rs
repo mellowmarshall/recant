@@ -1,0 +1,190 @@
+use crate::analysis::Analysis;
+use crate::json::{Json, number, object, string};
+use crate::symbols::{self, Class};
+use recant_ast::span::Span;
+use recant_syntax::lexer::Kind;
+
+const TYPES: &[&str] = &[
+    "keyword",
+    "type",
+    "struct",
+    "enum",
+    "enumMember",
+    "function",
+    "method",
+    "variable",
+    "property",
+    "number",
+    "string",
+    "operator",
+    "comment",
+];
+const MODIFIERS: &[&str] = &["declaration", "readonly", "secret"];
+
+pub(crate) fn capability() -> Json {
+    object([
+        (
+            "legend",
+            object([
+                (
+                    "tokenTypes",
+                    Json::Array(TYPES.iter().map(|s| string(*s)).collect()),
+                ),
+                (
+                    "tokenModifiers",
+                    Json::Array(MODIFIERS.iter().map(|s| string(*s)).collect()),
+                ),
+            ]),
+        ),
+        ("full", Json::Bool(true)),
+    ])
+}
+
+fn classify(doc: &Analysis, index: usize) -> Option<(usize, usize)> {
+    let source = &doc.graph.files[0];
+    let token = &source.tokens[index];
+    if symbols::scalar(&token.text) {
+        return Some((1, 0));
+    }
+    match token.kind {
+        Kind::Number(_) | Kind::WideNumber(_) => Some((9, 0)),
+        Kind::Character(_) | Kind::String | Kind::ByteString => Some((10, 0)),
+        Kind::Terminal if token.text.bytes().all(|b| b.is_ascii_alphabetic()) => Some((0, 0)),
+        Kind::Terminal
+            if !matches!(
+                token.text.as_str(),
+                "(" | ")" | "[" | "]" | "{" | "}" | "," | ";"
+            ) =>
+        {
+            Some((11, 0))
+        }
+        Kind::Identifier => {
+            if matches!(token.text.as_str(), "self" | "Self") {
+                return Some((0, 0));
+            }
+            if let Some(hit) = doc.resolve(0, index) {
+                let (kind, readonly) = match hit.symbol.class {
+                    Class::Struct => (2, false),
+                    Class::Enum => (3, false),
+                    Class::Variant => (4, false),
+                    Class::TypeAlias => (1, false),
+                    Class::Procedure => (if hit.symbol.owner.is_some() { 6 } else { 5 }, false),
+                    Class::Const => (7, true),
+                    Class::Field => (8, false),
+                    Class::Variable | Class::Array => (7, false),
+                    Class::Impl => return None,
+                };
+                let declaration = hit.file == 0 && token.span == hit.symbol.selection;
+                return Some((
+                    kind,
+                    usize::from(declaration)
+                        | (usize::from(readonly) << 1)
+                        | (usize::from(hit.secret) << 2),
+                ));
+            }
+            matches!(
+                token.text.as_str(),
+                "edition" | "impl" | "len" | "retag" | "mut" | "as"
+            )
+            .then_some((0, 0))
+        }
+        _ => None,
+    }
+}
+
+fn quoted_and_comments(text: &str) -> Vec<(Span, usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let start = at;
+        let rest = &bytes[at..];
+        let kind = if rest.starts_with(b"//") {
+            at += 2;
+            while at < bytes.len() && !matches!(bytes[at], b'\r' | b'\n') {
+                at += 1;
+            }
+            12
+        } else if rest.starts_with(b"/*") {
+            at += 2;
+            while at < bytes.len() && !bytes[at..].starts_with(b"*/") {
+                at += 1;
+            }
+            at = (at + 2).min(bytes.len());
+            12
+        } else if matches!(bytes[at], b'"' | b'\'') || rest.starts_with(b"b\"") {
+            let byte_string = rest.starts_with(b"b\"");
+            at += usize::from(byte_string);
+            let quote = bytes[at];
+            at += 1;
+            while at < bytes.len() {
+                let byte = bytes[at];
+                at += 1;
+                if byte == quote {
+                    break;
+                }
+                if byte == b'\\' && (byte_string || quote == b'\'') && at < bytes.len() {
+                    at += 1;
+                }
+            }
+            10
+        } else {
+            at += 1;
+            continue;
+        };
+        spans.push((Span::new(start, at), kind, 0));
+    }
+    spans
+}
+
+pub(crate) fn full(doc: &Analysis) -> Json {
+    let source = &doc.graph.files[0];
+    let text = &source.text;
+    let mut spans = quoted_and_comments(text);
+    let mut covered = 0;
+    let mut tokens = Vec::new();
+    for (index, token) in source.tokens.iter().enumerate() {
+        while covered < spans.len() && spans[covered].0.end <= token.span.start {
+            covered += 1;
+        }
+        if covered < spans.len() && spans[covered].0.start < token.span.end {
+            continue;
+        }
+        if let Some((kind, modifiers)) = classify(doc, index) {
+            tokens.push((token.span, kind, modifiers));
+        }
+    }
+    spans.extend(tokens);
+    spans.sort_by_key(|(span, _, _)| span.start);
+    let mut data = Vec::new();
+    let (mut last_line, mut last_character) = (0, 0);
+    for (span, kind, modifiers) in spans {
+        let mut start = span.start;
+        for segment in text[span.start..span.end].split_inclusive(['\r', '\n']) {
+            let content = segment.trim_end_matches(['\r', '\n']);
+            if !content.is_empty() {
+                let position = doc.lines[0].position(text, start);
+                let delta_line = position.line - last_line;
+                let delta_character = if delta_line == 0 {
+                    position.character - last_character
+                } else {
+                    position.character
+                };
+                data.extend(
+                    [
+                        delta_line,
+                        delta_character,
+                        content.encode_utf16().count(),
+                        kind,
+                        modifiers,
+                    ]
+                    .map(number),
+                );
+                last_line = position.line;
+                last_character = position.character;
+            }
+            start += segment.len();
+        }
+    }
+    object([("data", Json::Array(data))])
+}

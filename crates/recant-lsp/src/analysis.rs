@@ -161,7 +161,7 @@ impl Analysis {
         }
         if let Some(symbol) = self.indexes[file]
             .iter()
-            .find(|symbol| symbol.selection == token.span)
+            .find(|symbol| symbol.selection == token.span && symbol.class != Class::Impl)
         {
             return Some(Resolved {
                 file,

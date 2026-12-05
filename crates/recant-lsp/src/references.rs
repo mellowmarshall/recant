@@ -1,0 +1,78 @@
+use crate::analysis::{Analysis, Resolved};
+use crate::imports::path_key;
+use crate::json::{Json, object, string};
+use crate::symbols;
+use crate::utf16::{file_path, file_uri};
+use recant_ast::span::Span;
+use std::collections::BTreeMap;
+
+pub(crate) struct Occurrence {
+    pub(crate) uri: String,
+    pub(crate) span: Span,
+    pub(crate) range: Json,
+}
+
+pub(crate) fn key(uri: &str) -> String {
+    file_path(uri).map_or_else(|| uri.into(), |path| file_uri(&path_key(&path)))
+}
+
+pub(crate) fn collect(
+    doc: &Analysis,
+    target: &Resolved<'_>,
+    analyses: &BTreeMap<String, Analysis>,
+    declaration: bool,
+) -> Vec<Occurrence> {
+    let target_key = key(&doc.graph.files[target.file].uri);
+    let mut occurrences = BTreeMap::new();
+    for analysis in std::iter::once(doc).chain(analyses.values()) {
+        for (file, source) in analysis.graph.files.iter().enumerate() {
+            let source_key = key(&source.uri);
+            for (index, token) in source.tokens.iter().enumerate() {
+                if token.text != target.symbol.name
+                    || matches!(token.text.as_str(), "self" | "Self")
+                {
+                    continue;
+                }
+                let is_declaration =
+                    source_key == target_key && token.span == target.symbol.selection;
+                if is_declaration && !declaration {
+                    continue;
+                }
+                let Some(hit) = analysis.resolve(file, index) else {
+                    continue;
+                };
+                if hit.symbol.selection != target.symbol.selection
+                    || key(&analysis.graph.files[hit.file].uri) != target_key
+                {
+                    continue;
+                }
+                occurrences
+                    .entry((source_key.clone(), token.span.start))
+                    .or_insert_with(|| Occurrence {
+                        uri: source.uri.clone(),
+                        span: token.span,
+                        range: analysis.lines[file].range(&source.text, token.span),
+                    });
+            }
+        }
+    }
+    let mut occurrences: Vec<_> = occurrences.into_values().collect();
+    occurrences.sort_by(|a, b| (&a.uri, a.span.start).cmp(&(&b.uri, b.span.start)));
+    occurrences
+}
+
+pub(crate) fn find(
+    doc: &Analysis,
+    offset: usize,
+    analyses: &BTreeMap<String, Analysis>,
+    declaration: bool,
+) -> Json {
+    let target = symbols::token_at(&doc.graph.files[0].tokens, offset)
+        .and_then(|index| doc.resolve(0, index));
+    Json::Array(target.map_or_else(Vec::new, |target| {
+        collect(doc, &target, analyses, declaration)
+            .into_iter()
+            .map(|hit| object([("uri", string(hit.uri)), ("range", hit.range)]))
+            .collect()
+    }))
+}

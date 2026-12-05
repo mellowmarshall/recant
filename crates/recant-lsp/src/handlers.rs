@@ -3,6 +3,7 @@ use crate::features::{self, SHOW_HINT};
 use crate::imports::{Buffer, Buffers, path_key};
 use crate::json::{Json, number, object, string};
 use crate::utf16::{Position, file_path};
+use crate::{formatting, references, rename, semantic_tokens};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -56,6 +57,49 @@ impl Session {
                 self.state = State::Shutdown;
                 Ok(Json::Null)
             }
+            "textDocument/formatting" => {
+                if !formatting::valid_options(params) {
+                    return Err(INVALID_PARAMS);
+                }
+                Ok(self
+                    .document(params)?
+                    .map_or_else(empty, formatting::format))
+            }
+            "textDocument/semanticTokens/full" => Ok(self
+                .document(params)?
+                .map_or_else(|| object([("data", empty())]), semantic_tokens::full)),
+            "textDocument/references" => {
+                let declaration = match params.get("context") {
+                    None => true,
+                    Some(Json::Object(context)) => match context.get("includeDeclaration") {
+                        None => true,
+                        Some(Json::Bool(value)) => *value,
+                        _ => return Err(INVALID_PARAMS),
+                    },
+                    _ => return Err(INVALID_PARAMS),
+                };
+                Ok(self
+                    .positioned(params)?
+                    .map_or_else(empty, |(doc, offset)| {
+                        references::find(doc, offset, &self.analyses, declaration)
+                    }))
+            }
+            "textDocument/prepareRename" => Ok(self
+                .positioned(params)?
+                .map_or(Json::Null, |(doc, offset)| rename::prepare(doc, offset))),
+            "textDocument/rename" => {
+                let name = params
+                    .get("newName")
+                    .and_then(Json::str)
+                    .filter(|name| rename::identifier(name))
+                    .ok_or(INVALID_PARAMS)?;
+                self.positioned(params)?.map_or_else(
+                    || Ok(rename::empty()),
+                    |(doc, offset)| {
+                        rename::edits(doc, offset, name, &self.analyses).ok_or(INVALID_PARAMS)
+                    },
+                )
+            }
             "textDocument/documentSymbol" => {
                 Ok(self.document(params)?.map_or_else(empty, features::outline))
             }
@@ -106,6 +150,18 @@ impl Session {
             .offset(&doc.graph.files[0].text, position)
             .ok_or(INVALID_PARAMS)?;
         Ok(feature(doc, offset))
+    }
+
+    fn positioned(&self, params: &Json) -> Result<Option<(&Analysis, usize)>, Fault> {
+        let position = params
+            .get("position")
+            .and_then(Position::read)
+            .ok_or(INVALID_PARAMS)?;
+        Ok(self.document(params)?.and_then(|doc| {
+            doc.lines[0]
+                .offset(&doc.graph.files[0].text, position)
+                .map(|offset| (doc, offset))
+        }))
     }
 
     fn document(&self, params: &Json) -> Result<Option<&Analysis>, Fault> {
@@ -216,6 +272,13 @@ fn capabilities() -> Json {
             "capabilities",
             object([
                 ("positionEncoding", string("utf-16")),
+                ("documentFormattingProvider", supported.clone()),
+                ("referencesProvider", supported.clone()),
+                (
+                    "renameProvider",
+                    object([("prepareProvider", supported.clone())]),
+                ),
+                ("semanticTokensProvider", semantic_tokens::capability()),
                 ("textDocumentSync", number(1)),
                 ("hoverProvider", supported.clone()),
                 (

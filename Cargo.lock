@@ -165,6 +165,7 @@ name = "recant-lsp"
 version = "0.1.0"
 dependencies = [
  "recant-ast",
+ "recant-fmt",
  "recant-meter",
  "recant-mir",
  "recant-syntax",

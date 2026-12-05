@@ -48,6 +48,7 @@ pub(crate) enum ConstExpr {
     /// A number.
     Lit(ConstValue),
     Boolean(Name, bool),
+    Cast(crate::types::ScalarType, Box<Self>, Span),
     Typed(crate::type_alias::Alias, Box<Self>, Span),
     Array(Vec<Self>, Option<Box<Self>>, Span),
     ByteIndex(Box<Self>, Box<Self>, Span),
@@ -127,6 +128,9 @@ impl ConstExpr {
                     .cloned()
                     .unwrap_or(ConstValue::Word(u32::from(*value))),
             ),
+            Self::Cast(ty, value, span) => {
+                crate::const_casts::evaluate(*ty, value, *span, layout, errors)
+            }
             Self::Typed(ty, value, span) => {
                 crate::const_arrays::evaluate(ty, value, *span, layout, errors)
             }
@@ -334,7 +338,10 @@ impl Reader<'_> {
 
     /// The `const` expression of `n` and the depth of its tree (a long
     /// flat chain is refused at [`MAX_DEPTH`], as in [`Reader::expr`]).
-    fn const_depth(&self, n: &Cst) -> Result<(ConstExpr, usize), Diagnostic> {
+    pub(crate) fn const_depth(&self, n: &Cst) -> Result<(ConstExpr, usize), Diagnostic> {
+        if matches!(n.rule, Rule::Cast | Rule::ConstCast) && !kids(n, Rule::CastType).is_empty() {
+            return self.const_cast(n);
+        }
         let not_const = |what: String| Ok((ConstExpr::NotConst(self.span(n), what), 1));
         match n.rule {
             Rule::ScalarLimit => return Ok((self.scalar_limit(n)?, 1)),

@@ -268,3 +268,10 @@
 
 (retag_statement "retag" @keyword)
 (retag_statement "->" @operator)
+
+(cast_expression "as" @keyword)
+(cast_expression type: (qualified_name) @type)
+(cast_expression type: (identifier) @type)
+(const_cast_expression "as" @keyword)
+(const_cast_expression type: (identifier) @type)
+(const_cast_expression type: (qualified_name) @type)

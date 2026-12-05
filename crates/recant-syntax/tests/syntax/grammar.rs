@@ -129,8 +129,8 @@ fn a_special_sequence_out_of_place_is_refused() {
 #[test]
 fn two_productions_with_one_rust_name_are_refused() {
     refuses(
-        "product = unary, { product operator, unary } ;",
-        "product = unary, { ( product operator | Times ), unary } ;\nTimes = \"x\" ;",
+        "product = cast, { product operator, cast } ;",
+        "product = cast, { ( product operator | Times ), cast } ;\nTimes = \"x\" ;",
         "times gets the same Rust name as another production",
     );
 }

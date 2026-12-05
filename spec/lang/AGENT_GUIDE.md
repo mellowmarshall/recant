@@ -59,6 +59,7 @@ For task-owned acceptance inputs, use `recant harness kernel.rc --vectors VECTOR
 - `x += e`, `x -= e`, `x ^= e`, `x rotl= e` and `x rotr= e` are reversible updates. `e` must not read `x`. `x <=> y` exchanges storage. There is no ordinary destructive assignment.
 - Shifts accept expressions such as `x << k`. Unsigned comparisons, shifts and division use `<`, `<=`, `>`, `>=`, `>>`, `/`, `%`; signed forms use `<$`, `<=$`, `>$`, `>=$`, `>>$`, `/$`, `%$`. Signed division truncates toward zero. A zero divisor or signed minimum divided by -1 stops with `SAssert`.
 - `&&` and `||` evaluate both operands and return 0 or 1; they do not short-circuit. Comparisons do not chain. See the reference for precedence.
+- In edition `"2027"`, use `expr as T` for explicit scalar conversion. Scalar aliases are valid targets. Casts bind after unary operators and before multiplication, and chain to the left. Narrow casts keep low bits; signed widening sign-extends, unsigned widening zero-extends, and `as bool` produces 0 or 1. Casts preserve secret taint and erase no stored state. They are not supported in contracts. Use `(wide >> 32) as u32` for the high word of a `u64`. See `ed2027/scalar_casts.rc`.
 - Numbers may be decimal, hexadecimal or binary with `_` between digits. Character literals are ASCII byte values. Byte strings support escapes, constant indexing and `len`.
 
 ```recant

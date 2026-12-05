@@ -196,6 +196,7 @@ impl Analysis {
             {
                 self.named(file, token.span.start, &token.text, Some(Class::Procedure))
             }
+            Some("as") => self.named(file, token.span.start, &token.text, Some(Class::TypeAlias)),
             Some("struct") => self.named(file, token.span.start, &token.text, Some(Class::Struct)),
             Some("enum") => self.named(file, token.span.start, &token.text, Some(Class::Enum)),
             Some("::") => self

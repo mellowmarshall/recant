@@ -93,14 +93,22 @@ module.exports = {
 
   _product: $ => choice(
     alias($._product_expr, $.binary_expression),
-    $._unary,
+    $._cast,
   ),
 
   _product_expr: $ => seq(
     field('left', $._product),
     field('operator', choice('*', '/', '%', '/$', '%$')),
-    field('right', $._unary),
+    field('right', $._cast),
   ),
+
+  _cast: $ => choice($.cast_expression, $._unary),
+
+  cast_expression: $ => prec.left(1, seq(
+    field('value', $._cast),
+    'as',
+    field('type', choice($.scalar_type, $._qualified_identifier)),
+  )),
 
   _unary: $ => choice(
     $.unary_expression,

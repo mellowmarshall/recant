@@ -130,7 +130,9 @@ impl Check<'_> {
                     format!("associated constant requires a constant expression: {what}"),
                 ));
             }
-            ConstExpr::Unary(_, _, value) | ConstExpr::ByteLength(value, _) => self.expr(value)?,
+            ConstExpr::Cast(_, value, _)
+            | ConstExpr::Unary(_, _, value)
+            | ConstExpr::ByteLength(value, _) => self.expr(value)?,
             ConstExpr::Bin(op, span, a, b) => {
                 let left = self.expr(a)?;
                 let right = self.expr(b)?;

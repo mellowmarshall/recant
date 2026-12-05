@@ -74,7 +74,11 @@ pub(crate) struct Syntax {
 
 impl Syntax {
     pub(crate) fn capture(node: &Cst, tokens: &[Token]) -> Self {
-        let mut out = Vec::new();
+        let mut out = if crate::edition::is_modern(tokens) {
+            tokens[..2].to_vec()
+        } else {
+            Vec::new()
+        };
         let tree = copy(node, tokens, &mut out);
         Self {
             tree,
@@ -98,21 +102,32 @@ impl Syntax {
         self.imported = false;
     }
 
-    pub(crate) fn validate(&self, layout: &StructLayout, errors: &mut Vec<Diagnostic>) {
+    pub(crate) fn validate(
+        &self,
+        layout: &StructLayout,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Option<(u32, Span)> {
         if self.imported {
-            return;
+            return None;
         }
-        match Reader::new(&self.tokens).const_word(&self.tree) {
+        let reader = Reader::new(&self.tokens);
+        reader.locals.borrow_mut().structs = layout.clone();
+        match reader.const_word(&self.tree) {
             Ok(word) => {
-                if crate::structs::resolve_const(&word, layout, errors) == Some(0) {
+                let len = crate::structs::resolve_const(&word, layout, errors)?;
+                if len == 0 {
                     errors.push(Diagnostic::new(
                         Code::ArraySize,
                         word.span(),
                         "array types must have length at least 1",
                     ));
                 }
+                Some((len, word.span()))
             }
-            Err(error) => errors.push(error),
+            Err(error) => {
+                errors.push(error);
+                None
+            }
         }
     }
 
@@ -155,8 +170,7 @@ fn copy(node: &Cst, tokens: &[Token], out: &mut Vec<Token>) -> Cst {
 
 pub(crate) fn text(node: &Cst, tokens: &[Token]) -> String {
     let syntax = Syntax::capture(node, tokens);
-    syntax
-        .tokens
+    syntax.tokens[syntax.tree.start..syntax.tree.end]
         .iter()
         .map(|t| t.text.as_str())
         .collect::<Vec<_>>()
@@ -208,18 +222,14 @@ pub(crate) fn validate_aliases(layout: &StructLayout, errors: &mut Vec<Diagnosti
             if length.is_imported() {
                 break;
             }
-            length.validate(layout, errors);
-            let mut tokens = Vec::new();
-            let node = length.insert(&mut tokens, Span::default());
-            if let Ok(word) = Reader::new(&tokens).const_word(&node)
-                && let Some(len) = crate::structs::resolve_const(&word, layout, &mut Vec::new())
+            if let Some((len, span)) = length.validate(layout, errors)
                 && let Some(previous) = product
             {
                 product = previous.checked_mul(len);
                 if product.is_none() {
                     errors.push(Diagnostic::new(
                         Code::ArraySize,
-                        word.span(),
+                        span,
                         "array type dimensions overflow 32 bits",
                     ));
                 }

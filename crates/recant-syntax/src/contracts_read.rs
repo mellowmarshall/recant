@@ -89,6 +89,7 @@ impl Reader<'_> {
             errors.push(err(Code::ContractEffect, span, m));
             return Ok(None);
         }
+        crate::casts::reject_contract_casts(form, self)?;
         let (term, term_ty, _) = if self.has_wide_contract_terms(form) {
             self.wide_contract_term(form, side, errors)?
         } else {

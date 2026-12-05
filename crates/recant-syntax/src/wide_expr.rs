@@ -141,7 +141,7 @@ pub(crate) fn binary(
     Ok(Value::wide(words, ty, taint, adaptable))
 }
 
-fn ensure_budget(a: &Value, b: Option<&Value>, span: Span) -> Result<(), Diagnostic> {
+pub(crate) fn ensure_budget(a: &Value, b: Option<&Value>, span: Span) -> Result<(), Diagnostic> {
     let complexity =
         |value: &Value| wide64::size(&value.lo) + value.hi.as_ref().map_or(0, wide64::size);
     if complexity(a) + b.map_or(0, complexity) > 1024 {

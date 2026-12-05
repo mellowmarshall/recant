@@ -260,7 +260,7 @@ fn no_summary(f: &Func, l: &Lifted, what: &str) {
 
 /// `l` with the shift of the first statement that updates a variable
 /// named `..{var}` one more, its module lowered again.
-fn shifted(l: &Lifted, var: &str) -> Lifted {
+pub(crate) fn shifted(l: &Lifted, var: &str) -> Lifted {
     changed(l, var, &|k| match k {
         ExprKind::Shift(_, _, n) => *n += 1,
         k => panic!("not a shift: {k:?}"),
@@ -269,7 +269,7 @@ fn shifted(l: &Lifted, var: &str) -> Lifted {
 
 /// `l` with the first statement that updates a variable named `..{var}`
 /// changed by `edit`, its module lowered again.
-fn changed(l: &Lifted, var: &str, edit: &dyn Fn(&mut ExprKind)) -> Lifted {
+pub(crate) fn changed(l: &Lifted, var: &str, edit: &dyn Fn(&mut ExprKind)) -> Lifted {
     fn first(body: &mut [Stmt], var: &str, edit: &dyn Fn(&mut ExprKind)) -> bool {
         body.iter_mut().any(|s| match &mut s.kind {
             StmtKind::Update { x, e, .. } if x.text.ends_with(var) => {

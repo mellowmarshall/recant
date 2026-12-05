@@ -230,7 +230,7 @@ pub(crate) struct Known {
     /// ([`crate::rmir_div`]) for the next word [`Known::define`] makes: it
     /// is `ite(guard, word, h op k)`.
     pub(crate) wrap: Option<(String, String)>,
-    /// Each four-word group walk an encoder ran as its effect, by index
+    /// Each word group walk an encoder ran as its effect, by index
     /// ([`crate::rmir_wide`]): the words of the store variables it reads
     /// or writes where it started, and where it ended.
     pub(crate) walks: HashMap<usize, crate::rmir_wide::Ends>,

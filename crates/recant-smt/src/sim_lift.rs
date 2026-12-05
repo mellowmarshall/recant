@@ -176,7 +176,7 @@ pub fn lift_under(
     if calls.is_some() {
         crate::llvm_scall::declare(&mut s, f);
     }
-    // with a four-word group run as its effect, the segments read its
+    // with a word group run as its effect, the segments read its
     // outputs as their functions (`crate::rmir_wide`)
     let summed = div.and_then(|d| d.wide()).map(|w| w.reading(f));
     if let Some(g) = &summed {
@@ -269,7 +269,7 @@ fn top(c: &Proc, h: &Header) -> Option<usize> {
 /// The query under construction.
 struct Query<'q> {
     f: &'q Func,
-    /// The function the segments walk: `f`, or its reading with four-word
+    /// The function the segments walk: `f`, or its reading with word
     /// groups' outputs as their functions ([`crate::rmir_wide`]).
     walked: &'q Func,
     l: &'q Lifted,

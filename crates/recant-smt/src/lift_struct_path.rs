@@ -47,7 +47,7 @@ pub(crate) struct St<'a> {
     pub(crate) sites: HashMap<String, crate::lift_call::Site>,
     /// Each call site matched: its callee and its value's ancilla.
     pub(crate) calls: Vec<(String, String, crate::lift_call::Site)>,
-    /// The planned four-word groups and their walks ([`crate::lift_struct_wide`]).
+    /// The planned word groups and their walks ([`crate::lift_struct_wide`]).
     pub(crate) wide: crate::lift_struct_wide::Wide,
 }
 

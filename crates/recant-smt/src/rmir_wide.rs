@@ -1,12 +1,16 @@
-//! A four-word group run as its effect (#1227). Trusted code.
+//! A two-word `i64` or four-word `i128` group run as its effect (#1227,
+//! #1237). Trusted code.
 //!
-//! The lifter emits each 32-bit line of a four-word `i128` group
-//! ([`crate::llvm_wide128`]) by its rule, so a whole-run `lift` or
+//! The lifter emits each 32-bit line of a two-word group
+//! ([`crate::llvm_two64`]) or a four-word group ([`crate::llvm_wide128`])
+//! by its rule, so a whole-run `lift` or
 //! `lift-sim` query holds two different circuits of each group: the
 //! reading's lines and the lifted statements. Z3 decides no such query of
 //! `q16::div` (#1224: a 128-stage restoring `sdiv`, a general product and
 //! a four-word rounding chain), though the structural check proves every
-//! statement by its rule's lemma. This module lets both sides take each
+//! statement by its rule's lemma; nor the whole-run `lift` or `lift-sim`
+//! of `poly1305::mul_mod` (#998: 25 two-word products of free words in one
+//! claim). This module lets both sides take each
 //! group by its effect: every output of the group (a value its lines give
 //! to the rest of the function) is one uninterpreted function of the
 //! inputs it reads (the values its lines read from outside), the same
@@ -30,7 +34,9 @@
 //! no erase), every walk of it lowers, and each
 //! read the code makes before it writes the variable is of a variable an
 //! input's read reads; its outputs are those held after every walk by a
-//! variable the code writes.
+//! variable the code writes. Walks of one group with the same code must
+//! have the same wraps, and no walk's code may be another group's: then
+//! the code an encoder matches names one group and its outputs.
 //!
 //! **The effect.** With `x_k` the input reads' words where the code starts
 //! and `g` = each variable the code writes but no input read reads is 0
@@ -89,10 +95,10 @@ use recant_mir::ir::{Expr as IExpr, Instr, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// The comment of a query whose encoding ran a four-word group as its
-/// effect.
+/// The comment of a query whose encoding ran a two-word or four-word
+/// group as its effect.
 pub const MARK: &str =
-    "four-word groups run as their effect, with the structural check's lemmas (rmir_wide)";
+    "word groups run as their effect, with the structural check's lemmas (rmir_wide)";
 
 /// One walk of a group lowered and read by store variable.
 #[derive(Debug)]
@@ -206,7 +212,36 @@ fn lowered(p: &Program, part: &Part, site: &Site) -> Option<Walk> {
 /// copies, with no loop and no erase, and `f` has a group?
 fn applies(f: &Func, l: &Lifted) -> bool {
     let copy = l.contract == recant_lift::Contract::Copy && !l.erased;
-    copy && l.headers.is_empty() && l.unrolled.is_empty() && !f.wide.is_empty()
+    let grouped = !f.wide.is_empty() || !f.groups.is_empty();
+    copy && l.headers.is_empty() && l.unrolled.is_empty() && grouped
+}
+
+/// A kept walk and its wraps: each kept output's defining instruction,
+/// and the output, by its index among the kept.
+type Kept = (Walk, Vec<(usize, usize)>);
+
+/// The walks `ws` of one group with the outputs `outs` kept, each code
+/// once; `None` when two of them have the same code but not the same
+/// wraps (the code would not say which output is where).
+fn distinct(ws: Vec<Walk>, outs: &[usize]) -> Option<Vec<Kept>> {
+    let mut mine: Vec<Kept> = Vec::new();
+    for w in ws {
+        let wraps: Vec<(usize, usize)> = (outs.iter().enumerate())
+            .map(|(k, o)| Some((w.outs[*o]?, k)))
+            .collect::<Option<_>>()?;
+        match mine.iter().find(|(x, _)| x.code == w.code) {
+            Some((_, same)) if *same == wraps => {}
+            Some(_) => return None,
+            None => mine.push((w, wraps)),
+        }
+    }
+    Some(mine)
+}
+
+/// Is no code of `mine` one of a walk of another group in `list` (so an
+/// encoder's match of a code names one group)?
+fn fresh(list: &[Lowered], mine: &[Kept]) -> bool {
+    !(mine.iter()).any(|(w, _)| list.iter().any(|x| x.code == w.code))
 }
 
 impl Groups {
@@ -233,19 +268,14 @@ impl Groups {
             let outs: Vec<usize> = (0..n)
                 .filter(|o| ws.iter().all(|w| w.outs[*o].is_some()))
                 .collect();
-            if outs.is_empty() {
+            let mine = distinct(ws, &outs);
+            let Some(mine) = mine.filter(|m| !outs.is_empty() && fresh(&list, m)) else {
                 continue;
-            }
+            };
             let mut part = parts[group].clone()?;
             part.outs = outs.iter().map(|o| part.outs[*o].clone()).collect();
             kept[group] = Some(part);
-            for w in ws {
-                if list.iter().any(|x| x.code == w.code) {
-                    continue;
-                }
-                let wraps = (outs.iter().enumerate())
-                    .map(|(k, o)| (w.outs[*o].expect("kept"), k))
-                    .collect();
+            for (w, wraps) in mine {
                 list.push(Lowered {
                     group,
                     code: w.code,
@@ -454,3 +484,7 @@ fn starts(code: &[Option<Instr>], j: usize, want: &[Instr]) -> bool {
             .get(j..j + want.len())
             .is_some_and(|got| got.iter().zip(want).all(|(g, w)| g.as_ref() == Some(w)))
 }
+
+#[cfg(test)]
+#[path = "rmir_wide_tests.rs"]
+mod tests;

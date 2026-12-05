@@ -129,7 +129,7 @@ struct Lowered {
 }
 
 /// The chains of one lifted function, and which an encoder ran as their
-/// effect; with the four-word groups it may run as theirs
+/// effect; with the two-word and four-word groups it may run as theirs
 /// ([`crate::rmir_wide`]).
 #[derive(Debug)]
 pub struct Chains {
@@ -141,8 +141,8 @@ pub struct Chains {
 }
 
 impl Chains {
-    /// The chains of the lift `l` of `f`, and its four-word groups: none
-    /// when `f` has neither a `udiv` or `urem` nor a group, when the
+    /// The chains of the lift `l` of `f`, and its word groups: none when
+    /// `f` has neither a `udiv` or `urem` nor a group, when the
     /// structural check refuses the lift, or when it matched no chain and
     /// kept no group.
     pub fn of(f: &Func, l: &Lifted) -> Option<Chains> {
@@ -151,7 +151,7 @@ impl Chains {
             .iter()
             .flat_map(|b| &b.insts)
             .any(|i| matches!(&i.kind, Kind::Bin { op, .. } if op == "udiv" || op == "urem"));
-        if !divides && f.wide.is_empty() {
+        if !divides && f.wide.is_empty() && f.groups.is_empty() {
             return None;
         }
         let found = check(f, l).ok()?;
@@ -173,7 +173,7 @@ impl Chains {
         })
     }
 
-    /// The four-word groups an encoder may run as their effect.
+    /// The two-word and four-word groups an encoder may run as their effect.
     pub fn wide(&self) -> Option<&crate::rmir_wide::Groups> {
         self.wide.as_ref()
     }
@@ -258,7 +258,7 @@ impl Chains {
         self.list.len()
     }
 
-    /// Whether there is none (a lift with four-word groups only).
+    /// Whether there is none (a lift with word groups only).
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
     }
@@ -268,7 +268,7 @@ impl Chains {
         !self.used.borrow().is_empty()
     }
 
-    /// Did an encoder run a four-word group as its effect?
+    /// Did an encoder run a word group as its effect?
     pub fn wide_used(&self) -> bool {
         self.wide.as_ref().is_some_and(|w| w.used())
     }
@@ -323,15 +323,15 @@ pub fn guard_under(
 pub(crate) enum By {
     /// A division chain.
     Chain,
-    /// A four-word group's walk ([`crate::rmir_wide`]).
+    /// A word group's walk ([`crate::rmir_wide`]).
     Group,
-    /// A four-word group's walk undone.
+    /// A word group's walk undone.
     Undo,
 }
 
 /// One chain's effect while an encoder runs it: at the last carry and the
-/// last take, the term that wraps the word they define; or a four-word
-/// group walk's, or its undoing's ([`By`]).
+/// last take, the term that wraps the word they define; or a word group
+/// walk's, or its undoing's ([`By`]).
 pub(crate) struct Effect {
     k: usize,
     wraps: Vec<(usize, (String, String))>,
@@ -505,7 +505,7 @@ fn lowered(p: &Program, c: Chain) -> Option<Lowered> {
     })
 }
 
-/// The lemmas a certificate takes for the chains and the four-word groups
+/// The lemmas a certificate takes for the chains and the word groups
 /// of `div` its encoding ran as their effect, with [`MARK`] (chains) and
 /// [`crate::rmir_wide::MARK`] (groups) in `s` when there are any (none
 /// when it ran none: the query is as without this module).

@@ -197,7 +197,7 @@ fn lift_words(
     if !f.callees.is_empty() && calls.is_none() {
         return Err(refused("a call with no structurally checked site".into()));
     }
-    // with a four-word group run as its effect, the reading defines its
+    // with a word group run as its effect, the reading defines its
     // outputs as their functions (`crate::rmir_wide`)
     let summed = div.and_then(|d| d.wide()).map(|w| w.reading(f));
     let reading = summed.as_ref().unwrap_or(f);

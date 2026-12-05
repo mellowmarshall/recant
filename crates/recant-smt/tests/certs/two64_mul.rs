@@ -16,7 +16,8 @@ use recant_smt::cert::Outcome;
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Arg, Func, Kind};
 use recant_smt::llvm_two64::{self, Group, REFUSED};
-use recant_smt::{lift_struct, lift_two64, lift_two64_mul, sim_lift};
+use recant_smt::rmir_div::Chains;
+use recant_smt::{lift_struct, lift_two64, lift_two64_mul, rmir_wide, sim_lift};
 
 const PATHS: [&str; 2] = [
     "kernels::quant::saturating_rounding_doubling_high_mul",
@@ -39,7 +40,9 @@ const RULES: [&str; 7] = ["add", "icmp.sgt", "mul", "sdiv", "select", "sext", "t
 
 /// The checker reads the program's eight 64-bit instructions as their
 /// groups, and builds every lift certificate with the seven group lemmas;
-/// the product's lemma carries the plan's four lemmas.
+/// the product's lemma carries the plan's four lemmas. `lift` and
+/// `lift-sim` run the groups as their effect with all of the structural
+/// check's lemmas (`recant_smt::rmir_wide`, #1237).
 #[test]
 fn the_checker_reads_the_product_and_builds_the_certificates() {
     for path in PATHS {
@@ -66,9 +69,20 @@ fn the_checker_reads_the_product_and_builds_the_certificates() {
         );
         let c = l.checked().expect("checked");
         let lift = cert_lift::lift(&f, &c, &Io::of(&l), path).expect("lift");
-        assert_eq!(lift.lemmas.len(), 7, "{path}: lift");
         let sim = sim_lift::lift(&f, &l, path).expect("lift-sim");
-        assert!(sim.lemmas.is_empty(), "{path}: lift-sim");
+        // the product's function runs its groups as their effect (#1237:
+        // 4 walks, 6 outputs): both carry the check's lemmas, these among
+        // them, each once
+        let d = Chains::of(&f, &l).expect("the groups");
+        let w = d.wide().expect("two-word groups");
+        assert_eq!((w.len(), w.outputs()), (4, 6), "{path}: walks, outputs");
+        for c in [&lift, &sim] {
+            assert!(c.query.contains(rmir_wide::MARK), "{path}: {}", c.name);
+            assert_eq!(c.lemmas.len(), 34, "{path}: {}", c.name);
+            for r in &want {
+                assert!(c.lemmas.iter().any(|m| &m.name == r), "{path}: {r}");
+            }
+        }
         let st = lift_struct::check(&f, &l).expect("lift-struct");
         for r in &want {
             assert!(st.lemmas.iter().any(|c| &c.name == r), "{path}: {r}");

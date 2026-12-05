@@ -1,5 +1,5 @@
-//! The structural check's record of each planned four-word group it walks
-//! ([`crate::rmir_wide_plan`], #1227): the statements its lines took, the
+//! The structural check's record of each planned two-word or four-word
+//! group it walks ([`crate::rmir_wide_plan`], #1227, #1237): the statements its lines took, the
 //! reads of its inputs before them and the variable that holds each output
 //! after them, for [`crate::rmir_wide`]. It records only: what it checks
 //! is the check's own walk. Trusted code, with the rest of the check.

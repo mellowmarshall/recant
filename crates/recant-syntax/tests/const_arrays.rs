@@ -155,3 +155,23 @@ fn const_arrays_maximum_table_has_logarithmic_dispatch_depth() {
     let errors = parse_checked(&source.replace("1024", "1025")).unwrap_err();
     assert!(errors.iter().any(|d| d.code == Code::ArraySize));
 }
+
+#[test]
+fn const_arrays_reject_scalar_field_selectors() {
+    for src in [
+        "edition \"2027\"\nconst K: [u32; 1] = [2]\nout: u32\ni: u32\nfn main() { out ^= K[i].bogus }",
+        "edition \"2027\"\nconst K: [u32; 1] = [2]\nout: u32\ni: u32\nfn main() { out += K[i].bogus }",
+        "edition \"2027\"\nconst K: [u32; 1] = [2]\nout: u32\nfn main() { out ^= K[0].bogus }",
+        "edition \"2027\"\nconst K: [u32; 1] = [2]\nout: u32\ni: u32\nfn main() { out ^= K[i].a.b }",
+        "edition \"2027\"\nconst K: [u32; 1] = [2]\nconst X = K[0].bogus\nfn main() {}",
+    ] {
+        let errors = parse_checked(src).expect_err(src);
+        assert!(!errors.is_empty(), "{src}");
+        if !src.contains("const X") {
+            assert!(
+                errors.iter().any(|d| d.code == Code::StructKind),
+                "{src}: {errors:?}"
+            );
+        }
+    }
+}

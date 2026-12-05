@@ -65,6 +65,16 @@ impl Reader<'_> {
             return Ok(None);
         };
         let span = self.span(el);
+        if !kids(el, Rule::Identifier).is_empty() {
+            return Err(Diagnostic::new(
+                Code::StructKind,
+                span,
+                format!(
+                    "constant array elements have scalar type `{}` and have no fields",
+                    ty.name()
+                ),
+            ));
+        }
         let [index] = kids(el, Rule::Expression)[..] else {
             return Err(self.odd(el));
         };

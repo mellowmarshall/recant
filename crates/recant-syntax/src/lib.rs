@@ -96,6 +96,8 @@ mod resolve;
 mod resolve_path;
 mod retag;
 mod retag_indexed;
+mod scalar_match;
+mod scalar_match_condition;
 mod scoped;
 mod secret;
 mod signed;

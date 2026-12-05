@@ -342,3 +342,7 @@ Place `#[budget(erased_bits <= 0, data <= N * 4)]` before `fn` to bound static e
 | `ensures x = 1` | R-WF-022: contract has an effect | Write `ensures x == 1`. |
 | Leaving a word parked at return | Charge-state error | Wake it in the same mode. |
 | Omitting the loop index from a run store | Store length mismatch | Include every declared and scratch word. |
+
+Edition "2027" scalar match patterns accept integer and character literals, negative signed literals, scalar limits, named constants and associated constants. Use | for alternatives, lo..hi for an exclusive upper bound, and lo..=hi for an inclusive upper bound. Endpoints must fit the scrutinee type; typed constants must have that exact type. Empty ranges, overlapping alternatives and arms after _ are errors. A match needs _ unless its intervals cover the whole type domain. An exhaustive match without _ traps with SAssert on an invalid runtime word, in either direction.
+
+Scalar subjects can be places or indexed array elements, including struct fields and multiple dimensions. Each array axis has a bounds check. Arms must preserve the subject and its array and indices (L2); secret subjects and secret indices are refused (L8). Each arm lowers to a symmetric reversible condition with no erasure. Scalar patterns require edition "2027"; enum patterns and if let retain their existing rules. See [scalar_match.rc](ed2027/scalar_match.rc).

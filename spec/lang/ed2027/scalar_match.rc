@@ -1,0 +1,93 @@
+edition "2027"
+
+const OP_ADD = 1
+const OP_SUB = 2
+const OP_XOR = 3
+const OP_MIX = 4
+op: u8
+ch: u8
+delta: i32
+flag: bool
+wide: u64
+signed_value: i64
+out: u32
+ops: [u8; 2]
+i: u32
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  match op {
+    OP_ADD => {
+      out += 1
+    },
+    OP_SUB => {
+      out += 2
+    },
+    OP_XOR | OP_MIX => {
+      out += 4
+    },
+    0x10..=0x1F => {
+      out += 8
+    },
+    _ => {},
+  }
+  match ch {
+    '0'..='9' => {
+      out += 16
+    },
+    'a'..='z' => {
+      out += 32
+    },
+    _ => {},
+  }
+  match delta {
+    -10..=-1 => {
+      out += 64
+    },
+    0 => {
+      out += 128
+    },
+    1..=10 => {
+      out += 256
+    },
+    _ => {},
+  }
+  match flag {
+    0 => {
+      out += 512
+    },
+    1 => {
+      out += 1024
+    },
+  }
+  match ops[i] {
+    OP_ADD | OP_SUB => {
+      out += 2048
+    },
+    _ => {},
+  }
+  match wide {
+    0x1_0000_0000..=0x1_0000_000F => {
+      out += 4096
+    },
+    u64::MAX => {
+      out += 8192
+    },
+    _ => {},
+  }
+  match signed_value {
+    i64::MIN..=-11 => {
+      out += 16384
+    },
+    -10..=-1 => {
+      out += 32768
+    },
+    _ => {},
+  }
+}
+
+// run: [1, 48, 4294967295, 1, 0, 1, 4294967295, 4294967295, 0, 0, 0] m [1, 0] -> [1, 48, 4294967295, 1, 0, 1, 4294967295, 4294967295, 40017, 0, 0] m [1, 0] with fuel 4096 with budget 4096
+// run: [4, 97, 7, 0, 4294967295, 4294967295, 0, 2147483648, 0, 1, 0] m [0, 2] -> [4, 97, 7, 0, 4294967295, 4294967295, 0, 2147483648, 27428, 1, 0] m [0, 2] with fuel 4096 with budget 4096
+// run: [16, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0] -> [16, 64, 0, 0, 0, 0, 0, 0, 648, 0, 0] m [0, 0] with fuel 4096 with budget 4096
+// run: [0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0] m [0, 0] -> stop SAssert with fuel 4096 with budget 4096
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0] m [0, 0] -> stop SAssert with fuel 4096 with budget 4096

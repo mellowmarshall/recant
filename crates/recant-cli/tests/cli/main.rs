@@ -74,6 +74,7 @@ mod record_arrays;
 mod retag;
 mod runtime_for_loops;
 mod scalar_casts;
+mod scalar_match;
 mod scorecard;
 mod secret;
 mod self_and_slices;

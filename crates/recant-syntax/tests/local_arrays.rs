@@ -115,3 +115,24 @@ fn local_arrays_invalid_declarations_are_diagnostics() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn local_arrays_reject_enclosing_local_shadowing() {
+    for body in [
+        "local buf: [u32; 4] { local buf: [u32; 4] {} delocal buf } delocal buf",
+        "let buf: [u32; 4]; let buf: [u32; 4];",
+        "local x: u32 = 0 { local x: [u32; 4] {} delocal x } delocal x = 0",
+        "for i in 0..4 { local i: [u32; 4] {} delocal i }",
+        "local r: Ring<4> { local r: [u32; 4] {} delocal r } delocal r",
+    ] {
+        let errors = parse_checked(&source(body)).expect_err(body);
+        assert!(
+            errors.iter().any(|e| e.code == Code::Shadow),
+            "{body}: {errors:?}"
+        );
+    }
+    parse_checked(&source(
+        "local buf: [u32; 4] {} delocal buf; local buf: [u32; 4] {} delocal buf",
+    ))
+    .unwrap();
+}

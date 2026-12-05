@@ -110,12 +110,13 @@ impl Reader<'_> {
         let mut locals = self.locals.borrow_mut();
         if locals.declared_shadow_kind(&name.text).is_some()
             || locals.is_param(&name.text)
+            || locals.open.iter().any(|o| o.source == name.text)
             || locals.arm_bindings.iter().any(|(n, _, _)| n == &name.text)
         {
             return Err(Diagnostic::new(
                 Code::Shadow,
                 name.span,
-                "local array shadows a declaration, parameter, or match binding",
+                "local array shadows a declaration, parameter, enclosing local, or match binding",
             ));
         }
         let len = locals.const_word(&size).unwrap_or(0);

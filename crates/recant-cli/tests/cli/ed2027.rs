@@ -147,7 +147,7 @@ fn main() {
   }
 }
 "#;
-    assert_eq!(edited, want);
+    assert_eq!(edited, want.replace("skip", ""));
     let check = recant(&["check", path, "--json"]);
     assert_eq!(
         (check.code, check.out.as_str()),

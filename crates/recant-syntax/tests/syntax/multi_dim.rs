@@ -81,3 +81,42 @@ fn multi_dim_laws_and_generic_shapes() {
     let src = "edition \"2027\"\nmat: [[u32; 2]; 3]\nfn f<const N: u32>(a: &mut [[u32; N]; N]) { skip }\nfn main() { cant f(&mut mat) }";
     assert!(parse_checked(src).is_err());
 }
+
+#[test]
+fn indexed_len_rejects_trailing_fields_and_non_nested_targets() {
+    use recant_ast::diag::Code;
+    for (src, code) in [
+        (
+            "edition \"2027\"\nmat: [[u32; 4]; 3]\nx: u32\nfn main() { x += len(mat[0].bogus) }",
+            Code::StructKind,
+        ),
+        (
+            "edition \"2027\"\nmat: [[u32; 4]; 3]\nconst BAD = len(mat[0].bogus)\nfn main() {}",
+            Code::StructKind,
+        ),
+        (
+            "edition \"2027\"\nconst M: [[u32; 4]; 3] = [[1; 4]; 3]\nx: u32\nfn main() { x += len(M[0].bogus) }",
+            Code::StructKind,
+        ),
+        (
+            "edition \"2027\"\nstruct Frame { grid: [[u32; 4]; 3] }\nf: Frame\nx: u32\nfn main() { x += len(f.grid[0].bogus) }",
+            Code::StructKind,
+        ),
+        (
+            "edition \"2027\"\nstruct Point { x: u32 }\npts: [Point; 4]\nx: u32\nfn main() { x += len(pts[0]) }",
+            Code::ArrayKind,
+        ),
+        (
+            "edition \"2027\"\nstruct Point { x: u32 }\npts: [Point; 4]\nconst BAD = len(pts[0])\nfn main() {}",
+            Code::InvalidConst,
+        ),
+        (
+            "edition \"2027\"\nconst LABEL = b\"OK\"\nconst BAD = len(LABEL[0])\nfn main() {}",
+            Code::InvalidConst,
+        ),
+    ] {
+        let errors = parse_checked(src).expect_err(src);
+        assert!(errors.iter().any(|d| d.code == code), "{src}\n{errors:?}");
+    }
+    parse_checked("edition \"2027\"\nstruct Frame { grid: [[u32; 4]; 3] }\nf: Frame\nx: u32\nconst COLS = len(f.grid[0])\nfn main() { x += len(f.grid[0]) }").unwrap();
+}

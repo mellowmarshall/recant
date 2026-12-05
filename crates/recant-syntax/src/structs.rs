@@ -468,6 +468,7 @@ pub(crate) fn build_decls(
         }
     }
 
+    crate::const_fn::check(decls, &layout, errors);
     (vars, ArrayLayout { arrays }, layout)
 }
 

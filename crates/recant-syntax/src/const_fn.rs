@@ -49,18 +49,25 @@ pub(crate) fn register(decls: &[TopDecl], layout: &mut StructLayout, errors: &mu
             }
         }
     }
-    for decl in decls {
-        if let TopDecl::ConstFunction(function) = decl
-            && let Err(error) = crate::const_fn_check::function(function, layout)
-        {
-            errors.push(error);
-        }
-    }
     if !layout.const_fns.is_empty() {
         for decl in decls {
             if let TopDecl::Const { name, value } = decl {
                 layout.const_exprs.insert(name.text.clone(), value.clone());
             }
+        }
+    }
+}
+
+pub(crate) fn check(decls: &[TopDecl], layout: &StructLayout, errors: &mut Vec<Diagnostic>) {
+    for decl in decls {
+        if let TopDecl::ConstFunction(function) = decl
+            && layout
+                .const_fns
+                .get(&function.name.text)
+                .is_some_and(|registered| registered.name.span == function.name.span)
+            && let Err(error) = crate::const_fn_check::function(function, layout)
+        {
+            errors.push(error);
         }
     }
 }

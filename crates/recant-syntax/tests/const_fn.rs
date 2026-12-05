@@ -437,3 +437,90 @@ fn const_fn_casts_and_existing_constants_keep_their_semantics() {
     );
     folded("const fn f(true: u32) -> u32 { true }", "f(9)", "u32", "9");
 }
+
+#[test]
+fn const_fn_declaration_static_checks() {
+    for (decls, body) in [
+        (
+            "const fn f(n: u32) -> u32 { if n == 0 { return 1 }; x }",
+            "x ^= f(0)",
+        ),
+        ("const fn f() -> u32 { true }", ""),
+        (
+            "const fn f(n: u32) -> u32 { if n == 0 { return 1 } }",
+            "x ^= f(0)",
+        ),
+        (
+            "const fn f(n: u32) -> u32 { if n == 0 { return 1 } else if n == 1 { return 2 } }",
+            "x ^= f(0)",
+        ),
+        (
+            "const fn f(n: u32) -> u32 { for i in 0..n { return i } }",
+            "x ^= f(1)",
+        ),
+        ("const fn f() -> u32 {}", ""),
+        ("const fn f() -> u32 { return 1; x }", "x ^= f()"),
+        (
+            "const fn f(n: u32) -> u32 { if n == 0 { return 1 }; return true }",
+            "x ^= f(0)",
+        ),
+        (
+            "const fn f(n: u32) -> u32 { if n == 0 { return 1 }; let a: u8 = n; 1 }",
+            "x ^= f(0)",
+        ),
+        (
+            "const fn f(n: u32) -> u32 { if n == 0 { return 1 }; let mut a: u32 = 0; a = true; a }",
+            "x ^= f(0)",
+        ),
+        (
+            "const fn g(v: u8) -> u32 { 1 }\nconst fn f(n: u32) -> u32 { if n == 0 { return 1 }; g(n) }",
+            "x ^= f(0)",
+        ),
+        (
+            "const fn f(n: u32) -> u32 { if n == 0 { return 1 }; if n { return 2 }; 3 }",
+            "x ^= f(0)",
+        ),
+        (
+            "const fn f(n: u32) -> u32 { if n == 0 { return 1 }; for i in x..4 {}; 1 }",
+            "x ^= f(0)",
+        ),
+        (
+            "const fn f(n: u32) -> u32 { let mut a = 0; if n != 0 { a = true }; a }",
+            "x ^= f(0)",
+        ),
+        (
+            "const fn f(n: u32, b: u8, c: u16) -> u32 { let mut a = 0; if n != 0 { a = b } else { a = c }; 1 }",
+            "x ^= f(0, 1, 2)",
+        ),
+        ("const T: [u32; 2] = [1, 2]\nconst fn f() -> u32 { T }", ""),
+        (
+            "const T: [u32; 2] = [1, 2]\nconst fn f() -> u32 { T[0][0] }",
+            "",
+        ),
+        ("const fn f() -> u32 { missing_const }", ""),
+    ] {
+        invalid_const(decls, body);
+    }
+
+    folded(
+        "enum Color { Zero, One, Two }\nconst fn pick(n: u32) -> u32 { if n == 0 { return Color::Zero } else { return Color::Two } }",
+        "pick(1)",
+        "u32",
+        "2",
+    );
+
+    let read = |path: &std::path::Path| -> std::io::Result<String> {
+        if path.file_name().unwrap() == "typed.rc" {
+            Ok(
+                "edition \"2027\"\ntype Byte = u8\nconst fn bump(b: Byte) -> Byte { b + 1 }\n"
+                    .into(),
+            )
+        } else {
+            Err(std::io::ErrorKind::NotFound.into())
+        }
+    };
+    let source =
+        "edition \"2027\"\nimport \"typed.rc\" as lib\nx: u8\nfn main() { x += lib::bump(4) }";
+    recant_syntax::contracts::parse_file_with(std::path::Path::new("main.rc"), source, &read)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+}

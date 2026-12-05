@@ -238,12 +238,13 @@ impl<'a> Evaluator<'a> {
         if args.len() != function.params.len() {
             return Err(invalid(name.span, "const fn arity mismatch"));
         }
+        let fn_layout = function.environment.as_deref().unwrap_or(self.layout);
         let mut values = Vec::new();
         for (arg, (_, ty)) in args.iter().zip(&function.params) {
-            let ty = scalar_type(ty, self.layout, name.span)?;
+            let ty = scalar_type(ty, fn_layout, name.span)?;
             values.push(coerce(ty, self.expr(arg)?, name.span)?);
         }
-        let result_type = scalar_type(&function.result, self.layout, name.span)?;
+        let result_type = scalar_type(&function.result, fn_layout, name.span)?;
         let caller_layout = self.layout;
         if let Some(environment) = &function.environment {
             self.layout = environment;

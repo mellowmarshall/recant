@@ -243,12 +243,14 @@ impl Reader<'_> {
                 if let Some(value) = self.const_array_value(el)? {
                     return Ok(Some(value));
                 }
-                if !kids(el, Rule::Identifier).is_empty() || kids(el, Rule::Expression).len() > 1 {
-                    return self.record_array_value(el).map(Some);
-                }
                 if let Some(expr) = self.named_byte_index(el, true)? {
                     let (expr, ty) = self.fold_word(n, expr)?;
                     Value::word(expr, ty, None)
+                } else if crate::edition::is_modern(self.toks)
+                    || !kids(el, Rule::Identifier).is_empty()
+                    || kids(el, Rule::Expression).len() > 1
+                {
+                    return self.record_array_value(el).map(Some);
                 } else {
                     Value::word(wide64::lit(0, span), ExprType::Error, None)
                 }

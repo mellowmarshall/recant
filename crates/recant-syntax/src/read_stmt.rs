@@ -386,47 +386,7 @@ impl Reader<'_> {
             (Rule::IfStatement, [c_cst, rest @ ..], [t, else_rest @ ..], [], [])
                 if rest.len() <= 1 && else_rest.len() <= 1 =>
             {
-                let (c, c_ty, taint) = self.expr_typed(c_cst)?;
-                let mut locals = self.locals.borrow_mut();
-                typecheck_stmt::check_cond(c_ty, self.span(c_cst), &mut locals.errors);
-                locals.secret_control(&taint, "the condition of this `if`");
-                drop(locals);
-                let t = self.stmts(t)?;
-                let f = match else_rest {
-                    [f] => self.stmts(f)?,
-                    _ => vec![RawStmt::Core(Stmt {
-                        kind: StmtKind::Skip,
-                        span,
-                    })],
-                };
-                let (d, fi_span) = match rest {
-                    [d_cst] => {
-                        let (d_expr, d_ty, taint) =
-                            self.forbid_reads(self.span(d_cst), "`fi` exit assertions", || {
-                                self.expr_typed(d_cst)
-                            })?;
-                        let mut locals = self.locals.borrow_mut();
-                        typecheck_stmt::check_cond(d_ty, self.span(d_cst), &mut locals.errors);
-                        locals.secret_control(&taint, "the `fi` assertion of this `if`");
-                        (Some(d_expr), span)
-                    }
-                    _ => {
-                        let fi_span = self
-                            .toks
-                            .get(s.end.wrapping_sub(1))
-                            .map_or(span, |tok| tok.span);
-                        (None, fi_span)
-                    }
-                };
-                RawStmt::If {
-                    for_bounds: false,
-                    c,
-                    t,
-                    f,
-                    d,
-                    fi_span,
-                    span,
-                }
+                return self.if_reads(s, c_cst, rest, t, else_rest, span);
             }
             (Rule::CallStatement | Rule::UncallStatement, [], [], [p], []) => {
                 return self.record_call(s, p, span);

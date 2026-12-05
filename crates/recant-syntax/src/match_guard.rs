@@ -18,6 +18,36 @@ impl Table<'_> {
             errors.push(Diagnostic::new(code, block.span, message));
         };
         match guard {
+            Guard::Condition { expr, reads } => {
+                let mut entry = Effects::default();
+                self.walk(reads, &mut entry);
+                entry.expr(expr);
+                let slots = crate::record_array_ops::read_slots(reads);
+                if entry
+                    .reads
+                    .order
+                    .iter()
+                    .any(|n| !slots.iter().any(|slot| &slot.text == n) && body.writes.contains(n))
+                {
+                    refuse(
+                        Code::IfConditionWrite,
+                        "an if without fi must preserve every array and variable read by its condition",
+                    );
+                }
+            }
+            Guard::ArrayRead => {
+                let mut setup = Effects::default();
+                self.walk(&block.setup, &mut setup);
+                if body.writes.order.iter().any(|n| {
+                    !block.inner.contains(n)
+                        && (setup.reads.contains(n) || setup.writes.contains(n))
+                }) {
+                    refuse(
+                        Code::SelfUpdate,
+                        "the update writes an array or index read by its expression (L2)",
+                    );
+                }
+            }
             Guard::Tag(tag) => {
                 if body.writes.contains(&tag.text) {
                     refuse(

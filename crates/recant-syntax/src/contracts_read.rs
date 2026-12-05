@@ -407,7 +407,8 @@ impl Reader<'_> {
             ),
             Rule::ArrayRead
                 if kids(n, Rule::ArrayElement).first().is_some_and(|el| {
-                    self.is_byte_index(el)
+                    crate::edition::is_modern(self.toks)
+                        || self.is_byte_index(el)
                         || self.is_const_array_index(el)
                         || !kids(el, Rule::Identifier).is_empty()
                 }) =>

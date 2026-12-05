@@ -10,8 +10,16 @@ use recant_ast::span::Span;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Guard {
+    Condition {
+        expr: recant_ast::ast::Expr,
+        reads: Vec<RawStmt>,
+    },
+    ArrayRead,
     Tag(Name),
-    Indexed { subject: Arg, slots: Vec<Name> },
+    Indexed {
+        subject: Arg,
+        slots: Vec<Name>,
+    },
 }
 
 pub(crate) fn guard_tag(body: Vec<RawStmt>, tag: Name, span: Span) -> Vec<RawStmt> {

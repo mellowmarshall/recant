@@ -9,6 +9,7 @@ mod analyze;
 mod analyze_lifted;
 mod apps_auv;
 mod apps_battery;
+mod array_expr_reads;
 mod arx256;
 mod bank;
 mod bindgen;

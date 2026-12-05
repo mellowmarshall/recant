@@ -184,6 +184,10 @@ Use `mode.tag` for the tag and `Mode::Add` for its numeric constant. Secret payl
 
 ## Arrays, const parameters and aliases
 
+In edition 2027, scalar array elements are values in expressions: `out += a[i] * b[j]` and `dst[i] += a[i] + b[j]`. This includes shared parameters, struct fields, local arrays, matrices and 64-bit elements. The compiler loads each element into zero scratch words and uncomputes the reads after use. The update cannot write an array or index that its expression reads (Law L2). Nested indices such as `b[a[i]]` are supported. Indices must be public; secret elements retain their secrecy (Law L8). The direct `x ^= a[i]` form keeps its existing layout with no scratch words.
+
+Array reads also work in assertions, local initializers, delocal expressions, loop bounds and both `if` and `fi`. Each condition treats every nonzero word as true. Without `fi`, neither branch may change any array or variable read by the entry condition, including through calls or swaps. With `fi`, the exit condition is read after the branch; its truth value must match the entry condition or execution stops with `SAssert`. Loop bodies must preserve their bound arrays and indices. Bounds and exit checks run in both directions. See [the scalar array expression example](ed2027/array_expr_reads.rc).
+
 Declare a fixed table with `const K: [u32; 4] = [1, 2, 3, 4]` or `const PAD: [u8; 4] = [0x5A; 4]`. Array aliases, imported tables and associated tables such as `Self::SBOX` work. Use `len(K)` for its length. The length must be 1 through 1024 and must match the initializer. Every element must fit its type. A constant index folds to a typed value. A public runtime index uses a bounds-checked reversible binary tree and automatic uncomputation. Secret indices are refused. Do not write an index used by the same lookup or by a loop bound. Constants are immutable. Bulk `dst ^= K`, `dst += K` and `dst -= K` require a mutable destination of the same type and length. See [the runnable constant-array example](ed2027/const_arrays.rc).
 
 Use nested fixed arrays such as `[[u32; 4]; 3]` for scalar matrices in edition 2027. Each axis must be positive; total memory must fit a 32-bit address. Index every axis for scalar operations. Each index has its own bounds check before address multiplication. Shapes must match exactly at calls and bulk constant updates. `len(mat)` gives the outer dimension; `len(mat[0])` gives the next dimension. Nested constant initializers must match every axis and contain at most 1024 scalar elements. See [the matrix example](ed2027/multi_dim_arrays.rc).
@@ -314,7 +318,7 @@ Place `#[budget(erased_bits <= 0, data <= N * 4)]` before `fn` to bound static e
 | Changing an enum tag in its match arm | Inverse cannot select the same arm | Keep the tag unchanged. |
 | `let` outside a `with` setup | R-SYN-001 | Use `local ... { ... } delocal ...`, or a `with` setup. |
 | Changing setup storage in a `with` body | R-WF-028 | Read it and change a distinct output. |
-| `out += a[i]` for a scalar array | R-WF-024 | Read with `tmp ^= a[i]`, use it, then undo the read. |
+| `out += a[i]` in a legacy edition | R-WF-024 | Use edition 2027 for expression reads, or read and uncompute with `tmp ^= a[i]`. |
 | Inferring `N` only from `[T; N * 2]` | Missing const argument | Supply `::<N>` explicitly. |
 | `const K = runtime_word + 1` | R-WF-017 | Use literals, constants or bound const parameters. |
 | Branching on a secret or copying it to public output | R-SEC-001/R-SEC-004 | Use masks; explicitly declassify only intended output. |

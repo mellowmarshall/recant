@@ -151,7 +151,13 @@ impl Reader<'_> {
         let span = self.span(el);
         let (array, ty, index) = self.array_element(el)?;
         let mut locals = self.locals.borrow_mut();
-        let ty = ty.unwrap_or_default();
+        let Some(ty) = ty else {
+            return Err(Diagnostic::new(
+                Code::ArrayKind,
+                span,
+                "an expression array read requires a scalar array element or record field",
+            ));
+        };
         let secret = locals.is_secret(&array.text);
         let taint = secret.then(|| Name {
             text: locals.shown(&array.text),
@@ -161,6 +167,8 @@ impl Reader<'_> {
         for lane in 0..ty.words() {
             let prefix = if kids(el, Rule::Expression).len() > 1 {
                 "$multi_read"
+            } else if kids(el, Rule::Identifier).is_empty() {
+                "$array_read"
             } else {
                 "$record_read"
             };
@@ -241,7 +249,10 @@ impl Reader<'_> {
         Ok(vec![RawStmt::PendingWith(Box::new(
             crate::read_with::PendingWith {
                 block: crate::with_uncompute::WithBlock {
-                    pattern: None,
+                    pattern: lets
+                        .iter()
+                        .any(|n| n.text.starts_with("$array_read"))
+                        .then_some(crate::match_indexed::Guard::ArrayRead),
                     setup,
                     body,
                     lets: names,

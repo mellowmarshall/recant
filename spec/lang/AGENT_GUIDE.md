@@ -53,6 +53,8 @@ For task-owned acceptance inputs, use `recant harness kernel.rc --vectors VECTOR
 
 ## Program shape and expressions
 
+`recant lint kernel.rc --fix` checks every rewrite by parsing it again and comparing exact R-MIR control and data. In edition 2027, it can replace matching initialized `local`/`delocal` expressions with a `with` block, remove redundant `skip`, and remove same-type `u32`, `i32`, `u64` and `i64` casts (including scalar aliases). It keeps untyped literal casts, narrow and boolean normalization casts, and zero-initialized composite locals without an initializer. Legacy empty blocks keep `skip`. `recant doc` preserves tuple, nested tuple, tuple-array, const-generic tuple and multidimensional array types in Markdown, HTML and JSON.
+
 - Put imports first, then constants, type definitions and store declarations, then functions and `impl` blocks. `fn main()` has no parameters and cannot be called. Declarations do not initialize the input store.
 - Newlines or semicolons separate statements. A trailing semicolon and an empty block are valid in edition 2027. Comments start with `//`.
 - Scalar types are `bool`, `i8`/`u8`, `i16`/`u16`, `i32`/`u32` and `i64`/`u64`. Types must match. Narrow integers still use 32-bit arithmetic without hidden masks; constrain run-time ranges with contracts or assertions. A wide scalar has low and high 32-bit store words and wraps modulo 2^64.

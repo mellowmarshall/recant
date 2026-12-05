@@ -1,8 +1,10 @@
 mod burn;
+mod cast_types;
 mod files;
 mod fix;
 mod idle;
 mod idle_flow;
+mod modern;
 mod render;
 mod rules;
 
@@ -25,6 +27,8 @@ enum Rule {
     AvoidableBurn,
     IdlePark,
     RedundantFi,
+    RedundantSkip,
+    IdentityCast,
 }
 
 struct Edit {

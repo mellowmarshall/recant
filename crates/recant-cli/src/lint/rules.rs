@@ -1,4 +1,4 @@
-use super::{Checked, Edit, Finding, Rule, burn, fix};
+use super::{Checked, Edit, Finding, Rule, burn, fix, modern};
 use recant_ast::span::Span;
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule as Syntax;
@@ -49,40 +49,43 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
         }
         nodes.extend(node.kids.iter().rev());
     }
+    if source.modern {
+        modern::scan(path, &source, &tree, checked, &mut candidates.findings);
+    }
     candidates.findings.sort_by_key(|f| (f.span, f.rule));
     candidates
 }
 
-struct Surface<'a> {
-    src: &'a str,
-    tokens: &'a [Token],
+pub(super) struct Surface<'a> {
+    pub(super) src: &'a str,
+    pub(super) tokens: &'a [Token],
     modern: bool,
 }
 
-fn children(node: &Cst, rule: Syntax) -> impl Iterator<Item = &Cst> {
+pub(super) fn children(node: &Cst, rule: Syntax) -> impl Iterator<Item = &Cst> {
     node.kids.iter().filter(move |child| child.rule == rule)
 }
 
 impl Surface<'_> {
-    fn span(&self, node: &Cst) -> Span {
+    pub(super) fn span(&self, node: &Cst) -> Span {
         Span::new(
             self.tokens[node.start].span.start,
             self.tokens[node.end - 1].span.end,
         )
     }
 
-    fn text(&self, node: &Cst) -> &str {
+    pub(super) fn text(&self, node: &Cst) -> &str {
         let span = self.span(node);
         &self.src[span.start..span.end]
     }
 
-    fn words(&self, node: &Cst) -> impl Iterator<Item = &str> {
+    pub(super) fn words(&self, node: &Cst) -> impl Iterator<Item = &str> {
         self.tokens[node.start..node.end]
             .iter()
             .map(|t| t.text.as_str())
     }
 
-    fn comments(&self, span: Span) -> String {
+    pub(super) fn comments(&self, span: Span) -> String {
         let mut start = span.start;
         let mut out = String::new();
         let from = self.tokens.partition_point(|t| t.span.start < start);
@@ -142,7 +145,11 @@ impl Surface<'_> {
         })
     }
 
-    fn manual_uncompute(&self, node: &Cst, valid: &impl Fn(&Finding) -> bool) -> Option<Finding> {
+    pub(super) fn manual_uncompute(
+        &self,
+        node: &Cst,
+        valid: &impl Fn(&Finding) -> bool,
+    ) -> Option<Finding> {
         let [init, close]: [&Cst; 2] = children(node, Syntax::Expression)
             .collect::<Vec<_>>()
             .try_into()
@@ -152,6 +159,9 @@ impl Surface<'_> {
         }
         let body = children(node, Syntax::Statements).next()?;
         let statements: Vec<_> = children(body, Syntax::Statement).collect();
+        if statements.len() < 3 {
+            return None;
+        }
         let split = (0..(statements.len() - 1) / 2 + 1)
             .take_while(|i| {
                 *i == 0 || self.inverse(statements[i - 1], statements[statements.len() - i])
@@ -192,6 +202,9 @@ impl Surface<'_> {
         split: usize,
         absorbed: &Cst,
     ) -> Finding {
+        if self.modern {
+            return modern::with_setup(self, node, statements, init, absorbed);
+        }
         let qualifier = children(node, Syntax::SecretQualifier)
             .next()
             .map(|q| format!("{} ", self.text(q)))

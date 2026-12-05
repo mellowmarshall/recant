@@ -158,7 +158,7 @@ pub(super) fn read_param(
     let sig = match child.rule {
         Rule::ArrayDeclaration => {
             let sz = spaced_text(toks, kid(child, Rule::ConstWord)?);
-            if is_record_array(toks, child, enums) {
+            if composite(toks, child).is_some() || is_record_array(toks, child, enums) {
                 return Some(ParamDoc {
                     name: name.clone(),
                     ty: ty.clone(),
@@ -190,7 +190,7 @@ pub(super) fn decl_name_ty(
         Rule::ArrayDeclaration => {
             let n = tok_text(toks, kid(child, Rule::Identifier)?);
             let sz = spaced_text(toks, kid(child, Rule::ConstWord)?);
-            let ty = if is_record_array(toks, child, enums) {
+            let ty = if composite(toks, child).is_some() || is_record_array(toks, child, enums) {
                 format!("[{}; {sz}]", scalar_name(toks, child))
             } else {
                 match raw_scalar(toks, child) {
@@ -226,6 +226,12 @@ pub(super) fn decl_name_ty(
     }
 }
 
+fn composite(toks: &[Token], n: &Cst) -> Option<String> {
+    kid(n, Rule::ModernTupleType)
+        .or_else(|| kid(n, Rule::ModernArrayType))
+        .map(|ty| spaced_text(toks, ty))
+}
+
 fn raw_scalar(toks: &[Token], n: &Cst) -> Option<String> {
     kid(n, Rule::ScalarType)
         .or_else(|| kid(n, Rule::ModernScalarType))
@@ -233,7 +239,9 @@ fn raw_scalar(toks: &[Token], n: &Cst) -> Option<String> {
 }
 
 pub(super) fn scalar_name(toks: &[Token], n: &Cst) -> String {
-    raw_scalar(toks, n).unwrap_or_else(|| "word".into())
+    composite(toks, n)
+        .or_else(|| raw_scalar(toks, n))
+        .unwrap_or_else(|| "word".into())
 }
 
 fn is_record_array(toks: &[Token], n: &Cst, types: &HashSet<String>) -> bool {

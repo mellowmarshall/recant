@@ -1,6 +1,7 @@
 pub(crate) const FLAGS: &[&str] = &["--fix", "--json", "--params="];
 pub(crate) const USAGE: &str = "  recant lint [--fix] [--json] [--params SET] PATH...
              Check .rc files and directories for thermodynamic lints.
+             Edition 2027: manual-uncompute, redundant-skip, identity-cast.
              --fix applies verified rewrites. Exit 1 if any lint remains.
 ";
 

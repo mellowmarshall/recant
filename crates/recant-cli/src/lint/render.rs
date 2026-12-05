@@ -10,6 +10,8 @@ impl Rule {
             Self::AvoidableBurn => ("LINT-002", "avoidable-burn", "L2/L4"),
             Self::IdlePark => ("LINT-003", "idle-park", "L7"),
             Self::RedundantFi => ("LINT-004", "redundant-fi", "L1"),
+            Self::RedundantSkip => ("LINT-005", "redundant-skip", "L1"),
+            Self::IdentityCast => ("LINT-006", "identity-cast", "L1"),
         }
     }
 }

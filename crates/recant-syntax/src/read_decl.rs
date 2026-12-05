@@ -245,16 +245,10 @@ impl Reader<'_> {
         let secret = self.check_secret(child, "declaration")?;
         match child.rule {
             Rule::EnumDefinition => self.enum_definition(child),
-            Rule::ConstDeclaration => match (
-                &kids(child, Rule::Identifier)[..],
-                &kids(child, Rule::Expression)[..],
-            ) {
-                ([name], [value]) => Ok(TopDecl::Const {
-                    name: self.name(name)?,
-                    value: self.const_expr(value)?,
-                }),
-                _ => Err(self.odd(child)),
-            },
+            Rule::ConstDeclaration => Ok(TopDecl::Const {
+                name: self.name(kids(child, Rule::Identifier)[0])?,
+                value: self.const_initializer(child)?,
+            }),
             Rule::StructDefinition => match (
                 &kids(child, Rule::Identifier)[..],
                 &kids(child, Rule::FieldList)[..],

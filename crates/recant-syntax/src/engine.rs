@@ -50,6 +50,8 @@ pub enum Special {
     Keyword,
     #[doc = "A line break before the next token, or the end of the input."]
     LineBoundary,
+    #[doc = "The token stream declares edition 2027."]
+    ModernEdition,
 }
 
 /// A concrete syntax tree node: one application of a production, over the

@@ -52,6 +52,8 @@ pub(crate) fn evaluate(
     let len = if path.len() == 1 {
         if let Some(ConstValue::Bytes(bytes)) = layout.consts.get(base) {
             Some(bytes.len() as u32)
+        } else if let Some(ConstValue::Array(_, values)) = layout.consts.get(base) {
+            Some(values.len() as u32)
         } else if let Some(len) = layout.array_lengths.get(base) {
             Some(*len)
         } else {

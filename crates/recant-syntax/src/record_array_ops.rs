@@ -203,6 +203,22 @@ impl Reader<'_> {
             return Ok(body);
         }
         let lets = read_slots(&setup);
+        if lets.iter().any(|n| n.text.starts_with("$const_read")) {
+            let mut reads = std::collections::HashSet::new();
+            crate::const_array_lut::dependencies(&setup, &mut reads);
+            for stmt in &body {
+                if let RawStmt::Core(st) = stmt
+                    && let recant_ast::ast::StmtKind::Update { x, .. } = &st.kind
+                    && reads.contains(&x.text)
+                {
+                    return Err(Diagnostic::new(
+                        Code::SelfUpdate,
+                        span,
+                        "the update writes its constant table index",
+                    ));
+                }
+            }
+        }
         if let Some(error) = crate::read_with::expansion_limit(&setup, &body, lets.len(), span) {
             return Err(error);
         }
@@ -239,6 +255,15 @@ impl Reader<'_> {
         f: impl FnOnce() -> Result<T, Diagnostic>,
     ) -> Result<T, Diagnostic> {
         let (value, reads) = self.capture_reads(f)?;
+        if where_msg == "`fi` exit assertions"
+            && !reads.is_empty()
+            && read_slots(&reads)
+                .iter()
+                .all(|n| n.text.starts_with("$const_read"))
+        {
+            self.array_reads.borrow_mut().extend(reads);
+            return Ok(value);
+        }
         if !reads.is_empty() {
             return Err(Diagnostic::new(
                 Code::ArrayKind,
@@ -259,14 +284,28 @@ impl Reader<'_> {
 }
 
 pub(crate) fn read_slots(reads: &[RawStmt]) -> Vec<Name> {
-    reads
-        .iter()
-        .filter_map(|s| match s {
+    let mut out = Vec::new();
+    for read in reads {
+        match read {
             RawStmt::ArrayAccess {
                 kind: ArrayAccessKind::Mem { x, .. },
                 ..
-            } => Some(x.clone()),
-            _ => None,
-        })
-        .collect()
+            } => out.push(x.clone()),
+            RawStmt::Core(stmt) => {
+                if let recant_ast::ast::StmtKind::Update { x, .. } = &stmt.kind
+                    && x.text.starts_with("$const_read")
+                {
+                    out.push(x.clone());
+                }
+            }
+            RawStmt::If { t, f, .. } => {
+                out.extend(read_slots(t));
+                out.extend(read_slots(f));
+            }
+            _ => {}
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|x| seen.insert(x.text.clone()));
+    out
 }

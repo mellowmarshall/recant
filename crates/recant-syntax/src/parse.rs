@@ -72,6 +72,9 @@ impl Stream for Tokens<'_> {
     }
 
     fn special(&self, i: usize, special: Special) -> Option<usize> {
+        if special == Special::ModernEdition {
+            return edition::is_modern(self.toks).then_some(i);
+        }
         let src = self.source?;
         if special != Special::LineBoundary {
             return None;

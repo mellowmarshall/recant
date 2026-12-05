@@ -469,7 +469,7 @@ impl Expansion {
             }
             if let (Ok(name), Ok(expr)) = (
                 reader.name(kids(d, Identifier)[0]),
-                reader.const_expr(kids(d, Expression)[0]),
+                reader.const_initializer(d),
             ) && let Some(value) = expr.eval(&u.layout, &mut Vec::new())
             {
                 u.layout.consts.insert(name.text, value);

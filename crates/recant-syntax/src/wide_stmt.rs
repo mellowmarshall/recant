@@ -166,7 +166,7 @@ pub(crate) fn mem_pair(
         .collect())
 }
 
-fn update_pair(
+pub(crate) fn update_pair(
     op: UpdateOp,
     [lo, hi]: [Name; 2],
     [a, b]: [Expr; 2],

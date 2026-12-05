@@ -42,6 +42,7 @@ pub(crate) fn too_deep(span: Span, nesting: bool) -> Diagnostic {
 
 /// The reader of one parse.
 pub(crate) struct Reader<'a> {
+    pub(crate) table_iterations: Cell<u32>,
     pub(crate) toks: &'a [Token],
     /// The scopes of the locals ([`crate::scoped`]).
     pub(crate) locals: RefCell<Locals>,
@@ -67,6 +68,7 @@ impl<'a> Reader<'a> {
     /// The reader of `toks`.
     pub(crate) fn new(toks: &'a [Token]) -> Self {
         Reader {
+            table_iterations: Cell::new(0),
             toks,
             locals: RefCell::default(),
             has_arrays: Cell::new(false),

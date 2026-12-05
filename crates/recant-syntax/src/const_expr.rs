@@ -28,12 +28,15 @@ pub(crate) enum ConstValue {
     Word(u32),
     Wide(u64),
     Bytes(Arc<[u8]>),
+    Scalar(crate::types::ScalarType, u64),
+    Array(crate::types::ScalarType, Arc<[u64]>),
 }
 
 impl ConstValue {
     pub(crate) fn word(&self) -> Option<u32> {
         match self {
             Self::Word(value) => Some(*value),
+            Self::Scalar(ty, value) if !ty.is_wide() => Some(*value as u32),
             _ => None,
         }
     }
@@ -44,6 +47,9 @@ impl ConstValue {
 pub(crate) enum ConstExpr {
     /// A number.
     Lit(ConstValue),
+    Boolean(Name, bool),
+    Typed(crate::type_alias::Alias, Box<Self>, Span),
+    Array(Vec<Self>, Option<Box<Self>>, Span),
     ByteIndex(Box<Self>, Box<Self>, Span),
     ByteLength(Box<Self>, Span),
     ArrayLength(Vec<Name>, Span),
@@ -114,6 +120,21 @@ impl ConstExpr {
     ) -> Option<ConstValue> {
         match self {
             Self::Lit(v) => Some(v.clone()),
+            Self::Boolean(name, value) => Some(
+                layout
+                    .consts
+                    .get(&name.text)
+                    .cloned()
+                    .unwrap_or(ConstValue::Word(u32::from(*value))),
+            ),
+            Self::Typed(ty, value, span) => {
+                crate::const_arrays::evaluate(ty, value, *span, layout, errors)
+            }
+            Self::Array(_, _, span) => invalid(
+                errors,
+                *span,
+                "an array literal requires an array type".into(),
+            ),
             Self::Variant(ty, variant)
                 if layout.consts.contains_key(&format!(
                     "{}::{}",
@@ -169,6 +190,17 @@ impl ConstExpr {
                 }
                 let bytes = bytes.eval(layout, errors)?;
                 let index = index.eval(layout, errors)?.word();
+                if let ConstValue::Array(ty, values) = &bytes {
+                    if let Some(value) = index.and_then(|i| values.get(i as usize)) {
+                        return Some(ConstValue::Scalar(*ty, *value));
+                    }
+                    errors.push(Diagnostic::new(
+                        Code::ArraySize,
+                        *span,
+                        "constant array index is out of bounds",
+                    ));
+                    return None;
+                }
                 if let (ConstValue::Bytes(bytes), Some(index)) = (bytes, index)
                     && let Some(byte) = bytes.get(index as usize)
                 {
@@ -191,20 +223,25 @@ impl ConstExpr {
                 }
                 invalid(errors, *span, "len requires a byte string".into())
             }
-            Self::Unary(op, span, a) => (match a.eval(layout, errors)? {
-                ConstValue::Word(a) => unary(*op, a).map(ConstValue::Word),
-                ConstValue::Wide(a) => match op {
-                    Rule::Not => Some(ConstValue::Word(bit(a == 0))),
-                    Rule::Complement => Some(ConstValue::Wide(!a)),
-                    Rule::Minus => Some(ConstValue::Wide(a.wrapping_neg())),
-                    _ => None,
-                },
-                ConstValue::Bytes(_) => None,
-            })
-            .or_else(|| invalid(errors, *span, "invalid constant operand".into())),
+            Self::Unary(op, span, a) => {
+                (match crate::const_arrays::numeric(a.eval(layout, errors)?) {
+                    ConstValue::Word(a) => unary(*op, a).map(ConstValue::Word),
+                    ConstValue::Wide(a) => match op {
+                        Rule::Not => Some(ConstValue::Word(bit(a == 0))),
+                        Rule::Complement => Some(ConstValue::Wide(!a)),
+                        Rule::Minus => Some(ConstValue::Wide(a.wrapping_neg())),
+                        _ => None,
+                    },
+                    ConstValue::Bytes(_) | ConstValue::Array(..) | ConstValue::Scalar(..) => None,
+                })
+                .or_else(|| invalid(errors, *span, "invalid constant operand".into()))
+            }
             Self::Bin(op, span, a, b) => {
                 let (a, b) = (a.eval(layout, errors), b.eval(layout, errors));
-                let value = match (a?, b?) {
+                let value = match (
+                    crate::const_arrays::numeric(a?),
+                    crate::const_arrays::numeric(b?),
+                ) {
                     (ConstValue::Word(a), ConstValue::Word(b)) => {
                         binary(*op, a, b).map(ConstValue::Word)
                     }
@@ -278,6 +315,7 @@ impl Reader<'_> {
     fn const_depth(&self, n: &Cst) -> Result<(ConstExpr, usize), Diagnostic> {
         let not_const = |what: String| Ok((ConstExpr::NotConst(self.span(n), what), 1));
         match n.rule {
+            Rule::ScalarLimit => return Ok((self.scalar_limit(n)?, 1)),
             Rule::Number | Rule::CharacterLiteral => {
                 return Ok((ConstExpr::Lit(self.number_value(n)?), 1));
             }
@@ -294,11 +332,11 @@ impl Reader<'_> {
                 let (ty, variant) = self.variant_tag(n)?;
                 return Ok((ConstExpr::Variant(ty, variant), 1));
             }
-            Rule::Identifier => return Ok((ConstExpr::Name(self.name(n)?), 1)),
+            Rule::Identifier => return Ok((self.const_name(self.name(n)?), 1)),
             Rule::Place => {
                 let mut segs = self.place(n)?;
                 if segs.len() == 1 {
-                    return Ok((ConstExpr::Name(segs.remove(0)), 1));
+                    return Ok((self.const_name(segs.remove(0)), 1));
                 }
                 let path = segs
                     .iter()

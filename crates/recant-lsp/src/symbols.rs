@@ -248,9 +248,14 @@ impl Index<'_> {
             signature: span,
             scope: None,
             owner: None,
-            scalar: child(node, Rule::ScalarType)
-                .and_then(|node| self.token(node))
-                .map(|token| token.text.clone()),
+            scalar: child(node, Rule::ModernType)
+                .filter(|_| class == Class::Const)
+                .map(|ty| self.text(ty))
+                .or_else(|| {
+                    child(node, Rule::ScalarType)
+                        .and_then(|node| self.token(node))
+                        .map(|token| token.text.clone())
+                }),
             struct_type: None,
             initializer: None,
             secret: child(node, Rule::SecretQualifier).is_some(),

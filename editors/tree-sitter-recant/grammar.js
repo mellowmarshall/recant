@@ -333,7 +333,7 @@ module.exports = grammar({
     ),
 
     array_element: $ => seq(
-      field('array', choice($.place, $.qualified_name)),
+      field('array', choice($.associated_target, $.place, $.qualified_name)),
       '[',
       field('index', $._expression),
       ']',

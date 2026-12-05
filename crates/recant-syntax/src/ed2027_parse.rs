@@ -157,7 +157,7 @@ fn partial_impl(stream: &Tokens<'_>, tokens: &[Token], at: usize) -> Option<Cst>
     let end = block_end(tokens, cursor);
     cursor += 1;
     while cursor < end {
-        if let Ok(constant) = engine::run(stream, Rule::ConstDeclaration, cursor) {
+        if let Ok(constant) = engine::run(stream, Rule::ModernConstDeclaration, cursor) {
             cursor = constant.end;
             kids.push(constant);
             continue;

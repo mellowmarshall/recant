@@ -1,0 +1,117 @@
+==================
+Typed constant arrays and associated tables
+==================
+edition "2027"
+const LIMIT: u32 = 4
+const K: [i32; 4] = [-4, 1, 2, 3,]
+const PAD: [u8; 4] = [0x5A; 4]
+const MIN: [i64; 1] = [i64::MIN]
+struct Aes { state: u32 }
+impl Aes { const SBOX: [u8; 2] = [1, 2] fn read(&self, out: &mut u8, i: u32) { out ^= Self::SBOX[i] } }
+fn main() { local st: [i32; 4] { st ^= K; st ^= K } delocal st }
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (number))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
+    (const_array_literal
+      (unary_expression
+        (number))
+      (number)
+      (number)
+      (number)))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
+    (const_array_literal
+      (number)
+      (number)))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
+    (const_array_literal
+      (scalar_limit
+        (scalar_type)
+        (identifier))))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (impl_block
+    (identifier)
+    (const_declaration
+      (identifier)
+      (modern_type
+        (scalar_type)
+        (const_word
+          (number)))
+      (const_array_literal
+        (number)
+        (number)))
+    (modern_procedure
+      (identifier)
+      (parameter_list
+        (receiver_parameter
+          (borrow_qualifier))
+        (parameter
+          (identifier)
+          (borrow_qualifier
+            (mutable_qualifier))
+          (modern_type
+            (scalar_type)))
+        (parameter
+          (identifier)
+          (modern_type
+            (scalar_type))))
+      (block
+        (array_xor
+          (place
+            (identifier))
+          (array_element
+            (qualified_name
+              (identifier)
+              (identifier))
+            (place
+              (identifier)))))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (modern_local
+        (identifier)
+        (modern_type
+          (scalar_type)
+          (const_word
+            (number)))
+        (block
+          (update_statement
+            (place
+              (identifier))
+            (place
+              (identifier)))
+          (update_statement
+            (place
+              (identifier))
+            (place
+              (identifier))))
+        (identifier)))))

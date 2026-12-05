@@ -178,6 +178,8 @@ Use `mode.tag` for the tag and `Mode::Add` for its numeric constant. Secret payl
 
 ## Arrays, const parameters and aliases
 
+Declare a fixed table with `const K: [u32; 4] = [1, 2, 3, 4]` or `const PAD: [u8; 4] = [0x5A; 4]`. Array aliases, imported tables and associated tables such as `Self::SBOX` work. Use `len(K)` for its length. The length must be 1 through 1024 and must match the initializer. Every element must fit its type. A constant index folds to a typed value. A public runtime index uses a bounds-checked reversible binary tree and automatic uncomputation. Secret indices are refused. Do not write an index used by the same lookup or by a loop bound. Constants are immutable. Bulk `dst ^= K`, `dst += K` and `dst -= K` require a mutable destination of the same type and length. See [the runnable constant-array example](ed2027/const_arrays.rc).
+
 `[Point; N]` and `[Mode; N]` use Structure of Arrays (SoA): each scalar leaf, including enum tag and payload lanes, has its own array. Access `points[i].x`, or exchange a whole element with `point <=> points[i]`. For enum arrays, exchange into an enum variable, match it, then exchange back. Record elements can contain nested records and wide scalars, but not fixed-array fields. All element accesses are bounds checked.
 
 ```recant

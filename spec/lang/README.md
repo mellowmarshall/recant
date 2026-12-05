@@ -104,6 +104,10 @@ Inside an `impl`, `Self` is the owning struct or enum, including the bound speci
 
 Call `cant Self::method(...)` or `recant Self::method(...)`, with optional method arguments such as `::<2>`. Type aliases select the original implementation: `cant PointAlias::swap_axes(&mut p)`, `recant Ring4::reset(&mut r)` and imported `lib::Alias::method` calls use the same rules. An alias does not define a new type or implementation. Outside an `impl`, edition 2027 rejects `Self` with a context diagnostic. Edition 2026 still accepts `Self` as a variable name.
 
+Edition 2027 accepts typed constants: `const LIMIT: u32 = 16`, `const IV: [u32; 4] = [1, 2, 3, 4]`, and `const PAD: [u8; 8] = [0x5A; 8]`. Array aliases, associated constants and imported constants work. All scalar element types are supported. Arrays require 1 through 1024 elements, an exact length match, and values in the element type's range. Signed literals and `i64::MIN` are supported. `len(K)` works in constant and runtime expressions.
+
+A constant index folds to a typed element. A public runtime index uses a bounds-checked binary decision tree and a temporary that is automatically uncomputed, with zero erased bits. A secret index is refused. An update cannot change its own lookup index; a loop cannot change an index read by its bounds. Constants cannot be mutated or borrowed as mutable storage. Use `dst ^= K`, `dst += K`, or `dst -= K` to update a mutable array with the same element type and length. See [constant arrays](ed2027/const_arrays.rc).
+
 Wave 6 also supports whole-record and array-element swaps (`p <=> q`, `a[i] <=> a[j]`), array lengths (`len(a)` and `len(self.buf)`), and associated constants in expressions and constant arguments. Bounds are checked, secret addresses are rejected, and overlapping exclusive operands are rejected except an identical array-element swap, which is a no-op. See [swaps, lengths and constants](ed2027/swaps_len_assoc_consts.rc) and [runtime and reversed loops](ed2027/runtime_for_loops.rc).
 
 ### Edition 2027 standard library
@@ -425,6 +429,7 @@ The edition 2027 showcases are listed first; the later table is relative to `exa
 | [ed2027/impl_methods.rc](ed2027/impl_methods.rc) | Receivers, associated functions, nested calls, const methods and contracts. |
 | [ed2027/local_records_and_indexed_methods.rc](ed2027/local_records_and_indexed_methods.rc) | Scoped records and indexed receivers. |
 | [ed2027/local_arrays.rc](ed2027/local_arrays.rc) | Scoped fixed arrays, array-bearing records, and automatic uncomputation. |
+| [ed2027/const_arrays.rc](ed2027/const_arrays.rc) | Typed constant tables, reversible runtime lookup and bulk array updates. |
 | [ed2027/const_generic_types.rc](ed2027/const_generic_types.rc) | Generic structs, enums and implementations. |
 | [ed2027/stdlib_showcase.rc](ed2027/stdlib_showcase.rc) | Bits, vectors, fixed-point, crypto and ring modules. |
 | [ed2027/swaps_len_assoc_consts.rc](ed2027/swaps_len_assoc_consts.rc) | Composite swaps, array lengths and associated constants. |

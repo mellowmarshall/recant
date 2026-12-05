@@ -353,7 +353,7 @@ impl Analysis {
             .map(|ty| ty.unwrap_or("word"))
     }
 
-    fn expression_type<'a>(
+    pub(crate) fn expression_type<'a>(
         &'a self,
         file: usize,
         expr: &Cst,

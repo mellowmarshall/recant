@@ -18,7 +18,7 @@ impl Position {
         })
     }
 
-    fn json(self) -> Json {
+    pub(crate) fn json(self) -> Json {
         object([
             ("line", number(self.line)),
             ("character", number(self.character)),

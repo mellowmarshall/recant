@@ -28,3 +28,18 @@ Full semantic tokens classify keywords, types, symbols, literals, operators and
 comments. Modifiers identify declarations, constants (`readonly`) and secret
 values. Tokens use UTF-16 lengths and split at each line end, including in block
 comments. The server does not advertise semantic token deltas or range requests.
+
+Document highlights find occurrences of the selected symbol in the active file.
+Declarations and mutation targets are writes; expression uses and array indices
+are reads. Symbols in different scopes remain separate. A receiver selection
+highlights its `self` uses; type selections exclude `Self`.
+
+Inlay hints show inferred scalar types on untyped `local`, `let`, and loop index
+bindings. Call arguments show parameter names, including imported functions and
+methods. A method receiver and an argument whose leaf name matches its parameter
+need no hint. Hints use UTF-16 positions within the requested inclusive range.
+
+Quick fixes can add missing match arms, add an absent edition 2027 header, change
+a shared parameter to `&mut`, or correct a mismatched `delocal` name. These actions
+return workspace edits only when the edited source passes the syntax and language
+checks. Existing diagnostic guidance commands remain available.

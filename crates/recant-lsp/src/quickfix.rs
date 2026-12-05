@@ -1,0 +1,225 @@
+use crate::analysis::{Analysis, Report};
+use crate::features::{SHOW_HINT, diagnostic};
+use crate::imports::{Buffer, Buffers, Graph};
+use crate::json::{Json, object, string};
+use crate::symbols::{self, Class};
+use crate::syntax_nodes;
+use crate::utf16::Position;
+use recant_ast::diag::Code;
+use recant_ast::span::Span;
+use recant_syntax::grammar::Rule;
+
+pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Position)) -> Json {
+    let context = params.get("context");
+    if let Some(only) = context
+        .and_then(|context| context.get("only"))
+        .and_then(Json::array)
+        && !only
+            .iter()
+            .any(|kind| matches!(kind.str(), Some("" | "quickfix")))
+    {
+        return Json::Array(Vec::new());
+    }
+    let reported = context
+        .and_then(|context| context.get("diagnostics"))
+        .and_then(Json::array)
+        .unwrap_or_default();
+    let text = &doc.graph.files[0].text;
+    let Some(start) = doc.lines[0].offset(text, start) else {
+        return Json::Array(Vec::new());
+    };
+    let Some(end) = doc.lines[0].offset(text, end) else {
+        return Json::Array(Vec::new());
+    };
+    let mut actions: Vec<_> = doc
+        .diagnostics
+        .iter()
+        .filter_map(|report| {
+            let hint = report.code?.hint();
+            if hint.is_empty() || !overlap(report.span, Span::new(start, end)) {
+                return None;
+            }
+            let item = diagnostic(doc, report);
+            if !reported.is_empty()
+                && !reported.iter().any(|d| {
+                    d.get("code") == item.get("code") && d.get("range") == item.get("range")
+                })
+            {
+                return None;
+            }
+            Some(object([
+                ("title", string(hint)),
+                ("kind", string("quickfix")),
+                ("diagnostics", Json::Array(vec![item])),
+                (
+                    "command",
+                    object([
+                        ("title", string(hint)),
+                        ("command", string(SHOW_HINT)),
+                        ("arguments", Json::Array(vec![string(hint)])),
+                    ]),
+                ),
+            ]))
+        })
+        .collect();
+    for report in &doc.diagnostics {
+        if !overlap(report.span, Span::new(start, end)) {
+            continue;
+        }
+        let item = diagnostic(doc, report);
+        if !reported.is_empty()
+            && !reported
+                .iter()
+                .any(|d| d.get("code") == item.get("code") && d.get("range") == item.get("range"))
+        {
+            continue;
+        }
+        if let Some((title, span, replacement)) = fix(doc, report)
+            && valid(doc, span, &replacement)
+        {
+            let action = object([
+                ("title", string(title)),
+                ("kind", string("quickfix")),
+                ("diagnostics", Json::Array(vec![item])),
+                (
+                    "edit",
+                    object([(
+                        "changes",
+                        object([(
+                            &doc.graph.files[0].uri,
+                            Json::Array(vec![object([
+                                ("range", doc.lines[0].range(text, span)),
+                                ("newText", string(replacement)),
+                            ])]),
+                        )]),
+                    )]),
+                ),
+            ]);
+            if !actions.contains(&action) {
+                actions.push(action);
+            }
+        }
+    }
+    Json::Array(actions)
+}
+
+fn overlap(a: Span, b: Span) -> bool {
+    if a.start == a.end || b.start == b.end {
+        a.start <= b.end && b.start <= a.end
+    } else {
+        a.start < b.end && b.start < a.end
+    }
+}
+
+fn fix(doc: &Analysis, report: &Report) -> Option<(String, Span, String)> {
+    let source = &doc.graph.files[0];
+    match report.code? {
+        Code::MatchPattern if report.message.starts_with("match is missing variants ") => {
+            crate::match_quickfix::missing(doc, report)
+        }
+        Code::BorrowMutation => borrow(doc, report),
+        Code::UnmatchedDelocal => delocal(doc, report),
+        Code::Syntax
+            if !source.tokens.iter().any(|t| t.text == "edition")
+                && source.tokens.iter().any(|t| {
+                    matches!(
+                        t.text.as_str(),
+                        "fn" | "cant" | "recant" | "impl" | "retag" | "let" | "for"
+                    )
+                }) =>
+        {
+            Some((
+                "Add edition \"2027\" header".into(),
+                Span::new(0, 0),
+                "edition \"2027\"\n".into(),
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn valid(doc: &Analysis, span: Span, replacement: &str) -> bool {
+    let root = &doc.graph.files[0];
+    let mut text = root.text.clone();
+    text.replace_range(span.start..span.end, replacement);
+    let mut buffers: Buffers = doc
+        .graph
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.uri.clone(),
+                Buffer {
+                    text: file.text.clone(),
+                    version: 0,
+                },
+            )
+        })
+        .collect();
+    buffers.insert(root.uri.clone(), Buffer { text, version: 0 });
+    Graph::load(&root.uri, &buffers).parse().is_ok()
+}
+
+fn borrow(doc: &Analysis, report: &Report) -> Option<(String, Span, String)> {
+    let source = &doc.graph.files[0];
+    let index = source
+        .tokens
+        .partition_point(|t| t.span.end <= report.span.start);
+    let hit = doc.resolve(0, index)?;
+    if hit.file != 0 || hit.symbol.class != Class::Variable {
+        return None;
+    }
+    let procedure = doc.indexes[0].iter().find(|s| {
+        s.class == Class::Procedure
+            && symbols::contains(s.span, report.span.start)
+            && s.signature.start <= hit.symbol.selection.start
+            && hit.symbol.selection.end <= s.signature.end
+    })?;
+    let tokens: Vec<_> = source
+        .tokens
+        .iter()
+        .filter(|t| {
+            t.span.start >= hit.symbol.span.start
+                && t.span.end <= hit.symbol.span.end
+                && t.span.end <= procedure.signature.end
+        })
+        .collect();
+    let amp = tokens.iter().position(|t| t.text == "&")?;
+    if tokens.get(amp + 1).is_some_and(|t| t.text == "mut") {
+        return None;
+    }
+    Some((
+        "Change parameter to &mut".into(),
+        tokens[amp].span,
+        "&mut ".into(),
+    ))
+}
+
+fn delocal(doc: &Analysis, report: &Report) -> Option<(String, Span, String)> {
+    let source = &doc.graph.files[0];
+    let tree = syntax_nodes::tree(source)?;
+    let mut result = None;
+    syntax_nodes::walk(&tree, &mut |node| {
+        if node.rule != Rule::LocalStatement {
+            return;
+        }
+        let names: Vec<_> = node
+            .kids
+            .iter()
+            .filter(|n| n.rule == Rule::Identifier)
+            .collect();
+        if let [local, delocal] = names.as_slice() {
+            let token = &source.tokens[delocal.start];
+            if token.span != report.span {
+                return;
+            }
+            let name = &source.tokens[local.start].text;
+            result = Some((
+                format!("Rename delocal to {name}"),
+                token.span,
+                name.clone(),
+            ));
+        }
+    });
+    result
+}

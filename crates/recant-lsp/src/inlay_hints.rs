@@ -1,0 +1,129 @@
+use crate::analysis::Analysis;
+use crate::json::{Json, number, object, string};
+use crate::symbols::Class;
+use crate::utf16::Position;
+use crate::{const_generics, record_array_symbols, syntax_nodes};
+use recant_syntax::grammar::Rule;
+
+pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
+    let source = &doc.graph.files[0];
+    let tokens = &source.tokens;
+    let mut hints = Vec::new();
+    let mut push = |offset, label: String, kind| {
+        let position = doc.lines[0].position(&source.text, offset);
+        if start <= position && position <= end {
+            hints.push((
+                position,
+                label.clone(),
+                object([
+                    ("position", position.json()),
+                    ("label", string(label)),
+                    ("kind", number(kind)),
+                    ("paddingRight", Json::Bool(kind == 2)),
+                ]),
+            ));
+        }
+    };
+    if let Some(tree) = syntax_nodes::tree(source) {
+        syntax_nodes::walk(&tree, &mut |node| {
+            if let Some((offset, ty)) = binding(doc, node) {
+                push(offset, format!(": {ty}"), 1);
+            }
+            if node.rule != Rule::ArgumentList {
+                return;
+            }
+            let Some(callee) = const_generics::callee(tokens, node.start) else {
+                return;
+            };
+            let Some(first) = record_array_symbols::call_start(tokens, callee) else {
+                return;
+            };
+            if first == 0
+                || !matches!(
+                    tokens[first - 1].text.as_str(),
+                    "call" | "uncall" | "cant" | "recant"
+                )
+            {
+                return;
+            }
+            let Some(hit) = doc
+                .resolve(0, callee)
+                .filter(|h| h.symbol.class == Class::Procedure)
+            else {
+                return;
+            };
+            let dotted = callee > 0 && tokens[callee - 1].text == ".";
+            let mut params: Vec<_> = doc.indexes[hit.file]
+                .iter()
+                .filter(|p| {
+                    p.class == Class::Variable
+                        && p.selection.start > hit.symbol.selection.end
+                        && p.selection.end <= hit.symbol.signature.end
+                        && (!dotted || p.name != "self")
+                })
+                .collect();
+            params.sort_by_key(|p| p.selection.start);
+            for (arg, param) in node
+                .kids
+                .iter()
+                .filter(|n| n.rule == Rule::Argument)
+                .zip(params)
+            {
+                let words = &tokens[arg.start..arg.end];
+                let leaf = words
+                    .iter()
+                    .rev()
+                    .find(|t| t.kind == recant_syntax::lexer::Kind::Identifier);
+                let simple = words.iter().all(|t| {
+                    t.kind == recant_syntax::lexer::Kind::Identifier
+                        || matches!(t.text.as_str(), "&" | "." | "mut")
+                });
+                if simple && leaf.is_some_and(|t| t.text == param.name) {
+                    continue;
+                }
+                push(tokens[arg.start].span.start, format!("{}:", param.name), 2);
+            }
+        });
+    }
+    hints.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    hints.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    Json::Array(hints.into_iter().map(|(_, _, hint)| hint).collect())
+}
+
+fn binding<'a>(doc: &'a Analysis, node: &recant_syntax::engine::Cst) -> Option<(usize, &'a str)> {
+    use Rule::*;
+    if !matches!(node.rule, LocalStatement | LetStatement | ForStatement) {
+        return None;
+    }
+    let tokens = &doc.graph.files[0].tokens;
+    let name = node.kids.iter().find(|n| n.rule == Identifier)?;
+    let expressions: Vec<_> = node.kids.iter().filter(|n| n.rule == Expression).collect();
+    let first = *expressions.first()?;
+    if node.rule != ForStatement
+        && tokens[node.start..first.start]
+            .iter()
+            .any(|t| t.text == ":" || crate::symbols::scalar(&t.text))
+    {
+        return None;
+    }
+    let count = if node.rule == ForStatement { 2 } else { 1 };
+    let mut known = None;
+    for expr in expressions.into_iter().take(count) {
+        let mut cast = false;
+        syntax_nodes::walk(expr, &mut |n| cast |= n.rule == CastType);
+        if cast {
+            return None;
+        }
+        if let Some(ty) = doc.expression_type(0, expr, 64)? {
+            if known.is_some_and(|previous| previous != ty) {
+                return None;
+            }
+            known = Some(ty);
+        }
+    }
+    let ty = known.unwrap_or("u32");
+    Some((
+        tokens[name.end - 1].span.end,
+        if ty == "word" { "u32" } else { ty },
+    ))
+}

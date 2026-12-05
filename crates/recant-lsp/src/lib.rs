@@ -28,3 +28,10 @@ mod impl_symbols;
 mod references;
 mod rename;
 mod semantic_tokens;
+
+mod highlight;
+mod inlay_hints;
+mod quickfix;
+mod syntax_nodes;
+
+mod match_quickfix;

@@ -156,6 +156,11 @@ fn partial_impl(stream: &Tokens<'_>, tokens: &[Token], at: usize) -> Option<Cst>
     let end = block_end(tokens, cursor);
     cursor += 1;
     while cursor < end {
+        if let Ok(constant) = engine::run(stream, Rule::ConstDeclaration, cursor) {
+            cursor = constant.end;
+            kids.push(constant);
+            continue;
+        }
         let token = &tokens[cursor];
         if token.matches_terminal(KW_FN) || token.matches_terminal(HASH) {
             if let Ok(proc) = engine::run(stream, Rule::ModernProcedure, cursor) {

@@ -269,8 +269,10 @@ impl Analysis {
             self.indexes[file]
                 .iter()
                 .filter(move |symbol| {
-                    matches!(symbol.class, Class::Variant | Class::Procedure)
-                        && symbol.owner.as_deref() == Some(&owner.name)
+                    matches!(
+                        symbol.class,
+                        Class::Variant | Class::Procedure | Class::Const
+                    ) && symbol.owner.as_deref() == Some(&owner.name)
                 })
                 .map(move |symbol| Resolved {
                     file,

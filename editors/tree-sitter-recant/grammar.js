@@ -27,6 +27,7 @@ module.exports = grammar({
   ],
 
   conflicts: $ => [
+    [$.qualified_name, $._qualified_identifier, $.variant_tag],
     [$._qualified_identifier, $.place],
     [$.memory_xor, $._primary],
     [$.array_xor, $._primary],
@@ -88,6 +89,7 @@ module.exports = grammar({
 
     type_const_arguments: $ => seq('<', $.const_word, repeat(seq(',', $.const_word)), '>'),
     const_word: $ => choice(
+      $.byte_string_length, $.associated_target,
       $.number,
       $.character_literal,
       $._qualified_identifier,
@@ -309,6 +311,8 @@ module.exports = grammar({
       field('index', $._expression),
       ']',
     ),
+
+    indexed_swap: $ => seq($.array_element, '<=>', choice($.array_element, $.place)),
 
     array_exchange: $ => seq(
       field('target', $.place),

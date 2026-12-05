@@ -20,6 +20,11 @@ impl Reader<'_> {
 
     pub(crate) fn byte_expr(&self, n: &Cst) -> Result<ConstExpr, Diagnostic> {
         let span = self.span(n);
+        if n.rule == Rule::ByteLength
+            && let Some(value) = self.array_length(n)?
+        {
+            return Ok(value);
+        }
         let bytes = if let [literal] = kids(n, Rule::ByteStringLiteral)[..] {
             ConstExpr::Lit(ConstValue::Bytes(self.byte_string(literal)?.into()))
         } else if let [name] = kids(n, Rule::Identifier)[..] {

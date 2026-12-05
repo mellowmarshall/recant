@@ -7,7 +7,7 @@ use crate::imports_load::LoadedModule;
 use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
-use crate::structs::{self, StructLayout};
+use crate::structs::StructLayout;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) type Failure = (usize, Diagnostic);
@@ -41,7 +41,7 @@ pub(crate) fn prepare(
     modules: &mut [LoadedModule],
 ) -> Result<(), Vec<Diagnostic>> {
     fn present(n: &Cst) -> bool {
-        n.rule == TypeConstArguments
+        matches!(n.rule, TypeConstArguments | AssociatedTarget)
             || (matches!(n.rule, StructDefinition | EnumDefinition | ImplBlock)
                 && !kids(n, ConstParameters).is_empty())
             || n.kids.iter().any(present)
@@ -110,20 +110,8 @@ impl Expansion {
             for j in visible {
                 base.consts.extend(self.units[j].layout.consts.clone());
             }
-            let u = &self.units[i];
-            let reader = Reader::new(&u.tokens);
-            let decls = header_kids(&u.tree, Declaration)
-                .into_iter()
-                .filter(|d| d.kids[0].rule == ConstDeclaration)
-                .map(|d| reader.top_decl(d))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|d| (i, d))?;
-            let mut errors = Vec::new();
-            let (_, _, layout) = structs::build_decls(&decls, &HashSet::new(), base, &mut errors);
-            if let Some(d) = errors.into_iter().next() {
-                return Err((i, d));
-            }
-            self.units[i].layout = layout;
+            self.units[i].layout = base;
+            self.refresh_constants(i);
             self.taken.extend(
                 self.units[i]
                     .tokens
@@ -309,6 +297,9 @@ impl Expansion {
             let name = self.alias_type(unit, &self.name(unit, id)?, 0)?;
             replace(id, &mut self.units[unit].tokens, name, None);
         }
+        if node.rule == ConstAtom {
+            self.rewrite_const_alias(unit, node)?;
+        }
         if matches!(
             node.rule,
             StructDeclaration | EnumDeclaration | ModernNamedType | AssociatedTarget
@@ -321,6 +312,11 @@ impl Expansion {
             } else {
                 TypeConstArguments
             };
+            for child in &mut node.kids {
+                if child.rule == arg_rule {
+                    self.rewrite_types(unit, child)?;
+                }
+            }
             let args = kids(node, arg_rule).first().copied().cloned();
             if args.is_some() || self.types.contains_key(&name) {
                 let Some(template) = self
@@ -373,7 +369,13 @@ impl Expansion {
             }
         }
         for child in &mut node.kids {
+            let associated = child.rule == AssociatedTarget;
             self.rewrite_types(unit, child)?;
+            if associated && !matches!(node.rule, CallStatement | UncallStatement) {
+                let id = child.clone();
+                child.rule = Place;
+                child.kids = vec![id];
+            }
         }
         Ok(())
     }
@@ -446,6 +448,35 @@ impl Expansion {
         Ok(concrete)
     }
 
+    pub fn refresh_constants(&mut self, unit: usize) {
+        let u = &mut self.units[unit];
+        crate::assoc_consts::seed(&u.tree, &u.tokens, &mut u.layout);
+        let reader = Reader::new(&u.tokens);
+        for declaration in header_kids(&u.tree, Declaration) {
+            let d = &declaration.kids[0];
+            if d.rule == ArrayDeclaration
+                && let (Ok(name), Some(size)) = (
+                    reader.name(kids(d, Identifier)[0]),
+                    kids(d, ConstWord).first(),
+                )
+                && let Ok(word) = reader.const_word(size)
+                && let Some(len) = crate::structs::resolve_const(&word, &u.layout, &mut Vec::new())
+            {
+                u.layout.array_lengths.insert(name.text, len);
+            }
+            if d.rule != ConstDeclaration {
+                continue;
+            }
+            if let (Ok(name), Ok(expr)) = (
+                reader.name(kids(d, Identifier)[0]),
+                reader.const_expr(kids(d, Expression)[0]),
+            ) && let Some(value) = expr.eval(&u.layout, &mut Vec::new())
+            {
+                u.layout.consts.insert(name.text, value);
+            }
+        }
+    }
+
     pub fn add_decl(&mut self, unit: usize, node: Cst) {
         let tree = &mut self.units[unit].tree;
         if tree.rule == ModuleHeader {
@@ -463,5 +494,6 @@ impl Expansion {
                 },
             );
         }
+        self.refresh_constants(unit);
     }
 }

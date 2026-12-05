@@ -29,13 +29,17 @@
 //! procedure's `#[deny(thermodynamic_loss)]`.
 
 mod arithmetic;
+mod array_len;
 mod arrays;
+mod assoc_const_check;
+mod assoc_consts;
 pub mod ast;
 pub mod attrs;
 mod borrow;
 mod branch_tokens;
 mod callgraph;
 pub mod check;
+mod composite_swaps;
 mod const_expr;
 mod const_word;
 pub mod contracts;

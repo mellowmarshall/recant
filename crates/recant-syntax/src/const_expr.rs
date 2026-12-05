@@ -45,6 +45,7 @@ pub(crate) enum ConstExpr {
     Lit(ConstValue),
     ByteIndex(Box<Self>, Box<Self>, Span),
     ByteLength(Box<Self>, Span),
+    ArrayLength(Vec<Name>, Span),
     Variant(Name, Name),
     /// A name, which must be an earlier `const`.
     Name(Name),
@@ -177,6 +178,9 @@ impl ConstExpr {
                     *span,
                     "expected an in-bounds constant byte index".into(),
                 )
+            }
+            Self::ArrayLength(path, span) => {
+                crate::array_len::evaluate(layout, path, *span, errors)
             }
             Self::ByteLength(bytes, span) => {
                 if let ConstValue::Bytes(bytes) = bytes.eval(layout, errors)?

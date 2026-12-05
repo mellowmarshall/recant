@@ -64,7 +64,7 @@ module.exports = {
   ),
   modern_variant_field: $ => seq(field('name', $.identifier), ':', field('type', $.modern_scalar_type)),
 
-  impl_block: $ => seq('impl', optional($.const_parameters), field('type', $._qualified_identifier), optional($.type_const_arguments), '{', repeat($.modern_procedure), '}'),
+  impl_block: $ => seq('impl', optional($.const_parameters), field('type', $._qualified_identifier), optional($.type_const_arguments), '{', repeat(choice($.const_declaration, $.modern_procedure)), '}'),
   receiver_parameter: $ => seq(optional($.secret_qualifier), optional($.borrow_qualifier), optional($.secret_qualifier), 'self'),
 
   modern_procedure: $ => seq(
@@ -93,7 +93,7 @@ module.exports = {
   block: $ => seq('{', repeat(seq($._modern_statement, repeat(';'))), '}'),
 
   _modern_statement: $ => choice(
-    $.skip_statement, $.memory_exchange, $.memory_xor, $.array_exchange, $.array_xor,
+    $.indexed_swap, $.skip_statement, $.memory_exchange, $.memory_xor, $.array_exchange, $.array_xor,
     $.array_update, $.update_statement, $.swap_statement, $.park_statement, $.wake_statement,
     $.burn_statement, $.in_exch_statement, $.out_commit_statement, $.assert_statement,
     alias($.modern_let, $.let_statement), $.modern_if, $.modern_match, $.cant_statement, $.recant_statement,

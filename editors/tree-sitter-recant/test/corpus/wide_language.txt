@@ -47,7 +47,8 @@ procedure main
   (const_declaration
     (identifier)
     (byte_string_length
-      (identifier)))
+      (place
+        (identifier))))
   (array_declaration
     (scalar_type)
     (identifier)

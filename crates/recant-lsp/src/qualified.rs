@@ -48,7 +48,7 @@ impl Analysis {
 
     fn variant_of(&self, ty: Resolved<'_>, variant: &str) -> Option<Resolved<'_>> {
         let symbol = self.indexes[ty.file].iter().find(|s| {
-            matches!(s.class, Class::Variant | Class::Procedure)
+            matches!(s.class, Class::Variant | Class::Procedure | Class::Const)
                 && s.owner.as_deref() == Some(ty.symbol.name.as_str())
                 && s.name == variant
         })?;
@@ -60,7 +60,14 @@ impl Analysis {
     }
 
     pub(crate) fn qualified(&self, file: usize, end: usize, offset: usize) -> Option<Resolved<'_>> {
-        let parts = self.path_parts(file, end);
+        let mut parts = self.path_parts(file, end);
+        if parts.first() == Some(&"Self")
+            && let Some(owner) = self.indexes[file]
+                .iter()
+                .find(|s| s.class == Class::Impl && s.span.start <= offset && offset <= s.span.end)
+        {
+            parts[0] = owner.name.strip_prefix("impl ")?;
+        }
         match parts.as_slice() {
             [name] => self.named(file, offset, name, None),
             [first, second] => {

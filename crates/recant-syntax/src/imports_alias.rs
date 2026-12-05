@@ -131,7 +131,11 @@ fn visit(
 ) {
     let mut scope = bound.clone();
     if node.rule == ImplBlock {
-        for method in kids(node, Procedure) {
+        for method in node
+            .kids
+            .iter()
+            .filter(|n| matches!(n.rule, Procedure | ConstDeclaration))
+        {
             if let Some(id) = kids(method, Identifier).first()
                 && let Ok(name) = Reader::new(tokens).name(id)
             {
@@ -216,7 +220,9 @@ fn visit(
                 Place | ByteLength => id_index == 0 && !scope.contains(&name.text),
                 _ => false,
             };
-            if declaration && !(parent == Procedure && bound.contains(&name.text)) {
+            if declaration
+                && !(matches!(parent, Procedure | ConstDeclaration) && bound.contains(&name.text))
+            {
                 if !prefix.is_empty() {
                     rename(child, tokens, prefix);
                 }

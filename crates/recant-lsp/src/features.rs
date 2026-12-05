@@ -232,7 +232,8 @@ pub(crate) fn outline(doc: &Analysis) -> Json {
                     .iter()
                     .filter(|child| {
                         (child.class == Class::Const
-                            || (symbol.class == Class::Impl && child.class == Class::Procedure))
+                            || (symbol.class == Class::Impl
+                                && matches!(child.class, Class::Procedure | Class::Const)))
                             && child.scope == Some(symbol.span)
                     })
                     .map(|child| {

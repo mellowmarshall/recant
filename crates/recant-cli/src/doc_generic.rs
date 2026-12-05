@@ -90,3 +90,40 @@ pub(crate) fn methods(tree: &Cst, tokens: &[Token], source: &str, docs: &mut [Pr
         }
     }
 }
+
+pub(crate) fn constants(
+    tree: &Cst,
+    tokens: &[Token],
+    source: &str,
+    docs: &mut Vec<crate::doc::ConstDoc>,
+) {
+    let lines = recant_syntax::span::Lines::new(source);
+    for block in kids(tree, Rule::ImplBlock) {
+        let Some(owner) = kid(block, Rule::Identifier) else {
+            continue;
+        };
+        for constant in kids(block, Rule::ConstDeclaration) {
+            let (Some(name), Some(expr)) = (
+                kid(constant, Rule::Identifier),
+                kid(constant, Rule::Expression),
+            ) else {
+                continue;
+            };
+            let start = tokens[expr.start].span.start;
+            let end = tokens[expr.end - 1].span.end;
+            docs.push(crate::doc::ConstDoc {
+                name: format!("{}::{}", tok_text(tokens, owner), tok_text(tokens, name)),
+                expr: source[start..end]
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                doc: crate::doc_extract::leading_doc(
+                    &lines,
+                    &source.lines().collect::<Vec<_>>(),
+                    tokens[constant.start].span.start,
+                ),
+                line: lines.pos(tokens[constant.start].span.start).line,
+            });
+        }
+    }
+}

@@ -16,7 +16,8 @@ pub(crate) fn directory(file: &Path) -> &Path {
 /// Resolve an import from a source file. Explicit relative paths are based
 /// on the importing file. Package names come from its nearest manifest.
 /// The standard library is selected by RECANT_STDLIB, then by a scoped
-/// examples directory above the source, then by the compiler's checkout.
+/// examples directory above the source or current working directory, then by
+/// the compiler's checkout.
 /// A selected standard library never falls back when a module is missing.
 pub fn resolve_import(from: &Path, raw: &str) -> Result<PathBuf, String> {
     let dir = directory(from);
@@ -59,15 +60,30 @@ fn stdlib(dir: &Path, manifest: Option<&Manifest>) -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("RECANT_STDLIB") {
         return Ok(path.into());
     }
+    let start = std::path::absolute(dir).map_err(|e| e.to_string())?;
+    let cwd = std::env::current_dir().ok();
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(STDLIB);
-    let start = std::path::absolute(dir).map_err(|e| e.to_string())?;
+    stdlib_in(&start, manifest, cwd.as_deref(), &checkout)
+}
+
+fn stdlib_in(
+    start: &Path,
+    manifest: Option<&Manifest>,
+    cwd: Option<&Path>,
+    checkout: &Path,
+) -> Result<PathBuf, String> {
     manifest
         .into_iter()
         .map(|m| m.root().join(STDLIB))
         .chain(start.ancestors().map(|p| p.join(STDLIB)))
-        .chain(std::iter::once(checkout))
+        .chain(
+            cwd.into_iter()
+                .flat_map(Path::ancestors)
+                .map(|p| p.join(STDLIB)),
+        )
+        .chain(std::iter::once(checkout.to_path_buf()))
         .find(|p| p.is_dir())
         .ok_or_else(|| {
             format!(
@@ -119,4 +135,57 @@ fn within(root: &Path, module: &Path, raw: &str, src_fallback: bool) -> Result<P
         ));
     }
     Ok(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{STDLIB, stdlib_in};
+    use std::fs;
+    use std::path::PathBuf;
+
+    struct Guard(PathBuf);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn stdlib_falls_back_to_cwd_ancestors_before_checkout() {
+        let base = std::env::temp_dir().join(format!("recant-imports-path-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let _guard = Guard(base.clone());
+
+        let scratch = base.join("scratch");
+        let worktree = base.join("wt");
+        let wt_crate = worktree.join("crates/recant-cli");
+        let wt_std = worktree.join(STDLIB);
+        let stale = base.join("deleted-wt").join(STDLIB);
+        let old_std = base.join("old-wt").join(STDLIB);
+        let source_wt = base.join("src-wt");
+        let source_std = source_wt.join(STDLIB);
+
+        fs::create_dir_all(&scratch).unwrap();
+        fs::create_dir_all(&wt_crate).unwrap();
+        fs::create_dir_all(&wt_std).unwrap();
+        fs::create_dir_all(&old_std).unwrap();
+        fs::create_dir_all(&source_std).unwrap();
+
+        assert_eq!(
+            stdlib_in(&scratch, None, Some(&wt_crate), &stale).unwrap(),
+            wt_std
+        );
+        assert_eq!(
+            stdlib_in(&scratch, None, Some(&wt_crate), &old_std).unwrap(),
+            wt_std
+        );
+        assert_eq!(
+            stdlib_in(&source_wt, None, Some(&wt_crate), &old_std).unwrap(),
+            source_std
+        );
+        assert_eq!(
+            stdlib_in(&scratch, None, Some(&scratch), &old_std).unwrap(),
+            old_std
+        );
+    }
 }

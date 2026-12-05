@@ -2,14 +2,16 @@ use crate::host_layout::Kind;
 use crate::record_arrays::parts;
 use crate::structs::{FieldKind, StructLayout};
 
-pub(crate) fn kind(name: &str) -> Kind {
+use std::collections::HashMap;
+
+pub(crate) fn kind(name: &str, tuple_names: &HashMap<String, String>) -> Kind {
     if let Some((record, len)) = parts(name) {
         Kind::RecordArray(
             len.parse().expect("resolved array length"),
-            super::host_layout::record_name(record),
+            super::host_layout::record_name(record, tuple_names),
         )
     } else {
-        Kind::Record(super::host_layout::record_name(name))
+        Kind::Record(super::host_layout::record_name(name, tuple_names))
     }
 }
 

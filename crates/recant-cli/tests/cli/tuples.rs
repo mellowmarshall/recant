@@ -35,6 +35,31 @@ fn tuples_bindgen_nested_wide_arrays() {
 }
 
 #[test]
+fn tuples_bindgen_avoids_user_struct_name_collisions() {
+    let file = Temp::with(
+        "tuple-collision.rc",
+        "edition \"2027\"\nstruct Tuple287533322C75363429 { x: u32 }\nstruct Tuple287533322C75363429_1 { y: u32 }\na: Tuple287533322C75363429\nb: Tuple287533322C75363429_1\np: (u32, u64)\narr: [(u32, u64); 2]\nfn main() { a.x += 1; b.y += 2; p.0 += 3; p.1 += 4; arr[1].0 += 5 }\n",
+    );
+    for lang in ["c", "rust"] {
+        let bindings = recant(&[
+            "bindgen",
+            file.path().to_str().unwrap(),
+            "--lang",
+            lang,
+            "--name",
+            "kernel",
+        ]);
+        assert_eq!(bindings.code, Exit::Ok, "{bindings:?}");
+        let body = if lang == "c" {
+            "KernelState s = {0}; assert(kernel_forward(&s) == 0); assert(s.a.x == 1 && s.b.y == 2 && s.p.f0 == 3 && s.p.f1 == 4 && s.arr[1].f0 == 5); assert(kernel_backward(&s) == 0); assert(s.a.x == 0 && s.b.y == 0 && s.p.f0 == 0 && s.p.f1 == 0 && s.arr[1].f0 == 0);"
+        } else {
+            "let mut s = KernelState::default(); let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!((s.a.x, s.b.y, s.p.f0, s.p.f1, s.arr[1].f0), (1, 2, 3, 4, 5)); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
+        };
+        native_host(lang, &bindings.out, body);
+    }
+}
+
+#[test]
 fn tuples_ed2027_run_vectors_on_mir_and_pisa_t() {
     let result = recant(&["test", &example(), "--engine", "both", "--json"]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");

@@ -163,6 +163,15 @@ fn read_with(
             )]);
         }
     }
+    let mut records: Vec<_> = layout
+        .types
+        .iter()
+        .filter(|(name, _)| {
+            used_types.contains_key(*name) && crate::record_arrays::parts(name).is_none()
+        })
+        .collect();
+    records.sort_by_key(|(name, def)| (def.depth, *name));
+    let tuple_names = tuple_host_names(&records);
     let mut out = Layout {
         records: Vec::new(),
         globals: Vec::new(),
@@ -218,7 +227,10 @@ fn read_with(
                         *len,
                     ));
                 }
-                (name, crate::record_array_host::kind(&inst.type_name))
+                (
+                    name,
+                    crate::record_array_host::kind(&inst.type_name, &tuple_names),
+                )
             }
             TopDecl::Array { name, elem_ty, .. } => {
                 if elem_ty.is_wide() {
@@ -252,17 +264,9 @@ fn read_with(
             kind,
         });
     }
-    let mut records: Vec<_> = layout
-        .types
-        .iter()
-        .filter(|(name, _)| {
-            used_types.contains_key(*name) && crate::record_arrays::parts(name).is_none()
-        })
-        .collect();
-    records.sort_by_key(|(name, def)| (def.depth, *name));
     out.records = records
         .into_iter()
-        .map(|(name, def)| host_record(name, def))
+        .map(|(name, def)| host_record(name, def, &tuple_names))
         .collect();
     out.arrays = arrays
         .arrays
@@ -283,15 +287,46 @@ fn read_with(
     Ok(out)
 }
 
-pub(crate) fn record_name(name: &str) -> String {
-    if let Some(name) = crate::tuples::host_name(name) {
-        return name;
-    }
+fn raw_record_name(name: &str) -> String {
     let bare = name.strip_prefix("enum ").unwrap_or(name);
     let clean = bare
         .strip_prefix('$')
         .map_or_else(|| bare.to_owned(), |rest| format!("m{rest}"));
     clean.replace("::", "__")
+}
+
+fn tuple_host_names(records: &[(&String, &structs::StructDef)]) -> HashMap<String, String> {
+    let mut taken: HashSet<String> = records
+        .iter()
+        .filter(|(name, _)| crate::tuples::host_name(name).is_none())
+        .map(|(name, _)| raw_record_name(name))
+        .collect();
+    taken.insert("State".into());
+    taken.insert("RecantStop".into());
+    let mut names = HashMap::new();
+    for (name, _) in records {
+        let Some(base) = crate::tuples::host_name(name) else {
+            continue;
+        };
+        let mut candidate = base.clone();
+        let mut suffix = 1usize;
+        while !taken.insert(candidate.clone()) {
+            candidate = format!("{base}_{suffix}");
+            suffix += 1;
+        }
+        names.insert((*name).clone(), candidate);
+    }
+    names
+}
+
+pub(crate) fn record_name(name: &str, tuple_names: &HashMap<String, String>) -> String {
+    if let Some(renamed) = tuple_names.get(name) {
+        return renamed.clone();
+    }
+    if let Some(name) = crate::tuples::host_name(name) {
+        return name;
+    }
+    raw_record_name(name)
 }
 
 fn used_records(
@@ -392,9 +427,13 @@ fn borrowed_records(
     found
 }
 
-fn host_record(name: &str, def: &structs::StructDef) -> Record {
+fn host_record(
+    name: &str,
+    def: &structs::StructDef,
+    tuple_names: &HashMap<String, String>,
+) -> Record {
     Record {
-        name: record_name(name),
+        name: record_name(name, tuple_names),
         fields: def
             .fields
             .iter()
@@ -403,7 +442,9 @@ fn host_record(name: &str, def: &structs::StructDef) -> Record {
                 kind: match &f.kind {
                     FieldKind::Scalar(t) => Kind::Word(t.name()),
                     FieldKind::Array { dims, elem_ty, .. } => array_kind(dims, elem_ty.name()),
-                    FieldKind::Struct { type_name } => crate::record_array_host::kind(type_name),
+                    FieldKind::Struct { type_name } => {
+                        crate::record_array_host::kind(type_name, tuple_names)
+                    }
                     FieldKind::Invalid => unreachable!("declarations passed resolution"),
                 },
             })

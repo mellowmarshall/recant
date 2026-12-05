@@ -119,3 +119,5 @@ mod stdlib_matrix;
 mod stdlib_bignum;
 
 mod const_fn;
+
+mod stdlib_galois;

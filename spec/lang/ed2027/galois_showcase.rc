@@ -1,0 +1,37 @@
+edition "2027"
+
+import "std/galois.rc" as galois
+
+state: [u8; 16]
+crc: u32
+syn: u8
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  assert galois::SBOX[0x53] == 0xed
+  assert galois::INV_SBOX[0xed] == 0x53
+  assert galois::crc32_entry(1) == 0x77073096
+  cant galois::aes_sub_bytes(&mut state)
+  cant galois::aes_shift_rows(&mut state)
+  cant galois::aes_mix_columns(&mut state)
+  with {
+    let n: u32 = 9
+  } do {
+    for i in 0..n {
+      with {
+        let byte: u8 = (49 + i) as u8
+      } do {
+        cant galois::crc32_nibble_update(&mut crc, &byte)
+      }
+    }
+  }
+  crc ^= 0xFFFFFFFF
+  with {
+    let alpha: u8 = 2
+    let byte: u8 = 0x53
+  } do {
+    cant galois::rs_syndrome_step(&mut syn, &alpha, &byte)
+  }
+}
+
+// run: [4294967295, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 25, 61, 227, 190, 160, 244, 226, 43, 154, 198, 141, 42, 233, 248, 72, 8, 0, 0, 0, 0, 0, 0, 0, 0] -> [3421780262, 72, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 102, 129, 229, 224, 203, 25, 154, 72, 248, 211, 122, 40, 6, 38, 76, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 400000 with budget 400000

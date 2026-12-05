@@ -7,7 +7,7 @@ use crate::read::{Reader, kids};
 use crate::scoped;
 use crate::structs::StructLayout;
 use crate::types::{ExprType, ScalarType};
-use recant_ast::ast::{BinOp, Expr, ExprKind, Name, Spelled, StmtKind, UpdateOp};
+use recant_ast::ast::{BinOp, Expr, ExprKind, Name, StmtKind, UpdateOp};
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 use std::collections::HashSet;
@@ -216,12 +216,12 @@ fn literal_integer(expr: &ConstExpr, structs: &StructLayout) -> Option<i128> {
         ConstExpr::Unary(Rule::Minus, _, a) => literal_integer(a, structs)?.checked_neg(),
         ConstExpr::Bin(rule, _, a, b)
             if matches!(
-                BinOp::from_rule(*rule),
+                crate::read_ops::from_rule::<BinOp>(*rule),
                 Some(BinOp::Add | BinOp::Sub | BinOp::Mul)
             ) =>
         {
             let (a, b) = (literal_integer(a, structs)?, literal_integer(b, structs)?);
-            match BinOp::from_rule(*rule)? {
+            match crate::read_ops::from_rule::<BinOp>(*rule)? {
                 BinOp::Add => a.checked_add(b),
                 BinOp::Sub => a.checked_sub(b),
                 BinOp::Mul => a.checked_mul(b),

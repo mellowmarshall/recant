@@ -145,6 +145,11 @@ Import a module with `import "std/bits.rc" as bits`, then call `cant bits::gray_
 | [`std/search.rc`](examples/scoped/search.rc) | Sortedness, count, first extrema, binary search and reversible four-word sorting |
 | [`std/matrix.rc`](examples/scoped/matrix.rc) | Square transpose, rectangular transpose/add/product accumulation, trace, row/column swaps and row shear |
 | [`std/codec.rc`](examples/scoped/codec.rc) | ZigZag, Morton interleaving, byte packing, delta coding, Gray code and packet whitening |
+| [`std/bignum.rc`](examples/scoped/bignum.rc) | Multi-limb addition, subtraction, comparison, predicates, rotation, widening product and modular addition |
+
+The [big-integer showcase](ed2027/bignum_showcase.rc) uses little-endian `[u32; N]` limbs, with `N >= 1`: four limbs hold a `u128` and eight hold a `u256`. Every procedure has a zero-erasure budget. `add_limbs` and `sub_limbs` wrap at `32*N` bits and XOR carry or borrow into the output flag. `add_limbs_wrap` needs no flag. Comparison, equality and zero predicates XOR 0 or 1 into their output. `rotl1_limbs` rotates the full integer left by one bit; `recant` rotates it right. `mul_acc_limbs::<N, M>` requires `M == N + N` and adds the widening product to the output modulo `2^(32*M)`; `recant` subtracts it. Read-only inputs are preserved.
+
+`mod_add_limbs` requires both operands below a positive modulus and stops with SAssert otherwise. It replaces the destination with `(dst + src) mod modulus`; `recant` computes `(dst - src) mod modulus`. Local carry and reduction flags return to zero. The CLI tests cover the Curve25519 prime `2^255 - 19`, reduction and no-reduction cases, full-width carry, and inverse recovery on MIR, PISA-T, C99 with UBSan, and safe Rust. These procedures do not promise constant-time execution.
 
 The [codec showcase](ed2027/codec_showcase.rc) runs a zero-erasure codec pipeline. ZigZag uses unsigned `u32` and `u64` containers for signed two's-complement bit patterns, including each signed minimum. Encoders and decoders XOR into outputs; start outputs at zero for the encoded or decoded value. `recant` restores the previous output. Morton encoding requires two 16-bit inputs; byte packing requires four values below 256. Invalid inputs stop with SAssert. Delta coding works in place with wrapping subtraction; `recant` restores the original series. Packet whitening uses four sweeps of adjacent Feistel pairs with addition, rotation and XOR. A one-word packet is unchanged. Whitening is reversible scrambling, not authenticated encryption.
 
@@ -477,6 +482,7 @@ The edition 2027 showcases are listed first; the later table is relative to `exa
 | [ed2027/stdlib_showcase.rc](ed2027/stdlib_showcase.rc) | Bits, vectors, fixed-point, crypto and ring modules. |
 | [ed2027/stdlib_v2_showcase.rc](ed2027/stdlib_v2_showcase.rc) | Wave 9 wavelets, hashing and reversible search. |
 | [ed2027/matrix_showcase.rc](ed2027/matrix_showcase.rc) | Rectangular signed matrix products, row shear and trace. |
+| [ed2027/bignum_showcase.rc](ed2027/bignum_showcase.rc) | Zero-erasure multi-limb arithmetic and modular addition. |
 | [ed2027/swaps_len_assoc_consts.rc](ed2027/swaps_len_assoc_consts.rc) | Composite swaps, array lengths and associated constants. |
 | [ed2027/runtime_for_loops.rc](ed2027/runtime_for_loops.rc) | Runtime bounds and reversed iteration. |
 | [ed2027/self_and_slices.rc](ed2027/self_and_slices.rc) | Self types, variants and calls, type-alias calls and all six slice operations. |

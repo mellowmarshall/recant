@@ -127,31 +127,40 @@ fn fmt_rejects_invalid_usage_and_never_writes_on_parse_failure() {
     let dir = Directory::new();
     dir.write("good.rc", RAW);
     dir.write("zbad.rc", "fn main( {");
-    for args in [
-        vec!["fmt"],
-        vec!["fmt", "."],
-        vec!["fmt", "good.rc", "zbad.rc"],
-        vec!["fmt", "--check", "--write"],
-        vec!["fmt", "--write", "-"],
-        vec!["fmt", "--check", "--check"],
-        vec!["fmt", "--unknown"],
-        vec!["fmt", "missing.rc"],
-        vec!["fmt", "--write", "missing.rc"],
-        vec!["fmt", "--check", "missing.rc"],
-        vec!["fmt", "--check", "-", "-"],
-        vec!["fmt", "zbad.rc"],
-        vec!["fmt", "--check", "zbad.rc"],
-        vec!["fmt", "--write", "good.rc", "zbad.rc"],
+    for (args, expected) in [
+        (vec!["fmt"], Exit::Usage),
+        (vec!["fmt", "."], Exit::Usage),
+        (vec!["fmt", "good.rc", "zbad.rc"], Exit::Usage),
+        (vec!["fmt", "--check", "--write"], Exit::Usage),
+        (vec!["fmt", "--write", "-"], Exit::Usage),
+        (vec!["fmt", "--check", "--check"], Exit::Usage),
+        (vec!["fmt", "--unknown"], Exit::Usage),
+        (vec!["fmt", "--check", "-", "-"], Exit::Usage),
+        (vec!["fmt", "missing.rc"], Exit::Io),
+        (vec!["fmt", "--write", "missing.rc"], Exit::Io),
+        (vec!["fmt", "--check", "missing.rc"], Exit::Io),
+        (vec!["fmt", "zbad.rc"], Exit::Diagnostics),
+        (vec!["fmt", "--check", "zbad.rc"], Exit::Diagnostics),
+        (
+            vec!["fmt", "--write", "good.rc", "zbad.rc"],
+            Exit::Diagnostics,
+        ),
     ] {
         let result = recant_in(dir.0.path(), &args);
-        assert_eq!(result.code, Exit::Usage, "{args:?}: {result:?}");
+        assert_eq!(result.code, expected, "{args:?}: {result:?}");
         assert!(!result.err.is_empty());
+        if args == vec!["fmt", "."] {
+            assert!(result.err.contains("directory"), "{result:?}");
+        }
+        if args == vec!["fmt", "missing.rc"] {
+            assert!(!result.err.contains("directories"), "{result:?}");
+        }
         assert_eq!(
             fs::read_to_string(dir.0.path().join("good.rc")).unwrap(),
             RAW
         );
     }
-    assert_eq!(stdin(&["fmt", "-"], "fn main( {").status.code(), Some(2));
+    assert_eq!(stdin(&["fmt", "-"], "fn main( {").status.code(), Some(1));
     dir.write("--check.rc", RAW);
     let result = recant_in(dir.0.path(), &["fmt", "--", "--check.rc"]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");

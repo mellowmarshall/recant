@@ -53,21 +53,24 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     Ok(Some(Cmd::Fmt(Args { mode, paths })))
 }
 
-fn paths(c: &Args) -> Result<Vec<String>, String> {
+fn paths(c: &Args) -> Result<Vec<String>, (Exit, String)> {
     if c.mode == Mode::Stdout {
         let path = &c.paths[0];
-        if path != "-" && !Path::new(path).is_file() {
-            return Err(format!(
-                "{path}: expected a file; use --check or --write for directories"
+        if path != "-" && Path::new(path).is_dir() {
+            return Err((
+                Exit::Usage,
+                format!("{path}: is a directory; use --check or --write for directories"),
             ));
         }
         return Ok(c.paths.clone());
     }
     if c.paths.is_empty() {
-        if let Some(manifest) = Manifest::discover(Path::new(".")).map_err(|e| e.to_string())? {
-            return test_runner::project_sources(&manifest);
+        if let Some(manifest) =
+            Manifest::discover(Path::new(".")).map_err(|e| (Exit::Io, e.to_string()))?
+        {
+            return test_runner::project_sources(&manifest).map_err(|e| (Exit::Io, e));
         }
-        return discover(&[".".into()]);
+        return discover(&[".".into()]).map_err(|e| (Exit::Io, e));
     }
     let files: Vec<_> = c
         .paths
@@ -78,7 +81,7 @@ fn paths(c: &Args) -> Result<Vec<String>, String> {
     let mut selected = if files.is_empty() {
         Vec::new()
     } else {
-        discover(&files)?
+        discover(&files).map_err(|e| (Exit::Io, e))?
     };
     if c.paths.iter().any(|p| p == "-") {
         selected.push("-".into());
@@ -97,8 +100,7 @@ fn discover(paths: &[String]) -> Result<Vec<String>, String> {
 }
 
 pub(crate) fn command(c: &Args) -> Result<Exit, Exit> {
-    let usage = |e| stages::fail(Exit::Usage, e);
-    let paths = paths(c).map_err(usage)?;
+    let paths = paths(c).map_err(|(code, e)| stages::fail(code, e))?;
     let mut formatted = Vec::new();
     for path in paths {
         let source = if path == "-" {
@@ -112,10 +114,10 @@ pub(crate) fn command(c: &Args) -> Result<Exit, Exit> {
                 .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?
         };
         let canonical = recant_fmt::format_str(&source).map_err(|ds| {
-            usage(format!(
-                "{path}: {}",
-                recant_syntax::render::human_all(&ds, &source)
-            ))
+            stages::fail(
+                Exit::Diagnostics,
+                format!("{path}: {}", recant_syntax::render::human_all(&ds, &source)),
+            )
         })?;
         formatted.push((path, source != canonical, canonical));
     }

@@ -117,11 +117,24 @@ impl Session {
                     },
                 )
             }
+            "workspace/symbol" => Ok(crate::workspace_symbols::find(
+                &self.analyses,
+                params.get("query").and_then(Json::str).unwrap_or(""),
+            )),
+            "textDocument/foldingRange" => Ok(self
+                .document(params)?
+                .map_or_else(empty, crate::folding::find)),
+            "textDocument/selectionRange" => Ok(crate::selection_range::find(
+                self.document(params).ok().flatten(),
+                params,
+            )),
             "textDocument/documentSymbol" => {
                 Ok(self.document(params)?.map_or_else(empty, features::outline))
             }
             "textDocument/hover" => self.at(params, features::hover, Json::Null),
-            "textDocument/signatureHelp" => self.at(params, features::signature_help, Json::Null),
+            "textDocument/signatureHelp" => {
+                self.at(params, crate::signature_help::find, Json::Null)
+            }
             "textDocument/definition" => self.at(params, features::definition, Json::Null),
             "textDocument/completion" => self.at(params, features::completion, empty()),
             "textDocument/codeAction" => {
@@ -309,6 +322,9 @@ fn capabilities() -> Json {
                 ),
                 ("definitionProvider", supported.clone()),
                 ("documentSymbolProvider", supported.clone()),
+                ("workspaceSymbolProvider", supported.clone()),
+                ("foldingRangeProvider", supported.clone()),
+                ("selectionRangeProvider", supported.clone()),
                 ("codeActionProvider", supported),
                 (
                     "completionProvider",

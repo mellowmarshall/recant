@@ -150,3 +150,31 @@ pub(crate) fn file_uri(path: &Path) -> String {
     }
     uri
 }
+
+impl Lines {
+    pub(crate) fn spans(&self) -> impl Iterator<Item = Span> + '_ {
+        self.0.iter().copied()
+    }
+
+    pub(crate) fn clamped_offset(&self, text: &str, value: &Json) -> usize {
+        let position = Position {
+            line: value.get("line").and_then(Json::integer).unwrap_or(0),
+            character: value.get("character").and_then(Json::integer).unwrap_or(0),
+        };
+        if let Some(offset) = self.offset(text, position) {
+            return offset;
+        }
+        let last = self.position(text, text.len());
+        if position.line > last.line {
+            return text.len();
+        }
+        self.offset(
+            text,
+            Position {
+                line: position.line,
+                character: position.character.saturating_sub(1),
+            },
+        )
+        .unwrap_or(text.len())
+    }
+}

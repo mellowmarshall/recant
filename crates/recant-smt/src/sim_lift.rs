@@ -176,8 +176,15 @@ pub fn lift_under(
     if calls.is_some() {
         crate::llvm_scall::declare(&mut s, f);
     }
+    // with a four-word group run as its effect, the segments read its
+    // outputs as their functions (`crate::rmir_wide`)
+    let summed = div.and_then(|d| d.wide()).map(|w| w.reading(f));
+    if let Some(g) = &summed {
+        crate::llvm_scall::declare(&mut s, g);
+    }
     let mut q = Query {
         f,
+        walked: summed.as_ref().unwrap_or(f),
         l,
         compute: &halves.compute,
         tops: Vec::new(),
@@ -262,6 +269,9 @@ fn top(c: &Proc, h: &Header) -> Option<usize> {
 /// The query under construction.
 struct Query<'q> {
     f: &'q Func,
+    /// The function the segments walk: `f`, or its reading with four-word
+    /// groups' outputs as their functions ([`crate::rmir_wide`]).
+    walked: &'q Func,
     l: &'q Lifted,
     compute: &'q Proc,
     /// Each loop top: the compute half's block, the LLVM block, the
@@ -487,7 +497,7 @@ impl Query<'_> {
             (&self.cuts, self.div, self.calls),
         )
         .map_err(|e| refused(e.to_string()))?;
-        let llvm = walk(s, self.f, &tag, (block, env, lmem), &self.heads)
+        let llvm = walk(s, self.walked, &tag, (block, env, lmem), &self.heads)
             .map_err(|e| refused(e.to_string()))?;
         self.pre.extend(llvm.pre);
         // no run goes past a loop unrolling the lifter states: by the one

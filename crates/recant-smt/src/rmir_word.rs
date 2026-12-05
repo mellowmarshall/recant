@@ -230,6 +230,10 @@ pub(crate) struct Known {
     /// ([`crate::rmir_div`]) for the next word [`Known::define`] makes: it
     /// is `ite(guard, word, h op k)`.
     pub(crate) wrap: Option<(String, String)>,
+    /// Each four-word group walk an encoder ran as its effect, by index
+    /// ([`crate::rmir_wide`]): the words of the store variables it reads
+    /// or writes where it started, and where it ended.
+    pub(crate) walks: HashMap<usize, crate::rmir_wide::Ends>,
 }
 
 impl Known {
@@ -333,6 +337,8 @@ pub(crate) fn step(
             let (h, _) = read(env, &known.flags, &Expr::Val(*src))?;
             env.remove(src);
             let folds = known.undo.contains_key(&(tag(*op), h.clone(), k.clone()));
+            // a word an effect wraps is not its update's (`crate::rmir_div`)
+            let folds = folds || known.wrap.is_some();
             let w = known.update(s, *op, &h, &k);
             // 0 ^ (a 0-or-1 word) is that word
             if let (false, UpdateOp::Xor, Some(f)) = (folds, op, kflag)

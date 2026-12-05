@@ -101,19 +101,23 @@ module.exports = {
   ),
 
   modern_if: $ => seq(
-    $._modern_conditional,
+    choice($.if_let, $._modern_conditional),
     optional(seq('fi', field('exit_condition', $._expression))),
   ),
   _modern_conditional: $ => seq(
     'if', field('condition', $._expression), field('consequence', $.block),
-    optional(seq('else', field('alternative', choice(alias($._modern_conditional, $.modern_if), $.block)))),
+    optional(seq('else', field('alternative', choice($.if_let, alias($._modern_conditional, $.modern_if), $.block)))),
   ),
+  if_let: $ => seq('if', 'let', field('pattern', $.modern_match_pattern), '=', field('target', choice($.array_element, $.place)), field('consequence', $.block), optional(seq('else', field('alternative', choice($.if_let, alias($._modern_conditional, $.modern_if), $.block))))),
   modern_match: $ => seq(
-    'match', field('target', $.place), '{',
+    'match', field('target', choice($.array_element, $.place)), '{',
     optionalList(alias($.modern_match_arm, $.match_arm)),
     '}',
   ),
-  modern_match_arm: $ => seq(field('pattern', $.match_pattern), '=>', field('body', $.block)),
+  modern_match_arm: $ => seq(field('pattern', alias($.modern_match_pattern, $.match_pattern)), '=>', field('body', $.block)),
+  modern_match_pattern: $ => seq($._modern_pattern_alternative, repeat(seq('|', $._modern_pattern_alternative))),
+  _modern_pattern_alternative: $ => choice(seq($.variant_tag, optional(choice($.tuple_pattern, alias($.modern_record_pattern, $.record_pattern)))), $.identifier),
+  modern_record_pattern: $ => seq('{', choice('..', seq($.identifier, repeat(seq(',', $.identifier)), optional(seq(',', '..')))), '}'),
   method_target: $ => seq(choice($._qualified_identifier, seq($.place, '[', $._expression, ']')), '.', $.identifier, repeat(seq('.', $.identifier))),
   associated_target: $ => seq($._qualified_identifier, $.const_arguments, '::', $.identifier),
   cant_statement: $ => seq(choice('cant', 'call'), field('callee', choice($.method_target, $.associated_target, $._qualified_identifier)), optional($.const_arguments), alias($.modern_arguments, $.argument_list)),

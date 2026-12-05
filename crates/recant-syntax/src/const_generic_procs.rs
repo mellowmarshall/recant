@@ -89,6 +89,7 @@ impl Expansion {
         node: &mut Cst,
         scope: &mut Scope,
     ) -> Result<(), Failure> {
+        self.pattern_subject(unit, node, scope)?;
         if matches!(node.rule, CallStatement | UncallStatement) {
             let method = kids(node, MethodTarget).first().copied();
             let (name, receiver) = if let Some(target) = method {

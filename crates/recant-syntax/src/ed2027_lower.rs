@@ -35,6 +35,9 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
     }
     if matches!(node.rule, ModernIf | ModernProcedure) {
         let mut head = node.kids.remove(0);
+        if head.rule == ModernIfLet {
+            return normalize(head, tokens);
+        }
         head.kids.append(&mut node.kids);
         node.kids = head.kids;
     }
@@ -78,14 +81,14 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
             })
             .collect();
     }
-    let modern_if = matches!(node.rule, ModernIf | ModernConditional);
+    let modern_if = matches!(node.rule, ModernIf | ModernConditional | ModernIfLet);
     node.rule = core_rule(node.rule);
     node.kids = node
         .kids
         .into_iter()
         .filter(|k| k.rule != ModernBoundary)
         .map(|k| {
-            if modern_if && k.rule == ModernConditional {
+            if modern_if && matches!(k.rule, ModernConditional | ModernIfLet) {
                 let body = normalize(k, tokens);
                 let stmt = Cst {
                     rule: Statement,
@@ -133,6 +136,8 @@ fn core_rule(rule: Rule) -> Rule {
         ModernTupleVariant => TupleVariant,
         ModernMatch => MatchStatement,
         ModernMatchArm => MatchArm,
+        ModernMatchPattern => MatchPattern,
+        ModernRecordPattern => RecordPattern,
         ModernCall => CallStatement,
         ModernUncall => UncallStatement,
         other => other,

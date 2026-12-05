@@ -420,12 +420,20 @@ pub enum Rule {
     ModernArgumentList,
     /// `modern if`
     ModernIf,
+    /// `modern if let`
+    ModernIfLet,
     /// `modern conditional`
     ModernConditional,
     /// `modern match`
     ModernMatch,
     /// `modern match arm`
     ModernMatchArm,
+    /// `modern match pattern`
+    ModernMatchPattern,
+    /// `modern pattern alternative`
+    ModernPatternAlternative,
+    /// `modern record pattern`
+    ModernRecordPattern,
     /// `modern loop`
     ModernLoop,
     /// `modern with`
@@ -494,7 +502,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 241] = [
+    pub const ALL: [Rule; 245] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -701,9 +709,13 @@ impl Rule {
         Rule::ModernUncall,
         Rule::ModernArgumentList,
         Rule::ModernIf,
+        Rule::ModernIfLet,
         Rule::ModernConditional,
         Rule::ModernMatch,
         Rule::ModernMatchArm,
+        Rule::ModernMatchPattern,
+        Rule::ModernPatternAlternative,
+        Rule::ModernRecordPattern,
         Rule::ModernLoop,
         Rule::ModernWith,
         Rule::ModernLocal,
@@ -947,9 +959,13 @@ impl Rule {
             Rule::ModernUncall => "modern uncall",
             Rule::ModernArgumentList => "modern argument list",
             Rule::ModernIf => "modern if",
+            Rule::ModernIfLet => "modern if let",
             Rule::ModernConditional => "modern conditional",
             Rule::ModernMatch => "modern match",
             Rule::ModernMatchArm => "modern match arm",
+            Rule::ModernMatchPattern => "modern match pattern",
+            Rule::ModernPatternAlternative => "modern pattern alternative",
+            Rule::ModernRecordPattern => "modern record pattern",
             Rule::ModernLoop => "modern loop",
             Rule::ModernWith => "modern with",
             Rule::ModernLocal => "modern local",
@@ -1194,9 +1210,13 @@ impl Rule {
             Rule::ModernUncall => &BODY_MODERN_UNCALL,
             Rule::ModernArgumentList => &BODY_MODERN_ARGUMENT_LIST,
             Rule::ModernIf => &BODY_MODERN_IF,
+            Rule::ModernIfLet => &BODY_MODERN_IF_LET,
             Rule::ModernConditional => &BODY_MODERN_CONDITIONAL,
             Rule::ModernMatch => &BODY_MODERN_MATCH,
             Rule::ModernMatchArm => &BODY_MODERN_MATCH_ARM,
+            Rule::ModernMatchPattern => &BODY_MODERN_MATCH_PATTERN,
+            Rule::ModernPatternAlternative => &BODY_MODERN_PATTERN_ALTERNATIVE,
+            Rule::ModernRecordPattern => &BODY_MODERN_RECORD_PATTERN,
             Rule::ModernLoop => &BODY_MODERN_LOOP,
             Rule::ModernWith => &BODY_MODERN_WITH,
             Rule::ModernLocal => &BODY_MODERN_LOCAL,
@@ -1513,10 +1533,14 @@ static BODY_ASSOCIATED_TARGET: Node = Node::Seq(&[Node::Ref(Rule::QualifiedName)
 static BODY_MODERN_CALL: Node = Node::Seq(&[Node::Alt(&[Node::Term("cant"), Node::Term("call")]), Node::Alt(&[Node::Ref(Rule::MethodTarget), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::QualifiedName)]), Node::Opt(&Node::Ref(Rule::ConstArguments)), Node::Ref(Rule::ModernArgumentList)]);
 static BODY_MODERN_UNCALL: Node = Node::Seq(&[Node::Alt(&[Node::Term("recant"), Node::Term("uncall")]), Node::Alt(&[Node::Ref(Rule::MethodTarget), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::QualifiedName)]), Node::Opt(&Node::Ref(Rule::ConstArguments)), Node::Ref(Rule::ModernArgumentList)]);
 static BODY_MODERN_ARGUMENT_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Argument), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Argument)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis)]);
-static BODY_MODERN_IF: Node = Node::Seq(&[Node::Ref(Rule::ModernConditional), Node::Opt(&Node::Seq(&[Node::Term("fi"), Node::Ref(Rule::Expression)]))]);
-static BODY_MODERN_CONDITIONAL: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ModernConditional), Node::Ref(Rule::ModernBlock)])]))]);
-static BODY_MODERN_MATCH: Node = Node::Seq(&[Node::Term("match"), Node::Ref(Rule::Place), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ModernMatchArm), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ModernMatchArm)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
-static BODY_MODERN_MATCH_ARM: Node = Node::Seq(&[Node::Ref(Rule::MatchPattern), Node::Ref(Rule::Arrow), Node::Ref(Rule::ModernBlock)]);
+static BODY_MODERN_IF: Node = Node::Alt(&[Node::Ref(Rule::ModernIfLet), Node::Seq(&[Node::Ref(Rule::ModernConditional), Node::Opt(&Node::Seq(&[Node::Term("fi"), Node::Ref(Rule::Expression)]))])]);
+static BODY_MODERN_IF_LET: Node = Node::Seq(&[Node::Term("if"), Node::Term("let"), Node::Ref(Rule::ModernMatchPattern), Node::Ref(Rule::Assign), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ModernIfLet), Node::Ref(Rule::ModernConditional), Node::Ref(Rule::ModernBlock)])]))]);
+static BODY_MODERN_CONDITIONAL: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ModernIfLet), Node::Ref(Rule::ModernConditional), Node::Ref(Rule::ModernBlock)])]))]);
+static BODY_MODERN_MATCH: Node = Node::Seq(&[Node::Term("match"), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ModernMatchArm), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ModernMatchArm)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
+static BODY_MODERN_MATCH_ARM: Node = Node::Seq(&[Node::Ref(Rule::ModernMatchPattern), Node::Ref(Rule::Arrow), Node::Ref(Rule::ModernBlock)]);
+static BODY_MODERN_MATCH_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::ModernPatternAlternative), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Or), Node::Ref(Rule::ModernPatternAlternative)]))]);
+static BODY_MODERN_PATTERN_ALTERNATIVE: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::VariantTag), Node::Opt(&Node::Alt(&[Node::Ref(Rule::TuplePattern), Node::Ref(Rule::ModernRecordPattern)]))]), Node::Ref(Rule::Identifier)]);
+static BODY_MODERN_RECORD_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::LeftBrace), Node::Alt(&[Node::Ref(Rule::ExclusiveRange), Node::Seq(&[Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Identifier)])), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ExclusiveRange)]))])]), Node::Ref(Rule::RightBrace)]);
 static BODY_MODERN_LOOP: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Rep(&Node::Ref(Rule::LoopClause)), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Seq(&[Node::Term("loop"), Node::Ref(Rule::ModernBlock)])), Node::Term("until"), Node::Ref(Rule::Expression)]);
 static BODY_MODERN_WITH: Node = Node::Seq(&[Node::Term("with"), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Term("do")), Node::Ref(Rule::ModernBlock)]);
 static BODY_MODERN_LOCAL: Node = Node::Seq(&[Node::Term("local"), Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ScalarType), Node::Ref(Rule::Identifier)]), Node::Seq(&[Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]))])]), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Assign), Node::Ref(Rule::Expression), Node::Ref(Rule::ModernBlock), Node::Term("delocal"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]), Node::Seq(&[Node::Ref(Rule::ModernBlock), Node::Term("delocal"), Node::Ref(Rule::Identifier)])])]);

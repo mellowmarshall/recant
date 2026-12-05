@@ -68,6 +68,14 @@ impl Reader<'_> {
             return Err(self.odd(n));
         };
         let mut ty = self.name(ty)?;
+        let aliases = &self.locals.borrow().structs.aliases;
+        if let Some(crate::type_alias::Alias {
+            kind: crate::type_alias::AliasKind::Named(target, true),
+            ..
+        }) = aliases.get(&ty.text)
+        {
+            ty.text = target.clone();
+        }
         ty.text = type_key(&ty.text);
         Ok((ty, self.name(variant)?))
     }

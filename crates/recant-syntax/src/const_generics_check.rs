@@ -162,7 +162,7 @@ fn lexical(node: &Cst, tokens: &[Token], scope: &mut HashSet<String>) -> Result<
             format!("`{}` shadows an enclosing binding", name.text),
         ));
     }
-    let isolate_kids = matches!(node.rule, IfStatement | LoopStatement);
+    let isolate_kids = matches!(node.rule, IfStatement | ModernIfLet | LoopStatement);
     for child in &node.kids {
         if isolate_kids {
             let mut branch = inner.clone();
@@ -181,7 +181,7 @@ fn check_bindings(node: &Cst, tokens: &[Token], names: &HashSet<String>) -> Resu
     if matches!(node.rule, TuplePattern | RecordPattern) {
         for id in kids(node, Identifier) {
             let name = Reader::new(tokens).name(id)?;
-            if names.contains(&name.text) {
+            if name.text != "_" && names.contains(&name.text) {
                 return Err(Diagnostic::new(
                     Code::Shadow,
                     name.span,

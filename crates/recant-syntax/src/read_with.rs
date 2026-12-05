@@ -160,6 +160,7 @@ impl Reader<'_> {
                 .collect();
             (0..scopes).for_each(|_| locals.close());
             WithBlock {
+                pattern: None,
                 setup,
                 body,
                 lets: lets_text,

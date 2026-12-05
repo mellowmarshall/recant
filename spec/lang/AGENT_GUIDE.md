@@ -75,6 +75,16 @@ fn main() {
 
 Use `bytes ^= MSG` (also `+=` or `-=`) for element-wise updates to an equal-length `u8` or untyped array. Literal indices must be constant and in bounds. General scalar-array reads use `tmp ^= a[i]` or `tmp <=> a[i]`; arbitrary `out += a[i]` is not supported. Record-array fields support expressions such as `out += points[i].x`.
 
+## Enum patterns
+
+Edition 2027 accepts `if let State::Value(v) = state { out += v } else {}`. The alternative can be another `if let` or an ordinary `if`. A bare `_` is not an `if let` pattern. Both entry and exit check that the enum tag is valid. Neither branch can change the tag, directly or through calls.
+
+Use `State::Idle | State::Done` for one body that handles several variants. OR-patterns cannot bind variables or contain `_` as an alternative. Each variant can occur only once in a match. All listed variants count toward exhaustiveness. `State::Value(_)` skips a tuple binding; tuple arity must still match. `State::Pair { a, .. }` binds only `a`; `..` must be last. Unknown and repeated fields are errors.
+
+Both forms accept an indexed subject, such as `match states[i]` or `if let State::Value(v) = mesh.states[i + 1]`. The compiler exchanges the element into a zero local slot, runs the branch, and exchanges it back. The index must be in bounds. The body cannot change the index or access the matched array while the element is exchanged out, including through calls. A shared array borrow permits payload reads but no payload writes. Tags and indices must be public; payload fields can be secret.
+
+See [pattern_matching.rc](ed2027/pattern_matching.rc) for these forms, `Self::Variant`, aliases, shared borrows and forward/inverse calls with zero erasure.
+
 ## Methods and compute, copy, uncompute
 
 `cant` runs forward; `recant` runs the inverse, with the same arguments. The inverse reverses statement order, exchanges `+=`/`-=`, exchanges rotations and reverses nested calls. A method passes its receiver implicitly:

@@ -1,0 +1,87 @@
+edition "2027"
+
+enum Mode { Idle, Done, Value(u32), Pair { a: u32, b: u32 }, Triple(u32, u32, u32) }
+struct Mesh { states: [Mode; 2] }
+type Status = Mode
+states: [Mode; 2]
+mesh: Mesh
+s: Mode
+i: u32
+out: u32
+
+impl Mode {
+  fn observe(&self, dst: &mut u32) {
+    if let Self::Value(v) = self {
+      dst += v
+    } else if let Self::Pair { a, .. } = self {
+      dst += a
+    } else {
+      dst += 1
+    }
+  }
+}
+
+fn read(values: &[Mode; 2], dst: &mut u32) {
+  if let Mode::Value(v) = values[0] {
+    dst += v
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn apply(values: &mut [Mode; 2], state: &mut Mode, index: &u32, dst: &mut u32) {
+  match values[index] {
+    Mode::Idle | Mode::Done => {
+      dst += 1
+    },
+    Mode::Value(v) => {
+      v += 3;
+      dst += v
+    },
+    Mode::Pair { a, .. } => {
+      a += 2;
+      dst += a
+    },
+    Mode::Triple(x, _, z) => {
+      dst += x + z
+    },
+  }
+  if let Mode::Value(_) | Mode::Pair { .. } = values[index] {
+    dst += 2
+  }
+  if let Status::Triple(x, _, z) = state {
+    dst += x + z
+  } else if let Mode::Idle | Mode::Done = state {
+    dst += 4
+  } else if index == 0 {
+    dst += 8
+  } else {}
+  cant state.observe(&mut dst)
+  cant read(&values, &mut dst)
+}
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  cant apply(&mut states, &mut s, &i, &mut out)
+  recant apply(&mut states, &mut s, &i, &mut out)
+  cant apply(&mut states, &mut s, &i, &mut out)
+  if let Mode::Idle = mesh.states[i] {
+    out += 1
+  }
+  with {
+    if let Mode::Idle = s {
+      out += 2
+    }
+  } {
+    skip
+  }
+}
+
+// run: [0, 5, 9, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 5, 0, 11, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 5, 9, 7, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 5, 0, 11, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 512 with budget 128
+// run: [1, 5, 9, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 0, 5, 0, 11, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [1, 5, 9, 7, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 0, 5, 0, 11, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 512 with budget 128
+// run: [2, 5, 9, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [2, 0, 5, 0, 11, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [2, 5, 9, 7, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [2, 0, 8, 0, 11, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 512 with budget 128
+// run: [3, 5, 9, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [3, 0, 5, 0, 11, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [3, 5, 9, 7, 0, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [3, 0, 7, 0, 11, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 512 with budget 128
+// run: [4, 5, 9, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [4, 0, 5, 0, 11, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [4, 5, 9, 7, 0, 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [4, 0, 5, 0, 11, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 512 with budget 128
+// run: [0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SAssert with fuel 512 with budget 128
+// run: [0, 0, 0, 0, 4294967295, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SAssert with fuel 512 with budget 128
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SAssert with fuel 512 with budget 128
+// run: [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SAssert with fuel 512 with budget 128

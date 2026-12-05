@@ -89,7 +89,7 @@ fn display_place(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-fn is_shared(params: &[Param], name: &str) -> bool {
+pub(crate) fn is_shared(params: &[Param], name: &str) -> bool {
     params.iter().any(|p| {
         p.borrow.shared()
             && (named_under(&p.name.text, name)

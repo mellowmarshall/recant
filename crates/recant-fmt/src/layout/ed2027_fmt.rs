@@ -36,6 +36,7 @@ impl Layout<'_> {
             Rule::ModuleHeader => self.modern_header(node),
             Rule::Procedure
             | Rule::IfStatement
+            | Rule::ModernIfLet
             | Rule::LoopStatement
             | Rule::LocalStatement
             | Rule::ForStatement
@@ -68,6 +69,15 @@ impl Layout<'_> {
                     self.boundary(node.end - 1, depth);
                 } else {
                     self.at[node.end - 1].tight_left = true;
+                }
+            }
+            Rule::RecordPattern => {
+                for child in &node.kids {
+                    if child.rule == Rule::ExclusiveRange {
+                        self.at[child.start].space_left = true;
+                    } else {
+                        self.visit(child, depth);
+                    }
                 }
             }
             Rule::ExclusiveRange | Rule::InclusiveRange => {

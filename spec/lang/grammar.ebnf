@@ -587,11 +587,16 @@ modern call = ( "cant" | "call" ), ( method target | associated target | qualifi
 modern uncall = ( "recant" | "uncall" ), ( method target | associated target | qualified name ), [ const arguments ], modern argument list ;
 modern argument list = left parenthesis, [ argument, { comma, argument }, [ comma ] ], right parenthesis ;
 
-modern if = modern conditional, [ "fi", expression ] ;
-modern conditional = "if", expression, modern block, [ "else", ( modern conditional | modern block ) ] ;
+modern if = modern if let | modern conditional, [ "fi", expression ] ;
+modern if let = "if", "let", modern match pattern, assign, ( array element | place ), modern block,
+                [ "else", ( modern if let | modern conditional | modern block ) ] ;
+modern conditional = "if", expression, modern block, [ "else", ( modern if let | modern conditional | modern block ) ] ;
 
-modern match = "match", place, left brace, [ modern match arm, { comma, modern match arm }, [ comma ] ], right brace ;
-modern match arm = match pattern, arrow, modern block ;
+modern match = "match", ( array element | place ), left brace, [ modern match arm, { comma, modern match arm }, [ comma ] ], right brace ;
+modern match arm = modern match pattern, arrow, modern block ;
+modern match pattern = modern pattern alternative, { or, modern pattern alternative } ;
+modern pattern alternative = variant tag, [ tuple pattern | modern record pattern ] | identifier ;
+modern record pattern = left brace, ( exclusive range | identifier, { comma, identifier }, [ comma, exclusive range ] ), right brace ;
 
 modern loop = "from", expression, { loop clause }, modern block, [ "loop", modern block ], "until", expression ;
 modern with = "with", modern block, [ "do" ], modern block ;

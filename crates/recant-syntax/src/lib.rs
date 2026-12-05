@@ -72,6 +72,8 @@ mod local_arrays;
 mod local_records;
 mod loop_spec;
 pub mod manifest;
+mod match_indexed;
+mod match_patterns;
 mod match_stmt;
 mod params;
 pub mod parse;
@@ -141,6 +143,7 @@ mod impl_methods;
 mod method_calls;
 
 mod const_generic_impls;
+mod const_generic_patterns;
 mod const_generic_procs;
 mod const_generic_scope;
 mod const_generic_types;

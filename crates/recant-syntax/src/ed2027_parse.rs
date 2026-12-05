@@ -209,6 +209,19 @@ fn partial_block(stream: &Tokens<'_>, tokens: &[Token], open: usize, end: usize)
     let mut cursor = open + 1;
     while cursor < end {
         let token = &tokens[cursor];
+        if token.matches_terminal("if")
+            && tokens.get(cursor + 1).is_some_and(|t| t.text == "let")
+            && let Some(stmt) = partial_if_let(stream, tokens, cursor, end)
+        {
+            cursor = stmt.end;
+            stmts.push(Cst {
+                rule: Rule::Statement,
+                start: stmt.start,
+                end: stmt.end,
+                kids: vec![stmt],
+            });
+            continue;
+        }
         if token.matches_terminal("for")
             && let Some(stmt) = partial_for(stream, tokens, cursor, end)
         {
@@ -335,5 +348,34 @@ fn partial_for(stream: &Tokens<'_>, tokens: &[Token], start: usize, limit: usize
         start,
         end,
         kids,
+    })
+}
+
+fn partial_if_let(
+    stream: &Tokens<'_>,
+    tokens: &[Token],
+    start: usize,
+    limit: usize,
+) -> Option<Cst> {
+    if let Ok(stmt) = engine::run(stream, Rule::ModernIfLet, start) {
+        return Some(stmt);
+    }
+    let pattern = engine::run(stream, Rule::ModernMatchPattern, start + 2).ok()?;
+    if tokens.get(pattern.end)?.text != "=" {
+        return None;
+    }
+    let subject = engine::run(stream, Rule::ArrayElement, pattern.end + 1)
+        .or_else(|_| engine::run(stream, Rule::Place, pattern.end + 1))
+        .ok()?;
+    if tokens.get(subject.end)?.text != "{" {
+        return None;
+    }
+    let end = block_end(tokens, subject.end).min(limit);
+    let body = partial_block(stream, tokens, subject.end, end);
+    Some(Cst {
+        rule: Rule::ModernIfLet,
+        start,
+        end,
+        kids: vec![pattern, subject, body],
     })
 }

@@ -28,7 +28,7 @@ impl Reader<'_> {
         for list in kids(s, Rule::ArgumentList) {
             for arg in kids(list, Rule::Argument) {
                 if let Some(el) = kids(arg, Rule::ArrayElement).first() {
-                    let (actual, exchange, allocated) = self.indexed_argument(arg, el)?;
+                    let (actual, exchange, allocated) = self.indexed_argument(arg, el, false)?;
                     args.push(actual);
                     swaps.extend(exchange);
                     slots.extend(allocated);
@@ -75,10 +75,11 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn indexed_argument(
+    pub(crate) fn indexed_argument(
         &self,
         arg: &Cst,
         el: &Cst,
+        pattern: bool,
     ) -> Result<(Arg, Vec<RawStmt>, Vec<Name>), Diagnostic> {
         let span = self.span(el);
         let base = self
@@ -102,7 +103,11 @@ impl Reader<'_> {
             ));
         };
         let record = record.to_owned();
-        let index = self.array_index(el)?;
+        let index = if pattern {
+            self.pattern_index(el)?
+        } else {
+            self.array_index(el)?
+        };
         let mut locals = self.locals.borrow_mut();
         let (root, slots) = locals.allocate_record("$indexed_record", &record, span, false)?;
         let mut swaps = Vec::new();

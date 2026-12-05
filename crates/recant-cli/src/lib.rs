@@ -56,6 +56,8 @@ pub mod energy_lock;
 pub mod energy_notes;
 pub mod energy_programs;
 pub mod exit;
+#[doc = "Unified source formatter."]
+pub mod fmt_cmd;
 pub mod fuzz;
 pub mod harness;
 mod harness_json;
@@ -125,6 +127,7 @@ pub fn main_with(args: Vec<OsString>) -> Exit {
 /// Run one command; `Err` is a failed stage, already reported.
 fn command(cmd: Cmd) -> Result<Exit, Exit> {
     match cmd {
+        Cmd::Fmt(c) => fmt_cmd::command(&c),
         Cmd::Init(c) => init::command(&c),
         Cmd::Diff(c) => diff::command(&c),
         Cmd::Fuzz(c) => fuzz::command(&c),

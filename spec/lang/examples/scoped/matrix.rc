@@ -1,0 +1,137 @@
+//! Reversible signed matrix operations with exact inverse recovery.
+edition "2027"
+
+/// Transpose an unsigned square matrix in place; applying twice restores it.
+#[budget(erased_bits <= 0)]
+fn transpose<const N: u32>(mat: &mut [[u32; N]; N]) {
+  for r in 0..N {
+    for c in (r + 1)..N {
+      mat[r][c] <=> mat[c][r]
+    }
+  }
+}
+
+/// Transpose a signed square matrix in place; applying twice restores it.
+#[budget(erased_bits <= 0)]
+fn transpose_i32<const N: u32>(mat: &mut [[i32; N]; N]) {
+  for r in 0..N {
+    for c in (r + 1)..N {
+      mat[r][c] <=> mat[c][r]
+    }
+  }
+}
+
+/// Add the transpose of src to dst, preserving src; recant subtracts it.
+#[budget(erased_bits <= 0)]
+fn transpose_into<const R: u32, const C: u32>(src: &[[i32; C]; R], dst: &mut [[i32; R]; C]) {
+  for r in 0..R {
+    for c in 0..C {
+      with {
+        let value: i32 = 0;
+        value ^= src[r][c]
+      } do {
+        dst[c][r] += value
+      }
+    }
+  }
+}
+
+/// Add src elementwise to dst, preserving src; recant subtracts it.
+#[budget(erased_bits <= 0)]
+fn add_assign<const R: u32, const C: u32>(dst: &mut [[i32; C]; R], src: &[[i32; C]; R]) {
+  for r in 0..R {
+    for c in 0..C {
+      with {
+        let value: i32 = 0;
+        value ^= src[r][c]
+      } do {
+        dst[r][c] += value
+      }
+    }
+  }
+}
+
+/// Accumulate mat times v into out, preserving both inputs; recant subtracts it.
+#[budget(erased_bits <= 0)]
+fn matvec_acc<const R: u32, const C: u32>(mat: &[[i32; C]; R], v: &[i32; C], out: &mut [i32; R]) {
+  for r in 0..R {
+    for c in 0..C {
+      with {
+        let left: i32 = 0;
+        left ^= mat[r][c]
+        let right: i32 = 0;
+        right ^= v[c]
+      } do {
+        out[r] += left * right
+      }
+    }
+  }
+}
+
+/// Accumulate rectangular a times b into out, preserving inputs; recant subtracts it.
+#[budget(erased_bits <= 0)]
+fn matmul_acc<const R: u32, const K: u32, const C: u32>(a: &[[i32; K]; R], b: &[[i32; C]; K], out: &mut [[i32; C]; R]) {
+  for r in 0..R {
+    for c in 0..C {
+      for k in 0..K {
+        with {
+          let left: i32 = 0;
+          left ^= a[r][k]
+          let right: i32 = 0;
+          right ^= b[k][c]
+        } do {
+          out[r][c] += left * right
+        }
+      }
+    }
+  }
+}
+
+/// Add the diagonal sum to out, preserving mat; recant subtracts it.
+#[budget(erased_bits <= 0)]
+fn trace_acc<const N: u32>(mat: &[[i32; N]; N], out: &mut i32) {
+  for i in 0..N {
+    with {
+      let value: i32 = 0;
+      value ^= mat[i][i]
+    } do {
+      out += value
+    }
+  }
+}
+
+/// Swap two bounded rows; equal row indices leave the matrix unchanged.
+#[budget(erased_bits <= 0)]
+fn swap_rows<const R: u32, const C: u32>(mat: &mut [[i32; C]; R], r1: &u32, r2: &u32) {
+  assert r1 < R && r2 < R
+  if r1 != r2 {
+    for c in 0..C {
+      mat[r1][c] <=> mat[r2][c]
+    }
+  }
+}
+
+/// Swap two bounded columns; equal column indices leave the matrix unchanged.
+#[budget(erased_bits <= 0)]
+fn swap_cols<const R: u32, const C: u32>(mat: &mut [[i32; C]; R], c1: &u32, c2: &u32) {
+  assert c1 < C && c2 < C
+  if c1 != c2 {
+    for r in 0..R {
+      mat[r][c1] <=> mat[r][c2]
+    }
+  }
+}
+
+/// Add scale times a distinct bounded source row to a destination row.
+/// Arithmetic wraps modulo 2^32; recant subtracts the exact shear.
+#[budget(erased_bits <= 0)]
+fn row_shear_add<const R: u32, const C: u32>(mat: &mut [[i32; C]; R], dst_row: &u32, src_row: &u32, scale: &i32) {
+  assert dst_row < R && src_row < R && dst_row != src_row
+  for c in 0..C {
+    local value: i32 = 0 {
+      value ^= mat[src_row][c]
+      mat[dst_row][c] += scale * value
+      value ^= mat[src_row][c]
+    } delocal value = 0
+  }
+}

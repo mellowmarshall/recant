@@ -40,6 +40,13 @@ fn stdlib_ed2027_docs_preserve_module_items_and_budgets() {
             "Reversible prefix queries",
             6,
         ),
+        (
+            "matrix",
+            "matmul_acc",
+            "Reversible signed matrix operations",
+            10,
+        ),
+        ("matrix_showcase", "main", "Reversible matrix products", 1),
         ("stdlib_v2_showcase", "main", "Wave 9 standard library", 1),
         (
             "stdlib_showcase",
@@ -48,7 +55,7 @@ fn stdlib_ed2027_docs_preserve_module_items_and_budgets() {
             1,
         ),
     ] {
-        let path = if module.starts_with("stdlib_") {
+        let path = if module.ends_with("showcase") {
             examples_dir().join(format!("../ed2027/{module}.rc"))
         } else {
             examples_dir().join(format!("scoped/{module}.rc"))
@@ -111,11 +118,12 @@ fn stdlib_ed2027_sources_are_canonical() {
     let mut command = Command::new(formatter);
     command.arg("--check");
     for module in [
-        "bits", "vec", "fixed", "crypto", "ring", "slice", "dsp", "hash", "search",
+        "bits", "vec", "fixed", "crypto", "ring", "slice", "dsp", "hash", "search", "matrix",
     ] {
         command.arg(examples_dir().join(format!("scoped/{module}.rc")));
     }
     command.arg(showcase());
+    command.arg(examples_dir().join("../ed2027/matrix_showcase.rc"));
     command.arg(examples_dir().join("../ed2027/stdlib_v2_showcase.rc"));
     command.arg(examples_dir().join("../ed2027/self_and_slices.rc"));
     native(&mut command);

@@ -58,6 +58,8 @@ pub struct RunOpts {
 /// A command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
+    #[doc = "Format source files or stdin."]
+    Fmt(crate::fmt_cmd::Args),
     /// Initialize a project.
     Init(crate::init::Args),
     #[doc = "Compare two source files or revisions."]
@@ -232,6 +234,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     };
     let cmd = cmd.as_str();
     match cmd {
+        "fmt" => return crate::fmt_cmd::parse(rest),
         "init" => return crate::init::parse(rest),
         "diff" => return diff::parse(rest),
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),

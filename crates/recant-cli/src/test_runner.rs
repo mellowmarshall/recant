@@ -78,7 +78,11 @@ fn walk(
     Ok(())
 }
 
-fn discover(args: &[String], filter: Option<&str>, errors: &mut Vec<String>) -> Vec<String> {
+pub(crate) fn discover(
+    args: &[String],
+    filter: Option<&str>,
+    errors: &mut Vec<String>,
+) -> Vec<String> {
     let mut paths = BTreeSet::new();
     for arg in args {
         if let Err(e) = walk(Path::new(arg), true, &mut paths, errors) {

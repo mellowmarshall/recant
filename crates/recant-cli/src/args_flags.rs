@@ -18,6 +18,12 @@ pub struct CommandSpec {
 /// Every real `recant` subcommand in CLI order.
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
+        name: "fmt",
+        summary: "Format source to stdout, check formatting, or write canonical files",
+        choices: &[],
+        flags: &["--check", "--write"],
+    },
+    CommandSpec {
         name: "init",
         summary: "Initialize a Recant project with recant.toml and src/main.rc",
         choices: &[],
@@ -216,6 +222,8 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
 /// Return a short description for a CLI flag name (without trailing `=`).
 pub fn flag_summary(flag: &str) -> &'static str {
     match flag {
+        "--check" => "Check canonical source formatting without writing",
+        "--write" => "Write canonical source formatting in place",
         "--name" => "Override project or binding name prefix",
         "--lang" => "Select target binding language (c or rust)",
         "--markdown" => "Emit a Markdown diff table",

@@ -14,6 +14,8 @@ use recant_energy::DEFAULT_PATH;
 pub fn usage() -> String {
     format!(
         "usage:
+  recant fmt FILE.rc|-
+  recant fmt --check|--write [PATH...]
   recant init [DIR] [--name NAME]
   recant check FILE.rc [--json | --format sarif] [--prove [--explain]] [--budgets FILE] [--params PARAMS]
 {TEST_USAGE}{LINT_USAGE}{DOC_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
@@ -38,7 +40,12 @@ pub fn usage() -> String {
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--json]
 {COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
 
-  After `--` every argument is a file; `-` is a file named `-`.
+  After `--` every argument is a path; `fmt` reads stdin for `-`.
+  Other commands treat `-` as a file named `-`.
+  fmt        print canonical source; --check lists drift; --write updates changed files.
+             Directories recurse over .rc files, excluding hidden directories and target.
+             With no paths, --check and --write use project roots or the current directory.
+             The path - reads stdin; --write does not accept stdin.
   init       write recant.toml and src/main.rc in DIR (default .)
   Projects use recant.toml for package imports, test roots and energy defaults.
   std/ imports use RECANT_STDLIB, scoped examples above the source, or the compiler checkout.

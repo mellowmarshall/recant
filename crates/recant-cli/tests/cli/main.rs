@@ -117,3 +117,5 @@ mod stdlib_codec_targets;
 mod stdlib_matrix;
 
 mod stdlib_bignum;
+
+mod const_fn;

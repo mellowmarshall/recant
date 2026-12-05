@@ -85,7 +85,8 @@ fn the_2027_grammar_adds_only_the_new_edition_terminals() {
     assert_eq!(
         added,
         BTreeSet::from([
-            "fn", "cant", "recant", "in", "type", "impl", "self", "rev", "retag", "->", "..", "..="
+            "fn", "cant", "recant", "in", "type", "impl", "self", "rev", "retag", "return", "->",
+            "..", "..="
         ])
     );
 }

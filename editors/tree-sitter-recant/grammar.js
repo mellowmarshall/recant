@@ -8,6 +8,7 @@
 const tagged = require("./grammar/tagged");
 const expressions = require('./grammar/expressions');
 const modern = require('./grammar/ed2027');
+const constFn = require('./grammar/const_fn');
 
 module.exports = grammar({
   name: 'recant',
@@ -27,6 +28,7 @@ module.exports = grammar({
   ],
 
   conflicts: $ => [
+    [$.byte_string_length, $.identifier],
     [$.qualified_name, $._qualified_identifier, $.variant_tag],
     [$._qualified_identifier, $.place],
     [$.memory_xor, $._primary],
@@ -89,6 +91,7 @@ module.exports = grammar({
 
     type_const_arguments: $ => seq('<', $.const_word, repeat(seq(',', $.const_word)), '>'),
     const_word: $ => choice(
+      $.const_call,
       $.byte_string_length, $.associated_target,
       $.number,
       $.character_literal,
@@ -471,6 +474,7 @@ module.exports = grammar({
     ...expressions,
     ...tagged,
     ...modern,
+    ...constFn,
 
     identifier: $ => choice(
       'type', 'as',

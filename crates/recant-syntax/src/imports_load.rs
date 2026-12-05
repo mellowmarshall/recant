@@ -5,6 +5,7 @@ use recant_ast::diag::Code;
 
 use crate::engine::Cst;
 use crate::grammar::Rule;
+use crate::imports_exports::merge_exports;
 use crate::imports_path::{directory, resolve};
 use crate::imports_span::anchor;
 use crate::lexer::Token;
@@ -30,12 +31,13 @@ pub(crate) struct LoadedModule {
     pub(crate) deps: Vec<usize>,
     prefix: String,
     exports: HashSet<String>,
-    own_aliases: HashMap<String, crate::type_alias::Alias>,
+    pub(crate) own_aliases: HashMap<String, crate::type_alias::Alias>,
     pub(crate) closure: HashSet<usize>,
-    own_consts: Vec<(String, crate::const_expr::ConstValue, Span)>,
-    own_bad_consts: Vec<String>,
-    own_types: Vec<(String, StructDef, Span)>,
-    own_bad_types: Vec<String>,
+    pub(crate) own_const_fns: Vec<String>,
+    pub(crate) own_consts: Vec<(String, crate::const_expr::ConstValue, Span)>,
+    pub(crate) own_bad_consts: Vec<String>,
+    pub(crate) own_types: Vec<(String, StructDef, Span)>,
+    pub(crate) own_bad_types: Vec<String>,
     pub(crate) visible_layout: StructLayout,
 }
 
@@ -302,6 +304,7 @@ impl Loader {
             exports,
             own_aliases: HashMap::new(),
             closure: HashSet::new(),
+            own_const_fns: Vec::new(),
             own_consts: Vec::new(),
             own_bad_consts: Vec::new(),
             own_types: Vec::new(),
@@ -363,7 +366,8 @@ pub(crate) fn resolve_module_decls(
         for d in header_kids(&modules[i].cst, Rule::Declaration) {
             match reader.top_decl(d) {
                 Ok(
-                    td @ (TopDecl::Const { .. }
+                    td @ (TopDecl::ConstFunction(_)
+                    | TopDecl::Const { .. }
                     | TopDecl::StructDef { .. }
                     | TopDecl::EnumDef { .. }),
                 ) => {
@@ -431,10 +435,26 @@ pub(crate) fn resolve_module_decls(
             }
         }
         modules[i].closure = closure;
+        modules[i].own_const_fns = exported_decls
+            .iter()
+            .filter_map(|d| {
+                if let TopDecl::ConstFunction(f) = d {
+                    Some(f.name.text.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
         modules[i].own_consts = own_consts;
         modules[i].own_bad_consts = own_bad_consts;
         modules[i].own_types = own_types;
         modules[i].own_bad_types = own_bad_types;
+        let environment = std::sync::Arc::new(layout.clone());
+        for function in layout.const_fns.values_mut() {
+            if function.environment.is_none() {
+                function.environment = Some(environment.clone());
+            }
+        }
         modules[i].visible_layout = layout;
     }
 
@@ -451,78 +471,4 @@ pub(crate) fn resolve_module_decls(
         );
     }
     root_initial
-}
-
-fn merge_exports(
-    mod_idx: usize,
-    m: &LoadedModule,
-    target: &mut StructLayout,
-    origins: &mut HashMap<String, String>,
-    reported_dups: &mut HashSet<(usize, String)>,
-    errors: &mut Vec<Diagnostic>,
-) {
-    target
-        .record_lengths
-        .extend(m.visible_layout.record_lengths.clone());
-    target
-        .tuple_keys
-        .extend(m.visible_layout.tuple_keys.clone());
-    for (name, def) in &m.visible_layout.types {
-        if crate::record_arrays::parts(name).is_some() || name.starts_with('(') {
-            target
-                .types
-                .entry(name.clone())
-                .or_insert_with(|| def.clone());
-        }
-    }
-    for (name, alias) in &m.own_aliases {
-        if let Some(previous) = origins.get(name) {
-            if reported_dups.insert((mod_idx, name.clone())) {
-                errors.push(Diagnostic::new(
-                    Code::Duplicate,
-                    m.root_span,
-                    format!("type alias {name} is already imported from {previous}"),
-                ));
-            }
-        } else {
-            origins.insert(name.clone(), m.display.clone());
-            target.aliases.insert(name.clone(), alias.imported());
-        }
-    }
-    for (name, val, span) in &m.own_consts {
-        if let Some(prev) = origins.get(name) {
-            if reported_dups.insert((mod_idx, name.clone())) {
-                let d = Diagnostic::new(
-                    Code::Duplicate,
-                    *span,
-                    format!("const `{name}` is already imported from `{prev}`"),
-                );
-                errors.push(anchor(d, &m.display, &m.src, m.root_span));
-            }
-        } else {
-            origins.insert(name.clone(), m.display.clone());
-            target.consts.insert(name.clone(), val.clone());
-        }
-    }
-    for name in &m.own_bad_consts {
-        target.bad_consts.insert(name.clone());
-    }
-    for (name, def, span) in &m.own_types {
-        if let Some(prev) = origins.get(name) {
-            if reported_dups.insert((mod_idx, name.clone())) {
-                let d = Diagnostic::new(
-                    Code::Duplicate,
-                    *span,
-                    format!("struct type `{name}` is already imported from `{prev}`"),
-                );
-                errors.push(anchor(d, &m.display, &m.src, m.root_span));
-            }
-        } else {
-            origins.insert(name.clone(), m.display.clone());
-            target.types.insert(name.clone(), def.clone());
-        }
-    }
-    for name in &m.own_bad_types {
-        target.bad_types.insert(name.clone());
-    }
 }

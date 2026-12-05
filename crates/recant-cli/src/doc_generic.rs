@@ -127,3 +127,42 @@ pub(crate) fn constants(
         }
     }
 }
+
+pub(crate) fn const_functions(tree: &Cst, tokens: &[Token], source: &str, docs: &mut Vec<ProcDoc>) {
+    let lines = recant_ast::span::Lines::new(source);
+    for header in kids(tree, Rule::ModuleHeader) {
+        for decl in kids(header, Rule::Declaration) {
+            let Some(function) = kid(decl, Rule::ConstFunction) else {
+                continue;
+            };
+            let (Some(name), Some(body)) = (
+                kid(function, Rule::Identifier),
+                kid(function, Rule::ConstBlock),
+            ) else {
+                continue;
+            };
+            let start = tokens[function.start].span.start;
+            let end = tokens[body.start - 1].span.end;
+            docs.push(ProcDoc {
+                name: tok_text(tokens, name),
+                signature: source[start..end]
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                params: Vec::new(),
+                doc: crate::doc_extract::leading_doc(
+                    &lines,
+                    &source.lines().collect::<Vec<_>>(),
+                    start,
+                ),
+                line: lines.pos(start).line,
+                requires: Vec::new(),
+                ensures: Vec::new(),
+                loops: Vec::new(),
+                deny: Vec::new(),
+                budgets: Vec::new(),
+                cost: None,
+            });
+        }
+    }
+}

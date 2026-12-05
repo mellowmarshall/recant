@@ -177,7 +177,8 @@ impl Reader<'_> {
             .find(|k| {
                 matches!(
                     k.rule,
-                    Rule::Number
+                    Rule::ConstCall
+                        | Rule::Number
                         | Rule::CharacterLiteral
                         | Rule::ScalarLimit
                         | Rule::VariantTag

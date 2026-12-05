@@ -200,7 +200,24 @@ fn integer(expr: &ConstExpr, layout: &StructLayout, errors: &mut Vec<Diagnostic>
 }
 
 impl Reader<'_> {
-    fn const_array_literal(&self, node: &Cst) -> Result<ConstExpr, Diagnostic> {
+    pub(crate) fn const_array_literal(&self, node: &Cst) -> Result<ConstExpr, Diagnostic> {
+        if let Some(comp) = kids(node, Rule::ConstComprehension).first() {
+            let exprs = kids(comp, Rule::Expression);
+            let child = &kids(comp, Rule::ConstArrayValue)[0].kids[0];
+            let value = if child.rule == Rule::ConstArrayLiteral {
+                self.const_array_literal(child)?
+            } else {
+                self.const_expr(child)?
+            };
+            return Ok(ConstExpr::Comprehension(
+                self.name(kids(comp, Rule::Identifier)[0])?,
+                Box::new(self.const_expr(exprs[0])?),
+                Box::new(self.const_expr(exprs[1])?),
+                !kids(comp, Rule::InclusiveRange).is_empty(),
+                Box::new(value),
+                self.span(node),
+            ));
+        }
         let values = kids(node, Rule::ConstArrayValue)
             .into_iter()
             .map(|value| {

@@ -280,3 +280,7 @@
 (scalar_pattern_range [".." "..="] @operator)
 
 (tuple_index) @property
+
+(const_function name: (identifier) @function)
+(const_call callee: (identifier) @function.call)
+"return" @keyword.return

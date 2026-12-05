@@ -99,6 +99,10 @@ fn bind(node: &Cst, tokens: &[Token], bound: &mut HashSet<String>) {
             | ArrayDeclaration
             | StructDeclaration
             | EnumDeclaration
+            | ConstFunctionParameter
+            | ConstLet
+            | ConstFor
+            | ConstComprehension
             | ConstParameter
             | LocalStatement
             | LetStatement
@@ -145,9 +149,12 @@ fn visit(
     }
     if matches!(
         node.rule,
-        Procedure | StructDefinition | EnumDefinition | ImplBlock
+        ConstFunction | Procedure | StructDefinition | EnumDefinition | ImplBlock
     ) {
         for params in kids(node, ConstParameters) {
+            bind(params, tokens, &mut scope);
+        }
+        for params in kids(node, ConstFunctionParameters) {
             bind(params, tokens, &mut scope);
         }
         for params in kids(node, ParameterList) {
@@ -169,7 +176,10 @@ fn visit(
             }
         }
     }
-    let local = if matches!(node.rule, LocalStatement | ForStatement) {
+    let local = if matches!(
+        node.rule,
+        LocalStatement | ForStatement | ConstFor | ConstComprehension
+    ) {
         kids(node, Identifier)
             .first()
             .and_then(|id| Reader::new(tokens).name(id).ok())
@@ -210,12 +220,19 @@ fn visit(
             };
             let declaration = matches!(
                 parent,
-                ConstDeclaration | TypeAlias | StructDefinition | EnumDefinition | Procedure
+                ConstFunction
+                    | ConstDeclaration
+                    | TypeAlias
+                    | StructDefinition
+                    | EnumDefinition
+                    | Procedure
             ) && id_index == 0
                 && name.text != "main";
             let reference = match parent {
                 StructDeclaration | EnumDeclaration | ModernNamedType | ImplBlock
-                | AssociatedTarget | CallStatement | UncallStatement | VariantTag => id_index == 0,
+                | AssociatedTarget | ConstCall | CallStatement | UncallStatement | VariantTag => {
+                    id_index == 0
+                }
                 ConstWord | ConstAtom | ScalarPatternAtom => !scope.contains(&name.text),
                 Place | ByteLength => id_index == 0 && !scope.contains(&name.text),
                 _ => false,
@@ -248,7 +265,9 @@ fn visit(
             id_index += 1;
         } else {
             let mut child_scope = scope.clone();
-            if child.rule == Statements
+            if (child.rule == Statements
+                || child.rule == ConstBlock
+                || (parent == ConstComprehension && child.rule == ConstArrayValue))
                 && let Some(name) = &local
             {
                 child_scope.insert(name.clone());
@@ -261,9 +280,12 @@ fn visit(
                 private_aliases,
                 &child_scope,
             );
-            if parent == Statements
-                && child.rule == Statement
-                && child.kids.first().is_some_and(|k| k.rule == LetStatement)
+            if matches!(parent, Statements | ConstBlock)
+                && matches!(child.rule, Statement | ConstStatement)
+                && child
+                    .kids
+                    .first()
+                    .is_some_and(|k| matches!(k.rule, LetStatement | ConstLet))
             {
                 bind(child, tokens, &mut scope);
             }
@@ -290,7 +312,7 @@ pub(crate) fn exports(tree: &Cst, tokens: &[Token]) -> HashSet<String> {
         .filter(|d| {
             matches!(
                 d.rule,
-                ConstDeclaration | TypeAlias | StructDefinition | EnumDefinition
+                ConstFunction | ConstDeclaration | TypeAlias | StructDefinition | EnumDefinition
             )
         })
         .chain(kids(tree, Procedure))

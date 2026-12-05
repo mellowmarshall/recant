@@ -35,7 +35,10 @@ impl Layout<'_> {
                 self.boundary(node.end - 1, depth);
             }
             Rule::ModuleHeader => self.modern_header(node),
-            Rule::Procedure
+            Rule::ConstFunction
+            | Rule::ConstIf
+            | Rule::ConstFor
+            | Rule::Procedure
             | Rule::IfStatement
             | Rule::ModernIfLet
             | Rule::LoopStatement
@@ -43,7 +46,7 @@ impl Layout<'_> {
             | Rule::ForStatement
             | Rule::WithStatement
             | Rule::MatchArm => {
-                if node.rule == Rule::Procedure {
+                if matches!(node.rule, Rule::Procedure | Rule::ConstFunction) {
                     self.line(node.start, depth);
                 }
                 for child in &node.kids {
@@ -54,11 +57,27 @@ impl Layout<'_> {
                         self.line(child.start, depth);
                         self.line(child.end, depth);
                     }
-                    if child.rule == Rule::Statements {
+                    if matches!(child.rule, Rule::Statements | Rule::ConstBlock) {
                         self.modern_block(child, depth);
                     } else {
                         self.visit(child, depth);
                     }
+                }
+            }
+            Rule::ConstFunctionParameters => {
+                self.at[node.start].tight_left = true;
+                self.children(node, depth);
+            }
+            Rule::ConstCall => {
+                if let Some(open) = node.kids.iter().find(|n| n.rule == Rule::LeftParenthesis) {
+                    self.at[open.start].tight_left = true;
+                }
+                self.children(node, depth);
+            }
+            Rule::ConstBlock => {
+                for statement in node.kids.iter().filter(|n| n.rule == Rule::ConstStatement) {
+                    self.line(statement.start, depth);
+                    self.visit(statement, depth);
                 }
             }
             Rule::MatchStatement => {
@@ -129,7 +148,10 @@ impl Layout<'_> {
         }
         let open = self.tokens[node.start].span.end;
         let close = self.tokens[node.end - 1].span.start;
-        if node.kids.iter().any(|k| k.rule == Rule::Statement)
+        if node
+            .kids
+            .iter()
+            .any(|k| matches!(k.rule, Rule::Statement | Rule::ConstStatement))
             || self.source[open..close].contains("//")
         {
             self.visit(node, depth + 1);

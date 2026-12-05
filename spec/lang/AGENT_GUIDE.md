@@ -360,3 +360,39 @@ Tuples work in globals, shared and mutable parameters, aliases, struct fields, n
 Use positional updates and swaps, whole-tuple swaps, or whole-tuple `+=`, `-=`, and `^=` updates. Bulk updates require matching types and disjoint operands. Enum-bearing tuples reject bulk updates. Boolean leaves reject arithmetic bulk updates. Shared borrows cannot be modified. Secret data cannot flow to public leaves or public addresses.
 
 Native C99 and Rust bindings use deterministic generated records with fields `f0`, `f1`, and so on. Arrays retain the native array-of-record layout. The formatter and editor services support tuple types and numeric fields. See [tuples.rc](ed2027/tuples.rc) for executable examples.
+
+## Compile-time functions and tables (edition 2027)
+
+Declare a pure compile-time function with `const fn name(arg: u32) -> u32 { ... }`.
+Functions accept zero to eight scalar parameters, including scalar type aliases,
+and return one scalar. Parameters are immutable. Local bindings support `let`,
+`let mut`, optional type annotations, and assignments `=`, `+=`, `-=`, and `^=`.
+Use `if`/`else if`/`else`, bounded `for i in lo..hi` or `lo..=hi`, and `return`.
+A final expression returns its value. Empty loop ranges run zero times.
+Conditions follow the existing bool/word rules; typed integers require a comparison.
+
+Calls may refer to later functions, recurse, and use imported functions and constants.
+They are accepted in constant initializers, array lengths, const-generic arguments,
+scalar match patterns, and runtime expressions whose arguments are constant.
+The compiler replaces each call with its scalar result. There is no runtime
+procedure, host binding, state field, or erasure cost for the function.
+`cant` and `recant` cannot call a compile-time function. A compile-time function
+cannot call a reversible procedure or read runtime state.
+
+Use `[expression for i in lo..hi]` or `[expression for i in lo..=hi]` in a typed
+constant array initializer. Nested comprehensions build matrices; outer loop
+variables are visible in inner values and bounds. Each range must be nonempty
+and match its declared axis. The total array size cannot exceed 1024 scalar
+elements. The compiler checks the size before it allocates the element vector.
+Loop variables cannot shadow an enclosing binding.
+
+Evaluation permits at most 64 nested calls and 100000 steps per constant expression.
+Statements, calls, loop iterations, and comprehension elements consume steps.
+The expression nesting limit also applies. Invalid types, nonconstant arguments,
+out-of-bounds indices, invalid shifts, division by zero, signed minimum divided
+or reduced modulo minus one, dependency cycles, and exhausted limits produce
+`R-WF-017` (`invalid-const`). Arithmetic uses the existing scalar word semantics;
+signed operators retain their `$` spelling. Division and shifts are checked.
+
+See [const_fn_tables.rc](ed2027/const_fn_tables.rc) for an IEEE CRC-32 table,
+a popcount table, recursive Fibonacci, a matrix, and a reversible caller.

@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub(crate) enum ConstValue {
+    Integer(i128),
     Word(u32),
     Wide(u64),
     Bytes(Arc<[u8]>),
@@ -45,6 +46,8 @@ impl ConstValue {
 /// A `const` expression as written, its operators by their productions.
 #[derive(Clone, Debug)]
 pub(crate) enum ConstExpr {
+    Call(Name, Vec<Self>),
+    Comprehension(Name, Box<Self>, Box<Self>, bool, Box<Self>, Span),
     /// A number.
     Lit(ConstValue),
     Boolean(Name, bool),
@@ -119,7 +122,20 @@ impl ConstExpr {
         layout: &StructLayout,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<ConstValue> {
+        if self.needs_evaluator() {
+            return crate::const_fn::evaluate(self, layout, errors);
+        }
+        self.eval_legacy(layout, errors)
+    }
+
+    pub(crate) fn eval_legacy(
+        &self,
+        layout: &StructLayout,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Option<ConstValue> {
         match self {
+            Self::Call(name, _) => invalid(errors, name.span, "not a declared const fn".into()),
+            Self::Comprehension(..) => crate::const_fn::evaluate(self, layout, errors),
             Self::Lit(v) => Some(v.clone()),
             Self::Boolean(name, value) => Some(
                 layout
@@ -258,7 +274,10 @@ impl ConstExpr {
                         Rule::Minus => Some(ConstValue::Wide(a.wrapping_neg())),
                         _ => None,
                     },
-                    ConstValue::Bytes(_) | ConstValue::Array(..) | ConstValue::Scalar(..) => None,
+                    ConstValue::Integer(_)
+                    | ConstValue::Bytes(_)
+                    | ConstValue::Array(..)
+                    | ConstValue::Scalar(..) => None,
                 })
                 .or_else(|| invalid(errors, *span, "invalid constant operand".into()))
             }
@@ -344,6 +363,7 @@ impl Reader<'_> {
         }
         let not_const = |what: String| Ok((ConstExpr::NotConst(self.span(n), what), 1));
         match n.rule {
+            Rule::ConstCall => return Ok((self.const_call(n)?, 1)),
             Rule::ScalarLimit => return Ok((self.scalar_limit(n)?, 1)),
             Rule::Number | Rule::CharacterLiteral => {
                 return Ok((ConstExpr::Lit(self.number_value(n)?), 1));

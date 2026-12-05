@@ -48,13 +48,14 @@ pub(crate) fn prepare(doc: &Analysis, offset: usize) -> Json {
 }
 
 fn procedure(symbol: &Symbol, symbols: &[Symbol]) -> Option<Span> {
-    if symbol.class == Class::Procedure {
+    if matches!(symbol.class, Class::Procedure | Class::ConstFunction) {
         return None;
     }
     symbols
         .iter()
         .filter(|other| {
-            other.class == Class::Procedure && symbols::contains(other.span, symbol.selection.start)
+            matches!(other.class, Class::Procedure | Class::ConstFunction)
+                && symbols::contains(other.span, symbol.selection.start)
         })
         .min_by_key(|other| other.span.end - other.span.start)
         .map(|other| other.span)

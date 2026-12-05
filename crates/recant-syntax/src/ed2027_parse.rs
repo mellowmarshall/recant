@@ -97,7 +97,10 @@ pub(crate) fn index(src: &str, tokens: &[Token]) -> Cst {
 fn has_modern_item(tokens: &[Token]) -> bool {
     let mut depth = 0usize;
     for (index, token) in tokens.iter().enumerate() {
-        if token.kind == Kind::Terminal && matches!(token.text.as_str(), KW_FN | HASH) {
+        if token.kind == Kind::Terminal
+            && matches!(token.text.as_str(), KW_FN | HASH)
+            && (index == 0 || tokens[index - 1].text != "const")
+        {
             return true;
         }
         match token.text.as_str() {

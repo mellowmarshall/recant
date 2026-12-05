@@ -184,7 +184,7 @@ fn read_with(
     };
     for d in decls {
         let (name, kind) = match d {
-            TopDecl::Const { .. } => continue,
+            TopDecl::Const { .. } | TopDecl::ConstFunction(_) => continue,
             TopDecl::EnumDef { name, .. } if !borrowed_types.contains(&name.text) => {
                 return Err(vec![Diagnostic::new(
                     Code::StructKind,

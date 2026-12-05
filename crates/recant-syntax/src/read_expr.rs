@@ -108,6 +108,39 @@ impl Reader<'_> {
         atoms: &impl Fn(&Cst) -> Option<Value>,
     ) -> Result<Value, Diagnostic> {
         let span = self.span(n);
+        if n.rule == Rule::Expression
+            && !self.locals.borrow().structs.const_fns.is_empty()
+            && let Ok(expr) = self.const_expr(n)
+            && expr.needs_evaluator()
+            && expr.is_closed(&self.locals.borrow().structs)
+        {
+            let mut errors = Vec::new();
+            match expr.eval(&self.locals.borrow().structs, &mut errors) {
+                Some(ConstValue::Scalar(ty, bits)) => {
+                    return Ok(crate::const_array_lut::scalar(ty, bits, span));
+                }
+                Some(ConstValue::Word(bits)) => {
+                    return Ok(Value::word(
+                        wide64::lit(bits, span),
+                        ExprType::Literal(bits),
+                        None,
+                    ));
+                }
+                Some(ConstValue::Wide(bits)) => {
+                    return Ok(Value::wide(
+                        wide64::literal(bits, span),
+                        ScalarType::U64,
+                        None,
+                        true,
+                    ));
+                }
+                _ => {
+                    return Err(errors.into_iter().next().unwrap_or_else(|| {
+                        crate::const_fn::invalid(span, "invalid constant expression")
+                    }));
+                }
+            }
+        }
         if let Some(value) = atoms(n) {
             return Ok(value);
         }
@@ -166,10 +199,30 @@ impl Reader<'_> {
         let literal = |v| Value::word(wide64::lit(v, span), ExprType::Literal(v), None);
         let wide_literal = |v| Value::wide(wide64::literal(v, span), ScalarType::U64, None, true);
         Ok(Some(match n.rule {
+            Rule::ConstCall => {
+                let expr = self.const_call(n)?;
+                let mut errors = Vec::new();
+                let value = expr.eval(&self.locals.borrow().structs, &mut errors);
+                match value {
+                    Some(ConstValue::Scalar(ty, value)) => {
+                        crate::const_array_lut::scalar(ty, value, span)
+                    }
+                    Some(ConstValue::Word(value)) => literal(value),
+                    Some(ConstValue::Wide(value)) => wide_literal(value),
+                    _ => {
+                        return Err(errors.into_iter().next().unwrap_or_else(|| {
+                            crate::const_fn::invalid(span, "invalid const fn call")
+                        }));
+                    }
+                }
+            }
             Rule::Number | Rule::CharacterLiteral => match self.number_value(n)? {
                 ConstValue::Word(v) => literal(v),
                 ConstValue::Wide(v) => wide_literal(v),
-                ConstValue::Bytes(_) | ConstValue::Scalar(..) | ConstValue::Array(..) => {
+                ConstValue::Integer(_)
+                | ConstValue::Bytes(_)
+                | ConstValue::Scalar(..)
+                | ConstValue::Array(..) => {
                     return Err(self.odd(n));
                 }
             },
@@ -191,7 +244,7 @@ impl Reader<'_> {
                     ConstValue::Word(v) => literal(*v),
                     ConstValue::Wide(v) => wide_literal(*v),
                     ConstValue::Scalar(ty, v) => crate::const_array_lut::scalar(*ty, *v, span),
-                    ConstValue::Bytes(_) | ConstValue::Array(..) => {
+                    ConstValue::Integer(_) | ConstValue::Bytes(_) | ConstValue::Array(..) => {
                         return Err(self.byte_operand_error(span));
                     }
                 }
@@ -217,7 +270,7 @@ impl Reader<'_> {
                         ConstValue::Word(v) => literal(*v),
                         ConstValue::Wide(v) => wide_literal(*v),
                         ConstValue::Scalar(ty, v) => crate::const_array_lut::scalar(*ty, *v, span),
-                        ConstValue::Bytes(_) | ConstValue::Array(..) => {
+                        ConstValue::Integer(_) | ConstValue::Bytes(_) | ConstValue::Array(..) => {
                             return Err(self.byte_operand_error(span));
                         }
                     }));

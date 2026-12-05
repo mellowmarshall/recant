@@ -41,3 +41,11 @@
   type: (identifier) @local.reference)
 (local_statement
   delocal_name: (identifier) @local.reference)
+
+(const_function) @local.scope
+(const_block) @local.scope
+(const_comprehension) @local.scope
+(const_function_parameter name: (identifier) @local.definition)
+(const_let name: (identifier) @local.definition)
+(const_for variable: (identifier) @local.definition)
+(const_comprehension variable: (identifier) @local.definition)

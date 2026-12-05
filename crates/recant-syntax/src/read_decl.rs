@@ -245,6 +245,7 @@ impl Reader<'_> {
         };
         let secret = self.check_secret(child, "declaration")?;
         match child.rule {
+            Rule::ConstFunction => self.const_function(child).map(TopDecl::ConstFunction),
             Rule::EnumDefinition => self.enum_definition(child),
             Rule::ConstDeclaration => Ok(TopDecl::Const {
                 name: self.name(kids(child, Rule::Identifier)[0])?,
@@ -406,7 +407,8 @@ impl Reader<'_> {
 
     fn check_proc_name(&self, name: &Name, errors: &mut Vec<Diagnostic>) {
         let locals = self.locals.borrow();
-        if locals.structs.consts.contains_key(&name.text)
+        if locals.structs.const_fns.contains_key(&name.text)
+            || locals.structs.consts.contains_key(&name.text)
             || locals.structs.bad_consts.contains(&name.text)
         {
             errors.push(Diagnostic::new(

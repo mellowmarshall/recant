@@ -248,6 +248,16 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
     if edition::is_modern(toks) {
         return crate::ed2027_parse::parse(src, lexed, allow_header_only);
     }
+    if let Some(pair) = toks
+        .windows(2)
+        .find(|p| p[0].text == "const" && p[1].text == "fn")
+    {
+        return Err(vec![Diagnostic::new(
+            Code::InvalidConst,
+            pair[0].span.to(pair[1].span),
+            "const fn requires edition 2027",
+        )]);
+    }
     let has_proc = toks
         .iter()
         .any(|t| t.kind == Kind::Terminal && (t.text == KW_PROCEDURE || t.text == HASH));

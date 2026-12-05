@@ -117,6 +117,7 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
 
 fn core_rule(rule: Rule) -> Rule {
     match rule {
+        RecordFieldRead => Place,
         ModernConstDeclaration => ConstDeclaration,
         ModernProgram => Program,
         ModernModuleHeader => ModuleHeader,

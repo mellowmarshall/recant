@@ -142,15 +142,10 @@ fn extract_decls(
         let secret = kid(child, Rule::SecretQualifier).is_some();
         match child.rule {
             Rule::ConstDeclaration => {
-                if let (Some(n), Some(e)) =
-                    (kid(child, Rule::Identifier), kid(child, Rule::Expression))
+                if let Some(constant) =
+                    crate::doc_constants::declaration(child, toks, lines, doc, line)
                 {
-                    consts.push(ConstDoc {
-                        name: tok_text(toks, n),
-                        expr: norm_ws(lines.text(cst_span(toks, e))),
-                        doc,
-                        line,
-                    });
+                    consts.push(constant);
                 }
             }
             Rule::StructDefinition => {

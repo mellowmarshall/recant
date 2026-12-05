@@ -19,8 +19,12 @@ module.exports = {
     alias($.modern_enum_definition, $.enum_definition),
   ),
 
-  modern_const_declaration: $ => seq('const', field('name', $.identifier), optional(seq(':', $.modern_type)), '=', field('value', choice($.const_array_literal, $._expression))),
-  const_array_literal: $ => seq('[', choice($.const_comprehension, seq(choice($.const_array_literal, $._expression), ';', $._expression), optionalList(choice($.const_array_literal, $._expression))), ']'),
+  modern_const_declaration: $ => seq('const', field('name', $.identifier), optional(seq(':', $.modern_type)), '=', field('value', $._const_value)),
+  _const_value: $ => choice($.const_array_literal, $.const_record_literal, $.const_tuple_literal, $._expression),
+  const_record_literal: $ => seq(field('type', $._qualified_identifier), '{', optionalList($.const_record_field), '}'),
+  const_record_field: $ => seq(field('name', $.identifier), ':', $._const_value),
+  const_tuple_literal: $ => seq('(', $._const_value, ',', $._const_value, repeat(seq(',', $._const_value)), optional(','), ')'),
+  const_array_literal: $ => seq('[', choice($.const_comprehension, seq($._const_value, ';', $._expression), optionalList($._const_value)), ']'),
 
   type_alias: $ => seq('type', field('name', $.identifier), '=', field('type', $.modern_type)),
   _modern_array_type: $ => seq('[', choice($.tuple_type, $._modern_array_type, $.modern_scalar_type), ';', field('length', $.const_word), ']'),

@@ -233,11 +233,12 @@ fn emit(
         return Ok(());
     };
     active.insert(name.to_owned());
-    for expr in decl.kids[0]
-        .kids
-        .iter()
-        .filter(|n| matches!(n.rule, Expression | ConstArrayLiteral | ModernType))
-    {
+    for expr in decl.kids[0].kids.iter().filter(|n| {
+        matches!(
+            n.rule,
+            Expression | ConstArrayValue | ConstArrayLiteral | ModernType
+        )
+    }) {
         emit_dependencies(expr, tokens, owners, pending, active, out)?;
     }
     active.remove(name);

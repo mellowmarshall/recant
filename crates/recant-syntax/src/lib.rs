@@ -178,3 +178,12 @@ mod const_fn_scalar;
 mod const_fn_check;
 
 mod imports_exports;
+
+mod const_record_eval;
+mod const_records;
+
+mod const_record_reads;
+
+mod const_record_ops;
+
+mod const_fn_types;

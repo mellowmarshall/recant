@@ -1,0 +1,100 @@
+==================
+Constant records and tuples
+==================
+edition "2027"
+struct Point { x: u32, y: u32 }
+const P: Point = Point { x: 1, y: 2 }
+const T: (u32, u64) = (1, 2,)
+const A: [Point; 4] = [Point { x: i, y: i + 1 } for i in 0..4]
+const B: [(u32, u8); 4] = [(i, i as u8) for i in 0..=3]
+fn main() {}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type))))
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (identifier))
+    (const_record_literal
+      (identifier)
+      (const_record_field
+        (identifier)
+        (number))
+      (const_record_field
+        (identifier)
+        (number))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (tuple_type
+        (modern_type
+          (scalar_type))
+        (modern_type
+          (scalar_type))))
+    (const_tuple_literal
+      (number)
+      (number)))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (identifier)
+      (const_word
+        (number)))
+    (const_array_literal
+      (const_comprehension
+        (const_record_literal
+          (identifier)
+          (const_record_field
+            (identifier)
+            (place
+              (identifier)))
+          (const_record_field
+            (identifier)
+            (binary_expression
+              (place
+                (identifier))
+              (number))))
+        (identifier)
+        (number)
+        (number))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (tuple_type
+        (modern_type
+          (scalar_type))
+        (modern_type
+          (scalar_type)))
+      (const_word
+        (number)))
+    (const_array_literal
+      (const_comprehension
+        (const_tuple_literal
+          (place
+            (identifier))
+          (cast_expression
+            (place
+              (identifier))
+            (scalar_type)))
+        (identifier)
+        (number)
+        (number))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))

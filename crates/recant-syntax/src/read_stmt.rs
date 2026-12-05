@@ -190,6 +190,9 @@ impl Reader<'_> {
                     .first()
                     .and_then(|o| crate::read_ops::from_rule::<UpdateOp>(leaf(o).rule))
                     .ok_or_else(|| self.odd(s))?;
+                if let Some(out) = self.const_record_update(x, e_cst, op, span)? {
+                    return Ok(out);
+                }
                 if let Some(out) = self.const_array_update(x, e_cst, op, span)? {
                     return Ok(out);
                 }
@@ -257,6 +260,11 @@ impl Reader<'_> {
                 } else {
                     MemOp::Xor
                 };
+                if s.rule == Rule::ArrayXor
+                    && let Some(out) = self.const_record_update(x, el, UpdateOp::Xor, span)?
+                {
+                    return Ok(out);
+                }
                 if s.rule == Rule::ArrayXor
                     && let Some(out) = self.const_array_xor(x, el, span)?
                 {

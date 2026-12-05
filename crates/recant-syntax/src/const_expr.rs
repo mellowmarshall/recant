@@ -23,8 +23,10 @@ use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 use std::sync::Arc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ConstValue {
+    Record(String, Arc<[(String, ConstValue)]>),
+    RecordArray(Arc<[ConstValue]>),
     Integer(i128),
     Word(u32),
     Wide(u64),
@@ -46,6 +48,8 @@ impl ConstValue {
 /// A `const` expression as written, its operators by their productions.
 #[derive(Clone, Debug)]
 pub(crate) enum ConstExpr {
+    Record(Option<Name>, Vec<(Name, Self)>, Span),
+    Field(Box<Self>, Name),
     Call(Name, Vec<Self>),
     Comprehension(Name, Box<Self>, Box<Self>, bool, Box<Self>, Span),
     /// A number.
@@ -122,7 +126,9 @@ impl ConstExpr {
         layout: &StructLayout,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<ConstValue> {
-        if self.needs_evaluator() {
+        if self.needs_evaluator()
+            || matches!(self, Self::Typed(alias, _, _) if crate::const_records::contains_record(alias, layout))
+        {
             return crate::const_fn::evaluate(self, layout, errors);
         }
         self.eval_legacy(layout, errors)
@@ -134,6 +140,7 @@ impl ConstExpr {
         errors: &mut Vec<Diagnostic>,
     ) -> Option<ConstValue> {
         match self {
+            Self::Record(..) | Self::Field(..) => crate::const_fn::evaluate(self, layout, errors),
             Self::Call(name, _) => invalid(errors, name.span, "not a declared const fn".into()),
             Self::Comprehension(..) => crate::const_fn::evaluate(self, layout, errors),
             Self::Lit(v) => Some(v.clone()),
@@ -210,6 +217,14 @@ impl ConstExpr {
                 }
                 let bytes = bytes.eval(layout, errors)?;
                 let index = index.eval(layout, errors)?.word();
+                if let ConstValue::RecordArray(values) = &bytes {
+                    return index
+                        .and_then(|i| values.get(i as usize))
+                        .cloned()
+                        .or_else(|| {
+                            invalid(errors, *span, "constant array index out of bounds".into())
+                        });
+                }
                 if let ConstValue::Array(ty, values, dims) = &bytes {
                     if let Some(i) = index.filter(|i| *i < dims[0]) {
                         let stride = values.len() / dims[0] as usize;
@@ -274,7 +289,9 @@ impl ConstExpr {
                         Rule::Minus => Some(ConstValue::Wide(a.wrapping_neg())),
                         _ => None,
                     },
-                    ConstValue::Integer(_)
+                    ConstValue::Record(..)
+                    | ConstValue::RecordArray(..)
+                    | ConstValue::Integer(_)
                     | ConstValue::Bytes(_)
                     | ConstValue::Array(..)
                     | ConstValue::Scalar(..) => None,
@@ -382,28 +399,14 @@ impl Reader<'_> {
                 return Ok((ConstExpr::Variant(ty, variant), 1));
             }
             Rule::Identifier => return Ok((self.const_name(self.name(n)?), 1)),
-            Rule::Place => {
-                let mut segs = self.place(n)?;
-                if segs.len() == 1 {
-                    return Ok((self.const_name(segs.remove(0)), 1));
-                }
-                let path = segs
-                    .iter()
-                    .map(|s| s.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(".");
-                return not_const(format!("`{path}` is a struct field"));
-            }
+            Rule::Place => return Ok((self.const_path(n)?, 1)),
             Rule::OldValue => return not_const("`old` reads an entry state".into()),
             Rule::MemoryRead => return not_const("`m[e]` reads the data memory".into()),
             Rule::ArrayRead => {
                 let [el] = kids(n, Rule::ArrayElement)[..] else {
                     return Err(self.odd(n));
                 };
-                if let Some(value) = self.named_byte_index(el, false)? {
-                    return Ok((value, 1));
-                }
-                return not_const("`a[e]` reads an array element".into());
+                return Ok((self.const_index_expr(el)?, 1));
             }
             Rule::DeclassifyValue => {
                 return not_const("`declassify` releases a secret when the program runs".into());

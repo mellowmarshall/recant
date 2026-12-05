@@ -11,8 +11,8 @@ use recant_ast::span::Span;
 
 impl Reader<'_> {
     pub(crate) fn const_initializer(&self, n: &Cst) -> Result<ConstExpr, Diagnostic> {
-        let value = if let [array] = kids(n, Rule::ConstArrayLiteral)[..] {
-            self.const_array_literal(array)?
+        let value = if let Some(value) = kids(n, Rule::ConstArrayValue).first() {
+            self.const_value_expr(value)?
         } else {
             self.const_expr(kids(n, Rule::Expression)[0])?
         };
@@ -204,11 +204,7 @@ impl Reader<'_> {
         if let Some(comp) = kids(node, Rule::ConstComprehension).first() {
             let exprs = kids(comp, Rule::Expression);
             let child = &kids(comp, Rule::ConstArrayValue)[0].kids[0];
-            let value = if child.rule == Rule::ConstArrayLiteral {
-                self.const_array_literal(child)?
-            } else {
-                self.const_expr(child)?
-            };
+            let value = self.const_value_expr(child)?;
             return Ok(ConstExpr::Comprehension(
                 self.name(kids(comp, Rule::Identifier)[0])?,
                 Box::new(self.const_expr(exprs[0])?),
@@ -220,14 +216,7 @@ impl Reader<'_> {
         }
         let values = kids(node, Rule::ConstArrayValue)
             .into_iter()
-            .map(|value| {
-                let child = &value.kids[0];
-                if child.rule == Rule::ConstArrayLiteral {
-                    self.const_array_literal(child)
-                } else {
-                    self.const_expr(child)
-                }
-            })
+            .map(|value| self.const_value_expr(value))
             .collect::<Result<Vec<_>, _>>()?;
         let repeat = kids(node, Rule::Expression)
             .first()

@@ -83,6 +83,14 @@ impl Check<'_> {
 
     fn expr(&mut self, expr: &ConstExpr) -> Result<bool, Diagnostic> {
         let dynamic = match expr {
+            ConstExpr::Field(value, _) => self.expr(value)?,
+            ConstExpr::Record(_, fields, _) => {
+                let mut dynamic = false;
+                for (_, value) in fields {
+                    dynamic |= self.expr(value)?;
+                }
+                dynamic
+            }
             ConstExpr::Call(..) | ConstExpr::Comprehension(..) => {
                 return self.fold(expr).map(|_| false);
             }

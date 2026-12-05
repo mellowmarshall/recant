@@ -596,3 +596,27 @@ signed operators retain their `$` spelling. Division and shifts are checked.
 
 See [const_fn_tables.rc](ed2027/const_fn_tables.rc) for an IEEE CRC-32 table,
 a popcount table, recursive Fibonacci, a matrix, and a reversible caller.
+### Constant records and tuples (edition 2027)
+
+`const ORIGIN: Point = Point { x: 1, y: 2 }` and
+`const PAIR: (u32, u64) = (10, 20)` define typed compile-time values.
+Fields can contain nested records, tuples, scalar arrays, earlier constants,
+and `const fn` calls. Fields may be reordered; each field must occur once.
+A tuple literal has at least two elements. `(expr)` remains a scalar expression.
+
+Record and tuple arrays accept literals, repeats, and comprehensions:
+`const PTS: [Point; 4] = [Point { x: i, y: i + 1 } for i in 0..4]`.
+The total scalar leaf count cannot exceed 1024. The limit is checked before
+array expansion. Enum constant records are not supported.
+
+Read fields with `ORIGIN.x`, `PAIR.0`, or `PTS[index].y`. Constant indices fold;
+runtime indices use bounds-checked reversible lookup. `len(PTS)` returns the
+outer length. These values are also available through imports and associated
+constants, such as `Point::ZERO` and `lib::ORIGIN`.
+
+Matching runtime records, tuples, and arrays support `+=`, `-=`, and `^=` with
+constant values, including indexed records such as `p ^= PTS[index]`. Nominal
+record types and tuple element types must match exactly. Boolean leaves permit
+only `^=`. Constant values do not allocate runtime globals or host State fields.
+See [const_records.rc](ed2027/const_records.rc) for forward and reverse execution
+with a zero-erasure budget.

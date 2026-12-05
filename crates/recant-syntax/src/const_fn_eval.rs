@@ -68,6 +68,17 @@ impl<'a> Evaluator<'a> {
     fn inner(&mut self, expr: &ConstExpr) -> Result<ConstValue, Diagnostic> {
         use ConstExpr::*;
         match expr {
+            Field(value, name) => {
+                let value = self.expr(value).map_err(|mut error| {
+                    error.span = error.span.to(name.span);
+                    error
+                })?;
+                crate::const_records::field(&value, name)
+            }
+            Record(..) => Err(invalid(
+                Span::default(),
+                "constant record requires a declared type",
+            )),
             Lit(value) => Ok(value.clone()),
             Boolean(name, value) => {
                 if self.locals.contains_key(&name.text)
@@ -123,6 +134,9 @@ impl<'a> Evaluator<'a> {
                             )
                         })
                     }
+                    ConstValue::RecordArray(values) if index < values.len() => {
+                        Ok(values[index].clone())
+                    }
                     ConstValue::Bytes(bytes) if index < bytes.len() => {
                         Ok(ConstValue::Word(u32::from(bytes[index])))
                     }
@@ -130,16 +144,19 @@ impl<'a> Evaluator<'a> {
                 }
             }
             ByteLength(value, span) => match self.expr(value)? {
+                ConstValue::RecordArray(values) => Ok(ConstValue::Word(values.len() as u32)),
                 ConstValue::Bytes(bytes) => Ok(ConstValue::Word(bytes.len() as u32)),
                 ConstValue::Array(_, _, dims) => Ok(ConstValue::Word(dims[0])),
                 _ => Err(invalid(*span, "len requires a constant array")),
             },
             ArrayLength(path, indices, span) => {
-                if path.len() == 1
-                    && (self.layout.const_exprs.contains_key(&path[0].text)
-                        || self.layout.consts.contains_key(&path[0].text))
+                if self.layout.const_exprs.contains_key(&path[0].text)
+                    || self.layout.consts.contains_key(&path[0].text)
                 {
                     let mut value = self.name(&path[0])?;
+                    for field in &path[1..] {
+                        value = crate::const_records::field(&value, field)?;
+                    }
                     for index in indices {
                         value = self.expr(&ByteIndex(
                             Box::new(Lit(value)),
@@ -149,6 +166,9 @@ impl<'a> Evaluator<'a> {
                     }
                     return match value {
                         ConstValue::Array(_, _, dims) => Ok(ConstValue::Word(dims[0])),
+                        ConstValue::RecordArray(values) => {
+                            Ok(ConstValue::Word(values.len() as u32))
+                        }
                         ConstValue::Bytes(bytes) => Ok(ConstValue::Word(bytes.len() as u32)),
                         _ => Err(invalid(*span, "len requires a constant array")),
                     };

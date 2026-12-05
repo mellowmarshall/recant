@@ -38,3 +38,5 @@ mod syntax_nodes;
 mod match_quickfix;
 
 mod const_fn_symbols;
+
+mod const_record_symbols;

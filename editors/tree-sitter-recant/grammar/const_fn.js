@@ -12,5 +12,5 @@ module.exports = {
   const_for: $ => seq('for', field('variable', $.identifier), 'in', $._expression, choice('..', '..='), $._expression, $.const_block),
   const_return: $ => seq('return', $._expression),
   const_call: $ => seq(field('callee', $._qualified_identifier), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')'),
-  const_comprehension: $ => seq(choice($.const_array_literal, $._expression), 'for', field('variable', $.identifier), 'in', $._expression, choice('..', '..='), $._expression),
+  const_comprehension: $ => seq($._const_value, 'for', field('variable', $.identifier), 'in', $._expression, choice('..', '..='), $._expression),
 };

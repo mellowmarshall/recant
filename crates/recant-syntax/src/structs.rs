@@ -345,6 +345,7 @@ pub(crate) fn build_decls(
                 crate::enums::define(name, variants, &mut layout, &arrays, errors);
             }
             TopDecl::Const { name, value } => {
+                crate::const_records::prepare(value, &mut layout, errors);
                 let resolved = value.eval(&layout, errors);
                 if let Some(what) = existing_kind(&name.text, &layout, &arrays) {
                     let msg = if what == "const" {

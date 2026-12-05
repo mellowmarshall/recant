@@ -96,6 +96,22 @@ impl Reader<'_> {
             };
             return Ok(Some(scalar(ty, *value, span)));
         }
+        self.const_lookup(ty, &values, index, span).map(Some)
+    }
+
+    pub(crate) fn const_lookup(
+        &self,
+        ty: ScalarType,
+        values: &[u64],
+        index: Expr,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        if let Some(i) = crate::const_array_loops::constant(&index) {
+            return values
+                .get(i as usize)
+                .map(|v| scalar(ty, *v, span))
+                .ok_or_else(|| crate::const_fn::invalid(span, "constant index out of bounds"));
+        }
         let mut locals = self.locals.borrow_mut();
         let words: Vec<_> = (0..ty.words())
             .map(|_| locals.fresh_temp("$const_read", span))
@@ -109,13 +125,13 @@ impl Reader<'_> {
             ),
             span,
         )];
-        setup.extend(dispatch(&values, 0, &index, &words, span));
+        setup.extend(dispatch(values, 0, &index, &words, span));
         self.array_reads.borrow_mut().extend(setup);
-        Ok(Some(if ty.is_wide() {
+        Ok(if ty.is_wide() {
             Value::wide([var(&words[0]), var(&words[1])], ty, None, false)
         } else {
             Value::word(var(&words[0]), ExprType::Known(ty), None)
-        }))
+        })
     }
 
     pub(crate) fn const_array_xor(

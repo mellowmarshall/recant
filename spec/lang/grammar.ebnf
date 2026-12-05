@@ -227,6 +227,7 @@ statement = skip statement
 skip statement = "skip" ;
 
 (* A scalar variable or nested struct field path (s.f, s.hdr.len, derived form). *)
+record field read = ? modern edition ?, qualified name, dot, ( identifier | tuple index ), { dot, ( identifier | tuple index ) } ;
 place = qualified name, { dot, ( identifier | tuple index ) } ;
 
 (* x op= e: core SUpd{op, x, e} *)
@@ -494,6 +495,7 @@ primary = scalar limit
         | array read
         | const call
         | associated target
+        | record field read
         | variant tag
         | place
         | left parenthesis, expression, right parenthesis ;
@@ -546,9 +548,12 @@ modern declaration = ( const function | type alias | modern struct definition | 
 
 modern boundary = semicolon, { semicolon } | ? line boundary ? ;
 
-modern const declaration = "const", identifier, [ colon, modern type ], assign, ( const array literal | expression ) ;
+modern const declaration = "const", identifier, [ colon, modern type ], assign, const array value ;
 const array literal = left bracket, ( const comprehension | const array value, semicolon, expression | [ const array value, { comma, const array value }, [ comma ] ] ), right bracket ;
-const array value = const array literal | expression ;
+const array value = const array literal | const record literal | const tuple literal | expression ;
+const record literal = qualified name, left brace, [ const record field, { comma, const record field }, [ comma ] ], right brace ;
+const record field = identifier, colon, const array value ;
+const tuple literal = left parenthesis, const array value, comma, const array value, { comma, const array value }, [ comma ], right parenthesis ;
 
 const function = "const", "fn", identifier, const function parameters, thin arrow, modern scalar type, const block ;
 const function parameters = left parenthesis, [ const function parameter, { comma, const function parameter }, [ comma ] ], right parenthesis ;

@@ -399,3 +399,16 @@ signed operators retain their `$` spelling. Division and shifts are checked.
 
 See [const_fn_tables.rc](ed2027/const_fn_tables.rc) for an IEEE CRC-32 table,
 a popcount table, recursive Fibonacci, a matrix, and a reversible caller.
+## Constant records and tuples
+
+In edition 2027, use typed constant struct and tuple literals for fixed data.
+Use two or more tuple elements; `(expr)` is a parenthesized expression.
+Nested fields may use earlier constants, constant functions, and scalar array
+initializers. Record and tuple arrays support literals, repeats, and bounded
+comprehensions, with at most 1024 total scalar leaves before expansion.
+Read fields and positions with `P.x`, `T.0`, and `PTS[i].x`; `len(PTS)` is constant.
+Whole-value `+=`, `-=`, and `^=` require matching record or tuple types. Records
+with boolean leaves permit only `^=`. Enum constant literals are rejected.
+Imports and associated constants preserve these rules. Constant values do not
+appear in bindgen State fields. Use `ed2027/const_records.rc` as the execution,
+formatter, documentation, and language-server reference.

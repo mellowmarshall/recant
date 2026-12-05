@@ -121,7 +121,8 @@ impl Reader<'_> {
                             .iter()
                             .find(|n| matches!(n.rule, Rule::ScalarType | Rule::ModernNamedType))
                             .ok_or_else(|| self.odd(f))?;
-                        Ok((self.name(name)?, crate::enum_records::payload(self, ty)?))
+                        let (payload, secret) = crate::enum_records::payload(self, ty)?;
+                        Ok((self.name(name)?, (payload, secret || self.secret(f))))
                     })
                     .collect::<Result<_, _>>()?,
             ),

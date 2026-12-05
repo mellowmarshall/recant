@@ -61,6 +61,7 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
             }
         }
     } else if (token.kind == Kind::Terminal
+        || crate::keyword_docs::retag(&root.tokens, index)
         || (token.matches_terminal("impl")
             && recant_syntax::edition::is_modern(&root.tokens)
             && root

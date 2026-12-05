@@ -85,6 +85,12 @@ Both forms accept an indexed subject, such as `match states[i]` or `if let State
 
 See [pattern_matching.rc](ed2027/pattern_matching.rc) for these forms, `Self::Variant`, aliases, shared borrows and forward/inverse calls with zero erasure.
 
+Use `retag state: State::Idle -> State::Active` for a zero-erasure variant transition in edition 2027. Both variants must belong to the target enum and must differ. The source tag and all payload words must pass the entry checks: every payload word is zero, even unused words, secret fields and the high half of a `u64`. The tag changes by XOR. Mirror checks protect the reverse direction. A wrong tag or dirty payload stops with `SAssert` without changing the state.
+
+`retag` accepts globals, mutable enum parameters, nested fields, local enums, `self`, aliases, const-generic instances and indexed enum elements. Use `Self::From -> Self::To` inside an enum `impl`. Indexed transitions check bounds before access and preserve the original state on a failed word check. Tags and indices must be public. Shared borrows and writes to a matched tag or matched array are errors. A public tag with secret payload fields is allowed. Never target `state.tag`, `state.p0` or a selector after an indexed element.
+
+Use `with { retag state: State::Idle -> State::Active } do { if let State::Active(v) = state { out += v } }` to restore `Idle` after the body. See [retag_fsm.rc](ed2027/retag_fsm.rc). Legacy code can still use `retag` as an identifier.
+
 ## Methods and compute, copy, uncompute
 
 `cant` runs forward; `recant` runs the inverse, with the same arguments. The inverse reverses statement order, exchanges `+=`/`-=`, exchanges rotations and reverses nested calls. A method passes its receiver implicitly:

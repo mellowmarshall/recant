@@ -1,0 +1,48 @@
+edition "2027"
+
+enum Phase { Idle, Active(u32), Done }
+enum Session { Closed, Open { key: secret u32, nonce: u32 } }
+state: Phase
+states: [Phase; 2]
+session: Session
+i: u32
+out: u32
+
+impl Phase {
+  fn start(&mut self) {
+    retag self: Self::Idle -> Self::Active
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  with {
+    retag state: Phase::Idle -> Phase::Active
+  } do {
+    if let Phase::Active(value) = state {
+      out += value + 1
+    }
+  }
+  cant state.start()
+  retag state: Phase::Active -> Phase::Done
+  retag states[i]: Phase::Idle -> Phase::Active
+  retag session: Session::Closed -> Session::Open
+  local tmp: Phase {
+    cant tmp.start()
+    if let Phase::Active(value) = tmp {
+      out += value + 2
+    }
+    recant tmp.start()
+  } delocal tmp
+  let spare: Phase
+  retag spare: Phase::Idle -> Phase::Active
+  retag spare: Phase::Active -> Phase::Idle
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0] -> [2, 0, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0] m [1, 0, 0, 0] with fuel 1024 with budget 1024
+// run: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0] -> [2, 0, 1, 0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0] m [0, 1, 0, 0] with fuel 1024 with budget 1024
+// run: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0] -> stop SAssert with fuel 1024 with budget 1024
+// run: [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0] -> stop SAssert with fuel 1024 with budget 1024
+// run: [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0] -> stop SAssert with fuel 1024 with budget 1024
+// run: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0] -> stop SAssert with fuel 1024 with budget 1024
+// run: [0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0] -> stop SAssert with fuel 1024 with budget 1024

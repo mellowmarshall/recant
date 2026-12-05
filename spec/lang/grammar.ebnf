@@ -567,7 +567,7 @@ modern enum definition = "enum", identifier, [ const parameters ], left brace,
                          right brace ;
 modern enum variant = identifier, [ modern tuple variant | modern record variant ] ;
 modern record variant = left brace, modern variant field, { comma, modern variant field }, [ comma ], right brace ;
-modern variant field = ( identifier, colon, modern scalar type ) | variant field ;
+modern variant field = ( identifier, colon, [ secret qualifier ], modern scalar type ) | variant field ;
 
 modern procedure = modern procedure head, modern block ;
 modern procedure head = { attribute }, "fn", identifier, [ const parameters ], modern parameter list, { contract clause } ;
@@ -579,11 +579,14 @@ modern block = left brace,
                [ modern statement, { modern boundary, modern statement }, { semicolon } ],
                right brace ;
 
-modern statement = indexed swap | skip statement | memory exchange | memory xor | array exchange | array xor
+modern statement = retag statement | indexed swap | skip statement | memory exchange | memory xor | array exchange | array xor
                  | array update | update | swap | park statement | wake statement
                  | burn statement | in exch statement | out commit statement | assert statement
                  | modern if | modern match | modern call | modern uncall | modern loop
                  | modern local | modern for | modern with | modern let ;
+
+retag statement = "retag", ( array element | place ), colon, variant tag, thin arrow, variant tag ;
+thin arrow = "->" ;
 
 method target = place, left bracket, expression, right bracket, dot, identifier, { dot, identifier }
               | qualified name, dot, identifier, { dot, identifier } ;

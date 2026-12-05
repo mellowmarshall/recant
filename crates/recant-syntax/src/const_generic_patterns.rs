@@ -12,7 +12,7 @@ impl Expansion {
         node: &mut Cst,
         scope: &Scope,
     ) -> Result<(), Failure> {
-        if !matches!(node.rule, MatchStatement | ModernIfLet) {
+        if !matches!(node.rule, MatchStatement | ModernIfLet | RetagStatement) {
             return Ok(());
         }
         let element = kids(node, ArrayElement).first().copied();
@@ -31,7 +31,7 @@ impl Expansion {
             return Ok(());
         };
         for child in &mut node.kids {
-            if matches!(child.rule, MatchArm | MatchPattern) {
+            if matches!(child.rule, MatchArm | MatchPattern | VariantTag) {
                 self.pattern_owner(unit, child, &owner, &ty)?;
             }
         }

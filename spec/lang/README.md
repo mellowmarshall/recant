@@ -60,6 +60,12 @@ fn main() {
 
 Use `match mode { Mode::Idle => {}, Mode::Add(v) => { out += v }, Mode::Pair { x, y } => { x <=> y } }`. Bindings name the active payload storage, not copies. Arms must cover each variant once, or end with `_`. The tag must remain unchanged so the inverse selects the same arm; an invalid tag without a wildcard stops. Payload updates obey the same borrow, type and secrecy rules as other updates.
 
+Use `retag state: State::Idle -> State::Active` in edition 2027 to change the variant with zero erasure. The variants must differ and belong to the target enum. Before the tag changes by XOR, the transition checks the source tag and every payload word. All payload words must be zero, including unused words and both halves of a wide value. Mirror checks protect the reverse direction. A wrong tag or dirty payload stops with `SAssert` before a change in either direction. Unit enums need only the tag checks.
+
+Targets can be enum globals, mutable parameters, local enums, nested fields, `self`, or indexed elements such as `states[i]`. Aliases and const-generic enums work with `Self::Variant` inside an `impl` or with the enum name resolved from the target. Indexed transitions check bounds and validate each word before swap-out, then use the indexed borrow guard. The tag and index must be public. Payload fields such as `key: secret u32` are allowed and must be zero. Shared borrows, enum internals as targets, and writes to a matched tag or matched array are refused. `retag` remains an identifier in legacy editions.
+
+`with { retag state: State::Idle -> State::Active } do { if let State::Active(v) = state { out += v } }` restores the original tag after the body. See [retag_fsm.rc](ed2027/retag_fsm.rc) for transitions, inverse calls, locals, indexed elements and secret payloads.
+
 ### Borrows and secrets (L2, L8)
 
 Function parameters use `src: &T` for shared reads and `dst: &mut T` for exclusive access. Pass them as `&src` and `&mut dst`. Bare parameters and arguments retain the legacy reference-passing behavior; a bare parameter is exclusive, not a value copy. A shared borrow cannot be written, parked, burned or forwarded to an exclusive parameter. Shared arguments may overlap each other. Any exclusive argument must be disjoint from all other arguments and from global storage accessed by the callee, including through nested calls. Field and record-array footprints participate in these checks.

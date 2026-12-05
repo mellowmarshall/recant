@@ -138,7 +138,7 @@ impl Analysis {
     pub(crate) fn resolve(&self, file: usize, index: usize) -> Option<Resolved<'_>> {
         let tokens = &self.graph.files[file].tokens;
         let token = tokens.get(index)?;
-        if token.kind != Kind::Identifier {
+        if token.kind != Kind::Identifier || crate::keyword_docs::retag(tokens, index) {
             return None;
         }
         if index == 0
@@ -203,7 +203,10 @@ impl Analysis {
                 .find(|variant| variant.symbol.name == token.text),
             _ if qualified_member => self
                 .named(file, token.span.start, &token.text, Some(Class::Enum))
-                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::Struct))),
+                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::Struct)))
+                .or_else(|| {
+                    self.named(file, token.span.start, &token.text, Some(Class::TypeAlias))
+                }),
             _ => self.named(file, token.span.start, &token.text, None),
         }
     }

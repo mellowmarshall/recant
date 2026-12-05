@@ -265,3 +265,6 @@
 (associated_target (identifier) @function.call)
 
 (associated_target (identifier) @constant)
+
+(retag_statement "retag" @keyword)
+(retag_statement "->" @operator)

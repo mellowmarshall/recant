@@ -66,7 +66,7 @@ module.exports = {
   modern_record_variant: $ => seq(
     '{', list(choice($.variant_field, alias($.modern_variant_field, $.variant_field))), '}',
   ),
-  modern_variant_field: $ => seq(field('name', $.identifier), ':', field('type', $.modern_scalar_type)),
+  modern_variant_field: $ => seq(field('name', $.identifier), ':', optional($.secret_qualifier), field('type', $.modern_scalar_type)),
 
   impl_block: $ => seq('impl', optional($.const_parameters), field('type', $._qualified_identifier), optional($.type_const_arguments), '{', repeat(choice(alias($.modern_const_declaration, $.const_declaration), $.modern_procedure)), '}'),
   receiver_parameter: $ => seq(optional($.secret_qualifier), optional($.borrow_qualifier), optional($.secret_qualifier), 'self'),
@@ -97,12 +97,14 @@ module.exports = {
   block: $ => seq('{', repeat(seq($._modern_statement, repeat(';'))), '}'),
 
   _modern_statement: $ => choice(
-    $.indexed_swap, $.skip_statement, $.memory_exchange, $.memory_xor, $.array_exchange, $.array_xor,
+    $.retag_statement, $.indexed_swap, $.skip_statement, $.memory_exchange, $.memory_xor, $.array_exchange, $.array_xor,
     $.array_update, $.update_statement, $.swap_statement, $.park_statement, $.wake_statement,
     $.burn_statement, $.in_exch_statement, $.out_commit_statement, $.assert_statement,
     alias($.modern_let, $.let_statement), $.modern_if, $.modern_match, $.cant_statement, $.recant_statement,
     $.modern_loop, $.modern_local, $.range_for_statement, $.modern_with,
   ),
+
+  retag_statement: $ => seq('retag', field('target', choice($.array_element, $.place)), ':', field('from', $.variant_tag), '->', field('to', $.variant_tag)),
 
   modern_if: $ => seq(
     choice($.if_let, $._modern_conditional),

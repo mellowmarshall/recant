@@ -203,16 +203,8 @@ pub(crate) fn index(source: &Source) -> Vec<Symbol> {
             }
         }
         crate::tuple_symbols::index(&tree, &source.tokens, &mut index.symbols);
-    } else {
-        for (start, token) in source.tokens.iter().enumerate() {
-            if token.kind == Kind::Terminal
-                && token.text == "procedure"
-                && let Ok(proc) = run(&tokens, Rule::Procedure, start)
-            {
-                index.procedure(&proc);
-            }
-        }
     }
+    crate::symbol_recovery::procedures(&mut index, source);
     index.symbols
 }
 

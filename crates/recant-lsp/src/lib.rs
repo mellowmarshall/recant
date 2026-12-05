@@ -40,3 +40,11 @@ mod match_quickfix;
 mod const_fn_symbols;
 
 mod const_record_symbols;
+
+mod folding;
+mod selection_range;
+mod signature_help;
+mod syntax_ranges;
+mod workspace_symbols;
+
+mod symbol_recovery;

@@ -65,8 +65,7 @@ impl Reader<'_> {
         if !kids(el, Rule::Identifier).is_empty() {
             return Ok(None);
         }
-        let ([place], [index]) = (&kids(el, Rule::Place)[..], &kids(el, Rule::Expression)[..])
-        else {
+        let [place] = &kids(el, Rule::Place)[..] else {
             return Err(self.odd(el));
         };
         let path = self.place(place)?;
@@ -76,11 +75,15 @@ impl Reader<'_> {
         if require_byte_const && self.byte_const(&name.text).is_none() {
             return Ok(None);
         }
-        Ok(Some(ConstExpr::ByteIndex(
-            Box::new(ConstExpr::Name(name.clone())),
-            Box::new(self.const_expr(index)?),
-            self.span(el),
-        )))
+        let mut value = ConstExpr::Name(name.clone());
+        for index in kids(el, Rule::Expression) {
+            value = ConstExpr::ByteIndex(
+                Box::new(value),
+                Box::new(self.const_expr(index)?),
+                self.span(el),
+            );
+        }
+        Ok(Some(value))
     }
 
     pub(crate) fn fold_word(

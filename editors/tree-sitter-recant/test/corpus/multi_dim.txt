@@ -1,0 +1,89 @@
+==================
+Nested scalar matrices
+==================
+edition "2027"
+const M: [[u32; 2]; 2] = [[1, 2]; 2]
+mat: [[u32; 2]; 2]
+fn main() {
+  mat[0][1] ^= M[1][0]
+  mat[0][1] <=> mat[1][0]
+  local cube: [[[u32; 2]; 2]; 2] {
+    cube[0][1][0] += len(mat[0])
+  } delocal cube
+}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number))
+      (const_word
+        (number)))
+    (const_array_literal
+      (const_array_literal
+        (number)
+        (number))
+      (number)))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number))
+      (const_word
+        (number))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (array_update
+        (array_element
+          (place
+            (identifier))
+          (number)
+          (number))
+        (array_element
+          (place
+            (identifier))
+          (number)
+          (number)))
+      (indexed_swap
+        (array_element
+          (place
+            (identifier))
+          (number)
+          (number))
+        (array_element
+          (place
+            (identifier))
+          (number)
+          (number)))
+      (modern_local
+        (identifier)
+        (modern_type
+          (scalar_type)
+          (const_word
+            (number))
+          (const_word
+            (number))
+          (const_word
+            (number)))
+        (block
+          (array_update
+            (array_element
+              (place
+                (identifier))
+              (number)
+              (number)
+              (number))
+            (byte_string_length
+              (array_element
+                (place
+                  (identifier))
+                (number)))))
+        (identifier)))))

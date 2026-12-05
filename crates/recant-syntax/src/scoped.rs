@@ -32,6 +32,7 @@ pub(crate) struct Open {
 /// The scopes of one reading.
 #[derive(Default)]
 pub(crate) struct Locals {
+    pub(crate) param_dims: HashMap<String, Vec<u32>>,
     pub(crate) constant_indices: HashMap<String, u32>,
     pub(crate) local_arrays: Vec<(Name, u32, ScalarType)>,
     /// Declared top-level arrays and their `(length, element_type)`.
@@ -190,7 +191,10 @@ impl Locals {
                 ParamKind::Scalar(ty) => {
                     self.scalar_params.insert(p.name.text.clone(), *ty);
                 }
-                ParamKind::Array { len, elem_ty, .. } => {
+                ParamKind::Array {
+                    len, elem_ty, dims, ..
+                } => {
+                    self.param_dims.insert(p.name.text.clone(), dims.clone());
                     self.array_params
                         .insert(p.name.text.clone(), (*len, *elem_ty));
                 }
@@ -216,6 +220,7 @@ impl Locals {
     pub(crate) fn close_params(&mut self) {
         self.scalar_params.clear();
         self.array_params.clear();
+        self.param_dims.clear();
         self.struct_params.clear();
         self.bad_struct_params.clear();
         self.secret_params.clear();

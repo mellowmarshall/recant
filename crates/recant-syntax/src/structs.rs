@@ -39,6 +39,7 @@ pub(crate) const MAX_TOTAL_STRUCT_LEAVES: usize = 8192;
 /// A compile-time 32-bit word literal or `const` name.
 #[derive(Clone, Debug)]
 pub(crate) enum ConstWord {
+    Axes(Vec<ConstWord>, Span),
     Lit(u32, Span),
     Ident(Name),
     Expr(ConstExpr, Span),
@@ -47,7 +48,7 @@ pub(crate) enum ConstWord {
 impl ConstWord {
     pub(crate) fn span(&self) -> Span {
         match self {
-            ConstWord::Lit(_, span) => *span,
+            ConstWord::Lit(_, span) | ConstWord::Axes(_, span) => *span,
             ConstWord::Ident(name) => name.span,
             ConstWord::Expr(_, span) => *span,
         }
@@ -114,6 +115,7 @@ pub(crate) enum TopDecl {
 pub(crate) enum FieldKind {
     Scalar(ScalarType),
     Array {
+        dims: Vec<u32>,
         len: u32,
         elem_ty: ScalarType,
     },
@@ -169,6 +171,7 @@ pub(crate) struct StructInstance {
 pub(crate) struct StructLayout {
     pub(crate) aliases: HashMap<String, crate::type_alias::Alias>,
     pub(crate) consts: HashMap<String, ConstValue>,
+    pub(crate) array_dims: HashMap<String, Vec<u32>>,
     pub(crate) array_lengths: HashMap<String, u32>,
     pub(crate) record_lengths: HashMap<String, ConstWord>,
     /// `const` names whose initializer was invalid (suppresses cascade errors).
@@ -285,6 +288,9 @@ pub(crate) fn resolve_const(
     errors: &mut Vec<Diagnostic>,
 ) -> Option<u32> {
     match word {
+        ConstWord::Axes(_, _) => {
+            crate::multi_dim::dimensions(word, layout, errors).map(|d| d.iter().product())
+        }
         ConstWord::Lit(v, _) => Some(*v),
         ConstWord::Expr(expr, span) => crate::const_word::evaluate(expr, *span, layout, errors),
         ConstWord::Ident(name) => match layout.consts.get(&name.text).and_then(ConstValue::word) {
@@ -426,6 +432,11 @@ pub(crate) fn build_decls(
                 );
                 if let Some(info) = arrays.get(&name.text) {
                     layout.array_lengths.insert(name.text.clone(), info.len);
+                    if info.len > 0
+                        && let Some(dims) = crate::multi_dim::dimensions(size, &layout, errors)
+                    {
+                        layout.array_dims.insert(name.text.clone(), dims);
+                    }
                 }
             }
             TopDecl::Scalar { name: v, ty, .. } => {

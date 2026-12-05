@@ -89,7 +89,11 @@ pub(crate) fn ensure(layout: &mut StructLayout, name: &Name, errors: &mut Vec<Di
         .into_iter()
         .map(|field| {
             let kind = match field.kind {
-                FieldKind::Scalar(elem_ty) => FieldKind::Array { len, elem_ty },
+                FieldKind::Scalar(elem_ty) => FieldKind::Array {
+                    len,
+                    elem_ty,
+                    dims: vec![len],
+                },
                 FieldKind::Struct { type_name } => {
                     let nested = Name {
                         text: format!("[{type_name};{len}]"),

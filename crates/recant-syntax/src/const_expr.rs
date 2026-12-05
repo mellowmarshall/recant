@@ -29,7 +29,7 @@ pub(crate) enum ConstValue {
     Wide(u64),
     Bytes(Arc<[u8]>),
     Scalar(crate::types::ScalarType, u64),
-    Array(crate::types::ScalarType, Arc<[u64]>),
+    Array(crate::types::ScalarType, Arc<[u64]>, Vec<u32>),
 }
 
 impl ConstValue {
@@ -52,7 +52,7 @@ pub(crate) enum ConstExpr {
     Array(Vec<Self>, Option<Box<Self>>, Span),
     ByteIndex(Box<Self>, Box<Self>, Span),
     ByteLength(Box<Self>, Span),
-    ArrayLength(Vec<Name>, Span),
+    ArrayLength(Vec<Name>, Vec<ConstExpr>, Span),
     Variant(Name, Name),
     /// A name, which must be an earlier `const`.
     Name(Name),
@@ -190,9 +190,19 @@ impl ConstExpr {
                 }
                 let bytes = bytes.eval(layout, errors)?;
                 let index = index.eval(layout, errors)?.word();
-                if let ConstValue::Array(ty, values) = &bytes {
-                    if let Some(value) = index.and_then(|i| values.get(i as usize)) {
-                        return Some(ConstValue::Scalar(*ty, *value));
+                if let ConstValue::Array(ty, values, dims) = &bytes {
+                    if let Some(i) = index.filter(|i| *i < dims[0]) {
+                        let stride = values.len() / dims[0] as usize;
+                        let start = i as usize * stride;
+                        return Some(if dims.len() == 1 {
+                            ConstValue::Scalar(*ty, values[start])
+                        } else {
+                            ConstValue::Array(
+                                *ty,
+                                values[start..start + stride].into(),
+                                dims[1..].to_vec(),
+                            )
+                        });
                     }
                     errors.push(Diagnostic::new(
                         Code::ArraySize,
@@ -212,8 +222,20 @@ impl ConstExpr {
                     "expected an in-bounds constant byte index".into(),
                 )
             }
-            Self::ArrayLength(path, span) => {
-                crate::array_len::evaluate(layout, path, *span, errors)
+            Self::ArrayLength(path, indices, span) => {
+                for (depth, index) in indices.iter().enumerate() {
+                    let len =
+                        crate::array_len::evaluate(layout, path, depth, *span, errors)?.word()?;
+                    if index.eval(layout, errors)?.word().is_none_or(|i| i >= len) {
+                        errors.push(Diagnostic::new(
+                            Code::ArraySize,
+                            *span,
+                            "array index in len is out of bounds",
+                        ));
+                        return None;
+                    }
+                }
+                crate::array_len::evaluate(layout, path, indices.len(), *span, errors)
             }
             Self::ByteLength(bytes, span) => {
                 if let ConstValue::Bytes(bytes) = bytes.eval(layout, errors)?

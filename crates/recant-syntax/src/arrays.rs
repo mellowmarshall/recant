@@ -33,6 +33,7 @@ pub(crate) struct ArrayLayout {
 pub(crate) enum ParamKind {
     Scalar(ScalarType),
     Array {
+        dims: Vec<u32>,
         len: u32,
         elem_ty: ScalarType,
         valid_size: bool,

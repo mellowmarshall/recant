@@ -101,3 +101,5 @@ mod lift_native_qr;
 #[path = "../../../recant-lift/tests/support/mod.rs"]
 #[allow(dead_code)]
 mod lift_support;
+
+mod multi_dim;

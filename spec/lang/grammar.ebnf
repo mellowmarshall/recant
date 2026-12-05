@@ -269,7 +269,7 @@ array xor = place, xor assign, array element ;
 
 array update = array element, update operator, expression ;
 
-array element = ( associated target | place ), left bracket, expression, right bracket, { dot, identifier } ;
+array element = ( associated target | place ), left bracket, expression, right bracket, { left bracket, expression, right bracket }, { dot, identifier } ;
 
 (* park x, parkz x: core SPark{False, x}, SPark{True, x}; wake x, wakez x:
    core SWake{False, x}, SWake{True, x} (PISA-T PARK, PARKZ, WAKE, WAKEZ) *)
@@ -518,7 +518,7 @@ array read = array element ;
 
 byte literal read = byte string literal, left bracket, expression, right bracket ;
 
-byte length = "len", left parenthesis, ( byte string literal | associated target | place ), right parenthesis ;
+byte length = "len", left parenthesis, ( byte string literal | array element | associated target | place ), right parenthesis ;
 
 left parenthesis = "(" ;
 right parenthesis = ")" ;
@@ -543,7 +543,8 @@ modern declaration = ( type alias | modern struct definition | modern enum defin
 modern boundary = semicolon, { semicolon } | ? line boundary ? ;
 
 modern const declaration = "const", identifier, [ colon, modern type ], assign, ( const array literal | expression ) ;
-const array literal = left bracket, ( expression, semicolon, expression | [ expression, { comma, expression }, [ comma ] ] ), right bracket ;
+const array literal = left bracket, ( const array value, semicolon, expression | [ const array value, { comma, const array value }, [ comma ] ] ), right bracket ;
+const array value = const array literal | expression ;
 
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;
 type alias = "type", identifier, assign, modern type ;
@@ -553,7 +554,7 @@ modern let = "let", [ secret qualifier ],
              ( scalar type, identifier | identifier, [ colon, modern type ] ), [ assign, expression ] ;
 
 modern type = [ secret qualifier ], ( modern array type | scalar type | modern named type ) ;
-modern array type = left bracket, modern scalar type, semicolon, const word, right bracket ;
+modern array type = left bracket, ( modern array type | modern scalar type ), semicolon, const word, right bracket ;
 modern named type = [ "struct" | "enum" ], qualified name, [ type const arguments ] ;
 type const arguments = less, const word, { comma, const word }, greater ;
 

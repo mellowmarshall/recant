@@ -243,7 +243,7 @@ impl Reader<'_> {
                 if let Some(value) = self.const_array_value(el)? {
                     return Ok(Some(value));
                 }
-                if !kids(el, Rule::Identifier).is_empty() {
+                if !kids(el, Rule::Identifier).is_empty() || kids(el, Rule::Expression).len() > 1 {
                     return self.record_array_value(el).map(Some);
                 }
                 if let Some(expr) = self.named_byte_index(el, true)? {

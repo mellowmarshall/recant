@@ -440,6 +440,7 @@ The edition 2027 showcases are listed first; the later table is relative to `exa
 | [ed2027/impl_methods.rc](ed2027/impl_methods.rc) | Receivers, associated functions, nested calls, const methods and contracts. |
 | [ed2027/local_records_and_indexed_methods.rc](ed2027/local_records_and_indexed_methods.rc) | Scoped records and indexed receivers. |
 | [ed2027/local_arrays.rc](ed2027/local_arrays.rc) | Scoped fixed arrays, array-bearing records, and automatic uncomputation. |
+| [ed2027/multi_dim_arrays.rc](ed2027/multi_dim_arrays.rc) | Row-major matrices, per-axis bounds, transpose, and nested constant tables. |
 | [ed2027/const_arrays.rc](ed2027/const_arrays.rc) | Typed constant tables, reversible runtime lookup and bulk array updates. |
 | [ed2027/const_generic_types.rc](ed2027/const_generic_types.rc) | Generic structs, enums and implementations. |
 | [ed2027/stdlib_showcase.rc](ed2027/stdlib_showcase.rc) | Bits, vectors, fixed-point, crypto and ring modules. |

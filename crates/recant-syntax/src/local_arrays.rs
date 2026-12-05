@@ -38,7 +38,8 @@ impl Locals {
         let mut fields = Vec::new();
         array_fields(&self.structs, ty, &root.text, &mut fields);
         let mut names = Vec::new();
-        for (text, len, ty) in fields {
+        for (text, len, ty, dims) in fields {
+            self.structs.array_dims.insert(text.clone(), dims);
             let name = Name {
                 text,
                 span: root.span,
@@ -89,12 +90,14 @@ fn array_fields(
     layout: &StructLayout,
     ty: &str,
     prefix: &str,
-    out: &mut Vec<(String, u32, ScalarType)>,
+    out: &mut Vec<(String, u32, ScalarType, Vec<u32>)>,
 ) {
     for field in &layout.types[ty].fields {
         let path = format!("{prefix}.{}", field.name);
         match &field.kind {
-            FieldKind::Array { len, elem_ty } => out.push((path, *len, *elem_ty)),
+            FieldKind::Array { len, elem_ty, dims } => {
+                out.push((path, *len, *elem_ty, dims.clone()))
+            }
             FieldKind::Struct { type_name } => array_fields(layout, type_name, &path, out),
             _ => {}
         }
@@ -105,8 +108,7 @@ impl Reader<'_> {
     pub(crate) fn array_binding(&self, node: &Cst) -> Result<Vec<Name>, Diagnostic> {
         let name = self.name(kids(node, Rule::Identifier)[0])?;
         let ty = kids(node, Rule::ModernArrayType)[0];
-        let elem_ty = self.scalar_type(ty)?.unwrap_or_default();
-        let size = self.const_word(kids(ty, Rule::ConstWord)[0])?;
+        let (elem_ty, size) = self.array_type(ty)?;
         let mut locals = self.locals.borrow_mut();
         if locals.declared_shadow_kind(&name.text).is_some()
             || locals.is_param(&name.text)
@@ -129,6 +131,9 @@ impl Reader<'_> {
         }
         let slot = locals.fresh_temp("$local_array", name.span);
         locals.slots.pop();
+        let dims = crate::multi_dim::dimensions(&size, &locals.structs, &mut Vec::new())
+            .unwrap_or_default();
+        locals.structs.array_dims.insert(slot.text.clone(), dims);
         locals.allocate_array(slot.clone(), len, elem_ty);
         if self.secret(node) {
             locals.secret.insert(slot.text.clone());

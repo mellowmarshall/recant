@@ -86,6 +86,11 @@ pub(crate) fn define_struct(
                     ));
                 }
                 FieldKind::Array {
+                    dims: if resolved.is_some_and(|len| len > 0) {
+                        crate::multi_dim::dimensions(size, layout, errors).unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    },
                     len: resolved.unwrap_or(0),
                     elem_ty: *elem_ty,
                 }
@@ -262,8 +267,9 @@ impl InstCtx<'_> {
                         self.vars.push(name);
                     }
                 }
-                FieldKind::Array { len, elem_ty } => {
+                FieldKind::Array { len, elem_ty, dims } => {
                     let arr_key = fresh_field_slot(key_prefix, &f.name, self.taken_store);
+                    self.layout.array_dims.insert(arr_key.clone(), dims.clone());
                     self.layout.array_field_slots.insert(arr_key.clone());
                     self.layout
                         .field_display

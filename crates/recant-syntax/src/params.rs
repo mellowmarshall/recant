@@ -63,6 +63,7 @@ pub(crate) enum VarKind {
 /// One argument of a `call` or `uncall` statement.
 #[derive(Clone, Debug)]
 pub(crate) struct Arg {
+    pub(crate) dims: Vec<u32>,
     pub(crate) indexed: Option<Box<crate::indexed_calls::IndexedBorrow>>,
     /// Resolved store/parameter name, with the argument token's span.
     pub(crate) name: Name,

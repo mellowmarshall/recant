@@ -208,12 +208,19 @@ impl Expansion {
                 {
                     pairs.extend(kids(args, ConstWord).into_iter().zip(vs.iter().copied()));
                 }
-            } else if decl.rule == ArrayDeclaration
-                && actual.starts_with('[')
-                && let Some((_, len)) = crate::record_arrays::parts(&actual)
-                && let Ok(len) = len.parse::<u32>()
-            {
-                pairs.push((kids(decl, ConstWord)[0], len));
+            } else if decl.rule == ArrayDeclaration {
+                let mut actual = actual.as_str();
+                let mut formal = decl;
+                while let Some((element, length)) = crate::record_arrays::parts(actual) {
+                    if let Ok(length) = length.parse::<u32>() {
+                        pairs.push((kids(formal, ConstWord)[0], length));
+                    }
+                    let Some(inner) = kids(formal, ModernArrayType).first().copied() else {
+                        break;
+                    };
+                    formal = inner;
+                    actual = element;
+                }
             }
             for (word, value) in pairs {
                 let atom = leaf(word);

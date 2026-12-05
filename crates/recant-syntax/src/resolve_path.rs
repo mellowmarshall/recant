@@ -191,7 +191,7 @@ impl Locals {
                         PathTarget::Invalid(invalid)
                     }
                 }
-                FieldKind::Array { len, elem_ty } => {
+                FieldKind::Array { len, elem_ty, .. } => {
                     if is_param {
                         PathTarget::Array {
                             name: invalid,

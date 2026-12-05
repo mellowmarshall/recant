@@ -205,16 +205,9 @@ pub(crate) fn read_type(
             let element = node
                 .kids
                 .iter()
-                .find(|k| matches!(k.rule, ModernScalarType | ScalarType))
+                .find(|k| matches!(k.rule, ModernScalarType | ScalarType | ModernArrayType))
                 .unwrap();
             let elem = read_type(element, reader, lookup)?;
-            if matches!(elem.kind, AliasKind::Array(..)) {
-                return Err(Diagnostic::new(
-                    Code::TypeMismatch,
-                    reader.span(element),
-                    "nested array element types are not supported",
-                ));
-            };
             let size = kids(node, ConstWord)[0];
             let syntax = crate::const_word::Syntax::capture(size, reader.toks);
             Alias {

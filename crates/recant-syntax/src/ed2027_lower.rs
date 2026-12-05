@@ -158,11 +158,12 @@ fn typed(mut node: Cst, tokens: &[Token]) -> Cst {
     let (rule, parts) = match form.rule {
         ModernArrayType => {
             let mut parts = vec![name];
-            parts.extend(
-                form.kids
-                    .into_iter()
-                    .filter(|k| matches!(k.rule, ScalarType | ModernScalarType | ConstWord)),
-            );
+            parts.extend(form.kids.into_iter().filter(|k| {
+                matches!(
+                    k.rule,
+                    ScalarType | ModernScalarType | ModernArrayType | ConstWord
+                )
+            }));
             (ArrayDeclaration, parts)
         }
         ModernNamedType => {

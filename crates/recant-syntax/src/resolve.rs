@@ -326,7 +326,15 @@ impl Locals {
     }
 
     /// A variable, array, struct, or nested field passed as a call argument.
-    pub(crate) fn arg_place(&mut self, mut path: Vec<Name>) -> Arg {
+    pub(crate) fn arg_place(&mut self, path: Vec<Name>) -> Arg {
+        let mut arg = self.arg_place_inner(path);
+        if let VarKind::GlobalArray(len, _) | VarKind::ArrayParam(len, _) = arg.kind {
+            arg.dims = self.shape(&arg.name.text, len);
+        }
+        arg
+    }
+
+    fn arg_place_inner(&mut self, mut path: Vec<Name>) -> Arg {
         self.record_path(&mut path);
         if path.len() > 1 {
             let source = path_text(&path);
@@ -340,6 +348,7 @@ impl Locals {
                     kind,
                     secret: Vec::new(),
                     indexed: None,
+                    dims: Vec::new(),
                 },
                 PathTarget::Invalid(name) => Arg {
                     borrow: crate::borrow::Borrow::Bare,
@@ -348,6 +357,7 @@ impl Locals {
                     kind: VarKind::Invalid,
                     secret: Vec::new(),
                     indexed: None,
+                    dims: Vec::new(),
                 },
             };
         }
@@ -378,6 +388,7 @@ impl Locals {
                 },
                 secret: Vec::new(),
                 indexed: None,
+                dims: Vec::new(),
             };
         }
         let kind = if let Some(&ty) = self.scalar_params.get(&base.text) {
@@ -436,6 +447,7 @@ impl Locals {
             kind,
             secret: Vec::new(),
             indexed: None,
+            dims: Vec::new(),
         }
     }
 

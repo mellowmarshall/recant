@@ -16,6 +16,8 @@ impl ConstExpr {
                 layout.consts.contains_key(&name.text)
                     || layout.const_exprs.contains_key(&name.text)
             }
+            Self::Record(_, fields, _) => fields.iter().all(|(_, e)| e.is_closed(layout)),
+            Self::Field(e, _) => e.is_closed(layout),
             Self::Call(_, args) => args.iter().all(|e| e.is_closed(layout)),
             Self::NotConst(..) => false,
             Self::Typed(_, e, _)
@@ -33,7 +35,11 @@ impl ConstExpr {
 
     pub(crate) fn needs_evaluator(&self) -> bool {
         match self {
-            Self::Call(..) | Self::Comprehension(..) => true,
+            Self::Call(..)
+            | Self::Comprehension(..)
+            | Self::Record(..)
+            | Self::Field(..)
+            | Self::ArrayLength(..) => true,
             Self::Typed(_, inner, _)
             | Self::Cast(_, inner, _)
             | Self::Unary(_, _, inner)
@@ -45,7 +51,6 @@ impl ConstExpr {
             Self::Bin(_, _, a, b) | Self::ByteIndex(a, b, _) => {
                 a.needs_evaluator() || b.needs_evaluator()
             }
-            Self::ArrayLength(_, indices, _) => indices.iter().any(Self::needs_evaluator),
             _ => false,
         }
     }
@@ -58,6 +63,9 @@ impl Evaluator<'_> {
         expr: &ConstExpr,
         span: Span,
     ) -> Result<ConstValue, Diagnostic> {
+        if crate::const_records::contains_record(alias, self.layout) {
+            return self.typed_record(alias, expr, span);
+        }
         let mut kind = &alias.kind;
         let mut dims = Vec::new();
         loop {

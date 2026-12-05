@@ -105,7 +105,7 @@ pub(crate) fn constants(
         for constant in kids(block, Rule::ConstDeclaration) {
             let (Some(name), Some(expr)) = (
                 kid(constant, Rule::Identifier),
-                kid(constant, Rule::Expression),
+                kid(constant, Rule::ConstArrayValue).or_else(|| kid(constant, Rule::Expression)),
             ) else {
                 continue;
             };

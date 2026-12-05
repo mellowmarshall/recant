@@ -21,12 +21,20 @@ impl Index<'_> {
             if let Some(id) = constant.kids.iter().find(|n| n.rule == Rule::Identifier)
                 && let Some(mut symbol) = self.symbol(constant, Class::Const, id)
             {
+                symbol.struct_type =
+                    crate::record_array_symbols::record_type(self.tokens, constant).map(|t| {
+                        if t == "type Self" {
+                            format!("type {ty}")
+                        } else {
+                            t
+                        }
+                    });
                 symbol.owner = Some(ty.clone());
                 symbol.scope = Some(owner.span);
                 symbol.initializer = constant
                     .kids
                     .iter()
-                    .find(|n| n.rule == Rule::Expression)
+                    .find(|n| matches!(n.rule, Rule::ConstArrayValue | Rule::Expression))
                     .cloned();
                 self.symbols.push(symbol);
             }

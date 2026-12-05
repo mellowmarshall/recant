@@ -29,6 +29,31 @@ pub(crate) struct Leaf {
 }
 
 impl Composite {
+    pub(crate) fn check_constant(
+        &self,
+        value: &crate::const_expr::ConstValue,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        use crate::const_expr::ConstValue;
+        let matches = match (&self.kind, value) {
+            (CompositeKind::Record(a), ConstValue::Record(b, _)) => a == b,
+            (CompositeKind::RecordArray(a), ConstValue::RecordArray(values)) => {
+                self.dims == vec![values.len() as u32]
+                    && matches!(&values[0], ConstValue::Record(b, _) if a == b)
+            }
+            _ => false,
+        };
+        if matches && !self.has_enum {
+            Ok(())
+        } else {
+            Err(Diagnostic::new(
+                Code::TypeMismatch,
+                span,
+                "constant composite operand types differ",
+            ))
+        }
+    }
+
     pub(crate) fn is_tuple(&self) -> bool {
         matches!(&self.kind, CompositeKind::Record(name) if name.starts_with('('))
     }

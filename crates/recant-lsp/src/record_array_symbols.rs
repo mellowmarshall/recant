@@ -86,3 +86,25 @@ pub(crate) fn call_start(tokens: &[Token], mut at: usize) -> Option<usize> {
         }
     }
 }
+
+pub(crate) fn field_base(tokens: &[Token], mut at: usize) -> Option<usize> {
+    loop {
+        if tokens.get(at)?.text == "]" {
+            let mut depth = 1;
+            while depth > 0 {
+                at = at.checked_sub(1)?;
+                match tokens[at].text.as_str() {
+                    "]" => depth += 1,
+                    "[" => depth -= 1,
+                    _ => {}
+                }
+            }
+            at = at.checked_sub(1)?;
+        }
+        if at >= 2 && tokens[at - 1].text == "." {
+            at -= 2;
+        } else {
+            return Some(at);
+        }
+    }
+}

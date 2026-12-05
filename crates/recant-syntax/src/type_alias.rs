@@ -445,6 +445,9 @@ fn expand(
         crate::record_array_alias::expand_array(node, tokens, aliases)?;
     }
     for child in &mut node.kids {
+        if node.rule == ConstDeclaration && child.rule == ModernType {
+            continue;
+        }
         expand(child, tokens, aliases)?;
     }
     let scalar_secret = matches!(node.rule, LocalStatement | LetStatement | ArrayDeclaration)

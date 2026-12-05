@@ -129,7 +129,7 @@ impl Reader<'_> {
         Ok(Some(out))
     }
 
-    fn bulk_scratch(&self, leaf: &Leaf, span: Span) -> Vec<Name> {
+    pub(crate) fn bulk_scratch(&self, leaf: &Leaf, span: Span) -> Vec<Name> {
         let mut locals = self.locals.borrow_mut();
         (0..leaf.ty.words())
             .map(|_| {
@@ -151,7 +151,7 @@ fn mismatch(span: Span) -> Diagnostic {
     )
 }
 
-fn access(
+pub(crate) fn access(
     op: MemOp,
     words: &[Name],
     leaf: &Leaf,

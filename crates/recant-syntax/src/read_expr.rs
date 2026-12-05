@@ -198,6 +198,9 @@ impl Reader<'_> {
     fn atom(&self, n: &Cst, span: Span) -> Result<Option<Value>, Diagnostic> {
         let literal = |v| Value::word(wide64::lit(v, span), ExprType::Literal(v), None);
         let wide_literal = |v| Value::wide(wide64::literal(v, span), ScalarType::U64, None, true);
+        if let Some(value) = self.const_record_scalar(n)? {
+            return Ok(Some(value));
+        }
         Ok(Some(match n.rule {
             Rule::ConstCall => {
                 let expr = self.const_call(n)?;
@@ -219,7 +222,9 @@ impl Reader<'_> {
             Rule::Number | Rule::CharacterLiteral => match self.number_value(n)? {
                 ConstValue::Word(v) => literal(v),
                 ConstValue::Wide(v) => wide_literal(v),
-                ConstValue::Integer(_)
+                ConstValue::Record(..)
+                | ConstValue::RecordArray(..)
+                | ConstValue::Integer(_)
                 | ConstValue::Bytes(_)
                 | ConstValue::Scalar(..)
                 | ConstValue::Array(..) => {
@@ -244,7 +249,11 @@ impl Reader<'_> {
                     ConstValue::Word(v) => literal(*v),
                     ConstValue::Wide(v) => wide_literal(*v),
                     ConstValue::Scalar(ty, v) => crate::const_array_lut::scalar(*ty, *v, span),
-                    ConstValue::Integer(_) | ConstValue::Bytes(_) | ConstValue::Array(..) => {
+                    ConstValue::Record(..)
+                    | ConstValue::RecordArray(..)
+                    | ConstValue::Integer(_)
+                    | ConstValue::Bytes(_)
+                    | ConstValue::Array(..) => {
                         return Err(self.byte_operand_error(span));
                     }
                 }
@@ -270,7 +279,11 @@ impl Reader<'_> {
                         ConstValue::Word(v) => literal(*v),
                         ConstValue::Wide(v) => wide_literal(*v),
                         ConstValue::Scalar(ty, v) => crate::const_array_lut::scalar(*ty, *v, span),
-                        ConstValue::Integer(_) | ConstValue::Bytes(_) | ConstValue::Array(..) => {
+                        ConstValue::Record(..)
+                        | ConstValue::RecordArray(..)
+                        | ConstValue::Integer(_)
+                        | ConstValue::Bytes(_)
+                        | ConstValue::Array(..) => {
                             return Err(self.byte_operand_error(span));
                         }
                     }));

@@ -161,6 +161,9 @@ impl Analysis {
         {
             return None;
         }
+        if let Some(field) = self.const_literal_field(file, index) {
+            return Some(field);
+        }
         if let Some(symbol) = self.indexes[file]
             .iter()
             .find(|symbol| symbol.selection == token.span && symbol.class != Class::Impl)
@@ -299,7 +302,9 @@ impl Analysis {
         let tokens = &self.graph.files[file].tokens;
         let path = crate::record_array_symbols::field_path(tokens, base)?;
         let mut names = path.into_iter();
-        let mut hit = self.named(file, offset, names.next()?, None)?;
+        names.next()?;
+        let root = crate::record_array_symbols::field_base(tokens, base)?;
+        let mut hit = self.qualified(file, root, offset)?;
         for name in names {
             hit = self
                 .members(&hit)?

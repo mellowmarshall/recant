@@ -248,3 +248,5 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         }
     }
 }
+
+mod doc_constants;

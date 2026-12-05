@@ -1,6 +1,9 @@
 use crate::const_expr::{ConstExpr, ConstValue};
 use crate::const_fn::{Function, Statement, invalid};
 use crate::const_fn_scalar::scalar_type;
+use crate::const_fn_types::{
+    check_binary, check_condition, check_unary, expect_scalar, range_type, require_scalar,
+};
 use crate::grammar::Rule;
 use crate::structs::StructLayout;
 use crate::types::ScalarType;
@@ -10,7 +13,8 @@ use recant_ast::span::Span;
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum ExprType {
+pub(crate) enum ExprType {
+    Aggregate(ConstValue),
     UntypedInt,
     Scalar(ScalarType),
     Array(ScalarType, usize),
@@ -163,8 +167,37 @@ fn expr(
             "MAX_DEPTH exceeded in constant expression",
         ));
     }
+    if matches!(
+        value,
+        ConstExpr::Field(..) | ConstExpr::ByteIndex(..) | ConstExpr::ArrayLength(..)
+    ) && value.is_closed(layout)
+    {
+        let mut errors = Vec::new();
+        return crate::const_fn::evaluate(value, layout, &mut errors)
+            .map(|v| value_type(&v))
+            .ok_or_else(|| {
+                errors
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| invalid(Span::default(), "invalid constant access"))
+            });
+    }
     let next = depth + 1;
     match value {
+        ConstExpr::Record(_, _, span) => Err(invalid(
+            *span,
+            "record literal requires a constant declaration",
+        )),
+        ConstExpr::Field(value, name) => match expr(value, layout, locals, next)? {
+            ExprType::Aggregate(value) => {
+                crate::const_records::field(&value, name).map(|v| value_type(&v))
+            }
+            ExprType::Unknown => Ok(ExprType::Unknown),
+            _ => Err(invalid(
+                name.span,
+                "field selection requires a constant record",
+            )),
+        },
         ConstExpr::Lit(v) => Ok(value_type(v)),
         ConstExpr::Boolean(name, _) => {
             if locals.contains_key(&name.text)
@@ -224,6 +257,8 @@ fn expr(
             let idx_ty = expr(index, layout, locals, next)?;
             require_scalar(&idx_ty, *span)?;
             match arr_ty {
+                ExprType::Aggregate(ConstValue::RecordArray(values)) => Ok(value_type(&values[0])),
+                ExprType::Aggregate(_) => Err(invalid(*span, "index requires a constant array")),
                 ExprType::Array(elem, 1) => Ok(ExprType::Scalar(elem)),
                 ExprType::Array(elem, rank) => Ok(ExprType::Array(elem, rank - 1)),
                 ExprType::Bytes => Ok(ExprType::UntypedInt),
@@ -235,7 +270,7 @@ fn expr(
         }
         ConstExpr::ByteLength(inner, span) => match expr(inner, layout, locals, next)? {
             ExprType::Bytes | ExprType::Array(..) | ExprType::Unknown => Ok(ExprType::UntypedInt),
-            ExprType::Scalar(_) | ExprType::UntypedInt => {
+            ExprType::Aggregate(_) | ExprType::Scalar(_) | ExprType::UntypedInt => {
                 Err(invalid(*span, "len requires a constant array"))
             }
         },
@@ -251,20 +286,24 @@ fn expr(
                 let mut current = resolve_name(&path[0], layout, locals)?;
                 for _ in indices {
                     current = match current {
+                        ExprType::Aggregate(ConstValue::RecordArray(values)) => {
+                            value_type(&values[0])
+                        }
                         ExprType::Array(elem, 1) => ExprType::Scalar(elem),
                         ExprType::Array(elem, rank) => ExprType::Array(elem, rank - 1),
                         ExprType::Bytes => ExprType::UntypedInt,
                         ExprType::Unknown => ExprType::Unknown,
-                        ExprType::Scalar(_) | ExprType::UntypedInt => {
+                        ExprType::Aggregate(_) | ExprType::Scalar(_) | ExprType::UntypedInt => {
                             return Err(invalid(*span, "constant index out of bounds"));
                         }
                     };
                 }
                 return match current {
-                    ExprType::Array(..) | ExprType::Bytes | ExprType::Unknown => {
-                        Ok(ExprType::UntypedInt)
-                    }
-                    ExprType::Scalar(_) | ExprType::UntypedInt => {
+                    ExprType::Aggregate(ConstValue::RecordArray(_))
+                    | ExprType::Array(..)
+                    | ExprType::Bytes
+                    | ExprType::Unknown => Ok(ExprType::UntypedInt),
+                    ExprType::Aggregate(_) | ExprType::Scalar(_) | ExprType::UntypedInt => {
                         Err(invalid(*span, "len requires a constant array"))
                     }
                 };
@@ -298,6 +337,7 @@ fn expr(
 
 fn value_type(value: &ConstValue) -> ExprType {
     match value {
+        ConstValue::Record(..) | ConstValue::RecordArray(..) => ExprType::Aggregate(value.clone()),
         ConstValue::Integer(_) | ConstValue::Word(_) | ConstValue::Wide(_) => ExprType::UntypedInt,
         ConstValue::Scalar(ty, _) => ExprType::Scalar(*ty),
         ConstValue::Bytes(_) => ExprType::Bytes,
@@ -323,171 +363,4 @@ fn resolve_name(
         name.span,
         format!("`{}` is not a constant or local in const fn", name.text),
     ))
-}
-
-fn require_scalar(ty: &ExprType, span: Span) -> Result<(), Diagnostic> {
-    match ty {
-        ExprType::Unknown | ExprType::UntypedInt | ExprType::Scalar(_) => Ok(()),
-        ExprType::Array(..) | ExprType::Bytes => Err(invalid(span, "expected a constant scalar")),
-    }
-}
-
-fn expect_scalar(target: ScalarType, actual: &ExprType, span: Span) -> Result<(), Diagnostic> {
-    match actual {
-        ExprType::Unknown | ExprType::UntypedInt => Ok(()),
-        ExprType::Scalar(source) if *source == target || *source == ScalarType::Word => Ok(()),
-        ExprType::Scalar(_) => Err(invalid(span, "const fn scalar type mismatch")),
-        ExprType::Array(..) | ExprType::Bytes => Err(invalid(span, "expected a constant scalar")),
-    }
-}
-
-fn check_condition(ty: &ExprType, span: Span) -> Result<(), Diagnostic> {
-    match ty {
-        ExprType::Unknown
-        | ExprType::UntypedInt
-        | ExprType::Scalar(ScalarType::Bool | ScalarType::Word) => Ok(()),
-        _ => Err(invalid(span, "condition requires bool or word")),
-    }
-}
-
-fn range_type(lo: &ExprType, hi: &ExprType, span: Span) -> Result<ExprType, Diagnostic> {
-    require_scalar(lo, span)?;
-    require_scalar(hi, span)?;
-    match (lo, hi) {
-        (ExprType::Unknown, _) | (_, ExprType::Unknown) => Ok(ExprType::Unknown),
-        (ExprType::Scalar(a), ExprType::Scalar(b)) => {
-            if a != b && *a != ScalarType::Word && *b != ScalarType::Word {
-                Err(invalid(span, "const fn scalar type mismatch"))
-            } else {
-                Ok(ExprType::Scalar(*a))
-            }
-        }
-        (ExprType::Scalar(a), ExprType::UntypedInt) => Ok(ExprType::Scalar(*a)),
-        (ExprType::UntypedInt, ExprType::Scalar(b)) => Ok(ExprType::Scalar(*b)),
-        _ => Ok(ExprType::UntypedInt),
-    }
-}
-
-fn check_unary(op: Rule, ty: &ExprType, span: Span) -> Result<ExprType, Diagnostic> {
-    require_scalar(ty, span)?;
-    if *ty == ExprType::Unknown {
-        return Ok(if op == Rule::Not {
-            ExprType::Scalar(ScalarType::Bool)
-        } else {
-            ExprType::Unknown
-        });
-    }
-    let scalar = match ty {
-        ExprType::Scalar(t) => Some(*t),
-        _ => None,
-    };
-    if op == Rule::Not {
-        if scalar.is_some_and(|t| t != ScalarType::Bool && t != ScalarType::Word) {
-            return Err(invalid(span, "logical negation requires bool or word"));
-        }
-        return Ok(ExprType::Scalar(ScalarType::Bool));
-    }
-    if scalar == Some(ScalarType::Bool) {
-        return Err(invalid(span, "arithmetic on bool"));
-    }
-    if op == Rule::Minus && scalar.is_some_and(ScalarType::is_unsigned) {
-        return Err(invalid(span, "negation requires a signed scalar or word"));
-    }
-    if op == Rule::Complement && scalar.is_some_and(|t| !t.is_wide() && !t.allows_complement()) {
-        return Err(invalid(
-            span,
-            "complement is not valid for this scalar type",
-        ));
-    }
-    Ok(ty.clone())
-}
-
-fn check_binary(op: Rule, a: &ExprType, b: &ExprType, span: Span) -> Result<ExprType, Diagnostic> {
-    use crate::types::ScalarType;
-    use Rule::*;
-    require_scalar(a, span)?;
-    require_scalar(b, span)?;
-    let predicate = matches!(
-        op,
-        Equal
-            | NotEqual
-            | Less
-            | LessEqual
-            | Greater
-            | GreaterEqual
-            | SignedLess
-            | SignedLessEqual
-            | SignedGreater
-            | SignedGreaterEqual
-            | LogicalAnd
-            | LogicalOr
-    );
-    if *a == ExprType::Unknown || *b == ExprType::Unknown {
-        return Ok(if predicate {
-            ExprType::Scalar(ScalarType::Bool)
-        } else {
-            ExprType::Unknown
-        });
-    }
-    let ta = match a {
-        ExprType::Scalar(t) => Some(*t),
-        _ => None,
-    };
-    let tb = match b {
-        ExprType::Scalar(t) => Some(*t),
-        _ => None,
-    };
-    let shift = matches!(op, ShiftLeft | ShiftRight | ArithmeticShiftRight);
-    if shift && tb == Some(ScalarType::Bool) {
-        return Err(invalid(span, "shift count must be an integer"));
-    }
-    let ty = if shift { ta } else { ta.or(tb) };
-    if let (Some(a), Some(b)) = (ta, tb)
-        && a != b
-        && a != ScalarType::Word
-        && b != ScalarType::Word
-        && !shift
-    {
-        return Err(invalid(span, "constant operand type mismatch"));
-    }
-    if ty == Some(ScalarType::Bool)
-        && !matches!(
-            op,
-            Equal | NotEqual | LogicalAnd | LogicalOr | And | Or | Xor
-        )
-    {
-        return Err(invalid(span, "invalid operation on bool"));
-    }
-    let signed = matches!(
-        op,
-        SignedDivide
-            | SignedRemainder
-            | SignedLess
-            | SignedLessEqual
-            | SignedGreater
-            | SignedGreaterEqual
-            | ArithmeticShiftRight
-    );
-    if signed && ty.is_some_and(|t| t.is_unsigned() || t == ScalarType::Bool) {
-        return Err(invalid(span, "signed operator requires a signed scalar"));
-    }
-    if matches!(
-        op,
-        Divide | Remainder | Less | LessEqual | Greater | GreaterEqual | ShiftRight
-    ) && ty.is_some_and(ScalarType::is_signed)
-    {
-        return Err(invalid(span, "use the signed operator for a signed scalar"));
-    }
-    if matches!(op, LogicalAnd | LogicalOr)
-        && ty.is_some_and(|t| t != ScalarType::Bool && t != ScalarType::Word)
-    {
-        return Err(invalid(span, "logical operators require bool or word"));
-    }
-    if predicate {
-        return Ok(ExprType::Scalar(ScalarType::Bool));
-    }
-    Ok(match ty {
-        Some(t) => ExprType::Scalar(t),
-        None => ExprType::UntypedInt,
-    })
 }

@@ -216,7 +216,7 @@ fn visit(
             let reference = match parent {
                 StructDeclaration | EnumDeclaration | ModernNamedType | ImplBlock
                 | AssociatedTarget | CallStatement | UncallStatement | VariantTag => id_index == 0,
-                ConstWord | ConstAtom => !scope.contains(&name.text),
+                ConstWord | ConstAtom | ScalarPatternAtom => !scope.contains(&name.text),
                 Place | ByteLength => id_index == 0 && !scope.contains(&name.text),
                 _ => false,
             };

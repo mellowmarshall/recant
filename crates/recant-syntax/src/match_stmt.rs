@@ -22,6 +22,13 @@ impl Reader<'_> {
         let ty = match subject.kind {
             VarKind::GlobalStruct(ty) | VarKind::StructParam(ty) => ty,
             VarKind::Invalid => return Ok(vec![skip(span)]),
+            VarKind::Global(_)
+            | VarKind::GlobalField(_)
+            | VarKind::Param(_)
+            | VarKind::ParamField(_)
+            | VarKind::Local { .. } => {
+                return self.scalar_match(n, self.read_value(place, None)?);
+            }
             _ => return Err(pattern(self.span(place), "match requires an enum variable")),
         };
         let mut path_with_tag = path.clone();
@@ -90,8 +97,12 @@ impl Reader<'_> {
             for alternative in &alternatives {
                 let Some(discriminant) = kids(alternative, Rule::VariantTag).first().copied()
                 else {
-                    let [wildcard] = kids(alternative, Rule::Identifier)[..] else {
-                        return Err(self.odd(alternative));
+                    let atom = kids(alternative, Rule::ScalarPatternAtom)
+                        .first()
+                        .copied()
+                        .unwrap_or(alternative);
+                    let [wildcard] = kids(atom, Rule::Identifier)[..] else {
+                        return Err(pattern(pat_span, "scalar patterns cannot match an enum"));
                     };
                     if self.name(wildcard)?.text != "_" || if_let || alternatives.len() > 1 {
                         return Err(pattern(
@@ -103,6 +114,13 @@ impl Reader<'_> {
                     continue;
                 };
                 let (arm_ty, variant) = self.variant_tag(discriminant)?;
+                if self.locals.borrow().structs.consts.contains_key(&format!(
+                    "{}::{}",
+                    arm_ty.text.trim_start_matches("enum "),
+                    variant.text
+                )) {
+                    return Err(pattern(pat_span, "scalar constants cannot match an enum"));
+                }
                 let tag = variants
                     .iter()
                     .position(|v| v.name == variant.text)

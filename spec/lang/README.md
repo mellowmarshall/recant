@@ -469,6 +469,7 @@ The edition 2027 showcases are listed first; the later table is relative to `exa
 | [ed2027/qualified_aliases.rc](ed2027/qualified_aliases.rc) | Aliases and qualified imports with private module namespaces. |
 | [ed2027/secret_aliases.rc](ed2027/secret_aliases.rc) | Secrecy through aliases, arrays and enum payloads. |
 | [ed2027/pattern_matching.rc](ed2027/pattern_matching.rc) | Reversible if let, OR-patterns, partial payloads and indexed enum subjects. |
+| [ed2027/scalar_match.rc](ed2027/scalar_match.rc) | Scalar constants, OR-patterns, ranges, exhaustive domains and indexed scalar matches. |
 | [ed2027/record_arrays.rc](ed2027/record_arrays.rc) | SoA structs/enums, nested records, wide leaves and whole-element exchanges. |
 | [ed2027/const_generics.rc](ed2027/const_generics.rc) | Explicit and inferred const parameters across modules. |
 | [ed2027/const_exprs.rc](ed2027/const_exprs.rc) | Expressions in lengths, ranges, const arguments and budgets. |
@@ -536,3 +537,7 @@ Three files of `examples/memory` are written to stop with `SParked`, and the par
 ## Open design points
 
 Fixed-point type annotations, dynamic slices and source-level law/proof declarations remain deferred (#8, #33). Edition 2027 blocks, symmetric calls, scalar types, enums, borrows, aliases, SoA record arrays, const generics, const expressions and inherent methods are shipped features, documented above. This section is not a list of restrictions on those features.
+
+Edition "2027" scalar match patterns accept integer and character literals, negative signed literals, scalar limits, named constants and associated constants. Use | for alternatives, lo..hi for an exclusive upper bound, and lo..=hi for an inclusive upper bound. Endpoints must fit the scrutinee type; typed constants must have that exact type. Empty ranges, overlapping alternatives and arms after _ are errors. A match needs _ unless its intervals cover the whole type domain. An exhaustive match without _ traps with SAssert on an invalid runtime word, in either direction.
+
+Scalar subjects can be places or indexed array elements, including struct fields and multiple dimensions. Each array axis has a bounds check. Arms must preserve the subject and its array and indices (L2); secret subjects and secret indices are refused (L8). Each arm lowers to a symmetric reversible condition with no erasure. Scalar patterns require edition "2027"; enum patterns and if let retain their existing rules. See [scalar_match.rc](ed2027/scalar_match.rc).

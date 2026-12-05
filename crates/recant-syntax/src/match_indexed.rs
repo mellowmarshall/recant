@@ -61,6 +61,29 @@ impl Reader<'_> {
 
     pub(crate) fn indexed_match(&self, n: &Cst, el: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
         let span = self.span(n);
+        if !kids(el, Rule::Identifier).is_empty() {
+            return Err(crate::match_stmt::pattern(
+                span,
+                "match requires a whole array element",
+            ));
+        }
+        let place = kids(el, Rule::Place)[0];
+        let base = self.locals.borrow_mut().arg_place(self.place(place)?);
+        if matches!(
+            base.kind,
+            VarKind::GlobalArray(..) | VarKind::ArrayParam(..)
+        ) {
+            for index in kids(el, Rule::Expression) {
+                let (_, _, taint) = self.expr_typed(index)?;
+                self.locals
+                    .borrow_mut()
+                    .secret_address(&taint, "a scalar match index");
+            }
+            let (value, setup) = self.capture_reads(|| self.record_array_value(el))?;
+            let body = self.scalar_match(n, value)?;
+            let slots = crate::record_array_ops::read_slots(&setup);
+            return Ok(guarded(setup, body, slots, Guard::ArrayRead, span));
+        }
         let (subject, swaps, slots) = self.indexed_argument(el, el, true)?;
         let VarKind::StructParam(ty) = &subject.kind else {
             return Err(self.odd(el));

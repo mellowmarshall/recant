@@ -448,6 +448,10 @@ pub enum Rule {
     ModernMatchPattern,
     /// `modern pattern alternative`
     ModernPatternAlternative,
+    /// `scalar pattern range`
+    ScalarPatternRange,
+    /// `scalar pattern atom`
+    ScalarPatternAtom,
     /// `modern record pattern`
     ModernRecordPattern,
     /// `modern loop`
@@ -520,7 +524,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 254] = [
+    pub const ALL: [Rule; 256] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -741,6 +745,8 @@ impl Rule {
         Rule::ModernMatchArm,
         Rule::ModernMatchPattern,
         Rule::ModernPatternAlternative,
+        Rule::ScalarPatternRange,
+        Rule::ScalarPatternAtom,
         Rule::ModernRecordPattern,
         Rule::ModernLoop,
         Rule::ModernWith,
@@ -1000,6 +1006,8 @@ impl Rule {
             Rule::ModernMatchArm => "modern match arm",
             Rule::ModernMatchPattern => "modern match pattern",
             Rule::ModernPatternAlternative => "modern pattern alternative",
+            Rule::ScalarPatternRange => "scalar pattern range",
+            Rule::ScalarPatternAtom => "scalar pattern atom",
             Rule::ModernRecordPattern => "modern record pattern",
             Rule::ModernLoop => "modern loop",
             Rule::ModernWith => "modern with",
@@ -1260,6 +1268,8 @@ impl Rule {
             Rule::ModernMatchArm => &BODY_MODERN_MATCH_ARM,
             Rule::ModernMatchPattern => &BODY_MODERN_MATCH_PATTERN,
             Rule::ModernPatternAlternative => &BODY_MODERN_PATTERN_ALTERNATIVE,
+            Rule::ScalarPatternRange => &BODY_SCALAR_PATTERN_RANGE,
+            Rule::ScalarPatternAtom => &BODY_SCALAR_PATTERN_ATOM,
             Rule::ModernRecordPattern => &BODY_MODERN_RECORD_PATTERN,
             Rule::ModernLoop => &BODY_MODERN_LOOP,
             Rule::ModernWith => &BODY_MODERN_WITH,
@@ -1593,7 +1603,9 @@ static BODY_MODERN_CONDITIONAL: Node = Node::Seq(&[Node::Term("if"), Node::Ref(R
 static BODY_MODERN_MATCH: Node = Node::Seq(&[Node::Term("match"), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ModernMatchArm), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ModernMatchArm)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
 static BODY_MODERN_MATCH_ARM: Node = Node::Seq(&[Node::Ref(Rule::ModernMatchPattern), Node::Ref(Rule::Arrow), Node::Ref(Rule::ModernBlock)]);
 static BODY_MODERN_MATCH_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::ModernPatternAlternative), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Or), Node::Ref(Rule::ModernPatternAlternative)]))]);
-static BODY_MODERN_PATTERN_ALTERNATIVE: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::VariantTag), Node::Opt(&Node::Alt(&[Node::Ref(Rule::TuplePattern), Node::Ref(Rule::ModernRecordPattern)]))]), Node::Ref(Rule::Identifier)]);
+static BODY_MODERN_PATTERN_ALTERNATIVE: Node = Node::Alt(&[Node::Ref(Rule::ScalarPatternRange), Node::Seq(&[Node::Ref(Rule::VariantTag), Node::Opt(&Node::Alt(&[Node::Ref(Rule::TuplePattern), Node::Ref(Rule::ModernRecordPattern)]))]), Node::Ref(Rule::ScalarPatternAtom)]);
+static BODY_SCALAR_PATTERN_RANGE: Node = Node::Seq(&[Node::Ref(Rule::ScalarPatternAtom), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::ScalarPatternAtom)]);
+static BODY_SCALAR_PATTERN_ATOM: Node = Node::Alt(&[Node::Ref(Rule::ScalarLimit), Node::Ref(Rule::VariantTag), Node::Seq(&[Node::Ref(Rule::Minus), Node::Ref(Rule::Number)]), Node::Ref(Rule::Number), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::Identifier)]);
 static BODY_MODERN_RECORD_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::LeftBrace), Node::Alt(&[Node::Ref(Rule::ExclusiveRange), Node::Seq(&[Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Identifier)])), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ExclusiveRange)]))])]), Node::Ref(Rule::RightBrace)]);
 static BODY_MODERN_LOOP: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Rep(&Node::Ref(Rule::LoopClause)), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Seq(&[Node::Term("loop"), Node::Ref(Rule::ModernBlock)])), Node::Term("until"), Node::Ref(Rule::Expression)]);
 static BODY_MODERN_WITH: Node = Node::Seq(&[Node::Term("with"), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Term("do")), Node::Ref(Rule::ModernBlock)]);

@@ -1,0 +1,50 @@
+==================
+Scalar match alternatives and ranges
+==================
+edition "2027"
+x: i64
+fn main() { match x { -10..=-1 => {}, OP_ADD | Type::LIMIT => {}, 'a'..'z' => {}, _ => {} } }
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (modern_match
+        (place
+          (identifier))
+        (match_arm
+          (match_pattern
+            (scalar_pattern_range
+              (scalar_pattern_atom
+                (number))
+              (scalar_pattern_atom
+                (number))))
+          (block))
+        (match_arm
+          (match_pattern
+            (identifier)
+            (variant_tag
+              (identifier)
+              (identifier)))
+          (block))
+        (match_arm
+          (match_pattern
+            (scalar_pattern_range
+              (scalar_pattern_atom
+                (character_literal))
+              (scalar_pattern_atom
+                (character_literal))))
+          (block))
+        (match_arm
+          (match_pattern
+            (identifier))
+          (block))))))

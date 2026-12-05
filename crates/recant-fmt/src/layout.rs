@@ -83,7 +83,7 @@ impl<'a> Layout<'a> {
                 }
                 self.children(node, depth);
             }
-            Rule::ConstUnary if node.kids.len() == 2 => {
+            Rule::ConstUnary | Rule::ScalarPatternAtom if node.kids.len() == 2 => {
                 self.at[node.start].prefix = true;
                 self.children(node, depth);
             }

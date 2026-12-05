@@ -275,3 +275,6 @@
 (const_cast_expression "as" @keyword)
 (const_cast_expression type: (identifier) @type)
 (const_cast_expression type: (qualified_name) @type)
+
+(scalar_pattern_atom (identifier) @constant)
+(scalar_pattern_range [".." "..="] @operator)

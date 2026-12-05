@@ -22,7 +22,7 @@ pub(crate) fn scalar(ty: ScalarType, value: u64, span: Span) -> Value {
 }
 
 impl Reader<'_> {
-    fn const_array(&self, node: &Cst) -> Option<(ScalarType, Arc<[u64]>)> {
+    fn const_array(&self, node: &Cst) -> Option<(ScalarType, Arc<[u64]>, Vec<u32>)> {
         if node.rule == Rule::VariantTag {
             let (owner, member) = self.variant_tag(node).ok()?;
             let key = format!(
@@ -31,7 +31,9 @@ impl Reader<'_> {
                 member.text
             );
             return match self.locals.borrow().structs.consts.get(&key)? {
-                ConstValue::Array(ty, values) => Some((*ty, Arc::clone(values))),
+                ConstValue::Array(ty, values, dims) => {
+                    Some((*ty, Arc::clone(values), dims.clone()))
+                }
                 _ => None,
             };
         }
@@ -41,7 +43,9 @@ impl Reader<'_> {
                 return None;
             };
             return match self.locals.borrow().structs.consts.get(&name.text)? {
-                ConstValue::Array(ty, values) => Some((*ty, Arc::clone(values))),
+                ConstValue::Array(ty, values, dims) => {
+                    Some((*ty, Arc::clone(values), dims.clone()))
+                }
                 _ => None,
             };
         }
@@ -61,7 +65,7 @@ impl Reader<'_> {
         let [place] = kids(el, Rule::Place)[..] else {
             return Ok(None);
         };
-        let Some((ty, values)) = self.const_array(place) else {
+        let Some((ty, values, dims)) = self.const_array(place) else {
             return Ok(None);
         };
         let span = self.span(el);
@@ -75,20 +79,14 @@ impl Reader<'_> {
                 ),
             ));
         }
-        let [index] = kids(el, Rule::Expression)[..] else {
-            return Err(self.odd(el));
-        };
         let constant = self
-            .const_expr(index)?
-            .eval(&self.locals.borrow().structs, &mut Vec::new())
-            .and_then(|v| v.word());
-        let (index, index_ty, taint) = self.expr_typed(index)?;
-        {
-            let mut locals = self.locals.borrow_mut();
-            crate::typecheck_stmt::check_array_index(index_ty, index.span, &mut locals.errors);
-            locals.secret_control(&taint, "a constant table lookup");
+            .named_byte_index(el, false)?
+            .and_then(|e| e.eval(&self.locals.borrow().structs, &mut Vec::new()));
+        let index = self.axis_index(el, &dims)?;
+        if let Some(ConstValue::Scalar(_, value)) = constant {
+            return Ok(Some(scalar(ty, value, span)));
         }
-        if let Some(i) = constant.or_else(|| crate::const_array_loops::constant(&index)) {
+        if let Some(i) = crate::const_array_loops::constant(&index) {
             let Some(value) = values.get(i as usize) else {
                 return Err(Diagnostic::new(
                     Code::ArraySize,
@@ -170,7 +168,7 @@ impl Reader<'_> {
         op: UpdateOp,
         span: Span,
     ) -> Result<Option<Vec<RawStmt>>, Diagnostic> {
-        let Some((ty, values)) = self.const_array(rhs) else {
+        let Some((ty, values, dims)) = self.const_array(rhs) else {
             return Ok(None);
         };
         if !matches!(op, UpdateOp::Add | UpdateOp::Sub | UpdateOp::Xor) {
@@ -192,7 +190,7 @@ impl Reader<'_> {
                 ));
             }
         };
-        if len as usize != values.len() {
+        if len as usize != values.len() || dims != array.dims {
             return Err(Diagnostic::new(
                 Code::ArraySize,
                 span,

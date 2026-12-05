@@ -337,6 +337,7 @@ module.exports = grammar({
       '[',
       field('index', $._expression),
       ']',
+      repeat(seq('[', field('index', $._expression), ']')),
       repeat(seq('.', field('field', $.identifier))),
     ),
 

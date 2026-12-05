@@ -17,6 +17,8 @@ pub enum Kind {
     Word(&'static str),
     #[doc = "A fixed array's length and source element type."]
     Array(u32, &'static str),
+    #[doc = "A row-major scalar array with outermost axis first."]
+    MultiArray(Vec<u32>, &'static str),
     #[doc = "A named record."]
     Record(String),
     #[doc = "A fixed array of host records mapped to core field slices."]
@@ -65,6 +67,8 @@ pub struct Layout {
     pub wide_scalars: Vec<WideScalar>,
     #[doc = "Two-word arrays by core key and signedness."]
     pub wide_arrays: Vec<(String, bool)>,
+    #[doc = "Dimensions of each lowered scalar array."]
+    pub array_dims: HashMap<String, Vec<u32>>,
     #[doc = "Exact lowered core array key, host dotted path, and element count."]
     pub array_leaves: Vec<(String, String, u32)>,
     #[doc = "Array core names and memory regions, in address order."]
@@ -168,6 +172,7 @@ fn read_with(
         wide_scalars: Vec::new(),
         wide_arrays: Vec::new(),
         array_leaves: Vec::new(),
+        array_dims: layout.array_dims.clone(),
         arrays: Vec::new(),
     };
     for d in decls {
@@ -228,7 +233,10 @@ fn read_with(
                 let len = arrays.arrays[&name.text].len;
                 out.array_leaves
                     .push((name.text.clone(), name.text.clone(), len));
-                (name, Kind::Array(len, elem_ty.name()))
+                (
+                    name.clone(),
+                    array_kind(&layout.array_dims[&name.text], elem_ty.name()),
+                )
             }
             TopDecl::Scalar { name, ty, .. } => {
                 if ty.is_wide() {
@@ -383,11 +391,19 @@ fn host_record(name: &str, def: &structs::StructDef) -> Record {
                 name: f.name.clone(),
                 kind: match &f.kind {
                     FieldKind::Scalar(t) => Kind::Word(t.name()),
-                    FieldKind::Array { len, elem_ty } => Kind::Array(*len, elem_ty.name()),
+                    FieldKind::Array { dims, elem_ty, .. } => array_kind(dims, elem_ty.name()),
                     FieldKind::Struct { type_name } => crate::record_array_host::kind(type_name),
                     FieldKind::Invalid => unreachable!("declarations passed resolution"),
                 },
             })
             .collect(),
+    }
+}
+
+fn array_kind(dims: &[u32], ty: &'static str) -> Kind {
+    if dims.len() == 1 {
+        Kind::Array(dims[0], ty)
+    } else {
+        Kind::MultiArray(dims.to_vec(), ty)
     }
 }

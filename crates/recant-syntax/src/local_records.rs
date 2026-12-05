@@ -80,19 +80,23 @@ pub(crate) fn expand_type(
         ));
     }
     if let AliasKind::Array(element, length) = alias.kind {
-        let AliasKind::Scalar(rule) = *element else {
+        let mut leaf = element.as_ref();
+        while let AliasKind::Array(inner, _) = leaf {
+            leaf = inner;
+        }
+        if !matches!(leaf, AliasKind::Scalar(_)) {
             return Err(Diagnostic::new(
                 Code::StructKind,
                 span,
                 "local arrays of records are not supported; use a record with scalar array fields",
             ));
-        };
+        }
         node.kids[at] = Cst {
             rule: ModernArrayType,
             start: node.start,
             end: node.end,
             kids: vec![
-                crate::type_alias::scalar(tokens, rule, span),
+                crate::record_array_alias::array_type(tokens, &element, span),
                 length.insert(tokens, span),
             ],
         };

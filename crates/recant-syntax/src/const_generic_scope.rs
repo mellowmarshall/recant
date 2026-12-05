@@ -25,16 +25,10 @@ impl Expansion {
                 );
             }
             ArrayDeclaration => {
-                let element = kids(node, ModernScalarType)
-                    .first()
-                    .and_then(|n| kids(n, ModernNamedType).first().copied())
-                    .and_then(|n| kids(n, Identifier).first().copied());
-                let ty = element
-                    .map(|n| self.name(unit, n))
-                    .transpose()?
-                    .unwrap_or_else(|| "u32".to_owned());
-                let len = self.word(unit, kids(node, ConstWord)[0])?;
-                scope.insert(self.name(unit, ids[0])?, format!("[{ty};{len}]"));
+                scope.insert(
+                    self.name(unit, ids[0])?,
+                    self.array_scope_type(unit, node, 0, &self.units[unit].layout)?,
+                );
             }
             LocalStatement | LetStatement => {
                 if let Some(array) = kids(node, ModernArrayType).first() {
@@ -44,15 +38,21 @@ impl Expansion {
                             && let Ok(len) = len.parse()
                         {
                             layout.array_lengths.insert(name.clone(), len);
+                            let mut rest = ty.as_str();
+                            let mut dims = Vec::new();
+                            while let Some((element, length)) = crate::record_arrays::parts(rest) {
+                                if let Ok(len) = length.parse() {
+                                    dims.push(len);
+                                }
+                                rest = element;
+                            }
+                            layout.array_dims.insert(name.clone(), dims);
                         }
                     }
-                    let len = crate::const_generics_infer::word(
-                        kids(array, ConstWord)[0],
-                        &self.units[unit].tokens,
-                        &layout,
-                    )
-                    .map_err(|d| (unit, d))?;
-                    scope.insert(self.name(unit, ids[0])?, format!("[u32;{len}]"));
+                    scope.insert(
+                        self.name(unit, ids[0])?,
+                        self.array_scope_type(unit, array, 0, &layout)?,
+                    );
                 }
                 if let Some(ty) = kids(node, ModernScalarType)
                     .first()
@@ -95,18 +95,7 @@ impl Expansion {
                 }
                 let ty = kids(d, ModernType)[0];
                 if let Some(array) = kids(ty, ModernArrayType).first() {
-                    let elem = kids(array, ModernScalarType)
-                        .first()
-                        .and_then(|t| kids(t, ModernNamedType).first().copied())
-                        .and_then(|t| kids(t, Identifier).first().copied());
-                    let elem = elem
-                        .map(|id| self.name(i, id))
-                        .transpose()?
-                        .unwrap_or_else(|| "u32".into());
-                    return Ok(format!(
-                        "[{elem};{}]",
-                        self.word(i, kids(array, ConstWord)[0])?
-                    ));
+                    return self.array_scope_type(i, array, depth + 1, &self.units[i].layout);
                 }
                 if let Some(named) = kids(ty, ModernNamedType).first() {
                     return self.alias_type(
@@ -118,6 +107,38 @@ impl Expansion {
             }
         }
         Ok(name.to_owned())
+    }
+
+    fn array_scope_type(
+        &self,
+        unit: usize,
+        node: &Cst,
+        depth: usize,
+        layout: &crate::structs::StructLayout,
+    ) -> Result<String, Failure> {
+        if depth >= 64 {
+            return Err(self.error(unit, node, Code::TooDeep, "array type nesting is too deep"));
+        }
+        let element = if let Some(inner) = kids(node, ModernArrayType).first() {
+            self.array_scope_type(unit, inner, depth + 1, layout)?
+        } else if let Some(id) = kids(node, ModernScalarType)
+            .first()
+            .and_then(|n| kids(n, ModernNamedType).first().copied())
+            .and_then(|n| kids(n, Identifier).first().copied())
+        {
+            self.alias_type(unit, &self.name(unit, id)?, depth + 1)?
+        } else {
+            "u32".into()
+        };
+        Ok(format!(
+            "[{element};{}]",
+            crate::const_generics_infer::word(
+                kids(node, ConstWord)[0],
+                &self.units[unit].tokens,
+                layout
+            )
+            .map_err(|d| (unit, d))?
+        ))
     }
 
     pub fn resolve_associated(&self, unit: usize, name: &str) -> Result<String, Failure> {

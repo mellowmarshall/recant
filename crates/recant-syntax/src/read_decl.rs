@@ -67,14 +67,9 @@ impl Reader<'_> {
     }
 
     fn array_decl(&self, n: &Cst) -> Result<(Name, ScalarType, ConstWord), Diagnostic> {
-        let elem_ty = self.scalar_type(n)?.unwrap_or_default();
-        match (
-            &kids(n, Rule::Identifier)[..],
-            &kids(n, Rule::ConstWord)[..],
-        ) {
-            ([name], [size]) => Ok((self.name(name)?, elem_ty, self.const_word(size)?)),
-            _ => Err(self.odd(n)),
-        }
+        let name = self.name(kids(n, Rule::Identifier)[0])?;
+        let (elem_ty, size) = self.array_type(n)?;
+        Ok((name, elem_ty, size))
     }
 
     fn struct_decl(&self, n: &Cst) -> Result<(Name, Name), Diagnostic> {
@@ -158,6 +153,12 @@ impl Reader<'_> {
                 Ok(Param {
                     name,
                     kind: ParamKind::Array {
+                        dims: crate::multi_dim::dimensions(
+                            &size,
+                            &self.locals.borrow().structs,
+                            &mut Vec::new(),
+                        )
+                        .unwrap_or_default(),
                         len: resolved.unwrap_or(0),
                         elem_ty,
                         valid_size: resolved.is_some(),

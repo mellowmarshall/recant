@@ -19,9 +19,10 @@ module.exports = {
   ),
 
   modern_const_declaration: $ => seq('const', field('name', $.identifier), optional(seq(':', $.modern_type)), '=', field('value', choice($.const_array_literal, $._expression))),
-  const_array_literal: $ => seq('[', choice(seq($._expression, ';', $._expression), optionalList($._expression)), ']'),
+  const_array_literal: $ => seq('[', choice(seq(choice($.const_array_literal, $._expression), ';', $._expression), optionalList(choice($.const_array_literal, $._expression))), ']'),
 
   type_alias: $ => seq('type', field('name', $.identifier), '=', field('type', $.modern_type)),
+  _modern_array_type: $ => seq('[', choice($._modern_array_type, $.modern_scalar_type), ';', field('length', $.const_word), ']'),
   modern_scalar_type: $ => choice($.scalar_type, $._modern_named_type),
   _modern_named_type: $ => seq(optional(choice('struct', 'enum')), $._qualified_identifier, optional($.type_const_arguments)),
   modern_tuple_variant: $ => seq('(', list($.modern_scalar_type), ')'),
@@ -42,7 +43,7 @@ module.exports = {
     choice(
       $.scalar_type,
       $._modern_named_type,
-      seq('[', $.modern_scalar_type, ';', field('length', $.const_word), ']'),
+      $._modern_array_type,
     ),
   ),
 

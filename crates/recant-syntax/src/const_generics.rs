@@ -15,7 +15,7 @@ struct Unit {
     tree: Cst,
     tokens: Vec<Token>,
     layout: StructLayout,
-    arrays: HashMap<String, u32>,
+    arrays: HashMap<String, Vec<u32>>,
     visible: HashSet<usize>,
 }
 
@@ -41,13 +41,22 @@ impl Unit {
         let mut lengths: HashMap<_, _> = arrays
             .arrays
             .iter()
-            .map(|(n, a)| (n.clone(), a.len))
+            .map(|(n, a)| {
+                (
+                    n.clone(),
+                    layout
+                        .array_dims
+                        .get(n)
+                        .cloned()
+                        .unwrap_or_else(|| vec![a.len]),
+                )
+            })
             .collect();
         for (name, instance) in &layout.instances {
             if let Some((_, size)) = crate::record_arrays::parts(&instance.type_name)
                 && let Ok(len) = size.parse::<u32>()
             {
-                lengths.insert(name.clone(), len);
+                lengths.insert(name.clone(), vec![len]);
             }
             crate::const_generics_infer::record_arrays(
                 &instance.type_name,
@@ -55,8 +64,15 @@ impl Unit {
                 &layout,
                 &mut lengths,
             );
-            for (field, (_, len, _)) in &instance.arrays {
-                lengths.insert(format!("{name}.{field}"), *len);
+            for (field, (key, len, _)) in &instance.arrays {
+                lengths.insert(
+                    format!("{name}.{field}"),
+                    layout
+                        .array_dims
+                        .get(key)
+                        .cloned()
+                        .unwrap_or_else(|| vec![*len]),
+                );
             }
         }
         Ok(Self {
@@ -231,7 +247,7 @@ impl Expansion {
         &mut self,
         unit: usize,
         node: &mut Cst,
-        arrays: &HashMap<String, u32>,
+        arrays: &HashMap<String, Vec<u32>>,
     ) -> Result<(), (usize, Diagnostic)> {
         if matches!(node.rule, CallStatement | UncallStatement) {
             let m = &self.units[unit];

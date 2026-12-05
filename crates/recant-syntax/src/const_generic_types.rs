@@ -462,6 +462,9 @@ impl Expansion {
                 && let Ok(word) = reader.const_word(size)
                 && let Some(len) = crate::structs::resolve_const(&word, &u.layout, &mut Vec::new())
             {
+                if let Ok(dims) = crate::const_generics_infer::axis_words(d, &u.tokens, &u.layout) {
+                    u.layout.array_dims.insert(name.text.clone(), dims);
+                }
                 u.layout.array_lengths.insert(name.text, len);
             }
             if d.rule != ConstDeclaration {

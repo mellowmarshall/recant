@@ -101,11 +101,22 @@ pub(crate) fn check_arg_kind(
             ParamKind::Array {
                 len: want,
                 elem_ty: want_ty,
+                dims,
                 ..
             },
             VarKind::GlobalArray(got, got_ty) | VarKind::ArrayParam(got, got_ty),
         ) => {
             if *want == 0 || *got == 0 {
+                false
+            } else if (dims.len() > 1 || arg.dims.len() > 1) && dims != &arg.dims {
+                errors.push(Diagnostic::new(
+                    Code::ArraySize,
+                    arg.name.span,
+                    format!(
+                        "argument {} has shape {:?}, expected {:?} for parameter {} of {callee}",
+                        arg.source, arg.dims, dims, param.name.text
+                    ),
+                ));
                 false
             } else if want != got {
                 errors.push(Diagnostic::new(

@@ -12,16 +12,7 @@ use recant_ast::span::Span;
 impl Reader<'_> {
     pub(crate) fn const_initializer(&self, n: &Cst) -> Result<ConstExpr, Diagnostic> {
         let value = if let [array] = kids(n, Rule::ConstArrayLiteral)[..] {
-            let mut values = kids(array, Rule::Expression)
-                .into_iter()
-                .map(|e| self.const_expr(e))
-                .collect::<Result<Vec<_>, _>>()?;
-            let repeat = if !kids(array, Rule::Semicolon).is_empty() {
-                values.pop().map(Box::new)
-            } else {
-                None
-            };
-            ConstExpr::Array(values, repeat, self.span(array))
+            self.const_array_literal(array)?
         } else {
             self.const_expr(kids(n, Rule::Expression)[0])?
         };
@@ -96,45 +87,33 @@ pub(crate) fn evaluate(
 ) -> Option<ConstValue> {
     let kind = resolve(&ty.kind, layout);
     match (kind, expr) {
-        (Some(AliasKind::Array(element, length)), ConstExpr::Array(values, repeat, _)) => {
-            let Some(AliasKind::Scalar(rule)) = resolve(&element, layout) else {
-                return mismatch(span, errors);
-            };
-            let elem = ScalarType::from_rule(rule)?;
-            let mut tokens = Vec::new();
-            let node = length.insert(&mut tokens, span);
-            let size = Reader::new(&tokens).const_word(&node).ok()?;
-            let len = crate::structs::resolve_const(&size, layout, errors)?;
-            let count = match repeat {
-                Some(count) => match count.eval(layout, errors)?.word() {
-                    Some(count) => count,
-                    None => {
-                        errors.push(Diagnostic::new(
-                            Code::ArraySize,
-                            span,
-                            "repeat count must be a 32-bit constant",
-                        ));
-                        return None;
+        (Some(AliasKind::Array(element, length)), ConstExpr::Array(..)) => {
+            let mut dims = Vec::new();
+            let mut current = AliasKind::Array(element, length);
+            loop {
+                match current {
+                    AliasKind::Array(element, length) => {
+                        let mut tokens = Vec::new();
+                        let node = length.insert(&mut tokens, span);
+                        let size = Reader::new(&tokens).const_word(&node).ok()?;
+                        dims.push(crate::structs::resolve_const(&size, layout, errors)?);
+                        current = resolve(&element, layout)?;
                     }
-                },
-                None => values.len() as u32,
-            };
-            if len == 0 || len > 1024 || len != count {
-                errors.push(Diagnostic::new(
-                    Code::ArraySize,
-                    span,
-                    "const arrays require 1..=1024 elements and an exact length match",
-                ));
-                return None;
+                    AliasKind::Scalar(rule) => {
+                        let elem = ScalarType::from_rule(rule)?;
+                        let total = dims.iter().try_fold(1u32, |p, d| p.checked_mul(*d));
+                        if dims.contains(&0) || total.is_none_or(|n| n > 1024) {
+                            errors.push(Diagnostic::new(Code::ArraySize, span,
+                                "const arrays require positive axes and at most 1024 scalar elements"));
+                            return None;
+                        }
+                        let mut words = Vec::new();
+                        flatten(elem, expr, &dims, layout, errors, &mut words)?;
+                        return Some(ConstValue::Array(elem, words.into(), dims));
+                    }
+                    _ => return mismatch(span, errors),
+                }
             }
-            let mut words = Vec::new();
-            for value in values {
-                words.push(element_value(elem, value, span, layout, errors)?);
-            }
-            if repeat.is_some() {
-                words.resize(len as usize, words[0]);
-            }
-            Some(ConstValue::Array(elem, words.into()))
         }
         (Some(AliasKind::Scalar(rule)), value) if !matches!(value, ConstExpr::Array(..)) => {
             let ty = ScalarType::from_rule(rule)?;
@@ -218,4 +197,72 @@ fn integer(expr: &ConstExpr, layout: &StructLayout, errors: &mut Vec<Diagnostic>
             }
         },
     }
+}
+
+impl Reader<'_> {
+    fn const_array_literal(&self, node: &Cst) -> Result<ConstExpr, Diagnostic> {
+        let values = kids(node, Rule::ConstArrayValue)
+            .into_iter()
+            .map(|value| {
+                let child = &value.kids[0];
+                if child.rule == Rule::ConstArrayLiteral {
+                    self.const_array_literal(child)
+                } else {
+                    self.const_expr(child)
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let repeat = kids(node, Rule::Expression)
+            .first()
+            .map(|e| self.const_expr(e).map(Box::new))
+            .transpose()?;
+        Ok(ConstExpr::Array(values, repeat, self.span(node)))
+    }
+}
+
+fn flatten(
+    ty: ScalarType,
+    expr: &ConstExpr,
+    dims: &[u32],
+    layout: &StructLayout,
+    errors: &mut Vec<Diagnostic>,
+    out: &mut Vec<u64>,
+) -> Option<()> {
+    if dims.is_empty() {
+        out.push(element_value(
+            ty,
+            expr,
+            recant_ast::span::Span::default(),
+            layout,
+            errors,
+        )?);
+        return Some(());
+    }
+    let ConstExpr::Array(values, repeat, span) = expr else {
+        mismatch(recant_ast::span::Span::default(), errors);
+        return None;
+    };
+    let count = if let Some(repeat) = repeat {
+        repeat.eval(layout, errors)?.word()?
+    } else {
+        values.len() as u32
+    };
+    if count != dims[0] {
+        errors.push(Diagnostic::new(
+            Code::ArraySize,
+            *span,
+            "const array axis length differs from its declared shape",
+        ));
+        return None;
+    }
+    if repeat.is_some() {
+        for _ in 0..count {
+            flatten(ty, &values[0], &dims[1..], layout, errors, out)?;
+        }
+    } else {
+        for value in values {
+            flatten(ty, value, &dims[1..], layout, errors, out)?;
+        }
+    }
+    Some(())
 }

@@ -75,6 +75,12 @@ fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
     for f in fields {
         out += &match &f.kind {
             Kind::Word(t) => format!("{} {};\n", c_type(t), f.name),
+            Kind::MultiArray(dims, t) => format!(
+                "{} {}{};\n",
+                c_type(t),
+                f.name,
+                dims.iter().map(|d| format!("[{d}]")).collect::<String>()
+            ),
             Kind::Array(n, t) => format!("{} {}[{n}];\n", c_type(t), f.name),
             Kind::Record(t) => format!("{}{} {};\n", k.ty, t, f.name),
             Kind::RecordArray(n, t) => format!("{}{} {}[{n}];\n", k.ty, t, f.name),

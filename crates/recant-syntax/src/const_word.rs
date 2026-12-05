@@ -202,8 +202,29 @@ fn register_records_in(
 
 pub(crate) fn validate_aliases(layout: &StructLayout, errors: &mut Vec<Diagnostic>) {
     for alias in layout.aliases.values() {
-        if let crate::type_alias::AliasKind::Array(_, length) = &alias.kind {
+        let mut kind = &alias.kind;
+        let mut product = Some(1u32);
+        while let crate::type_alias::AliasKind::Array(element, length) = kind {
+            if length.is_imported() {
+                break;
+            }
             length.validate(layout, errors);
+            let mut tokens = Vec::new();
+            let node = length.insert(&mut tokens, Span::default());
+            if let Ok(word) = Reader::new(&tokens).const_word(&node)
+                && let Some(len) = crate::structs::resolve_const(&word, layout, &mut Vec::new())
+                && let Some(previous) = product
+            {
+                product = previous.checked_mul(len);
+                if product.is_none() {
+                    errors.push(Diagnostic::new(
+                        Code::ArraySize,
+                        word.span(),
+                        "array type dimensions overflow 32 bits",
+                    ));
+                }
+            }
+            kind = element;
         }
     }
 }

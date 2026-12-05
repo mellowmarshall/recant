@@ -148,6 +148,7 @@ impl Reader<'_> {
             borrow: Borrow::read(arg),
             secret: Vec::new(),
             indexed: None,
+            dims: Vec::new(),
         };
         actual.secret = locals.arg_leaves(&actual);
         actual.indexed = Some(Box::new(IndexedBorrow { array: base, index }));

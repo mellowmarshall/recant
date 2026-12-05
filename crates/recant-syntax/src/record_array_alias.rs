@@ -19,7 +19,19 @@ pub(crate) fn array_type(tokens: &mut Vec<Token>, element: &AliasKind, span: Spa
                 kids: vec![id],
             }
         }
-        AliasKind::Array(..) => unreachable!("nested arrays refused"),
+        AliasKind::Array(element, length) => {
+            let start = tokens.len();
+            let kids = vec![
+                array_type(tokens, element, span),
+                length.insert(tokens, span),
+            ];
+            Cst {
+                rule: ModernArrayType,
+                start,
+                end: tokens.len(),
+                kids,
+            }
+        }
     }
 }
 
@@ -31,7 +43,7 @@ pub(crate) fn expand_array(
     let Some(at) = node
         .kids
         .iter()
-        .position(|k| matches!(k.rule, ModernScalarType | ModernNamedType))
+        .position(|k| matches!(k.rule, ModernScalarType | ModernNamedType | ModernArrayType))
     else {
         return Ok(());
     };
@@ -70,12 +82,8 @@ pub(crate) fn expand_array(
             node.kids.insert(0, ty);
             node.rule = StructDeclaration;
         }
-        AliasKind::Array(..) => {
-            return Err(Diagnostic::new(
-                Code::TypeMismatch,
-                span,
-                "nested array element types are not supported",
-            ));
+        kind @ AliasKind::Array(..) => {
+            node.kids[at] = array_type(tokens, &kind, span);
         }
     }
     Ok(())

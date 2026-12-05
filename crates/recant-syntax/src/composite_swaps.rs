@@ -86,8 +86,28 @@ impl Reader<'_> {
                 }
             }
         }
+        let multi_dim = crate::read::kids(left, Rule::Expression).len() > 1
+            || crate::read::kids(right, Rule::Expression).len() > 1;
         let mut out = Vec::new();
         for (a, b) in a.into_iter().zip(b) {
+            if multi_dim
+                && a.name.text == b.name.text
+                && a.lane == b.lane
+                && let (Some(i), Some(j)) = (&a.index, &b.index)
+            {
+                out.push(crate::scoped::assert(
+                    Expr {
+                        kind: ExprKind::Not(Box::new(binary(
+                            BinOp::Eq,
+                            i.clone(),
+                            j.clone(),
+                            span,
+                        ))),
+                        span,
+                    },
+                    span,
+                ));
+            }
             self.locals
                 .borrow_mut()
                 .secret_move(&a.name, &b.name, false, span);
@@ -222,7 +242,9 @@ impl Reader<'_> {
                         });
                     }
                 }
-                FieldKind::Array { len, elem_ty: ty } => {
+                FieldKind::Array {
+                    len, elem_ty: ty, ..
+                } => {
                     let text = if matches!(arg.kind, VarKind::GlobalStruct(_)) {
                         self.locals.borrow().structs.instances[&arg.name.text].arrays[&rel]
                             .0

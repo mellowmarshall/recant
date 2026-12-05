@@ -264,7 +264,7 @@ impl TplCtx<'_> {
                     scalars.insert(f.name.clone(), w.clone());
                     ordered_slots.push(w);
                 }
-                FieldKind::Array { len, elem_ty } => {
+                FieldKind::Array { len, elem_ty, .. } => {
                     let name = fresh(self.taken, &field_stem);
                     let base = *self.next;
                     *self.next = len

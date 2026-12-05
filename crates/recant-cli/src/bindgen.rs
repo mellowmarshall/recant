@@ -229,18 +229,35 @@ impl Kernel {
                 .get(name.as_str())
                 .copied()
                 .ok_or("host array layout does not match R-MIR")?;
+            let element_path = |mut i: u32| {
+                if let Some(dims) = layout.array_dims.get(name).filter(|dims| dims.len() > 1) {
+                    let mut indices = Vec::new();
+                    for d in dims.iter().rev() {
+                        indices.push(i % d);
+                        i /= d;
+                    }
+                    format!(
+                        "{path}{}",
+                        indices
+                            .iter()
+                            .rev()
+                            .map(|i| format!("[{i}]"))
+                            .collect::<String>()
+                    )
+                } else {
+                    array_path(path, i)
+                }
+            };
             if let Some((_, signed)) = layout.wide_arrays.iter().find(|(key, _)| key == name) {
                 if mapped_len.checked_mul(2) != Some(*len) {
                     return Err("host wide array layout does not match R-MIR".into());
                 }
-                memory.extend(
-                    (0..mapped_len).flat_map(|i| Cell::pair(&array_path(path, i), *signed)),
-                );
+                memory.extend((0..mapped_len).flat_map(|i| Cell::pair(&element_path(i), *signed)));
             } else {
                 if mapped_len != *len {
                     return Err("host array layout does not match R-MIR".into());
                 }
-                memory.extend((0..*len).map(|i| Cell::word(array_path(path, i))));
+                memory.extend((0..*len).map(|i| Cell::word(element_path(i))));
             }
         }
         if memory.is_empty() && stages::uses_memory(m) {

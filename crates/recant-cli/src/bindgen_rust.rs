@@ -66,6 +66,18 @@ fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
     );
     for f in fields {
         out += &match &f.kind {
+            Kind::MultiArray(dims, t) => {
+                let elem = if matches!(*t, "u64" | "i64") {
+                    *t
+                } else {
+                    "u32"
+                };
+                let ty = dims
+                    .iter()
+                    .rev()
+                    .fold(elem.to_owned(), |ty, n| format!("[{ty}; {n}]"));
+                format!("pub {}: {ty},\n", f.name)
+            }
             Kind::Word(t @ ("u64" | "i64")) => format!("pub {}: {t},\n", f.name),
             Kind::Array(n, t @ ("u64" | "i64")) => format!("pub {}: [{t}; {n}],\n", f.name),
             Kind::Word(t) => format!(
@@ -92,6 +104,13 @@ fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {
         out += &match &f.kind {
             Kind::Word(_) => format!("{}: 0,\n", f.name),
             Kind::Array(n, _) => format!("{}: [0; {n}],\n", f.name),
+            Kind::MultiArray(dims, _) => {
+                let value = dims
+                    .iter()
+                    .rev()
+                    .fold("0".to_owned(), |v, n| format!("[{v}; {n}]"));
+                format!("{}: {value},\n", f.name)
+            }
             Kind::Record(_) => format!("{}: Default::default(),\n", f.name),
             Kind::RecordArray(_, _) => format!(
                 "{}: core::array::from_fn(|_| Default::default()),\n",

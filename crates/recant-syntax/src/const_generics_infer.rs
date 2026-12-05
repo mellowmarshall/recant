@@ -1,7 +1,7 @@
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::lexer::Token;
-use crate::read::{Reader, kids, leaf};
+use crate::read::{Reader, kids};
 use crate::structs::{FieldKind, StructLayout};
 use recant_ast::diag::{Code, Diagnostic};
 use std::collections::HashMap;
@@ -33,8 +33,8 @@ pub(crate) fn scope(
     proc: &Cst,
     tokens: &[Token],
     layout: &StructLayout,
-    globals: &HashMap<String, u32>,
-) -> Result<HashMap<String, u32>, Diagnostic> {
+    globals: &HashMap<String, Vec<u32>>,
+) -> Result<HashMap<String, Vec<u32>>, Diagnostic> {
     let mut arrays = globals.clone();
     let reader = Reader::new(tokens);
     for decl in kids(proc, ParameterList)
@@ -49,12 +49,12 @@ pub(crate) fn scope(
         let ids = kids(decl, Identifier);
         if decl.rule == ArrayDeclaration {
             let name = reader.name(ids[0])?;
-            arrays.insert(name.text, word(kids(decl, ConstWord)[0], tokens, layout)?);
+            arrays.insert(name.text, axis_words(decl, tokens, layout)?);
         } else if matches!(decl.rule, StructDeclaration | EnumDeclaration) {
             let ty = reader.name(ids[0])?;
             let name = reader.name(ids[1])?;
             if let Some(len) = record_array_len(&ty.text, layout) {
-                arrays.insert(name.text.clone(), len);
+                arrays.insert(name.text.clone(), vec![len]);
             }
             let key = if decl.rule == EnumDeclaration {
                 crate::enums::type_key(&ty.text)
@@ -75,18 +75,18 @@ pub(crate) fn record_arrays(
     ty: &str,
     prefix: &str,
     layout: &StructLayout,
-    out: &mut HashMap<String, u32>,
+    out: &mut HashMap<String, Vec<u32>>,
 ) {
     if let Some(def) = layout.types.get(ty) {
         for field in &def.fields {
             let path = format!("{prefix}.{}", field.name);
             match &field.kind {
-                FieldKind::Array { len, .. } => {
-                    out.insert(path, *len);
+                FieldKind::Array { dims, .. } => {
+                    out.insert(path, dims.clone());
                 }
                 FieldKind::Struct { type_name } => {
                     if let Some(len) = record_array_len(type_name, layout) {
-                        out.insert(path.clone(), len);
+                        out.insert(path.clone(), vec![len]);
                     }
                     record_arrays(type_name, &path, layout, out);
                 }
@@ -100,7 +100,7 @@ pub(crate) fn local_scope(
     node: &Cst,
     tokens: &[Token],
     layout: &StructLayout,
-    arrays: &mut HashMap<String, u32>,
+    arrays: &mut HashMap<String, Vec<u32>>,
 ) -> Result<(), Diagnostic> {
     if node.rule == Statement {
         if let Some(binding) = node.kids.first().filter(|n| n.rule == LetStatement) {
@@ -111,8 +111,11 @@ pub(crate) fn local_scope(
         let name = reader.name(kids(node, Identifier)[0])?.text;
         if let Some(ty) = kids(node, ModernArrayType).first() {
             let mut scope = layout.clone();
-            scope.array_lengths.extend(arrays.clone());
-            arrays.insert(name, word(kids(ty, ConstWord)[0], tokens, &scope)?);
+            scope.array_dims.extend(arrays.clone());
+            scope
+                .array_lengths
+                .extend(arrays.iter().map(|(n, d)| (n.clone(), d[0])));
+            arrays.insert(name, axis_words(ty, tokens, &scope)?);
         } else if let Some(ty) = kids(node, ModernNamedType).first() {
             let ty = reader.name(kids(ty, Identifier)[0])?.text;
             record_arrays(&ty, &name, layout, arrays);
@@ -130,7 +133,7 @@ pub(crate) fn arguments(
     template: &Cst,
     template_tokens: &[Token],
     params: &[recant_ast::ast::Name],
-    arrays: &HashMap<String, u32>,
+    arrays: &HashMap<String, Vec<u32>>,
 ) -> Result<Vec<u32>, Diagnostic> {
     let reader = Reader::new(tokens);
     let explicit = kids(call, ConstArguments);
@@ -165,24 +168,6 @@ pub(crate) fn arguments(
         else {
             continue;
         };
-        let param_name = if decl.rule == ArrayDeclaration {
-            let length = leaf(kids(decl, ConstWord)[0]);
-            if length.rule != Identifier {
-                continue;
-            }
-            Reader::new(template_tokens).name(length)?.text
-        } else if decl.rule == StructDeclaration {
-            let ty = Reader::new(template_tokens).name(kids(decl, Identifier)[0])?;
-            let Some((_, size)) = crate::record_arrays::parts(&ty.text) else {
-                continue;
-            };
-            size.to_owned()
-        } else {
-            continue;
-        };
-        if !params.iter().any(|p| p.text == param_name) {
-            continue;
-        }
         let Some(place) = kids(arg, Place).first().copied() else {
             continue;
         };
@@ -192,15 +177,41 @@ pub(crate) fn arguments(
             .map(|n| n.text.as_str())
             .collect::<Vec<_>>()
             .join(".");
-        if let Some(len) = arrays.get(&path)
-            && let Some(previous) = values.insert(param_name.clone(), *len)
-            && previous != *len
-        {
-            return Err(Diagnostic::new(
-                Code::ArraySize,
-                reader.span(place),
-                format!("const parameter `{param_name}` requires length {previous}, found {len}"),
-            ));
+        let Some(dims) = arrays.get(&path) else {
+            continue;
+        };
+        let mut lengths = Vec::new();
+        if decl.rule == ArrayDeclaration {
+            let mut node = decl;
+            loop {
+                lengths.push(crate::const_word::text(
+                    kids(node, ConstWord)[0],
+                    template_tokens,
+                ));
+                let Some(inner) = kids(node, ModernArrayType).first().copied() else {
+                    break;
+                };
+                node = inner;
+            }
+        } else if decl.rule == StructDeclaration {
+            let ty = Reader::new(template_tokens).name(kids(decl, Identifier)[0])?;
+            if let Some((_, size)) = crate::record_arrays::parts(&ty.text) {
+                lengths.push(size.to_owned());
+            }
+        }
+        for (param_name, len) in lengths.iter().zip(dims) {
+            if !params.iter().any(|p| &p.text == param_name) {
+                continue;
+            }
+            if let Some(previous) = values.insert(param_name.clone(), *len)
+                && previous != *len
+            {
+                return Err(Diagnostic::new(
+                    Code::ArraySize,
+                    reader.span(place),
+                    format!("const parameter {param_name} requires length {previous}, found {len}"),
+                ));
+            }
         }
     }
     params
@@ -218,4 +229,16 @@ pub(crate) fn arguments(
             })
         })
         .collect()
+}
+
+pub(crate) fn axis_words(
+    node: &Cst,
+    tokens: &[Token],
+    layout: &StructLayout,
+) -> Result<Vec<u32>, Diagnostic> {
+    let mut out = vec![word(kids(node, ConstWord)[0], tokens, layout)?];
+    if let Some(inner) = kids(node, ModernArrayType).first() {
+        out.extend(axis_words(inner, tokens, layout)?);
+    }
+    Ok(out)
 }

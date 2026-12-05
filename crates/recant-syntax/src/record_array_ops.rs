@@ -38,14 +38,14 @@ impl Reader<'_> {
     }
 
     pub(crate) fn array_index(&self, n: &Cst) -> Result<Expr, Diagnostic> {
-        let [e] = kids(n, Rule::Expression)[..] else {
-            return Err(self.odd(n));
+        let path = self.array_path(n)?;
+        let arg = self.locals.borrow_mut().arg_place(path);
+        let dims = if arg.dims.is_empty() {
+            vec![u32::MAX]
+        } else {
+            arg.dims
         };
-        let (index, ty, taint) = self.expr_typed(e)?;
-        let mut locals = self.locals.borrow_mut();
-        crate::typecheck_stmt::check_array_index(ty, self.span(e), &mut locals.errors);
-        locals.secret_address(&taint, "an array element");
-        Ok(index)
+        self.axis_index(n, &dims)
     }
 
     pub(crate) fn array_element(
@@ -54,7 +54,8 @@ impl Reader<'_> {
     ) -> Result<(Name, Option<ScalarType>, Expr), Diagnostic> {
         let path = self.array_path(n)?;
         let (array, ty) = self.locals.borrow_mut().array_place(path);
-        Ok((array, ty, self.array_index(n)?))
+        let dims = self.locals.borrow().shape(&array.text, u32::MAX);
+        Ok((array, ty, self.axis_index(n, &dims)?))
     }
 
     pub(crate) fn record_exchange(
@@ -158,7 +159,12 @@ impl Reader<'_> {
         });
         let mut words = Vec::new();
         for lane in 0..ty.words() {
-            let x = locals.fresh_temp("$record_read", span);
+            let prefix = if kids(el, Rule::Expression).len() > 1 {
+                "$multi_read"
+            } else {
+                "$record_read"
+            };
+            let x = locals.fresh_temp(prefix, span);
             if secret {
                 locals.mark_secret(&x);
             }
@@ -203,7 +209,10 @@ impl Reader<'_> {
             return Ok(body);
         }
         let lets = read_slots(&setup);
-        if lets.iter().any(|n| n.text.starts_with("$const_read")) {
+        if lets
+            .iter()
+            .any(|n| n.text.starts_with("$const_read") || n.text.starts_with("$multi_read"))
+        {
             let mut reads = std::collections::HashSet::new();
             crate::const_array_lut::dependencies(&setup, &mut reads);
             for stmt in &body {

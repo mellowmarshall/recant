@@ -100,7 +100,7 @@ impl Check<'_> {
                 }
                 return Ok(dynamic);
             }
-            ConstExpr::ArrayLength(_, _) => return self.fold(expr).map(|_| false),
+            ConstExpr::ArrayLength(..) => return self.fold(expr).map(|_| false),
             ConstExpr::Name(name) => {
                 if self.params.iter().any(|p| p.text == name.text) {
                     true

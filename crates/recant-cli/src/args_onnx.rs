@@ -2,7 +2,7 @@
 //! like every other command's: each at most once, a value flag with its
 //! value. `--row` needs `--verify-ort`.
 
-use recant_syntax::runs::word;
+use recant_ast::runs::word;
 
 /// The flags `onnx` takes; those that take a value end in `=`.
 pub const FLAGS: &[&str] = &["--json", "--emit-rc=", "--verify-ort=", "--row="];

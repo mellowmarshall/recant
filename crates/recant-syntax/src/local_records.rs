@@ -1,15 +1,15 @@
 use crate::arrays::Param;
-use crate::ast::Name;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::lexer::{Kind, Token};
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
 use crate::scoped::{self, Locals, Open};
-use crate::span::Span;
 use crate::structs::StructLayout;
 use crate::type_alias::{Alias, AliasKind, read_type, token_node};
+use recant_ast::ast::Name;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::HashMap;
 
 pub(crate) fn collect_types(node: &Cst, tokens: &[Token], out: &mut Vec<String>) {

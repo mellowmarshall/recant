@@ -2,13 +2,15 @@
 //! [`crate::scoped::Locals`] (dotted field path resolution lives in
 //! [`crate::resolve_path`]).
 
-use crate::ast::{Expr, ExprKind, Name};
-use crate::diag::Code;
+use recant_ast::ast::{Expr, ExprKind};
+
 use crate::params::{Arg, VarKind};
 use crate::resolve_path::{PathTarget, path_span, path_text};
 use crate::scoped::Locals;
-use crate::span::Span;
 use crate::types::{ExprType, ScalarType};
+use recant_ast::ast::Name;
+use recant_ast::diag::Code;
+use recant_ast::span::Span;
 
 impl Locals {
     pub(crate) fn struct_type_of(&self, name: &str) -> Option<&str> {

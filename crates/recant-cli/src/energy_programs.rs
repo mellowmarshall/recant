@@ -97,7 +97,7 @@ impl Costed {
     pub fn line(&self, p: ProcId, site: Site) -> Option<u32> {
         self.source.as_ref().and_then(|(src, map)| {
             let s = map.at(p, site)?;
-            Some(recant_syntax::span::Lines::new(src).pos(s.span.start).line)
+            Some(recant_ast::span::Lines::new(src).pos(s.span.start).line)
         })
     }
 

@@ -133,7 +133,7 @@ fn every_cost_fixture_run_is_within_its_direction_s_worst_case() {
         let (src, m) = fixture(name);
         let c = wf::check(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let n = m.vars.len();
-        for run in recant_syntax::runs::runs(&src).expect("run lines") {
+        for run in recant_ast::runs::runs(&src).expect("run lines") {
             let msize = (run.start.len() - n) as u32;
             let Ok(p) = compile_mem(&c, msize) else {
                 continue;

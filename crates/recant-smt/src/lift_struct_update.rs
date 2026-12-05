@@ -31,8 +31,8 @@
 use crate::lift_rules::{self, Matched, Step};
 use crate::lift_struct_path::{Loc, Path, St};
 use crate::llvm_ir::{Arg as LArg, Ins};
+use recant_ast::ast::{Expr, Stmt, StmtKind, UpdateOp};
 use recant_lift::ops;
-use recant_syntax::ast::{Expr, Stmt, StmtKind, UpdateOp};
 use std::collections::HashMap;
 
 /// The value of no LLVM instruction: what a variable holds after a join

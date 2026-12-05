@@ -17,9 +17,9 @@
 //! - The negation `-e`: `0 - e`, the two's-complement negation modulo
 //!   2^32; a literal `e` folds to its negation (`-1` is `0xFFFFFFFF`).
 
-use crate::ast::BinOp;
 use crate::grammar::Rule;
 use crate::signed::{self, At, Core, Signed};
+use recant_ast::ast::BinOp;
 
 /// An unsigned comparison that core does not have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

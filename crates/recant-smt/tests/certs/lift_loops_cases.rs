@@ -3,12 +3,12 @@
 use crate::lift_checker_cases::lift_sym;
 use crate::lift_loops::{by_two, changed, changed_with, counter_of, each, operands, recount};
 use crate::support::{gaps_ir, ir, suite};
+use recant_ast::ast::{BinOp, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_lift::relation::Holds;
 use recant_smt::lift_rules;
 use recant_smt::lift_struct::check;
 use recant_smt::llvm_ir::{self, Arg, Func};
-use recant_syntax::ast::{BinOp, ExprKind, Stmt, StmtKind, UpdateOp};
 
 #[test]
 fn every_lifted_loop_sample_passes_the_structural_check() {

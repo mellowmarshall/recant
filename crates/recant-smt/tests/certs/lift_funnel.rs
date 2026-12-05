@@ -3,13 +3,13 @@
 //! sum acceptance, in-place loop sum + lost `2^k` ancilla, and Z3 proofs and
 //! mutated-template refutations across `i32`, `i16` and `i8`.
 
+use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::lift_cfg::inv;
 use recant_smt::lift_rules::{self, Template};
 use recant_smt::lift_struct::check;
 use recant_smt::llvm_ir::{self, Func};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 
 const FUNNELS: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 define noundef i32 @funnels(i32 noundef %a, i32 noundef %b, i32 noundef %n, i16 noundef %h0, i16 noundef %h1, i16 noundef %k, i8 noundef %b0, i8 noundef %b1, i8 noundef %j) unnamed_addr {

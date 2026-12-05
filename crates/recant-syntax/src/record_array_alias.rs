@@ -1,10 +1,10 @@
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::lexer::{Kind, Token};
 use crate::read::{Reader, kids};
-use crate::span::Span;
 use crate::type_alias::{Alias, AliasKind, read_type, scalar, token_node};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::HashMap;
 
 pub(crate) fn array_type(tokens: &mut Vec<Token>, element: &AliasKind, span: Span) -> Cst {

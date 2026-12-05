@@ -18,11 +18,11 @@
 use crate::stores::{KERNEL, at_run_time, both_in, edited, lift};
 use crate::support::stores_ir::rmw_ir;
 use crate::support::{arrays_ir, prove, z3};
+use recant_ast::ast::{BinOp, Expr, ExprKind, MemOp, ShiftOp, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::cert_cache::Cache;
 use recant_smt::{llvm_ir, sim_lift};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, MemOp, ShiftOp, StmtKind, UpdateOp};
 
 fn sim(f: &recant_smt::llvm_ir::Func, l: &Lifted, what: &str) -> Certificate {
     sim_lift::lift(f, l, what).unwrap_or_else(|e| panic!("{what}: {e}"))

@@ -7,8 +7,8 @@ use crate::exit::Exit;
 use crate::project;
 use crate::sarif::{self, OutputFormat, SarifResult};
 use crate::{energy_budget, stages, test_runner_json};
+use recant_ast::runs::runs_with_io;
 use recant_syntax::manifest::Manifest;
-use recant_syntax::runs::runs_with_io;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -264,7 +264,7 @@ fn test_file(
         src.push_str(stub);
         module = lower(&src);
     }
-    let diagnostics = |ds: &[recant_syntax::diag::Diagnostic]| {
+    let diagnostics = |ds: &[recant_ast::diag::Diagnostic]| {
         recant_syntax::render::human_all(ds, &src)
             .trim_end()
             .to_owned()

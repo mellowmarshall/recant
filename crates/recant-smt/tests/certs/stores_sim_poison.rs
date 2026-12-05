@@ -38,12 +38,12 @@ use crate::stores::{at_run_time, both_in, edited};
 use crate::stores_poison::{V, poison_arm, poison_tail_ir};
 use crate::support::stores_ir::{at, looped_ir, store_fn};
 use crate::support::{prove, z3};
+use recant_ast::ast::{BinOp, Expr, ExprKind, MemOp, Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_lift::ops::{bin, lit, var};
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::sim_lift;
-use recant_syntax::ast::{BinOp, Expr, ExprKind, MemOp, Stmt, StmtKind, UpdateOp};
 
 /// `t[i & 7] = v +nuw u[0]` (`+` without `nuw`), then a loop of `i`
 /// passes that touches no memory, then `ret void`; `%z` is 1 where the

@@ -48,8 +48,8 @@ use crate::llvm::Function;
 use crate::ops;
 use crate::trips::{Form, MAX_PASSES, Trip};
 use crate::walk::{Role, update};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
-use recant_syntax::span::Span;
+use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
+use recant_ast::span::Span;
 use std::collections::HashMap;
 
 /// The most paths `C` may fork into.

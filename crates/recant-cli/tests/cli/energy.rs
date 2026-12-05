@@ -10,6 +10,7 @@
 
 use crate::profile::{LIFT_BUDGET, opts, suite_ir};
 use crate::support::{Temp, csv, examples, examples_dir, recant};
+use recant_ast::runs::DEFAULT_FUEL;
 use recant_cli::args::{EnergyOpts, LIFT_NEEDS_CMOS_OPS};
 use recant_cli::exit::Exit;
 use recant_cli::profile::{Class, Level, Profile, profile};
@@ -18,7 +19,6 @@ use recant_energy::{
     ASSUMED, Base, DEFAULT as SET, DEFAULT_PATH, Estimate, Params, Reference, Value, default_set,
     parse,
 };
-use recant_syntax::runs::DEFAULT_FUEL;
 
 /// #142's stage-1 inputs (comment 6620056161; η: the columns of #142
 /// stage 2's table, comment 6694706208) with the assumed class costs: an

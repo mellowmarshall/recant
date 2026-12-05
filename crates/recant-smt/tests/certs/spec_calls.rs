@@ -24,12 +24,13 @@
 //!   `requires` clauses let past the array is refuted by a stop.
 
 use crate::spec::{Kernel, certificate, confirm, decide, source, word};
+use recant_ast::contracts::Subject;
+use recant_ast::diag::Code;
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_mir::wf;
 use recant_smt::cert::Outcome;
-use recant_syntax::contracts::{self, Subject};
-use recant_syntax::diag::Code;
+use recant_syntax::contracts;
 
 /// The run of a loop-free template without data memory: the fuel it needs.
 const LOOP_FREE: Kernel = Kernel {

@@ -49,9 +49,9 @@ use crate::rmir::{Enc, EncodeError};
 use crate::rmir_div::var_level;
 use crate::rmir_state::Side;
 use crate::smtlib::{Sort, and, app, eq, extract, ite, lit, not, zext};
+use recant_ast::ast::{Name, Procedure, Program, UpdateOp};
 use recant_lift::Lifted;
 use recant_mir::ir::{Dir, Instr, Value};
-use recant_syntax::ast::{Name, Procedure, Program, UpdateOp};
 use std::collections::HashMap;
 
 /// One site's code and what its effect reads and writes.
@@ -161,10 +161,10 @@ impl Sites {
 
 /// `t op= e` lowered by the lifter's lowering on the store of `p`, read by
 /// store variable.
-fn lowered(p: &Program, t: &str, (op, e): (UpdateOp, recant_syntax::ast::Expr)) -> Option<Instr> {
+fn lowered(p: &Program, t: &str, (op, e): (UpdateOp, recant_ast::ast::Expr)) -> Option<Instr> {
     let main = Procedure {
         name: Name {
-            text: recant_syntax::check::MAIN.to_string(),
+            text: recant_ast::check::MAIN.to_string(),
             span: Default::default(),
         },
         body: vec![recant_lift::walk::update(op, t, e)],

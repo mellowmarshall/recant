@@ -1,6 +1,6 @@
 //! The unbounded run of a `spec` certificate (#1102; [`crate::spec_cert`]):
 //! core.bend's `exec` of a subject whose loops carry their specs
-//! ([`recant_syntax::contracts::LoopSpec`]), as Floyd-Hoare total
+//! ([`recant_ast::contracts::LoopSpec`]), as Floyd-Hoare total
 //! correctness obligations, for every fuel and budget large enough.
 //!
 //! **Paths.** Each statement runs on a state and a `Bool`, the path's
@@ -46,8 +46,8 @@ use crate::machine::{self, Mem};
 use crate::smtlib::{Script, Sort, and, app, eq, ite, not};
 use crate::spec_cert::{SpecError, State, exp, value};
 use crate::spec_explain::{Obligation, Phase};
-use recant_syntax::check::MAIN;
-use recant_syntax::contracts::{LoopSpec, Subject, Term};
+use recant_ast::check::MAIN;
+use recant_ast::contracts::{LoopSpec, Subject, Term};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The specs of one body's loops, by form number.

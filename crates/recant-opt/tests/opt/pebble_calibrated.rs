@@ -12,6 +12,7 @@
 
 use super::contract::{samples, want};
 use crate::pebble_fixtures::{STEP_ZERO, TWO_ZERO, call_pairs, stdlib, step, two};
+use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, Outcome, Run};
 use recant_energy::{default_set, parse};
 use recant_mir::interp::{Ran, State, Stop, run, run_seen};
 use recant_mir::invert::Oriented;
@@ -19,7 +20,6 @@ use recant_mir::ir::{Dir, FlagOp, Module};
 use recant_mir::{park, wf};
 use recant_opt::pebble::calibrated::{self, Point, UNIT};
 use recant_opt::pebble::{pebble, pebble_with_park};
-use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, Outcome, Run};
 use recant_workloads::crc32::{POLY, step as crc_step};
 
 /// The prices of the default set, which is `stage2-10MHz`, CALIBRATED with

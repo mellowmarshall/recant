@@ -64,8 +64,8 @@ fn profiled(mutant: Mutant) -> (Vec<Level>, Vec<[u32; 16]>, Vec<u64>) {
         };
         let (p, _) = profile(path, None, &o, false).expect("profiles");
         assert!(p.rmir.finished() && p.pisa.finished());
-        let words = match recant_syntax::runs::outcome(&p.pisa.outcome) {
-            Ok(recant_syntax::runs::Outcome::Ok(ws)) => ws,
+        let words = match recant_ast::runs::outcome(&p.pisa.outcome) {
+            Ok(recant_ast::runs::Outcome::Ok(ws)) => ws,
             o => panic!("{o:?}"),
         };
         out.1.push(src::keystream(&words));

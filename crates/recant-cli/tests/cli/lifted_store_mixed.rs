@@ -7,8 +7,8 @@
 //! `profile --lift` ends both runs (R-MIR and PISA-T) at native `step`.
 
 use crate::support::{Temp, recant};
+use recant_ast::runs::{Outcome, outcome};
 use recant_cli::exit::Exit;
-use recant_syntax::runs::{Outcome, outcome};
 use recant_workloads::pid::{GainsQ16, PidQ15};
 
 #[path = "../../../recant-lift/tests/support/pid_step_ir.rs"]

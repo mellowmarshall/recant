@@ -1,8 +1,8 @@
+use recant_ast::ast::{BinOp, Expr, ExprKind, Program, Spelled, Stmt, StmtKind, UpdateOp};
+use recant_ast::span::Span;
 use recant_mir::eval::{apply, eval};
 use recant_mir::invert;
 use recant_mir::ir::Expr as MirExpr;
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Program, Spelled, Stmt, StmtKind, UpdateOp};
-use recant_syntax::span::Span;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -27,7 +27,7 @@ pub(super) struct Proof {
 
 impl Proof {
     pub(super) fn source_operand(&self) -> Option<(&'static str, Span)> {
-        self.source.map(|(op, span)| (op.text(), span))
+        self.source.map(|(op, span)| (op.spelling(), span))
     }
 
     pub(super) fn normalized(&self, original: &Program, span: Span) -> Option<Program> {

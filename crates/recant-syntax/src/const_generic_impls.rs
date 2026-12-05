@@ -1,12 +1,12 @@
 use crate::const_generic_types::{Expansion, Failure, Template};
 use crate::const_generics_check::{parameters, replace, substitute};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::imports_load::LoadedModule;
 use crate::lexer::Token;
 use crate::read::kids;
 use crate::read_decl::header_kids;
+use recant_ast::diag::{Code, Diagnostic};
 use std::collections::HashMap;
 
 pub(crate) fn lower_modules(

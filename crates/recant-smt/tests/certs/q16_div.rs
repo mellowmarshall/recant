@@ -35,6 +35,7 @@ pub(crate) mod q16_div_ir;
 
 use crate::key_gen_ir;
 use crate::support::z3;
+use recant_ast::ast::{ExprKind, Stmt, StmtKind};
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::cert_cache::Cache;
@@ -44,7 +45,6 @@ use recant_smt::llvm_wide128::{Group, Op};
 use recant_smt::rmir_div::Chains;
 use recant_smt::sim_backend::{self, Fallbacks};
 use recant_smt::{lift_struct, lift_wide128, lift_wide128_div_plan, sim_lift, solver};
-use recant_syntax::ast::{ExprKind, Stmt, StmtKind};
 
 fn ir() -> &'static str {
     key_gen_ir::ir(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"))

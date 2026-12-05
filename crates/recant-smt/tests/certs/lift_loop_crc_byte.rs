@@ -24,11 +24,11 @@ use crate::lift_loop_crc::{
     top, var_named,
 };
 use crate::support::{prove, z3};
+use recant_ast::ast::{ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_smt::cert::Outcome;
 use recant_smt::llvm_ir;
 use recant_smt::{lift_loop_crc_byte, lift_struct};
-use recant_syntax::ast::{ExprKind, Stmt, StmtKind, UpdateOp};
 
 /// Step 0's last instruction of `checksum`.
 const FIN0: &str = "_0.sroa.0.0.i.i.i.i";
@@ -413,7 +413,7 @@ fn the_byte_step_is_proved_and_its_near_misses_refuted() {
     let wrong_k = recant_lift::rules::crc_byte("x0", "x1", x2(), recant_lift::ops::lit(k ^ 1));
     let mut short = recant_lift::rules::crc_byte("x0", "x1", x2(), recant_lift::ops::lit(k));
     short.truncate(29);
-    let shifted = recant_lift::ops::bin(recant_syntax::ast::BinOp::Add, x2(), x2());
+    let shifted = recant_lift::ops::bin(recant_ast::ast::BinOp::Add, x2(), x2());
     let late = recant_lift::rules::crc_byte("x0", "x1", shifted, recant_lift::ops::lit(k));
     let mut dirty = recant_lift::rules::crc_byte("x0", "x1", x2(), recant_lift::ops::lit(k));
     dirty.pop();

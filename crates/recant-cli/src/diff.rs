@@ -12,7 +12,7 @@ use crate::check_prove::{Proofs, prove_file};
 use crate::exit::Exit;
 use crate::stages::{self, fail};
 use input::Input;
-use recant_syntax::runs::{Run, runs};
+use recant_ast::runs::{Run, runs};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[doc = "Arguments for recant diff."]
@@ -118,8 +118,8 @@ fn vectors(a: &[Run], b: &[Run]) -> Vec<RunOpts> {
     if out.is_empty() {
         out.push(RunOpts {
             store: None,
-            fuel: recant_syntax::runs::DEFAULT_FUEL,
-            budget: recant_syntax::runs::DEFAULT_BUDGET,
+            fuel: recant_ast::runs::DEFAULT_FUEL,
+            budget: recant_ast::runs::DEFAULT_BUDGET,
             steps: recant_emu::step::DEFAULT_STEPS,
             engine: Engine::Mir,
             backward: false,

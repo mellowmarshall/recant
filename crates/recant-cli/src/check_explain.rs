@@ -1,11 +1,11 @@
+use recant_ast::contracts::{LoopSpec, Side, Subject, Words};
+use recant_ast::runs::DEFAULT_FUEL;
+use recant_ast::span::{Lines, Pos, Span};
 use recant_mir::interp::{State, Stop, run_located};
 use recant_mir::{ir::Dir, lower::lower_mapped, wf};
 use recant_smt::machine::Code;
 use recant_smt::spec_explain::{Inductive, Phase, Store, Witness};
-use recant_syntax::contracts::{LoopSpec, Side, Subject, Words};
 use recant_syntax::render::string;
-use recant_syntax::runs::DEFAULT_FUEL;
-use recant_syntax::span::{Lines, Pos, Span};
 
 type Named = Vec<(String, u32)>;
 

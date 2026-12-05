@@ -58,8 +58,8 @@ use crate::interp::Site;
 use crate::ir::Dir;
 use crate::lower::SourceMap;
 use crate::wf::Checked;
-use recant_syntax::diag::{Code, Diagnostic};
-use recant_syntax::span::Span;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::fmt;
 
 mod charge;
@@ -333,5 +333,5 @@ pub fn diagnostics(c: &Checked, map: &SourceMap) -> Vec<Diagnostic> {
         .map(|f| f.diagnostic(map))
         .collect();
     ds.sort_by_key(|d| (d.span.start, d.span.end));
-    recant_syntax::diag::bound(ds, false)
+    recant_ast::diag::bound(ds, false)
 }

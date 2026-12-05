@@ -58,7 +58,7 @@ impl Index<'_> {
                 if let Some(mut symbol) = self.symbol(receiver, Class::Variable, &name) {
                     symbol.scope = scope.map(|span| {
                         if proc.end == self.tokens.len() {
-                            recant_syntax::span::Span::new(span.start, span.end.saturating_add(1))
+                            recant_ast::span::Span::new(span.start, span.end.saturating_add(1))
                         } else {
                             span
                         }

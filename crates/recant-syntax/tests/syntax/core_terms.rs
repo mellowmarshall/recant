@@ -2,11 +2,13 @@
 //! programs gives core.bend's terms, compared with the text of
 //! spec/core/core.bend (white space aside).
 
-use recant_syntax::{lower::lower, parse};
+use recant_ast::lower::lower;
+
+use recant_syntax::parse;
 
 const CORE: &str = include_str!("../../../../spec/core/core.bend");
 
-fn example(name: &str) -> recant_syntax::lower::CoreTerms {
+fn example(name: &str) -> recant_ast::lower::CoreTerms {
     let path = format!(
         "{}/../../spec/lang/examples/{name}",
         env!("CARGO_MANIFEST_DIR")

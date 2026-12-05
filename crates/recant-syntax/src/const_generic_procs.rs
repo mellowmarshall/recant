@@ -1,9 +1,9 @@
 use crate::const_generic_types::{Expansion, Failure, Template};
 use crate::const_generics_check::{parameters, replace, substitute};
-use crate::diag::Code;
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::read::{kids, leaf};
+use recant_ast::diag::Code;
 use std::collections::HashMap;
 
 pub(crate) type Scope = HashMap<String, String>;

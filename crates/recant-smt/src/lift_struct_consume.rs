@@ -26,9 +26,9 @@
 
 use crate::lift_struct_path::RetRead;
 use crate::llvm_ir::Func;
+use recant_ast::ast::Stmt;
 use recant_lift::Lifted;
 use recant_lift::ops;
-use recant_syntax::ast::Stmt;
 
 /// Check the consuming contract of `l` (store variables `vars`) against
 /// `f`: `rest` is the program after `C`, `ret` the result words' reads.

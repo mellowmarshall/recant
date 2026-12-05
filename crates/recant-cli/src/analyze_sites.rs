@@ -23,14 +23,14 @@
 
 use crate::analyze::ProcId;
 use crate::profile_pisa::linkage;
+use recant_ast::ast::Program;
+use recant_ast::span::Span;
 use recant_backend::flow::order::emission_order;
 use recant_backend::{At, Compiled, Target};
 use recant_emu::encoding::decode;
 use recant_mir::interp::Site;
 use recant_mir::ir::{Dir, Instr, Link, Module};
 use recant_mir::lower::{Form, SourceMap, lower_contracted, lower_mapped};
-use recant_syntax::ast::Program;
-use recant_syntax::span::Span;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The source lines of a module's sites.
@@ -90,7 +90,7 @@ impl Lines {
     }
 
     fn of(m: Module, map: &SourceMap, src: &str) -> Lines {
-        let index = recant_syntax::span::Lines::new(src);
+        let index = recant_ast::span::Lines::new(src);
         let mut l = Lines {
             text: src.lines().map(|t| t.trim().to_string()).collect(),
             ..Lines::default()

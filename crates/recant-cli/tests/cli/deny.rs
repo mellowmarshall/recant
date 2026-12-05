@@ -13,11 +13,11 @@
 //!   of `crates/recant-workloads/src/aes128.rs` its cost comes from.
 
 use crate::analyze_lifted::kernels_ir;
-use crate::profile::lift_ir;
+use crate::lift_support::ir as lift_ir;
 use crate::support::{Temp, example, examples_dir, recant};
+use recant_ast::diag::Code;
 use recant_cli::exit::Exit;
 use recant_syntax::attrs::DENY_LOSS;
-use recant_syntax::diag::Code;
 use std::path::Path;
 
 /// The 1-based line of `src` whose trimmed text is `text`.

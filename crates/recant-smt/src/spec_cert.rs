@@ -1,7 +1,7 @@
 //! The `spec` certificate (#33 slices 1 to 3, issues #916, #946 and #957): a
 //! procedure meets its `requires`/`ensures` contract (spec/lang/README.md,
 //! Contracts), on core.bend's `exec` ([`crate::core_exec`]) of the core
-//! terms of its subject ([`recant_syntax::contracts::Contracted::subject`]:
+//! terms of its subject ([`recant_ast::contracts::Contracted::subject`]:
 //! the procedure as `main`, a parameterized one on its template, whose
 //! specialized callees are run like any procedure: no callee contract is
 //! assumed).
@@ -50,8 +50,8 @@ use crate::machine::{self, Mem};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
 use crate::spec_explain::{Evidence, Obligation, Phase};
 use crate::spec_induct;
-use recant_syntax::ast::{BinOp, Name, ShiftOp};
-use recant_syntax::contracts::{Region, Side, Subject, Term};
+use recant_ast::ast::{BinOp, Name, ShiftOp};
+use recant_ast::contracts::{Region, Side, Subject, Term};
 use std::fmt;
 
 /// Why a `spec` certificate is not made.
@@ -136,7 +136,7 @@ pub(crate) fn build<'a>(
     explain: bool,
 ) -> Result<(Certificate, Evidence<'a>), SpecError> {
     let shape = |m: String| SpecError::Shape(format!("{name}: {m}"));
-    let terms = recant_syntax::lower::lower(&sub.program).map_err(|d| shape(format!("{d:?}")))?;
+    let terms = recant_ast::lower::lower(&sub.program).map_err(|d| shape(format!("{d:?}")))?;
     let core = read(&terms).map_err(|e| shape(e.to_string()))?;
     let names = &sub.program.vars;
     if let Some(n) = memory

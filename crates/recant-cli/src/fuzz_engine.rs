@@ -1,5 +1,6 @@
 use super::{Args, store, words};
 use crate::args_test::Engines;
+use recant_ast::contracts::{Side, Subject};
 use recant_backend::Compiled;
 use recant_backend::exec::Outcome;
 use recant_backend::regs::Home;
@@ -10,7 +11,6 @@ use recant_mir::interp::{Ran, State, Stop, Streams, run_bounded_io};
 use recant_mir::invert::Oriented;
 use recant_mir::ir::{Dir, FlagOp, Instr, Module};
 use recant_mir::wf::Checked;
-use recant_syntax::contracts::{Side, Subject};
 
 pub(super) struct Fault {
     pub property: &'static str,

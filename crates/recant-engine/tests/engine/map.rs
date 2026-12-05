@@ -154,11 +154,11 @@ pub(crate) fn records(
 
 /// An example's `// run:` stores and results.
 fn run_lines(src: &str) -> Vec<(Vec<u32>, Vec<u32>)> {
-    recant_syntax::runs::runs(src)
+    recant_ast::runs::runs(src)
         .expect("run lines")
         .into_iter()
         .map(|r| match r.want {
-            recant_syntax::runs::Outcome::Ok(w) => (r.start, w),
+            recant_ast::runs::Outcome::Ok(w) => (r.start, w),
             other => panic!("a stop: {other:?}"),
         })
         .collect()

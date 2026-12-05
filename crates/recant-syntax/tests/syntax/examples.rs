@@ -97,7 +97,7 @@ fn every_construct_has_an_example() {
 /// refused (#319 re-review).
 #[test]
 fn with_horizon_on_a_run_that_stops_is_refused() {
-    use recant_syntax::runs::runs;
+    use recant_ast::runs::runs;
     let e = runs("// run: [1, 0] -> stop SAssert with horizon\n").expect_err("refused");
     assert!(e.contains("with horizon"), "{e}");
     let ok = runs("// run: [3, 0] -> [0, 3] with horizon\n").expect("a run that ends");
@@ -106,11 +106,9 @@ fn with_horizon_on_a_run_that_stops_is_refused() {
 
 pub(super) fn executable(path: &std::path::Path, mut source: String) -> String {
     if let Err(ds) = parse_file_checked(path, &source)
-        && ds
-            .iter()
-            .all(|d| d.code == recant_syntax::diag::Code::NoMain)
+        && ds.iter().all(|d| d.code == recant_ast::diag::Code::NoMain)
     {
-        assert!(recant_syntax::runs::runs(&source).unwrap().is_empty());
+        assert!(recant_ast::runs::runs(&source).unwrap().is_empty());
         assert!(is_modern(&lex(&source).tokens));
         source.push_str("\nfn main() {}\n");
     }

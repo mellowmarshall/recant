@@ -1,5 +1,6 @@
 use super::*;
-use recant_syntax::{contracts, runs};
+use recant_ast::runs;
+use recant_syntax::contracts;
 
 #[test]
 fn decode_entry_words_in_feistel_store_order() {

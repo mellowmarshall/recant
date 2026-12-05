@@ -1,12 +1,12 @@
 use crate::arrays::ArrayInfo;
-use crate::ast::Name;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::read::{Reader, kids};
 use crate::structs::{FieldDecl, MAX_STRUCT_LEAVES, StructLayout, TopDecl, existing_kind};
 use crate::structs_instance::define_struct;
 use crate::types::ScalarType;
+use recant_ast::ast::Name;
+use recant_ast::diag::{Code, Diagnostic};
 use std::collections::{HashMap, HashSet};
 
 const MAX_VARIANTS: usize = 256;

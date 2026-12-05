@@ -7,7 +7,7 @@
 
 use crate::lift_struct_path::{Loc, Path, RetRead, St};
 use crate::llvm_ir::{Arg as LArg, Term};
-use recant_syntax::ast::{Stmt, StmtKind};
+use recant_ast::ast::{Stmt, StmtKind};
 
 impl St<'_> {
     /// The blocks from `cur` up to `stop` against `stmts` (from `at`); the

@@ -1,4 +1,4 @@
-//! A reader of the core terms that `recant_syntax::lower` writes
+//! A reader of the core terms that `recant_ast::lower` writes
 //! ([`CoreTerms`]: core.bend's own syntax), for the `lower` certificates.
 //! It shares no code with recant-mir: the terms are read from their text,
 //! and each form means what spec/core/core.bend says.
@@ -17,7 +17,7 @@
 
 use crate::core_terms_read::Reader;
 use crate::core_terms_wf::wf;
-use recant_syntax::lower::CoreTerms;
+use recant_ast::lower::CoreTerms;
 use std::collections::HashMap;
 use std::fmt;
 

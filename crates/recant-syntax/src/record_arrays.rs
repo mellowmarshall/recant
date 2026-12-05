@@ -1,6 +1,6 @@
-use crate::ast::Name;
-use crate::diag::{Code, Diagnostic};
 use crate::structs::{ConstWord, FieldKind, StructDef, StructField, StructLayout, resolve_const};
+use recant_ast::ast::Name;
+use recant_ast::diag::{Code, Diagnostic};
 
 pub(crate) fn parts(name: &str) -> Option<(&str, &str)> {
     name.strip_prefix('[')?.strip_suffix(']')?.rsplit_once(';')
@@ -37,7 +37,12 @@ pub(crate) fn prepare_params(
 
 pub(crate) fn canonical(layout: &StructLayout, name: &str) -> Option<String> {
     let (record, _) = parts(name)?;
-    let len = length(layout, name, crate::span::Span::default(), &mut Vec::new())?;
+    let len = length(
+        layout,
+        name,
+        recant_ast::span::Span::default(),
+        &mut Vec::new(),
+    )?;
     Some(format!("[{record};{len}]"))
 }
 
@@ -115,7 +120,7 @@ pub(crate) fn ensure(layout: &mut StructLayout, name: &Name, errors: &mut Vec<Di
 pub(crate) fn length(
     layout: &StructLayout,
     name: &str,
-    span: crate::span::Span,
+    span: recant_ast::span::Span,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<u32> {
     let (_, size) = parts(name)?;

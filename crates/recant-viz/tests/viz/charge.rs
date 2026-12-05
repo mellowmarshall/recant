@@ -41,7 +41,7 @@ fn fresh(src: &Source) -> [Vec<Vec<usize>>; 2] {
     let ast = recant_syntax::parse(src.text).unwrap();
     let m = recant_mir::lower::lower(&ast).unwrap();
     let c = recant_mir::wf::check(&m).unwrap();
-    let line = &recant_syntax::runs::runs(src.text).unwrap()[0];
+    let line = &recant_ast::runs::runs(src.text).unwrap()[0];
     let msize = (line.start.len() - m.vars.len()) as u32;
     let p = recant_backend::compile_mem(&c, msize).unwrap();
     let (fwd, end) = run(&p, p.load(&line.start, Dir::Forward));

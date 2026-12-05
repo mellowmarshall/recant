@@ -55,8 +55,8 @@ fn offset_ranges_on_real_kernels() {
             "{name}"
         );
         recant_smt::backend_struct::check(&c, &p).unwrap();
-        for run in recant_syntax::runs::runs(src).unwrap() {
-            let recant_syntax::runs::Outcome::Ok(end) = run.want else {
+        for run in recant_ast::runs::runs(src).unwrap() {
+            let recant_ast::runs::Outcome::Ok(end) = run.want else {
                 continue;
             };
 
@@ -147,7 +147,7 @@ fn range_iir_subtraction_cannot_wrap_below_zero() {
     assert_eq!(crate::backend_range::guarded(&guarded), 1);
     let forged = ranges::forged(&c, size, &[], (p.facts, p.unmasked), p.called).unwrap();
     assert!(recant_smt::backend_struct::check(&c, &forged).is_err());
-    let r = recant_syntax::runs::runs(src).unwrap().remove(0);
+    let r = recant_ast::runs::runs(src).unwrap().remove(0);
     assert_eq!(
         recant_mir::interp::run(&c, recant_mir::ir::Dir::Forward, r.fuel, r.budget, &r.start),
         Err(recant_mir::interp::Stop::Mem)
@@ -191,12 +191,12 @@ fn range_forged_counter_bound_is_refuted() {
 fn opt_in_range_kernels_on_core_bend() {
     for (name, src, _, _, _) in NATIVE {
         let p = recant_syntax::parse(src).unwrap();
-        let terms = recant_syntax::lower::lower(&p).unwrap();
+        let terms = recant_ast::lower::lower(&p).unwrap();
         let mut cases = Vec::new();
         let mut expected = Vec::new();
-        for r in recant_syntax::runs::runs(src).unwrap() {
-            if let recant_syntax::runs::Outcome::Ok(end) = r.want {
-                cases.push(recant_syntax::corebend::Exec {
+        for r in recant_ast::runs::runs(src).unwrap() {
+            if let recant_ast::runs::Outcome::Ok(end) = r.want {
+                cases.push(recant_ast::corebend::Exec {
                     procs: terms.procs.clone(),
                     prog: terms.prog.clone(),
                     vars: terms.vars,
@@ -206,12 +206,12 @@ fn opt_in_range_kernels_on_core_bend() {
                     budget: r.budget,
                     start: r.start.clone(),
                 });
-                use recant_syntax::runs::Outcome::Ok as Done;
+                use recant_ast::runs::Outcome::Ok as Done;
                 expected.push(vec![Done(end), Done(r.start)]);
             }
         }
         assert_eq!(
-            recant_syntax::corebend::exec_all(
+            recant_ast::corebend::exec_all(
                 include_str!("../../../../spec/core/core.bend"),
                 &cases,
                 &format!("offset-ranges-{name}")

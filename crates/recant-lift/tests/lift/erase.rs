@@ -6,13 +6,13 @@
 //! on R-MIR and PISA-T against the native function; `chacha20::rounds`
 //! (stored words, store-through) is not.
 
+use recant_ast::ast::{Stmt, StmtKind};
 use recant_backend::exec::Outcome;
 use recant_emu::machine::Dir as EmuDir;
 use recant_lift::wrap::FUEL;
 use recant_lift::{Contract, Lifted};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
-use recant_syntax::ast::{Stmt, StmtKind};
 use std::path::Path;
 
 use recant_workloads::crc32 as native;

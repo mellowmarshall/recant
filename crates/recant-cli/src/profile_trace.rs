@@ -7,10 +7,10 @@ use crate::args::RunOpts;
 use crate::exit::Exit;
 use crate::profile::{CLASSES, Class, watched};
 use crate::profile_watch::Watch;
+use recant_ast::ast::Program;
 use recant_backend::Compiled;
 use recant_mir::interp::Seen;
 use recant_mir::ir::Module;
-use recant_syntax::ast::Program;
 
 /// The iteration budget of a lifted run (the suite's, as
 /// crates/recant-lift/tests/suite.rs runs it).

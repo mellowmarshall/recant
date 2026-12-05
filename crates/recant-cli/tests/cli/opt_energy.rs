@@ -22,6 +22,7 @@
 //! whose dynamic PISA-T steps drop are strictly below at every point.
 
 use crate::opt_corpus::{Certified, Kernel, certified};
+use recant_ast::runs::Outcome;
 use recant_backend::compile_mem;
 use recant_backend::exec::Outcome as Emu;
 use recant_cli::profile::CLASSES;
@@ -36,7 +37,6 @@ use recant_energy::{Params, Reference, estimate, parse};
 use recant_mir::interp::{State, run, run_seen};
 use recant_mir::ir::{Dir, Module};
 use recant_mir::wf;
-use recant_syntax::runs::Outcome;
 
 /// The η points of every figure.
 pub const ETAS: [f64; 4] = [0.90, 0.95, 0.977, 0.99];

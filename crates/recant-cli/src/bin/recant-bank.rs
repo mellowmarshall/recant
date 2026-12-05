@@ -50,7 +50,7 @@ fn live(suite: &str) -> (Vec<(String, Vec<&'static str>)>, String) {
             store: Some(store.to_vec()),
             backward: false,
             engine: Engine::Mir,
-            fuel: recant_syntax::runs::DEFAULT_FUEL,
+            fuel: recant_ast::runs::DEFAULT_FUEL,
             budget: LIFT_BUDGET,
             steps: DEFAULT_STEPS,
         };

@@ -2,6 +2,7 @@
 //! refutation on the trusted side (#695).
 
 use crate::support::{prove, z3};
+use recant_ast::ast::{Expr, ExprKind, Stmt, StmtKind};
 use recant_backend::compile_mem;
 use recant_lift::Lifted;
 use recant_mir::wf;
@@ -12,7 +13,6 @@ use recant_smt::llvm_ir::{self, Func, Kind};
 use recant_smt::llvm_mem::Array;
 use recant_smt::model::Val;
 use recant_smt::{lift_load, lift_mem, lift_struct, sim_backend, sim_lift};
-use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind};
 
 const LAYOUT64: &str = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"";
 const LAYOUT32: &str = "target datalayout = \"e-m:e-p:32:32-i64:64-n32-S128\"";

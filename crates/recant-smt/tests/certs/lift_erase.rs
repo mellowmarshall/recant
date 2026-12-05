@@ -14,12 +14,12 @@
 //! and the direct load at another base (#777).
 
 use crate::support::{prove, z3};
+use recant_ast::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::lift_erase_loop::{self, Form};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::{lift_mem, lift_struct, sim_lift};
-use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 
 const SUITE: &str = include_str!("../../../recant-lift-kernels/ir32/suite.ll");
 const KERNELS: &str = include_str!("../../../recant-lift-kernels/ir32/kernels.ll");
@@ -175,7 +175,7 @@ fn near_misses_of_the_erase_half_are_refused() {
             panic!("the erase's if");
         };
         let same = recant_lift::ops::bin(
-            recant_syntax::ast::BinOp::Eq,
+            recant_ast::ast::BinOp::Eq,
             recant_lift::ops::var("in0_data_1"),
             recant_lift::ops::lit(0),
         );
@@ -191,7 +191,7 @@ fn near_misses_of_the_erase_half_are_refused() {
     let t0 = var(&l, "t0_");
     let bad = mutant(&l, |e| {
         let again = recant_lift::ops::bin(
-            recant_syntax::ast::BinOp::Eq,
+            recant_ast::ast::BinOp::Eq,
             recant_lift::ops::var("in0_data_1"),
             recant_lift::ops::lit(0),
         );

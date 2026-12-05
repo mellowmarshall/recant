@@ -7,6 +7,7 @@
 
 use crate::proofs::prove_all;
 use crate::support::{accepted, demangled, gaps_lifted, ir, lifted, z3};
+use recant_ast::ast::{ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_lift::relation::Holds;
 use recant_smt::cert::{self, Claim, Outcome};
@@ -14,7 +15,6 @@ use recant_smt::lift_cfg::inv;
 use recant_smt::lift_rules::{self, Step};
 use recant_smt::lift_struct::{Found, check};
 use recant_smt::llvm_ir::{self, Arg, Func};
-use recant_syntax::ast::{ExprKind, Stmt, StmtKind, UpdateOp};
 
 /// Every lifted function with a loop: the suite's, the kernels' and the
 /// gaps fixture's, read (not unrolled: the check unrolls by the
@@ -425,9 +425,9 @@ pub(super) fn cycles(f: &Func) -> Vec<String> {
 }
 
 /// `e` with each literal 1 made 2.
-pub(super) fn two_for_one(e: &recant_syntax::ast::Expr) -> recant_syntax::ast::Expr {
+pub(super) fn two_for_one(e: &recant_ast::ast::Expr) -> recant_ast::ast::Expr {
     let mut e = e.clone();
-    fn go(e: &mut recant_syntax::ast::Expr) {
+    fn go(e: &mut recant_ast::ast::Expr) {
         match &mut e.kind {
             ExprKind::Lit(v) if *v == 1 => *v = 2,
             ExprKind::Bin(_, a, b) => {

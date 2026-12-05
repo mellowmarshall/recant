@@ -19,6 +19,9 @@
 use crate::proofs::prove_all;
 use crate::support::{EXAMPLE_LOOPS, EXAMPLE_PROCEDURES, Example, as_main, examples, targets};
 use crate::support::{RUN_LINES, solved, words, z3};
+use recant_ast::corebend::{Exec, exec_all};
+use recant_ast::lower::CoreTerms;
+use recant_ast::runs::Outcome as Run;
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Expr, Instr, Label, Link, Module, Proc, Value};
 use recant_mir::wf;
@@ -32,9 +35,6 @@ use recant_smt::model::{Response, Val, responses};
 use recant_smt::rmir::{EncodeError, Target};
 use recant_smt::sim_lower::{LowerError, lower_sim, lower_sim_with};
 use recant_smt::smtlib::{Script, Sort, eq, lit};
-use recant_syntax::corebend::{Exec, exec_all};
-use recant_syntax::lower::CoreTerms;
-use recant_syntax::runs::Outcome as Run;
 use std::sync::Arc;
 
 /// The fuels and budgets of the runs against the interpreter: a budget
@@ -45,7 +45,7 @@ const FUEL_BUDGET: [(u32, u32); 5] = [(4, 4), (3, 1), (2, 0), (5, 1), (2, 6)];
 
 /// An example's core terms.
 fn terms(ex: &Example) -> CoreTerms {
-    recant_syntax::lower::lower(&ex.program).unwrap_or_else(|d| panic!("{}: {d:?}", ex.file))
+    recant_ast::lower::lower(&ex.program).unwrap_or_else(|d| panic!("{}: {d:?}", ex.file))
 }
 
 /// The core reading of an example.
@@ -633,7 +633,7 @@ procedure main
 /// [`WORDS`] parsed and lowered both ways.
 fn words_program() -> (CoreTerms, Module) {
     let p = recant_syntax::parse(WORDS).unwrap_or_else(|d| panic!("{d:?}"));
-    let t = recant_syntax::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
+    let t = recant_ast::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
     let m = recant_mir::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
     (t, m)
 }
@@ -855,7 +855,7 @@ procedure main
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_procedure_called_twice_is_proved() {
     let p = recant_syntax::parse(TWICE).unwrap_or_else(|d| panic!("{d:?}"));
-    let t = recant_syntax::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
+    let t = recant_ast::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
     let m = recant_mir::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
     let c = wf::check(&m).expect("checked");
     for (name, target) in targets(&c) {

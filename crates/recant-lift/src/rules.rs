@@ -16,7 +16,7 @@
 use crate::llvm::{Bin, Div, Inst, Intrinsic, Op, Pred};
 use crate::ops::{self, Arg};
 use crate::walk::{stmt, update};
-use recant_syntax::ast::{BinOp, Expr, ShiftOp, Stmt, StmtKind, UpdateOp};
+use recant_ast::ast::{BinOp, Expr, ShiftOp, Stmt, StmtKind, UpdateOp};
 
 /// A precondition a rule's lemma assumes: each is undefined behaviour in
 /// LLVM when it fails, and stated by name, never hidden.
@@ -325,10 +325,10 @@ pub fn crc_byte_mem(x: &str, t: &str, mem: (u32, u32), idx: Expr, k: Expr) -> Ve
 pub fn load(v: &str, (base, len): (u32, u32), x: Expr) -> Stmt {
     let e = crate::store::bounded_address(base, len, x);
     stmt(StmtKind::Mem {
-        op: recant_syntax::ast::MemOp::Xor,
-        x: recant_syntax::ast::Name {
+        op: recant_ast::ast::MemOp::Xor,
+        x: recant_ast::ast::Name {
             text: v.to_string(),
-            span: recant_syntax::span::Span::default(),
+            span: recant_ast::span::Span::default(),
         },
         e,
     })
@@ -343,10 +343,10 @@ pub fn load(v: &str, (base, len): (u32, u32), x: Expr) -> Stmt {
 pub fn rmw(w: u32, h: &str, a: Expr, c: &Expr) -> Vec<Stmt> {
     let exch = || {
         stmt(StmtKind::Mem {
-            op: recant_syntax::ast::MemOp::Exch,
-            x: recant_syntax::ast::Name {
+            op: recant_ast::ast::MemOp::Exch,
+            x: recant_ast::ast::Name {
                 text: h.to_string(),
-                span: recant_syntax::span::Span::default(),
+                span: recant_ast::span::Span::default(),
             },
             e: a.clone(),
         })
@@ -356,7 +356,7 @@ pub fn rmw(w: u32, h: &str, a: Expr, c: &Expr) -> Vec<Stmt> {
     }
     let s = 32 - w;
     let added = match &c.kind {
-        recant_syntax::ast::ExprKind::Lit(k) => ops::lit(k << s),
+        recant_ast::ast::ExprKind::Lit(k) => ops::lit(k << s),
         _ => shift_left(c.clone(), s),
     };
     vec![

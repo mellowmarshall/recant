@@ -17,12 +17,12 @@ use crate::support::stores_ir::{
     rmw_ir, scoped_ir, store_fn, update_ir,
 };
 use crate::support::{arrays_ir, demangled, prove, z3};
+use recant_ast::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
 use recant_lift::Lifted;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func, Kind};
 use recant_smt::{lift_mem, lift_struct};
-use recant_syntax::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
 
 pub(crate) const KERNEL: &str = "arrays::huffman::count_lengths";
 
@@ -186,7 +186,7 @@ pub(crate) fn moved(l: &Lifted) -> Lifted {
         for i in [at[1], at[n - 2]] {
             if let StmtKind::Mem { e, .. } = &mut body[i].kind {
                 *e = recant_lift::ops::bin(
-                    recant_syntax::ast::BinOp::Add,
+                    recant_ast::ast::BinOp::Add,
                     e.clone(),
                     recant_lift::ops::lit(1),
                 );
@@ -304,11 +304,8 @@ fn near_misses_of_run_time_stores_are_refuted() {
                         span: e.span,
                     },
                 );
-                *e = recant_lift::ops::bin(
-                    recant_syntax::ast::BinOp::Add,
-                    x,
-                    recant_lift::ops::lit(1),
-                );
+                *e =
+                    recant_lift::ops::bin(recant_ast::ast::BinOp::Add, x, recant_lift::ops::lit(1));
             }
         }
     });

@@ -1,5 +1,5 @@
 //! The golden-vector gate of `recant harness` (`crate::harness`): the
-//! task's vectors, read from their own file with `recant_syntax::runs` (so
+//! task's vectors, read from their own file with `recant_ast::runs` (so
 //! a candidate cannot pass by changing its own `// run:` lines), each run
 //! on the candidate four ways: forward and backward, on the R-MIR
 //! interpreter (`recant_mir::interp`, with the vector's fuel and budget)
@@ -17,6 +17,8 @@
 
 use crate::exit::Exit;
 use crate::stages::{self, emulated, fail, result, uses_memory};
+use recant_ast::runs;
+use recant_ast::runs::{Outcome, Run};
 use recant_backend::compile_mem;
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::step::DEFAULT_STEPS;
@@ -24,7 +26,6 @@ use recant_mir::interp::run as interp;
 use recant_mir::ir::{Dir, Module};
 use recant_mir::wf::Checked;
 use recant_syntax::render::string;
-use recant_syntax::runs::{self, Outcome, Run};
 
 /// The first vector that fails, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]

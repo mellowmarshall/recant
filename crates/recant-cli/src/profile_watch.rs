@@ -4,10 +4,10 @@
 //! program itself. `()` watches nothing (`recant profile`).
 
 use crate::profile::Class;
+use recant_ast::ast::Program;
 use recant_backend::Compiled;
 use recant_mir::interp::Seen;
 use recant_mir::ir::Module;
-use recant_syntax::ast::Program;
 
 /// A watcher of a profile's runs.
 pub trait Watch {

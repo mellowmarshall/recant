@@ -29,8 +29,8 @@
 //! - `udiv`, `urem`: no single expression; `crate::divide` steps them.
 
 use crate::llvm::{Bin, Inst, Intrinsic, Pred};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Name, ShiftOp};
-use recant_syntax::span::Span;
+use recant_ast::ast::{BinOp, Expr, ExprKind, Name, ShiftOp};
+use recant_ast::span::Span;
 
 /// The mask of width `w`: `2^w - 1`.
 pub fn mask(w: u32) -> u32 {

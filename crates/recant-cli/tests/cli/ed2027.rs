@@ -1,7 +1,7 @@
 use crate::bindgen_native::{case, compile_with_c_flags};
 use crate::support::{Temp, recant};
+use recant_ast::runs::Outcome;
 use recant_cli::exit::Exit;
-use recant_syntax::runs::Outcome;
 
 const PIPELINE: &str = include_str!("../../../../spec/lang/ed2027/pipeline.rc");
 pub(super) const MIX: &str = r#"//! Reversible word addition.
@@ -343,7 +343,7 @@ fn qualified_cross_editions_arrays_constants_and_wide_aliases_run_both_ways() {
                 }
                 let run = recant(&args);
                 assert_eq!(run.code, Exit::Ok, "{file} {engine} {backward}: {run:?}");
-                let outcome = recant_syntax::runs::outcome(run.out.trim()).unwrap();
+                let outcome = recant_ast::runs::outcome(run.out.trim()).unwrap();
                 assert!(
                     matches!(outcome, Outcome::Ok(ref words) if words.iter().all(|w| *w == 0)),
                     "{run:?}"
@@ -414,7 +414,7 @@ fn secret_aliases_run_with_array_and_enum_payloads_on_both_engines() {
                     if backward { 7 } else { result };
                 expected.extend([11, 0]);
                 assert_eq!(
-                    recant_syntax::runs::outcome(run.out.trim()).unwrap(),
+                    recant_ast::runs::outcome(run.out.trim()).unwrap(),
                     Outcome::Ok(expected),
                     "{run:?}"
                 );

@@ -1,6 +1,6 @@
 #![doc = "Const generic compilation and diagnostic cases."]
 
-use recant_syntax::diag::Code;
+use recant_ast::diag::Code;
 use recant_syntax::{parse_checked, parse_file_checked};
 use std::path::Path;
 

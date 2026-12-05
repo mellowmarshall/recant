@@ -1,6 +1,6 @@
 use super::{Finding, Rule};
+use recant_ast::span::{Lines, Pos};
 use recant_syntax::render::string;
-use recant_syntax::span::{Lines, Pos};
 use std::fmt::Write;
 
 impl Rule {

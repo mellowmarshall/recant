@@ -1,6 +1,6 @@
 use crate::support::{Temp, csv, recant};
+use recant_ast::runs::{Outcome, outcome};
 use recant_cli::exit::Exit;
-use recant_syntax::runs::{Outcome, outcome};
 use std::process::Command;
 
 pub(super) fn native(command: &mut Command) {

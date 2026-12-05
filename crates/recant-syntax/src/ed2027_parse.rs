@@ -1,11 +1,11 @@
-use crate::diag::{Diagnostic, bound};
 use crate::edition::MODERN_EDITION;
 use crate::engine::{self, Cst};
 use crate::grammar::{HASH, KW_FN, Rule};
 use crate::lexer::{Kind, Lexed, Token};
 use crate::parse::{Parsed, Tokens, syntax};
 use crate::read::too_deep;
-use crate::span::Span;
+use recant_ast::diag::{Diagnostic, bound};
+use recant_ast::span::Span;
 
 pub(crate) fn parse(
     src: &str,

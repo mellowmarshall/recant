@@ -86,7 +86,7 @@ fn certificates(c: &Checked, p: &Compiled) -> Vec<Certificate> {
     let name = "arx256::main";
     let e = |e: backend_cert::BackendError| panic!("{name}: {e}");
     let prog = recant_syntax::parse(&arx::source(ROUNDS, Mutant::None)).expect("parses");
-    let terms = recant_syntax::lower::lower(&prog).expect("core terms");
+    let terms = recant_ast::lower::lower(&prog).expect("core terms");
     vec![
         backend_cert::backend(c, p, name).unwrap_or_else(e),
         backend_cert::backend_back(p, name).unwrap_or_else(e),

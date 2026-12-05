@@ -1,9 +1,9 @@
 //! Mistakes made in the real examples of spec/lang/examples, and the
 //! diagnostics they must give (included by the tests that use them).
 
-use recant_syntax::diag::{Code, Diagnostic};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::{Lines, Pos};
 use recant_syntax::parse_checked;
-use recant_syntax::span::{Lines, Pos};
 
 /// The source of example `name`.
 pub fn example(name: &str) -> String {

@@ -363,7 +363,8 @@ pub fn interpret(c: &Checked, dir: Dir, store: &[u32]) -> Result<Vec<u32>, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use recant_syntax::runs::{Outcome, runs};
+    use recant_ast::runs::Outcome;
+    use recant_ast::runs::runs;
 
     const PLACED: [Kernel; 7] = [AND4, XOR4, MUX4, TOFFOLI4, BCAST_MUX4, ROT_TOFFOLI4, ADDER2];
 

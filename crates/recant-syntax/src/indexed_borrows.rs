@@ -1,9 +1,9 @@
 use crate::arrays::Param;
-use crate::ast::{Expr, ExprKind};
 use crate::borrow;
-use crate::diag::{Code, Diagnostic};
 use crate::params::{Arg, RawProc};
 use crate::structs::StructLayout;
+use recant_ast::ast::{Expr, ExprKind};
+use recant_ast::diag::{Code, Diagnostic};
 use std::collections::HashSet;
 
 #[allow(clippy::too_many_arguments)]

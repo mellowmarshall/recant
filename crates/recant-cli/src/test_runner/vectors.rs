@@ -1,13 +1,13 @@
 use crate::args_test::Engines;
 use crate::exit::Exit;
 use crate::stages;
+use recant_ast::runs::{IoRun, Outcome, Run};
 use recant_backend::{Compiled, compile_mem};
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::step::DEFAULT_STEPS;
 use recant_mir::interp::{State, Stop, Streams, run_seen_io};
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
-use recant_syntax::runs::{IoRun, Outcome, Run};
 use std::collections::BTreeMap;
 
 fn inverse(r: &Run) -> Outcome {

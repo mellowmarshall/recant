@@ -1,7 +1,7 @@
 use crate::bindgen_native::{compile_with_c_flags, golden};
 use crate::support::{Temp, recant};
+use recant_ast::runs::{Outcome, runs};
 use recant_cli::exit::Exit;
-use recant_syntax::runs::{Outcome, runs};
 
 const SOURCE: &str = include_str!("../fixtures/shared_borrows.rc");
 

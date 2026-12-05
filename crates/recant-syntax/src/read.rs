@@ -11,19 +11,19 @@
 //! statement reading lives in [`crate::read_stmt`].
 
 use crate::arrays::ArrayLayout;
-use crate::ast::{Name, Program};
 use crate::const_expr::ConstValue;
 use crate::contracts::Found;
 use crate::contracts_template::{self, Expanded};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
 use crate::lexer::{Kind, Token};
 use crate::params::{self, RawProc};
 use crate::parse::FileContext;
 use crate::scoped::Locals;
-use crate::span::Span;
 use crate::structs::{ConstWord, StructLayout};
+use recant_ast::ast::{Name, Program};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
@@ -188,7 +188,7 @@ impl<'a> Reader<'a> {
         let (vars, layout, raw_procs, span) =
             self.unscoped(n, initial, &mut decl_errors).map_err(|d| {
                 decl_errors.push(d);
-                crate::diag::sorted_unique(std::mem::take(&mut decl_errors))
+                recant_ast::diag::sorted_unique(std::mem::take(&mut decl_errors))
             })?;
         let (slots, struct_layout, suppressed, mut errors) = self.locals.take().finish();
         errors.extend(decl_errors);
@@ -247,7 +247,7 @@ impl<'a> Reader<'a> {
             &mut errors,
         );
         if !errors.is_empty() {
-            return Err(crate::diag::sorted_unique(errors));
+            return Err(recant_ast::diag::sorted_unique(errors));
         }
         vars.extend(slots);
         let crate::specialize::ExpandedProcs {

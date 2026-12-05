@@ -1,7 +1,7 @@
 //! Real-file integration tests for multi-file `import "path.rc"` (#1023).
 
+use recant_ast::diag::Code;
 use recant_syntax::contracts;
-use recant_syntax::diag::Code;
 use recant_syntax::print::print;
 use recant_syntax::render::{human_all, json_all};
 use recant_syntax::{parse, parse_file_checked};
@@ -39,9 +39,7 @@ impl Drop for TempDir {
     }
 }
 
-fn parse_temp(
-    path: &Path,
-) -> Result<recant_syntax::ast::Program, Vec<recant_syntax::diag::Diagnostic>> {
+fn parse_temp(path: &Path) -> Result<recant_ast::ast::Program, Vec<recant_ast::diag::Diagnostic>> {
     let src = std::fs::read_to_string(path).expect("read temp file");
     parse_file_checked(path, &src)
 }

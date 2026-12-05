@@ -48,13 +48,13 @@ use crate::analyze_json::{
 use crate::args::{EnergyOpts, Engine, RunOpts};
 use crate::exit::Exit;
 use crate::profile_energy::{params, word};
+use recant_ast::ast::Name;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, runs_with_io};
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::{EtaBreakeven, Params, eta_breakeven_of};
-use recant_syntax::ast::Name;
-use recant_syntax::diag::{Code, Diagnostic};
 use recant_syntax::laws::{laws_of, strings};
 use recant_syntax::render::string;
-use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, runs_with_io};
 use std::collections::HashMap;
 
 /// How many cost sites a refusal names.

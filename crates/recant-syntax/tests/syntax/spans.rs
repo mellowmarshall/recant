@@ -4,9 +4,9 @@
 //! program. Lines and columns agree with a count of the characters, for
 //! every kind of line end.
 
-use recant_syntax::ast::{Expr, ExprKind, Name, Procedure, Program, Stmt, StmtKind, UpdateOp};
+use recant_ast::ast::{Expr, ExprKind, Name, Procedure, Program, Stmt, StmtKind, UpdateOp};
+use recant_ast::span::{Lines, Pos, Span};
 use recant_syntax::parse;
-use recant_syntax::span::{Lines, Pos, Span};
 use std::path::PathBuf;
 
 /// Every example: its file name and source.

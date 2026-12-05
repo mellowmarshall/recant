@@ -12,8 +12,8 @@ use crate::diff;
 use crate::doc;
 use crate::man::{self, ManCmd};
 use crate::sarif::OutputFormat;
+use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word, words};
 use recant_emu::step::DEFAULT_STEPS;
-use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word, words};
 use std::path::Path;
 
 #[path = "doctor.rs"]

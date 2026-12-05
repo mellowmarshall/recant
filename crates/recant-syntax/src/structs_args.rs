@@ -2,9 +2,9 @@
 //! scalar, array, and nested `struct` arguments ([`crate::structs`]).
 
 use crate::arrays::{Param, ParamKind};
-use crate::diag::{Code, Diagnostic};
 use crate::params::{Arg, VarKind};
 use crate::structs::StructLayout;
+use recant_ast::diag::{Code, Diagnostic};
 
 impl StructLayout {
     /// Atomic store/array resource keys covered by `arg` for L2 disjoint

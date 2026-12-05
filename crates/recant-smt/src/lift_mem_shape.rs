@@ -6,9 +6,9 @@
 //! form (`<load moves>; C; copy_rets; <stream>; inv(C)`).
 
 use crate::llvm_ir::Func;
+use recant_ast::ast::{Expr, ExprKind, MemOp, Name, Stmt, StmtKind};
+use recant_ast::check::MAIN;
 use recant_lift::{Contract, Lifted};
-use recant_syntax::ast::{Expr, ExprKind, MemOp, Name, Stmt, StmtKind};
-use recant_syntax::check::MAIN;
 use std::collections::HashSet;
 
 /// An array's layout: name, bytes, width, base, a table's words, a
@@ -219,8 +219,8 @@ fn match_store_through(
 /// order, `main` last in `w`? The callees' procedures (#1026), which touch
 /// no array: the wrap keeps them as the scalar program has them (#1031),
 /// so its `main`'s calls run the scalar program's.
-fn same_procedures(w: &recant_syntax::ast::Program, l: &recant_syntax::ast::Program) -> bool {
-    let others = |p: &recant_syntax::ast::Program| -> Vec<recant_syntax::ast::Procedure> {
+fn same_procedures(w: &recant_ast::ast::Program, l: &recant_ast::ast::Program) -> bool {
+    let others = |p: &recant_ast::ast::Program| -> Vec<recant_ast::ast::Procedure> {
         p.procs
             .iter()
             .filter(|q| q.name.text != MAIN)
@@ -278,7 +278,7 @@ pub(crate) fn rules(f: &Func, l: &Lifted) -> Result<Shape, String> {
             m.msize
         ));
     }
-    let body = |p: &recant_syntax::ast::Program, n: &str| {
+    let body = |p: &recant_ast::ast::Program, n: &str| {
         p.procs
             .iter()
             .find(|q| q.name.text == n)

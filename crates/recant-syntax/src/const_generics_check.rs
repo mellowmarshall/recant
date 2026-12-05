@@ -1,11 +1,11 @@
-use crate::ast::Name;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::lexer::{Kind, Token};
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
 use crate::structs::StructLayout;
+use recant_ast::ast::Name;
+use recant_ast::diag::{Code, Diagnostic};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn parameters(proc: &Cst, tokens: &[Token]) -> Result<Vec<Name>, Diagnostic> {

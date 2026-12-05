@@ -20,6 +20,8 @@
 //!   R-MIR interpreter shows the call changing that word.
 
 use crate::support::z3;
+use recant_ast::contracts::{Side, Subject, Words};
+use recant_ast::diag::Code;
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_mir::wf;
@@ -28,8 +30,7 @@ use recant_smt::cert_cache::Cache;
 use recant_smt::model::Val;
 use recant_smt::solver;
 use recant_smt::spec_cert::spec;
-use recant_syntax::contracts::{self, Side, Subject, Words};
-use recant_syntax::diag::Code;
+use recant_syntax::contracts;
 
 /// An annotated example and the run its certificate is for.
 pub(crate) struct Kernel {

@@ -8,13 +8,13 @@
 //! #367, and the `2^n` word of one before the loop is no LLVM value at the
 //! loop's top ([`a_shift_by_a_value_in_a_loop_lifted_in_place_is_checked`]).
 
+use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::lift_cfg::inv;
 use recant_smt::lift_rules::{self, Template};
 use recant_smt::lift_struct::check;
 use recant_smt::llvm_ir::{self, Func};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 
 // `native` is the recant-lift test's
 #[allow(dead_code)]

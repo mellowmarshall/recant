@@ -42,7 +42,7 @@ use crate::llvm::{Bin, Op, Operand, Pred, Term};
 use crate::ops::{self, Arg};
 use crate::relation::Top;
 use crate::walk::{Bind, Role, Walk, stmt, update};
-use recant_syntax::ast::{BinOp, Stmt, StmtKind, UpdateOp};
+use recant_ast::ast::{BinOp, Stmt, StmtKind, UpdateOp};
 use std::collections::HashMap;
 
 mod crc;
@@ -456,7 +456,7 @@ impl Walk<'_> {
         b: usize,
         i: usize,
         ctx: &LoopCtx,
-    ) -> Result<Option<(String, UpdateOp, recant_syntax::ast::Expr)>, Error> {
+    ) -> Result<Option<(String, UpdateOp, recant_ast::ast::Expr)>, Error> {
         let inst = &self.f.blocks[b].insts[i];
         if inst.width != 32 {
             return Ok(None);

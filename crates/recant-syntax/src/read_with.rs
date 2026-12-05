@@ -8,15 +8,17 @@
 //! is (`R-WF-027`), in scope for the rest of the setup and the body, and
 //! closed at `end`.
 
-use crate::ast::{Name, Stmt, StmtKind, UpdateOp};
-use crate::diag::{Code, Diagnostic};
+use recant_ast::ast::{Name, Stmt, StmtKind};
+
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
-use crate::span::Span;
 use crate::typecheck_stmt;
 use crate::with_uncompute::WithBlock;
+use recant_ast::ast::UpdateOp;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 
 /// Maximum total statements expanded by one `with ... do ... end` block,
 /// preventing exponential blowup from deeply nested `with` setups.

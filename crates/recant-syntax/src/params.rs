@@ -17,20 +17,20 @@
 //!   `R-WF-004`, and `R-WF-005` even when never called.
 
 use crate::arrays::{self, ArrayAccessKind, ArrayLayout, Param, ParamKind};
-use crate::ast::{Expr, Name, Stmt};
 use crate::borrow::{self, CallBorrows};
 use crate::callgraph::CallGraph;
-use crate::check::MAIN;
-use crate::contracts::LoopSpec;
-use crate::diag::{Code, Diagnostic};
-use crate::loop_spec::{Loops, raw_loops};
+use crate::loop_spec::raw_loops;
 use crate::secret;
-use crate::span::Span;
 use crate::specialize::{ExpandedProcs, check_template_body, peel_proc, specialize_all};
 use crate::structs::StructLayout;
 use crate::structs_args;
 use crate::types::ScalarType;
 use crate::with_uncompute::WithBlock;
+use recant_ast::ast::{Expr, Name, Stmt};
+use recant_ast::check::MAIN;
+use recant_ast::contracts::{LoopSpec, Loops};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
 /// How a call argument resolved in its enclosing scope.

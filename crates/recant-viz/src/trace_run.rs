@@ -11,13 +11,13 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use recant_ast::runs::{runs, word};
 use recant_backend::compile_mem;
 use recant_backend::exec::Outcome;
 use recant_backend::regs::Home;
 use recant_emu::disasm::word_text;
 use recant_emu::machine::{Dir, Machine};
 use recant_emu::trace::step_pc;
-use recant_syntax::runs::{runs, word};
 
 use crate::charge_run::{Charge, LIMIT};
 

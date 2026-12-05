@@ -1,7 +1,7 @@
 //! Tests for explicit integer and boolean scalar types (`bool`, `i8`, `u8`,
 //! `i16`, `u16`, `i32`, `u32`, issue #1061, `R-WF-027` `type-mismatch`).
 
-use recant_syntax::diag::{Code, Diagnostic};
+use recant_ast::diag::{Code, Diagnostic};
 use recant_syntax::{parse_checked, parse_file_checked};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

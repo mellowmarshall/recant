@@ -1,11 +1,11 @@
 //! Statement, condition, update, swap, array-index, and `local` type checks
 //! (companion to [`crate::typecheck`], `R-WF-027` `type-mismatch`, issue #1061).
 
-use crate::ast::UpdateOp;
-use crate::diag::Diagnostic;
-use crate::span::Span;
 use crate::typecheck::{check_lit, check_untyped_int, err};
 use crate::types::{ExprType, ScalarType};
+use recant_ast::ast::UpdateOp;
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
 
 /// Check a condition expression (`if`, `fi`, `from`, `until`, contract clause).
 pub(crate) fn check_cond(cond: ExprType, span: Span, errors: &mut Vec<Diagnostic>) {

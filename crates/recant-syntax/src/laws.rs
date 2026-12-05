@@ -1,12 +1,12 @@
 //! The built-in laws L1 to L12 (issue #56): [`LAWS`] is the one table of
 //! them. Each law says how far it is enforced today, by which passes, and
-//! which codes of [`crate::diag::CODES`] report a break of it. spec/lang/laws.json
+//! which codes of [`recant_ast::diag::CODES`] report a break of it. spec/lang/laws.json
 //! is [`laws_json`] (`recant-codes --laws`, run by `scripts/generate/all.sh`),
 //! `recant laws` prints it, and each diagnostic's JSON names its laws
 //! ([`laws_of`]).
 
-use crate::diag::Code;
 use crate::render::string;
+use recant_ast::diag::Code;
 
 /// How far a law is enforced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

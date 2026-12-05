@@ -1,6 +1,10 @@
 #![doc = "I/O horizon syntax, formatting and source checks."]
 
-use recant_syntax::{diag::Code, parse, print::print};
+use recant_ast::diag::Code;
+
+use recant_syntax::parse;
+
+use recant_syntax::print::print;
 
 #[test]
 fn io_horizons_parse_and_print_specialized_struct_fields() {
@@ -12,7 +16,7 @@ fn io_horizons_parse_and_print_specialized_struct_fields() {
     assert!(printed.contains("in_exch w__value"), "{printed}");
     assert!(printed.contains("out_commit w__value"), "{printed}");
     parse(&printed).unwrap();
-    assert!(recant_syntax::lower::lower(&program).is_err());
+    assert!(recant_ast::lower::lower(&program).is_err());
 }
 
 #[test]
@@ -43,7 +47,7 @@ fn io_horizons_check_secrecy_types_and_reversible_setups() {
         ),
     ] {
         let errors = parse(source)
-            .and_then(|p| recant_syntax::check::check(&p).map(|_| ()))
+            .and_then(|p| recant_ast::check::check(&p).map(|_| ()))
             .expect_err(source);
         assert!(errors.iter().any(|d| d.code == code), "{source} {errors:?}");
     }

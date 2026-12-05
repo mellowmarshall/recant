@@ -12,13 +12,13 @@
 
 use crate::support;
 
+use recant_ast::runs::Outcome;
 use recant_mir::charge::{Charge, Pos};
 use recant_mir::interp::{Ran, State, run_seen};
 use recant_mir::interp::{Stop, run};
 use recant_mir::invert::Oriented;
 use recant_mir::ir::{Dir, FlagOp, Module};
 use recant_mir::{invert, lower::lower, parse::parse, print::print, wf};
-use recant_syntax::runs::Outcome;
 use support::{all_examples, examples, outcome, programs};
 
 fn module(name: &str, src: &str) -> Module {

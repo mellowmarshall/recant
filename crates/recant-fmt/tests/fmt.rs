@@ -1,9 +1,10 @@
 #![doc = "Integration tests with real Recant programs and the formatter binary."]
 
+use recant_ast::contracts::{Clause, Contracted};
+use recant_ast::runs::runs;
 use recant_fmt::format_str;
-use recant_syntax::contracts::{self, Clause, Contracted};
+use recant_syntax::contracts;
 use recant_syntax::lexer::{Kind, lex};
-use recant_syntax::runs::runs;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -79,7 +80,7 @@ fn spellings(source: &str) -> Vec<(Kind, String)> {
     lexed.tokens.into_iter().map(|t| (t.kind, t.text)).collect()
 }
 
-fn clauses(clauses: &[Clause]) -> Vec<(contracts::Side, &contracts::Term)> {
+fn clauses(clauses: &[Clause]) -> Vec<(recant_ast::contracts::Side, &recant_ast::contracts::Term)> {
     clauses.iter().map(|c| (c.side, &c.term)).collect()
 }
 
@@ -129,11 +130,11 @@ fn assert_contracts(before: &Contracted, after: &Contracted, file: &str) {
 }
 
 fn assert_lowering(
-    before: &recant_syntax::ast::Program,
-    after: &recant_syntax::ast::Program,
+    before: &recant_ast::ast::Program,
+    after: &recant_ast::ast::Program,
     file: &str,
 ) {
-    let bend = |p| recant_syntax::lower::lower(p).unwrap_or_else(|err| panic!("{file}: {err:?}"));
+    let bend = |p| recant_ast::lower::lower(p).unwrap_or_else(|err| panic!("{file}: {err:?}"));
     let mir = |p| recant_mir::lower::lower(p).unwrap_or_else(|err| panic!("{file}: {err:?}"));
     assert_eq!(bend(before), bend(after), "{file}: core.bend");
     let left = mir(before);
@@ -476,11 +477,7 @@ fn unsupported_edition_with_future_syntax_reports_unknown_edition() {
 fn parse_example(path: &Path, source: &str) -> Contracted {
     match contracts::parse_file(path, source) {
         Ok(program) => program,
-        Err(ds)
-            if ds
-                .iter()
-                .all(|d| d.code == recant_syntax::diag::Code::NoMain) =>
-        {
+        Err(ds) if ds.iter().all(|d| d.code == recant_ast::diag::Code::NoMain) => {
             assert!(runs(source).unwrap().is_empty());
             assert!(recant_syntax::edition::is_modern(&lex(source).tokens));
             contracts::parse_file(path, &format!("{source}\nfn main() {{}}\n"))

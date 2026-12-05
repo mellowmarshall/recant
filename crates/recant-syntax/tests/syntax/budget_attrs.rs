@@ -8,12 +8,18 @@
 //! a limit that is not a const word and an attribute that is neither of
 //! the two forms are diagnostics at the exact place.
 
-use recant_syntax::attrs::{BUDGET_CLASSES, BUDGET_FORM, DENY_LOSS, ProcBudget};
+use recant_ast::contracts::BUDGET_CLASSES;
+
+use recant_syntax::attrs::BUDGET_FORM;
+
+use recant_syntax::attrs::DENY_LOSS;
+
+use recant_ast::contracts::ProcBudget;
+use recant_ast::diag::Code;
+use recant_ast::lower::lower;
+use recant_ast::span::Lines;
 use recant_syntax::contracts;
-use recant_syntax::diag::Code;
-use recant_syntax::lower::lower;
 use recant_syntax::print::print;
-use recant_syntax::span::Lines;
 use recant_syntax::{parse, parse_checked};
 
 fn example(rel: &str) -> String {
@@ -156,7 +162,7 @@ fn several_attributes_add_up_in_source_order() {
 }
 
 /// The one diagnostic of `src`.
-fn one(src: &str) -> recant_syntax::diag::Diagnostic {
+fn one(src: &str) -> recant_ast::diag::Diagnostic {
     let ds = parse(src).expect_err(src);
     assert_eq!(ds.len(), 1, "{src}: {ds:?}");
     ds.into_iter().next().expect("one")

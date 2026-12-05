@@ -4,12 +4,14 @@
 //! indexed operations (`x <=> a[e]`, `x ^= a[e]`, `a[e] op= rhs`), and
 //! typed array parameters (`array a[N]`) under L2 disjoint aliasing.
 
-use crate::ast::{BinOp, Expr, ExprKind, MemOp, Name, Stmt, StmtKind, UpdateOp};
-use crate::diag::{Code, Diagnostic};
+use recant_ast::ast::{BinOp, Expr, ExprKind, MemOp, Name, Stmt, StmtKind};
+
 use crate::params::RawStmt;
-use crate::span::Span;
 use crate::types::ScalarType;
 use crate::with_invert;
+use recant_ast::ast::UpdateOp;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
 /// Static memory slice assigned to a declared array `m[base .. base + len]`.

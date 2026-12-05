@@ -3,10 +3,10 @@
 //! uncompute under an inverted call or past that copy (`rmir_class`).
 
 use crate::profile::Class;
+use recant_ast::ast::Spelled;
 use recant_mir::interp::{Ran, Seen};
 use recant_mir::invert::Oriented;
 use recant_mir::ir::{Dir, FlagOp, Instr, Link, Module, Region, Value};
-use recant_syntax::ast::Spelled;
 
 /// The lifted embedding's copy: the one copy statement (update, swap,
 /// flag, or shadow `MXOR`, excluding wrapper `EXCH` store moves and calls)
@@ -108,9 +108,9 @@ pub(crate) fn rmir_class(s: &Seen<'_>, after: bool) -> (&'static str, Class) {
         false => Class::Forward,
     };
     match s.ran {
-        Ran::Instr(Oriented::Update { op, .. }) => (op.text(), data),
+        Ran::Instr(Oriented::Update { op, .. }) => (op.spelling(), data),
         Ran::Instr(Oriented::Swap { .. }) => ("swap", data),
-        Ran::Instr(Oriented::Mem { op, .. }) => (recant_mir::print::mem_op(op), Class::Memory),
+        Ran::Instr(Oriented::Mem { op, .. }) => (op.spelling(), Class::Memory),
         Ran::Instr(Oriented::Flag { op, .. }) => {
             let class = match op {
                 FlagOp::Burn | FlagOp::Unburn => Class::Burn,

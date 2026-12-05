@@ -43,7 +43,7 @@ pub(crate) fn type_signature(node: &Cst, tokens: &[Token]) -> String {
 }
 
 pub(crate) fn methods(tree: &Cst, tokens: &[Token], source: &str, docs: &mut [ProcDoc]) {
-    let lines = recant_syntax::span::Lines::new(source);
+    let lines = recant_ast::span::Lines::new(source);
     for block in kids(tree, Rule::ImplBlock) {
         if kid(block, Rule::ConstParameters).is_none()
             && kid(block, Rule::TypeConstArguments).is_none()
@@ -97,7 +97,7 @@ pub(crate) fn constants(
     source: &str,
     docs: &mut Vec<crate::doc::ConstDoc>,
 ) {
-    let lines = recant_syntax::span::Lines::new(source);
+    let lines = recant_ast::span::Lines::new(source);
     for block in kids(tree, Rule::ImplBlock) {
         let Some(owner) = kid(block, Rule::Identifier) else {
             continue;

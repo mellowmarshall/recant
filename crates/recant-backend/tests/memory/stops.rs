@@ -91,12 +91,13 @@ fn each_core_stop_is_its_pisa_t_trap_both_ways() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn each_core_stop_is_core_bends_stop_both_ways() {
-    use recant_syntax::corebend::{Exec, exec_all};
-    use recant_syntax::runs::Outcome;
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
+    use recant_ast::runs::Outcome;
     let mut execs = Vec::new();
     for r in ROWS {
         let p = recant_syntax::parse(r.src).unwrap_or_else(|d| panic!("{d:?}"));
-        let t = recant_syntax::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
+        let t = recant_ast::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
         assert_eq!(r.start.len(), t.vars + r.msize as usize);
         execs.push(Exec {
             procs: t.procs,

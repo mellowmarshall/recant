@@ -1,6 +1,7 @@
 #![doc = "The language edition registry and module header check."]
 
-use crate::diag::{Code, Diagnostic};
+use recant_ast::diag::Code;
+
 use crate::engine::Cst;
 use crate::grammar::{
     EXCLUSIVE_RANGE, INCLUSIVE_RANGE, KW_CANT, KW_EDITION, KW_FN, KW_IN, KW_RECANT, Rule,
@@ -8,6 +9,7 @@ use crate::grammar::{
 use crate::lexer::{Kind, Token};
 use crate::read_decl::header_kids;
 use crate::render::string;
+use recant_ast::diag::Diagnostic;
 
 #[doc = "The edition used when a module has no edition declaration."]
 pub const DEFAULT_EDITION: &str = "2026";

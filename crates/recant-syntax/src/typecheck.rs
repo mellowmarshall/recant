@@ -5,14 +5,16 @@
 //! statement, update, condition, array-index, and `local` checks live in
 //! [`crate::typecheck_stmt`].
 
-use crate::ast::{BinOp, Spelled};
-use crate::diag::{Code, Diagnostic};
-use crate::span::Span;
+use recant_ast::ast::BinOp;
+
 use crate::typecheck_cmp::{CmpKind, check_cmp};
 use crate::types::{ExprType, ScalarType};
+use recant_ast::ast::Spelled;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 
 pub(crate) fn check_input(
-    x: &crate::ast::Name,
+    x: &recant_ast::ast::Name,
     ty: Option<ScalarType>,
     errors: &mut Vec<Diagnostic>,
 ) {
@@ -169,7 +171,7 @@ pub(crate) fn check_bin(
     if lhs == ExprType::Error || rhs == ExprType::Error {
         return ExprType::Error;
     }
-    let op_str = op.text();
+    let op_str = op.spelling();
     match op {
         BinOp::Eq => return check_cmp(CmpKind::Eq, "==", None, lhs, rhs, span, errors),
         BinOp::Lt => return check_cmp(CmpKind::Unsigned, "<", Some("<$"), lhs, rhs, span, errors),

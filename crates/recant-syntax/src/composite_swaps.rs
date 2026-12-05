@@ -1,13 +1,13 @@
 use crate::arrays::ArrayAccessKind;
-use crate::ast::{BinOp, Expr, ExprKind, MemOp, Name, StmtKind};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::{Arg, RawStmt, VarKind};
 use crate::read::Reader;
-use crate::span::Span;
 use crate::structs::FieldKind;
 use crate::types::ScalarType;
+use recant_ast::ast::{BinOp, Expr, ExprKind, MemOp, Name, StmtKind};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 
 struct Slot {
     name: Name,

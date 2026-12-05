@@ -1,14 +1,15 @@
 use crate::check_gate::fresh_tools;
 use crate::support::{Ran, Temp, example, examples_dir, recant, recant_tools};
+use recant_ast::contracts::{Side, Subject, Words};
+use recant_ast::runs::{Outcome, outcome};
+use recant_ast::span::Lines;
 use recant_cli::exit::Exit;
 use recant_mir::interp::{State, run_seen};
 use recant_mir::{ir::Dir, lower::lower, wf};
 use recant_smt::solver;
-use recant_syntax::contracts::{self, Side, Subject, Words};
+use recant_syntax::contracts;
 use recant_syntax::laws::{BY_CHECK, BY_EDITION, BY_PARK, BY_SPEC, checked_by, strings};
 use recant_syntax::render::string;
-use recant_syntax::runs::{Outcome, outcome};
-use recant_syntax::span::Lines;
 use std::path::Path;
 
 #[test]

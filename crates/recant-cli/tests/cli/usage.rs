@@ -118,7 +118,7 @@ fn traps_and_the_step_limit() {
     for steps in ["0", "1000", "0x3e8"] {
         let r = recant(&["run", p, "--engine", "emu", "--steps", steps]);
         assert_eq!((r.code, r.err.as_str()), (Exit::Limit, ""), "{r:?}");
-        let n = recant_syntax::runs::word(steps).expect("a word");
+        let n = recant_ast::runs::word(steps).expect("a word");
         assert_eq!(r.out, format!("limit {n}\n"));
     }
 }

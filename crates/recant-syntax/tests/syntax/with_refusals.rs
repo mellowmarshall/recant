@@ -7,7 +7,7 @@
 //! fields, arrays, data memory), directly or through a `call`/`uncall`.
 
 use crate::with_uncompute::{one, refused};
-use recant_syntax::diag::Code;
+use recant_ast::diag::Code;
 use recant_syntax::{parse_checked, parse_file_checked};
 
 const DISJOINT: &str =

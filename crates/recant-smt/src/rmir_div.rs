@@ -87,10 +87,10 @@ use crate::rmir_block::advance;
 use crate::rmir_state::Side;
 use crate::rmir_word::Words;
 use crate::smtlib::{Script, Sort, and, app, eq, extract, lit, not, zext};
+use recant_ast::ast::{Expr, Name, Procedure, Program, Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_mir::ir::{Dir, Expr as IExpr, Instr, Value};
 use recant_mir::wf::Checked;
-use recant_syntax::ast::{Expr, Name, Procedure, Program, Stmt, StmtKind, UpdateOp};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 
@@ -422,7 +422,7 @@ pub(crate) fn mapped(e: &IExpr, at: &dyn Fn(Value) -> Option<Value>) -> Option<I
 pub(crate) fn var_code(p: &Program, body: Vec<Stmt>) -> Option<Vec<Instr>> {
     let main = Procedure {
         name: Name {
-            text: recant_syntax::check::MAIN.to_string(),
+            text: recant_ast::check::MAIN.to_string(),
             span: Default::default(),
         },
         body,

@@ -8,9 +8,14 @@
 //! the u32 / two's-complement result. The runs on R-MIR and PISA-T, both
 //! ways, are recant-cli's `tests/cli/derived_ops.rs`.
 
-use recant_syntax::contracts::{self, Words};
-use recant_syntax::diag::Code;
-use recant_syntax::{lower::lower, parse, parse_checked, print::print};
+use recant_syntax::contracts;
+
+use recant_ast::contracts::Words;
+use recant_ast::diag::Code;
+use recant_ast::lower::lower;
+use recant_syntax::parse;
+use recant_syntax::parse_checked;
+use recant_syntax::print::print;
 
 /// The corner words of #1054.
 const CORNERS: [u32; 5] = [0, 1, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF];
@@ -19,7 +24,7 @@ fn program(stmt: &str) -> String {
     format!("x s y\nprocedure main\n  {stmt}\n")
 }
 
-fn tree(stmt: &str) -> recant_syntax::ast::Program {
+fn tree(stmt: &str) -> recant_ast::ast::Program {
     parse_checked(&program(stmt))
         .unwrap_or_else(|d| panic!("{stmt}: {d:?}"))
         .unspanned()

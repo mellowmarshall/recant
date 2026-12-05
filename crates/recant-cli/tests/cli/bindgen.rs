@@ -1,8 +1,8 @@
 use crate::bindgen_native as native;
 use crate::support::{Temp, example, examples_dir, recant};
 use native::{case, compile, golden, native};
+use recant_ast::runs::{Outcome, runs};
 use recant_cli::exit::Exit;
-use recant_syntax::runs::{Outcome, runs};
 use std::process::Command;
 
 fn paths(file: &str) -> Vec<String> {

@@ -1,7 +1,7 @@
 //! Tests for ergonomic `if` statements (#1053): optional `else` arm,
 //! optional `fi` exit assertion, and `R-WF-026` (`if-condition-write`).
 
-use recant_syntax::diag::Code;
+use recant_ast::diag::Code;
 use recant_syntax::print::print;
 use recant_syntax::{parse_checked, parse_file_checked};
 use std::fs;

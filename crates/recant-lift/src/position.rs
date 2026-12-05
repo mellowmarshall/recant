@@ -28,8 +28,8 @@
 //! is the `DIFile`'s `filename` with `.` and `..` resolved. IR built
 //! without debug info has no `!dbg`: its statements name `.ll` lines only.
 
-use recant_syntax::ast::{Expr, Stmt, StmtKind};
-use recant_syntax::span::Span;
+use recant_ast::ast::{Expr, Stmt, StmtKind};
+use recant_ast::span::Span;
 use std::collections::HashMap;
 
 /// The byte span of each line of an IR text (index: line − 1).

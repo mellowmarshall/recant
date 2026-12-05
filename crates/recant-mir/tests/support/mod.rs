@@ -2,8 +2,8 @@
 //! deterministic generator of well-formed programs, and the conversion of
 //! an interpreter result to a run-line outcome.
 
+use recant_ast::runs::{Outcome, Run, runs};
 use recant_mir::interp::Stop;
-use recant_syntax::runs::{Outcome, Run, runs};
 use std::path::PathBuf;
 
 /// An example of spec/lang/examples.
@@ -64,9 +64,7 @@ fn read(sub: &str) -> Vec<Example> {
             let mut src = std::fs::read_to_string(&p).expect("readable");
             let runs = runs(&src).unwrap_or_else(|e| panic!("{file}: {e}"));
             if let Err(ds) = recant_syntax::parse_file_checked(&p, &src)
-                && ds
-                    .iter()
-                    .all(|d| d.code == recant_syntax::diag::Code::NoMain)
+                && ds.iter().all(|d| d.code == recant_ast::diag::Code::NoMain)
             {
                 assert!(runs.is_empty(), "{file}: a runnable example needs main");
                 assert!(recant_syntax::edition::is_modern(

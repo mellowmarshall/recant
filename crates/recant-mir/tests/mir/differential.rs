@@ -5,17 +5,17 @@
 //! the forward run; and the inverse (backward) from another store. The
 //! outcomes, stores and stop reasons, must be equal.
 //!
-//! Ignored by default: it needs Bend 2 (`recant_syntax::corebend` says
+//! Ignored by default: it needs Bend 2 (`recant_ast::corebend` says
 //! where it looks). Run it with
 //! `cargo test -p recant-mir --test differential -- --ignored --nocapture`.
 
 use crate::support;
 
+use recant_ast::corebend::{Exec, Parks, exec_all_flagged};
+use recant_ast::runs::Outcome;
 use recant_mir::interp::{State, Stop, run_state};
 use recant_mir::ir::Dir;
 use recant_mir::{lower::lower, wf};
-use recant_syntax::corebend::{Exec, Parks, exec_all_flagged};
-use recant_syntax::runs::Outcome;
 use support::{all_examples, memory_programs, outcome, programs};
 
 /// How many generated programs run, without and with memory, park and
@@ -36,7 +36,7 @@ struct Job {
     other: Vec<u32>,
 }
 
-fn parse_job(j: &Job) -> recant_syntax::ast::Program {
+fn parse_job(j: &Job) -> recant_ast::ast::Program {
     let parsed = match &j.path {
         Some(p) => recant_syntax::parse_file(p, &j.src),
         None => recant_syntax::parse(&j.src),
@@ -73,7 +73,7 @@ fn mir(j: &Job) -> Vec<(Outcome, Parks)> {
 /// The core.bend runs of a job.
 fn execs(j: &Job) -> [Exec; 2] {
     let p = parse_job(j);
-    let t = recant_syntax::lower::lower(&p).unwrap_or_else(|d| panic!("{}: {d:?}", j.name));
+    let t = recant_ast::lower::lower(&p).unwrap_or_else(|d| panic!("{}: {d:?}", j.name));
     let exec = |inverse, and_back, start: &[u32]| Exec {
         procs: t.procs.clone(),
         prog: t.prog.clone(),

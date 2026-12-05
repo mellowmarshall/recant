@@ -6,8 +6,8 @@
 //! (`R-WF-027`) and the omitted `fi` (`R-WF-026`) interact as stated. The
 //! refusals of `R-WF-028` are in `with_refusals.rs`.
 
-use recant_syntax::ast::{Stmt, StmtKind, UpdateOp};
-use recant_syntax::diag::{Code, Diagnostic};
+use recant_ast::ast::{Stmt, StmtKind, UpdateOp};
+use recant_ast::diag::{Code, Diagnostic};
 use recant_syntax::parse_checked;
 use recant_syntax::print::print;
 

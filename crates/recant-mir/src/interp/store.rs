@@ -56,7 +56,7 @@ pub(super) struct Effects<'a> {
 impl State {
     /// The store of `n` live variables and a data memory read from the
     /// flat word list `words`: the first `n` words are the variables, the
-    /// rest the memory (the run-line form, `recant_syntax::runs`). `None`
+    /// rest the memory (the run-line form, `recant_ast::runs`). `None`
     /// when there are fewer than `n` words.
     pub fn flat(n: usize, words: &[u32]) -> Option<State> {
         let (vars, mem) = (words.get(..n)?, words.get(n..)?);

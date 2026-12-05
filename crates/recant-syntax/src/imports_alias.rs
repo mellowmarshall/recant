@@ -1,11 +1,11 @@
-use crate::ast::Name;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
-use crate::span::Span;
+use recant_ast::ast::Name;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) type Import = (String, Span, Option<Name>);

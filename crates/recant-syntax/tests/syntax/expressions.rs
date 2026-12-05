@@ -1,7 +1,9 @@
 //! Precedence and associativity come from the grammar: each case is a
 //! statement of examples/expressions.rc, lowered to its core term.
 
-use recant_syntax::{lower::lower, parse};
+use recant_ast::lower::lower;
+
+use recant_syntax::parse;
 
 /// The core term of `main` when its body is `stmt`, over the variables of
 /// examples/expressions.rc.

@@ -13,10 +13,12 @@
 //! each inverts through its parts; an array statement is lowered later, so
 //! its inverse is marked to be lowered as `inv` of its lowering.
 
-use crate::ast::{Expr, ExprKind, Name, Stmt, StmtKind, UpdateOp};
+use recant_ast::ast::{Expr, ExprKind, Name, Stmt, StmtKind};
+
 use crate::params::RawStmt;
 use crate::scoped;
-use crate::span::Span;
+use recant_ast::ast::UpdateOp;
+use recant_ast::span::Span;
 
 /// The operator that undoes `op` (core.bend `op_inv`).
 fn op_inv(op: UpdateOp) -> UpdateOp {

@@ -20,6 +20,8 @@ use crate::support::z3;
 use crate::support::{
     Example, MEMORY_PROCEDURES, MEMORY_RUN_LINES, memory_examples, solved, targets,
 };
+use recant_ast::lower::CoreTerms;
+use recant_ast::runs::Outcome as Run;
 use recant_mir::interp::{Cell, State, Stop, run_state};
 use recant_mir::ir::{Dir, Expr, FlagOp, Instr, MemOp, Module, UpdateOp};
 use recant_mir::wf;
@@ -32,13 +34,11 @@ use recant_smt::model::{Response, Val, responses};
 use recant_smt::rmir::{EncodeError, Target};
 use recant_smt::sim_lower::{LowerError, lower_sim};
 use recant_smt::smtlib::{Script, Sort, app, eq, lit};
-use recant_syntax::lower::CoreTerms;
-use recant_syntax::runs::Outcome as Run;
 use std::sync::Arc;
 
 /// An example's core terms.
 fn terms(ex: &Example) -> CoreTerms {
-    recant_syntax::lower::lower(&ex.program).unwrap_or_else(|d| panic!("{}: {d:?}", ex.file))
+    recant_ast::lower::lower(&ex.program).unwrap_or_else(|d| panic!("{}: {d:?}", ex.file))
 }
 
 /// An outcome with the whole store: the end state, or the stop's name.
@@ -271,7 +271,7 @@ fn lower_simulation_certificates_on_the_memory_examples() {
 /// The source `src` lowered: its core terms and its R-MIR.
 fn program(src: &str) -> (CoreTerms, Module) {
     let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{d:?}"));
-    let t = recant_syntax::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
+    let t = recant_ast::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
     let m = recant_mir::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
     (t, m)
 }

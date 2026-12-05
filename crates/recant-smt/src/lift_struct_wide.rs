@@ -7,7 +7,7 @@
 use crate::lift_struct_path::{Path, St};
 use crate::llvm_ir::Arg;
 use crate::rmir_wide_plan::Part;
-use recant_syntax::ast::{Expr, ExprKind, Stmt};
+use recant_ast::ast::{Expr, ExprKind, Stmt};
 
 /// A walk of a part's lines.
 #[derive(Clone, Debug)]

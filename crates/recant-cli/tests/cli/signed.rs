@@ -9,7 +9,7 @@
 
 use crate::stdlib::Kernel;
 use crate::support::example;
-use recant_syntax::runs::{Outcome, runs};
+use recant_ast::runs::{Outcome, runs};
 use recant_workloads::pid::{GainsQ16, PidQ15};
 
 /// The corner words: i32::MIN, i32::MIN + 1, -1, 0, 1, i32::MAX - 1 and
@@ -213,11 +213,12 @@ fn pid_struct_runs_baseline_a_closed_loop_bit_exact_against_pid_q15() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn signed_forms_and_pid_struct_hold_on_core_bend_forward_and_backward() {
-    use recant_syntax::corebend::{Exec, exec_all};
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
     let mut execs = Vec::new();
     let mut add = |src: &str, start: Vec<u32>, want: Vec<u32>, budget: u32| {
-        let t = recant_syntax::lower::lower(&recant_syntax::parse(src).expect("parses"))
-            .expect("lowers");
+        let t =
+            recant_ast::lower::lower(&recant_syntax::parse(src).expect("parses")).expect("lowers");
         let x = Exec {
             procs: t.procs,
             prog: t.prog,

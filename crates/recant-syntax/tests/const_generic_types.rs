@@ -253,7 +253,7 @@ fn generic_types_allow_disjoint_concrete_impls_and_reject_overlaps() {
         assert!(
             errors
                 .iter()
-                .any(|d| d.code == recant_syntax::diag::Code::Duplicate),
+                .any(|d| d.code == recant_ast::diag::Code::Duplicate),
             "{overlapping}: {errors:?}"
         );
     }

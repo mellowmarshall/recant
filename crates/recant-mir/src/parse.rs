@@ -6,9 +6,8 @@ use crate::ir::{
     BinOp, Block, Dir, Expr, Fork, Instr, Label, Link, MemOp, Module, Proc, Region, ShiftOp,
     UpdateOp, Value,
 };
-use crate::print::{FLAG_OPS, MEM, flag_op, mem_op};
-use recant_syntax::ast::Spelled;
-use recant_syntax::grammar::Rule;
+use crate::print::{FLAG_OPS, MEM, flag_op};
+use recant_ast::ast::{NOT_OP, Spelled};
 use std::fmt;
 use std::sync::Arc;
 
@@ -96,7 +95,7 @@ impl<'t> Line<'t> {
                 .ok()
                 .filter(|n: &u32| n.to_string() == s)
                 .ok_or_else(|| format!("`{t}` is not {what}")),
-            _ => recant_syntax::runs::word(s),
+            _ => recant_ast::runs::word(s),
         }
     }
 
@@ -122,12 +121,12 @@ impl<'t> Line<'t> {
     }
 
     fn spelled<O: Spelled>(t: &str) -> Option<O> {
-        O::ALL.iter().copied().find(|o| o.text() == t)
+        O::ALL.iter().copied().find(|o| o.spelling() == t)
     }
 
     fn expr(&mut self) -> R<Expr> {
         let t = self.next()?;
-        if Some(t) == Rule::Not.terminal() {
+        if t == NOT_OP {
             return Ok(Expr::Not(Box::new(self.expr()?)));
         }
         if t.starts_with('%') {
@@ -254,7 +253,7 @@ impl<'t> Line<'t> {
             self.at += 1;
             let op = [MemOp::Exch, MemOp::Xor]
                 .into_iter()
-                .find(|o| mem_op(*o) == t)
+                .find(|o| o.spelling() == t)
                 .ok_or_else(|| format!("`{t}` is not a memory instruction"))?;
             let addr = self.expr()?;
             return Ok(Instr::Mem { op, dst, src, addr });

@@ -3,7 +3,7 @@
 mod format;
 mod layout;
 
-use recant_syntax::diag::Diagnostic;
+use recant_ast::diag::Diagnostic;
 use recant_syntax::parse::with_concrete;
 
 #[doc = "Format Recant source with the Recant grammar and preserve its tokens and comments."]

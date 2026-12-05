@@ -1,7 +1,8 @@
 //! Filesystem import graph loader and topological `const`/`struct` export
 //! resolver for [`crate::imports`] (#1023).
 
-use crate::diag::{Code, Diagnostic};
+use recant_ast::diag::Code;
+
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::imports_path::{directory, resolve};
@@ -10,8 +11,9 @@ use crate::lexer::Token;
 use crate::parse::{FileContext, parse_tokens};
 use crate::read::Reader;
 use crate::read_decl::header_kids;
-use crate::span::Span;
 use crate::structs::{self, StructDef, StructLayout, TopDecl};
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 

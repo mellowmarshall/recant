@@ -187,11 +187,12 @@ fn initial_state_lifts_in_all_three_copies_and_runs() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn initial_state_runs_on_core_bend() {
-    use recant_syntax::corebend::{Exec, exec_all};
-    use recant_syntax::runs::Outcome;
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
+    use recant_ast::runs::Outcome;
     let l = lifted("kernels::chacha20::initial_state");
     let w = l.memory.as_ref().expect("the data memory");
-    let t = recant_syntax::lower::lower(&w.program).expect("core terms");
+    let t = recant_ast::lower::lower(&w.program).expect("core terms");
     let (mut execs, mut want) = (Vec::new(), Vec::new());
     for (key, counter, nonce) in inputs().into_iter().take(4) {
         let (start, end) = check(&l, &key, counter, &nonce);

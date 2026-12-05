@@ -18,10 +18,10 @@
 //! ([`all_stated`]).
 
 use crate::llvm_ir::{Arg, Blk, Ins, Kind, Term};
+use recant_ast::ast::{Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_lift::llvm::Operand;
 use recant_lift::{ops, walk};
-use recant_syntax::ast::{Stmt, StmtKind, UpdateOp};
 
 /// The functions `ir` declares `noreturn`: in the attributes after the
 /// `declare` line's parameter list, or in an attribute group named there.

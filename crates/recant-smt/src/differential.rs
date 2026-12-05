@@ -26,9 +26,9 @@ use crate::cert::{Certificate, Claim, two_checks};
 use crate::differential_pair::{valid, weight};
 use crate::model::Val;
 use crate::smtlib::{Script, Sort, and, app, eq, ite, lit, not, or};
+use recant_ast::ast::UpdateOp;
 use recant_mir::ir::{Expr, Instr, Link};
 use recant_mir::wf::Checked;
-use recant_syntax::ast::UpdateOp;
 use std::collections::HashMap;
 
 /// Why a program has no characteristic model here.

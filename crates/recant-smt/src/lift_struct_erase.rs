@@ -54,8 +54,8 @@
 
 use crate::lift_erase_loop::{self, Form};
 use crate::lift_struct_path::St;
+use recant_ast::ast::{BinOp, Expr, ExprKind, MemOp, Stmt, StmtKind, UpdateOp};
 use recant_lift::ops;
-use recant_syntax::ast::{BinOp, Expr, ExprKind, MemOp, Stmt, StmtKind, UpdateOp};
 use std::collections::{HashMap, HashSet};
 
 /// The most paths the check follows.

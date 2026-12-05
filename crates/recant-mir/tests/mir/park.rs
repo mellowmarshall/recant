@@ -19,14 +19,14 @@
 
 use crate::support;
 
+use recant_ast::diag::Code;
+use recant_ast::runs::{Outcome, runs};
+use recant_ast::span::Lines;
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::Dir;
 use recant_mir::lower::{lower_contracted, lower_mapped};
 use recant_mir::park;
 use recant_mir::wf;
-use recant_syntax::diag::Code;
-use recant_syntax::runs::{Outcome, runs};
-use recant_syntax::span::Lines;
 use std::path::PathBuf;
 use support::{Case, all_examples, memory_programs, outcome, park_programs, programs};
 
@@ -152,7 +152,7 @@ fn fixtures() -> Vec<(String, String)> {
 /// The diagnostics a fixture's comments ask for, as `(line, code)`: a
 /// statement line whose comment starts with a code identifier.
 fn marked(src: &str) -> Vec<(usize, Code)> {
-    let codes = recant_syntax::diag::CODES;
+    let codes = recant_ast::diag::CODES;
     let mut out = Vec::new();
     for (i, line) in src.lines().enumerate() {
         let Some((code, note)) = line.split_once("//") else {
@@ -184,9 +184,9 @@ fn each_fixture_gives_the_diagnostics_its_comments_name() {
         }
     }
     // every code of the family has a fixture
-    let family: Vec<Code> = recant_syntax::diag::CODES
+    let family: Vec<Code> = recant_ast::diag::CODES
         .iter()
-        .filter(|r| r.kind == recant_syntax::diag::Kind::Charge)
+        .filter(|r| r.kind == recant_ast::diag::Kind::Charge)
         .map(|r| r.code)
         .collect();
     assert_eq!(classes.into_iter().collect::<Vec<_>>(), family);

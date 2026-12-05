@@ -1,8 +1,8 @@
 use super::{Checked, Edit, Rule, idle, render::Report, rules};
+use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, Outcome, Run, runs};
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::{Dir, FlagOp, Instr, Module};
 use recant_mir::{lower, wf};
-use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, Outcome, Run, runs};
 use std::borrow::Cow;
 use std::path::Path;
 

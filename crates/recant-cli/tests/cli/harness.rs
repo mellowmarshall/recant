@@ -126,7 +126,7 @@ fn every_guide_block_checks_clean_and_passes_its_vectors() {
         if n == 0 {
             continue;
         }
-        let io = recant_syntax::runs::runs_with_io(src).expect("guide run lines");
+        let io = recant_ast::runs::runs_with_io(src).expect("guide run lines");
         if io
             .iter()
             .any(|v| !v.input.is_empty() || !v.output.is_empty())

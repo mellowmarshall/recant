@@ -1,6 +1,12 @@
 #![doc = "Record array source examples through the language toolchain."]
 
-use recant_syntax::{contracts, diag::Code, host_layout, parse_checked};
+use recant_syntax::contracts;
+
+use recant_ast::diag::Code;
+
+use recant_syntax::host_layout;
+
+use recant_syntax::parse_checked;
 
 const SOURCE: &str = include_str!("../../../spec/lang/ed2027/record_arrays.rc");
 

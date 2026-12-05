@@ -1,9 +1,9 @@
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
+use recant_ast::diag::{Code, Diagnostic};
 use std::collections::HashSet;
 
 pub(crate) fn self_references(node: &mut Cst, tokens: &mut Vec<Token>, owner: &str) {
@@ -202,7 +202,7 @@ fn emit(
     if active.contains(name) {
         return Err(Diagnostic::new(
             Code::InvalidConst,
-            crate::span::Span::default(),
+            recant_ast::span::Span::default(),
             "cyclic associated constant",
         ));
     }

@@ -33,11 +33,12 @@
 
 use crate::interp::Site;
 use crate::ir::{Block, Dir, Expr, FlagOp, Fork, Instr, Label, Link, Module, Proc, Region, Value};
-use recant_syntax::ast::{self, Program, Stmt, StmtKind};
-use recant_syntax::check::{MAIN, Scope, check};
-use recant_syntax::contracts::Contracted;
-use recant_syntax::diag::{Code, Diagnostic};
-use recant_syntax::span::Span;
+use recant_ast::ast;
+use recant_ast::ast::{Program, Stmt, StmtKind};
+use recant_ast::check::{MAIN, Scope, check};
+use recant_ast::contracts::Contracted;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::HashMap;
 use std::sync::Arc;
 

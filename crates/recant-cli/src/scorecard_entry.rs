@@ -19,7 +19,7 @@ use crate::scorecard_spec::{
 use crate::scorecard_types::{
     BaselineRow, EntryBaselineCheck, EntryProfile, EntryShape, EntryStatus, WholeBaselineCheck,
 };
-use recant_syntax::runs::Outcome;
+use recant_ast::runs::Outcome;
 use std::collections::BTreeSet;
 
 /// FIPS 180-4's initial hash value `H(0)`.
@@ -247,7 +247,7 @@ fn input_store(input: &[u8], capacity: u32) -> Option<Vec<u32>> {
 /// The words of a finished run's printed `outcome` (variables, then data
 /// memory); `None` when it stopped.
 pub(crate) fn outcome_words(outcome: &str) -> Option<Vec<u32>> {
-    match recant_syntax::runs::outcome(outcome).ok()? {
+    match recant_ast::runs::outcome(outcome).ok()? {
         Outcome::Ok(ws) => Some(ws),
         Outcome::Stop(_) => None,
     }

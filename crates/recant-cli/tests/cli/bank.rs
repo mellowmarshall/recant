@@ -30,7 +30,7 @@ fn check_bank_lock(cycles: usize, steps_per: usize, update_cycles: usize) {
     let ir = Temp::with("suite.ll", suite_ir());
     let file = ir.path().to_str().expect("UTF-8 path");
     let func = "suite::arith::gcd";
-    let o = opts(&[12, 18], recant_syntax::runs::DEFAULT_FUEL, LIFT_BUDGET);
+    let o = opts(&[12, 18], recant_ast::runs::DEFAULT_FUEL, LIFT_BUDGET);
     let steps = record(file, Some(func), &o).expect("the trace");
     // the trace is the profile's PISA-T run, step by step
     let (p, _) = profile(file, Some(func), &o, false).expect("profile");
@@ -200,7 +200,7 @@ fn the_calibration_kernels_still_record_live() {
     let stage = Stage::of_data().expect("stage");
     let mut all: Vec<u64> = Vec::new();
     for r in bank_traces::parse(bank_traces::MANIFEST).expect("manifest") {
-        let o = opts(&r.args, recant_syntax::runs::DEFAULT_FUEL, LIFT_BUDGET);
+        let o = opts(&r.args, recant_ast::runs::DEFAULT_FUEL, LIFT_BUDGET);
         let steps = record(file, Some(&r.kernel), &o).expect("the trace");
         let data = loads(&steps, steps.len(), End::Lo, &stage).expect("loads");
         let mut distinct: Vec<u64> = data.iter().map(|c| c.to_bits()).collect();

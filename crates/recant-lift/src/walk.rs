@@ -20,8 +20,8 @@ use crate::llvm::{Function, Operand, Term};
 use crate::ops;
 use crate::position::Positions;
 use crate::relation::{Path, Top};
-use recant_syntax::ast::{Expr, ExprKind, Name, Stmt, StmtKind, UpdateOp};
-use recant_syntax::span::Span;
+use recant_ast::ast::{Expr, ExprKind, Name, Stmt, StmtKind, UpdateOp};
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
 /// The walk emits at most this many blocks per block of the function, in

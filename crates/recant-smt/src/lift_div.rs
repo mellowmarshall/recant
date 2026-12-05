@@ -79,12 +79,12 @@ use crate::lift_rules::{scratch, word};
 use crate::llvm_bv;
 use crate::llvm_ir::{Arg as LArg, Ins};
 use crate::smtlib::{Script, Sort, and, app, eq, extract, ite, lit, mul, not, zext};
+use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::llvm::Div;
 use recant_lift::ops::{self, Arg};
 use recant_lift::rules::{Form, Pre, div_carry, div_const, div_end, div_load, div_take};
 use recant_lift::walk::update;
 use recant_mir::ir::Value;
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use std::collections::HashMap;
 
 /// The chain of a `w`-bit division of `a` by `b` on the scratch

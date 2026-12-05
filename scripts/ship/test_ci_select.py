@@ -18,6 +18,25 @@ REPO_ROOT = str(Path(__file__).resolve().parents[2])
 
 
 class CiSelectPureTests(unittest.TestCase):
+    def test_real_syntax_graph_excludes_lifter_and_baseline(self) -> None:
+        root = Path(REPO_ROOT)
+        manifests = {
+            str(p.parent.relative_to(root)): p.read_text()
+            for p in (root / "crates").rglob("Cargo.toml")
+        }
+        sources = {
+            str(p.relative_to(root)): p.read_text()
+            for p in (root / "crates").rglob("*.rs")
+        }
+        for changed in ("crates/recant-syntax/src/lib.rs", "spec/lang/grammar.ebnf"):
+            with self.subTest(changed=changed):
+                selected = ci_select.select_paths([changed], manifests, sources)
+                self.assertFalse(selected["full"])
+                self.assertIn("recant-syntax", selected["packages"])
+                self.assertIn("recant-mir", selected["packages"])
+                self.assertNotIn("recant-lift", selected["packages"])
+                self.assertNotIn("recant-baseline", selected["packages"])
+
     def setUp(self) -> None:
         self.manifests = {
             "crates/leaf": '[package]\nname = "leaf"\n',

@@ -10,13 +10,13 @@
 //! wrong array) and a layout that is not the checker's is refused.
 
 use crate::support::{arrays_ir, demangled, prove, z3};
+use recant_ast::ast::{ExprKind, MemOp, StmtKind};
+use recant_ast::check::MAIN;
 use recant_lift::Lifted;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::{lift_mem, lift_struct, sim_lift};
-use recant_syntax::ast::{ExprKind, MemOp, StmtKind};
-use recant_syntax::check::MAIN;
 
 /// The checker's reading and the lifted program of `path`.
 fn both(path: &str) -> (Func, Lifted) {
@@ -233,7 +233,7 @@ fn near_misses_of_the_moves_are_refuted() {
 /// mentioned in `inv(C)`, or an extra procedure.
 #[test]
 fn layouts_that_are_not_the_checkers_are_refused() {
-    let relower = |mut mutated: Lifted, edit: &dyn Fn(&mut recant_syntax::ast::Program)| {
+    let relower = |mut mutated: Lifted, edit: &dyn Fn(&mut recant_ast::ast::Program)| {
         let w = mutated.memory.as_mut().expect("arrays");
         edit(&mut w.program);
         w.module = recant_mir::lower::lower(&w.program).expect("lowers");
@@ -303,9 +303,9 @@ fn layouts_that_are_not_the_checkers_are_refused() {
 
     // Extra variable restored in `w.program.vars`.
     let extra_var = relower(l.clone(), &|p| {
-        p.vars.push(recant_syntax::ast::Name {
+        p.vars.push(recant_ast::ast::Name {
             text: "extra_var".to_string(),
-            span: recant_syntax::span::Span::default(),
+            span: recant_ast::span::Span::default(),
         });
     });
     assert!(lift_mem::wrapper(&f, &extra_var, "extra_var").is_err());
@@ -313,16 +313,16 @@ fn layouts_that_are_not_the_checkers_are_refused() {
     // `Mem` or stored-output mention inserted into both scalar and wrapped `inv(C)`.
     let mut mem_in_inv = l.clone();
     {
-        let mem_stmt = recant_syntax::ast::Stmt {
+        let mem_stmt = recant_ast::ast::Stmt {
             kind: StmtKind::Mem {
                 op: MemOp::Xor,
                 x: mem_in_inv.program.vars[0].clone(),
-                e: recant_syntax::ast::Expr {
+                e: recant_ast::ast::Expr {
                     kind: ExprKind::Lit(0),
-                    span: recant_syntax::span::Span::default(),
+                    span: recant_ast::span::Span::default(),
                 },
             },
-            span: recant_syntax::span::Span::default(),
+            span: recant_ast::span::Span::default(),
         };
         mem_in_inv.program.procs[0].body.push(mem_stmt.clone());
         mem_in_inv.program.procs[0].body.insert(0, mem_stmt.clone());
@@ -337,16 +337,16 @@ fn layouts_that_are_not_the_checkers_are_refused() {
     let mut mention_in_inv = l.clone();
     {
         let scratch = mention_in_inv.program.vars[mention_in_inv.outputs[1]].clone();
-        let touch = recant_syntax::ast::Stmt {
+        let touch = recant_ast::ast::Stmt {
             kind: StmtKind::Update {
-                op: recant_syntax::ast::UpdateOp::Xor,
+                op: recant_ast::ast::UpdateOp::Xor,
                 x: scratch,
-                e: recant_syntax::ast::Expr {
+                e: recant_ast::ast::Expr {
                     kind: ExprKind::Lit(0),
-                    span: recant_syntax::span::Span::default(),
+                    span: recant_ast::span::Span::default(),
                 },
             },
-            span: recant_syntax::span::Span::default(),
+            span: recant_ast::span::Span::default(),
         };
         mention_in_inv.program.procs[0].body.push(touch.clone());
         mention_in_inv.program.procs[0]
@@ -364,16 +364,16 @@ fn layouts_that_are_not_the_checkers_are_refused() {
     let mut exch_in_copy_rets = l.clone();
     {
         let c_len = (core_len - n_out) / 2;
-        let ret_exch = recant_syntax::ast::Stmt {
+        let ret_exch = recant_ast::ast::Stmt {
             kind: StmtKind::Mem {
                 op: MemOp::Exch,
                 x: exch_in_copy_rets.program.vars[exch_in_copy_rets.outputs[0]].clone(),
-                e: recant_syntax::ast::Expr {
+                e: recant_ast::ast::Expr {
                     kind: ExprKind::Lit(0),
-                    span: recant_syntax::span::Span::default(),
+                    span: recant_ast::span::Span::default(),
                 },
             },
-            span: recant_syntax::span::Span::default(),
+            span: recant_ast::span::Span::default(),
         };
         exch_in_copy_rets.program.procs[0].body[c_len] = ret_exch.clone();
         exch_in_copy_rets.module =
@@ -397,13 +397,13 @@ fn layouts_that_are_not_the_checkers_are_refused() {
 
     // Extra procedure alongside `main`.
     let extra_proc = relower(l.clone(), &|p| {
-        p.procs.push(recant_syntax::ast::Procedure {
-            name: recant_syntax::ast::Name {
+        p.procs.push(recant_ast::ast::Procedure {
+            name: recant_ast::ast::Name {
                 text: "extra".to_string(),
-                span: recant_syntax::span::Span::default(),
+                span: recant_ast::span::Span::default(),
             },
             body: vec![],
-            span: recant_syntax::span::Span::default(),
+            span: recant_ast::span::Span::default(),
         });
     });
     assert!(lift_mem::wrapper(&f, &extra_proc, "extra_proc").is_err());
@@ -426,7 +426,7 @@ fn the_wrapped_programs_are_certified_against_their_source() {
     for path in paths {
         let (_, l) = both(path);
         let w = l.memory.as_ref().expect("arrays");
-        let t = recant_syntax::lower::lower(&w.program).expect("core terms");
+        let t = recant_ast::lower::lower(&w.program).expect("core terms");
         let c = recant_mir::wf::check(&w.module).expect("checked");
         for (name, target) in crate::support::targets(&c) {
             let what = format!("{path} wrapped {name}");

@@ -1,15 +1,15 @@
 use crate::arrays::ArrayAccessKind;
-use crate::ast::{BinOp, Expr, MemOp, Name, Stmt, StmtKind, UpdateOp};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
 use crate::scoped::{self, Locals};
-use crate::span::Span;
 use crate::types::ScalarType;
 use crate::wide_expr;
 use crate::wide64::{bin, lit, var};
+use recant_ast::ast::{BinOp, Expr, MemOp, Name, Stmt, StmtKind, UpdateOp};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 
 impl Reader<'_> {
     pub(crate) fn wide_update(

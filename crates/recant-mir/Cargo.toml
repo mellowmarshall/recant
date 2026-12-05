@@ -9,10 +9,11 @@ repository.workspace = true
 
 [dependencies]
 recant-meter = { path = "../recant-meter" }
-recant-syntax = { path = "../recant-syntax" }
+recant-ast = { path = "../recant-ast" }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+recant-syntax = { path = "../recant-syntax" }
 recant-meter-budgets = { path = "../recant-meter-budgets" }

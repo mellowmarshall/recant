@@ -1,10 +1,10 @@
 use crate::arrays::{ArrayAccessKind, Param};
-use crate::ast::{MemOp, Name, StmtKind};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::{Arg, RawStmt, VarKind};
 use crate::structs::StructLayout;
+use recant_ast::ast::{MemOp, Name, StmtKind};
+use recant_ast::diag::{Code, Diagnostic};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,13 +1,13 @@
 #![doc = "Source-ordered host layouts for Recant's runtime word representation."]
 
 use crate::borrow::Borrow;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
 use crate::structs::{self, FieldKind, TopDecl};
+use recant_ast::diag::{Code, Diagnostic};
 use std::collections::{HashMap, HashSet};
 
 #[doc = "A field's host representation, before scalar types are erased."]
@@ -270,9 +270,9 @@ fn used_records(
     decls: &[TopDecl],
     borrowed: &HashSet<String>,
     layout: &structs::StructLayout,
-    fallback: crate::span::Span,
-) -> HashMap<String, crate::span::Span> {
-    let mut todo: Vec<(String, crate::span::Span)> = borrowed
+    fallback: recant_ast::span::Span,
+) -> HashMap<String, recant_ast::span::Span> {
+    let mut todo: Vec<(String, recant_ast::span::Span)> = borrowed
         .iter()
         .map(|name| (name.clone(), fallback))
         .collect();

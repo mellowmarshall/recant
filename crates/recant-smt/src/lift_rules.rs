@@ -27,10 +27,10 @@ use crate::llvm_bv::{self, V};
 use crate::llvm_ir::{Arg as LArg, Ins, Kind};
 use crate::rmir_word::Words;
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, zext};
+use recant_ast::ast::{Expr, ExprKind, ShiftOp, Stmt, UpdateOp};
 use recant_lift::ops::{self, Arg};
 use recant_lift::rules::{Form, Pre, Rule, rule};
 use recant_mir::ir::{Expr as MExpr, ShiftOp as MShift, Value};
-use recant_syntax::ast::{Expr, ExprKind, ShiftOp, Stmt, UpdateOp};
 use std::collections::HashMap;
 
 /// The placeholder of operand `i` in a template.

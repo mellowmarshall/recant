@@ -32,7 +32,7 @@
 //! `lift_struct`) and its certificates state the consuming claim.
 
 use crate::walk::{RetVal, Walk};
-use recant_syntax::ast::ExprKind;
+use recant_ast::ast::ExprKind;
 
 /// What a lifted program claims.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

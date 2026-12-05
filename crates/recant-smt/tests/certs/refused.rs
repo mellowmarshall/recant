@@ -6,6 +6,7 @@
 //! encoder reads.
 
 use crate::support::{LIFTED_FUNCTIONS, LIFTED_LOOPS, demangled, examples, ir, lifted, targets};
+use recant_ast::ast::{Program, Stmt, StmtKind};
 use recant_mir::ir::Dir;
 use recant_mir::wf;
 use recant_smt::llvm_bv::LlvmError;
@@ -13,7 +14,6 @@ use recant_smt::llvm_ir;
 use recant_smt::llvm_walk;
 use recant_smt::rmir::{EncodeError, encode};
 use recant_smt::smtlib::{Script, Sort};
-use recant_syntax::ast::{Program, Stmt, StmtKind};
 use std::collections::HashSet;
 
 /// What the source says of a procedure: it loops, it recurses, or neither.

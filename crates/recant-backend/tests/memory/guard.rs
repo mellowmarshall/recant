@@ -367,7 +367,7 @@ const KERNELS: [(&str, &str, u32, u64); 5] = [
 /// examples' `stop SAssert` lines; frame_struct indexes only with its
 /// procedures' loop counters, so there it is one more start).
 fn starts(src: &str) -> Vec<Vec<u32>> {
-    let runs = recant_syntax::runs::runs(src).expect("run lines");
+    let runs = recant_ast::runs::runs(src).expect("run lines");
     let mut out: Vec<Vec<u32>> = runs.iter().map(|r| r.start.clone()).collect();
     for r in &runs {
         let mut far = r.start.clone();
@@ -431,13 +431,14 @@ fn asserted_accesses_leave_out_their_guard_and_run_as_r_mir_both_ways() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn asserted_kernels_run_as_core_bend_both_ways() {
-    use recant_syntax::corebend::{Exec, exec_all};
-    use recant_syntax::runs::Outcome;
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
+    use recant_ast::runs::Outcome;
     let mut execs = Vec::new();
     let mut want = Vec::new();
     for (name, src, msize, _) in KERNELS {
         let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{d:?}"));
-        let t = recant_syntax::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
+        let t = recant_ast::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
         let m = module(name, src);
         let b = build(name, &m, msize);
         let read = |r: Result<State, Stop>| match r {

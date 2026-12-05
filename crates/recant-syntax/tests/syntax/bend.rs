@@ -1,16 +1,17 @@
 //! The stated results of the examples, checked with the real core
 //! semantics: each `// run:` line of an example in spec/lang/examples
-//! ([`recant_syntax::runs`]) is run in Bend 2 on core.bend's own `exec`
-//! ([`recant_syntax::corebend`]), with the example lowered to core terms.
+//! ([`recant_ast::runs`]) is run in Bend 2 on core.bend's own `exec`
+//! ([`recant_ast::corebend`]), with the example lowered to core terms.
 //! The forward run must give RESULT (a store, or `stop REASON`), and when it
 //! finishes, the inverse (`inv`) run after it must give back START.
 //!
 //! Ignored by default: it needs Bend 2 (`corebend` says where it looks).
 //! Run it with `cargo test -p recant-syntax --test bend -- --ignored`.
 
-use recant_syntax::corebend::{Exec, exec_all};
-use recant_syntax::runs::{Outcome, Run, runs};
-use recant_syntax::{lower::lower, parse_file};
+use recant_ast::corebend::{Exec, exec_all};
+use recant_ast::lower::lower;
+use recant_ast::runs::{Outcome, Run, runs};
+use recant_syntax::parse_file;
 use std::path::{Path, PathBuf};
 
 /// The run lines of every example, with the example's name and core terms.

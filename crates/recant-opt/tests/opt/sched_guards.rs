@@ -494,12 +494,12 @@ fn signed_pid_loop_exit_chain_never_raises_the_id_read_peak() {
 
     // Its run lines hold, and Pass 3 keeps forward and backward parity.
     let ca = wf::check(&orig).expect("wf");
-    let runs = recant_syntax::runs::runs(SIGNED_PID_LOOP).expect("runs");
+    let runs = recant_ast::runs::runs(SIGNED_PID_LOOP).expect("runs");
     assert_eq!(runs.len(), 3, "{name}: run lines");
     for r in &runs {
         let s0 = State::flat(orig.vars.len(), &r.start).expect("flat state");
         let end = run_state(&ca, Dir::Forward, r.fuel, r.budget, s0).expect("runs");
-        let want = recant_syntax::runs::Outcome::Ok(end.words());
+        let want = recant_ast::runs::Outcome::Ok(end.words());
         assert_eq!(r.want, want, "{name}: run line");
     }
     let (out, rep) = schedule(&orig);

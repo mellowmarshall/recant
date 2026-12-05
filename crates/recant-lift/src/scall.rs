@@ -33,8 +33,8 @@ use crate::error::Error;
 use crate::llvm::{Inst, Op, Operand};
 use crate::parse::{Open, Reader, parts};
 use crate::walk::{Bind, Role, Walk, ident, stmt, update};
-use recant_syntax::ast::{Expr, Name, Stmt, StmtKind, UpdateOp};
-use recant_syntax::span::Span;
+use recant_ast::ast::{Expr, Name, Stmt, StmtKind, UpdateOp};
+use recant_ast::span::Span;
 use std::collections::HashMap;
 
 /// The signature of a function the module defines: each parameter's

@@ -18,13 +18,13 @@
 //! expression it evaluates as it evaluates it and charges the count once,
 //! at its end, as `Unit::Sweep`. The other tests here are light.
 
+use recant_ast::ast::{BinOp, Expr, ExprKind, ShiftOp, Stmt, StmtKind, UpdateOp};
 use recant_lift::embed::invert;
 use recant_lift::llvm::{Bin, Inst, Intrinsic, Op, Operand};
 use recant_lift::ops::{self, Arg};
 use recant_lift::relation::Holds;
 use recant_lift::rules::{Form, funnel_steps, rule, shift_steps};
 use recant_lift::walk::Role;
-use recant_syntax::ast::{BinOp, Expr, ExprKind, ShiftOp, Stmt, StmtKind, UpdateOp};
 
 use crate::shift_loop;
 

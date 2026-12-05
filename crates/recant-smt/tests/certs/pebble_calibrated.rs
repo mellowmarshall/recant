@@ -11,6 +11,7 @@
 
 use super::pebble::pebble_fixtures::{STEP_ZERO, TWO_ZERO, call_pairs, stdlib, step, two};
 use crate::support::z3;
+use recant_ast::runs::Run;
 use recant_lift_kernels::crc32::POLY;
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
@@ -20,7 +21,6 @@ use recant_opt::pebble::pebble;
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::pebble::forward_equiv;
 use recant_smt::rmir::EncodeError;
-use recant_syntax::runs::Run;
 
 /// Each kernel's name, burns at every calibrated point, and whether the
 /// encoding takes it (a loop refused otherwise).

@@ -7,8 +7,8 @@ use crate::exit::Exit;
 use crate::profile_opt::{self, Proof};
 use crate::profile_phase::copy_of_nth;
 use crate::stages::{self, fail};
+use recant_ast::ast::Program;
 use recant_mir::ir::{Module, Value};
-use recant_syntax::ast::Program;
 
 /// The program to profile: its module and lifted parts, the same for
 /// every run of it (the start store is a run's).

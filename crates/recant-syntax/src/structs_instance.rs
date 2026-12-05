@@ -3,13 +3,13 @@
 //! `array` fields in declaration order) for [`crate::structs`].
 
 use crate::arrays::ArrayInfo;
-use crate::ast::Name;
-use crate::diag::{Code, Diagnostic};
-use crate::span::Span;
 use crate::structs::{
     FieldDecl, FieldKind, MAX_STRUCT_DEPTH, MAX_STRUCT_LEAVES, StructDef, StructField,
     StructInstance, StructLayout, existing_kind, resolve_const,
 };
+use recant_ast::ast::Name;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
 /// Validate and register `struct Type { ... }` in `layout`.

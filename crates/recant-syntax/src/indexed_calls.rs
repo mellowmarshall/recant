@@ -1,12 +1,12 @@
 use crate::arrays::ArrayAccessKind;
-use crate::ast::{Expr, MemOp, Name};
 use crate::borrow::Borrow;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::{Arg, RawStmt, VarKind};
 use crate::read::{Reader, kids};
-use crate::span::Span;
+use recant_ast::ast::{Expr, MemOp, Name};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 
 #[derive(Clone, Debug)]
 pub(crate) struct IndexedBorrow {

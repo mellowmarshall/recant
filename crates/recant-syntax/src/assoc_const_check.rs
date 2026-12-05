@@ -1,11 +1,11 @@
-use crate::ast::Name;
 use crate::const_expr::ConstExpr;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::structs::StructLayout;
+use recant_ast::ast::Name;
+use recant_ast::diag::{Code, Diagnostic};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn validate(
@@ -49,7 +49,7 @@ struct Check<'a> {
 }
 
 impl Check<'_> {
-    fn constant(&mut self, name: &str, span: crate::span::Span) -> Result<bool, Diagnostic> {
+    fn constant(&mut self, name: &str, span: recant_ast::span::Span) -> Result<bool, Diagnostic> {
         if let Some(dynamic) = self.done.get(name) {
             return Ok(*dynamic);
         }

@@ -29,15 +29,15 @@
 //! qualifier and `declassify` are erased before lowering.
 
 use crate::arrays::{Param, ParamKind};
-use crate::ast::{Expr, ExprKind, MemOp, Name, UpdateOp};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::params::{Arg, VarKind};
 use crate::read::Reader;
 use crate::resolve_path::{path_span, path_text};
 use crate::scoped::Locals;
-use crate::span::Span;
 use crate::structs::{FieldKind, StructLayout, TopDecl};
+use recant_ast::ast::{Expr, ExprKind, MemOp, Name, UpdateOp};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::HashSet;
 
 /// The first secret word an expression reads outside a `declassify`, as

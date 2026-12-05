@@ -28,7 +28,7 @@ fn real_scoped_suite_runs_on_each_engine() {
     let vectors: usize = sources
         .iter()
         .map(|p| {
-            recant_syntax::runs::runs(&fs::read_to_string(p).unwrap())
+            recant_ast::runs::runs(&fs::read_to_string(p).unwrap())
                 .unwrap()
                 .len()
         })

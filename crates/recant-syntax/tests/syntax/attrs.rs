@@ -6,12 +6,12 @@
 //! the reader knows, `budget_attrs` tests the other), a malformed one and
 //! one after the header are syntax errors at the exact place.
 
+use recant_ast::diag::Code;
+use recant_ast::lower::lower;
+use recant_ast::span::Lines;
 use recant_syntax::attrs::{BUDGET_FORM, DENY_LOSS};
 use recant_syntax::contracts;
-use recant_syntax::diag::Code;
-use recant_syntax::lower::lower;
 use recant_syntax::print::print;
-use recant_syntax::span::Lines;
 use recant_syntax::{parse, parse_checked};
 
 fn signed() -> String {

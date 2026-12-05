@@ -10,13 +10,13 @@ use crate::doc_param::{collect_enum_names, decl_name_ty, read_param, scalar_name
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
 use crate::stages::{self, fail};
+use recant_ast::contracts::Contracted;
+use recant_ast::span::{Lines, Span};
 use recant_energy::Params;
-use recant_syntax::contracts::Contracted;
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::{KW_FN, Rule};
 use recant_syntax::lexer::{Token, lex};
 use recant_syntax::parse::concrete;
-use recant_syntax::span::{Lines, Span};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};

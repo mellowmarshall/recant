@@ -14,11 +14,11 @@
 //!   among its passes when the program states a budget;
 //! - `recant harness` refuses a candidate over its own budget even when
 //!   the task's budget file passes it;
-//! - `recant_syntax::attrs::BUDGET_CLASSES` is `recant_mir::cost::CLASSES`.
+//! - `recant_ast::contracts::BUDGET_CLASSES` is `recant_mir::cost::CLASSES`.
 
 use crate::support::{Ran, Temp, example, examples_dir, no_tools, recant, recant_tools};
+use recant_ast::diag::Code;
 use recant_cli::exit::Exit;
-use recant_syntax::diag::Code;
 
 const EXAMPLES: [&str; 3] = [
     "scoped/chacha_qr_proc.rc",
@@ -46,7 +46,7 @@ fn build(file: &str) -> Ran {
 #[test]
 fn the_budget_classes_are_the_cost_classes() {
     assert_eq!(
-        recant_syntax::attrs::BUDGET_CLASSES,
+        recant_ast::contracts::BUDGET_CLASSES,
         recant_mir::cost::CLASSES
     );
 }
@@ -81,7 +81,7 @@ fn the_attribute_is_erased_down_to_pisa_and_the_counts() {
         let p = recant_syntax::parse(&src).expect(rel);
         let q = recant_syntax::parse(&plain).expect(rel);
         assert_eq!(p.unspanned(), q.unspanned(), "{rel}");
-        let lower = |x| recant_syntax::lower::lower(x).expect(rel);
+        let lower = |x| recant_ast::lower::lower(x).expect(rel);
         assert_eq!(lower(&p), lower(&q), "{rel}: the core terms");
         let rmir = |x| recant_mir::lower::lower(x).expect(rel);
         assert_eq!(rmir(&p), rmir(&q), "{rel}: the R-MIR");

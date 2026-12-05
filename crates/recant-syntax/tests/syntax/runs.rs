@@ -3,7 +3,7 @@
 //! `with budget N` or `with horizon`, is refused with an error that names
 //! the fault, not taken as a different run.
 
-use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, Outcome, Run, outcome, runs, store};
+use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, Outcome, Run, outcome, runs, store};
 
 /// The error of the one run line `line`, which must contain each of `says`.
 fn refused(line: &str, says: &[&str]) {

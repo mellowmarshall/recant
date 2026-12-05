@@ -170,7 +170,7 @@ fn certificates(c: &Checked, p: &Compiled) -> Vec<Certificate> {
     use recant_smt::sim_lower::LowerError;
     use recant_smt::{backend_rules, backend_rules_mem, backend_struct, sim_backend};
     let name = "crc32_table.rc";
-    let terms = recant_syntax::lower::lower(&recant_syntax::parse(SRC).expect("parsed"))
+    let terms = recant_ast::lower::lower(&recant_syntax::parse(SRC).expect("parsed"))
         .unwrap_or_else(|d| panic!("{d:?}"));
     let refused = recant_smt::lower_cert::lower(&terms, c, Target::Main, name);
     assert!(

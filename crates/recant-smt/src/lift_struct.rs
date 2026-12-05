@@ -62,10 +62,10 @@ pub use crate::lift_struct_match::{CtpopPair, ctpop_lemma, ctpop_pair};
 use crate::lift_struct_path::{Loc, Path, St};
 use crate::llvm_ir::Func;
 use crate::llvm_unroll::label;
+use recant_ast::ast::{Expr, Stmt, StmtKind};
+use recant_ast::span::Span;
 use recant_lift::ops;
 use recant_lift::{Contract, Lifted};
-use recant_syntax::ast::{Expr, Stmt, StmtKind};
-use recant_syntax::span::Span;
 use std::collections::{HashMap, HashSet};
 
 /// What a check found.
@@ -221,12 +221,12 @@ fn check_unrolled_in(f: &Func, l: &Lifted, table: &[Func]) -> Result<Found, Stri
                 }
                 let (
                     StmtKind::Update {
-                        op: recant_syntax::ast::UpdateOp::Add,
+                        op: recant_ast::ast::UpdateOp::Add,
                         x: gx,
                         e: ge,
                     },
                     StmtKind::Update {
-                        op: recant_syntax::ast::UpdateOp::Xor,
+                        op: recant_ast::ast::UpdateOp::Xor,
                         x: wx,
                         e: we,
                     },

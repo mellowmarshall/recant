@@ -286,7 +286,7 @@ fn check_example_core_runs(step: usize) {
         };
         let src = &c.source.as_ref().expect("native").0;
         let n = c.module.vars.len();
-        for run in recant_syntax::runs::runs(src).expect("run lines") {
+        for run in recant_ast::runs::runs(src).expect("run lines") {
             let msize = (run.start.len() - n) as u32;
             let Some(p) = Pisa::new(&c, msize) else {
                 continue;

@@ -1,7 +1,8 @@
 #![doc = "Charge checking of shared borrow slots in R-MIR."]
 
+use recant_ast::diag::Code;
 use recant_mir::{invert, lower, park, parse, print, wf};
-use recant_syntax::{contracts, diag::Code};
+use recant_syntax::contracts;
 
 fn lower_source(source: &str) -> recant_mir::ir::Module {
     let program = contracts::parse(source).unwrap();

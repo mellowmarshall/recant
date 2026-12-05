@@ -7,7 +7,7 @@ use crate::cases;
 use crate::json;
 
 use cases::{At, Want, example, expect, want};
-use recant_syntax::diag::{Code, Diagnostic, MAX_DIAGNOSTICS};
+use recant_ast::diag::{Code, Diagnostic, MAX_DIAGNOSTICS};
 use recant_syntax::parse_checked;
 use recant_syntax::render::{human_all, json_all};
 

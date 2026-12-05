@@ -6,9 +6,12 @@
 //! public word. The qualifier and `declassify` are erased: a program reads to
 //! the tree of the same program written without them.
 
-use recant_syntax::diag::Code;
+use recant_ast::diag::Code;
+use recant_ast::lower::lower;
+use recant_syntax::contracts;
+use recant_syntax::parse;
+use recant_syntax::parse_checked;
 use recant_syntax::print::print;
-use recant_syntax::{contracts, lower::lower, parse, parse_checked};
 
 /// Every diagnostic of `src`: its code and the source text of its span.
 pub(crate) fn diags(src: &str) -> Vec<(Code, String)> {

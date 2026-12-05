@@ -7,9 +7,9 @@
 //! cache) and a broken contract is refuted.
 
 use crate::support::{Temp, example, examples_dir, no_tools, recant, recant_tools};
+use recant_ast::diag::Code;
 use recant_cli::exit::Exit;
 use recant_smt::solver;
-use recant_syntax::diag::Code;
 use recant_syntax::laws::LAWS;
 use std::path::{Path, PathBuf};
 

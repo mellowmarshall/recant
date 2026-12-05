@@ -384,9 +384,15 @@ fn the_rv32im_count_lengths_lifts_by_the_trip_fold() {
         let w = l.memory.as_ref().expect("the data memory");
         assert_eq!(w.memory.arrays[1].shadow, Some(32));
         assert_eq!((w.msize(), w.memory.words.len()), (48, 32));
-        let text = recant_syntax::print::print(&l.program);
-        assert_eq!(text.matches("<=> m[").count(), 2 * (16 + 2 * 16));
-        assert_eq!(text.matches("^= m[").count(), 16);
+
+        assert_eq!(
+            crate::support::memory_ops(&l.program, recant_ast::ast::MemOp::Exch),
+            2 * (16 + 2 * 16)
+        );
+        assert_eq!(
+            crate::support::memory_ops(&l.program, recant_ast::ast::MemOp::Xor),
+            16
+        );
         let history = recant_lift::walk::Role::History;
         assert_eq!(l.roles.iter().filter(|r| **r == history).count(), 0);
         for (lengths, counts) in count_inputs() {

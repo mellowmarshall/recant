@@ -1,8 +1,8 @@
 use crate::arrays::{Param, ParamKind};
-use crate::ast::Name;
-use crate::diag::{Code, Diagnostic};
 use crate::scoped::Locals;
 use crate::types::ScalarType;
+use recant_ast::ast::Name;
+use recant_ast::diag::{Code, Diagnostic};
 use std::collections::HashSet;
 
 pub(crate) const CORE_LANES: [&str; 2] = ["__lo", "__hi"];

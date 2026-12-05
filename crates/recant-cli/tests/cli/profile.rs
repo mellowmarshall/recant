@@ -7,6 +7,7 @@
 //! errors.
 
 use crate::support::{Temp, csv, examples, examples_dir, recant};
+use recant_ast::runs::Outcome;
 use recant_backend::compile;
 use recant_cli::args::{Engine, RunOpts};
 use recant_cli::exit::Exit;
@@ -19,11 +20,9 @@ use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
 use recant_mir::wf;
 use recant_syntax::render::string;
-use recant_syntax::runs::Outcome;
 
 /// The lift tests' IR compiler (one source: crates/recant-lift/tests).
-#[path = "../../../recant-lift/tests/support/ir.rs"]
-pub(crate) mod lift_ir;
+use crate::lift_support::ir as lift_ir;
 
 /// The suite crate's root, compiled as the crate `suite` (the paths of
 /// crates/recant-lift/tests/support/suite.rs).
@@ -248,7 +247,7 @@ fn lifted_algorithms_split_at_the_copy() {
     for (func, args) in cases {
         let l = recant_lift::lift(suite_ir(), func).expect(func);
         let store = l.store(args);
-        let fuel = recant_syntax::runs::DEFAULT_FUEL;
+        let fuel = recant_ast::runs::DEFAULT_FUEL;
         let (p, exit) =
             profile(file, Some(func), &opts(args, fuel, LIFT_BUDGET), false).expect(func);
         assert_eq!(exit, Exit::Ok, "{func}");
@@ -311,7 +310,7 @@ fn a_stopped_lifted_loop_has_no_u() {
         rmir.ends_with("\"u\":null,\"burn_fraction\":null},"),
         "{rmir}"
     );
-    let fuel = recant_syntax::runs::DEFAULT_FUEL;
+    let fuel = recant_ast::runs::DEFAULT_FUEL;
     let (p, exit) = profile(file, Some(gcd), &opts(&[12, 18], fuel, 0), false).expect(gcd);
     assert_eq!((exit, p.rmir.stopped), (Exit::Stop, Some(Stopped::Fuel)));
     assert!(p.rmir.get(Class::Forward) > 0, "it ran forward steps");
@@ -523,7 +522,7 @@ fn memory_park_and_burn_examples_are_classified_at_both_levels() {
 fn xori_spill_address_updates_are_not_classified_as_memory() {
     let ir = Temp::with("gcd_xori.ll", suite_ir());
     let file = ir.path().to_str().expect("UTF-8 path");
-    let fuel = recant_syntax::runs::DEFAULT_FUEL;
+    let fuel = recant_ast::runs::DEFAULT_FUEL;
     let (p, exit) = profile(
         file,
         Some("suite::arith::gcd"),

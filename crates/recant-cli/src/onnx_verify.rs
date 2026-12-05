@@ -20,12 +20,12 @@
 //! word, the first index that differs, both values and how many differ.
 
 use crate::onnx_record::{Record, Row};
+use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL};
 use recant_mir::interp::{self, State};
 use recant_mir::ir::{Dir, Module, Proc};
 use recant_mir::wf::Checked;
 use recant_onnx::Imported;
 use recant_onnx::requant::{dequantize, quantize, values};
-use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL};
 
 /// One disagreement with the record.
 #[derive(Clone, Debug, PartialEq, Eq)]

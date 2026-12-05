@@ -1,5 +1,3 @@
-use crate::ast::Name;
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::lexer::Token;
@@ -7,6 +5,8 @@ use crate::read::{Reader, kids};
 use crate::structs::{FieldKind, StructInstance, StructLayout};
 use crate::type_alias::{Alias, AliasKind};
 use crate::types::ScalarType;
+use recant_ast::ast::Name;
+use recant_ast::diag::{Code, Diagnostic};
 use std::collections::HashMap;
 
 #[derive(Clone)]

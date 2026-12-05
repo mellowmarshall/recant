@@ -12,6 +12,7 @@ mod clamp_r_ir;
 use crate::beachhead_12::beachhead_12_ir;
 use crate::support::z3;
 use clamp_r_ir::MASK;
+use recant_ast::ast::{Expr, ExprKind, StmtKind};
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::cert_cache::Cache;
@@ -19,7 +20,6 @@ use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::llvm_wide128::{self, Group, Op};
 use recant_smt::{lift_mem, lift_struct, lift_wide128, sim_lift, solver};
-use recant_syntax::ast::{Expr, ExprKind, StmtKind};
 
 fn ir() -> &'static str {
     clamp_r_ir::ir(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"))
@@ -176,7 +176,7 @@ fn literal(l: &Lifted, from: u32, to: u32) -> Lifted {
 }
 
 /// The address of move statement `s` through the data memory, if it is one.
-fn address(s: &mut recant_syntax::ast::Stmt) -> Option<&mut u32> {
+fn address(s: &mut recant_ast::ast::Stmt) -> Option<&mut u32> {
     match &mut s.kind {
         StmtKind::Mem { e, .. } => match &mut e.kind {
             ExprKind::Lit(a) => Some(a),

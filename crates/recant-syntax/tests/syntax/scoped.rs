@@ -8,8 +8,8 @@
 use crate::cases;
 
 use cases::{At, example, expect, want};
-use recant_syntax::diag::Code;
-use recant_syntax::lower::lower;
+use recant_ast::diag::Code;
+use recant_ast::lower::lower;
 use recant_syntax::{parse, parse_checked};
 
 /// `sugar` reads as the same tree as `core`, the derivation written out.

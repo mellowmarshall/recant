@@ -1,6 +1,6 @@
 use crate::support::{Ran, Temp, example, examples_dir, recant};
+use recant_ast::runs::{Outcome, runs};
 use recant_cli::exit::Exit;
-use recant_syntax::runs::{Outcome, runs};
 
 fn fuzz(path: &str, extra: &[&str]) -> Ran {
     let mut args = vec![

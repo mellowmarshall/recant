@@ -8,6 +8,7 @@
 //! Bend test).
 
 use crate::support::{csv, example, recant};
+use recant_ast::runs::{Outcome, outcome};
 use recant_backend::exec::Outcome as Emu;
 use recant_backend::{Compiled, compile_mem};
 use recant_cli::exit::Exit;
@@ -16,7 +17,6 @@ use recant_emu::step::DEFAULT_STEPS;
 use recant_mir::interp::run as interp;
 use recant_mir::ir::{Dir, Module};
 use recant_mir::{lower::lower, wf};
-use recant_syntax::runs::{Outcome, outcome};
 use recant_workloads::{chacha20, iir, q16};
 
 /// One kernel: its lowered module, the backend's program for its data
@@ -535,12 +535,13 @@ fn each_kernel_runs_through_the_binary_both_ways_on_both_engines() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn stdlib_kernels_hold_on_core_bend_forward_and_backward() {
-    use recant_syntax::corebend::{Exec, exec_all};
+    use recant_ast::corebend::Exec;
+    use recant_ast::corebend::exec_all;
     let mut execs = Vec::new();
     let mut add = |k: &Kernel, start: Vec<u32>| {
         let src = example(&format!("scoped/{}", k.file));
-        let t = recant_syntax::lower::lower(&recant_syntax::parse(&src).expect("parses"))
-            .expect("lowers");
+        let t =
+            recant_ast::lower::lower(&recant_syntax::parse(&src).expect("parses")).expect("lowers");
         let want = k.both_ways(&start);
         execs.push((
             k.file,

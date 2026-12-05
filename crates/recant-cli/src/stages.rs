@@ -6,6 +6,8 @@
 
 use crate::args::{Engine, HINT, RunOpts};
 use crate::exit::Exit;
+use recant_ast::diag::Diagnostic;
+use recant_ast::runs::Outcome;
 use recant_backend::exec::Outcome as Emu;
 use recant_backend::{Compiled, compile, compile_mem};
 use recant_emu::machine::Dir as EmuDir;
@@ -13,9 +15,7 @@ use recant_emu::trace::step_pc;
 use recant_mir::interp::{State, Stop, Streams, run_seen_io};
 use recant_mir::ir::{Dir, Instr, Module};
 use recant_mir::{lower::lower_contracted, park, wf};
-use recant_syntax::diag::Diagnostic;
 use recant_syntax::render::human_all;
-use recant_syntax::runs::Outcome;
 use std::path::Path;
 
 /// Say `msg` on stderr as `recant: MSG`, and fail with `exit`.

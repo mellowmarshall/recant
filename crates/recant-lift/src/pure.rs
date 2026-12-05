@@ -15,7 +15,7 @@ use crate::error::Error;
 use crate::llvm::{Bin, Function, Intrinsic, Op, Operand, Term};
 use crate::ops;
 use crate::walk::Walk;
-use recant_syntax::ast::{Expr, ExprKind, UpdateOp};
+use recant_ast::ast::{Expr, ExprKind, UpdateOp};
 use std::collections::{HashMap, HashSet};
 
 /// The largest folded straight-line single-use pure expression (AST nodes and
@@ -49,7 +49,8 @@ pub(crate) struct Liveness {
 /// `select::is_bool` so `x ^= c * y` keeps its `NEG + ANDX` lowering instead
 /// of falling back to `MAC` via `x += c * y`).
 fn is_bool_expr(e: &Expr) -> bool {
-    use recant_syntax::ast::{BinOp, ShiftOp};
+    use recant_ast::ast::BinOp;
+    use recant_ast::ast::ShiftOp;
     match &e.kind {
         ExprKind::Lit(0 | 1) | ExprKind::Not(_) | ExprKind::Bin(BinOp::Eq | BinOp::Lt, ..) => true,
         ExprKind::Shift(ShiftOp::Right, _, k) => *k >= 31,
@@ -66,7 +67,7 @@ fn is_bool_expr(e: &Expr) -> bool {
 /// `recant-backend`'s `add_into` without a temporary copy), `^=` otherwise
 /// (preserving `xor_into`'s boolean-mask `ANDX` and `CSWAP` lowerings).
 pub(crate) fn fresh_update_op(e: &Expr) -> UpdateOp {
-    use recant_syntax::ast::BinOp;
+    use recant_ast::ast::BinOp;
     match &e.kind {
         ExprKind::Bin(BinOp::Add | BinOp::Sub, ..) => UpdateOp::Add,
         ExprKind::Bin(BinOp::Mul, a, b) if !is_bool_expr(a) && !is_bool_expr(b) => UpdateOp::Add,
@@ -91,7 +92,7 @@ fn pure_size(e: &Expr) -> usize {
 /// Whether `e` uses only literals, variables, shifts, `^`, `&`, and `|`
 /// (boolean `!` is not bitwise: it selects to a compare).
 fn is_bitwise_pure(e: &Expr) -> bool {
-    use recant_syntax::ast::BinOp;
+    use recant_ast::ast::BinOp;
     match &e.kind {
         ExprKind::Lit(_) | ExprKind::Var(_) => true,
         ExprKind::Shift(_, a, _) => is_bitwise_pure(a),

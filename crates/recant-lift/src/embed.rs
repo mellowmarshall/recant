@@ -22,12 +22,12 @@ use crate::relation::Header;
 use crate::unroll::{self, Unrolled};
 use crate::walk::{RetVal, Role, Walk, ident, update};
 use crate::{bound, parse};
+use recant_ast::ast::{Name, Procedure, Program, Stmt, StmtKind, UpdateOp};
+use recant_ast::check::MAIN;
+use recant_ast::span::Span;
 use recant_mir::ir::Module;
 use recant_mir::lower::lower;
 use recant_mir::wf;
-use recant_syntax::ast::{Name, Procedure, Program, Stmt, StmtKind, UpdateOp};
-use recant_syntax::check::MAIN;
-use recant_syntax::span::Span;
 use std::collections::BTreeMap;
 
 #[path = "embed_store.rs"]
@@ -416,7 +416,7 @@ fn build(
     // each filled input then holds its shadow's old word, no LLVM value
     // (a loop's relation must not state it, #403)
     for s in &compute {
-        if let recant_syntax::ast::StmtKind::Mem { x, .. } = &s.kind {
+        if let recant_ast::ast::StmtKind::Mem { x, .. } = &s.kind {
             w.path.lost(&x.text);
         }
     }

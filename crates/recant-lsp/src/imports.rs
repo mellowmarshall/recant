@@ -1,9 +1,10 @@
 use crate::utf16::{file_path, file_uri};
-use recant_syntax::contracts::{self, Contracted};
-use recant_syntax::diag::Diagnostic;
+use recant_ast::contracts::Contracted;
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
+use recant_syntax::contracts;
 use recant_syntax::grammar::KW_EDITION;
 use recant_syntax::lexer::{Kind, Token, lex};
-use recant_syntax::span::Span;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};

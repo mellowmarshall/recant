@@ -17,9 +17,9 @@ use crate::machine::{self, Code, Mem};
 use crate::rmir::{self, Start, Target};
 use crate::sim_lower::{LowerError, body, uses_machine};
 use crate::smtlib::{Script, Sort, and, app, eq, not};
+use recant_ast::lower::CoreTerms;
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
-use recant_syntax::lower::CoreTerms;
 
 /// The claim of [`lower`].
 macro_rules! lower_claim {

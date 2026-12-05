@@ -137,8 +137,8 @@ fn run_time_stores_run_as_their_models() {
 fn read_modify_writes_run_as_their_models() {
     for (w, k, twice) in RMW_FORMS {
         let l = lifted(&rmw_ir(w, k, twice));
-        let text = recant_syntax::print::print(&l.program);
-        let what = format!("{w} {k:?} {twice}: {text}");
+
+        let what = format!("{w} {k:?} {twice}: {:?}", l.program);
         let carriers = l
             .roles
             .iter()
@@ -148,9 +148,20 @@ fn read_modify_writes_run_as_their_models() {
         // each direction: the fill, then two exchanges for the
         // read-modify-write, else one per store
         let stores = if one { 2 } else { 1 + usize::from(twice) };
-        assert_eq!(text.matches("<=> m[").count(), 2 * (8 + stores), "{what}");
+        assert_eq!(
+            crate::support::memory_ops(&l.program, recant_ast::ast::MemOp::Exch),
+            2 * (8 + stores),
+            "{what}"
+        );
         // a load (MXOR) of the word, unless one read-modify-write
-        assert_eq!(text.contains("^= m[8 +"), !one, "{what}");
+        use recant_ast::ast::{BinOp, ExprKind, MemOp};
+        let loads_shadow = crate::support::memory_addresses(&l.program, MemOp::Xor)
+            .iter()
+            .any(|e| {
+                matches!(&e.kind, ExprKind::Bin(BinOp::Add, base, _)
+                    if base.kind == ExprKind::Lit(8))
+            });
+        assert_eq!(loads_shadow, !one, "{what}");
         let wm = l.memory.as_ref().expect("the data memory");
         assert_eq!((wm.msize(), wm.memory.arrays[0].shadow), (16, Some(8)));
         let c = recant_mir::wf::check(&wm.module).expect("checked");
@@ -255,9 +266,9 @@ fn near_misses_of_the_store_rules_are_refused() {
 /// the backend keeps their bounds guards.
 #[test]
 fn bounded_address_masks_only_powers_of_two_and_elides_backend_guards() {
+    use recant_ast::ast::BinOp;
     use recant_lift::ops::{bin, lit, var};
     use recant_lift::store::bounded_address;
-    use recant_syntax::ast::BinOp;
 
     assert_eq!(bounded_address(32, 1, var("x")), lit(32));
     assert_eq!(

@@ -21,8 +21,8 @@
 
 use crate::energy_notes::{Note, words};
 use crate::energy_programs::Costed;
+use recant_ast::diag::Code;
 use recant_mir::cost::{CLASSES, class, over};
-use recant_syntax::diag::Code;
 use std::path::{Path, PathBuf};
 
 /// The budget file's place, from the repository root.

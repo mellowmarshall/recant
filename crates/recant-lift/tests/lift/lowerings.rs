@@ -7,10 +7,10 @@
 //! checked here. Each expression is evaluated by R-MIR's own evaluator
 //! (`recant_mir::eval`), on operands zero-extended below `2^w`.
 
+use recant_ast::ast::{BinOp, Expr, ExprKind, ShiftOp};
 use recant_lift::llvm::{Intrinsic, Pred};
 use recant_lift::ops::{self, Arg};
 use recant_mir::ir::{BinOp as MBin, Expr as MExpr, ShiftOp as MShift, Value};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, ShiftOp};
 
 const PREDS: [Pred; 10] = [
     Pred::Eq,

@@ -1,8 +1,8 @@
 //! What the binary's tests share: running `recant`, the examples with
 //! their run lines, and files of their own for edited programs.
 
+use recant_ast::runs::{Run, runs};
 use recant_cli::exit::{EXITS, Exit};
-use recant_syntax::runs::{Run, runs};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -113,7 +113,7 @@ pub struct Example {
     pub file: String,
     /// Its source.
     pub src: String,
-    /// Its run lines (`recant_syntax::runs`).
+    /// Its run lines (`recant_ast::runs`).
     pub runs: Vec<Run>,
 }
 

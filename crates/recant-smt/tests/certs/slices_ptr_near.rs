@@ -6,12 +6,12 @@
 use crate::slices::both_with;
 use crate::slices_ptr::{ptr_prol_step2_ir, unrolled_func};
 use crate::support::{prove, suite, z3};
+use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
+use recant_ast::span::Span;
 use recant_lift::Lifted;
 use recant_smt::cert::Outcome;
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::{cert_split, lift_marks, lift_struct, sim_lift};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
-use recant_syntax::span::Span;
 
 fn lit(n: u32) -> Expr {
     Expr {

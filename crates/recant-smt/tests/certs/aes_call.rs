@@ -29,13 +29,13 @@ pub(crate) mod aes_call_ir;
 
 use crate::support::z3;
 use aes_call_ir as aes;
+use recant_ast::ast::{ExprKind, Stmt, StmtKind};
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::cert_cache::Cache;
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::{lift_struct, solver};
-use recant_syntax::ast::{ExprKind, Stmt, StmtKind};
 
 /// The callers, each with its callees' functions in the module's
 /// `calls`/`aes128` (in the lift's order).

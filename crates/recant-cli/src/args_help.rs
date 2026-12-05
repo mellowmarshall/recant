@@ -6,9 +6,9 @@ use crate::args_test::USAGE as TEST_USAGE;
 use crate::completions::USAGE as COMPLETIONS_USAGE;
 use crate::doc::USAGE as DOC_USAGE;
 use crate::man::USAGE as MAN_USAGE;
+use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL};
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::DEFAULT_PATH;
-use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL};
 
 /// The synopsis and flags (`exit::help` adds the exit codes).
 pub fn usage() -> String {

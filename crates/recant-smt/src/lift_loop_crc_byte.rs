@@ -56,9 +56,9 @@ use crate::lift_struct_path::{Loc, Path, St};
 use crate::llvm_bv::{self, V};
 use crate::llvm_ir::{Arg as LArg, Blk, Func, Ins, Kind};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, zext};
+use recant_ast::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::{ops, rules};
 use recant_mir::ir::Value;
-use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use std::collections::{HashMap, HashSet};
 
 /// A byte chain of a block (module doc).

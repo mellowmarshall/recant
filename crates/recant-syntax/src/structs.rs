@@ -16,12 +16,12 @@
 //! ([`crate::structs_args`]).
 
 use crate::arrays::{ArrayInfo, ArrayLayout};
-use crate::ast::Name;
 use crate::const_expr::{ConstExpr, ConstValue};
-use crate::diag::{Code, Diagnostic};
-use crate::span::Span;
 use crate::structs_instance::{define_struct, instantiate_struct};
 use crate::types::ScalarType;
+use recant_ast::ast::Name;
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 

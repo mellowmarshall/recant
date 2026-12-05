@@ -4,17 +4,18 @@
 //! info, its Rust file and line; without debug info, `.ll` lines only;
 //! and N_CMOS measured on RV32IM (`--cmos-rv32`).
 
-use crate::profile::{LIFT_BUDGET, lift_ir, opts};
+use crate::lift_support::ir as lift_ir;
+use crate::profile::{LIFT_BUDGET, opts};
 use crate::support::{Temp, recant, recant_in};
+use recant_ast::ast::{Stmt, StmtKind, UpdateOp};
+use recant_ast::runs::DEFAULT_FUEL;
+use recant_ast::span::{Lines, Span};
 use recant_cli::analyze::{analyze, sites};
 use recant_cli::exit::Exit;
 use recant_energy::{Reference, default_set};
 use recant_lift::position::{Debug, RustLine};
 use recant_mir::lower::lower;
-use recant_syntax::ast::{Stmt, StmtKind, UpdateOp};
 use recant_syntax::print::print;
-use recant_syntax::runs::DEFAULT_FUEL;
-use recant_syntax::span::{Lines, Span};
 
 /// The kernels crate's root, compiled as the crate `kernels`.
 const KERNELS: &str = concat!(

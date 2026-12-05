@@ -1,13 +1,13 @@
 use crate::arrays::ArrayAccessKind;
-use crate::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use crate::const_expr::{ConstExpr, ConstValue};
-use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::{RawStmt, VarKind};
 use crate::read::{Reader, kids};
-use crate::span::Span;
 use crate::types::{ExprType, ScalarType};
+use recant_ast::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
+use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::sync::Arc;
 
 impl Reader<'_> {

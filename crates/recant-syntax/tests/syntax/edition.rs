@@ -1,9 +1,12 @@
 use crate::imports::TempDir;
-use recant_syntax::diag::{CODES, Code};
+use recant_ast::diag::{CODES, Code};
+use recant_ast::lower::lower;
+use recant_ast::span::Span;
+use recant_syntax::contracts;
 use recant_syntax::edition::{DEFAULT_EDITION, EDITIONS, is_supported, lookup};
 use recant_syntax::laws::{LAWS, Status};
-use recant_syntax::span::Span;
-use recant_syntax::{contracts, lower::lower, parse, parse_file_checked};
+use recant_syntax::parse;
+use recant_syntax::parse_file_checked;
 
 const EXAMPLE: &str = include_str!("../../../../spec/lang/examples/scoped/loop_inductive.rc");
 const HEADER: &str = "edition \"2026\"\n";

@@ -17,11 +17,12 @@
 //!   hold on their kernels' stated runs; `old(a[e])` reads `e` at entry.
 
 use crate::cases::{At, example, expect, want};
-use recant_syntax::ast::{Stmt, StmtKind};
-use recant_syntax::contracts::{self, Contracted, Region, Side, Subject, Words};
-use recant_syntax::diag::Code;
-use recant_syntax::lower::lower;
-use recant_syntax::runs::{Outcome, runs};
+use recant_ast::ast::{Stmt, StmtKind};
+use recant_ast::contracts::{Contracted, Region, Side, Subject, Words};
+use recant_ast::diag::Code;
+use recant_ast::lower::lower;
+use recant_ast::runs::{Outcome, runs};
+use recant_syntax::contracts;
 use recant_syntax::{parse, parse_checked};
 
 const POPCOUNT: &str = "scoped/popcount.rc";

@@ -36,7 +36,15 @@ fn engines(file: &Temp, expected: u32) {
 fn const_fn_four_engines_showcase() {
     let file = Temp::with("const-fn-tables.rc", SHOWCASE);
     engines(&file, 0);
-    let file = Temp::with("const-fn-values.rc", &SHOWCASE.replace("fn main() {", "fn unused() {").replace("// run: [0, 0, 0, 0] -> [0, 0, 0, 0]", "fn main() { out ^= crc32_entry(7); out += popcount(255) + fib(8) + MAT[2][3] }\n// run: [0, 0, 0, 0] -> [2657392075, 0, 0, 0]"));
+    let file = Temp::with(
+        "const-fn-values.rc",
+        &SHOWCASE
+            .replace("fn main() {", "fn unused() {")
+            .replace(
+                "// run: [0, 0, 0, 0] -> [0, 0, 0, 0]",
+                "fn main() { out ^= CRC[7]; out += POP[255] + fib(8) + MAT[2][3] }\n// run: [0, 0, 0, 0] -> [2657392075, 0, 0, 0]",
+            ),
+    );
     engines(&file, 2657392075);
 }
 

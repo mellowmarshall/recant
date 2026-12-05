@@ -29,14 +29,16 @@ const fn fib(n: u32) -> u32 {
 
 const CRC: [u32; 256] = [crc32_entry(i) for i in 0..256]
 const POP: [u32; 256] = [popcount(i) for i in 0..256]
+const CRC16: [u32; 16] = [crc32_entry(i) for i in 0..16]
+const POP16: [u32; 16] = [popcount(i) for i in 0..16]
 const MAT: [[u32; 4]; 4] = [[r * 4 + c for c in 0..4] for r in 0..4]
 out: u32
 index: u32
 
 #[budget(erased_bits <= 0)]
 fn step() {
-  out ^= CRC[index]
-  out += POP[index]
+  out ^= CRC16[index]
+  out += POP16[index]
   out ^= fib(8)
   out += MAT[2][3]
 }
@@ -46,9 +48,11 @@ fn main() {
   cant step()
   recant step()
   index -= 7
-  out ^= crc32_entry(7)
+  out ^= CRC[7]
   out ^= 0x9E6495A3
-  out += popcount(255)
+  out ^= CRC[255]
+  out ^= 0x2D02EF8D
+  out += POP[255]
   out -= 8
   out += fib(8)
   out -= 21

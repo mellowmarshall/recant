@@ -23,4 +23,8 @@ mod const_generics;
 mod keyword_docs;
 mod record_array_symbols;
 
+mod formatting;
 mod impl_symbols;
+mod references;
+mod rename;
+mod semantic_tokens;

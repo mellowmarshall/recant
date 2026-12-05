@@ -6,8 +6,8 @@ pub(crate) struct Lines(Vec<Span>);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Position {
-    line: usize,
-    character: usize,
+    pub(crate) line: usize,
+    pub(crate) character: usize,
 }
 
 impl Position {
@@ -64,7 +64,7 @@ impl Lines {
         (units <= pos.character).then_some(span.end)
     }
 
-    fn position(&self, src: &str, offset: usize) -> Position {
+    pub(crate) fn position(&self, src: &str, offset: usize) -> Position {
         let line = self.0.partition_point(|span| span.start <= offset) - 1;
         let span = self.0[line];
         let mut end = offset.min(span.end);

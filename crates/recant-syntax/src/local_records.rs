@@ -2,7 +2,6 @@ use crate::arrays::Param;
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::lexer::{Kind, Token};
-use crate::params::RawStmt;
 use crate::read::{Reader, kids};
 use crate::scoped::{Locals, Open};
 use crate::structs::StructLayout;
@@ -64,11 +63,15 @@ pub(crate) fn expand_type(
         }
         return Ok(());
     }
-    if !kids(node, Expression).is_empty() {
+    if kids(node, Expression).iter().any(|expr| {
+        Reader::new(tokens)
+            .const_expr(expr)
+            .is_ok_and(|value| matches!(value, crate::const_expr::ConstExpr::Lit(_)))
+    }) {
         return Err(Diagnostic::new(
             Code::TypeMismatch,
             Reader::new(tokens).span(&node.kids[at]),
-            "array and record locals are zero-initialized; remove = expression",
+            "a scalar literal cannot initialize a composite local",
         ));
     }
     if alias.secret && kids(node, SecretQualifier).is_empty() {
@@ -85,12 +88,24 @@ pub(crate) fn expand_type(
         while let AliasKind::Array(inner, _) = leaf {
             leaf = inner;
         }
-        if !matches!(leaf, AliasKind::Scalar(_)) {
-            return Err(Diagnostic::new(
-                Code::StructKind,
-                span,
-                "local arrays of records are not supported; use a record with scalar array fields",
-            ));
+        if let AliasKind::Named(name, _) = leaf {
+            if matches!(element.as_ref(), AliasKind::Array(..)) {
+                return Err(Diagnostic::new(
+                    Code::ArrayKind,
+                    span,
+                    "nested record arrays are not supported by the runtime layout",
+                ));
+            }
+            let size = length.insert(tokens, span);
+            let text = format!("[{name};{}]", crate::const_word::text(&size, tokens));
+            let id = token_node(tokens, Identifier, text, Kind::Identifier, span);
+            node.kids[at] = Cst {
+                rule: ModernNamedType,
+                start: id.start,
+                end: id.end,
+                kids: vec![id],
+            };
+            return Ok(());
         }
         node.kids[at] = Cst {
             rule: ModernArrayType,
@@ -232,22 +247,6 @@ impl Reader<'_> {
             ty: crate::types::ScalarType::Word,
         });
         Ok(slots)
-    }
-
-    pub(crate) fn local_record(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
-        let span = self.span(n);
-        let slots = self.record_binding(n)?;
-        let names = kids(n, Identifier);
-        self.locals
-            .borrow_mut()
-            .delocal(&self.name(names[0])?, &self.name(names[1])?);
-        let body = self.stmts(kids(n, Statements)[0]);
-        self.locals.borrow_mut().close();
-        let checks = self.local_zeroes(&slots, span);
-        let mut out = checks.clone();
-        out.extend(body?);
-        out.extend(checks);
-        Ok(out)
     }
 }
 

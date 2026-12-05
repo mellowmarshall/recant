@@ -34,7 +34,7 @@ module.exports = {
   modern_let: $ => seq('let', optional($.secret_qualifier), choice(
     seq(field('type', $.scalar_type), field('name', $.identifier)),
     seq(field('name', $.identifier), optional(seq(':', field('type', $.modern_type))))
-  ), optional(seq('=', field('value', $._expression)))),
+  ), optional(seq('=', field('value', $._const_value)))),
 
   typed_declaration: $ => seq(
     optional($.secret_qualifier),
@@ -152,11 +152,8 @@ module.exports = {
       seq(field('type', $.scalar_type), field('name', $.identifier)),
       seq(field('name', $.identifier), optional(seq(':', field('type', $.modern_type)))),
     ),
-    choice(
-      seq('=', field('initial', $._expression), field('body', $.block),
-        'delocal', field('delocal_name', $.identifier), '=', field('final', $._expression)),
-      seq(field('body', $.block), 'delocal', field('delocal_name', $.identifier)),
-    ),
+    optional(seq('=', field('initial', $._const_value))), field('body', $.block),
+    'delocal', field('delocal_name', $.identifier), optional(seq('=', field('final', $._const_value))),
   ),
   range_for_statement: $ => seq(
     'for', field('variable', $.identifier), 'in',

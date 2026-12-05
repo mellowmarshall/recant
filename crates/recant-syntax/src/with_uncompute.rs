@@ -41,6 +41,7 @@ mod match_guard;
 /// One `with` as read, for the check.
 #[derive(Clone, Debug)]
 pub(crate) struct WithBlock {
+    pub(crate) initializers: Vec<Span>,
     pub(crate) pattern: Option<crate::match_indexed::Guard>,
     /// The setup as read (its `let`s as `x ^= e`).
     pub(crate) setup: Vec<RawStmt>,
@@ -449,6 +450,7 @@ impl<'a> Table<'a> {
             self.check_match(w, guard, params, errors);
             return;
         }
+        self.check_initializers(w, errors);
         let mut setup = Effects::default();
         self.walk(&w.setup, &mut setup);
         if let Some((span, what, via)) = &setup.irreversible {
@@ -485,3 +487,6 @@ impl<'a> Table<'a> {
         }
     }
 }
+
+#[path = "composite_dependencies.rs"]
+mod composite_dependencies;

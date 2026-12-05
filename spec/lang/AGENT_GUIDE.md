@@ -80,6 +80,12 @@ fn main() {
 
 Use `bytes ^= MSG` (also `+=` or `-=`) for element-wise updates to an equal-length `u8` or untyped array. Literal indices must be constant and in bounds. General scalar-array reads use `tmp ^= a[i]` or `tmp <=> a[i]`; arbitrary `out += a[i]` is not supported. Record-array fields support expressions such as `out += points[i].x`.
 
+## Initialized composite locals
+
+In edition `"2027"`, use `with { let p: Point = Point { x: input, y: 2 } } do { ... }` to copy values into a scoped struct. Tuples use `(a, b)`; fixed arrays use `[a, b]` or `[value; length]`. Literals can nest. Runtime and constant composites, including record-array elements, support copy initialization. Field names, types, arities, and lengths must match exactly. Later bindings can read earlier ones, but later setup statements and the body must preserve initializer dependencies. Do not reference the new local in its own initializer. Use `let secret` or `local secret` for secret values.
+
+For an in-place transformation, use `local p: Point = initial { ... } delocal p = final`. Each end XORs the stated leaves against zero. Omit either initializer to require zero at that end. A mismatch stops with `SAssert`. Both forms reverse without runtime erasure. See [composite_locals.rc](ed2027/composite_locals.rc) for a complete example.
+
 ## Enum patterns
 
 Edition 2027 accepts `if let State::Value(v) = state { out += v } else {}`. The alternative can be another `if let` or an ordinary `if`. A bare `_` is not an `if let` pattern. Both entry and exit check that the enum tag is valid. Neither branch can change the tag, directly or through calls.

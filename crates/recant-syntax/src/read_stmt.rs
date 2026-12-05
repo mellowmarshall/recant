@@ -66,11 +66,10 @@ impl Reader<'_> {
         let mut out = Vec::new();
         let mut records = Vec::new();
         for s in kids(n, Rule::Statement) {
-            if let Some(binding) = s
-                .kids
-                .first()
-                .filter(|b| b.rule == Rule::LetStatement && kids(b, Rule::Expression).is_empty())
-            {
+            if let Some(binding) = s.kids.first().filter(|b| {
+                b.rule == Rule::LetStatement
+                    && crate::composite_local_lower::initializers(b).is_empty()
+            }) {
                 let slots = self.record_binding(binding)?;
                 out.extend(self.local_zeroes(&slots, self.span(binding)));
                 records.push(slots);
@@ -94,8 +93,8 @@ impl Reader<'_> {
     /// A derived form ([`crate::scoped`]) as its core statements, or
     /// `None` for a core form.
     fn derived(&self, s: &Cst, span: Span) -> Result<Option<Vec<RawStmt>>, Diagnostic> {
-        if s.rule == Rule::LocalStatement && kids(s, Rule::Expression).is_empty() {
-            return self.local_record(s).map(Some);
+        if s.rule == Rule::LocalStatement && crate::composite_local_lower::composite(s) {
+            return self.initialized_local_record(s).map(Some);
         }
         let exprs = kids(s, Rule::Expression);
         let bodies = kids(s, Rule::Statements);

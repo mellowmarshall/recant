@@ -20,6 +20,14 @@ impl Reader<'_> {
         &self,
         node: &Cst,
     ) -> Result<Option<Selection>, Diagnostic> {
+        self.composite_selection(node, false)
+    }
+
+    pub(crate) fn composite_selection(
+        &self,
+        node: &Cst,
+        arrays: bool,
+    ) -> Result<Option<Selection>, Diagnostic> {
         let mut node = node;
         while !matches!(
             node.rule,
@@ -44,7 +52,10 @@ impl Reader<'_> {
                 .structs
                 .consts
                 .get(&key)
-                .filter(|v| matches!(v, ConstValue::Record(..) | ConstValue::RecordArray(..)))
+                .filter(|v| {
+                    matches!(v, ConstValue::Record(..) | ConstValue::RecordArray(..))
+                        || arrays && matches!(v, ConstValue::Array(..))
+                })
                 .map(|v| Selection {
                     values: vec![v.clone()],
                     index: lit(0, span),
@@ -63,7 +74,10 @@ impl Reader<'_> {
             .consts
             .get(&path[0].text)
             .cloned();
-        let Some(value @ (ConstValue::Record(..) | ConstValue::RecordArray(..))) = value else {
+        let Some(value) = value.filter(|v| {
+            matches!(v, ConstValue::Record(..) | ConstValue::RecordArray(..))
+                || arrays && matches!(v, ConstValue::Array(..))
+        }) else {
             return Ok(None);
         };
         let mut selection = Selection {

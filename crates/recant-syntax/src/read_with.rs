@@ -121,11 +121,19 @@ impl Reader<'_> {
         };
         let first_slot = self.locals.borrow().slot_count();
         let mut setup = Vec::new();
+        let mut initializers = Vec::new();
         let mut lets = Vec::new();
         let mut scopes = 0;
         for item in kids(setup_cst, Rule::Statement) {
             match item.kids.as_slice() {
                 [l] if l.rule == Rule::LetStatement => {
+                    if crate::composite_local_lower::composite(l) {
+                        initializers.extend(
+                            crate::composite_local_lower::initializers(l)
+                                .into_iter()
+                                .map(|n| self.span(n)),
+                        );
+                    }
                     let (slots, updates) = self.let_binding(l)?;
                     scopes += 1;
                     lets.extend(slots);
@@ -160,6 +168,7 @@ impl Reader<'_> {
                 .collect();
             (0..scopes).for_each(|_| locals.close());
             WithBlock {
+                initializers,
                 pattern: None,
                 setup,
                 body,
@@ -190,12 +199,8 @@ impl Reader<'_> {
     }
 
     fn let_binding_inner(&self, l: &Cst) -> Result<(Vec<Name>, Vec<RawStmt>), Diagnostic> {
-        if kids(l, Rule::Expression).is_empty() {
-            let slots = self.record_binding(l)?;
-            let (arrays, scalars): (Vec<_>, Vec<_>) = slots
-                .into_iter()
-                .partition(|s| self.locals.borrow().arrays.contains_key(&s.text));
-            return Ok((scalars, self.local_zeroes(&arrays, self.span(l))));
+        if crate::composite_local_lower::composite(l) {
+            return self.composite_let(l);
         }
         let ([x], [e_cst]) = (
             &kids(l, Rule::Identifier)[..],

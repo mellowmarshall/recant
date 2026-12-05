@@ -1,0 +1,35 @@
+edition "2027"
+
+struct Point {
+  x: u32,
+  y: u32
+}
+const ORIGIN: Point = Point { x: 1, y: 2 }
+const PAIR: (u32, u64) = (3, 4294967297)
+const IV: [u32; 2] = [4, 5]
+out: u32
+src: Point
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  with {
+    let p: Point = Point { y: 2, x: 1 }
+    let q: Point = p
+    let r: Point = src
+    let origin: Point = ORIGIN
+    let pair: (u32, u64) = PAIR
+    let tuple: (Point, (u32, u64)) = (origin, (pair.0, pair.1))
+    let a: [u32; 2] = [q.x, q.y]
+    let b: [u32; 2] = a
+    let c: [u32; 2] = [pair.0; 2]
+    let iv: [u32; 2] = IV
+  } do {
+    out += q.x + r.x + origin.y + tuple.1.0
+    out += a[0] + b[1] + c[0] + iv[1]
+  }
+  local p: Point = Point { x: 1, y: 2 } {
+    p.x += 4
+    out += p.x
+  } delocal p = Point { x: 5, y: 2 }
+}
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0] -> [22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0] with fuel 4096 with budget 4096

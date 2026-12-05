@@ -253,10 +253,10 @@ fn partial_block(stream: &Tokens<'_>, tokens: &[Token], open: usize, end: usize)
             if tokens.get(at).is_some_and(|t| t.kind == Kind::Identifier)
                 && tokens.get(at + 1).is_some_and(|t| t.text == ":")
                 && let Ok(ty) = engine::run(stream, Rule::ModernType, at + 2)
-                && tokens.get(ty.end).is_some_and(|t| t.text == "{")
+                && let Some((body_at, init)) = local_body(stream, tokens, ty.end)
             {
-                let body_end = block_end(tokens, ty.end).min(end);
-                let inner = partial_block(stream, tokens, ty.end, body_end);
+                let body_end = block_end(tokens, body_at).min(end);
+                let inner = partial_block(stream, tokens, body_at, body_end);
                 kids.push(Cst {
                     rule: Rule::Identifier,
                     start: at,
@@ -264,6 +264,7 @@ fn partial_block(stream: &Tokens<'_>, tokens: &[Token], open: usize, end: usize)
                     kids: Vec::new(),
                 });
                 kids.push(ty);
+                kids.extend(init);
                 kids.push(inner);
                 let local = Cst {
                     rule: Rule::LocalStatement,
@@ -382,4 +383,21 @@ fn partial_if_let(
         end,
         kids: vec![pattern, subject, body],
     })
+}
+
+fn local_body(stream: &Tokens<'_>, tokens: &[Token], at: usize) -> Option<(usize, Option<Cst>)> {
+    if tokens.get(at)?.text == "{" {
+        return Some((at, None));
+    }
+    if tokens.get(at)?.text != "=" {
+        return None;
+    }
+    for rule in [Rule::ConstArrayValue, Rule::Expression] {
+        if let Ok(init) = engine::run(stream, rule, at + 1)
+            && tokens.get(init.end).is_some_and(|t| t.text == "{")
+        {
+            return Some((init.end, Some(init)));
+        }
+    }
+    None
 }

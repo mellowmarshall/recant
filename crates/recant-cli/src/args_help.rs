@@ -69,7 +69,8 @@ pub fn usage() -> String {
   bindgen    generate C99 or safe Rust host bindings; all scalar fields are 32-bit words
              in source order. State also holds recant_slots and recant_flags (0 live,
              1 parked, 2 NullZero). Stops leave state unchanged. Calls and loops run
-             without interpreter fuel limits. Imports and recursion are refused.
+             without interpreter fuel limits. File-relative, std/, and recant.toml
+             imports are supported. Recursion and I/O horizons are refused.
   build      print the PISA-T assembly, or write it to OUT.s with -o
   --budgets F build, cost, check: the entry-point budgets (default config/energy.budgets at the program's
              repository root, the nearest directory above it that holds one; programs are named

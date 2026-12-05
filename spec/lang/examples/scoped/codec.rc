@@ -1,0 +1,146 @@
+//! Reversible word codecs with zero erasure.
+edition "2027"
+
+#[budget(erased_bits <= 0)]
+fn zigzag_encode_u32(src: &u32, dst: &mut u32) {
+  dst ^= (src << 1) ^ (0 - (src >> 31))
+}
+
+#[budget(erased_bits <= 0)]
+fn zigzag_decode_u32(src: &u32, dst: &mut u32) {
+  dst ^= (src >> 1) ^ (0 - (src & 1))
+}
+
+#[budget(erased_bits <= 0)]
+fn zigzag_encode_u64(src: &u64, dst: &mut u64) {
+  dst ^= (src << 1) ^ (0 - (src >> 63))
+}
+
+#[budget(erased_bits <= 0)]
+fn zigzag_decode_u64(src: &u64, dst: &mut u64) {
+  dst ^= (src >> 1) ^ (0 - (src & 1))
+}
+
+#[budget(erased_bits <= 0)]
+fn morton2d_encode(x: &u32, y: &u32, z: &mut u32) {
+  assert x < 65536 && y < 65536
+  for i in 0..16 {
+    z ^= ((x >> i) & 1) << (2 * i)
+    z ^= ((y >> i) & 1) << (2 * i + 1)
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn morton2d_decode(z: &u32, x: &mut u32, y: &mut u32) {
+  for i in 0..16 {
+    x ^= ((z >> (2 * i)) & 1) << i
+    y ^= ((z >> (2 * i + 1)) & 1) << i
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn pack_bytes4_le(bytes: &[u32; 4], word: &mut u32) {
+  for i in 0..4 {
+    with {
+      let byte: u32 = 0;
+      byte ^= bytes[i]
+    } do {
+      assert byte < 256
+      word ^= byte << (8 * i)
+    }
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn pack_bytes4_be(bytes: &[u32; 4], word: &mut u32) {
+  for i in 0..4 {
+    with {
+      let byte: u32 = 0;
+      byte ^= bytes[i]
+    } do {
+      assert byte < 256
+      word ^= byte << (8 * (3 - i))
+    }
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn unpack_bytes4_le(word: &u32, bytes: &mut [u32; 4]) {
+  for i in 0..4 {
+    bytes[i] ^= (word >> (8 * i)) & 255
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn unpack_bytes4_be(word: &u32, bytes: &mut [u32; 4]) {
+  for i in 0..4 {
+    bytes[i] ^= (word >> (8 * (3 - i))) & 255
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn delta_encode<const N: u32>(buf: &mut [u32; N]) {
+  for i in (0..N).rev() {
+    if i > 0 {
+      local prev: u32 = 0 {
+        prev ^= buf[i - 1]
+        buf[i] -= prev
+        prev ^= buf[i - 1]
+      } delocal prev = 0
+    }
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn delta_encode_i32<const N: u32>(buf: &mut [i32; N]) {
+  for i in (0..N).rev() {
+    if i > 0 {
+      local prev: i32 = 0 {
+        prev ^= buf[i - 1]
+        buf[i] -= prev
+        prev ^= buf[i - 1]
+      } delocal prev = 0
+    }
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn gray_encode_u32(src: &u32, dst: &mut u32) {
+  dst ^= src ^ (src >> 1)
+}
+
+#[budget(erased_bits <= 0)]
+fn gray_decode_u32(src: &u32, dst: &mut u32) {
+  with {
+    let a: u32 = src ^ (src >> 1);
+    let b: u32 = a ^ (a >> 2);
+    let c: u32 = b ^ (b >> 4);
+    let d: u32 = c ^ (c >> 8);
+  } do {
+    dst ^= d ^ (d >> 16)
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn feistel_whiten<const N: u32>(buf: &mut [u32; N], key: &u32) {
+  for round in 0..4 {
+    for i in 0..N {
+      if i > 0 {
+        local left: u32 = 0 {
+          local right: u32 = 0 {
+            left <=> buf[i - 1]
+            right <=> buf[i]
+            left += key
+            left rotl= 7
+            right ^= left
+            left rotr= 7
+            left -= key
+            left <=> right
+            right <=> buf[i]
+            left <=> buf[i - 1]
+          } delocal right = 0
+        } delocal left = 0
+      }
+    }
+  }
+}

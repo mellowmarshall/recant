@@ -1,0 +1,25 @@
+==================
+Compile-time functions and comprehensions
+==================
+edition "2027"
+const fn add(n: u32) -> u32 { n + 1 }
+const T: [u32; 2] = [add(i) for i in 0..2]
+fn main() {}
+
+---
+
+(program
+  (edition_declaration (string_literal))
+  (const_function
+    (identifier)
+    (const_function_parameter (identifier) (scalar_type))
+    (scalar_type)
+    (const_block (binary_expression (place (identifier)) (number))))
+  (const_declaration
+    (identifier)
+    (modern_type (scalar_type) (const_word (number)))
+    (const_array_literal
+      (const_comprehension
+        (const_call (identifier) (place (identifier)))
+        (identifier) (number) (number))))
+  (modern_procedure (identifier) (parameter_list) (block)))

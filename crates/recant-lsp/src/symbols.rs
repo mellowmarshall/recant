@@ -10,6 +10,7 @@ use recant_syntax::parse::RECOVERY;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Class {
     Procedure,
+    ConstFunction,
     Impl,
     TypeAlias,
     Struct,
@@ -24,7 +25,7 @@ pub(crate) enum Class {
 impl Class {
     pub(crate) fn outline(self) -> u8 {
         match self {
-            Self::Procedure => 12,
+            Self::Procedure | Self::ConstFunction => 12,
             Self::Impl => 5,
             Self::Struct | Self::TypeAlias => 23,
             Self::Enum => 10,
@@ -38,7 +39,7 @@ impl Class {
 
     pub(crate) fn completion(self) -> u8 {
         match self {
-            Self::Procedure => 3,
+            Self::Procedure | Self::ConstFunction => 3,
             Self::Impl => 22,
             Self::Struct | Self::TypeAlias => 22,
             Self::Enum => 13,
@@ -52,6 +53,7 @@ impl Class {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Procedure => "procedure",
+            Self::ConstFunction => "const fn",
             Self::Impl => "impl",
             Self::Struct => "struct",
             Self::TypeAlias => "type alias",
@@ -89,7 +91,12 @@ impl Symbol {
             && self.name != "main"
             && matches!(
                 self.class,
-                Class::Const | Class::Struct | Class::Enum | Class::TypeAlias | Class::Procedure
+                Class::ConstFunction
+                    | Class::Const
+                    | Class::Struct
+                    | Class::Enum
+                    | Class::TypeAlias
+                    | Class::Procedure
             )
     }
 
@@ -276,6 +283,14 @@ impl Index<'_> {
     }
 
     fn declaration(&mut self, node: &Cst, scope: Option<Span>, owner: Option<&str>) {
+        if node.rule == Rule::ConstFunction {
+            self.const_function(node);
+            return;
+        }
+        if node.rule == Rule::ConstDeclaration {
+            self.const_scopes(node, Span::default());
+        }
+
         let mut names = node
             .kids
             .iter()

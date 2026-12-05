@@ -84,7 +84,7 @@ const sum = const product, { ( plus | minus ), const product } ;
 const product = const cast, { ( times | divide | remainder ), const cast } ;
 const cast = const unary, { "as", cast type } ;
 const unary = ( minus | complement ), const unary | const atom ;
-const atom = number | character literal | byte length | associated target | qualified name
+const atom = number | character literal | byte length | const call | associated target | qualified name
            | left parenthesis, expression, right parenthesis ;
 
 enum definition = "enum", identifier, left brace, [ enum variant, { comma, enum variant }, [ comma ] ], right brace ;
@@ -492,6 +492,7 @@ primary = scalar limit
         | declassify value
         | memory read
         | array read
+        | const call
         | associated target
         | variant tag
         | place
@@ -539,15 +540,28 @@ modern module header = [ modern edition ], { modern import }, { modern declarati
 
 modern edition = edition declaration, modern boundary ;
 modern import = import declaration, modern boundary ;
-modern declaration = ( type alias | modern struct definition | modern enum definition | modern typed declaration
+modern declaration = ( const function | type alias | modern struct definition | modern enum definition | modern typed declaration
                      | modern const declaration | enum declaration | struct declaration
                      | array declaration | variable declaration ), modern boundary ;
 
 modern boundary = semicolon, { semicolon } | ? line boundary ? ;
 
 modern const declaration = "const", identifier, [ colon, modern type ], assign, ( const array literal | expression ) ;
-const array literal = left bracket, ( const array value, semicolon, expression | [ const array value, { comma, const array value }, [ comma ] ] ), right bracket ;
+const array literal = left bracket, ( const comprehension | const array value, semicolon, expression | [ const array value, { comma, const array value }, [ comma ] ] ), right bracket ;
 const array value = const array literal | expression ;
+
+const function = "const", "fn", identifier, const function parameters, thin arrow, modern scalar type, const block ;
+const function parameters = left parenthesis, [ const function parameter, { comma, const function parameter }, [ comma ] ], right parenthesis ;
+const function parameter = identifier, colon, modern scalar type ;
+const block = left brace, [ const statement, { modern boundary, const statement }, { semicolon } ], right brace ;
+const statement = const let | const assignment | const if | const for | const return | expression ;
+const let = "let", [ mutable qualifier ], identifier, [ colon, modern scalar type ], assign, expression ;
+const assignment = identifier, ( assign | add assign | subtract assign | xor assign ), expression ;
+const if = "if", expression, const block, [ "else", ( const if | const block ) ] ;
+const for = "for", identifier, "in", expression, ( inclusive range | exclusive range ), expression, const block ;
+const return = "return", expression ;
+const call = ? modern edition ?, qualified name, left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis ;
+const comprehension = const array value, "for", identifier, "in", expression, ( inclusive range | exclusive range ), expression ;
 
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;
 type alias = "type", identifier, assign, modern type ;
@@ -612,7 +626,7 @@ modern pattern alternative = scalar pattern range
                            | variant tag, [ tuple pattern | modern record pattern ]
                            | scalar pattern atom ;
 scalar pattern range = scalar pattern atom, ( inclusive range | exclusive range ), scalar pattern atom ;
-scalar pattern atom = scalar limit | variant tag | minus, number | number | character literal | identifier ;
+scalar pattern atom = const call | scalar limit | variant tag | minus, number | number | character literal | identifier ;
 modern record pattern = left brace, ( exclusive range | identifier, { comma, identifier }, [ comma, exclusive range ] ), right brace ;
 
 modern loop = "from", expression, { loop clause }, modern block, [ "loop", modern block ], "until", expression ;

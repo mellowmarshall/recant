@@ -1,0 +1,395 @@
+use crate::const_expr::{ConstExpr, ConstValue};
+use crate::const_fn::{MAX_CONST_CALL_DEPTH, MAX_CONST_STEPS, Statement, invalid};
+use crate::const_fn_scalar::{self as scalar, coerce, integer, parts, scalar_type};
+use crate::grammar::Rule;
+use crate::structs::StructLayout;
+use crate::types::ScalarType;
+use recant_ast::ast::Name;
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
+use std::collections::{HashMap, HashSet};
+
+pub(crate) struct Evaluator<'a> {
+    pub(crate) layout: &'a StructLayout,
+    pub(crate) locals: HashMap<String, (ConstValue, bool)>,
+    steps: usize,
+    depth: usize,
+    nesting: usize,
+    resolving: HashSet<String>,
+}
+
+impl<'a> Evaluator<'a> {
+    pub(crate) fn new(layout: &'a StructLayout) -> Self {
+        Self {
+            layout,
+            locals: HashMap::new(),
+            steps: 0,
+            depth: 0,
+            nesting: 0,
+            resolving: HashSet::new(),
+        }
+    }
+
+    pub(crate) fn step(&mut self, span: Span) -> Result<(), Diagnostic> {
+        self.steps += 1;
+        if self.steps > MAX_CONST_STEPS {
+            Err(invalid(span, "MAX_CONST_STEPS (100000) exceeded"))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn bind(
+        &mut self,
+        name: &Name,
+        value: ConstValue,
+        mutable: bool,
+    ) -> Result<(), Diagnostic> {
+        if name.text == "m" || self.locals.contains_key(&name.text) {
+            return Err(invalid(name.span, "duplicate or shadowed constant binding"));
+        }
+        self.locals.insert(name.text.clone(), (value, mutable));
+        Ok(())
+    }
+
+    pub(crate) fn expr(&mut self, expr: &ConstExpr) -> Result<ConstValue, Diagnostic> {
+        if self.nesting >= crate::engine::MAX_DEPTH {
+            return Err(invalid(
+                Span::default(),
+                "MAX_DEPTH exceeded in constant expression",
+            ));
+        }
+        self.nesting += 1;
+        let value = self.inner(expr);
+        self.nesting -= 1;
+        value
+    }
+
+    fn inner(&mut self, expr: &ConstExpr) -> Result<ConstValue, Diagnostic> {
+        use ConstExpr::*;
+        match expr {
+            Lit(value) => Ok(value.clone()),
+            Boolean(name, value) => {
+                if self.locals.contains_key(&name.text)
+                    || self.layout.consts.contains_key(&name.text)
+                    || self.layout.const_exprs.contains_key(&name.text)
+                {
+                    self.name(name)
+                } else {
+                    Ok(ConstValue::Scalar(ScalarType::Bool, u64::from(*value)))
+                }
+            }
+            Name(name) => self.name(name),
+            Call(name, args) => self.call(name, args),
+            Unary(op, span, a) => scalar::unary(*op, self.expr(a)?, *span),
+            Bin(op, span, a, b) => {
+                let a = self.expr(a)?;
+                let b = self.expr(b)?;
+                scalar::binary(*op, a, b, *span)
+            }
+            Cast(ty, expr, span) => {
+                let value = self.cast_operand(expr)?;
+                let (source, bits) = parts(&value, *span)?;
+                let source = source.unwrap_or(match value {
+                    ConstValue::Integer(_) => ScalarType::I64,
+                    ConstValue::Wide(_) => ScalarType::U64,
+                    _ => ScalarType::Word,
+                });
+                Ok(ConstValue::Scalar(
+                    *ty,
+                    crate::casts::convert_bits(bits, source, *ty),
+                ))
+            }
+            Typed(ty, value, span) => self.typed(ty, value, *span),
+            Array(..) | Comprehension(..) => Err(invalid(
+                Span::default(),
+                "constant array requires an array type",
+            )),
+            ByteIndex(array, index, span) => {
+                let array = self.expr(array)?;
+                let index = usize::try_from(integer(&self.expr(index)?, *span)?)
+                    .map_err(|_| invalid(*span, "constant index out of bounds"))?;
+                match array {
+                    ConstValue::Array(ty, words, dims) if index < dims[0] as usize => {
+                        let stride = words.len() / dims[0] as usize;
+                        let start = index * stride;
+                        Ok(if dims.len() == 1 {
+                            ConstValue::Scalar(ty, words[start])
+                        } else {
+                            ConstValue::Array(
+                                ty,
+                                words[start..start + stride].into(),
+                                dims[1..].to_vec(),
+                            )
+                        })
+                    }
+                    ConstValue::Bytes(bytes) if index < bytes.len() => {
+                        Ok(ConstValue::Word(u32::from(bytes[index])))
+                    }
+                    _ => Err(invalid(*span, "constant index out of bounds")),
+                }
+            }
+            ByteLength(value, span) => match self.expr(value)? {
+                ConstValue::Bytes(bytes) => Ok(ConstValue::Word(bytes.len() as u32)),
+                ConstValue::Array(_, _, dims) => Ok(ConstValue::Word(dims[0])),
+                _ => Err(invalid(*span, "len requires a constant array")),
+            },
+            ArrayLength(path, indices, span) => {
+                if path.len() == 1
+                    && (self.layout.const_exprs.contains_key(&path[0].text)
+                        || self.layout.consts.contains_key(&path[0].text))
+                {
+                    let mut value = self.name(&path[0])?;
+                    for index in indices {
+                        value = self.expr(&ByteIndex(
+                            Box::new(Lit(value)),
+                            Box::new(index.clone()),
+                            *span,
+                        ))?;
+                    }
+                    return match value {
+                        ConstValue::Array(_, _, dims) => Ok(ConstValue::Word(dims[0])),
+                        ConstValue::Bytes(bytes) => Ok(ConstValue::Word(bytes.len() as u32)),
+                        _ => Err(invalid(*span, "len requires a constant array")),
+                    };
+                }
+                let mut errors = Vec::new();
+                crate::array_len::evaluate(self.layout, path, indices.len(), *span, &mut errors)
+                    .ok_or_else(|| {
+                        errors
+                            .into_iter()
+                            .next()
+                            .unwrap_or_else(|| invalid(*span, "invalid constant length"))
+                    })
+            }
+            Variant(..) => {
+                let mut errors = Vec::new();
+                expr.eval_legacy(self.layout, &mut errors)
+                    .ok_or_else(|| invalid(Span::default(), "unknown constant or variant"))
+            }
+            NotConst(span, what) => Err(invalid(*span, format!("{what} is not constant"))),
+        }
+    }
+
+    fn cast_operand(&mut self, expr: &ConstExpr) -> Result<ConstValue, Diagnostic> {
+        match expr {
+            ConstExpr::Unary(op, span, inner) => {
+                let value = self.cast_operand(inner)?;
+                let (ty, bits) = parts(&value, *span)?;
+                scalar::unary(
+                    *op,
+                    if ty.is_none() {
+                        ConstValue::Wide(bits)
+                    } else {
+                        value
+                    },
+                    *span,
+                )
+            }
+            ConstExpr::Bin(op, span, left, right) => {
+                let left = self.cast_operand(left)?;
+                let right = self.cast_operand(right)?;
+                let (lt, lb) = parts(&left, *span)?;
+                let (rt, rb) = parts(&right, *span)?;
+                if lt.is_none() && rt.is_none() {
+                    scalar::binary(*op, ConstValue::Wide(lb), ConstValue::Wide(rb), *span)
+                } else {
+                    scalar::binary(*op, left, right, *span)
+                }
+            }
+            _ => self.expr(expr),
+        }
+    }
+
+    fn name(&mut self, name: &Name) -> Result<ConstValue, Diagnostic> {
+        if let Some((value, _)) = self.locals.get(&name.text) {
+            return Ok(value.clone());
+        }
+        if let Some(value) = self.layout.consts.get(&name.text) {
+            return Ok(value.clone());
+        }
+        let expr = self
+            .layout
+            .const_exprs
+            .get(&name.text)
+            .ok_or_else(|| invalid(name.span, "argument or value is not constant"))?;
+        if !self.resolving.insert(name.text.clone()) {
+            return Err(invalid(name.span, "cyclic const and const fn dependency"));
+        }
+        self.step(name.span)?;
+        let locals = std::mem::take(&mut self.locals);
+        let result = self.expr(expr);
+        self.locals = locals;
+        self.resolving.remove(&name.text);
+        result
+    }
+
+    fn call(&mut self, name: &Name, args: &[ConstExpr]) -> Result<ConstValue, Diagnostic> {
+        self.step(name.span)?;
+        if self.depth >= MAX_CONST_CALL_DEPTH {
+            return Err(invalid(name.span, "MAX_CONST_CALL_DEPTH (64) exceeded"));
+        }
+        let function = self.layout.const_fns.get(&name.text).ok_or_else(|| {
+            invalid(
+                name.span,
+                "only const fn calls are allowed in constant expressions",
+            )
+        })?;
+        if args.len() != function.params.len() {
+            return Err(invalid(name.span, "const fn arity mismatch"));
+        }
+        let fn_layout = function.environment.as_deref().unwrap_or(self.layout);
+        let mut values = Vec::new();
+        for (arg, (_, ty)) in args.iter().zip(&function.params) {
+            let ty = scalar_type(ty, fn_layout, name.span)?;
+            values.push(coerce(ty, self.expr(arg)?, name.span)?);
+        }
+        let result_type = scalar_type(&function.result, fn_layout, name.span)?;
+        let caller_layout = self.layout;
+        if let Some(environment) = &function.environment {
+            self.layout = environment;
+        }
+        let locals = std::mem::take(&mut self.locals);
+        for ((param, _), value) in function.params.iter().zip(values) {
+            self.bind(param, value, false)?;
+        }
+        self.depth += 1;
+        let result = self.block(&function.body);
+        self.depth -= 1;
+        self.layout = caller_layout;
+        self.locals = locals;
+        let value = result?
+            .ok_or_else(|| invalid(name.span, "const fn reached its end without a return"))?;
+        coerce(result_type, value, name.span)
+    }
+
+    fn block(&mut self, body: &[Statement]) -> Result<Option<ConstValue>, Diagnostic> {
+        let before: HashSet<_> = self.locals.keys().cloned().collect();
+        for statement in body {
+            if let Some(value) = self.statement(statement)? {
+                self.locals.retain(|name, _| before.contains(name));
+                return Ok(Some(value));
+            }
+        }
+        self.locals.retain(|name, _| before.contains(name));
+        Ok(None)
+    }
+
+    fn statement(&mut self, stmt: &Statement) -> Result<Option<ConstValue>, Diagnostic> {
+        self.step(match stmt {
+            Statement::Return(_, span) => *span,
+            _ => Span::default(),
+        })?;
+        match stmt {
+            Statement::Return(expr, _) => {
+                return self.expr(expr).map(Some);
+            }
+            Statement::Let(name, mutable, ty, expr) => {
+                let mut value = self.expr(expr)?;
+                if let Some(ty) = ty {
+                    value = coerce(scalar_type(ty, self.layout, name.span)?, value, name.span)?;
+                }
+                self.bind(name, value, *mutable)?;
+            }
+            Statement::Assign(name, op, expr) => {
+                let (old, mutable) = self
+                    .locals
+                    .get(&name.text)
+                    .cloned()
+                    .ok_or_else(|| invalid(name.span, "assignment requires a local"))?;
+                if !mutable {
+                    return Err(invalid(
+                        name.span,
+                        "cannot assign to an immutable local or parameter",
+                    ));
+                }
+                let value = self.expr(expr)?;
+                let value = match op {
+                    Rule::AddAssign => scalar::binary(Rule::Plus, old.clone(), value, name.span)?,
+                    Rule::SubtractAssign => {
+                        scalar::binary(Rule::Minus, old.clone(), value, name.span)?
+                    }
+                    Rule::XorAssign => scalar::binary(Rule::Xor, old.clone(), value, name.span)?,
+                    _ => value,
+                };
+                let value = if let ConstValue::Scalar(ty, _) = old {
+                    coerce(ty, value, name.span)?
+                } else {
+                    value
+                };
+                self.locals.insert(name.text.clone(), (value, true));
+            }
+            Statement::If(cond, yes, no, span) => {
+                let value = self.expr(cond)?;
+                let (ty, bits) = parts(&value, *span)?;
+                if ty.is_some_and(|t| t != ScalarType::Bool && t != ScalarType::Word) {
+                    return Err(invalid(*span, "condition requires bool or word"));
+                }
+                return self.block(if bits == 0 { no } else { yes });
+            }
+            Statement::For(name, lo, hi, inclusive, body) => {
+                let (start, end, ty) = self.range(lo, hi, *inclusive, name.span)?;
+                if self.locals.contains_key(&name.text) {
+                    return Err(invalid(name.span, "loop variable shadows a binding"));
+                }
+                for cursor in start..end {
+                    self.step(name.span)?;
+                    self.bind(name, self.cursor(ty, cursor), false)?;
+                    let result = self.block(body)?;
+                    self.locals.remove(&name.text);
+                    if result.is_some() {
+                        return Ok(result);
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn range(
+        &mut self,
+        lo: &ConstExpr,
+        hi: &ConstExpr,
+        inclusive: bool,
+        span: Span,
+    ) -> Result<(i128, i128, Option<ScalarType>), Diagnostic> {
+        let lo = self.expr(lo)?;
+        let hi = self.expr(hi)?;
+        let (ta, _) = parts(&lo, span)?;
+        let (tb, _) = parts(&hi, span)?;
+        let ty = ta.or(tb);
+        let lo = if let Some(t) = ty {
+            coerce(t, lo, span)?
+        } else {
+            lo
+        };
+        let hi = if let Some(t) = ty {
+            coerce(t, hi, span)?
+        } else {
+            hi
+        };
+        Ok((
+            integer(&lo, span)?,
+            integer(&hi, span)?
+                .checked_add(i128::from(inclusive))
+                .ok_or_else(|| invalid(span, "constant range overflow"))?,
+            ty,
+        ))
+    }
+
+    pub(crate) fn cursor(&self, ty: Option<ScalarType>, value: i128) -> ConstValue {
+        match ty {
+            Some(t) => ConstValue::Scalar(
+                t,
+                if t.is_wide() {
+                    value as u64
+                } else {
+                    value as u32 as u64
+                },
+            ),
+            None if value < 0 => ConstValue::Integer(value),
+            None if value > i128::from(u32::MAX) => ConstValue::Wide(value as u64),
+            None => ConstValue::Word(value as u32),
+        }
+    }
+}

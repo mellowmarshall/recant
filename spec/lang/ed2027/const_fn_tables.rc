@@ -1,0 +1,63 @@
+edition "2027"
+
+const fn crc32_entry(idx: u32) -> u32 {
+  let mut crc = idx
+  for bit in 0..8 {
+    if (crc & 1) == 1 {
+      crc = (crc >> 1) ^ 0xEDB88320
+    } else {
+      crc = crc >> 1
+    }
+  }
+  crc
+}
+
+const fn popcount(idx: u32) -> u32 {
+  let mut count: u32 = 0
+  for bit in 0..8 {
+    count += (idx >> bit) & 1
+  }
+  count
+}
+
+const fn fib(n: u32) -> u32 {
+  if n < 2 {
+    return n
+  }
+  fib(n - 1) + fib(n - 2)
+}
+
+const CRC: [u32; 256] = [crc32_entry(i) for i in 0..256]
+const POP: [u32; 256] = [popcount(i) for i in 0..256]
+const CRC16: [u32; 16] = [crc32_entry(i) for i in 0..16]
+const POP16: [u32; 16] = [popcount(i) for i in 0..16]
+const MAT: [[u32; 4]; 4] = [[r * 4 + c for c in 0..4] for r in 0..4]
+out: u32
+index: u32
+
+#[budget(erased_bits <= 0)]
+fn step() {
+  out ^= CRC16[index]
+  out += POP16[index]
+  out ^= fib(8)
+  out += MAT[2][3]
+}
+
+fn main() {
+  index += 7
+  cant step()
+  recant step()
+  index -= 7
+  out ^= CRC[7]
+  out ^= 0x9E6495A3
+  out ^= CRC[255]
+  out ^= 0x2D02EF8D
+  out += POP[255]
+  out -= 8
+  out += fib(8)
+  out -= 21
+  out += MAT[2][3]
+  out -= 11
+}
+
+// run: [0, 0, 0, 0] -> [0, 0, 0, 0] with fuel 100000 with budget 100000

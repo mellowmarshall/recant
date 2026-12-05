@@ -38,6 +38,7 @@ pub(crate) fn prepare(
 ) -> Result<HashMap<String, Alias>, Diagnostic> {
     let reader = Reader::new(tokens);
     let mut raw = HashMap::new();
+    let mut const_functions = HashSet::new();
     let mut structs: HashSet<String> = layout
         .types
         .keys()
@@ -56,17 +57,33 @@ pub(crate) fn prepare(
         .chain(structs.iter().cloned())
         .chain(enums.iter().cloned())
         .chain(layout.aliases.keys().cloned())
+        .chain(layout.const_fns.keys().cloned())
         .collect();
     for decl in header_kids(tree, Declaration) {
         let node = &decl.kids[0];
         if !matches!(
             node.rule,
-            TypeAlias | StructDefinition | EnumDefinition | ConstDeclaration
+            TypeAlias | StructDefinition | EnumDefinition | ConstDeclaration | ConstFunction
         ) {
             continue;
         }
         let id = kids(node, Identifier)[0];
         let name = reader.name(id)?;
+        if node.rule == ConstFunction {
+            if !names.insert(name.text.clone()) {
+                return Err(crate::const_fn::invalid(
+                    name.span,
+                    "const fn name collides with a declaration",
+                ));
+            }
+            const_functions.insert(name.text.clone());
+        } else if const_functions.contains(&name.text) || layout.const_fns.contains_key(&name.text)
+        {
+            return Err(crate::const_fn::invalid(
+                name.span,
+                "declaration name collides with a const fn",
+            ));
+        }
         if node.rule == TypeAlias {
             if !names.insert(name.text.clone()) {
                 return Err(Diagnostic::new(
@@ -94,7 +111,11 @@ pub(crate) fn prepare(
     }
     for proc in kids(tree, Procedure) {
         let name = reader.name(kids(proc, Identifier)[0])?;
-        if raw.contains_key(&name.text) || layout.aliases.contains_key(&name.text) {
+        if raw.contains_key(&name.text)
+            || layout.aliases.contains_key(&name.text)
+            || const_functions.contains(&name.text)
+            || layout.const_fns.contains_key(&name.text)
+        {
             return Err(Diagnostic::new(
                 Code::Duplicate,
                 name.span,

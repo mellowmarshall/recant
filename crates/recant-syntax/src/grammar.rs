@@ -374,6 +374,30 @@ pub enum Rule {
     ConstArrayLiteral,
     /// `const array value`
     ConstArrayValue,
+    /// `const function`
+    ConstFunction,
+    /// `const function parameters`
+    ConstFunctionParameters,
+    /// `const function parameter`
+    ConstFunctionParameter,
+    /// `const block`
+    ConstBlock,
+    /// `const statement`
+    ConstStatement,
+    /// `const let`
+    ConstLet,
+    /// `const assignment`
+    ConstAssignment,
+    /// `const if`
+    ConstIf,
+    /// `const for`
+    ConstFor,
+    /// `const return`
+    ConstReturn,
+    /// `const call`
+    ConstCall,
+    /// `const comprehension`
+    ConstComprehension,
     /// `modern typed declaration`
     ModernTypedDeclaration,
     /// `type alias`
@@ -528,7 +552,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 258] = [
+    pub const ALL: [Rule; 270] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -712,6 +736,18 @@ impl Rule {
         Rule::ModernConstDeclaration,
         Rule::ConstArrayLiteral,
         Rule::ConstArrayValue,
+        Rule::ConstFunction,
+        Rule::ConstFunctionParameters,
+        Rule::ConstFunctionParameter,
+        Rule::ConstBlock,
+        Rule::ConstStatement,
+        Rule::ConstLet,
+        Rule::ConstAssignment,
+        Rule::ConstIf,
+        Rule::ConstFor,
+        Rule::ConstReturn,
+        Rule::ConstCall,
+        Rule::ConstComprehension,
         Rule::ModernTypedDeclaration,
         Rule::TypeAlias,
         Rule::ModernScalarType,
@@ -975,6 +1011,18 @@ impl Rule {
             Rule::ModernConstDeclaration => "modern const declaration",
             Rule::ConstArrayLiteral => "const array literal",
             Rule::ConstArrayValue => "const array value",
+            Rule::ConstFunction => "const function",
+            Rule::ConstFunctionParameters => "const function parameters",
+            Rule::ConstFunctionParameter => "const function parameter",
+            Rule::ConstBlock => "const block",
+            Rule::ConstStatement => "const statement",
+            Rule::ConstLet => "const let",
+            Rule::ConstAssignment => "const assignment",
+            Rule::ConstIf => "const if",
+            Rule::ConstFor => "const for",
+            Rule::ConstReturn => "const return",
+            Rule::ConstCall => "const call",
+            Rule::ConstComprehension => "const comprehension",
             Rule::ModernTypedDeclaration => "modern typed declaration",
             Rule::TypeAlias => "type alias",
             Rule::ModernScalarType => "modern scalar type",
@@ -1239,6 +1287,18 @@ impl Rule {
             Rule::ModernConstDeclaration => &BODY_MODERN_CONST_DECLARATION,
             Rule::ConstArrayLiteral => &BODY_CONST_ARRAY_LITERAL,
             Rule::ConstArrayValue => &BODY_CONST_ARRAY_VALUE,
+            Rule::ConstFunction => &BODY_CONST_FUNCTION,
+            Rule::ConstFunctionParameters => &BODY_CONST_FUNCTION_PARAMETERS,
+            Rule::ConstFunctionParameter => &BODY_CONST_FUNCTION_PARAMETER,
+            Rule::ConstBlock => &BODY_CONST_BLOCK,
+            Rule::ConstStatement => &BODY_CONST_STATEMENT,
+            Rule::ConstLet => &BODY_CONST_LET,
+            Rule::ConstAssignment => &BODY_CONST_ASSIGNMENT,
+            Rule::ConstIf => &BODY_CONST_IF,
+            Rule::ConstFor => &BODY_CONST_FOR,
+            Rule::ConstReturn => &BODY_CONST_RETURN,
+            Rule::ConstCall => &BODY_CONST_CALL,
+            Rule::ConstComprehension => &BODY_CONST_COMPREHENSION,
             Rule::ModernTypedDeclaration => &BODY_MODERN_TYPED_DECLARATION,
             Rule::TypeAlias => &BODY_TYPE_ALIAS,
             Rule::ModernScalarType => &BODY_MODERN_SCALAR_TYPE,
@@ -1408,7 +1468,7 @@ static BODY_CONST_SUM: Node = Node::Seq(&[Node::Ref(Rule::ConstProduct), Node::R
 static BODY_CONST_PRODUCT: Node = Node::Seq(&[Node::Ref(Rule::ConstCast), Node::Rep(&Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Times), Node::Ref(Rule::Divide), Node::Ref(Rule::Remainder)]), Node::Ref(Rule::ConstCast)]))]);
 static BODY_CONST_CAST: Node = Node::Seq(&[Node::Ref(Rule::ConstUnary), Node::Rep(&Node::Seq(&[Node::Term("as"), Node::Ref(Rule::CastType)]))]);
 static BODY_CONST_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Minus), Node::Ref(Rule::Complement)]), Node::Ref(Rule::ConstUnary)]), Node::Ref(Rule::ConstAtom)]);
-static BODY_CONST_ATOM: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::ByteLength), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::QualifiedName), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
+static BODY_CONST_ATOM: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::ByteLength), Node::Ref(Rule::ConstCall), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::QualifiedName), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
 static BODY_ENUM_DEFINITION: Node = Node::Seq(&[Node::Term("enum"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::EnumVariant), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::EnumVariant)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
 static BODY_ENUM_VARIANT: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Opt(&Node::Alt(&[Node::Ref(Rule::TupleVariant), Node::Ref(Rule::RecordVariant)]))]);
 static BODY_TUPLE_VARIANT: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::ScalarType), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ScalarType)])), Node::Ref(Rule::RightParenthesis)]);
@@ -1556,7 +1616,7 @@ static BODY_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::PrefixOperator
 static BODY_PREFIX_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Not), Node::Ref(Rule::Complement), Node::Ref(Rule::Minus)]);
 static BODY_NOT: Node = Node::Term("!");
 static BODY_COMPLEMENT: Node = Node::Term("~");
-static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::ScalarLimit), Node::Ref(Rule::Number), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::ByteLiteralRead), Node::Ref(Rule::ByteLength), Node::Ref(Rule::ByteStringLiteral), Node::Ref(Rule::OldValue), Node::Ref(Rule::DeclassifyValue), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::ArrayRead), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::VariantTag), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
+static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::ScalarLimit), Node::Ref(Rule::Number), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::ByteLiteralRead), Node::Ref(Rule::ByteLength), Node::Ref(Rule::ByteStringLiteral), Node::Ref(Rule::OldValue), Node::Ref(Rule::DeclassifyValue), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::ArrayRead), Node::Ref(Rule::ConstCall), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::VariantTag), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
 static BODY_OLD_VALUE: Node = Node::Seq(&[Node::Term("old"), Node::Ref(Rule::LeftParenthesis), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::RightParenthesis)]);
 static BODY_DECLASSIFY_VALUE: Node = Node::Seq(&[Node::Term("declassify"), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
 static BODY_MEMORY_READ: Node = Node::Ref(Rule::MemoryWord);
@@ -1572,11 +1632,23 @@ static BODY_IMPL_ITEM: Node = Node::Alt(&[Node::Ref(Rule::ModernConstDeclaration
 static BODY_MODERN_MODULE_HEADER: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::ModernEdition)), Node::Rep(&Node::Ref(Rule::ModernImport)), Node::Rep(&Node::Ref(Rule::ModernDeclaration))]);
 static BODY_MODERN_EDITION: Node = Node::Seq(&[Node::Ref(Rule::EditionDeclaration), Node::Ref(Rule::ModernBoundary)]);
 static BODY_MODERN_IMPORT: Node = Node::Seq(&[Node::Ref(Rule::ImportDeclaration), Node::Ref(Rule::ModernBoundary)]);
-static BODY_MODERN_DECLARATION: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::TypeAlias), Node::Ref(Rule::ModernStructDefinition), Node::Ref(Rule::ModernEnumDefinition), Node::Ref(Rule::ModernTypedDeclaration), Node::Ref(Rule::ModernConstDeclaration), Node::Ref(Rule::EnumDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::VariableDeclaration)]), Node::Ref(Rule::ModernBoundary)]);
+static BODY_MODERN_DECLARATION: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::ConstFunction), Node::Ref(Rule::TypeAlias), Node::Ref(Rule::ModernStructDefinition), Node::Ref(Rule::ModernEnumDefinition), Node::Ref(Rule::ModernTypedDeclaration), Node::Ref(Rule::ModernConstDeclaration), Node::Ref(Rule::EnumDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::VariableDeclaration)]), Node::Ref(Rule::ModernBoundary)]);
 static BODY_MODERN_BOUNDARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Semicolon), Node::Rep(&Node::Ref(Rule::Semicolon))]), Node::Special(Special::LineBoundary)]);
 static BODY_MODERN_CONST_DECLARATION: Node = Node::Seq(&[Node::Term("const"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)])), Node::Ref(Rule::Assign), Node::Alt(&[Node::Ref(Rule::ConstArrayLiteral), Node::Ref(Rule::Expression)])]);
-static BODY_CONST_ARRAY_LITERAL: Node = Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Ref(Rule::Semicolon), Node::Ref(Rule::Expression)]), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstArrayValue)])), Node::Opt(&Node::Ref(Rule::Comma))]))]), Node::Ref(Rule::RightBracket)]);
+static BODY_CONST_ARRAY_LITERAL: Node = Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Alt(&[Node::Ref(Rule::ConstComprehension), Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Ref(Rule::Semicolon), Node::Ref(Rule::Expression)]), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstArrayValue)])), Node::Opt(&Node::Ref(Rule::Comma))]))]), Node::Ref(Rule::RightBracket)]);
 static BODY_CONST_ARRAY_VALUE: Node = Node::Alt(&[Node::Ref(Rule::ConstArrayLiteral), Node::Ref(Rule::Expression)]);
+static BODY_CONST_FUNCTION: Node = Node::Seq(&[Node::Term("const"), Node::Term("fn"), Node::Ref(Rule::Identifier), Node::Ref(Rule::ConstFunctionParameters), Node::Ref(Rule::ThinArrow), Node::Ref(Rule::ModernScalarType), Node::Ref(Rule::ConstBlock)]);
+static BODY_CONST_FUNCTION_PARAMETERS: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstFunctionParameter), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstFunctionParameter)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis)]);
+static BODY_CONST_FUNCTION_PARAMETER: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ModernScalarType)]);
+static BODY_CONST_BLOCK: Node = Node::Seq(&[Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstStatement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ModernBoundary), Node::Ref(Rule::ConstStatement)])), Node::Rep(&Node::Ref(Rule::Semicolon))])), Node::Ref(Rule::RightBrace)]);
+static BODY_CONST_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::ConstLet), Node::Ref(Rule::ConstAssignment), Node::Ref(Rule::ConstIf), Node::Ref(Rule::ConstFor), Node::Ref(Rule::ConstReturn), Node::Ref(Rule::Expression)]);
+static BODY_CONST_LET: Node = Node::Seq(&[Node::Term("let"), Node::Opt(&Node::Ref(Rule::MutableQualifier)), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernScalarType)])), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
+static BODY_CONST_ASSIGNMENT: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Alt(&[Node::Ref(Rule::Assign), Node::Ref(Rule::AddAssign), Node::Ref(Rule::SubtractAssign), Node::Ref(Rule::XorAssign)]), Node::Ref(Rule::Expression)]);
+static BODY_CONST_IF: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Ref(Rule::ConstBlock), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ConstIf), Node::Ref(Rule::ConstBlock)])]))]);
+static BODY_CONST_FOR: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::Expression), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::Expression), Node::Ref(Rule::ConstBlock)]);
+static BODY_CONST_RETURN: Node = Node::Seq(&[Node::Term("return"), Node::Ref(Rule::Expression)]);
+static BODY_CONST_CALL: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::QualifiedName), Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Expression), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Expression)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis)]);
+static BODY_CONST_COMPREHENSION: Node = Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::Expression), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::Expression)]);
 static BODY_MODERN_TYPED_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]);
 static BODY_TYPE_ALIAS: Node = Node::Seq(&[Node::Term("type"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ModernType)]);
 static BODY_MODERN_SCALAR_TYPE: Node = Node::Alt(&[Node::Ref(Rule::ScalarType), Node::Ref(Rule::ModernNamedType)]);
@@ -1617,7 +1689,7 @@ static BODY_MODERN_MATCH_ARM: Node = Node::Seq(&[Node::Ref(Rule::ModernMatchPatt
 static BODY_MODERN_MATCH_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::ModernPatternAlternative), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Or), Node::Ref(Rule::ModernPatternAlternative)]))]);
 static BODY_MODERN_PATTERN_ALTERNATIVE: Node = Node::Alt(&[Node::Ref(Rule::ScalarPatternRange), Node::Seq(&[Node::Ref(Rule::VariantTag), Node::Opt(&Node::Alt(&[Node::Ref(Rule::TuplePattern), Node::Ref(Rule::ModernRecordPattern)]))]), Node::Ref(Rule::ScalarPatternAtom)]);
 static BODY_SCALAR_PATTERN_RANGE: Node = Node::Seq(&[Node::Ref(Rule::ScalarPatternAtom), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::ScalarPatternAtom)]);
-static BODY_SCALAR_PATTERN_ATOM: Node = Node::Alt(&[Node::Ref(Rule::ScalarLimit), Node::Ref(Rule::VariantTag), Node::Seq(&[Node::Ref(Rule::Minus), Node::Ref(Rule::Number)]), Node::Ref(Rule::Number), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::Identifier)]);
+static BODY_SCALAR_PATTERN_ATOM: Node = Node::Alt(&[Node::Ref(Rule::ConstCall), Node::Ref(Rule::ScalarLimit), Node::Ref(Rule::VariantTag), Node::Seq(&[Node::Ref(Rule::Minus), Node::Ref(Rule::Number)]), Node::Ref(Rule::Number), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::Identifier)]);
 static BODY_MODERN_RECORD_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::LeftBrace), Node::Alt(&[Node::Ref(Rule::ExclusiveRange), Node::Seq(&[Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Identifier)])), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ExclusiveRange)]))])]), Node::Ref(Rule::RightBrace)]);
 static BODY_MODERN_LOOP: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Rep(&Node::Ref(Rule::LoopClause)), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Seq(&[Node::Term("loop"), Node::Ref(Rule::ModernBlock)])), Node::Term("until"), Node::Ref(Rule::Expression)]);
 static BODY_MODERN_WITH: Node = Node::Seq(&[Node::Term("with"), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Term("do")), Node::Ref(Rule::ModernBlock)]);
@@ -1654,7 +1726,7 @@ static BODY_CONST_ARGUMENTS: Node = Node::Seq(&[Node::Ref(Rule::NamespaceSeparat
 static BODY_SCALAR_LIMIT: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::ScalarType), Node::Term("::"), Node::Ref(Rule::Identifier)]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 114] = [
+pub static TERMINALS: [&str; 115] = [
     "declassify",
     "out_commit",
     "decreases",
@@ -1668,6 +1740,7 @@ pub static TERMINALS: [&str; 114] = [
     "assert",
     "import",
     "recant",
+    "return",
     "secret",
     "struct",
     "uncall",
@@ -2037,6 +2110,9 @@ pub const KW_REQUIRES: &str = "requires";
 
 /// The terminal `retag`.
 pub const KW_RETAG: &str = "retag";
+
+/// The terminal `return`.
+pub const KW_RETURN: &str = "return";
 
 /// The terminal `rev`.
 pub const KW_REV: &str = "rev";

@@ -29,6 +29,39 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
             if let Some((offset, ty)) = binding(doc, node) {
                 push(offset, format!(": {ty}"), 1);
             }
+            if node.rule == Rule::ConstCall {
+                if let Some(name) = node.kids.iter().find(|n| n.rule == Rule::Identifier)
+                    && let Some(hit) = doc
+                        .resolve(0, name.end - 1)
+                        .filter(|h| h.symbol.class == Class::ConstFunction)
+                {
+                    let mut params: Vec<_> = doc.indexes[hit.file]
+                        .iter()
+                        .filter(|p| {
+                            p.class == Class::Variable
+                                && p.selection.start > hit.symbol.selection.end
+                                && p.selection.end <= hit.symbol.signature.end
+                        })
+                        .collect();
+                    params.sort_by_key(|p| p.selection.start);
+                    for (arg, param) in node
+                        .kids
+                        .iter()
+                        .filter(|n| n.rule == Rule::Expression)
+                        .zip(params)
+                    {
+                        if tokens[arg.start..arg.end]
+                            .iter()
+                            .map(|t| t.text.as_str())
+                            .collect::<String>()
+                            != param.name
+                        {
+                            push(tokens[arg.start].span.start, format!("{}:", param.name), 2);
+                        }
+                    }
+                }
+                return;
+            }
             if node.rule != Rule::ArgumentList {
                 return;
             }
@@ -92,7 +125,10 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
 
 fn binding<'a>(doc: &'a Analysis, node: &recant_syntax::engine::Cst) -> Option<(usize, &'a str)> {
     use Rule::*;
-    if !matches!(node.rule, LocalStatement | LetStatement | ForStatement) {
+    if !matches!(
+        node.rule,
+        ConstLet | ConstFor | LocalStatement | LetStatement | ForStatement
+    ) {
         return None;
     }
     let tokens = &doc.graph.files[0].tokens;

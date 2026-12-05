@@ -92,6 +92,7 @@ pub(crate) fn extract_module(
         })
         .collect::<Result<Vec<_>, _>>()?;
     crate::doc_generic::methods(&tree, &toks, &src, &mut procs);
+    crate::doc_generic::const_functions(&tree, &toks, &src, &mut procs);
     Ok(ModuleDoc {
         path: rel.to_string(),
         title: rel.strip_suffix(".rc").unwrap_or(rel).to_string(),

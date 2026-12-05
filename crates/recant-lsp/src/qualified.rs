@@ -48,8 +48,10 @@ impl Analysis {
 
     fn variant_of(&self, ty: Resolved<'_>, variant: &str) -> Option<Resolved<'_>> {
         let symbol = self.indexes[ty.file].iter().find(|s| {
-            matches!(s.class, Class::Variant | Class::Procedure | Class::Const)
-                && s.owner.as_deref() == Some(ty.symbol.name.as_str())
+            matches!(
+                s.class,
+                Class::Variant | Class::Procedure | Class::ConstFunction | Class::Const
+            ) && s.owner.as_deref() == Some(ty.symbol.name.as_str())
                 && s.name == variant
         })?;
         Some(Resolved {

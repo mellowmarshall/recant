@@ -7,6 +7,7 @@ module.exports = {
   modern_edition: $ => seq('edition', field('version', alias('"2027"', $.string_literal))),
 
   _modern_declaration: $ => choice(
+    $.const_function,
     $.type_alias,
     alias($.modern_const_declaration, $.const_declaration),
     $.array_declaration,
@@ -19,7 +20,7 @@ module.exports = {
   ),
 
   modern_const_declaration: $ => seq('const', field('name', $.identifier), optional(seq(':', $.modern_type)), '=', field('value', choice($.const_array_literal, $._expression))),
-  const_array_literal: $ => seq('[', choice(seq(choice($.const_array_literal, $._expression), ';', $._expression), optionalList(choice($.const_array_literal, $._expression))), ']'),
+  const_array_literal: $ => seq('[', choice($.const_comprehension, seq(choice($.const_array_literal, $._expression), ';', $._expression), optionalList(choice($.const_array_literal, $._expression))), ']'),
 
   type_alias: $ => seq('type', field('name', $.identifier), '=', field('type', $.modern_type)),
   _modern_array_type: $ => seq('[', choice($.tuple_type, $._modern_array_type, $.modern_scalar_type), ';', field('length', $.const_word), ']'),
@@ -126,8 +127,8 @@ module.exports = {
   ),
   modern_match_arm: $ => seq(field('pattern', alias($.modern_match_pattern, $.match_pattern)), '=>', field('body', $.block)),
   modern_match_pattern: $ => seq($._modern_pattern_alternative, repeat(seq('|', $._modern_pattern_alternative))),
-  _modern_pattern_alternative: $ => choice(seq($.variant_tag, optional(choice($.tuple_pattern, alias($.modern_record_pattern, $.record_pattern)))), $.identifier, $._scalar_pattern_value, $.scalar_pattern_range),
-  _scalar_pattern_value: $ => choice($.scalar_limit, seq('-', $.number), $.number, $.character_literal),
+  _modern_pattern_alternative: $ => choice(prec.dynamic(2, seq($.variant_tag, optional(choice($.tuple_pattern, alias($.modern_record_pattern, $.record_pattern))))), $.identifier, $._scalar_pattern_value, $.scalar_pattern_range),
+  _scalar_pattern_value: $ => choice($.const_call, $.scalar_limit, seq('-', $.number), $.number, $.character_literal),
   scalar_pattern_atom: $ => choice($._scalar_pattern_value, $.variant_tag, $.identifier),
   scalar_pattern_range: $ => seq($.scalar_pattern_atom, choice('..', '..='), $.scalar_pattern_atom),
   modern_record_pattern: $ => seq('{', choice('..', seq($.identifier, repeat(seq(',', $.identifier)), optional(seq(',', '..')))), '}'),

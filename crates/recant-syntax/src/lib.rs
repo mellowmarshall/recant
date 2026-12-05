@@ -168,3 +168,13 @@ mod multi_dim;
 
 mod casts;
 mod const_casts;
+
+mod const_fn;
+mod const_fn_arrays;
+mod const_fn_eval;
+mod const_fn_parse;
+mod const_fn_scalar;
+
+mod const_fn_check;
+
+mod imports_exports;

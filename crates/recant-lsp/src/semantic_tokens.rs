@@ -76,6 +76,7 @@ fn classify(doc: &Analysis, index: usize) -> Option<(usize, usize)> {
                     Class::Variant => (4, false),
                     Class::TypeAlias => (1, false),
                     Class::Procedure => (if hit.symbol.owner.is_some() { 6 } else { 5 }, false),
+                    Class::ConstFunction => (5, true),
                     Class::Const => (7, true),
                     Class::Field => (8, false),
                     Class::Variable | Class::Array => (7, false),

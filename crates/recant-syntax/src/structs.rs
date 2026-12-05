@@ -79,6 +79,7 @@ pub(crate) enum FieldDecl {
 
 /// A top-level declaration in source order.
 pub(crate) enum TopDecl {
+    ConstFunction(crate::const_fn::Function),
     EnumDef {
         name: Name,
         variants: Vec<crate::enums::VariantDecl>,
@@ -169,6 +170,8 @@ pub(crate) struct StructInstance {
 /// Resolved compile-time constants, struct types, and lowered struct instances.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StructLayout {
+    pub(crate) const_fns: HashMap<String, crate::const_fn::Function>,
+    pub(crate) const_exprs: HashMap<String, ConstExpr>,
     pub(crate) aliases: HashMap<String, crate::type_alias::Alias>,
     pub(crate) tuple_keys: HashMap<String, String>,
     pub(crate) consts: HashMap<String, ConstValue>,
@@ -322,6 +325,7 @@ pub(crate) fn build_decls(
     mut layout: StructLayout,
     errors: &mut Vec<Diagnostic>,
 ) -> (Vec<Name>, ArrayLayout, StructLayout) {
+    crate::const_fn::register(decls, &mut layout, errors);
     let mut vars = Vec::new();
     let mut arrays: HashMap<String, ArrayInfo> = HashMap::new();
     let mut taken_store: HashSet<String> = reserved_store.clone();
@@ -336,6 +340,7 @@ pub(crate) fn build_decls(
 
     for decl in decls {
         match decl {
+            TopDecl::ConstFunction(_) => {}
             TopDecl::EnumDef { name, variants } => {
                 crate::enums::define(name, variants, &mut layout, &arrays, errors);
             }
@@ -463,6 +468,7 @@ pub(crate) fn build_decls(
         }
     }
 
+    crate::const_fn::check(decls, &layout, errors);
     (vars, ArrayLayout { arrays }, layout)
 }
 
@@ -521,7 +527,9 @@ fn non_scalar_kind(
     layout: &StructLayout,
     arrays: &HashMap<String, ArrayInfo>,
 ) -> Option<&'static str> {
-    if layout.consts.contains_key(name) || layout.bad_consts.contains(name) {
+    if layout.const_fns.contains_key(name) {
+        Some("const fn")
+    } else if layout.consts.contains_key(name) || layout.bad_consts.contains(name) {
         Some("const")
     } else if layout.aliases.contains_key(name) {
         Some("type alias")

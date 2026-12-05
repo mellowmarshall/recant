@@ -3,7 +3,7 @@ use crate::features::{self, SHOW_HINT};
 use crate::imports::{Buffer, Buffers, path_key};
 use crate::json::{Json, number, object, string};
 use crate::utf16::{Position, file_path};
-use crate::{formatting, references, rename, semantic_tokens};
+use crate::{formatting, highlight, inlay_hints, quickfix, references, rename, semantic_tokens};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -68,6 +68,23 @@ impl Session {
             "textDocument/semanticTokens/full" => Ok(self
                 .document(params)?
                 .map_or_else(|| object([("data", empty())]), semantic_tokens::full)),
+            "textDocument/documentHighlight" => Ok(self
+                .positioned(params)?
+                .map_or_else(empty, |(doc, offset)| highlight::find(doc, offset))),
+            "textDocument/inlayHint" => {
+                let range = params.get("range").ok_or(INVALID_PARAMS)?;
+                let start = range
+                    .get("start")
+                    .and_then(Position::read)
+                    .ok_or(INVALID_PARAMS)?;
+                let end = range
+                    .get("end")
+                    .and_then(Position::read)
+                    .ok_or(INVALID_PARAMS)?;
+                Ok(self
+                    .document(params)?
+                    .map_or_else(empty, |doc| inlay_hints::find(doc, start, end)))
+            }
             "textDocument/references" => {
                 let declaration = match params.get("context") {
                     None => true,
@@ -111,7 +128,7 @@ impl Session {
                 let range = features::action_range(params).ok_or(INVALID_PARAMS)?;
                 Ok(self
                     .document(params)?
-                    .map_or_else(empty, |doc| features::actions(doc, params, range)))
+                    .map_or_else(empty, |doc| quickfix::actions(doc, params, range)))
             }
             "workspace/executeCommand" => {
                 let hint = params
@@ -274,6 +291,8 @@ fn capabilities() -> Json {
                 ("positionEncoding", string("utf-16")),
                 ("documentFormattingProvider", supported.clone()),
                 ("referencesProvider", supported.clone()),
+                ("documentHighlightProvider", supported.clone()),
+                ("inlayHintProvider", supported.clone()),
                 (
                     "renameProvider",
                     object([("prepareProvider", supported.clone())]),

@@ -18,7 +18,7 @@ pub(crate) fn guard_tag(body: Vec<RawStmt>, tag: Name, span: Span) -> Vec<RawStm
     guarded(Vec::new(), body, Vec::new(), Guard::Tag(tag), span)
 }
 
-fn guarded(
+pub(crate) fn guarded(
     setup: Vec<RawStmt>,
     body: Vec<RawStmt>,
     lets: Vec<Name>,

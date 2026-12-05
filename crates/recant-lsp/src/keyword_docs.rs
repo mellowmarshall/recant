@@ -49,6 +49,9 @@ pub(crate) fn keyword_detail(word: &str) -> &'static str {
         "import" => "Makes exported declarations from a relative Recant file available here.",
         "edition" => "Declares the language edition for this module (L12).",
         "enum" => "Defines a tagged enumeration or declares a value of that type.",
+        "retag" => {
+            "Changes an enum variant with zero erasure. Checks the source tag and every payload word before the change; all payload words must be zero. Reversing the statement restores the source variant."
+        }
         "match" => "Selects an exhaustive branch by the enum tag.",
         "len" => "Returns the length of a fixed array, const array, or byte string.",
         "struct" => "Defines a record type or declares a value of that type.",
@@ -63,4 +66,14 @@ pub(crate) fn keyword_detail(word: &str) -> &'static str {
         "m" => "Accesses a word in data memory.",
         _ => "Recant keyword.",
     }
+}
+
+pub(crate) fn retag(tokens: &[recant_syntax::lexer::Token], index: usize) -> bool {
+    recant_syntax::edition::is_modern(tokens)
+        && tokens
+            .get(index)
+            .is_some_and(|token| token.matches_terminal("retag"))
+        && tokens
+            .get(index + 1)
+            .is_some_and(|next| next.kind == recant_syntax::lexer::Kind::Identifier)
 }

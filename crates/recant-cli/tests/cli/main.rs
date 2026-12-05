@@ -69,6 +69,7 @@ mod opt_park_z3;
 mod pattern_matching;
 mod profile;
 mod record_arrays;
+mod retag;
 mod runtime_for_loops;
 mod scorecard;
 mod secret;

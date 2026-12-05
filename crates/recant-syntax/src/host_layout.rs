@@ -363,6 +363,7 @@ fn borrowed_records(
         .collect();
     for proc in procs {
         crate::local_records::collect_types(proc, tokens, &mut todo);
+        crate::retag::collect_types(proc, tokens, layout, &mut todo);
     }
     let mut found = HashSet::new();
     while let Some(name) = todo.pop() {

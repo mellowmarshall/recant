@@ -91,6 +91,8 @@ mod read_with;
 pub mod render;
 mod resolve;
 mod resolve_path;
+mod retag;
+mod retag_indexed;
 mod scoped;
 mod secret;
 mod signed;

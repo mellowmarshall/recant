@@ -1,0 +1,71 @@
+==================
+Edition 2027 enum transitions
+==================
+edition "2027"
+fn main() {
+  retag state: State::Idle -> State::Active
+  retag states[i]: Alias::Active -> Alias::Idle
+  retag self: Self::Idle -> Self::Active
+}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (retag_statement
+        (place
+          (identifier))
+        (variant_tag
+          (identifier)
+          (identifier))
+        (variant_tag
+          (identifier)
+          (identifier)))
+      (retag_statement
+        (array_element
+          (place
+            (identifier))
+          (place
+            (identifier)))
+        (variant_tag
+          (identifier)
+          (identifier))
+        (variant_tag
+          (identifier)
+          (identifier)))
+      (retag_statement
+        (place
+          (identifier))
+        (variant_tag
+          (identifier)
+          (identifier))
+        (variant_tag
+          (identifier)
+          (identifier))))))
+
+==================
+Legacy contextual retag identifier
+==================
+retag
+procedure main
+retag += 1; retag -= 1
+---
+
+(program
+  (variable_declaration
+    (identifier))
+  (procedure
+    (identifier)
+    (statements
+      (update_statement
+        (place
+          (identifier))
+        (number))
+      (update_statement
+        (place
+          (identifier))
+        (number)))))

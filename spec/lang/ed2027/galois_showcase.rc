@@ -1,0 +1,62 @@
+edition "2027"
+
+import "std/galois.rc" as galois
+
+const INPUT: [u8; 16] = [0x19, 0x3d, 0xe3, 0xbe, 0xa0, 0xf4, 0xe2, 0x2b, 0x9a, 0xc6, 0x8d, 0x2a, 0xe9, 0xf8, 0x48, 0x08]
+const MIXED: [u8; 16] = [0x04, 0x66, 0x81, 0xe5, 0xe0, 0xcb, 0x19, 0x9a, 0x48, 0xf8, 0xd3, 0x7a, 0x28, 0x06, 0x26, 0x4c]
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  assert galois::SBOX[0x53] == 0xed
+  assert galois::INV_SBOX[0xed] == 0x53
+  assert galois::crc32_entry(1) == 0x77073096
+  local state: [u8; 16] {
+    for i in 0..16 {
+      state[i] ^= INPUT[i]
+    }
+    cant galois::aes_sub_bytes(&mut state)
+    cant galois::aes_shift_rows(&mut state)
+    cant galois::aes_mix_columns(&mut state)
+    for i in 0..16 {
+      assert state[i] == MIXED[i]
+    }
+    recant galois::aes_mix_columns(&mut state)
+    recant galois::aes_shift_rows(&mut state)
+    recant galois::aes_sub_bytes(&mut state)
+    for i in 0..16 {
+      assert state[i] == INPUT[i]
+      state[i] ^= INPUT[i]
+    }
+  } delocal state
+  local crc: u32 = 0xFFFFFFFF {
+    for i in 0..9 {
+      with {
+        let byte: u8 = (49 + i) as u8
+      } do {
+        cant galois::crc32_nibble_update(&mut crc, &byte)
+      }
+    }
+    crc ^= 0xFFFFFFFF
+    assert crc == 0xCBF43926
+    crc ^= 0xFFFFFFFF
+    for i in (0..9).rev() {
+      with {
+        let byte: u8 = (49 + i) as u8
+      } do {
+        recant galois::crc32_nibble_update(&mut crc, &byte)
+      }
+    }
+  } delocal crc = 0xFFFFFFFF
+  with {
+    let alpha: u8 = 2
+    let byte: u8 = 0x53
+  } do {
+    local syn: u8 = 0x80 {
+      cant galois::rs_syndrome_step(&mut syn, &alpha, &byte)
+      assert syn == 0x48
+      recant galois::rs_syndrome_step(&mut syn, &alpha, &byte)
+    } delocal syn = 0x80
+  }
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 4000000 with budget 4000000

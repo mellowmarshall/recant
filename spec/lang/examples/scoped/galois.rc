@@ -1,0 +1,235 @@
+edition "2027"
+
+const fn gf256_xtime(x: u8) -> u8 {
+  ((x << 1) & 255) ^ ((0 - (x >> 7)) & 0x1B)
+}
+const fn gf256_mul(a: u8, b: u8) -> u8 {
+  let mut p: u8 = 0
+  let mut x = a
+  for i in 0..8 {
+    p ^= x * ((b >> i) & 1)
+    x = gf256_xtime(x)
+  }
+  p
+}
+const fn gf256_square(x: u8) -> u8 {
+  (((x >> 0) & 1) * 1) ^ (((x >> 1) & 1) * 4) ^ (((x >> 2) & 1) * 16) ^ (((x >> 3) & 1) * 64) ^ (((x >> 4) & 1) * 27) ^ (((x >> 5) & 1) * 108) ^ (((x >> 6) & 1) * 171) ^ (((x >> 7) & 1) * 154)
+}
+const fn gf256_inv(a: u8) -> u8 {
+  let x2 = gf256_square(a)
+  let x3 = gf256_mul(x2, a)
+  let x6 = gf256_square(x3)
+  let x7 = gf256_mul(x6, a)
+  let x14 = gf256_square(x7)
+  let x28 = gf256_square(x14)
+  let x56 = gf256_square(x28)
+  let x63 = gf256_mul(x56, x7)
+  let x126 = gf256_square(x63)
+  let x127 = gf256_mul(x126, a)
+  gf256_square(x127)
+}
+const fn aes_sbox_entry(x: u8) -> u8 {
+  let z = gf256_inv(x)
+  (z ^ ((z << 1) | (z >> 7)) ^ ((z << 2) | (z >> 6)) ^ ((z << 3) | (z >> 5)) ^ ((z << 4) | (z >> 4)) ^ 0x63) & 255
+}
+const fn aes_inv_sbox_entry(y: u8) -> u8 {
+  gf256_inv((((y << 1) | (y >> 7)) ^ ((y << 3) | (y >> 5)) ^ ((y << 6) | (y >> 2)) ^ 0x05) & 255)
+}
+const fn crc32_entry(idx: u32) -> u32 {
+  let mut c = idx
+  for i in 0..8 {
+    c = (c >> 1) ^ ((0 - (c & 1)) & 0xEDB88320)
+  }
+  c
+}
+const fn crc32_nibble_fwd(nib: u32) -> u32 {
+  let mut c = nib
+  for i in 0..4 {
+    c = (c >> 1) ^ ((0 - (c & 1)) & 0xEDB88320)
+  }
+  c
+}
+const fn crc32_nibble_inv(top: u32) -> u32 {
+  let mut c = top << 28
+  for i in 0..4 {
+    let bit = c >> 31
+    c = ((c ^ ((0 - bit) & 0xEDB88320)) << 1) | bit
+  }
+  c
+}
+const SBOX: [u8; 256] = [aes_sbox_entry(i as u8) for i in 0..256]
+const INV_SBOX: [u8; 256] = [aes_inv_sbox_entry(i as u8) for i in 0..256]
+const CRC32_NIB: [u32; 16] = [crc32_nibble_fwd(i) for i in 0..16]
+const CRC32_INV_NIB: [u32; 16] = [crc32_nibble_inv(i) for i in 0..16]
+
+#[budget(erased_bits <= 0)]
+fn gf256_xtime_acc(dst: &mut u8, x: &u8) {
+  dst ^= ((x << 1) & 255) ^ ((0 - (x >> 7)) & 0x1B)
+}
+#[budget(erased_bits <= 0)]
+fn gf256_mul_acc(dst: &mut u8, a: &u8, b: &u8) {
+  with {
+    let raw: u32 = 0
+    for i in 0..8 {
+      raw ^= ((a as u32) << i) * (((b as u32) >> i) & 1)
+    }
+  } do {
+    dst ^= ((raw & 255) ^ (((raw >> 8) & 1) * 27) ^ (((raw >> 9) & 1) * 54) ^ (((raw >> 10) & 1) * 108) ^ (((raw >> 11) & 1) * 216) ^ (((raw >> 12) & 1) * 171) ^ (((raw >> 13) & 1) * 77) ^ (((raw >> 14) & 1) * 154)) as u8
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn gf256_square_acc(dst: &mut u8, x: &u8) {
+  dst ^= (((x >> 0) & 1) * 1) ^ (((x >> 1) & 1) * 4) ^ (((x >> 2) & 1) * 16) ^ (((x >> 3) & 1) * 64) ^ (((x >> 4) & 1) * 27) ^ (((x >> 5) & 1) * 108) ^ (((x >> 6) & 1) * 171) ^ (((x >> 7) & 1) * 154)
+}
+#[budget(erased_bits <= 0)]
+fn gf256_inv_acc(dst: &mut u8, x: &u8) {
+  with {
+    let x2: u8 = 0
+    let x3: u8 = 0
+    let x6: u8 = 0
+    let x7: u8 = 0
+    let x14: u8 = 0
+    let x28: u8 = 0
+    let x56: u8 = 0
+    let x63: u8 = 0
+    let x126: u8 = 0
+    let x127: u8 = 0
+    cant gf256_square_acc(&mut x2, x)
+    cant gf256_mul_acc(&mut x3, &x2, x)
+    cant gf256_square_acc(&mut x6, &x3)
+    cant gf256_mul_acc(&mut x7, &x6, x)
+    cant gf256_square_acc(&mut x14, &x7)
+    cant gf256_square_acc(&mut x28, &x14)
+    cant gf256_square_acc(&mut x56, &x28)
+    cant gf256_mul_acc(&mut x63, &x56, &x7)
+    cant gf256_square_acc(&mut x126, &x63)
+    cant gf256_mul_acc(&mut x127, &x126, x)
+  } do {
+    cant gf256_square_acc(dst, &x127)
+  }
+}
+#[budget(erased_bits <= 0)]
+fn gf256_mul_in_place(x: &mut u8, a: &u8) {
+  assert a != 0
+  with {
+    let inverse: u8 = 0
+    cant gf256_inv_acc(&mut inverse, a)
+  } do {
+    local y: u8 = 0 {
+      cant gf256_mul_acc(&mut y, x, a)
+      x <=> y
+      recant gf256_mul_acc(&mut y, x, &inverse)
+    } delocal y = 0
+  }
+  assert a != 0
+}
+#[budget(erased_bits <= 0)]
+fn aes_sbox_acc(dst: &mut u8, x: &u8) {
+  with {
+    let z: u8 = 0
+    cant gf256_inv_acc(&mut z, x)
+  } do {
+    dst ^= (z ^ ((z << 1) | (z >> 7)) ^ ((z << 2) | (z >> 6)) ^ ((z << 3) | (z >> 5)) ^ ((z << 4) | (z >> 4)) ^ 0x63) & 255
+  }
+}
+#[budget(erased_bits <= 0)]
+fn aes_inv_sbox_acc(dst: &mut u8, y: &u8) {
+  with {
+    let z: u8 = (((y << 1) | (y >> 7)) ^ ((y << 3) | (y >> 5)) ^ ((y << 6) | (y >> 2)) ^ 0x05) & 255
+  } do {
+    cant gf256_inv_acc(dst, &z)
+  }
+}
+#[budget(erased_bits <= 0)]
+fn aes_sub_byte(b: &mut u8) {
+  local y: u8 = 0 {
+    cant aes_sbox_acc(&mut y, b)
+    b <=> y
+    recant aes_inv_sbox_acc(&mut y, b)
+  } delocal y = 0
+}
+#[budget(erased_bits <= 0)]
+fn aes_sub_bytes(state: &mut [u8; 16]) {
+  for i in 0..16 {
+    local b: u8 = 0 {
+      b <=> state[i]
+      cant aes_sub_byte(&mut b)
+      b <=> state[i]
+    } delocal b = 0
+  }
+}
+#[budget(erased_bits <= 0)]
+fn aes_shift_rows(state: &mut [u8; 16]) {
+  state[1] <=> state[5]
+  state[5] <=> state[9]
+  state[9] <=> state[13]
+  state[2] <=> state[10]
+  state[6] <=> state[14]
+  state[15] <=> state[11]
+  state[11] <=> state[7]
+  state[7] <=> state[3]
+}
+#[budget(erased_bits <= 0)]
+fn aes_mix_column(col: &mut [u8; 4]) {
+  local y: [u8; 4] {
+    for i in 0..4 {
+      with {
+        let z: u8 = col[i] ^ col[(i + 1) & 3]
+        let t: u8 = 0
+        cant gf256_xtime_acc(&mut t, &z)
+      } do {
+        y[i] ^= t
+      }
+      y[i] ^= (col[(i + 1) & 3] ^ col[(i + 2) & 3] ^ col[(i + 3) & 3])
+    }
+    col <=> y
+    for i in 0..4 {
+      with {
+        let z: u8 = 0
+        let t: u8 = col[i] ^ col[(i + 1) & 3] ^ col[(i + 2) & 3] ^ col[(i + 3) & 3]
+        let u: u8 = 0
+        let v: u8 = 0
+        cant gf256_xtime_acc(&mut z, &t)
+        z ^= (col[i] ^ col[(i + 2) & 3])
+        cant gf256_xtime_acc(&mut u, &z)
+        u ^= (col[i] ^ col[(i + 1) & 3])
+        cant gf256_xtime_acc(&mut v, &u)
+      } do {
+        y[i] ^= v ^ col[(i + 1) & 3] ^ col[(i + 2) & 3] ^ col[(i + 3) & 3]
+      }
+    }
+  } delocal y
+}
+#[budget(erased_bits <= 0)]
+fn aes_mix_columns(state: &mut [u8; 16]) {
+  for c in 0..4 {
+    local col: [u8; 4] {
+      for r in 0..4 {
+        col[r] <=> state[c * 4 + r]
+      }
+      cant aes_mix_column(&mut col)
+      for r in 0..4 {
+        col[r] <=> state[c * 4 + r]
+      }
+    } delocal col
+  }
+}
+#[budget(erased_bits <= 0)]
+fn crc32_nibble_update(crc: &mut u32, byte: &u8) {
+  crc ^= byte as u32
+  for i in 0..2 {
+    local next: u32 = 0 {
+      next ^= (crc >> 4) ^ CRC32_NIB[crc & 15]
+      crc <=> next
+      next ^= (crc << 4) ^ CRC32_INV_NIB[crc >> 28]
+    } delocal next = 0
+  }
+}
+#[budget(erased_bits <= 0)]
+fn rs_syndrome_step(syn: &mut u8, alpha: &u8, byte: &u8) {
+  assert alpha != 0
+  cant gf256_mul_in_place(syn, alpha)
+  syn ^= byte
+  assert alpha != 0
+}

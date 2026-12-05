@@ -195,6 +195,7 @@ pub(crate) fn index(source: &Source) -> Vec<Symbol> {
                 index.procedure(node);
             }
         }
+        crate::tuple_symbols::index(&tree, &source.tokens, &mut index.symbols);
     } else {
         for (start, token) in source.tokens.iter().enumerate() {
             if token.kind == Kind::Terminal
@@ -323,6 +324,8 @@ impl Index<'_> {
                     text
                 }
             });
+        } else if let Some(ty) = crate::record_array_symbols::record_type(self.tokens, node) {
+            symbol.struct_type = Some(ty);
         } else if matches!(
             symbol.class,
             Class::Const | Class::Array | Class::Variable | Class::Field

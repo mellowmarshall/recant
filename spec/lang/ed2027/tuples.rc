@@ -1,0 +1,61 @@
+edition "2027"
+
+type Pair = (u32, u32)
+struct Node { pos: Pair }
+p: Pair
+q: (u32, u32)
+nested: ((u32, u32), u64)
+node: Node
+wide: (u64, i64)
+pairs: [Pair; 4]
+other_pairs: [(u32, u32); 4]
+data: ([u32; 2], u32)
+index: u32
+out: u32
+
+fn add(value: &(u32, u32), dest: &mut Pair) {
+  dest += value
+}
+
+fn step<const N: u32>(value: &mut ([u32; N], u32)) {
+  value.0[0] += 7
+  value.1 += N
+}
+
+fn main() {
+  p.0 += 3
+  p.1 += 5
+  cant add(&p, &mut q)
+  q -= p
+  q ^= p
+  p.0 <=> p.1
+  p <=> q
+  nested.0.1 += p.1
+  nested.1 += 4294967297
+  node.pos.1 += 11
+  wide.0 += 4294967297
+  wide.1 -= 4294967297
+  pairs[index].0 += 13
+  pairs[index].1 += 17
+  pairs[0].0 <=> pairs[1].1
+  pairs[0] <=> pairs[1]
+  pairs <=> other_pairs
+  pairs[0] <=> p
+  pairs[0] <=> p
+  local temp: (u32, u32) {
+    temp.0 += 19
+    out += temp.0
+    temp.0 -= 19
+  } delocal temp
+  with {
+    let temp: (u32, u32)
+    temp.1 += 23
+  } {
+    out += temp.1
+  }
+  cant step::<2>(&mut data)
+  out += p.0 + nested.0.1 + node.pos.1 + data.1
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [3, 5, 5, 3, 0, 5, 1, 1, 0, 11, 1, 1, 4294967295, 4294967294, 2, 0, 63, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 17, 0, 0, 7, 0] with fuel 512 with budget 64
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [3, 5, 5, 3, 0, 5, 1, 1, 0, 11, 1, 1, 4294967295, 4294967294, 2, 1, 63, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 13, 17, 0, 0, 0, 0, 0, 0, 7, 0] with fuel 512 with budget 64

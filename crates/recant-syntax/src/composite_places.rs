@@ -29,6 +29,10 @@ pub(crate) struct Leaf {
 }
 
 impl Composite {
+    pub(crate) fn is_tuple(&self) -> bool {
+        matches!(&self.kind, CompositeKind::Record(name) if name.starts_with('('))
+    }
+
     pub(crate) fn is_array(&self) -> bool {
         !matches!(self.kind, CompositeKind::Record(_))
     }

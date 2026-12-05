@@ -41,6 +41,7 @@ pub(crate) fn parse(
             return Err(bound(errors, false));
         }
     };
+    crate::tuples::check_indices(&tree, &tokens).map_err(|d| vec![d])?;
     let tree = crate::ed2027_lower::normalize(tree, &tokens);
     crate::assoc_consts::check_self_context(&tree, &tokens).map_err(|d| vec![d])?;
     crate::const_generics_check::validate(&tree, &tokens, &crate::structs::StructLayout::default())

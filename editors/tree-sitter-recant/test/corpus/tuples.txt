@@ -1,0 +1,67 @@
+==================
+Tuple types and positional fields
+==================
+edition "2027"
+type Pair = (u32, u64,)
+p: ((u32, u32), u64)
+pairs: [(u32, u32); 4]
+fn main() {
+  p.0.1 += 2
+  pairs[0].1 <=> pairs[1].0
+}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (type_alias
+    (identifier)
+    (modern_type
+      (tuple_type
+        (modern_type
+          (scalar_type))
+        (modern_type
+          (scalar_type)))))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (tuple_type
+        (modern_type
+          (tuple_type
+            (modern_type
+              (scalar_type))
+            (modern_type
+              (scalar_type))))
+        (modern_type
+          (scalar_type)))))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (tuple_type
+        (modern_type
+          (scalar_type))
+        (modern_type
+          (scalar_type)))
+      (const_word
+        (number))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (update_statement
+        (place
+          (identifier)
+          (tuple_index)
+          (tuple_index))
+        (number))
+      (indexed_swap
+        (array_element
+          (place
+            (identifier))
+          (number)
+          (tuple_index))
+        (array_element
+          (place
+            (identifier))
+          (number)
+          (tuple_index))))))

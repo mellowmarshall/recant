@@ -201,11 +201,17 @@ pub(crate) fn read_type(
             kind: AliasKind::Scalar(node.kids[0].rule),
             secret: false,
         },
+        ModernTupleType => crate::tuples::read_type(node, reader, lookup)?,
         ModernArrayType => {
             let element = node
                 .kids
                 .iter()
-                .find(|k| matches!(k.rule, ModernScalarType | ScalarType | ModernArrayType))
+                .find(|k| {
+                    matches!(
+                        k.rule,
+                        ModernScalarType | ScalarType | ModernArrayType | ModernTupleType
+                    )
+                })
                 .unwrap();
             let elem = read_type(element, reader, lookup)?;
             let size = kids(node, ConstWord)[0];
@@ -300,6 +306,7 @@ fn expand(
             ));
         }
     }
+    crate::tuples::expand(node, tokens, aliases)?;
     crate::assoc_consts::aliases(node, tokens, aliases);
     crate::local_records::expand_type(node, tokens, aliases)?;
     if matches!(node.rule, TupleVariant | VariantField) {

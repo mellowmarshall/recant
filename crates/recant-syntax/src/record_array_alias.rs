@@ -40,11 +40,12 @@ pub(crate) fn expand_array(
     tokens: &mut Vec<Token>,
     aliases: &HashMap<String, Alias>,
 ) -> Result<(), Diagnostic> {
-    let Some(at) = node
-        .kids
-        .iter()
-        .position(|k| matches!(k.rule, ModernScalarType | ModernNamedType | ModernArrayType))
-    else {
+    let Some(at) = node.kids.iter().position(|k| {
+        matches!(
+            k.rule,
+            ModernScalarType | ModernNamedType | ModernArrayType | ModernTupleType
+        )
+    }) else {
         return Ok(());
     };
     let span = Reader::new(tokens).span(&node.kids[at]);

@@ -89,6 +89,7 @@ mod swaps_len;
 mod test_runner;
 mod tier_targets;
 mod tiers;
+mod tuples;
 mod usage;
 mod with_uncompute;
 

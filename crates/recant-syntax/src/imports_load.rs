@@ -464,8 +464,11 @@ fn merge_exports(
     target
         .record_lengths
         .extend(m.visible_layout.record_lengths.clone());
+    target
+        .tuple_keys
+        .extend(m.visible_layout.tuple_keys.clone());
     for (name, def) in &m.visible_layout.types {
-        if crate::record_arrays::parts(name).is_some() {
+        if crate::record_arrays::parts(name).is_some() || name.starts_with('(') {
             target
                 .types
                 .entry(name.clone())

@@ -142,6 +142,7 @@ pub fn parse_file_checked(
 }
 
 mod imports_alias;
+mod tuples;
 mod type_alias;
 
 mod const_generics;

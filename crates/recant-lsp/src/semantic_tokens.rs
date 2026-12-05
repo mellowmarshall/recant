@@ -46,6 +46,13 @@ fn classify(doc: &Analysis, index: usize) -> Option<(usize, usize)> {
     if symbols::scalar(&token.text) {
         return Some((1, 0));
     }
+    if crate::tuple_symbols::positional(&source.tokens, index) {
+        return Some((
+            8,
+            doc.resolve(0, index)
+                .map_or(0, |hit| usize::from(hit.secret) << 2),
+        ));
+    }
     match token.kind {
         Kind::Number(_) | Kind::WideNumber(_) => Some((9, 0)),
         Kind::Character(_) | Kind::String | Kind::ByteString => Some((10, 0)),

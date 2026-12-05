@@ -3,6 +3,11 @@ use crate::grammar::Rule::{self, *};
 use crate::lexer::Token;
 
 pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
+    if node.rule == TupleIndex {
+        node.rule = Identifier;
+        node.kids.clear();
+        return node;
+    }
     if node.rule == QualifiedName {
         node.rule = Identifier;
         node.kids.clear();
@@ -161,7 +166,7 @@ fn typed(mut node: Cst, tokens: &[Token]) -> Cst {
             parts.extend(form.kids.into_iter().filter(|k| {
                 matches!(
                     k.rule,
-                    ScalarType | ModernScalarType | ModernArrayType | ConstWord
+                    ScalarType | ModernScalarType | ModernArrayType | ModernTupleType | ConstWord
                 )
             }));
             (ArrayDeclaration, parts)

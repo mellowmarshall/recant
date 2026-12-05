@@ -122,6 +122,19 @@ impl Analysis {
         mut secret: bool,
     ) -> Option<(Resolved<'a>, bool)> {
         for _ in 0..16 {
+            if ty.starts_with("$tuple") {
+                let symbol = self.indexes[file]
+                    .iter()
+                    .find(|s| s.name == ty && s.class == Class::Struct)?;
+                return Some((
+                    Resolved {
+                        file,
+                        symbol,
+                        secret,
+                    },
+                    secret,
+                ));
+            }
             let (name, classes): (&str, &[Class]) = if let Some(rest) = ty.strip_prefix("enum ") {
                 (rest, &[Class::Enum, Class::TypeAlias])
             } else if let Some(rest) = ty.strip_prefix("type ") {

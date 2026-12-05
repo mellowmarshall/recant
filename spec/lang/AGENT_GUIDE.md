@@ -346,3 +346,15 @@ Place `#[budget(erased_bits <= 0, data <= N * 4)]` before `fn` to bound static e
 Edition "2027" scalar match patterns accept integer and character literals, negative signed literals, scalar limits, named constants and associated constants. Use | for alternatives, lo..hi for an exclusive upper bound, and lo..=hi for an inclusive upper bound. Endpoints must fit the scrutinee type; typed constants must have that exact type. Empty ranges, overlapping alternatives and arms after _ are errors. A match needs _ unless its intervals cover the whole type domain. An exhaustive match without _ traps with SAssert on an invalid runtime word, in either direction.
 
 Scalar subjects can be places or indexed array elements, including struct fields and multiple dimensions. Each array axis has a bounds check. Arms must preserve the subject and its array and indices (L2); secret subjects and secret indices are refused (L8). Each arm lowers to a symmetric reversible condition with no erasure. Scalar patterns require edition "2027"; enum patterns and if let retain their existing rules. See [scalar_match.rc](ed2027/scalar_match.rc).
+
+## Structural tuples (edition 2027)
+
+Use `(u32, u64)` for an anonymous record with two or more elements. A trailing comma is optional. Empty and single-element tuples are not supported. Aliases preserve structural identity: `type Pair = (u32, u64)` is the same type as `(u32, u64)`. Element order, types, and arity must match.
+
+Access fields by position: `p.0`, `nested.0.1`, `node.pos.1`, or `pairs[i].0`. Positions must be canonical decimal integers. Leading zeroes, radix prefixes, and digit separators are not valid. Named records do not accept numeric fields; tuples do not accept named fields. Edition 2026 and unversioned files reject these forms.
+
+Tuples work in globals, shared and mutable parameters, aliases, struct fields, nested tuples, local and let bindings, fixed arrays, and const-generic types such as `([u32; N], u32)`. Existing record depth, leaf, and array-layout limits apply. Secret qualifiers apply to each affected leaf.
+
+Use positional updates and swaps, whole-tuple swaps, or whole-tuple `+=`, `-=`, and `^=` updates. Bulk updates require matching types and disjoint operands. Enum-bearing tuples reject bulk updates. Boolean leaves reject arithmetic bulk updates. Shared borrows cannot be modified. Secret data cannot flow to public leaves or public addresses.
+
+Native C99 and Rust bindings use deterministic generated records with fields `f0`, `f1`, and so on. Arrays retain the native array-of-record layout. The formatter and editor services support tuple types and numeric fields. See [tuples.rc](ed2027/tuples.rc) for executable examples.

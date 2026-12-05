@@ -227,7 +227,7 @@ statement = skip statement
 skip statement = "skip" ;
 
 (* A scalar variable or nested struct field path (s.f, s.hdr.len, derived form). *)
-place = qualified name, { dot, identifier } ;
+place = qualified name, { dot, ( identifier | tuple index ) } ;
 
 (* x op= e: core SUpd{op, x, e} *)
 update = place, update operator, expression ;
@@ -270,7 +270,7 @@ array xor = place, xor assign, array element ;
 
 array update = array element, update operator, expression ;
 
-array element = ( associated target | place ), left bracket, expression, right bracket, { left bracket, expression, right bracket }, { dot, identifier } ;
+array element = ( associated target | place ), left bracket, expression, right bracket, { left bracket, expression, right bracket }, { dot, ( identifier | tuple index ) } ;
 
 (* park x, parkz x: core SPark{False, x}, SPark{True, x}; wake x, wakez x:
    core SWake{False, x}, SWake{True, x} (PISA-T PARK, PARKZ, WAKE, WAKEZ) *)
@@ -552,12 +552,14 @@ const array value = const array literal | expression ;
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;
 type alias = "type", identifier, assign, modern type ;
 modern scalar type = scalar type | modern named type ;
+tuple index = ? modern edition ?, number ;
+modern tuple type = left parenthesis, modern type, comma, modern type, { comma, modern type }, [ comma ], right parenthesis ;
 modern tuple variant = left parenthesis, modern scalar type, { comma, modern scalar type }, right parenthesis ;
 modern let = "let", [ secret qualifier ],
              ( scalar type, identifier | identifier, [ colon, modern type ] ), [ assign, expression ] ;
 
-modern type = [ secret qualifier ], ( modern array type | scalar type | modern named type ) ;
-modern array type = left bracket, ( modern array type | modern scalar type ), semicolon, const word, right bracket ;
+modern type = [ secret qualifier ], ( modern tuple type | modern array type | scalar type | modern named type ) ;
+modern array type = left bracket, ( modern tuple type | modern array type | modern scalar type ), semicolon, const word, right bracket ;
 modern named type = [ "struct" | "enum" ], qualified name, [ type const arguments ] ;
 type const arguments = less, const word, { comma, const word }, greater ;
 

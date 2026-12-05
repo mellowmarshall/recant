@@ -272,7 +272,7 @@ module.exports = grammar({
 
     place: $ => seq(
       field('base', $.identifier),
-      repeat(seq('.', field('field', $.identifier))),
+      repeat(seq('.', field('field', choice($.identifier, $.tuple_index)))),
     ),
 
     update_statement: $ => prec.dynamic(1, seq(
@@ -340,7 +340,7 @@ module.exports = grammar({
       field('index', $._expression),
       ']',
       repeat(seq('[', field('index', $._expression), ']')),
-      repeat(seq('.', field('field', $.identifier))),
+      repeat(seq('.', field('field', choice($.identifier, $.tuple_index)))),
     ),
 
     park_statement: $ => seq(

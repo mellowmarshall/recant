@@ -138,7 +138,9 @@ impl Analysis {
     pub(crate) fn resolve(&self, file: usize, index: usize) -> Option<Resolved<'_>> {
         let tokens = &self.graph.files[file].tokens;
         let token = tokens.get(index)?;
-        if token.kind != Kind::Identifier || crate::keyword_docs::retag(tokens, index) {
+        if (token.kind != Kind::Identifier && !crate::tuple_symbols::positional(tokens, index))
+            || crate::keyword_docs::retag(tokens, index)
+        {
             return None;
         }
         if index == 0

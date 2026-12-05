@@ -42,6 +42,9 @@ pub(crate) fn prepare(
 ) -> Result<(), Vec<Diagnostic>> {
     fn present(n: &Cst) -> bool {
         matches!(n.rule, TypeConstArguments | AssociatedTarget)
+            || (n.rule == Procedure
+                && !kids(n, ConstParameters).is_empty()
+                && crate::tuples::contains(n))
             || (matches!(n.rule, StructDefinition | EnumDefinition | ImplBlock)
                 && !kids(n, ConstParameters).is_empty())
             || n.kids.iter().any(present)

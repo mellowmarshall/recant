@@ -99,13 +99,19 @@ impl<'a> Reader<'a> {
     pub(crate) fn name(&self, n: &Cst) -> Result<Name, Diagnostic> {
         let n = leaf(n);
         match self.toks.get(n.start) {
-            Some(t) if n.rule == Rule::Identifier && t.kind == Kind::Identifier => Ok(Name {
-                text: self.toks[n.start..n.end]
-                    .iter()
-                    .map(|t| t.text.as_str())
-                    .collect(),
-                span: self.span(n),
-            }),
+            Some(t)
+                if n.rule == Rule::Identifier
+                    && (t.kind == Kind::Identifier
+                        || matches!(t.kind, Kind::Number(v) if t.text == v.to_string())) =>
+            {
+                Ok(Name {
+                    text: self.toks[n.start..n.end]
+                        .iter()
+                        .map(|t| t.text.as_str())
+                        .collect(),
+                    span: self.span(n),
+                })
+            }
             _ => Err(self.odd(n)),
         }
     }

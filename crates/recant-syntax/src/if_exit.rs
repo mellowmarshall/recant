@@ -191,6 +191,7 @@ fn check_body(
     for s in body {
         match s {
             RawStmt::If {
+                for_bounds,
                 c,
                 t,
                 f,
@@ -198,10 +199,15 @@ fn check_body(
                 fi_span,
                 ..
             } => {
-                if d.is_none()
-                    && let Some(d) =
+                if (d.is_none() || *for_bounds)
+                    && let Some(mut d) =
                         check_omitted_fi(c, t, f, *fi_span, pmap, structs, by_name, procs, writes)
                 {
+                    if *for_bounds {
+                        d.code = Code::ForBounds;
+                        d.message =
+                            "the loop body must not write a variable read by its bounds".into();
+                    }
                     errors.push(d);
                 }
                 check_body(t, pmap, structs, by_name, procs, writes, errors);

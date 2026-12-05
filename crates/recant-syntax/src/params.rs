@@ -86,6 +86,7 @@ pub(crate) enum RawStmt {
     Core(Stmt),
     /// `if c then t [else f] fi [d]` (`d == None` reuses `c` when unmodified)
     If {
+        for_bounds: bool,
         c: Expr,
         t: Vec<RawStmt>,
         f: Vec<RawStmt>,

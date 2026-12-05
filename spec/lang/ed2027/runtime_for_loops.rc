@@ -1,0 +1,132 @@
+edition "2027"
+
+struct Ring<const N: u32> { buf: [u32; N] }
+type Ring4 = Ring<4>
+r: Ring4
+a: [u32; 4]
+n: u32
+lo: u32
+hi: u32
+acc
+
+impl<const N: u32> Ring<N> {
+  const CAPACITY = N
+  fn fill(&mut self) {
+    for i in (0..Self::CAPACITY).rev() {
+      self.buf[i] += 1
+    }
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn reverse_prefix() {
+  for i in 0..(n >> 1) {
+    a[i] <=> a[n - 1 - i]
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn prefix_sum() {
+  for i in 1..n {
+    local t: u32 = 0 {
+      t ^= a[i - 1]
+      a[i] += t
+      t ^= a[i - 1]
+    } delocal t = 0
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn undo_prefix_sum() {
+  for i in (1..n).rev() {
+    local t: u32 = 0 {
+      t ^= a[i - 1]
+      a[i] -= t
+      t ^= a[i - 1]
+    } delocal t = 0
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn triangular() {
+  for i in 0..n {
+    for j in (i + 1)..n {
+      acc += 1
+    }
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn inclusive() {
+  for i in lo..=hi { acc += 1 }
+  for j in (lo..=hi).rev() { acc += 1 }
+}
+
+#[budget(erased_bits <= 0)]
+fn constants() {
+  for i in (0..len(a)).rev() { a[i] += 1 }
+  for j in (0..Ring::<4>::CAPACITY).rev() { acc += j }
+  for k in (0..Ring4::CAPACITY).rev() { acc += k }
+  for first in (0..1).rev() { acc += 1 }
+  for only in (0..=0).rev() { acc += 1 }
+  cant r.fill()
+}
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  cant reverse_prefix()
+  cant triangular()
+  assert acc == 0
+  n += 4
+  a[0] += 1
+  a[1] += 2
+  a[2] += 3
+  a[3] += 4
+  cant reverse_prefix()
+  local t: u32 = 0 {
+    t ^= a[0]
+    assert t == 4
+    t ^= a[0]
+  } delocal t = 0
+  local t: u32 = 0 {
+    t ^= a[3]
+    assert t == 1
+    t ^= a[3]
+  } delocal t = 0
+  recant reverse_prefix()
+  cant prefix_sum()
+  local t: u32 = 0 {
+    t ^= a[3]
+    assert t == 10
+    t ^= a[3]
+  } delocal t = 0
+  cant undo_prefix_sum()
+  local t: u32 = 0 {
+    t ^= a[3]
+    assert t == 4
+    t ^= a[3]
+  } delocal t = 0
+  cant triangular()
+  assert acc == 6
+  recant triangular()
+  cant constants()
+  assert acc == 14
+  recant constants()
+  cant inclusive()
+  assert acc == 2
+  recant inclusive()
+  lo += 0xFFFF_FFFF
+  hi += 0xFFFF_FFFF
+  cant inclusive()
+  assert acc == 2
+  recant inclusive()
+  lo -= 0xFFFF_FFFF
+  hi -= 0xFFFF_FFFF
+  a[0] -= 1
+  a[1] -= 2
+  a[2] -= 3
+  a[3] -= 4
+  n -= 4
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0] with fuel 4096 with budget 4096

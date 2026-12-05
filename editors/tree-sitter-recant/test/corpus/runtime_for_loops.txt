@@ -1,0 +1,71 @@
+==================
+Runtime and reversed ranges
+==================
+edition "2027"
+lo: u32
+hi: u32
+fn main() {
+  for i in lo..hi {}
+  for i in lo..=hi {}
+  for i in (lo..hi).rev() {}
+  for i in (lo..=hi).rev() {}
+  for i in (lo + 1)..(hi - 1) {}
+}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (range_for_statement
+        (identifier)
+        (place
+          (identifier))
+        (place
+          (identifier))
+        (block))
+      (range_for_statement
+        (identifier)
+        (place
+          (identifier))
+        (place
+          (identifier))
+        (block))
+      (range_for_statement
+        (identifier)
+        (place
+          (identifier))
+        (place
+          (identifier))
+        (block))
+      (range_for_statement
+        (identifier)
+        (place
+          (identifier))
+        (place
+          (identifier))
+        (block))
+      (range_for_statement
+        (identifier)
+        (parenthesized_expression
+          (binary_expression
+            (place
+              (identifier))
+            (number)))
+        (parenthesized_expression
+          (binary_expression
+            (place
+              (identifier))
+            (number)))
+        (block)))))

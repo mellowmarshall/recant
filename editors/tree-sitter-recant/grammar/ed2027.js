@@ -138,7 +138,10 @@ module.exports = {
   ),
   range_for_statement: $ => seq(
     'for', field('variable', $.identifier), 'in',
-    field('start', $.const_word), field('operator', choice('..', '..=')), field('end', $.const_word),
+    choice(
+      seq('(', field('start', $._expression), field('operator', choice('..=', '..')), field('end', $._expression), ')', '.', 'rev', '(', ')'),
+      seq(field('start', $._expression), field('operator', choice('..=', '..')), field('end', $._expression)),
+    ),
     field('body', $.block),
   ),
   modern_with: $ => seq('with', field('setup', $.block), optional('do'), field('body', $.block)),

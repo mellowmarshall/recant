@@ -85,25 +85,20 @@ fn f<const N: u32>(pts: &mut [Point; N * 2]) {
     (block
       (range_for_statement
         (identifier)
-        (const_word
+        (number)
+        (binary_expression
+          (place
+            (identifier))
           (number))
-        (const_word
-          (const_binary_expression
-            (const_word
-              (identifier))
-            (const_word
-              (number))))
         (block))
       (range_for_statement
         (identifier)
-        (const_word
-          (number))
-        (const_word
-          (parenthesized_expression
-            (binary_expression
-              (place
-                (identifier))
-              (number))))
+        (number)
+        (parenthesized_expression
+          (binary_expression
+            (place
+              (identifier))
+            (number)))
         (block))
       (cant_statement
         (identifier)

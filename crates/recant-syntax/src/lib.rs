@@ -55,6 +55,7 @@ mod record_arrays;
 pub mod tablegen;
 #[rustfmt::skip]
 pub mod grammar;
+mod for_loops;
 pub mod host_layout;
 mod if_exit;
 mod imports;

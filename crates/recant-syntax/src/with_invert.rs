@@ -42,6 +42,7 @@ fn invert_stmt(s: &RawStmt) -> RawStmt {
         RawStmt::PendingWith(_) => unreachable!("with already resolved"),
         RawStmt::Core(st) => RawStmt::Core(invert_core(st)),
         RawStmt::If {
+            for_bounds,
             c,
             t,
             f,
@@ -49,6 +50,7 @@ fn invert_stmt(s: &RawStmt) -> RawStmt {
             fi_span,
             span,
         } => RawStmt::If {
+            for_bounds: *for_bounds,
             // an omitted exit assertion is the entry condition
             c: d.clone().unwrap_or_else(|| c.clone()),
             t: invert(t),

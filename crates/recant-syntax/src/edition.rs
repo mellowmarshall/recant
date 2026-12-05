@@ -64,6 +64,7 @@ pub fn modern_only(text: &str) -> bool {
             | "type"
             | "impl"
             | "self"
+            | "rev"
     )
 }
 

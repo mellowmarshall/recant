@@ -38,6 +38,19 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
         head.kids.append(&mut node.kids);
         node.kids = head.kids;
     }
+    if node.rule == ModernFor {
+        node.kids = node
+            .kids
+            .into_iter()
+            .flat_map(|child| {
+                if child.rule == ModernForRange {
+                    child.kids
+                } else {
+                    vec![child]
+                }
+            })
+            .collect();
+    }
     let modern_if = matches!(node.rule, ModernIf | ModernConditional);
     node.rule = core_rule(node.rule);
     node.kids = node

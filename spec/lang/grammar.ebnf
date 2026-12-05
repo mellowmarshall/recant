@@ -603,7 +603,9 @@ modern local = "local", [ secret qualifier ],
 
 (* The bounds are const words. The exclusive form requires lo < hi and runs
    through hi - 1. The inclusive form requires lo <= hi and runs through hi. *)
-modern for = "for", identifier, "in", const word, ( inclusive range | exclusive range ), const word, modern block ;
+modern for = "for", identifier, "in", modern for range, modern block ;
+modern for range = left parenthesis, expression, ( inclusive range | exclusive range ), expression, right parenthesis, dot, "rev", left parenthesis, right parenthesis
+                 | expression, ( inclusive range | exclusive range ), expression ;
 exclusive range = ".." ;
 inclusive range = "..=" ;
 

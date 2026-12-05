@@ -95,7 +95,6 @@ impl Reader<'_> {
         let exprs = kids(s, Rule::Expression);
         let bodies = kids(s, Rule::Statements);
         let names = kids(s, Rule::Identifier);
-        let consts = kids(s, Rule::ConstWord);
         Ok(Some(match (s.rule, &exprs[..], &bodies[..], &names[..]) {
             (Rule::LocalStatement, [e_cst, d_cst], [b], [x, y]) => {
                 let explicit = self.scalar_type(s)?;
@@ -145,37 +144,7 @@ impl Reader<'_> {
                 out.push(scoped::zero(&slot, span));
                 out
             }
-            (Rule::ForStatement, [], [b], [i]) => {
-                let [lo_cst, hi_cst] = consts[..] else {
-                    return Err(self.odd(s));
-                };
-                let bounds = self.span(lo_cst).to(self.span(hi_cst));
-                let (lo_cw, hi_cw) = (self.const_word(lo_cst)?, self.const_word(hi_cst)?);
-                let lo = self.locals.borrow_mut().const_word(&lo_cw);
-                let hi = self.locals.borrow_mut().const_word(&hi_cw);
-                let exclusive = s.kids.iter().any(|k| k.rule == Rule::ExclusiveRange);
-                if let (Some(lo), Some(hi)) = (lo, hi) {
-                    if exclusive && lo >= hi {
-                        self.locals.borrow_mut().refuse(
-                            recant_ast::diag::Code::ForBounds,
-                            bounds,
-                            format!(
-                                "the lower bound {lo} must be below the exclusive upper bound {hi}"
-                            ),
-                        );
-                    } else if !exclusive {
-                        self.locals.borrow_mut().bounds(lo, hi, bounds);
-                    }
-                }
-                let hi = hi.unwrap_or(0).saturating_sub(u32::from(exclusive));
-                let slot = self
-                    .locals
-                    .borrow_mut()
-                    .open(&self.name(i)?, true, ScalarType::Word);
-                let b = self.stmts(b)?;
-                self.locals.borrow_mut().close();
-                scoped::for_loop(&slot, lo.unwrap_or(0), hi, b, bounds, span)
-            }
+            (Rule::ForStatement, ..) => self.for_stmt(s, span)?,
             // with s do b end (crate::read_with)
             (Rule::WithStatement, [], [_, _], []) => self.with_stmt(s, span)?,
             (Rule::LetStatement, ..) => self.misplaced_let(span),
@@ -434,6 +403,7 @@ impl Reader<'_> {
                     }
                 };
                 RawStmt::If {
+                    for_bounds: false,
                     c,
                     t,
                     f,

@@ -36,9 +36,8 @@ fn sum<const N: u32, const K: u32>(a: &[u32; N], out: &mut u32) {
     (block
       (range_for_statement
         (identifier)
-        (const_word
-          (number))
-        (const_word
+        (number)
+        (place
           (identifier))
         (block
           (update_statement

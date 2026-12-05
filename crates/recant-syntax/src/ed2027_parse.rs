@@ -208,6 +208,18 @@ fn partial_block(stream: &Tokens<'_>, tokens: &[Token], open: usize, end: usize)
     let mut cursor = open + 1;
     while cursor < end {
         let token = &tokens[cursor];
+        if token.matches_terminal("for")
+            && let Some(stmt) = partial_for(stream, tokens, cursor, end)
+        {
+            cursor = stmt.end;
+            stmts.push(Cst {
+                rule: Rule::Statement,
+                start: stmt.start,
+                end: stmt.end,
+                kids: vec![stmt],
+            });
+            continue;
+        }
         if token.matches_terminal("local") {
             let mut at = cursor + 1;
             let mut kids = Vec::new();
@@ -301,4 +313,26 @@ fn partial_block(stream: &Tokens<'_>, tokens: &[Token], open: usize, end: usize)
         end,
         kids: stmts,
     }
+}
+
+fn partial_for(stream: &Tokens<'_>, tokens: &[Token], start: usize, limit: usize) -> Option<Cst> {
+    let name = engine::run(stream, Rule::Identifier, start + 1).ok()?;
+    if !tokens.get(name.end)?.matches_terminal("in") {
+        return None;
+    }
+    let range = engine::run(stream, Rule::ModernForRange, name.end + 1).ok()?;
+    if tokens.get(range.end)?.text != "{" {
+        return None;
+    }
+    let end = block_end(tokens, range.end).min(limit);
+    let body = partial_block(stream, tokens, range.end, end);
+    let mut kids = vec![name];
+    kids.extend(range.kids);
+    kids.push(body);
+    Some(Cst {
+        rule: Rule::ForStatement,
+        start,
+        end,
+        kids,
+    })
 }

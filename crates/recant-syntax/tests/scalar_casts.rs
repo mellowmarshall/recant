@@ -121,6 +121,14 @@ fn cast_expansion_uses_the_existing_depth_and_size_limits() {
     let source = format!("edition \"2027\"; x: i32; out: bool; fn main() {{ out ^= x{chain} }}");
     let errors = parse_checked(&source).unwrap_err();
     assert!(errors.iter().any(|e| e.code == Code::TooDeep), "{errors:?}");
+    let identity = " as u32".repeat(recant_syntax::engine::MAX_DEPTH + 1);
+    for source in [
+        format!("edition \"2027\"; x: u32; out: u32; fn main() {{ out ^= x{identity} }}"),
+        format!("edition \"2027\"; const X: u32 = 1{identity}; fn main() {{}}"),
+    ] {
+        let errors = parse_checked(&source).unwrap_err();
+        assert!(errors.iter().any(|e| e.code == Code::TooDeep), "{errors:?}");
+    }
     for expr in ["-1", "(-1)", "((-1))"] {
         assert!(parse_checked(&program(&format!("out += {expr}"))).is_err());
     }

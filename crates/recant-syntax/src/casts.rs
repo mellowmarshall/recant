@@ -167,6 +167,7 @@ pub(crate) fn convert(
     target: ScalarType,
     span: Span,
 ) -> Result<Value, Diagnostic> {
+    let previous = value.depth;
     let source = match value.ty {
         ExprType::Known(ty) => ty,
         ExprType::Predicate => ScalarType::Bool,
@@ -225,7 +226,7 @@ pub(crate) fn convert(
     if let Some(hi) = &mut value.hi {
         hi.span = span;
     }
-    value.depth = depth(&value.lo).max(value.hi.as_ref().map_or(0, depth));
+    value.depth = (previous + 1).max(depth(&value.lo).max(value.hi.as_ref().map_or(0, depth)));
     if value.depth > MAX_DEPTH {
         return Err(too_deep(span, false));
     }

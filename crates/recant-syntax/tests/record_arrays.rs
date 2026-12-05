@@ -132,7 +132,7 @@ fn record_arrays_protect_all_leaf_resources_during_calls_and_reads() {
 }
 
 #[test]
-fn record_array_reads_stage_per_let_local_and_refuse_loop_or_fi_guards() {
+fn record_array_reads_stage_per_let_local_and_fi_but_refuse_loop_guards() {
     let ok = concat!(
         "edition \"2027\"\n",
         "struct Point { x: u32, w: u64 }\n",
@@ -153,11 +153,11 @@ fn record_array_reads_stage_per_let_local_and_refuse_loop_or_fi_guards() {
     parse_checked(ok).unwrap();
 
     let base = "edition \"2027\"\nstruct Point { x: u32 }\npts: [Point; 2]\nflag: u32\ni: u32\nfn main() {\n";
+    parse_checked(&format!(
+        "{base} if flag == 1 {{ pts[0].x += 5 }} else {{ pts[0].x += 2 }} fi pts[0].x == 5 }}"
+    ))
+    .unwrap();
     for (stmt, code) in [
-        (
-            "  if flag == 1 { pts[0].x += 5 } else { pts[0].x += 2 } fi pts[0].x == 5",
-            Code::ArrayKind,
-        ),
         (
             "  from pts[i].x == 0 { i += 1 } loop { skip } until i == 2",
             Code::ArrayKind,

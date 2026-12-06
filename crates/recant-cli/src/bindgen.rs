@@ -31,6 +31,16 @@ mod go_proc;
 mod go_values;
 #[path = "bindgen_ident.rs"]
 mod ident;
+#[path = "bindgen_js.rs"]
+mod js;
+#[path = "bindgen_js_expr.rs"]
+mod js_expr;
+#[path = "bindgen_js_layout.rs"]
+mod js_layout;
+#[path = "bindgen_js_proc.rs"]
+mod js_proc;
+#[path = "bindgen_js_values.rs"]
+mod js_values;
 #[path = "bindgen_python.rs"]
 mod python;
 #[path = "bindgen_python_expr.rs"]
@@ -77,14 +87,23 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         }
     }
     let file = file.ok_or("bindgen needs FILE.rc")?;
-    let lang = options
-        .remove("--lang")
-        .ok_or("bindgen needs --lang c|rust|python|cpp|go (aliases py, c++)")?;
+    let lang = options.remove("--lang").ok_or(
+        "bindgen needs --lang c|rust|python|cpp|go|ts|js (aliases py, c++, typescript, javascript)",
+    )?;
     if !matches!(
         lang.as_str(),
-        "c" | "rust" | "python" | "py" | "cpp" | "c++" | "go"
+        "c" | "rust"
+            | "python"
+            | "py"
+            | "cpp"
+            | "c++"
+            | "go"
+            | "ts"
+            | "typescript"
+            | "js"
+            | "javascript"
     ) {
-        return Err("bindgen --lang must be c, rust, python or py, cpp or c++, go".into());
+        return Err("bindgen --lang must be c, rust, python or py, cpp or c++, go, ts or typescript, js or javascript".into());
     }
     let name = options.remove("--name").unwrap_or_else(|| "recant".into());
     if lang == "go" {
@@ -115,11 +134,17 @@ pub fn command(args: &Args) -> Result<Exit, Exit> {
     let src = stages::read(&args.file)?;
     let module = stages::module(&args.file, &src, false)?;
     let path = std::path::Path::new(&args.file);
-    let layout = if matches!(args.lang.as_str(), "python" | "py" | "cpp" | "c++" | "go") {
+    let layout = if matches!(
+        args.lang.as_str(),
+        "python" | "py" | "cpp" | "c++" | "go" | "ts" | "typescript" | "js" | "javascript"
+    ) {
         recant_syntax::host_layout::read_file_tagged(
             path,
             &src,
-            matches!(args.lang.as_str(), "cpp" | "c++" | "go"),
+            matches!(
+                args.lang.as_str(),
+                "cpp" | "c++" | "go" | "ts" | "typescript" | "js" | "javascript"
+            ),
         )
     } else {
         recant_syntax::host_layout::read_file(path, &src)
@@ -140,6 +165,8 @@ pub fn command(args: &Args) -> Result<Exit, Exit> {
         cpp::generate(&kernel)
     } else if args.lang == "go" {
         go::generate(&kernel)
+    } else if js::language(&args.lang) {
+        js::generate(&kernel, matches!(args.lang.as_str(), "ts" | "typescript"))
     } else {
         python::generate(&kernel)
     };
@@ -173,6 +200,9 @@ impl Kernel {
         }
         let mut ty = prefix.to_string();
         ty[..1].make_ascii_uppercase();
+        if js::language(lang) {
+            js_layout::validate(&layout, prefix, &ty)?;
+        }
         let mut records = BTreeSet::new();
         for r in &layout.records {
             ident::host_identifier(&r.name, lang)?;
@@ -182,7 +212,7 @@ impl Kernel {
             if !python && r.name == "State" {
                 return Err("struct State conflicts with the host state type".into());
             }
-            if !python && format!("{ty}{}", r.name) == "RecantStop" {
+            if !python && !js::language(lang) && format!("{ty}{}", r.name) == "RecantStop" {
                 return Err(format!("struct {} conflicts with RecantStop", r.name));
             }
             for f in &r.fields {

@@ -1,4 +1,4 @@
-use super::{cpp_layout, go_layout, python_layout};
+use super::{cpp_layout, go_layout, js, js_layout, python_layout};
 
 pub(super) fn is_c_std_macro(name: &str) -> bool {
     const EXACT: &str = "NULL offsetof SIZE_MAX PTRDIFF_MIN PTRDIFF_MAX SIG_ATOMIC_MIN SIG_ATOMIC_MAX WCHAR_MIN WCHAR_MAX WINT_MIN WINT_MAX INTPTR_MIN INTPTR_MAX UINTPTR_MAX INTMAX_MIN INTMAX_MAX UINTMAX_MAX INTMAX_C UINTMAX_C";
@@ -44,6 +44,8 @@ pub(super) fn host_identifier(name: &str, lang: &str) -> Result<(), String> {
         cpp_layout::identifier(name)
     } else if lang == "go" {
         go_layout::identifier(name)
+    } else if js::language(lang) {
+        js_layout::identifier(name)
     } else {
         identifier(name)
     }

@@ -230,7 +230,19 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
             "LINT-008",
         ],
         ("doc", "--format") => &["md", "html", "both"],
-        ("bindgen", "--lang") => &["c", "rust", "python", "py", "cpp", "c++", "go"],
+        ("bindgen", "--lang") => &[
+            "c",
+            "rust",
+            "python",
+            "py",
+            "cpp",
+            "c++",
+            "go",
+            "ts",
+            "typescript",
+            "js",
+            "javascript",
+        ],
         ("run", "--engine") => &["mir", "emu"],
         ("test" | "fuzz", "--engine") => &["mir", "emu", "both"],
         _ => &[],
@@ -243,7 +255,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--check" => "Check canonical source formatting without writing",
         "--write" => "Write canonical source formatting in place",
         "--name" => "Override project or binding name prefix",
-        "--lang" => "Select target binding language (c, rust, python or py, cpp or c++, go)",
+        "--lang" => {
+            "Select target binding language (c, rust, python or py, cpp or c++, go, ts or typescript, js or javascript)"
+        }
         "--markdown" => "Emit a Markdown diff table",
         "--iterations" => "Number of fuzz iterations to execute",
         "--seed" => "Deterministic PRNG seed for fuzzing",

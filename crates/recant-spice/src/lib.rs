@@ -129,9 +129,15 @@ pub mod bank_slow_block_uic;
 pub mod bank_slow_cost;
 pub mod bank_slow_gdc;
 pub mod bank_slow_gdc_bench;
+#[doc = "Coupled multi-rail DC controller (Fix C4)."]
+pub mod bank_slow_gdc_c4;
+#[doc = "Live multi-rail Fix C4 loop."]
+pub mod bank_slow_gdc_c4_run;
 pub mod bank_slow_gdc_deck;
 #[doc = "Live closed-loop DC acquisition on the full 152-device SymTree plant."]
 pub mod bank_slow_gdc_full;
+#[doc = "Live 32-cycle and 64-cycle multi-rail step response."]
+pub mod bank_slow_gdc_modes;
 #[doc = "Four-rail live SymTree acquisition bench."]
 pub mod bank_slow_gdc_multi;
 mod bank_slow_gdc_multi_cal;

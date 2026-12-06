@@ -144,3 +144,81 @@ pub(crate) fn extract_cycles(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn four_phase_chain_preserves_pattern_and_bidirectional_levels() {
+        let c = chain(32).unwrap();
+        assert!(c.symtree);
+        assert_eq!(c.cycles, 32);
+        assert_eq!(c.signals.len(), 20);
+        assert_eq!(c.loads.len(), 4);
+        c.check().unwrap();
+        for (ph, level) in PHASES.into_iter().zip([0, 2, 4, -2]) {
+            let stage = c
+                .signals
+                .iter()
+                .find(|s| s.name == format!("s{ph}"))
+                .unwrap();
+            assert_eq!(stage.level, level);
+            assert_eq!(
+                &stage.values[..4],
+                &[Some(false), Some(true), Some(true), Some(false)]
+            );
+            let Kind::Stage {
+                op,
+                fwd,
+                rev,
+                gated,
+            } = &stage.kind
+            else {
+                panic!("stage expected")
+            };
+            assert!(matches!(op, Op::Xor));
+            assert!(gated.is_none());
+            assert_eq!(fwd, &[format!("a{ph}"), format!("b{ph}")]);
+            assert_eq!(rev, &[format!("ar{ph}"), format!("br{ph}")]);
+        }
+    }
+
+    #[test]
+    fn shift_ic_changes_only_matching_dc_storage_nodes() {
+        let input = "R1 bk0 0 1\n.ic v(bk0)=0.35 v(b0_1)=0.25 v(l0)=0.3 v(x0_1)=0.4 v(bk2)=0.36 v(b2_1)=0.1 v(bk4)=0.2 v(bk6)=0.4 v(bk00)=0.5\n";
+        let shifted = shift_ic(input, [0.001, -0.001, 0.002, -0.002]);
+        assert!(shifted.starts_with("R1 bk0 0 1\n"));
+        let values: Vec<_> = shifted
+            .lines()
+            .nth(1)
+            .unwrap()
+            .strip_prefix(".ic ")
+            .unwrap()
+            .split_whitespace()
+            .map(|s| {
+                let (node, v) = s.split_once('=').unwrap();
+                (node, v.parse::<f64>().unwrap())
+            })
+            .collect();
+        for ((_, got), want) in values
+            .iter()
+            .zip([0.351, 0.251, 0.301, 0.4, 0.359, 0.099, 0.202, 0.398, 0.5])
+        {
+            assert!((got - want).abs() < 1e-15);
+        }
+        let unchanged = shift_ic(input, [0.0; 4]);
+        for (a, b) in input
+            .split_whitespace()
+            .filter_map(|s| s.split_once('='))
+            .zip(
+                unchanged
+                    .split_whitespace()
+                    .filter_map(|s| s.split_once('=')),
+            )
+        {
+            assert_eq!(a.0, b.0);
+            assert_eq!(a.1.parse::<f64>().unwrap(), b.1.parse::<f64>().unwrap());
+        }
+    }
+}

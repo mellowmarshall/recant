@@ -279,6 +279,10 @@ impl Index<'_> {
             self.const_function(node);
             return;
         }
+        if node.rule == Rule::ConstAssert {
+            self.const_scopes(node, Span::default());
+            return;
+        }
         if node.rule == Rule::ConstDeclaration {
             self.const_scopes(node, Span::default());
         }

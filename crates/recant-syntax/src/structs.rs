@@ -80,6 +80,7 @@ pub(crate) enum FieldDecl {
 /// A top-level declaration in source order.
 pub(crate) enum TopDecl {
     ConstFunction(crate::const_fn::Function),
+    ConstAssert(crate::const_assert::Assertion),
     EnumDef {
         name: Name,
         variants: Vec<crate::enums::VariantDecl>,
@@ -340,7 +341,7 @@ pub(crate) fn build_decls(
 
     for decl in decls {
         match decl {
-            TopDecl::ConstFunction(_) => {}
+            TopDecl::ConstFunction(_) | TopDecl::ConstAssert(_) => {}
             TopDecl::EnumDef { name, variants } => {
                 crate::enums::define(name, variants, &mut layout, &arrays, errors);
             }
@@ -470,6 +471,7 @@ pub(crate) fn build_decls(
     }
 
     crate::const_fn::check(decls, &layout, errors);
+    crate::const_assert::check(decls, &layout, errors);
     (vars, ArrayLayout { arrays }, layout)
 }
 

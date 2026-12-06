@@ -34,6 +34,7 @@ impl Layout<'_> {
                 }
                 self.boundary(node.end - 1, depth);
             }
+            Rule::ConstAssert | Rule::ConstAssertStatement => self.children(node, depth),
             Rule::ModuleHeader => self.modern_header(node),
             Rule::ConstFunction
             | Rule::ConstIf

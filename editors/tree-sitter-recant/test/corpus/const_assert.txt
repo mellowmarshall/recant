@@ -1,0 +1,60 @@
+==================
+Compile-time assertions
+==================
+edition "2027"
+const assert true
+const assert N == f(2), "table"
+const N = 2
+const fn f(n: u32) -> u32 { assert n > 0, "positive"; assert true; if false { assert false }; n }
+fn main() {}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_assert
+    (place
+      (identifier)))
+  (const_assert
+    (comparison_expression
+      (place
+        (identifier))
+      (const_call
+        (identifier)
+        (number)))
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (number))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (modern_type
+      (scalar_type))
+    (const_block
+      (const_assert_statement
+        (comparison_expression
+          (place
+            (identifier))
+          (number))
+        (string_literal))
+      (const_assert_statement
+        (place
+          (identifier)))
+      (const_if
+        (place
+          (identifier))
+        (const_block
+          (const_assert_statement
+            (place
+              (identifier)))))
+      (place
+        (identifier))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))

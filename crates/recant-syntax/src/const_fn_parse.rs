@@ -59,6 +59,7 @@ impl Reader<'_> {
                 let exprs = kids(n, Rule::Expression);
                 let name = || self.name(kids(n, Rule::Identifier)[0]);
                 Ok(match n.rule {
+                    Rule::ConstAssertStatement => Statement::Assert(self.const_assertion(n)?),
                     Rule::ConstLet => Statement::Let(
                         name()?,
                         !kids(n, Rule::MutableQualifier).is_empty(),

@@ -1,0 +1,31 @@
+edition "2027"
+
+const assert SIZE == power(2), "power-of-two size"
+const assert (SIZE & (SIZE - 1)) == 0
+const assert len(TABLE) == SIZE, "lookup table length"
+const assert TABLE[3] == 9
+const assert permutation(), "permutation covers all entries"
+const SIZE = 4
+const TABLE: [u32; SIZE] = [i * i for i in 0..SIZE]
+const PERM: [u32; SIZE] = [2, 0, 3, 1]
+const fn power(n: u32) -> u32 {
+  assert n < 8, "small power"
+  assert true
+  if false {
+    assert false, "untaken branch"
+  }
+  1 << n
+}
+const fn permutation() -> bool {
+  let mut seen: u32 = 0
+  for i in 0..SIZE {
+    assert PERM[i] < SIZE
+    seen ^= 1 << PERM[i]
+  }
+  seen == 15
+}
+out: u32
+fn main() {
+  out += TABLE[PERM[0]] + power(2)
+}
+// run: [0] -> [8]

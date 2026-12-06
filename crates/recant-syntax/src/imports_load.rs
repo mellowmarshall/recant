@@ -362,20 +362,26 @@ pub(crate) fn resolve_module_decls(
             .collect();
         base.aliases = aliases;
         let reader = Reader::new(&modules[i].tokens);
-        let mut exported_decls = Vec::new();
+        let mut module_decls = Vec::new();
         for d in header_kids(&modules[i].cst, Rule::Declaration) {
             match reader.top_decl(d) {
-                Ok(
-                    td @ (TopDecl::ConstFunction(_)
-                    | TopDecl::Const { .. }
-                    | TopDecl::StructDef { .. }
-                    | TopDecl::EnumDef { .. }),
-                ) => {
-                    exported_decls.push(td);
-                }
-                Ok(_) => {}
+                Ok(td) => module_decls.push(td),
                 Err(err) => mod_errors.push(err),
             }
+        }
+        if !module_decls
+            .iter()
+            .any(|d| matches!(d, TopDecl::ConstAssert(_)))
+        {
+            module_decls.retain(|d| {
+                matches!(
+                    d,
+                    TopDecl::ConstFunction(_)
+                        | TopDecl::Const { .. }
+                        | TopDecl::StructDef { .. }
+                        | TopDecl::EnumDef { .. }
+                )
+            });
         }
         let reserved = HashSet::new();
         let pre_consts: HashSet<String> = base.consts.keys().cloned().collect();
@@ -383,7 +389,7 @@ pub(crate) fn resolve_module_decls(
         let pre_types: HashSet<String> = base.types.keys().cloned().collect();
         let pre_bad_types: HashSet<String> = base.bad_types.iter().cloned().collect();
         let (_, _, mut layout) =
-            structs::build_decls(&exported_decls, &reserved, base, &mut mod_errors);
+            structs::build_decls(&module_decls, &reserved, base, &mut mod_errors);
         crate::const_word::validate_aliases(&layout, &mut mod_errors);
         crate::record_arrays::prepare_params(
             &modules[i].cst,
@@ -396,7 +402,7 @@ pub(crate) fn resolve_module_decls(
         let mut own_bad_consts = Vec::new();
         let mut own_types = Vec::new();
         let mut own_bad_types = Vec::new();
-        for decl in &exported_decls {
+        for decl in &module_decls {
             match decl {
                 TopDecl::Const { name, .. } => {
                     if !pre_consts.contains(&name.text)
@@ -435,7 +441,7 @@ pub(crate) fn resolve_module_decls(
             }
         }
         modules[i].closure = closure;
-        modules[i].own_const_fns = exported_decls
+        modules[i].own_const_fns = module_decls
             .iter()
             .filter_map(|d| {
                 if let TopDecl::ConstFunction(f) = d {

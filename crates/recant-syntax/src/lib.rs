@@ -172,6 +172,7 @@ mod multi_dim;
 mod casts;
 mod const_casts;
 
+mod const_assert;
 mod const_fn;
 mod const_fn_array_check;
 mod const_fn_array_ops;

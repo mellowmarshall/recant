@@ -217,7 +217,7 @@ fn read_with(
     };
     for d in decls {
         let (name, kind) = match d {
-            TopDecl::Const { .. } | TopDecl::ConstFunction(_) => continue,
+            TopDecl::Const { .. } | TopDecl::ConstFunction(_) | TopDecl::ConstAssert(_) => continue,
             TopDecl::EnumDef { name, .. }
                 if !tagged_enums && !borrowed_types.contains(&name.text) =>
             {

@@ -62,7 +62,7 @@ import declaration = "import", string literal, [ "as", identifier ] ;
 
 qualified name = identifier, { namespace separator, identifier } ;
 
-declaration = const declaration
+declaration = const assert | const declaration
             | enum definition
             | struct definition
             | enum declaration
@@ -545,7 +545,7 @@ modern module header = [ modern edition ], { modern import }, { modern declarati
 
 modern edition = edition declaration, modern boundary ;
 modern import = import declaration, modern boundary ;
-modern declaration = ( const function | type alias | modern struct definition | modern enum definition | modern typed declaration
+modern declaration = ( const assert | const function | type alias | modern struct definition | modern enum definition | modern typed declaration
                      | modern const declaration | enum declaration | struct declaration
                      | array declaration | variable declaration ), modern boundary ;
 
@@ -566,7 +566,7 @@ const function = "const", "fn", identifier, const function parameters, thin arro
 const function parameters = left parenthesis, [ const function parameter, { comma, const function parameter }, [ comma ] ], right parenthesis ;
 const function parameter = identifier, colon, modern type ;
 const block = left brace, [ const statement, { modern boundary, const statement }, { semicolon } ], right brace ;
-const statement = const let | const assignment | const if | const for | const while | const match | const return | const break | const continue | expression ;
+const statement = const assert statement | const let | const assignment | const if | const for | const while | const match | const return | const break | const continue | expression ;
 const let = "let", [ mutable qualifier ], identifier, [ colon, modern type ], assign, expression ;
 const assignment = ( array element | place ), ( assign | add assign | subtract assign | xor assign ), expression ;
 const if = "if", expression, const block, [ "else", ( const if | const block ) ] ;
@@ -575,6 +575,8 @@ const while = "while", expression, const block ;
 const break = "break" ;
 const continue = "continue" ;
 const return = "return", expression ;
+const assert = ? modern edition ?, "const", "assert", expression, [ comma, string literal ] ;
+const assert statement = "assert", expression, [ comma, string literal ] ;
 const call = ? modern edition ?, qualified name, left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis, { left bracket, expression, right bracket | dot, ( identifier | tuple index ) } ;
 const comprehension = const array value, "for", identifier, "in", modern for range ;
 

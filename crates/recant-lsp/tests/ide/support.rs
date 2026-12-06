@@ -24,7 +24,7 @@ impl Client {
         }
     }
 
-    fn send(&mut self, value: Json) {
+    pub fn send(&mut self, value: Json) {
         let body = value.encode();
         write!(self.input, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
         self.input.flush().unwrap();

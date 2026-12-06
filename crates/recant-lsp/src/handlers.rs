@@ -49,7 +49,16 @@ impl Session {
         if self.state == State::BeforeInitialize {
             return Err(Fault(-32002, "Server not initialized"));
         }
-        if !matches!(params, Json::Object(_) | Json::Array(_) | Json::Null) {
+        if !matches!(params, Json::Object(_) | Json::Array(_) | Json::Null)
+            && !matches!(
+                method,
+                "textDocument/typeDefinition"
+                    | "textDocument/prepareCallHierarchy"
+                    | "callHierarchy/incomingCalls"
+                    | "callHierarchy/outgoingCalls"
+                    | "textDocument/codeLens"
+            )
+        {
             return Err(INVALID_PARAMS);
         }
         match method {
@@ -101,6 +110,28 @@ impl Session {
                         references::find(doc, offset, &self.analyses, declaration)
                     }))
             }
+            "textDocument/typeDefinition" => Ok(self
+                .strict_positioned(params)
+                .map_or(Json::Null, |(doc, offset)| {
+                    crate::type_definition::find(doc, offset)
+                })),
+            "textDocument/prepareCallHierarchy" => Ok(self
+                .strict_positioned(params)
+                .map_or(Json::Null, |(doc, offset)| {
+                    crate::call_hierarchy::prepare(doc, offset)
+                })),
+            "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls" => {
+                Ok(crate::call_hierarchy::calls(
+                    &self.analyses,
+                    params,
+                    method == "callHierarchy/incomingCalls",
+                ))
+            }
+            "textDocument/codeLens" => Ok(self
+                .document(params)
+                .ok()
+                .flatten()
+                .map_or_else(empty, |doc| crate::code_lens::find(doc, &self.analyses))),
             "textDocument/prepareRename" => Ok(self
                 .positioned(params)?
                 .map_or(Json::Null, |(doc, offset)| rename::prepare(doc, offset))),
@@ -180,6 +211,13 @@ impl Session {
             .offset(&doc.graph.files[0].text, position)
             .ok_or(INVALID_PARAMS)?;
         Ok(feature(doc, offset))
+    }
+
+    fn strict_positioned(&self, params: &Json) -> Option<(&Analysis, usize)> {
+        let (doc, offset) = self.positioned(params).ok().flatten()?;
+        let requested = Position::read(params.get("position")?)?;
+        (doc.lines[0].position(&doc.graph.files[0].text, offset) == requested)
+            .then_some((doc, offset))
     }
 
     fn positioned(&self, params: &Json) -> Result<Option<(&Analysis, usize)>, Fault> {
@@ -321,6 +359,12 @@ fn capabilities() -> Json {
                     )]),
                 ),
                 ("definitionProvider", supported.clone()),
+                ("typeDefinitionProvider", supported.clone()),
+                ("callHierarchyProvider", supported.clone()),
+                (
+                    "codeLensProvider",
+                    object([("resolveProvider", Json::Bool(false))]),
+                ),
                 ("documentSymbolProvider", supported.clone()),
                 ("workspaceSymbolProvider", supported.clone()),
                 ("foldingRangeProvider", supported.clone()),

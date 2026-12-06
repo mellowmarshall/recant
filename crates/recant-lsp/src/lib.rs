@@ -48,3 +48,7 @@ mod syntax_ranges;
 mod workspace_symbols;
 
 mod symbol_recovery;
+
+mod call_hierarchy;
+mod code_lens;
+mod type_definition;

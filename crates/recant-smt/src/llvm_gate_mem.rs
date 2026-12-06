@@ -55,12 +55,17 @@ pub(crate) fn alloca(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// `%v = insertvalue { i32, i32 } %a|poison, i32 %b, 0|1`.
+/// `%v = insertvalue { iW, iW } %a|poison, iW %b, 0|1` (`W` 16 or 32).
 pub(crate) fn insertvalue(t: &[&str], _: Target) -> bool {
     let read = || {
-        let t = lit(def(t)?, "insertvalue { i32 , i32 }")?;
+        let t = lit(def(t)?, "insertvalue")?;
+        let (op_ty, t) = if let Some(rest) = lit(t, "{ i32 , i32 }") {
+            (", i32", rest)
+        } else {
+            (", i16", lit(t, "{ i16 , i16 }")?)
+        };
         let t = one(t, |s| local(s) || s == "poison")?;
-        let t = one(lit(t, ", i32")?, local)?;
+        let t = one(lit(t, op_ty)?, local)?;
         one(lit(t, ",")?, |s| s == "0" || s == "1")
     };
     whole(read())

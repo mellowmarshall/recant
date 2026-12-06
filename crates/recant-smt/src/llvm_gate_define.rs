@@ -82,7 +82,10 @@ fn param<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
 }
 
 fn result<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
-    if let Some(t) = lit(t, "void").or_else(|| lit(t, "{ i32 , i32 }")) {
+    if let Some(t) = lit(t, "void")
+        .or_else(|| lit(t, "{ i32 , i32 }"))
+        .or_else(|| lit(t, "{ i16 , i16 }"))
+    {
         return Some(t);
     }
     let t = opt(t, "noundef");

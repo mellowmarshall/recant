@@ -93,7 +93,17 @@ fn param(c: &mut Cur) -> bool {
 
 /// The function's result.
 fn result(c: &mut Cur) -> bool {
-    if c.w("void") || c.attempt(|c| c.p('{') && c.w("i32") && c.p(',') && c.w("i32") && c.p('}')) {
+    if c.w("void")
+        || c.attempt(|c| {
+            if !c.p('{') {
+                return false;
+            }
+            let Some(w @ (16 | 32)) = c.ty_int() else {
+                return false;
+            };
+            c.p(',') && c.ty_int() == Some(w) && c.p('}')
+        })
+    {
         return true;
     }
     c.opt("noundef");

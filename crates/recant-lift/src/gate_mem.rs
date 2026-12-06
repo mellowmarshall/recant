@@ -65,18 +65,20 @@ pub(crate) fn alloca(c: &mut Cur) -> bool {
         && c.pow2()
 }
 
-/// `%v = insertvalue { i32, i32 } %a|poison, i32 %b, 0|1`.
+/// `%v = insertvalue { iW, iW } %a|poison, iW %b, 0|1` (`W` 16 or 32).
 pub(crate) fn insertvalue(c: &mut Cur) -> bool {
-    c.def()
-        && c.w("insertvalue")
-        && c.p('{')
-        && c.w("i32")
-        && c.p(',')
-        && c.w("i32")
+    if !(c.def() && c.w("insertvalue") && c.p('{')) {
+        return false;
+    }
+    let Some(w @ (16 | 32)) = c.ty_int() else {
+        return false;
+    };
+    c.p(',')
+        && c.ty_int() == Some(w)
         && c.p('}')
         && (c.local() || c.w("poison"))
         && c.p(',')
-        && c.w("i32")
+        && c.ty_int() == Some(w)
         && c.local()
         && c.p(',')
         && c.next(|t| matches!(t, crate::lex::Tok::Int(n) if n == "0" || n == "1"))

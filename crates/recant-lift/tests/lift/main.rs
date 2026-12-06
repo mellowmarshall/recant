@@ -41,6 +41,8 @@ mod const_args_edge;
 mod cordic_ir;
 #[path = "../support/edit.rs"]
 mod edit;
+#[path = "../support/fft_twiddle_ir.rs"]
+mod fft_twiddle_ir;
 #[path = "../support/grammar_ir.rs"]
 mod grammar_ir;
 #[path = "../support/harmonic_ir.rs"]
@@ -116,6 +118,7 @@ mod cordic;
 mod default_target;
 mod divisions;
 mod erase;
+mod fft_twiddle;
 #[path = "gaps.rs"]
 mod gaps_tests;
 mod grammar;

@@ -221,21 +221,38 @@ pub(crate) fn bound(f: &Func, i: &Ins) -> Result<Certificate, String> {
             .find(|d| d.name.as_deref() == Some(n.as_str())),
         _ => None,
     };
+    let wider_than_len = from >= 32 || (1u64 << from) > u64::from(len);
+    let has_panic = f.blocks.iter().any(|b| {
+        b.insts
+            .iter()
+            .any(|ins| matches!(ins.kind, Kind::NoPanic { .. }))
+    });
     let (what, v) = match (idx, def) {
         (Arg::Int(k), _) => (
             "a constant".to_string(),
             llvm_bv::value(&lit(from, *k), "false", from),
         ),
-        (Arg::Local(_), Some(d)) => defined_index(&mut s, d)?,
+        (Arg::Local(_), Some(d)) => {
+            let locally_bounded = match &d.kind {
+                Kind::Bin { op, a, b, .. } if op == "and" => {
+                    matches!(a, Arg::Int(_)) || matches!(b, Arg::Int(_))
+                }
+                Kind::Bin { op, b, .. } if matches!(op.as_str(), "lshr" | "urem") => {
+                    matches!(b, Arg::Int(_))
+                }
+                Kind::Cast { op, from: w, .. } if op == "zext" => {
+                    *w < 32 && (1u64 << *w) <= u64::from(len)
+                }
+                _ => false,
+            };
+            if access == "load" && wider_than_len && has_panic && !locally_bounded {
+                return cfg_bound(f, false);
+            }
+            defined_index(&mut s, d)?
+        }
         (Arg::Local(n), None) => match crate::lift_load_phi::constants(&mut s, f, n, from) {
             Some(v) => ("a `phi` of constants".to_string(), v),
             None => {
-                let wider_than_len = from >= 32 || (1u64 << from) > u64::from(len);
-                let has_panic = f.blocks.iter().any(|b| {
-                    b.insts
-                        .iter()
-                        .any(|ins| matches!(ins.kind, Kind::NoPanic { .. }))
-                });
                 if access == "load" && wider_than_len && has_panic {
                     return cfg_bound(f, false);
                 }

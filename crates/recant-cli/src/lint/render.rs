@@ -1,27 +1,15 @@
-use super::{Finding, Rule};
+use super::{Finding, sarif};
+use crate::sarif::OutputFormat;
 use recant_ast::span::{Lines, Pos};
 use recant_syntax::render::string;
 use std::fmt::Write;
 
-impl Rule {
-    fn fields(self) -> (&'static str, &'static str, &'static str) {
-        match self {
-            Self::ManualUncompute => ("LINT-001", "manual-uncompute", "L6"),
-            Self::AvoidableBurn => ("LINT-002", "avoidable-burn", "L2/L4"),
-            Self::IdlePark => ("LINT-003", "idle-park", "L7"),
-            Self::RedundantFi => ("LINT-004", "redundant-fi", "L1"),
-            Self::RedundantSkip => ("LINT-005", "redundant-skip", "L1"),
-            Self::IdentityCast => ("LINT-006", "identity-cast", "L1"),
-        }
-    }
-}
-
-struct Item {
-    file: String,
-    start: Pos,
-    end: Pos,
-    finding: Finding,
-    fixed: bool,
+pub(super) struct Item {
+    pub(super) file: String,
+    pub(super) start: Pos,
+    pub(super) end: Pos,
+    pub(super) finding: Finding,
+    pub(super) fixed: bool,
 }
 
 #[derive(Default)]
@@ -47,7 +35,7 @@ impl Report {
         self.items.len() - self.fixed
     }
 
-    pub(super) fn output(mut self, files: usize, ok: bool, json: bool) -> String {
+    pub(super) fn output(mut self, files: usize, ok: bool, format: OutputFormat) -> String {
         self.items.sort_by(|a, b| {
             (&a.file, a.start, a.end, a.finding.rule).cmp(&(
                 &b.file,
@@ -56,8 +44,11 @@ impl Report {
                 b.finding.rule,
             ))
         });
+        if format == OutputFormat::Sarif {
+            return sarif::render(&self.items);
+        }
         let mut out = String::new();
-        if json {
+        if format == OutputFormat::Json {
             let _ = write!(out, "{{\"ok\":{ok},\"files\":{files},\"lints\":[");
             for (i, item) in self.items.iter().enumerate() {
                 if i > 0 {

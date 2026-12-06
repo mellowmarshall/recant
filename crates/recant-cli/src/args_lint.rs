@@ -1,7 +1,21 @@
-pub(crate) const FLAGS: &[&str] = &["--fix", "--json", "--params="];
-pub(crate) const USAGE: &str = "  recant lint [--fix] [--json] [--params SET] PATH...
+use crate::lint::Rule;
+use crate::sarif::OutputFormat;
+
+pub(crate) const FLAGS: &[&str] = &[
+    "--fix",
+    "--json",
+    "--format=",
+    "--rule=",
+    "--exclude=",
+    "--params=",
+];
+pub(crate) const USAGE: &str =
+    "  recant lint [--fix] [--format human|json|sarif] [--json] [--params SET]
+              [--rule RULE[,RULE...]] [--exclude RULE[,RULE...]] PATH...
              Check .rc files and directories for thermodynamic lints.
-             Edition 2027: manual-uncompute, redundant-skip, identity-cast.
+             Rules accept names or LINT-001 through LINT-008; flags can repeat.
+             Exclusions take priority. --json is an alias for --format json.
+             Algebraic rules: zero-update, inverse-pair (both editions).
              --fix applies verified rewrites. Exit 1 if any lint remains.
 ";
 
@@ -10,13 +24,15 @@ pub(crate) const USAGE: &str = "  recant lint [--fix] [--json] [--params SET] PA
 pub struct LintCmd {
     pub(crate) paths: Vec<String>,
     pub(crate) fix: bool,
-    pub(crate) json: bool,
+    pub(crate) format: OutputFormat,
+    pub(crate) rules: Vec<Rule>,
     pub(crate) params: Option<String>,
 }
 
 pub(crate) fn lint<'a>(
     paths: Vec<String>,
     get: &impl Fn(&str) -> Option<Option<&'a str>>,
+    flags: &[(&str, Option<&str>)],
 ) -> Result<LintCmd, String> {
     if paths.is_empty() {
         return Err("no input path".into());
@@ -28,7 +44,32 @@ pub(crate) fn lint<'a>(
     Ok(LintCmd {
         paths,
         fix: get("--fix").is_some(),
-        json: get("--json").is_some(),
+        format: OutputFormat::parse(
+            get("--json").is_some() && get("--format").flatten() != Some("json"),
+            get("--format").flatten(),
+        )?,
+        rules: selected(flags)?,
         params: params.map(str::to_owned),
     })
+}
+
+fn selected(flags: &[(&str, Option<&str>)]) -> Result<Vec<Rule>, String> {
+    let mut include = Vec::new();
+    let mut exclude = Vec::new();
+    for &(flag, value) in flags {
+        let target = match flag {
+            "--rule" => &mut include,
+            "--exclude" => &mut exclude,
+            _ => continue,
+        };
+        for text in value.unwrap_or_default().split(',') {
+            let rule = Rule::parse(text)
+                .ok_or_else(|| format!("{flag}: unknown or empty rule '{text}'"))?;
+            target.push(rule);
+        }
+    }
+    Ok(Rule::ALL
+        .into_iter()
+        .filter(|rule| (include.is_empty() || include.contains(rule)) && !exclude.contains(rule))
+        .collect())
 }

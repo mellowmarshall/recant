@@ -1,4 +1,5 @@
 use super::{Checked, Edit, Rule, idle, render::Report, rules};
+use crate::args_lint::LintCmd;
 use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, Outcome, Run, runs};
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::{Dir, FlagOp, Instr, Module};
@@ -19,7 +20,7 @@ pub(super) fn lint(
     original: &str,
     mut checked: Checked,
     price: Option<&idle::Price>,
-    fix: bool,
+    options: &LintCmd,
     report: &mut Report,
 ) -> Option<String> {
     let filename = path.to_string_lossy();
@@ -27,7 +28,10 @@ pub(super) fn lint(
     loop {
         let mut candidates = rules::scan(path, &src, &checked);
         let mut edited = None;
-        if fix {
+        candidates
+            .findings
+            .retain(|finding| options.rules.contains(&finding.rule));
+        if options.fix {
             for (i, finding) in candidates.findings.iter().enumerate() {
                 let Some(edit) = &finding.edit else { continue };
                 let next_src = edit.apply(&src);
@@ -47,6 +51,11 @@ pub(super) fn lint(
                                         && verify_burn(&src, &checked.mir, &next.mir)
                                 })
                     }
+                    Rule::ZeroUpdate | Rule::InversePair => {
+                        (!checked.budgets_ok || next.budgets_ok)
+                            && count_burns(&next.mir) <= count_burns(&checked.mir)
+                            && verify_execution(&src, &checked.mir, &next.mir, false)
+                    }
                     _ => same_control_and_data(&checked, &next),
                 };
                 if valid {
@@ -59,7 +68,12 @@ pub(super) fn lint(
             let idle = price
                 .into_iter()
                 .flat_map(|price| idle::find(&checked, price));
-            for finding in candidates.findings.into_iter().chain(idle) {
+            for finding in candidates
+                .findings
+                .into_iter()
+                .chain(idle)
+                .filter(|finding| options.rules.contains(&finding.rule))
+            {
                 report.push(&filename, &src, finding, false);
             }
             break;
@@ -100,6 +114,10 @@ fn verify_burn(src: &str, original: &Module, fixed: &Module) -> bool {
     if count_burns(fixed) >= count_burns(original) {
         return false;
     }
+    verify_execution(src, original, fixed, true)
+}
+
+fn verify_execution(src: &str, original: &Module, fixed: &Module, burn: bool) -> bool {
     let (Ok(original), Ok(fixed), Ok(vectors)) = (wf::check(original), wf::check(fixed), runs(src))
     else {
         return false;
@@ -113,11 +131,12 @@ fn verify_burn(src: &str, original: &Module, fixed: &Module) -> bool {
             DEFAULT_FUEL,
             DEFAULT_BUDGET,
             None,
+            burn,
         );
     }
     vectors
         .iter()
-        .all(|v| execution_matches(&original, &fixed, &v.start, v.fuel, v.budget, Some(v)))
+        .all(|v| execution_matches(&original, &fixed, &v.start, v.fuel, v.budget, Some(v), burn))
 }
 
 fn execution_matches(
@@ -127,6 +146,7 @@ fn execution_matches(
     fuel: u32,
     budget: u32,
     vector: Option<&Run>,
+    burn: bool,
 ) -> bool {
     let before = run(original, Dir::Forward, fuel, budget, start);
     let after = run(fixed, Dir::Forward, fuel, budget, start);
@@ -149,6 +169,6 @@ fn execution_matches(
         return before == Err(Stop::Horizon) && after == before;
     }
     let recovers = after.as_deref() == Ok(start);
-    (before == after || (before == Err(Stop::Horizon) && recovers))
+    (before == after || (burn && before == Err(Stop::Horizon) && recovers))
         && (vector.is_none() || recovers)
 }

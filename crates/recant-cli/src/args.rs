@@ -238,7 +238,9 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "init" => return crate::init::parse(rest),
         "diff" => return diff::parse(rest),
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
-        "check" if matches!(rest, [flag] if flag == "--help" || flag == "-h") => return Ok(None),
+        "check" | "lint" if matches!(rest, [flag] if flag == "--help" || flag == "-h") => {
+            return Ok(None);
+        }
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
         "fuzz" => return crate::fuzz::parse(rest).map(|a| Some(Cmd::Fuzz(a))),
         "bindgen" => return crate::bindgen::parse(rest).map(|c| Some(Cmd::Bindgen(c))),
@@ -284,7 +286,9 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             ),
             Some(false) => None,
         };
-        if seen.iter().any(|(f, _)| *f == a) {
+        if seen.iter().any(|(f, _)| *f == a)
+            && !(cmd == "lint" && matches!(a, "--rule" | "--exclude"))
+        {
             return Err(format!("`{a}` is given twice"));
         }
         seen.push((a, value));
@@ -295,7 +299,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         return args_test::test(files, &get).map(|c| Some(Cmd::Test(c)));
     }
     if cmd == "lint" {
-        return args_lint::lint(files, &get).map(|c| Some(Cmd::Lint(c)));
+        return args_lint::lint(files, &get, &seen).map(|c| Some(Cmd::Lint(c)));
     }
     if cmd == "doc" {
         return doc::parse_args(files, &get).map(|c| Some(Cmd::Doc(c)));

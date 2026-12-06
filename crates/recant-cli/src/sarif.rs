@@ -261,6 +261,10 @@ pub fn render(results: &[SarifResult]) -> String {
         }
     }
     let rendered: Vec<String> = results.iter().map(result_json).collect();
+    render_document(&rules, &rendered)
+}
+
+pub(crate) fn render_document(rules: &[String], rendered: &[String]) -> String {
     format!(
         "{{\"$schema\":{},\"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"recant\",\"version\":{},\"informationUri\":{},\"rules\":[{}]}}}},\"results\":[{}]}}]}}\n",
         string(SARIF_SCHEMA),

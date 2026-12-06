@@ -42,6 +42,8 @@ pub fn usage() -> String {
 
   After `--` every argument is a path; `fmt` reads stdin for `-`.
   Other commands treat `-` as a file named `-`.
+  lint       --rule selects rules; --exclude removes them from reports and fixes.
+             Both flags accept repeated lists of names or LINT-001 through LINT-008.
   fmt        print canonical source; --check lists drift; --write updates changed files.
              Directories recurse over .rc files, excluding hidden directories and target.
              With no paths, --check and --write use project roots or the current directory.

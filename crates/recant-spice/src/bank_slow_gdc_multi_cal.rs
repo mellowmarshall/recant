@@ -19,7 +19,7 @@ use crate::lal2_wire::Quantile;
 use crate::s2lal_sweep::Bench as CellBench;
 use crate::s2lal_tran::{Run, steered_threads};
 
-fn inverse(mut a: [[f64; 4]; 4]) -> Result<[[f64; 4]; 4], String> {
+pub(crate) fn inverse(mut a: [[f64; 4]; 4]) -> Result<[[f64; 4]; 4], String> {
     let mut out = std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 }));
     for col in 0..4 {
         let pivot = (col..4)
@@ -143,12 +143,14 @@ impl MultiBench {
         let eq = std::array::from_fn(|i| Drive::locked(&design, &splits[i], &currents[i]));
         let blocks = block_states(&body);
         let mut names = Vec::new();
-        for ph in PHASES {
+        for (i, ph) in PHASES.into_iter().enumerate() {
             names.push(format!("bk{ph}"));
             for m in 0..design.res.len() {
                 names.extend([format!("x{ph}_{m}"), format!("b{ph}_{m}")]);
             }
-            names.push(format!("l{ph}"));
+            if splits[i].rest.c > 0.0 {
+                names.push(format!("l{ph}"));
+            }
         }
         names.extend(blocks.iter().cloned());
         let mut bench = Self {
@@ -225,5 +227,39 @@ impl MultiBench {
                 .sum::<f64>();
         }
         Ok(bench)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inverse;
+    use crate::bank_slow_gdc_c4::apply;
+
+    #[test]
+    fn inverse_pivots_and_reconstructs_each_basis() {
+        let a = [
+            [0.0, 2.0, 0.0, 0.0],
+            [3.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 4.0, 1.0],
+            [1.0, 0.0, 0.0, 5.0],
+        ];
+        let inv = inverse(a).unwrap();
+        for j in 0..4 {
+            let v = std::array::from_fn(|i| if i == j { 1.0 } else { 0.0 });
+            for (got, want) in apply(&a, apply(&inv, v)).into_iter().zip(v) {
+                assert!((got - want).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn inverse_rejects_singular_and_nonfinite_response() {
+        assert!(inverse([[1.0; 4]; 4]).is_err());
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut a =
+                std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 }));
+            a[2][1] = value;
+            assert!(inverse(a).is_err());
+        }
     }
 }

@@ -69,7 +69,7 @@ fn bindgen_cpp_cli_alias_and_multiple_headers() {
     let alpha = bindings(file.path(), "cpp", "alpha");
     assert_eq!(alpha, bindings(file.path(), "c++", "alpha"));
     assert!(alpha.starts_with(
-        "#pragma once\n#ifndef ALPHA_RECANT_BINDINGS_HPP\n#define ALPHA_RECANT_BINDINGS_HPP"
+        "#pragma once\n#ifndef alpha_RECANT_BINDINGS_HPP\n#define alpha_RECANT_BINDINGS_HPP"
     ));
     assert_eq!(
         alpha
@@ -97,14 +97,20 @@ fn bindgen_cpp_cli_alias_and_multiple_headers() {
     assert!(result.out.is_empty());
     assert_eq!(std::fs::read_to_string(output.path()).unwrap(), alpha);
     compile(
-        &[alpha, bindings(file.path(), "cpp", "beta")],
+        &[
+            alpha,
+            bindings(file.path(), "cpp", "Alpha"),
+            bindings(file.path(), "cpp", "beta"),
+        ],
         r#"
-alpha::State a; beta::State b;
-static_assert(noexcept(alpha::forward(a)) && noexcept(beta::backward(b)));
+alpha::State a; Alpha::State A; beta::State b;
+static_assert(noexcept(alpha::forward(a)) && noexcept(Alpha::forward(A)) && noexcept(beta::backward(b)));
 static_assert(alpha::ok(alpha::Stop::Ok));
-assert(alpha::ok(alpha::forward(a)) && a.x == 1 && b.x == 0);
+assert(alpha::ok(alpha::forward(a)) && a.x == 1 && A.x == 0 && b.x == 0);
+assert(Alpha::ok(Alpha::forward(A)) && A.x == 1 && b.x == 0);
 assert(beta::ok(beta::forward(b)) && b.x == 1);
 assert(alpha::ok(alpha::backward(a)) && a == alpha::State{});
+assert(Alpha::ok(Alpha::backward(A)) && A == Alpha::State{});
 assert(beta::ok(beta::backward(b)) && b == beta::State{});
 "#,
     );
@@ -153,6 +159,12 @@ fn bindgen_cpp_rejects_reserved_identifiers_and_input_replacement() {
         "INT32_MAX",
         "UINT64_C",
         "NULL",
+        "EOF",
+        "INT_MAX",
+        "SEEK_SET",
+        "stdin",
+        "errno",
+        "assert",
         "offsetof",
         "prefix_",
         "std",
@@ -186,7 +198,10 @@ fn bindgen_cpp_rejects_reserved_identifiers_and_input_replacement() {
         "ok",
         "recant_slots",
         "INT32_MAX",
-        "RECANT_RECANT_BINDINGS_HPP",
+        "EOF",
+        "INT_MAX",
+        "errno",
+        "recant_RECANT_BINDINGS_HPP",
     ] {
         for src in [
             format!("{name}\nprocedure main\nskip"),

@@ -1,10 +1,10 @@
 use super::Kernel;
 use super::cpp_expr::runtime;
-use super::cpp_layout::{load, records, store};
+use super::cpp_layout::{guard, load, records, store};
 use super::cpp_proc::{procedure, signature};
 
 pub(super) fn generate(k: &Kernel) -> String {
-    let guard = format!("{}_RECANT_BINDINGS_HPP", k.prefix.to_ascii_uppercase());
+    let guard = guard(&k.prefix);
     let mut out = format!(
         "#pragma once\n#ifndef {guard}\n#define {guard}\n#include <array>\n#include <cstddef>\n#include <cstdint>\nnamespace {} {{\nenum class Stop : int {{ Ok = 0, SAssert = 1, SMem = 2, SHorizon = 3, SParked = 4, SNull = 5, SCheck = 6 }};\n[[nodiscard]] constexpr bool ok(Stop status) noexcept {{ return status == Stop::Ok; }}\n",
         k.prefix

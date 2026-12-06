@@ -2,8 +2,12 @@ use super::{Cell, Kernel};
 use recant_syntax::host_layout::{Field, Kind, Layout};
 use std::collections::BTreeSet;
 
+pub(super) fn guard(prefix: &str) -> String {
+    format!("{prefix}_RECANT_BINDINGS_HPP")
+}
+
 pub(super) fn validate_guard(layout: &Layout, prefix: &str) -> Result<(), String> {
-    let guard = format!("{}_RECANT_BINDINGS_HPP", prefix.to_ascii_uppercase());
+    let guard = guard(prefix);
     let names = layout.globals.iter().map(|f| &f.name).chain(
         layout
             .records
@@ -21,11 +25,13 @@ pub(super) fn validate_guard(layout: &Layout, prefix: &str) -> Result<(), String
 
 pub(super) fn identifier(name: &str) -> Result<(), String> {
     const RESERVED: &str = "alignas alignof and and_eq asm atomic_cancel atomic_commit atomic_noexcept auto bitand bitor bool break case catch char char8_t char16_t char32_t class compl concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public reflexpr register reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch synchronized template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor xor_eq final override import module State Stop detail forward backward ok recant_slots recant_flags recant_empty";
+    const STD_MACROS: &str = "EOF BUFSIZ FILENAME_MAX FOPEN_MAX L_tmpnam TMP_MAX SEEK_SET SEEK_CUR SEEK_END stdin stdout stderr EXIT_SUCCESS EXIT_FAILURE RAND_MAX MB_CUR_MAX CHAR_BIT SCHAR_MIN SCHAR_MAX UCHAR_MAX CHAR_MIN CHAR_MAX MB_LEN_MAX SHRT_MIN SHRT_MAX USHRT_MAX INT_MIN INT_MAX UINT_MAX LONG_MIN LONG_MAX ULONG_MAX LLONG_MIN LLONG_MAX ULLONG_MAX HUGE_VAL HUGE_VALF HUGE_VALL INFINITY NAN FP_INFINITE FP_NAN FP_NORMAL FP_SUBNORMAL FP_ZERO MATH_ERRNO MATH_ERREXCEPT errno assert NDEBUG SIG_DFL SIG_ERR SIG_IGN SIGINT SIGILL SIGABRT SIGFPE SIGSEGV SIGTERM CLOCKS_PER_SEC va_start va_arg va_end va_copy";
     if !name.starts_with(|c: char| c.is_ascii_alphabetic())
         || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         || name.contains("__")
         || name.starts_with("recant_")
         || super::is_c_std_macro(name)
+        || STD_MACROS.split_whitespace().any(|s| s == name)
         || RESERVED.split_whitespace().any(|s| s == name)
     {
         Err(format!("unsupported host identifier `{name}`"))

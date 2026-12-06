@@ -3,7 +3,7 @@ use crate::features::{self, SHOW_HINT};
 use crate::imports::{Buffer, Buffers, path_key};
 use crate::json::{Json, number, object, string};
 use crate::utf16::{Position, file_path};
-use crate::{formatting, highlight, inlay_hints, quickfix, references, rename, semantic_tokens};
+use crate::{formatting, highlight, inlay_hints, references, rename, semantic_tokens};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -159,6 +159,16 @@ impl Session {
                 self.document(params).ok().flatten(),
                 params,
             )),
+            "textDocument/documentLink" => {
+                let uri = text_document(params)
+                    .and_then(uri)
+                    .filter(|uri| crate::document_links::valid_uri(uri))
+                    .ok_or(INVALID_PARAMS)?;
+                Ok(self
+                    .analyses
+                    .get(uri)
+                    .map_or_else(empty, crate::document_links::find))
+            }
             "textDocument/documentSymbol" => {
                 Ok(self.document(params)?.map_or_else(empty, features::outline))
             }
@@ -170,9 +180,9 @@ impl Session {
             "textDocument/completion" => self.at(params, features::completion, empty()),
             "textDocument/codeAction" => {
                 let range = features::action_range(params).ok_or(INVALID_PARAMS)?;
-                Ok(self
-                    .document(params)?
-                    .map_or_else(empty, |doc| quickfix::actions(doc, params, range)))
+                Ok(self.document(params)?.map_or_else(empty, |doc| {
+                    crate::cleanup_actions::actions(doc, params, range)
+                }))
             }
             "workspace/executeCommand" => {
                 let hint = params
@@ -366,6 +376,7 @@ fn capabilities() -> Json {
                     object([("resolveProvider", Json::Bool(false))]),
                 ),
                 ("documentSymbolProvider", supported.clone()),
+                ("documentLinkProvider", object([])),
                 ("workspaceSymbolProvider", supported.clone()),
                 ("foldingRangeProvider", supported.clone()),
                 ("selectionRangeProvider", supported.clone()),

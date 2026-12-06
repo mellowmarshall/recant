@@ -1,6 +1,11 @@
 #![doc = "Recant language services over Language Server Protocol stdio framing."]
 
 mod analysis;
+mod cleanup_actions;
+mod cleanup_casts;
+mod cleanup_patterns;
+mod const_values;
+mod document_links;
 mod energy;
 mod features;
 mod handlers;

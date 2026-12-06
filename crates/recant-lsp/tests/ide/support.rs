@@ -7,6 +7,7 @@ pub struct Client {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     id: usize,
+    pub diagnostics: std::collections::BTreeMap<String, Json>,
 }
 
 impl Client {
@@ -21,6 +22,7 @@ impl Client {
             output: BufReader::new(child.stdout.take().unwrap()),
             child,
             id: 0,
+            diagnostics: std::collections::BTreeMap::new(),
         }
     }
 
@@ -59,6 +61,11 @@ impl Client {
             assert_eq!(
                 field(&value, "method").str(),
                 Some("textDocument/publishDiagnostics")
+            );
+            let params = field(&value, "params");
+            self.diagnostics.insert(
+                field(params, "uri").str().unwrap().into(),
+                field(params, "diagnostics").clone(),
             );
         }
     }

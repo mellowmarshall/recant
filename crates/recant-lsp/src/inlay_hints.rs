@@ -12,20 +12,27 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
     let mut push = |offset, label: String, kind| {
         let position = doc.lines[0].position(&source.text, offset);
         if start <= position && position <= end {
-            hints.push((
-                position,
-                label.clone(),
-                object([
-                    ("position", position.json()),
-                    ("label", string(label)),
-                    ("kind", number(kind)),
-                    ("paddingRight", Json::Bool(kind == 2)),
-                ]),
-            ));
+            let mut hint = object([
+                ("position", position.json()),
+                ("label", string(&label)),
+                ("paddingRight", Json::Bool(kind == 2)),
+                ("paddingLeft", Json::Bool(kind == 0)),
+            ]);
+            if kind != 0
+                && let Json::Object(fields) = &mut hint
+            {
+                fields.insert("kind".into(), number(kind));
+            }
+            hints.push((position, label.clone(), hint));
         }
     };
     if let Some(tree) = syntax_nodes::tree(source) {
         syntax_nodes::walk(&tree, &mut |node| {
+            if node.rule == Rule::ConstDeclaration
+                && let Some((offset, value)) = crate::const_values::hint(doc, node)
+            {
+                push(offset, format!("= {value}"), 0);
+            }
             if let Some((offset, ty)) = binding(doc, node) {
                 push(offset, format!(": {ty}"), 1);
             }

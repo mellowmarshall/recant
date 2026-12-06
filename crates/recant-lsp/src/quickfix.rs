@@ -14,6 +14,7 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Po
     if let Some(only) = context
         .and_then(|context| context.get("only"))
         .and_then(Json::array)
+        && !only.is_empty()
         && !only
             .iter()
             .any(|kind| matches!(kind.str(), Some("" | "quickfix")))

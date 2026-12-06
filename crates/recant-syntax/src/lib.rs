@@ -43,6 +43,7 @@ mod const_array_loops;
 mod const_array_lut;
 mod const_arrays;
 mod const_expr;
+pub mod const_values;
 mod const_word;
 pub mod contracts;
 mod contracts_read;

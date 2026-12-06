@@ -181,14 +181,13 @@ impl Graph {
         let Some(path) = &self.path else {
             return contracts::parse(source);
         };
-        contracts::parse_file_with(path, source, &|import| match self
-            .imports
-            .get(&path_key(import))
-            .copied()
-            .flatten()
-        {
+        contracts::parse_file_with(path, source, &|import| self.read(import))
+    }
+
+    pub(crate) fn read(&self, import: &Path) -> std::io::Result<String> {
+        match self.imports.get(&path_key(import)).copied().flatten() {
             Some(id) => Ok(self.files[id].text.clone()),
             None => fs::read_to_string(import),
-        })
+        }
     }
 }

@@ -51,8 +51,8 @@ pub(crate) struct Writes {
     aggs: HashMap<String, Vec<Option<Operand>>>,
     /// Each pointer into the slot: its byte offset.
     geps: HashMap<String, u32>,
-    /// Each store into the slot: byte offset, width, word.
-    stores: Vec<(u32, u32, Operand)>,
+    /// Each store into the slot: byte offset, width, alignment in bytes, word.
+    stores: Vec<(u32, u32, u32, Operand)>,
     /// Largest field byte alignment stored into the slot (8 for `store i64`).
     max_align: u32,
 }
@@ -235,14 +235,14 @@ impl Reader {
                     let why = format!("a 64-bit return slot word at byte {at} (misaligned)");
                     return Err(self.unsupported(line, why));
                 }
-                b.writes.stores.push((at, 32, wide.lo()));
-                b.writes.stores.push((at + 4, 32, wide.hi()));
+                b.writes.stores.push((at, 32, 8, wide.lo()));
+                b.writes.stores.push((at + 4, 32, 4, wide.hi()));
                 b.writes.max_align = b.writes.max_align.max(8);
                 return Ok(true);
             }
             let (w, v) = self.typed(line, v)?;
             let at = ptr(p)?;
-            b.writes.stores.push((at, w, v));
+            b.writes.stores.push((at, w, w / 8, v));
             b.writes.max_align = b.writes.max_align.max(w / 8);
             return Ok(true);
         }
@@ -303,18 +303,18 @@ impl Reader {
                     return Err(self.syntax(line, "expected `ret void`"));
                 }
                 let mut st = b.writes.stores.clone();
-                st.sort_by_key(|(at, _, _)| *at);
-                let tag_local = st.first().is_some_and(|(at, w, v)| {
+                st.sort_by_key(|(at, _, _, _)| *at);
+                let tag_local = st.first().is_some_and(|(at, w, _, v)| {
                     *at == 0 && *w == 8 && matches!(v, Operand::Local(_))
                 });
                 let mut next: u32 = 0;
-                for (at, w, _) in &st {
+                for (at, w, align, _) in &st {
                     let size = *w / 8;
                     let aligned_pad = *tagged
                         && tag_local
                         && next > 1
-                        && size > 1
-                        && *at == next.next_multiple_of(size);
+                        && *align > 1
+                        && *at == next.next_multiple_of(*align);
                     if (*at != next && !aligned_pad) || *w < 8 || at % size != 0 {
                         return Err(self.unsupported(
                             line,
@@ -334,8 +334,11 @@ impl Reader {
                         format!("a return slot of {bytes} bytes with {next} written"),
                     ));
                 }
-                let ws = st.iter().map(|(_, w, _)| *w).collect();
-                Ok((Term::Ret(st.into_iter().map(|(_, _, v)| v).collect()), ws))
+                let ws = st.iter().map(|(_, w, _, _)| *w).collect();
+                Ok((
+                    Term::Ret(st.into_iter().map(|(_, _, _, v)| v).collect()),
+                    ws,
+                ))
             }
         }
     }

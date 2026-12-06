@@ -152,6 +152,7 @@ pub mod llvm_slice;
 mod llvm_slice_ptr;
 pub mod llvm_store;
 pub mod llvm_summary;
+mod llvm_switch;
 pub mod llvm_table;
 mod llvm_table_ptr;
 mod llvm_tag_join;

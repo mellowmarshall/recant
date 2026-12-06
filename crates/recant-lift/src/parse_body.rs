@@ -52,6 +52,9 @@ pub(crate) fn prepare(
     let head = gated[0].as_str();
     let lines = gated[1..].iter().cloned();
     let mut numbered: Vec<(usize, String)> = (start + 2..).zip(lines).collect();
+    if let Some(sw) = crate::switch_lower::rewrite(head, &numbered).map_err(refuse)? {
+        numbered = sw;
+    }
     // fixed arrays walked on their constants (`crate::fixed`, #1031)
     let mut joined = false;
     if let Some(walked) = crate::fixed::rewrite(ir, head, &numbered, target).map_err(refuse)? {

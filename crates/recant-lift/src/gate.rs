@@ -66,7 +66,7 @@ const NAMED: [&str; 7] = [
 pub(crate) type Production = (&'static str, bool, fn(&mut Cur) -> bool);
 
 /// The productions of a function's lines, in the order they are tried.
-pub(crate) const PRODUCTIONS: [Production; 46] = [
+pub(crate) const PRODUCTIONS: [Production; 49] = [
     ("define", false, crate::gate_define::define),
     ("label", false, crate::gate_flow::label),
     ("end", false, crate::gate_flow::end),
@@ -110,6 +110,9 @@ pub(crate) const PRODUCTIONS: [Production; 46] = [
     ("call", true, crate::gate_call::call),
     ("scall", true, crate::gate_scall::scall),
     ("br", true, crate::gate_flow::br),
+    ("switch_head", true, crate::gate_flow::switch_head),
+    ("switch_case", true, crate::gate_flow::switch_case),
+    ("switch_end", true, crate::gate_flow::switch_end),
     ("ret", true, crate::gate_flow::ret),
     ("unreachable", true, crate::gate_flow::unreachable),
     ("debug", true, crate::gate_flow::debug),
@@ -309,7 +312,7 @@ pub(crate) fn printed(indent: &str, toks: &[Tok], spaced: bool) -> String {
 fn indent(indented: bool, p: &str) -> &'static str {
     match (indented, p) {
         (false, _) => "",
-        (true, "debug") => "    ",
+        (true, "debug" | "switch_case") => "    ",
         (true, _) => "  ",
     }
 }
@@ -440,6 +443,10 @@ mod tests {
                 "intrinsic",
             ),
             ("  %p = phi i32 [ 0, %start ], [ %x, %bb1 ]", "phi"),
+            ("  switch i16 %0, label %def [", "switch_head"),
+            ("    i16 2, label %bb4", "switch_case"),
+            ("    i16 -1, label %bb4", "switch_case"),
+            ("  ]", "switch_end"),
             (
                 "    #dbg_value(!DIArgList(i32 %a, i32 poison), !4, !DIExpression(DW_OP_LLVM_arg, 0), !5)",
                 "debug",
@@ -473,6 +480,9 @@ mod tests {
             ("  %x = add i32 %7x, 1", "no allowed shape"),
             ("  %x = add i32 %07, 1", "not as LLVM prints it"),
             ("  %x = add i32x %a, 1", "(`add i32`)"),
+            ("  switch i64 %0, label %def [", "(`switch i64`)"),
+            ("  i16 2, label %bb4", "not as LLVM prints it"),
+            ("    i16 32768, label %bb4", "no allowed shape"),
             // a debug record's word is no constant expression's flag
             (
                 "  sext #dbg_value(ptr %d, !1, !DIExpression(), !2)",

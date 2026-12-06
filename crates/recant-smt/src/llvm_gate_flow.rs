@@ -225,3 +225,38 @@ pub(crate) fn ret(t: &[&str], _: Target) -> bool {
 pub(crate) fn unreachable(t: &[&str], _: Target) -> bool {
     t == ["unreachable"]
 }
+
+/// `switch iK %v, label %def [` (`K` 8, 16 or 32).
+pub(crate) fn switch_head(t: &[&str], _: Target) -> bool {
+    let parse = || {
+        let rest = lit(t, "switch")?;
+        let (w, rest) = width(rest)?;
+        if !matches!(w, 8 | 16 | 32) {
+            return None;
+        }
+        let rest = one(rest, local)?;
+        let rest = lit(rest, ", label")?;
+        let rest = one(rest, local)?;
+        lit(rest, "[")
+    };
+    whole(parse())
+}
+
+/// `iK C, label %tgt` inside a multi-line `switch` (`K` 8, 16 or 32).
+pub(crate) fn switch_case(t: &[&str], _: Target) -> bool {
+    let parse = || {
+        let (w, rest) = width(t)?;
+        if !matches!(w, 8 | 16 | 32) {
+            return None;
+        }
+        let rest = one(rest, |s| int_of(s, w))?;
+        let rest = lit(rest, ", label")?;
+        one(rest, local)
+    };
+    whole(parse())
+}
+
+/// `]` closing a multi-line `switch`.
+pub(crate) fn switch_end(t: &[&str], _: Target) -> bool {
+    t == ["]"]
+}

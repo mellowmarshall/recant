@@ -94,6 +94,7 @@ pub mod slice;
 pub(crate) mod slice_ptr;
 pub mod store;
 pub mod straight;
+mod switch_lower;
 pub mod table;
 mod table_bound;
 mod table_ptr;

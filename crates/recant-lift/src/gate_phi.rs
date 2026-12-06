@@ -11,7 +11,7 @@
 
 use crate::gate::Gated;
 use crate::lex::Tok;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// Why a `phi` whose entries do not match its block's incoming edges is refused.
 pub(crate) const PHI_EDGES: &str = "a block's phi entries are not its edges";
@@ -28,6 +28,26 @@ pub(crate) const NO_TERM: &str = "a block ends without a terminator";
 pub(crate) const NO_BLOCKS: &str = "a function has no blocks";
 /// Why a `#dbg_*` record with no following instruction in its block is refused.
 pub(crate) const DANGLING_DBG: &str = "a debug record has no instruction after it";
+/// Why a `switch_case` or `switch_end` outside a `switch` is refused.
+pub(crate) const SWITCH_OUTSIDE: &str = "a switch case or close outside a switch";
+/// Why an unclosed or malformed multi-line `switch` is refused.
+pub(crate) const SWITCH_BAD: &str = "an unclosed or malformed switch";
+/// Why a `switch` case whose width differs from its `switch` is refused.
+pub(crate) const SWITCH_TYPE: &str = "a switch case of another type than its switch";
+/// Why a `switch` with two cases for one constant is refused.
+pub(crate) const SWITCH_DUP: &str = "a switch with a duplicate case value";
+
+fn switch_width(tok: Option<&Tok>) -> Option<u32> {
+    match tok {
+        Some(Tok::Word(w)) => match w.as_str() {
+            "i8" => Some(8),
+            "i16" => Some(16),
+            "i32" => Some(32),
+            _ => None,
+        },
+        _ => None,
+    }
+}
 
 /// The `(value, predecessor)` entries of a gated `phi` line.
 fn incoming(t: &[Tok]) -> Vec<(Tok, &str)> {
@@ -69,11 +89,53 @@ pub(crate) fn check(first: usize, gated: &[Gated]) -> Result<(), (usize, String)
     let mut pending_dbg: Option<usize> = None;
     let mut entry_br: Option<usize> = None;
     let mut edges: HashMap<String, Vec<String>> = HashMap::new();
+    let mut in_switch: Option<(String, u32, BTreeSet<i128>)> = None;
     type PhiRow<'a> = (usize, String, String, Vec<(Tok, &'a str)>);
     let mut phis: Vec<PhiRow<'_>> = Vec::new();
 
     for (k, (p, t)) in gated.iter().enumerate() {
         let line = first + k;
+        if let Some((ref from, sw_w, ref mut seen)) = in_switch {
+            match *p {
+                "switch_case" => {
+                    let Some(w) = switch_width(t.first()) else {
+                        return Err((line, SWITCH_BAD.to_string()));
+                    };
+                    if w != sw_w {
+                        return Err((
+                            line,
+                            format!("{SWITCH_TYPE}: expected `i{sw_w}`, got `i{w}`"),
+                        ));
+                    }
+                    let Some(Tok::Int(raw_val)) = t.get(1) else {
+                        return Err((line, SWITCH_BAD.to_string()));
+                    };
+                    let Ok(val) = raw_val.parse::<i128>() else {
+                        return Err((line, SWITCH_BAD.to_string()));
+                    };
+                    if !seen.insert(val) {
+                        return Err((line, format!("{SWITCH_DUP}: `{raw_val}`")));
+                    }
+                    let Some(Tok::Local(tgt)) = t.get(4) else {
+                        return Err((line, SWITCH_BAD.to_string()));
+                    };
+                    if entry.as_deref() == Some(tgt.as_str()) && entry_br.is_none() {
+                        entry_br = Some(line);
+                    }
+                    edges.entry(tgt.clone()).or_default().push(from.clone());
+                    continue;
+                }
+                "switch_end" => {
+                    in_switch = None;
+                    cur = None;
+                    continue;
+                }
+                _ => return Err((line, SWITCH_BAD.to_string())),
+            }
+        }
+        if matches!(*p, "switch_case" | "switch_end") {
+            return Err((line, SWITCH_OUTSIDE.to_string()));
+        }
         match *p {
             "blank" | "define" => continue,
             "end" => {
@@ -132,6 +194,20 @@ pub(crate) fn check(first: usize, gated: &[Gated]) -> Result<(), (usize, String)
                     }
                 }
             }
+            "switch_head" => {
+                let from = cur.clone().unwrap_or_default();
+                let Some(w) = switch_width(t.get(1)) else {
+                    return Err((line, SWITCH_BAD.to_string()));
+                };
+                let Some(Tok::Local(def)) = t.get(5) else {
+                    return Err((line, SWITCH_BAD.to_string()));
+                };
+                if entry.as_deref() == Some(def.as_str()) && entry_br.is_none() {
+                    entry_br = Some(line);
+                }
+                edges.entry(def.clone()).or_default().push(from.clone());
+                in_switch = Some((from, w, BTreeSet::new()));
+            }
             "ret" | "unreachable" => {
                 cur = None;
             }
@@ -150,6 +226,9 @@ pub(crate) fn check(first: usize, gated: &[Gated]) -> Result<(), (usize, String)
         }
     }
 
+    if in_switch.is_some() {
+        return Err((first, SWITCH_BAD.to_string()));
+    }
     for (line, block, name, entries) in phis {
         if entry.as_deref() == Some(block.as_str()) {
             return Err((

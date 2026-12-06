@@ -24,7 +24,7 @@ pub fn usage() -> String {
   recant editions [--json]
   recant doctor [--json]
   recant mir FILE.rc [--opt]
-  recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go [--out FILE] [--name PREFIX]
+  recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
   recant run FILE.rc [--store W,W,...] [--input W,W,...] [--backward] [--engine mir|emu]
                      [--fuel N] [--budget N] [--steps N] [--opt]
@@ -68,7 +68,7 @@ pub fn usage() -> String {
 {HARNESS_USAGE}  laws       the built-in laws L1 to L12, their status, passes and codes (--json: spec/lang/laws.json)
   editions   the supported language editions and the default edition
   mir        print the program's R-MIR
-  bindgen    generate C99, C++20, Go, safe Rust or Python 3.10+ host bindings
+  bindgen    generate C99, C++20, Go, Rust, Python, TypeScript or JavaScript host bindings
              in source order. State also holds recant_slots and recant_flags (0 live,
              1 parked, 2 NullZero). Stops leave state unchanged. Calls and loops run
              without interpreter fuel limits. File-relative, std/, and recant.toml

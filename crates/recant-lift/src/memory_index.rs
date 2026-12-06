@@ -57,7 +57,14 @@ impl<'a> Reading<'a> {
     /// (#511) the word itself, bounded by its form (`and`, `lshr`, a
     /// `zext` below `2^K`, or a `phi` by `crate::index_phi`, #539) or by
     /// nothing.
-    fn index(&self, ix: &str, r: &Reader, past_entry: bool) -> Option<(Operand, u32, u32)> {
+    fn index(
+        &self,
+        gep_name: &str,
+        ix: &str,
+        r: &Reader,
+        past_entry: bool,
+        is_table: bool,
+    ) -> Option<(Operand, u32, u32)> {
         let max = || {
             let phi = || crate::index_phi::bound(self.body, ix);
             let guard = || {
@@ -65,12 +72,19 @@ impl<'a> Reading<'a> {
                     .then(|| panic_guard_bound(self.body, ix, &r.noreturn, r.target))
                     .flatten()
             };
-            self.maxes
+            let base = self
+                .maxes
                 .get(ix)
                 .copied()
                 .or_else(phi)
                 .or_else(guard)
-                .unwrap_or(u32::MAX)
+                .unwrap_or(u32::MAX);
+            let refined = (past_entry && is_table)
+                .then(|| {
+                    crate::table_bound::bound_at(self.body, gep_name, ix, &r.noreturn, r.target)
+                })
+                .flatten();
+            refined.map_or(base, |b| base.min(b))
         };
         match (self.indexes.get(ix), r.target.index_bits()) {
             (None, 32) => Some((Operand::Local(ix.into()), 32, max())),
@@ -135,7 +149,8 @@ impl<'a> Reading<'a> {
             .map(|k| k.trim_matches('"'))
             && let Some(stride @ (1 | 2 | 4)) = stride
         {
-            if let Some((x, from, max)) = self.index(ix, r, past_entry) {
+            let is_table = self.arrays[a].3.is_some();
+            if let Some((x, from, max)) = self.index(&name, ix, r, past_entry, is_table) {
                 self.dynamic.insert(
                     name,
                     Indexed {

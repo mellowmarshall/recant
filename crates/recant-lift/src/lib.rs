@@ -95,6 +95,8 @@ pub(crate) mod slice_ptr;
 pub mod store;
 pub mod straight;
 pub mod table;
+mod table_bound;
+mod table_ptr;
 mod tag_join;
 pub mod target;
 pub mod trip_fold;

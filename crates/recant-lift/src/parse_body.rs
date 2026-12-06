@@ -61,6 +61,9 @@ pub(crate) fn prepare(
         numbered = j;
         joined = true;
     }
+    if let Some(tp) = crate::table_ptr::rewrite(ir, head, &numbered, target).map_err(refuse)? {
+        numbered = tp;
+    }
     if r.wide128 {
         numbered = crate::wide128::lanes(&numbered, target).map_err(refuse)?;
     }

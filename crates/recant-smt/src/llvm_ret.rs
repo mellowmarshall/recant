@@ -137,7 +137,18 @@ impl Writes {
     ) -> Result<bool, String> {
         match (shape, name, op) {
             (Shape::Fields(ws), Some(n), "insertvalue") => {
-                let close = tail.find('}').ok_or("insertvalue type")?;
+                let open = tail.find('{').ok_or("insertvalue type")?;
+                let close = tail
+                    .find('}')
+                    .filter(|&c| c > open)
+                    .ok_or("insertvalue type")?;
+                let agg_ws = split_top(&tail[open + 1..close])
+                    .into_iter()
+                    .map(|t| width(t.trim()))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if agg_ws != *ws {
+                    return Err("insertvalue aggregate type is not the signature's".to_string());
+                }
                 let ps = split_top(&tail[close + 1..]);
                 let [base, v, k] = ps.as_slice() else {
                     return Err("insertvalue form".to_string());
@@ -154,10 +165,11 @@ impl Writes {
                 };
                 let k: usize = k.trim().parse().map_err(|_| "field index")?;
                 let (ty, v) = v.trim().split_once(' ').ok_or("insertvalue operand")?;
-                // the gate's `insertvalue` is field 0 or 1 of `{ i32, i32 }`
-                // and an `i32` (#516 removed the width rule it replaces); an
-                // index past the fields is refused, not indexed
-                let value = arg(v, width(ty)?)?;
+                let vw = width(ty)?;
+                if ws.get(k) != Some(&vw) {
+                    return Err("insertvalue field width is not the signature's".to_string());
+                }
+                let value = arg(v, vw)?;
                 if fields.get_mut(k).is_none_or(|f| f.replace(value).is_some()) {
                     return Err(format!("field {k} is set twice"));
                 }
@@ -207,6 +219,20 @@ impl Writes {
                 Ok((Term::Ret(vec![arg(v, *w)?]), vec![*w]))
             }
             Shape::Fields(ws) => {
+                let open = tail
+                    .find('{')
+                    .ok_or("the return's width is not the signature's")?;
+                let close = tail
+                    .find('}')
+                    .filter(|&c| c > open)
+                    .ok_or("the return's width is not the signature's")?;
+                let ret_ws = split_top(&tail[open + 1..close])
+                    .into_iter()
+                    .map(|t| width(t.trim()))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if ret_ws != *ws {
+                    return Err("the return's width is not the signature's".to_string());
+                }
                 let n = tail.split_whitespace().last().unwrap_or_default();
                 let n = n.strip_prefix('%').unwrap_or(n).trim_matches('"');
                 let fields = self

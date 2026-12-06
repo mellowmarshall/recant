@@ -223,12 +223,20 @@ pub(crate) fn br(c: &mut Cur) -> bool {
 }
 
 /// `ret void`, `ret iK %v` (`K` 1 (#1229: a `zeroext i1` result), 8, 16
-/// or 32), or `ret { i32, i32 } %v`.
+/// or 32), or `ret { i16, i16 } %v` / `ret { i32, i32 } %v`.
 pub(crate) fn ret(c: &mut Cur) -> bool {
     c.w("ret")
         && (c.w("void")
             || c.attempt(|c| matches!(c.ty_int(), Some(1 | 8 | 16 | 32)) && c.local())
-            || c.p('{') && c.w("i32") && c.p(',') && c.w("i32") && c.p('}') && c.local())
+            || c.attempt(|c| {
+                if !c.p('{') {
+                    return false;
+                }
+                let Some(w @ (16 | 32)) = c.ty_int() else {
+                    return false;
+                };
+                c.p(',') && c.ty_int() == Some(w) && c.p('}') && c.local()
+            }))
 }
 
 /// `unreachable`.

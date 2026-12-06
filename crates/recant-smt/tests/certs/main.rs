@@ -60,6 +60,7 @@ mod crc32_rv32;
 mod egraph;
 mod egraph_certs;
 mod encoder;
+mod fft_twiddle;
 mod flows;
 mod folds;
 mod gaps;

@@ -148,9 +148,22 @@ impl Reader {
             let Shape::Fields(ws) = &self.ret else {
                 return Err(self.unsupported(line, "`insertvalue` of no returned aggregate".into()));
             };
+            let open = rest
+                .find('{')
+                .ok_or_else(|| self.syntax(line, "expected `{`"))?;
             let close = rest
                 .find('}')
+                .filter(|&c| c > open)
                 .ok_or_else(|| self.syntax(line, "expected `{`"))?;
+            let agg_ws = parts(&rest[open + 1..close])
+                .into_iter()
+                .map(|t| self.ty(line, Some(t)))
+                .collect::<Result<Vec<_>, _>>()?;
+            if agg_ws != *ws {
+                return Err(
+                    self.syntax(line, "`insertvalue` aggregate type is not the signature's")
+                );
+            }
             let ps = parts(&rest[close + 1..]);
             let [base, v, k] = ps.as_slice() else {
                 return Err(self.syntax(line, "malformed `insertvalue`"));
@@ -165,10 +178,10 @@ impl Reader {
                     .ok_or_else(|| self.unsupported(line, format!("aggregate `{b0}`")))?,
             };
             let k: usize = k.parse().map_err(|_| self.syntax(line, "field index"))?;
-            let (_, v) = self.typed(line, v)?;
-            // the gate's `insertvalue` takes field 0 or 1 of `{ i32, i32 }`
-            // with an `i32` (#516 removed the width rule it replaces);
-            // `get_mut` keeps an index the gate did not bound from panicking
+            let (vw, v) = self.typed(line, v)?;
+            if ws.get(k) != Some(&vw) {
+                return Err(self.syntax(line, "`insertvalue` field width is not the signature's"));
+            }
             if fields.get_mut(k).is_none_or(|f| f.replace(v).is_some()) {
                 return Err(self.unsupported(line, format!("field {k} set twice")));
             }
@@ -247,6 +260,20 @@ impl Reader {
                 Ok((Term::Ret(vec![v]), vec![*w]))
             }
             Shape::Fields(ws) => {
+                let open = rest
+                    .find('{')
+                    .ok_or_else(|| self.syntax(line, "the return's type is not the signature's"))?;
+                let close = rest
+                    .find('}')
+                    .filter(|&c| c > open)
+                    .ok_or_else(|| self.syntax(line, "the return's type is not the signature's"))?;
+                let ret_ws = parts(&rest[open + 1..close])
+                    .into_iter()
+                    .map(|t| self.ty(line, Some(t)))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if ret_ws != *ws {
+                    return Err(self.syntax(line, "the return's width is not the signature's"));
+                }
                 let name = last_two(rest).1.unwrap_or_default();
                 let fields = b
                     .writes

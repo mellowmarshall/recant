@@ -1,0 +1,25 @@
+edition "2027"
+
+struct Point { x: u32, y: u32 }
+struct Packet { point: Point, pair: (u32, u32) }
+const fn divmod(n: u32, d: u32) -> (u32, u32) {
+  (n / d, n % d)
+}
+const fn unpack() -> u32 {
+  let (mut q, r): (u32, u32) = divmod(17, 5)
+  q += 1
+  let _ = r
+  let original = Packet { point: Point { x: 7, y: 9 }, pair: (2, 3) }
+  let Packet { point: mut copied, .. } = original
+  copied.x += 1
+  let Packet { point: Point { x, .. }, pair: (a, _) } = original
+  assert original.point.x == 7
+  assert copied.x == 8
+  q + r + copied.x + x + a
+}
+const RESULT = unpack()
+out: u32
+fn main() {
+  out += RESULT
+}
+// run: [0] -> [23]

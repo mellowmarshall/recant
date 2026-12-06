@@ -43,6 +43,8 @@ mod syntax_nodes;
 mod match_quickfix;
 
 mod const_fn_symbols;
+mod const_pattern_fields;
+mod const_pattern_symbols;
 
 mod const_record_symbols;
 

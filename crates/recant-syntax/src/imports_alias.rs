@@ -100,7 +100,7 @@ fn bind(node: &Cst, tokens: &[Token], bound: &mut HashSet<String>) {
             | StructDeclaration
             | EnumDeclaration
             | ConstFunctionParameter
-            | ConstLet
+            | ConstNamePattern
             | ConstFor
             | ConstComprehension
             | ConstParameter
@@ -229,9 +229,9 @@ fn visit(
             ) && id_index == 0
                 && name.text != "main";
             let reference = match parent {
-                ConstRecordLiteral | StructDeclaration | EnumDeclaration | ModernNamedType
-                | ImplBlock | AssociatedTarget | ConstCall | CallStatement | UncallStatement
-                | VariantTag => id_index == 0,
+                ConstStructPattern | ConstRecordLiteral | StructDeclaration | EnumDeclaration
+                | ModernNamedType | ImplBlock | AssociatedTarget | ConstCall | CallStatement
+                | UncallStatement | VariantTag => id_index == 0,
                 ConstWord | ConstAtom | ScalarPatternAtom => !scope.contains(&name.text),
                 Place | ByteLength => id_index == 0 && !scope.contains(&name.text),
                 _ => false,

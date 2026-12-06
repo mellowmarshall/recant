@@ -617,6 +617,17 @@ Functions accept zero to eight scalar, struct, tuple, or fixed-size array parame
 including type aliases and imported types, and return any of these types.
 Parameters are immutable. Local bindings support `let`,
 `let mut`, optional type annotations, and assignments `=`, `+=`, `-=`, and `^=`.
+Bindings also accept `_`, tuple patterns with at least two elements, and struct
+patterns: `let (mut q, r) = divmod(17, 5)` and
+`let Point { x, y: mut py, .. } = point`. Patterns can nest. Struct names can
+be qualified imports or type aliases. Use `..` to discard remaining fields;
+without it, list every field once. A trailing comma is permitted. An optional
+`: Type` checks the whole right-hand value before destructuring. Each binding
+has its own `mut`; `let mut _` is invalid. Duplicate names, duplicate or unknown
+fields, wrong shapes, missing fields, and local shadowing are errors in all
+branches, including unused functions. The right-hand expression is evaluated
+once. Composite bindings are independent value copies. See
+[const_fn_destructure_showcase.rc](ed2027/const_fn_destructure_showcase.rc).
 Use `if`/`else if`/`else`, bounded `for i in lo..hi` or `lo..=hi`, and `return`.
 A final expression returns its value. Empty loop ranges run zero times.
 Use `while condition { ... }` for condition-controlled iteration. Conditions use

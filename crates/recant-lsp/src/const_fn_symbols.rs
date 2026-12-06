@@ -40,10 +40,10 @@ impl Index<'_> {
 
     pub(crate) fn const_scopes(&mut self, node: &Cst, scope: Span) {
         if node.rule == Rule::ConstLet {
-            self.const_binding(
-                node,
-                Span::new(self.tokens[node.end - 1].span.end, scope.end),
-            );
+            let scope = Span::new(self.tokens[node.end - 1].span.end, scope.end);
+            if !self.const_pattern_bindings(node, scope) {
+                self.const_binding(node, scope);
+            }
         }
         if node.rule == Rule::ConstComprehension {
             let span = Span::new(
@@ -77,9 +77,12 @@ impl Index<'_> {
     }
 
     fn const_binding(&mut self, node: &Cst, scope: Span) {
-        let Some(name) = child(node, Rule::Identifier) else {
+        let Some(name) = crate::const_pattern_symbols::name(node) else {
             return;
         };
+        if self.tokens[name.start].text == "_" {
+            return;
+        }
         let Some(mut symbol) = self.symbol(node, Class::Variable, name) else {
             return;
         };

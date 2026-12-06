@@ -22,7 +22,7 @@ pub(crate) struct Function {
 #[derive(Clone, Debug)]
 pub(crate) enum Statement {
     Assert(crate::const_assert::Assertion),
-    Let(Name, bool, Option<Alias>, ConstExpr),
+    Let(crate::const_fn_pattern::Pattern, Option<Alias>, ConstExpr),
     Assign(Name, Vec<Access>, Rule, ConstExpr),
     Match(ConstExpr, Vec<crate::const_fn_match::Arm>, Span),
     If(ConstExpr, Vec<Self>, Vec<Self>, Span),
@@ -139,7 +139,7 @@ fn bind(names: &mut HashSet<String>, name: &Name) -> Result<(), Diagnostic> {
 fn check_block(body: &[Statement], mut names: HashSet<String>) -> Result<(), Diagnostic> {
     for statement in body {
         match statement {
-            Statement::Let(name, ..) => bind(&mut names, name)?,
+            Statement::Let(pattern, ..) => pattern.names(&mut |name| bind(&mut names, name))?,
             Statement::Match(_, arms, _) => {
                 for arm in arms {
                     check_block(&arm.body, names.clone())?;

@@ -168,13 +168,21 @@ impl Analysis {
         {
             return None;
         }
+        if let Some((field, _, _)) = self.const_pattern_field(file, index, false) {
+            return Some(field);
+        }
         if let Some(field) = self.const_literal_field(file, index) {
             return Some(field);
         }
-        if let Some(symbol) = self.indexes[file]
-            .iter()
-            .find(|symbol| symbol.selection == token.span && symbol.class != Class::Impl)
-        {
+        if let Some(symbol) = self.indexes[file].iter().find(|symbol| {
+            symbol.selection == token.span
+                && symbol.class != Class::Impl
+                && !(symbol.class == Class::Field
+                    && symbol
+                        .owner
+                        .as_deref()
+                        .is_some_and(|o| o.starts_with("$tuple")))
+        }) {
             return Some(Resolved {
                 file,
                 symbol,
@@ -324,9 +332,15 @@ impl Analysis {
         &'a self,
         hit: &Resolved<'a>,
     ) -> Option<impl Iterator<Item = Resolved<'a>> + use<'a>> {
-        let ty = hit.symbol.struct_type.as_deref()?;
-        let (definition, secret) =
-            self.resolve_record(hit.file, hit.symbol.selection.start, ty, hit.secret)?;
+        let (definition, secret) = if let Some(ty) = hit.symbol.struct_type.as_deref() {
+            self.resolve_record(hit.file, hit.symbol.selection.start, ty, hit.secret)?
+        } else if let Some(crate::const_pattern_symbols::ValueType::Record(owner)) =
+            self.const_pattern_type(hit.file, hit.symbol, 64)
+        {
+            (owner, hit.secret)
+        } else {
+            return None;
+        };
         let owner = definition.symbol;
         let class = owner.class;
         let file = definition.file;
@@ -362,7 +376,15 @@ impl Analysis {
         if let Some(scalar) = symbol.scalar.as_deref() {
             return Some(scalar);
         }
+        if let Some(crate::const_pattern_symbols::ValueType::Scalar(ty)) =
+            self.const_pattern_type(file, symbol, depth)
+        {
+            return Some(ty);
+        }
         let expr = symbol.initializer.as_ref()?;
+        if expr.rule == Rule::ConstLet {
+            return None;
+        }
         self.expression_type(file, expr, depth)
             .map(|ty| ty.unwrap_or("word"))
     }

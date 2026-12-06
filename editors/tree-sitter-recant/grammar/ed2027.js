@@ -7,6 +7,7 @@ module.exports = {
   modern_edition: $ => seq('edition', field('version', alias('"2027"', $.string_literal))),
 
   _modern_declaration: $ => choice(
+    $.const_assert,
     $.const_function,
     $.type_alias,
     alias($.modern_const_declaration, $.const_declaration),
@@ -19,6 +20,7 @@ module.exports = {
     alias($.modern_enum_definition, $.enum_definition),
   ),
 
+  const_assert: $ => seq('const', 'assert', field('condition', $._expression), optional(seq(',', field('message', $.string_literal)))),
   modern_const_declaration: $ => seq('const', field('name', $.identifier), optional(seq(':', $.modern_type)), '=', field('value', $._const_value)),
   _const_value: $ => $._expression,
   const_record_literal: $ => seq(field('type', $._qualified_identifier), '{', optionalList($.const_record_field), '}'),

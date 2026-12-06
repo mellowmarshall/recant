@@ -10,9 +10,16 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let check = args.iter().any(|a| a == "--check");
     let files: Vec<&String> = args.iter().filter(|a| *a != "--check").collect();
-    let [grammar, out] = files[..] else {
-        eprintln!("usage: recant-grammar GRAMMAR.ebnf OUT.rs [--check]");
-        return ExitCode::from(2);
+    let (grammar, out) = match files.as_slice() {
+        [] => (
+            "spec/lang/grammar.ebnf",
+            "crates/recant-syntax/src/grammar.rs",
+        ),
+        [grammar, out] => (grammar.as_str(), out.as_str()),
+        _ => {
+            eprintln!("usage: recant-grammar [GRAMMAR.ebnf OUT.rs] [--check]");
+            return ExitCode::from(2);
+        }
     };
     let src = match std::fs::read_to_string(grammar) {
         Ok(s) => s,

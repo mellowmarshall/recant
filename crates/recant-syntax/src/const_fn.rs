@@ -21,6 +21,7 @@ pub(crate) struct Function {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Statement {
+    Assert(crate::const_assert::Assertion),
     Let(Name, bool, Option<Alias>, ConstExpr),
     Assign(Name, Vec<Access>, Rule, ConstExpr),
     Match(ConstExpr, Vec<crate::const_fn_match::Arm>, Span),

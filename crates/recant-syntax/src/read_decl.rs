@@ -245,6 +245,7 @@ impl Reader<'_> {
         };
         let secret = self.check_secret(child, "declaration")?;
         match child.rule {
+            Rule::ConstAssert => self.const_assertion(child).map(TopDecl::ConstAssert),
             Rule::ConstFunction => self.const_function(child).map(TopDecl::ConstFunction),
             Rule::EnumDefinition => self.enum_definition(child),
             Rule::ConstDeclaration => Ok(TopDecl::Const {

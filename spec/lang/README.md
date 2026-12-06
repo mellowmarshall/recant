@@ -594,6 +594,20 @@ Native C99 and Rust bindings use deterministic generated records with fields `f0
 
 ## Compile-time functions and tables (edition 2027)
 
+Use `const assert condition` or `const assert condition, "message"` at the top
+level of edition `"2027"`. Assertions run after all module declarations resolve,
+so they can refer to later constants and functions, imported declarations, and
+`len(...)`. Imported modules also check their assertions. A false or zero
+condition reports `InvalidConst` with `const assert failed` and the optional
+message. Assertions do not create store fields or runtime instructions.
+
+Inside a `const fn`, use `assert condition` or `assert condition, "message"`.
+Conditions must be `bool`, `word`, or an untyped integer; typed integer scalars
+and composite values are invalid. The compiler checks types in unused functions
+and untaken branches. Only executed assertions can fail, with `const fn assert
+failed` and the optional message. An assertion uses one evaluation step and does
+not return a value. See [const_assert_showcase.rc](ed2027/const_assert_showcase.rc).
+
 Declare a pure compile-time function with `const fn name(arg: u32) -> u32 { ... }`.
 Functions accept zero to eight scalar, struct, tuple, or fixed-size array parameters,
 including type aliases and imported types, and return any of these types.

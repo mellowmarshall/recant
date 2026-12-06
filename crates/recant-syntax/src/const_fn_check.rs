@@ -48,6 +48,10 @@ fn block(
     let mut returns = false;
     for statement in body {
         match statement {
+            Statement::Assert(assertion) => {
+                let ty = expr(&assertion.condition, layout, locals, 0)?;
+                check_condition(&ty, assertion.span)?;
+            }
             Statement::Let(name, mutable, annotation, value) => {
                 let value_ty = expr(value, layout, locals, 0)?;
                 let bound = if let Some(alias) = annotation {

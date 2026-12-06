@@ -306,6 +306,7 @@ impl<'a> Evaluator<'a> {
 
     fn statement(&mut self, stmt: &Statement) -> Result<Control, Diagnostic> {
         self.step(match stmt {
+            Statement::Assert(assertion) => assertion.span,
             Statement::Return(_, span)
             | Statement::While(_, _, span)
             | Statement::Break(span)
@@ -313,6 +314,7 @@ impl<'a> Evaluator<'a> {
             _ => Span::default(),
         })?;
         match stmt {
+            Statement::Assert(assertion) => assertion.evaluate(self, "const fn assert failed")?,
             Statement::Break(_) => return Ok(Control::Break),
             Statement::Continue(_) => return Ok(Control::Continue),
             Statement::While(cond, body, span) => loop {

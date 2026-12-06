@@ -75,6 +75,24 @@ impl Energy {
         ))
     }
 
+    pub(crate) fn lens(&self, name: &str) -> Option<String> {
+        let mut bounds = self
+            .procedures()
+            .filter(|&id| {
+                let lowered = &cost::proc(&self.module, id).name;
+                self.origins.get(lowered).unwrap_or(lowered) == name
+            })
+            .map(|id| self.costs.of(id));
+        let mut events = *bounds.next()?.as_ref().ok()?;
+        for bound in bounds {
+            events = events.max(*bound.as_ref().ok()?);
+        }
+        Some(format!(
+            "{} erased bits · {} data",
+            events.0[1], events.0[0]
+        ))
+    }
+
     pub(crate) fn statement(&self, procedure: Span, offset: usize) -> Option<String> {
         let mut spans = std::collections::BTreeMap::<Span, Vec<String>>::new();
         let mut statements = self.statements.borrow_mut();

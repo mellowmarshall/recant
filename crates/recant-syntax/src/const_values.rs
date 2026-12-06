@@ -1,0 +1,141 @@
+#![doc = "Compact evaluated constants for source tools."]
+use crate::const_expr::ConstValue;
+use crate::grammar::Rule;
+use crate::parse::{FileContext, ReadImport};
+use crate::read::Reader;
+use crate::structs::{self, StructLayout};
+use crate::types::ScalarType;
+use recant_ast::diag::Diagnostic;
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+
+#[doc = "Evaluate declarations with the compiler resolver and return compact display values."]
+#[doc = "The caller must run on the parser stack and check the complete program separately."]
+pub fn read(
+    path: Option<&Path>,
+    src: &str,
+    read: &ReadImport<'_>,
+) -> Result<BTreeMap<String, String>, Vec<Diagnostic>> {
+    let parsed = crate::parse::parse_tokens(src, true)?;
+    let (mut tokens, mut tree) = (parsed.tokens, parsed.tree);
+    let imports = Reader::new(&tokens)
+        .import_decls(&tree)
+        .map_err(|d| vec![d])?;
+    let mut errors = Vec::new();
+    let mut modules = if let Some(path) = path {
+        let file = FileContext::new(path, read).map_err(|d| vec![d])?;
+        let (modules, found) = crate::imports_load::load_graph(&file, &imports);
+        errors.extend(found);
+        modules
+    } else {
+        Vec::new()
+    };
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
+    let mut initial = if imports.is_empty() {
+        crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
+        StructLayout::default()
+    } else {
+        crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
+        crate::imports_load::resolve_module_decls(&mut modules, &mut errors)
+    };
+    initial.aliases =
+        crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial).map_err(|d| vec![d])?;
+    let reader = Reader::new(&tokens);
+    let decls = crate::read_decl::header_kids(&tree, Rule::Declaration)
+        .into_iter()
+        .map(|d| reader.top_decl(d))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|d| vec![d])?;
+    let (_, _, layout) = structs::build_decls(&decls, &HashSet::new(), initial, &mut errors);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok(layout
+        .consts
+        .iter()
+        .map(|(name, value)| (name.clone(), display(value, 0)))
+        .collect())
+}
+
+fn scalar(ty: ScalarType, value: u64) -> String {
+    if ty == ScalarType::Bool {
+        (value != 0).to_string()
+    } else if ty.is_signed() {
+        if ty.is_wide() {
+            (value as i64).to_string()
+        } else {
+            (value as i32).to_string()
+        }
+    } else {
+        value.to_string()
+    }
+}
+
+fn sequence(len: usize, mut item: impl FnMut(usize) -> String) -> String {
+    let mut items: Vec<_> = (0..len.min(6)).map(&mut item).collect();
+    if len > 6 {
+        items.push(format!("... ({len})"));
+    }
+    items.join(", ")
+}
+
+fn array(ty: ScalarType, values: &[u64], dims: &[u32], depth: usize) -> String {
+    if depth >= 8 {
+        return "...".into();
+    }
+    let len = dims.first().copied().unwrap_or(0) as usize;
+    let stride = values.len().checked_div(len).unwrap_or(0);
+    let items = sequence(len, |i| {
+        if dims.len() == 1 {
+            scalar(ty, values[i])
+        } else {
+            array(
+                ty,
+                &values[i * stride..(i + 1) * stride],
+                &dims[1..],
+                depth + 1,
+            )
+        }
+    });
+    format!("[{items}]")
+}
+
+fn display(value: &ConstValue, depth: usize) -> String {
+    if depth >= 8 {
+        return "...".into();
+    }
+    match value {
+        ConstValue::Word(v) => v.to_string(),
+        ConstValue::Wide(v) => v.to_string(),
+        ConstValue::Integer(v) => v.to_string(),
+        ConstValue::Scalar(ty, v) => scalar(*ty, *v),
+        ConstValue::Array(ty, values, dims) => array(*ty, values, dims, depth),
+        ConstValue::Bytes(values) => {
+            format!("[{}]", sequence(values.len(), |i| values[i].to_string()))
+        }
+        ConstValue::RecordArray(values) => format!(
+            "[{}]",
+            sequence(values.len(), |i| display(&values[i], depth + 1))
+        ),
+        ConstValue::Record(name, fields) => {
+            let tuple = name.is_empty() || name.starts_with('(');
+            let values = sequence(fields.len(), |i| {
+                let (field, value) = &fields[i];
+                let value = display(value, depth + 1);
+                if tuple {
+                    value
+                } else {
+                    format!("{field}: {value}")
+                }
+            });
+            if tuple {
+                format!("({values}{})", if fields.len() == 1 { "," } else { "" })
+            } else {
+                format!("{name} {{ {values} }}")
+            }
+        }
+    }
+}

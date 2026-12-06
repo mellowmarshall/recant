@@ -15,6 +15,7 @@ pub(crate) struct Analysis {
     pub(crate) lines: Vec<Lines>,
     pub(crate) diagnostics: Vec<Report>,
     pub(crate) energy: Option<Energy>,
+    pub(crate) const_values: Vec<std::collections::BTreeMap<String, String>>,
 }
 
 pub(crate) struct Report {
@@ -92,7 +93,13 @@ impl Analysis {
                 }
             },
         };
+        let const_values = if diagnostics.is_empty() {
+            crate::const_values::collect(&graph)
+        } else {
+            Vec::new()
+        };
         Self {
+            const_values,
             graph,
             indexes,
             lines,

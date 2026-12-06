@@ -47,6 +47,9 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
     let mut notes = Vec::new();
     if let Some(hit) = doc.resolve(0, index) {
         notes.push(describe(doc, &hit));
+        if let Some(value) = crate::const_values::value(doc, &hit) {
+            notes.push(format!("Value: `{value}`"));
+        }
         if hit.symbol.class == Class::Procedure {
             let energy_name = match &hit.symbol.owner {
                 Some(owner) => format!("{owner}::{}", hit.symbol.name),

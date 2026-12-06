@@ -129,7 +129,7 @@ pub mod bank_slow_block_uic;
 pub mod bank_slow_cost;
 pub mod bank_slow_gdc;
 pub mod bank_slow_gdc_bench;
-#[doc = "Coupled multi-rail DC sign controller."]
+#[doc = "Coupled multi-rail DC controller (Fix C4)."]
 pub mod bank_slow_gdc_c4;
 #[doc = "Live multi-rail Fix C4 loop."]
 pub mod bank_slow_gdc_c4_run;

@@ -55,6 +55,7 @@ impl MultiBench {
             || !ctl.hold_diff.is_finite()
             || !(0.0..=1.0).contains(&ctl.hold_diff)
             || ctl.conductance.iter().flatten().any(|v| !v.is_finite())
+            || offsets.iter().chain(&drift).any(|v| !v.is_finite())
         {
             return Err("nonfinite or nonpositive Fix C4 configuration".into());
         }

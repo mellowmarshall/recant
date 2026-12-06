@@ -21,6 +21,14 @@ impl Reader<'_> {
     pub(crate) fn byte_expr(&self, n: &Cst) -> Result<ConstExpr, Diagnostic> {
         let span = self.span(n);
         if n.rule == Rule::ByteLength
+            && let Some(call) = kids(n, Rule::ConstCall).first()
+        {
+            return Ok(ConstExpr::ByteLength(
+                Box::new(self.const_call(call)?),
+                span,
+            ));
+        }
+        if n.rule == Rule::ByteLength
             && let Some(value) = self.array_length(n)?
         {
             return Ok(value);

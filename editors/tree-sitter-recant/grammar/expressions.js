@@ -124,6 +124,7 @@ module.exports = {
 
   _primary: $ => choice(
     $.const_call,
+    $.const_array_literal,
     $.const_record_literal,
     $.const_tuple_literal,
     $.scalar_limit,
@@ -156,7 +157,7 @@ module.exports = {
   byte_string_length: $ => seq(
     'len',
     '(',
-    field('string', choice($.byte_string_literal, $.array_element, $.associated_target, $.place, $.qualified_name)),
+    field('string', choice($.byte_string_literal, $.const_call, $.array_element, $.associated_target, $.place, $.qualified_name)),
     ')',
   ),
 

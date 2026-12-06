@@ -388,7 +388,7 @@ impl Reader<'_> {
         }
         let not_const = |what: String| Ok((ConstExpr::NotConst(self.span(n), what), 1));
         match n.rule {
-            Rule::ConstRecordLiteral | Rule::ConstTupleLiteral => {
+            Rule::ConstArrayLiteral | Rule::ConstRecordLiteral | Rule::ConstTupleLiteral => {
                 return Ok((self.const_value_expr(n)?, 1));
             }
             Rule::ConstCall => return Ok((self.const_call(n)?, 1)),

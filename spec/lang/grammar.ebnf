@@ -494,6 +494,7 @@ primary = scalar limit
         | memory read
         | array read
         | const call
+        | const expression array
         | const expression record
         | const tuple literal
         | associated target
@@ -526,7 +527,7 @@ array read = array element ;
 
 byte literal read = byte string literal, left bracket, expression, right bracket ;
 
-byte length = "len", left parenthesis, ( byte string literal | array element | associated target | place ), right parenthesis ;
+byte length = "len", left parenthesis, ( byte string literal | const call | array element | associated target | place ), right parenthesis ;
 
 left parenthesis = "(" ;
 right parenthesis = ")" ;
@@ -558,17 +559,20 @@ const expression record = ? modern edition ?, qualified name, left brace, const 
 const record field = identifier, colon, const array value ;
 const tuple literal = ? modern edition ?, left parenthesis, const array value, comma, const array value, { comma, const array value }, [ comma ], right parenthesis ;
 
+const expression array = ? modern edition ?, const array literal ;
+const match = "match", expression, left brace, [ const match arm, { comma, const match arm }, [ comma ] ], right brace ;
+const match arm = modern match pattern, arrow, const block ;
 const function = "const", "fn", identifier, const function parameters, thin arrow, modern type, const block ;
 const function parameters = left parenthesis, [ const function parameter, { comma, const function parameter }, [ comma ] ], right parenthesis ;
 const function parameter = identifier, colon, modern type ;
 const block = left brace, [ const statement, { modern boundary, const statement }, { semicolon } ], right brace ;
-const statement = const let | const assignment | const if | const for | const return | expression ;
+const statement = const let | const assignment | const if | const for | const match | const return | expression ;
 const let = "let", [ mutable qualifier ], identifier, [ colon, modern type ], assign, expression ;
-const assignment = place, ( assign | add assign | subtract assign | xor assign ), expression ;
+const assignment = ( array element | place ), ( assign | add assign | subtract assign | xor assign ), expression ;
 const if = "if", expression, const block, [ "else", ( const if | const block ) ] ;
 const for = "for", identifier, "in", modern for range, const block ;
 const return = "return", expression ;
-const call = ? modern edition ?, qualified name, left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis, { dot, ( identifier | tuple index ) } ;
+const call = ? modern edition ?, qualified name, left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis, { left bracket, expression, right bracket | dot, ( identifier | tuple index ) } ;
 const comprehension = const array value, "for", identifier, "in", modern for range ;
 
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;

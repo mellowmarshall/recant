@@ -1,0 +1,64 @@
+edition "2027"
+
+const fn fib_table() -> [u32; 8] {
+  let mut f: [u32; 8] = [0; 8]
+  f[1] = 1
+  for i in 2..8 {
+    f[i] = f[i - 1] + f[i - 2]
+  }
+  f
+}
+const fn invert_perm(p: [u32; 4]) -> [u32; 4] {
+  let mut inv: [u32; 4] = [0; 4]
+  for i in 0..4 {
+    inv[p[i]] = i
+  }
+  inv
+}
+const fn matmul2(a: [[u32; 2]; 2], b: [[u32; 2]; 2]) -> [[u32; 2]; 2] {
+  let mut product: [[u32; 2]; 2] = [[0; 2]; 2]
+  for r in 0..2 {
+    for c in 0..2 {
+      for k in 0..2 {
+        product[r][c] += a[r][k] * b[k][c]
+      }
+    }
+  }
+  product
+}
+const fn classify(x: u32) -> u32 {
+  match x {
+    0 => {
+      return 1
+    },
+    1 | 2 => {
+      return 2
+    },
+    3..=7 => {
+      return 3
+    },
+    8..12 => {
+      return 4
+    },
+    _ => {
+      return 5
+    },
+  }
+}
+const PERM: [u32; 4] = [2, 0, 3, 1]
+const FIB: [u32; 8] = fib_table()
+const INV: [u32; 4] = invert_perm(PERM)
+const A: [[u32; 2]; 2] = [[1, 2], [3, 4]]
+const B: [[u32; 2]; 2] = [[5, 6], [7, 8]]
+const PROD: [[u32; 2]; 2] = matmul2(A, B)
+const L = len(fib_table())
+out: u32
+arr: [u32; 8]
+#[budget(erased_bits <= 0)]
+fn main() {
+  arr ^= FIB
+  arr ^= FIB
+  out ^= fib_table()[7]
+  out += matmul2(A, B)[1][0] + INV[0] + classify(4) + L
+}
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0] -> [68, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0]

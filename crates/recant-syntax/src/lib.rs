@@ -172,8 +172,12 @@ mod casts;
 mod const_casts;
 
 mod const_fn;
+mod const_fn_array_check;
+mod const_fn_array_ops;
 mod const_fn_arrays;
+mod const_fn_bindings;
 mod const_fn_eval;
+mod const_fn_match;
 mod const_fn_parse;
 mod const_fn_scalar;
 

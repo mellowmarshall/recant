@@ -49,7 +49,7 @@ impl Reader<'_> {
         Ok(function)
     }
 
-    fn const_block(&self, node: &Cst) -> Result<Vec<Statement>, Diagnostic> {
+    pub(crate) fn const_block(&self, node: &Cst) -> Result<Vec<Statement>, Diagnostic> {
         let statements = kids(node, Rule::ConstStatement);
         statements
             .iter()
@@ -65,11 +65,16 @@ impl Reader<'_> {
                         type_node(n).map(|t| self.const_type(t)).transpose()?,
                         self.const_expr(exprs[0])?,
                     ),
-                    Rule::ConstAssignment => Statement::Assign(
-                        self.place(kids(n, Rule::Place)[0])?,
-                        leaf(&n.kids[1]).rule,
-                        self.const_expr(exprs[0])?,
-                    ),
+                    Rule::ConstAssignment => {
+                        let (name, path) = self.const_assignment_path(&n.kids[0])?;
+                        Statement::Assign(
+                            name,
+                            path,
+                            leaf(&n.kids[1]).rule,
+                            self.const_expr(exprs[0])?,
+                        )
+                    }
+                    Rule::ConstMatch => self.const_match(n)?,
                     Rule::ConstIf => self.const_if(n)?,
                     Rule::ConstFor => Statement::For(
                         name()?,
@@ -116,13 +121,30 @@ impl Reader<'_> {
     pub(crate) fn const_call(&self, node: &Cst) -> Result<ConstExpr, Diagnostic> {
         let mut value = ConstExpr::Call(
             self.name(kids(node, Rule::Identifier)[0])?,
-            kids(node, Rule::Expression)
-                .into_iter()
+            node.kids
+                .iter()
+                .take_while(|n| n.rule != Rule::RightParenthesis)
+                .filter(|n| n.rule == Rule::Expression)
                 .map(|e| self.const_expr(e))
                 .collect::<Result<_, _>>()?,
         );
-        for field in kids(node, Rule::Identifier).into_iter().skip(1) {
-            value = ConstExpr::Field(Box::new(value), self.name(field)?);
+        let close = node
+            .kids
+            .iter()
+            .position(|n| n.rule == Rule::RightParenthesis)
+            .ok_or_else(|| self.odd(node))?;
+        for child in &node.kids[close + 1..] {
+            match child.rule {
+                Rule::Expression => {
+                    value = ConstExpr::ByteIndex(
+                        Box::new(value),
+                        Box::new(self.const_expr(child)?),
+                        self.span(child),
+                    )
+                }
+                Rule::Identifier => value = ConstExpr::Field(Box::new(value), self.name(child)?),
+                _ => {}
+            }
         }
         Ok(value)
     }
@@ -135,4 +157,15 @@ fn type_node(node: &Cst) -> Option<&Cst> {
             Rule::ModernType | Rule::ModernScalarType | Rule::ScalarType
         )
     })
+}
+
+pub(crate) fn aliases(
+    node: &mut Cst,
+    tokens: &mut Vec<crate::lexer::Token>,
+    aliases: &std::collections::HashMap<String, Alias>,
+) {
+    crate::assoc_consts::aliases(node, tokens, aliases);
+    for child in &mut node.kids {
+        self::aliases(child, tokens, aliases);
+    }
 }

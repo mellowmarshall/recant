@@ -1,5 +1,6 @@
 use crate::const_expr::{ConstExpr, ConstValue};
 use crate::const_fn::{Function, Statement, invalid};
+pub(crate) use crate::const_fn_bindings::Locals;
 use crate::const_fn_records::{expect, signature};
 use crate::const_fn_types::{
     check_binary, check_condition, check_unary, range_type, require_scalar,
@@ -10,7 +11,6 @@ use crate::types::ScalarType;
 use recant_ast::ast::Name;
 use recant_ast::diag::Diagnostic;
 use recant_ast::span::Span;
-use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ExprType {
@@ -20,8 +20,6 @@ pub(crate) enum ExprType {
     Bytes,
     Unknown,
 }
-
-pub(crate) type Locals = HashMap<String, (ExprType, bool)>;
 
 pub(crate) fn function(function: &Function, layout: &StructLayout) -> Result<(), Diagnostic> {
     let mut locals = Locals::new();
@@ -58,17 +56,23 @@ fn block(
                 } else {
                     value_ty
                 };
+                locals.remember(name, value, &bound, layout)?;
                 locals.insert(name.text.clone(), (bound, *mutable));
             }
-            Statement::Assign(path, op, value) => {
-                let name = &path[0];
+            Statement::Assign(name, path, op, value) => {
+                locals.forget(&name.text);
                 let Some((root_ty, true)) = locals.get(&name.text).cloned() else {
                     return Err(invalid(
                         name.span,
                         "assignment requires a mutable const fn local",
                     ));
                 };
-                let target = crate::const_fn_records::project(root_ty.clone(), &path[1..])?;
+                let target = expr(
+                    &crate::const_fn_array_ops::access_expr(name, path),
+                    layout,
+                    locals,
+                    0,
+                )?;
                 let value_ty = expr(value, layout, locals, 0)?;
                 let next = match op {
                     Rule::AddAssign | Rule::SubtractAssign | Rule::XorAssign => {
@@ -83,13 +87,49 @@ fn block(
                 };
                 expect(&target, &next, name.span)?;
                 let next = crate::const_fn_records::refine(target.clone(), next, name.span)?;
-                if path.len() == 1 && target == ExprType::UntypedInt {
+                if path.is_empty() && target == ExprType::UntypedInt {
                     locals.insert(name.text.clone(), (next, true));
                 } else if let ExprType::Aggregate(mut root) = root_ty {
-                    let replacement = crate::const_fn_records::placeholder(next, name.span)?;
-                    crate::const_fn_records::replace(&mut root, &path[1..], replacement)?;
+                    let path = path
+                        .iter()
+                        .map(|access| match access {
+                            crate::const_fn::Access::Field(field) => (Some(field.clone()), 0),
+                            crate::const_fn::Access::Index(_, _) => (None, 0),
+                        })
+                        .collect::<Vec<_>>();
+                    crate::const_fn_array_ops::replace(
+                        &mut root,
+                        &path,
+                        crate::const_fn_records::placeholder(next, name.span)?,
+                        name.span,
+                    )?;
                     locals.insert(name.text.clone(), (ExprType::Aggregate(root), true));
                 }
+            }
+            Statement::Match(value, arms, span) => {
+                let ty = expr(value, layout, locals, 0)?;
+                let scalar = match ty {
+                    ExprType::Scalar(t) => t,
+                    ExprType::UntypedInt => locals
+                        .constant(value, layout)
+                        .map(|v| crate::const_fn_match::scalar(&v, *span))
+                        .transpose()?
+                        .unwrap_or(ScalarType::U32),
+                    _ => return Err(invalid(*span, "match requires a scalar scrutinee")),
+                };
+                crate::const_fn_match::intervals(
+                    arms,
+                    scalar,
+                    &mut crate::const_fn_eval::Evaluator::new(layout),
+                    *span,
+                )?;
+                let mut all_return = true;
+                for arm in arms {
+                    let mut inner = locals.clone();
+                    all_return &= block(&arm.body, result, layout, &mut inner)?;
+                    merge_locals(locals, &inner, *span)?;
+                }
+                returns |= all_return;
             }
             Statement::If(cond, yes, no, span) => {
                 let cond_ty = expr(cond, layout, locals, 0)?;
@@ -103,6 +143,7 @@ fn block(
                 returns |= yes_returns && no_returns;
             }
             Statement::For(name, lo, hi, _, mods, body) => {
+                locals.forget_mutable();
                 if let Some(stride) = &mods.stride {
                     if crate::strided_range::reads_local(stride, &|name| locals.contains_key(name))
                     {
@@ -137,6 +178,7 @@ fn block(
 }
 
 fn merge_locals(outer: &mut Locals, branch: &Locals, span: Span) -> Result<(), Diagnostic> {
+    outer.forget_mutable();
     for (name, (outer_ty, mutable)) in outer.iter_mut() {
         if !*mutable {
             continue;
@@ -180,6 +222,7 @@ pub(crate) fn expr(
         value,
         ConstExpr::Field(..) | ConstExpr::ByteIndex(..) | ConstExpr::ArrayLength(..)
     ) && value.is_closed(layout)
+        && !crate::strided_range::reads_local(value, &|n| locals.contains_key(n))
     {
         let mut errors = Vec::new();
         return crate::const_fn::evaluate(value, layout, &mut errors)
@@ -260,11 +303,15 @@ pub(crate) fn expr(
             let arr_ty = expr(array, layout, locals, next)?;
             let idx_ty = expr(index, layout, locals, next)?;
             require_scalar(&idx_ty, *span)?;
+            if idx_ty == ExprType::Scalar(ScalarType::Bool) {
+                return Err(invalid(*span, "constant index requires an integer"));
+            }
             match arr_ty {
                 ExprType::Aggregate(
                     value @ (ConstValue::RecordArray(_) | ConstValue::Array(..)),
                 ) => {
                     let values = crate::const_record_reads::elements(&value, *span)?;
+                    crate::const_fn_array_check::index(index, values.len(), layout, locals, *span)?;
                     values
                         .first()
                         .map(value_type)
@@ -289,41 +336,23 @@ pub(crate) fn expr(
             }
         },
         ConstExpr::ArrayLength(path, indices, span) => {
-            for index in indices {
-                let idx_ty = expr(index, layout, locals, next)?;
-                require_scalar(&idx_ty, *span)?;
-            }
-            if path.len() == 1
-                && (layout.consts.contains_key(&path[0].text)
-                    || layout.bad_consts.contains(&path[0].text))
+            if locals.contains_key(&path[0].text)
+                || layout.consts.contains_key(&path[0].text)
+                || layout.bad_consts.contains(&path[0].text)
             {
-                let mut current = resolve_name(&path[0], layout, locals)?;
-                for _ in indices {
-                    current = match current {
-                        ExprType::Aggregate(
-                            value @ (ConstValue::Array(..) | ConstValue::RecordArray(_)),
-                        ) => {
-                            let values = crate::const_record_reads::elements(&value, *span)?;
-                            values
-                                .first()
-                                .map(value_type)
-                                .ok_or_else(|| invalid(*span, "empty constant array"))?
-                        }
-                        ExprType::Bytes => ExprType::UntypedInt,
-                        ExprType::Unknown => ExprType::Unknown,
-                        ExprType::Aggregate(_) | ExprType::Scalar(_) | ExprType::UntypedInt => {
-                            return Err(invalid(*span, "constant index out of bounds"));
-                        }
-                    };
+                let mut value = ConstExpr::Name(path[0].clone());
+                for field in &path[1..] {
+                    value = ConstExpr::Field(Box::new(value), field.clone());
                 }
-                return match current {
-                    ExprType::Aggregate(ConstValue::RecordArray(_) | ConstValue::Array(..))
-                    | ExprType::Bytes
-                    | ExprType::Unknown => Ok(ExprType::UntypedInt),
-                    ExprType::Aggregate(_) | ExprType::Scalar(_) | ExprType::UntypedInt => {
-                        Err(invalid(*span, "len requires a constant array"))
-                    }
-                };
+                for index in indices {
+                    value = ConstExpr::ByteIndex(Box::new(value), Box::new(index.clone()), *span);
+                }
+                return expr(
+                    &ConstExpr::ByteLength(Box::new(value), *span),
+                    layout,
+                    locals,
+                    next,
+                );
             }
             let mut errors = Vec::new();
             crate::array_len::evaluate(layout, path, indices.len(), *span, &mut errors)
@@ -348,8 +377,8 @@ pub(crate) fn expr(
         ConstExpr::Array(values, repeat, span) => {
             crate::const_fn_records::array(values, repeat.as_deref(), *span, layout, locals, next)
         }
-        ConstExpr::Comprehension(.., span) => {
-            Err(invalid(*span, "constant array requires an array type"))
+        ConstExpr::Comprehension(..) => {
+            crate::const_fn_array_check::comprehension(value, layout, locals, next)
         }
         ConstExpr::NotConst(span, what) => Err(invalid(*span, format!("{what} is not constant"))),
     }

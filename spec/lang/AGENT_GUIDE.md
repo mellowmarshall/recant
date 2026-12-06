@@ -382,8 +382,8 @@ Native C99 and Rust bindings use deterministic generated records with fields `f0
 ## Compile-time functions and tables (edition 2027)
 
 Declare a pure compile-time function with `const fn name(arg: u32) -> u32 { ... }`.
-Functions accept zero to eight scalar, struct, or tuple parameters, including
-type aliases and imported types, and return a scalar, struct, or tuple.
+Functions accept zero to eight scalar, struct, tuple, or fixed-size array parameters,
+including type aliases and imported types, and return any of these types.
 Parameters are immutable. Local bindings support `let`,
 `let mut`, optional type annotations, and assignments `=`, `+=`, `-=`, and `^=`.
 Use `if`/`else if`/`else`, bounded `for i in lo..hi` or `lo..=hi`, and `return`.
@@ -400,6 +400,22 @@ Composite comprehensions such as `[make_point(i, i * i) for i in 0..4]` retain
 the 1024 scalar-leaf limit. Use their constants for reversible bulk updates.
 See [const_fn_records.rc](ed2027/const_fn_records.rc) for composite functions,
 record tables, and reversible runtime updates.
+Fixed-size arrays include nested arrays, record arrays, and tuple arrays. Each array
+must be nonempty and have at most 1024 scalar leaves. Array literals, repeats, and
+comprehensions work in bindings, returns, and call arguments. Read call results with
+`fib_table()[7]`, `matmul2(A, B)[1][0]`, or `make_pts()[2].x`; `len(fib_table())`
+returns the first axis length. Mutable locals support indexed updates such as
+`a[i] += e`, `m[r][c] = e`, and `pts[i].x ^= e`, plus whole-array assignment.
+Copies do not share mutations, including nested array elements. Parameters and
+immutable bindings cannot be updated. Invalid indices and type or length mismatches
+are errors.
+Use `match x { 0 => { return 1 }, 1 | 2 => { return 2 }, _ => { return 3 } }`
+for scalar dispatch. Patterns support constants and inclusive or exclusive ranges.
+Arms must be disjoint and exhaustive; empty ranges are errors. A match definitely
+returns only when every arm definitely returns. Static checks include unused
+functions and untaken branches. Match execution uses the constant evaluation budget.
+See [const_fn_arrays_match.rc](ed2027/const_fn_arrays_match.rc) for Fibonacci tables,
+inverse permutations, matrix multiplication, and scalar classification.
 Conditions follow the existing bool/word rules; typed integers require a comparison.
 
 Calls may refer to later functions, recurse, and use imported functions and constants.

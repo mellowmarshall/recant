@@ -1,29 +1,9 @@
 use crate::const_expr::ConstValue;
 use crate::const_fn::invalid;
 use crate::grammar::Rule;
-use crate::structs::StructLayout;
-use crate::type_alias::{Alias, AliasKind};
 use crate::types::ScalarType;
 use recant_ast::diag::Diagnostic;
 use recant_ast::span::Span;
-
-pub(crate) fn scalar_type(
-    alias: &Alias,
-    layout: &StructLayout,
-    span: Span,
-) -> Result<ScalarType, Diagnostic> {
-    let kind = match &alias.kind {
-        AliasKind::Named(name, _) => layout.aliases.get(name).map(|a| &a.kind),
-        kind => Some(kind),
-    };
-    if !alias.secret
-        && let Some(AliasKind::Scalar(rule)) = kind
-        && let Some(ty) = ScalarType::from_rule(*rule)
-    {
-        return Ok(ty);
-    }
-    Err(invalid(span, "const fn requires a scalar type"))
-}
 
 pub(crate) fn parts(
     value: &ConstValue,

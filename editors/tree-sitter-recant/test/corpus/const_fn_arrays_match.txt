@@ -1,0 +1,95 @@
+==================
+Array function updates and match
+==================
+edition "2027"
+const fn f(a: [u32; 2]) -> [u32; 2] {
+    let mut b = a
+    b[0] += 1
+    match b[1] { 0 | 1 => { b[1] = 2 }, 2..=7 => { b[1] ^= 3 }, _ => { b[1] -= 1 } }
+    b
+}
+const N = f([1; 2])[0]
+fn main() {}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)
+        (const_word
+          (number))))
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
+    (const_block
+      (const_let
+        (identifier)
+        (place
+          (identifier)))
+      (const_assignment
+        (array_element
+          (place
+            (identifier))
+          (number))
+        (number))
+      (const_match
+        (array_element
+          (place
+            (identifier))
+          (number))
+        (const_match_arm
+          (modern_match_pattern
+            (number)
+            (number))
+          (const_block
+            (const_assignment
+              (array_element
+                (place
+                  (identifier))
+                (number))
+              (number))))
+        (const_match_arm
+          (modern_match_pattern
+            (scalar_pattern_range
+              (scalar_pattern_atom
+                (number))
+              (scalar_pattern_atom
+                (number))))
+          (const_block
+            (const_assignment
+              (array_element
+                (place
+                  (identifier))
+                (number))
+              (number))))
+        (const_match_arm
+          (modern_match_pattern
+            (identifier))
+          (const_block
+            (const_assignment
+              (array_element
+                (place
+                  (identifier))
+                (number))
+              (number)))))
+      (place
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (const_call
+      (identifier)
+      (const_array_literal
+        (number)
+        (number))
+      (number)))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))

@@ -402,6 +402,16 @@ pub enum Rule {
     ConstStatement,
     /// `const let`
     ConstLet,
+    /// `const binding pattern`
+    ConstBindingPattern,
+    /// `const name pattern`
+    ConstNamePattern,
+    /// `const tuple pattern`
+    ConstTuplePattern,
+    /// `const struct pattern`
+    ConstStructPattern,
+    /// `const field pattern`
+    ConstFieldPattern,
     /// `const assignment`
     ConstAssignment,
     /// `const if`
@@ -586,7 +596,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 287] = [
+    pub const ALL: [Rule; 292] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -784,6 +794,11 @@ impl Rule {
         Rule::ConstBlock,
         Rule::ConstStatement,
         Rule::ConstLet,
+        Rule::ConstBindingPattern,
+        Rule::ConstNamePattern,
+        Rule::ConstTuplePattern,
+        Rule::ConstStructPattern,
+        Rule::ConstFieldPattern,
         Rule::ConstAssignment,
         Rule::ConstIf,
         Rule::ConstFor,
@@ -1076,6 +1091,11 @@ impl Rule {
             Rule::ConstBlock => "const block",
             Rule::ConstStatement => "const statement",
             Rule::ConstLet => "const let",
+            Rule::ConstBindingPattern => "const binding pattern",
+            Rule::ConstNamePattern => "const name pattern",
+            Rule::ConstTuplePattern => "const tuple pattern",
+            Rule::ConstStructPattern => "const struct pattern",
+            Rule::ConstFieldPattern => "const field pattern",
             Rule::ConstAssignment => "const assignment",
             Rule::ConstIf => "const if",
             Rule::ConstFor => "const for",
@@ -1369,6 +1389,11 @@ impl Rule {
             Rule::ConstBlock => &BODY_CONST_BLOCK,
             Rule::ConstStatement => &BODY_CONST_STATEMENT,
             Rule::ConstLet => &BODY_CONST_LET,
+            Rule::ConstBindingPattern => &BODY_CONST_BINDING_PATTERN,
+            Rule::ConstNamePattern => &BODY_CONST_NAME_PATTERN,
+            Rule::ConstTuplePattern => &BODY_CONST_TUPLE_PATTERN,
+            Rule::ConstStructPattern => &BODY_CONST_STRUCT_PATTERN,
+            Rule::ConstFieldPattern => &BODY_CONST_FIELD_PATTERN,
             Rule::ConstAssignment => &BODY_CONST_ASSIGNMENT,
             Rule::ConstIf => &BODY_CONST_IF,
             Rule::ConstFor => &BODY_CONST_FOR,
@@ -1738,7 +1763,12 @@ static BODY_CONST_FUNCTION_PARAMETERS: Node = Node::Seq(&[Node::Ref(Rule::LeftPa
 static BODY_CONST_FUNCTION_PARAMETER: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]);
 static BODY_CONST_BLOCK: Node = Node::Seq(&[Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstStatement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ModernBoundary), Node::Ref(Rule::ConstStatement)])), Node::Rep(&Node::Ref(Rule::Semicolon))])), Node::Ref(Rule::RightBrace)]);
 static BODY_CONST_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::ConstAssertStatement), Node::Ref(Rule::ConstLet), Node::Ref(Rule::ConstAssignment), Node::Ref(Rule::ConstIf), Node::Ref(Rule::ConstFor), Node::Ref(Rule::ConstWhile), Node::Ref(Rule::ConstMatch), Node::Ref(Rule::ConstReturn), Node::Ref(Rule::ConstBreak), Node::Ref(Rule::ConstContinue), Node::Ref(Rule::Expression)]);
-static BODY_CONST_LET: Node = Node::Seq(&[Node::Term("let"), Node::Opt(&Node::Ref(Rule::MutableQualifier)), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)])), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
+static BODY_CONST_LET: Node = Node::Seq(&[Node::Term("let"), Node::Ref(Rule::ConstBindingPattern), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)])), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
+static BODY_CONST_BINDING_PATTERN: Node = Node::Alt(&[Node::Ref(Rule::ConstStructPattern), Node::Ref(Rule::ConstTuplePattern), Node::Ref(Rule::ConstNamePattern)]);
+static BODY_CONST_NAME_PATTERN: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::MutableQualifier)), Node::Ref(Rule::Identifier)]);
+static BODY_CONST_TUPLE_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::ConstBindingPattern), Node::Ref(Rule::Comma), Node::Ref(Rule::ConstBindingPattern), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstBindingPattern)])), Node::Opt(&Node::Ref(Rule::Comma)), Node::Ref(Rule::RightParenthesis)]);
+static BODY_CONST_STRUCT_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::QualifiedName), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Alt(&[Node::Ref(Rule::ExclusiveRange), Node::Seq(&[Node::Ref(Rule::ConstFieldPattern), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstFieldPattern)])), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ExclusiveRange)]))])])), Node::Opt(&Node::Ref(Rule::Comma)), Node::Ref(Rule::RightBrace)]);
+static BODY_CONST_FIELD_PATTERN: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ConstBindingPattern)]), Node::Ref(Rule::ConstNamePattern)]);
 static BODY_CONST_ASSIGNMENT: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Alt(&[Node::Ref(Rule::Assign), Node::Ref(Rule::AddAssign), Node::Ref(Rule::SubtractAssign), Node::Ref(Rule::XorAssign)]), Node::Ref(Rule::Expression)]);
 static BODY_CONST_IF: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Ref(Rule::ConstBlock), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ConstIf), Node::Ref(Rule::ConstBlock)])]))]);
 static BODY_CONST_FOR: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::ModernForRange), Node::Ref(Rule::ConstBlock)]);

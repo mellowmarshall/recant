@@ -120,9 +120,10 @@ impl Analysis {
         &'a self,
         mut file: usize,
         mut offset: usize,
-        mut ty: &'a str,
+        ty: &str,
         mut secret: bool,
     ) -> Option<(Resolved<'a>, bool)> {
+        let mut ty = ty.to_owned();
         for _ in 0..16 {
             if ty.starts_with("$tuple") {
                 let symbol = self.indexes[file]
@@ -142,7 +143,7 @@ impl Analysis {
             } else if let Some(rest) = ty.strip_prefix("type ") {
                 (rest, &[Class::Struct, Class::Enum, Class::TypeAlias])
             } else {
-                (ty, &[Class::Struct, Class::TypeAlias])
+                (ty.as_str(), &[Class::Struct, Class::TypeAlias])
             };
             let hit = if let Some((alias, member)) = name.split_once("::") {
                 if member.contains("::") {
@@ -157,7 +158,7 @@ impl Analysis {
             };
             secret |= hit.secret;
             if hit.symbol.class == Class::TypeAlias {
-                ty = hit.symbol.struct_type.as_deref()?;
+                ty = hit.symbol.struct_type.clone()?;
                 file = hit.file;
                 offset = hit.symbol.selection.start;
             } else {

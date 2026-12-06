@@ -182,6 +182,7 @@ mod const_fn_bindings;
 mod const_fn_eval;
 mod const_fn_match;
 mod const_fn_parse;
+mod const_fn_pattern;
 mod const_fn_scalar;
 
 mod const_fn_check;

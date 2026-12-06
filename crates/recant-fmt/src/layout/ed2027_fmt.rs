@@ -105,7 +105,7 @@ impl Layout<'_> {
                     self.at[node.end - 1].tight_left = true;
                 }
             }
-            Rule::RecordPattern => {
+            Rule::RecordPattern | Rule::ConstStructPattern => {
                 for child in &node.kids {
                     if child.rule == Rule::ExclusiveRange {
                         self.at[child.start].space_left = true;

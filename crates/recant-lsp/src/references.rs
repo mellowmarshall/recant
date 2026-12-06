@@ -10,6 +10,8 @@ pub(crate) struct Occurrence {
     pub(crate) uri: String,
     pub(crate) span: Span,
     pub(crate) range: Json,
+    pub(crate) shorthand: Option<(String, bool)>,
+    pub(crate) edit_range: Json,
 }
 
 pub(crate) fn key(uri: &str) -> String {
@@ -38,7 +40,20 @@ pub(crate) fn collect(
                 if is_declaration && !declaration {
                     continue;
                 }
-                let Some(hit) = analysis.resolve(file, index) else {
+                let shorthand = analysis.const_pattern_field(file, index, true);
+                let hit = if target.symbol.class == crate::symbols::Class::Field {
+                    shorthand
+                        .as_ref()
+                        .map(|(hit, _, _)| Resolved {
+                            file: hit.file,
+                            symbol: hit.symbol,
+                            secret: hit.secret,
+                        })
+                        .or_else(|| analysis.resolve(file, index))
+                } else {
+                    analysis.resolve(file, index)
+                };
+                let Some(hit) = hit else {
                     continue;
                 };
                 if hit.symbol.selection != target.symbol.selection
@@ -52,6 +67,13 @@ pub(crate) fn collect(
                         uri: source.uri.clone(),
                         span: token.span,
                         range: analysis.lines[file].range(&source.text, token.span),
+                        shorthand: shorthand
+                            .as_ref()
+                            .map(|(_, _, mutable)| (token.text.clone(), *mutable)),
+                        edit_range: analysis.lines[file].range(
+                            &source.text,
+                            shorthand.as_ref().map_or(token.span, |(_, span, _)| *span),
+                        ),
                     });
             }
         }

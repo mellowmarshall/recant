@@ -144,9 +144,19 @@ pub(crate) fn edits(
     }
     let mut changes: BTreeMap<String, Vec<Json>> = BTreeMap::new();
     for occurrence in references::collect(doc, &hit, analyses, true) {
+        let replacement = if let Some((old, mutable)) = occurrence.shorthand {
+            let qualifier = if mutable { "mut " } else { "" };
+            if hit.symbol.class == Class::Field {
+                format!("{name}: {qualifier}{old}")
+            } else {
+                format!("{old}: {qualifier}{name}")
+            }
+        } else {
+            name.into()
+        };
         changes.entry(occurrence.uri).or_default().push(object([
-            ("range", occurrence.range),
-            ("newText", string(name)),
+            ("range", occurrence.edit_range),
+            ("newText", string(replacement)),
         ]));
     }
     Some(object([(

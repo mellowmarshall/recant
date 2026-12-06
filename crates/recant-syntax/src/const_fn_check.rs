@@ -52,17 +52,33 @@ fn block(
                 let ty = expr(&assertion.condition, layout, locals, 0)?;
                 check_condition(&ty, assertion.span)?;
             }
-            Statement::Let(name, mutable, annotation, value) => {
+            Statement::Let(pattern, annotation, value) => {
+                let span = pattern.span();
                 let value_ty = expr(value, layout, locals, 0)?;
                 let bound = if let Some(alias) = annotation {
-                    let ty = signature(alias, layout, name.span)?;
-                    expect(&ty, &value_ty, name.span)?;
+                    let ty = signature(alias, layout, span)?;
+                    expect(&ty, &value_ty, span)?;
                     ty
                 } else {
                     value_ty
                 };
-                locals.remember(name, value, &bound, layout)?;
-                locals.insert(name.text.clone(), (bound, *mutable));
+                let known = locals.constant(value, layout);
+                pattern.check(bound.clone(), layout, locals)?;
+                if let Some(value) = known {
+                    let value = if bound == ExprType::Bytes {
+                        value
+                    } else {
+                        crate::const_fn_records::assign_value(
+                            &crate::const_fn_records::placeholder(bound, span)?,
+                            value,
+                            span,
+                        )?
+                    };
+                    pattern.values(&value, layout, &mut |name, _, value| {
+                        locals.remember_value(name, value);
+                        Ok(())
+                    })?;
+                }
             }
             Statement::Assign(name, path, op, value) => {
                 locals.forget(&name.text);

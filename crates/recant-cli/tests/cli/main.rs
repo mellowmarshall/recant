@@ -129,6 +129,7 @@ mod composite_locals;
 mod const_assert;
 mod const_fn;
 mod const_fn_arrays_match;
+mod const_fn_destructure;
 mod const_fn_records;
 mod const_fn_while_control;
 mod const_records;

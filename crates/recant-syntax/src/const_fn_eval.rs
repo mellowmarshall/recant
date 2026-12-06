@@ -333,13 +333,15 @@ impl<'a> Evaluator<'a> {
             Statement::Return(expr, _) => {
                 return self.expr(expr).map(Control::Return);
             }
-            Statement::Let(name, mutable, ty, expr) => {
+            Statement::Let(pattern, ty, expr) => {
                 let value = if let Some(ty) = ty {
-                    self.typed(ty, expr, name.span)?
+                    self.typed(ty, expr, pattern.span())?
                 } else {
                     self.expr(expr)?
                 };
-                self.bind(name, value, *mutable)?;
+                pattern.values(&value, self.layout, &mut |name, mutable, value| {
+                    self.bind(name, value, mutable)
+                })?;
             }
             Statement::Assign(name, path, op, expr) => self.assign(name, path, *op, expr)?,
             Statement::Match(expr, arms, span) => {

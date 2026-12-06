@@ -33,6 +33,18 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
             {
                 push(offset, format!("= {value}"), 0);
             }
+            if node.rule == Rule::ConstNamePattern
+                && let Some(name) = crate::const_pattern_symbols::name(node)
+                && let Some(hit) = doc.resolve(0, name.start)
+                && hit
+                    .symbol
+                    .initializer
+                    .as_ref()
+                    .is_some_and(|n| n.rule == Rule::ConstLet)
+                && let Some(ty) = doc.scalar_type(hit.file, hit.symbol)
+            {
+                push(tokens[name.start].span.end, format!(": {ty}"), 1);
+            }
             if let Some((offset, ty)) = binding(doc, node) {
                 push(offset, format!(": {ty}"), 1);
             }
@@ -139,7 +151,10 @@ fn binding<'a>(doc: &'a Analysis, node: &recant_syntax::engine::Cst) -> Option<(
         return None;
     }
     let tokens = &doc.graph.files[0].tokens;
-    let name = node.kids.iter().find(|n| n.rule == Identifier)?;
+    let name = crate::const_pattern_symbols::name(node)?;
+    if tokens[name.start].text == "_" {
+        return None;
+    }
     let expressions: Vec<_> = node.kids.iter().filter(|n| n.rule == Expression).collect();
     let first = *expressions.first()?;
     if node.rule != ForStatement

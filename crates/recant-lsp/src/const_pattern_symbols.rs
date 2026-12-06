@@ -1,0 +1,210 @@
+use crate::analysis::{Analysis, Resolved};
+use crate::symbols::{Class, Index, Symbol};
+use recant_ast::span::Span;
+use recant_syntax::engine::Cst;
+use recant_syntax::grammar::Rule;
+
+fn child(node: &Cst, rule: Rule) -> Option<&Cst> {
+    node.kids.iter().find(|n| n.rule == rule)
+}
+
+pub(crate) fn name(node: &Cst) -> Option<&Cst> {
+    child(node, Rule::Identifier).or_else(|| {
+        name(
+            child(node, Rule::ConstBindingPattern)
+                .or_else(|| child(node, Rule::ConstNamePattern))?,
+        )
+    })
+}
+
+impl Index<'_> {
+    pub(crate) fn const_pattern_bindings(&mut self, node: &Cst, scope: Span) -> bool {
+        let Some(pattern) = child(node, Rule::ConstBindingPattern) else {
+            return false;
+        };
+        if child(pattern, Rule::ConstNamePattern).is_some() {
+            return false;
+        }
+        crate::syntax_nodes::walk(pattern, &mut |part| {
+            if part.rule != Rule::ConstNamePattern {
+                return;
+            }
+            let Some(name) = child(part, Rule::Identifier) else {
+                return;
+            };
+            if self.tokens[name.start].text == "_" {
+                return;
+            }
+            if let Some(mut symbol) = self.symbol(part, Class::Variable, name) {
+                symbol.scope = Some(scope);
+                symbol.initializer = Some(node.clone());
+                self.symbols.push(symbol);
+            }
+        });
+        true
+    }
+}
+
+pub(crate) enum ValueType<'a> {
+    Scalar(&'a str),
+    Record(Resolved<'a>),
+}
+
+impl Analysis {
+    pub(crate) fn const_pattern_type<'a>(
+        &'a self,
+        file: usize,
+        symbol: &'a Symbol,
+        depth: usize,
+    ) -> Option<ValueType<'a>> {
+        let depth = depth.checked_sub(1)?;
+        let node = symbol.initializer.as_ref()?;
+        if node.rule != Rule::ConstLet {
+            return None;
+        }
+        let pattern = child(node, Rule::ConstBindingPattern)?;
+        let value = if let Some(ty) = child(node, Rule::ModernType) {
+            self.pattern_source_type(file, ty, depth)?
+        } else {
+            self.pattern_source_type(file, child(node, Rule::Expression)?, depth)?
+        };
+        self.pattern_projection(file, pattern, symbol.selection, value, depth)
+    }
+
+    fn pattern_symbol_type<'a>(&'a self, hit: Resolved<'a>, depth: usize) -> Option<ValueType<'a>> {
+        if let Some(ty) = hit.symbol.struct_type.as_deref() {
+            return self
+                .resolve_record(hit.file, hit.symbol.selection.start, ty, false)
+                .map(|(r, _)| ValueType::Record(r));
+        }
+        if let Some(ty) = hit.symbol.scalar.as_deref() {
+            return Some(ValueType::Scalar(ty));
+        }
+        if let Some(ty) = self.const_pattern_type(hit.file, hit.symbol, depth) {
+            return Some(ty);
+        }
+        self.pattern_source_type(hit.file, hit.symbol.initializer.as_ref()?, depth)
+    }
+
+    fn pattern_source_type<'a>(
+        &'a self,
+        file: usize,
+        node: &'a Cst,
+        depth: usize,
+    ) -> Option<ValueType<'a>> {
+        let depth = depth.checked_sub(1)?;
+        let tokens = &self.graph.files[file].tokens;
+        if let Some(ty) = crate::record_array_symbols::record_type(tokens, node) {
+            return self
+                .resolve_record(file, tokens[node.start].span.start, &ty, false)
+                .map(|(hit, _)| ValueType::Record(hit));
+        }
+        match node.rule {
+            Rule::ConstTupleLiteral => {
+                let key = crate::tuple_symbols::key(node);
+                let symbol = self.indexes[file].iter().find(|s| s.name == key)?;
+                Some(ValueType::Record(Resolved {
+                    file,
+                    symbol,
+                    secret: false,
+                }))
+            }
+            Rule::ConstRecordLiteral => {
+                let id = child(node, Rule::Identifier)?;
+                let hit = self.qualified(file, id.end - 1, tokens[id.start].span.start)?;
+                if hit.symbol.class == Class::TypeAlias {
+                    self.resolve_record(
+                        hit.file,
+                        hit.symbol.selection.start,
+                        &hit.symbol.name,
+                        false,
+                    )
+                    .map(|(r, _)| ValueType::Record(r))
+                } else {
+                    Some(ValueType::Record(hit))
+                }
+            }
+            Rule::Place | Rule::ConstCall => {
+                let id = if node.rule == Rule::ConstCall {
+                    child(node, Rule::Identifier)?.end - 1
+                } else {
+                    node.end - 1
+                };
+                self.pattern_symbol_type(self.resolve(file, id)?, depth)
+            }
+            Rule::ScalarType => Some(ValueType::Scalar(&tokens[node.start].text)),
+            _ => {
+                let children: Vec<_> = node
+                    .kids
+                    .iter()
+                    .filter(|n| n.rule.terminal().is_none())
+                    .collect();
+                if let [only] = children.as_slice() {
+                    return self.pattern_source_type(file, only, depth);
+                }
+                self.expression_type(file, node, depth)
+                    .map(|t| ValueType::Scalar(t.unwrap_or("u32")))
+            }
+        }
+    }
+
+    fn pattern_projection<'a>(
+        &'a self,
+        file: usize,
+        pattern: &'a Cst,
+        selection: Span,
+        value: ValueType<'a>,
+        depth: usize,
+    ) -> Option<ValueType<'a>> {
+        let depth = depth.checked_sub(1)?;
+        let tokens = &self.graph.files[file].tokens;
+        match pattern.rule {
+            Rule::ConstBindingPattern => {
+                self.pattern_projection(file, pattern.kids.first()?, selection, value, depth)
+            }
+            Rule::ConstNamePattern => {
+                (tokens[name(pattern)?.start].span == selection).then_some(value)
+            }
+            Rule::ConstTuplePattern | Rule::ConstStructPattern => {
+                let ValueType::Record(owner) = value else {
+                    return None;
+                };
+                let parts = pattern.kids.iter().filter(|n| {
+                    matches!(n.rule, Rule::ConstBindingPattern | Rule::ConstFieldPattern)
+                });
+                for (index, part) in parts.enumerate() {
+                    if !(tokens[part.start].span.start <= selection.start
+                        && selection.end <= tokens[part.end - 1].span.end)
+                    {
+                        continue;
+                    }
+                    let field = if pattern.rule == Rule::ConstTuplePattern {
+                        index.to_string()
+                    } else {
+                        tokens[name(part)?.start].text.clone()
+                    };
+                    let symbol = self.indexes[owner.file].iter().find(|s| {
+                        s.owner.as_deref() == Some(&owner.symbol.name) && s.name == field
+                    })?;
+                    let ty = self.pattern_symbol_type(
+                        Resolved {
+                            file: owner.file,
+                            symbol,
+                            secret: false,
+                        },
+                        depth,
+                    )?;
+                    let part = if part.rule == Rule::ConstFieldPattern {
+                        child(part, Rule::ConstBindingPattern)
+                            .or_else(|| child(part, Rule::ConstNamePattern))?
+                    } else {
+                        part
+                    };
+                    return self.pattern_projection(file, part, selection, ty, depth);
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+}

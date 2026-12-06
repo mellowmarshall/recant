@@ -52,7 +52,7 @@ pub(crate) fn index(node: &Cst, tokens: &[Token], symbols: &mut Vec<Symbol>) {
                 owner: Some(owner.clone()),
                 scalar,
                 struct_type: crate::record_array_symbols::record_type(tokens, element),
-                initializer: None,
+                initializer: (node.rule == Rule::ConstTupleLiteral).then(|| element.clone()),
                 secret: element.kids.iter().any(|n| n.rule == Rule::SecretQualifier),
             });
         }

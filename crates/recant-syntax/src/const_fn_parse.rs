@@ -61,8 +61,7 @@ impl Reader<'_> {
                 Ok(match n.rule {
                     Rule::ConstAssertStatement => Statement::Assert(self.const_assertion(n)?),
                     Rule::ConstLet => Statement::Let(
-                        name()?,
-                        !kids(n, Rule::MutableQualifier).is_empty(),
+                        self.const_pattern(kids(n, Rule::ConstBindingPattern)[0])?,
                         type_node(n).map(|t| self.const_type(t)).transpose()?,
                         self.const_expr(exprs[0])?,
                     ),

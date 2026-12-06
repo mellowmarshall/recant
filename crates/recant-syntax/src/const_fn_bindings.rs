@@ -65,23 +65,8 @@ impl Locals {
         }
     }
 
-    pub(crate) fn remember(
-        &mut self,
-        name: &recant_ast::ast::Name,
-        value: &ConstExpr,
-        ty: &ExprType,
-        layout: &StructLayout,
-    ) -> Result<(), recant_ast::diag::Diagnostic> {
-        if let Some(value) = self.constant(value, layout) {
-            let value = if *ty == ExprType::Bytes {
-                value
-            } else {
-                let target = crate::const_fn_records::placeholder(ty.clone(), name.span)?;
-                crate::const_fn_records::assign_value(&target, value, name.span)?
-            };
-            self.known.insert(name.text.clone(), value);
-        }
-        Ok(())
+    pub(crate) fn remember_value(&mut self, name: &recant_ast::ast::Name, value: ConstValue) {
+        self.known.insert(name.text.clone(), value);
     }
 
     pub(crate) fn forget(&mut self, name: &str) {

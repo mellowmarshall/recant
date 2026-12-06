@@ -1,0 +1,93 @@
+==================
+Const tuple and struct destructuring
+==================
+edition "2027"
+const fn f(p: Point) -> u32 {
+  let _ = p
+  let (mut q, r): (u32, u32) = divmod(17, 5)
+  let lib::Point { x, mut y, .., } = p
+  let Packet { point: Point { x: px, y: mut py }, pair: (_, (a, b,)), .. } = p
+  let Point { .. } = p
+  q + r
+}
+fn main() {}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (identifier)))
+    (modern_type
+      (scalar_type))
+    (const_block
+      (const_let
+        (identifier)
+        (place
+          (identifier)))
+      (const_let
+        (const_tuple_pattern
+          (identifier)
+          (identifier))
+        (modern_type
+          (tuple_type
+            (modern_type
+              (scalar_type))
+            (modern_type
+              (scalar_type))))
+        (const_call
+          (identifier)
+          (number)
+          (number)))
+      (const_let
+        (const_struct_pattern
+          (qualified_name
+            (identifier)
+            (identifier))
+          (const_field_pattern
+            (identifier))
+          (const_field_pattern
+            (identifier)))
+        (place
+          (identifier)))
+      (const_let
+        (const_struct_pattern
+          (identifier)
+          (const_field_pattern
+            (identifier)
+            (const_struct_pattern
+              (identifier)
+              (const_field_pattern
+                (identifier)
+                (identifier))
+              (const_field_pattern
+                (identifier)
+                (identifier))))
+          (const_field_pattern
+            (identifier)
+            (const_tuple_pattern
+              (identifier)
+              (const_tuple_pattern
+                (identifier)
+                (identifier)))))
+        (place
+          (identifier)))
+      (const_let
+        (const_struct_pattern
+          (identifier))
+        (place
+          (identifier)))
+      (binary_expression
+        (place
+          (identifier))
+        (place
+          (identifier)))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))

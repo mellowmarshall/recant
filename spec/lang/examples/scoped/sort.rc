@@ -1,0 +1,185 @@
+edition "2027"
+
+const NET4: [(u32, u32); 5] = [(0, 1), (2, 3), (0, 2), (1, 3), (1, 2)]
+const NET8: [(u32, u32); 19] = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (1, 2), (5, 6), (0, 4), (1, 5), (2, 6), (3, 7), (2, 4), (3, 5), (1, 2), (3, 4), (5, 6)]
+
+#[budget(erased_bits <= 0)]
+fn cswap_u32(a: &mut u32, b: &mut u32, trace: &mut u32, bit: u32) {
+  assert bit < 32
+  if a > b {
+    trace ^= 1 << bit
+  }
+  if ((trace >> bit) & 1) == 1 {
+    a <=> b
+  }
+  assert bit < 32
+}
+
+#[budget(erased_bits <= 0)]
+fn cswap_i32(a: &mut i32, b: &mut i32, trace: &mut u32, bit: u32) {
+  assert bit < 32
+  if a >$ b {
+    trace ^= 1 << bit
+  }
+  if ((trace >> bit) & 1) == 1 {
+    a <=> b
+  }
+  assert bit < 32
+}
+
+#[budget(erased_bits <= 0)]
+fn cswap_key_val_u32(ka: &mut u32, kb: &mut u32, va: &mut u32, vb: &mut u32, trace: &mut u32, bit: u32) {
+  assert bit < 32
+  if ka > kb {
+    trace ^= 1 << bit
+  }
+  if ((trace >> bit) & 1) == 1 {
+    ka <=> kb
+    va <=> vb
+  }
+  assert bit < 32
+}
+
+#[budget(erased_bits <= 0)]
+fn sort4_u32(arr: &mut [u32; 4], trace: &mut u32) {
+  local pair: (u32, u32) {
+    local a: u32 = 0 {
+      local b: u32 = 0 {
+        with {
+          let n: u32 = 5
+        } do {
+          for k in 0..n {
+            pair ^= NET4[k]
+            a <=> arr[pair.0]
+            b <=> arr[pair.1]
+            cant cswap_u32(&mut a, &mut b, trace, k)
+            b <=> arr[pair.1]
+            a <=> arr[pair.0]
+            pair ^= NET4[k]
+          }
+        }
+      } delocal b = 0
+    } delocal a = 0
+  } delocal pair
+}
+
+#[budget(erased_bits <= 0)]
+fn sort8_u32(arr: &mut [u32; 8], trace: &mut u32) {
+  local pair: (u32, u32) {
+    local a: u32 = 0 {
+      local b: u32 = 0 {
+        with {
+          let n: u32 = 19
+        } do {
+          for k in 0..n {
+            pair ^= NET8[k]
+            a <=> arr[pair.0]
+            b <=> arr[pair.1]
+            cant cswap_u32(&mut a, &mut b, trace, k)
+            b <=> arr[pair.1]
+            a <=> arr[pair.0]
+            pair ^= NET8[k]
+          }
+        }
+      } delocal b = 0
+    } delocal a = 0
+  } delocal pair
+}
+
+#[budget(erased_bits <= 0)]
+fn sort8_i32(arr: &mut [i32; 8], trace: &mut u32) {
+  local pair: (u32, u32) {
+    local a: i32 = 0 {
+      local b: i32 = 0 {
+        with {
+          let n: u32 = 19
+        } do {
+          for k in 0..n {
+            pair ^= NET8[k]
+            a <=> arr[pair.0]
+            b <=> arr[pair.1]
+            cant cswap_i32(&mut a, &mut b, trace, k)
+            b <=> arr[pair.1]
+            a <=> arr[pair.0]
+            pair ^= NET8[k]
+          }
+        }
+      } delocal b = 0
+    } delocal a = 0
+  } delocal pair
+}
+
+#[budget(erased_bits <= 0)]
+fn sort8_key_val_u32(keys: &mut [u32; 8], vals: &mut [u32; 8], trace: &mut u32) {
+  local pair: (u32, u32) {
+    local a: u32 = 0 {
+      local b: u32 = 0 {
+        local va: u32 = 0 {
+          local vb: u32 = 0 {
+            with {
+              let n: u32 = 19
+            } do {
+              for k in 0..n {
+                pair ^= NET8[k]
+                a <=> keys[pair.0]
+                b <=> keys[pair.1]
+                va <=> vals[pair.0]
+                vb <=> vals[pair.1]
+                cant cswap_key_val_u32(&mut a, &mut b, &mut va, &mut vb, trace, k)
+                vb <=> vals[pair.1]
+                va <=> vals[pair.0]
+                b <=> keys[pair.1]
+                a <=> keys[pair.0]
+                pair ^= NET8[k]
+              }
+            }
+          } delocal vb = 0
+        } delocal va = 0
+      } delocal b = 0
+    } delocal a = 0
+  } delocal pair
+}
+
+#[budget(erased_bits <= 0)]
+fn is_sorted_u32<const N: u32>(arr: &[u32; N], out: &mut bool) {
+  with {
+    let descents: u32 = 0
+    let n: u32 = N
+    for i in 1..n {
+      descents += (arr[i - 1] > arr[i]) as u32
+    }
+  } do {
+    out ^= descents == 0
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn count_inversions_u32<const N: u32>(arr: &[u32; N], count: &mut u32) {
+  with {
+    let n: u32 = N
+  } do {
+    for i in 0..n {
+      for j in (i + 1)..n {
+        count += (arr[i] > arr[j]) as u32
+      }
+    }
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn median3_acc_u32(dst: &mut u32, a: &u32, b: &u32, c: &u32) {
+  with {
+    let x: u32 = a
+    let y: u32 = b
+    let z: u32 = c
+    let trace: u32 = 0
+    let first: u32 = 0
+    let second: u32 = 1
+    let third: u32 = 2
+    cant cswap_u32(&mut x, &mut y, &mut trace, first)
+    cant cswap_u32(&mut y, &mut z, &mut trace, second)
+    cant cswap_u32(&mut x, &mut y, &mut trace, third)
+  } do {
+    dst ^= y
+  }
+}

@@ -49,6 +49,8 @@ fn stdlib_ed2027_docs_preserve_module_items_and_budgets() {
         ("codec", "zigzag_encode_u64", "Reversible word codecs", 15),
         ("bignum", "mod_add_limbs", "", 9),
         ("galois", "gf256_inv_acc", "", 14),
+        ("sort", "sort8_u32", "", 10),
+        ("sort_showcase", "main", "", 1),
         ("galois_showcase", "main", "", 1),
         ("bignum_showcase", "main", "", 1),
         ("codec_showcase", "main", "Reversible codec pipeline", 1),
@@ -125,12 +127,13 @@ fn stdlib_ed2027_sources_are_canonical() {
     command.arg("--check");
     for module in [
         "bits", "vec", "fixed", "crypto", "ring", "slice", "dsp", "hash", "search", "matrix",
-        "codec", "bignum", "galois",
+        "codec", "bignum", "galois", "sort",
     ] {
         command.arg(examples_dir().join(format!("scoped/{module}.rc")));
     }
     command.arg(showcase());
     command.arg(examples_dir().join("../ed2027/galois_showcase.rc"));
+    command.arg(examples_dir().join("../ed2027/sort_showcase.rc"));
     command.arg(examples_dir().join("../ed2027/bignum_showcase.rc"));
     command.arg(examples_dir().join("../ed2027/codec_showcase.rc"));
     command.arg(examples_dir().join("../ed2027/matrix_showcase.rc"));

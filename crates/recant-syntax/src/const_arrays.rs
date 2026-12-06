@@ -210,6 +210,7 @@ impl Reader<'_> {
                 Box::new(self.const_expr(exprs[0])?),
                 Box::new(self.const_expr(exprs[1])?),
                 !kids(comp, Rule::InclusiveRange).is_empty(),
+                self.range_modifiers(comp)?,
                 Box::new(value),
                 self.span(node),
             ));

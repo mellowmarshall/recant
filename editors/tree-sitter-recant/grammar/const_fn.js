@@ -9,8 +9,8 @@ module.exports = {
   const_let: $ => seq('let', optional('mut'), field('name', $.identifier), optional(seq(':', field('type', $.modern_scalar_type))), '=', $._expression),
   const_assignment: $ => seq(field('name', $.identifier), choice('=', '+=', '-=', '^='), $._expression),
   const_if: $ => prec.right(seq('if', $._expression, $.const_block, optional(seq('else', choice($.const_if, $.const_block))))),
-  const_for: $ => seq('for', field('variable', $.identifier), 'in', $._expression, choice('..', '..='), $._expression, $.const_block),
+  const_for: $ => seq('for', field('variable', $.identifier), 'in', $._range, $.const_block),
   const_return: $ => seq('return', $._expression),
   const_call: $ => seq(field('callee', $._qualified_identifier), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')'),
-  const_comprehension: $ => seq($._const_value, 'for', field('variable', $.identifier), 'in', $._expression, choice('..', '..='), $._expression),
+  const_comprehension: $ => seq($._const_value, 'for', field('variable', $.identifier), 'in', $._range),
 };

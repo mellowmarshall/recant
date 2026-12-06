@@ -46,7 +46,7 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
         head.kids.append(&mut node.kids);
         node.kids = head.kids;
     }
-    if node.rule == ModernFor {
+    if matches!(node.rule, ModernFor | ConstFor | ConstComprehension) {
         node.kids = node
             .kids
             .into_iter()

@@ -21,7 +21,10 @@ impl Reader<'_> {
             return Err(self.odd(s));
         };
         let exclusive = s.kids.iter().any(|k| k.rule == Rule::ExclusiveRange);
-        let reversed = s.kids.iter().any(|k| k.rule == Rule::Dot);
+        let modifiers = self.range_modifiers(s)?;
+        let reversed = modifiers.reversed;
+        let stride = u32::try_from(modifiers.stride(&self.locals.borrow().structs, span)?)
+            .map_err(|_| crate::const_fn::invalid(span, "runtime stride must fit u32"))?;
         let expressions = kids(s, Rule::Expression);
         let [low, high] = expressions[..] else {
             return self.legacy_for(s, body, index, span);
@@ -29,9 +32,15 @@ impl Reader<'_> {
         let (lo, hi, constant, bounds, index_ty) = {
             let lower = self.read_value(low, None)?;
             let upper = self.read_value(high, None)?;
-            let constant = match (lower.ty, upper.ty) {
-                (ExprType::Literal(lo), ExprType::Literal(hi)) => Some((lo, hi)),
-                _ => None,
+            let constant = if modifiers.stride.is_some() && lower.hi.is_none() && upper.hi.is_none()
+            {
+                crate::const_array_loops::constant(&lower.lo)
+                    .zip(crate::const_array_loops::constant(&upper.lo))
+            } else {
+                match (lower.ty, upper.ty) {
+                    (ExprType::Literal(lo), ExprType::Literal(hi)) => Some((lo, hi)),
+                    _ => None,
+                }
             };
             for (value, node) in [(&lower, low), (&upper, high)] {
                 if value.hi.is_some()
@@ -101,6 +110,16 @@ impl Reader<'_> {
             }
             (lo, hi, constant, bounds, index_ty)
         };
+        if let Some((lo, hi)) = constant
+            && modifiers.stride.is_some()
+        {
+            let sequence = modifiers.sequence(
+                i128::from(lo),
+                i128::from(hi) + i128::from(!exclusive),
+                i128::from(stride),
+            );
+            return self.unroll_strided(body, index, sequence, index_ty, span);
+        }
         if let Some((lo, hi)) = constant {
             let mut locals = self.locals.borrow_mut();
             if exclusive && lo >= hi {
@@ -165,7 +184,9 @@ impl Reader<'_> {
                 span: bounds,
             }
         };
-        let body = if reversed {
+        let body = if stride >= 2 {
+            self.strided_runtime(&slot, (lo, hi, exclusive), stride, &modifiers, body, span)
+        } else if reversed {
             let start = if exclusive {
                 bin(BinOp::Sub, hi, lit(1, bounds), bounds)
             } else {
@@ -240,14 +261,14 @@ fn literal_integer(expr: &ConstExpr, structs: &StructLayout) -> Option<i128> {
     }
 }
 
-fn lit(value: u32, span: Span) -> Expr {
+pub(crate) fn lit(value: u32, span: Span) -> Expr {
     Expr {
         kind: ExprKind::Lit(value),
         span,
     }
 }
 
-fn bin(op: BinOp, a: Expr, b: Expr, span: Span) -> Expr {
+pub(crate) fn bin(op: BinOp, a: Expr, b: Expr, span: Span) -> Expr {
     Expr {
         kind: ExprKind::Bin(op, Box::new(a), Box::new(b)),
         span,
@@ -281,7 +302,7 @@ fn countdown(index: &Name, start: Expr, end: Expr, body: Vec<RawStmt>, span: Spa
     scoped::local(index, start, body, end, span)
 }
 
-fn ascending(
+pub(crate) fn ascending(
     index: &Name,
     start: Expr,
     end: Expr,

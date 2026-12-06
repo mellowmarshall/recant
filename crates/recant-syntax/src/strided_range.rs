@@ -1,0 +1,118 @@
+use crate::const_expr::ConstExpr;
+use crate::const_fn::invalid;
+use crate::const_fn_eval::Evaluator;
+use crate::const_fn_scalar::{integer, parts};
+use crate::engine::Cst;
+use crate::grammar::Rule;
+use crate::read::{Reader, kids};
+use crate::structs::StructLayout;
+use crate::types::ScalarType;
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Modifiers {
+    pub(crate) stride: Option<Box<ConstExpr>>,
+    pub(crate) reversed: bool,
+    pub(crate) reverse_first: bool,
+}
+
+impl Reader<'_> {
+    pub(crate) fn range_modifiers(&self, node: &Cst) -> Result<Modifiers, Diagnostic> {
+        let Some(mods) = kids(node, Rule::RangeModifiers).first().copied() else {
+            return Ok(Modifiers::default());
+        };
+        let step = kids(mods, Rule::StepBy);
+        Ok(Modifiers {
+            stride: step
+                .first()
+                .map(|s| self.const_expr(kids(s, Rule::Expression)[0]).map(Box::new))
+                .transpose()?,
+            reversed: !kids(mods, Rule::ReverseRange).is_empty(),
+            reverse_first: mods.kids[0].rule == Rule::ReverseRange,
+        })
+    }
+}
+
+impl Modifiers {
+    pub(crate) fn stride(&self, layout: &StructLayout, span: Span) -> Result<i128, Diagnostic> {
+        Evaluator::new(layout).stride(self, span)
+    }
+
+    pub(crate) fn sequence(&self, start: i128, end: i128, step: i128) -> Sequence {
+        let count = if start < end {
+            (end - 1 - start) / step + 1
+        } else {
+            0
+        };
+        let first = if self.reversed && count > 0 {
+            if self.reverse_first {
+                end - 1
+            } else {
+                start + (count - 1) * step
+            }
+        } else {
+            start
+        };
+        Sequence {
+            first,
+            step: if self.reversed { -step } else { step },
+            count,
+        }
+    }
+}
+
+impl Evaluator<'_> {
+    pub(crate) fn stride(&mut self, modifiers: &Modifiers, span: Span) -> Result<i128, Diagnostic> {
+        let Some(expr) = &modifiers.stride else {
+            return Ok(1);
+        };
+        if reads_local(expr, &|name| self.locals.contains_key(name)) {
+            return Err(invalid(
+                span,
+                "step_by stride must be independent of local bindings",
+            ));
+        }
+        let value = self.expr(expr)?;
+        let (ty, _) = parts(&value, span)?;
+        let value = integer(&value, span)?;
+        if value < 1 || ty == Some(ScalarType::Bool) {
+            return Err(invalid(
+                span,
+                "step_by requires a positive constant integer",
+            ));
+        }
+        Ok(value)
+    }
+}
+
+pub(crate) struct Sequence {
+    first: i128,
+    step: i128,
+    pub(crate) count: i128,
+}
+
+impl Sequence {
+    pub(crate) fn at(&self, index: i128) -> i128 {
+        self.first + index * self.step
+    }
+}
+
+pub(crate) fn reads_local(expr: &ConstExpr, local: &impl Fn(&str) -> bool) -> bool {
+    match expr {
+        ConstExpr::Name(name) | ConstExpr::Boolean(name, _) => local(&name.text),
+        ConstExpr::Call(_, args) => args.iter().any(|e| reads_local(e, local)),
+        ConstExpr::Typed(_, e, _)
+        | ConstExpr::Cast(_, e, _)
+        | ConstExpr::Unary(_, _, e)
+        | ConstExpr::ByteLength(e, _)
+        | ConstExpr::Field(e, _) => reads_local(e, local),
+        ConstExpr::Bin(_, _, a, b) | ConstExpr::ByteIndex(a, b, _) => {
+            reads_local(a, local) || reads_local(b, local)
+        }
+        ConstExpr::ArrayLength(path, indices, _) => {
+            local(&path[0].text) || indices.iter().any(|e| reads_local(e, local))
+        }
+        _ => false,
+    }
+}

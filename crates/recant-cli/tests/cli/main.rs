@@ -123,3 +123,5 @@ mod const_fn;
 mod const_records;
 
 mod stdlib_galois;
+
+mod strided_loops;

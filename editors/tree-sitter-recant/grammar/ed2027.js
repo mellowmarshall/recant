@@ -157,11 +157,15 @@ module.exports = {
   ),
   range_for_statement: $ => seq(
     'for', field('variable', $.identifier), 'in',
-    choice(
-      seq('(', field('start', $._expression), field('operator', choice('..=', '..')), field('end', $._expression), ')', '.', 'rev', '(', ')'),
-      seq(field('start', $._expression), field('operator', choice('..=', '..')), field('end', $._expression)),
-    ),
+    $._range,
     field('body', $.block),
   ),
+  _range: $ => choice(
+    seq('(', field('start', $._expression), field('operator', choice('..=', '..')), field('end', $._expression), ')', $._range_modifiers),
+    seq(field('start', $._expression), field('operator', choice('..=', '..')), field('end', $._expression)),
+  ),
+  _range_modifiers: $ => choice(seq($.step_by, optional($.reverse_range)), seq($.reverse_range, optional($.step_by))),
+  step_by: $ => seq('.', 'step_by', '(', $._expression, ')'),
+  reverse_range: $ => seq('.', 'rev', '(', ')'),
   modern_with: $ => seq('with', field('setup', $.block), optional('do'), field('body', $.block)),
 };

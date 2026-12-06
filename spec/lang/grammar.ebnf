@@ -563,10 +563,10 @@ const statement = const let | const assignment | const if | const for | const re
 const let = "let", [ mutable qualifier ], identifier, [ colon, modern scalar type ], assign, expression ;
 const assignment = identifier, ( assign | add assign | subtract assign | xor assign ), expression ;
 const if = "if", expression, const block, [ "else", ( const if | const block ) ] ;
-const for = "for", identifier, "in", expression, ( inclusive range | exclusive range ), expression, const block ;
+const for = "for", identifier, "in", modern for range, const block ;
 const return = "return", expression ;
 const call = ? modern edition ?, qualified name, left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis ;
-const comprehension = const array value, "for", identifier, "in", expression, ( inclusive range | exclusive range ), expression ;
+const comprehension = const array value, "for", identifier, "in", modern for range ;
 
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;
 type alias = "type", identifier, assign, modern type ;
@@ -645,8 +645,11 @@ modern local = "local", [ secret qualifier ],
 (* The bounds are const words. The exclusive form requires lo < hi and runs
    through hi - 1. The inclusive form requires lo <= hi and runs through hi. *)
 modern for = "for", identifier, "in", modern for range, modern block ;
-modern for range = left parenthesis, expression, ( inclusive range | exclusive range ), expression, right parenthesis, dot, "rev", left parenthesis, right parenthesis
+modern for range = left parenthesis, expression, ( inclusive range | exclusive range ), expression, right parenthesis, range modifiers
                  | expression, ( inclusive range | exclusive range ), expression ;
+range modifiers = step by, [ reverse range ] | reverse range, [ step by ] ;
+step by = dot, step keyword, left parenthesis, expression, right parenthesis ;
+reverse range = dot, "rev", left parenthesis, right parenthesis ;
 exclusive range = ".." ;
 inclusive range = "..=" ;
 
@@ -715,3 +718,5 @@ const parameter = "const", identifier, colon, type u32 ;
 const arguments = namespace separator, less, const word, { comma, const word }, greater ;
 
 scalar limit = ? modern edition ?, scalar type, "::", identifier ;
+
+step keyword = "step_by" ;

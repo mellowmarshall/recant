@@ -102,6 +102,8 @@ mod scoped;
 mod secret;
 mod signed;
 mod specialize;
+mod strided_loops;
+mod strided_range;
 mod structs;
 mod structs_args;
 mod structs_instance;

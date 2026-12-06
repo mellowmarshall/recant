@@ -211,14 +211,16 @@ impl Evaluator<'_> {
             }
             (
                 Shape::Array(element, len),
-                ConstExpr::Comprehension(name, lo, hi, inclusive, value, at),
+                ConstExpr::Comprehension(name, lo, hi, inclusive, mods, value, at),
             ) => {
                 let (start, end, ty) = self.range(lo, hi, *inclusive, *at)?;
-                if end.checked_sub(start) != Some(*len as i128) {
+                let sequence = mods.sequence(start, end, self.stride(mods, *at)?);
+                if sequence.count == 0 || sequence.count != *len as i128 {
                     return Err(invalid(*at, "constant comprehension length mismatch"));
                 }
                 let mut out = Vec::new();
-                for cursor in start..end {
+                for index in 0..sequence.count {
+                    let cursor = sequence.at(index);
                     self.bind(name, self.cursor(ty, cursor), false)?;
                     out.push(self.record_value(element, value, *at)?);
                     self.locals.remove(&name.text);

@@ -68,7 +68,7 @@ impl Layout<'_> {
                 self.at[node.start].tight_left = true;
                 self.children(node, depth);
             }
-            Rule::ConstCall => {
+            Rule::ConstCall | Rule::StepBy | Rule::ReverseRange => {
                 if let Some(open) = node.kids.iter().find(|n| n.rule == Rule::LeftParenthesis) {
                     self.at[open.start].tight_left = true;
                 }

@@ -1,7 +1,6 @@
 use crate::const_expr::{ConstExpr, ConstValue};
 use crate::const_fn::{MAX_CONST_CALL_DEPTH, MAX_CONST_STEPS, Statement, invalid};
 use crate::const_fn_scalar::{self as scalar, coerce, integer, parts};
-use crate::grammar::Rule;
 use crate::structs::StructLayout;
 use crate::types::ScalarType;
 use recant_ast::ast::Name;
@@ -109,10 +108,8 @@ impl<'a> Evaluator<'a> {
                 ))
             }
             Typed(ty, value, span) => self.typed(ty, value, *span),
-            Array(..) | Comprehension(..) => Err(invalid(
-                Span::default(),
-                "constant array requires an array type",
-            )),
+            Array(values, repeat, span) => self.array_literal(values, repeat.as_deref(), *span),
+            Comprehension(..) => self.comprehension(expr),
             ByteIndex(array, index, span) => {
                 let array = self.expr(array)?;
                 let index = usize::try_from(integer(&self.expr(index)?, *span)?)
@@ -147,7 +144,8 @@ impl<'a> Evaluator<'a> {
                 _ => Err(invalid(*span, "len requires a constant array")),
             },
             ArrayLength(path, indices, span) => {
-                if self.layout.const_exprs.contains_key(&path[0].text)
+                if self.locals.contains_key(&path[0].text)
+                    || self.layout.const_exprs.contains_key(&path[0].text)
                     || self.layout.consts.contains_key(&path[0].text)
                 {
                     let mut value = self.name(&path[0])?;
@@ -311,36 +309,20 @@ impl<'a> Evaluator<'a> {
                 };
                 self.bind(name, value, *mutable)?;
             }
-            Statement::Assign(path, op, expr) => {
-                let name = &path[0];
-                let (old, mutable) = self
-                    .locals
-                    .get(&name.text)
-                    .cloned()
-                    .ok_or_else(|| invalid(name.span, "assignment requires a local"))?;
-                if !mutable {
-                    return Err(invalid(
-                        name.span,
-                        "cannot assign to an immutable local or parameter",
-                    ));
-                }
-                let mut root = old.clone();
-                let mut old = old;
-                for field in &path[1..] {
-                    old = crate::const_records::field(&old, field)?;
-                }
+            Statement::Assign(name, path, op, expr) => self.assign(name, path, *op, expr)?,
+            Statement::Match(expr, arms, span) => {
                 let value = self.expr(expr)?;
-                let value = match op {
-                    Rule::AddAssign => scalar::binary(Rule::Plus, old.clone(), value, name.span)?,
-                    Rule::SubtractAssign => {
-                        scalar::binary(Rule::Minus, old.clone(), value, name.span)?
+                let ty = crate::const_fn_match::scalar(&value, *span)?;
+                let intervals = crate::const_fn_match::intervals(arms, ty, self, *span)?;
+                let value = integer(&value, *span)?;
+                for (arm, ranges) in arms.iter().zip(intervals) {
+                    self.step(*span)?;
+                    if ranges.is_empty()
+                        || ranges.iter().any(|&(lo, hi)| lo <= value && value <= hi)
+                    {
+                        return self.block(&arm.body);
                     }
-                    Rule::XorAssign => scalar::binary(Rule::Xor, old.clone(), value, name.span)?,
-                    _ => value,
-                };
-                let value = crate::const_fn_records::assign_value(&old, value, name.span)?;
-                crate::const_fn_records::replace(&mut root, &path[1..], value)?;
-                self.locals.insert(name.text.clone(), (root, true));
+                }
             }
             Statement::If(cond, yes, no, span) => {
                 let value = self.expr(cond)?;

@@ -45,7 +45,8 @@ impl Layout<'_> {
             | Rule::LocalStatement
             | Rule::ForStatement
             | Rule::WithStatement
-            | Rule::MatchArm => {
+            | Rule::MatchArm
+            | Rule::ConstMatchArm => {
                 if matches!(node.rule, Rule::Procedure | Rule::ConstFunction) {
                     self.line(node.start, depth);
                 }
@@ -80,12 +81,20 @@ impl Layout<'_> {
                     self.visit(statement, depth);
                 }
             }
-            Rule::MatchStatement => {
-                for arm in node.kids.iter().filter(|k| k.rule == Rule::MatchArm) {
+            Rule::MatchStatement | Rule::ConstMatch => {
+                for arm in node
+                    .kids
+                    .iter()
+                    .filter(|k| matches!(k.rule, Rule::MatchArm | Rule::ConstMatchArm))
+                {
                     self.line(arm.start, depth + 1);
                     self.visit(arm, depth + 1);
                 }
-                if node.kids.iter().any(|k| k.rule == Rule::MatchArm) {
+                if node
+                    .kids
+                    .iter()
+                    .any(|k| matches!(k.rule, Rule::MatchArm | Rule::ConstMatchArm))
+                {
                     self.boundary(node.end - 1, depth);
                 } else {
                     self.at[node.end - 1].tight_left = true;

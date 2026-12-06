@@ -121,6 +121,7 @@ mod stdlib_bignum;
 
 mod composite_locals;
 mod const_fn;
+mod const_fn_arrays_match;
 mod const_fn_records;
 mod const_records;
 

@@ -36,7 +36,7 @@ pub(crate) fn record_type(tokens: &[Token], node: &Cst) -> Option<String> {
 pub(crate) fn field_path(tokens: &[Token], mut end: usize) -> Option<Vec<&str>> {
     let mut names = Vec::new();
     loop {
-        if matches!(tokens.get(end)?.text.as_str(), "]" | ")") {
+        while matches!(tokens.get(end)?.text.as_str(), "]" | ")") {
             let close = tokens[end].text.as_str();
             let open = if close == "]" { "[" } else { "(" };
             let mut depth = 1;
@@ -91,7 +91,7 @@ pub(crate) fn call_start(tokens: &[Token], mut at: usize) -> Option<usize> {
 
 pub(crate) fn field_base(tokens: &[Token], mut at: usize) -> Option<usize> {
     loop {
-        if matches!(tokens.get(at)?.text.as_str(), "]" | ")") {
+        while matches!(tokens.get(at)?.text.as_str(), "]" | ")") {
             let close = tokens[at].text.as_str();
             let open = if close == "]" { "[" } else { "(" };
             let mut depth = 1;

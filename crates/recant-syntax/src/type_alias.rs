@@ -309,6 +309,10 @@ fn expand(
     tokens: &mut Vec<Token>,
     aliases: &HashMap<String, Alias>,
 ) -> Result<(), Diagnostic> {
+    if node.rule == ConstFunction {
+        crate::const_fn_parse::aliases(node, tokens, aliases);
+        return Ok(());
+    }
     node.kids.retain(|k| {
         !(k.rule == Declaration && k.kids.first().is_some_and(|c| c.rule == TypeAlias))
     });

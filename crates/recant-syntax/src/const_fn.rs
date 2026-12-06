@@ -22,7 +22,8 @@ pub(crate) struct Function {
 #[derive(Clone, Debug)]
 pub(crate) enum Statement {
     Let(Name, bool, Option<Alias>, ConstExpr),
-    Assign(Vec<Name>, Rule, ConstExpr),
+    Assign(Name, Vec<Access>, Rule, ConstExpr),
+    Match(ConstExpr, Vec<crate::const_fn_match::Arm>, Span),
     If(ConstExpr, Vec<Self>, Vec<Self>, Span),
     For(
         Name,
@@ -33,6 +34,12 @@ pub(crate) enum Statement {
         Vec<Self>,
     ),
     Return(ConstExpr, Span),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Access {
+    Field(Name),
+    Index(ConstExpr, Span),
 }
 
 pub(crate) fn invalid(span: Span, message: impl Into<String>) -> Diagnostic {
@@ -129,6 +136,11 @@ fn check_block(body: &[Statement], mut names: HashSet<String>) -> Result<(), Dia
     for statement in body {
         match statement {
             Statement::Let(name, ..) => bind(&mut names, name)?,
+            Statement::Match(_, arms, _) => {
+                for arm in arms {
+                    check_block(&arm.body, names.clone())?;
+                }
+            }
             Statement::If(_, yes, no, _) => {
                 check_block(yes, names.clone())?;
                 check_block(no, names.clone())?;

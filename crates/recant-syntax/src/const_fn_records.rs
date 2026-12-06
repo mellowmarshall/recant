@@ -52,6 +52,9 @@ pub(crate) fn expect(target: &ExprType, actual: &ExprType, span: Span) -> Result
     }
     match (target, actual) {
         (ExprType::Scalar(t), a) => crate::const_fn_types::expect_scalar(*t, a, span),
+        (ExprType::UntypedInt, ExprType::Scalar(crate::types::ScalarType::Bool)) => {
+            Err(invalid(span, "constant scalar type mismatch"))
+        }
         (ExprType::UntypedInt, a) => crate::const_fn_types::require_scalar(a, span),
         (ExprType::Aggregate(a), ExprType::Aggregate(b)) => expect_value(a, b, span),
         _ if target == actual => Ok(()),
@@ -146,46 +149,21 @@ pub(crate) fn array(
         .map(|v| placeholder(expr(v, layout, locals, depth)?, span))
         .collect::<Result<Vec<_>, _>>()?;
     let values = if let Some(repeat) = repeat {
-        let mut errors = Vec::new();
-        let n = repeat
-            .eval(layout, &mut errors)
+        let n = locals
+            .constant(repeat, layout)
             .and_then(|v| v.word())
             .filter(|n| *n > 0 && *n <= 1024)
             .ok_or_else(|| invalid(span, "invalid constant array length"))?;
+        if crate::const_fn_array_ops::leaves(&values[0]).saturating_mul(n as usize) > 1024 {
+            return Err(invalid(span, "constant array exceeds 1024 scalar leaves"));
+        }
         vec![values[0].clone(); n as usize]
     } else {
         values
     };
-    Ok(ExprType::Aggregate(ConstValue::RecordArray(values.into())))
-}
-
-pub(crate) fn project(mut ty: ExprType, path: &[Name]) -> Result<ExprType, Diagnostic> {
-    for name in path {
-        ty = match ty {
-            ExprType::Aggregate(v) => value_type(&crate::const_records::field(&v, name)?),
-            _ => return Err(invalid(name.span, "field requires a constant record")),
-        };
-    }
-    Ok(ty)
-}
-
-pub(crate) fn replace(
-    value: &mut ConstValue,
-    path: &[Name],
-    replacement: ConstValue,
-) -> Result<(), Diagnostic> {
-    let Some((name, rest)) = path.split_first() else {
-        *value = replacement;
-        return Ok(());
-    };
-    let ConstValue::Record(_, fields) = value else {
-        return Err(invalid(name.span, "field requires a constant record"));
-    };
-    let field = std::sync::Arc::make_mut(fields)
-        .iter_mut()
-        .find(|(n, _)| n == &name.text)
-        .ok_or_else(|| invalid(name.span, "unknown constant field"))?;
-    replace(&mut field.1, rest, replacement)
+    Ok(value_type(&crate::const_fn_array_ops::checked_array(
+        values, span,
+    )?))
 }
 
 pub(crate) fn refine(
@@ -250,6 +228,31 @@ pub(crate) fn assign_value(
                 })
                 .collect::<Result<Vec<_>, Diagnostic>>()?;
             Ok(ConstValue::Record(key.clone(), out.into()))
+        }
+        (old @ (ConstValue::Array(..) | ConstValue::RecordArray(_)), value) => {
+            let old_values = crate::const_record_reads::elements(old, span)?;
+            let values = crate::const_record_reads::elements(&value, span)?;
+            if old_values.len() != values.len() {
+                return Err(invalid(span, "constant array length mismatch"));
+            }
+            let values = old_values
+                .iter()
+                .zip(values)
+                .map(|(old, new)| assign_value(old, new, span))
+                .collect::<Result<Vec<_>, _>>()?;
+            if let ConstValue::Array(ty, _, dims) = old {
+                let mut words = Vec::new();
+                for value in values {
+                    match value {
+                        ConstValue::Scalar(_, bits) => words.push(bits),
+                        ConstValue::Array(_, bits, _) => words.extend(bits.iter().copied()),
+                        _ => return Err(invalid(span, "constant array element type mismatch")),
+                    }
+                }
+                Ok(ConstValue::Array(*ty, words.into(), dims.clone()))
+            } else {
+                Ok(ConstValue::RecordArray(values.into()))
+            }
         }
         (ConstValue::Record(..), _) => Err(invalid(span, "constant structural type mismatch")),
         (_, value) => Ok(value),

@@ -209,6 +209,6 @@ pub(super) fn runtime(ts: bool) -> String {
     let number = annotation(ts, "number");
     let stop = annotation(ts, "RecantStopCode");
     format!(
-        "function recant_object(value{unknown}) {{\nif (value === null || typeof value !== 'object' || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) throw new RecantError(6);\n}}\nfunction recant_array(value{unknown}, size{number}, stop{stop}) {{\nif (!Array.isArray(value) || value.length !== size) throw new RecantError(stop);\n}}\nfunction recant_number(value{unknown}, min{number}, max{number}) {{\nif (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw new RecantError(6);\n}}\n"
+        "function recant_object(value{unknown}) {{\nif (value === null || typeof value !== 'object' || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) throw new RecantError(6);\n}}\nfunction recant_array(value{unknown}, size{number}, stop{stop}) {{\nif (!Array.isArray(value) || value.length !== size) throw new RecantError(stop);\n}}\nfunction recant_number(value{unknown}, min{number}, max{number}) {{\nif (typeof value !== 'number' || !Number.isInteger(value) || Object.is(value, -0) || value < min || value > max) throw new RecantError(6);\n}}\n"
     )
 }

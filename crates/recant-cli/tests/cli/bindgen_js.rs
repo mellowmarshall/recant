@@ -198,17 +198,17 @@ for (const run of [kernel_forward, kernel_backward]) {
     for (const mutate of [
         s => s.item = null, s => s.item = [], s => s.items[1] = null,
         s => s.recant_flags.pop(), s => s.recant_flags.push(0), s => s.recant_flags = null,
-        s => s.recant_flags[0] = 3, s => s.recant_flags[0] = 1.5, s => s.recant_flags[0] = true,
-        s => s.wide = NaN, s => s.wide = Infinity, s => s.wide = 1.5,
+        s => s.recant_flags[0] = 3, s => s.recant_flags[0] = 1.5, s => s.recant_flags[0] = true, s => s.recant_flags[0] = -0,
+        s => s.wide = NaN, s => s.wide = Infinity, s => s.wide = 1.5, s => s.wide = -0,
         s => s.wide = 4294967296, s => s.wide = -1, s => s.wide = 1n, s => s.wide = '1',
-        s => s.narrow = 2147483648, s => s.narrow = -2147483649,
+        s => s.narrow = 2147483648, s => s.narrow = -2147483649, s => s.narrow = -0,
         s => s.item.value = -129, s => s.item.value = 128, s => s.item.bits = 256,
         s => s.item.signed = -32769, s => s.item.unsigned = 65536,
         s => s.item.large = 18446744073709551616n, s => s.item.large = -1n,
         s => s.item.small = -9223372036854775809n, s => s.item.small = 9223372036854775808n,
         s => s.item.large = 0, s => s.item.flag = 1,
-        s => s.grid[0][0] = NaN, s => s.items[0].value = false,
-        s => s.recant_slots[0] = -1, s => delete s.grid[0][0],
+        s => s.grid[0][0] = NaN, s => s.grid[0][0] = -0, s => s.items[0].value = false,
+        s => s.recant_slots[0] = -1, s => s.recant_slots[0] = -0, s => delete s.grid[0][0],
     ]) {
         const s = createKernelState(); mutate(s); stopped(run, s, RecantStop.SCheck);
     }

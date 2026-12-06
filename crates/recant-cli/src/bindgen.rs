@@ -11,6 +11,14 @@ mod c;
 mod c_expr;
 #[path = "bindgen_cells.rs"]
 mod cells;
+#[path = "bindgen_cpp.rs"]
+mod cpp;
+#[path = "bindgen_cpp_expr.rs"]
+mod cpp_expr;
+#[path = "bindgen_cpp_layout.rs"]
+mod cpp_layout;
+#[path = "bindgen_cpp_proc.rs"]
+mod cpp_proc;
 #[path = "bindgen_python.rs"]
 mod python;
 #[path = "bindgen_python_expr.rs"]
@@ -59,12 +67,18 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     let file = file.ok_or("bindgen needs FILE.rc")?;
     let lang = options
         .remove("--lang")
-        .ok_or("bindgen needs --lang c|rust|python (alias py)")?;
-    if !matches!(lang.as_str(), "c" | "rust" | "python" | "py") {
-        return Err("bindgen --lang must be c, rust, python or py".into());
+        .ok_or("bindgen needs --lang c|rust|python|cpp (aliases py, c++)")?;
+    if !matches!(
+        lang.as_str(),
+        "c" | "rust" | "python" | "py" | "cpp" | "c++"
+    ) {
+        return Err("bindgen --lang must be c, rust, python or py, cpp or c++".into());
     }
     let name = options.remove("--name").unwrap_or_else(|| "recant".into());
-    host_identifier(&name, matches!(lang.as_str(), "python" | "py"))?;
+    host_identifier(&name, &lang)?;
+    if matches!(lang.as_str(), "cpp" | "c++") && (name.ends_with('_') || name == "std") {
+        return Err("C++ namespace must not be std or end with an underscore".into());
+    }
     let out = options.remove("--out");
     if out
         .as_ref()
@@ -84,28 +98,30 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
 pub fn command(args: &Args) -> Result<Exit, Exit> {
     let src = stages::read(&args.file)?;
     let module = stages::module(&args.file, &src, false)?;
-    let read_layout = if matches!(args.lang.as_str(), "python" | "py") {
-        recant_syntax::host_layout::read_file_python
+    let path = std::path::Path::new(&args.file);
+    let layout = if matches!(args.lang.as_str(), "python" | "py" | "cpp" | "c++") {
+        recant_syntax::host_layout::read_file_tagged(
+            path,
+            &src,
+            matches!(args.lang.as_str(), "cpp" | "c++"),
+        )
     } else {
-        recant_syntax::host_layout::read_file
-    };
-    let layout = read_layout(std::path::Path::new(&args.file), &src).map_err(|ds| {
+        recant_syntax::host_layout::read_file(path, &src)
+    }
+    .map_err(|ds| {
         stages::report(&args.file, &ds, &src);
         Exit::Diagnostics
     })?;
     let kernel = stages::checked(&module, |_| {
-        Kernel::new(
-            &module,
-            layout,
-            &args.name,
-            matches!(args.lang.as_str(), "python" | "py"),
-        )
-        .map_err(|e| stages::fail(Exit::Compile, format!("bindgen: {e}")))
+        Kernel::new(&module, layout, &args.name, &args.lang)
+            .map_err(|e| stages::fail(Exit::Compile, format!("bindgen: {e}")))
     })?;
     let text = if args.lang == "c" {
         c::generate(&kernel)
     } else if args.lang == "rust" {
         rust::generate(&kernel)
+    } else if matches!(args.lang.as_str(), "cpp" | "c++") {
+        cpp::generate(&kernel)
     } else {
         python::generate(&kernel)
     };
@@ -154,9 +170,11 @@ fn identifier(name: &str) -> Result<(), String> {
     }
 }
 
-fn host_identifier(name: &str, python: bool) -> Result<(), String> {
-    if python {
+fn host_identifier(name: &str, lang: &str) -> Result<(), String> {
+    if matches!(lang, "python" | "py") {
         python_layout::identifier(name)
+    } else if matches!(lang, "cpp" | "c++") {
+        cpp_layout::identifier(name)
     } else {
         identifier(name)
     }
@@ -174,7 +192,8 @@ struct Kernel {
 }
 
 impl Kernel {
-    fn new(m: &Module, layout: Layout, prefix: &str, python: bool) -> Result<Self, String> {
+    fn new(m: &Module, layout: Layout, prefix: &str, lang: &str) -> Result<Self, String> {
+        let python = matches!(lang, "python" | "py");
         if m.has_io() {
             return Err("I/O horizon instructions are not supported in host bindings".into());
         }
@@ -182,7 +201,7 @@ impl Kernel {
         ty[..1].make_ascii_uppercase();
         let mut records = BTreeSet::new();
         for r in &layout.records {
-            host_identifier(&r.name, python)?;
+            host_identifier(&r.name, lang)?;
             if !records.insert(&r.name) {
                 return Err(format!("duplicate host record name {}", r.name));
             }
@@ -193,11 +212,20 @@ impl Kernel {
                 return Err(format!("struct {} conflicts with RecantStop", r.name));
             }
             for f in &r.fields {
-                host_identifier(&f.name, python)?;
+                if matches!(lang, "cpp" | "c++") && f.name == r.name {
+                    return Err(format!(
+                        "field {} conflicts with its C++ record name",
+                        f.name
+                    ));
+                }
+                host_identifier(&f.name, lang)?;
             }
         }
         for f in &layout.globals {
-            host_identifier(&f.name, python)?;
+            host_identifier(&f.name, lang)?;
+        }
+        if matches!(lang, "cpp" | "c++") {
+            cpp_layout::validate_guard(&layout, prefix)?;
         }
         let mut scalar = BTreeMap::new();
         for (core, path) in &layout.scalar_leaves {

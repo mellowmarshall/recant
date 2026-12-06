@@ -13,6 +13,7 @@ mod array_expr_reads;
 mod arx256;
 mod bank;
 mod bindgen;
+mod bindgen_cpp;
 mod bindgen_native;
 mod bindgen_python;
 mod borrows;

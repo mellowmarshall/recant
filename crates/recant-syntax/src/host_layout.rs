@@ -77,27 +77,32 @@ pub struct Layout {
 
 #[doc = "Read layouts with the compiler's declaration and constant resolver. Imports are currently refused."]
 pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
-    read_with(src, None, false)
+    read_with(src, None, false, false)
 }
 
 #[doc = "Read host layouts with file-relative imports and type aliases."]
 pub fn read_file(path: &std::path::Path, src: &str) -> Result<Layout, Vec<Diagnostic>> {
     let file = crate::parse::FileContext::new(path, &|p| std::fs::read_to_string(p))
         .map_err(|d| vec![d])?;
-    read_with(src, Some(&file), false)
+    read_with(src, Some(&file), false, false)
 }
 
-#[doc = "Read host layouts including tagged enum storage for Python bindings."]
-pub fn read_file_python(path: &std::path::Path, src: &str) -> Result<Layout, Vec<Diagnostic>> {
+#[doc = "Read tagged host storage, optionally with C++ compatible qualified type names."]
+pub fn read_file_tagged(
+    path: &std::path::Path,
+    src: &str,
+    cpp: bool,
+) -> Result<Layout, Vec<Diagnostic>> {
     let file = crate::parse::FileContext::new(path, &|p| std::fs::read_to_string(p))
         .map_err(|d| vec![d])?;
-    read_with(src, Some(&file), true)
+    read_with(src, Some(&file), true, cpp)
 }
 
 fn read_with(
     src: &str,
     file: Option<&crate::parse::FileContext<'_>>,
     tagged_enums: bool,
+    cpp: bool,
 ) -> Result<Layout, Vec<Diagnostic>> {
     let (mut tokens, mut tree) = crate::parse::concrete(src)?;
     let imports = Reader::new(&tokens)
@@ -179,7 +184,27 @@ fn read_with(
         })
         .collect();
     records.sort_by_key(|(name, def)| (def.depth, *name));
-    let tuple_names = tuple_host_names(&records);
+    if cpp {
+        let source_order: Vec<_> = decls
+            .iter()
+            .filter_map(|d| match d {
+                TopDecl::StructDef { name, .. } => Some(name.text.clone()),
+                TopDecl::EnumDef { name, .. } => Some(crate::enums::type_key(&name.text)),
+                _ => None,
+            })
+            .collect();
+        records.sort_by_key(|(name, def)| {
+            (
+                source_order
+                    .iter()
+                    .position(|n| n == *name)
+                    .map_or(0, |i| i + 1),
+                def.depth,
+                *name,
+            )
+        });
+    }
+    let tuple_names = tuple_host_names(&records, cpp);
     let mut out = Layout {
         records: Vec::new(),
         globals: Vec::new(),
@@ -297,25 +322,29 @@ fn read_with(
     Ok(out)
 }
 
-fn raw_record_name(name: &str) -> String {
+fn raw_record_name(name: &str, cpp: bool) -> String {
     let bare = name.strip_prefix("enum ").unwrap_or(name);
     let clean = bare
         .strip_prefix('$')
         .map_or_else(|| bare.to_owned(), |rest| format!("m{rest}"));
-    clean.replace("::", "__")
+    clean.replace("::", if cpp { "_" } else { "__" })
 }
 
-fn tuple_host_names(records: &[(&String, &structs::StructDef)]) -> HashMap<String, String> {
+fn tuple_host_names(
+    records: &[(&String, &structs::StructDef)],
+    cpp: bool,
+) -> HashMap<String, String> {
     let mut taken: HashSet<String> = records
         .iter()
         .filter(|(name, _)| crate::tuples::host_name(name).is_none())
-        .map(|(name, _)| raw_record_name(name))
+        .map(|(name, _)| raw_record_name(name, cpp))
         .collect();
     taken.insert("State".into());
     taken.insert("RecantStop".into());
     let mut names = HashMap::new();
     for (name, _) in records {
         let Some(base) = crate::tuples::host_name(name) else {
+            names.insert((*name).clone(), raw_record_name(name, cpp));
             continue;
         };
         let mut candidate = base.clone();
@@ -336,7 +365,7 @@ pub(crate) fn record_name(name: &str, tuple_names: &HashMap<String, String>) -> 
     if let Some(name) = crate::tuples::host_name(name) {
         return name;
     }
-    raw_record_name(name)
+    raw_record_name(name, false)
 }
 
 fn used_records(

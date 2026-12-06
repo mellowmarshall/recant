@@ -1,0 +1,46 @@
+edition "2027"
+
+import "std/sort.rc" as sort
+
+const INPUT: [u32; 8] = [8, 7, 6, 5, 4, 3, 2, 1]
+const SIGNED: [i32; 8] = [-2147483648, -3, 0, 2147483647, -3, 7, -1, 2]
+const VALUES: [u32; 8] = [80, 70, 60, 50, 40, 30, 20, 10]
+
+out: u32
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  with {
+    let arr: [u32; 8]
+    let signed: [i32; 8]
+    let keys: [u32; 8]
+    let vals: [u32; 8]
+    let trace: u32 = 0
+    let signed_trace: u32 = 0
+    let pair_trace: u32 = 0
+    let inversions: u32 = 0
+    let sorted: bool = 0
+    let median: u32 = 0
+    let a: u32 = 9
+    let b: u32 = 1
+    let c: u32 = 5
+    arr ^= INPUT
+    signed ^= SIGNED
+    keys ^= INPUT
+    vals ^= VALUES
+    cant sort::count_inversions_u32::<8>(&arr, &mut inversions)
+    cant sort::sort8_u32(&mut arr, &mut trace)
+    cant sort::sort8_i32(&mut signed, &mut signed_trace)
+    cant sort::sort8_key_val_u32(&mut keys, &mut vals, &mut pair_trace)
+    cant sort::is_sorted_u32::<8>(&arr, &mut sorted)
+    cant sort::median3_acc_u32(&mut median, &a, &b, &c)
+  } do {
+    assert sorted && inversions == 28 && median == 5
+    assert arr[0] == 1 && arr[7] == 8
+    assert signed[0] == -2147483648 && signed[7] == 2147483647
+    assert keys[0] == 1 && vals[0] == 10 && keys[7] == 8 && vals[7] == 80
+    out ^= median
+  }
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 200000 with budget 200000

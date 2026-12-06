@@ -125,5 +125,6 @@ mod const_fn_records;
 mod const_records;
 
 mod stdlib_galois;
+mod stdlib_sort;
 
 mod strided_loops;

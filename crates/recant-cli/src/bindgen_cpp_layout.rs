@@ -30,7 +30,7 @@ pub(super) fn identifier(name: &str) -> Result<(), String> {
         || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         || name.contains("__")
         || name.starts_with("recant_")
-        || super::is_c_std_macro(name)
+        || super::ident::is_c_std_macro(name)
         || STD_MACROS.split_whitespace().any(|s| s == name)
         || RESERVED.split_whitespace().any(|s| s == name)
     {

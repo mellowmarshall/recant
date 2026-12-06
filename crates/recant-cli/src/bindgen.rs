@@ -19,6 +19,18 @@ mod cpp_expr;
 mod cpp_layout;
 #[path = "bindgen_cpp_proc.rs"]
 mod cpp_proc;
+#[path = "bindgen_go.rs"]
+mod go;
+#[path = "bindgen_go_expr.rs"]
+mod go_expr;
+#[path = "bindgen_go_layout.rs"]
+mod go_layout;
+#[path = "bindgen_go_proc.rs"]
+mod go_proc;
+#[path = "bindgen_go_values.rs"]
+mod go_values;
+#[path = "bindgen_ident.rs"]
+mod ident;
 #[path = "bindgen_python.rs"]
 mod python;
 #[path = "bindgen_python_expr.rs"]
@@ -67,15 +79,19 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     let file = file.ok_or("bindgen needs FILE.rc")?;
     let lang = options
         .remove("--lang")
-        .ok_or("bindgen needs --lang c|rust|python|cpp (aliases py, c++)")?;
+        .ok_or("bindgen needs --lang c|rust|python|cpp|go (aliases py, c++)")?;
     if !matches!(
         lang.as_str(),
-        "c" | "rust" | "python" | "py" | "cpp" | "c++"
+        "c" | "rust" | "python" | "py" | "cpp" | "c++" | "go"
     ) {
-        return Err("bindgen --lang must be c, rust, python or py, cpp or c++".into());
+        return Err("bindgen --lang must be c, rust, python or py, cpp or c++, go".into());
     }
     let name = options.remove("--name").unwrap_or_else(|| "recant".into());
-    host_identifier(&name, &lang)?;
+    if lang == "go" {
+        go_layout::package(&name)?;
+    } else {
+        ident::host_identifier(&name, &lang)?;
+    }
     if matches!(lang.as_str(), "cpp" | "c++") && (name.ends_with('_') || name == "std") {
         return Err("C++ namespace must not be std or end with an underscore".into());
     }
@@ -99,11 +115,11 @@ pub fn command(args: &Args) -> Result<Exit, Exit> {
     let src = stages::read(&args.file)?;
     let module = stages::module(&args.file, &src, false)?;
     let path = std::path::Path::new(&args.file);
-    let layout = if matches!(args.lang.as_str(), "python" | "py" | "cpp" | "c++") {
+    let layout = if matches!(args.lang.as_str(), "python" | "py" | "cpp" | "c++" | "go") {
         recant_syntax::host_layout::read_file_tagged(
             path,
             &src,
-            matches!(args.lang.as_str(), "cpp" | "c++"),
+            matches!(args.lang.as_str(), "cpp" | "c++" | "go"),
         )
     } else {
         recant_syntax::host_layout::read_file(path, &src)
@@ -122,6 +138,8 @@ pub fn command(args: &Args) -> Result<Exit, Exit> {
         rust::generate(&kernel)
     } else if matches!(args.lang.as_str(), "cpp" | "c++") {
         cpp::generate(&kernel)
+    } else if args.lang == "go" {
+        go::generate(&kernel)
     } else {
         python::generate(&kernel)
     };
@@ -131,53 +149,6 @@ pub fn command(args: &Args) -> Result<Exit, Exit> {
             .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?,
     }
     Ok(Exit::Ok)
-}
-
-fn is_c_std_macro(name: &str) -> bool {
-    const EXACT: &str = "NULL offsetof SIZE_MAX PTRDIFF_MIN PTRDIFF_MAX SIG_ATOMIC_MIN SIG_ATOMIC_MAX WCHAR_MIN WCHAR_MAX WINT_MIN WINT_MAX INTPTR_MIN INTPTR_MAX UINTPTR_MAX INTMAX_MIN INTMAX_MAX UINTMAX_MAX INTMAX_C UINTMAX_C";
-    if EXACT.split_whitespace().any(|s| s == name) {
-        return true;
-    }
-    let Some(rest) = name
-        .strip_prefix("UINT")
-        .or_else(|| name.strip_prefix("INT"))
-    else {
-        return false;
-    };
-    let rest = rest
-        .strip_prefix("_LEAST")
-        .or_else(|| rest.strip_prefix("_FAST"))
-        .unwrap_or(rest);
-    let Some((digits, suffix)) = rest.split_once('_') else {
-        return false;
-    };
-    !digits.is_empty()
-        && digits.bytes().all(|b| b.is_ascii_digit())
-        && matches!(suffix, "MIN" | "MAX" | "C")
-}
-
-fn identifier(name: &str) -> Result<(), String> {
-    const RESERVED: &str = "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while alignas alignof bool complex imaginary noreturn static_assert thread_local as async await become box crate dyn false final fn gen impl in let loop macro match mod move mut override priv pub ref self Self super trait true try type typeof unsafe unsized use virtual where yield abstract RecantStop";
-    if !name.starts_with(|c: char| c.is_ascii_alphabetic())
-        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        || name.starts_with("recant_")
-        || is_c_std_macro(name)
-        || RESERVED.split_whitespace().any(|s| s == name)
-    {
-        Err(format!("unsupported host identifier `{name}`"))
-    } else {
-        Ok(())
-    }
-}
-
-fn host_identifier(name: &str, lang: &str) -> Result<(), String> {
-    if matches!(lang, "python" | "py") {
-        python_layout::identifier(name)
-    } else if matches!(lang, "cpp" | "c++") {
-        cpp_layout::identifier(name)
-    } else {
-        identifier(name)
-    }
 }
 
 struct Kernel {
@@ -193,6 +164,9 @@ struct Kernel {
 
 impl Kernel {
     fn new(m: &Module, layout: Layout, prefix: &str, lang: &str) -> Result<Self, String> {
+        if lang == "go" {
+            go_layout::validate(&layout)?;
+        }
         let python = matches!(lang, "python" | "py");
         if m.has_io() {
             return Err("I/O horizon instructions are not supported in host bindings".into());
@@ -201,7 +175,7 @@ impl Kernel {
         ty[..1].make_ascii_uppercase();
         let mut records = BTreeSet::new();
         for r in &layout.records {
-            host_identifier(&r.name, lang)?;
+            ident::host_identifier(&r.name, lang)?;
             if !records.insert(&r.name) {
                 return Err(format!("duplicate host record name {}", r.name));
             }
@@ -218,11 +192,11 @@ impl Kernel {
                         f.name
                     ));
                 }
-                host_identifier(&f.name, lang)?;
+                ident::host_identifier(&f.name, lang)?;
             }
         }
         for f in &layout.globals {
-            host_identifier(&f.name, lang)?;
+            ident::host_identifier(&f.name, lang)?;
         }
         if matches!(lang, "cpp" | "c++") {
             cpp_layout::validate_guard(&layout, prefix)?;

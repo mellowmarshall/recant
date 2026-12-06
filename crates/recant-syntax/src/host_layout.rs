@@ -77,19 +77,27 @@ pub struct Layout {
 
 #[doc = "Read layouts with the compiler's declaration and constant resolver. Imports are currently refused."]
 pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
-    read_with(src, None)
+    read_with(src, None, false)
 }
 
 #[doc = "Read host layouts with file-relative imports and type aliases."]
 pub fn read_file(path: &std::path::Path, src: &str) -> Result<Layout, Vec<Diagnostic>> {
     let file = crate::parse::FileContext::new(path, &|p| std::fs::read_to_string(p))
         .map_err(|d| vec![d])?;
-    read_with(src, Some(&file))
+    read_with(src, Some(&file), false)
+}
+
+#[doc = "Read host layouts including tagged enum storage for Python bindings."]
+pub fn read_file_python(path: &std::path::Path, src: &str) -> Result<Layout, Vec<Diagnostic>> {
+    let file = crate::parse::FileContext::new(path, &|p| std::fs::read_to_string(p))
+        .map_err(|d| vec![d])?;
+    read_with(src, Some(&file), true)
 }
 
 fn read_with(
     src: &str,
     file: Option<&crate::parse::FileContext<'_>>,
+    tagged_enums: bool,
 ) -> Result<Layout, Vec<Diagnostic>> {
     let (mut tokens, mut tree) = crate::parse::concrete(src)?;
     let imports = Reader::new(&tokens)
@@ -155,7 +163,7 @@ fn read_with(
         .collect();
     imported.sort_by_key(|(name, def)| (def.depth, *name));
     for (name, def) in imported {
-        if def.variants.is_some() && !borrowed_types.contains(name) {
+        if !tagged_enums && def.variants.is_some() && !borrowed_types.contains(name) {
             return Err(vec![Diagnostic::new(
                 Code::StructKind,
                 used_types[name],
@@ -185,7 +193,9 @@ fn read_with(
     for d in decls {
         let (name, kind) = match d {
             TopDecl::Const { .. } | TopDecl::ConstFunction(_) => continue,
-            TopDecl::EnumDef { name, .. } if !borrowed_types.contains(&name.text) => {
+            TopDecl::EnumDef { name, .. }
+                if !tagged_enums && !borrowed_types.contains(&name.text) =>
+            {
                 return Err(vec![Diagnostic::new(
                     Code::StructKind,
                     name.span,

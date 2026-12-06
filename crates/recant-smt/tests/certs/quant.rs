@@ -104,6 +104,9 @@ fn with_proved_equalities(cert: &Certificate, at: usize, equalities: [&str; 2]) 
 pub(crate) fn verify(solver: &Z3, cert: &Certificate, label: &str) -> Verdict {
     let cache = Cache::standard();
     let v = match cert.claim {
+        Claim::Lift if cert.query.contains(recant_smt::rmir_wide::MARK) => {
+            recant_smt::cert::prove_in(solver, &cache, cert, ATTEMPT_RLIMIT)
+        }
         Claim::Lift => {
             let at = cert.query.rfind("\n(assert ").expect("lift claim") + 1;
             let cert = with_proved_equalities(
@@ -120,6 +123,9 @@ pub(crate) fn verify(solver: &Z3, cert: &Certificate, label: &str) -> Verdict {
                 First::Abstract,
             )
             .map(|(v, _)| v)
+        }
+        Claim::LiftSim if cert.query.contains(recant_smt::rmir_wide::MARK) => {
+            cert_split::prove_in(solver, &cache, cert, ATTEMPT_RLIMIT)
         }
         Claim::LiftSim => {
             let at = cert.query.find("(push)\n").expect("first simulation claim");

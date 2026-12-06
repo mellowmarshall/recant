@@ -350,7 +350,7 @@ fn whole_run_single_query_behavior() {
     let z3 = z3();
     let one = |c: &Certificate| cert::prove(&z3, c).expect("z3").outcome;
     let v = one(&lift(ir::ir_host(), PATHS[0]));
-    assert!(matches!(v, Outcome::Unknown(_)), "lift: {v:?}");
+    assert_eq!(v, Outcome::Proved, "lift: {v:?}");
     let v = one(&invert(PATHS[0]).0);
     assert!(matches!(v, Outcome::Unknown(_)), "invert: {v:?}");
 }

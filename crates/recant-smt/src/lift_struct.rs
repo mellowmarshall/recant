@@ -84,7 +84,8 @@ pub struct Found {
     /// Each call site matched: its callee, its value's ancilla and what
     /// it was checked against ([`crate::lift_call`], #1026).
     pub(crate) calls: Vec<(String, String, crate::lift_call::Site)>,
-    /// The planned four-word groups ([`crate::rmir_wide_plan`]) and each
+    /// The planned two-word and four-word groups ([`crate::rmir_wide_plan`])
+    /// and each
     /// walk of one ([`crate::lift_struct_wide`], #1227).
     pub(crate) wide: (
         Vec<Option<crate::rmir_wide_plan::Part>>,

@@ -160,6 +160,25 @@ fn fft_twiddle_q15_reads_builds_certs_and_refuses_near_misses() {
             }
         }
     }
+
+    let pos_off = concat!(
+        "target datalayout = \"e-m:e-p:32:32-i64:64-n32-S128\"\n",
+        "@T = private unnamed_addr constant [8 x i8] c\"\\01\\02\\03\\04\\05\\06\\07\\08\", align 2\n",
+        "define dso_local i8 @hi_byte(i32 noundef %0) {\n",
+        "start:\n",
+        "  %m = and i32 %0, 3\n",
+        "  %p = getelementptr inbounds nuw [2 x i8], ptr @T, i32 %m\n",
+        "  %q = getelementptr inbounds nuw i8, ptr %p, i32 1\n",
+        "  %v = load i8, ptr %q, align 1\n",
+        "  ret i8 %v\n",
+        "}\n",
+    );
+    let err = llvm_ir::read(pos_off, "hi_byte")
+        .expect_err("stride-2 table read as i8 should reach base memory reader");
+    assert!(
+        !err.contains("misaligned constant byte offset"),
+        "llvm_table_ptr must stay inactive on positive byte-offset GEP: {err}"
+    );
 }
 
 #[test]

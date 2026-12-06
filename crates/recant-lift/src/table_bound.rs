@@ -157,30 +157,25 @@ fn parse_icmp(rhs: &str, idx_ty: &str) -> Option<Cmp> {
     None
 }
 
-fn parse_term(term: &str) -> Vec<(EdgeCond, String)> {
-    if let Some(rest) = term.strip_prefix("br label %") {
-        return vec![(None, rest.trim().trim_matches('"').to_string())];
+fn parse_term(term: &str) -> Option<Vec<(EdgeCond, String)>> {
+    if term == "unreachable" || term == "ret void" || term.starts_with("ret ") {
+        return Some(Vec::new());
     }
-    let Some(rest) = term.strip_prefix("br ") else {
-        return Vec::new();
-    };
+    if let Some(rest) = term.strip_prefix("br label %") {
+        return Some(vec![(None, rest.trim().trim_matches('"').to_string())]);
+    }
+    let rest = term.strip_prefix("br ")?;
     let ps = parts(rest);
     let [c, t, f] = ps.as_slice() else {
-        return Vec::new();
+        return None;
     };
-    let Some(cond) = c.strip_prefix("i1 ").and_then(clean_local) else {
-        return Vec::new();
-    };
-    let Some(t_lbl) = t.strip_prefix("label ").and_then(clean_local) else {
-        return Vec::new();
-    };
-    let Some(f_lbl) = f.strip_prefix("label ").and_then(clean_local) else {
-        return Vec::new();
-    };
-    vec![
+    let cond = c.strip_prefix("i1 ").and_then(clean_local)?;
+    let t_lbl = t.strip_prefix("label ").and_then(clean_local)?;
+    let f_lbl = f.strip_prefix("label ").and_then(clean_local)?;
+    Some(vec![
         (Some((cond.to_string(), true)), t_lbl.to_string()),
         (Some((cond.to_string(), false)), f_lbl.to_string()),
-    ]
+    ])
 }
 
 fn eval_inst(
@@ -335,10 +330,8 @@ pub(crate) fn bound_at(
         if is_panic_block(b, noreturn) {
             continue;
         }
-        let Some(term) = b.insts.last() else {
-            continue;
-        };
-        for (cond, dst_lbl) in parse_term(term) {
+        let term = b.insts.last()?;
+        for (cond, dst_lbl) in parse_term(term)? {
             let &di = label_to_idx.get(dst_lbl.as_str())?;
             if is_panic_block(&blocks[di], noreturn) {
                 continue;

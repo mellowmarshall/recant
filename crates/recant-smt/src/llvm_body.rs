@@ -67,7 +67,7 @@ pub(crate) fn read(
         numbered = j;
         joined = true;
     }
-    if let Some(tp) = crate::llvm_table_ptr::rewrite(ir, &numbered, target)? {
+    if let Some(tp) = crate::llvm_table_ptr::rewrite(ir, &lines[0], &numbered, target)? {
         lines.truncate(1);
         lines.extend(tp.iter().map(|(_, l)| l.clone()));
         numbered = tp;

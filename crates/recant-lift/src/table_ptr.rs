@@ -145,8 +145,23 @@ fn for_each_local(text: &str, mut f: impl FnMut(&str)) {
     }
 }
 
-fn collect_used_names(lines: &[(usize, String)]) -> HashSet<String> {
+fn fmt_local(name: &str) -> String {
+    if !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.$".contains(&b))
+    {
+        format!("%{name}")
+    } else {
+        format!("%\"{name}\"")
+    }
+}
+
+fn collect_used_names(head: &str, lines: &[(usize, String)]) -> HashSet<String> {
     let mut used = HashSet::new();
+    for_each_local(head, |name| {
+        used.insert(name.to_string());
+    });
     for (_, raw) in lines {
         let text = line::text(raw).unwrap_or_default();
         for_each_local(text, |name| {
@@ -189,11 +204,12 @@ fn line_uses_local(raw: &str, target_name: &str) -> bool {
 /// global tables into index arithmetic and index `phi`s.
 pub(crate) fn rewrite(
     ir: &str,
+    head: &str,
     lines: &[(usize, String)],
     target: Target,
 ) -> Result<Option<Numbered>, (usize, String)> {
     let idx_ty = target.index();
-    let mut used = collect_used_names(lines);
+    let mut used = collect_used_names(head, lines);
     let mut ptrs: HashMap<String, TablePtr> = HashMap::new();
     let mut base_lines: HashMap<String, usize> = HashMap::new();
     let mut cand_offsets: Vec<OffsetCand> = Vec::new();
@@ -249,7 +265,7 @@ pub(crate) fn rewrite(
         }
     }
 
-    if ptrs.is_empty() {
+    if ptrs.is_empty() || (cand_phis.is_empty() && cand_offsets.iter().all(|c| c.6 >= 0)) {
         return Ok(None);
     }
 
@@ -277,26 +293,35 @@ pub(crate) fn rewrite(
                 has_neg_offset = true;
             }
             let Some(byte_delta) = i64::from(step).checked_mul(k) else {
-                return Err((
-                    line_no,
-                    format!("table pointer offset overflow on `%{name}`"),
-                ));
+                if k < 0 {
+                    return Err((
+                        line_no,
+                        format!("table pointer offset overflow on `%{name}`"),
+                    ));
+                }
+                continue;
             };
             if byte_delta % i64::from(base.stride) != 0 {
-                return Err((
-                    line_no,
-                    format!(
-                        "misaligned constant byte offset {byte_delta} on table `@{}` pointer `%{name}`",
-                        base.global
-                    ),
-                ));
+                if k < 0 {
+                    return Err((
+                        line_no,
+                        format!(
+                            "misaligned constant byte offset {byte_delta} on table `@{}` pointer `%{name}`",
+                            base.global
+                        ),
+                    ));
+                }
+                continue;
             }
             let delta = byte_delta / i64::from(base.stride);
             if delta.abs() >= (1i64 << 30) {
-                return Err((
-                    line_no,
-                    format!("table pointer element offset {delta} out of range on `%{name}`"),
-                ));
+                if k < 0 {
+                    return Err((
+                        line_no,
+                        format!("table pointer element offset {delta} out of range on `%{name}`"),
+                    ));
+                }
+                continue;
             }
             let new_idx = if delta == 0 {
                 base.idx.clone()
@@ -436,16 +461,20 @@ pub(crate) fn rewrite(
                 out.push((
                     line_no,
                     format!(
-                        "  %{} = sub {idx_ty} %{}, {}",
-                        o.tp.idx, o.base_idx, -o.delta
+                        "  {} = sub {idx_ty} {}, {}",
+                        fmt_local(&o.tp.idx),
+                        fmt_local(&o.base_idx),
+                        -o.delta
                     ),
                 ));
             } else if o.delta > 0 {
                 out.push((
                     line_no,
                     format!(
-                        "  %{} = add {idx_ty} %{}, {}",
-                        o.tp.idx, o.base_idx, o.delta
+                        "  {} = add {idx_ty} {}, {}",
+                        fmt_local(&o.tp.idx),
+                        fmt_local(&o.base_idx),
+                        o.delta
                     ),
                 ));
             }
@@ -454,8 +483,10 @@ pub(crate) fn rewrite(
                 out.push((
                     line_no,
                     format!(
-                        "  %{} = getelementptr {ty}, ptr @{}, {idx_ty} %{}",
-                        o.name, o.tp.global, o.tp.idx
+                        "  {} = getelementptr {ty}, ptr @{}, {idx_ty} {}",
+                        fmt_local(&o.name),
+                        o.tp.global,
+                        fmt_local(&o.tp.idx)
                     ),
                 ));
             }
@@ -465,18 +496,24 @@ pub(crate) fn rewrite(
             let arms_text: Vec<String> = p
                 .arms
                 .iter()
-                .map(|(ix, pred)| format!("[ %{ix}, %{pred} ]"))
+                .map(|(ix, pred)| format!("[ {}, {} ]", fmt_local(ix), fmt_local(pred)))
                 .collect();
             out.push((
                 line_no,
-                format!("  %{} = phi {idx_ty} {}", p.tp.idx, arms_text.join(", ")),
+                format!(
+                    "  {} = phi {idx_ty} {}",
+                    fmt_local(&p.tp.idx),
+                    arms_text.join(", ")
+                ),
             ));
             let ty = gep_ty(p.tp.stride);
             pending_phi_geps.push((
                 line_no,
                 format!(
-                    "  %{} = getelementptr {ty}, ptr @{}, {idx_ty} %{}",
-                    p.name, p.tp.global, p.tp.idx
+                    "  {} = getelementptr {ty}, ptr @{}, {idx_ty} {}",
+                    fmt_local(&p.name),
+                    p.tp.global,
+                    fmt_local(&p.tp.idx)
                 ),
             ));
             continue;

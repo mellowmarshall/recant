@@ -165,15 +165,29 @@ fn allocate_name(stem: &str, used: &mut HashSet<String>) -> String {
     cand
 }
 
+fn emit_local(name: &str) -> String {
+    if !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.$".contains(&b))
+    {
+        format!("%{name}")
+    } else {
+        format!("%\"{name}\"")
+    }
+}
+
 /// Rewrite constant-table signed byte-offset GEPs and same-table `phi ptr`s in
 /// `lines`, returning `Ok(None)` when neither pattern appears.
 pub(crate) fn rewrite(
     ir: &str,
+    head: &str,
     lines: &[(usize, String)],
     target: Target,
 ) -> Result<Option<Numbered>, String> {
     let idx_ty = target.usize_type();
     let mut used = HashSet::new();
+    scan_locals(head, &mut used);
     for (_, raw) in lines {
         if let Ok(s) = llvm_tail::text(raw) {
             scan_locals(s, &mut used);
@@ -234,7 +248,7 @@ pub(crate) fn rewrite(
         }
     }
 
-    if table_ptrs.is_empty() {
+    if table_ptrs.is_empty() || (phi_cands.is_empty() && off_cands.iter().all(|c| c.5 >= 0)) {
         return Ok(None);
     }
 
@@ -260,20 +274,29 @@ pub(crate) fn rewrite(
                 }
                 saw_neg = true;
             }
-            let byte_delta = i64::from(step)
-                .checked_mul(k)
-                .ok_or_else(|| format!("table pointer offset overflow on `%{name}`"))?;
+            let Some(byte_delta) = i64::from(step).checked_mul(k) else {
+                if k < 0 {
+                    return Err(format!("table pointer offset overflow on `%{name}`"));
+                }
+                continue;
+            };
             if byte_delta % i64::from(base.stride) != 0 {
-                return Err(format!(
-                    "misaligned constant byte offset {byte_delta} on table `@{}` pointer `%{name}`",
-                    base.global
-                ));
+                if k < 0 {
+                    return Err(format!(
+                        "misaligned constant byte offset {byte_delta} on table `@{}` pointer `%{name}`",
+                        base.global
+                    ));
+                }
+                continue;
             }
             let delta = byte_delta / i64::from(base.stride);
             if delta.abs() >= (1i64 << 30) {
-                return Err(format!(
-                    "table pointer element offset {delta} out of range on `%{name}`"
-                ));
+                if k < 0 {
+                    return Err(format!(
+                        "table pointer element offset {delta} out of range on `%{name}`"
+                    ));
+                }
+                continue;
             }
             let new_idx = if delta == 0 {
                 base.idx.clone()
@@ -426,16 +449,20 @@ pub(crate) fn rewrite(
                 out.push((
                     line_no,
                     format!(
-                        "  %{} = sub {idx_ty} %{}, {}",
-                        o.new_idx, o.base_idx, -o.delta
+                        "  {} = sub {idx_ty} {}, {}",
+                        emit_local(&o.new_idx),
+                        emit_local(&o.base_idx),
+                        -o.delta
                     ),
                 ));
             } else if o.delta > 0 {
                 out.push((
                     line_no,
                     format!(
-                        "  %{} = add {idx_ty} %{}, {}",
-                        o.new_idx, o.base_idx, o.delta
+                        "  {} = add {idx_ty} {}, {}",
+                        emit_local(&o.new_idx),
+                        emit_local(&o.base_idx),
+                        o.delta
                     ),
                 ));
             }
@@ -444,8 +471,10 @@ pub(crate) fn rewrite(
                 out.push((
                     line_no,
                     format!(
-                        "  %{} = getelementptr {ty}, ptr @{}, {idx_ty} %{}",
-                        o.name, o.global, o.new_idx
+                        "  {} = getelementptr {ty}, ptr @{}, {idx_ty} {}",
+                        emit_local(&o.name),
+                        o.global,
+                        emit_local(&o.new_idx)
                     ),
                 ));
             }
@@ -455,18 +484,24 @@ pub(crate) fn rewrite(
             let arms: Vec<String> = p
                 .arms
                 .iter()
-                .map(|(ix, pred)| format!("[ %{ix}, %{pred} ]"))
+                .map(|(ix, pred)| format!("[ {}, {} ]", emit_local(ix), emit_local(pred)))
                 .collect();
             out.push((
                 line_no,
-                format!("  %{} = phi {idx_ty} {}", p.new_idx, arms.join(", ")),
+                format!(
+                    "  {} = phi {idx_ty} {}",
+                    emit_local(&p.new_idx),
+                    arms.join(", ")
+                ),
             ));
             let ty = elem_type(p.stride);
             deferred_geps.push((
                 line_no,
                 format!(
-                    "  %{} = getelementptr {ty}, ptr @{}, {idx_ty} %{}",
-                    p.name, p.global, p.new_idx
+                    "  {} = getelementptr {ty}, ptr @{}, {idx_ty} {}",
+                    emit_local(&p.name),
+                    p.global,
+                    emit_local(&p.new_idx)
                 ),
             ));
             continue;

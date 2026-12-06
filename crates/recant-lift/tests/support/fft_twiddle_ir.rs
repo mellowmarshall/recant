@@ -57,7 +57,7 @@ fn edit_twiddle(ir: &str, from: &str, to: &str) -> String {
     })
 }
 
-/// Real-IR near misses on `fft::twiddle_q15`: 6 refused by both readers by name,
+/// Real-IR near misses on `fft::twiddle_q15`: 7 refused by both readers by name,
 /// and 3 out-of-bounds guards refused by the lifter and refuted by Z3.
 pub fn near_misses(ir: &str) -> Vec<NearMiss> {
     vec![

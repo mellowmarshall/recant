@@ -127,7 +127,7 @@ module.exports = {
   ),
   if_let: $ => seq('if', 'let', field('pattern', $.modern_match_pattern), '=', field('target', choice($.array_element, $.place)), field('consequence', $.block), optional(seq('else', field('alternative', choice($.if_let, alias($._modern_conditional, $.modern_if), $.block))))),
   modern_match: $ => seq(
-    'match', field('target', choice($.array_element, $.place)), '{',
+    'match', field('target', $._expression), '{',
     optionalList(alias($.modern_match_arm, $.match_arm)),
     '}',
   ),

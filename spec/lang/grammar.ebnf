@@ -636,7 +636,7 @@ modern if let = "if", "let", modern match pattern, assign, ( array element | pla
                 [ "else", ( modern if let | modern conditional | modern block ) ] ;
 modern conditional = "if", expression, modern block, [ "else", ( modern if let | modern conditional | modern block ) ] ;
 
-modern match = "match", ( array element | place ), left brace, [ modern match arm, { comma, modern match arm }, [ comma ] ], right brace ;
+modern match = "match", expression, left brace, [ modern match arm, { comma, modern match arm }, [ comma ] ], right brace ;
 modern match arm = modern match pattern, arrow, modern block ;
 modern match pattern = modern pattern alternative, { or, modern pattern alternative } ;
 modern pattern alternative = scalar pattern range

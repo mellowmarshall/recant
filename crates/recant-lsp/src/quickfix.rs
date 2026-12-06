@@ -115,7 +115,10 @@ fn overlap(a: Span, b: Span) -> bool {
 fn fix(doc: &Analysis, report: &Report) -> Option<(String, Span, String)> {
     let source = &doc.graph.files[0];
     match report.code? {
-        Code::MatchPattern if report.message.starts_with("match is missing variants ") => {
+        Code::MatchPattern
+            if report.message.starts_with("match is missing variants ")
+                || report.message == "scalar match is not exhaustive; add a wildcard" =>
+        {
             crate::match_quickfix::missing(doc, report)
         }
         Code::BorrowMutation => borrow(doc, report),

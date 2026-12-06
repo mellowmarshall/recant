@@ -524,3 +524,7 @@ checked before allocation. Constant function loops use signed i128 cursors
 and retain the MAX_CONST_STEPS execution limit. Strides and range types are
 checked even in unused constant functions. See
 [strided_loops.rc](ed2027/strided_loops.rc).
+
+## Expression matches
+
+Edition "2027" accepts `match <expression> { ... }` for scalar expressions. Use a trailing `_` unless patterns cover the exact type domain. Patterns must not overlap, and typed constants must match the subject type. Arms must preserve every variable, array and index read by the expression, including writes through `&mut` calls. Secret control is rejected. Array bounds and partial operations stop with `SAssert`; temporary values are uncomputed with no burns. Plain enum places and indexed enum elements keep their payload patterns; general expressions cannot use payload patterns. See [expr_match_showcase.rc](ed2027/expr_match_showcase.rc).

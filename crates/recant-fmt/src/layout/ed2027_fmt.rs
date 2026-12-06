@@ -84,6 +84,9 @@ impl Layout<'_> {
                 }
             }
             Rule::MatchStatement | Rule::ConstMatch => {
+                for expression in node.kids.iter().filter(|k| k.rule == Rule::Expression) {
+                    self.visit(expression, depth);
+                }
                 for arm in node
                     .kids
                     .iter()

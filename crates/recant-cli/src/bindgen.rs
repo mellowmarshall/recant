@@ -11,6 +11,14 @@ mod c;
 mod c_expr;
 #[path = "bindgen_cells.rs"]
 mod cells;
+#[path = "bindgen_python.rs"]
+mod python;
+#[path = "bindgen_python_expr.rs"]
+mod python_expr;
+#[path = "bindgen_python_layout.rs"]
+mod python_layout;
+#[path = "bindgen_python_proc.rs"]
+mod python_proc;
 #[path = "bindgen_rust.rs"]
 mod rust;
 use cells::Cell;
@@ -51,12 +59,12 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     let file = file.ok_or("bindgen needs FILE.rc")?;
     let lang = options
         .remove("--lang")
-        .ok_or("bindgen needs --lang c|rust")?;
-    if !matches!(lang.as_str(), "c" | "rust") {
-        return Err("bindgen --lang must be c or rust".into());
+        .ok_or("bindgen needs --lang c|rust|python (alias py)")?;
+    if !matches!(lang.as_str(), "c" | "rust" | "python" | "py") {
+        return Err("bindgen --lang must be c, rust, python or py".into());
     }
     let name = options.remove("--name").unwrap_or_else(|| "recant".into());
-    identifier(&name)?;
+    host_identifier(&name, matches!(lang.as_str(), "python" | "py"))?;
     let out = options.remove("--out");
     if out
         .as_ref()
@@ -76,19 +84,30 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
 pub fn command(args: &Args) -> Result<Exit, Exit> {
     let src = stages::read(&args.file)?;
     let module = stages::module(&args.file, &src, false)?;
-    let layout = recant_syntax::host_layout::read_file(std::path::Path::new(&args.file), &src)
-        .map_err(|ds| {
-            stages::report(&args.file, &ds, &src);
-            Exit::Diagnostics
-        })?;
+    let read_layout = if matches!(args.lang.as_str(), "python" | "py") {
+        recant_syntax::host_layout::read_file_python
+    } else {
+        recant_syntax::host_layout::read_file
+    };
+    let layout = read_layout(std::path::Path::new(&args.file), &src).map_err(|ds| {
+        stages::report(&args.file, &ds, &src);
+        Exit::Diagnostics
+    })?;
     let kernel = stages::checked(&module, |_| {
-        Kernel::new(&module, layout, &args.name)
-            .map_err(|e| stages::fail(Exit::Compile, format!("bindgen: {e}")))
+        Kernel::new(
+            &module,
+            layout,
+            &args.name,
+            matches!(args.lang.as_str(), "python" | "py"),
+        )
+        .map_err(|e| stages::fail(Exit::Compile, format!("bindgen: {e}")))
     })?;
     let text = if args.lang == "c" {
         c::generate(&kernel)
-    } else {
+    } else if args.lang == "rust" {
         rust::generate(&kernel)
+    } else {
+        python::generate(&kernel)
     };
     match &args.out {
         None => stages::say(&text)?,
@@ -135,6 +154,14 @@ fn identifier(name: &str) -> Result<(), String> {
     }
 }
 
+fn host_identifier(name: &str, python: bool) -> Result<(), String> {
+    if python {
+        python_layout::identifier(name)
+    } else {
+        identifier(name)
+    }
+}
+
 struct Kernel {
     layout: Layout,
     prefix: String,
@@ -147,7 +174,7 @@ struct Kernel {
 }
 
 impl Kernel {
-    fn new(m: &Module, layout: Layout, prefix: &str) -> Result<Self, String> {
+    fn new(m: &Module, layout: Layout, prefix: &str, python: bool) -> Result<Self, String> {
         if m.has_io() {
             return Err("I/O horizon instructions are not supported in host bindings".into());
         }
@@ -155,22 +182,22 @@ impl Kernel {
         ty[..1].make_ascii_uppercase();
         let mut records = BTreeSet::new();
         for r in &layout.records {
-            identifier(&r.name)?;
+            host_identifier(&r.name, python)?;
             if !records.insert(&r.name) {
                 return Err(format!("duplicate host record name {}", r.name));
             }
-            if r.name == "State" {
+            if !python && r.name == "State" {
                 return Err("struct State conflicts with the host state type".into());
             }
-            if format!("{ty}{}", r.name) == "RecantStop" {
+            if !python && format!("{ty}{}", r.name) == "RecantStop" {
                 return Err(format!("struct {} conflicts with RecantStop", r.name));
             }
             for f in &r.fields {
-                identifier(&f.name)?;
+                host_identifier(&f.name, python)?;
             }
         }
         for f in &layout.globals {
-            identifier(&f.name)?;
+            host_identifier(&f.name, python)?;
         }
         let mut scalar = BTreeMap::new();
         for (core, path) in &layout.scalar_leaves {

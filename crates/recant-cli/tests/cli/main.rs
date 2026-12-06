@@ -14,6 +14,7 @@ mod arx256;
 mod bank;
 mod bindgen;
 mod bindgen_native;
+mod bindgen_python;
 mod borrows;
 mod budgets;
 mod bulk_composite_ops;

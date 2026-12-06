@@ -100,7 +100,7 @@ fn bindgen_cli_errors() {
     let source = examples_dir().join("scoped/frame_struct.rc");
     let source = source.to_str().expect("path");
     for args in [
-        vec!["bindgen", source, "--lang", "python"],
+        vec!["bindgen", source, "--lang", "invalid"],
         vec!["bindgen", "--lang", "c"],
         vec!["bindgen", source],
         vec!["bindgen", source, "--lang", "c", "--lang", "c"],

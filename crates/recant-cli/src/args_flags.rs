@@ -92,7 +92,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "bindgen",
-        summary: "Generate C99 or safe Rust host FFI bindings for a Recant kernel",
+        summary: "Generate C99, safe Rust or Python 3 host bindings for a Recant kernel",
         choices: &[],
         flags: &["--lang=", "--out=", "--name="],
     },
@@ -212,7 +212,7 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
     match (cmd, flag) {
         ("check" | "test", "--format") => &["human", "json", "sarif"],
         ("doc", "--format") => &["md", "html", "both"],
-        ("bindgen", "--lang") => &["c", "rust"],
+        ("bindgen", "--lang") => &["c", "rust", "python", "py"],
         ("run", "--engine") => &["mir", "emu"],
         ("test" | "fuzz", "--engine") => &["mir", "emu", "both"],
         _ => &[],
@@ -225,7 +225,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--check" => "Check canonical source formatting without writing",
         "--write" => "Write canonical source formatting in place",
         "--name" => "Override project or binding name prefix",
-        "--lang" => "Select target binding language (c or rust)",
+        "--lang" => "Select target binding language (c, rust, python or py)",
         "--markdown" => "Emit a Markdown diff table",
         "--iterations" => "Number of fuzz iterations to execute",
         "--seed" => "Deterministic PRNG seed for fuzzing",

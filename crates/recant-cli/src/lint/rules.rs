@@ -1,4 +1,4 @@
-use super::{Checked, Edit, Finding, Rule, burn, fix, modern};
+use super::{Checked, Edit, Finding, Rule, algebraic, burn, fix, modern, statement_edit};
 use recant_ast::span::Span;
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule as Syntax;
@@ -44,7 +44,10 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
                 };
                 candidates.findings.extend(found);
             }
-            Syntax::Statements => source.burns(node, &mut candidates),
+            Syntax::Statements => {
+                source.burns(node, &mut candidates);
+                algebraic::scan(&source, node, &mut candidates.findings);
+            }
             _ => {}
         }
         nodes.extend(node.kids.iter().rev());
@@ -52,6 +55,13 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
     if source.modern {
         modern::scan(path, &source, &tree, checked, &mut candidates.findings);
     }
+    let effects = algebraic::effects(&checked.ast);
+    candidates.findings.retain(|finding| {
+        !matches!(finding.rule, Rule::ZeroUpdate | Rule::InversePair)
+            || !effects
+                .iter()
+                .any(|effect| finding.span.start <= effect.start && effect.end <= finding.span.end)
+    });
     candidates.findings.sort_by_key(|f| (f.span, f.rule));
     candidates
 }
@@ -59,7 +69,7 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
 pub(super) struct Surface<'a> {
     pub(super) src: &'a str,
     pub(super) tokens: &'a [Token],
-    modern: bool,
+    pub(super) modern: bool,
 }
 
 pub(super) fn children(node: &Cst, rule: Syntax) -> impl Iterator<Item = &Cst> {
@@ -398,21 +408,10 @@ impl Surface<'_> {
                         "Reverse the update to clear the word",
                     )
                 } else {
-                    let remove = if let Some(next) = stmts.get(index + 1) {
-                        Span::new(span.start, self.tokens[next.start - 1].span.end)
-                    } else if index > 0 {
-                        Span::new(self.tokens[stmt.start - 1].span.start, span.end)
-                    } else {
-                        span
-                    };
-                    let replacement = if stmts.len() == 1 {
-                        format!("skip{}", self.comments(remove))
-                    } else {
-                        self.comments(remove)
-                    };
+                    let edit = statement_edit::remove(self, &stmts, index, index);
                     (
-                        remove,
-                        replacement,
+                        edit.span,
+                        edit.replacement,
                         format!("{place} already holds zero"),
                         "Remove the burn",
                     )
@@ -422,7 +421,7 @@ impl Surface<'_> {
                 span,
                 message,
                 suggestion: suggestion.into(),
-                edit: (!self.modern).then_some(Edit {
+                edit: Some(Edit {
                     span: edit_span,
                     replacement,
                 }),

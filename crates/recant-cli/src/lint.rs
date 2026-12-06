@@ -1,5 +1,7 @@
+mod algebraic;
 mod burn;
 mod cast_types;
+mod catalog;
 mod files;
 mod fix;
 mod idle;
@@ -7,6 +9,8 @@ mod idle_flow;
 mod modern;
 mod render;
 mod rules;
+mod sarif;
+mod statement_edit;
 
 use crate::args_lint::LintCmd;
 use crate::exit::Exit;
@@ -21,14 +25,16 @@ use recant_syntax::contracts;
 use std::borrow::Cow;
 use std::path::Path;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Rule {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Rule {
     ManualUncompute,
     AvoidableBurn,
     IdlePark,
     RedundantFi,
     RedundantSkip,
     IdentityCast,
+    ZeroUpdate,
+    InversePair,
 }
 
 struct Edit {
@@ -126,19 +132,12 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
                 continue;
             }
         };
-        let fixed = fix::lint(
-            path,
-            &original,
-            checked,
-            params.as_ref(),
-            c.fix,
-            &mut report,
-        );
+        let fixed = fix::lint(path, &original, checked, params.as_ref(), c, &mut report);
         if let Some(src) = fixed {
             files::replace(path, &original, &src)?;
         }
     }
     let ok = !errors && report.remaining() == 0;
-    stages::say(&report.output(paths.len(), ok, c.json))?;
+    stages::say(&report.output(paths.len(), ok, c.format))?;
     Ok(if ok { Exit::Ok } else { Exit::Diagnostics })
 }

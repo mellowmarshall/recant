@@ -67,7 +67,12 @@ fn const_records_formatter_doc_lint() {
         vec!["doc", path, "--json"],
     ] {
         let result = recant(&args);
-        assert_eq!(result.code, Exit::Ok, "{args:?}: {result:?}");
+        if args[0] == "lint" {
+            assert_eq!(result.code, Exit::Diagnostics, "{result:?}");
+            assert!(result.out.contains("LINT-008"), "{result:?}");
+        } else {
+            assert_eq!(result.code, Exit::Ok, "{args:?}: {result:?}");
+        }
         if args[0] == "doc" {
             assert!(
                 result.out.contains("ORIGIN") && result.out.contains("Point::ZERO"),

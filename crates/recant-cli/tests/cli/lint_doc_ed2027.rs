@@ -180,7 +180,11 @@ fn main() {
 }
 "#;
     let file = Temp::with("kept-casts.rc", source);
-    let result = command("lint", file.path(), &["--fix", "--json"]);
+    let result = command(
+        "lint",
+        file.path(),
+        &["--fix", "--json", "--rule", "identity-cast"],
+    );
     assert_eq!(result.code, Exit::Ok, "{result:?}");
     json(&result, "assert s['lints'] == [] and s['fixed_count'] == 0");
     assert_eq!(fs::read_to_string(file.path()).unwrap(), source);

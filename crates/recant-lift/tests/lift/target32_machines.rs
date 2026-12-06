@@ -367,12 +367,13 @@ fn rv32im_lifts_run_equal_on_the_three_machines() {
     // `q16` module (`wrap_angle`) added to #534's 110; #539: the
     // workloads' `deflate::length_index` (its crate's one RV32IM lift);
     // #540: `huffman::count_lengths`, the workloads' copy (in the crate of
-    // `length_index`) and the arrays fixture's (its module's one lift)
+    // `length_index`) and the arrays fixture's (its module's one lift);
+    // #1324: `deflate::dist_index` (multi-line `switch` lowering)
     if std::env::var("TARGET32_ONLY")
         .unwrap_or_default()
         .is_empty()
     {
-        assert_eq!(rows.len(), 119);
+        assert_eq!(rows.len(), 120);
     }
     assert!(fails.is_empty(), "{fails:#?}");
 }

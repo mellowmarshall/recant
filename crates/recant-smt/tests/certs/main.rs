@@ -57,6 +57,7 @@ mod consume;
 mod cordic;
 mod costing;
 mod crc32_rv32;
+mod deflate_dist;
 mod egraph;
 mod egraph_certs;
 mod encoder;

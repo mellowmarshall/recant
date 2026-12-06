@@ -42,7 +42,7 @@ const DEFAULT_LIFTS: [(&str, usize); 12] = [
     ("fir", 1),
     ("iir", 1),
     ("chacha20", 4),
-    ("deflate", 2),
+    ("deflate", 3),
 ];
 
 /// The functions that lift on the host, x86-64, per crate of [`CRATES`].

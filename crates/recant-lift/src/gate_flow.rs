@@ -243,3 +243,27 @@ pub(crate) fn ret(c: &mut Cur) -> bool {
 pub(crate) fn unreachable(c: &mut Cur) -> bool {
     c.w("unreachable")
 }
+
+/// `switch iK %v, label %def [` (`K` 8, 16 or 32).
+pub(crate) fn switch_head(c: &mut Cur) -> bool {
+    c.w("switch")
+        && matches!(c.ty_int(), Some(8 | 16 | 32))
+        && c.local()
+        && c.p(',')
+        && c.w("label")
+        && c.local()
+        && c.p('[')
+}
+
+/// `iK C, label %tgt` inside a multi-line `switch` (`K` 8, 16 or 32).
+pub(crate) fn switch_case(c: &mut Cur) -> bool {
+    matches!(c.ty_int(), Some(w @ (8 | 16 | 32)) if c.int_of(w))
+        && c.p(',')
+        && c.w("label")
+        && c.local()
+}
+
+/// `]` closing a multi-line `switch`.
+pub(crate) fn switch_end(c: &mut Cur) -> bool {
+    c.p(']')
+}

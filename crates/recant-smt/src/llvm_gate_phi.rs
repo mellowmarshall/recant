@@ -10,7 +10,7 @@
 //! This module uses `std` alone.
 
 use crate::llvm_lex::Token;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// Why a `phi` whose entries do not match its block's edges is refused.
 const PHI_EDGES: &str = "a block's phi entries are not its edges";
@@ -26,6 +26,23 @@ const NO_TERM: &str = "a block ends without a terminator";
 const NO_BLOCKS: &str = "a function has no blocks";
 /// Why a `#dbg_*` record with no instruction after it in its block is refused.
 const DANGLING_DBG: &str = "a debug record has no instruction after it";
+/// Why a `switch` case or close outside a `switch` is refused.
+const SWITCH_OUTSIDE: &str = "a switch case or close outside a switch";
+/// Why an unclosed or malformed multi-line `switch` is refused.
+const SWITCH_BAD: &str = "an unclosed or malformed switch";
+/// Why a `switch` case whose type differs from its `switch` is refused.
+const SWITCH_TYPE: &str = "a switch case of another type than its switch";
+/// Why a `switch` with a duplicate case constant is refused.
+const SWITCH_DUP: &str = "a switch with a duplicate case value";
+
+fn parse_switch_bits(ty: &str) -> Option<u32> {
+    match ty {
+        "i8" => Some(8),
+        "i16" => Some(16),
+        "i32" => Some(32),
+        _ => None,
+    }
+}
 
 /// Parse `[ val, %pred ]` groups from the tokens of a gated `phi` line.
 fn parse_incoming(toks: &[Token]) -> Vec<(&str, &str)> {
@@ -57,10 +74,55 @@ pub(crate) fn check(first: usize, read: &[(&'static str, Vec<Token>)]) -> Result
     let mut dbg_waiting: Option<usize> = None;
     let mut entry_target_line: Option<usize> = None;
     let mut preds: HashMap<String, Vec<String>> = HashMap::new();
+    let mut open_switch: Option<(String, u32, BTreeSet<i128>)> = None;
     let mut phis: Vec<(usize, String, &[Token])> = Vec::new();
 
     for (k, (p, toks)) in read.iter().enumerate() {
         let line_no = first + k;
+        if let Some((ref origin, bits, ref mut values)) = open_switch {
+            match *p {
+                "switch_case" => {
+                    let Some(case_bits) = toks.first().and_then(|(s, _)| parse_switch_bits(s))
+                    else {
+                        return Err(format!("line {line_no}: {SWITCH_BAD}"));
+                    };
+                    if case_bits != bits {
+                        return Err(format!(
+                            "line {line_no}: {SWITCH_TYPE}: expected `i{bits}`, got `i{case_bits}`"
+                        ));
+                    }
+                    let Some((raw_num, _)) = toks.get(1) else {
+                        return Err(format!("line {line_no}: {SWITCH_BAD}"));
+                    };
+                    let Ok(num) = raw_num.parse::<i128>() else {
+                        return Err(format!("line {line_no}: {SWITCH_BAD}"));
+                    };
+                    if !values.insert(num) {
+                        return Err(format!("line {line_no}: {SWITCH_DUP}: `{raw_num}`"));
+                    }
+                    let Some(tgt) = toks.get(4).and_then(|(s, _)| s.strip_prefix('%')) else {
+                        return Err(format!("line {line_no}: {SWITCH_BAD}"));
+                    };
+                    if entry.as_deref() == Some(tgt) && entry_target_line.is_none() {
+                        entry_target_line = Some(line_no);
+                    }
+                    preds
+                        .entry(tgt.to_string())
+                        .or_default()
+                        .push(origin.clone());
+                    continue;
+                }
+                "switch_end" => {
+                    open_switch = None;
+                    current = None;
+                    continue;
+                }
+                _ => return Err(format!("line {line_no}: {SWITCH_BAD}")),
+            }
+        }
+        if matches!(*p, "switch_case" | "switch_end") {
+            return Err(format!("line {line_no}: {SWITCH_OUTSIDE}"));
+        }
         match *p {
             "blank" | "define" => continue,
             "end" => {
@@ -132,6 +194,23 @@ pub(crate) fn check(first: usize, read: &[(&'static str, Vec<Token>)]) -> Result
                     i += 1;
                 }
             }
+            "switch_head" => {
+                let origin = current.clone().unwrap_or_default();
+                let Some(bits) = toks.get(1).and_then(|(s, _)| parse_switch_bits(s)) else {
+                    return Err(format!("line {line_no}: {SWITCH_BAD}"));
+                };
+                let Some(def) = toks.get(5).and_then(|(s, _)| s.strip_prefix('%')) else {
+                    return Err(format!("line {line_no}: {SWITCH_BAD}"));
+                };
+                if entry.as_deref() == Some(def) && entry_target_line.is_none() {
+                    entry_target_line = Some(line_no);
+                }
+                preds
+                    .entry(def.to_string())
+                    .or_default()
+                    .push(origin.clone());
+                open_switch = Some((origin, bits, BTreeSet::new()));
+            }
             "ret" | "unreachable" => {
                 current = None;
             }
@@ -149,6 +228,9 @@ pub(crate) fn check(first: usize, read: &[(&'static str, Vec<Token>)]) -> Result
         }
     }
 
+    if open_switch.is_some() {
+        return Err(format!("line {first}: {SWITCH_BAD}"));
+    }
     for (line, block, toks) in phis {
         let phi_name = toks.first().map_or("", |(s, _)| s.as_str());
         if entry.as_deref() == Some(block.as_str()) {

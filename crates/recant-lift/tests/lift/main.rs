@@ -39,6 +39,8 @@ mod clamp_r_ir;
 mod const_args_edge;
 #[path = "../support/cordic_ir.rs"]
 mod cordic_ir;
+#[path = "../support/deflate_dist_ir.rs"]
+mod deflate_dist_ir;
 #[path = "../support/edit.rs"]
 mod edit;
 #[path = "../support/fft_twiddle_ir.rs"]
@@ -116,6 +118,7 @@ mod arrays;
 mod beachhead_12;
 mod cordic;
 mod default_target;
+mod deflate_dist;
 mod divisions;
 mod erase;
 mod fft_twiddle;

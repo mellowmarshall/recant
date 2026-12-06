@@ -301,7 +301,10 @@ fn discharge<'a>(
         Duty::Body(p, cond_br, kind, id) => {
             let def = fetch(id)?;
             let ok = match kind {
-                "!dbg" => check_location(id, index, ok_locs),
+                "!dbg" => {
+                    !matches!(p, "switch_head" | "switch_case" | "switch_end")
+                        && check_location(id, index, ok_locs)
+                }
                 "!prof" => (p == "select" || cond_br) && check_prof(def),
                 "!llvm.loop" => p == "br" && check_loop(id, def),
                 "!alias.scope" | "!noalias" => {

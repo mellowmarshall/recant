@@ -56,7 +56,7 @@ pub(crate) const EXPRESSIONS: [&str; 18] = [
 pub(crate) type Production = (&'static str, bool, fn(&[&str], Target) -> bool);
 
 /// The productions of a function's lines, in the order they are tried.
-pub(crate) const PRODUCTIONS: [Production; 46] = [
+pub(crate) const PRODUCTIONS: [Production; 49] = [
     ("define", false, crate::llvm_gate_define::define),
     ("label", false, crate::llvm_gate_flow::label),
     ("end", false, crate::llvm_gate_flow::end),
@@ -100,6 +100,9 @@ pub(crate) const PRODUCTIONS: [Production; 46] = [
     ("call", true, crate::llvm_gate_call::call),
     ("scall", true, crate::llvm_gate_scall::scall),
     ("br", true, crate::llvm_gate_flow::br),
+    ("switch_head", true, crate::llvm_gate_flow::switch_head),
+    ("switch_case", true, crate::llvm_gate_flow::switch_case),
+    ("switch_end", true, crate::llvm_gate_flow::switch_end),
     ("ret", true, crate::llvm_gate_flow::ret),
     ("unreachable", true, crate::llvm_gate_flow::unreachable),
     ("debug", true, crate::llvm_gate_flow::debug),
@@ -276,7 +279,14 @@ pub(crate) fn matched(
         .iter()
         .find(|(_, ind, m)| *ind == indented && m(&words, target))
     {
-        Some((p, _, _)) if llvm_printed(indented, *p == "debug", &words, *p == "phi") != line => {
+        Some((p, _, _))
+            if llvm_printed(
+                indented,
+                matches!(*p, "debug" | "switch_case"),
+                &words,
+                *p == "phi",
+            ) != line =>
+        {
             Err(format!(
                 "a line not as LLVM prints its tokens: `{}`",
                 line.trim()
@@ -376,6 +386,10 @@ mod tests {
                 "intrinsic",
             ),
             ("  %p = phi i1 [ %a, %b ], [ true, %c ]", "phi"),
+            ("  switch i16 %0, label %def [", "switch_head"),
+            ("    i16 2, label %bb4", "switch_case"),
+            ("    i16 -1, label %bb4", "switch_case"),
+            ("  ]", "switch_end"),
             (
                 "    #dbg_declare(ptr poison, !4, !DIExpression(), !5)",
                 "debug",
@@ -397,6 +411,9 @@ mod tests {
             ("  %x = xor i32 %7x, 1", "no allowed shape"),
             ("  %x = xor i32 %07, 1", "not as LLVM prints it"),
             ("  %x = xor i32x %a, 1", "(`xor i32`)"),
+            ("  switch i64 %0, label %def [", "(`switch i64`)"),
+            ("  i16 2, label %bb4", "not as LLVM prints it"),
+            ("    i16 32768, label %bb4", "no allowed shape"),
             // a debug record's word is no constant expression's flag
             (
                 "  sext #dbg_value(ptr %d, !1, !DIExpression(), !2)",

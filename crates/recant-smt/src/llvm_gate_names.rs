@@ -202,7 +202,7 @@ pub(crate) fn check(first: usize, read: &[(&'static str, Vec<Token>)]) -> Result
             }
             table.insert(name, ty);
         }
-        if matches!(*p, "br" | "ret" | "unreachable") {
+        if matches!(*p, "br" | "ret" | "unreachable" | "switch_end") {
             open_block = false;
         }
     }

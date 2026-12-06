@@ -376,7 +376,10 @@ pub(crate) fn check(
                     for (kind, id) in items {
                         let rhs = lookup(ln, id)?;
                         let ok = match kind {
-                            "dbg" => di_location(id, &metas, &mut ok_locs),
+                            "dbg" => {
+                                !matches!(*p, "switch_head" | "switch_case" | "switch_end")
+                                    && di_location(id, &metas, &mut ok_locs)
+                            }
                             "prof" => {
                                 (*p == "select"
                                     || (*p == "br"

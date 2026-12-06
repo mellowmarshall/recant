@@ -54,6 +54,11 @@ pub(crate) fn read(
 ) -> Result<Body, String> {
     let mut lines = crate::llvm_inline::read(ir, fn_lines, at, noreturn, target)?;
     let mut numbered: Vec<(usize, String)> = (at + 2..).zip(lines[1..].iter().cloned()).collect();
+    if let Some(sw) = crate::llvm_switch::rewrite(&lines[0], &numbered)? {
+        lines.truncate(1);
+        lines.extend(sw.iter().map(|(_, l)| l.clone()));
+        numbered = sw;
+    }
     // fixed arrays walked on their constants (`crate::llvm_fixed`, #1031)
     let mut joined = false;
     if let Some(walked) = crate::llvm_fixed::rewrite(ir, &lines[0], &numbered, target)? {

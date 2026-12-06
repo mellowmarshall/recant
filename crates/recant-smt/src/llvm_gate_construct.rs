@@ -31,7 +31,7 @@ use crate::llvm_target::Target;
 
 /// The opcodes with a production (`crate::llvm_gate::PRODUCTIONS`), but
 /// `call` (named by its callee).
-const OPCODES: [&str; 29] = [
+const OPCODES: [&str; 30] = [
     "add",
     "alloca",
     "and",
@@ -55,6 +55,7 @@ const OPCODES: [&str; 29] = [
     "srem",
     "store",
     "sub",
+    "switch",
     "trunc",
     "udiv",
     "unreachable",

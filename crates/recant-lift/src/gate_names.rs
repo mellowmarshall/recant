@@ -194,7 +194,7 @@ pub(crate) fn check(first: usize, gated: &[Gated]) -> Result<(), (usize, String)
                 return Err((first + k, format!("{TWICE}: `%{n}`")));
             }
         }
-        if matches!(*p, "br" | "ret" | "unreachable") {
+        if matches!(*p, "br" | "ret" | "unreachable" | "switch_end") {
             in_block = false;
         }
     }

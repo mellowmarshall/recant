@@ -84,6 +84,13 @@ impl Reader<'_> {
                         self.range_modifiers(n)?,
                         self.const_block(kids(n, Rule::ConstBlock)[0])?,
                     ),
+                    Rule::ConstWhile => Statement::While(
+                        self.const_expr(exprs[0])?,
+                        self.const_block(kids(n, Rule::ConstBlock)[0])?,
+                        self.span(n),
+                    ),
+                    Rule::ConstBreak => Statement::Break(self.span(n)),
+                    Rule::ConstContinue => Statement::Continue(self.span(n)),
                     Rule::ConstReturn => {
                         Statement::Return(self.const_expr(exprs[0])?, self.span(n))
                     }

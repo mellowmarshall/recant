@@ -408,6 +408,12 @@ pub enum Rule {
     ConstIf,
     /// `const for`
     ConstFor,
+    /// `const while`
+    ConstWhile,
+    /// `const break`
+    ConstBreak,
+    /// `const continue`
+    ConstContinue,
     /// `const return`
     ConstReturn,
     /// `const call`
@@ -576,7 +582,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 282] = [
+    pub const ALL: [Rule; 285] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -777,6 +783,9 @@ impl Rule {
         Rule::ConstAssignment,
         Rule::ConstIf,
         Rule::ConstFor,
+        Rule::ConstWhile,
+        Rule::ConstBreak,
+        Rule::ConstContinue,
         Rule::ConstReturn,
         Rule::ConstCall,
         Rule::ConstComprehension,
@@ -1064,6 +1073,9 @@ impl Rule {
             Rule::ConstAssignment => "const assignment",
             Rule::ConstIf => "const if",
             Rule::ConstFor => "const for",
+            Rule::ConstWhile => "const while",
+            Rule::ConstBreak => "const break",
+            Rule::ConstContinue => "const continue",
             Rule::ConstReturn => "const return",
             Rule::ConstCall => "const call",
             Rule::ConstComprehension => "const comprehension",
@@ -1352,6 +1364,9 @@ impl Rule {
             Rule::ConstAssignment => &BODY_CONST_ASSIGNMENT,
             Rule::ConstIf => &BODY_CONST_IF,
             Rule::ConstFor => &BODY_CONST_FOR,
+            Rule::ConstWhile => &BODY_CONST_WHILE,
+            Rule::ConstBreak => &BODY_CONST_BREAK,
+            Rule::ConstContinue => &BODY_CONST_CONTINUE,
             Rule::ConstReturn => &BODY_CONST_RETURN,
             Rule::ConstCall => &BODY_CONST_CALL,
             Rule::ConstComprehension => &BODY_CONST_COMPREHENSION,
@@ -1506,6 +1521,8 @@ impl Rule {
             Rule::Complement => Some("~"),
             Rule::LeftParenthesis => Some("("),
             Rule::RightParenthesis => Some(")"),
+            Rule::ConstBreak => Some("break"),
+            Rule::ConstContinue => Some("continue"),
             Rule::ThinArrow => Some("->"),
             Rule::ExclusiveRange => Some(".."),
             Rule::InclusiveRange => Some("..="),
@@ -1710,11 +1727,14 @@ static BODY_CONST_FUNCTION: Node = Node::Seq(&[Node::Term("const"), Node::Term("
 static BODY_CONST_FUNCTION_PARAMETERS: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstFunctionParameter), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstFunctionParameter)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_CONST_FUNCTION_PARAMETER: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]);
 static BODY_CONST_BLOCK: Node = Node::Seq(&[Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstStatement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ModernBoundary), Node::Ref(Rule::ConstStatement)])), Node::Rep(&Node::Ref(Rule::Semicolon))])), Node::Ref(Rule::RightBrace)]);
-static BODY_CONST_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::ConstLet), Node::Ref(Rule::ConstAssignment), Node::Ref(Rule::ConstIf), Node::Ref(Rule::ConstFor), Node::Ref(Rule::ConstMatch), Node::Ref(Rule::ConstReturn), Node::Ref(Rule::Expression)]);
+static BODY_CONST_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::ConstLet), Node::Ref(Rule::ConstAssignment), Node::Ref(Rule::ConstIf), Node::Ref(Rule::ConstFor), Node::Ref(Rule::ConstWhile), Node::Ref(Rule::ConstMatch), Node::Ref(Rule::ConstReturn), Node::Ref(Rule::ConstBreak), Node::Ref(Rule::ConstContinue), Node::Ref(Rule::Expression)]);
 static BODY_CONST_LET: Node = Node::Seq(&[Node::Term("let"), Node::Opt(&Node::Ref(Rule::MutableQualifier)), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)])), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_CONST_ASSIGNMENT: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Alt(&[Node::Ref(Rule::Assign), Node::Ref(Rule::AddAssign), Node::Ref(Rule::SubtractAssign), Node::Ref(Rule::XorAssign)]), Node::Ref(Rule::Expression)]);
 static BODY_CONST_IF: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Ref(Rule::ConstBlock), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ConstIf), Node::Ref(Rule::ConstBlock)])]))]);
 static BODY_CONST_FOR: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::ModernForRange), Node::Ref(Rule::ConstBlock)]);
+static BODY_CONST_WHILE: Node = Node::Seq(&[Node::Term("while"), Node::Ref(Rule::Expression), Node::Ref(Rule::ConstBlock)]);
+static BODY_CONST_BREAK: Node = Node::Term("break");
+static BODY_CONST_CONTINUE: Node = Node::Term("continue");
 static BODY_CONST_RETURN: Node = Node::Seq(&[Node::Term("return"), Node::Ref(Rule::Expression)]);
 static BODY_CONST_CALL: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::QualifiedName), Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Expression), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Expression)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis), Node::Rep(&Node::Alt(&[Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]), Node::Seq(&[Node::Ref(Rule::Dot), Node::Alt(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::TupleIndex)])])]))]);
 static BODY_CONST_COMPREHENSION: Node = Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::ModernForRange)]);
@@ -1799,12 +1819,13 @@ static BODY_SCALAR_LIMIT: Node = Node::Seq(&[Node::Special(Special::ModernEditio
 static BODY_STEP_KEYWORD: Node = Node::Term("step_by");
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 116] = [
+pub static TERMINALS: [&str; 119] = [
     "declassify",
     "out_commit",
     "decreases",
     "invariant",
     "procedure",
+    "continue",
     "requires",
     "delocal",
     "edition",
@@ -1819,6 +1840,7 @@ pub static TERMINALS: [&str; 116] = [
     "struct",
     "uncall",
     "array",
+    "break",
     "const",
     "local",
     "match",
@@ -1828,6 +1850,7 @@ pub static TERMINALS: [&str; 116] = [
     "rotr=",
     "until",
     "wakez",
+    "while",
     "bool",
     "burn",
     "call",
@@ -2059,6 +2082,9 @@ pub const KW_ASSERT: &str = "assert";
 /// The terminal `bool`.
 pub const TYPE_BOOL: &str = "bool";
 
+/// The terminal `break`.
+pub const CONST_BREAK: &str = "break";
+
 /// The terminal `burn`.
 pub const KW_BURN: &str = "burn";
 
@@ -2070,6 +2096,9 @@ pub const KW_CANT: &str = "cant";
 
 /// The terminal `const`.
 pub const KW_CONST: &str = "const";
+
+/// The terminal `continue`.
+pub const CONST_CONTINUE: &str = "continue";
 
 /// The terminal `declassify`.
 pub const KW_DECLASSIFY: &str = "declassify";
@@ -2247,6 +2276,9 @@ pub const WAKE: &str = "wake";
 
 /// The terminal `wakez`.
 pub const WAKE_ZERO: &str = "wakez";
+
+/// The terminal `while`.
+pub const KW_WHILE: &str = "while";
 
 /// The terminal `with`.
 pub const KW_WITH: &str = "with";

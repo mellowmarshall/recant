@@ -38,6 +38,7 @@ impl Layout<'_> {
             Rule::ConstFunction
             | Rule::ConstIf
             | Rule::ConstFor
+            | Rule::ConstWhile
             | Rule::Procedure
             | Rule::IfStatement
             | Rule::ModernIfLet

@@ -92,7 +92,15 @@ fn classify(doc: &Analysis, index: usize) -> Option<(usize, usize)> {
             }
             matches!(
                 token.text.as_str(),
-                "edition" | "impl" | "len" | "retag" | "mut" | "as"
+                "edition"
+                    | "impl"
+                    | "len"
+                    | "retag"
+                    | "mut"
+                    | "as"
+                    | "while"
+                    | "break"
+                    | "continue"
             )
             .then_some((0, 0))
         }

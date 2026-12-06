@@ -8,6 +8,13 @@ use recant_ast::diag::Diagnostic;
 use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
+enum Control {
+    Next,
+    Break,
+    Continue,
+    Return(ConstValue),
+}
+
 pub(crate) struct Evaluator<'a> {
     pub(crate) layout: &'a StructLayout,
     pub(crate) locals: HashMap<String, (ConstValue, bool)>,
@@ -275,31 +282,54 @@ impl<'a> Evaluator<'a> {
         self.depth -= 1;
         self.layout = caller_layout;
         self.locals = locals;
-        let value = result?
-            .ok_or_else(|| invalid(name.span, "const fn reached its end without a return"))?;
+        let Control::Return(value) = result? else {
+            return Err(invalid(
+                name.span,
+                "const fn reached its end without a return",
+            ));
+        };
         self.coerce_shape(&result_type, value, name.span)
     }
 
-    fn block(&mut self, body: &[Statement]) -> Result<Option<ConstValue>, Diagnostic> {
+    fn block(&mut self, body: &[Statement]) -> Result<Control, Diagnostic> {
         let before: HashSet<_> = self.locals.keys().cloned().collect();
         for statement in body {
-            if let Some(value) = self.statement(statement)? {
+            let control = self.statement(statement)?;
+            if !matches!(control, Control::Next) {
                 self.locals.retain(|name, _| before.contains(name));
-                return Ok(Some(value));
+                return Ok(control);
             }
         }
         self.locals.retain(|name, _| before.contains(name));
-        Ok(None)
+        Ok(Control::Next)
     }
 
-    fn statement(&mut self, stmt: &Statement) -> Result<Option<ConstValue>, Diagnostic> {
+    fn statement(&mut self, stmt: &Statement) -> Result<Control, Diagnostic> {
         self.step(match stmt {
-            Statement::Return(_, span) => *span,
+            Statement::Return(_, span)
+            | Statement::While(_, _, span)
+            | Statement::Break(span)
+            | Statement::Continue(span) => *span,
             _ => Span::default(),
         })?;
         match stmt {
+            Statement::Break(_) => return Ok(Control::Break),
+            Statement::Continue(_) => return Ok(Control::Continue),
+            Statement::While(cond, body, span) => loop {
+                self.step(*span)?;
+                let value = self.expr(cond)?;
+                let (_, bits) = parts(&value, *span)?;
+                if bits == 0 {
+                    break;
+                }
+                match self.block(body)? {
+                    Control::Break => break,
+                    Control::Return(value) => return Ok(Control::Return(value)),
+                    Control::Next | Control::Continue => {}
+                }
+            },
             Statement::Return(expr, _) => {
-                return self.expr(expr).map(Some);
+                return self.expr(expr).map(Control::Return);
             }
             Statement::Let(name, mutable, ty, expr) => {
                 let value = if let Some(ty) = ty {
@@ -344,13 +374,15 @@ impl<'a> Evaluator<'a> {
                     self.bind(name, self.cursor(ty, cursor), false)?;
                     let result = self.block(body)?;
                     self.locals.remove(&name.text);
-                    if result.is_some() {
-                        return Ok(result);
+                    match result {
+                        Control::Break => break,
+                        Control::Return(value) => return Ok(Control::Return(value)),
+                        Control::Next | Control::Continue => {}
                     }
                 }
             }
         }
-        Ok(None)
+        Ok(Control::Next)
     }
 
     pub(crate) fn range(

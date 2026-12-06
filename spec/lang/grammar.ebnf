@@ -494,6 +494,8 @@ primary = scalar limit
         | memory read
         | array read
         | const call
+        | const expression record
+        | const tuple literal
         | associated target
         | record field read
         | variant tag
@@ -551,21 +553,22 @@ modern boundary = semicolon, { semicolon } | ? line boundary ? ;
 modern const declaration = "const", identifier, [ colon, modern type ], assign, const array value ;
 const array literal = left bracket, ( const comprehension | const array value, semicolon, expression | [ const array value, { comma, const array value }, [ comma ] ] ), right bracket ;
 const array value = const array literal | const record literal | const tuple literal | expression ;
-const record literal = qualified name, left brace, [ const record field, { comma, const record field }, [ comma ] ], right brace ;
+const record literal = ? modern edition ?, qualified name, left brace, [ const record field, { comma, const record field }, [ comma ] ], right brace ;
+const expression record = ? modern edition ?, qualified name, left brace, const record field, { comma, const record field }, [ comma ], right brace ;
 const record field = identifier, colon, const array value ;
-const tuple literal = left parenthesis, const array value, comma, const array value, { comma, const array value }, [ comma ], right parenthesis ;
+const tuple literal = ? modern edition ?, left parenthesis, const array value, comma, const array value, { comma, const array value }, [ comma ], right parenthesis ;
 
-const function = "const", "fn", identifier, const function parameters, thin arrow, modern scalar type, const block ;
+const function = "const", "fn", identifier, const function parameters, thin arrow, modern type, const block ;
 const function parameters = left parenthesis, [ const function parameter, { comma, const function parameter }, [ comma ] ], right parenthesis ;
-const function parameter = identifier, colon, modern scalar type ;
+const function parameter = identifier, colon, modern type ;
 const block = left brace, [ const statement, { modern boundary, const statement }, { semicolon } ], right brace ;
 const statement = const let | const assignment | const if | const for | const return | expression ;
-const let = "let", [ mutable qualifier ], identifier, [ colon, modern scalar type ], assign, expression ;
-const assignment = identifier, ( assign | add assign | subtract assign | xor assign ), expression ;
+const let = "let", [ mutable qualifier ], identifier, [ colon, modern type ], assign, expression ;
+const assignment = place, ( assign | add assign | subtract assign | xor assign ), expression ;
 const if = "if", expression, const block, [ "else", ( const if | const block ) ] ;
 const for = "for", identifier, "in", modern for range, const block ;
 const return = "return", expression ;
-const call = ? modern edition ?, qualified name, left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis ;
+const call = ? modern edition ?, qualified name, left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis, { dot, ( identifier | tuple index ) } ;
 const comprehension = const array value, "for", identifier, "in", modern for range ;
 
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;

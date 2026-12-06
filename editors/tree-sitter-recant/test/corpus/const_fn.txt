@@ -15,8 +15,10 @@ fn main() {}
     (identifier)
     (const_function_parameter
       (identifier)
+      (modern_type
+        (scalar_type)))
+    (modern_type
       (scalar_type))
-    (scalar_type)
     (const_block
       (binary_expression
         (place
@@ -62,17 +64,20 @@ fn main() { for i in (0..11).step_by(3) {} }
     (number))
   (const_function
     (identifier)
-    (scalar_type)
+    (modern_type
+      (scalar_type))
     (const_block
       (place
         (identifier))))
   (const_function
     (identifier)
-    (scalar_type)
+    (modern_type
+      (scalar_type))
     (const_block
       (const_let
         (identifier)
-        (scalar_type)
+        (modern_type
+          (scalar_type))
         (number))
       (const_for
         (identifier)
@@ -84,7 +89,8 @@ fn main() { for i in (0..11).step_by(3) {} }
         (reverse_range)
         (const_block
           (const_assignment
-            (identifier)
+            (place
+              (identifier))
             (place
               (identifier)))))
       (place

@@ -124,6 +124,8 @@ module.exports = {
 
   _primary: $ => choice(
     $.const_call,
+    $.const_record_literal,
+    $.const_tuple_literal,
     $.scalar_limit,
     $.associated_target,
     $.number,

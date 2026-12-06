@@ -8,7 +8,7 @@ use recant_ast::span::Span;
 pub(crate) fn require_scalar(ty: &ExprType, span: Span) -> Result<(), Diagnostic> {
     match ty {
         ExprType::Unknown | ExprType::UntypedInt | ExprType::Scalar(_) => Ok(()),
-        ExprType::Aggregate(_) | ExprType::Array(..) | ExprType::Bytes => {
+        ExprType::Aggregate(_) | ExprType::Bytes => {
             Err(invalid(span, "expected a constant scalar"))
         }
     }
@@ -23,7 +23,7 @@ pub(crate) fn expect_scalar(
         ExprType::Unknown | ExprType::UntypedInt => Ok(()),
         ExprType::Scalar(source) if *source == target || *source == ScalarType::Word => Ok(()),
         ExprType::Scalar(_) => Err(invalid(span, "const fn scalar type mismatch")),
-        ExprType::Aggregate(_) | ExprType::Array(..) | ExprType::Bytes => {
+        ExprType::Aggregate(_) | ExprType::Bytes => {
             Err(invalid(span, "expected a constant scalar"))
         }
     }

@@ -2,138 +2,56 @@ use crate::const_expr::{ConstExpr, ConstValue};
 use crate::const_fn::invalid;
 use crate::const_fn_eval::Evaluator;
 use crate::const_fn_scalar::{coerce, integer};
-use crate::read::Reader;
-use crate::structs::{FieldKind, StructLayout};
-use crate::type_alias::{Alias, AliasKind};
+use crate::const_record_types::{Shape, named, shape};
+use crate::type_alias::Alias;
 use crate::types::ScalarType;
+use recant_ast::ast::Name;
 use recant_ast::diag::Diagnostic;
 use recant_ast::span::Span;
 
-#[derive(Clone)]
-enum Shape {
-    Scalar(ScalarType),
-    Array(Box<Shape>, usize),
-    Record(String, Vec<(String, Shape)>),
-}
-
-impl Shape {
-    fn leaves(&self) -> usize {
-        match self {
-            Self::Scalar(_) => 1,
-            Self::Array(element, len) => element.leaves().saturating_mul(*len),
-            Self::Record(_, fields) => fields
-                .iter()
-                .fold(0usize, |n, (_, s)| n.saturating_add(s.leaves())),
-        }
-    }
-
-    fn matches(&self, value: &ConstValue) -> bool {
-        match (self, value) {
-            (Self::Scalar(a), ConstValue::Scalar(b, _)) => a == b,
-            (Self::Record(a, _), ConstValue::Record(b, _)) => a == b,
-            (Self::Array(element, n), ConstValue::RecordArray(values)) => {
-                *n == values.len() && values.iter().all(|v| element.matches(v))
-            }
-            (Self::Array(_, _), ConstValue::Array(ty, _, dims)) => self
-                .scalar_dims()
-                .is_some_and(|(t, d)| t == *ty && d == *dims),
-            _ => false,
-        }
-    }
-
-    fn scalar_dims(&self) -> Option<(ScalarType, Vec<u32>)> {
-        let mut current = self;
-        let mut dims = Vec::new();
-        while let Self::Array(element, n) = current {
-            dims.push(*n as u32);
-            current = element;
-        }
-        if let Self::Scalar(ty) = current {
-            Some((*ty, dims))
-        } else {
-            None
-        }
-    }
-}
-
-fn named(name: &str, layout: &StructLayout, span: Span, depth: usize) -> Result<Shape, Diagnostic> {
-    if depth > 32 {
-        return Err(invalid(span, "constant type nesting exceeds 32"));
-    }
-    if let Some(alias) = layout.aliases.get(name) {
-        return shape(&alias.kind, layout, span, depth + 1);
-    }
-    let key = layout.record_key(name, true).into_owned();
-    let def = layout
-        .types
-        .get(&key)
-        .ok_or_else(|| invalid(span, "unknown constant record type"))?;
-    if def.variants.is_some() {
-        return Err(invalid(span, "constant enum records are unsupported"));
-    }
-    let fields = def
-        .fields
-        .iter()
-        .map(|f| {
-            let value = match &f.kind {
-                FieldKind::Scalar(ty) => Shape::Scalar(*ty),
-                FieldKind::Struct { type_name } => named(type_name, layout, span, depth + 1)?,
-                FieldKind::Array { elem_ty, dims, .. } => {
-                    dims.iter().rev().fold(Shape::Scalar(*elem_ty), |s, n| {
-                        Shape::Array(Box::new(s), *n as usize)
-                    })
-                }
-                FieldKind::Invalid => return Err(invalid(span, "invalid constant field type")),
-            };
-            Ok((f.name.clone(), value))
-        })
-        .collect::<Result<Vec<_>, Diagnostic>>()?;
-    Ok(Shape::Record(key, fields))
-}
-
-fn shape(
-    kind: &AliasKind,
-    layout: &StructLayout,
-    span: Span,
-    depth: usize,
-) -> Result<Shape, Diagnostic> {
-    if depth > 32 {
-        return Err(invalid(span, "constant type nesting exceeds 32"));
-    }
-    match kind {
-        AliasKind::Scalar(rule) => ScalarType::from_rule(*rule)
-            .map(Shape::Scalar)
-            .ok_or_else(|| invalid(span, "invalid constant scalar type")),
-        AliasKind::Named(name, _) => named(name, layout, span, depth + 1),
-        AliasKind::Array(element, length) => {
-            let mut tokens = Vec::new();
-            let node = length.insert(&mut tokens, span);
-            let word = Reader::new(&tokens).const_word(&node)?;
-            let mut errors = Vec::new();
-            let n = crate::structs::resolve_const(&word, layout, &mut errors)
-                .ok_or_else(|| invalid(span, "invalid constant array length"))?;
-            if n == 0 || n > 1024 {
-                return Err(invalid(
-                    span,
-                    "constant array requires 1..=1024 scalar leaves",
-                ));
-            }
-            let element = shape(element, layout, span, depth + 1)?;
-            if element.leaves().saturating_mul(n as usize) > 1024 {
-                return Err(invalid(span, "constant array exceeds 1024 scalar leaves"));
-            }
-            Ok(Shape::Array(Box::new(element), n as usize))
-        }
-    }
-}
-
 impl Evaluator<'_> {
+    pub(crate) fn coerce_shape(
+        &mut self,
+        shape: &Shape,
+        value: ConstValue,
+        span: Span,
+    ) -> Result<ConstValue, Diagnostic> {
+        if let Shape::Scalar(ty) = shape {
+            return coerce(*ty, value, span);
+        }
+        self.record_value(shape, &ConstExpr::Lit(value), span)
+    }
+
+    pub(crate) fn record_literal(
+        &mut self,
+        owner: &Option<Name>,
+        fields: &[(Name, ConstExpr)],
+        span: Span,
+    ) -> Result<ConstValue, Diagnostic> {
+        if let Some(owner) = owner {
+            let shape = named(&owner.text, self.layout, owner.span, 0)?;
+            return self.record_value(
+                &shape,
+                &ConstExpr::Record(Some(owner.clone()), fields.to_vec(), span),
+                span,
+            );
+        }
+        let values = fields
+            .iter()
+            .map(|(name, value)| Ok((name.text.clone(), self.expr(value)?)))
+            .collect::<Result<Vec<_>, Diagnostic>>()?;
+        Ok(ConstValue::Record(String::new(), values.into()))
+    }
+
     pub(crate) fn typed_record(
         &mut self,
         alias: &Alias,
         expr: &ConstExpr,
         span: Span,
     ) -> Result<ConstValue, Diagnostic> {
+        if alias.secret {
+            return Err(invalid(span, "secret constant types are unsupported"));
+        }
         let shape = shape(&alias.kind, self.layout, span, 0)?;
         if shape.leaves() > 1024 {
             return Err(invalid(span, "constant record exceeds 1024 scalar leaves"));
@@ -141,7 +59,7 @@ impl Evaluator<'_> {
         self.record_value(&shape, expr, span)
     }
 
-    fn record_value(
+    pub(crate) fn record_value(
         &mut self,
         shape: &Shape,
         expr: &ConstExpr,
@@ -229,12 +147,49 @@ impl Evaluator<'_> {
             }
             _ => {
                 let value = self.expr(expr)?;
-                if shape.matches(&value) {
-                    Ok(value)
-                } else {
-                    Err(invalid(span, "constant structural type mismatch"))
-                }
+                self.coerce_record(shape, value, span)
             }
+        }
+    }
+    fn coerce_record(
+        &mut self,
+        shape: &Shape,
+        value: ConstValue,
+        span: Span,
+    ) -> Result<ConstValue, Diagnostic> {
+        match (shape, value) {
+            (Shape::Record(key, fields), ConstValue::Record(actual, values))
+                if (key == &actual || key.starts_with('(') && actual.is_empty())
+                    && fields.len() == values.len() =>
+            {
+                let mut out = Vec::new();
+                for (name, ty) in fields {
+                    let (_, value) = values
+                        .iter()
+                        .find(|(n, _)| n == name)
+                        .ok_or_else(|| invalid(span, "missing constant field"))?;
+                    out.push((
+                        name.clone(),
+                        self.record_value(ty, &ConstExpr::Lit(value.clone()), span)?,
+                    ));
+                }
+                Ok(ConstValue::Record(key.clone(), out.into()))
+            }
+            (
+                Shape::Array(element, len),
+                value @ (ConstValue::RecordArray(_) | ConstValue::Array(..)),
+            ) => {
+                let values = crate::const_record_reads::elements(&value, span)?;
+                if values.len() != *len {
+                    return Err(invalid(span, "constant array length mismatch"));
+                }
+                let values = values
+                    .into_iter()
+                    .map(|v| self.record_value(element, &ConstExpr::Lit(v), span))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(pack_array(shape, values))
+            }
+            _ => Err(invalid(span, "constant structural type mismatch")),
         }
     }
 }

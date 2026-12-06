@@ -1,0 +1,73 @@
+edition "2027"
+
+struct Point {
+  x: u32,
+  y: u32
+}
+struct Line {
+  a: Point,
+  b: Point
+}
+type Pair = (u32, u32)
+const fn make_point(x: u32, y: u32) -> Point {
+  Point { y: y, x: x }
+}
+const fn shift_point(a: Point) -> Point {
+  let mut b = a
+  b.x += 1
+  b.y ^= 3
+  b
+}
+const fn divmod(n: u32, d: u32) -> Pair {
+  let mut p: Pair = (n / d, n % d)
+  p.0 += 1
+  p.0 -= 1
+  p.1 ^= 0
+  p.1 = n % d
+  p
+}
+const fn make_line(x: u32, y: u32) -> Line {
+  let mut line = Line { a: make_point(x, y), b: shift_point(make_point(x, y)) }
+  line.a.y += 1
+  line
+}
+const fn wrap_pair() -> (u32, u32) {
+  let mut p: (u32, u32) = (0, 0)
+  p = (4294967295, 2)
+  p.0 += 1
+  p
+}
+const ORIGIN: Point = make_point(1, 2)
+const SHIFTED: Point = shift_point(ORIGIN)
+const PAIR: Pair = divmod(17, 5)
+const PTS: [Point; 4] = [make_point(i, i * i) for i in 0..4]
+const PAIRS: [Pair; 4] = [divmod(i + 10, 3) for i in 0..4]
+const X: u32 = make_point(3, 4).x
+out: u32
+i: u32
+p: Point
+t: Pair
+
+#[budget(erased_bits <= 0)]
+fn step() {
+  p ^= ORIGIN
+  p += PTS[i]
+  assert p.x == 3 && p.y == 6
+  t ^= PAIR
+  assert t.0 == 3 && t.1 == 2
+  out += PAIRS[i].0 + make_line(1, 2).a.y
+}
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  i += 2
+  cant step()
+  recant step()
+  i -= 2
+  assert ORIGIN.x == 1 && SHIFTED.x == 2
+  assert wrap_pair().0 == 0 && wrap_pair().1 == 2
+  out ^= divmod(17, 5).1
+  out += X + make_line(1, 2).a.y
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0] -> [8, 0, 0, 0, 0, 0, 0, 0, 0]

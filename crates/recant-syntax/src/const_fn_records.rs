@@ -1,0 +1,257 @@
+use crate::const_expr::{ConstExpr, ConstValue};
+use crate::const_fn::invalid;
+use crate::const_fn_check::{ExprType, Locals, expr, value_type};
+use crate::const_record_types::{Shape, named, shape};
+use crate::structs::StructLayout;
+use crate::type_alias::Alias;
+use recant_ast::ast::Name;
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
+
+pub(crate) fn signature(
+    alias: &Alias,
+    layout: &StructLayout,
+    span: Span,
+) -> Result<ExprType, Diagnostic> {
+    if alias.secret {
+        return Err(invalid(span, "secret constant types are unsupported"));
+    }
+    let shape = shape(&alias.kind, layout, span, 0)?;
+    if shape.leaves() > 1024 {
+        return Err(invalid(span, "constant record exceeds 1024 scalar leaves"));
+    }
+    Ok(value_type(&skeleton(&shape)))
+}
+
+fn skeleton(shape: &Shape) -> ConstValue {
+    match shape {
+        Shape::Scalar(ty) => ConstValue::Scalar(*ty, 0),
+        Shape::Record(key, fields) => ConstValue::Record(
+            key.clone(),
+            fields
+                .iter()
+                .map(|(n, s)| (n.clone(), skeleton(s)))
+                .collect(),
+        ),
+        Shape::Array(element, n) => ConstValue::RecordArray(vec![skeleton(element); *n].into()),
+    }
+}
+
+pub(crate) fn placeholder(ty: ExprType, span: Span) -> Result<ConstValue, Diagnostic> {
+    match ty {
+        ExprType::Aggregate(v) => Ok(v),
+        ExprType::Scalar(t) => Ok(ConstValue::Scalar(t, 0)),
+        ExprType::UntypedInt | ExprType::Unknown => Ok(ConstValue::Word(0)),
+        _ => Err(invalid(span, "unsupported constant literal element")),
+    }
+}
+
+pub(crate) fn expect(target: &ExprType, actual: &ExprType, span: Span) -> Result<(), Diagnostic> {
+    if *actual == ExprType::Unknown {
+        return Ok(());
+    }
+    match (target, actual) {
+        (ExprType::Scalar(t), a) => crate::const_fn_types::expect_scalar(*t, a, span),
+        (ExprType::UntypedInt, a) => crate::const_fn_types::require_scalar(a, span),
+        (ExprType::Aggregate(a), ExprType::Aggregate(b)) => expect_value(a, b, span),
+        _ if target == actual => Ok(()),
+        _ => Err(invalid(span, "constant structural type mismatch")),
+    }
+}
+
+fn expect_value(target: &ConstValue, actual: &ConstValue, span: Span) -> Result<(), Diagnostic> {
+    match (target, actual) {
+        (ConstValue::Record(a, af), ConstValue::Record(b, bf))
+            if (a == b
+                || a.starts_with('(') && b.is_empty()
+                || a.is_empty() && b.starts_with('('))
+                && af.len() == bf.len() =>
+        {
+            for (name, ty) in af.iter() {
+                let (_, value) = bf
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .ok_or_else(|| invalid(span, "unknown constant field"))?;
+                expect_value(ty, value, span)?;
+            }
+            Ok(())
+        }
+        (
+            ConstValue::RecordArray(_) | ConstValue::Array(..),
+            ConstValue::RecordArray(_) | ConstValue::Array(..),
+        ) => {
+            let a = crate::const_record_reads::elements(target, span)?;
+            let b = crate::const_record_reads::elements(actual, span)?;
+            if a.len() != b.len() {
+                return Err(invalid(span, "constant array length mismatch"));
+            }
+            for (a, b) in a.iter().zip(&b) {
+                expect_value(a, b, span)?;
+            }
+            Ok(())
+        }
+        (ConstValue::Record(..) | ConstValue::RecordArray(..) | ConstValue::Array(..), _) => {
+            Err(invalid(span, "constant structural type mismatch"))
+        }
+        _ => expect(&value_type(target), &value_type(actual), span),
+    }
+}
+
+pub(crate) fn literal(
+    owner: &Option<Name>,
+    fields: &[(Name, ConstExpr)],
+    span: Span,
+    layout: &StructLayout,
+    locals: &Locals,
+    depth: usize,
+) -> Result<ExprType, Diagnostic> {
+    let mut seen = std::collections::HashSet::new();
+    let mut values = Vec::new();
+    for (name, value) in fields {
+        if !seen.insert(&name.text) {
+            return Err(invalid(name.span, "duplicate constant field"));
+        }
+        values.push((
+            name.text.clone(),
+            placeholder(expr(value, layout, locals, depth)?, span)?,
+        ));
+    }
+    let value = ConstValue::Record(String::new(), values.into());
+    if let Some(owner) = owner {
+        let expected = skeleton(&named(&owner.text, layout, owner.span, 0)?);
+        let ConstValue::Record(key, _) = &expected else {
+            return Err(invalid(span, "expected a struct type"));
+        };
+        let ConstValue::Record(_, fields) = value else {
+            unreachable!()
+        };
+        let actual = ConstValue::Record(key.clone(), fields);
+        expect_value(&expected, &actual, span)?;
+        Ok(value_type(&expected))
+    } else {
+        Ok(value_type(&value))
+    }
+}
+
+pub(crate) fn array(
+    values: &[ConstExpr],
+    repeat: Option<&ConstExpr>,
+    span: Span,
+    layout: &StructLayout,
+    locals: &Locals,
+    depth: usize,
+) -> Result<ExprType, Diagnostic> {
+    let values = values
+        .iter()
+        .map(|v| placeholder(expr(v, layout, locals, depth)?, span))
+        .collect::<Result<Vec<_>, _>>()?;
+    let values = if let Some(repeat) = repeat {
+        let mut errors = Vec::new();
+        let n = repeat
+            .eval(layout, &mut errors)
+            .and_then(|v| v.word())
+            .filter(|n| *n > 0 && *n <= 1024)
+            .ok_or_else(|| invalid(span, "invalid constant array length"))?;
+        vec![values[0].clone(); n as usize]
+    } else {
+        values
+    };
+    Ok(ExprType::Aggregate(ConstValue::RecordArray(values.into())))
+}
+
+pub(crate) fn project(mut ty: ExprType, path: &[Name]) -> Result<ExprType, Diagnostic> {
+    for name in path {
+        ty = match ty {
+            ExprType::Aggregate(v) => value_type(&crate::const_records::field(&v, name)?),
+            _ => return Err(invalid(name.span, "field requires a constant record")),
+        };
+    }
+    Ok(ty)
+}
+
+pub(crate) fn replace(
+    value: &mut ConstValue,
+    path: &[Name],
+    replacement: ConstValue,
+) -> Result<(), Diagnostic> {
+    let Some((name, rest)) = path.split_first() else {
+        *value = replacement;
+        return Ok(());
+    };
+    let ConstValue::Record(_, fields) = value else {
+        return Err(invalid(name.span, "field requires a constant record"));
+    };
+    let field = std::sync::Arc::make_mut(fields)
+        .iter_mut()
+        .find(|(n, _)| n == &name.text)
+        .ok_or_else(|| invalid(name.span, "unknown constant field"))?;
+    replace(&mut field.1, rest, replacement)
+}
+
+pub(crate) fn refine(
+    target: ExprType,
+    actual: ExprType,
+    span: Span,
+) -> Result<ExprType, Diagnostic> {
+    fn value(target: &mut ConstValue, actual: &ConstValue) {
+        match (&mut *target, actual) {
+            (ConstValue::Record(_, fields), ConstValue::Record(_, values)) => {
+                for (name, field) in std::sync::Arc::make_mut(fields) {
+                    if let Some((_, actual)) = values.iter().find(|(n, _)| n == name) {
+                        value(field, actual);
+                    }
+                }
+            }
+            (ConstValue::RecordArray(fields), ConstValue::RecordArray(values)) => {
+                for (field, actual) in std::sync::Arc::make_mut(fields)
+                    .iter_mut()
+                    .zip(values.iter())
+                {
+                    value(field, actual);
+                }
+            }
+            (ConstValue::Word(_) | ConstValue::Wide(_) | ConstValue::Integer(_), _) => {
+                *target = actual.clone()
+            }
+            _ => {}
+        }
+    }
+    Ok(match target {
+        ExprType::UntypedInt => actual,
+        ExprType::Aggregate(mut v) => {
+            value(&mut v, &placeholder(actual, span)?);
+            ExprType::Aggregate(v)
+        }
+        other => other,
+    })
+}
+
+pub(crate) fn assign_value(
+    old: &ConstValue,
+    value: ConstValue,
+    span: Span,
+) -> Result<ConstValue, Diagnostic> {
+    match (old, value) {
+        (ConstValue::Scalar(ty, _), value) => crate::const_fn_scalar::coerce(*ty, value, span),
+        (ConstValue::Record(key, fields), ConstValue::Record(actual, values))
+            if (key == &actual
+                || key.starts_with('(') && actual.is_empty()
+                || key.is_empty() && actual.starts_with('('))
+                && fields.len() == values.len() =>
+        {
+            let out = fields
+                .iter()
+                .map(|(name, old)| {
+                    let (_, value) = values
+                        .iter()
+                        .find(|(n, _)| n == name)
+                        .ok_or_else(|| invalid(span, "missing constant field"))?;
+                    Ok((name.clone(), assign_value(old, value.clone(), span)?))
+                })
+                .collect::<Result<Vec<_>, Diagnostic>>()?;
+            Ok(ConstValue::Record(key.clone(), out.into()))
+        }
+        (ConstValue::Record(..), _) => Err(invalid(span, "constant structural type mismatch")),
+        (_, value) => Ok(value),
+    }
+}

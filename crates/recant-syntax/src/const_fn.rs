@@ -22,7 +22,7 @@ pub(crate) struct Function {
 #[derive(Clone, Debug)]
 pub(crate) enum Statement {
     Let(Name, bool, Option<Alias>, ConstExpr),
-    Assign(Name, Rule, ConstExpr),
+    Assign(Vec<Name>, Rule, ConstExpr),
     If(ConstExpr, Vec<Self>, Vec<Self>, Span),
     For(
         Name,

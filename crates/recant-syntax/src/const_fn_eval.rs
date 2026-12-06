@@ -1,6 +1,6 @@
 use crate::const_expr::{ConstExpr, ConstValue};
 use crate::const_fn::{MAX_CONST_CALL_DEPTH, MAX_CONST_STEPS, Statement, invalid};
-use crate::const_fn_scalar::{self as scalar, coerce, integer, parts, scalar_type};
+use crate::const_fn_scalar::{self as scalar, coerce, integer, parts};
 use crate::grammar::Rule;
 use crate::structs::StructLayout;
 use crate::types::ScalarType;
@@ -75,10 +75,7 @@ impl<'a> Evaluator<'a> {
                 })?;
                 crate::const_records::field(&value, name)
             }
-            Record(..) => Err(invalid(
-                Span::default(),
-                "constant record requires a declared type",
-            )),
+            Record(owner, fields, span) => self.record_literal(owner, fields, *span),
             Lit(value) => Ok(value.clone()),
             Boolean(name, value) => {
                 if self.locals.contains_key(&name.text)
@@ -261,10 +258,12 @@ impl<'a> Evaluator<'a> {
         let fn_layout = function.environment.as_deref().unwrap_or(self.layout);
         let mut values = Vec::new();
         for (arg, (_, ty)) in args.iter().zip(&function.params) {
-            let ty = scalar_type(ty, fn_layout, name.span)?;
-            values.push(coerce(ty, self.expr(arg)?, name.span)?);
+            let value = self.expr(arg)?;
+            let shape = crate::const_record_types::shape(&ty.kind, fn_layout, name.span, 0)?;
+            values.push(self.coerce_shape(&shape, value, name.span)?);
         }
-        let result_type = scalar_type(&function.result, fn_layout, name.span)?;
+        let result_type =
+            crate::const_record_types::shape(&function.result.kind, fn_layout, name.span, 0)?;
         let caller_layout = self.layout;
         if let Some(environment) = &function.environment {
             self.layout = environment;
@@ -280,7 +279,7 @@ impl<'a> Evaluator<'a> {
         self.locals = locals;
         let value = result?
             .ok_or_else(|| invalid(name.span, "const fn reached its end without a return"))?;
-        coerce(result_type, value, name.span)
+        self.coerce_shape(&result_type, value, name.span)
     }
 
     fn block(&mut self, body: &[Statement]) -> Result<Option<ConstValue>, Diagnostic> {
@@ -305,13 +304,15 @@ impl<'a> Evaluator<'a> {
                 return self.expr(expr).map(Some);
             }
             Statement::Let(name, mutable, ty, expr) => {
-                let mut value = self.expr(expr)?;
-                if let Some(ty) = ty {
-                    value = coerce(scalar_type(ty, self.layout, name.span)?, value, name.span)?;
-                }
+                let value = if let Some(ty) = ty {
+                    self.typed(ty, expr, name.span)?
+                } else {
+                    self.expr(expr)?
+                };
                 self.bind(name, value, *mutable)?;
             }
-            Statement::Assign(name, op, expr) => {
+            Statement::Assign(path, op, expr) => {
+                let name = &path[0];
                 let (old, mutable) = self
                     .locals
                     .get(&name.text)
@@ -323,6 +324,11 @@ impl<'a> Evaluator<'a> {
                         "cannot assign to an immutable local or parameter",
                     ));
                 }
+                let mut root = old.clone();
+                let mut old = old;
+                for field in &path[1..] {
+                    old = crate::const_records::field(&old, field)?;
+                }
                 let value = self.expr(expr)?;
                 let value = match op {
                     Rule::AddAssign => scalar::binary(Rule::Plus, old.clone(), value, name.span)?,
@@ -332,12 +338,9 @@ impl<'a> Evaluator<'a> {
                     Rule::XorAssign => scalar::binary(Rule::Xor, old.clone(), value, name.span)?,
                     _ => value,
                 };
-                let value = if let ConstValue::Scalar(ty, _) = old {
-                    coerce(ty, value, name.span)?
-                } else {
-                    value
-                };
-                self.locals.insert(name.text.clone(), (value, true));
+                let value = crate::const_fn_records::assign_value(&old, value, name.span)?;
+                crate::const_fn_records::replace(&mut root, &path[1..], value)?;
+                self.locals.insert(name.text.clone(), (root, true));
             }
             Statement::If(cond, yes, no, span) => {
                 let value = self.expr(cond)?;

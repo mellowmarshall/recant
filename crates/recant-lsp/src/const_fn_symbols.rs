@@ -19,7 +19,8 @@ impl Index<'_> {
             return;
         };
         symbol.signature.end = self.tokens[body.start - 1].span.end;
-        symbol.scalar = child(node, Rule::ModernScalarType).map(|ty| {
+        symbol.struct_type = crate::record_array_symbols::record_type(self.tokens, node);
+        symbol.scalar = child(node, Rule::ModernType).map(|ty| {
             self.tokens[ty.start..ty.end]
                 .iter()
                 .map(|t| t.text.as_str())
@@ -85,13 +86,62 @@ impl Index<'_> {
         symbol.scope = Some(scope);
         symbol.signature.end = child(node, Rule::Assign)
             .map_or(symbol.selection.end, |n| self.tokens[n.start].span.start);
-        symbol.scalar = child(node, Rule::ModernScalarType).map(|ty| {
+        symbol.struct_type = crate::record_array_symbols::record_type(self.tokens, node);
+        symbol.scalar = child(node, Rule::ModernType).map(|ty| {
             self.tokens[ty.start..ty.end]
                 .iter()
                 .map(|t| t.text.as_str())
                 .collect()
         });
         symbol.initializer = child(node, Rule::Expression).cloned();
+        if symbol.struct_type.is_none() {
+            symbol.struct_type = symbol
+                .initializer
+                .as_ref()
+                .and_then(|n| self.inferred_record(n));
+        }
         self.symbols.push(symbol);
+    }
+    fn inferred_record(&self, mut node: &Cst) -> Option<String> {
+        for _ in 0..64 {
+            match node.rule {
+                Rule::ConstRecordLiteral => {
+                    let name = child(node, Rule::Identifier)?;
+                    return Some(format!(
+                        "type {}",
+                        self.tokens[name.start..name.end]
+                            .iter()
+                            .map(|t| t.text.as_str())
+                            .collect::<String>()
+                    ));
+                }
+                Rule::ConstTupleLiteral => return Some(crate::tuple_symbols::key(node)),
+                Rule::Place | Rule::ConstCall => {
+                    let ids: Vec<_> = node
+                        .kids
+                        .iter()
+                        .filter(|n| n.rule == Rule::Identifier)
+                        .collect();
+                    if ids.len() != 1 {
+                        return None;
+                    }
+                    let name = &self.tokens[ids[0].start].text;
+                    return self
+                        .symbols
+                        .iter()
+                        .rev()
+                        .find(|s| &s.name == name)
+                        .and_then(|s| s.struct_type.clone());
+                }
+                _ => {
+                    let mut kids = node.kids.iter().filter(|n| n.rule.terminal().is_none());
+                    node = kids.next()?;
+                    if kids.next().is_some() {
+                        return None;
+                    }
+                }
+            }
+        }
+        None
     }
 }

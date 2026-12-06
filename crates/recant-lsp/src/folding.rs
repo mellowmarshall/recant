@@ -37,6 +37,7 @@ pub(crate) fn find(doc: &Analysis) -> Json {
                     | ConstBlock
                     | ConstIf
                     | ConstFor
+                    | ConstWhile
                     | ConstComprehension
             ) && let Some(span) = syntax_ranges::node_span(&source.tokens, node)
             {

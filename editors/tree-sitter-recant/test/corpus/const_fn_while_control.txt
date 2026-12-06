@@ -1,0 +1,116 @@
+==================
+While and nested loop control
+==================
+edition "2027"
+const fn f() -> u32 {
+  let mut n = 0
+  while n < 4 {
+    n += 1
+    if n == 1 { continue }
+    for i in 0..2 {
+      match i { 0 => { continue }, _ => { break } }
+    }
+    break
+  }
+  n
+}
+fn main() {}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_function
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_block
+      (const_let
+        (identifier)
+        (number))
+      (const_while
+        (comparison_expression
+          (place
+            (identifier))
+          (number))
+        (const_block
+          (const_assignment
+            (place
+              (identifier))
+            (number))
+          (const_if
+            (comparison_expression
+              (place
+                (identifier))
+              (number))
+            (const_block
+              (const_continue)))
+          (const_for
+            (identifier)
+            (number)
+            (number)
+            (const_block
+              (const_match
+                (place
+                  (identifier))
+                (const_match_arm
+                  (modern_match_pattern
+                    (number))
+                  (const_block
+                    (const_continue)))
+                (const_match_arm
+                  (modern_match_pattern
+                    (identifier))
+                  (const_block
+                    (const_break))))))
+          (const_break)))
+      (place
+        (identifier))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))
+
+==================
+Legacy contextual loop identifiers
+==================
+while break continue while_x breaker continued
+procedure main
+while += break + continue + while_x + breaker + continued
+
+---
+
+(program
+  (variable_declaration
+    (identifier))
+  (variable_declaration
+    (identifier))
+  (variable_declaration
+    (identifier))
+  (variable_declaration
+    (identifier))
+  (variable_declaration
+    (identifier))
+  (variable_declaration
+    (identifier))
+  (procedure
+    (identifier)
+    (statements
+      (update_statement
+        (place
+          (identifier))
+        (binary_expression
+          (binary_expression
+            (binary_expression
+              (binary_expression
+                (place
+                  (identifier))
+                (place
+                  (identifier)))
+              (place
+                (identifier)))
+            (place
+              (identifier)))
+          (place
+            (identifier)))))))

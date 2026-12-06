@@ -86,7 +86,7 @@ fn the_2027_grammar_adds_only_the_new_edition_terminals() {
         added,
         BTreeSet::from([
             "fn", "cant", "recant", "in", "type", "impl", "self", "rev", "step_by", "retag",
-            "return", "->", "..", "..="
+            "return", "while", "break", "continue", "->", "..", "..="
         ])
     );
 }

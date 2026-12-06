@@ -61,7 +61,16 @@ impl Token {
 fn is_contextual(text: &str) -> bool {
     matches!(
         text,
-        KW_EDITION | KW_LEN | MUTABLE_QUALIFIER | "as" | "impl" | "self" | "retag"
+        KW_EDITION
+            | KW_LEN
+            | MUTABLE_QUALIFIER
+            | "as"
+            | "impl"
+            | "self"
+            | "retag"
+            | "while"
+            | "break"
+            | "continue"
     )
 }
 

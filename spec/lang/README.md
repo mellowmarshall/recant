@@ -593,6 +593,19 @@ Parameters are immutable. Local bindings support `let`,
 `let mut`, optional type annotations, and assignments `=`, `+=`, `-=`, and `^=`.
 Use `if`/`else if`/`else`, bounded `for i in lo..hi` or `lo..=hi`, and `return`.
 A final expression returns its value. Empty loop ranges run zero times.
+Use `while condition { ... }` for condition-controlled iteration. Conditions use
+the same bool/word checks as `if`. `break` exits the innermost `for` or `while`;
+`continue` starts its next iteration. Both are invalid outside loops, even in
+unused functions or untaken branches. `return` exits the whole function.
+Loops can run zero times and do not guarantee a return. Every condition check
+and control transfer counts toward the 100,000-step evaluation limit.
+Changes to outer mutable locals persist; loop-local bindings end with each
+iteration. Bindings can hide top-level constants, but cannot shadow another
+local or parameter. These statements are available only in `const fn` bodies;
+runtime reversible procedures are unchanged. All constant work is removed
+before R-MIR and host binding generation.
+See [const_fn_while_control.rc](ed2027/const_fn_while_control.rc) for GCD, modular
+inverse, integer square root, early search, and nested loop control.
 Struct and tuple literals can occur in bindings, returns, and arguments.
 Fields can be in any order, and literals can have trailing commas. A single
 `(e)` remains a parenthesized expression. Read nested fields with `line.a.y`

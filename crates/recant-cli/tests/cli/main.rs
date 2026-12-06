@@ -126,6 +126,7 @@ mod composite_locals;
 mod const_fn;
 mod const_fn_arrays_match;
 mod const_fn_records;
+mod const_fn_while_control;
 mod const_records;
 
 mod stdlib_galois;

@@ -67,6 +67,9 @@ pub fn modern_only(text: &str) -> bool {
             | "rev"
             | "step_by"
             | "return"
+            | "while"
+            | "break"
+            | "continue"
             | "retag"
             | "->"
     )

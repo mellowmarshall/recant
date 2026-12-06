@@ -28,7 +28,7 @@ pub(crate) fn function(function: &Function, layout: &StructLayout) -> Result<(),
         locals.insert(name.text.clone(), (ty, false));
     }
     let result = signature(&function.result, layout, function.name.span)?;
-    let returns = block(&function.body, &result, layout, &mut locals)?;
+    let returns = block(&function.body, &result, layout, &mut locals, false)?;
     if !returns {
         return Err(invalid(
             function.name.span,
@@ -43,6 +43,7 @@ fn block(
     result: &ExprType,
     layout: &StructLayout,
     locals: &mut Locals,
+    in_loop: bool,
 ) -> Result<bool, Diagnostic> {
     let mut returns = false;
     for statement in body {
@@ -126,7 +127,7 @@ fn block(
                 let mut all_return = true;
                 for arm in arms {
                     let mut inner = locals.clone();
-                    all_return &= block(&arm.body, result, layout, &mut inner)?;
+                    all_return &= block(&arm.body, result, layout, &mut inner, in_loop)?;
                     merge_locals(locals, &inner, *span)?;
                 }
                 returns |= all_return;
@@ -136,8 +137,8 @@ fn block(
                 check_condition(&cond_ty, *span)?;
                 let mut yes_locals = locals.clone();
                 let mut no_locals = locals.clone();
-                let yes_returns = block(yes, result, layout, &mut yes_locals)?;
-                let no_returns = block(no, result, layout, &mut no_locals)?;
+                let yes_returns = block(yes, result, layout, &mut yes_locals, in_loop)?;
+                let no_returns = block(no, result, layout, &mut no_locals, in_loop)?;
                 merge_locals(locals, &yes_locals, *span)?;
                 merge_locals(locals, &no_locals, *span)?;
                 returns |= yes_returns && no_returns;
@@ -164,8 +165,24 @@ fn block(
                 }
                 let mut inner = locals.clone();
                 inner.insert(name.text.clone(), (cursor_ty, false));
-                let _ = block(body, result, layout, &mut inner)?;
+                let _ = block(body, result, layout, &mut inner, true)?;
                 merge_locals(locals, &inner, name.span)?;
+            }
+            Statement::While(cond, body, span) => {
+                locals.forget_mutable();
+                let cond_ty = expr(cond, layout, locals, 0)?;
+                check_condition(&cond_ty, *span)?;
+                let mut inner = locals.clone();
+                let _ = block(body, result, layout, &mut inner, true)?;
+                merge_locals(locals, &inner, *span)?;
+            }
+            Statement::Break(span) | Statement::Continue(span) => {
+                if !in_loop {
+                    return Err(invalid(
+                        *span,
+                        "break and continue require an enclosing loop",
+                    ));
+                }
             }
             Statement::Return(value, span) => {
                 let ty = expr(value, layout, locals, 0)?;

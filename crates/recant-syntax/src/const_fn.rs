@@ -33,6 +33,9 @@ pub(crate) enum Statement {
         crate::strided_range::Modifiers,
         Vec<Self>,
     ),
+    While(ConstExpr, Vec<Self>, Span),
+    Break(Span),
+    Continue(Span),
     Return(ConstExpr, Span),
 }
 
@@ -145,6 +148,7 @@ fn check_block(body: &[Statement], mut names: HashSet<String>) -> Result<(), Dia
                 check_block(yes, names.clone())?;
                 check_block(no, names.clone())?;
             }
+            Statement::While(_, body, _) => check_block(body, names.clone())?,
             Statement::For(name, _, _, _, _, body) => {
                 let mut inner = names.clone();
                 bind(&mut inner, name)?;

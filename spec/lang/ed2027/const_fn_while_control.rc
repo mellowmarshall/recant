@@ -1,0 +1,102 @@
+edition "2027"
+
+const fn gcd(a: u32, b: u32) -> u32 {
+  let mut x = a
+  let mut y = b
+  while y != 0 {
+    let remainder = x % y
+    x = y
+    y = remainder
+  }
+  x
+}
+const fn modinv(a: i32, modulus: i32) -> u32 {
+  let mut old_r = modulus
+  let mut r = a
+  let mut old_t: i32 = 0
+  let mut t: i32 = 1
+  while r != 0 {
+    let q = old_r /$ r
+    let next_r = old_r - q * r
+    let next_t = old_t - q * t
+    old_r = r
+    r = next_r
+    old_t = t
+    t = next_t
+  }
+  if old_t <$ 0 {
+    old_t += modulus
+  }
+  old_t as u32
+}
+const fn isqrt(n: u32) -> u32 {
+  let mut root: u32 = 0
+  while (root + 1) * (root + 1) <= n {
+    root += 1
+  }
+  root
+}
+const fn search(a: [u32; 4], needle: u32) -> u32 {
+  let mut found: u32 = 4
+  for i in 0..4 {
+    if a[i] == needle {
+      found = i
+      break
+    }
+  }
+  found
+}
+const fn skips() -> u32 {
+  let mut total: u32 = 0
+  for i in 0..5 {
+    if i % 2 == 0 {
+      continue
+    }
+    total += i
+  }
+  let mut j: u32 = 0
+  while j < 5 {
+    j += 1
+    match j {
+      2 => {
+        continue
+      },
+      4 => {
+        break
+      },
+      _ => {
+        total += j
+      },
+    }
+  }
+  total
+}
+const fn nested() -> u32 {
+  let mut total: u32 = 0
+  let mut outer: u32 = 0
+  while outer < 3 {
+    outer += 1
+    for inner in 0..4 {
+      if inner == 0 {
+        continue
+      }
+      if inner == 2 {
+        break
+      }
+      total += outer
+    }
+  }
+  total
+}
+const GCD: u32 = gcd(48, 18)
+const INVERSE: u32 = modinv(7, 11)
+const ROOT: u32 = isqrt(81)
+const FOUND: u32 = search([9, 3, 7, 3], 3)
+const SKIPS: u32 = skips()
+const NESTED: u32 = nested()
+out: u32
+#[budget(erased_bits <= 0)]
+fn main() {
+  out += GCD + INVERSE + ROOT + FOUND + SKIPS + NESTED
+}
+// run: [0] -> [38]

@@ -284,3 +284,6 @@
 (const_function name: (identifier) @function)
 (const_call callee: (identifier) @function.call)
 "return" @keyword.return
+(const_while "while" @keyword.repeat)
+(const_break) @keyword.repeat
+(const_continue) @keyword.repeat

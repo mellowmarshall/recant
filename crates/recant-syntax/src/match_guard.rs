@@ -31,7 +31,7 @@ impl Table<'_> {
                 {
                     refuse(
                         Code::IfConditionWrite,
-                        "an if without fi must preserve every array and variable read by its condition",
+                        "a match or if without fi must preserve every array and variable read by its condition",
                     );
                 }
             }

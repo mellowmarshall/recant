@@ -50,6 +50,7 @@ mod energy;
 mod energy_budgets;
 mod energy_lock;
 mod examples;
+mod expr_match;
 mod fleet_reads;
 mod fuzz;
 mod harness;

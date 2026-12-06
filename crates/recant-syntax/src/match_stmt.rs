@@ -10,11 +10,31 @@ use std::collections::HashSet;
 
 impl Reader<'_> {
     pub(crate) fn match_stmt(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
-        if let Some(el) = kids(n, Rule::ArrayElement).first() {
+        let subject = if let Some(expr) = kids(n, Rule::Expression).first() {
+            let mut node = *expr;
+            while !matches!(node.rule, Rule::Place | Rule::ArrayElement) {
+                let [child] = node.kids.as_slice() else {
+                    return self.expression_match(n, expr);
+                };
+                node = child;
+            }
+            node
+        } else {
+            n
+        };
+        if subject.rule == Rule::ArrayElement {
+            return self.indexed_match(n, subject);
+        }
+        if let Some(el) = kids(subject, Rule::ArrayElement).first() {
             return self.indexed_match(n, el);
         }
-        let [place] = kids(n, Rule::Place)[..] else {
-            return Err(self.odd(n));
+        let place = if subject.rule == Rule::Place {
+            subject
+        } else {
+            let [place] = kids(subject, Rule::Place)[..] else {
+                return Err(self.odd(n));
+            };
+            place
         };
         let span = self.span(n);
         let path = self.place(place)?;

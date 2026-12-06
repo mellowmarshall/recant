@@ -16,10 +16,29 @@ pub(crate) fn missing(doc: &Analysis, report: &Report) -> Option<(String, Span, 
         }
     });
     let node = matched?;
-    let place = node
+    if report.message == "scalar match is not exhaustive; add a wildcard" {
+        let close = tokens.get(node.end - 1)?;
+        let prefix = if tokens.get(node.end - 2).is_some_and(|t| t.text == "}") {
+            ","
+        } else {
+            ""
+        };
+        return Some((
+            "Add wildcard match arm".into(),
+            Span::new(close.span.start, close.span.start),
+            format!("{prefix}\n_ => {{}}\n"),
+        ));
+    }
+    let mut place = node
         .kids
         .iter()
-        .find(|n| matches!(n.rule, Rule::Place | Rule::ArrayElement))?;
+        .find(|n| matches!(n.rule, Rule::Place | Rule::ArrayElement | Rule::Expression))?;
+    while !matches!(place.rule, Rule::Place | Rule::ArrayElement) {
+        let [child] = place.kids.as_slice() else {
+            return None;
+        };
+        place = child;
+    }
     let base = place
         .kids
         .iter()

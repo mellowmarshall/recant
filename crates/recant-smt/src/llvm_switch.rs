@@ -226,7 +226,15 @@ pub(crate) fn rewrite(head: &str, lines: &[(usize, String)]) -> Result<Option<Li
             idx += 1;
             continue;
         }
-        if !strip(raw).starts_with("switch ") {
+        let t = strip(raw);
+        if !t.starts_with("switch ") {
+            if t.starts_with("br ")
+                || t == "ret void"
+                || t.starts_with("ret ")
+                || t == "unreachable"
+            {
+                active_block = None;
+            }
             lowered.push((ln, raw.clone()));
             idx += 1;
             continue;
@@ -367,5 +375,59 @@ join:
         assert!(lines.contains(
             &"  %r = phi i32 [ 10, %start ], [ 10, %sw.0.b1 ], [ 20, %other ], [ 30, %def ]"
         ));
+    }
+
+    #[test]
+    fn refuses_unnamed_after_br_conflict_phi_trailing_and_accepts_min_signed() {
+        let after_br = "start:\n  br label %done\n  switch i8 %x, label %done [\n    i8 -128, label %done\n  ]\ndone:\n  ret i8 %x\n}";
+        let err = rewrite("define i8 @f(i8 %x) {", &numbered(after_br)).expect_err("unnamed");
+        assert!(err.contains("unnamed block"), "{err}");
+
+        let conflict = "\
+start:
+  switch i16 %x, label %join [
+    i16 -32768, label %join
+    i16 0, label %other
+  ]
+other:
+  br label %join
+join:
+  %r = phi i32 [ 1, %start ], [ 2, %start ], [ 3, %other ]
+  ret i32 %r
+}";
+        let err = rewrite("define i32 @f(i16 %x) {", &numbered(conflict)).expect_err("conflict");
+        assert!(err.contains("two entries"), "{err}");
+
+        let trailing = "\
+start:
+  switch i32 %x, label %done [
+    i32 -2147483648, label %alt
+  ]
+  %y = add i32 %x, 1
+alt:
+  ret i32 %x
+done:
+  ret i32 %x
+}";
+        let err = rewrite("define i32 @f(i32 %x) {", &numbered(trailing)).expect_err("trailing");
+        assert!(err.contains("after a switch terminator"), "{err}");
+
+        let min_bounds = "\
+start:
+  switch i32 %x, label %done [
+    i32 -2147483648, label %alt
+  ]
+alt:
+  ret i32 1
+done:
+  ret i32 0
+}";
+        let out = rewrite("define i32 @f(i32 %x) {", &numbered(min_bounds))
+            .expect("min i32")
+            .expect("lowered");
+        assert!(
+            out.iter()
+                .any(|(_, l)| l == "  %sw.0.c0 = icmp eq i32 %x, -2147483648")
+        );
     }
 }

@@ -188,7 +188,7 @@ fn deflate_dist_index_exhaustive_all_65535_inputs_on_rmir_and_boundaries_on_pisa
 fn deflate_dist_index_refuses_real_ir_near_misses_by_name() {
     let ir = ir_whole();
     let nms = deflate_dist_ir::near_misses(ir);
-    assert_eq!(nms.len(), 11);
+    assert_eq!(nms.len(), 13);
     for nm in nms {
         let sym = deflate_dist_ir::symbol(&nm.ir);
         let err = recant_lift::lift(&nm.ir, &sym)

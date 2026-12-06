@@ -206,6 +206,13 @@ pub(crate) fn rewrite(
         }
         let text = clean(raw);
         if !text.starts_with("switch ") {
+            if text.starts_with("br ")
+                || text == "ret void"
+                || text.starts_with("ret ")
+                || text == "unreachable"
+            {
+                cur_block = None;
+            }
             stage1.push((n, raw.clone()));
             i += 1;
             continue;
@@ -404,5 +411,59 @@ done:
 }";
         let err = rewrite("define i16 @f(i16 %x) {", &numbered(body)).expect_err("refused");
         assert!(err.1.contains("%sw.*"), "{err:?}");
+    }
+
+    #[test]
+    fn refuses_unlabeled_after_br_conflict_phi_trailing_inst_and_accepts_min_signed() {
+        let after_br = "start:\n  br label %done\n  switch i8 %x, label %done [\n    i8 -128, label %done\n  ]\ndone:\n  ret i8 %x\n}";
+        let err = rewrite("define i8 @f(i8 %x) {", &numbered(after_br)).expect_err("unnamed");
+        assert!(err.1.contains("unnamed block"), "{err:?}");
+
+        let conflict = "\
+start:
+  switch i16 %x, label %join [
+    i16 -32768, label %join
+    i16 0, label %other
+  ]
+other:
+  br label %join
+join:
+  %r = phi i32 [ 1, %start ], [ 2, %start ], [ 3, %other ]
+  ret i32 %r
+}";
+        let err = rewrite("define i32 @f(i16 %x) {", &numbered(conflict)).expect_err("conflict");
+        assert!(err.1.contains("two entries"), "{err:?}");
+
+        let trailing = "\
+start:
+  switch i32 %x, label %done [
+    i32 -2147483648, label %alt
+  ]
+  %y = add i32 %x, 1
+alt:
+  ret i32 %x
+done:
+  ret i32 %x
+}";
+        let err = rewrite("define i32 @f(i32 %x) {", &numbered(trailing)).expect_err("trailing");
+        assert!(err.1.contains("after a switch terminator"), "{err:?}");
+
+        let min_bounds = "\
+start:
+  switch i32 %x, label %done [
+    i32 -2147483648, label %alt
+  ]
+alt:
+  ret i32 1
+done:
+  ret i32 0
+}";
+        let out = rewrite("define i32 @f(i32 %x) {", &numbered(min_bounds))
+            .expect("min i32")
+            .expect("lowered");
+        assert!(
+            out.iter()
+                .any(|(_, l)| l == "  %sw.0.c0 = icmp eq i32 %x, -2147483648")
+        );
     }
 }

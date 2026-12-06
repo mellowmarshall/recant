@@ -163,6 +163,26 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             checker: Some("a name `%sw.*` the switch rewrite would make"),
         },
         NearMiss {
+            what: "debug record inside switch cases",
+            ir: edit_body_text(
+                ir,
+                "    i16 2, label %bb4\n",
+                "    #dbg_value(i16 %0, !1, !DIExpression(), !1)\n    i16 2, label %bb4\n",
+            ),
+            lifter: "an unclosed or malformed switch",
+            checker: Some("an unclosed or malformed switch"),
+        },
+        NearMiss {
+            what: "metadata !prof attached to switch case",
+            ir: replace_once(
+                ir,
+                "    i16 2, label %bb4",
+                "    i16 2, label %bb4, !prof !316",
+            ),
+            lifter: "invalid `!prof` metadata",
+            checker: Some("invalid `!prof` metadata"),
+        },
+        NearMiss {
             what: "out-of-bounds phi constant 30 into 30-entry DIST_BASE table",
             ir: replace_once(ir, "[ 29, %start ]", "[ 30, %start ]"),
             lifter: "below the 30 words from there",

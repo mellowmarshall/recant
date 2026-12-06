@@ -400,6 +400,19 @@ impl Reader<'_> {
                 return self.if_reads(s, c_cst, rest, t, else_rest, span);
             }
             (Rule::CallStatement | Rule::UncallStatement, [], [], [p], []) => {
+                let callee = self.name(p)?;
+                if self
+                    .locals
+                    .borrow()
+                    .structs
+                    .const_fns
+                    .contains_key(&callee.text)
+                {
+                    return Err(crate::const_fn::invalid(
+                        callee.span,
+                        "const fn cannot be called with cant or recant",
+                    ));
+                }
                 return self.record_call(s, p, span);
             }
             // an omitted loop part is `loop skip`

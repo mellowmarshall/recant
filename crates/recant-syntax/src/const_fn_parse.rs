@@ -18,6 +18,7 @@ impl Reader<'_> {
                 secret: false,
             })
         })
+        .map_err(|e| invalid(e.span, e.message))
     }
 
     pub(crate) fn const_function(&self, node: &Cst) -> Result<Function, Diagnostic> {
@@ -65,7 +66,7 @@ impl Reader<'_> {
                         self.const_expr(exprs[0])?,
                     ),
                     Rule::ConstAssignment => Statement::Assign(
-                        name()?,
+                        self.place(kids(n, Rule::Place)[0])?,
                         leaf(&n.kids[1]).rule,
                         self.const_expr(exprs[0])?,
                     ),
@@ -113,18 +114,25 @@ impl Reader<'_> {
     }
 
     pub(crate) fn const_call(&self, node: &Cst) -> Result<ConstExpr, Diagnostic> {
-        Ok(ConstExpr::Call(
+        let mut value = ConstExpr::Call(
             self.name(kids(node, Rule::Identifier)[0])?,
             kids(node, Rule::Expression)
                 .into_iter()
                 .map(|e| self.const_expr(e))
                 .collect::<Result<_, _>>()?,
-        ))
+        );
+        for field in kids(node, Rule::Identifier).into_iter().skip(1) {
+            value = ConstExpr::Field(Box::new(value), self.name(field)?);
+        }
+        Ok(value)
     }
 }
 
 fn type_node(node: &Cst) -> Option<&Cst> {
-    node.kids
-        .iter()
-        .find(|n| matches!(n.rule, Rule::ModernScalarType | Rule::ScalarType))
+    node.kids.iter().find(|n| {
+        matches!(
+            n.rule,
+            Rule::ModernType | Rule::ModernScalarType | Rule::ScalarType
+        )
+    })
 }

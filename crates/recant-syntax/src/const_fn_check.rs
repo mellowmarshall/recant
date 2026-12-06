@@ -1,8 +1,8 @@
 use crate::const_expr::{ConstExpr, ConstValue};
 use crate::const_fn::{Function, Statement, invalid};
-use crate::const_fn_scalar::scalar_type;
+use crate::const_fn_records::{expect, signature};
 use crate::const_fn_types::{
-    check_binary, check_condition, check_unary, expect_scalar, range_type, require_scalar,
+    check_binary, check_condition, check_unary, range_type, require_scalar,
 };
 use crate::grammar::Rule;
 use crate::structs::StructLayout;
@@ -17,21 +17,20 @@ pub(crate) enum ExprType {
     Aggregate(ConstValue),
     UntypedInt,
     Scalar(ScalarType),
-    Array(ScalarType, usize),
     Bytes,
     Unknown,
 }
 
-type Locals = HashMap<String, (ExprType, bool)>;
+pub(crate) type Locals = HashMap<String, (ExprType, bool)>;
 
 pub(crate) fn function(function: &Function, layout: &StructLayout) -> Result<(), Diagnostic> {
     let mut locals = Locals::new();
     for (name, alias) in &function.params {
-        let ty = scalar_type(alias, layout, name.span)?;
-        locals.insert(name.text.clone(), (ExprType::Scalar(ty), false));
+        let ty = signature(alias, layout, name.span)?;
+        locals.insert(name.text.clone(), (ty, false));
     }
-    let result = scalar_type(&function.result, layout, function.name.span)?;
-    let returns = block(&function.body, result, layout, &mut locals)?;
+    let result = signature(&function.result, layout, function.name.span)?;
+    let returns = block(&function.body, &result, layout, &mut locals)?;
     if !returns {
         return Err(invalid(
             function.name.span,
@@ -43,7 +42,7 @@ pub(crate) fn function(function: &Function, layout: &StructLayout) -> Result<(),
 
 fn block(
     body: &[Statement],
-    result: ScalarType,
+    result: &ExprType,
     layout: &StructLayout,
     locals: &mut Locals,
 ) -> Result<bool, Diagnostic> {
@@ -53,54 +52,44 @@ fn block(
             Statement::Let(name, mutable, annotation, value) => {
                 let value_ty = expr(value, layout, locals, 0)?;
                 let bound = if let Some(alias) = annotation {
-                    let ty = scalar_type(alias, layout, name.span)?;
-                    expect_scalar(ty, &value_ty, name.span)?;
-                    ExprType::Scalar(ty)
+                    let ty = signature(alias, layout, name.span)?;
+                    expect(&ty, &value_ty, name.span)?;
+                    ty
                 } else {
                     value_ty
                 };
                 locals.insert(name.text.clone(), (bound, *mutable));
             }
-            Statement::Assign(name, op, value) => {
-                let Some((target_ty, mutable)) = locals.get(&name.text).cloned() else {
+            Statement::Assign(path, op, value) => {
+                let name = &path[0];
+                let Some((root_ty, true)) = locals.get(&name.text).cloned() else {
                     return Err(invalid(
                         name.span,
                         "assignment requires a mutable const fn local",
                     ));
                 };
-                if !mutable {
-                    return Err(invalid(
-                        name.span,
-                        "assignment requires a mutable const fn local",
-                    ));
-                }
+                let target = crate::const_fn_records::project(root_ty.clone(), &path[1..])?;
                 let value_ty = expr(value, layout, locals, 0)?;
-                let next_ty = match op {
+                let next = match op {
                     Rule::AddAssign | Rule::SubtractAssign | Rule::XorAssign => {
-                        let bin_op = match op {
+                        let op = match op {
                             Rule::AddAssign => Rule::Plus,
                             Rule::SubtractAssign => Rule::Minus,
                             _ => Rule::Xor,
                         };
-                        let combined = check_binary(bin_op, &target_ty, &value_ty, name.span)?;
-                        if let ExprType::Scalar(ty) = target_ty {
-                            expect_scalar(ty, &combined, name.span)?;
-                            ExprType::Scalar(ty)
-                        } else {
-                            combined
-                        }
+                        check_binary(op, &target, &value_ty, name.span)?
                     }
-                    _ => {
-                        if let ExprType::Scalar(ty) = target_ty {
-                            expect_scalar(ty, &value_ty, name.span)?;
-                            ExprType::Scalar(ty)
-                        } else {
-                            require_scalar(&value_ty, name.span)?;
-                            value_ty
-                        }
-                    }
+                    _ => value_ty,
                 };
-                locals.insert(name.text.clone(), (next_ty, true));
+                expect(&target, &next, name.span)?;
+                let next = crate::const_fn_records::refine(target.clone(), next, name.span)?;
+                if path.len() == 1 && target == ExprType::UntypedInt {
+                    locals.insert(name.text.clone(), (next, true));
+                } else if let ExprType::Aggregate(mut root) = root_ty {
+                    let replacement = crate::const_fn_records::placeholder(next, name.span)?;
+                    crate::const_fn_records::replace(&mut root, &path[1..], replacement)?;
+                    locals.insert(name.text.clone(), (ExprType::Aggregate(root), true));
+                }
             }
             Statement::If(cond, yes, no, span) => {
                 let cond_ty = expr(cond, layout, locals, 0)?;
@@ -139,7 +128,7 @@ fn block(
             }
             Statement::Return(value, span) => {
                 let ty = expr(value, layout, locals, 0)?;
-                expect_scalar(result, &ty, *span)?;
+                expect(result, &ty, *span)?;
                 returns = true;
             }
         }
@@ -164,13 +153,18 @@ fn merge_locals(outer: &mut Locals, branch: &Locals, span: Span) -> Result<(), D
             {
                 return Err(invalid(span, "const fn scalar type mismatch"));
             }
+            (ExprType::Aggregate(_), ExprType::Aggregate(_)) => {
+                expect(outer_ty, branch_ty, span)?;
+                *outer_ty =
+                    crate::const_fn_records::refine(outer_ty.clone(), branch_ty.clone(), span)?;
+            }
             _ => {}
         }
     }
     Ok(())
 }
 
-fn expr(
+pub(crate) fn expr(
     value: &ConstExpr,
     layout: &StructLayout,
     locals: &Locals,
@@ -199,10 +193,9 @@ fn expr(
     }
     let next = depth + 1;
     match value {
-        ConstExpr::Record(_, _, span) => Err(invalid(
-            *span,
-            "record literal requires a constant declaration",
-        )),
+        ConstExpr::Record(owner, fields, span) => {
+            crate::const_fn_records::literal(owner, fields, *span, layout, locals, next)
+        }
         ConstExpr::Field(value, name) => match expr(value, layout, locals, next)? {
             ExprType::Aggregate(value) => {
                 crate::const_records::field(&value, name).map(|v| value_type(&v))
@@ -237,15 +230,11 @@ fn expr(
             }
             let fn_layout = function.environment.as_deref().unwrap_or(layout);
             for (arg, (_, param_alias)) in args.iter().zip(&function.params) {
-                let param_ty = scalar_type(param_alias, fn_layout, name.span)?;
+                let param_ty = signature(param_alias, fn_layout, name.span)?;
                 let arg_ty = expr(arg, layout, locals, next)?;
-                expect_scalar(param_ty, &arg_ty, name.span)?;
+                expect(&param_ty, &arg_ty, name.span)?;
             }
-            Ok(ExprType::Scalar(scalar_type(
-                &function.result,
-                fn_layout,
-                name.span,
-            )?))
+            signature(&function.result, fn_layout, name.span)
         }
         ConstExpr::Unary(op, span, inner) => {
             let inner_ty = expr(inner, layout, locals, next)?;
@@ -263,19 +252,25 @@ fn expr(
         }
         ConstExpr::Typed(alias, inner, span) => {
             let inner_ty = expr(inner, layout, locals, next)?;
-            let ty = scalar_type(alias, layout, *span)?;
-            expect_scalar(ty, &inner_ty, *span)?;
-            Ok(ExprType::Scalar(ty))
+            let ty = signature(alias, layout, *span)?;
+            expect(&ty, &inner_ty, *span)?;
+            Ok(ty)
         }
         ConstExpr::ByteIndex(array, index, span) => {
             let arr_ty = expr(array, layout, locals, next)?;
             let idx_ty = expr(index, layout, locals, next)?;
             require_scalar(&idx_ty, *span)?;
             match arr_ty {
-                ExprType::Aggregate(ConstValue::RecordArray(values)) => Ok(value_type(&values[0])),
+                ExprType::Aggregate(
+                    value @ (ConstValue::RecordArray(_) | ConstValue::Array(..)),
+                ) => {
+                    let values = crate::const_record_reads::elements(&value, *span)?;
+                    values
+                        .first()
+                        .map(value_type)
+                        .ok_or_else(|| invalid(*span, "empty constant array"))
+                }
                 ExprType::Aggregate(_) => Err(invalid(*span, "index requires a constant array")),
-                ExprType::Array(elem, 1) => Ok(ExprType::Scalar(elem)),
-                ExprType::Array(elem, rank) => Ok(ExprType::Array(elem, rank - 1)),
                 ExprType::Bytes => Ok(ExprType::UntypedInt),
                 ExprType::Unknown => Ok(ExprType::Unknown),
                 ExprType::Scalar(_) | ExprType::UntypedInt => {
@@ -284,7 +279,11 @@ fn expr(
             }
         }
         ConstExpr::ByteLength(inner, span) => match expr(inner, layout, locals, next)? {
-            ExprType::Bytes | ExprType::Array(..) | ExprType::Unknown => Ok(ExprType::UntypedInt),
+            ExprType::Bytes
+            | ExprType::Unknown
+            | ExprType::Aggregate(ConstValue::Array(..) | ConstValue::RecordArray(_)) => {
+                Ok(ExprType::UntypedInt)
+            }
             ExprType::Aggregate(_) | ExprType::Scalar(_) | ExprType::UntypedInt => {
                 Err(invalid(*span, "len requires a constant array"))
             }
@@ -301,11 +300,15 @@ fn expr(
                 let mut current = resolve_name(&path[0], layout, locals)?;
                 for _ in indices {
                     current = match current {
-                        ExprType::Aggregate(ConstValue::RecordArray(values)) => {
-                            value_type(&values[0])
+                        ExprType::Aggregate(
+                            value @ (ConstValue::Array(..) | ConstValue::RecordArray(_)),
+                        ) => {
+                            let values = crate::const_record_reads::elements(&value, *span)?;
+                            values
+                                .first()
+                                .map(value_type)
+                                .ok_or_else(|| invalid(*span, "empty constant array"))?
                         }
-                        ExprType::Array(elem, 1) => ExprType::Scalar(elem),
-                        ExprType::Array(elem, rank) => ExprType::Array(elem, rank - 1),
                         ExprType::Bytes => ExprType::UntypedInt,
                         ExprType::Unknown => ExprType::Unknown,
                         ExprType::Aggregate(_) | ExprType::Scalar(_) | ExprType::UntypedInt => {
@@ -314,8 +317,7 @@ fn expr(
                     };
                 }
                 return match current {
-                    ExprType::Aggregate(ConstValue::RecordArray(_))
-                    | ExprType::Array(..)
+                    ExprType::Aggregate(ConstValue::RecordArray(_) | ConstValue::Array(..))
                     | ExprType::Bytes
                     | ExprType::Unknown => Ok(ExprType::UntypedInt),
                     ExprType::Aggregate(_) | ExprType::Scalar(_) | ExprType::UntypedInt => {
@@ -343,20 +345,24 @@ fn expr(
                 Err(invalid(variant.span, "unknown constant or variant"))
             }
         }
-        ConstExpr::Array(_, _, span) | ConstExpr::Comprehension(.., span) => {
+        ConstExpr::Array(values, repeat, span) => {
+            crate::const_fn_records::array(values, repeat.as_deref(), *span, layout, locals, next)
+        }
+        ConstExpr::Comprehension(.., span) => {
             Err(invalid(*span, "constant array requires an array type"))
         }
         ConstExpr::NotConst(span, what) => Err(invalid(*span, format!("{what} is not constant"))),
     }
 }
 
-fn value_type(value: &ConstValue) -> ExprType {
+pub(crate) fn value_type(value: &ConstValue) -> ExprType {
     match value {
-        ConstValue::Record(..) | ConstValue::RecordArray(..) => ExprType::Aggregate(value.clone()),
+        ConstValue::Record(..) | ConstValue::RecordArray(..) | ConstValue::Array(..) => {
+            ExprType::Aggregate(value.clone())
+        }
         ConstValue::Integer(_) | ConstValue::Word(_) | ConstValue::Wide(_) => ExprType::UntypedInt,
         ConstValue::Scalar(ty, _) => ExprType::Scalar(*ty),
         ConstValue::Bytes(_) => ExprType::Bytes,
-        ConstValue::Array(ty, _, dims) => ExprType::Array(*ty, dims.len()),
     }
 }
 

@@ -20,7 +20,7 @@ module.exports = {
   ),
 
   modern_const_declaration: $ => seq('const', field('name', $.identifier), optional(seq(':', $.modern_type)), '=', field('value', $._const_value)),
-  _const_value: $ => choice($.const_array_literal, $.const_record_literal, $.const_tuple_literal, $._expression),
+  _const_value: $ => choice($.const_array_literal, $._expression),
   const_record_literal: $ => seq(field('type', $._qualified_identifier), '{', optionalList($.const_record_field), '}'),
   const_record_field: $ => seq(field('name', $.identifier), ':', $._const_value),
   const_tuple_literal: $ => seq('(', $._const_value, ',', $._const_value, repeat(seq(',', $._const_value)), optional(','), ')'),

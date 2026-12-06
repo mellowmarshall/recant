@@ -14,7 +14,7 @@ pub(crate) fn positional(tokens: &[Token], at: usize) -> bool {
 }
 
 pub(crate) fn index(node: &Cst, tokens: &[Token], symbols: &mut Vec<Symbol>) {
-    if node.rule == Rule::ModernTupleType {
+    if matches!(node.rule, Rule::ModernTupleType | Rule::ConstTupleLiteral) {
         let span = tokens[node.start].span.to(tokens[node.end - 1].span);
         let owner = key(node);
         symbols.push(Symbol {
@@ -33,7 +33,7 @@ pub(crate) fn index(node: &Cst, tokens: &[Token], symbols: &mut Vec<Symbol>) {
         for (i, element) in node
             .kids
             .iter()
-            .filter(|n| n.rule == Rule::ModernType)
+            .filter(|n| matches!(n.rule, Rule::ModernType | Rule::ConstArrayValue))
             .enumerate()
         {
             let span = tokens[element.start].span.to(tokens[element.end - 1].span);

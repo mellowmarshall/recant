@@ -1,0 +1,116 @@
+==================
+Composite const functions and projections
+==================
+edition "2027"
+struct Point { x: u32, y: u32 }
+const fn point(x: u32) -> Point { let mut p = Point { y: 2, x: x }; p.x += 1; p }
+const fn pair(p: Point, t: (u32, u32)) -> (Point, u32) { let mut q: (u32, u32) = t; q.0 ^= 1; (p, q.1) }
+const P: Point = point(3)
+const X: u32 = point(4).x
+fn main() {}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type))))
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (modern_type
+      (identifier))
+    (const_block
+      (const_let
+        (identifier)
+        (const_record_literal
+          (identifier)
+          (const_record_field
+            (identifier)
+            (number))
+          (const_record_field
+            (identifier)
+            (place
+              (identifier)))))
+      (const_assignment
+        (place
+          (identifier)
+          (identifier))
+        (number))
+      (place
+        (identifier))))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (identifier)))
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (tuple_type
+          (modern_type
+            (scalar_type))
+          (modern_type
+            (scalar_type)))))
+    (modern_type
+      (tuple_type
+        (modern_type
+          (identifier))
+        (modern_type
+          (scalar_type))))
+    (const_block
+      (const_let
+        (identifier)
+        (modern_type
+          (tuple_type
+            (modern_type
+              (scalar_type))
+            (modern_type
+              (scalar_type))))
+        (place
+          (identifier)))
+      (const_assignment
+        (place
+          (identifier)
+          (tuple_index))
+        (number))
+      (const_tuple_literal
+        (place
+          (identifier))
+        (place
+          (identifier)
+          (tuple_index)))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (identifier))
+    (const_call
+      (identifier)
+      (number)))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (identifier)
+      (number)
+      (identifier)))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))

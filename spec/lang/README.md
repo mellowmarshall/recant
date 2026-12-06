@@ -572,17 +572,30 @@ Native C99 and Rust bindings use deterministic generated records with fields `f0
 ## Compile-time functions and tables (edition 2027)
 
 Declare a pure compile-time function with `const fn name(arg: u32) -> u32 { ... }`.
-Functions accept zero to eight scalar parameters, including scalar type aliases,
-and return one scalar. Parameters are immutable. Local bindings support `let`,
+Functions accept zero to eight scalar, struct, or tuple parameters, including
+type aliases and imported types, and return a scalar, struct, or tuple.
+Parameters are immutable. Local bindings support `let`,
 `let mut`, optional type annotations, and assignments `=`, `+=`, `-=`, and `^=`.
 Use `if`/`else if`/`else`, bounded `for i in lo..hi` or `lo..=hi`, and `return`.
 A final expression returns its value. Empty loop ranges run zero times.
+Struct and tuple literals can occur in bindings, returns, and arguments.
+Fields can be in any order, and literals can have trailing commas. A single
+`(e)` remains a parenthesized expression. Read nested fields with `line.a.y`
+or `t.0.1`, including on call results: `make_point(3, 4).x` and `divmod(17, 5).1`.
+Use `let mut` for field updates (`p.x += 1`, `t.0 = 2`) or whole value assignment.
+Values are copied: changing `b.x` after `let mut b = a` leaves `a.x` unchanged.
+All declarations and branches are type checked, including unused functions.
+Secret types, enum records, and runtime state are not valid function inputs.
+Composite comprehensions such as `[make_point(i, i * i) for i in 0..4]` retain
+the 1024 scalar-leaf limit. Use their constants for reversible bulk updates.
+See [const_fn_records.rc](ed2027/const_fn_records.rc) for composite functions,
+record tables, and reversible runtime updates.
 Conditions follow the existing bool/word rules; typed integers require a comparison.
 
 Calls may refer to later functions, recurse, and use imported functions and constants.
 They are accepted in constant initializers, array lengths, const-generic arguments,
 scalar match patterns, and runtime expressions whose arguments are constant.
-The compiler replaces each call with its scalar result. There is no runtime
+The compiler replaces each call with its value. There is no runtime
 procedure, host binding, state field, or erasure cost for the function.
 `cant` and `recant` cannot call a compile-time function. A compile-time function
 cannot call a reversible procedure or read runtime state.

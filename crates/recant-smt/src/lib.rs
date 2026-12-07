@@ -109,6 +109,7 @@ mod llvm_fixed_outline_match;
 mod llvm_fixed_step;
 mod llvm_fixed_walk;
 mod llvm_gate;
+mod llvm_gate_attr;
 mod llvm_gate_call;
 mod llvm_gate_construct;
 mod llvm_gate_decl;

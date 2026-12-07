@@ -20,7 +20,7 @@ pub(crate) const MODULE: [Production; 6] = [
     ("panic_location", false, panic_location),
     ("panic_vtable", false, panic_vtable),
     ("declare", false, crate::llvm_gate_decl::declare),
-    ("attributes", false, crate::llvm_gate_decl::attributes),
+    ("attributes", false, crate::llvm_gate_attr::attributes),
     ("datalayout", false, datalayout),
 ];
 

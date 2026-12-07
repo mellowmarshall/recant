@@ -36,9 +36,10 @@ pub(crate) enum Shape {
     Word(u32),
     /// `{ iN, ... }`, the fields' widths.
     Fields(Vec<u32>),
-    /// `void` with a return slot: the slot parameter, its bytes, and whether it
-    /// is a tagged `writeonly` slot (`initializes((0, 1))` with `1 < bytes`).
-    Slot(String, u32, bool),
+    /// `void` with a return slot: the slot parameter, its bytes, its declared
+    /// `align N` (if present), and whether it is a tagged `writeonly` slot
+    /// (`initializes((0, 1))` with `1 < bytes`).
+    Slot(String, u32, Option<u32>, bool),
     /// `void` with no return slot: the results are the stored words
     /// (`crate::memory`), if any.
     Nothing,
@@ -125,6 +126,10 @@ impl Reader {
         } else {
             None
         };
+        let slot_align = p
+            .split_once(" align ")
+            .and_then(|(_, r)| r.split_whitespace().next())
+            .and_then(|n| n.parse::<u32>().ok());
         let tagged =
             p.split_whitespace().any(|w| w == "writeonly") && init == Some((0, 1)) && 1 < bytes;
         let name = last_two(p)
@@ -134,6 +139,7 @@ impl Reader {
         Ok(Shape::Slot(
             name.trim_matches('"').to_string(),
             bytes,
+            slot_align,
             tagged,
         ))
     }
@@ -188,7 +194,7 @@ impl Reader {
             b.writes.aggs.insert(name, fields);
             return Ok(true);
         }
-        let Shape::Slot(slot, _, _) = &self.ret else {
+        let Shape::Slot(slot, _, _, _) = &self.ret else {
             return Ok(false);
         };
         let ptr =
@@ -301,7 +307,7 @@ impl Reader {
                 }
                 Ok((Term::Ret(Vec::new()), Vec::new()))
             }
-            Shape::Slot(_, bytes, tagged) => {
+            Shape::Slot(_, bytes, slot_align, tagged) => {
                 if rest.trim() != "void" {
                     return Err(self.syntax(line, "expected `ret void`"));
                 }
@@ -328,7 +334,8 @@ impl Reader {
                     }
                     next = at + size;
                 }
-                let tail_pad = b.writes.max_align > 4
+                let tail_pad = b.writes.max_align >= 4
+                    && slot_align.is_some_and(|a| a >= b.writes.max_align)
                     && next > 0
                     && next.next_multiple_of(b.writes.max_align) == *bytes;
                 if next != *bytes && !tail_pad {

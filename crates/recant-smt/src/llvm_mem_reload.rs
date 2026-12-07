@@ -23,7 +23,9 @@ impl Reader<'_> {
             .loads
             .iter()
             .find(|(word, lw, _)| *word == at && *lw == w);
-        let Some(first) = first.filter(|_| self.folded).map(|l| l.2.clone()) else {
+        let allow = self.folded
+            || (self.copied && name.starts_with("memcpy.") && self.readonly_arrays.contains(&at.0));
+        let Some(first) = first.filter(|_| allow).map(|l| l.2.clone()) else {
             return false;
         };
         let bare = first

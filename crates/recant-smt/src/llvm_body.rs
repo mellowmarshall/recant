@@ -31,6 +31,8 @@ pub(crate) struct Body {
     pub(crate) text: Option<String>,
     /// Whether a loop was folded, or the fold's refusal.
     pub(crate) folded: Result<bool, String>,
+    /// Whether `crate::llvm_alloca` expanded an `llvm.memcpy` into word loads/stores.
+    pub(crate) copied: bool,
     /// The lines to read after the local arrays' rewrite, or its refusal.
     pub(crate) alloca: Result<Lines, String>,
     /// The groups of a four-word `i128` reading (`crate::llvm_wide128`).
@@ -98,7 +100,15 @@ pub(crate) fn read(
         _ => Ok(None),
     };
     let folded = fold.as_ref().ok().and_then(Option::as_ref);
-    let mut alloca = crate::llvm_alloca::rewrite(head, folded.unwrap_or(&numbered), target);
+    let before_alloca = folded.unwrap_or(&numbered);
+    let had_memcpy = before_alloca
+        .iter()
+        .any(|(_, l)| l.contains("@llvm.memcpy."));
+    let mut alloca = crate::llvm_alloca::rewrite(head, before_alloca, target);
+    let copied = had_memcpy
+        && alloca
+            .as_ref()
+            .is_ok_and(|(ls, _)| ls.iter().any(|(_, l)| l.contains("%\"memcpy.")));
     let mut wide = wide;
     // the `i128` arithmetic on the forwarded words (`crate::llvm_wide128_arith`)
     let arith = match (&alloca, wide.is_empty()) {
@@ -124,6 +134,7 @@ pub(crate) fn read(
         lines,
         text,
         folded: fold.map(|f| f.is_some()),
+        copied,
         alloca,
         wide,
         joined,

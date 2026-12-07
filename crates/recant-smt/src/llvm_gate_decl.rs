@@ -4,89 +4,61 @@
 
 use std::collections::BTreeMap;
 
-use crate::llvm_gate::{Production, group, lit, matched, nat, one, opt, pow2, whole, width};
+use crate::llvm_gate::{Production, group, lit, matched, nat, one, opt, pow2, range, whole, width};
+use crate::llvm_gate_attr::{PANIC_TABLE, effective_argmem_writable};
 use crate::llvm_gate_text::{module_key, symbol_key};
 use crate::llvm_lex::Token;
 use crate::llvm_target::Target;
 
-const PRE_MEMORY_X86: [&str; 16] = [
-    "cold",
-    "inlinehint",
-    "minsize",
-    "mustprogress",
-    "nocallback",
-    "nocreateundeforpoison",
-    "nofree",
-    "noinline",
-    "norecurse",
-    "noreturn",
-    "nosync",
-    "nounwind",
-    "nonlazybind",
-    "optsize",
-    "speculatable",
-    "willreturn",
-];
-
-const PRE_MEMORY_RV32: [&str; 15] = [
-    "cold",
-    "inlinehint",
-    "minsize",
-    "mustprogress",
-    "nocallback",
-    "nocreateundeforpoison",
-    "nofree",
-    "noinline",
-    "norecurse",
-    "noreturn",
-    "nosync",
-    "nounwind",
-    "optsize",
-    "speculatable",
-    "willreturn",
-];
-
-const PANIC_X86: [&str; 9] = [
-    "cold",
-    "minsize",
-    "noinline",
-    "noreturn",
-    "nonlazybind",
-    "optsize",
-    "uwtable",
-    "\"probe-stack\" = \"inline-asm\"",
-    "\"target-cpu\" = \"x86-64\"",
-];
-
-const PANIC_RV32: [&str; 8] = [
-    "cold",
-    "minsize",
-    "noinline",
-    "noreturn",
-    "nounwind",
-    "optsize",
-    "\"target-cpu\" = \"generic-rv32\"",
-    "\"target-features\" = \"+m,+zmmul,+forced-atomics\"",
-];
-
-const PANIC_TABLE: [Production; 1] = [("attributes", false, panic_attributes)];
-
 fn panic_param<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
     let usize_arg = format!("{} noundef", target.usize_type());
-    if let Some(rest) = lit(t, &usize_arg).or_else(|| lit(t, "ptr noundef nonnull")) {
+    if let Some(rest) = lit(t, &usize_arg) {
         return Some(rest);
     }
-    let t = lit(
-        opt(lit(t, "ptr noalias nofree noundef")?, "nonnull"),
-        "readonly",
-    )?;
-    let t = lit(t, "align").and_then(|r| one(r, pow2)).unwrap_or(t);
-    let t = lit(t, "captures ( address , read_provenance )")?;
-    Some(
-        lit(t, "dereferenceable (")
-            .and_then(|r| lit(one(r, nat)?, ")"))
-            .unwrap_or(t),
-    )
+    if let Some(r) = lit(t, "i8 noundef zeroext")
+        && let Some((8, rest)) = range(r)
+    {
+        return Some(rest);
+    }
+    if let Some(r) = lit(t, "ptr noalias nofree noundef") {
+        let r = lit(opt(r, "nonnull"), "readonly")?;
+        let r = lit(r, "align").and_then(|x| one(x, pow2)).unwrap_or(r);
+        let r = lit(r, "captures ( address , read_provenance )")?;
+        return Some(
+            lit(r, "dereferenceable (")
+                .and_then(|x| lit(one(x, nat)?, ")"))
+                .unwrap_or(r),
+        );
+    }
+    if let Some(r) = lit(t, "ptr noundef") {
+        return Some(opt(r, "nonnull"));
+    }
+    lit(t, "ptr").filter(|r| matches!(r.first(), Some(&"," | &")")))
+}
+
+fn sig_base_types(toks: &[Token]) -> Vec<&str> {
+    let Some(open) = toks.iter().position(|t| t.0 == "(") else {
+        return Vec::new();
+    };
+    let (mut out, mut depth, mut take) = (Vec::new(), 1usize, true);
+    for t in &toks[open + 1..] {
+        match t.0.as_str() {
+            "(" => depth += 1,
+            ")" => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            "," if depth == 1 => take = true,
+            w if depth == 1 && take => {
+                out.push(w);
+                take = false;
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// `llvm.memset.p0.i64`'s declaration, on every target (#1031).
@@ -191,79 +163,6 @@ pub(crate) fn declare(t: &[&str], target: Target) -> bool {
     whole(read())
 }
 
-fn memory_opt<'a, 'b>(t: &'a [&'b str]) -> &'a [&'b str] {
-    let full_mode = |s: &str| matches!(s, "none" | "read" | "write" | "readwrite");
-    let def_mode = |s: &str| matches!(s, "read" | "write" | "readwrite");
-    let parse = || -> Option<&'a [&'b str]> {
-        let open = lit(t, "memory (")?;
-        if let Some(done) = lit(open, "none )") {
-            return Some(done);
-        }
-        let (mut cur, mut has_item) = match one(open, def_mode) {
-            Some(after) => (after, true),
-            None => (open, false),
-        };
-        for loc in ["argmem", "inaccessiblemem", "target_mem"] {
-            let step = if has_item { lit(cur, ",") } else { Some(cur) };
-            if let Some(after_loc) = step
-                .and_then(|s| lit(s, loc))
-                .and_then(|s| lit(s, ":"))
-                .and_then(|s| one(s, full_mode))
-            {
-                cur = after_loc;
-                has_item = true;
-            }
-        }
-        has_item.then_some(())?;
-        lit(cur, ")")
-    };
-    parse().unwrap_or(t)
-}
-
-/// `attributes #N = { <non-empty ordered attributes> }` (#583).
-pub(crate) fn attributes(t: &[&str], target: Target) -> bool {
-    let (pre, post): (&[&str], &[&str]) = match target {
-        Target::X86_64 => (
-            &PRE_MEMORY_X86,
-            &[
-                "uwtable",
-                "\"probe-stack\" = \"inline-asm\"",
-                "\"target-cpu\" = \"x86-64\"",
-            ],
-        ),
-        Target::Riscv32 => (
-            &PRE_MEMORY_RV32,
-            &[
-                "\"target-cpu\" = \"generic-rv32\"",
-                "\"target-features\" = \"+m,+zmmul,+forced-atomics\"",
-            ],
-        ),
-    };
-    let read = || {
-        let body = lit(one(lit(t, "attributes")?, group)?, "= {")?;
-        let cur = pre.iter().fold(body, |acc, w| opt(acc, w));
-        let cur = memory_opt(cur);
-        let cur = post.iter().fold(cur, |acc, w| opt(acc, w));
-        (cur.len() < body.len()).then_some(())?;
-        lit(cur, "}")
-    };
-    whole(read())
-}
-
-fn panic_attributes(t: &[&str], target: Target) -> bool {
-    let allowed: &[&str] = match target {
-        Target::X86_64 => &PANIC_X86,
-        Target::Riscv32 => &PANIC_RV32,
-    };
-    let read = || {
-        let body = lit(one(lit(t, "attributes")?, group)?, "= {")?;
-        let rest = allowed.iter().fold(body, |acc, item| opt(acc, item));
-        (rest.len() < body.len()).then_some(())?;
-        lit(rest, "}")
-    };
-    whole(read())
-}
-
 #[derive(Clone, Copy)]
 enum GroupRule {
     General,
@@ -272,24 +171,6 @@ enum GroupRule {
     /// The group of a `call` the inliner replaces (#766): `{ nounwind }`
     /// alone, and defined in the module.
     Call,
-}
-
-fn effective_argmem_writable(toks: &[Token]) -> bool {
-    let words: Vec<&str> = toks.iter().map(|tk| tk.0.as_str()).collect();
-    let Some(m_pos) = words.iter().position(|&w| w == "memory") else {
-        return true;
-    };
-    let rest = &words[m_pos + 2..];
-    let close = rest.iter().position(|&w| w == ")").unwrap_or(rest.len());
-    let mut mode = "none";
-    for item in rest[..close].split(|&w| w == ",") {
-        match item {
-            [m] => mode = m,
-            ["argmem", ":", m] => mode = m,
-            _ => {}
-        }
-    }
-    matches!(mode, "write" | "readwrite")
 }
 
 /// Check every declaration and attribute group `read` depends on (#583).
@@ -356,6 +237,7 @@ pub(crate) fn check(
     }
     let mut need_pers = false;
     let mut callees: Vec<(&str, bool)> = Vec::new();
+    let mut panic_sigs: Vec<(&str, Vec<&str>)> = Vec::new();
     let mut group_jobs: Vec<(String, String, GroupRule)> = Vec::new();
     for (prod, toks) in read {
         let mut gs = toks.iter().filter_map(|t| t.0.strip_prefix('@'));
@@ -400,11 +282,11 @@ pub(crate) fn check(
             }
             "panic" => {
                 if let Some(cal) = gs.next() {
-                    if !cal.starts_with("llvm.")
-                        && cal != "rust_eh_personality"
-                        && !callees.contains(&(cal, true))
-                    {
-                        callees.push((cal, true));
+                    if !cal.starts_with("llvm.") && cal != "rust_eh_personality" {
+                        if !callees.contains(&(cal, true)) {
+                            callees.push((cal, true));
+                        }
+                        panic_sigs.push((cal, sig_base_types(toks)));
                     }
                     if let Some(cg) = toks.iter().map(|t| t.0.as_str()).find(|s| group(s)) {
                         group_jobs.push((
@@ -456,6 +338,18 @@ pub(crate) fn check(
         if let Some(entries) = decl_index.get(&key) {
             for &(idx, raw) in entries {
                 let toks = run_prod(idx, raw, "declare", &what, table)?;
+                if is_panic {
+                    let decl_types = sig_base_types(&toks);
+                    if panic_sigs
+                        .iter()
+                        .any(|(c, sig)| *c == sym && *sig != decl_types)
+                    {
+                        return Err(format!(
+                            "line {}: {what}: parameter types do not match the call",
+                            idx + 1
+                        ));
+                    }
+                }
                 for grp in toks.iter().map(|t| t.0.as_str()).filter(|s| group(s)) {
                     callee_group_jobs.push((
                         grp.to_string(),

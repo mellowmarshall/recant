@@ -65,7 +65,8 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
                 .then_some((line, name))
         })
         .collect();
-    let summary = summarize_blocks(&clean, &blocks, &debug_slots)?;
+    let slot_lifetimes = crate::llvm_panic_alloca_check::slot_lifetimes(&clean, &blocks, &slots);
+    let summary = summarize_blocks(&clean, &blocks, &debug_slots, &slot_lifetimes)?;
     let entry_sexts = blocks[0]
         .lines
         .iter()
@@ -106,7 +107,16 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
             slots: slot_map,
             stores: entry_stores,
             dbgs: entry_dbgs,
-        } = find_panic_slots(&clean, &blocks, &slots, &active, &summary, &params, target);
+        } = find_panic_slots(
+            &clean,
+            &blocks,
+            &slots,
+            &active,
+            &summary,
+            &params,
+            &slot_lifetimes,
+            target,
+        );
         if slot_map.is_empty() {
             return None;
         }
@@ -176,6 +186,11 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
     }
     for (line, name) in debug_slots {
         if final_slots.contains_key(name) {
+            out[line].clear();
+        }
+    }
+    for (line, name) in slot_lifetimes {
+        if final_slots.contains_key(&name) {
             out[line].clear();
         }
     }
@@ -267,13 +282,14 @@ fn summarize_blocks(
     clean: &[&str],
     blocks: &[Blk],
     debug_slots: &BTreeMap<usize, &str>,
+    slot_lifetimes: &BTreeMap<usize, String>,
 ) -> Option<Vec<BlkSummary>> {
     let mut out = Vec::with_capacity(blocks.len());
     for b in blocks {
         let (mut defs, mut uses) = (BTreeSet::new(), BTreeSet::new());
         for &l in &b.lines {
             let t = clean[l].trim();
-            if t.is_empty() || debug_slots.contains_key(&l) {
+            if t.is_empty() || debug_slots.contains_key(&l) || slot_lifetimes.contains_key(&l) {
                 continue;
             }
             if let Some((d, rhs)) = crate::llvm_tail::assigned(t) {
@@ -427,6 +443,7 @@ struct PanicSlots {
     dbgs: Vec<(usize, Vec<usize>)>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn find_panic_slots(
     clean: &[&str],
     blocks: &[Blk],
@@ -434,6 +451,7 @@ fn find_panic_slots(
     active: &BTreeSet<usize>,
     summary: &[BlkSummary],
     params: &BTreeSet<String>,
+    slot_lifetimes: &BTreeMap<usize, String>,
     target: Target,
 ) -> PanicSlots {
     let mut map: BTreeMap<String, usize> = slots
@@ -456,7 +474,7 @@ fn find_panic_slots(
     for &l in &blocks[0].lines {
         let t = clean[l];
         let trimmed = t.trim();
-        if trimmed.is_empty() || slot_lines.contains(&l) {
+        if trimmed.is_empty() || slot_lines.contains(&l) || slot_lifetimes.contains_key(&l) {
             continue;
         }
         if trimmed.starts_with("#dbg_") {

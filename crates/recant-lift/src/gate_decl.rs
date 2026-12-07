@@ -27,7 +27,7 @@ const GROUP_WORDS: [&str; 16] = [
 /// A panic `declare` parameter (`crate::gate_module`).
 fn declared(c: &mut Cur) -> bool {
     c.attempt(|c| c.index() && c.w("noundef"))
-        || c.attempt(|c| c.w("ptr noundef nonnull"))
+        || c.attempt(|c| c.w("i8 noundef zeroext") && c.range() == Some(8))
         || c.attempt(|c| {
             c.w("ptr noalias nofree noundef")
                 && c.opt("nonnull")
@@ -46,6 +46,37 @@ fn declared(c: &mut Cur) -> bool {
                     true
                 }
         })
+        || c.attempt(|c| c.w("ptr noundef") && c.opt("nonnull"))
+        || c.w("ptr")
+}
+
+/// Top-level argument or parameter base types (`i8`, `i32`, `i64`, `ptr`)
+/// inside the first `(...)` list of a `call` or `declare`.
+fn call_base_types(toks: &[Tok]) -> Vec<&str> {
+    let Some(open) = toks.iter().position(|t| *t == Tok::Punct('(')) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut depth = 1usize;
+    let mut expect = true;
+    for t in &toks[open + 1..] {
+        match t {
+            Tok::Punct('(') => depth += 1,
+            Tok::Punct(')') => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            Tok::Punct(',') if depth == 1 => expect = true,
+            Tok::Word(w) if depth == 1 && expect => {
+                out.push(w.as_str());
+                expect = false;
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// An `@llvm.*` intrinsic declaration after `declare` (#583).
@@ -396,7 +427,10 @@ pub(crate) fn check(
         }
         Ok(())
     };
-    let gate_callee = |sym: &str, panic_only: bool| -> Result<bool, (usize, String)> {
+    let gate_callee = |sym: &str,
+                       panic_only: bool,
+                       want_types: Option<&[&str]>|
+     -> Result<bool, (usize, String)> {
         let key = format!("@{sym}");
         let what = format!("the declaration of `@{sym}`");
         let mut seen = false;
@@ -404,6 +438,14 @@ pub(crate) fn check(
             if crate::gate_text::module_def_is(l, "declare", &key) {
                 seen = true;
                 let toks = gate_line(k, l, "declare", &what)?;
+                if let Some(want) = want_types
+                    && call_base_types(&toks) != want
+                {
+                    return Err((
+                        k + 1,
+                        format!("{what}: parameter types do not match the call"),
+                    ));
+                }
                 for g in toks.iter().filter_map(|t| match t {
                     Tok::Group(n) => Some(format!("#{n}")),
                     _ => None,
@@ -424,7 +466,7 @@ pub(crate) fn check(
             "define" => {
                 let fn_name = globals.next().unwrap_or_default();
                 if globals.any(|g| g == "rust_eh_personality")
-                    && !gate_callee("rust_eh_personality", false)?
+                    && !gate_callee("rust_eh_personality", false, None)?
                 {
                     return Err((
                         first,
@@ -445,13 +487,14 @@ pub(crate) fn check(
             }
             "intrinsic" | "memcpy" | "memset" | "lifetime" | "assume" | "scope" => {
                 for intr in globals.filter(|g| g.starts_with("llvm.")) {
-                    gate_callee(intr, false)?;
+                    gate_callee(intr, false, None)?;
                 }
             }
             "panic" => {
                 if let Some(cal) = globals.next() {
                     if !cal.starts_with("llvm.") && cal != "rust_eh_personality" {
-                        gate_callee(cal, true)?;
+                        let types = call_base_types(toks);
+                        gate_callee(cal, true, Some(&types))?;
                     }
                     if let Some(g) = toks.iter().find_map(|t| match t {
                         Tok::Group(n) => Some(format!("#{n}")),

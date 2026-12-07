@@ -298,6 +298,11 @@ pub(crate) struct Reading<'a> {
     /// Whether the trip fold merged the function's blocks (`crate::trip_fold`):
     /// only then is a word loaded again read ([`Reading::reload`]).
     pub(crate) folded: bool,
+    /// Whether `crate::local` expanded an `llvm.memcpy` into load/store words:
+    /// only then may an expanded `memcpy` load reload a `readonly` array word.
+    pub(crate) copied: bool,
+    /// Indices of `readonly` fixed-size `noalias` array parameters.
+    pub(super) readonly_arrays: Vec<usize>,
     /// The words stored by the blocks that return, once one returned: (array, offset, width).
     pub(super) stored: Option<Vec<(usize, u32, u32)>>,
     /// Accessed constant-offset field spans `(offset, width)` per array.
@@ -396,6 +401,9 @@ impl<'a> Reading<'a> {
             }
             return Ok(true);
         };
+        if p.split_whitespace().any(|t| t == "readonly") {
+            self.readonly_arrays.push(self.arrays.len());
+        }
         self.ptrs.insert(name.clone(), (self.arrays.len(), 0));
         self.arrays.push((name, bytes, None, None));
         Ok(true)

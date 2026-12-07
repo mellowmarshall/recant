@@ -32,9 +32,10 @@ pub enum Shape {
     Word(u32),
     /// An aggregate of words of these widths.
     Fields(Vec<u32>),
-    /// A return slot: its parameter, its size in bytes, and whether it is a
-    /// tagged `writeonly` slot (`initializes((0, 1))` with `1 < bytes`).
-    Slot(String, u32, bool),
+    /// A return slot: its parameter, its size in bytes, its declared `align N`
+    /// (if present), and whether it is a tagged `writeonly` slot
+    /// (`initializes((0, 1))` with `1 < bytes`).
+    Slot(String, u32, Option<u32>, bool),
     /// `void` and no slot: the results are the stored words of arrays
     /// ([`crate::llvm_mem`]), if any.
     Nothing,
@@ -79,6 +80,10 @@ pub fn shape(head: &str, first: Option<&str>) -> Result<Shape, String> {
     } else {
         None
     };
+    let slot_align = p
+        .split_once(" align ")
+        .and_then(|(_, r)| r.split_whitespace().next())
+        .and_then(|n| n.parse::<u32>().ok());
     let tagged =
         p.split_whitespace().any(|w| w == "writeonly") && init == Some((0, 1)) && 1 < bytes;
     let name = p
@@ -89,6 +94,7 @@ pub fn shape(head: &str, first: Option<&str>) -> Result<Shape, String> {
     Ok(Shape::Slot(
         name.trim_matches('"').to_string(),
         bytes,
+        slot_align,
         tagged,
     ))
 }
@@ -176,7 +182,7 @@ impl Writes {
                 self.aggs.insert(n.to_string(), fields);
                 Ok(true)
             }
-            (Shape::Slot(slot, _, _), Some(n), "getelementptr") => {
+            (Shape::Slot(slot, _, _, _), Some(n), "getelementptr") => {
                 let rest = tail
                     .strip_prefix("inbounds nuw i8,")
                     .ok_or("a getelementptr not of bytes")?;
@@ -195,7 +201,7 @@ impl Writes {
                 self.geps.insert(n.to_string(), at);
                 Ok(true)
             }
-            (Shape::Slot(slot, _, _), None, "store") => {
+            (Shape::Slot(slot, _, _, _), None, "store") => {
                 let ps = split_top(tail);
                 let [v, p, ..] = ps.as_slice() else {
                     return Err("store form".to_string());
@@ -253,7 +259,7 @@ impl Writes {
                 "void" => Ok((Term::Ret(Vec::new()), Vec::new())),
                 _ => Err("expected `ret void`".to_string()),
             },
-            Shape::Slot(_, bytes, tagged) => {
+            Shape::Slot(_, bytes, slot_align, tagged) => {
                 if tail.trim() != "void" {
                     return Err("expected `ret void`".to_string());
                 }
@@ -286,7 +292,8 @@ impl Writes {
                     .map(|(_, w, _)| u64::from(*w / 8))
                     .max()
                     .unwrap_or(0);
-                let tail_pad = max_align > 4
+                let tail_pad = max_align >= 4
+                    && slot_align.is_some_and(|a| u64::from(a) >= max_align)
                     && next > 0
                     && next.next_multiple_of(max_align) == u64::from(*bytes);
                 if next != u64::from(*bytes) && !tail_pad {

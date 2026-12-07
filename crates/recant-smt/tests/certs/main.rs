@@ -129,6 +129,9 @@ mod q16_div;
 mod q16_hypot;
 mod q16_sqrt;
 mod qmatrix_fit;
+mod qtensor_new;
+#[path = "../../../recant-lift/tests/support/qtensor_new_ir.rs"]
+mod qtensor_new_ir;
 mod quant;
 #[path = "../../../recant-lift/tests/support/quant_ir.rs"]
 mod quant_ir;

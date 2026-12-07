@@ -28,6 +28,8 @@ pub(crate) struct Prepared {
     pub(crate) text: Vec<String>,
     /// Whether a loop was folded (`crate::memory`'s reload rule reads it).
     pub(crate) folded: bool,
+    /// Whether `crate::local` expanded an `llvm.memcpy` into load/store words.
+    pub(crate) copied: bool,
     /// The lines to read, after the local arrays' pass.
     pub(crate) local: crate::local::Rewritten,
     /// The fold's refusal (its line and why), given after the local
@@ -75,7 +77,12 @@ pub(crate) fn prepare(
         Ok(f) => (f, None),
         Err(refused) => (None, Some(refused)),
     };
-    let mut local = crate::local::rewrite(head, folded.as_ref().unwrap_or(&numbered), target);
+    let before_local = folded.as_ref().unwrap_or(&numbered);
+    let had_memcpy = before_local
+        .iter()
+        .any(|(_, l)| l.contains("@llvm.memcpy."));
+    let mut local = crate::local::rewrite(head, before_local, target);
+    let copied = had_memcpy && local.lines.iter().any(|(_, l)| l.contains("%\"memcpy."));
     if r.wide128 && local.refused.is_none() {
         // the `i128` arithmetic on the forwarded words (`crate::wide128_arith`)
         match crate::wide128_arith::lanes(&local.lines) {
@@ -94,6 +101,7 @@ pub(crate) fn prepare(
     Ok(Prepared {
         text,
         folded: folded.is_some(),
+        copied,
         local,
         fold_refusal,
         joined,

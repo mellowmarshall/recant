@@ -289,6 +289,11 @@ pub(crate) struct Reader<'a> {
     /// Whether the trip fold merged the function's blocks: only then is a
     /// word loaded again read (`crate::llvm_mem_reload`, #722).
     pub(crate) folded: bool,
+    /// Whether `crate::llvm_alloca` expanded an `llvm.memcpy`: only then may
+    /// an expanded `memcpy` load reload a `readonly` array word.
+    pub(crate) copied: bool,
+    /// Indices of `readonly` fixed-size `noalias` array parameters.
+    pub(super) readonly_arrays: Vec<usize>,
     /// Each load of a word loaded before, and the first load's name as
     /// the later lines read it (`crate::llvm_mem_reload`).
     pub(super) reloads: std::collections::BTreeMap<String, String>,
@@ -373,6 +378,9 @@ impl<'a> Reader<'a> {
             .and_then(|n| n.parse::<u32>().ok());
         match (toks.contains(&"noalias"), bytes) {
             (true, Some(b)) => {
+                if toks.contains(&"readonly") {
+                    self.readonly_arrays.push(self.arrays.len());
+                }
                 self.ptrs.insert(name.clone(), (self.arrays.len(), 0));
                 self.arrays.push((name, b, None, None));
                 Ok(true)

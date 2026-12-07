@@ -70,6 +70,7 @@ pub(crate) fn check_panic_block(
     let rw = check_and_rewrite_call(
         lines[call_l],
         clean[call_l],
+        slots,
         &ptrs,
         &ints,
         outside.0,
@@ -214,6 +215,7 @@ fn check_setup_inst(
 fn check_and_rewrite_call(
     raw: &str,
     clean: &str,
+    slots: &[Slot],
     ptrs: &BTreeMap<String, (usize, u64)>,
     ints: &BTreeMap<String, u32>,
     outside_defs: &BTreeSet<String>,
@@ -263,6 +265,21 @@ fn check_and_rewrite_call(
                 }
                 rebuilt.extend([ix_ty, "noundef", v_tok]);
                 r
+            } else if let Some(r) = lit(cur, "i8 noundef") {
+                let (has_zext, r) = match lit(r, "zeroext") {
+                    Some(r2) => (true, r2),
+                    None => (false, r),
+                };
+                let (v_tok, r) = r.split_first()?;
+                if !int_of(v_tok, 8) {
+                    return None;
+                }
+                rebuilt.extend(["i8", "noundef"]);
+                if has_zext {
+                    rebuilt.push("zeroext");
+                }
+                rebuilt.push(v_tok);
+                r
             } else if let Some(r) = lit(cur, "ptr noundef nonnull") {
                 if let Some((p_tok, r2)) = r.split_first().filter(|(s, _)| local(s)) {
                     let &(idx, _) = ptrs.get(&crate::llvm_panic_alloca::strip_local(p_tok)?)?;
@@ -285,6 +302,13 @@ fn check_and_rewrite_call(
                     ]);
                     r2
                 }
+            } else if let Some(r) = lit(cur, &format!("ptr nonnull inttoptr ( {ix_ty}")) {
+                let (n_tok, r2) = r.split_first().filter(|(s, _)| nat(s))?;
+                let r2 = lit(r2, "to ptr )")?;
+                rebuilt.extend([
+                    "ptr", "nonnull", "inttoptr", "(", ix_ty, n_tok, "to", "ptr", ")",
+                ]);
+                r2
             } else {
                 let start = cur;
                 let r = lit(
@@ -293,13 +317,30 @@ fn check_and_rewrite_call(
                 )?;
                 let r = lit(r, "align").and_then(|x| one(x, pow2)).unwrap_or(r);
                 let r = lit(r, "captures ( address , read_provenance )")?;
-                let r = lit(r, "dereferenceable (")
-                    .and_then(|x| lit(one(x, nat)?, ")"))
-                    .unwrap_or(r);
-                let r = one(r, global)?;
-                let consumed = start.len() - r.len();
-                rebuilt.extend_from_slice(&start[..consumed]);
-                r
+                let (deref, r) = if let Some(after_d) = lit(r, "dereferenceable (") {
+                    let (n_tok, r2) = after_d.split_first().filter(|(s, _)| nat(s))?;
+                    (Some(n_tok.parse::<u64>().ok()?), lit(r2, ")")?)
+                } else {
+                    (None, r)
+                };
+                if let Some(r) = one(r, global) {
+                    let consumed = start.len() - r.len();
+                    rebuilt.extend_from_slice(&start[..consumed]);
+                    r
+                } else {
+                    let (p_tok, r) = r.split_first().filter(|(s, _)| local(s))?;
+                    let &(idx, off) = ptrs.get(&crate::llvm_panic_alloca::strip_local(p_tok)?)?;
+                    if let Some(n) = deref
+                        && off.checked_add(n).is_none_or(|end| end > slots[idx].bytes)
+                    {
+                        return None;
+                    }
+                    touched.insert(idx);
+                    rebuilt.extend([
+                        "ptr", "noundef", "nonnull", "inttoptr", "(", ix_ty, "1", "to", "ptr", ")",
+                    ]);
+                    r
+                }
             };
             if let Some(r) = lit(next, ",") {
                 rebuilt.push(",");
@@ -321,4 +362,30 @@ fn check_and_rewrite_call(
         "{}{suffix}",
         llvm_printed(true, false, &rebuilt, false)
     ))
+}
+
+/// Collect exact `[tail] call void @llvm.lifetime.start.p0|end.p0(ptr nonnull %a)`
+/// lines targeting an entry stack slot across all blocks.
+pub(crate) fn slot_lifetimes(
+    clean: &[&str],
+    blocks: &[Blk],
+    slots: &[Slot],
+) -> BTreeMap<usize, String> {
+    blocks
+        .iter()
+        .flat_map(|b| &b.lines)
+        .filter_map(|&line| {
+            let toks = crate::llvm_panic_alloca::lex_indented(clean[line], false)?;
+            let w: Vec<&str> = toks.iter().map(String::as_str).collect();
+            let after = lit(opt(&w, "tail"), "call void")?;
+            let after = lit(after, "@llvm.lifetime.start.p0 ( ptr nonnull")
+                .or_else(|| lit(after, "@llvm.lifetime.end.p0 ( ptr nonnull"))?;
+            let (a_tok, rest) = after.split_first()?;
+            if !whole(lit(rest, ")")) {
+                return None;
+            }
+            let name = crate::llvm_panic_alloca::strip_local(a_tok)?;
+            slots.iter().any(|s| s.name == name).then_some((line, name))
+        })
+        .collect()
 }

@@ -464,15 +464,16 @@ pub(crate) fn read_at_gated(
         sym_at + 1 + symbol_name.len() + usize::from(head[sym_at + 1..].starts_with('"')) * 2;
     let params_text = split_top(parens(&b.lines[0], open)?);
     let mut shape = crate::llvm_ret::shape(&head[..sym_at], params_text.first().copied())?;
-    if let (true, crate::llvm_ret::Shape::Slot(s, bytes, _)) = (b.joined, &shape) {
+    if let (true, crate::llvm_ret::Shape::Slot(s, bytes, align, _)) = (b.joined, &shape) {
         // every run stores the joined slot's tag byte (`crate::llvm_tag_join`)
-        shape = crate::llvm_ret::Shape::Slot(s.clone(), *bytes, true);
+        shape = crate::llvm_ret::Shape::Slot(s.clone(), *bytes, *align, true);
     }
     let two = allow_64 && (slices.is_empty() || wide || target.bits() == 32);
     let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));
     let body = b.text.as_deref().unwrap_or(function_text(ir, at));
     let mut mem = crate::llvm_mem::Reader::new(ir, body, slices, target, two);
     mem.folded = b.folded == Ok(true);
+    mem.copied = b.copied;
     let mut params = Vec::new();
     let ps = &params_text[usize::from(slot)..];
     for (k, p) in ps.iter().enumerate() {

@@ -72,18 +72,24 @@ pub(crate) fn scope(t: &[&str], _: Target) -> bool {
 }
 
 /// A panic's argument: `iP noundef %v|N` (a `usize`, `iP` the target's:
-/// #511); `ptr noundef nonnull @g` or
-/// `... inttoptr (iP N to ptr)` (the one constant expression of a real
-/// line); `ptr noalias nofree noundef [nonnull] readonly [align N]
-/// captures(address, read_provenance) [dereferenceable(N)] @g`.
+/// #511); `i8 noundef [zeroext] N` (`assert_failed`'s kind); `ptr noundef
+/// nonnull @g` or `ptr [noundef] nonnull inttoptr (iP N to ptr)` (the one
+/// constant expression of a real line); `ptr noalias nofree noundef [nonnull]
+/// readonly [align N] captures(address, read_provenance) [dereferenceable(N)] @g`.
 fn argument<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
     let ty = target.usize_type();
     if let Some(t) = lit(t, &format!("{ty} noundef")) {
         return one(t, |s| local(s) || int_of(s, target.bits()));
     }
+    if let Some(t) = lit(t, "i8 noundef") {
+        return one(opt(t, "zeroext"), |s| int_of(s, 8));
+    }
     if let Some(t) = lit(t, "ptr noundef nonnull") {
         let cast = format!("inttoptr ( {ty}");
         return one(t, global).or_else(|| lit(one(lit(t, &cast)?, nat)?, "to ptr )"));
+    }
+    if let Some(t) = lit(t, &format!("ptr nonnull inttoptr ( {ty}")) {
+        return lit(one(t, nat)?, "to ptr )");
     }
     let t = lit(
         opt(lit(t, "ptr noalias nofree noundef")?, "nonnull"),

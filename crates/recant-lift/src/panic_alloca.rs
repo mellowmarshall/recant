@@ -75,7 +75,9 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
 
     let slot_debugs =
         crate::panic_alloca_check::slot_debugs(&cleaned, &blocks, &entry_allocas, target);
-    let block_info = collect_block_info(&cleaned, &blocks, &slot_debugs)?;
+    let slot_lifetimes =
+        crate::panic_alloca_check::slot_lifetimes(&cleaned, &blocks, &entry_allocas, target);
+    let block_info = collect_block_info(&cleaned, &blocks, &slot_debugs, &slot_lifetimes)?;
     let entry_sexts = blocks[0]
         .lines
         .iter()
@@ -124,6 +126,7 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
             &verified,
             &block_info,
             &params,
+            &slot_lifetimes,
             target,
         );
         if allocas.is_empty() {
@@ -188,7 +191,7 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
     for l in dead_entry_stores.into_iter().chain(dead_entry_debugs) {
         out[l].clear();
     }
-    for (line, name) in slot_debugs {
+    for (line, name) in slot_debugs.into_iter().chain(slot_lifetimes) {
         if panic_allocas.contains_key(&name) {
             out[line].clear();
         }
@@ -289,13 +292,14 @@ fn collect_block_info(
     cleaned: &[&str],
     blocks: &[RawBlock],
     slot_debugs: &HashMap<usize, String>,
+    slot_lifetimes: &HashMap<usize, String>,
 ) -> Option<Vec<BlockInfo>> {
     let mut out = Vec::with_capacity(blocks.len());
     for b in blocks {
         let (mut defs, mut uses) = (HashSet::new(), HashSet::new());
         for &l in &b.lines {
             let t = cleaned[l].trim();
-            if t.is_empty() || slot_debugs.contains_key(&l) {
+            if t.is_empty() || slot_debugs.contains_key(&l) || slot_lifetimes.contains_key(&l) {
                 continue;
             }
             if let Some((def, rhs)) = crate::line::assignment(t) {
@@ -482,6 +486,7 @@ struct SelectedAllocas {
 }
 
 /// Determine which entry allocas are strictly panic-only given `verified`.
+#[allow(clippy::too_many_arguments)]
 fn select_panic_allocas(
     cleaned: &[&str],
     blocks: &[RawBlock],
@@ -489,6 +494,7 @@ fn select_panic_allocas(
     verified: &HashSet<usize>,
     info: &[BlockInfo],
     params: &HashSet<String>,
+    slot_lifetimes: &HashMap<usize, String>,
     target: Target,
 ) -> SelectedAllocas {
     let mut candidates: HashMap<String, usize> = entry_allocas
@@ -515,7 +521,7 @@ fn select_panic_allocas(
     for &l in &blocks[0].lines {
         let t = cleaned[l];
         let trimmed = t.trim();
-        if trimmed.is_empty() || alloca_lines.contains(&l) {
+        if trimmed.is_empty() || alloca_lines.contains(&l) || slot_lifetimes.contains_key(&l) {
             continue;
         }
         if trimmed.starts_with("#dbg_") {

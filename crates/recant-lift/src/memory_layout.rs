@@ -22,7 +22,9 @@ impl<'a> Reading<'a> {
     /// first load's name for `name` (the caller has refused a load after
     /// the word's store).
     pub(crate) fn reload(&mut self, name: &str, (a, off, w): (usize, u32, u32)) -> bool {
-        let mut loads = self.loads.iter().filter(|_| self.folded);
+        let allow = self.folded
+            || (self.copied && name.starts_with("memcpy.") && self.readonly_arrays.contains(&a));
+        let mut loads = self.loads.iter().filter(|_| allow);
         let first = loads.find(|l| (l.0, l.1, l.2) == (a, off, w));
         let Some(first) = first.map(|l| l.3.clone()) else {
             return false;

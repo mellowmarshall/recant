@@ -48,32 +48,10 @@ impl MultiBench {
         if cycles < TAIL_CYCLES || !cycles.is_multiple_of(LOOP.m) {
             return Err("Fix C4 needs at least 128 cycles in 32-cycle segments".into());
         }
-        let bad_cm_h1 = ctl.cm_h1.is_some_and(|cm| {
-            !cm.step_h1.is_finite()
-                || cm.step_h1 <= 0.0
-                || !cm.p_h1.is_finite()
-                || !cm.d_h1.is_finite()
-                || !cm.hold_h1.is_finite()
-                || !(0.0..=1.0).contains(&cm.hold_h1)
-                || cm.conductance.iter().flatten().any(|v| !v.is_finite())
-                || self.eq.iter().any(|d| d.j.is_empty())
-        });
-        if !ctl.step_v.is_finite()
-            || ctl.step_v <= 0.0
-            || !ctl.step_v_diff.is_finite()
-            || ctl.step_v_diff <= 0.0
-            || !ctl.p_dc.is_finite()
-            || !ctl.d_dc.is_finite()
-            || !ctl.p_diff.is_finite()
-            || !ctl.hold_cm.is_finite()
-            || !(0.0..=1.0).contains(&ctl.hold_cm)
-            || !ctl.hold_diff.is_finite()
-            || !(0.0..=1.0).contains(&ctl.hold_diff)
-            || ctl.conductance.iter().flatten().any(|v| !v.is_finite())
-            || offsets.iter().chain(&drift).any(|v| !v.is_finite())
-            || bad_cm_h1
-        {
-            return Err("nonfinite or nonpositive Fix C4 configuration".into());
+        let harmonics = self.eq.iter().map(|d| d.j.len()).min().unwrap_or(0);
+        ctl.validate(harmonics)?;
+        if offsets.iter().chain(&drift).any(|v| !v.is_finite()) {
+            return Err("nonfinite Fix C4 offset or drift".into());
         }
         let d = &self.design;
         let (_, dh) = LAW.steps(&LOOP, d, self.stage.tau, &BLOCK);

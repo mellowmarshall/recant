@@ -61,6 +61,7 @@ fn uniform(conductance: [[f64; 4]; 4], step_v: f64, p_dc: f64, quant: DcQuant) -
         hold_diff: 0.0,
         quant,
         cm_h1: None,
+        cm_all: None,
     }
 }
 
@@ -248,6 +249,7 @@ fn modal_separation_has_zero_cross_mode_leakage_under_staggered_hold() {
         hold_diff: 0.0,
         quant: DcQuant::Normalized,
         cm_h1: None,
+        cm_all: None,
     };
     let staggered = [1.0, 0.1875, 1.0, 0.1875].map(|s| (s, Vec::new()));
     let mean_scale = 0.5 * (1.0 + 0.1875);
@@ -303,6 +305,7 @@ fn cm_derivative_has_no_startup_kick_does_not_integrate_and_hold_floors_apply_pe
         hold_diff: 0.4,
         quant: DcQuant::Normalized,
         cm_h1: None,
+        cm_all: None,
     };
     let held = std::array::from_fn(|_| (0.1875, Vec::new()));
     let mut states = std::array::from_fn(|_| State::new(&start));
@@ -358,6 +361,7 @@ fn cm_h1_decouples_dc_and_k1_modes_and_preserves_diff_and_higher_harmonics() {
             d_h1: 1.50,
             hold_h1: 0.375,
         }),
+        cm_all: None,
     };
     let start = Drive {
         dc: 1.0e-6,

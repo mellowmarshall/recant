@@ -119,9 +119,9 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
         for c in &m.consts {
             let _ = writeln!(
                 o,
-                "| `{}` | `{}` | {} |",
+                "| `{}` | {} | {} |",
                 c.name,
-                md_cell(&c.expr),
+                md_cell(&crate::doc_const_render::value_md(c)),
                 md_cell(c.doc.as_deref().unwrap_or(""))
             );
         }
@@ -188,6 +188,7 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
         }
         o.push('\n');
     }
+    crate::doc_const_render::write_md(&mut o, m);
     if !m.procs.is_empty() {
         let _ = writeln!(o, "## Procedures\n");
         for p in &m.procs {

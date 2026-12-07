@@ -16,7 +16,6 @@ use recant_energy::Params;
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::{KW_FN, Rule};
 use recant_syntax::lexer::{Token, lex};
-use recant_syntax::parse::concrete;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,7 +30,7 @@ pub(crate) fn extract_module(
     let label = raw.to_string_lossy();
     let src = stages::read(&label)?;
     let (contracted, costed) = check_and_cost(raw, &label, &src)?;
-    let (toks, tree) = concrete(&src)
+    let (toks, tree, values) = crate::doc_const_fn::parse(raw, &src)
         .map_err(|_| fail(Exit::Internal, format!("{label}: could not build CST")))?;
     let lines = Lines::new(&src);
     let raw_lines: Vec<&str> = src.lines().collect();
@@ -61,6 +60,7 @@ pub(crate) fn extract_module(
     let (mut consts, structs, arrays, globals) =
         extract_decls(&tree, &toks, &lines, &raw_lines, &enum_names);
     crate::doc_generic::constants(&tree, &toks, &src, &mut consts);
+    crate::doc_const_fn::attach_values(&mut consts, &values);
     let mut procs = tree
         .kids
         .iter()
@@ -92,33 +92,20 @@ pub(crate) fn extract_module(
         })
         .collect::<Result<Vec<_>, _>>()?;
     crate::doc_generic::methods(&tree, &toks, &src, &mut procs);
-    crate::doc_generic::const_functions(&tree, &toks, &src, &mut procs);
     Ok(ModuleDoc {
         path: rel.to_string(),
         title: rel.strip_suffix(".rc").unwrap_or(rel).to_string(),
         doc,
         edition,
         imports,
-        aliases: header_kids(&tree, Rule::Declaration)
-            .into_iter()
-            .filter_map(|d| {
-                let a = kid(d, Rule::TypeAlias)?;
-                let name = kid(a, Rule::Identifier)?;
-                let ty = kid(a, Rule::ModernType)?;
-                let span = cst_span(&toks, a);
-                Some(ConstDoc {
-                    name: tok_text(&toks, name),
-                    expr: norm_ws(lines.text(cst_span(&toks, ty))),
-                    doc: leading_doc(&lines, &raw_lines, span.start),
-                    line: lines.pos(span.start).line,
-                })
-            })
-            .collect(),
+        aliases: crate::doc_constants::aliases(&tree, &toks, &lines, &raw_lines),
         consts,
         structs,
         enums,
         arrays,
         globals,
+        const_fns: crate::doc_const_fn::functions(&tree, &toks, &src),
+        const_asserts: crate::doc_const_fn::asserts(&tree, &toks, &src),
         procs,
     })
 }
@@ -407,7 +394,7 @@ pub(super) fn kids(n: &Cst, r: Rule) -> Vec<&Cst> {
     n.kids.iter().filter(|k| k.rule == r).collect()
 }
 
-fn cst_span(toks: &[Token], n: &Cst) -> Span {
+pub(super) fn cst_span(toks: &[Token], n: &Cst) -> Span {
     match (
         toks.get(n.start).map(|t| t.span),
         toks.get(n.end.wrapping_sub(1)).map(|t| t.span),
@@ -443,7 +430,7 @@ pub(super) fn strip_quotes(s: &str) -> Option<String> {
         .map(String::from)
 }
 
-fn norm_ws(s: &str) -> String {
+pub(super) fn norm_ws(s: &str) -> String {
     let tokens = lex(s).tokens;
     let mut out = String::new();
     let mut end = 0;

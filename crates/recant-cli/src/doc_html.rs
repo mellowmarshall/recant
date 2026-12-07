@@ -2,6 +2,7 @@
 
 use crate::doc::{CostDoc, DocSet, ModuleDoc, ProcDoc};
 use crate::doc_render::{mod_file, rel_href, summary_line};
+use crate::doc_search::anchors;
 use recant_mir::cost::CLASSES;
 use std::fmt::Write;
 
@@ -74,6 +75,7 @@ pub(crate) fn render_index_html(set: &DocSet) -> String {
         );
     }
     let _ = writeln!(b, "</tbody></table>");
+    b.push_str(&crate::doc_search::section(set));
     html_page("Recant Documentation", "", &b)
 }
 
@@ -123,20 +125,24 @@ pub(crate) fn render_module_html(m: &ModuleDoc, _set: &DocSet) -> String {
     }
     if !m.aliases.is_empty() {
         let _ = writeln!(b, "<h2>Type aliases</h2>");
-        for a in &m.aliases {
+        let ids = anchors("type", m.aliases.iter().map(|a| a.name.as_str()));
+        for (a, id) in m.aliases.iter().zip(ids) {
             let _ = writeln!(
                 b,
-                "<pre>type {} = {}</pre>",
+                "<pre id=\"{}\">type {} = {}</pre>",
+                html_escape(&id),
                 html_escape(&a.name),
                 html_escape(&a.expr)
             );
         }
     }
     write_decls_html(&mut b, m);
+    crate::doc_const_render::write_html(&mut b, m);
     if !m.procs.is_empty() {
         let _ = writeln!(b, "<h2>Procedures</h2>");
-        for p in &m.procs {
-            write_proc_html(&mut b, p);
+        let ids = anchors("fn", m.procs.iter().map(|p| p.name.as_str()));
+        for (p, id) in m.procs.iter().zip(ids) {
+            write_proc_html(&mut b, p, &id);
         }
     }
     html_page(&format!("{} — Recant Docs", m.title), &nav, &b)
@@ -155,12 +161,14 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
             b,
             "<h2>Constants</h2><table><thead><tr><th>Name</th><th>Value</th><th>Docs</th></tr></thead><tbody>"
         );
-        for c in &m.consts {
+        let ids = anchors("const", m.consts.iter().map(|c| c.name.as_str()));
+        for (c, id) in m.consts.iter().zip(ids) {
             let _ = writeln!(
                 b,
-                "<tr><td><code>{}</code></td><td><code>{}</code></td><td>{}</td></tr>",
+                "<tr id=\"{}\"><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
+                html_escape(&id),
                 html_escape(&c.name),
-                html_escape(&c.expr),
+                crate::doc_const_render::value_html(c),
                 html_escape(c.doc.as_deref().unwrap_or(""))
             );
         }
@@ -168,8 +176,14 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
     }
     if !m.structs.is_empty() {
         let _ = writeln!(b, "<h2>Structs</h2>");
-        for s in &m.structs {
-            let _ = writeln!(b, "<h3><code>{}</code></h3>", html_escape(&s.signature));
+        let ids = anchors("struct", m.structs.iter().map(|s| s.name.as_str()));
+        for (s, id) in m.structs.iter().zip(ids) {
+            let _ = writeln!(
+                b,
+                "<h3 id=\"{}\"><code>{}</code></h3>",
+                html_escape(&id),
+                html_escape(&s.signature)
+            );
             if let Some(d) = &s.doc {
                 let _ = writeln!(b, "<div class=\"doc\">{}</div>", html_escape(d));
             }
@@ -191,8 +205,14 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
     }
     if !m.enums.is_empty() {
         let _ = writeln!(b, "<h2>Enums</h2>");
-        for e in &m.enums {
-            let _ = writeln!(b, "<h3><code>{}</code></h3>", html_escape(&e.signature));
+        let ids = anchors("enum", m.enums.iter().map(|e| e.name.as_str()));
+        for (e, id) in m.enums.iter().zip(ids) {
+            let _ = writeln!(
+                b,
+                "<h3 id=\"{}\"><code>{}</code></h3>",
+                html_escape(&id),
+                html_escape(&e.signature)
+            );
             if let Some(d) = &e.doc {
                 let _ = writeln!(b, "<div class=\"doc\">{}</div>", html_escape(d));
             }
@@ -208,11 +228,13 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
             b,
             "<h2>Arrays</h2><table><thead><tr><th>Name</th><th>Type</th><th>Secrecy</th><th>Docs</th></tr></thead><tbody>"
         );
-        for a in &m.arrays {
+        let ids = anchors("array", m.arrays.iter().map(|a| a.name.as_str()));
+        for (a, id) in m.arrays.iter().zip(ids) {
             let ty = a.ty.clone();
             let _ = writeln!(
                 b,
-                "<tr><td><code>{}</code></td><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
+                "<tr id=\"{}\"><td><code>{}</code></td><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
+                html_escape(&id),
                 html_escape(&a.name),
                 html_escape(&ty),
                 sec_badge(a.secret),
@@ -226,10 +248,12 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
             b,
             "<h2>Globals</h2><table><thead><tr><th>Name</th><th>Type</th><th>Secrecy</th><th>Docs</th></tr></thead><tbody>"
         );
-        for g in &m.globals {
+        let ids = anchors("global", m.globals.iter().map(|g| g.name.as_str()));
+        for (g, id) in m.globals.iter().zip(ids) {
             let _ = writeln!(
                 b,
-                "<tr><td><code>{}</code></td><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
+                "<tr id=\"{}\"><td><code>{}</code></td><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
+                html_escape(&id),
                 html_escape(&g.name),
                 html_escape(&g.ty),
                 sec_badge(g.secret),
@@ -240,10 +264,11 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
     }
 }
 
-fn write_proc_html(b: &mut String, p: &ProcDoc) {
+fn write_proc_html(b: &mut String, p: &ProcDoc, id: &str) {
     let _ = writeln!(
         b,
-        "<section class=\"card\"><h3><code>{}</code></h3>",
+        "<section class=\"card\" id=\"{}\"><h3><code>{}</code></h3>",
+        html_escape(id),
         html_escape(&p.name)
     );
     let _ = writeln!(b, "<pre><code>{}</code></pre>", html_escape(&p.signature));

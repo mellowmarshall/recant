@@ -1,8 +1,8 @@
 //! JSON rendering for `recant doc --json`.
 
 use crate::doc::{
-    ArrayDoc, BudgetDoc, ConstDoc, CostDoc, DocSet, FieldDoc, GlobalDoc, ImportDoc, LoopDoc,
-    ModuleDoc, ParamDoc, ProcDoc, StructDoc,
+    ArrayDoc, BudgetDoc, ConstAssertDoc, ConstDoc, ConstFnDoc, CostDoc, DocSet, FieldDoc,
+    GlobalDoc, ImportDoc, LoopDoc, ModuleDoc, ParamDoc, ProcDoc, StructDoc,
 };
 use recant_mir::cost::CLASSES;
 use recant_syntax::render::string;
@@ -48,8 +48,10 @@ fn module_json(m: &ModuleDoc) -> String {
     let arrays: Vec<String> = m.arrays.iter().map(array_json).collect();
     let globals: Vec<String> = m.globals.iter().map(global_json).collect();
     let procs: Vec<String> = m.procs.iter().map(proc_json).collect();
+    let const_fns: Vec<String> = m.const_fns.iter().map(const_fn_json).collect();
+    let asserts: Vec<String> = m.const_asserts.iter().map(const_assert_json).collect();
     format!(
-        "{{\"path\":{},\"title\":{},\"doc\":{},\"edition\":{},\"imports\":[{}],\"consts\":[{}],\"type_aliases\":[{}],\"structs\":[{}],\"enums\":[{}],\"arrays\":[{}],\"globals\":[{}],\"procedures\":[{}]}}",
+        "{{\"path\":{},\"title\":{},\"doc\":{},\"edition\":{},\"imports\":[{}],\"consts\":[{}],\"type_aliases\":[{}],\"structs\":[{}],\"enums\":[{}],\"arrays\":[{}],\"globals\":[{}],\"const_fns\":[{}],\"const_asserts\":[{}],\"procedures\":[{}]}}",
         string(&m.path),
         string(&m.title),
         opt_str(m.doc.as_deref()),
@@ -61,6 +63,8 @@ fn module_json(m: &ModuleDoc) -> String {
         enums.join(","),
         arrays.join(","),
         globals.join(","),
+        const_fns.join(","),
+        asserts.join(","),
         procs.join(",")
     )
 }
@@ -76,11 +80,32 @@ fn import_json(i: &ImportDoc) -> String {
 
 fn const_json(c: &ConstDoc) -> String {
     format!(
-        "{{\"name\":{},\"expr\":{},\"doc\":{},\"line\":{}}}",
+        "{{\"name\":{},\"expr\":{},\"value\":{},\"doc\":{},\"line\":{}}}",
         string(&c.name),
         string(&c.expr),
+        opt_str(c.value.as_deref()),
         opt_str(c.doc.as_deref()),
         c.line
+    )
+}
+
+fn const_fn_json(f: &ConstFnDoc) -> String {
+    format!(
+        "{{\"name\":{},\"signature\":{},\"doc\":{},\"line\":{}}}",
+        string(&f.name),
+        string(&f.signature),
+        opt_str(f.doc.as_deref()),
+        f.line
+    )
+}
+
+fn const_assert_json(a: &ConstAssertDoc) -> String {
+    format!(
+        "{{\"expr\":{},\"message\":{},\"doc\":{},\"line\":{}}}",
+        string(&a.expr),
+        opt_str(a.message.as_deref()),
+        opt_str(a.doc.as_deref()),
+        a.line
     )
 }
 

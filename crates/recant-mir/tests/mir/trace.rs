@@ -180,5 +180,105 @@ fn every_stop_keeps_live_store_and_nested_backtrace() {
         assert_eq!(r.steps, 0);
         assert_eq!(r.store_at_stop, Some(state));
         assert_eq!(r.backtrace.len(), 1);
+        assert_eq!(r.frames, vec![r.backtrace]);
+    }
+}
+
+#[test]
+fn debugger_frames_cover_each_cursor_and_preserve_call_sites() {
+    let m = module(
+        "x\nprocedure leaf\n x += 3\nprocedure outer\n call leaf\nprocedure main\n call outer; uncall outer; x += 9\n",
+    );
+    let c = wf::check(&m).unwrap();
+    let start = State::flat(1, &[0]).unwrap();
+    let r = run_traced(&c, Dir::Forward, 8, 8, start.clone(), 100);
+    assert_eq!(r.initial_state, start);
+    assert_eq!(r.frames.len(), r.events.len() + 1);
+    assert_eq!(
+        r.frames.iter().map(Vec::len).collect::<Vec<_>>(),
+        [1, 2, 3, 3, 2, 1, 2, 3, 3, 2, 1, 1, 0]
+    );
+    for (i, event) in r.events.iter().enumerate() {
+        let frame = r.frames[i].last().unwrap();
+        assert_eq!(
+            (&frame.proc, frame.dir, frame.depth, frame.site),
+            (&event.proc, event.dir, event.depth, event.site)
+        );
+        for parent in &r.frames[i][..r.frames[i].len() - 1] {
+            let call = r.events[..i]
+                .iter()
+                .rev()
+                .find(|e| e.depth == parent.depth)
+                .unwrap();
+            assert_eq!(parent.site, call.site);
+        }
+    }
+    assert_eq!(
+        r.frames[7].iter().map(|f| f.dir).collect::<Vec<_>>(),
+        [Dir::Forward, Dir::Backward, Dir::Backward]
+    );
+    for limit in 0..=r.events.len() {
+        let prefix = run_traced(&c, Dir::Forward, 8, 8, start.clone(), limit);
+        assert_eq!(prefix.frames, r.frames[..=limit]);
+        assert_eq!(prefix.result, r.result);
+    }
+}
+
+#[test]
+fn debugger_deltas_restore_exact_state_across_calls_flags_memory_and_stops() {
+    for tail in ["skip", "if x then skip else skip fi 0"] {
+        let m = module(&format!(
+            "x a z\nprocedure leaf\n x += 2; x <=> m[a]; park x; parkz z; wakez z; wake x; {tail}\nprocedure outer\n call leaf\nprocedure main\n call outer; uncall outer\n"
+        ));
+        let c = wf::check(&m).unwrap();
+        let start = State::flat(3, &[3, 0, 0, 9, 8]).unwrap();
+        for dir in [Dir::Forward, Dir::Backward] {
+            let r = run_traced(&c, dir, 8, 8, start.clone(), 100);
+            let mut state = r.initial_state.clone();
+            let apply = |state: &mut State, d: &recant_mir::interp::TraceDelta, value| {
+                if let Some(a) = d
+                    .target
+                    .strip_prefix("m[")
+                    .and_then(|s| s.strip_suffix(']'))
+                {
+                    state.mem[a.parse::<usize>().unwrap()] = value;
+                } else if let Some(n) = d
+                    .target
+                    .strip_prefix("park(")
+                    .and_then(|s| s.strip_suffix(')'))
+                {
+                    state.vars[m.vars.iter().position(|v| v == n).unwrap()].park = match value {
+                        0 => None,
+                        1 => Some(false),
+                        2 => Some(true),
+                        _ => panic!("bad park"),
+                    };
+                } else {
+                    state.vars[m.vars.iter().position(|v| v == &d.target).unwrap()].w = value;
+                }
+            };
+            for e in &r.events {
+                for d in &e.deltas {
+                    apply(&mut state, d, d.after);
+                }
+            }
+            assert_eq!(
+                &state,
+                r.result.as_ref().ok().or(r.store_at_stop.as_ref()).unwrap()
+            );
+            if r.result.is_err() {
+                assert_eq!(r.frames.last().unwrap(), &r.backtrace);
+                assert_eq!(
+                    r.frames.last().unwrap().last().unwrap().site,
+                    r.stop_site.unwrap()
+                );
+            }
+            for e in r.events.iter().rev() {
+                for d in e.deltas.iter().rev() {
+                    apply(&mut state, d, d.before);
+                }
+            }
+            assert_eq!(state, start);
+        }
     }
 }

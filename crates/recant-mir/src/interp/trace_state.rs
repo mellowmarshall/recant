@@ -8,6 +8,7 @@ use crate::{
 use std::collections::HashMap;
 
 pub(super) trait Observer {
+    fn stack(&mut self, _stack: &[Act<'_, '_>]) {}
     fn depth(&mut self, _depth: usize) {}
     fn before(&mut self, _act: &Act<'_, '_>, _ran: Ran<'_>, _site: Site, _step: u64) {}
     fn after(&mut self, _act: &Act<'_, '_>, _effects: &Effects<'_>) {}
@@ -20,6 +21,9 @@ pub(super) struct TraceCollector<'a> {
     names: &'a [String],
     maps: Vec<HashMap<Value, usize>>,
     state: State,
+    initial_state: State,
+    frames: Vec<Vec<TraceFrame>>,
+    active: Vec<TraceFrame>,
     events: Vec<TraceEvent>,
     max_events: usize,
     steps: u64,
@@ -35,6 +39,9 @@ impl<'a> TraceCollector<'a> {
                 .chain(&c.module.procs)
                 .map(super::before::variables)
                 .collect(),
+            initial_state: state.clone(),
+            frames: Vec::new(),
+            active: Vec::new(),
             state,
             events: Vec::new(),
             max_events,
@@ -42,6 +49,24 @@ impl<'a> TraceCollector<'a> {
             depth: 0,
             backtrace: Vec::new(),
         }
+    }
+
+    fn keep_frames(&mut self) {
+        if self.steps <= self.max_events as u64 {
+            let cursor = self.steps as usize;
+            if self.frames.len() == cursor {
+                self.frames.push(self.active.clone());
+            } else if let Some(frames) = self.frames.get_mut(cursor) {
+                frames.clone_from(&self.active);
+            }
+        }
+    }
+
+    fn current(&mut self, act: &Act<'_, '_>, site: Site) {
+        if let Some(frame) = self.active.last_mut() {
+            frame.site = TraceSite::new(act.proc, site);
+        }
+        self.keep_frames();
     }
 
     fn cells(&self, act: &Act<'_, '_>) -> Vec<Cell> {
@@ -77,7 +102,16 @@ impl<'a> TraceCollector<'a> {
                 site,
             });
         }
+        if result.is_err() {
+            self.active.clone_from(&self.backtrace);
+            self.keep_frames();
+        } else if self.steps <= self.max_events as u64 {
+            self.active.clear();
+            self.keep_frames();
+        }
         TraceReport {
+            initial_state: self.initial_state,
+            frames: self.frames,
             store_at_stop: result.is_err().then_some(self.state),
             result: result.map_err(|at| at.stop),
             steps: self.steps,
@@ -90,12 +124,38 @@ impl<'a> TraceCollector<'a> {
 }
 
 impl Observer for TraceCollector<'_> {
+    fn stack(&mut self, stack: &[Act<'_, '_>]) {
+        if self.steps > self.max_events as u64 {
+            return;
+        }
+        self.active = stack
+            .iter()
+            .enumerate()
+            .map(|(depth, act)| TraceFrame {
+                proc: act.p.name.clone(),
+                dir: act.dir,
+                depth,
+                site: TraceSite::new(
+                    act.proc,
+                    if depth + 1 == stack.len() {
+                        super::bounded::next_site(act)
+                    } else {
+                        act.last_instr()
+                    },
+                ),
+            })
+            .collect();
+        self.keep_frames();
+    }
+
     fn depth(&mut self, depth: usize) {
         self.depth = depth;
     }
 
     fn before(&mut self, act: &Act<'_, '_>, ran: Ran<'_>, site: Site, step: u64) {
+        self.current(act, site);
         self.steps = step;
+        self.keep_frames();
         self.state.vars = self.cells(act);
         if self.events.len() < self.max_events {
             let op = match ran {
@@ -146,6 +206,7 @@ impl Observer for TraceCollector<'_> {
         }
         self.state.vars = vars;
         self.state.mem.clone_from(&effects.mem);
+        self.current(act, super::bounded::next_site(act));
     }
 
     fn stopped(&mut self, stack: &[Act<'_, '_>], at: StopAt) {

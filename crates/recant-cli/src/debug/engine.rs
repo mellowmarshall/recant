@@ -1,0 +1,252 @@
+use super::cmd::{Nav, index};
+use crate::run_trace::Locations;
+use recant_mir::interp::{State, TraceDelta, TraceFrame, TraceReport, TraceSite};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) enum Breakpoint {
+    Line(usize),
+    Proc(String),
+}
+
+pub(super) struct Session {
+    pub names: Vec<String>,
+    pub procedures: Vec<String>,
+    pub report: TraceReport,
+    pub state: State,
+    pub cursor: usize,
+    pub breaks: BTreeMap<u64, Breakpoint>,
+    pub watches: BTreeSet<String>,
+    pub hit: Option<String>,
+    next_id: u64,
+}
+
+pub(super) fn matches(target: &str, name: &str) -> bool {
+    target == name
+        || name
+            .strip_prefix(target)
+            .is_some_and(|s| s.starts_with("__"))
+}
+
+impl Session {
+    pub fn new(names: Vec<String>, procedures: Vec<String>, report: TraceReport) -> Self {
+        Self {
+            state: report.initial_state.clone(),
+            names,
+            procedures,
+            report,
+            cursor: 0,
+            breaks: BTreeMap::new(),
+            watches: BTreeSet::new(),
+            hit: None,
+            next_id: 1,
+        }
+    }
+
+    pub fn frames(&self) -> &[TraceFrame] {
+        &self.report.frames[self.cursor]
+    }
+
+    pub fn site(&self) -> Option<TraceSite> {
+        self.frames().last().map(|f| f.site).or_else(|| {
+            self.cursor
+                .checked_sub(1)
+                .map(|i| self.report.events[i].site)
+        })
+    }
+
+    pub fn depth(&self) -> usize {
+        self.frames().last().map_or(0, |f| f.depth)
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.cursor == self.report.events.len()
+            && !self.report.truncated
+            && self.report.result.is_err()
+    }
+
+    pub fn phase(&self) -> &'static str {
+        if self.stopped() {
+            "stopped"
+        } else if self.cursor == 0 {
+            "entry"
+        } else if self.cursor < self.report.events.len() {
+            "running"
+        } else if self.report.truncated {
+            "truncated"
+        } else {
+            "completed"
+        }
+    }
+
+    fn apply(&mut self, delta: &TraceDelta, forward: bool) {
+        let value = if forward { delta.after } else { delta.before };
+        if let Some(addr) = delta
+            .target
+            .strip_prefix("m[")
+            .and_then(|s| s.strip_suffix(']'))
+            .and_then(|s| index(s).ok())
+        {
+            self.state.mem[addr] = value;
+        } else if let Some(name) = delta
+            .target
+            .strip_prefix("park(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            if let Some(i) = self.names.iter().position(|n| n == name) {
+                self.state.vars[i].park = match value {
+                    0 => None,
+                    1 => Some(false),
+                    _ => Some(true),
+                };
+            }
+        } else if let Some(i) = self.names.iter().position(|n| n == &delta.target) {
+            self.state.vars[i].w = value;
+        }
+    }
+
+    fn advance(&mut self, forward: bool, locations: &Locations<'_>, detect: bool) -> bool {
+        let i = if forward {
+            if self.cursor == self.report.events.len() {
+                return false;
+            }
+            self.cursor
+        } else {
+            let Some(i) = self.cursor.checked_sub(1) else {
+                return false;
+            };
+            i
+        };
+        let deltas = self.report.events[i].deltas.clone();
+        if forward {
+            for d in &deltas {
+                self.apply(d, true);
+            }
+            self.cursor += 1;
+        } else {
+            for d in deltas.iter().rev() {
+                self.apply(d, false);
+            }
+            self.cursor -= 1;
+        }
+        if detect {
+            self.detect(i, forward, locations);
+        }
+        true
+    }
+
+    fn detect(&mut self, i: usize, forward: bool, locations: &Locations<'_>) {
+        let e = &self.report.events[i];
+        let from = &self.report.frames[if forward { i } else { i + 1 }];
+        let to = &self.report.frames[self.cursor];
+        let boundary = from.len() != to.len();
+        let hit = self.breaks.iter().find(|(_, b)| match b {
+            Breakpoint::Line(line) => locations
+                .at(e.site)
+                .is_some_and(|p| p.line as usize == *line),
+            Breakpoint::Proc(name) => {
+                boundary
+                    && if forward {
+                        to.len() > from.len() && to.last().is_some_and(|f| &f.proc == name)
+                    } else {
+                        let longer = if to.len() > from.len() { to } else { from };
+                        longer.last().is_some_and(|f| &f.proc == name)
+                    }
+            }
+        });
+        let mut hits = Vec::new();
+        if let Some((id, _)) = hit {
+            hits.push(format!("breakpoint {id}"));
+        }
+        for watch in &self.watches {
+            if e.deltas.iter().any(|d| {
+                matches(
+                    watch,
+                    d.target
+                        .strip_prefix("park(")
+                        .and_then(|s| s.strip_suffix(')'))
+                        .unwrap_or(&d.target),
+                )
+            }) {
+                hits.push(format!("watch {watch}"));
+            }
+        }
+        if !hits.is_empty() {
+            self.hit = Some(hits.join(", "));
+        }
+    }
+
+    pub fn jump(&mut self, dest: usize, locations: &Locations<'_>) -> Result<(), String> {
+        if dest > self.report.events.len() {
+            return Err("step is outside the retained trace".into());
+        }
+        self.hit = None;
+        while self.cursor != dest {
+            self.advance(self.cursor < dest, locations, false);
+        }
+        Ok(())
+    }
+
+    pub fn navigate(&mut self, nav: Nav, count: u64, locations: &Locations<'_>) {
+        self.hit = None;
+        let forward = matches!(nav, Nav::Step | Nav::Next | Nav::Finish | Nav::Continue);
+        for _ in 0..count {
+            let depth = self.depth();
+            loop {
+                if !self.advance(forward, locations, true) {
+                    return;
+                }
+                if self.hit.is_some() || (forward && self.stopped()) {
+                    return;
+                }
+                let done = match nav {
+                    Nav::Step | Nav::Back => true,
+                    Nav::Next | Nav::Rnext => self.depth() <= depth,
+                    Nav::Finish | Nav::Rfinish => self.depth() < depth,
+                    Nav::Continue | Nav::Rcontinue => false,
+                };
+                if done {
+                    break;
+                }
+            }
+        }
+    }
+
+    pub fn add_break(
+        &mut self,
+        value: &str,
+        locations: &Locations<'_>,
+        lines: usize,
+    ) -> Result<u64, String> {
+        let b = if value.bytes().all(|c| c.is_ascii_digit()) {
+            let line = index(value)?;
+            if line == 0 || line > lines {
+                return Err("source line is out of range".into());
+            }
+            if locations.map.is_none() {
+                return Err("source map is unavailable with --opt".into());
+            }
+            Breakpoint::Line(line)
+        } else {
+            if !self.procedures.iter().any(|p| p == value) {
+                return Err(format!("unknown procedure `{value}`"));
+            }
+            Breakpoint::Proc(value.into())
+        };
+        let id = self.next_id;
+        self.next_id = id.checked_add(1).ok_or("breakpoint IDs exhausted")?;
+        self.breaks.insert(id, b);
+        Ok(id)
+    }
+
+    pub fn watch_target(&self, value: &str) -> Result<String, String> {
+        if let Some(addr) = value.strip_prefix("m[").and_then(|s| s.strip_suffix(']')) {
+            let addr = index(addr)?;
+            if addr < self.state.mem.len() {
+                return Ok(format!("m[{addr}]"));
+            }
+        } else if self.names.iter().any(|n| matches(value, n)) {
+            return Ok(value.into());
+        }
+        Err(format!("unknown watch target `{value}`"))
+    }
+}

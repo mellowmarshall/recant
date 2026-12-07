@@ -860,3 +860,52 @@ Emulator reports use null source locations and an empty backtrace. With
 `--opt`, source locations are unavailable and appear as null in JSON or `?:?`
 in text. `--trace` requires the MIR engine; `--trace-limit` requires `--trace`.
 Without `--trace` or `--json`, the run output is unchanged.
+
+## Reversible debugger
+
+`recant debug FILE.rc` opens a trace session at step 0, with the initial store.
+It accepts `--store W,W,...`, `--input W,W,...`, `--backward`, `--fuel N`,
+`--budget N`, `--opt`, and `--max-events N` (default 100000, minimum 1).
+Memory words follow the variable words in `--store`, as for `run`.
+Execution completes before the session opens. The event cap retains a prefix;
+status distinguishes the retained step count from the full execution count.
+A truncated prefix does not claim completion or show a later runtime stop.
+
+Use `step [N]` (`s`) and `back [N]` (`b`) to move through instructions and block
+ends. `next [N]` (`n`) and `rnext [N]` (`rn`) step over calls in either direction.
+`finish` exits the active frame; `rfinish` rewinds past its entry. In `main`,
+these reach the end or step 0. `continue` (`c`) and `rcontinue` (`rc`) move at
+least one step, then stop on a breakpoint, a watch change, or a trace boundary.
+All these commands honor breakpoints and watches. Counts must be positive.
+`goto STEP` and `restart` ignore breakpoints and watches. Rewind applies the
+recorded changes in reverse order, including memory and park flags. It does
+not execute the program again or repeat input/output effects.
+
+`break LINE` or `break PROC` returns an ID; `breaks` lists IDs and `delete ID`
+removes one. Line breakpoints match the executed event, after its changes in
+either direction. Procedure breakpoints stop after forward entry. In reverse,
+they stop when crossing either the return or the entry boundary of that frame.
+`watch TARGET` accepts a variable, a struct prefix (matching `s__*`), or
+`m[ADDR]`. Word and park changes trigger watches in both directions. Use
+`watches` and `unwatch TARGET` to inspect or remove them.
+
+`print [VAR]` (`p`) shows decimal and hexadecimal words and park status;
+`mem [ADDR [LEN]]` shows up to 16 words by default. `bt` (`backtrace`) shows the
+active frames from `main` inward, their directions, depths, and source sites.
+Waiting callers point to their call instruction; the innermost frame points
+to the next instruction, or to the failing site at a stop. A completed run has
+no active frames. `list [RADIUS]` (`l`, `where`) shows source around that site.
+`status` (`info`) reports the cursor, last operation and changes, and any stop.
+Use `help` (`?`) for commands and `quit` (`q`) to leave. Source mapping follows
+`run --trace`; `--opt` has no source map or line breakpoints.
+
+Command verbs ignore case. Empty input repeats the last `step`, `back`, `next`,
+`rnext`, `continue`, or `rcontinue`. Piped stdin works without prompts.
+`--commands "step 3; print; back 3; status"` runs a script without reading
+stdin; semicolons and newlines separate commands. `--json` emits NDJSON: one
+`event: start` object, then one object per command with `command`, `ok`,
+`output` or `error`, and the current state (`step`, `total_steps`,
+`executed_steps`, `phase`, `truncated`, `vars`, `memory`, `parks`, `backtrace`,
+`last`, `line`, `col`, `stop`, `hit`). Bad commands report errors without
+changing the session. Runtime stops remain inspectable and can be rewound;
+leaving the debugger returns 0. Invalid CLI arguments return 2.

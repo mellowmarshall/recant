@@ -58,6 +58,8 @@ pub struct RunOpts {
 /// A command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
+    #[doc = "Inspect a reversible execution trace."]
+    Debug(crate::debug::args::Args),
     #[doc = "Format source files or stdin."]
     Fmt(crate::fmt_cmd::Args),
     /// Initialize a project.
@@ -242,6 +244,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     };
     let cmd = cmd.as_str();
     match cmd {
+        "debug" => return crate::debug::args::parse(rest).map(|c| Some(Cmd::Debug(c))),
         "fmt" => return crate::fmt_cmd::parse(rest),
         "init" => return crate::init::parse(rest),
         "diff" => return diff::parse(rest),

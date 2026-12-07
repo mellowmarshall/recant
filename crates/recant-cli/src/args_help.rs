@@ -28,6 +28,9 @@ pub fn usage() -> String {
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
   recant run FILE.rc [--store W,W,...] [--input W,W,...] [--backward] [--engine mir|emu]
                      [--fuel N] [--budget N] [--steps N] [--opt] [--trace [--trace-limit N]] [--json]
+  recant debug FILE.rc [--store W,W,...] [--input W,W,...] [--backward]
+                       [--fuel N] [--budget N] [--opt] [--max-events N]
+                       [--commands CMDS] [--json]
   recant profile FILE [--lift FUNC] [--store W,W,...] [--input W,W,...] [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
@@ -41,6 +44,8 @@ pub fn usage() -> String {
 {COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
 
   After `--` every argument is a path; `fmt` reads stdin for `-`.
+  debug      reversible trace session; default max-events is 100000. Type help for commands.
+             --commands splits on semicolons or newlines; --json emits NDJSON.
   Other commands treat `-` as a file named `-`.
   lint       --rule selects rules; --exclude removes them from reports and fixes.
              Both flags accept repeated lists of names or LINT-001 through LINT-008.

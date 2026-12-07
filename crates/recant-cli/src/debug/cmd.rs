@@ -1,0 +1,146 @@
+#[derive(Clone, Copy)]
+pub(super) enum Nav {
+    Step,
+    Back,
+    Next,
+    Rnext,
+    Finish,
+    Rfinish,
+    Continue,
+    Rcontinue,
+}
+
+pub(super) enum Command {
+    Move(Nav, u64),
+    Goto(usize),
+    Break(String),
+    Breaks,
+    Delete(u64),
+    Watch(String),
+    Watches,
+    Unwatch(String),
+    Print(Option<String>),
+    Mem(usize, Option<usize>),
+    Backtrace,
+    List(usize),
+    Status,
+    Help,
+    Quit,
+}
+
+fn number(s: &str) -> Result<u64, String> {
+    if s.is_empty() || !s.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(format!("expected an unsigned integer, got `{s}`"));
+    }
+    s.parse().map_err(|_| format!("integer out of range: {s}"))
+}
+
+pub(super) fn index(s: &str) -> Result<usize, String> {
+    usize::try_from(number(s)?).map_err(|_| "integer out of range".into())
+}
+
+pub(super) fn parse(text: &str) -> Result<Command, String> {
+    let args: Vec<_> = text.split_whitespace().collect();
+    let Some(verb) = args.first() else {
+        return Err("empty command".into());
+    };
+    let verb = verb.to_ascii_lowercase();
+    let rest = &args[1..];
+    let none = || {
+        if rest.is_empty() {
+            Ok(())
+        } else {
+            Err("too many arguments".to_string())
+        }
+    };
+    let one = || match rest {
+        [arg] => Ok(*arg),
+        _ => Err("expected one argument".to_string()),
+    };
+    let count = || match rest {
+        [] => Ok(1),
+        [arg] => number(arg).and_then(|n| {
+            if n > 0 {
+                Ok(n)
+            } else {
+                Err("count must be positive".into())
+            }
+        }),
+        _ => Err("expected at most one count".into()),
+    };
+    let nav = match verb.as_str() {
+        "step" | "s" => Some(Nav::Step),
+        "back" | "b" => Some(Nav::Back),
+        "next" | "n" => Some(Nav::Next),
+        "rnext" | "rn" => Some(Nav::Rnext),
+        "continue" | "c" => {
+            none()?;
+            Some(Nav::Continue)
+        }
+        "rcontinue" | "rc" => {
+            none()?;
+            Some(Nav::Rcontinue)
+        }
+        "finish" => {
+            none()?;
+            Some(Nav::Finish)
+        }
+        "rfinish" => {
+            none()?;
+            Some(Nav::Rfinish)
+        }
+        _ => None,
+    };
+    if let Some(nav) = nav {
+        return Ok(Command::Move(nav, count()?));
+    }
+    Ok(match verb.as_str() {
+        "goto" => Command::Goto(index(one()?)?),
+        "restart" => {
+            none()?;
+            Command::Goto(0)
+        }
+        "break" => Command::Break(one()?.into()),
+        "delete" => Command::Delete(number(one()?)?),
+        "watch" => Command::Watch(one()?.into()),
+        "unwatch" => Command::Unwatch(one()?.into()),
+        "print" | "p" => Command::Print(match rest {
+            [] => None,
+            [arg] => Some((*arg).into()),
+            _ => return Err("expected at most one variable".into()),
+        }),
+        "mem" => match rest {
+            [] => Command::Mem(0, None),
+            [a] => Command::Mem(index(a)?, None),
+            [a, n] => Command::Mem(index(a)?, Some(index(n)?)),
+            _ => return Err("expected mem [ADDR [LEN]]".into()),
+        },
+        "list" | "l" | "where" => Command::List(match rest {
+            [] => 3,
+            [n] => index(n)?,
+            _ => return Err("expected at most one radius".into()),
+        }),
+        other => {
+            none()?;
+            match other {
+                "breaks" => Command::Breaks,
+                "watches" => Command::Watches,
+                "bt" | "backtrace" => Command::Backtrace,
+                "status" | "info" => Command::Status,
+                "help" | "?" => Command::Help,
+                "quit" | "q" => Command::Quit,
+                _ => return Err(format!("unknown debugger command `{other}`")),
+            }
+        }
+    })
+}
+
+pub(super) fn repeats(c: &Command) -> bool {
+    matches!(
+        c,
+        Command::Move(
+            Nav::Step | Nav::Back | Nav::Next | Nav::Rnext | Nav::Continue | Nav::Rcontinue,
+            _
+        )
+    )
+}

@@ -36,6 +36,7 @@ mod cost_recur;
 mod cost_recur_facts;
 mod cost_recur_more;
 mod cost_recur_tight;
+mod debug;
 mod deny;
 mod derived_ops;
 mod diagnostics;

@@ -37,6 +37,8 @@ pub mod check_gate;
 pub mod check_prove;
 pub mod completions;
 pub mod cost;
+#[doc = "Interactive and scripted reversible trace debugging."]
+pub mod debug;
 pub mod diff;
 pub mod diff_eta;
 pub mod diff_eta_md;
@@ -131,6 +133,7 @@ pub fn main_with(args: Vec<OsString>) -> Exit {
 /// Run one command; `Err` is a failed stage, already reported.
 fn command(cmd: Cmd) -> Result<Exit, Exit> {
     match cmd {
+        Cmd::Debug(c) => debug::command(&c),
         Cmd::Fmt(c) => fmt_cmd::command(&c),
         Cmd::Init(c) => init::command(&c),
         Cmd::Diff(c) => diff::command(&c),

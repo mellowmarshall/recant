@@ -75,6 +75,10 @@ pub struct TraceFrame {
 #[doc = "Bounded event history and the complete execution result."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TraceReport {
+    #[doc = "Store at cursor zero, before any attempted step."]
+    pub initial_state: State,
+    #[doc = "Active frames at each retained cursor, including entry and the last cursor."]
+    pub frames: Vec<Vec<TraceFrame>>,
     #[doc = "The same state or stop as the untraced interpreter."]
     pub result: Result<State, Stop>,
     #[doc = "Number of attempted instruction and block-end steps."]

@@ -112,7 +112,9 @@ fn bash_command(out: &mut String, spec: &CommandSpec) {
         for flag in value_flags {
             let vals = flag_values(spec.name, flag);
             *out += &format!("        {flag})\n");
-            if !vals.is_empty() {
+            if flag == "--commands" {
+                *out += "          COMPREPLY=()\n";
+            } else if !vals.is_empty() {
                 *out += &format!(
                     "          COMPREPLY=($(compgen -W \"{}\" -- \"$cur\"))\n",
                     vals.join(" ")
@@ -199,7 +201,9 @@ fn zsh_command(out: &mut String, spec: &CommandSpec) {
         let desc = escape_zsh_desc(flag_summary(flag));
         if takes_val {
             let vals = flag_values(spec.name, flag);
-            let action = if !vals.is_empty() {
+            let action = if flag == "--commands" {
+                ":commands:".into()
+            } else if !vals.is_empty() {
                 format!(":value:({})", vals.join(" "))
             } else if flag == "--out" && matches!(spec.name, "doc" | "man") {
                 ":dir:_directories".into()
@@ -249,7 +253,9 @@ fn fish() -> String {
             let desc = escape_single(flag_summary(flag));
             if takes_val {
                 let vals = flag_values(spec.name, flag);
-                if !vals.is_empty() {
+                if flag == "--commands" {
+                    out += &format!("complete -c recant -n '{cond}' {opt} -x -d '{desc}'\n");
+                } else if !vals.is_empty() {
                     out += &format!(
                         "complete -c recant -n '{cond}' {opt} -x -a '{}' -d '{desc}'\n",
                         vals.join(" ")

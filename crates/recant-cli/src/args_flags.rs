@@ -18,6 +18,12 @@ pub struct CommandSpec {
 /// Every real `recant` subcommand in CLI order.
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
+        name: "debug",
+        summary: "Inspect execution with reversible steps, breakpoints and watches",
+        choices: &[],
+        flags: crate::debug::args::FLAGS,
+    },
+    CommandSpec {
         name: "fmt",
         summary: "Format source to stdout, check formatting, or write canonical files",
         choices: &[],
@@ -257,6 +263,8 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
 /// Return a short description for a CLI flag name (without trailing `=`).
 pub fn flag_summary(flag: &str) -> &'static str {
     match flag {
+        "--max-events" => "Maximum retained debugger events (default 100000)",
+        "--commands" => "Run debugger commands separated by semicolons or newlines",
         "--check" => "Check canonical source formatting without writing",
         "--write" => "Write canonical source formatting in place",
         "--name" => "Override project or binding name prefix",

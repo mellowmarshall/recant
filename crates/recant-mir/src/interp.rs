@@ -259,6 +259,7 @@ fn run_with(
     // the steps run, charged once (recant-meter, scripts/ship/tiers.md)
     let mut steps = (0u64, budget.1);
     let r = loop {
+        observer.stack(&stack);
         let depth = stack.len().saturating_sub(1);
         let Some(act) = stack.last_mut() else {
             break Err(at_start(Stop::Check));

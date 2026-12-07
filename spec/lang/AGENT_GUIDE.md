@@ -619,6 +619,40 @@ Emulator reports use null source locations and an empty backtrace. With
 in text. `--trace` requires the MIR engine; `--trace-limit` requires `--trace`.
 Without `--trace` or `--json`, the run output is unchanged.
 
+## Scriptable time-travel debugging
+
+Use `recant debug FILE.rc --commands "step 2; bt; back 2; print; status" --json`
+for NDJSON: an initial `event: start` record and one record per command.
+Each command record contains `command`, `ok`, `output` or `error`, and live
+`vars`, `memory`, numeric `parks`, active `backtrace`, cursor `step`, retained
+`total_steps`, full `executed_steps`, `phase`, and `truncated`. A runtime stop
+is inspectable (`stop` gives its code) and can be rewound. Session exit is 0;
+invalid CLI flags return 2. Command errors preserve state and set `ok: false`.
+
+The CLI accepts the same store, input, backward, fuel, budget, and optimization
+options as traced MIR execution. `--max-events N` defaults to 100000 and must
+be positive. Execution finishes before navigation starts; a truncated trace
+contains only the prefix and never claims that its last cursor completed the
+program. Source mapping is unavailable with `--opt`.
+
+`step/s`, `back/b`, `next/n`, and `rnext/rn` accept a positive count, default 1.
+`next` and `rnext` step over nested calls. `finish` leaves the active frame;
+`rfinish` rewinds past its entry. `continue/c` and `rcontinue/rc` move at least
+one step and stop on a breakpoint or watch. `goto STEP` and `restart` ignore
+breakpoints and restore recorded state, including memory and park flags.
+Rewind does not repeat input or output. Empty stdin lines repeat the last
+navigation command except finish/rfinish. Scripts split on semicolons/newlines.
+
+`break LINE|PROC`, `breaks`, and `delete ID` manage numbered breakpoints. Line
+breaks match executed events after their changes in either direction. Procedure
+breaks match forward entry; reverse traversal stops at either boundary of that
+frame. `watch VAR|STRUCT|m[ADDR]`, `watches`, and `unwatch TARGET` manage watches;
+struct prefixes match flattened fields and watches also detect park changes.
+`print/p [VAR]`, `mem [ADDR [LEN]]`, `bt/backtrace`, `list/l [RADIUS]`, `where`,
+and `status/info` inspect state and source. `help/?` lists commands; `quit/q`
+ends the session. Verbs ignore case. See the language README for cursor and
+call-site rules.
+
 Associated `const fn` functions belong to a struct defined in the same module.
 Use `const fn new(x: u32) -> Self { Self { x: x } }` inside its `impl`.
 Use first parameter `self` for a value receiver or `mut self` for a mutable

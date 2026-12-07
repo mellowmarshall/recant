@@ -73,6 +73,8 @@ mod passes;
 mod phi_order_ir;
 #[path = "../support/pid_fft_ir.rs"]
 mod pid_fft_ir;
+#[path = "../support/pid_new_ir.rs"]
+mod pid_new_ir;
 #[path = "../support/pid_step_ir.rs"]
 mod pid_step_ir;
 #[path = "../support/q16_div_ir.rs"]
@@ -141,6 +143,7 @@ mod mul_mod;
 mod mut_scalars;
 mod names;
 mod pid_fft;
+mod pid_new;
 mod pid_step;
 mod pure_fold;
 mod pure_fold_bitwise;

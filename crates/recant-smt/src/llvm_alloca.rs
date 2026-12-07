@@ -89,10 +89,8 @@ pub(crate) fn rewrite(
     target: Target,
 ) -> Result<Lines, String> {
     let keep = || -> Vec<(usize, String)> { body.to_vec() };
-    if body
-        .iter()
-        .all(|(_, l)| !l.contains(" alloca ") && !l.contains("@llvm.memcpy."))
-    {
+    let has_alloca = body.iter().any(|(_, l)| l.contains(" alloca "));
+    if !has_alloca && body.iter().all(|(_, l)| !l.contains("@llvm.memcpy.")) {
         return Ok((keep(), BTreeMap::new()));
     }
     // every name of the function by LLVM's rule for quotes (a second line
@@ -103,7 +101,9 @@ pub(crate) fn rewrite(
         Ok(d) => d,
         Err(why) => {
             // no word was touched: the narrower shapes first
-            shapes(def, body, target)?;
+            if has_alloca {
+                shapes(def, body, target)?;
+            }
             let touched = body
                 .iter()
                 .filter(|(_, l)| l.contains(" alloca ") || l.contains("@llvm.memcpy."));
@@ -140,7 +140,7 @@ pub(crate) fn rewrite(
     // the reading itself, #766: #722's arrays keep to `crate::llvm_alloca_word`'s
     // rules): each line (the `define` line one before the first) one of
     // them, whole; else the reading refuses the function at that line
-    if !st.words_touched {
+    if has_alloca && !st.words_touched {
         shapes(def, body, target)?;
     }
     if let Some(r) = refused {
@@ -416,6 +416,12 @@ impl State {
             && a == b
         {
             return Err(No(Some(a), "a copy within it".to_string()));
+        }
+        if dst == src && len > 0 {
+            self.left
+                .insert(n, "a copy between identical pointers".to_string());
+            self.out.push((n, raw.to_string()));
+            return Ok(());
         }
         if !len.is_multiple_of(4) {
             let why = format!("a copy of {len} bytes, not whole 32-bit words");

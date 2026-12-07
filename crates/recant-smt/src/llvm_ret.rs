@@ -188,7 +188,10 @@ impl Writes {
                     .sized(k)
                     .and_then(|k| k.parse().ok())
                     .ok_or(format!("offset `{k}`"))?;
-                let at = self.at(base, slot)? + k;
+                let at = self
+                    .at(base, slot)?
+                    .checked_add(k)
+                    .ok_or_else(|| format!("offset `{k}`"))?;
                 self.geps.insert(n.to_string(), at);
                 Ok(true)
             }

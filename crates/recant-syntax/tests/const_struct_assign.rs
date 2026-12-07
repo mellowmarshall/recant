@@ -257,3 +257,28 @@ fn longest_tokens_and_legacy_editions() {
         );
     }
 }
+
+#[test]
+fn forward_and_cyclic_const_struct_updates_without_const_fn() {
+    let source = r#"
+edition "2027"
+struct Point { x: u32, y: u32 }
+const Q: Point = Point { x: 9, ..P }
+const P: Point = Point { x: 1, y: 2 }
+const R: Point = Point { x, y: 4 }
+const x: u32 = 7
+const assert Q.x == 9 && Q.y == 2
+const assert R.x == 7 && R.y == 4
+fn main() {}
+"#;
+    assert!(parse_checked(source).is_ok(), "{source}");
+
+    let cyclic = r#"
+edition "2027"
+struct Point { x: u32, y: u32 }
+const Q: Point = Point { x: 9, ..P }
+const P: Point = Point { y: 2, ..Q }
+fn main() {}
+"#;
+    assert!(parse_checked(cyclic).is_err(), "{cyclic}");
+}

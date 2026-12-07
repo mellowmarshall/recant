@@ -16,6 +16,8 @@
 #[allow(dead_code)]
 #[path = "../certs/support.rs"]
 mod support;
+#[allow(unused_imports)]
+pub(crate) use support::{ir, pid_fft_ir};
 
 use recant_mir::ir::Dir;
 use recant_mir::wf;

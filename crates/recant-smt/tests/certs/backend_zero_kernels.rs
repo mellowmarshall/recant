@@ -40,40 +40,46 @@ pub(crate) const PATHS: [&str; 5] = [
 pub(crate) fn rv32_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
-        let manifest = env!("CARGO_MANIFEST_DIR");
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("zero-kernels-rv32-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temporary directory");
-        let mut root = String::from("#![no_std]\nextern crate alloc;\n");
-        for m in ["sha256", "pid", "q16", "chacha20", "aes128"] {
-            let src = Path::new(manifest)
-                .join(format!("../recant-workloads/src/{m}.rs"))
-                .canonicalize()
-                .expect("a workload module");
-            root += &format!("#[path = {src:?}]\npub mod {m};\n");
-        }
-        let lib = dir.join("lib.rs");
-        std::fs::write(&lib, root).expect("write lib.rs");
-        let out = dir.join("kernels.ll");
-        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-        let status = Command::new(rustc)
-            .current_dir(Path::new(manifest).join("../.."))
-            .args(["--crate-type=lib", "--crate-name", "recant_workloads"])
-            .args([
-                "--emit=llvm-ir",
-                "--target",
-                recant_lift::llvm::RUSTC_TARGET,
-            ])
-            .args(recant_lift::llvm::RUSTC_FLAGS)
-            .args(["-C", "debuginfo=0", "-o"])
-            .arg(&out)
-            .arg(&lib)
-            .status()
-            .expect("rustc runs");
-        assert!(status.success(), "rustc --emit=llvm-ir failed");
-        let text = std::fs::read_to_string(&out).expect("read IR");
-        let _ = std::fs::remove_dir_all(&dir);
-        text
+        crate::ir::cached_build(
+            "zero-kernels-rv32-d0",
+            &[recant_lift::llvm::RUSTC_TARGET.as_bytes()],
+            || {
+                let manifest = env!("CARGO_MANIFEST_DIR");
+                let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+                    .join(format!("zero-kernels-rv32-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).expect("temporary directory");
+                let mut root = String::from("#![no_std]\nextern crate alloc;\n");
+                for m in ["sha256", "pid", "q16", "chacha20", "aes128"] {
+                    let src = Path::new(manifest)
+                        .join(format!("../recant-workloads/src/{m}.rs"))
+                        .canonicalize()
+                        .expect("a workload module");
+                    root += &format!("#[path = {src:?}]\npub mod {m};\n");
+                }
+                let lib = dir.join("lib.rs");
+                std::fs::write(&lib, root).expect("write lib.rs");
+                let out = dir.join("kernels.ll");
+                let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+                let status = Command::new(rustc)
+                    .current_dir(Path::new(manifest).join("../.."))
+                    .args(["--crate-type=lib", "--crate-name", "recant_workloads"])
+                    .args([
+                        "--emit=llvm-ir",
+                        "--target",
+                        recant_lift::llvm::RUSTC_TARGET,
+                    ])
+                    .args(recant_lift::llvm::RUSTC_FLAGS)
+                    .args(["-C", "debuginfo=0", "-o"])
+                    .arg(&out)
+                    .arg(&lib)
+                    .status()
+                    .expect("rustc runs");
+                assert!(status.success(), "rustc --emit=llvm-ir failed");
+                let text = std::fs::read_to_string(&out).expect("read IR");
+                let _ = std::fs::remove_dir_all(&dir);
+                text
+            },
+        )
     })
 }
 

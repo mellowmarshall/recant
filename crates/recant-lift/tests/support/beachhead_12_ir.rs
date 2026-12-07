@@ -33,55 +33,62 @@ pub struct NearMiss {
 /// `crates/recant-workloads/src/` as a single `#![no_std]` crate `workloads`
 /// for `recant_lift::llvm::RUSTC_TARGET` with `recant_lift::llvm::RUSTC_FLAGS`.
 pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> String {
-    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = Path::new(tmp_dir).join(format!(
-        "workloads-beachhead12-{}-{debuginfo}-{n}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).expect("temporary directory");
+    let tag = format!("workloads-beachhead12-d{debuginfo}");
+    crate::ir::cached_build(
+        &tag,
+        &[recant_lift::llvm::RUSTC_TARGET.as_bytes(), &[debuginfo]],
+        || {
+            static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = Path::new(tmp_dir).join(format!(
+                "workloads-beachhead12-{}-{debuginfo}-{n}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).expect("temporary directory");
 
-    let src_path = |m: &str| {
-        Path::new(manifest_dir)
-            .join(format!("../recant-workloads/src/{m}.rs"))
-            .canonicalize()
-            .unwrap_or_else(|e| panic!("{m}.rs: {e}"))
-    };
-    let root = format!(
-        "#![no_std]\nextern crate alloc;\n\
-         #[path = {:?}]\npub mod chacha20;\n\
-         #[path = {:?}]\npub mod poly1305;\n\
-         #[path = {:?}]\npub mod wavelet;\n\
-         #[path = {:?}]\npub mod sha256;\n",
-        src_path("chacha20"),
-        src_path("poly1305"),
-        src_path("wavelet"),
-        src_path("sha256"),
-    );
-    let src = dir.join("lib.rs");
-    std::fs::write(&src, root).expect("write lib.rs");
+            let src_path = |m: &str| {
+                Path::new(manifest_dir)
+                    .join(format!("../recant-workloads/src/{m}.rs"))
+                    .canonicalize()
+                    .unwrap_or_else(|e| panic!("{m}.rs: {e}"))
+            };
+            let root = format!(
+                "#![no_std]\nextern crate alloc;\n\
+                 #[path = {:?}]\npub mod chacha20;\n\
+                 #[path = {:?}]\npub mod poly1305;\n\
+                 #[path = {:?}]\npub mod wavelet;\n\
+                 #[path = {:?}]\npub mod sha256;\n",
+                src_path("chacha20"),
+                src_path("poly1305"),
+                src_path("wavelet"),
+                src_path("sha256"),
+            );
+            let src = dir.join("lib.rs");
+            std::fs::write(&src, root).expect("write lib.rs");
 
-    let out = dir.join("workloads.ll");
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let ws = Path::new(manifest_dir).join("../..");
-    let status = Command::new(rustc)
-        .current_dir(ws)
-        .arg("--crate-type=lib")
-        .args(["--crate-name", "workloads", "--emit=llvm-ir"])
-        .args(["--target", recant_lift::llvm::RUSTC_TARGET])
-        .args(recant_lift::llvm::RUSTC_FLAGS)
-        .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
-        .arg(&out)
-        .arg(&src)
-        .status()
-        .expect("rustc runs");
-    assert!(
-        status.success(),
-        "rustc --emit=llvm-ir failed for beachhead12 (debuginfo={debuginfo})"
-    );
-    let text = std::fs::read_to_string(&out).expect("read IR");
-    let _ = std::fs::remove_dir_all(&dir);
-    text
+            let out = dir.join("workloads.ll");
+            let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+            let ws = Path::new(manifest_dir).join("../..");
+            let status = Command::new(rustc)
+                .current_dir(ws)
+                .arg("--crate-type=lib")
+                .args(["--crate-name", "workloads", "--emit=llvm-ir"])
+                .args(["--target", recant_lift::llvm::RUSTC_TARGET])
+                .args(recant_lift::llvm::RUSTC_FLAGS)
+                .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
+                .arg(&out)
+                .arg(&src)
+                .status()
+                .expect("rustc runs");
+            assert!(
+                status.success(),
+                "rustc --emit=llvm-ir failed for beachhead12 (debuginfo={debuginfo})"
+            );
+            let text = std::fs::read_to_string(&out).expect("read IR");
+            let _ = std::fs::remove_dir_all(&dir);
+            text
+        },
+    )
 }
 
 /// Find the mangled symbol of `workloads::<module>::<func>` in `ir`.

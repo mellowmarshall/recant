@@ -147,6 +147,90 @@ pub(super) fn compile_with_c_flags(lang: &str, bindings: &str, body: &str, c_fla
     native(&mut Command::new(binary.path()));
 }
 
+#[derive(Default)]
+pub(super) struct NativeBatch {
+    count: usize,
+    c_headers: Vec<Temp>,
+    c_body: String,
+    rust_mods: String,
+    rust_calls: String,
+}
+
+impl NativeBatch {
+    pub(super) fn next_id(&mut self) -> usize {
+        let id = self.count;
+        self.count += 1;
+        id
+    }
+
+    pub(super) fn push(
+        &mut self,
+        prefix: &str,
+        c_header: &str,
+        c_body: &str,
+        rs: &str,
+        rs_body: &str,
+    ) {
+        self.c_headers
+            .push(Temp::with(&format!("{prefix}.h"), c_header));
+        self.c_body += c_body;
+        self.rust_mods += &format!("pub mod {prefix} {{\n{rs}\npub fn run() {{\n{rs_body}}}\n}}\n");
+        self.rust_calls += &format!("{prefix}::run();\n");
+    }
+
+    pub(super) fn finish(self) {
+        if self.count == 0 {
+            return;
+        }
+        let mut c_src = String::from("#include <assert.h>\n#include <string.h>\n");
+        for h in &self.c_headers {
+            c_src += &format!("#include \"{}\"\n", h.path().display());
+        }
+        c_src += &format!("int main(void) {{\n{}return 0;\n}}\n", self.c_body);
+        let c_file = Temp::with("bindgen_batch.c", &c_src);
+        let c_bin = Temp::new("bindgen-c-batch");
+        native(
+            Command::new("cc")
+                .args([
+                    "-std=c99",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-fsanitize=undefined",
+                    "-fno-sanitize-recover=all",
+                ])
+                .arg(c_file.path())
+                .arg("-o")
+                .arg(c_bin.path()),
+        );
+        native(&mut Command::new(c_bin.path()));
+
+        let rs_file = Temp::with(
+            "bindgen_batch.rs",
+            &format!(
+                "#![forbid(unsafe_code)]\n{}\nfn main() {{\n{}}}\n",
+                self.rust_mods, self.rust_calls
+            ),
+        );
+        let rs_bin = Temp::new("bindgen-rs-batch");
+        native(
+            Command::new("rustc")
+                .args([
+                    "--edition",
+                    "2021",
+                    "-D",
+                    "warnings",
+                    "--crate-name",
+                    "bindgen_batch_host",
+                ])
+                .arg(rs_file.path())
+                .arg("-o")
+                .arg(rs_bin.path()),
+        );
+        native(&mut Command::new(rs_bin.path()));
+    }
+}
+
 #[test]
 fn bindgen_checks_arithmetic_and_reverses_both_native_languages() {
     let file = Temp::with(

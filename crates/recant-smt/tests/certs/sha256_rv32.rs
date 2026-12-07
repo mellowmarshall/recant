@@ -51,37 +51,45 @@ const TWO: &[u8] = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
 pub(crate) fn rv32_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
-        let manifest = env!("CARGO_MANIFEST_DIR");
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("sha256-rv32-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temporary directory");
-        let src = Path::new(manifest)
-            .join("../recant-workloads/src/sha256.rs")
-            .canonicalize()
-            .expect("sha256.rs");
-        let lib = dir.join("lib.rs");
-        let root = format!("#![no_std]\nextern crate alloc;\n#[path = {src:?}]\npub mod sha256;\n");
-        std::fs::write(&lib, root).expect("write lib.rs");
-        let out = dir.join("sha256.ll");
-        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-        let status = Command::new(rustc)
-            .current_dir(Path::new(manifest).join("../.."))
-            .args(["--crate-type=lib", "--crate-name", "recant_workloads"])
-            .args([
-                "--emit=llvm-ir",
-                "--target",
-                recant_lift::llvm::RUSTC_TARGET,
-            ])
-            .args(recant_lift::llvm::RUSTC_FLAGS)
-            .args(["-C", "debuginfo=0", "-o"])
-            .arg(&out)
-            .arg(&lib)
-            .status()
-            .expect("rustc runs");
-        assert!(status.success(), "rustc --emit=llvm-ir failed for sha256");
-        let text = std::fs::read_to_string(&out).expect("read IR");
-        let _ = std::fs::remove_dir_all(&dir);
-        text
+        crate::ir::cached_build(
+            "sha256-rv32-d0",
+            &[recant_lift::llvm::RUSTC_TARGET.as_bytes()],
+            || {
+                let manifest = env!("CARGO_MANIFEST_DIR");
+                let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+                    .join(format!("sha256-rv32-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).expect("temporary directory");
+                let src = Path::new(manifest)
+                    .join("../recant-workloads/src/sha256.rs")
+                    .canonicalize()
+                    .expect("sha256.rs");
+                let lib = dir.join("lib.rs");
+                let root = format!(
+                    "#![no_std]\nextern crate alloc;\n#[path = {src:?}]\npub mod sha256;\n"
+                );
+                std::fs::write(&lib, root).expect("write lib.rs");
+                let out = dir.join("sha256.ll");
+                let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+                let status = Command::new(rustc)
+                    .current_dir(Path::new(manifest).join("../.."))
+                    .args(["--crate-type=lib", "--crate-name", "recant_workloads"])
+                    .args([
+                        "--emit=llvm-ir",
+                        "--target",
+                        recant_lift::llvm::RUSTC_TARGET,
+                    ])
+                    .args(recant_lift::llvm::RUSTC_FLAGS)
+                    .args(["-C", "debuginfo=0", "-o"])
+                    .arg(&out)
+                    .arg(&lib)
+                    .status()
+                    .expect("rustc runs");
+                assert!(status.success(), "rustc --emit=llvm-ir failed for sha256");
+                let text = std::fs::read_to_string(&out).expect("read IR");
+                let _ = std::fs::remove_dir_all(&dir);
+                text
+            },
+        )
     })
 }
 

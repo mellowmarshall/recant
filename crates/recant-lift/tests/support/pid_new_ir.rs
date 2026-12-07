@@ -17,31 +17,10 @@ use std::process::Command;
 pub fn whole_dbg2(manifest_dir: &str, tmp_dir: &str) -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
-        let dir = Path::new(tmp_dir).join(format!("pid-new-dbg2-{}", std::process::id()));
-        let out = dir.join("recant_workloads_dbg2.ll");
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-        let flags = recant_lift::llvm::RUSTC_FLAGS;
-        let status = Command::new(cargo)
-            .current_dir(Path::new(manifest_dir).join("../.."))
-            .env("RUSTC_WRAPPER", "")
-            .env("RUSTC_WORKSPACE_WRAPPER", "")
-            .args(["rustc", "--locked", "--quiet", "-p", "recant-workloads"])
-            .args(["--lib", "--no-default-features", "--target"])
-            .arg(recant_lift::llvm::RUSTC_TARGET)
-            .arg("--target-dir")
-            .arg(dir.join("target"))
-            .arg("--")
-            .arg(format!("--emit=llvm-ir={}", out.display()))
-            .args(flags.iter().filter(|f| !["--edition", "2024"].contains(f)))
-            .args(["-C", "debuginfo=2"])
-            .status()
-            .expect("cargo runs");
-        assert!(status.success(), "cargo rustc --emit=llvm-ir (dbg2) failed");
-        let text = std::fs::read_to_string(&out).expect("read IR");
-        let _ = std::fs::remove_dir_all(&dir);
-        let syms = [pid_new(&text), pid_step(&text)];
+        let text = key_gen_ir::ir_dbg2(manifest_dir, tmp_dir);
+        let syms = [pid_new(text), pid_step(text)];
         let refs: Vec<&str> = syms.iter().map(String::as_str).collect();
-        key_gen_ir::slice(&text, &refs)
+        key_gen_ir::slice(text, &refs)
     })
 }
 
@@ -54,42 +33,49 @@ pub fn standalone(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> &'static 
         _ => &IR2,
     };
     slot.get_or_init(|| {
-        let dir = Path::new(tmp_dir).join(format!(
-            "pid-new-standalone-{}-{debuginfo}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).expect("temporary directory");
-        let pid = Path::new(manifest_dir)
-            .join("../recant-workloads/src/pid.rs")
-            .canonicalize()
-            .expect("pid.rs");
-        let src = dir.join("lib.rs");
-        std::fs::write(
-            &src,
-            format!("#![no_std]\n#[path = {pid:?}]\npub mod pid;\n"),
+        let tag = format!("workloads-pid-standalone-d{debuginfo}");
+        crate::ir::cached_build(
+            &tag,
+            &[recant_lift::llvm::RUSTC_TARGET.as_bytes(), &[debuginfo]],
+            || {
+                let dir = Path::new(tmp_dir).join(format!(
+                    "pid-new-standalone-{}-{debuginfo}",
+                    std::process::id()
+                ));
+                std::fs::create_dir_all(&dir).expect("temporary directory");
+                let pid = Path::new(manifest_dir)
+                    .join("../recant-workloads/src/pid.rs")
+                    .canonicalize()
+                    .expect("pid.rs");
+                let src = dir.join("lib.rs");
+                std::fs::write(
+                    &src,
+                    format!("#![no_std]\n#[path = {pid:?}]\npub mod pid;\n"),
+                )
+                .expect("write lib.rs");
+                let out = dir.join("pid.ll");
+                let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+                let ws = Path::new(manifest_dir).join("../..");
+                let status = Command::new(rustc)
+                    .current_dir(ws)
+                    .arg("--crate-type=lib")
+                    .args(["--crate-name", "workloads", "--emit=llvm-ir"])
+                    .args(["--target", recant_lift::llvm::RUSTC_TARGET])
+                    .args(recant_lift::llvm::RUSTC_FLAGS)
+                    .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
+                    .arg(&out)
+                    .arg(&src)
+                    .status()
+                    .expect("rustc runs");
+                assert!(
+                    status.success(),
+                    "rustc --emit=llvm-ir failed for pid (debuginfo={debuginfo})"
+                );
+                let text = std::fs::read_to_string(&out).expect("read IR");
+                let _ = std::fs::remove_dir_all(&dir);
+                text
+            },
         )
-        .expect("write lib.rs");
-        let out = dir.join("pid.ll");
-        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-        let ws = Path::new(manifest_dir).join("../..");
-        let status = Command::new(rustc)
-            .current_dir(ws)
-            .arg("--crate-type=lib")
-            .args(["--crate-name", "workloads", "--emit=llvm-ir"])
-            .args(["--target", recant_lift::llvm::RUSTC_TARGET])
-            .args(recant_lift::llvm::RUSTC_FLAGS)
-            .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
-            .arg(&out)
-            .arg(&src)
-            .status()
-            .expect("rustc runs");
-        assert!(
-            status.success(),
-            "rustc --emit=llvm-ir failed for pid (debuginfo={debuginfo})"
-        );
-        let text = std::fs::read_to_string(&out).expect("read IR");
-        let _ = std::fs::remove_dir_all(&dir);
-        text
     })
 }
 

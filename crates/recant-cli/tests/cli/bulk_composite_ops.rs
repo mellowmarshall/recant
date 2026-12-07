@@ -56,64 +56,77 @@ fn run_arrays(source: &str, before: &[u32], after: &[u32]) {
     assert_eq!(result.code, Exit::Ok, "{source}\n{result:?}");
 }
 
-#[test]
-fn bulk_composite_ops_ed2027_arrays_on_both_engines() {
+fn check_bulk_array_dim(rank: usize) {
     for ty in ["u32", "i32", "u8", "i8", "u16", "i16", "u64", "i64", "bool"] {
-        for (shape, len) in [
-            (format!("[{ty}; 2]"), 2),
-            (format!("[[{ty}; 2]; 2]"), 4),
-            (format!("[[[{ty}; 2]; 2]; 2]"), 8),
-        ] {
-            let wide = matches!(ty, "u64" | "i64");
-            let a: Vec<u64> = (0..len)
-                .map(|i| {
-                    if ty == "bool" {
-                        (i % 2) as u64
-                    } else if wide {
-                        u64::MAX - i as u64
+        let (shape, len) = match rank {
+            1 => (format!("[{ty}; 2]"), 2),
+            2 => (format!("[[{ty}; 2]; 2]"), 4),
+            _ => (format!("[[[{ty}; 2]; 2]; 2]"), 8),
+        };
+        let wide = matches!(ty, "u64" | "i64");
+        let a: Vec<u64> = (0..len)
+            .map(|i| {
+                if ty == "bool" {
+                    (i % 2) as u64
+                } else if wide {
+                    u64::MAX - i as u64
+                } else {
+                    12 + i as u64
+                }
+            })
+            .collect();
+        let b: Vec<u64> = (0..len)
+            .map(|i| if ty == "bool" { 1 } else { 3 + i as u64 })
+            .collect();
+        let words = |values: &[u64]| -> Vec<u32> {
+            values
+                .iter()
+                .flat_map(|v| {
+                    if wide {
+                        vec![*v as u32, (*v >> 32) as u32]
                     } else {
-                        12 + i as u64
+                        vec![*v as u32]
                     }
                 })
-                .collect();
-            let b: Vec<u64> = (0..len)
-                .map(|i| if ty == "bool" { 1 } else { 3 + i as u64 })
-                .collect();
-            let words = |values: &[u64]| -> Vec<u32> {
-                values
-                    .iter()
-                    .flat_map(|v| {
-                        if wide {
-                            vec![*v as u32, (*v >> 32) as u32]
-                        } else {
-                            vec![*v as u32]
-                        }
-                    })
-                    .collect()
-            };
-            for op in ["<=>", "+=", "-=", "^="] {
-                if ty == "bool" && matches!(op, "+=" | "-=") {
-                    continue;
-                }
-                let result: Vec<_> = a
-                    .iter()
-                    .zip(&b)
-                    .map(|(a, b)| match op {
-                        "+=" => a.wrapping_add(*b),
-                        "-=" => a.wrapping_sub(*b),
-                        "^=" => a ^ b,
-                        _ => *b,
-                    })
-                    .collect();
-                let before = [words(&a), words(&b)].concat();
-                let after = [words(&result), words(if op == "<=>" { &a } else { &b })].concat();
-                let source = format!(
-                    "edition \"2027\"\na: {shape}\nb: {shape}\n#[budget(erased_bits <= 0)]\nfn main() {{ a {op} b }}"
-                );
-                run_arrays(&source, &before, &after);
+                .collect()
+        };
+        for op in ["<=>", "+=", "-=", "^="] {
+            if ty == "bool" && matches!(op, "+=" | "-=") {
+                continue;
             }
+            let result: Vec<_> = a
+                .iter()
+                .zip(&b)
+                .map(|(a, b)| match op {
+                    "+=" => a.wrapping_add(*b),
+                    "-=" => a.wrapping_sub(*b),
+                    "^=" => a ^ b,
+                    _ => *b,
+                })
+                .collect();
+            let before = [words(&a), words(&b)].concat();
+            let after = [words(&result), words(if op == "<=>" { &a } else { &b })].concat();
+            let source = format!(
+                "edition \"2027\"\na: {shape}\nb: {shape}\n#[budget(erased_bits <= 0)]\nfn main() {{ a {op} b }}"
+            );
+            run_arrays(&source, &before, &after);
         }
     }
+}
+
+#[test]
+fn bulk_composite_ops_ed2027_arrays_1d_on_both_engines() {
+    check_bulk_array_dim(1);
+}
+
+#[test]
+fn bulk_composite_ops_ed2027_arrays_2d_on_both_engines() {
+    check_bulk_array_dim(2);
+}
+
+#[test]
+fn bulk_composite_ops_ed2027_arrays_3d_on_both_engines() {
+    check_bulk_array_dim(3);
 }
 
 #[test]

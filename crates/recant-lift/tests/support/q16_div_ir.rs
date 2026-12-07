@@ -15,41 +15,48 @@ use std::process::Command;
 /// `q16.rs` alone, compiled as module `q16` of crate `recant_workloads`
 /// for RV32IM with the product flags and `-C debuginfo={dbg}`.
 fn standalone(manifest_dir: &str, tmp_dir: &str, dbg: u8) -> String {
-    let dir = Path::new(tmp_dir).join(format!("q16-div-dbg{dbg}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temporary directory");
-    let q16 = Path::new(manifest_dir)
-        .join("../recant-workloads/src/q16.rs")
-        .canonicalize()
-        .expect("q16.rs");
-    let lib = dir.join("lib.rs");
-    std::fs::write(
-        &lib,
-        format!("#![no_std]\n#[path = {q16:?}]\npub mod q16;\n"),
+    let tag = format!("workloads-q16-standalone-d{dbg}");
+    crate::ir::cached_build(
+        &tag,
+        &[recant_lift::llvm::RUSTC_TARGET.as_bytes(), &[dbg]],
+        || {
+            let dir = Path::new(tmp_dir).join(format!("q16-div-dbg{dbg}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("temporary directory");
+            let q16 = Path::new(manifest_dir)
+                .join("../recant-workloads/src/q16.rs")
+                .canonicalize()
+                .expect("q16.rs");
+            let lib = dir.join("lib.rs");
+            std::fs::write(
+                &lib,
+                format!("#![no_std]\n#[path = {q16:?}]\npub mod q16;\n"),
+            )
+            .expect("lib.rs");
+            let out = dir.join("q16.ll");
+            let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+            let status = Command::new(rustc)
+                .current_dir(Path::new(manifest_dir).join("../.."))
+                .args(["--crate-type=lib", "--crate-name", "recant_workloads"])
+                .args([
+                    "--emit=llvm-ir",
+                    "--target",
+                    recant_lift::llvm::RUSTC_TARGET,
+                ])
+                .args(recant_lift::llvm::RUSTC_FLAGS)
+                .args(["-C", &format!("debuginfo={dbg}"), "-o"])
+                .arg(&out)
+                .arg(&lib)
+                .status()
+                .expect("rustc runs");
+            assert!(
+                status.success(),
+                "rustc --emit=llvm-ir (q16.rs, debuginfo={dbg}) failed"
+            );
+            let text = std::fs::read_to_string(&out).expect("read IR");
+            let _ = std::fs::remove_dir_all(&dir);
+            text
+        },
     )
-    .expect("lib.rs");
-    let out = dir.join("q16.ll");
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let status = Command::new(rustc)
-        .current_dir(Path::new(manifest_dir).join("../.."))
-        .args(["--crate-type=lib", "--crate-name", "recant_workloads"])
-        .args([
-            "--emit=llvm-ir",
-            "--target",
-            recant_lift::llvm::RUSTC_TARGET,
-        ])
-        .args(recant_lift::llvm::RUSTC_FLAGS)
-        .args(["-C", &format!("debuginfo={dbg}"), "-o"])
-        .arg(&out)
-        .arg(&lib)
-        .status()
-        .expect("rustc runs");
-    assert!(
-        status.success(),
-        "rustc --emit=llvm-ir (q16.rs, debuginfo={dbg}) failed"
-    );
-    let text = std::fs::read_to_string(&out).expect("read IR");
-    let _ = std::fs::remove_dir_all(&dir);
-    text
 }
 
 /// `q16.rs` alone at `debuginfo=0`, once per test binary.

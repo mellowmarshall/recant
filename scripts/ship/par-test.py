@@ -34,14 +34,23 @@ from par_shard import parse_shard, shard_commands, shard_tests
 PRIORITY: dict[str, int] = {
     "recant-smt::certs": 0,
     "recant-lift::lift": 1,
-    "recant-layout::recant_layout": 2,
-    "recant-cli::cli": 3,
+    "recant-cli::cli": 2,
+    "recant-layout::recant_layout": 3,
     "recant-engine::engine": 4,
-    "recant-smt::backend_audit": 5,
-    "recant-core-model::model": 6,
+    "recant-core-model::model": 5,
+    "recant-smt::backend_audit": 6,
     "recant-backend::backend": 7,
     "recant-workloads::workloads": 8,
 }
+
+# Sharded binaries whose tests split round-robin across worker chunks so no
+# worker sits idle while a single slow binary drains the shard tail (#1355).
+SPLIT_BINARIES: frozenset[str] = frozenset({"recant-cli::cli"})
+MAX_SPLIT_CHUNKS = 4
+
+
+def chunk_count(label: str, workers: int) -> int:
+    return min(workers * 2, MAX_SPLIT_CHUNKS) if workers > 1 and label in SPLIT_BINARIES else 1
 
 # Binary targets that contain unit #[test]s (no [lib] target).
 # Verified against `cargo metadata` + `mod` reachability in tiers.rs.
@@ -415,22 +424,30 @@ def main(argv: list[str]) -> int:
                         )
                     else:
                         futures.append(pool.submit(run_cli_invariants, runner, test_threads_arg))
-            futures.extend(
-                pool.submit(
-                    run_binary,
-                    runner,
-                    str(entry["label"]),
-                    str(entry["exe"]),
-                    Path(str(entry["cwd"])),
-                    command,
-                )
-                for entry in ordered
-                for command in (
-                    [run_args] if selections is None else shard_commands(
-                        selections[str(entry["label"])], libtest_args, test_threads_arg or 1,
+            for entry in ordered:
+                label = str(entry["label"])
+                commands = (
+                    [run_args]
+                    if selections is None
+                    else shard_commands(
+                        selections[label],
+                        libtest_args,
+                        test_threads_arg or 1,
+                        chunk_count(label, workers),
                     )
                 )
-            )
+                for idx, command in enumerate(commands):
+                    chunk_label = f"{label}[{idx + 1}/{len(commands)}]" if len(commands) > 1 else label
+                    futures.append(
+                        pool.submit(
+                            run_binary,
+                            runner,
+                            chunk_label,
+                            str(entry["exe"]),
+                            Path(str(entry["cwd"])),
+                            command,
+                        )
+                    )
             for fut in concurrent.futures.as_completed(futures):
                 label, rc, elapsed, out, err, was_aborted = fut.result()
                 if was_aborted:

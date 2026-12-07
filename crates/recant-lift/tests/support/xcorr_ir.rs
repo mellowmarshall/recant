@@ -5,9 +5,6 @@
 //! produces single-line near-misses on the real rustc IR.
 #![allow(dead_code)]
 
-use std::path::Path;
-use std::process::Command;
-
 /// Path of `xcorr::fft_len` inside the standalone `workloads` crate.
 pub const XCORR_FFT_LEN_PATH: &str = "workloads::xcorr::fft_len";
 
@@ -25,92 +22,10 @@ pub struct NearMiss {
     pub checker: &'static str,
 }
 
-/// Generate `fft_table.rs` once per process by compiling and running the
-/// production `crates/recant-workloads/build.rs` script (single source of
-/// truth for `MAX_LOG2`, scale, and `QUARTER_COS_Q15`).
-fn production_fft_table(manifest: &str, tmp: &str) -> &'static str {
-    static TABLE: recant_meter::Once<String> = recant_meter::Once::new();
-    TABLE.get_or_init(|| {
-        let dir = Path::new(tmp).join(format!("workloads-xcorr-build-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temporary directory");
-        let build_rs = Path::new(manifest)
-            .join("../recant-workloads/build.rs")
-            .canonicalize()
-            .expect("crates/recant-workloads/build.rs");
-        let bin = dir.join(format!("fft_table_gen{}", std::env::consts::EXE_SUFFIX));
-        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-        let compile = Command::new(&rustc)
-            .args(["--edition", "2024", "-o"])
-            .arg(&bin)
-            .arg(&build_rs)
-            .output()
-            .expect("rustc compiles recant-workloads/build.rs");
-        assert!(
-            compile.status.success(),
-            "rustc failed on {}: {}",
-            build_rs.display(),
-            String::from_utf8_lossy(&compile.stderr)
-        );
-        let run = Command::new(&bin)
-            .env("OUT_DIR", &dir)
-            .output()
-            .expect("recant-workloads/build.rs runs");
-        assert!(
-            run.status.success(),
-            "recant-workloads/build.rs failed: {}",
-            String::from_utf8_lossy(&run.stderr)
-        );
-        let text = std::fs::read_to_string(dir.join("fft_table.rs")).expect("read fft_table.rs");
-        std::fs::remove_dir_all(&dir).ok();
-        text
-    })
-}
-
 /// Generate `fft_table.rs` via `crates/recant-workloads/build.rs` and compile
 /// `xcorr.rs` + `fft.rs` as crate `workloads` for RV32IM.
 pub fn compile_workloads(manifest: &str, tmp: &str, debuginfo: u8) -> String {
-    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = Path::new(tmp).join(format!(
-        "workloads-xcorr-{}-{debuginfo}-{n}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).expect("temporary directory");
-
-    let table = production_fft_table(manifest, tmp);
-    std::fs::write(dir.join("fft_table.rs"), table).expect("write fft_table.rs");
-
-    let base = Path::new(manifest).join("../recant-workloads/src");
-    let xcorr = base.join("xcorr.rs").canonicalize().expect("xcorr.rs");
-    let fft = base.join("fft.rs").canonicalize().expect("fft.rs");
-    let src = dir.join("lib.rs");
-    let root = format!(
-        "#![no_std]\nextern crate alloc;\n#[path = {fft:?}]\npub mod fft;\n#[path = {xcorr:?}]\npub mod xcorr;\n"
-    );
-    std::fs::write(&src, root).expect("write lib.rs");
-
-    let out = dir.join("workloads.ll");
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let ws = Path::new(manifest).join("../..");
-    let status = Command::new(rustc)
-        .current_dir(ws)
-        .env("OUT_DIR", &dir)
-        .arg("--crate-type=lib")
-        .args(["--crate-name", "workloads", "--emit=llvm-ir"])
-        .args(["--target", recant_lift::llvm::RUSTC_TARGET])
-        .args(recant_lift::llvm::RUSTC_FLAGS)
-        .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
-        .arg(&out)
-        .arg(&src)
-        .status()
-        .expect("rustc runs");
-    assert!(
-        status.success(),
-        "rustc --emit=llvm-ir failed for xcorr+fft (debuginfo={debuginfo})"
-    );
-    let text = std::fs::read_to_string(&out).expect("read IR");
-    std::fs::remove_dir_all(&dir).ok();
-    text
+    crate::pid_fft_ir::compile_modules(manifest, tmp, debuginfo, &["fft", "xcorr"])
 }
 
 /// Extract `(start_byte, end_byte)` of the function whose `define` line

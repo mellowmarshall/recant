@@ -9,39 +9,16 @@
 //! `recant-smt/tests/certs/qmatrix_fit.rs`.
 
 use crate::key_gen_ir;
-use std::path::Path;
-use std::process::Command;
 
 /// The whole `recant-workloads` library compiled with `-C debuginfo=2`,
 /// sliced to `Fmt::fit` and `RangeBearingQ16::innovation`.
 pub fn whole_dbg2(manifest_dir: &str, tmp_dir: &str) -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
-        let dir = Path::new(tmp_dir).join(format!("qmatrix-fit-dbg2-{}", std::process::id()));
-        let out = dir.join("recant_workloads_dbg2.ll");
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-        let flags = recant_lift::llvm::RUSTC_FLAGS;
-        let status = Command::new(cargo)
-            .current_dir(Path::new(manifest_dir).join("../.."))
-            .env("RUSTC_WRAPPER", "")
-            .env("RUSTC_WORKSPACE_WRAPPER", "")
-            .args(["rustc", "--locked", "--quiet", "-p", "recant-workloads"])
-            .args(["--lib", "--no-default-features", "--target"])
-            .arg(recant_lift::llvm::RUSTC_TARGET)
-            .arg("--target-dir")
-            .arg(dir.join("target"))
-            .arg("--")
-            .arg(format!("--emit=llvm-ir={}", out.display()))
-            .args(flags.iter().filter(|f| !["--edition", "2024"].contains(f)))
-            .args(["-C", "debuginfo=2"])
-            .status()
-            .expect("cargo runs");
-        assert!(status.success(), "cargo rustc --emit=llvm-ir (dbg2) failed");
-        let text = std::fs::read_to_string(&out).expect("read IR");
-        let _ = std::fs::remove_dir_all(&dir);
-        let syms = [fit(&text), innovation(&text)];
+        let text = key_gen_ir::ir_dbg2(manifest_dir, tmp_dir);
+        let syms = [fit(text), innovation(text)];
         let refs: Vec<&str> = syms.iter().map(String::as_str).collect();
-        key_gen_ir::slice(&text, &refs)
+        key_gen_ir::slice(text, &refs)
     })
 }
 

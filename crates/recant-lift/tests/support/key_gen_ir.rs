@@ -8,16 +8,25 @@
 use std::path::Path;
 use std::process::Command;
 
-/// The IR of the whole `recant-workloads` library as the baseline builds
-/// it (`cargo rustc --lib --no-default-features` for RV32IM with the
-/// product flags, debuginfo 0), once per test binary.
-pub fn ir(manifest_dir: &str, tmp_dir: &str) -> &'static str {
-    static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| {
-        let dir = Path::new(tmp_dir).join(format!("key-gen-{}", std::process::id()));
-        let out = dir.join("recant_workloads.ll");
+fn build_workloads_ir(
+    manifest_dir: &str,
+    tmp_dir: &str,
+    tag: &str,
+    opt_flags: &[&str],
+    debuginfo: u8,
+) -> String {
+    let dbg_flag = format!("debuginfo={debuginfo}");
+    let mut keys: Vec<&[u8]> = vec![
+        recant_lift::llvm::RUSTC_TARGET.as_bytes(),
+        dbg_flag.as_bytes(),
+    ];
+    for f in opt_flags {
+        keys.push(f.as_bytes());
+    }
+    crate::ir::cached_build(tag, &keys, || {
+        let dir = Path::new(tmp_dir).join(format!("{tag}-{}", std::process::id()));
+        let out = dir.join(format!("{tag}.ll"));
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-        let flags = recant_lift::llvm::RUSTC_FLAGS;
         let status = Command::new(cargo)
             .current_dir(Path::new(manifest_dir).join("../.."))
             .env("RUSTC_WRAPPER", "")
@@ -29,14 +38,70 @@ pub fn ir(manifest_dir: &str, tmp_dir: &str) -> &'static str {
             .arg(dir.join("target"))
             .arg("--")
             .arg(format!("--emit=llvm-ir={}", out.display()))
-            .args(flags.iter().filter(|f| !["--edition", "2024"].contains(f)))
-            .args(["-C", "debuginfo=0"])
+            .args(opt_flags)
+            .args(["-C", &dbg_flag])
             .status()
             .expect("cargo runs");
-        assert!(status.success(), "cargo rustc --emit=llvm-ir failed");
+        assert!(
+            status.success(),
+            "cargo rustc --emit=llvm-ir ({tag}) failed"
+        );
         let text = std::fs::read_to_string(&out).expect("read IR");
         let _ = std::fs::remove_dir_all(&dir);
         text
+    })
+}
+
+fn default_workloads_flags() -> Vec<&'static str> {
+    recant_lift::llvm::RUSTC_FLAGS
+        .iter()
+        .copied()
+        .filter(|f| !["--edition", "2024"].contains(f))
+        .collect()
+}
+
+/// The IR of the whole `recant-workloads` library as the baseline builds
+/// it (`cargo rustc --lib --no-default-features` for RV32IM with the
+/// product flags, debuginfo 0), shared across test binaries via `recant-ir-cache`.
+pub fn ir(manifest_dir: &str, tmp_dir: &str) -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        let flags = default_workloads_flags();
+        build_workloads_ir(manifest_dir, tmp_dir, "workloads-opt1-dbg0", &flags, 0)
+    })
+}
+
+/// The IR of the whole `recant-workloads` library compiled with `-C debuginfo=2`,
+/// shared across test binaries via `recant-ir-cache` (#1355).
+#[allow(dead_code)]
+pub fn ir_dbg2(manifest_dir: &str, tmp_dir: &str) -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        let flags = default_workloads_flags();
+        build_workloads_ir(manifest_dir, tmp_dir, "workloads-opt1-dbg2", &flags, 2)
+    })
+}
+
+/// The IR of the whole `recant-workloads` library compiled at `opt-level=2`
+/// (`debuginfo=0`), shared across test binaries via `recant-ir-cache` (#1355).
+#[allow(dead_code)]
+pub fn ir_opt2(manifest_dir: &str, tmp_dir: &str) -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        build_workloads_ir(
+            manifest_dir,
+            tmp_dir,
+            "workloads-opt2-dbg0",
+            &[
+                "-C",
+                "opt-level=2",
+                "-C",
+                "overflow-checks=off",
+                "-C",
+                "codegen-units=1",
+            ],
+            0,
+        )
     })
 }
 
@@ -318,30 +383,37 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
 pub fn edge_ir(manifest_dir: &str, tmp_dir: &str) -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
-        let dir = Path::new(tmp_dir).join(format!("const-args-edge-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temporary directory");
-        let edge = Path::new(manifest_dir)
-            .join("../recant-lift/tests/support/const_args_edge.rs")
-            .canonicalize()
-            .expect("const_args_edge.rs");
-        let (src, out) = (dir.join("lib.rs"), dir.join("edge.ll"));
-        let root = format!("#![no_std]\n#[path = {edge:?}]\npub mod edge;\n");
-        std::fs::write(&src, root).expect("write lib.rs");
-        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-        let status = Command::new(rustc)
-            .current_dir(Path::new(manifest_dir).join("../.."))
-            .args(["--crate-type=lib", "--crate-name", "const_args"])
-            .arg("--emit=llvm-ir")
-            .args(["--target", recant_lift::llvm::RUSTC_TARGET])
-            .args(recant_lift::llvm::RUSTC_FLAGS)
-            .args(["-C", "debuginfo=0", "-o"])
-            .arg(&out)
-            .arg(&src)
-            .status()
-            .expect("rustc runs");
-        assert!(status.success(), "rustc --emit=llvm-ir failed for edge");
-        let text = std::fs::read_to_string(&out).expect("read IR");
-        let _ = std::fs::remove_dir_all(&dir);
-        text
+        crate::ir::cached_build(
+            "const-args-edge",
+            &[recant_lift::llvm::RUSTC_TARGET.as_bytes()],
+            || {
+                let dir =
+                    Path::new(tmp_dir).join(format!("const-args-edge-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).expect("temporary directory");
+                let edge = Path::new(manifest_dir)
+                    .join("../recant-lift/tests/support/const_args_edge.rs")
+                    .canonicalize()
+                    .expect("const_args_edge.rs");
+                let (src, out) = (dir.join("lib.rs"), dir.join("edge.ll"));
+                let root = format!("#![no_std]\n#[path = {edge:?}]\npub mod edge;\n");
+                std::fs::write(&src, root).expect("write lib.rs");
+                let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+                let status = Command::new(rustc)
+                    .current_dir(Path::new(manifest_dir).join("../.."))
+                    .args(["--crate-type=lib", "--crate-name", "const_args"])
+                    .arg("--emit=llvm-ir")
+                    .args(["--target", recant_lift::llvm::RUSTC_TARGET])
+                    .args(recant_lift::llvm::RUSTC_FLAGS)
+                    .args(["-C", "debuginfo=0", "-o"])
+                    .arg(&out)
+                    .arg(&src)
+                    .status()
+                    .expect("rustc runs");
+                assert!(status.success(), "rustc --emit=llvm-ir failed for edge");
+                let text = std::fs::read_to_string(&out).expect("read IR");
+                let _ = std::fs::remove_dir_all(&dir);
+                text
+            },
+        )
     })
 }

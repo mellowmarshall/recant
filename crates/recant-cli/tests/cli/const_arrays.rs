@@ -28,20 +28,8 @@ fn run(source: &str, stop: bool) {
     assert_eq!(result.code, Exit::Ok, "{source}\n{result:?}");
 }
 
-#[test]
-fn const_arrays_runtime_all_scalar_types_and_oob() {
-    for (ty, values) in [
-        ("word", "1, 2, 3"),
-        ("u32", "1, 2, 3"),
-        ("i32", "-4, 2, -1"),
-        ("u8", "255, 0, 42"),
-        ("i8", "-128, 127, -1"),
-        ("u16", "65535, 0, 2"),
-        ("i16", "-32768, 32767, -1"),
-        ("bool", "true, false, true"),
-        ("u64", "18446744073709551615, 4294967297, 0"),
-        ("i64", "i64::MIN, -1, 9223372036854775807"),
-    ] {
+fn check_runtime_scalars_and_oob(cases: &[(&str, &str)]) {
+    for &(ty, values) in cases {
         let source = format!(
             "edition \"2027\"\nconst K: [{ty}; 3] = [{values}]\nout: {ty}\ni: word\n#[budget(erased_bits <= 0)]\nfn step() {{ out ^= K[i] }}\nfn main() {{ for j in 0..3 {{ i += j; cant step(); recant step(); with {{ let x: {ty} = K[i] }} do {{ out ^= x; out ^= x }}; i -= j }} }}"
         );
@@ -51,10 +39,29 @@ fn const_arrays_runtime_all_scalar_types_and_oob() {
 }
 
 #[test]
-fn const_arrays_bulk_and_expression_contexts() {
-    for ty in [
-        "word", "u32", "i32", "u8", "i8", "u16", "i16", "bool", "u64", "i64",
-    ] {
+fn const_arrays_runtime_narrow_scalar_types_and_oob() {
+    check_runtime_scalars_and_oob(&[
+        ("u8", "255, 0, 42"),
+        ("i8", "-128, 127, -1"),
+        ("u16", "65535, 0, 2"),
+        ("i16", "-32768, 32767, -1"),
+        ("bool", "true, false, true"),
+    ]);
+}
+
+#[test]
+fn const_arrays_runtime_wide_scalar_types_and_oob() {
+    check_runtime_scalars_and_oob(&[
+        ("word", "1, 2, 3"),
+        ("u32", "1, 2, 3"),
+        ("i32", "-4, 2, -1"),
+        ("u64", "18446744073709551615, 4294967297, 0"),
+        ("i64", "i64::MIN, -1, 9223372036854775807"),
+    ]);
+}
+
+fn check_bulk_and_expr(types: &[&str]) {
+    for &ty in types {
         let source = format!(
             "edition \"2027\"\nconst K: [{ty}; 3] = [1; 3]\na: [{ty}; 3]\nout: {ty}\ni: u32\nfn bulk(buf: &mut [{ty}; 3]) {{ buf ^= K }}\n#[budget(erased_bits <= 0)]\nfn step() {{ a ^= K; cant bulk(&mut a); local b: [{ty}; 3] {{ b ^= K; b ^= K }} delocal b; local x: {ty} = K[i] {{ out ^= x; out ^= x }} delocal x = K[i] }}\nfn main() {{ cant step(); recant step() }}"
         );
@@ -66,10 +73,20 @@ fn const_arrays_bulk_and_expression_contexts() {
             );
         }
     }
+}
+
+#[test]
+fn const_arrays_bulk_narrow_and_expression_contexts() {
+    check_bulk_and_expr(&["u8", "i8", "u16", "i16", "bool"]);
     run(
         "edition \"2027\"\nconst K: [u32; 2] = [2, 5]\ni: u32\nout: u32\nfn main() { out += K[i] + 1; out -= K[i] + 1; if K[i] == 2 { out += 1; out -= 1 } fi K[i] == 2; for j in 0..K[i] { out += j; out -= j } }",
         false,
     );
+}
+
+#[test]
+fn const_arrays_bulk_wide_contexts() {
+    check_bulk_and_expr(&["word", "u32", "i32", "u64", "i64"]);
 }
 
 #[test]

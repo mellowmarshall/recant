@@ -97,7 +97,7 @@ fn hash_path_attrs(src_dir: &Path, src_text: &str, h1: &mut DefaultHasher, h2: &
 
 /// Maximum `.ll` entries retained in `recant-ir-cache` so the shared test
 /// cache stays bounded across commits.
-const MAX_CACHE_FILES: usize = 128;
+const MAX_CACHE_FILES: usize = 256;
 
 /// Resolve the exact source argument passed to `rustc` (running from `root`).
 /// Workspace sources outside `CARGO_TARGET_TMPDIR` use their canonical
@@ -126,28 +126,45 @@ fn rustc_source_arg(root: &Path, source: &str) -> (String, PathBuf, bool) {
     (arg, src_canon, in_tmp)
 }
 
-/// Prune oldest `.ll` files in `dir` when more than [`MAX_CACHE_FILES`] exist.
+/// Prune oldest `.ll` files in `dir` when more than [`MAX_CACHE_FILES`] exist,
+/// and remove stale `.tmp` and orphaned `.lock` files older than 10 minutes so
+/// aborted runs or historical commits cannot accumulate debris without racing
+/// active `flock` holders.
 fn trim_ir_cache(dir: &Path) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut entries: Vec<(std::time::SystemTime, PathBuf)> = rd
-        .filter_map(|e| {
-            let p = e.ok()?.path();
-            if p.extension().is_none_or(|x| x != "ll") {
-                return None;
-            }
-            let mtime = std::fs::metadata(&p).ok()?.modified().ok()?;
-            Some((mtime, p))
-        })
-        .collect();
-    if entries.len() <= MAX_CACHE_FILES {
-        return;
+    let stale_cutoff = std::time::Duration::from_secs(600);
+    let now = std::time::SystemTime::now();
+    let mut ll_entries: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    let mut aux_entries: Vec<(std::time::SystemTime, PathBuf, bool)> = Vec::new();
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let Ok(mtime) = std::fs::metadata(&p).and_then(|m| m.modified()) else {
+            continue;
+        };
+        match p.extension().and_then(|x| x.to_str()) {
+            Some("ll") => ll_entries.push((mtime, p)),
+            Some("tmp") => aux_entries.push((mtime, p, true)),
+            Some("lock") => aux_entries.push((mtime, p, false)),
+            _ => {}
+        }
     }
-    entries.sort_by_key(|(t, _)| *t);
-    let drop_n = entries.len() - MAX_CACHE_FILES;
-    for (_, p) in entries.into_iter().take(drop_n) {
-        std::fs::remove_file(p).ok();
+    if ll_entries.len() > MAX_CACHE_FILES {
+        ll_entries.sort_by_key(|(t, _)| *t);
+        let drop_n = ll_entries.len() - MAX_CACHE_FILES;
+        for (_, p) in ll_entries.into_iter().take(drop_n) {
+            std::fs::remove_file(&p).ok();
+        }
+    }
+    for (mtime, p, is_tmp) in aux_entries {
+        if now
+            .duration_since(mtime)
+            .is_ok_and(|age| age >= stale_cutoff)
+            && (is_tmp || !p.with_extension("ll").exists())
+        {
+            std::fs::remove_file(p).ok();
+        }
     }
 }
 
@@ -169,6 +186,10 @@ fn cache_path(
     mix(&mut h1, &mut h2, name.as_bytes());
     mix(&mut h1, &mut h2, target.as_bytes());
     mix(&mut h1, &mut h2, &[debuginfo]);
+    let inc = std::env::var("CARGO_INCREMENTAL").unwrap_or_default();
+    let rflags = std::env::var("RUSTFLAGS").unwrap_or_default();
+    mix(&mut h1, &mut h2, inc.as_bytes());
+    mix(&mut h1, &mut h2, rflags.as_bytes());
     for flag in recant_lift::llvm::RUSTC_FLAGS {
         mix(&mut h1, &mut h2, flag.as_bytes());
     }
@@ -179,6 +200,12 @@ fn cache_path(
         mix(&mut h1, &mut h2, &bytes);
         if let (Some(parent), Ok(text)) = (src_canon.parent(), std::str::from_utf8(&bytes)) {
             hash_path_attrs(parent, text, &mut h1, &mut h2);
+        }
+    }
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        if let Ok(bytes) = std::fs::read(root.join(file)) {
+            mix(&mut h1, &mut h2, file.as_bytes());
+            mix(&mut h1, &mut h2, &bytes);
         }
     }
     // Fixture crates include files from workloads/suite/kernels via `#[path]`.
@@ -194,6 +221,115 @@ fn cache_path(
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let base = tmp.parent().unwrap_or(tmp).join("recant-ir-cache");
     base.join(format!("{name}-{target}-d{debuginfo}-{key}.ll"))
+}
+
+/// Read `path` from `recant-ir-cache`, or serialize concurrent processes and
+/// threads on a per-key advisory file lock (`File::lock`) so `build` runs at
+/// most once per key across all shards and test binaries (#1355).
+fn singleflight_cache(path: &Path, build: impl FnOnce() -> String) -> String {
+    if let Ok(text) = std::fs::read_to_string(path) {
+        return text;
+    }
+    let Some(parent) = path.parent() else {
+        return build();
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return build();
+    }
+    let lock_path = path.with_extension("lock");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .ok();
+    let locked = lock.as_ref().is_some_and(|f| f.lock().is_ok());
+    if locked && let Ok(text) = std::fs::read_to_string(path) {
+        return text;
+    }
+    let text = build();
+    static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_file = parent.join(format!(
+        ".{}.{}.{n}.tmp",
+        path.file_name().unwrap().to_string_lossy(),
+        std::process::id()
+    ));
+    if std::fs::write(&tmp_file, &text).is_ok() {
+        if std::fs::rename(&tmp_file, path).is_err() {
+            std::fs::remove_file(&tmp_file).ok();
+        } else {
+            trim_ir_cache(parent);
+        }
+    } else {
+        std::fs::remove_file(&tmp_file).ok();
+    }
+    drop(lock);
+    text
+}
+
+/// Content-hashed, singleflight-cached LLVM IR build shared across all test
+/// binaries in the same Cargo target directory (`recant-lift`, `recant-smt`,
+/// `recant-cli`, `recant-core-model`).
+pub fn cached_build(tag: &str, key_parts: &[&[u8]], build: impl FnOnce() -> String) -> String {
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root_canon = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    let mut h1 = DefaultHasher::new();
+    let mut h2 = 0xcbf2_9ce4_8422_2325u64;
+    mix(&mut h1, &mut h2, b"cached_build_v2");
+    mix(&mut h1, &mut h2, rustc_version(&rustc).as_bytes());
+    mix(&mut h1, &mut h2, root_canon.to_string_lossy().as_bytes());
+    mix(
+        &mut h1,
+        &mut h2,
+        std::env::var("CARGO_INCREMENTAL")
+            .unwrap_or_default()
+            .as_bytes(),
+    );
+    mix(
+        &mut h1,
+        &mut h2,
+        std::env::var("RUSTFLAGS").unwrap_or_default().as_bytes(),
+    );
+    for flag in recant_lift::llvm::RUSTC_FLAGS {
+        mix(&mut h1, &mut h2, flag.as_bytes());
+    }
+    mix(&mut h1, &mut h2, tag.as_bytes());
+    for part in key_parts {
+        mix(&mut h1, &mut h2, part);
+    }
+    for file in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "crates/recant-workloads/Cargo.toml",
+        "crates/recant-workloads/build.rs",
+    ] {
+        let p = root.join(file);
+        mix(&mut h1, &mut h2, file.as_bytes());
+        if let Ok(bytes) = std::fs::read(&p) {
+            mix(&mut h1, &mut h2, &bytes);
+        }
+    }
+    for rel in [
+        "crates/recant-lift-kernels/src",
+        "crates/recant-lift-suite/src",
+        "crates/recant-workloads/src",
+        "crates/recant-lift/tests/support",
+        "crates/recant-smt/tests/certs",
+    ] {
+        let dir = root.join(rel);
+        hash_rs_tree(&dir, &dir, &mut h1, &mut h2);
+    }
+    let key = format!("{:016x}{:016x}", h1.finish(), h2);
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let path = tmp
+        .parent()
+        .unwrap_or(tmp)
+        .join("recant-ir-cache")
+        .join(format!("{tag}-{key}.ll"));
+    singleflight_cache(&path, build)
 }
 
 /// The fixture's IR for the host, x86-64 (`recant_lift::llvm::HOST_TARGET`),
@@ -240,53 +376,37 @@ pub fn compile_crate_for(source: &str, name: &str, debuginfo: u8, target: &str) 
             &root, &rustc, &rustc_arg, &src_canon, name, debuginfo, target,
         )
     });
-    if let Some(path) = &cached
-        && let Ok(text) = std::fs::read_to_string(path)
-    {
-        return text;
-    }
-    let tag = format!(
-        "lift-ir-{name}-{target}-{}-{debuginfo}-{n}",
-        std::process::id()
-    );
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(tag);
-    std::fs::create_dir_all(&dir).expect("temporary directory");
-    let out = dir.join(format!("{name}.ll"));
-    let status = Command::new(&rustc)
-        .current_dir(&root)
-        .arg("--crate-type=lib")
-        .args(["--crate-name", name, "--emit=llvm-ir"])
-        .args(["--target", target])
-        .args(recant_lift::llvm::RUSTC_FLAGS)
-        .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
-        .arg(&out)
-        .arg(&rustc_arg)
-        .status()
-        .expect("rustc runs");
-    assert!(
-        status.success(),
-        "rustc --emit=llvm-ir failed on {rustc_arg}"
-    );
-    let text = std::fs::read_to_string(&out).expect("the IR file");
-    if let Some(path) = &cached
-        && let Some(parent) = path.parent()
-        && std::fs::create_dir_all(parent).is_ok()
-    {
-        let tmp_file = parent.join(format!(
-            ".{}.{}.{n}.tmp",
-            path.file_name().unwrap().to_string_lossy(),
+    let build = || {
+        let tag = format!(
+            "lift-ir-{name}-{target}-{}-{debuginfo}-{n}",
             std::process::id()
-        ));
-        if std::fs::write(&tmp_file, &text).is_ok() {
-            if std::fs::rename(&tmp_file, path).is_err() {
-                std::fs::remove_file(&tmp_file).ok();
-            } else {
-                trim_ir_cache(parent);
-            }
-        }
+        );
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(tag);
+        std::fs::create_dir_all(&dir).expect("temporary directory");
+        let out = dir.join(format!("{name}.ll"));
+        let status = Command::new(&rustc)
+            .current_dir(&root)
+            .arg("--crate-type=lib")
+            .args(["--crate-name", name, "--emit=llvm-ir"])
+            .args(["--target", target])
+            .args(recant_lift::llvm::RUSTC_FLAGS)
+            .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
+            .arg(&out)
+            .arg(&rustc_arg)
+            .status()
+            .expect("rustc runs");
+        assert!(
+            status.success(),
+            "rustc --emit=llvm-ir failed on {rustc_arg}"
+        );
+        let text = std::fs::read_to_string(&out).expect("the IR file");
+        std::fs::remove_dir_all(&dir).ok();
+        text
+    };
+    match &cached {
+        Some(path) => singleflight_cache(path, build),
+        None => build(),
     }
-    std::fs::remove_dir_all(&dir).ok();
-    text
 }
 
 /// The fixture's IR for the host without debug info, compiled once per

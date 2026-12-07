@@ -75,6 +75,7 @@ mod key_gen;
 mod ranges_path;
 pub(crate) use aes_round_expand::aes_round_expand_ir;
 pub(crate) use key_gen::key_gen_ir;
+pub(crate) use support::ir;
 pub(crate) use support::pid_fft_ir;
 mod lift_checker;
 mod lift_checker_cases;

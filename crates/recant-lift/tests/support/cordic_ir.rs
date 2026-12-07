@@ -16,41 +16,47 @@ use std::process::Command;
 pub fn standalone_dbg2(manifest_dir: &str, tmp_dir: &str) -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
-        let dir = Path::new(tmp_dir).join(format!("cordic-dbg2-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temporary directory");
-        let q16 = Path::new(manifest_dir)
-            .join("../recant-workloads/src/q16.rs")
-            .canonicalize()
-            .expect("q16.rs");
-        let cordic = Path::new(manifest_dir)
-            .join("../recant-workloads/src/cordic.rs")
-            .canonicalize()
-            .expect("cordic.rs");
-        let lib = dir.join("lib.rs");
-        let root = format!(
-            "#![no_std]\n#[path = {q16:?}]\npub mod q16;\n#[path = {cordic:?}]\npub mod cordic;\n"
-        );
-        std::fs::write(&lib, root).expect("write lib.rs");
-        let out = dir.join("cordic_dbg2.ll");
-        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-        let status = Command::new(rustc)
-            .current_dir(Path::new(manifest_dir).join("../.."))
-            .args(["--crate-type=lib", "--crate-name", "recant_workloads"])
-            .args([
-                "--emit=llvm-ir",
-                "--target",
-                recant_lift::llvm::RUSTC_TARGET,
-            ])
-            .args(recant_lift::llvm::RUSTC_FLAGS)
-            .args(["-C", "debuginfo=2", "-o"])
-            .arg(&out)
-            .arg(&lib)
-            .status()
-            .expect("rustc runs");
-        assert!(status.success(), "rustc --emit=llvm-ir (dbg2) failed");
-        let text = std::fs::read_to_string(&out).expect("read dbg2 IR");
-        let _ = std::fs::remove_dir_all(&dir);
-        text
+        crate::ir::cached_build(
+            "cordic-standalone-d2",
+            &[recant_lift::llvm::RUSTC_TARGET.as_bytes()],
+            || {
+                let dir = Path::new(tmp_dir).join(format!("cordic-dbg2-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).expect("temporary directory");
+                let q16 = Path::new(manifest_dir)
+                    .join("../recant-workloads/src/q16.rs")
+                    .canonicalize()
+                    .expect("q16.rs");
+                let cordic = Path::new(manifest_dir)
+                    .join("../recant-workloads/src/cordic.rs")
+                    .canonicalize()
+                    .expect("cordic.rs");
+                let lib = dir.join("lib.rs");
+                let root = format!(
+                    "#![no_std]\n#[path = {q16:?}]\npub mod q16;\n#[path = {cordic:?}]\npub mod cordic;\n"
+                );
+                std::fs::write(&lib, root).expect("write lib.rs");
+                let out = dir.join("cordic_dbg2.ll");
+                let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+                let status = Command::new(rustc)
+                    .current_dir(Path::new(manifest_dir).join("../.."))
+                    .args(["--crate-type=lib", "--crate-name", "recant_workloads"])
+                    .args([
+                        "--emit=llvm-ir",
+                        "--target",
+                        recant_lift::llvm::RUSTC_TARGET,
+                    ])
+                    .args(recant_lift::llvm::RUSTC_FLAGS)
+                    .args(["-C", "debuginfo=2", "-o"])
+                    .arg(&out)
+                    .arg(&lib)
+                    .status()
+                    .expect("rustc runs");
+                assert!(status.success(), "rustc --emit=llvm-ir (dbg2) failed");
+                let text = std::fs::read_to_string(&out).expect("read dbg2 IR");
+                let _ = std::fs::remove_dir_all(&dir);
+                text
+            },
+        )
     })
 }
 

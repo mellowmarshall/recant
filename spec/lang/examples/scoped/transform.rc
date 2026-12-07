@@ -35,7 +35,7 @@ const assert feistel_f(1, 0) == 128
 const assert feistel_f(0x02000000, 0) == 1
 
 /// Replace each element after the first with its difference from the previous
-/// element, modulo 2^32. `recant` runs a prefix sum and restores the input.
+/// element, modulo 2^32. Requires `N >= 2`; `recant` runs a prefix sum.
 #[budget(erased_bits <= 0)]
 fn delta_encode<const N: u32>(arr: &mut [u32; N]) {
   for i in (1..N).rev() {
@@ -57,7 +57,7 @@ fn haar_lift_pair(even: &mut i32, odd: &mut i32) {
 }
 
 /// Apply `haar_lift_pair` to each pair `(2 * k, 2 * k + 1)` for `k < N / 2`.
-/// For odd `N` the last element is unchanged.
+/// Requires `N >= 2`; for odd `N >= 3` the last element is unchanged.
 #[budget(erased_bits <= 0)]
 fn haar_lift_array<const N: u32>(arr: &mut [i32; N]) {
   for k in 0..(N >> 1) {
@@ -76,7 +76,7 @@ fn haar_lift_array<const N: u32>(arr: &mut [i32; N]) {
 /// Keyed two-round ARX Feistel pass over each adjacent pair `(i - 1, i)`, from
 /// left to right, so every word affects all words after it. Each pair takes
 /// `right ^= rotl(left + key, 7)` and then `left += rotl(right ^ key, 13)`.
-/// This is reversible scrambling, not encryption.
+/// Requires `N >= 2`. This is reversible scrambling, not encryption.
 #[budget(erased_bits <= 0)]
 fn feistel_shuffle<const N: u32>(arr: &mut [u32; N], key: &u32) {
   for i in 1..N {

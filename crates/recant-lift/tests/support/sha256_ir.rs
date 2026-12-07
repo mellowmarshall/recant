@@ -9,41 +9,9 @@ use std::path::Path;
 use std::process::Command;
 
 /// The whole `recant-workloads` library compiled for RV32IM at `opt-level=2`
-/// (`debuginfo=0`), once per test binary.
+/// (`debuginfo=0`), shared across test binaries via `recant-ir-cache`.
 pub fn whole_opt2(manifest_dir: &str, tmp_dir: &str) -> &'static str {
-    static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| {
-        let dir = Path::new(tmp_dir).join(format!("sha256-opt2-{}", std::process::id()));
-        let out = dir.join("recant_workloads_opt2.ll");
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-        let status = Command::new(cargo)
-            .current_dir(Path::new(manifest_dir).join("../.."))
-            .env("RUSTC_WRAPPER", "")
-            .env("RUSTC_WORKSPACE_WRAPPER", "")
-            .args(["rustc", "--locked", "--quiet", "-p", "recant-workloads"])
-            .args(["--lib", "--no-default-features", "--target"])
-            .arg(recant_lift::llvm::RUSTC_TARGET)
-            .arg("--target-dir")
-            .arg(dir.join("target"))
-            .arg("--")
-            .arg(format!("--emit=llvm-ir={}", out.display()))
-            .args([
-                "-C",
-                "opt-level=2",
-                "-C",
-                "overflow-checks=off",
-                "-C",
-                "codegen-units=1",
-                "-C",
-                "debuginfo=0",
-            ])
-            .status()
-            .expect("cargo runs");
-        assert!(status.success(), "cargo rustc --emit=llvm-ir (opt2) failed");
-        let text = std::fs::read_to_string(&out).expect("read opt2 IR");
-        let _ = std::fs::remove_dir_all(&dir);
-        text
-    })
+    key_gen_ir::ir_opt2(manifest_dir, tmp_dir)
 }
 
 /// Standalone `crates/recant-workloads/src/sha256.rs` compiled for RV32IM at
@@ -51,46 +19,55 @@ pub fn whole_opt2(manifest_dir: &str, tmp_dir: &str) -> &'static str {
 pub fn standalone_opt2_dbg2(manifest_dir: &str, tmp_dir: &str) -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
-        let dir = Path::new(tmp_dir).join(format!("sha256-opt2-dbg2-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temporary directory");
-        let src = Path::new(manifest_dir)
-            .join("../recant-workloads/src/sha256.rs")
-            .canonicalize()
-            .expect("sha256.rs");
-        let lib = dir.join("lib.rs");
-        let root = format!("#![no_std]\nextern crate alloc;\n#[path = {src:?}]\npub mod sha256;\n");
-        std::fs::write(&lib, root).expect("write lib.rs");
-        let out = dir.join("sha256_opt2_dbg2.ll");
-        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-        let status = Command::new(rustc)
-            .current_dir(Path::new(manifest_dir).join("../.."))
-            .args(["--crate-type=lib", "--crate-name", "recant_workloads"])
-            .args([
-                "--emit=llvm-ir",
-                "--target",
-                recant_lift::llvm::RUSTC_TARGET,
-            ])
-            .args([
-                "--edition",
-                "2024",
-                "-C",
-                "opt-level=2",
-                "-C",
-                "overflow-checks=off",
-                "-C",
-                "codegen-units=1",
-                "-C",
-                "debuginfo=2",
-                "-o",
-            ])
-            .arg(&out)
-            .arg(&lib)
-            .status()
-            .expect("rustc runs");
-        assert!(status.success(), "rustc --emit=llvm-ir (opt2 dbg2) failed");
-        let text = std::fs::read_to_string(&out).expect("read opt2 dbg2 IR");
-        let _ = std::fs::remove_dir_all(&dir);
-        text
+        crate::ir::cached_build(
+            "sha256-opt2-dbg2",
+            &[recant_lift::llvm::RUSTC_TARGET.as_bytes()],
+            || {
+                let dir =
+                    Path::new(tmp_dir).join(format!("sha256-opt2-dbg2-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).expect("temporary directory");
+                let src = Path::new(manifest_dir)
+                    .join("../recant-workloads/src/sha256.rs")
+                    .canonicalize()
+                    .expect("sha256.rs");
+                let lib = dir.join("lib.rs");
+                let root = format!(
+                    "#![no_std]\nextern crate alloc;\n#[path = {src:?}]\npub mod sha256;\n"
+                );
+                std::fs::write(&lib, root).expect("write lib.rs");
+                let out = dir.join("sha256_opt2_dbg2.ll");
+                let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+                let status = Command::new(rustc)
+                    .current_dir(Path::new(manifest_dir).join("../.."))
+                    .args(["--crate-type=lib", "--crate-name", "recant_workloads"])
+                    .args([
+                        "--emit=llvm-ir",
+                        "--target",
+                        recant_lift::llvm::RUSTC_TARGET,
+                    ])
+                    .args([
+                        "--edition",
+                        "2024",
+                        "-C",
+                        "opt-level=2",
+                        "-C",
+                        "overflow-checks=off",
+                        "-C",
+                        "codegen-units=1",
+                        "-C",
+                        "debuginfo=2",
+                        "-o",
+                    ])
+                    .arg(&out)
+                    .arg(&lib)
+                    .status()
+                    .expect("rustc runs");
+                assert!(status.success(), "rustc --emit=llvm-ir (opt2 dbg2) failed");
+                let text = std::fs::read_to_string(&out).expect("read opt2 dbg2 IR");
+                let _ = std::fs::remove_dir_all(&dir);
+                text
+            },
+        )
     })
 }
 

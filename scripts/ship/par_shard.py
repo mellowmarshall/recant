@@ -39,19 +39,23 @@ def shard_tests(
     return selected
 
 
-def shard_commands(names: list[str], args: list[str], threads: int) -> list[list[str]]:
+def shard_commands(
+    names: list[str], args: list[str], threads: int, chunks: int = 1,
+) -> list[list[str]]:
     prefix = (["--ignored"] if "--ignored" in args else []) + ["--exact", "--test-threads", str(threads)]
-    chunks = []
-    chunk = []
-    size = 0
-    for name in names:
-        length = len(os.fsencode(name)) + 1
-        if chunk and size + length > 512 * 1024:
-            chunks.append(prefix + chunk)
-            chunk = []
-            size = 0
-        chunk.append(name)
-        size += length
-    if chunk:
-        chunks.append(prefix + chunk)
-    return chunks
+    groups = [names[i::chunks] for i in range(chunks)] if chunks > 1 and len(names) > 1 else [names]
+    out = []
+    for group in groups:
+        chunk = []
+        size = 0
+        for name in group:
+            length = len(os.fsencode(name)) + 1
+            if chunk and size + length > 512 * 1024:
+                out.append(prefix + chunk)
+                chunk = []
+                size = 0
+            chunk.append(name)
+            size += length
+        if chunk:
+            out.append(prefix + chunk)
+    return out

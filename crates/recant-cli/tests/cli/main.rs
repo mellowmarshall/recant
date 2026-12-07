@@ -117,6 +117,8 @@ mod lift_native_qr;
 #[path = "../../../recant-lift/tests/support/mod.rs"]
 #[allow(dead_code)]
 mod lift_support;
+#[allow(unused_imports)]
+pub(crate) use lift_support::ir;
 
 mod multi_dim;
 

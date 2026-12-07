@@ -30,43 +30,50 @@ pub struct NearMiss {
 /// `recant_lift::llvm::RUSTC_TARGET` with `recant_lift::llvm::RUSTC_FLAGS` and
 /// `-C debuginfo={debuginfo}`.
 pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> String {
-    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = Path::new(tmp_dir).join(format!(
-        "workloads-pid-step-{}-{debuginfo}-{n}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).expect("temporary directory");
+    let tag = format!("workloads-pid-standalone-d{debuginfo}");
+    crate::ir::cached_build(
+        &tag,
+        &[recant_lift::llvm::RUSTC_TARGET.as_bytes(), &[debuginfo]],
+        || {
+            static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = Path::new(tmp_dir).join(format!(
+                "workloads-pid-step-{}-{debuginfo}-{n}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).expect("temporary directory");
 
-    let pid = Path::new(manifest_dir)
-        .join("../recant-workloads/src/pid.rs")
-        .canonicalize()
-        .expect("pid.rs");
-    let src = dir.join("lib.rs");
-    let root = format!("#![no_std]\n#[path = {pid:?}]\npub mod pid;\n");
-    std::fs::write(&src, root).expect("write lib.rs");
+            let pid = Path::new(manifest_dir)
+                .join("../recant-workloads/src/pid.rs")
+                .canonicalize()
+                .expect("pid.rs");
+            let src = dir.join("lib.rs");
+            let root = format!("#![no_std]\n#[path = {pid:?}]\npub mod pid;\n");
+            std::fs::write(&src, root).expect("write lib.rs");
 
-    let out = dir.join("pid.ll");
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let ws = Path::new(manifest_dir).join("../..");
-    let status = Command::new(rustc)
-        .current_dir(ws)
-        .arg("--crate-type=lib")
-        .args(["--crate-name", "workloads", "--emit=llvm-ir"])
-        .args(["--target", recant_lift::llvm::RUSTC_TARGET])
-        .args(recant_lift::llvm::RUSTC_FLAGS)
-        .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
-        .arg(&out)
-        .arg(&src)
-        .status()
-        .expect("rustc runs");
-    assert!(
-        status.success(),
-        "rustc --emit=llvm-ir failed for pid (debuginfo={debuginfo})"
-    );
-    let text = std::fs::read_to_string(&out).expect("read IR");
-    let _ = std::fs::remove_dir_all(&dir);
-    text
+            let out = dir.join("pid.ll");
+            let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+            let ws = Path::new(manifest_dir).join("../..");
+            let status = Command::new(rustc)
+                .current_dir(ws)
+                .arg("--crate-type=lib")
+                .args(["--crate-name", "workloads", "--emit=llvm-ir"])
+                .args(["--target", recant_lift::llvm::RUSTC_TARGET])
+                .args(recant_lift::llvm::RUSTC_FLAGS)
+                .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
+                .arg(&out)
+                .arg(&src)
+                .status()
+                .expect("rustc runs");
+            assert!(
+                status.success(),
+                "rustc --emit=llvm-ir failed for pid (debuginfo={debuginfo})"
+            );
+            let text = std::fs::read_to_string(&out).expect("read IR");
+            let _ = std::fs::remove_dir_all(&dir);
+            text
+        },
+    )
 }
 
 /// Find the mangled symbol name of `pid::PidQ15::step` in `ir`.

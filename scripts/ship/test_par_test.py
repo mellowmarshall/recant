@@ -387,5 +387,25 @@ class ParTestFailFastTests(unittest.TestCase):
                     self.assertEqual(sum(recorded), budget, f"budget={budget}: {recorded}")
 
 
+    def test_split_chunks_preserve_exact_coverage_and_cli_priority(self) -> None:
+        self.assertLess(
+            par_test.PRIORITY["recant-cli::cli"],
+            par_test.PRIORITY["recant-layout::recant_layout"],
+        )
+        self.assertIn("recant-cli::cli", par_test.SPLIT_BINARIES)
+        self.assertEqual(par_test.chunk_count("recant-cli::cli", 1), 1)
+        self.assertEqual(par_test.chunk_count("recant-cli::cli", 2), 4)
+        self.assertEqual(par_test.chunk_count("recant-cli::cli", 8), par_test.MAX_SPLIT_CHUNKS)
+        self.assertEqual(par_test.chunk_count("recant-lift::lift", 4), 1)
+        names = [f"mod_{i // 3}::test_{i}" for i in range(15)]
+        cmds = par_test.shard_commands(names, [], 3, chunks=4)
+        self.assertEqual(len(cmds), 4)
+        seen = [name for cmd in cmds for name in cmd[cmd.index("--test-threads") + 2:]]
+        self.assertEqual(sorted(seen), sorted(names))
+        self.assertEqual(len(seen), len(set(seen)))
+        self.assertEqual(len(par_test.shard_commands(["a", "b"], [], 2, chunks=4)), 2)
+        self.assertEqual(par_test.shard_commands([], [], 2, chunks=4), [])
+
+
 if __name__ == "__main__":
     unittest.main()

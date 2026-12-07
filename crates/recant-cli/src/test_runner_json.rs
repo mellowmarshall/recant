@@ -6,7 +6,7 @@ use crate::check_prove::Proofs;
 use crate::test_runner::FileResult;
 use recant_syntax::render::string;
 
-fn messages(errors: &[String]) -> String {
+pub(crate) fn messages(errors: &[String]) -> String {
     errors
         .iter()
         .map(|s| string(s))
@@ -40,7 +40,7 @@ fn status(ok: bool) -> &'static str {
     if ok { "PASS" } else { "FAIL" }
 }
 
-fn human(c: &TestCmd, f: &FileResult) -> String {
+pub(crate) fn human(c: &TestCmd, f: &FileResult) -> String {
     let mut row = format!(
         "{} {}  {}/{} vectors",
         status(f.passed()),
@@ -90,7 +90,7 @@ pub(crate) fn report(c: &TestCmd, files: &[FileResult], errors: &[String], passe
     let vectors_total: usize = files.iter().map(|f| f.vectors_total).sum();
     let vectors_passed: usize = files.iter().map(|f| f.vectors_passed).sum();
     let vectors_failed = vectors_total - vectors_passed;
-    if c.format == crate::sarif::OutputFormat::Json {
+    if c.format == crate::args_test::TestFormat::Json {
         let rows = files.iter().map(file_json).collect::<Vec<_>>().join(",");
         return format!(
             "{{\"schema\":\"recant.test.v1\",\"engine\":\"{}\",\"passed\":{passed},\"files_total\":{files_total},\"files_passed\":{files_passed},\"files_failed\":{files_failed},\"vectors_total\":{vectors_total},\"vectors_passed\":{vectors_passed},\"vectors_failed\":{vectors_failed},\"files\":[{rows}],\"errors\":[{}]}}\n",

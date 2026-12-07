@@ -270,7 +270,7 @@ fn field(text: &str, name: Name, layout: &StructLayout) -> Result<FieldDecl, Dia
         },
         name,
         secret,
-        infer_enum: false,
+        infer_enum: true,
     })
 }
 

@@ -34,12 +34,13 @@ pub(crate) enum ConstValue {
     Bytes(Arc<[u8]>),
     Scalar(crate::types::ScalarType, u64),
     Array(crate::types::ScalarType, Arc<[u64]>, Vec<u32>),
+    Tag(String, u32),
 }
 
 impl ConstValue {
     pub(crate) fn word(&self) -> Option<u32> {
         match self {
-            Self::Word(value) => Some(*value),
+            Self::Word(value) | Self::Tag(_, value) => Some(*value),
             Self::Scalar(ty, value) if !ty.is_wide() => Some(*value as u32),
             _ => None,
         }
@@ -307,12 +308,17 @@ impl ConstExpr {
                     | ConstValue::Integer(_)
                     | ConstValue::Bytes(_)
                     | ConstValue::Array(..)
+                    | ConstValue::Tag(..)
                     | ConstValue::Scalar(..) => None,
                 })
                 .or_else(|| invalid(errors, *span, "invalid constant operand".into()))
             }
             Self::Bin(op, span, a, b) => {
                 let (a, b) = (a.eval(layout, errors), b.eval(layout, errors));
+                let is_enum = |v: &Option<ConstValue>| matches!(v, Some(ConstValue::Record(key, _)) if crate::const_enum_types::is_enum(key));
+                if is_enum(&a) || is_enum(&b) {
+                    return crate::const_fn::evaluate(self, layout, errors);
+                }
                 let value = match (
                     crate::const_arrays::numeric(a?),
                     crate::const_arrays::numeric(b?),

@@ -92,6 +92,18 @@ impl Reader<'_> {
 }
 
 pub(crate) fn field(value: &ConstValue, name: &Name) -> Result<ConstValue, Diagnostic> {
+    if let ConstValue::Record(key, _) = value
+        && crate::const_enum_types::is_enum(key)
+    {
+        return Err(invalid(
+            name.span,
+            "an enum value has no fields; match it to read its payload",
+        ));
+    }
+    leaf(value, name)
+}
+
+pub(crate) fn leaf(value: &ConstValue, name: &Name) -> Result<ConstValue, Diagnostic> {
     if let ConstValue::Record(_, fields) = value {
         return fields
             .iter()

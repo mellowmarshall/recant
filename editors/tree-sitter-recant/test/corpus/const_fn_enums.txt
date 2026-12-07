@@ -1,0 +1,188 @@
+==================
+Constant enum values, payload matching and enum impl const fn
+==================
+edition "2027"
+enum Option { None, Some(u32) }
+enum Op { Nop, Add { a: u32, b: u32 } }
+const X: Option = Option::Some(42)
+const OP: Op = Op::Add { a: 3, b: 4 }
+const N: u32 = Option::some(5).unwrap_or(0)
+const assert X != Option::None
+impl Option {
+ const fn some(v: u32) -> Self { Self::Some(v) }
+ const fn unwrap_or(self, d: u32) -> u32 { match self { Self::Some(v) => v, Self::None => d } }
+}
+impl Op {
+ const fn add(a: u32, b: u32) -> Self { Self::Add { a, b } }
+ const fn left(self) -> u32 { match self { Self::Add { a, .. } => { return a }, _ => { return 0 } } }
+}
+fn main() {}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (enum_definition
+    (identifier)
+    (enum_variant
+      (identifier))
+    (enum_variant
+      (identifier)
+      (tuple_variant
+        (scalar_type))))
+  (enum_definition
+    (identifier)
+    (enum_variant
+      (identifier))
+    (enum_variant
+      (identifier)
+      (record_variant
+        (variant_field
+          (identifier)
+          (scalar_type))
+        (variant_field
+          (identifier)
+          (scalar_type)))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (identifier))
+    (const_call
+      (qualified_name
+        (identifier)
+        (identifier))
+      (number)))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (identifier))
+    (const_record_literal
+      (qualified_name
+        (identifier)
+        (identifier))
+      (const_record_field
+        (identifier)
+        (number))
+      (const_record_field
+        (identifier)
+        (number))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (qualified_name
+        (identifier)
+        (identifier))
+      (number)
+      (const_method_suffix
+        (identifier)
+        (number))))
+  (const_assert
+    (comparison_expression
+      (place
+        (identifier))
+      (variant_tag
+        (identifier)
+        (identifier))))
+  (impl_block
+    (identifier)
+    (const_function
+      (identifier)
+      (const_function_parameter
+        (identifier)
+        (modern_type
+          (scalar_type)))
+      (modern_type
+        (identifier))
+      (const_block
+        (const_call
+          (qualified_name
+            (identifier)
+            (identifier))
+          (place
+            (identifier)))))
+    (const_function
+      (identifier)
+      (const_function_parameter
+        (const_receiver_parameter))
+      (const_function_parameter
+        (identifier)
+        (modern_type
+          (scalar_type)))
+      (modern_type
+        (scalar_type))
+      (const_block
+        (const_match_expression
+          (place
+            (identifier))
+          (const_match_expr_arm
+            (modern_match_pattern
+              (variant_tag
+                (identifier)
+                (identifier))
+              (tuple_pattern
+                (identifier)))
+            (place
+              (identifier)))
+          (const_match_expr_arm
+            (modern_match_pattern
+              (variant_tag
+                (identifier)
+                (identifier)))
+            (place
+              (identifier)))))))
+  (impl_block
+    (identifier)
+    (const_function
+      (identifier)
+      (const_function_parameter
+        (identifier)
+        (modern_type
+          (scalar_type)))
+      (const_function_parameter
+        (identifier)
+        (modern_type
+          (scalar_type)))
+      (modern_type
+        (identifier))
+      (const_block
+        (const_record_literal
+          (qualified_name
+            (identifier)
+            (identifier))
+          (const_record_field
+            (identifier))
+          (const_record_field
+            (identifier)))))
+    (const_function
+      (identifier)
+      (const_function_parameter
+        (const_receiver_parameter))
+      (modern_type
+        (scalar_type))
+      (const_block
+        (const_match
+          (place
+            (identifier))
+          (const_match_arm
+            (modern_match_pattern
+              (variant_tag
+                (identifier)
+                (identifier))
+              (record_pattern
+                (identifier)))
+            (const_block
+              (const_return
+                (place
+                  (identifier)))))
+          (const_match_arm
+            (modern_match_pattern
+              (identifier))
+            (const_block
+              (const_return
+                (number))))))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))

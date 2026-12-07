@@ -11,7 +11,7 @@ pub(crate) fn parts(
 ) -> Result<(Option<ScalarType>, u64), Diagnostic> {
     match value {
         ConstValue::Integer(v) => Ok((None, *v as u64)),
-        ConstValue::Word(v) => Ok((None, u64::from(*v))),
+        ConstValue::Word(v) | ConstValue::Tag(_, v) => Ok((None, u64::from(*v))),
         ConstValue::Wide(v) => Ok((None, *v)),
         ConstValue::Scalar(t, v) => Ok((Some(*t), if t.is_wide() { *v } else { *v as u32 as u64 })),
         _ => Err(invalid(span, "expected a constant scalar")),
@@ -67,7 +67,15 @@ pub(crate) fn coerce(
     ))
 }
 
+fn untag(value: ConstValue) -> ConstValue {
+    match value {
+        ConstValue::Tag(_, tag) => ConstValue::Word(tag),
+        value => value,
+    }
+}
+
 pub(crate) fn unary(op: Rule, value: ConstValue, span: Span) -> Result<ConstValue, Diagnostic> {
+    let value = untag(value);
     if op == Rule::Minus
         && matches!(
             value,
@@ -124,6 +132,10 @@ pub(crate) fn binary(
 ) -> Result<ConstValue, Diagnostic> {
     use crate::types::ScalarType;
     use Rule::*;
+    if let Some(result) = crate::const_enum_eval::equal(op, &a, &b, span) {
+        return result;
+    }
+    let (a, b) = (untag(a), untag(b));
     if matches!(a, ConstValue::Integer(_)) || matches!(b, ConstValue::Integer(_)) {
         let untyped = |v: &ConstValue| {
             matches!(

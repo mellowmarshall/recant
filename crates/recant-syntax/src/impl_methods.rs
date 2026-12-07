@@ -68,13 +68,6 @@ pub(crate) fn definitions(tree: &mut Cst, tokens: &mut Vec<Token>) -> Result<(),
             .filter(|p| p.rule == ConstFunction)
             .cloned()
         {
-            if is_enum {
-                return Err(Diagnostic::new(
-                    Code::UnknownStruct,
-                    ty.span,
-                    "const fn impl requires a struct",
-                ));
-            }
             crate::const_impl_fns::lower(&mut function, tokens, &ty.text)?;
             functions.push(Cst {
                 rule: Declaration,

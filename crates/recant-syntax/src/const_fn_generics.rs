@@ -115,6 +115,11 @@ pub(crate) fn call_type(
     locals: &Locals,
     depth: usize,
 ) -> Result<ExprType, Diagnostic> {
+    if !layout.const_fns.contains_key(&name.text)
+        && let Some(result) = crate::const_enum_check::call(name, args, layout, locals, depth)
+    {
+        return crate::const_enum_types::no_const_args(const_args.is_some(), name.span).and(result);
+    }
     let receiver = if name.text.starts_with('.') {
         args.first()
             .map(|arg| expr(arg, layout, locals, depth))
@@ -122,9 +127,13 @@ pub(crate) fn call_type(
     } else {
         None
     };
+    let tag = match &receiver {
+        Some(ExprType::Tag(key)) => Some(ConstValue::Tag(key.clone(), 0)),
+        _ => None,
+    };
     let receiver = match &receiver {
         Some(ExprType::Aggregate(value)) => Some(value),
-        _ => None,
+        _ => tag.as_ref(),
     };
     let name = &crate::const_impl_fns::method_name(name, receiver, layout)?;
     let function = layout

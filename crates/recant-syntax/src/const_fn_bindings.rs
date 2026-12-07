@@ -157,6 +157,13 @@ pub(crate) fn merge_locals(
             (ExprType::UntypedInt, ExprType::Scalar(ty)) => {
                 *outer_ty = ExprType::Scalar(*ty);
             }
+            (ExprType::Tag(tag), branch) if !matches!(branch, ExprType::Tag(other) if other == tag) =>
+            {
+                *outer_ty = match branch {
+                    ExprType::Tag(_) => ExprType::UntypedInt,
+                    other => other.clone(),
+                };
+            }
             (ExprType::Scalar(a), ExprType::Scalar(b))
                 if a != b && *a != ScalarType::Word && *b != ScalarType::Word =>
             {

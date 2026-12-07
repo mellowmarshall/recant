@@ -119,7 +119,7 @@ pub(crate) fn evaluate(
                 None
             }
         }
-        Ok(value) => Some(value),
+        Ok(value) => Some(crate::const_enum_types::strip_tags(value)),
         Err(error) => {
             errors.push(error);
             None
@@ -159,7 +159,11 @@ fn check_block(body: &[Statement], mut names: HashSet<String>) -> Result<(), Dia
             Statement::Let(pattern, ..) => pattern.names(&mut |name| bind(&mut names, name))?,
             Statement::Match(_, arms, _) => {
                 for arm in arms {
-                    check_block(&arm.body, names.clone())?;
+                    let mut inner = names.clone();
+                    for name in arm.bindings() {
+                        bind(&mut inner, name)?;
+                    }
+                    check_block(&arm.body, inner)?;
                 }
             }
             Statement::If(_, yes, no, _) => {

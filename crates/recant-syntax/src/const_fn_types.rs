@@ -7,10 +7,17 @@ use recant_ast::span::Span;
 
 pub(crate) fn require_scalar(ty: &ExprType, span: Span) -> Result<(), Diagnostic> {
     match ty {
-        ExprType::Unknown | ExprType::UntypedInt | ExprType::Scalar(_) => Ok(()),
+        ExprType::Unknown | ExprType::UntypedInt | ExprType::Tag(_) | ExprType::Scalar(_) => Ok(()),
         ExprType::Aggregate(_) | ExprType::Bytes => {
             Err(invalid(span, "expected a constant scalar"))
         }
+    }
+}
+
+fn untag(ty: &ExprType) -> ExprType {
+    match ty {
+        ExprType::Tag(_) => ExprType::UntypedInt,
+        other => other.clone(),
     }
 }
 
@@ -20,7 +27,7 @@ pub(crate) fn expect_scalar(
     span: Span,
 ) -> Result<(), Diagnostic> {
     match actual {
-        ExprType::Unknown | ExprType::UntypedInt => Ok(()),
+        ExprType::Unknown | ExprType::UntypedInt | ExprType::Tag(_) => Ok(()),
         ExprType::Scalar(source) if *source == target || *source == ScalarType::Word => Ok(()),
         ExprType::Scalar(_) => Err(invalid(span, "const fn scalar type mismatch")),
         ExprType::Aggregate(_) | ExprType::Bytes => {
@@ -33,6 +40,7 @@ pub(crate) fn check_condition(ty: &ExprType, span: Span) -> Result<(), Diagnosti
     match ty {
         ExprType::Unknown
         | ExprType::UntypedInt
+        | ExprType::Tag(_)
         | ExprType::Scalar(ScalarType::Bool | ScalarType::Word) => Ok(()),
         _ => Err(invalid(span, "condition requires bool or word")),
     }
@@ -57,6 +65,7 @@ pub(crate) fn range_type(lo: &ExprType, hi: &ExprType, span: Span) -> Result<Exp
 }
 
 pub(crate) fn check_unary(op: Rule, ty: &ExprType, span: Span) -> Result<ExprType, Diagnostic> {
+    let ty = &untag(ty);
     require_scalar(ty, span)?;
     if *ty == ExprType::Unknown {
         return Ok(if op == Rule::Not {
@@ -98,6 +107,10 @@ pub(crate) fn check_binary(
 ) -> Result<ExprType, Diagnostic> {
     use crate::types::ScalarType;
     use Rule::*;
+    if let Some(result) = crate::const_enum_check::equality(op, a, b, span) {
+        return result;
+    }
+    let (a, b) = (&untag(a), &untag(b));
     require_scalar(a, span)?;
     require_scalar(b, span)?;
     let predicate = matches!(

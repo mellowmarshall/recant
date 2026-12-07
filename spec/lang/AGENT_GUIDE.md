@@ -492,7 +492,8 @@ or `t.0.1`, including on call results: `make_point(3, 4).x` and `divmod(17, 5).1
 Use `let mut` for field updates (`p.x += 1`, `t.0 = 2`) or whole value assignment.
 Values are copied: changing `b.x` after `let mut b = a` leaves `a.x` unchanged.
 All declarations and branches are type checked, including unused functions.
-Secret types, enum records, and runtime state are not valid function inputs.
+Secret types and runtime state are not valid function inputs. Enum values
+are valid; see Constant enum values.
 Composite comprehensions such as `[make_point(i, i * i) for i in 0..4]` retain
 the 1024 scalar-leaf limit. Use their constants for reversible bulk updates.
 See [const_fn_records.rc](ed2027/const_fn_records.rc) for composite functions,
@@ -559,6 +560,46 @@ signed operators retain their `$` spelling. Division and shifts are checked.
 
 See [const_fn_tables.rc](ed2027/const_fn_tables.rc) for an IEEE CRC-32 table,
 a popcount table, recursive Fibonacci, a matrix, and a reversible caller.
+## Constant enum values
+
+Edition "2027" lets a declared enum be a constant type: top-level `const`,
+`const fn` parameters and results, `let` and `let mut` locals, struct fields,
+tuple elements, and arrays such as `[Option; 4]`. Secret payload fields are
+refused in constant contexts.
+
+Write `Color::Red`, `Option::Some(42)`, `Op::Add { a: 3, b: 4 }`, or
+`Op::Add { a, b }`. Use `lib::Option::Some(1)` for an imported enum and
+`Self::Some(v)` inside an `impl`. Do not write `Option::None(1)`, a bare
+`Option::Some`, an enum struct literal `Option { tag: 1 }`, or `..base` on a
+variant. A value has no fields: `opt.tag` and `opt.p0` are errors in constant
+code. Use `match` to read a payload.
+
+Compare with `==` and `!=` only, and only two values of one enum. Never
+compare an enum value with an integer. A bare unit variant such as
+`Color::Red` is still the tag word in a `u32` context
+(`const T: u32 = Color::Red`, `state.tag == Color::Red`) and is an enum value
+where the type is `Color`.
+
+In a `const fn`, `match` statements and `match` values accept
+`Option::None`, `Color::Red | Color::Blue`, `Option::Some(v)`,
+`Pair::Both(a, _)`, `Op::Add { a, b }`, `Op::Add { a, .. }`, `Op::Add { .. }`,
+and `_`. Cover every variant or end with `_`. Do not match a variant twice,
+put an arm after `_`, bind names in an OR-pattern, or reuse a local name for
+a payload binding. Bindings are immutable copies with the payload type.
+
+Define `impl Option { const fn some(v: u32) -> Self { Self::Some(v) } }` for
+constructors and `const fn unwrap_or(self, d: u32) -> u32` for methods. Call
+them as `Option::some(5).unwrap_or(0)` or `opt.unwrap_or(0)`. A `mut self`
+receiver changes a copy.
+
+Initialize a runtime enum local with a constant only:
+`local opt: Option = Option::Some(42) { ... } delocal opt = Option::Some(42)`.
+`make_opt(7)` and a named constant are also valid. The `delocal` value must
+equal the value the local holds at exit, or the run stops with `SAssert`.
+The C and Rust bindings need each locally declared enum to be borrowed by a
+function parameter. All constant enum work is removed before R-MIR and host
+bindings. See [const_fn_enums.rc](ed2027/const_fn_enums.rc).
+
 ## Constant records and tuples
 
 In edition 2027, use typed constant struct and tuple literals for fixed data.
@@ -579,7 +620,8 @@ initializers. Record and tuple arrays support literals, repeats, and bounded
 comprehensions, with at most 1024 total scalar leaves before expansion.
 Read fields and positions with `P.x`, `T.0`, and `PTS[i].x`; `len(PTS)` is constant.
 Whole-value `+=`, `-=`, and `^=` require matching record or tuple types. Records
-with boolean leaves permit only `^=`. Enum constant literals are rejected.
+with boolean leaves permit only `^=`. Enum fields use variant values; see
+Constant enum values.
 Imports and associated constants preserve these rules. Constant values do not
 appear in bindgen State fields. Use `ed2027/const_records.rc` as the execution,
 formatter, documentation, and language-server reference.

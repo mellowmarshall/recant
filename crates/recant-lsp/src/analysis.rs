@@ -363,7 +363,7 @@ impl Analysis {
                         && (symbol.class != Class::ConstFunction || self.has_receiver(file, symbol))
                         && (class == Class::Struct
                             || symbol.name == "tag"
-                            || symbol.class == Class::Procedure)
+                            || matches!(symbol.class, Class::Procedure | Class::ConstFunction))
                         && (symbol.class != Class::Procedure || symbol.struct_type.is_some())
                 })
                 .map(move |symbol| Resolved {

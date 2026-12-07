@@ -258,3 +258,60 @@ fn generic_types_allow_disjoint_concrete_impls_and_reject_overlaps() {
         );
     }
 }
+
+#[test]
+fn generic_impl_const_fns_coexist_with_payload_enums() {
+    let header = "edition \"2027\"\ntype T = u32\nstruct P { x: T }\nstruct Ring<const N: u32> { buf: [u32; N] }\n";
+    let tail = "r: Ring<4>\nx: u32\n";
+    for (enums, methods) in [
+        (
+            "enum Op { Add { a: u32, b: u32 } }",
+            "const fn cap() -> u32 { N }",
+        ),
+        (
+            "enum Op { Nop, Add { a: T, b: u32, p: P, } }",
+            "const fn cap(o: Op) -> u32 { match o { Op::Add { a, p, .. } => a + p.x + N, Op::Nop => N } }",
+        ),
+        (
+            "enum Option { None, Some(u32) }",
+            "const fn cap(o: Option) -> u32 { match o { Option::Some(v) => v + N, Option::None => N } }",
+        ),
+        (
+            "enum Option { None, Some(P), Two(T, u64) }",
+            "const fn cap(o: Option) -> u32 { match o { Option::Some(p) => p.x + N, Option::Two(a, _) => a, Option::None => N } }",
+        ),
+    ] {
+        let source = format!(
+            "{header}{enums}\n{tail}impl<const N: u32> Ring<N> {{ {methods}\n fn go(&mut self) {{ self.buf[0] += N }} }}\nfn main() {{ cant r.go() }}\n"
+        );
+        if let Err(errors) = parse_checked(&source) {
+            panic!("{source}\n{errors:?}");
+        }
+    }
+    for (enums, methods, message) in [
+        (
+            "enum Op { Nop, Add { a: u32, b: u32 } }",
+            "const fn cap(o: Op) -> u32 { match o { Op::Add { a, z } => a, _ => N } }",
+            "unknown variant field `z`",
+        ),
+        (
+            "enum Option { None, Some(u32) }",
+            "const fn cap(o: Option) -> u32 { match o { Option::Some(a, b) => a + b, _ => N } }",
+            "has 1 payload values, the pattern has 2",
+        ),
+        (
+            "enum Op { Nop, Add { a: Missing, b: u32 } }",
+            "const fn cap() -> u32 { N }",
+            "unknown type `Missing`",
+        ),
+    ] {
+        let source = format!(
+            "{header}{enums}\n{tail}impl<const N: u32> Ring<N> {{ {methods} }}\nfn main() {{ x += 1 }}\n"
+        );
+        let errors = parse_checked(&source).expect_err(&source);
+        assert!(
+            errors.iter().any(|e| e.message.contains(message)),
+            "{source}\n{errors:?}"
+        );
+    }
+}

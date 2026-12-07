@@ -59,6 +59,9 @@ impl Analysis {
     ) -> Option<ValueType<'a>> {
         let depth = depth.checked_sub(1)?;
         let node = symbol.initializer.as_ref()?;
+        if node.rule == Rule::ModernPatternAlternative {
+            return self.enum_payload_type(file, symbol, node);
+        }
         if node.rule != Rule::ConstLet {
             return None;
         }

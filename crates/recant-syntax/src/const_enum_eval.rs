@@ -19,6 +19,13 @@ impl Evaluator<'_> {
             .then(|| ConstValue::Tag(found.key, found.tag))
     }
 
+    pub(crate) fn unit_name(&self, name: &Name) -> Option<ConstValue> {
+        let (ty, member) = split(&name.text)?;
+        variant(self.layout, ty, member)
+            .filter(|found| matches!(found.variant.fields, VariantFields::Unit))
+            .map(|found| ConstValue::Tag(found.key, found.tag))
+    }
+
     pub(crate) fn variant_call(
         &mut self,
         name: &Name,
@@ -172,7 +179,14 @@ pub(crate) fn equal(
 ) -> Option<Result<ConstValue, Diagnostic>> {
     let value = |v: &ConstValue| matches!(v, ConstValue::Record(key, _) if is_enum(key));
     if !value(a) && !value(b) {
-        return None;
+        return match (a, b) {
+            (ConstValue::Tag(x, _), ConstValue::Tag(y, _))
+                if x != y && crate::const_enum_check::comparison(op) =>
+            {
+                Some(Err(crate::const_enum_check::different(x, y, span)))
+            }
+            _ => None,
+        };
     }
     if !matches!(op, Rule::Equal | Rule::NotEqual) {
         return Some(Err(invalid(span, "enum values support only `==` and `!=`")));
@@ -200,14 +214,9 @@ pub(crate) fn equal(
 
 fn compare(key: &str, other: &ConstValue, span: Span) -> Diagnostic {
     match other {
-        ConstValue::Record(actual, _) | ConstValue::Tag(actual, _) if is_enum(actual) => invalid(
-            span,
-            format!(
-                "cannot compare enum `{}` with enum `{}`",
-                bare(key),
-                bare(actual)
-            ),
-        ),
+        ConstValue::Record(actual, _) | ConstValue::Tag(actual, _) if is_enum(actual) => {
+            crate::const_enum_check::different(key, actual, span)
+        }
         _ => invalid(
             span,
             format!(

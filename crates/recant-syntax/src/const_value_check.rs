@@ -26,6 +26,7 @@ pub(crate) fn branch(
         }
         Branch::Match(value, arms, _) => {
             let scrutinee = expr(value, layout, locals, depth)?;
+            crate::const_enum_match::tag_arms(arms, &scrutinee, layout)?;
             if let Some(key) = crate::const_enum_check::scrutinee(&scrutinee) {
                 let inner = crate::const_enum_match::arm_locals(arms, key, layout, locals, span)?;
                 let mut result = None;

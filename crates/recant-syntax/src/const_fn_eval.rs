@@ -246,11 +246,11 @@ impl<'a> Evaluator<'a> {
         if let Some(value) = self.layout.consts.get(&name.text) {
             return Ok(value.clone());
         }
-        let expr = self
-            .layout
-            .const_exprs
-            .get(&name.text)
-            .ok_or_else(|| invalid(name.span, "argument or value is not constant"))?;
+        let Some(expr) = self.layout.const_exprs.get(&name.text) else {
+            return self
+                .unit_name(name)
+                .ok_or_else(|| invalid(name.span, "argument or value is not constant"));
+        };
         if !self.resolving.insert(name.text.clone()) {
             return Err(invalid(name.span, "cyclic const and const fn dependency"));
         }

@@ -114,6 +114,7 @@ impl Index<'_> {
             }
             if let Some(mut symbol) = self.symbol(name, Class::Variable, name) {
                 symbol.scope = Some(scope);
+                symbol.initializer = Some(alternative.clone());
                 self.symbols.push(symbol);
             }
         }

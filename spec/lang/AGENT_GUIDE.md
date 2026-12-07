@@ -539,3 +539,28 @@ checked even in unused constant functions. See
 ## Expression matches
 
 Edition "2027" accepts `match <expression> { ... }` for scalar expressions. Use a trailing `_` unless patterns cover the exact type domain. Patterns must not overlap, and typed constants must match the subject type. Arms must preserve every variable, array and index read by the expression, including writes through `&mut` calls. Secret control is rejected. Array bounds and partial operations stop with `SAssert`; temporary values are uncomputed with no burns. Plain enum places and indexed enum elements keep their payload patterns; general expressions cannot use payload patterns. See [expr_match_showcase.rc](ed2027/expr_match_showcase.rc).
+
+## Execution trace and stop backtrace
+
+Use `recant run FILE.rc --trace` to inspect execution on R-MIR. Each event gives
+its step number, procedure, direction, call depth, source line and column, and
+changed words or park flags. Backward events point to the same source statements
+as their forward counterparts. Memory changes use `m[address]`; park flags use
+`park(name)` with 0 for live, 1 for peak, and 2 for NullZero.
+
+`--trace-limit N` retains at most N events (default 1000, minimum 1). Execution
+continues after this cap; the report gives the full step count and marks a
+truncated trace. A stop reports its source location, active call stack from
+`main` inward, and live store. Waiting callers point to their call statements.
+The exit remains 0 on success and 3 on a runtime stop.
+
+Add `--json` for deterministic JSON. It also works without tracing on both
+`--engine mir` and `--engine emu`. The object contains `ok`, `direction`,
+`engine`, `steps`, `vars`, `memory`, and numeric `parks`. Success includes
+`final_store`; failure includes `stop`, `stop_location`, `backtrace`, and
+`store_at_stop`. Store objects contain `vars`, `memory`, and `parks`. Trace
+reports also include `events` and `truncated`; emitted I/O appears in `outputs`.
+Emulator reports use null source locations and an empty backtrace. With
+`--opt`, source locations are unavailable and appear as null in JSON or `?:?`
+in text. `--trace` requires the MIR engine; `--trace-limit` requires `--trace`.
+Without `--trace` or `--json`, the run output is unchanged.

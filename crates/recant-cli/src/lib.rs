@@ -82,6 +82,9 @@ pub mod profile_pisa;
 pub mod profile_trace;
 pub mod profile_watch;
 mod project;
+mod run_trace;
+mod run_trace_emu;
+mod run_trace_json;
 pub mod sarif;
 pub mod scorecard;
 mod scorecard_entry;
@@ -181,9 +184,15 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             opts,
             input,
             opt,
+            trace,
+            json,
         } => {
-            let m = stages::module(&file, &stages::read(&file)?, opt)?;
-            stages::run(&m, &opts, &input)
+            if trace.is_some() || json {
+                run_trace::command(&file, &opts, &input, opt, trace, json)
+            } else {
+                let m = stages::module(&file, &stages::read(&file)?, opt)?;
+                stages::run(&m, &opts, &input)
+            }
         }
         Cmd::Profile {
             file,

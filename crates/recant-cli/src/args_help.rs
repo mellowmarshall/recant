@@ -27,7 +27,7 @@ pub fn usage() -> String {
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
   recant run FILE.rc [--store W,W,...] [--input W,W,...] [--backward] [--engine mir|emu]
-                     [--fuel N] [--budget N] [--steps N] [--opt]
+                     [--fuel N] [--budget N] [--steps N] [--opt] [--trace [--trace-limit N]] [--json]
   recant profile FILE [--lift FUNC] [--store W,W,...] [--input W,W,...] [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
@@ -136,6 +136,10 @@ pub fn usage() -> String {
   --store    the start store, one word (decimal or 0x hex) per variable (default all 0);
              a program that uses the data memory may add its words: W,W m W,W
   --input    input stream words (decimal or 0x hex), in read order
+  --trace    run: source-mapped steps, changes, and stop backtrace; requires --engine mir
+  --trace-limit N  retain at most N events (positive integer, default 1000); requires --trace
+             Execution continues after the event cap; the report gives total steps and truncation.
+  --json     run: structured final store or stop, on mir or emu; trace events when --trace is set
   --backward run the inverse program (from a final store back to the start)
   --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
   --fuel N   R-MIR only (run --engine mir, profile): core.bend fuel (default {DEFAULT_FUEL})

@@ -103,7 +103,7 @@ fn array(ty: ScalarType, values: &[u64], dims: &[u32], depth: usize) -> String {
     format!("[{items}]")
 }
 
-fn display(value: &ConstValue, depth: usize) -> String {
+pub(crate) fn display(value: &ConstValue, depth: usize) -> String {
     if depth >= 8 {
         return "...".into();
     }
@@ -139,4 +139,14 @@ fn display(value: &ConstValue, depth: usize) -> String {
             }
         }
     }
+}
+
+#[doc = "Evaluate ground call sites, keyed by the callee identifier span, within the constant step limit."]
+#[doc = "The caller must run on the parser stack; runtime arguments are silently skipped."]
+pub fn call_sites(
+    path: Option<&Path>,
+    src: &str,
+    read: &ReadImport<'_>,
+) -> Result<BTreeMap<recant_ast::span::Span, String>, Vec<Diagnostic>> {
+    crate::const_call_values::read(path, src, read)
 }

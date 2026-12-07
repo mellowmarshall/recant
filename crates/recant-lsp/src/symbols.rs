@@ -308,6 +308,13 @@ impl Index<'_> {
         let Some(mut symbol) = self.symbol(node, class, name) else {
             return;
         };
+        if node.rule == Rule::ConstDeclaration {
+            symbol.initializer = node
+                .kids
+                .iter()
+                .find(|n| matches!(n.rule, Rule::Expression | Rule::ConstArrayValue))
+                .cloned();
+        }
         symbol.owner = owner.map(str::to_owned);
         if owner.is_some() && symbol.class == Class::Variable {
             symbol.class = Class::Field;

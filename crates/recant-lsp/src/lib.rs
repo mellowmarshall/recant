@@ -59,3 +59,6 @@ mod symbol_recovery;
 mod call_hierarchy;
 mod code_lens;
 mod type_definition;
+
+mod organize_imports;
+mod range_format;

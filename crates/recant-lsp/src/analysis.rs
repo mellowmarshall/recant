@@ -15,6 +15,7 @@ pub(crate) struct Analysis {
     pub(crate) lines: Vec<Lines>,
     pub(crate) diagnostics: Vec<Report>,
     pub(crate) energy: Option<Energy>,
+    pub(crate) call_values: std::collections::BTreeMap<Span, String>,
     pub(crate) const_values: Vec<std::collections::BTreeMap<String, String>>,
 }
 
@@ -98,7 +99,15 @@ impl Analysis {
         } else {
             Vec::new()
         };
+        let root = &graph.files[0];
+        let call_values = recant_syntax::const_values::call_sites(
+            crate::utf16::file_path(&root.uri).as_deref(),
+            &root.text,
+            &|path| graph.read(path),
+        )
+        .unwrap_or_default();
         Self {
+            call_values,
             const_values,
             graph,
             indexes,
@@ -334,8 +343,9 @@ impl Analysis {
     ) -> Option<impl Iterator<Item = Resolved<'a>> + use<'a>> {
         let (definition, secret) = if let Some(ty) = hit.symbol.struct_type.as_deref() {
             self.resolve_record(hit.file, hit.symbol.selection.start, ty, hit.secret)?
-        } else if let Some(crate::const_pattern_symbols::ValueType::Record(owner)) =
-            self.const_pattern_type(hit.file, hit.symbol, 64)
+        } else if let Some(crate::const_pattern_symbols::ValueType::Record(owner)) = self
+            .const_pattern_type(hit.file, hit.symbol, 64)
+            .or_else(|| self.initializer_type(hit.file, hit.symbol, 64))
         {
             (owner, hit.secret)
         } else {
@@ -349,7 +359,8 @@ impl Analysis {
                 .iter()
                 .filter(move |symbol| {
                     symbol.owner.as_deref() == Some(&owner.name)
-                        && symbol.class != Class::Variant
+                        && !matches!(symbol.class, Class::Variant | Class::Const)
+                        && (symbol.class != Class::ConstFunction || self.has_receiver(file, symbol))
                         && (class == Class::Struct
                             || symbol.name == "tag"
                             || symbol.class == Class::Procedure)

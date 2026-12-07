@@ -12,6 +12,9 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
     let Json::Array(mut actions) = crate::quickfix::actions(doc, params, range) else {
         unreachable!()
     };
+    if let Some(action) = crate::organize_imports::action(doc, params) {
+        actions.push(action);
+    }
     let allowed = params
         .get("context")
         .and_then(|c| c.get("only"))
@@ -42,6 +45,21 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
     };
     let mut edits = Vec::new();
     crate::syntax_nodes::walk(&tree, &mut |node| {
+        if surface.modern && node.rule == Rule::ConstRecordField {
+            let words = &surface.tokens[node.start..node.end];
+            if let [name, colon, value] = words
+                && colon.text == ":"
+                && name.text == value.text
+                && name.kind == recant_syntax::lexer::Kind::Identifier
+                && surface.comments(surface.span(node)).is_empty()
+            {
+                edits.push(Edit {
+                    span: surface.span(node),
+                    replacement: name.text.clone(),
+                    title: "Use field shorthand",
+                });
+            }
+        }
         if node.rule == Rule::Statements {
             statements(&surface, node, &mut edits);
         }
@@ -81,10 +99,10 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
     Json::Array(actions)
 }
 
-struct Edit {
-    span: Span,
-    replacement: String,
-    title: &'static str,
+pub(crate) struct Edit {
+    pub(crate) span: Span,
+    pub(crate) replacement: String,
+    pub(crate) title: &'static str,
 }
 struct Surface<'a> {
     text: &'a str,
@@ -208,7 +226,7 @@ fn casts(doc: &Analysis, source: &Surface<'_>, node: &Cst, edits: &mut Vec<Edit>
     }
 }
 
-fn valid(doc: &Analysis, edit: &Edit) -> bool {
+pub(crate) fn valid(doc: &Analysis, edit: &Edit) -> bool {
     let source = &doc.graph.files[0];
     let mut buffers: Buffers = doc
         .graph

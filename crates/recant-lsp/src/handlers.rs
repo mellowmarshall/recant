@@ -66,6 +66,23 @@ impl Session {
                 self.state = State::Shutdown;
                 Ok(Json::Null)
             }
+            "textDocument/rangeFormatting" => {
+                if !formatting::valid_options(params) {
+                    return Err(INVALID_PARAMS);
+                }
+                let (start, end) = features::action_range(params).ok_or(INVALID_PARAMS)?;
+                let Some(doc) = self.document(params)? else {
+                    return Ok(empty());
+                };
+                let text = &doc.graph.files[0].text;
+                for position in [start, end] {
+                    let offset = doc.lines[0].offset(text, position).ok_or(INVALID_PARAMS)?;
+                    if doc.lines[0].position(text, offset) != position {
+                        return Err(INVALID_PARAMS);
+                    }
+                }
+                Ok(crate::range_format::format(doc, start, end))
+            }
             "textDocument/formatting" => {
                 if !formatting::valid_options(params) {
                     return Err(INVALID_PARAMS);
@@ -351,6 +368,7 @@ fn capabilities() -> Json {
             object([
                 ("positionEncoding", string("utf-16")),
                 ("documentFormattingProvider", supported.clone()),
+                ("documentRangeFormattingProvider", supported.clone()),
                 ("referencesProvider", supported.clone()),
                 ("documentHighlightProvider", supported.clone()),
                 ("inlayHintProvider", supported.clone()),
@@ -383,7 +401,10 @@ fn capabilities() -> Json {
                 ("codeActionProvider", supported),
                 (
                     "completionProvider",
-                    object([("triggerCharacters", Json::Array(vec![string(".")]))]),
+                    object([(
+                        "triggerCharacters",
+                        Json::Array(vec![string("."), string(":")]),
+                    )]),
                 ),
                 (
                     "executeCommandProvider",

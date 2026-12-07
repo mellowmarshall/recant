@@ -213,3 +213,5 @@ mod const_fn_types;
 mod composite_init;
 mod composite_init_values;
 mod composite_local_lower;
+
+mod const_call_values;

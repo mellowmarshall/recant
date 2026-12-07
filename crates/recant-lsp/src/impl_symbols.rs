@@ -104,3 +104,14 @@ impl Index<'_> {
         self.symbols.push(owner);
     }
 }
+
+impl crate::analysis::Analysis {
+    pub(crate) fn has_receiver(&self, file: usize, method: &crate::symbols::Symbol) -> bool {
+        self.indexes[file].iter().any(|p| {
+            p.class == Class::Variable
+                && p.name == "self"
+                && p.selection.start > method.selection.end
+                && p.selection.end <= method.signature.end
+        })
+    }
+}

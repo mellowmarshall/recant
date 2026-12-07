@@ -38,6 +38,15 @@ pub(crate) fn action(doc: &Analysis, params: &Json) -> Option<Json> {
         source.tokens[spans.first()?.0].span.start,
         source.tokens[spans.last()?.1 - 1].span.end,
     );
+    let line_end = source.text[span.end..]
+        .find('\n')
+        .map_or(source.text.len(), |n| span.end + n);
+    if !source.text[span.end..line_end]
+        .chars()
+        .all(char::is_whitespace)
+    {
+        return None;
+    }
     let mut previous = span.start;
     let mut entries = Vec::new();
     for (import, (start, end)) in imports.iter().zip(spans) {

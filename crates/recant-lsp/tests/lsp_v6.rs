@@ -386,6 +386,8 @@ fn organize_imports_filters_comments_dedup_and_idempotence() {
     for text in [
         text.replace("import \"a.rc\"", "// keep this note\nimport \"a.rc\""),
         text.replace(" as bits;", " as bits; // attached note"),
+        "edition \"2027\"\nimport \"z.rc\" as z;\nimport \"a.rc\" as a; // documents a\nfn main() {}\n"
+            .to_owned(),
     ] {
         c.open(URI, &text);
         assert!(

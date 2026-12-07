@@ -1,0 +1,129 @@
+//! Reversible pseudo-random generators with zero erasure.
+//! Every step is a bijection on its state, so `recant` returns the previous state.
+edition "2027"
+
+/// Weyl increment: the 32-bit golden-ratio constant, an odd number.
+const WEYL: u32 = 0x9E3779B9
+
+/// Reference Marsaglia Xorshift32 step with shifts 13, 17 and 5.
+const fn xorshift32(x: u32) -> u32 {
+  let a = x ^ (x << 13)
+  let b = a ^ (a >> 17)
+  b ^ (b << 5)
+}
+
+/// Reference inverse of one Xorshift32 step.
+const fn unxorshift32(y: u32) -> u32 {
+  let c = y ^ (y << 5)
+  let d = c ^ (c << 10)
+  let b = d ^ (d << 20)
+  let a = b ^ (b >> 17)
+  a ^ (a << 13) ^ (a << 26)
+}
+
+/// Reference Marsaglia Xorshift64 step with shifts 13, 7 and 17.
+const fn xorshift64(x: u64) -> u64 {
+  let a = x ^ (x << 13)
+  let b = a ^ (a >> 7)
+  b ^ (b << 17)
+}
+
+/// Reference Weyl-Feistel step; returns the new high word.
+const fn weyl_feistel_hi(lo: u32, hi: u32, key: u32) -> u32 {
+  let l = lo + WEYL
+  let t = l + key
+  let h = hi ^ ((t << 7) | (t >> 25))
+  h + (l ^ (l >> 16))
+}
+
+const assert xorshift32(1) == 270369
+const assert xorshift32(xorshift32(1)) == 67634689
+const assert xorshift32(2463534242) == 723471715
+const assert unxorshift32(xorshift32(2463534242)) == 2463534242
+const assert unxorshift32(xorshift32(0xFFFFFFFF)) == 0xFFFFFFFF
+const assert xorshift64(88172645463325252) == 8748534153485358512
+const assert xorshift64(8748534153485358512) == 3040900993826735515
+const assert weyl_feistel_hi(0, 0, 0) == 0xB9F4C45D
+
+/// Advance a Marsaglia Xorshift32 state in place.
+/// A zero state stays zero; `recant` steps back to the exact previous state.
+#[budget(erased_bits <= 0)]
+fn xorshift32_step(state: &mut u32) {
+  local t: u32 = 0 {
+    t ^= state
+    state ^= t << 13
+    t ^= state ^ (state << 13) ^ (state << 26)
+  } delocal t = 0
+  local t: u32 = 0 {
+    t ^= state
+    state ^= t >> 17
+    t ^= state ^ (state >> 17)
+  } delocal t = 0
+  local t: u32 = 0 {
+    t ^= state
+    state ^= t << 5
+    t ^= state ^ (state << 5) ^ (state << 10) ^ (state << 15) ^ (state << 20) ^ (state << 25) ^ (state << 30)
+  } delocal t = 0
+}
+
+/// Advance a Marsaglia Xorshift64 state in place.
+/// A zero state stays zero; `recant` steps back to the exact previous state.
+#[budget(erased_bits <= 0)]
+fn xorshift64_step(state: &mut u64) {
+  local t: u64 = 0 {
+    t ^= state
+    state ^= t << 13
+    with {
+      let a: u64 = state ^ (state << 13)
+      let b: u64 = a ^ (a << 26)
+    } do {
+      t ^= b ^ (b << 52)
+    }
+  } delocal t = 0
+  local t: u64 = 0 {
+    t ^= state
+    state ^= t >> 7
+    with {
+      let a: u64 = state ^ (state >> 7)
+      let b: u64 = a ^ (a >> 14)
+      let c: u64 = b ^ (b >> 28)
+    } do {
+      t ^= c ^ (c >> 56)
+    }
+  } delocal t = 0
+  local t: u64 = 0 {
+    t ^= state
+    state ^= t << 17
+    with {
+      let a: u64 = state ^ (state << 17)
+    } do {
+      t ^= a ^ (a << 34)
+    }
+  } delocal t = 0
+}
+
+/// One Weyl-sequence and ARX Feistel step on a 64-bit state split in two words.
+/// `lo` advances by `WEYL`, so it has period 2^32. `hi` takes a keyed round of `lo`.
+/// This is a statistical generator, not a cryptographic one.
+#[budget(erased_bits <= 0)]
+fn weyl_feistel_step(lo: &mut u32, hi: &mut u32, key: &u32) {
+  lo += WEYL
+  with {
+    let t: u32 = lo + key
+  } do {
+    hi ^= (t << 7) | (t >> 25)
+  }
+  hi += lo ^ (lo >> 16)
+}
+
+/// Bijective two-word add-rotate-xor diffusion mixer.
+#[budget(erased_bits <= 0)]
+fn mix32(a: &mut u32, b: &mut u32) {
+  a += b
+  b rotl= 13
+  b ^= a
+  a rotl= 16
+  a += b
+  b rotl= 17
+  b ^= a
+}

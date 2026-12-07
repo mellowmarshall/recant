@@ -1,0 +1,177 @@
+//! Reversible error-correcting codes and Morton interleaving with zero erasure.
+//! Hamming bit `k` holds codeword position `k + 1`: p1, p2, d1, p4, d2, d3, d4.
+//! So a nonzero syndrome `s` names the flipped bit `s - 1` directly.
+edition "2027"
+
+/// Reference Hamming(7,4) codeword of the low four data bits.
+const fn hamming74(data: u32) -> u32 {
+  let d1 = data & 1
+  let d2 = (data >> 1) & 1
+  let d3 = (data >> 2) & 1
+  let d4 = (data >> 3) & 1
+  (d1 ^ d2 ^ d4) | ((d1 ^ d3 ^ d4) << 1) | (d1 << 2) | ((d2 ^ d3 ^ d4) << 3) | (d2 << 4) | (d3 << 5) | (d4 << 6)
+}
+
+/// Reference three-bit syndrome of the low seven codeword bits.
+const fn syndrome74(code: u32) -> u32 {
+  let s1 = (code ^ (code >> 2) ^ (code >> 4) ^ (code >> 6)) & 1
+  let s2 = ((code >> 1) ^ (code >> 2) ^ (code >> 5) ^ (code >> 6)) & 1
+  let s4 = ((code >> 3) ^ (code >> 4) ^ (code >> 5) ^ (code >> 6)) & 1
+  s1 | (s2 << 1) | (s4 << 2)
+}
+
+/// Reference even parity of the low eight bits.
+const fn parity8(x: u32) -> u32 {
+  let a = x ^ (x >> 4)
+  let b = a ^ (a >> 2)
+  (b ^ (b >> 1)) & 1
+}
+
+/// Reference SECDED(8,4) codeword: Hamming(7,4) and an overall parity bit 7.
+const fn secded84(data: u32) -> u32 {
+  let h = hamming74(data)
+  h | (parity8(h) << 7)
+}
+
+/// Reference SECDED(8,4) decode: `status << 4 | error_pos`.
+const fn secded84_decode(c: u32) -> u32 {
+  let s = syndrome74(c)
+  if parity8(c) == 0 {
+    if s == 0 {
+      0
+    } else {
+      32
+    }
+  } else if s == 0 {
+    24
+  } else {
+    16 | s
+  }
+}
+
+/// True when every codeword, single error and double error decodes as specified.
+const fn secded84_table_ok() -> bool {
+  let mut ok = true
+  for d in 0..16 {
+    let c = secded84(d)
+    ok = ok && secded84_decode(c) == 0
+    for k in 0..8 {
+      ok = ok && secded84_decode(c ^ (1 << k)) == 17 + k
+      for j in 0..k {
+        ok = ok && secded84_decode(c ^ (1 << k) ^ (1 << j)) == 32
+      }
+    }
+  }
+  ok
+}
+
+const assert hamming74(0) == 0
+const assert hamming74(0xF) == 0x7F
+const assert hamming74(0xB) == 0x55
+const assert syndrome74(hamming74(0xB) ^ 0x10) == 5
+const assert secded84(0xB) == 0x55
+const assert secded84(0x1) == 0x87
+const assert secded84_table_ok()
+
+/// XOR the Hamming(7,4) codeword of `data4 & 0xF` into `code7`.
+#[budget(erased_bits <= 0)]
+fn hamming74_encode_acc(data4: &u32, code7: &mut u32) {
+  with {
+    let d1: u32 = data4 & 1
+    let d2: u32 = (data4 >> 1) & 1
+    let d3: u32 = (data4 >> 2) & 1
+    let d4: u32 = (data4 >> 3) & 1
+  } do {
+    code7 ^= (d1 ^ d2 ^ d4) | ((d1 ^ d3 ^ d4) << 1) | (d1 << 2) | ((d2 ^ d3 ^ d4) << 3) | (d2 << 4) | (d3 << 5) | (d4 << 6)
+  }
+}
+
+/// XOR the syndrome of the low seven bits of `code7` into `syn3`.
+/// 0 means clean; 1..=7 is the 1-based position of one flipped bit.
+#[budget(erased_bits <= 0)]
+fn hamming74_syndrome_acc(code7: &u32, syn3: &mut u32) {
+  syn3 ^= ((code7 ^ (code7 >> 2) ^ (code7 >> 4) ^ (code7 >> 6)) & 1) | ((((code7 >> 1) ^ (code7 >> 2) ^ (code7 >> 5) ^ (code7 >> 6)) & 1) << 1) | ((((code7 >> 3) ^ (code7 >> 4) ^ (code7 >> 5) ^ (code7 >> 6)) & 1) << 2)
+}
+
+/// XOR the SECDED(8,4) codeword of `data4 & 0xF` into `code8`.
+/// Bits 0..6 are Hamming(7,4); bit 7 makes the eight bits even parity.
+#[budget(erased_bits <= 0)]
+fn secded84_encode_acc(data4: &u32, code8: &mut u32) {
+  with {
+    let h: u32 = 0;
+    cant hamming74_encode_acc(&data4, &mut h)
+    let a: u32 = h ^ (h >> 4)
+    let b: u32 = a ^ (a >> 2)
+  } do {
+    code8 ^= h | (((b ^ (b >> 1)) & 1) << 7)
+  }
+}
+
+/// Correct one flipped bit or detect two in the low eight bits of `code8`.
+/// Start `error_pos` and `status` at 0. Afterwards `status` is 0 for clean,
+/// 1 for a corrected single error, or 2 for a detected double error.
+/// `error_pos` is 1..=7 for Hamming bit `error_pos - 1`, 8 for parity bit 7,
+/// and 0 otherwise. A double error leaves `code8` unchanged.
+/// No bit is erased: `recant` restores the received word and clears both outputs.
+#[budget(erased_bits <= 0)]
+fn secded84_correct(code8: &mut u32, error_pos: &mut u32, status: &mut u32) {
+  with {
+    let syn: u32 = 0;
+    cant hamming74_syndrome_acc(&code8, &mut syn)
+    let a: u32 = code8 ^ (code8 >> 4)
+    let b: u32 = a ^ (a >> 2)
+    let parity: u32 = (b ^ (b >> 1)) & 1
+  } do {
+    if parity == 1 {
+      status ^= 1
+      if syn == 0 {
+        error_pos ^= 8
+      } else {
+        error_pos ^= syn
+      }
+    } else {
+      if syn != 0 {
+        status ^= 2
+      }
+    }
+  }
+  if status == 1 && error_pos >= 1 && error_pos <= 8 {
+    code8 ^= 1 << (error_pos - 1)
+  }
+}
+
+/// XOR the 32-bit Morton code of `x & 0xFFFF` and `y & 0xFFFF` into `z`.
+/// Bit `i` of `x` goes to bit `2 * i`; bit `i` of `y` goes to bit `2 * i + 1`.
+#[budget(erased_bits <= 0)]
+fn morton2d_pack_acc(x: &u32, y: &u32, z: &mut u32) {
+  with {
+    let x0: u32 = x & 0xFFFF
+    let x1: u32 = (x0 | (x0 << 8)) & 0x00FF00FF
+    let x2: u32 = (x1 | (x1 << 4)) & 0x0F0F0F0F
+    let x3: u32 = (x2 | (x2 << 2)) & 0x33333333
+    let y0: u32 = y & 0xFFFF
+    let y1: u32 = (y0 | (y0 << 8)) & 0x00FF00FF
+    let y2: u32 = (y1 | (y1 << 4)) & 0x0F0F0F0F
+    let y3: u32 = (y2 | (y2 << 2)) & 0x33333333
+  } do {
+    z ^= ((x3 | (x3 << 1)) & 0x55555555) | (((y3 | (y3 << 1)) & 0x55555555) << 1)
+  }
+}
+
+/// XOR the even bits of `z` into `x` and the odd bits into `y`, as 16-bit values.
+#[budget(erased_bits <= 0)]
+fn morton2d_unpack_acc(z: &u32, x: &mut u32, y: &mut u32) {
+  with {
+    let x0: u32 = z & 0x55555555
+    let x1: u32 = (x0 | (x0 >> 1)) & 0x33333333
+    let x2: u32 = (x1 | (x1 >> 2)) & 0x0F0F0F0F
+    let x3: u32 = (x2 | (x2 >> 4)) & 0x00FF00FF
+    let y0: u32 = (z >> 1) & 0x55555555
+    let y1: u32 = (y0 | (y0 >> 1)) & 0x33333333
+    let y2: u32 = (y1 | (y1 >> 2)) & 0x0F0F0F0F
+    let y3: u32 = (y2 | (y2 >> 4)) & 0x00FF00FF
+  } do {
+    x ^= (x3 | (x3 >> 8)) & 0xFFFF
+    y ^= (y3 | (y3 >> 8)) & 0xFFFF
+  }
+}

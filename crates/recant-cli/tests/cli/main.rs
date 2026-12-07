@@ -146,6 +146,7 @@ mod const_struct_assign;
 mod const_value_expr;
 
 mod stdlib_galois;
+mod stdlib_prng_ecc_transform;
 mod stdlib_sort;
 
 mod strided_loops;

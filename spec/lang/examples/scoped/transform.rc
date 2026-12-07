@@ -1,0 +1,102 @@
+//! Lossless in-place array transforms with zero erasure.
+//! Each forward transform is a bijection; `recant` runs the exact inverse.
+edition "2027"
+
+/// Reference Haar lifting low band: `even + floor((odd - even) / 2)`.
+const fn haar_low(even: i32, odd: i32) -> i32 {
+  even + ((odd - even) >>$ 1)
+}
+
+/// Reference Haar lifting high band: `odd - even`.
+const fn haar_high(even: i32, odd: i32) -> i32 {
+  odd - even
+}
+
+/// Reference inverse Haar lifting: the even sample from both bands.
+const fn haar_even(low: i32, high: i32) -> i32 {
+  low - (high >>$ 1)
+}
+
+/// Reference keyed ARX round function of the Feistel shuffle.
+const fn feistel_f(x: u32, key: u32) -> u32 {
+  let t = x + key
+  let r = (t << 7) | (t >> 25)
+  r
+}
+
+const assert haar_low(5, 8) == 6
+const assert haar_high(5, 8) == 3
+const assert haar_low(-5, -8) == -7
+const assert haar_high(-5, -8) == -3
+const assert haar_low(3, -4) == -1
+const assert haar_even(haar_low(-7, 2), haar_high(-7, 2)) == -7
+const assert haar_even(haar_low(2147483647, -2147483648), haar_high(2147483647, -2147483648)) == 2147483647
+const assert feistel_f(1, 0) == 128
+const assert feistel_f(0x02000000, 0) == 1
+
+/// Replace each element after the first with its difference from the previous
+/// element, modulo 2^32. `recant` runs a prefix sum and restores the input.
+#[budget(erased_bits <= 0)]
+fn delta_encode<const N: u32>(arr: &mut [u32; N]) {
+  for i in (1..N).rev() {
+    local prev: u32 = 0 {
+      prev ^= arr[i - 1]
+      arr[i] -= prev
+      prev ^= arr[i - 1]
+    } delocal prev = 0
+  }
+}
+
+/// Integer Haar S-transform: `odd` becomes the difference `odd - even`, and
+/// `even` becomes `even + floor(difference / 2)`. Signed arithmetic wraps at
+/// 32 bits, and `recant` is exact for every pair of `i32` values.
+#[budget(erased_bits <= 0)]
+fn haar_lift_pair(even: &mut i32, odd: &mut i32) {
+  odd -= even
+  even += odd >>$ 1
+}
+
+/// Apply `haar_lift_pair` to each pair `(2 * k, 2 * k + 1)` for `k < N / 2`.
+/// For odd `N` the last element is unchanged.
+#[budget(erased_bits <= 0)]
+fn haar_lift_array<const N: u32>(arr: &mut [i32; N]) {
+  for k in 0..(N >> 1) {
+    local even: i32 = 0 {
+      local odd: i32 = 0 {
+        even <=> arr[2 * k]
+        odd <=> arr[2 * k + 1]
+        cant haar_lift_pair(&mut even, &mut odd)
+        odd <=> arr[2 * k + 1]
+        even <=> arr[2 * k]
+      } delocal odd = 0
+    } delocal even = 0
+  }
+}
+
+/// Keyed two-round ARX Feistel pass over each adjacent pair `(i - 1, i)`, from
+/// left to right, so every word affects all words after it. Each pair takes
+/// `right ^= rotl(left + key, 7)` and then `left += rotl(right ^ key, 13)`.
+/// This is reversible scrambling, not encryption.
+#[budget(erased_bits <= 0)]
+fn feistel_shuffle<const N: u32>(arr: &mut [u32; N], key: &u32) {
+  for i in 1..N {
+    local left: u32 = 0 {
+      local right: u32 = 0 {
+        left <=> arr[i - 1]
+        right <=> arr[i]
+        with {
+          let t: u32 = left + key
+        } do {
+          right ^= (t << 7) | (t >> 25)
+        }
+        with {
+          let u: u32 = right ^ key
+        } do {
+          left += (u << 13) | (u >> 19)
+        }
+        right <=> arr[i]
+        left <=> arr[i - 1]
+      } delocal right = 0
+    } delocal left = 0
+  }
+}

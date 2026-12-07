@@ -29,7 +29,7 @@ pub fn run_bounded_io(
         (limit, u64::from(limit)),
         (start, streams),
         seen,
-        &mut None,
+        (&mut None, &mut ()),
     )
     .map_err(|at| at.stop)
 }

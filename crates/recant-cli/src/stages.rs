@@ -301,3 +301,30 @@ pub fn emulated(b: &Compiled, out: Emu, steps: u64) -> (String, Exit) {
         Emu::Limit => (format!("limit {steps}"), Exit::Limit),
     }
 }
+
+#[doc = "Checked lowering and source map for execution reports; optimized code has no source map."]
+pub fn module_mapped(
+    file: &str,
+    src: &str,
+    opt: bool,
+) -> Result<(Module, Option<recant_mir::lower::SourceMap>), Exit> {
+    let lowered = recant_syntax::contracts::parse_file(Path::new(file), src)
+        .and_then(|p| lower_contracted(&p));
+    let (m, map) = match lowered {
+        Ok(pair) => pair,
+        Err(ds) => {
+            report(file, &ds, src);
+            return Err(Exit::Diagnostics);
+        }
+    };
+    let ds = checked(&m, |c| Ok(park::diagnostics(c, &map)))?;
+    if !ds.is_empty() {
+        report(file, &ds, src);
+        return Err(Exit::Diagnostics);
+    }
+    if opt {
+        Ok((crate::certify::optimized(&m), None))
+    } else {
+        Ok((m, Some(map)))
+    }
+}

@@ -138,3 +138,5 @@ mod stdlib_galois;
 mod stdlib_sort;
 
 mod strided_loops;
+
+mod run_trace;

@@ -25,7 +25,7 @@ use crate::ir::{Expr, Instr, Link, Module, Proc, Value};
 use std::collections::{BTreeSet, HashMap};
 
 /// The variable of each value of `p` (module doc).
-fn variables(p: &Proc) -> HashMap<Value, usize> {
+pub(super) fn variables(p: &Proc) -> HashMap<Value, usize> {
     let mut var = HashMap::new();
     for b in &p.blocks {
         for (i, v) in b.head.values().iter().enumerate() {

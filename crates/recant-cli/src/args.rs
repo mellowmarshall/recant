@@ -114,6 +114,10 @@ pub enum Cmd {
         input: Vec<u32>,
         /// Rewrite the linear regions first.
         opt: bool,
+        #[doc = "Maximum recorded events when tracing is enabled."]
+        trace: Option<usize>,
+        #[doc = "Emit a structured run result."]
+        json: bool,
     },
     /// `profile FILE ...` (both engines, forward: `opts.engine` and
     /// `opts.backward` are not used).
@@ -388,6 +392,12 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             deny: get("--deny-thermodynamic-loss").is_some(),
         },
         _ => Cmd::Run {
+            trace: crate::run_trace::parse_limit(
+                get("--trace").is_some(),
+                val("--trace-limit"),
+                val("--engine"),
+            )?,
+            json: get("--json").is_some(),
             file,
             opts: run_opts(&val, get("--backward").is_some(), false)?,
             input: input_words(val("--input"))?,

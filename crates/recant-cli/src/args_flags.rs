@@ -108,6 +108,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         choices: &[],
         flags: &[
             "--opt",
+            "--trace",
+            "--trace-limit=",
+            "--json",
             "--store=",
             "--input=",
             "--backward",
@@ -279,6 +282,10 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--msize" => "Data memory size in 32-bit words",
         "--store" => "Initial store words (comma-separated)",
         "--input" => "Input stream words (comma-separated)",
+        "--trace" => "Emit source-mapped execution steps and stop backtraces (mir only)",
+        "--trace-limit" => {
+            "Maximum retained trace events (positive integer, default 1000; requires --trace)"
+        }
         "--backward" => "Run the inverse program backward",
         "--fuel" => "R-MIR interpreter call fuel limit",
         "--budget" => "R-MIR interpreter loop iteration budget",

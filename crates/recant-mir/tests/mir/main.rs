@@ -11,3 +11,5 @@ mod memory;
 mod park;
 mod programs;
 mod recheck;
+
+mod trace;

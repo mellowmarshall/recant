@@ -108,10 +108,17 @@ impl Reader<'_> {
         atoms: &impl Fn(&Cst) -> Option<Value>,
     ) -> Result<Value, Diagnostic> {
         let span = self.span(n);
+        if matches!(n.rule, Rule::ConstIfExpression | Rule::ConstMatchExpression) {
+            return Err(crate::const_fn::invalid(
+                span,
+                "if and match value expressions require a compile-time context",
+            ));
+        }
         if n.rule == Rule::Expression
             && !self.locals.borrow().structs.const_fns.is_empty()
             && let Ok(expr) = self.const_expr(n)
             && expr.needs_evaluator()
+            && !expr.has_value_branch()
             && expr.is_closed(&self.locals.borrow().structs)
         {
             let mut errors = Vec::new();
@@ -204,6 +211,12 @@ impl Reader<'_> {
         Ok(Some(match n.rule {
             Rule::ConstCall => {
                 let expr = self.const_call(n)?;
+                if expr.has_value_branch() {
+                    return Err(crate::const_fn::invalid(
+                        span,
+                        "if and match value expressions require a compile-time context",
+                    ));
+                }
                 let mut errors = Vec::new();
                 let value = expr.eval(&self.locals.borrow().structs, &mut errors);
                 match value {

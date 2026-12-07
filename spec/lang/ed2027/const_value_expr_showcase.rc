@@ -1,0 +1,90 @@
+edition "2027"
+
+struct Point { x: u32, y: u32 }
+const WIDE: bool = true
+const MASK: u32 = if WIDE {
+  255
+} else {
+  15
+}
+const MODE: u32 = if false {
+  0
+} else if WIDE {
+  1
+} else {
+  2
+}
+const POINT: Point = match MODE {
+  0 => Point { x: 1, y: 2 },
+  _ => Point { x: 3, y: 4 },
+}
+const TABLE: [u32; 4] = [if i % 2 == 0 {
+  i
+} else {
+  0
+} for i in 0..4]
+const fn guarded(n: u32, d: u32) -> u32 {
+  return if d != 0 {
+    n / d
+  } else {
+    0
+  }
+}
+const fn choose(c: bool) -> u32 {
+  let mut n = 1 + if c {
+    2
+  } else {
+    3
+  }
+  n = match n {
+    3 => {
+      let add = 4;
+      n + add
+    },
+    _ => 8
+  }
+  return guarded(if c {
+    n
+  } else {
+    0
+  }, 1)
+}
+const fn pair(c: bool) -> (u32, u32) {
+  return match c {
+    true => (5, 6),
+    false => (7, 8)
+  }
+}
+const fn point(c: bool) -> Point {
+  let p = if c {
+    Point { x: 9, y: 10 }
+  } else {
+    POINT
+  }
+  p
+}
+const fn table(c: bool) -> [u32; 2] {
+  if c {
+    [11, 12]
+  } else {
+    [13, 14]
+  }
+}
+const fn nested(c: bool) -> u32 {
+  match c {
+    true => if c {
+      2
+    } else {
+      3
+    },
+    false => 4
+  }
+}
+const RESULT: u32 = MASK + MODE + POINT.x + TABLE[2] + choose(true) + pair(true).0 + point(true).x + table(true)[1] + nested(true) + guarded(7, 0)
+const assert RESULT == 296
+out: u32
+
+fn main() {
+  out += RESULT
+}
+// run: [0] -> [296]

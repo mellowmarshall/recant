@@ -123,6 +123,8 @@ module.exports = {
   scalar_limit: $ => seq($.scalar_type, "::", $.identifier),
 
   _primary: $ => choice(
+    $.const_if_expression,
+    $.const_match_expression,
     $.const_call,
     $.const_array_literal,
     $.const_record_literal,

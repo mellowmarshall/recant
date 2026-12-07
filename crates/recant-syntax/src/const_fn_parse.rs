@@ -58,6 +58,12 @@ impl Reader<'_> {
                 let n = &wrapper.kids[0];
                 let exprs = kids(n, Rule::Expression);
                 let name = || self.name(kids(n, Rule::Identifier)[0]);
+                if index + 1 == statements.len()
+                    && matches!(n.rule, Rule::ConstIf | Rule::ConstMatch)
+                    && let Ok(value) = self.const_branch(n)
+                {
+                    return Ok(Statement::Return(value, self.span(n)));
+                }
                 Ok(match n.rule {
                     Rule::ConstAssertStatement => Statement::Assert(self.const_assertion(n)?),
                     Rule::ConstLet => Statement::Let(

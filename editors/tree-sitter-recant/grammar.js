@@ -28,6 +28,7 @@ module.exports = grammar({
   ],
 
   conflicts: $ => [
+    [$.const_match_arm, $.const_match_expr_arm],
     [$.byte_string_length, $.identifier],
     [$.qualified_name, $._qualified_identifier, $.variant_tag],
     [$._qualified_identifier, $.place],

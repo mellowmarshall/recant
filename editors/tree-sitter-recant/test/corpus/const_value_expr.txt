@@ -1,0 +1,96 @@
+==================
+Compile-time branch values
+==================
+edition "2027"
+const X: u32 = if true { 1 } else if false { 2 } else { 3 }
+const A: [u32; 2] = [if i == 0 { i } else { 0 } for i in 0..2]
+const fn f(c: bool) -> u32 {
+    let n = match c { true => { let x = 2; x }, false => 3 }
+    return 1 + if c { n } else { 0 }
+}
+fn main() {}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_if_expression
+      (place
+        (identifier))
+      (const_block
+        (number))
+      (const_if_expression
+        (place
+          (identifier))
+        (const_block
+          (number))
+        (const_block
+          (number)))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
+    (const_array_literal
+      (const_comprehension
+        (const_if_expression
+          (comparison_expression
+            (place
+              (identifier))
+            (number))
+          (const_block
+            (place
+              (identifier)))
+          (const_block
+            (number)))
+        (identifier)
+        (number)
+        (number))))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (modern_type
+      (scalar_type))
+    (const_block
+      (const_let
+        (identifier)
+        (const_match_expression
+          (place
+            (identifier))
+          (const_match_expr_arm
+            (modern_match_pattern
+              (identifier))
+            (const_block
+              (const_let
+                (identifier)
+                (number))
+              (place
+                (identifier))))
+          (const_match_expr_arm
+            (modern_match_pattern
+              (identifier))
+            (number))))
+      (const_return
+        (binary_expression
+          (number)
+          (const_if_expression
+            (place
+              (identifier))
+            (const_block
+              (place
+                (identifier)))
+            (const_block
+              (number)))))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))

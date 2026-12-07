@@ -673,6 +673,25 @@ See [const_fn_arrays_match.rc](ed2027/const_fn_arrays_match.rc) for Fibonacci ta
 inverse permutations, matrix multiplication, and scalar classification.
 Conditions follow the existing bool/word rules; typed integers require a comparison.
 
+Edition "2027" also permits compile-time value expressions:
+`const MASK: u32 = if WIDE { 65535 } else { 255 }` and
+`const N: u32 = match MODE { 0 => 7, _ => { let n = 8; n } }`.
+Use these in constants, array elements and comprehensions, and in const function
+bindings, assignments, assertions, arguments, returns, and block tails.
+An `if` value requires `else`; `else if` chains are allowed. Each block must
+end with a value expression without a semicolon. Use explicit returns in
+statement branches, not inside a value branch.
+Branch types must agree, including record identity, tuple fields, and array
+lengths. An untyped integer can take the scalar type of another branch.
+Match patterns must cover the complete scalar domain or end with `_`.
+Overlapping patterns, empty ranges, out-of-range patterns, and arms after `_`
+are errors. All branches are checked, including unused functions and untaken
+arms. Only the selected branch executes, under the constant evaluation budget.
+Thus `if d != 0 { n / d } else { 0 }` is safe when `d` is zero.
+Block locals do not escape and cannot shadow outer locals. Only mutable locals
+can change. Runtime reversible expressions and legacy syntax do not accept
+these forms. See [const_value_expr_showcase.rc](ed2027/const_value_expr_showcase.rc).
+
 Calls may refer to later functions, recurse, and use imported functions and constants.
 They are accepted in constant initializers, array lengths, const-generic arguments,
 scalar match patterns, and runtime expressions whose arguments are constant.

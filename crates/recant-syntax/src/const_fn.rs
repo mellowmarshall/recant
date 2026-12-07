@@ -95,6 +95,13 @@ pub(crate) fn evaluate(
     layout: &StructLayout,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<ConstValue> {
+    if expr.has_value_branch()
+        && let Err(error) =
+            crate::const_fn_check::expr(expr, layout, &crate::const_fn_check::Locals::new(), 0)
+    {
+        errors.push(error);
+        return None;
+    }
     match crate::const_fn_eval::Evaluator::new(layout).expr(expr) {
         Ok(ConstValue::Integer(value)) => {
             if (i128::from(i32::MIN)..=i128::from(u32::MAX)).contains(&value) {

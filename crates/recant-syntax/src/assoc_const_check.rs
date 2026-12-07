@@ -91,7 +91,7 @@ impl Check<'_> {
                 }
                 dynamic
             }
-            ConstExpr::Call(..) | ConstExpr::Comprehension(..) => {
+            ConstExpr::Branch(..) | ConstExpr::Call(..) | ConstExpr::Comprehension(..) => {
                 return self.fold(expr).map(|_| false);
             }
             ConstExpr::Lit(_) | ConstExpr::Boolean(..) => false,

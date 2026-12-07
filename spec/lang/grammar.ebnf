@@ -483,7 +483,9 @@ not = "!" ;
 (* ~e: the bitwise complement, a derived form: e ^ 0xFFFFFFFF *)
 complement = "~" ;
 
-primary = scalar limit
+primary = const if expression
+        | const match expression
+        | scalar limit
         | number
         | character literal
         | byte literal read
@@ -560,6 +562,9 @@ const record field = identifier, colon, const array value ;
 const tuple literal = ? modern edition ?, left parenthesis, const array value, comma, const array value, { comma, const array value }, [ comma ], right parenthesis ;
 
 const expression array = ? modern edition ?, const array literal ;
+const if expression = ? modern edition ?, "if", expression, const block, "else", ( const if expression | const block ) ;
+const match expression = ? modern edition ?, "match", expression, left brace, [ const match expr arm, { comma, const match expr arm }, [ comma ] ], right brace ;
+const match expr arm = modern match pattern, arrow, ( const block | expression ) ;
 const match = "match", expression, left brace, [ const match arm, { comma, const match arm }, [ comma ] ], right brace ;
 const match arm = modern match pattern, arrow, const block ;
 const function = "const", "fn", identifier, const function parameters, thin arrow, modern type, const block ;

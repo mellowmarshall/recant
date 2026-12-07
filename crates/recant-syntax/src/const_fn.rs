@@ -14,6 +14,7 @@ pub(crate) const MAX_CONST_STEPS: usize = 100_000;
 pub(crate) struct Function {
     pub(crate) name: Name,
     pub(crate) params: Vec<(Name, Alias)>,
+    pub(crate) const_params: Vec<Name>,
     pub(crate) result: Alias,
     pub(crate) body: Vec<Statement>,
     pub(crate) environment: Option<std::sync::Arc<StructLayout>>,
@@ -126,6 +127,9 @@ pub(crate) fn evaluate(
 
 pub(crate) fn check_names(function: &Function) -> Result<(), Diagnostic> {
     let mut names = HashSet::new();
+    for name in &function.const_params {
+        bind(&mut names, name)?;
+    }
     for (name, _) in &function.params {
         bind(&mut names, name)?;
     }

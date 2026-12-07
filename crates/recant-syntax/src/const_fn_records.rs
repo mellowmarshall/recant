@@ -25,6 +25,9 @@ pub(crate) fn signature(
 
 fn skeleton(shape: &Shape) -> ConstValue {
     match shape {
+        Shape::SymbolicArray(element, length) => {
+            ConstValue::SymbolicArray(std::sync::Arc::new(skeleton(element)), length.clone())
+        }
         Shape::Scalar(ty) => ConstValue::Scalar(*ty, 0),
         Shape::Record(key, fields) => ConstValue::Record(
             key.clone(),
@@ -64,9 +67,12 @@ pub(crate) fn expect(target: &ExprType, actual: &ExprType, span: Span) -> Result
 
 fn expect_value(target: &ConstValue, actual: &ConstValue, span: Span) -> Result<(), Diagnostic> {
     match (target, actual) {
+        (ConstValue::SymbolicArray(a, al), ConstValue::SymbolicArray(b, bl)) if al == bl => {
+            expect_value(a, b, span)
+        }
         (ConstValue::Record(a, af), ConstValue::Record(b, bf))
             if (a == b
-                || a.starts_with('(') && b.is_empty()
+                || a.starts_with('(') && (b.is_empty() || b.starts_with('('))
                 || a.is_empty() && b.starts_with('('))
                 && af.len() == bf.len() =>
         {
@@ -93,9 +99,13 @@ fn expect_value(target: &ConstValue, actual: &ConstValue, span: Span) -> Result<
             }
             Ok(())
         }
-        (ConstValue::Record(..) | ConstValue::RecordArray(..) | ConstValue::Array(..), _) => {
-            Err(invalid(span, "constant structural type mismatch"))
-        }
+        (
+            ConstValue::SymbolicArray(..)
+            | ConstValue::Record(..)
+            | ConstValue::RecordArray(..)
+            | ConstValue::Array(..),
+            _,
+        ) => Err(invalid(span, "constant structural type mismatch")),
         _ => expect(&value_type(target), &value_type(actual), span),
     }
 }
@@ -149,6 +159,14 @@ pub(crate) fn array(
         .map(|v| placeholder(expr(v, layout, locals, depth)?, span))
         .collect::<Result<Vec<_>, _>>()?;
     let values = if let Some(repeat) = repeat {
+        let ty = expr(repeat, layout, locals, depth)?;
+        crate::const_fn_types::expect_scalar(crate::types::ScalarType::U32, &ty, span)?;
+        if let Some(length) = crate::const_fn_generic_types::symbolic(repeat, layout) {
+            return Ok(ExprType::Aggregate(ConstValue::SymbolicArray(
+                std::sync::Arc::new(values[0].clone()),
+                length,
+            )));
+        }
         let n = locals
             .constant(repeat, layout)
             .and_then(|v| v.word())

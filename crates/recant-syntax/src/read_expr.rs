@@ -237,6 +237,7 @@ impl Reader<'_> {
                 ConstValue::Wide(v) => wide_literal(v),
                 ConstValue::Record(..)
                 | ConstValue::RecordArray(..)
+                | ConstValue::SymbolicArray(..)
                 | ConstValue::Integer(_)
                 | ConstValue::Bytes(_)
                 | ConstValue::Scalar(..)
@@ -264,6 +265,7 @@ impl Reader<'_> {
                     ConstValue::Scalar(ty, v) => crate::const_array_lut::scalar(*ty, *v, span),
                     ConstValue::Record(..)
                     | ConstValue::RecordArray(..)
+                    | ConstValue::SymbolicArray(..)
                     | ConstValue::Integer(_)
                     | ConstValue::Bytes(_)
                     | ConstValue::Array(..) => {
@@ -294,6 +296,7 @@ impl Reader<'_> {
                         ConstValue::Scalar(ty, v) => crate::const_array_lut::scalar(*ty, *v, span),
                         ConstValue::Record(..)
                         | ConstValue::RecordArray(..)
+                        | ConstValue::SymbolicArray(..)
                         | ConstValue::Integer(_)
                         | ConstValue::Bytes(_)
                         | ConstValue::Array(..) => {

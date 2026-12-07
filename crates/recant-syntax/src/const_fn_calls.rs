@@ -1,0 +1,73 @@
+use crate::const_expr::{ConstExpr, ConstValue};
+use crate::const_fn::{MAX_CONST_CALL_DEPTH, invalid};
+use crate::const_fn_check::value_type;
+use crate::const_fn_eval::{Control, Evaluator};
+use crate::const_fn_generic_types::Length;
+use crate::const_fn_generics::{argument, bind, bindings};
+use recant_ast::ast::Name;
+use recant_ast::diag::Diagnostic;
+
+impl Evaluator<'_> {
+    pub(crate) fn call(
+        &mut self,
+        name: &Name,
+        const_args: Option<&[ConstExpr]>,
+        args: &[ConstExpr],
+    ) -> Result<ConstValue, Diagnostic> {
+        self.step(name.span)?;
+        if self.depth >= MAX_CONST_CALL_DEPTH {
+            return Err(invalid(name.span, "MAX_CONST_CALL_DEPTH (64) exceeded"));
+        }
+        let function = self.layout.const_fns.get(&name.text).ok_or_else(|| {
+            invalid(
+                name.span,
+                "only const fn calls are allowed in constant expressions",
+            )
+        })?;
+        let explicit = const_args
+            .map(|args| {
+                args.iter()
+                    .map(|a| argument(a, name.span, &mut |e| self.expr(e)).map(Length::Known))
+                    .collect::<Result<Vec<_>, Diagnostic>>()
+            })
+            .transpose()?;
+        let values = args
+            .iter()
+            .map(|a| self.expr(a))
+            .collect::<Result<Vec<_>, _>>()?;
+        let types = values.iter().map(value_type).collect::<Vec<_>>();
+        let bound = bindings(function, explicit, &types, self.layout, name.span)?;
+        let layout = bind(function, self.layout, bound);
+        if !function.const_params.is_empty() && !self.type_probe {
+            let mut locals = crate::const_fn_check::Locals::new();
+            locals.type_calls = self.type_calls.clone();
+            crate::const_fn_check::function_in(function, &layout, &locals)?;
+        }
+        let mut callee = Evaluator::new(&layout);
+        callee.type_probe = self.type_probe;
+        callee.steps = self.steps;
+        callee.depth = self.depth + 1;
+        callee.nesting = self.nesting;
+        callee.resolving = self.resolving.clone();
+        callee.type_calls = self.type_calls.clone();
+        callee.type_calls.insert(function.name.text.clone());
+        for ((param, alias), value) in function.params.iter().zip(values) {
+            let shape = crate::const_record_types::shape(&alias.kind, &layout, name.span, 0)?;
+            let value = callee.coerce_shape(&shape, value, name.span)?;
+            callee.bind(param, value, false)?;
+        }
+        let result_type =
+            crate::const_record_types::shape(&function.result.kind, &layout, name.span, 0)?;
+        let result = callee.block(&function.body).and_then(|result| {
+            let Control::Return(value) = result else {
+                return Err(invalid(
+                    name.span,
+                    "const fn reached its end without a return",
+                ));
+            };
+            callee.coerce_shape(&result_type, value, name.span)
+        });
+        self.steps = callee.steps;
+        result
+    }
+}

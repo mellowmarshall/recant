@@ -1,0 +1,51 @@
+edition "2027"
+
+const fn sum<const N: u32>(a: [u32; N]) -> u32 {
+  let mut s: u32 = 0
+  for i in 0..N {
+    s += a[i]
+  }
+  s
+}
+const fn dot<const N: u32>(a: [u32; N], b: [u32; N]) -> u32 {
+  let mut s: u32 = 0
+  for i in 0..N {
+    s += a[i] * b[i]
+  }
+  s
+}
+const fn reverse<const N: u32>(a: [u32; N]) -> [u32; N] {
+  let mut b: [u32; N] = [0; N]
+  for i in 0..N {
+    b[i] = a[N - 1 - i]
+  }
+  b
+}
+const fn iota<const N: u32>() -> [u32; N] {
+  [i for i in 0..N]
+}
+const fn matmul<const R: u32, const K: u32, const C: u32>(a: [[u32; K]; R], b: [[u32; C]; K]) -> [[u32; C]; R] {
+  let mut result: [[u32; C]; R] = [[0; C]; R]
+  for r in 0..R {
+    for c in 0..C {
+      for k in 0..K {
+        result[r][c] += a[r][k] * b[k][c]
+      }
+    }
+  }
+  result
+}
+const A: [u32; 2] = [1, 2]
+const B: [u32; 3] = [1, 2, 3]
+const I: [u32; 6] = iota::<6>()
+const M: [[u32; 2]; 2] = matmul::<2, 3, 2>([B, B], [[1, 0], [0, 1], [1, 1]])
+const assert sum(A) == 3 && sum(B) == 6
+const assert dot(A, A) == 5 && dot(B, B) == 14
+const assert reverse(A)[0] == 2 && reverse(B)[0] == 3
+const assert I[5] == 5 && M[1][1] == 5
+const RESULT = sum(I) + M[0][0]
+out: u32
+fn main() {
+  out += RESULT
+}
+// run: [0] -> [19]

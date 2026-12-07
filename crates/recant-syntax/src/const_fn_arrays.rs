@@ -13,7 +13,10 @@ impl ConstExpr {
             }
             Self::Record(_, fields, _) => fields.iter().all(|(_, e)| e.is_closed(layout)),
             Self::Field(e, _) => e.is_closed(layout),
-            Self::Call(_, args) => args.iter().all(|e| e.is_closed(layout)),
+            Self::Call(_, const_args, args) => args
+                .iter()
+                .chain(const_args.iter().flatten())
+                .all(|e| e.is_closed(layout)),
             Self::NotConst(..) | Self::Branch(..) => false,
             Self::Typed(_, e, _)
             | Self::Cast(_, e, _)

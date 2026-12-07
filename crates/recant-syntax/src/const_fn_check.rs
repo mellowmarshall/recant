@@ -22,7 +22,25 @@ pub(crate) enum ExprType {
 }
 
 pub(crate) fn function(function: &Function, layout: &StructLayout) -> Result<(), Diagnostic> {
+    let layout = crate::const_fn_generics::declaration_layout(function, layout);
+    function_in(function, &layout, &Locals::new())
+}
+
+pub(crate) fn function_in(
+    function: &Function,
+    layout: &StructLayout,
+    caller: &Locals,
+) -> Result<(), Diagnostic> {
     let mut locals = Locals::new();
+    locals.generic_instance = !function.const_params.is_empty();
+    locals.type_calls = caller.type_calls.clone();
+    locals.type_calls.insert(function.name.text.clone());
+    for name in &function.const_params {
+        locals.insert(
+            name.text.clone(),
+            (ExprType::Scalar(ScalarType::U32), false),
+        );
+    }
     for (name, alias) in &function.params {
         let ty = signature(alias, layout, name.span)?;
         locals.insert(name.text.clone(), (ty, false));
@@ -317,24 +335,14 @@ pub(crate) fn expr(
             }
         }
         ConstExpr::Name(name) => resolve_name(name, layout, locals),
-        ConstExpr::Call(name, args) => {
-            let Some(function) = layout.const_fns.get(&name.text) else {
-                return Err(invalid(
-                    name.span,
-                    "constant expressions can call only const fn",
-                ));
-            };
-            if args.len() != function.params.len() {
-                return Err(invalid(name.span, "const fn arity mismatch"));
-            }
-            let fn_layout = function.environment.as_deref().unwrap_or(layout);
-            for (arg, (_, param_alias)) in args.iter().zip(&function.params) {
-                let param_ty = signature(param_alias, fn_layout, name.span)?;
-                let arg_ty = expr(arg, layout, locals, next)?;
-                expect(&param_ty, &arg_ty, name.span)?;
-            }
-            signature(&function.result, fn_layout, name.span)
-        }
+        ConstExpr::Call(name, const_args, args) => crate::const_fn_generics::call_type(
+            name,
+            const_args.as_deref(),
+            args,
+            layout,
+            locals,
+            next,
+        ),
         ConstExpr::Unary(op, span, inner) => {
             let inner_ty = expr(inner, layout, locals, next)?;
             check_unary(*op, &inner_ty, *span)
@@ -363,11 +371,21 @@ pub(crate) fn expr(
                 return Err(invalid(*span, "constant index requires an integer"));
             }
             match arr_ty {
+                ExprType::Aggregate(ConstValue::SymbolicArray(element, _)) => {
+                    crate::const_fn_array_check::index(index, None, layout, locals, *span)?;
+                    Ok(value_type(&element))
+                }
                 ExprType::Aggregate(
                     value @ (ConstValue::RecordArray(_) | ConstValue::Array(..)),
                 ) => {
                     let values = crate::const_record_reads::elements(&value, *span)?;
-                    crate::const_fn_array_check::index(index, values.len(), layout, locals, *span)?;
+                    crate::const_fn_array_check::index(
+                        index,
+                        Some(values.len()),
+                        layout,
+                        locals,
+                        *span,
+                    )?;
                     values
                         .first()
                         .map(value_type)
@@ -384,9 +402,9 @@ pub(crate) fn expr(
         ConstExpr::ByteLength(inner, span) => match expr(inner, layout, locals, next)? {
             ExprType::Bytes
             | ExprType::Unknown
-            | ExprType::Aggregate(ConstValue::Array(..) | ConstValue::RecordArray(_)) => {
-                Ok(ExprType::UntypedInt)
-            }
+            | ExprType::Aggregate(
+                ConstValue::Array(..) | ConstValue::RecordArray(_) | ConstValue::SymbolicArray(..),
+            ) => Ok(ExprType::UntypedInt),
             ExprType::Aggregate(_) | ExprType::Scalar(_) | ExprType::UntypedInt => {
                 Err(invalid(*span, "len requires a constant array"))
             }
@@ -442,9 +460,10 @@ pub(crate) fn expr(
 
 pub(crate) fn value_type(value: &ConstValue) -> ExprType {
     match value {
-        ConstValue::Record(..) | ConstValue::RecordArray(..) | ConstValue::Array(..) => {
-            ExprType::Aggregate(value.clone())
-        }
+        ConstValue::SymbolicArray(..)
+        | ConstValue::Record(..)
+        | ConstValue::RecordArray(..)
+        | ConstValue::Array(..) => ExprType::Aggregate(value.clone()),
         ConstValue::Integer(_) | ConstValue::Word(_) | ConstValue::Wide(_) => ExprType::UntypedInt,
         ConstValue::Scalar(ty, _) => ExprType::Scalar(*ty),
         ConstValue::Bytes(_) => ExprType::Bytes,

@@ -567,7 +567,7 @@ const match expression = ? modern edition ?, "match", expression, left brace, [ 
 const match expr arm = modern match pattern, arrow, ( const block | expression ) ;
 const match = "match", expression, left brace, [ const match arm, { comma, const match arm }, [ comma ] ], right brace ;
 const match arm = modern match pattern, arrow, const block ;
-const function = "const", "fn", identifier, const function parameters, thin arrow, modern type, const block ;
+const function = "const", "fn", identifier, [ const parameters ], const function parameters, thin arrow, modern type, const block ;
 const function parameters = left parenthesis, [ const function parameter, { comma, const function parameter }, [ comma ] ], right parenthesis ;
 const function parameter = identifier, colon, modern type ;
 const block = left brace, [ const statement, { modern boundary, const statement }, { semicolon } ], right brace ;
@@ -587,7 +587,7 @@ const continue = "continue" ;
 const return = "return", expression ;
 const assert = ? modern edition ?, "const", "assert", expression, [ comma, string literal ] ;
 const assert statement = "assert", expression, [ comma, string literal ] ;
-const call = ? modern edition ?, qualified name, left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis, { left bracket, expression, right bracket | dot, ( identifier | tuple index ) } ;
+const call = ? modern edition ?, qualified name, [ const arguments ], left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis, { left bracket, expression, right bracket | dot, ( identifier | tuple index ) } ;
 const comprehension = const array value, "for", identifier, "in", modern for range ;
 
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;

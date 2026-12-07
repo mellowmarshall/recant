@@ -39,6 +39,7 @@ impl Reader<'_> {
             return Err(invalid(name.span, "const fn accepts at most 8 parameters"));
         }
         let function = Function {
+            const_params: crate::const_generics_check::parameters(node, self.toks)?,
             name,
             params,
             environment: None,
@@ -134,6 +135,15 @@ impl Reader<'_> {
     pub(crate) fn const_call(&self, node: &Cst) -> Result<ConstExpr, Diagnostic> {
         let mut value = ConstExpr::Call(
             self.name(kids(node, Rule::Identifier)[0])?,
+            kids(node, Rule::ConstArguments)
+                .first()
+                .map(|args| {
+                    kids(args, Rule::ConstWord)
+                        .into_iter()
+                        .map(|n| self.const_expr(n))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?,
             node.kids
                 .iter()
                 .take_while(|n| n.rule != Rule::RightParenthesis)

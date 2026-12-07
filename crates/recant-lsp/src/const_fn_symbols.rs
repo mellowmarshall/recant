@@ -28,6 +28,7 @@ impl Index<'_> {
         });
         let scope = symbol.span;
         self.symbols.push(symbol);
+        crate::const_generics::index(node, self.tokens, scope, &mut self.symbols);
         if let Some(params) = child(node, Rule::ConstFunctionParameters) {
             for param in &params.kids {
                 if param.rule == Rule::ConstFunctionParameter {

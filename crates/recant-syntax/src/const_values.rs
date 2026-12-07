@@ -108,6 +108,7 @@ fn display(value: &ConstValue, depth: usize) -> String {
         return "...".into();
     }
     match value {
+        ConstValue::SymbolicArray(_, length) => format!("[...; {length}]"),
         ConstValue::Word(v) => v.to_string(),
         ConstValue::Wide(v) => v.to_string(),
         ConstValue::Integer(v) => v.to_string(),

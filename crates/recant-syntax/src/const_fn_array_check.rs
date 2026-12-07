@@ -9,16 +9,16 @@ use recant_ast::span::Span;
 
 pub(crate) fn index(
     value: &ConstExpr,
-    length: usize,
+    length: Option<usize>,
     layout: &StructLayout,
     locals: &Locals,
     span: Span,
 ) -> Result<(), Diagnostic> {
-    if !locals.deferred
+    if (!locals.deferred || locals.generic_instance)
         && let Some(value) = locals.constant(value, layout)
     {
         let n = crate::const_fn_scalar::integer(&value, span)?;
-        if n < 0 || n >= length as i128 {
+        if n < 0 || length.is_some_and(|len| n >= len as i128) {
             return Err(invalid(span, "constant index out of bounds"));
         }
     }
@@ -45,6 +45,24 @@ pub(crate) fn comprehension(
             return Err(invalid(*span, "step_by stride must not depend on locals"));
         }
         expr(stride, layout, locals, depth)?;
+    }
+    if let Some(length) = crate::const_fn_generic_types::symbolic(hi, layout) {
+        if !matches!(locals.constant(lo, layout), Some(ConstValue::Word(0)))
+            || *inclusive
+            || mods.stride.is_some()
+        {
+            return Err(invalid(
+                *span,
+                "symbolic comprehension requires 0..N without a stride",
+            ));
+        }
+        let mut inner = locals.clone();
+        inner.insert(name.text.clone(), (cursor, false));
+        let element = placeholder(expr(value, layout, &inner, depth)?, *span)?;
+        return Ok(ExprType::Aggregate(ConstValue::SymbolicArray(
+            std::sync::Arc::new(element),
+            length,
+        )));
     }
     let stride = mods.stride(layout, *span)?;
     let mut evaluator = Evaluator::new(layout);

@@ -27,6 +27,7 @@ use std::sync::Arc;
 pub(crate) enum ConstValue {
     Record(String, Arc<[(String, ConstValue)]>),
     RecordArray(Arc<[ConstValue]>),
+    SymbolicArray(Arc<ConstValue>, String),
     Integer(i128),
     Word(u32),
     Wide(u64),
@@ -51,7 +52,7 @@ pub(crate) enum ConstExpr {
     Branch(Box<crate::const_value_expr::Branch>),
     Record(Option<Name>, Vec<(Name, Self)>, Span),
     Field(Box<Self>, Name),
-    Call(Name, Vec<Self>),
+    Call(Name, Option<Vec<Self>>, Vec<Self>),
     Comprehension(
         Name,
         Box<Self>,
@@ -152,7 +153,7 @@ impl ConstExpr {
             Self::Branch(..) | Self::Record(..) | Self::Field(..) => {
                 crate::const_fn::evaluate(self, layout, errors)
             }
-            Self::Call(name, _) => invalid(errors, name.span, "not a declared const fn".into()),
+            Self::Call(name, ..) => invalid(errors, name.span, "not a declared const fn".into()),
             Self::Comprehension(..) => crate::const_fn::evaluate(self, layout, errors),
             Self::Lit(v) => Some(v.clone()),
             Self::Boolean(name, value) => Some(
@@ -300,7 +301,8 @@ impl ConstExpr {
                         Rule::Minus => Some(ConstValue::Wide(a.wrapping_neg())),
                         _ => None,
                     },
-                    ConstValue::Record(..)
+                    ConstValue::SymbolicArray(..)
+                    | ConstValue::Record(..)
                     | ConstValue::RecordArray(..)
                     | ConstValue::Integer(_)
                     | ConstValue::Bytes(_)

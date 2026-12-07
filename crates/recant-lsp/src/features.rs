@@ -50,6 +50,11 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
         if let Some(value) = crate::const_values::value(doc, &hit) {
             notes.push(format!("Value: `{value}`"));
         }
+        if hit.symbol.class == Class::ConstFunction
+            && let Some(value) = doc.call_values.get(&token.span)
+        {
+            notes.push(format!("Value: `{value}`"));
+        }
         if hit.symbol.class == Class::Procedure {
             let energy_name = match &hit.symbol.owner {
                 Some(owner) => format!("{owner}::{}", hit.symbol.name),

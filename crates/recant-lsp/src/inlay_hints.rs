@@ -48,10 +48,11 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
             if let Some((offset, ty)) = binding(doc, node) {
                 push(offset, format!(": {ty}"), 1);
             }
-            if node.rule == Rule::ConstCall {
-                if let Some(name) = node.kids.iter().find(|n| n.rule == Rule::Identifier)
+            if matches!(node.rule, Rule::ConstCall | Rule::ConstMethodSuffix) {
+                if let Some(open) = node.kids.iter().find(|n| n.rule == Rule::LeftParenthesis)
+                    && let Some(callee) = const_generics::callee(tokens, open.start)
                     && let Some(hit) = doc
-                        .resolve(0, name.end - 1)
+                        .resolve(0, callee)
                         .filter(|h| h.symbol.class == Class::ConstFunction)
                 {
                     let mut params: Vec<_> = doc.indexes[hit.file]
@@ -60,12 +61,16 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
                             p.class == Class::Variable
                                 && p.selection.start > hit.symbol.selection.end
                                 && p.selection.end <= hit.symbol.signature.end
+                                && (callee == 0
+                                    || tokens[callee - 1].text != "."
+                                    || p.name != "self")
                         })
                         .collect();
                     params.sort_by_key(|p| p.selection.start);
                     for (arg, param) in node
                         .kids
                         .iter()
+                        .take_while(|n| n.rule != Rule::RightParenthesis)
                         .filter(|n| n.rule == Rule::Expression)
                         .zip(params)
                     {

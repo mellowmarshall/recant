@@ -71,6 +71,15 @@ impl Analysis {
         self.pattern_projection(file, pattern, symbol.selection, value, depth)
     }
 
+    pub(crate) fn initializer_type<'a>(
+        &'a self,
+        file: usize,
+        symbol: &'a Symbol,
+        depth: usize,
+    ) -> Option<ValueType<'a>> {
+        self.pattern_source_type(file, symbol.initializer.as_ref()?, depth)
+    }
+
     fn pattern_symbol_type<'a>(&'a self, hit: Resolved<'a>, depth: usize) -> Option<ValueType<'a>> {
         if let Some(ty) = hit.symbol.struct_type.as_deref() {
             return self
@@ -126,7 +135,14 @@ impl Analysis {
             }
             Rule::Place | Rule::ConstCall => {
                 let id = if node.rule == Rule::ConstCall {
-                    child(node, Rule::Identifier)?.end - 1
+                    let call = node
+                        .kids
+                        .iter()
+                        .rev()
+                        .find(|n| n.rule == Rule::ConstMethodSuffix)
+                        .unwrap_or(node);
+                    let open = child(call, Rule::LeftParenthesis)?;
+                    crate::const_generics::callee(tokens, open.start)?
                 } else {
                     node.end - 1
                 };

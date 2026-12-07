@@ -1,0 +1,182 @@
+use crate::const_fn_eval::Evaluator;
+use crate::engine::Cst;
+use crate::grammar::Rule;
+use crate::parse::{FileContext, ReadImport};
+use crate::read::Reader;
+use crate::structs::{self, StructLayout};
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+
+pub(crate) fn read(
+    path: Option<&Path>,
+    src: &str,
+    read: &ReadImport<'_>,
+) -> Result<BTreeMap<Span, String>, Vec<Diagnostic>> {
+    let parsed = crate::parse::parse_tokens(src, true)?;
+    let original_tree = parsed.tree.clone();
+    let original_tokens = parsed.tokens.clone();
+    let (mut tokens, mut tree) = (parsed.tokens, parsed.tree);
+    let imports = Reader::new(&tokens)
+        .import_decls(&tree)
+        .map_err(|d| vec![d])?;
+    let mut errors = Vec::new();
+    let mut modules = if let Some(path) = path {
+        let file = FileContext::new(path, read).map_err(|d| vec![d])?;
+        let (modules, found) = crate::imports_load::load_graph(&file, &imports);
+        errors.extend(found);
+        modules
+    } else {
+        Vec::new()
+    };
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
+    let mut initial = if imports.is_empty() {
+        crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
+        StructLayout::default()
+    } else {
+        crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
+        crate::imports_load::resolve_module_decls(&mut modules, &mut errors)
+    };
+    initial.aliases =
+        crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial).map_err(|d| vec![d])?;
+    let reader = Reader::new(&tokens);
+    let decls = crate::read_decl::header_kids(&tree, Rule::Declaration)
+        .into_iter()
+        .map(|d| reader.top_decl(d))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|d| vec![d])?;
+    let (_, _, layout) = structs::build_decls(&decls, &HashSet::new(), initial, &mut errors);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let mut values = BTreeMap::new();
+    let mut steps = 0;
+    collect(
+        &original_tree,
+        &original_tokens,
+        &layout,
+        &layout,
+        &mut steps,
+        &mut values,
+    );
+    Ok(values)
+}
+
+fn collect(
+    node: &Cst,
+    tokens: &[crate::lexer::Token],
+    layout: &StructLayout,
+    globals: &StructLayout,
+    steps: &mut usize,
+    values: &mut BTreeMap<Span, String>,
+) {
+    if *steps >= crate::const_fn::MAX_CONST_STEPS {
+        return;
+    }
+    let mut scoped;
+    let layout = if matches!(node.rule, Rule::Procedure | Rule::ConstFunction) {
+        scoped = layout.clone();
+        mask_bindings(node, tokens, &mut scoped);
+        &scoped
+    } else {
+        layout
+    };
+    if node.rule == Rule::ConstCall {
+        let reader = Reader::new(tokens);
+        if let Some(close) = node
+            .kids
+            .iter()
+            .position(|n| n.rule == Rule::RightParenthesis)
+        {
+            let mut call = node.clone();
+            call.kids.truncate(close + 1);
+            call.end = node.kids[close].end;
+            evaluate(&reader, &call, tokens, layout, globals, steps, values);
+            for suffix in &node.kids[close + 1..] {
+                call.kids.push(suffix.clone());
+                call.end = suffix.end;
+                if suffix.rule == Rule::ConstMethodSuffix {
+                    evaluate(&reader, &call, tokens, layout, globals, steps, values);
+                }
+            }
+        }
+    }
+    for child in &node.kids {
+        collect(child, tokens, layout, globals, steps, values);
+    }
+}
+
+fn evaluate(
+    reader: &Reader<'_>,
+    call: &Cst,
+    tokens: &[crate::lexer::Token],
+    layout: &StructLayout,
+    globals: &StructLayout,
+    steps: &mut usize,
+    values: &mut BTreeMap<Span, String>,
+) {
+    if *steps >= crate::const_fn::MAX_CONST_STEPS {
+        return;
+    }
+    let Ok(expr) = reader.const_call(call) else {
+        return;
+    };
+    if !expr.is_closed(layout)
+        && crate::const_fn_check::expr(&expr, layout, &crate::const_fn_check::Locals::new(), 0)
+            .is_err()
+    {
+        return;
+    }
+    let crate::const_expr::ConstExpr::Call(name, ..) = &expr else {
+        return;
+    };
+    let Some(token) = tokens.iter().rev().find(|t| {
+        name.span.start <= t.span.start
+            && t.span.end <= name.span.end
+            && t.kind == crate::lexer::Kind::Identifier
+    }) else {
+        return;
+    };
+    let mut evaluator = Evaluator::new(globals);
+    evaluator.steps = *steps;
+    let result = evaluator.expr(&expr);
+    *steps = evaluator.steps;
+    if let Ok(value) = result {
+        values.insert(token.span, crate::const_values::display(&value, 0));
+    }
+}
+
+fn mask_bindings(node: &Cst, tokens: &[crate::lexer::Token], layout: &mut StructLayout) {
+    if matches!(
+        node.rule,
+        Rule::VariableDeclaration
+            | Rule::ArrayDeclaration
+            | Rule::StructDeclaration
+            | Rule::EnumDeclaration
+            | Rule::ConstNamePattern
+            | Rule::Parameter
+            | Rule::ConstFunctionParameter
+            | Rule::ConstReceiverParameter
+            | Rule::ConstParameter
+            | Rule::ConstLet
+            | Rule::ConstFor
+            | Rule::LocalStatement
+            | Rule::LetStatement
+            | Rule::ForStatement
+    ) {
+        for child in &node.kids {
+            if matches!(child.rule, Rule::Identifier | Rule::ConstNamePattern) {
+                let name = &tokens[child.start].text;
+                layout.consts.remove(name);
+                layout.const_exprs.remove(name);
+            }
+        }
+    }
+    for child in &node.kids {
+        mask_bindings(child, tokens, layout);
+    }
+}

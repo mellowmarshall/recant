@@ -78,32 +78,43 @@ fn fork_labels(f: &Fork) -> String {
 }
 
 fn block(m: &Module, b: &Block, out: &mut String) {
-    *out += &match &b.head {
-        Link::Ends(vs) => format!("begin{}\n", values(vs)),
-        Link::Jump(l, vs) => format!("L{}{} <-\n", l.0, values(vs)),
+    *out += &format!("{}\n", head(&b.head));
+    for i in &b.body {
+        *out += &format!("  {}\n", instr(m, i));
+    }
+    *out += &format!("  {}\n", tail(&b.tail));
+}
+
+#[doc = "The canonical text of a block head."]
+pub fn head(link: &Link) -> String {
+    match link {
+        Link::Ends(vs) => format!("begin{}", values(vs)),
+        Link::Jump(l, vs) => format!("L{}{} <-", l.0, values(vs)),
         Link::Fork(f) => format!(
-            "{} <- {} {}\n",
+            "{} <- {} {}",
             fork_labels(f),
             region(f.region),
             expr(&f.cond)
         ),
-    };
-    for i in &b.body {
-        *out += &format!("  {}\n", instr(m, i));
     }
-    *out += &match &b.tail {
-        Link::Ends(vs) => format!("  end{}\n", values(vs)),
-        Link::Jump(l, vs) => format!("  -> L{}{}\n", l.0, values(vs)),
+}
+
+#[doc = "The canonical text of a block tail."]
+pub fn tail(link: &Link) -> String {
+    match link {
+        Link::Ends(vs) => format!("end{}", values(vs)),
+        Link::Jump(l, vs) => format!("-> L{}{}", l.0, values(vs)),
         Link::Fork(f) => format!(
-            "  {} {} -> {}\n",
+            "{} {} -> {}",
             region(f.region),
             expr(&f.cond),
             fork_labels(f)
         ),
-    };
+    }
 }
 
-fn instr(m: &Module, i: &Instr) -> String {
+#[doc = "The canonical text of an instruction."]
+pub fn instr(m: &Module, i: &Instr) -> String {
     match i {
         Instr::Update { op, dst, src, e } => {
             format!("%{} := %{} {} {}", dst.0, src.0, op.spelling(), expr(e))

@@ -88,7 +88,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "mir",
         summary: "Print a program's lowered R-MIR representation",
         choices: &[],
-        flags: &["--opt"],
+        flags: &["--opt", "--dot", "--json"],
     },
     CommandSpec {
         name: "bindgen",
@@ -178,9 +178,11 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "fuzz",
-        summary: "Fuzz a Recant kernel for contract, reversibility, and dual-engine bugs with shrinking",
+        summary: "Fuzz contracts, reversal, engines and optimizer equivalence with shrinking",
         choices: &[],
         flags: &[
+            "--opt",
+            "--replay=",
             "--iterations=",
             "--seed=",
             "--engine=",
@@ -262,6 +264,8 @@ pub fn flag_summary(flag: &str) -> &'static str {
             "Select target binding language (c, rust, python or py, cpp or c++, go, ts or typescript, js or javascript)"
         }
         "--markdown" => "Emit a Markdown diff table",
+        "--dot" => "Emit Graphviz R-MIR control flow with procedure clusters",
+        "--replay" => "Check one comma-separated fuzz store without generation or shrinking",
         "--iterations" => "Number of fuzz iterations to execute",
         "--seed" => "Deterministic PRNG seed for fuzzing",
         "--max-steps" => "Maximum forward or backward execution steps",
@@ -277,7 +281,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--exclude" => "Exclude lint names or codes (repeatable, comma-separated)",
         "--fix" => "Apply verified thermodynamic lint rewrites",
         "--vectors" => "Path to golden vector file",
-        "--opt" => "Optimize R-MIR before lowering or execution",
+        "--opt" => "Optimize R-MIR before lowering or execution; fuzz compares both versions",
         "-o" => "Write compiled PISA-T assembly to a file",
         "--msize" => "Data memory size in 32-bit words",
         "--store" => "Initial store words (comma-separated)",

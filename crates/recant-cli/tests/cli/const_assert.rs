@@ -109,7 +109,7 @@ fn go(generated: &str) {
             Command::new(go)
                 .args(args)
                 .current_dir(root.path())
-                .env("GOCACHE", root.path().join("cache"))
+                .env("GOCACHE", crate::support::go_cache())
                 .env("GOPATH", root.path().join("gopath"))
                 .env("GOTMPDIR", root.path())
                 .env("GOFLAGS", "")

@@ -23,7 +23,7 @@ pub fn usage() -> String {
   recant laws [--json]
   recant editions [--json]
   recant doctor [--json]
-  recant mir FILE.rc [--opt]
+  recant mir FILE.rc [--opt] [--dot | --json]
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
   recant run FILE.rc [--store W,W,...] [--input W,W,...] [--backward] [--engine mir|emu]
@@ -37,7 +37,7 @@ pub fn usage() -> String {
   recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove]
   recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
-  recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--json]
+  recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt] [--replay W,W,...] [--json]
 {COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
 
   After `--` every argument is a path; `fmt` reads stdin for `-`.
@@ -67,7 +67,8 @@ pub fn usage() -> String {
              check honors the attribute on each run line (src/analyze_deny.rs states the gate)
 {HARNESS_USAGE}  laws       the built-in laws L1 to L12, their status, passes and codes (--json: spec/lang/laws.json)
   editions   the supported language editions and the default edition
-  mir        print the program's R-MIR
+  mir        print the program's R-MIR; --dot emits Graphviz procedure clusters and call edges.
+             --json emits vars, memory size, summary counts, main and procedure blocks.
   bindgen    generate C99, C++20, Go, Rust, Python, TypeScript or JavaScript host bindings
              in source order. State also holds recant_slots and recant_flags (0 live,
              1 parked, 2 NullZero). Stops leave state unchanged. Calls and loops run
@@ -89,6 +90,9 @@ pub fn usage() -> String {
              Keep scope slots zero; filter requires, then check ensures and reverse execution.
              --max-steps is a hard bound per engine run (default 100000); raw memory size
              comes from the first // run: line. Rejected inputs stop at 128*iterations+1024 attempts.
+             --opt compares original and optimized execution on each selected engine.
+             --replay checks exactly one store (variables then memory), without shrinking;
+             invalid requires or nonzero scope slots fail. JSON includes opt and replay.
   profile    run main forward on both engines and count each step by class at R-MIR
              and PISA-T level, with u, the burn fraction, the spills and ancillas
              (crates/recant-cli/src/profile.rs defines each; src/profile_json.rs

@@ -53,6 +53,7 @@ mod examples;
 mod expr_match;
 mod fleet_reads;
 mod fuzz;
+mod fuzz_opt_mir_dot;
 mod harness;
 mod impl_methods;
 mod init_manifest;

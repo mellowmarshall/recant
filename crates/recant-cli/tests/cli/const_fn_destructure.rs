@@ -134,7 +134,7 @@ fn go(binding: &str) {
         Command::new("go")
             .args(["test", "./..."])
             .current_dir(dir.path())
-            .env("GOCACHE", dir.path().join("cache"))
+            .env("GOCACHE", crate::support::go_cache())
             .env("GOPATH", dir.path().join("gopath"))
             .env("GOTMPDIR", dir.path())
             .env("GOWORK", "off")

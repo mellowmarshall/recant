@@ -65,6 +65,7 @@ pub mod harness_vectors;
 pub mod init;
 mod lint;
 pub mod man;
+mod mir_export;
 pub mod onnx;
 mod onnx_fields;
 pub mod onnx_json;
@@ -155,12 +156,12 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             stages::say(&text)?;
             Ok(Exit::Ok)
         }
-        Cmd::Mir { file, opt } => {
-            let m = stages::lowered(&file, &stages::read(&file)?, opt)?;
-            stages::checked(&m, |_| Ok(()))?;
-            stages::say(&recant_mir::print::print(&m))?;
-            Ok(Exit::Ok)
-        }
+        Cmd::Mir {
+            file,
+            opt,
+            dot,
+            json,
+        } => mir_export::command(&file, opt, dot, json),
         Cmd::Build {
             file,
             out,

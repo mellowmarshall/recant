@@ -28,7 +28,7 @@ impl Layout<'_> {
                         depth
                             + usize::from(matches!(
                                 child.rule,
-                                Rule::Procedure | Rule::ConstDeclaration
+                                Rule::Procedure | Rule::ConstDeclaration | Rule::ConstFunction
                             )),
                     );
                 }
@@ -73,7 +73,7 @@ impl Layout<'_> {
                 self.at[node.start].tight_left = true;
                 self.children(node, depth);
             }
-            Rule::ConstCall | Rule::StepBy | Rule::ReverseRange => {
+            Rule::ConstCall | Rule::ConstMethodSuffix | Rule::StepBy | Rule::ReverseRange => {
                 if let Some(open) = node.kids.iter().find(|n| n.rule == Rule::LeftParenthesis) {
                     self.at[open.start].tight_left = true;
                 }

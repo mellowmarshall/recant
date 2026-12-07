@@ -614,6 +614,21 @@ not return a value. See [const_assert_showcase.rc](ed2027/const_assert_showcase.
 
 Declare a pure compile-time function with `const fn name(arg: u32) -> u32 { ... }`.
 
+Edition "2027" also permits `const fn` in a local struct's `impl` block.
+`Point::new(3, 4)` calls an associated function. A first parameter `self` or
+`mut self` permits `p.norm2()` or `p.shifted(1)`. Both copy the receiver;
+`mut self` changes only the copy. Reference receivers are not permitted.
+`Point::norm2(p)` is the equivalent explicit receiver call.
+
+`Self` names the owning type in parameters, return types, record literals,
+destructuring, and associated item paths. Methods support const parameters
+such as `p.repeat::<3>()`. Const-generic owners support `Vec::<4>::zeros()`.
+Calls can be chained with other calls, fields, and array indices. Imported
+associated functions use the module prefix, for example `lib::Point::new(1, 2)`.
+All bodies and branches are checked, including unused functions and untaken
+branches. These functions produce no runtime procedure or host binding.
+See [the associated constant function showcase](ed2027/const_impl_fn_showcase.rc).
+
 
 Const functions can declare `u32` const parameters:
 `const fn sum<const N: u32>(a: [u32; N]) -> u32 { ... }`.
@@ -636,7 +651,7 @@ no runtime storage or host binding declarations. See
 `ed2027/const_fn_generics_showcase.rc` for complete examples.
 Functions accept zero to eight scalar, struct, tuple, or fixed-size array parameters,
 including type aliases and imported types, and return any of these types.
-Parameters are immutable. Local bindings support `let`,
+Parameters are immutable except for an explicit `mut self` receiver. Local bindings support `let`,
 `let mut`, optional type annotations, and assignments `=`, `+=`, `-=`, and `^=`.
 Bindings also accept `_`, tuple patterns with at least two elements, and struct
 patterns: `let (mut q, r) = divmod(17, 5)` and

@@ -42,6 +42,7 @@ pub(crate) fn definitions(tree: &mut Cst, tokens: &mut Vec<Token>) -> Result<(),
     crate::assoc_consts::extract(tree, tokens)?;
     let mut methods = HashSet::new();
     let mut out = Vec::new();
+    let mut functions = Vec::new();
     for mut item in std::mem::take(&mut tree.kids) {
         if item.rule != ImplBlock {
             if item.rule == Procedure {
@@ -61,6 +62,27 @@ pub(crate) fn definitions(tree: &mut Cst, tokens: &mut Vec<Token>) -> Result<(),
                 ),
             ));
         };
+        for mut function in item
+            .kids
+            .iter()
+            .filter(|p| p.rule == ConstFunction)
+            .cloned()
+        {
+            if is_enum {
+                return Err(Diagnostic::new(
+                    Code::UnknownStruct,
+                    ty.span,
+                    "const fn impl requires a struct",
+                ));
+            }
+            crate::const_impl_fns::lower(&mut function, tokens, &ty.text)?;
+            functions.push(Cst {
+                rule: Declaration,
+                start: function.start,
+                end: function.end,
+                kids: vec![function],
+            });
+        }
         for mut proc in item.kids.into_iter().filter(|p| p.rule == Procedure) {
             let id = proc
                 .kids
@@ -80,6 +102,9 @@ pub(crate) fn definitions(tree: &mut Cst, tokens: &mut Vec<Token>) -> Result<(),
             parameters(&mut proc, tokens, Some((&ty.text, is_enum)))?;
             out.push(proc);
         }
+    }
+    if let Some(header) = out.iter_mut().find(|n| n.rule == ModuleHeader) {
+        header.kids.extend(functions);
     }
     tree.kids = out;
     Ok(())

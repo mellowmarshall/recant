@@ -14,6 +14,7 @@ pub(crate) const MAX_CONST_STEPS: usize = 100_000;
 pub(crate) struct Function {
     pub(crate) name: Name,
     pub(crate) params: Vec<(Name, Alias)>,
+    pub(crate) receiver: Option<bool>,
     pub(crate) const_params: Vec<Name>,
     pub(crate) result: Alias,
     pub(crate) body: Vec<Statement>,
@@ -131,13 +132,17 @@ pub(crate) fn check_names(function: &Function) -> Result<(), Diagnostic> {
         bind(&mut names, name)?;
     }
     for (name, _) in &function.params {
-        bind(&mut names, name)?;
+        if name.text == "self" && function.receiver.is_some() {
+            names.insert(name.text.clone());
+        } else {
+            bind(&mut names, name)?;
+        }
     }
     check_block(&function.body, names)
 }
 
 fn bind(names: &mut HashSet<String>, name: &Name) -> Result<(), Diagnostic> {
-    if name.text == "m" || !names.insert(name.text.clone()) {
+    if matches!(name.text.as_str(), "m" | "self") || !names.insert(name.text.clone()) {
         Err(invalid(
             name.span,
             "duplicate, shadowed, or reserved const fn binding",

@@ -1,0 +1,94 @@
+==================
+Associated constant functions and value receivers
+==================
+edition "2027"
+struct Point { x: u32 }
+const X: u32 = Point::new(3).shifted(1).x
+impl Point {
+ const fn new(x: u32) -> Self { Self { x: x } }
+ const fn shifted(mut self, dx: u32) -> Self { self.x += dx; self }
+ const fn repeat<const K: u32>(self) -> [Self; K] { [self; K] }
+}
+fn main() {}
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (qualified_name
+        (identifier)
+        (identifier))
+      (number)
+      (const_method_suffix
+        (identifier)
+        (number))
+      (identifier)))
+  (impl_block
+    (identifier)
+    (const_function
+      (identifier)
+      (const_function_parameter
+        (identifier)
+        (modern_type
+          (scalar_type)))
+      (modern_type
+        (identifier))
+      (const_block
+        (const_record_literal
+          (identifier)
+          (const_record_field
+            (identifier)
+            (place
+              (identifier))))))
+    (const_function
+      (identifier)
+      (const_function_parameter
+        (const_receiver_parameter))
+      (const_function_parameter
+        (identifier)
+        (modern_type
+          (scalar_type)))
+      (modern_type
+        (identifier))
+      (const_block
+        (const_assignment
+          (place
+            (identifier)
+            (identifier))
+          (place
+            (identifier)))
+        (place
+          (identifier))))
+    (const_function
+      (identifier)
+      (const_parameters
+        (const_parameter
+          (identifier)))
+      (const_function_parameter
+        (const_receiver_parameter))
+      (modern_type
+        (identifier)
+        (const_word
+          (identifier)))
+      (const_block
+        (const_array_literal
+          (place
+            (identifier))
+          (place
+            (identifier))))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))

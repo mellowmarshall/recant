@@ -66,7 +66,7 @@ pub(crate) fn extract(tree: &mut Cst, tokens: &mut Vec<Token>) -> Result<(), Dia
         for item in block
             .kids
             .iter_mut()
-            .filter(|n| matches!(n.rule, ConstDeclaration | Procedure))
+            .filter(|n| matches!(n.rule, ConstDeclaration | Procedure | ConstFunction))
         {
             let id = kids(item, Identifier)[0];
             let name = Reader::new(tokens).name(id)?;

@@ -39,23 +39,48 @@ impl Index<'_> {
                 self.symbols.push(symbol);
             }
         }
-        for proc in block.kids.iter().filter(|p| p.rule == Rule::Procedure) {
+        for proc in block
+            .kids
+            .iter()
+            .filter(|p| matches!(p.rule, Rule::Procedure | Rule::ConstFunction))
+        {
             let start = self.symbols.len();
-            self.procedure(proc);
+            if proc.rule == Rule::ConstFunction {
+                self.const_function(proc);
+            } else {
+                self.procedure(proc);
+            }
             let receiver = proc
                 .kids
                 .iter()
-                .find(|p| p.rule == Rule::ParameterList)
-                .and_then(|p| p.kids.iter().find(|n| n.rule == Rule::ReceiverParameter));
+                .find(|p| matches!(p.rule, Rule::ParameterList | Rule::ConstFunctionParameters))
+                .and_then(|p| {
+                    p.kids.iter().find_map(|n| {
+                        if n.rule == Rule::ReceiverParameter {
+                            Some(n)
+                        } else {
+                            n.kids
+                                .iter()
+                                .find(|n| n.rule == Rule::ConstReceiverParameter)
+                        }
+                    })
+                });
             let scope = self.symbols[start..]
                 .iter_mut()
-                .find(|s| s.class == Class::Procedure)
+                .find(|s| matches!(s.class, Class::Procedure | Class::ConstFunction))
                 .map(|method| {
                     method.owner = Some(ty.clone());
                     method.scope = Some(owner.span);
-                    method.struct_type = receiver.map(|_| format!("type {ty}"));
+                    if proc.rule == Rule::Procedure {
+                        method.struct_type = receiver.map(|_| format!("type {ty}"));
+                    }
                     method.span
                 });
+            for symbol in &mut self.symbols[start..] {
+                if symbol.struct_type.as_deref() == Some("type Self") {
+                    symbol.struct_type = Some(format!("type {ty}"));
+                }
+            }
             if let Some(receiver) = receiver {
                 let name = Cst {
                     rule: Rule::Identifier,

@@ -106,13 +106,7 @@ fn has_modern_item(tokens: &[Token]) -> bool {
         match token.text.as_str() {
             "{" => depth += 1,
             "}" => depth = depth.saturating_sub(1),
-            _ if depth == 0
-                && token.matches_terminal("impl")
-                && tokens
-                    .get(index + 1)
-                    .is_some_and(|t| t.kind == Kind::Identifier)
-                && tokens.get(index + 2).is_some_and(|t| t.text == "{") =>
-            {
+            _ if depth == 0 && token.matches_terminal("impl") => {
                 return true;
             }
             _ => {}

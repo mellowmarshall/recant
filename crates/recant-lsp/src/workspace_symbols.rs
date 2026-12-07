@@ -12,7 +12,10 @@ pub(crate) fn find(analyses: &BTreeMap<String, Analysis>, query: &str) -> Json {
             let source = &doc.graph.files[file];
             for symbol in symbols {
                 let member = symbol.owner.is_some()
-                    && matches!(symbol.class, Class::Procedure | Class::Const);
+                    && matches!(
+                        symbol.class,
+                        Class::Procedure | Class::ConstFunction | Class::Const
+                    );
                 if !(symbol.top_level() || member)
                     || symbol.class == Class::Impl
                     || symbol.name.starts_with('$')

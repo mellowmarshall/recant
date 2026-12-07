@@ -374,7 +374,7 @@ impl Expansion {
         for child in &mut node.kids {
             let associated = child.rule == AssociatedTarget;
             self.rewrite_types(unit, child)?;
-            if associated && !matches!(node.rule, CallStatement | UncallStatement) {
+            if associated && !matches!(node.rule, CallStatement | UncallStatement | ConstCall) {
                 let id = child.clone();
                 child.rule = Place;
                 child.kids = vec![id];

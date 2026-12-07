@@ -138,7 +138,7 @@ fn visit(
         for method in node
             .kids
             .iter()
-            .filter(|n| matches!(n.rule, Procedure | ConstDeclaration))
+            .filter(|n| matches!(n.rule, Procedure | ConstDeclaration | ConstFunction))
         {
             if let Some(id) = kids(method, Identifier).first()
                 && let Ok(name) = Reader::new(tokens).name(id)
@@ -212,6 +212,7 @@ fn visit(
         }
     }
     let parent = node.rule;
+    let indexed_method = parent == MethodTarget && !kids(node, Place).is_empty();
     let mut id_index = 0;
     for child in &mut node.kids {
         if child.rule == Identifier {
@@ -233,11 +234,14 @@ fn visit(
                 | ModernNamedType | ImplBlock | AssociatedTarget | ConstCall | CallStatement
                 | UncallStatement | VariantTag => id_index == 0,
                 ConstWord | ConstAtom | ScalarPatternAtom => !scope.contains(&name.text),
-                Place | ByteLength => id_index == 0 && !scope.contains(&name.text),
+                Place | ByteLength | MethodTarget => {
+                    id_index == 0 && !indexed_method && !scope.contains(&name.text)
+                }
                 _ => false,
             };
             if declaration
-                && !(matches!(parent, Procedure | ConstDeclaration) && bound.contains(&name.text))
+                && !(matches!(parent, Procedure | ConstDeclaration | ConstFunction)
+                    && bound.contains(&name.text))
             {
                 if !prefix.is_empty() {
                     rename(child, tokens, prefix);

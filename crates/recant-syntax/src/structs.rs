@@ -172,6 +172,7 @@ pub(crate) struct StructInstance {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StructLayout {
     pub(crate) const_fn_environment: Option<std::sync::Arc<StructLayout>>,
+    pub(crate) generic_records: HashMap<String, Vec<(String, crate::type_alias::Alias)>>,
     pub(crate) generic_consts: HashMap<String, crate::const_fn_generic_types::Length>,
     pub(crate) const_fns: HashMap<String, crate::const_fn::Function>,
     pub(crate) const_exprs: HashMap<String, ConstExpr>,

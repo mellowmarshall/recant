@@ -130,39 +130,52 @@ pub(crate) fn constants(
 
 pub(crate) fn const_functions(tree: &Cst, tokens: &[Token], source: &str, docs: &mut Vec<ProcDoc>) {
     let lines = recant_ast::span::Lines::new(source);
+    let mut functions = Vec::new();
     for header in kids(tree, Rule::ModuleHeader) {
         for decl in kids(header, Rule::Declaration) {
-            let Some(function) = kid(decl, Rule::ConstFunction) else {
-                continue;
-            };
-            let (Some(name), Some(body)) = (
-                kid(function, Rule::Identifier),
-                kid(function, Rule::ConstBlock),
-            ) else {
-                continue;
-            };
-            let start = tokens[function.start].span.start;
-            let end = tokens[body.start - 1].span.end;
-            docs.push(ProcDoc {
-                name: tok_text(tokens, name),
-                signature: source[start..end]
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                params: Vec::new(),
-                doc: crate::doc_extract::leading_doc(
-                    &lines,
-                    &source.lines().collect::<Vec<_>>(),
-                    start,
-                ),
-                line: lines.pos(start).line,
-                requires: Vec::new(),
-                ensures: Vec::new(),
-                loops: Vec::new(),
-                deny: Vec::new(),
-                budgets: Vec::new(),
-                cost: None,
-            });
+            if let Some(function) = kid(decl, Rule::ConstFunction) {
+                functions.push((None, function));
+            }
         }
+    }
+    for block in kids(tree, Rule::ImplBlock) {
+        if let Some(owner) = kid(block, Rule::Identifier) {
+            for function in kids(block, Rule::ConstFunction) {
+                functions.push((Some(tok_text(tokens, owner)), function));
+            }
+        }
+    }
+    for (owner, function) in functions {
+        let (Some(name), Some(body)) = (
+            kid(function, Rule::Identifier),
+            kid(function, Rule::ConstBlock),
+        ) else {
+            continue;
+        };
+        let start = tokens[function.start].span.start;
+        let end = tokens[body.start - 1].span.end;
+        docs.push(ProcDoc {
+            name: owner.map_or_else(
+                || tok_text(tokens, name),
+                |owner| format!("{owner}::{}", tok_text(tokens, name)),
+            ),
+            signature: source[start..end]
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            params: Vec::new(),
+            doc: crate::doc_extract::leading_doc(
+                &lines,
+                &source.lines().collect::<Vec<_>>(),
+                start,
+            ),
+            line: lines.pos(start).line,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            loops: Vec::new(),
+            deny: Vec::new(),
+            budgets: Vec::new(),
+            cost: None,
+        });
     }
 }

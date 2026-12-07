@@ -16,7 +16,7 @@ pub(super) trait Observer {
 
 impl Observer for () {}
 
-pub(super) struct Recorder<'a> {
+pub(super) struct TraceCollector<'a> {
     names: &'a [String],
     maps: Vec<HashMap<Value, usize>>,
     state: State,
@@ -27,7 +27,7 @@ pub(super) struct Recorder<'a> {
     backtrace: Vec<TraceFrame>,
 }
 
-impl<'a> Recorder<'a> {
+impl<'a> TraceCollector<'a> {
     pub(super) fn new(c: &'a Checked, state: State, max_events: usize) -> Self {
         Self {
             names: &c.module.vars,
@@ -89,7 +89,7 @@ impl<'a> Recorder<'a> {
     }
 }
 
-impl Observer for Recorder<'_> {
+impl Observer for TraceCollector<'_> {
     fn depth(&mut self, depth: usize) {
         self.depth = depth;
     }

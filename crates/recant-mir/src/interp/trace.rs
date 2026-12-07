@@ -155,7 +155,7 @@ fn execute(
     streams: &mut Streams,
     max_events: usize,
 ) -> TraceReport {
-    let mut observer = super::trace_state::Recorder::new(c, start.clone(), max_events);
+    let mut observer = super::trace_state::TraceCollector::new(c, start.clone(), max_events);
     let result = run_with(
         c,
         dir,

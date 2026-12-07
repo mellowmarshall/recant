@@ -221,7 +221,8 @@ pub fn flags(cmd: &str) -> &'static [&'static str] {
 /// Return discrete value choices for a value-taking flag on `cmd`.
 pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
     match (cmd, flag) {
-        ("check" | "test" | "lint", "--format") => &["human", "json", "sarif"],
+        ("check" | "lint", "--format") => &["human", "json", "sarif"],
+        ("test", "--format") => &["human", "json", "sarif", "junit"],
         ("lint", "--rule" | "--exclude") => &[
             "manual-uncompute",
             "avoidable-burn",
@@ -278,7 +279,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--seed" => "Deterministic PRNG seed for fuzzing",
         "--max-steps" => "Maximum forward or backward execution steps",
         "--json" => "Emit machine-readable JSON output",
-        "--format" => "Select output format (human, json, sarif)",
+        "--format" => "Select output format (human, json, sarif; test also junit)",
+        "--list" => "List the selected test files and vector counts without running them",
+        "--fail-fast" | "-x" => "Stop after the first failing test file",
         "--prove" => "Prove procedure contracts with Z3",
         "--explain" => "Show counterexamples for refuted contracts",
         "--budgets" => "Check entry points against a budget file",
@@ -289,7 +292,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--exclude" => "Exclude lint names or codes (repeatable, comma-separated)",
         "--fix" => "Apply verified thermodynamic lint rewrites",
         "--vectors" => "Path to golden vector file",
-        "--opt" => "Optimize R-MIR before lowering or execution; fuzz compares both versions",
+        "--opt" => {
+            "Optimize R-MIR before lowering or execution; fuzz and test compare both versions"
+        }
         "-o" => "Write compiled PISA-T assembly to a file",
         "--msize" => "Data memory size in 32-bit words",
         "--store" => "Initial store words (comma-separated)",

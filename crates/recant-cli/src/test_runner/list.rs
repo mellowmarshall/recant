@@ -1,0 +1,73 @@
+use crate::args_test::{TestCmd, TestFormat};
+use crate::exit::Exit;
+use crate::source_entry::library_stub;
+use crate::stages;
+use crate::test_runner_json::messages;
+use recant_syntax::render::string;
+use std::fs;
+
+struct Entry {
+    path: String,
+    library: bool,
+    vectors: usize,
+    error: Option<String>,
+}
+
+fn entry(path: &str) -> Entry {
+    match fs::read_to_string(path) {
+        Ok(src) => Entry {
+            path: path.to_owned(),
+            library: library_stub(&src).is_some(),
+            vectors: src.lines().filter(|l| l.starts_with("// run:")).count(),
+            error: None,
+        },
+        Err(e) => Entry {
+            path: path.to_owned(),
+            library: false,
+            vectors: 0,
+            error: Some(format!("{path}: {e}")),
+        },
+    }
+}
+
+fn json(e: &Entry) -> String {
+    let kind = if e.library { "library" } else { "program" };
+    let error = e.error.as_deref().map_or_else(|| "null".into(), string);
+    format!(
+        "{{\"path\":{},\"kind\":\"{kind}\",\"vectors\":{},\"error\":{error}}}",
+        string(&e.path),
+        e.vectors
+    )
+}
+
+fn human(e: &Entry) -> String {
+    if let Some(error) = &e.error {
+        return format!("FAIL {error}\n");
+    }
+    let plural = if e.vectors == 1 { "" } else { "s" };
+    let library = if e.library { "  (library)" } else { "" };
+    format!("{}  {} vector{plural}{library}\n", e.path, e.vectors)
+}
+
+pub(super) fn command(c: &TestCmd, paths: &[String], errors: &[String]) -> Result<Exit, Exit> {
+    let mut entries: Vec<Entry> = paths.iter().map(|p| entry(p)).collect();
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let files_total = entries.len();
+    let vectors_total: usize = entries.iter().map(|e| e.vectors).sum();
+    let ok = errors.is_empty() && entries.iter().all(|e| e.error.is_none());
+    let report = if c.format == TestFormat::Json {
+        let rows = entries.iter().map(json).collect::<Vec<_>>().join(",");
+        format!(
+            "{{\"schema\":\"recant.test.list.v1\",\"passed\":{ok},\"files_total\":{files_total},\"vectors_total\":{vectors_total},\"files\":[{rows}],\"errors\":[{}]}}\n",
+            messages(errors)
+        )
+    } else {
+        let mut out: String = entries.iter().map(human).collect();
+        for e in errors {
+            out += &format!("FAIL {e}\n");
+        }
+        out + &format!("{files_total} files, {vectors_total} vectors\n")
+    };
+    stages::say(&report)?;
+    Ok(if ok { Exit::Ok } else { Exit::Diagnostics })
+}

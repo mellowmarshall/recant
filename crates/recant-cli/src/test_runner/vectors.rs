@@ -26,13 +26,31 @@ fn compare(engine: &str, direction: &str, want: &Outcome, got: String) -> Result
     }
 }
 
-pub(super) fn vector(
-    checked: &Checked,
-    compiled: &mut BTreeMap<u32, Result<Compiled, String>>,
-    v: &IoRun,
-    engines: Engines,
-    failures: &mut Vec<String>,
-) {
+pub(super) struct Target<'a> {
+    pub checked: &'a Checked<'a>,
+    pub compiled: BTreeMap<u32, Result<Compiled, String>>,
+    pub mir: &'static str,
+    pub emu: &'static str,
+}
+
+impl<'a> Target<'a> {
+    pub fn new(checked: &'a Checked<'a>, opt: bool) -> Self {
+        let (mir, emu) = if opt {
+            ("mir-opt", "emu-opt")
+        } else {
+            ("mir", "emu")
+        };
+        Self {
+            checked,
+            compiled: BTreeMap::new(),
+            mir,
+            emu,
+        }
+    }
+}
+
+pub(super) fn vector(t: &mut Target<'_>, v: &IoRun, engines: Engines, failures: &mut Vec<String>) {
+    let (checked, mir_name, emu_name) = (t.checked, t.mir, t.emu);
     let r = &v.run;
     let m = checked.module();
     let Some(msize) = r
@@ -53,16 +71,16 @@ pub(super) fn vector(
     if engines != Engines::Emu || fuel_stop {
         let mir = |dir, from: &[u32], input, output: &[u32]| {
             let (got, emitted) = run_mir(checked, dir, (r.fuel, r.budget), from, input);
-            compare_output("mir", output, &emitted)?;
+            compare_output(mir_name, output, &emitted)?;
             Ok(stages::result(got).0)
         };
         let forward = mir(Dir::Forward, &r.start, &v.input, &v.output)
-            .and_then(|got| compare("mir", "forward", &r.want, got));
+            .and_then(|got| compare(mir_name, "forward", &r.want, got));
         if let Err(e) = forward {
             failures.push(e);
         } else if let Outcome::Ok(end) = &r.want
             && let Err(e) = mir(Dir::Backward, end, &[], &[])
-                .and_then(|got| compare("mir", "backward", &inverse(r), got))
+                .and_then(|got| compare(mir_name, "backward", &inverse(r), got))
         {
             failures.push(e);
         }
@@ -70,17 +88,18 @@ pub(super) fn vector(
     if engines == Engines::Mir {
         return;
     }
-    let build = compiled
+    let build = t
+        .compiled
         .entry(msize)
         .or_insert_with(|| compile_mem(checked, msize).map_err(|e| e.to_string()));
     let b = match build {
         Ok(b) => b,
         Err(e) => {
-            failures.push(format!("emu compile: {e}"));
+            failures.push(format!("{emu_name} compile: {e}"));
             return;
         }
     };
-    if let Err(e) = emulator(checked, b, v, fuel_stop) {
+    if let Err(e) = emulator(checked, b, v, fuel_stop, emu_name) {
         failures.push(e);
     }
 }
@@ -109,7 +128,13 @@ fn compare_output(engine: &str, want: &[u32], got: &[u32]) -> Result<(), String>
         .ok_or_else(|| format!("{engine} output: want {want:?}, got {got:?}"))
 }
 
-fn emulator(c: &Checked, b: &Compiled, v: &IoRun, fuel_stop: bool) -> Result<(), String> {
+fn emulator(
+    c: &Checked,
+    b: &Compiled,
+    v: &IoRun,
+    fuel_stop: bool,
+    emu: &str,
+) -> Result<(), String> {
     let r = &v.run;
     let mut start = b.load(&r.start, EmuDir::Forward);
     start.input.extend(&v.input);
@@ -124,18 +149,22 @@ fn emulator(c: &Checked, b: &Compiled, v: &IoRun, fuel_stop: bool) -> Result<(),
         );
         let (got, exit) = stages::emulated(b, out, DEFAULT_STEPS);
         if !matches!(exit, Exit::Ok | Exit::Stop) {
-            return Err(format!("emu forward: could not verify SFuel parity: {got}"));
+            return Err(format!(
+                "{emu} forward: could not verify SFuel parity: {got}"
+            ));
         }
         let (reference, emitted) = run_mir(c, Dir::Forward, (steps, steps), &r.start, &v.input);
-        compare_output("emu", &emitted, &output)?;
+        compare_output(emu, &emitted, &output)?;
         let want = match reference {
             Ok(end) => Outcome::Ok(end),
             Err(Stop::Fuel) => {
-                return Err("emu forward: MIR reference still stops with SFuel".into());
+                return Err(format!(
+                    "{emu} forward: MIR reference still stops with SFuel"
+                ));
             }
             Err(stop) => Outcome::Stop(stop.name().into()),
         };
-        return compare("emu", "forward", &want, got);
+        return compare(emu, "forward", &want, got);
     }
     let out = b.run_observed(
         start,
@@ -143,9 +172,9 @@ fn emulator(c: &Checked, b: &Compiled, v: &IoRun, fuel_stop: bool) -> Result<(),
         |_| {},
         |m| output.clone_from(&m.output),
     );
-    compare_output("emu", &v.output, &output)?;
+    compare_output(emu, &v.output, &output)?;
     compare(
-        "emu",
+        emu,
         "forward",
         &r.want,
         stages::emulated(b, out, DEFAULT_STEPS).0,
@@ -157,9 +186,9 @@ fn emulator(c: &Checked, b: &Compiled, v: &IoRun, fuel_stop: bool) -> Result<(),
             |_| {},
             |m| output.clone_from(&m.output),
         );
-        compare_output("emu backward", &[], &output)?;
+        compare_output(&format!("{emu} backward"), &[], &output)?;
         compare(
-            "emu",
+            emu,
             "backward",
             &inverse(r),
             stages::emulated(b, out, DEFAULT_STEPS).0,

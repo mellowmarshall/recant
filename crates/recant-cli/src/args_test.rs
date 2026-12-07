@@ -1,27 +1,33 @@
 #![doc = "Arguments of the project-wide .rc test runner."]
 
-use crate::sarif::OutputFormat;
-
 pub(crate) const FLAGS: &[&str] = &[
     "--engine=",
     "--filter=",
+    "--opt",
     "--prove",
     "--budgets=",
     "--params=",
+    "--list",
+    "--fail-fast",
+    "-x",
     "--json",
     "--format=",
 ];
 pub(crate) const USAGE: &str =
-    "  recant test [PATH...] [--engine mir|emu|both] [--prove] [--budgets FILE] [--params PARAMS]
-                       [--filter SUBSTR] [--json | --format sarif]
+    "  recant test [PATH...] [--engine mir|emu|both] [--opt] [--prove] [--budgets FILE]
+                       [--params PARAMS] [--filter SUBSTR] [--list] [--fail-fast|-x]
+                       [--json | --format human|json|sarif|junit]
              Check .rc files recursively (default recant.toml test roots or .).
              --filter selects paths containing SUBSTR.
              Verify each run line forward. From a final store, run backward to the start store
              or the stated burn horizon. For SFuel, verify the MIR stop at the stated fuel
              and compare the emulator with a MIR run that has enough fuel to finish.
+             --opt also runs each vector on the optimized R-MIR (mir-opt, emu-opt).
              --prove checks contracts with Z3. --budgets checks the named entry points.
+             --list prints each selected file, its kind and its vector count; it runs nothing.
+             --fail-fast (-x) stops after the first failing file.
              --json prints the suite verdict, counts and per-file results.
-             --format sarif prints SARIF 2.1.0 diagnostics.
+             --format sarif prints SARIF 2.1.0 diagnostics; --format junit prints JUnit XML.
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,16 +47,41 @@ impl Engines {
     }
 }
 
+#[doc = "The report format of `recant test`."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TestFormat {
+    Human,
+    Json,
+    Sarif,
+    Junit,
+}
+
+impl TestFormat {
+    fn parse(json: bool, format: Option<&str>) -> Result<Self, String> {
+        match (json, format) {
+            (true, Some(f)) => Err(format!("`--json` and `--format {f}` cannot be combined")),
+            (true, None) | (false, Some("json")) => Ok(Self::Json),
+            (false, None | Some("human")) => Ok(Self::Human),
+            (false, Some("sarif")) => Ok(Self::Sarif),
+            (false, Some("junit")) => Ok(Self::Junit),
+            (false, Some(f)) => Err(format!("unknown format `{f}`: human, json, sarif or junit")),
+        }
+    }
+}
+
 #[doc = "The selected paths, engines, optional checks and report format."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TestCmd {
     pub(crate) paths: Vec<String>,
     pub(crate) engine: Engines,
     pub(crate) filter: Option<String>,
+    pub(crate) opt: bool,
     pub(crate) prove: bool,
     pub(crate) budgets: Option<String>,
     pub(crate) params: Option<String>,
-    pub(crate) format: OutputFormat,
+    pub(crate) list: bool,
+    pub(crate) fail_fast: bool,
+    pub(crate) format: TestFormat,
 }
 
 pub(crate) fn test<'a>(
@@ -64,13 +95,21 @@ pub(crate) fn test<'a>(
         "both" => Engines::Both,
         e => return Err(format!("unknown engine `{e}`: mir, emu or both")),
     };
+    let format = TestFormat::parse(get("--json").is_some(), val("--format"))?;
+    let list = get("--list").is_some();
+    if list && matches!(format, TestFormat::Sarif | TestFormat::Junit) {
+        return Err("`--list` prints human or JSON output only".into());
+    }
     Ok(TestCmd {
         paths,
         engine,
         filter: val("--filter").map(String::from),
+        opt: get("--opt").is_some(),
         prove: get("--prove").is_some(),
         budgets: val("--budgets").map(String::from),
         params: val("--params").map(String::from),
-        format: OutputFormat::parse(get("--json").is_some(), val("--format"))?,
+        list,
+        fail_fast: get("--fail-fast").is_some() || get("-x").is_some(),
+        format,
     })
 }

@@ -1,11 +1,11 @@
 #![doc = "Discovery and execution of project test vectors."]
 
-use crate::args_test::TestCmd;
+use crate::args_test::{TestCmd, TestFormat};
 use crate::check_gate::{Budgets, budgeted};
 use crate::check_prove::{Proofs, prove_file};
 use crate::exit::Exit;
 use crate::project;
-use crate::sarif::{self, OutputFormat, SarifResult};
+use crate::sarif::{self, SarifResult};
 use crate::{energy_budget, stages, test_runner_json};
 use recant_ast::runs::runs_with_io;
 use recant_syntax::manifest::Manifest;
@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod junit;
+mod list;
 mod vectors;
 
 #[derive(Default)]
@@ -157,6 +159,9 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
         c.paths.clone()
     };
     let paths = discover(&args, c.filter.as_deref(), &mut errors);
+    if c.list {
+        return list::command(c, &paths, &errors);
+    }
     let mut files = Vec::new();
     let mut budget_files = BTreeMap::new();
     let mut parameter_files = HashSet::new();
@@ -190,7 +195,7 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
             test_file(c, &mut file, selected, params.as_deref())
         })();
         if let Err((e, recorded)) = result {
-            if c.format == OutputFormat::Sarif && !recorded {
+            if c.format == TestFormat::Sarif && !recorded {
                 file.sarif_results.push(sarif::test_failure(
                     Some(&file.path),
                     None,
@@ -200,7 +205,11 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
             }
             file.errors.push(e);
         }
+        let stop = c.fail_fast && !file.passed();
         files.push(file);
+        if stop {
+            break;
+        }
     }
     if c.params.is_some() && !has_budgets {
         return Err(stages::fail(
@@ -210,8 +219,9 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
     }
     let passed = errors.is_empty() && files.iter().all(FileResult::passed);
     let report = match c.format {
-        OutputFormat::Sarif => sarif::report_test(&files, &errors),
-        OutputFormat::Human | OutputFormat::Json => {
+        TestFormat::Sarif => sarif::report_test(&files, &errors),
+        TestFormat::Junit => junit::report(c, &files, &errors),
+        TestFormat::Human | TestFormat::Json => {
             test_runner_json::report(c, &files, &errors, passed)
         }
     };
@@ -276,27 +286,35 @@ fn test_file(
     let (module, map) = match module {
         Ok(ok) => ok,
         Err(ds) => {
-            if c.format == OutputFormat::Sarif {
+            if c.format == TestFormat::Sarif {
                 file.sarif_results
                     .extend(sarif::from_diagnostics(path, &src, &ds));
             }
-            return Err((diagnostics(&ds), c.format == OutputFormat::Sarif));
+            return Err((diagnostics(&ds), c.format == TestFormat::Sarif));
         }
     };
     let checked = recant_mir::wf::check(&module).map_err(|e| (format!("R-MIR: {e:?}"), false))?;
     let ds = recant_mir::park::diagnostics(&checked, &map);
     if !ds.is_empty() {
-        if c.format == OutputFormat::Sarif {
+        if c.format == TestFormat::Sarif {
             file.sarif_results
                 .extend(sarif::from_diagnostics(path, &src, &ds));
         }
-        return Err((diagnostics(&ds), c.format == OutputFormat::Sarif));
+        return Err((diagnostics(&ds), c.format == TestFormat::Sarif));
     }
-    if c.format == OutputFormat::Sarif {
+    if c.format == TestFormat::Sarif {
         file.source = Some(src.clone());
     }
     file.check_ok = true;
-    let mut compiled = BTreeMap::new();
+    let opt_module =
+        (c.opt && !file.library).then(|| recant_opt::pipeline::optimize(checked.module()).0);
+    let optimized = opt_module
+        .as_ref()
+        .map(recant_mir::wf::check)
+        .transpose()
+        .map_err(|e| (format!("optimized R-MIR: {e:?}"), false))?;
+    let mut targets = vec![vectors::Target::new(&checked, false)];
+    targets.extend(optimized.as_ref().map(|o| vectors::Target::new(o, true)));
     let mut lines = Vec::new();
     for (line_no, line) in src
         .lines()
@@ -312,7 +330,9 @@ fn test_file(
                     if file.library {
                         failures.push("a run line needs a procedure main".into());
                     } else {
-                        vectors::vector(&checked, &mut compiled, &r, c.engine, &mut failures);
+                        for target in &mut targets {
+                            vectors::vector(target, &r, c.engine, &mut failures);
+                        }
                     }
                     lines.push(r.run);
                 }
@@ -322,7 +342,7 @@ fn test_file(
             file.vectors_passed += 1;
         }
         for error in failures {
-            if c.format == OutputFormat::Sarif {
+            if c.format == TestFormat::Sarif {
                 let end_col = u32::try_from(line.chars().count() + 1).unwrap_or(u32::MAX);
                 file.sarif_results.push(sarif::test_failure(
                     Some(path),

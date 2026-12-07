@@ -9,6 +9,7 @@ use recant_ast::span::Span;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Shape {
     Scalar(ScalarType),
+    SymbolicArray(Box<Shape>, String),
     Array(Box<Shape>, usize),
     Record(String, Vec<(String, Shape)>),
 }
@@ -17,6 +18,7 @@ impl Shape {
     pub(crate) fn leaves(&self) -> usize {
         match self {
             Self::Scalar(_) => 1,
+            Self::SymbolicArray(element, _) => element.leaves(),
             Self::Array(element, len) => element.leaves().saturating_mul(*len),
             Self::Record(_, fields) => fields
                 .iter()
@@ -53,6 +55,9 @@ pub(crate) fn named(
             return Err(invalid(span, "secret constant types are unsupported"));
         }
         return shape(&alias.kind, layout, span, depth + 1);
+    }
+    if name.starts_with('(') && !layout.generic_consts.is_empty() {
+        return crate::const_fn_generic_types::tuple_shape(name, layout, span, depth);
     }
     if name.starts_with('(') && !layout.tuple_keys.contains_key(name) {
         let mut resolved = layout.clone();
@@ -118,6 +123,15 @@ pub(crate) fn shape(
         AliasKind::Array(element, length) => {
             let mut tokens = Vec::new();
             let node = length.insert(&mut tokens, span);
+            if let Some(length) = crate::const_fn_generic_types::symbolic(
+                &Reader::new(&tokens).const_expr(&node)?,
+                layout,
+            ) {
+                return Ok(Shape::SymbolicArray(
+                    Box::new(shape(element, layout, span, depth + 1)?),
+                    length,
+                ));
+            }
             let word = Reader::new(&tokens).const_word(&node)?;
             let mut errors = Vec::new();
             let n = crate::structs::resolve_const(&word, layout, &mut errors)

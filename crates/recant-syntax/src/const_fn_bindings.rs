@@ -8,6 +8,7 @@ use std::ops::{Deref, DerefMut};
 #[derive(Clone, Default)]
 pub(crate) struct Locals {
     pub(crate) deferred: bool,
+    pub(crate) generic_instance: bool,
     pub(crate) inference: bool,
     pub(crate) type_calls: HashSet<String>,
     types: HashMap<String, (ExprType, bool)>,
@@ -33,11 +34,19 @@ impl Locals {
     }
 
     pub(crate) fn constant(&self, expr: &ConstExpr, layout: &StructLayout) -> Option<ConstValue> {
+        if crate::strided_range::reads_local(expr, &|name| {
+            self.types.contains_key(name)
+                && !self.known.contains_key(name)
+                && !layout.generic_consts.contains_key(name)
+        }) {
+            return self.array_length(expr);
+        }
         if self.inference && !self.type_value(expr, layout) {
             return self.array_length(expr);
         }
         let mut evaluator = Evaluator::new(layout);
         evaluator.type_calls = self.type_calls.clone();
+        evaluator.type_probe = true;
         evaluator.locals = self
             .known
             .iter()
@@ -57,9 +66,12 @@ impl Locals {
                     || self.known.contains_key(&name.text)
                     || layout.consts.contains_key(&name.text)
             }
-            ConstExpr::Call(name, args) => {
+            ConstExpr::Call(name, const_args, args) => {
                 !self.type_calls.contains(&name.text)
-                    && args.iter().all(|e| self.type_value(e, layout))
+                    && args
+                        .iter()
+                        .chain(const_args.iter().flatten())
+                        .all(|e| self.type_value(e, layout))
             }
             ConstExpr::Branch(_) | ConstExpr::Comprehension(..) => true,
             ConstExpr::Record(_, fields, _) => {

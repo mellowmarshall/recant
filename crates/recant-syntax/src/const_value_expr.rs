@@ -132,7 +132,10 @@ impl ConstExpr {
         match self {
             Self::Branch(_) => true,
             Self::Record(_, fields, _) => fields.iter().any(|(_, e)| e.has_value_branch()),
-            Self::Call(_, args) => args.iter().any(Self::has_value_branch),
+            Self::Call(_, const_args, args) => args
+                .iter()
+                .chain(const_args.iter().flatten())
+                .any(Self::has_value_branch),
             Self::Comprehension(_, lo, hi, _, mods, value, _) => {
                 lo.has_value_branch()
                     || hi.has_value_branch()

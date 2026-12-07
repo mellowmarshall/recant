@@ -88,6 +88,12 @@ pub(crate) fn unify(a: ExprType, b: ExprType, span: Span) -> Result<ExprType, Di
 
 fn unify_value(a: ConstValue, b: ConstValue, span: Span) -> Result<ConstValue, Diagnostic> {
     match (a, b) {
+        (ConstValue::SymbolicArray(a, al), ConstValue::SymbolicArray(b, bl)) if al == bl => {
+            Ok(ConstValue::SymbolicArray(
+                std::sync::Arc::new(unify_value((*a).clone(), (*b).clone(), span)?),
+                al,
+            ))
+        }
         (ConstValue::Record(ak, af), ConstValue::Record(bk, bf))
             if (ak == bk
                 || ak.is_empty() && bk.starts_with('(')
@@ -126,10 +132,20 @@ fn unify_value(a: ConstValue, b: ConstValue, span: Span) -> Result<ConstValue, D
                     .into(),
             ))
         }
-        (ConstValue::Record(..) | ConstValue::Array(..) | ConstValue::RecordArray(_), _)
-        | (_, ConstValue::Record(..) | ConstValue::Array(..) | ConstValue::RecordArray(_)) => {
-            Err(invalid(span, "value branch structural type mismatch"))
-        }
+        (
+            ConstValue::SymbolicArray(..)
+            | ConstValue::Record(..)
+            | ConstValue::Array(..)
+            | ConstValue::RecordArray(_),
+            _,
+        )
+        | (
+            _,
+            ConstValue::SymbolicArray(..)
+            | ConstValue::Record(..)
+            | ConstValue::Array(..)
+            | ConstValue::RecordArray(_),
+        ) => Err(invalid(span, "value branch structural type mismatch")),
         (a, b) => placeholder(unify(value_type(&a), value_type(&b), span)?, span),
     }
 }

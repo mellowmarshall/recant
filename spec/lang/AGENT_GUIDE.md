@@ -412,6 +412,27 @@ failed` and the optional message. An assertion uses one evaluation step and does
 not return a value. See [const_assert_showcase.rc](ed2027/const_assert_showcase.rc).
 
 Declare a pure compile-time function with `const fn name(arg: u32) -> u32 { ... }`.
+
+
+Const functions can declare `u32` const parameters:
+`const fn sum<const N: u32>(a: [u32; N]) -> u32 { ... }`.
+Call `sum(a)` to infer `N` from the array length, or use `sum::<4>(a)`.
+Inference follows nested arrays, record arrays, and tuple fields. All uses of
+one parameter must infer the same length. A parameter used only in the result
+needs an explicit argument, for example `iota::<6>()`. Explicit arguments can
+use constant expressions, including an enclosing const parameter: `f::<N + 1>()`.
+Each argument must be a constant in the `u32` range. Array lengths must be
+positive and satisfy the existing 1024 scalar leaf limit.
+
+Const parameters are immutable and cannot share a name with a function parameter
+or local. They can occur in types, local annotations, loop bounds, repeats,
+comprehensions, assertions, and nested const calls. The compiler checks every
+body when declared, including unused functions and untaken branches. It retains
+symbolic lengths until a call supplies them, then checks concrete types and
+bounds. Imported calls such as `lib::sum(a)` and `lib::iota::<6>()` use the
+callee's module constants and helpers. Const parameters and functions produce
+no runtime storage or host binding declarations. See
+`ed2027/const_fn_generics_showcase.rc` for complete examples.
 Functions accept zero to eight scalar, struct, tuple, or fixed-size array parameters,
 including type aliases and imported types, and return any of these types.
 Parameters are immutable. Local bindings support `let`,

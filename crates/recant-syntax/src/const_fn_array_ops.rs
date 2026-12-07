@@ -202,6 +202,8 @@ pub(crate) fn replace(
             .find(|(n, _)| *n == field.text)
             .ok_or_else(|| invalid(span, "unknown constant field"))?;
         replace(target, rest, value, span)
+    } else if let ConstValue::SymbolicArray(element, _) = root {
+        replace(std::sync::Arc::make_mut(element), rest, value, span)
     } else {
         let mut values = crate::const_record_reads::elements(root, span)?;
         let target = values

@@ -101,7 +101,10 @@ impl Sequence {
 pub(crate) fn reads_local(expr: &ConstExpr, local: &impl Fn(&str) -> bool) -> bool {
     match expr {
         ConstExpr::Name(name) | ConstExpr::Boolean(name, _) => local(&name.text),
-        ConstExpr::Call(_, args) => args.iter().any(|e| reads_local(e, local)),
+        ConstExpr::Call(_, const_args, args) => args
+            .iter()
+            .chain(const_args.iter().flatten())
+            .any(|e| reads_local(e, local)),
         ConstExpr::Typed(_, e, _)
         | ConstExpr::Cast(_, e, _)
         | ConstExpr::Unary(_, _, e)

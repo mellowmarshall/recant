@@ -1,0 +1,195 @@
+use crate::const_expr::{ConstExpr, ConstValue};
+use crate::const_fn::invalid;
+use crate::const_record_types::Shape;
+use crate::grammar::Rule;
+use crate::read::Reader;
+use crate::structs::StructLayout;
+use crate::type_alias::AliasKind;
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Length {
+    Known(u32),
+    Symbolic(String),
+}
+
+pub(crate) fn symbolic(expr: &ConstExpr, layout: &StructLayout) -> Option<String> {
+    fn spelling(expr: &ConstExpr, layout: &StructLayout) -> Option<(String, bool)> {
+        match expr {
+            ConstExpr::Name(n) => match layout.generic_consts.get(&n.text) {
+                Some(Length::Symbolic(s)) => Some((s.clone(), true)),
+                Some(Length::Known(n)) => Some((n.to_string(), false)),
+                None => layout
+                    .consts
+                    .get(&n.text)?
+                    .word()
+                    .map(|n| (n.to_string(), false)),
+            },
+            ConstExpr::Lit(v) => Some((
+                crate::const_fn_scalar::integer(v, Span::default())
+                    .ok()?
+                    .to_string(),
+                false,
+            )),
+            ConstExpr::Bin(op, _, a, b) => {
+                let (a, sa) = spelling(a, layout)?;
+                let (b, sb) = spelling(b, layout)?;
+                Some((format!("({a}{}{b})", op.terminal()?), sa || sb))
+            }
+            ConstExpr::Unary(op, _, v) => {
+                let (v, s) = spelling(v, layout)?;
+                Some((format!("({}{v})", op.terminal()?), s))
+            }
+            _ => None,
+        }
+    }
+    spelling(expr, layout).and_then(|(s, symbolic)| symbolic.then_some(s))
+}
+
+pub(crate) fn alias(text: &str, span: Span) -> Result<crate::type_alias::Alias, Diagnostic> {
+    let mut lexed = crate::lexer::lex(&format!("edition \"2027\" {text}"));
+    for token in &mut lexed.tokens {
+        token.span = span;
+    }
+    let stream = crate::parse::Tokens {
+        toks: &lexed.tokens,
+        source: None,
+    };
+    let tree = crate::engine::run(&stream, Rule::ModernType, 2)
+        .map_err(|_| invalid(span, "invalid const fn type"))?;
+    Reader::new(&lexed.tokens).const_type(&crate::ed2027_lower::normalize(tree, &lexed.tokens))
+}
+
+pub(crate) fn tuple_fields(name: &str) -> Vec<&str> {
+    let mut depth = 0usize;
+    name[1..name.len() - 1]
+        .split(|c| {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            c == ',' && depth == 0
+        })
+        .collect()
+}
+
+pub(crate) fn tuple_shape(
+    name: &str,
+    layout: &StructLayout,
+    span: Span,
+    depth: usize,
+) -> Result<Shape, Diagnostic> {
+    let fields = tuple_fields(name)
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| {
+            let alias = alias(text, span)?;
+            if alias.secret {
+                return Err(invalid(span, "secret constant types are unsupported"));
+            }
+            Ok((
+                i.to_string(),
+                crate::const_record_types::shape(&alias.kind, layout, span, depth + 1)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, Diagnostic>>()?;
+    let key = format!(
+        "({})",
+        fields
+            .iter()
+            .map(|(_, s)| shape_name(s))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    Ok(Shape::Record(key, fields))
+}
+
+fn shape_name(shape: &Shape) -> String {
+    match shape {
+        Shape::Scalar(ty) => ty.name().into(),
+        Shape::Record(name, _) => name.clone(),
+        Shape::Array(element, n) => format!("[{};{n}]", shape_name(element)),
+        Shape::SymbolicArray(element, n) => format!("[{};{n}]", shape_name(element)),
+    }
+}
+
+pub(crate) fn dimension(
+    length: &crate::const_word::Syntax,
+    span: Span,
+) -> Result<ConstExpr, Diagnostic> {
+    let mut tokens = Vec::new();
+    let tree = length.insert(&mut tokens, span);
+    Reader::new(&tokens).const_expr(&tree)
+}
+
+pub(crate) fn infer(
+    kind: &AliasKind,
+    actual: &ConstValue,
+    params: &[recant_ast::ast::Name],
+    bound: &mut std::collections::HashMap<String, Length>,
+    layout: &StructLayout,
+    span: Span,
+    depth: usize,
+) -> Result<(), Diagnostic> {
+    if depth > 32 {
+        return Err(invalid(span, "constant type nesting exceeds 32"));
+    }
+    match kind {
+        AliasKind::Array(element, length) => {
+            let (len, value) = match actual {
+                ConstValue::SymbolicArray(element, n) => {
+                    (Length::Symbolic(n.clone()), (**element).clone())
+                }
+                _ => {
+                    let values = crate::const_record_reads::elements(actual, span)?;
+                    let value = values
+                        .first()
+                        .ok_or_else(|| invalid(span, "empty constant array"))?
+                        .clone();
+                    (Length::Known(values.len() as u32), value)
+                }
+            };
+            if let ConstExpr::Name(name) = dimension(length, span)?
+                && params.iter().any(|p| p.text == name.text)
+                && let Some(previous) = bound.insert(name.text, len.clone())
+                && previous != len
+            {
+                return Err(invalid(span, "conflicting inferred const fn array lengths"));
+            }
+            infer(element, &value, params, bound, layout, span, depth + 1)?;
+        }
+        AliasKind::Named(name, _) if name.starts_with('(') => {
+            let ConstValue::Record(_, values) = actual else {
+                return Err(invalid(span, "expected constant tuple"));
+            };
+            let fields = tuple_fields(name);
+            if fields.len() != values.len() {
+                return Err(invalid(span, "constant tuple arity mismatch"));
+            }
+            for (i, text) in fields.into_iter().enumerate() {
+                let value = values
+                    .iter()
+                    .find(|(n, _)| *n == i.to_string())
+                    .ok_or_else(|| invalid(span, "missing tuple field"))?;
+                infer(
+                    &alias(text, span)?.kind,
+                    &value.1,
+                    params,
+                    bound,
+                    layout,
+                    span,
+                    depth + 1,
+                )?;
+            }
+        }
+        AliasKind::Named(name, _) => {
+            if let Some(alias) = layout.aliases.get(name) {
+                infer(&alias.kind, actual, params, bound, layout, span, depth + 1)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}

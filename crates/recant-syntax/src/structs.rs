@@ -171,6 +171,8 @@ pub(crate) struct StructInstance {
 /// Resolved compile-time constants, struct types, and lowered struct instances.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StructLayout {
+    pub(crate) const_fn_environment: Option<std::sync::Arc<StructLayout>>,
+    pub(crate) generic_consts: HashMap<String, crate::const_fn_generic_types::Length>,
     pub(crate) const_fns: HashMap<String, crate::const_fn::Function>,
     pub(crate) const_exprs: HashMap<String, ConstExpr>,
     pub(crate) aliases: HashMap<String, crate::type_alias::Alias>,

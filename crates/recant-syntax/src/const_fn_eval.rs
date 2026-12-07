@@ -1,5 +1,5 @@
 use crate::const_expr::{ConstExpr, ConstValue};
-use crate::const_fn::{MAX_CONST_CALL_DEPTH, MAX_CONST_STEPS, Statement, invalid};
+use crate::const_fn::{MAX_CONST_STEPS, Statement, invalid};
 use crate::const_fn_scalar::{self as scalar, coerce, integer, parts};
 use crate::structs::StructLayout;
 use crate::types::ScalarType;
@@ -19,10 +19,11 @@ pub(crate) struct Evaluator<'a> {
     pub(crate) layout: &'a StructLayout,
     pub(crate) locals: HashMap<String, (ConstValue, bool)>,
     pub(crate) type_calls: HashSet<String>,
-    steps: usize,
-    depth: usize,
-    nesting: usize,
-    resolving: HashSet<String>,
+    pub(crate) type_probe: bool,
+    pub(crate) steps: usize,
+    pub(crate) depth: usize,
+    pub(crate) nesting: usize,
+    pub(crate) resolving: HashSet<String>,
 }
 
 impl<'a> Evaluator<'a> {
@@ -31,6 +32,7 @@ impl<'a> Evaluator<'a> {
             layout,
             locals: HashMap::new(),
             type_calls: HashSet::new(),
+            type_probe: false,
             steps: 0,
             depth: 0,
             nesting: 0,
@@ -97,7 +99,7 @@ impl<'a> Evaluator<'a> {
                 }
             }
             Name(name) => self.name(name),
-            Call(name, args) => self.call(name, args),
+            Call(name, const_args, args) => self.call(name, const_args.as_deref(), args),
             Unary(op, span, a) => scalar::unary(*op, self.expr(a)?, *span),
             Bin(op, span, a, b) => {
                 let a = self.expr(a)?;
@@ -247,55 +249,6 @@ impl<'a> Evaluator<'a> {
         self.locals = locals;
         self.resolving.remove(&name.text);
         result
-    }
-
-    fn call(&mut self, name: &Name, args: &[ConstExpr]) -> Result<ConstValue, Diagnostic> {
-        self.step(name.span)?;
-        if self.depth >= MAX_CONST_CALL_DEPTH {
-            return Err(invalid(name.span, "MAX_CONST_CALL_DEPTH (64) exceeded"));
-        }
-        let function = self.layout.const_fns.get(&name.text).ok_or_else(|| {
-            invalid(
-                name.span,
-                "only const fn calls are allowed in constant expressions",
-            )
-        })?;
-        if args.len() != function.params.len() {
-            return Err(invalid(name.span, "const fn arity mismatch"));
-        }
-        let fn_layout = function.environment.as_deref().unwrap_or(self.layout);
-        let mut values = Vec::new();
-        for (arg, (_, ty)) in args.iter().zip(&function.params) {
-            let value = self.expr(arg)?;
-            let shape = crate::const_record_types::shape(&ty.kind, fn_layout, name.span, 0)?;
-            values.push(self.coerce_shape(&shape, value, name.span)?);
-        }
-        let result_type =
-            crate::const_record_types::shape(&function.result.kind, fn_layout, name.span, 0)?;
-        let caller_layout = self.layout;
-        if let Some(environment) = &function.environment {
-            self.layout = environment;
-        }
-        let locals = std::mem::take(&mut self.locals);
-        for ((param, _), value) in function.params.iter().zip(values) {
-            self.bind(param, value, false)?;
-        }
-        self.depth += 1;
-        let entered = self.type_calls.insert(name.text.clone());
-        let result = self.block(&function.body);
-        if entered {
-            self.type_calls.remove(&name.text);
-        }
-        self.depth -= 1;
-        self.layout = caller_layout;
-        self.locals = locals;
-        let Control::Return(value) = result? else {
-            return Err(invalid(
-                name.span,
-                "const fn reached its end without a return",
-            ));
-        };
-        self.coerce_shape(&result_type, value, name.span)
     }
 
     pub(crate) fn block(&mut self, body: &[Statement]) -> Result<Control, Diagnostic> {

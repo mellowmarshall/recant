@@ -14,7 +14,7 @@ impl ConstExpr {
             Self::Record(_, fields, _) => fields.iter().all(|(_, e)| e.is_closed(layout)),
             Self::Field(e, _) => e.is_closed(layout),
             Self::Call(_, args) => args.iter().all(|e| e.is_closed(layout)),
-            Self::NotConst(..) => false,
+            Self::NotConst(..) | Self::Branch(..) => false,
             Self::Typed(_, e, _)
             | Self::Cast(_, e, _)
             | Self::Unary(_, _, e)
@@ -34,7 +34,8 @@ impl ConstExpr {
 
     pub(crate) fn needs_evaluator(&self) -> bool {
         match self {
-            Self::Call(..)
+            Self::Branch(..)
+            | Self::Call(..)
             | Self::Comprehension(..)
             | Self::Record(..)
             | Self::Field(..)

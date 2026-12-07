@@ -14,7 +14,9 @@ pub(crate) fn index(
     locals: &Locals,
     span: Span,
 ) -> Result<(), Diagnostic> {
-    if let Some(value) = locals.constant(value, layout) {
+    if !locals.deferred
+        && let Some(value) = locals.constant(value, layout)
+    {
         let n = crate::const_fn_scalar::integer(&value, span)?;
         if n < 0 || n >= length as i128 {
             return Err(invalid(span, "constant index out of bounds"));

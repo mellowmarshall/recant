@@ -8,7 +8,7 @@ use recant_ast::diag::Diagnostic;
 use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
-enum Control {
+pub(crate) enum Control {
     Next,
     Break,
     Continue,
@@ -18,6 +18,7 @@ enum Control {
 pub(crate) struct Evaluator<'a> {
     pub(crate) layout: &'a StructLayout,
     pub(crate) locals: HashMap<String, (ConstValue, bool)>,
+    pub(crate) type_calls: HashSet<String>,
     steps: usize,
     depth: usize,
     nesting: usize,
@@ -29,6 +30,7 @@ impl<'a> Evaluator<'a> {
         Self {
             layout,
             locals: HashMap::new(),
+            type_calls: HashSet::new(),
             steps: 0,
             depth: 0,
             nesting: 0,
@@ -74,6 +76,7 @@ impl<'a> Evaluator<'a> {
     fn inner(&mut self, expr: &ConstExpr) -> Result<ConstValue, Diagnostic> {
         use ConstExpr::*;
         match expr {
+            Branch(branch) => self.value_branch(branch),
             Field(value, name) => {
                 let value = self.expr(value).map_err(|mut error| {
                     error.span = error.span.to(name.span);
@@ -278,7 +281,11 @@ impl<'a> Evaluator<'a> {
             self.bind(param, value, false)?;
         }
         self.depth += 1;
+        let entered = self.type_calls.insert(name.text.clone());
         let result = self.block(&function.body);
+        if entered {
+            self.type_calls.remove(&name.text);
+        }
         self.depth -= 1;
         self.layout = caller_layout;
         self.locals = locals;
@@ -291,7 +298,7 @@ impl<'a> Evaluator<'a> {
         self.coerce_shape(&result_type, value, name.span)
     }
 
-    fn block(&mut self, body: &[Statement]) -> Result<Control, Diagnostic> {
+    pub(crate) fn block(&mut self, body: &[Statement]) -> Result<Control, Diagnostic> {
         let before: HashSet<_> = self.locals.keys().cloned().collect();
         for statement in body {
             let control = self.statement(statement)?;

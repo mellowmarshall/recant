@@ -22,6 +22,9 @@ pub(crate) fn find(doc: &Analysis) -> Json {
                 node.rule,
                 Procedure
                     | ConstMatch
+                    | ConstMatchExpression
+                    | ConstIfExpression
+                    | ConstMatchExprArm
                     | ConstMatchArm
                     | ConstFunction
                     | StructDefinition

@@ -38,7 +38,7 @@ pub(crate) fn function(function: &Function, layout: &StructLayout) -> Result<(),
     Ok(())
 }
 
-fn block(
+pub(crate) fn block(
     body: &[Statement],
     result: &ExprType,
     layout: &StructLayout,
@@ -53,6 +53,17 @@ fn block(
                 check_condition(&ty, assertion.span)?;
             }
             Statement::Let(pattern, annotation, value) => {
+                let mut bindings = std::collections::HashSet::new();
+                pattern.names(&mut |name| {
+                    if name.text == "m"
+                        || locals.contains_key(&name.text)
+                        || !bindings.insert(name.text.clone())
+                    {
+                        Err(invalid(name.span, "duplicate or shadowed constant binding"))
+                    } else {
+                        Ok(())
+                    }
+                })?;
                 let span = pattern.span();
                 let value_ty = expr(value, layout, locals, 0)?;
                 let bound = if let Some(alias) = annotation {
@@ -164,6 +175,12 @@ fn block(
                 returns |= yes_returns && no_returns;
             }
             Statement::For(name, lo, hi, _, mods, body) => {
+                if name.text == "m" || locals.contains_key(&name.text) {
+                    return Err(invalid(
+                        name.span,
+                        "duplicate, shadowed, or reserved const fn binding",
+                    ));
+                }
                 locals.forget_mutable();
                 if let Some(stride) = &mods.stride {
                     if crate::strided_range::reads_local(stride, &|name| locals.contains_key(name))
@@ -258,7 +275,8 @@ pub(crate) fn expr(
     if matches!(
         value,
         ConstExpr::Field(..) | ConstExpr::ByteIndex(..) | ConstExpr::ArrayLength(..)
-    ) && value.is_closed(layout)
+    ) && !locals.deferred
+        && value.is_closed(layout)
         && !crate::strided_range::reads_local(value, &|n| locals.contains_key(n))
     {
         let mut errors = Vec::new();
@@ -273,6 +291,7 @@ pub(crate) fn expr(
     }
     let next = depth + 1;
     match value {
+        ConstExpr::Branch(branch) => crate::const_value_check::branch(branch, layout, locals, next),
         ConstExpr::Record(owner, fields, span) => {
             crate::const_fn_records::literal(owner, fields, *span, layout, locals, next)
         }

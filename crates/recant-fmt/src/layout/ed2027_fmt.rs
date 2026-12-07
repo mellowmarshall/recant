@@ -38,6 +38,7 @@ impl Layout<'_> {
             Rule::ModuleHeader => self.modern_header(node),
             Rule::ConstFunction
             | Rule::ConstIf
+            | Rule::ConstIfExpression
             | Rule::ConstFor
             | Rule::ConstWhile
             | Rule::Procedure
@@ -48,7 +49,8 @@ impl Layout<'_> {
             | Rule::ForStatement
             | Rule::WithStatement
             | Rule::MatchArm
-            | Rule::ConstMatchArm => {
+            | Rule::ConstMatchArm
+            | Rule::ConstMatchExprArm => {
                 if matches!(node.rule, Rule::Procedure | Rule::ConstFunction) {
                     self.line(node.start, depth);
                 }
@@ -83,23 +85,25 @@ impl Layout<'_> {
                     self.visit(statement, depth);
                 }
             }
-            Rule::MatchStatement | Rule::ConstMatch => {
+            Rule::MatchStatement | Rule::ConstMatch | Rule::ConstMatchExpression => {
                 for expression in node.kids.iter().filter(|k| k.rule == Rule::Expression) {
                     self.visit(expression, depth);
                 }
-                for arm in node
-                    .kids
-                    .iter()
-                    .filter(|k| matches!(k.rule, Rule::MatchArm | Rule::ConstMatchArm))
-                {
+                for arm in node.kids.iter().filter(|k| {
+                    matches!(
+                        k.rule,
+                        Rule::MatchArm | Rule::ConstMatchArm | Rule::ConstMatchExprArm
+                    )
+                }) {
                     self.line(arm.start, depth + 1);
                     self.visit(arm, depth + 1);
                 }
-                if node
-                    .kids
-                    .iter()
-                    .any(|k| matches!(k.rule, Rule::MatchArm | Rule::ConstMatchArm))
-                {
+                if node.kids.iter().any(|k| {
+                    matches!(
+                        k.rule,
+                        Rule::MatchArm | Rule::ConstMatchArm | Rule::ConstMatchExprArm
+                    )
+                }) {
                     self.boundary(node.end - 1, depth);
                 } else {
                     self.at[node.end - 1].tight_left = true;

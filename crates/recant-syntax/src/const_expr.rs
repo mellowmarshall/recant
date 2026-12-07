@@ -48,6 +48,7 @@ impl ConstValue {
 /// A `const` expression as written, its operators by their productions.
 #[derive(Clone, Debug)]
 pub(crate) enum ConstExpr {
+    Branch(Box<crate::const_value_expr::Branch>),
     Record(Option<Name>, Vec<(Name, Self)>, Span),
     Field(Box<Self>, Name),
     Call(Name, Vec<Self>),
@@ -148,7 +149,9 @@ impl ConstExpr {
         errors: &mut Vec<Diagnostic>,
     ) -> Option<ConstValue> {
         match self {
-            Self::Record(..) | Self::Field(..) => crate::const_fn::evaluate(self, layout, errors),
+            Self::Branch(..) | Self::Record(..) | Self::Field(..) => {
+                crate::const_fn::evaluate(self, layout, errors)
+            }
             Self::Call(name, _) => invalid(errors, name.span, "not a declared const fn".into()),
             Self::Comprehension(..) => crate::const_fn::evaluate(self, layout, errors),
             Self::Lit(v) => Some(v.clone()),
@@ -388,6 +391,9 @@ impl Reader<'_> {
         }
         let not_const = |what: String| Ok((ConstExpr::NotConst(self.span(n), what), 1));
         match n.rule {
+            Rule::ConstIfExpression | Rule::ConstMatchExpression => {
+                return Ok((self.const_branch(n)?, 1));
+            }
             Rule::ConstArrayLiteral | Rule::ConstRecordLiteral | Rule::ConstTupleLiteral => {
                 return Ok((self.const_value_expr(n)?, 1));
             }

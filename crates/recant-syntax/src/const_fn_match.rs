@@ -27,49 +27,54 @@ impl Reader<'_> {
     pub(crate) fn const_match(&self, node: &Cst) -> Result<Statement, Diagnostic> {
         let arms = kids(node, Rule::ConstMatchArm)
             .into_iter()
-            .map(|arm| {
-                let pat = kids(arm, Rule::MatchPattern)[0];
-                let patterns = kids(pat, Rule::ModernPatternAlternative)
-                    .into_iter()
-                    .map(|alt| {
-                        if self.toks[alt.start..alt.end]
-                            .iter()
-                            .map(|t| t.text.as_str())
-                            .eq(["_"])
-                        {
-                            return Ok(Pattern::Wildcard);
-                        }
-                        if let Some(range) = kids(alt, Rule::ScalarPatternRange).first() {
-                            let atoms = kids(range, Rule::ScalarPatternAtom);
-                            return Ok(Pattern::Range(
-                                self.const_expr(atoms[0])?,
-                                self.const_expr(atoms[1])?,
-                                !kids(range, Rule::InclusiveRange).is_empty(),
-                            ));
-                        }
-                        if !kids(alt, Rule::TuplePattern).is_empty()
-                            || !kids(alt, Rule::RecordPattern).is_empty()
-                        {
-                            return Err(invalid(
-                                self.span(alt),
-                                "const fn match requires scalar patterns",
-                            ));
-                        }
-                        Ok(Pattern::Value(self.const_expr(alt)?))
-                    })
-                    .collect::<Result<Vec<_>, Diagnostic>>()?;
-                Ok(Arm {
-                    patterns,
-                    body: self.const_block(kids(arm, Rule::ConstBlock)[0])?,
-                    span: self.span(arm),
-                })
-            })
+            .map(|arm| self.const_match_arm(arm, self.const_block(kids(arm, Rule::ConstBlock)[0])?))
             .collect::<Result<Vec<_>, Diagnostic>>()?;
         Ok(Statement::Match(
             self.const_expr(kids(node, Rule::Expression)[0])?,
             arms,
             self.span(node),
         ))
+    }
+    pub(crate) fn const_match_arm(
+        &self,
+        arm: &Cst,
+        body: Vec<Statement>,
+    ) -> Result<Arm, Diagnostic> {
+        let pat = kids(arm, Rule::MatchPattern)[0];
+        let patterns = kids(pat, Rule::ModernPatternAlternative)
+            .into_iter()
+            .map(|alt| {
+                if self.toks[alt.start..alt.end]
+                    .iter()
+                    .map(|t| t.text.as_str())
+                    .eq(["_"])
+                {
+                    return Ok(Pattern::Wildcard);
+                }
+                if let Some(range) = kids(alt, Rule::ScalarPatternRange).first() {
+                    let atoms = kids(range, Rule::ScalarPatternAtom);
+                    return Ok(Pattern::Range(
+                        self.const_expr(atoms[0])?,
+                        self.const_expr(atoms[1])?,
+                        !kids(range, Rule::InclusiveRange).is_empty(),
+                    ));
+                }
+                if !kids(alt, Rule::TuplePattern).is_empty()
+                    || !kids(alt, Rule::RecordPattern).is_empty()
+                {
+                    return Err(invalid(
+                        self.span(alt),
+                        "const fn match requires scalar patterns",
+                    ));
+                }
+                Ok(Pattern::Value(self.const_expr(alt)?))
+            })
+            .collect::<Result<Vec<_>, Diagnostic>>()?;
+        Ok(Arm {
+            patterns,
+            body,
+            span: self.span(arm),
+        })
     }
 }
 

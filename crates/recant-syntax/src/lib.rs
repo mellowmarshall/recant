@@ -184,6 +184,9 @@ mod const_fn_match;
 mod const_fn_parse;
 mod const_fn_pattern;
 mod const_fn_scalar;
+mod const_value_check;
+mod const_value_eval;
+mod const_value_expr;
 
 mod const_fn_check;
 

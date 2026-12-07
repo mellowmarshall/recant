@@ -543,6 +543,7 @@ The edition 2027 showcases are listed first; the later table is relative to `exa
 | [ed2027/bignum_showcase.rc](ed2027/bignum_showcase.rc) | Zero-erasure multi-limb arithmetic and modular addition. |
 | [ed2027/swaps_len_assoc_consts.rc](ed2027/swaps_len_assoc_consts.rc) | Composite swaps, array lengths and associated constants. |
 | [ed2027/runtime_for_loops.rc](ed2027/runtime_for_loops.rc) | Runtime bounds and reversed iteration. |
+| [ed2027/const_fn_enums.rc](ed2027/const_fn_enums.rc) | Constant enum values, payload matching, enum `impl` const functions and constant enum locals. |
 | [ed2027/self_and_slices.rc](ed2027/self_and_slices.rc) | Self types, variants and calls, type-alias calls and all six slice operations. |
 | [io/stream.rc](io/stream.rc), [arithmetic/words.rc](arithmetic/words.rc) | I/O boundaries and variable arithmetic. |
 
@@ -670,6 +671,59 @@ All bodies and branches are checked, including unused functions and untaken
 branches. These functions produce no runtime procedure or host binding.
 See [the associated constant function showcase](ed2027/const_impl_fn_showcase.rc).
 
+### Constant enum values
+
+Edition "2027" accepts enum values in every constant context. A declared enum
+with unit, tuple, or record variants can be the type of a top-level `const`,
+a `const fn` parameter, result, `let` binding, or mutable local, and a struct
+field, tuple element, or fixed array element such as `[Option; 4]`. Payload
+fields can be scalars or structs; a secret payload field is refused.
+
+Build a value from its variant: `Color::Red`, `Option::Some(42)`,
+`Op::Add { a: 3, b: 4 }`, or shorthand `Op::Add { a, b }`. Imported enums use
+the module prefix, for example `lib::Option::Some(x + 1)`. Inside an `impl`,
+use `Self::None`, `Self::Some(v)`, and `Self::Add { a, b }`. A single-field
+shorthand in a general expression needs a trailing comma, as for structs.
+A variant has no `..base` update. Unknown variants, a payload on a unit
+variant, a bare tuple or record variant, wrong arity, unknown, missing, or
+duplicate fields, and payload type mismatches are `R-WF-017`.
+
+`==` and `!=` compare two values of the same enum: they are equal when the
+variant and its payload are equal. Two different enums, an enum value and an
+integer, and all other operators are refused. An enum value has no fields:
+read the payload with `match`.
+
+A bare unit variant keeps its scalar meaning. `const T: u32 = Color::Red`,
+`match tag { Color::Red => ... }` on a `u32`, and `state.tag == Color::Red`
+read the tag word. The same `Color::Red` is an enum value where the context
+has type `Color`. A bare tuple or record variant such as `Option::Some` is
+only a tag word.
+
+`match` in a `const fn`, as a statement or as a value, accepts unit patterns
+(`Option::None`, `Color::Red | Color::Blue`), tuple payload patterns
+(`Option::Some(v)`, `Pair::Both(a, _)`), record payload patterns
+(`Op::Add { a, b }`, `Op::Add { a, .. }`, `Op::Add { .. }`), and `_`. A match
+that covers every variant needs no `_`; a missing variant, a variant matched
+twice, an arm after `_`, a pattern of another enum, wrong arity, and unknown
+fields are errors. Payload names are immutable, have the exact payload type,
+and are in scope in their arm only. They cannot repeat or shadow a local, and
+an OR-pattern cannot bind names.
+
+`impl Option { const fn some(v: u32) -> Self { Self::Some(v) } }` adds
+associated constructors, and a `self` or `mut self` receiver adds methods:
+`Option::some(5).unwrap_or(0)` and `opt.unwrap_or(0)`. `Self` works in types,
+variant values, and patterns, also across imports.
+
+A runtime enum local accepts a constant initializer:
+`local opt: Option = Option::Some(42) { ... } delocal opt = Option::Some(42)`
+or `local opt: Option = make_opt(7) { ... } delocal opt = make_opt(7)`. The
+initializer sets the tag word and the active payload words; unused payload
+words stay zero. The `delocal` value must restore all words to zero, or the
+run stops with `SAssert` in both directions. A runtime enum place is not a
+valid initializer. Enum constants, constant functions, and their methods
+produce no runtime procedure and no host binding.
+See [the constant enum showcase](ed2027/const_fn_enums.rc).
+
 
 Const functions can declare `u32` const parameters:
 `const fn sum<const N: u32>(a: [u32; N]) -> u32 { ... }`.
@@ -727,7 +781,8 @@ or `t.0.1`, including on call results: `make_point(3, 4).x` and `divmod(17, 5).1
 Use `let mut` for field updates (`p.x += 1`, `t.0 = 2`) or whole value assignment.
 Values are copied: changing `b.x` after `let mut b = a` leaves `a.x` unchanged.
 All declarations and branches are type checked, including unused functions.
-Secret types, enum records, and runtime state are not valid function inputs.
+Secret types and runtime state are not valid function inputs. Enum values
+are valid; see Constant enum values.
 Composite comprehensions such as `[make_point(i, i * i) for i in 0..4]` retain
 the 1024 scalar-leaf limit. Use their constants for reversible bulk updates.
 See [const_fn_records.rc](ed2027/const_fn_records.rc) for composite functions,
@@ -816,7 +871,8 @@ A tuple literal has at least two elements. `(expr)` remains a scalar expression.
 Record and tuple arrays accept literals, repeats, and comprehensions:
 `const PTS: [Point; 4] = [Point { x: i, y: i + 1 } for i in 0..4]`.
 The total scalar leaf count cannot exceed 1024. The limit is checked before
-array expansion. Enum constant records are not supported.
+array expansion. Enum elements and fields use variant values; see Constant
+enum values.
 
 Read fields with `ORIGIN.x`, `PAIR.0`, or `PTS[index].y`. Constant indices fold;
 runtime indices use bounds-checked reversible lookup. `len(PTS)` returns the

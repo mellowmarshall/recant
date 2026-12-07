@@ -161,6 +161,9 @@ impl Pattern {
                 if &expected != actual || expected.starts_with('(') {
                     return Err(invalid(owner.span, "struct pattern type mismatch"));
                 }
+                if crate::const_enum_types::is_enum(&expected) {
+                    return Err(crate::const_enum_types::not_a_struct(&expected, owner.span));
+                }
                 let mut seen = HashSet::new();
                 for (name, pattern) in patterns {
                     if !seen.insert(&name.text) {

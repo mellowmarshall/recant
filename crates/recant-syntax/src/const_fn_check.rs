@@ -15,6 +15,7 @@ use recant_ast::span::Span;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ExprType {
     Aggregate(ConstValue),
+    Tag(String),
     UntypedInt,
     Scalar(ScalarType),
     Bytes,
@@ -133,7 +134,7 @@ pub(crate) fn block(
                 };
                 expect(&target, &next, name.span)?;
                 let next = crate::const_fn_records::refine(target.clone(), next, name.span)?;
-                if path.is_empty() && target == ExprType::UntypedInt {
+                if path.is_empty() && matches!(target, ExprType::UntypedInt | ExprType::Tag(_)) {
                     locals.insert(name.text.clone(), (next, true));
                 } else if let ExprType::Aggregate(mut root) = root_ty {
                     let path = path
@@ -154,24 +155,25 @@ pub(crate) fn block(
             }
             Statement::Match(value, arms, span) => {
                 let ty = expr(value, layout, locals, 0)?;
-                let scalar = match ty {
-                    ExprType::Scalar(t) => t,
-                    ExprType::UntypedInt => locals
+                let scalar = match &ty {
+                    ExprType::Scalar(t) => *t,
+                    ExprType::UntypedInt | ExprType::Tag(_) => locals
                         .constant(value, layout)
                         .map(|v| crate::const_fn_match::scalar(&v, *span))
                         .transpose()?
                         .unwrap_or(ScalarType::U32),
+                    _ if crate::const_enum_check::scrutinee(&ty).is_some() => ScalarType::U32,
                     _ => return Err(invalid(*span, "match requires a scalar scrutinee")),
                 };
-                crate::const_fn_match::intervals(
-                    arms,
-                    scalar,
-                    &mut crate::const_fn_eval::Evaluator::new(layout),
-                    *span,
-                )?;
+                let inner = if let Some(key) = crate::const_enum_check::scrutinee(&ty) {
+                    crate::const_enum_match::arm_locals(arms, key, layout, locals, *span)?
+                } else {
+                    let mut evaluator = crate::const_fn_eval::Evaluator::new(layout);
+                    crate::const_fn_match::intervals(arms, scalar, &mut evaluator, *span)?;
+                    vec![locals.clone(); arms.len()]
+                };
                 let mut all_return = true;
-                for arm in arms {
-                    let mut inner = locals.clone();
+                for (arm, mut inner) in arms.iter().zip(inner) {
                     all_return &= block(&arm.body, result, layout, &mut inner, in_loop)?;
                     merge_locals(locals, &inner, *span)?;
                 }
@@ -378,7 +380,7 @@ pub(crate) fn expr(
                 ExprType::Aggregate(_) => Err(invalid(*span, "index requires a constant array")),
                 ExprType::Bytes => Ok(ExprType::UntypedInt),
                 ExprType::Unknown => Ok(ExprType::Unknown),
-                ExprType::Scalar(_) | ExprType::UntypedInt => {
+                ExprType::Scalar(_) | ExprType::UntypedInt | ExprType::Tag(_) => {
                     Err(invalid(*span, "constant index requires a constant array"))
                 }
             }
@@ -389,9 +391,10 @@ pub(crate) fn expr(
             | ExprType::Aggregate(
                 ConstValue::Array(..) | ConstValue::RecordArray(_) | ConstValue::SymbolicArray(..),
             ) => Ok(ExprType::UntypedInt),
-            ExprType::Aggregate(_) | ExprType::Scalar(_) | ExprType::UntypedInt => {
-                Err(invalid(*span, "len requires a constant array"))
-            }
+            ExprType::Aggregate(_)
+            | ExprType::Scalar(_)
+            | ExprType::UntypedInt
+            | ExprType::Tag(_) => Err(invalid(*span, "len requires a constant array")),
         },
         ConstExpr::ArrayLength(path, indices, span) => {
             if locals.contains_key(&path[0].text)
@@ -430,8 +433,8 @@ pub(crate) fn expr(
                 && let Some(value) = layout.const_exprs.get(&key)
             {
                 expr(value, layout, &Locals::new(), next)
-            } else if crate::enums::tag(layout, ty, variant).is_some() {
-                Ok(ExprType::UntypedInt)
+            } else if let Some(ty) = crate::const_enum_check::bare_variant(layout, ty, variant) {
+                Ok(ty)
             } else {
                 Err(invalid(variant.span, "unknown constant or variant"))
             }
@@ -453,6 +456,7 @@ pub(crate) fn value_type(value: &ConstValue) -> ExprType {
         | ConstValue::RecordArray(..)
         | ConstValue::Array(..) => ExprType::Aggregate(value.clone()),
         ConstValue::Integer(_) | ConstValue::Word(_) | ConstValue::Wide(_) => ExprType::UntypedInt,
+        ConstValue::Tag(key, _) => ExprType::Tag(key.clone()),
         ConstValue::Scalar(ty, _) => ExprType::Scalar(*ty),
         ConstValue::Bytes(_) => ExprType::Bytes,
     }

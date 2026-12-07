@@ -241,6 +241,7 @@ impl Reader<'_> {
                 | ConstValue::Integer(_)
                 | ConstValue::Bytes(_)
                 | ConstValue::Scalar(..)
+                | ConstValue::Tag(..)
                 | ConstValue::Array(..) => {
                     return Err(self.odd(n));
                 }
@@ -268,6 +269,7 @@ impl Reader<'_> {
                     | ConstValue::SymbolicArray(..)
                     | ConstValue::Integer(_)
                     | ConstValue::Bytes(_)
+                    | ConstValue::Tag(..)
                     | ConstValue::Array(..) => {
                         return Err(self.byte_operand_error(span));
                     }
@@ -299,6 +301,7 @@ impl Reader<'_> {
                         | ConstValue::SymbolicArray(..)
                         | ConstValue::Integer(_)
                         | ConstValue::Bytes(_)
+                        | ConstValue::Tag(..)
                         | ConstValue::Array(..) => {
                             return Err(self.byte_operand_error(span));
                         }

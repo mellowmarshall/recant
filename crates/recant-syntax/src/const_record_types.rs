@@ -100,9 +100,6 @@ pub(crate) fn named(
         .types
         .get(&key)
         .ok_or_else(|| invalid(span, "unknown constant record type"))?;
-    if def.variants.is_some() {
-        return Err(invalid(span, "constant enum records are unsupported"));
-    }
     let fields = def
         .fields
         .iter()

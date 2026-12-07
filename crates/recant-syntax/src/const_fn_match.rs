@@ -11,16 +11,29 @@ use recant_ast::span::Span;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Arm {
-    patterns: Vec<Pattern>,
+    pub(crate) patterns: Vec<Pattern>,
     pub(crate) body: Vec<Statement>,
-    span: Span,
+    pub(crate) span: Span,
 }
 
 #[derive(Clone, Debug)]
-enum Pattern {
+pub(crate) enum Pattern {
     Wildcard,
     Value(ConstExpr),
     Range(ConstExpr, ConstExpr, bool),
+    Variant(crate::const_enum_match::VariantPattern),
+}
+
+impl Arm {
+    pub(crate) fn bindings(&self) -> impl Iterator<Item = &recant_ast::ast::Name> {
+        self.patterns
+            .iter()
+            .flat_map(|pattern| match pattern {
+                Pattern::Variant(pattern) => Some(pattern.names()),
+                _ => None,
+            })
+            .flatten()
+    }
 }
 
 impl Reader<'_> {
@@ -59,13 +72,8 @@ impl Reader<'_> {
                         !kids(range, Rule::InclusiveRange).is_empty(),
                     ));
                 }
-                if !kids(alt, Rule::TuplePattern).is_empty()
-                    || !kids(alt, Rule::RecordPattern).is_empty()
-                {
-                    return Err(invalid(
-                        self.span(alt),
-                        "const fn match requires scalar patterns",
-                    ));
+                if let Some(pattern) = self.const_variant_pattern(alt)? {
+                    return Ok(Pattern::Variant(pattern));
                 }
                 Ok(Pattern::Value(self.const_expr(alt)?))
             })
@@ -119,6 +127,13 @@ pub(crate) fn intervals(
                 }
                 Pattern::Value(value) => {
                     let value = endpoint(value, arm.span)?;
+                    (value, value)
+                }
+                Pattern::Variant(pattern) => {
+                    let value = pattern.scalar().ok_or_else(|| {
+                        invalid(arm.span, "a payload pattern requires an enum scrutinee")
+                    })?;
+                    let value = endpoint(&value, arm.span)?;
                     (value, value)
                 }
                 Pattern::Range(lo, hi, inclusive) => (

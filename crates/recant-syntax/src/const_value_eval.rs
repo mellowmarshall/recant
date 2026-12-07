@@ -24,13 +24,18 @@ impl Evaluator<'_> {
             );
         }
         let ty = crate::const_value_check::branch(branch, self.layout, &locals, 0)?;
+        let mut bound = Vec::new();
         let body = match branch {
             Branch::If(condition, yes, no, _) => {
                 let (_, bits) = parts(&self.expr(condition)?, span)?;
                 if bits == 0 { no } else { yes }
             }
-            Branch::Match(expr, arms, _) => {
+            Branch::Match(expr, arms, _) => 'arm: {
                 let value = self.expr(expr)?;
+                if let Some((arm, names)) = self.enum_arm(arms, &value, span)? {
+                    bound = names;
+                    break 'arm &arm.body;
+                }
                 let scalar = crate::const_fn_match::scalar(&value, span)?;
                 let intervals = crate::const_fn_match::intervals(arms, scalar, self, span)?;
                 let value = integer(&value, span)?;
@@ -48,7 +53,9 @@ impl Evaluator<'_> {
                     .ok_or_else(|| invalid(span, "match value expression has no matching arm"))?
             }
         };
-        let Control::Return(value) = self.block(body)? else {
+        let result = self.block(body);
+        self.unbind(bound);
+        let Control::Return(value) = result? else {
             return Err(invalid(span, "value branch did not produce a value"));
         };
         if ty == crate::const_fn_check::ExprType::Bytes {

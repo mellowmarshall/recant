@@ -25,9 +25,23 @@ pub(crate) fn branch(
             )
         }
         Branch::Match(value, arms, _) => {
-            let scalar = match expr(value, layout, locals, depth)? {
+            let scrutinee = expr(value, layout, locals, depth)?;
+            if let Some(key) = crate::const_enum_check::scrutinee(&scrutinee) {
+                let inner = crate::const_enum_match::arm_locals(arms, key, layout, locals, span)?;
+                let mut result = None;
+                for (arm, inner) in arms.iter().zip(&inner) {
+                    let ty = value_block(&arm.body, layout, inner, depth)?;
+                    result = Some(match result {
+                        Some(previous) => unify(previous, ty, span)?,
+                        None => ty,
+                    });
+                }
+                return result
+                    .ok_or_else(|| invalid(span, "match value expression requires an arm"));
+            }
+            let scalar = match scrutinee {
                 ExprType::Scalar(ty) => ty,
-                ExprType::UntypedInt => locals
+                ExprType::UntypedInt | ExprType::Tag(_) => locals
                     .constant(value, layout)
                     .map(|v| crate::const_fn_match::scalar(&v, span))
                     .transpose()?
@@ -76,6 +90,15 @@ fn value_block(
 pub(crate) fn unify(a: ExprType, b: ExprType, span: Span) -> Result<ExprType, Diagnostic> {
     match (a, b) {
         (ExprType::Unknown, ty) | (ty, ExprType::Unknown) => Ok(ty),
+        (ExprType::Tag(a), ExprType::Tag(b)) if a != b => Ok(ExprType::UntypedInt),
+        (ExprType::Tag(_), ty @ (ExprType::Scalar(_) | ExprType::UntypedInt))
+        | (ty @ (ExprType::Scalar(_) | ExprType::UntypedInt), ExprType::Tag(_)) => Ok(ty),
+        (ExprType::Tag(tag), ExprType::Aggregate(ConstValue::Record(key, fields)))
+        | (ExprType::Aggregate(ConstValue::Record(key, fields)), ExprType::Tag(tag))
+            if tag == key =>
+        {
+            Ok(ExprType::Aggregate(ConstValue::Record(key, fields)))
+        }
         (ExprType::UntypedInt, ty @ ExprType::Scalar(_))
         | (ty @ ExprType::Scalar(_), ExprType::UntypedInt) => Ok(ty),
         (ExprType::Aggregate(a), ExprType::Aggregate(b)) => {
@@ -114,6 +137,12 @@ fn unify_value(a: ConstValue, b: ConstValue, span: Span) -> Result<ConstValue, D
                 if ak.is_empty() { bk } else { ak },
                 fields.into(),
             ))
+        }
+        (ConstValue::Tag(tag, _), ConstValue::Record(key, fields))
+        | (ConstValue::Record(key, fields), ConstValue::Tag(tag, _))
+            if tag == key =>
+        {
+            Ok(ConstValue::Record(key, fields))
         }
         (
             a @ (ConstValue::Array(..) | ConstValue::RecordArray(_)),

@@ -1,9 +1,11 @@
+use crate::const_enum_types::is_enum;
 use crate::const_expr::{ConstExpr, ConstValue};
 use crate::const_fn::invalid;
 use crate::const_fn_check::{ExprType, Locals, expr, value_type};
 use crate::const_record_types::{Shape, named, shape};
 use crate::structs::StructLayout;
 use crate::type_alias::Alias;
+use crate::types::ScalarType;
 use recant_ast::ast::Name;
 use recant_ast::diag::Diagnostic;
 use recant_ast::span::Span;
@@ -21,6 +23,10 @@ pub(crate) fn signature(
         return Err(invalid(span, "constant record exceeds 1024 scalar leaves"));
     }
     Ok(value_type(&skeleton(&shape)))
+}
+
+pub(crate) fn shape_type(shape: &Shape) -> ExprType {
+    value_type(&skeleton(shape))
 }
 
 fn skeleton(shape: &Shape) -> ConstValue {
@@ -45,6 +51,7 @@ pub(crate) fn placeholder(ty: ExprType, span: Span) -> Result<ConstValue, Diagno
         ExprType::Aggregate(v) => Ok(v),
         ExprType::Scalar(t) => Ok(ConstValue::Scalar(t, 0)),
         ExprType::UntypedInt | ExprType::Unknown => Ok(ConstValue::Word(0)),
+        ExprType::Tag(key) => Ok(ConstValue::Tag(key, 0)),
         _ => Err(invalid(span, "unsupported constant literal element")),
     }
 }
@@ -55,10 +62,24 @@ pub(crate) fn expect(target: &ExprType, actual: &ExprType, span: Span) -> Result
     }
     match (target, actual) {
         (ExprType::Scalar(t), a) => crate::const_fn_types::expect_scalar(*t, a, span),
-        (ExprType::UntypedInt, ExprType::Scalar(crate::types::ScalarType::Bool)) => {
+        (ExprType::Tag(tag), ExprType::Aggregate(ConstValue::Record(key, _))) if tag == key => {
+            Ok(())
+        }
+        (ExprType::UntypedInt | ExprType::Tag(_), ExprType::Scalar(ScalarType::Bool)) => {
             Err(invalid(span, "constant scalar type mismatch"))
         }
-        (ExprType::UntypedInt, a) => crate::const_fn_types::require_scalar(a, span),
+        (ExprType::UntypedInt | ExprType::Tag(_), a) => {
+            crate::const_fn_types::require_scalar(a, span)
+        }
+        (ExprType::Aggregate(ConstValue::Record(key, _)), ExprType::Tag(tag)) if key == tag => {
+            Ok(())
+        }
+        (ExprType::Aggregate(ConstValue::Record(key, _)), actual)
+            if is_enum(key)
+                && !matches!(actual, ExprType::Aggregate(ConstValue::Record(k, _)) if k == key) =>
+        {
+            Err(crate::const_enum_check::mismatch(key, actual, span))
+        }
         (ExprType::Aggregate(a), ExprType::Aggregate(b)) => expect_value(a, b, span),
         _ if target == actual => Ok(()),
         _ => Err(invalid(span, "constant structural type mismatch")),
@@ -99,6 +120,9 @@ fn expect_value(target: &ConstValue, actual: &ConstValue, span: Span) -> Result<
             }
             Ok(())
         }
+        (ConstValue::Record(key, _), actual) if is_enum(key) => {
+            expect(&value_type(target), &value_type(actual), span)
+        }
         (
             ConstValue::SymbolicArray(..)
             | ConstValue::Record(..)
@@ -119,6 +143,12 @@ pub(crate) fn literal(
     locals: &Locals,
     depth: usize,
 ) -> Result<ExprType, Diagnostic> {
+    if let Some(owner) = owner
+        && let Some(result) =
+            crate::const_enum_check::record(owner, fields, base, span, layout, locals, depth)
+    {
+        return result;
+    }
     let mut seen = std::collections::HashSet::new();
     let mut values = Vec::new();
     for (name, value) in fields {
@@ -136,6 +166,9 @@ pub(crate) fn literal(
         let ConstValue::Record(key, _) = &expected else {
             return Err(invalid(span, "expected a struct type"));
         };
+        if is_enum(key) {
+            return Err(crate::const_enum_types::not_a_struct(key, owner.span));
+        }
         let ConstValue::Record(_, fields) = value else {
             unreachable!()
         };
@@ -227,7 +260,8 @@ pub(crate) fn refine(
         }
     }
     Ok(match target {
-        ExprType::UntypedInt => actual,
+        ExprType::UntypedInt if matches!(actual, ExprType::Tag(_)) => ExprType::UntypedInt,
+        ExprType::UntypedInt | ExprType::Tag(_) => actual,
         ExprType::Aggregate(mut v) => {
             value(&mut v, &placeholder(actual, span)?);
             ExprType::Aggregate(v)
@@ -285,6 +319,12 @@ pub(crate) fn assign_value(
             } else {
                 Ok(ConstValue::RecordArray(values.into()))
             }
+        }
+        (ConstValue::Record(key, fields), ConstValue::Tag(owner, tag)) if key == &owner => {
+            Ok(crate::const_enum_types::unit_like(key, fields, tag))
+        }
+        (ConstValue::Record(key, _), value) if is_enum(key) => {
+            Err(crate::const_enum_eval::mismatch(key, &value, span))
         }
         (ConstValue::Record(..), _) => Err(invalid(span, "constant structural type mismatch")),
         (_, value) => Ok(value),

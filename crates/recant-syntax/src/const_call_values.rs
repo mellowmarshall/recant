@@ -146,7 +146,7 @@ fn evaluate(
     let result = evaluator.expr(&expr);
     *steps = evaluator.steps;
     if let Ok(value) = result {
-        values.insert(token.span, crate::const_values::display(&value, 0));
+        values.insert(token.span, crate::const_values::display(layout, &value, 0));
     }
 }
 

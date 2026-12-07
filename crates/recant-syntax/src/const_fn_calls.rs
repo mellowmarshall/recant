@@ -15,6 +15,12 @@ impl Evaluator<'_> {
         args: &[ConstExpr],
     ) -> Result<ConstValue, Diagnostic> {
         self.step(name.span)?;
+        if !self.layout.const_fns.contains_key(&name.text)
+            && let Some(result) = self.variant_call(name, args)
+        {
+            return crate::const_enum_types::no_const_args(const_args.is_some(), name.span)
+                .and(result);
+        }
         if self.depth >= MAX_CONST_CALL_DEPTH {
             return Err(invalid(name.span, "MAX_CONST_CALL_DEPTH (64) exceeded"));
         }

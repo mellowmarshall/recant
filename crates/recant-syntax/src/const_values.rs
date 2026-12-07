@@ -56,7 +56,7 @@ pub fn read(
     Ok(layout
         .consts
         .iter()
-        .map(|(name, value)| (name.clone(), display(value, 0)))
+        .map(|(name, value)| (name.clone(), display(&layout, value, 0)))
         .collect())
 }
 
@@ -74,7 +74,7 @@ fn scalar(ty: ScalarType, value: u64) -> String {
     }
 }
 
-fn sequence(len: usize, mut item: impl FnMut(usize) -> String) -> String {
+pub(crate) fn sequence(len: usize, mut item: impl FnMut(usize) -> String) -> String {
     let mut items: Vec<_> = (0..len.min(6)).map(&mut item).collect();
     if len > 6 {
         items.push(format!("... ({len})"));
@@ -103,13 +103,16 @@ fn array(ty: ScalarType, values: &[u64], dims: &[u32], depth: usize) -> String {
     format!("[{items}]")
 }
 
-pub(crate) fn display(value: &ConstValue, depth: usize) -> String {
+pub(crate) fn display(layout: &StructLayout, value: &ConstValue, depth: usize) -> String {
     if depth >= 8 {
         return "...".into();
     }
+    if let Some(text) = crate::const_enum_types::display(layout, value, depth) {
+        return text;
+    }
     match value {
         ConstValue::SymbolicArray(_, length) => format!("[...; {length}]"),
-        ConstValue::Word(v) => v.to_string(),
+        ConstValue::Word(v) | ConstValue::Tag(_, v) => v.to_string(),
         ConstValue::Wide(v) => v.to_string(),
         ConstValue::Integer(v) => v.to_string(),
         ConstValue::Scalar(ty, v) => scalar(*ty, *v),
@@ -119,13 +122,13 @@ pub(crate) fn display(value: &ConstValue, depth: usize) -> String {
         }
         ConstValue::RecordArray(values) => format!(
             "[{}]",
-            sequence(values.len(), |i| display(&values[i], depth + 1))
+            sequence(values.len(), |i| display(layout, &values[i], depth + 1))
         ),
         ConstValue::Record(name, fields) => {
             let tuple = name.is_empty() || name.starts_with('(');
             let values = sequence(fields.len(), |i| {
                 let (field, value) = &fields[i];
-                let value = display(value, depth + 1);
+                let value = display(layout, value, depth + 1);
                 if tuple {
                     value
                 } else {

@@ -80,13 +80,13 @@ pub(crate) fn method_name(
     let Some(method) = name.text.strip_prefix('.') else {
         return Ok(name.clone());
     };
-    let Some(ConstValue::Record(owner, _)) = receiver else {
+    let Some(ConstValue::Record(owner, _) | ConstValue::Tag(owner, _)) = receiver else {
         return Err(invalid(
             name.span,
             "const method requires a struct receiver",
         ));
     };
-    let full = format!("{owner}::{method}");
+    let full = format!("{}::{method}", crate::const_enum_types::bare(owner));
     if !layout
         .const_fns
         .get(&full)

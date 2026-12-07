@@ -47,7 +47,7 @@ fn unused_and_untaken_invalid_composites() {
         "const fn f(p: Point) -> u32 { x }",
         "const fn f(p: secret Point) -> Point { p }",
         "const fn f(p: Missing) -> Point { Point { x: 1, y: 2 } }",
-        "enum E { A, B }\nconst fn f(p: E) -> E { p }",
+        "enum E { A, B }\nconst fn f(p: E) -> Point { p }",
         "struct Other { x: u32, y: u32 }\nconst fn f(p: Other) -> Point { p }",
         "const fn p() -> Point { Point { x: 1, y: 2 } }\nconst fn f() -> u32 { p().z }",
     ] {

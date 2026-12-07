@@ -191,6 +191,15 @@ impl<'a> Evaluator<'a> {
                             .unwrap_or_else(|| invalid(*span, "invalid constant length"))
                     })
             }
+            Variant(ty, name)
+                if !self.layout.consts.contains_key(&format!(
+                    "{}::{}",
+                    crate::const_enum_types::bare(&ty.text),
+                    name.text
+                )) && let Some(tag) = self.unit_variant(ty, name) =>
+            {
+                Ok(tag)
+            }
             Variant(..) => {
                 let mut errors = Vec::new();
                 expr.eval_legacy(self.layout, &mut errors)
@@ -308,6 +317,11 @@ impl<'a> Evaluator<'a> {
             Statement::Assign(name, path, op, expr) => self.assign(name, path, *op, expr)?,
             Statement::Match(expr, arms, span) => {
                 let value = self.expr(expr)?;
+                if let Some((arm, bound)) = self.enum_arm(arms, &value, *span)? {
+                    let result = self.block(&arm.body);
+                    self.unbind(bound);
+                    return result;
+                }
                 let ty = crate::const_fn_match::scalar(&value, *span)?;
                 let intervals = crate::const_fn_match::intervals(arms, ty, self, *span)?;
                 let value = integer(&value, *span)?;

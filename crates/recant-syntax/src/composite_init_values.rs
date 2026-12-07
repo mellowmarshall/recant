@@ -53,6 +53,30 @@ impl Reader<'_> {
                     },
                 )?])
             }
+            (Shape::Record(ty, _), Rule::Expression | Rule::ConstRecordLiteral)
+                if crate::const_enum_types::is_enum(ty) =>
+            {
+                if node.rule == Rule::Expression
+                    && let Some(selection) = self.composite_selection(node, true)?
+                {
+                    return self.init_constants(shape, &selection.values, &selection.index, span);
+                }
+                let expr = self.const_value_expr(node)?;
+                let value = {
+                    let locals = self.locals.borrow();
+                    let target = crate::const_record_types::named(ty, &locals.structs, span, 0)?;
+                    crate::const_fn_eval::Evaluator::new(&locals.structs)
+                        .record_value(&target, &expr, span)
+                };
+                let value = value.map_err(|error| {
+                    if expr.is_place() {
+                        mismatch(span)
+                    } else {
+                        error
+                    }
+                })?;
+                self.init_constants(shape, &[value], &crate::wide64::lit(0, span), span)
+            }
             (Shape::Record(ty, fields), Rule::ConstRecordLiteral | Rule::ConstTupleLiteral) => {
                 if !kids(node, Rule::ConstRecordUpdate).is_empty()
                     || kids(node, Rule::ConstRecordField)
@@ -202,7 +226,7 @@ impl Reader<'_> {
                     };
                     let values = values
                         .iter()
-                        .map(|v| crate::const_records::field(v, &field))
+                        .map(|v| crate::const_records::leaf(v, &field))
                         .collect::<Result<Vec<_>, _>>()?;
                     out.extend(self.init_constants(child, &values, index, span)?);
                 }
@@ -261,7 +285,9 @@ impl Reader<'_> {
                     Value::word(words.remove(0), ExprType::Known(b.ty), taint)
                 }])
             }
-            (Shape::Record(a, fields), Shape::Record(b, sources)) if a == b => {
+            (Shape::Record(a, fields), Shape::Record(b, sources))
+                if a == b && !crate::const_enum_types::is_enum(a) =>
+            {
                 let mut out = Vec::new();
                 for ((_, a), (_, b)) in fields.iter().zip(sources) {
                     out.extend(self.init_copy(a, b, span)?);
@@ -276,6 +302,16 @@ impl Reader<'_> {
                 Ok(out)
             }
             _ => Err(mismatch(span)),
+        }
+    }
+}
+
+impl crate::const_expr::ConstExpr {
+    fn is_place(&self) -> bool {
+        match self {
+            Self::Name(_) => true,
+            Self::Field(value, _) | Self::ByteIndex(value, _, _) => value.is_place(),
+            _ => false,
         }
     }
 }

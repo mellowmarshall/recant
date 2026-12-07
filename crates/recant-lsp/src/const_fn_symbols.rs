@@ -51,6 +51,9 @@ impl Index<'_> {
                 self.const_binding(node, scope);
             }
         }
+        if matches!(node.rule, Rule::ConstMatchArm | Rule::ConstMatchExprArm) {
+            self.const_arm_bindings(node);
+        }
         if node.rule == Rule::ConstComprehension {
             let span = Span::new(
                 self.tokens[node.start].span.start,
@@ -79,6 +82,40 @@ impl Index<'_> {
                 scope
             };
             self.const_scopes(child, scope);
+        }
+    }
+
+    fn const_arm_bindings(&mut self, arm: &Cst) {
+        let Some(pattern) = child(arm, Rule::MatchPattern) else {
+            return;
+        };
+        let mut alternatives = pattern
+            .kids
+            .iter()
+            .filter(|p| p.rule == Rule::ModernPatternAlternative);
+        let (Some(alternative), None) = (alternatives.next(), alternatives.next()) else {
+            return;
+        };
+        let Some(fields) = child(alternative, Rule::TuplePattern)
+            .or_else(|| child(alternative, Rule::RecordPattern))
+        else {
+            return;
+        };
+        let Some(arrow) = child(arm, Rule::Arrow) else {
+            return;
+        };
+        let scope = Span::new(
+            self.tokens[arrow.end - 1].span.end,
+            self.tokens[arm.end - 1].span.end,
+        );
+        for name in fields.kids.iter().filter(|n| n.rule == Rule::Identifier) {
+            if self.tokens[name.start].text == "_" {
+                continue;
+            }
+            if let Some(mut symbol) = self.symbol(name, Class::Variable, name) {
+                symbol.scope = Some(scope);
+                self.symbols.push(symbol);
+            }
         }
     }
 

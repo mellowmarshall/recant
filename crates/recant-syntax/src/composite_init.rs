@@ -89,9 +89,6 @@ impl Reader<'_> {
         }
         let locals = self.locals.borrow();
         let def = locals.structs.types.get(ty).ok_or_else(|| mismatch(span))?;
-        if def.variants.is_some() {
-            return Err(mismatch(span));
-        }
         let fields = def.fields.clone();
         drop(locals);
         let mut out = Vec::new();

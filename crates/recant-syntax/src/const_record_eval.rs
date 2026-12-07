@@ -1,3 +1,5 @@
+use crate::const_enum_eval::is_variant_literal;
+use crate::const_enum_types::is_enum;
 use crate::const_expr::{ConstExpr, ConstValue};
 use crate::const_fn::invalid;
 use crate::const_fn_eval::Evaluator;
@@ -30,7 +32,16 @@ impl Evaluator<'_> {
         span: Span,
     ) -> Result<ConstValue, Diagnostic> {
         if let Some(owner) = owner {
+            if let Some(result) = self.variant_record(owner, fields, base, span) {
+                return result;
+            }
             let shape = named(&owner.text, self.layout, owner.span, 0)?;
+            if matches!(&shape, Shape::Record(key, _) if is_enum(key)) {
+                return Err(crate::const_enum_types::not_a_struct(
+                    &owner.text,
+                    owner.span,
+                ));
+            }
             return self.record_value(
                 &shape,
                 &ConstExpr::Record(
@@ -82,7 +93,9 @@ impl Evaluator<'_> {
             return coerce(*ty, value, span);
         }
         match (shape, expr) {
-            (Shape::Record(key, fields), ConstExpr::Record(owner, values, base, at)) => {
+            (Shape::Record(key, fields), ConstExpr::Record(owner, values, base, at))
+                if !is_enum(key) && !is_variant_literal(expr, self.layout) =>
+            {
                 if let Some(owner) = owner {
                     let Shape::Record(actual, _) = named(&owner.text, self.layout, owner.span, 0)?
                     else {
@@ -192,6 +205,13 @@ impl Evaluator<'_> {
                     ));
                 }
                 Ok(ConstValue::Record(key.clone(), out.into()))
+            }
+            (Shape::Record(key, _), ConstValue::Tag(owner, tag)) if key == &owner => {
+                crate::const_enum_types::build(self.layout, key, tag, &[])
+                    .ok_or_else(|| invalid(span, "invalid enum value"))
+            }
+            (Shape::Record(key, _), value) if is_enum(key) => {
+                Err(crate::const_enum_eval::mismatch(key, &value, span))
             }
             (
                 Shape::Array(element, len),

@@ -349,10 +349,11 @@ impl Analysis {
         {
             (owner, hit.secret)
         } else {
-            return None;
+            (self.unit_variant_owner(hit)?, false)
         };
         let owner = definition.symbol;
         let class = owner.class;
+        let tagged = !self.const_enum_value(hit);
         let file = definition.file;
         Some(
             self.indexes[file]
@@ -362,7 +363,7 @@ impl Analysis {
                         && !matches!(symbol.class, Class::Variant | Class::Const)
                         && (symbol.class != Class::ConstFunction || self.has_receiver(file, symbol))
                         && (class == Class::Struct
-                            || symbol.name == "tag"
+                            || (tagged && symbol.name == "tag")
                             || matches!(symbol.class, Class::Procedure | Class::ConstFunction))
                         && (symbol.class != Class::Procedure || symbol.struct_type.is_some())
                 })
@@ -396,7 +397,7 @@ impl Analysis {
             return None;
         }
         let expr = symbol.initializer.as_ref()?;
-        if expr.rule == Rule::ConstLet {
+        if matches!(expr.rule, Rule::ConstLet | Rule::ModernPatternAlternative) {
             return None;
         }
         self.expression_type(file, expr, depth)

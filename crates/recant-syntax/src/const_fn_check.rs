@@ -155,6 +155,7 @@ pub(crate) fn block(
             }
             Statement::Match(value, arms, span) => {
                 let ty = expr(value, layout, locals, 0)?;
+                crate::const_enum_match::tag_arms(arms, &ty, layout)?;
                 let scalar = match &ty {
                     ExprType::Scalar(t) => *t,
                     ExprType::UntypedInt | ExprType::Tag(_) => locals
@@ -478,6 +479,9 @@ fn resolve_name(
     }
     if layout.bad_consts.contains(&name.text) {
         return Ok(ExprType::Unknown);
+    }
+    if let Some(tag) = crate::const_enum_check::unit_name(layout, name) {
+        return Ok(tag);
     }
     Err(invalid(
         name.span,

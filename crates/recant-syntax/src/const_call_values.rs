@@ -60,6 +60,7 @@ pub(crate) fn read(
         &original_tokens,
         &layout,
         &layout,
+        None,
         &mut steps,
         &mut values,
     );
@@ -71,12 +72,22 @@ fn collect(
     tokens: &[crate::lexer::Token],
     layout: &StructLayout,
     globals: &StructLayout,
+    owner: Option<&str>,
     steps: &mut usize,
     values: &mut BTreeMap<Span, String>,
 ) {
     if *steps >= crate::const_fn::MAX_CONST_STEPS {
         return;
     }
+    let named;
+    let owner = if node.rule == Rule::ImplBlock {
+        named = crate::read::kids(node, Rule::Identifier)
+            .first()
+            .and_then(|id| Reader::new(tokens).name(id).ok());
+        named.as_ref().map(|name| name.text.as_str())
+    } else {
+        owner
+    };
     let mut scoped;
     let layout = if matches!(node.rule, Rule::Procedure | Rule::ConstFunction) {
         scoped = layout.clone();
@@ -85,44 +96,55 @@ fn collect(
     } else {
         layout
     };
-    if node.rule == Rule::ConstCall {
-        let reader = Reader::new(tokens);
-        if let Some(close) = node
+    if node.rule == Rule::ConstCall
+        && let Some(close) = node
             .kids
             .iter()
             .position(|n| n.rule == Rule::RightParenthesis)
-        {
-            let mut call = node.clone();
-            call.kids.truncate(close + 1);
-            call.end = node.kids[close].end;
-            evaluate(&reader, &call, tokens, layout, globals, steps, values);
-            for suffix in &node.kids[close + 1..] {
-                call.kids.push(suffix.clone());
-                call.end = suffix.end;
-                if suffix.rule == Rule::ConstMethodSuffix {
-                    evaluate(&reader, &call, tokens, layout, globals, steps, values);
-                }
+    {
+        let mut call = node.clone();
+        call.kids.truncate(close + 1);
+        call.end = node.kids[close].end;
+        evaluate(&call, tokens, layout, globals, owner, steps, values);
+        for suffix in &node.kids[close + 1..] {
+            call.kids.push(suffix.clone());
+            call.end = suffix.end;
+            if suffix.rule == Rule::ConstMethodSuffix {
+                evaluate(&call, tokens, layout, globals, owner, steps, values);
             }
         }
     }
     for child in &node.kids {
-        collect(child, tokens, layout, globals, steps, values);
+        collect(child, tokens, layout, globals, owner, steps, values);
     }
 }
 
 fn evaluate(
-    reader: &Reader<'_>,
     call: &Cst,
     tokens: &[crate::lexer::Token],
     layout: &StructLayout,
     globals: &StructLayout,
+    owner: Option<&str>,
     steps: &mut usize,
     values: &mut BTreeMap<Span, String>,
 ) {
     if *steps >= crate::const_fn::MAX_CONST_STEPS {
         return;
     }
-    let Ok(expr) = reader.const_call(call) else {
+    let read = match owner {
+        Some(owner)
+            if tokens[call.start..call.end]
+                .iter()
+                .any(|t| t.text == "Self") =>
+        {
+            let mut call = call.clone();
+            let mut owned = tokens.to_vec();
+            crate::assoc_consts::self_references(&mut call, &mut owned, owner);
+            Reader::new(&owned).const_call(&call)
+        }
+        _ => Reader::new(tokens).const_call(call),
+    };
+    let Ok(expr) = read else {
         return;
     };
     if !expr.is_closed(layout)

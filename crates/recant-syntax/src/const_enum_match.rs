@@ -2,7 +2,7 @@ use crate::const_enum_check::field_type;
 use crate::const_enum_types::{bare, decode, fields, is_enum, owner_key, unknown, variant};
 use crate::const_expr::{ConstExpr, ConstValue};
 use crate::const_fn::invalid;
-use crate::const_fn_check::Locals;
+use crate::const_fn_check::{ExprType, Locals};
 use crate::const_fn_eval::Evaluator;
 use crate::const_fn_match::{Arm, Pattern};
 use crate::engine::Cst;
@@ -194,15 +194,7 @@ pub(crate) fn plan(
                 Pattern::Variant(pattern) => {
                     let owner = owner_key(layout, &pattern.ty.text);
                     if owner.as_deref() != Some(key) {
-                        return Err(invalid(
-                            pattern.span,
-                            format!(
-                                "pattern `{}::{}` is not a variant of the matched enum `{}`",
-                                bare(&pattern.ty.text),
-                                pattern.variant.text,
-                                bare(key)
-                            ),
-                        ));
+                        return Err(foreign(pattern, key));
                     }
                     let found = variant(layout, key, &pattern.variant.text)
                         .ok_or_else(|| unknown(key, &pattern.variant.text, pattern.span))?;
@@ -249,6 +241,36 @@ pub(crate) fn plan(
         ));
     }
     Ok(out)
+}
+
+pub(crate) fn tag_arms(
+    arms: &[Arm],
+    scrutinee: &ExprType,
+    layout: &StructLayout,
+) -> Result<(), Diagnostic> {
+    let ExprType::Tag(key) = scrutinee else {
+        return Ok(());
+    };
+    for pattern in arms.iter().flat_map(|arm| &arm.patterns) {
+        if let Pattern::Variant(pattern) = pattern
+            && owner_key(layout, &pattern.ty.text).is_some_and(|owner| owner != *key)
+        {
+            return Err(foreign(pattern, key));
+        }
+    }
+    Ok(())
+}
+
+fn foreign(pattern: &VariantPattern, key: &str) -> Diagnostic {
+    invalid(
+        pattern.span,
+        format!(
+            "pattern `{}::{}` is not a variant of the matched enum `{}`",
+            bare(&pattern.ty.text),
+            pattern.variant.text,
+            bare(key)
+        ),
+    )
 }
 
 pub(crate) fn arm_locals(

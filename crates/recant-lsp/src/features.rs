@@ -137,6 +137,10 @@ fn describe(doc: &Analysis, hit: &Resolved<'_>) -> String {
         ));
     } else if let Some(scalar) = doc.scalar_type(hit.file, symbol) {
         detail.push_str(&format!(" · {scalar}"));
+    } else if let Some(crate::const_pattern_symbols::ValueType::Record(owner)) =
+        doc.const_pattern_type(hit.file, symbol, 64)
+    {
+        detail.push_str(&format!(" · {}", owner.symbol.name));
     }
     if hit.secret {
         detail.push_str(" · secret");

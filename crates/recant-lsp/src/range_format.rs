@@ -78,6 +78,12 @@ fn hunks(a: &[&str], b: &[&str]) -> Vec<(usize, usize, usize, usize)> {
     result
 }
 
+fn same_line(a: &str, b: &str) -> bool {
+    a == b
+        || a.strip_suffix("\r\n")
+            .is_some_and(|s| b.strip_suffix('\n') == Some(s))
+}
+
 fn scores<'a>(a: impl Iterator<Item = &'a str>, b: &[&str], reverse: bool) -> Vec<usize> {
     let mut row = vec![0; b.len() + 1];
     for line in a {
@@ -85,7 +91,7 @@ fn scores<'a>(a: impl Iterator<Item = &'a str>, b: &[&str], reverse: bool) -> Ve
         for j in 0..b.len() {
             let old = row[j + 1];
             let index = if reverse { b.len() - j - 1 } else { j };
-            row[j + 1] = if line == b[index] {
+            row[j + 1] = if same_line(line, b[index]) {
                 diagonal + 1
             } else {
                 old.max(row[j])
@@ -97,19 +103,19 @@ fn scores<'a>(a: impl Iterator<Item = &'a str>, b: &[&str], reverse: bool) -> Ve
 }
 
 fn align(a: &[&str], b: &[&str], x: usize, y: usize, matches: &mut Vec<(usize, usize)>) {
-    let prefix = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let prefix = a.iter().zip(b).take_while(|(a, b)| same_line(a, b)).count();
     matches.extend((0..prefix).map(|i| (x + i, y + i)));
     let (a, b, x, y) = (&a[prefix..], &b[prefix..], x + prefix, y + prefix);
     let suffix = a
         .iter()
         .rev()
         .zip(b.iter().rev())
-        .take_while(|(a, b)| a == b)
+        .take_while(|(a, b)| same_line(a, b))
         .count();
     let (a_end, b_end) = (a.len() - suffix, b.len() - suffix);
     let (a, b) = (&a[..a_end], &b[..b_end]);
     if a.len() == 1 {
-        if let Some(j) = b.iter().position(|line| *line == a[0]) {
+        if let Some(j) = b.iter().position(|line| same_line(a[0], line)) {
             matches.push((x, y + j));
         }
     } else if !a.is_empty() && !b.is_empty() {

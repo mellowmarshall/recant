@@ -155,7 +155,7 @@ pub(crate) fn prepare(
     Ok(resolved)
 }
 
-fn resolve(
+pub(crate) fn resolve(
     name: &str,
     raw: &HashMap<String, Cst>,
     structs: &HashSet<String>,
@@ -304,7 +304,7 @@ pub(crate) fn scalar(tokens: &mut Vec<Token>, rule: Rule, span: Span) -> Cst {
     }
 }
 
-fn expand(
+pub(crate) fn expand(
     node: &mut Cst,
     tokens: &mut Vec<Token>,
     aliases: &HashMap<String, Alias>,

@@ -606,3 +606,65 @@ fn range_formatting_utf16_line_hunks_and_safe_splice() {
     );
     c.close();
 }
+
+#[test]
+fn range_formatting_crlf_with_blank_line_changes() {
+    let mut c = Client::start();
+    c.initialize();
+    let text = "edition \"2027\"\r\nx: u32\r\nfn main() {\r\n x+=1\r\n x+=2\r\n}\r\nfn other() {\r\n x+=3\r\n}\r\n";
+    let formatted = recant_fmt::format_str(text).unwrap();
+    assert_ne!(
+        formatted.lines().filter(|line| line.is_empty()).count(),
+        text.lines().filter(|line| line.is_empty()).count(),
+        "{formatted}"
+    );
+    let range = |start: u32, end: u32, character: u32| {
+        let mut p = doc(URI);
+        put(
+            &mut p,
+            "range",
+            object([
+                (
+                    "start",
+                    object([("line", number(start)), ("character", number(0))]),
+                ),
+                (
+                    "end",
+                    object([("line", number(end)), ("character", number(character))]),
+                ),
+            ]),
+        );
+        options(&mut p);
+        p
+    };
+    let line = |start: u32, end: u32| range(start, end, 0);
+    c.open(URI, text);
+    let edits = c.result("textDocument/rangeFormatting", line(3, 4));
+    assert_eq!(edits.array().unwrap().len(), 1, "{edits:?}");
+    let next = apply(text, &edits);
+    let before: Vec<_> = text.split_inclusive('\n').collect();
+    let after: Vec<_> = next.split_inclusive('\n').collect();
+    assert_eq!(before.len(), after.len(), "{next:?}");
+    for (index, (old, new)) in before.iter().zip(&after).enumerate() {
+        if index == 3 {
+            assert_eq!(new.trim(), "x += 1", "{next:?}");
+        } else {
+            assert_eq!(old, new, "line {index}: {next:?}");
+        }
+    }
+    recant_syntax::parse_checked(&next).unwrap();
+    c.open(URI, &next);
+    assert_eq!(
+        c.result("textDocument/rangeFormatting", line(3, 4)),
+        Json::Array(vec![])
+    );
+    let open = "edition \"2027\"\r\nx: u32\r\nfn main() {\r\n x+=1\r\n}";
+    c.open(URI, open);
+    let edits = c.result("textDocument/rangeFormatting", range(4, 4, 1));
+    let next = apply(open, &edits);
+    assert_eq!(next, format!("{open}\n"), "{edits:?}");
+    c.open(URI, "edition \"2027\"\nx: u32\nfn main() {\n  x += 1\n}");
+    let edits = c.result("textDocument/rangeFormatting", range(4, 4, 1));
+    assert_eq!(edits.array().unwrap().len(), 1, "{edits:?}");
+    c.close();
+}

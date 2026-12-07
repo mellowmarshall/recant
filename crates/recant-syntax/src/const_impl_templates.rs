@@ -1,8 +1,13 @@
 use crate::const_fn_generic_types::Length;
 use crate::const_generic_types::{Expansion, Failure};
+use crate::engine::Cst;
 use crate::grammar::Rule::*;
+use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
+use crate::type_alias::{Alias, AliasKind};
+use recant_ast::diag::Diagnostic;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) fn check(expansion: &Expansion) -> Result<(), Failure> {
     for unit in 0..expansion.units.len() {
@@ -22,11 +27,24 @@ pub(crate) fn check(expansion: &Expansion) -> Result<(), Failure> {
         let mut tokens = u.tokens.clone();
         let mut layout = u.layout.clone();
         let mut decls = Vec::new();
+        let types = header_types(&u.tree, &tokens);
         for d in header_kids(&u.tree, Declaration) {
             if matches!(
                 d.kids[0].rule,
                 StructDefinition | EnumDefinition | ConstFunction
             ) {
+                let concrete =
+                    d.kids[0].rule != ConstFunction && kids(&d.kids[0], ConstParameters).is_empty();
+                let lowered = concrete.then(|| {
+                    let mut tree = d.clone();
+                    crate::type_alias::expand(&mut tree, &mut tokens, types.as_ref().ok()?).ok()?;
+                    Some(tree)
+                });
+                let d = match &lowered {
+                    Some(Some(tree)) => tree,
+                    Some(None) if d.kids[0].rule == EnumDefinition => continue,
+                    _ => d,
+                };
                 decls.push(Reader::new(&tokens).top_decl(d).map_err(|d| (unit, d))?);
             }
         }
@@ -131,4 +149,56 @@ pub(crate) fn check(expansion: &Expansion) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+fn header_types(tree: &Cst, tokens: &[Token]) -> Result<HashMap<String, Alias>, Diagnostic> {
+    let mut raw = HashMap::new();
+    let mut structs = HashSet::new();
+    let mut enums = HashSet::new();
+    let mut types = HashMap::new();
+    let reader = Reader::new(tokens);
+    for other in header_kids(tree, Declaration) {
+        let node = &other.kids[0];
+        let Some(id) = kids(node, Identifier).first().copied() else {
+            continue;
+        };
+        let name = reader.name(id)?.text;
+        match node.rule {
+            TypeAlias => {
+                raw.insert(name, kids(node, ModernType)[0].clone());
+            }
+            StructDefinition => {
+                structs.insert(name);
+            }
+            EnumDefinition => {
+                enums.insert(name);
+            }
+            _ => {}
+        }
+    }
+    for name in raw.keys() {
+        let mut visiting = HashSet::new();
+        let _ = crate::type_alias::resolve(
+            name,
+            &raw,
+            &structs,
+            &enums,
+            &reader,
+            &mut types,
+            &mut visiting,
+        );
+    }
+    for (names, is_enum) in [(structs, false), (enums, true)] {
+        for name in names {
+            types.entry(name.clone()).or_insert(Alias {
+                kind: AliasKind::Named(name, is_enum),
+                secret: false,
+            });
+        }
+    }
+    types.entry("word".into()).or_insert(Alias {
+        kind: AliasKind::Scalar(Identifier),
+        secret: false,
+    });
+    Ok(types)
 }

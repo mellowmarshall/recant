@@ -697,7 +697,12 @@ A bare unit variant keeps its scalar meaning. `const T: u32 = Color::Red`,
 `match tag { Color::Red => ... }` on a `u32`, and `state.tag == Color::Red`
 read the tag word. The same `Color::Red` is an enum value where the context
 has type `Color`. A bare tuple or record variant such as `Option::Some` is
-only a tag word.
+only a tag word. Two bare unit variants of different enums do not compare:
+`Color::Red == Option::None`, and a `match` on a unit binding such as
+`let c = Color::Blue` with a pattern of another enum, are `R-WF-017`.
+A bare unit variant is also a method receiver: `Option::None.unwrap_or(3)`,
+`Color::Blue.code()`, `lib::Option::None.unwrap_or(3)`, and inside an `impl`
+`Self::None.unwrap_or(3)` call the `const fn`, and calls chain.
 
 `match` in a `const fn`, as a statement or as a value, accepts unit patterns
 (`Option::None`, `Color::Red | Color::Blue`), tuple payload patterns

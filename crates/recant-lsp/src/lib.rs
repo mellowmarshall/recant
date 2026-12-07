@@ -47,6 +47,7 @@ mod const_pattern_fields;
 mod const_pattern_symbols;
 
 mod const_record_symbols;
+mod enum_pattern_symbols;
 
 mod folding;
 mod selection_range;

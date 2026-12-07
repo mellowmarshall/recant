@@ -342,3 +342,141 @@ fn runtime_enum_locals_take_constants_only() {
     ))
     .unwrap();
 }
+
+const METHODS: &str = "impl Option {\n const fn unwrap_or(self, d: u32) -> u32 { match self { Self::Some(v) => v, Self::None => d } }\n const fn or_else(self, d: u32) -> Self { match self { Self::None => Self::Some(d), _ => self } }\n const fn fallback() -> u32 { Self::None.unwrap_or(3) }\n}\nimpl Color { const fn code(self) -> u32 { match self { Self::Red => 1, Self::Green => 2 } } }\n";
+
+fn accepted(declaration: &str) {
+    let source = format!("{TYPES}{declaration}\nx: u32\n{METHODS}fn main() {{ x += 1 }}\n");
+    if let Err(errors) = parse_checked(&source) {
+        panic!("{declaration}\n{errors:?}");
+    }
+}
+
+#[test]
+fn cross_enum_unit_tags_are_refused() {
+    for (declaration, message) in [
+        (
+            "const assert Color::Red == Option::None",
+            "cannot compare enum `Color` with enum `Option`",
+        ),
+        (
+            "const assert Color::Red != Option::None",
+            "cannot compare enum `Color` with enum `Option`",
+        ),
+        (
+            "const fn f() -> bool { let c = Color::Green; c == Option::None }",
+            "cannot compare enum `Color` with enum `Option`",
+        ),
+        (
+            "const fn f() -> bool { let c = Color::Green; c != Option::None }",
+            "cannot compare enum `Color` with enum `Option`",
+        ),
+        (
+            "const fn f() -> bool { let c = Color::Green; c < Option::None }",
+            "cannot compare enum `Color` with enum `Option`",
+        ),
+        (
+            "const fn f() -> u32 { let c = Color::Green; match c { Option::None => 1, _ => 2 } }",
+            "pattern `Option::None` is not a variant of the matched enum `Color`",
+        ),
+        (
+            "const A: u32 = match Color::Green { Option::None => 1, _ => 2 }",
+            "pattern `Option::None` is not a variant of the matched enum `Color`",
+        ),
+        (
+            "const fn f() -> u32 { let c = Color::Green; match c { Color::Red | Option::None => 1, _ => 2 } }",
+            "pattern `Option::None` is not a variant of the matched enum `Color`",
+        ),
+    ] {
+        rejected(declaration, message);
+    }
+}
+
+#[test]
+fn same_enum_and_scalar_unit_tags_stay_valid() {
+    for declaration in [
+        "const assert Color::Red == Color::Red && Color::Red != Color::Green",
+        "const assert Color::Red < Color::Green",
+        "const T: u32 = Color::Red\nconst assert T == 0 && Color::Red == 0 && 1 == Color::Green",
+        "const fn f(t: u32) -> u32 { match t { Color::Red => 1, _ => 2 } }\nconst assert f(0) == 1 && f(1) == 2",
+        "const fn f() -> u32 { let c = Color::Green; match c { Color::Red => 1, _ => 2 } }\nconst assert f() == 2",
+        "const fn f() -> bool { let c = Color::Green; c == Color::Green && c != Color::Red && c == 1 }\nconst assert f()",
+        "const fn f(c: bool) -> u32 { if c { Color::Green } else { Option::None } }\nconst assert f(true) == 1",
+    ] {
+        accepted(declaration);
+    }
+}
+
+#[test]
+fn unit_variants_take_const_methods() {
+    for declaration in [
+        "const A: u32 = Option::None.unwrap_or(3)\nconst assert A == 3",
+        "const A: u32 = Color::Green.code()\nconst assert A == 2",
+        "const assert Option::None.or_else(5).unwrap_or(0) == 5",
+        "const assert Option::None.or_else(5) == Option::Some(5)",
+        "const assert Option::fallback() == 3",
+        "const fn g() -> u32 { Option::None.unwrap_or(3) + Color::Red.code() }\nconst assert g() == 4",
+        "const fn g() -> u32 { let a = Option::None.or_else(5).unwrap_or(0); a }\nconst assert g() == 5",
+        "const assert Option::Some(2).unwrap_or(3) == 2",
+    ] {
+        accepted(declaration);
+    }
+    for (declaration, message) in [
+        (
+            "const assert Color::Green.nope() == 3",
+            "unknown const receiver method `Color::nope`",
+        ),
+        (
+            "const assert Option::Nope.unwrap_or(1) == 3",
+            "`Option::Nope` is not a constant or local",
+        ),
+        (
+            "const assert Option::Some.unwrap_or(1) == 3",
+            "`Option::Some` is not a constant or local",
+        ),
+    ] {
+        let source = format!("{TYPES}{declaration}\nx: u32\n{METHODS}fn main() {{ x += 1 }}\n");
+        let errors = parse_checked(&source).expect_err(declaration);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.code == Code::InvalidConst && e.message.contains(message)),
+            "{declaration}\n{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn imported_unit_variants_take_const_methods() {
+    let lib = "edition \"2027\"\nenum Color { Red, Green }\nenum Option { None, Some(u32) }\nimpl Option {\n const fn unwrap_or(self, d: u32) -> u32 { match self { Self::Some(v) => v, Self::None => d } }\n const fn or_else(self, d: u32) -> Self { match self { Self::None => Self::Some(d), _ => self } }\n}\nimpl Color { const fn code(self) -> u32 { match self { Self::Red => 1, Self::Green => 2 } } }\n";
+    let read = |path: &std::path::Path| -> std::io::Result<String> {
+        if path.file_name().is_some_and(|n| n == "lib.rc") {
+            Ok(lib.into())
+        } else {
+            Err(std::io::ErrorKind::NotFound.into())
+        }
+    };
+    let check = |body: &str| {
+        let source = format!(
+            "edition \"2027\"\nimport \"lib.rc\" as lib\nenum Local {{ A, B }}\n{body}\nx: u32\nfn main() {{ x += 1 }}\n"
+        );
+        recant_syntax::contracts::parse_file_with(std::path::Path::new("main.rc"), &source, &read)
+    };
+    check("const A: u32 = lib::Option::None.unwrap_or(3)\nconst assert A == 3 && lib::Color::Green.code() == 2\nconst assert lib::Option::None.or_else(5).unwrap_or(0) == 5\nconst fn g() -> u32 { lib::Option::None.unwrap_or(7) + lib::Color::Green.code() }\nconst assert g() == 9").unwrap();
+    for (body, message) in [
+        (
+            "const assert lib::Color::Red == Local::A",
+            "cannot compare enum `lib::Color` with enum `Local`",
+        ),
+        (
+            "const fn f() -> u32 { let c = Local::B; match c { lib::Color::Red => 1, _ => 2 } }",
+            "is not a variant of the matched enum `Local`",
+        ),
+    ] {
+        let errors = check(body).expect_err(body);
+        assert!(
+            errors.iter().any(|e| e.message.contains(message)),
+            "{body}\n{errors:?}"
+        );
+    }
+}

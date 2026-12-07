@@ -38,6 +38,13 @@ pub(crate) fn bare_variant(layout: &StructLayout, ty: &Name, name: &Name) -> Opt
     })
 }
 
+pub(crate) fn unit_name(layout: &StructLayout, name: &Name) -> Option<ExprType> {
+    let (ty, member) = split(&name.text)?;
+    variant(layout, ty, member)
+        .filter(|found| matches!(found.variant.fields, VariantFields::Unit))
+        .map(|found| ExprType::Tag(found.key))
+}
+
 pub(crate) fn call(
     name: &Name,
     args: &[ConstExpr],
@@ -143,7 +150,14 @@ pub(crate) fn equality(
     let (key, other) = match (enum_key(a), enum_key(b)) {
         (Some(key), _) => (key, b),
         (None, Some(key)) => (key, a),
-        (None, None) => return None,
+        (None, None) => {
+            return match (a, b) {
+                (ExprType::Tag(x), ExprType::Tag(y)) if x != y && comparison(op) => {
+                    Some(Err(different(x, y, span)))
+                }
+                _ => None,
+            };
+        }
     };
     if !matches!(op, Rule::Equal | Rule::NotEqual) {
         return Some(Err(invalid(span, "enum values support only `==` and `!=`")));
@@ -155,14 +169,7 @@ pub(crate) fn equality(
     };
     Some(match actual {
         Some(actual) if actual == key => Ok(ExprType::Scalar(ScalarType::Bool)),
-        Some(actual) => Err(invalid(
-            span,
-            format!(
-                "cannot compare enum `{}` with enum `{}`",
-                bare(key),
-                bare(actual)
-            ),
-        )),
+        Some(actual) => Err(different(key, actual, span)),
         None => Err(invalid(
             span,
             format!(
@@ -171,6 +178,33 @@ pub(crate) fn equality(
             ),
         )),
     })
+}
+
+pub(crate) fn comparison(op: Rule) -> bool {
+    matches!(
+        op,
+        Rule::Equal
+            | Rule::NotEqual
+            | Rule::Less
+            | Rule::LessEqual
+            | Rule::Greater
+            | Rule::GreaterEqual
+            | Rule::SignedLess
+            | Rule::SignedLessEqual
+            | Rule::SignedGreater
+            | Rule::SignedGreaterEqual
+    )
+}
+
+pub(crate) fn different(key: &str, actual: &str, span: Span) -> Diagnostic {
+    invalid(
+        span,
+        format!(
+            "cannot compare enum `{}` with enum `{}`",
+            bare(key),
+            bare(actual)
+        ),
+    )
 }
 
 pub(crate) fn mismatch(key: &str, actual: &ExprType, span: Span) -> Diagnostic {

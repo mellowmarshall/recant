@@ -254,3 +254,38 @@ fn doc_v2_search_index_runs_in_node() {
     assert_eq!(index, fs::read_to_string(again.join("index.html")).unwrap());
     fs::remove_dir_all(dir.path()).unwrap();
 }
+
+#[test]
+fn doc_v2_generic_impl_const_fn_beside_record_enum() {
+    let dir = Temp::new("doc-v2-generic-enum");
+    fs::create_dir(dir.path()).unwrap();
+    let file = dir.path().join("both.rc");
+    fs::write(
+        &file,
+        "edition \"2027\"\n/// Fixed buffer.\nstruct Buf<const N: u32> { data: [u32; N] }\n/// Operation.\nenum Op { Nop, Add { a: u32, b: u32 } }\nconst SUM: u32 = Op::eval(Op::Add { a: 3, b: 4 }) + Buf::<4>::cap()\nb: Buf<4>\nx: u32\nimpl<const N: u32> Buf<N> {\n    /// Capacity.\n    const fn cap() -> u32 { N }\n    fn fill(&mut self) { self.data[0] += N }\n}\nimpl Op {\n    const fn eval(self) -> u32 { match self { Self::Add { a, b } => a + b, Self::Nop => 0 } }\n}\nfn main() { x += SUM }\n// run: [0, 0] -> [11, 0]\n",
+    )
+    .unwrap();
+    let path = file.to_str().unwrap();
+    for args in [
+        vec!["check", path],
+        vec!["test", path, "--engine", "both"],
+        vec!["fmt", path],
+        vec!["mir", path],
+    ] {
+        let result = recant(&args);
+        assert_eq!(result.code, Exit::Ok, "{args:?}: {result:?}");
+    }
+    let out = doc(&["doc", path, "--json"]);
+    for want in [
+        r#"{"name":"Buf::cap","signature":"const fn cap() -> u32","doc":"Capacity.","line":11}"#,
+        r#"{"name":"Op::eval","signature":"const fn eval(self) -> u32","doc":null,"line":15}"#,
+        r#""variants":["Nop","Add { a: u32, b: u32 }"]"#,
+        r#"{"name":"SUM","expr":"Op::eval(Op::Add { a: 3, b: 4 }) + Buf::<4>::cap()","value":"11""#,
+        r#""signature":"struct Buf<const N: u32>""#,
+    ] {
+        assert!(out.contains(want), "missing {want}\n{out}");
+    }
+    let markdown = dir.path().join("out");
+    doc(&["doc", path, "--out", markdown.to_str().unwrap()]);
+    fs::remove_dir_all(dir.path()).unwrap();
+}

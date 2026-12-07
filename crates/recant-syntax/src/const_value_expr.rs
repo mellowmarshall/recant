@@ -131,7 +131,11 @@ impl ConstExpr {
     pub(crate) fn has_value_branch(&self) -> bool {
         match self {
             Self::Branch(_) => true,
-            Self::Record(_, fields, _) => fields.iter().any(|(_, e)| e.has_value_branch()),
+            Self::Record(_, fields, base, _) => fields
+                .iter()
+                .map(|(_, e)| e)
+                .chain(base.as_deref())
+                .any(|e| e.has_value_branch()),
             Self::Call(_, const_args, args) => args
                 .iter()
                 .chain(const_args.iter().flatten())

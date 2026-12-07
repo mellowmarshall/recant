@@ -50,6 +50,14 @@ pub(crate) fn named(
     if depth > 32 {
         return Err(invalid(span, "constant type nesting exceeds 32"));
     }
+    if let Some((element, _)) = crate::record_arrays::parts(name) {
+        let len = crate::record_arrays::length(layout, name, span, &mut Vec::new())
+            .ok_or_else(|| invalid(span, "invalid constant record array length"))?;
+        return Ok(Shape::Array(
+            Box::new(named(element, layout, span, depth + 1)?),
+            len as usize,
+        ));
+    }
     if let Some(fields) = layout.generic_records.get(name) {
         let fields = fields
             .iter()

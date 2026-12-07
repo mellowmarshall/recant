@@ -69,11 +69,12 @@ pub(crate) fn register(decls: &[TopDecl], layout: &mut StructLayout, errors: &mu
             }
         }
     }
-    if !layout.const_fns.is_empty() {
-        for decl in decls {
-            if let TopDecl::Const { name, value } = decl {
-                layout.const_exprs.insert(name.text.clone(), value.clone());
-            }
+    for decl in decls {
+        if let TopDecl::Const { name, value } = decl {
+            layout
+                .const_exprs
+                .entry(name.text.clone())
+                .or_insert_with(|| value.clone());
         }
     }
 }

@@ -164,6 +164,14 @@ fn binding<'a>(doc: &'a Analysis, node: &recant_syntax::engine::Cst) -> Option<(
     {
         return None;
     }
+    if let Some(hit) = doc.resolve(0, name.start)
+        && let Some(ty) = hit.symbol.struct_type.as_deref()
+    {
+        return Some((
+            tokens[name.end - 1].span.end,
+            ty.strip_prefix("type ").unwrap_or(ty),
+        ));
+    }
     let count = if node.rule == ForStatement { 2 } else { 1 };
     let mut known = None;
     for expr in expressions.into_iter().take(count) {

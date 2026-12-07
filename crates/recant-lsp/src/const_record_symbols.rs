@@ -4,10 +4,19 @@ use recant_syntax::grammar::Rule;
 
 impl Analysis {
     pub(crate) fn const_literal_field(&self, file: usize, index: usize) -> Option<Resolved<'_>> {
-        let source = &self.graph.files[file];
-        if source.tokens.get(index + 1)?.text != ":" {
+        if self.graph.files[file].tokens.get(index + 1)?.text != ":" {
             return None;
         }
+        self.const_record_field(file, index).map(|(hit, _)| hit)
+    }
+
+    pub(crate) fn const_record_field(
+        &self,
+        file: usize,
+        index: usize,
+    ) -> Option<(Resolved<'_>, bool)> {
+        let source = &self.graph.files[file];
+        let mut shorthand = false;
         let tree = crate::syntax_nodes::tree(source)?;
         let mut owner = None;
         crate::syntax_nodes::walk(&tree, &mut |node| {
@@ -18,6 +27,7 @@ impl Analysis {
                     .filter(|n| n.rule == Rule::ConstRecordField)
                 {
                     if field.start == index {
+                        shorthand = field.end == field.start + 1;
                         owner = node
                             .kids
                             .iter()
@@ -44,10 +54,13 @@ impl Analysis {
                 && s.owner.as_deref() == Some(&target.symbol.name)
                 && s.name == source.tokens[index].text
         })?;
-        Some(Resolved {
-            file: target.file,
-            symbol,
-            secret: symbol.secret,
-        })
+        Some((
+            Resolved {
+                file: target.file,
+                symbol,
+                secret: symbol.secret,
+            },
+            shorthand,
+        ))
     }
 }

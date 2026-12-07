@@ -1,0 +1,27 @@
+edition "2027"
+
+struct Point { x: u32, y: u32 }
+const fn point(x: u32, y: u32) -> Point {
+  Point { x, y }
+}
+const fn combine(seed: Point) -> Point {
+  let mut p = Point { x: 9, ..seed }
+  p.x *= 6
+  p.x /= 3
+  p.x %= 7
+  p.x &= 15
+  p.x |= 8
+  p.x <<= 2
+  p.x >>= 1
+  p.x rotl= 5
+  p.x rotr= 5
+  Point { y: p.y + 1, ..p }
+}
+const BASE: Point = point(1, 2)
+const RESULT: Point = combine(BASE)
+const assert RESULT.x == 24 && RESULT.y == 3
+out: u32
+fn main() {
+  out += RESULT.x + RESULT.y
+}
+// run: [0] -> [27]

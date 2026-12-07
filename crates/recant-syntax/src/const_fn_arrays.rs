@@ -11,7 +11,11 @@ impl ConstExpr {
                 layout.consts.contains_key(&name.text)
                     || layout.const_exprs.contains_key(&name.text)
             }
-            Self::Record(_, fields, _) => fields.iter().all(|(_, e)| e.is_closed(layout)),
+            Self::Record(_, fields, base, _) => fields
+                .iter()
+                .map(|(_, e)| e)
+                .chain(base.as_deref())
+                .all(|e| e.is_closed(layout)),
             Self::Field(e, _) => e.is_closed(layout),
             Self::Call(_, const_args, args) => args
                 .iter()

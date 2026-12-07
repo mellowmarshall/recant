@@ -79,9 +79,11 @@ impl Locals {
                         .all(|e| self.type_value(e, layout))
             }
             ConstExpr::Branch(_) | ConstExpr::Comprehension(..) => true,
-            ConstExpr::Record(_, fields, _) => {
-                fields.iter().all(|(_, e)| self.type_value(e, layout))
-            }
+            ConstExpr::Record(_, fields, base, _) => fields
+                .iter()
+                .map(|(_, e)| e)
+                .chain(base.as_deref())
+                .all(|e| self.type_value(e, layout)),
             ConstExpr::Array(values, repeat, _) => values
                 .iter()
                 .chain(repeat.as_deref())

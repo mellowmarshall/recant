@@ -86,7 +86,9 @@ impl<'a> Evaluator<'a> {
                 })?;
                 crate::const_records::field(&value, name)
             }
-            Record(owner, fields, span) => self.record_literal(owner, fields, *span),
+            Record(owner, fields, base, span) => {
+                self.record_literal(owner, fields, base.as_deref(), *span)
+            }
             Lit(value) => Ok(value.clone()),
             Boolean(name, value) => {
                 if self.locals.contains_key(&name.text)

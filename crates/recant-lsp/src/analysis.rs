@@ -381,6 +381,9 @@ impl Analysis {
         {
             return Some(ty);
         }
+        if symbol.struct_type.is_some() {
+            return None;
+        }
         let expr = symbol.initializer.as_ref()?;
         if expr.rule == Rule::ConstLet {
             return None;

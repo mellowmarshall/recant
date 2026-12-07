@@ -84,9 +84,9 @@ impl Check<'_> {
     fn expr(&mut self, expr: &ConstExpr) -> Result<bool, Diagnostic> {
         let dynamic = match expr {
             ConstExpr::Field(value, _) => self.expr(value)?,
-            ConstExpr::Record(_, fields, _) => {
+            ConstExpr::Record(_, fields, base, _) => {
                 let mut dynamic = false;
-                for (_, value) in fields {
+                for value in fields.iter().map(|(_, e)| e).chain(base.as_deref()) {
                     dynamic |= self.expr(value)?;
                 }
                 dynamic

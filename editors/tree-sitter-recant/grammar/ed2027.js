@@ -23,8 +23,9 @@ module.exports = {
   const_assert: $ => seq('const', 'assert', field('condition', $._expression), optional(seq(',', field('message', $.string_literal)))),
   modern_const_declaration: $ => seq('const', field('name', $.identifier), optional(seq(':', $.modern_type)), '=', field('value', $._const_value)),
   _const_value: $ => $._expression,
-  const_record_literal: $ => seq(field('type', $._qualified_identifier), '{', optionalList($.const_record_field), '}'),
-  const_record_field: $ => seq(field('name', $.identifier), ':', $._const_value),
+  const_record_literal: $ => seq(field('type', $._qualified_identifier), '{', optional(choice($.const_record_update, seq($.const_record_field, repeat(seq(',', $.const_record_field)), optional(seq(',', optional($.const_record_update)))))), '}'),
+  const_record_field: $ => seq(field('name', $.identifier), optional(seq(':', $._const_value))),
+  const_record_update: $ => seq('..', $._expression),
   const_tuple_literal: $ => seq('(', $._const_value, ',', $._const_value, repeat(seq(',', $._const_value)), optional(','), ')'),
   const_array_literal: $ => seq('[', choice($.const_comprehension, seq($._const_value, ';', $._expression), optionalList($._const_value)), ']'),
 

@@ -50,7 +50,7 @@ impl ConstValue {
 #[derive(Clone, Debug)]
 pub(crate) enum ConstExpr {
     Branch(Box<crate::const_value_expr::Branch>),
-    Record(Option<Name>, Vec<(Name, Self)>, Span),
+    Record(Option<Name>, Vec<(Name, Self)>, Option<Box<Self>>, Span),
     Field(Box<Self>, Name),
     Call(Name, Option<Vec<Self>>, Vec<Self>),
     Comprehension(

@@ -137,6 +137,7 @@ mod const_fn_records;
 mod const_fn_while_control;
 mod const_impl_fn;
 mod const_records;
+mod const_struct_assign;
 mod const_value_expr;
 
 mod stdlib_galois;

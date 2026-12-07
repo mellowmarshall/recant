@@ -380,8 +380,18 @@ pub enum Rule {
     ConstRecordLiteral,
     /// `const expression record`
     ConstExpressionRecord,
+    /// `const record entries`
+    ConstRecordEntries,
+    /// `const record tail`
+    ConstRecordTail,
     /// `const record field`
     ConstRecordField,
+    /// `const explicit field`
+    ConstExplicitField,
+    /// `const shorthand field`
+    ConstShorthandField,
+    /// `const record update`
+    ConstRecordUpdate,
     /// `const tuple literal`
     ConstTupleLiteral,
     /// `const expression array`
@@ -422,6 +432,20 @@ pub enum Rule {
     ConstFieldPattern,
     /// `const assignment`
     ConstAssignment,
+    /// `multiply assign`
+    MultiplyAssign,
+    /// `divide assign`
+    DivideAssign,
+    /// `remainder assign`
+    RemainderAssign,
+    /// `and assign`
+    AndAssign,
+    /// `or assign`
+    OrAssign,
+    /// `shift left assign`
+    ShiftLeftAssign,
+    /// `shift right assign`
+    ShiftRightAssign,
     /// `const if`
     ConstIf,
     /// `const for`
@@ -606,7 +630,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 297] = [
+    pub const ALL: [Rule; 309] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -793,7 +817,12 @@ impl Rule {
         Rule::ConstArrayValue,
         Rule::ConstRecordLiteral,
         Rule::ConstExpressionRecord,
+        Rule::ConstRecordEntries,
+        Rule::ConstRecordTail,
         Rule::ConstRecordField,
+        Rule::ConstExplicitField,
+        Rule::ConstShorthandField,
+        Rule::ConstRecordUpdate,
         Rule::ConstTupleLiteral,
         Rule::ConstExpressionArray,
         Rule::ConstIfExpression,
@@ -814,6 +843,13 @@ impl Rule {
         Rule::ConstStructPattern,
         Rule::ConstFieldPattern,
         Rule::ConstAssignment,
+        Rule::MultiplyAssign,
+        Rule::DivideAssign,
+        Rule::RemainderAssign,
+        Rule::AndAssign,
+        Rule::OrAssign,
+        Rule::ShiftLeftAssign,
+        Rule::ShiftRightAssign,
         Rule::ConstIf,
         Rule::ConstFor,
         Rule::ConstWhile,
@@ -1095,7 +1131,12 @@ impl Rule {
             Rule::ConstArrayValue => "const array value",
             Rule::ConstRecordLiteral => "const record literal",
             Rule::ConstExpressionRecord => "const expression record",
+            Rule::ConstRecordEntries => "const record entries",
+            Rule::ConstRecordTail => "const record tail",
             Rule::ConstRecordField => "const record field",
+            Rule::ConstExplicitField => "const explicit field",
+            Rule::ConstShorthandField => "const shorthand field",
+            Rule::ConstRecordUpdate => "const record update",
             Rule::ConstTupleLiteral => "const tuple literal",
             Rule::ConstExpressionArray => "const expression array",
             Rule::ConstIfExpression => "const if expression",
@@ -1116,6 +1157,13 @@ impl Rule {
             Rule::ConstStructPattern => "const struct pattern",
             Rule::ConstFieldPattern => "const field pattern",
             Rule::ConstAssignment => "const assignment",
+            Rule::MultiplyAssign => "multiply assign",
+            Rule::DivideAssign => "divide assign",
+            Rule::RemainderAssign => "remainder assign",
+            Rule::AndAssign => "and assign",
+            Rule::OrAssign => "or assign",
+            Rule::ShiftLeftAssign => "shift left assign",
+            Rule::ShiftRightAssign => "shift right assign",
             Rule::ConstIf => "const if",
             Rule::ConstFor => "const for",
             Rule::ConstWhile => "const while",
@@ -1398,7 +1446,12 @@ impl Rule {
             Rule::ConstArrayValue => &BODY_CONST_ARRAY_VALUE,
             Rule::ConstRecordLiteral => &BODY_CONST_RECORD_LITERAL,
             Rule::ConstExpressionRecord => &BODY_CONST_EXPRESSION_RECORD,
+            Rule::ConstRecordEntries => &BODY_CONST_RECORD_ENTRIES,
+            Rule::ConstRecordTail => &BODY_CONST_RECORD_TAIL,
             Rule::ConstRecordField => &BODY_CONST_RECORD_FIELD,
+            Rule::ConstExplicitField => &BODY_CONST_EXPLICIT_FIELD,
+            Rule::ConstShorthandField => &BODY_CONST_SHORTHAND_FIELD,
+            Rule::ConstRecordUpdate => &BODY_CONST_RECORD_UPDATE,
             Rule::ConstTupleLiteral => &BODY_CONST_TUPLE_LITERAL,
             Rule::ConstExpressionArray => &BODY_CONST_EXPRESSION_ARRAY,
             Rule::ConstIfExpression => &BODY_CONST_IF_EXPRESSION,
@@ -1419,6 +1472,13 @@ impl Rule {
             Rule::ConstStructPattern => &BODY_CONST_STRUCT_PATTERN,
             Rule::ConstFieldPattern => &BODY_CONST_FIELD_PATTERN,
             Rule::ConstAssignment => &BODY_CONST_ASSIGNMENT,
+            Rule::MultiplyAssign => &BODY_MULTIPLY_ASSIGN,
+            Rule::DivideAssign => &BODY_DIVIDE_ASSIGN,
+            Rule::RemainderAssign => &BODY_REMAINDER_ASSIGN,
+            Rule::AndAssign => &BODY_AND_ASSIGN,
+            Rule::OrAssign => &BODY_OR_ASSIGN,
+            Rule::ShiftLeftAssign => &BODY_SHIFT_LEFT_ASSIGN,
+            Rule::ShiftRightAssign => &BODY_SHIFT_RIGHT_ASSIGN,
             Rule::ConstIf => &BODY_CONST_IF,
             Rule::ConstFor => &BODY_CONST_FOR,
             Rule::ConstWhile => &BODY_CONST_WHILE,
@@ -1581,6 +1641,13 @@ impl Rule {
             Rule::Complement => Some("~"),
             Rule::LeftParenthesis => Some("("),
             Rule::RightParenthesis => Some(")"),
+            Rule::MultiplyAssign => Some("*="),
+            Rule::DivideAssign => Some("/="),
+            Rule::RemainderAssign => Some("%="),
+            Rule::AndAssign => Some("&="),
+            Rule::OrAssign => Some("|="),
+            Rule::ShiftLeftAssign => Some("<<="),
+            Rule::ShiftRightAssign => Some(">>="),
             Rule::ConstBreak => Some("break"),
             Rule::ConstContinue => Some("continue"),
             Rule::ThinArrow => Some("->"),
@@ -1776,9 +1843,14 @@ static BODY_MODERN_BOUNDARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Semi
 static BODY_MODERN_CONST_DECLARATION: Node = Node::Seq(&[Node::Term("const"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)])), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstArrayValue)]);
 static BODY_CONST_ARRAY_LITERAL: Node = Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Alt(&[Node::Ref(Rule::ConstComprehension), Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Ref(Rule::Semicolon), Node::Ref(Rule::Expression)]), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstArrayValue)])), Node::Opt(&Node::Ref(Rule::Comma))]))]), Node::Ref(Rule::RightBracket)]);
 static BODY_CONST_ARRAY_VALUE: Node = Node::Alt(&[Node::Ref(Rule::ConstArrayLiteral), Node::Ref(Rule::ConstRecordLiteral), Node::Ref(Rule::ConstTupleLiteral), Node::Ref(Rule::Expression)]);
-static BODY_CONST_RECORD_LITERAL: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::QualifiedName), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstRecordField), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstRecordField)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
-static BODY_CONST_EXPRESSION_RECORD: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::QualifiedName), Node::Ref(Rule::LeftBrace), Node::Ref(Rule::ConstRecordField), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstRecordField)])), Node::Opt(&Node::Ref(Rule::Comma)), Node::Ref(Rule::RightBrace)]);
-static BODY_CONST_RECORD_FIELD: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ConstArrayValue)]);
+static BODY_CONST_RECORD_LITERAL: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::QualifiedName), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Ref(Rule::ConstRecordEntries)), Node::Ref(Rule::RightBrace)]);
+static BODY_CONST_EXPRESSION_RECORD: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::QualifiedName), Node::Ref(Rule::LeftBrace), Node::Alt(&[Node::Ref(Rule::ConstRecordUpdate), Node::Seq(&[Node::Ref(Rule::ConstExplicitField), Node::Ref(Rule::ConstRecordTail)]), Node::Seq(&[Node::Ref(Rule::ConstShorthandField), Node::Ref(Rule::Comma), Node::Opt(&Node::Ref(Rule::ConstRecordEntries))])]), Node::Ref(Rule::RightBrace)]);
+static BODY_CONST_RECORD_ENTRIES: Node = Node::Alt(&[Node::Ref(Rule::ConstRecordUpdate), Node::Seq(&[Node::Ref(Rule::ConstRecordField), Node::Ref(Rule::ConstRecordTail)])]);
+static BODY_CONST_RECORD_TAIL: Node = Node::Seq(&[Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstRecordField)])), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Opt(&Node::Ref(Rule::ConstRecordUpdate))]))]);
+static BODY_CONST_RECORD_FIELD: Node = Node::Alt(&[Node::Ref(Rule::ConstExplicitField), Node::Ref(Rule::ConstShorthandField)]);
+static BODY_CONST_EXPLICIT_FIELD: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ConstArrayValue)]);
+static BODY_CONST_SHORTHAND_FIELD: Node = Node::Ref(Rule::Identifier);
+static BODY_CONST_RECORD_UPDATE: Node = Node::Seq(&[Node::Term(".."), Node::Ref(Rule::Expression)]);
 static BODY_CONST_TUPLE_LITERAL: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::ConstArrayValue), Node::Ref(Rule::Comma), Node::Ref(Rule::ConstArrayValue), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstArrayValue)])), Node::Opt(&Node::Ref(Rule::Comma)), Node::Ref(Rule::RightParenthesis)]);
 static BODY_CONST_EXPRESSION_ARRAY: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::ConstArrayLiteral)]);
 static BODY_CONST_IF_EXPRESSION: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Term("if"), Node::Ref(Rule::Expression), Node::Ref(Rule::ConstBlock), Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ConstIfExpression), Node::Ref(Rule::ConstBlock)])]);
@@ -1798,7 +1870,14 @@ static BODY_CONST_NAME_PATTERN: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::Mu
 static BODY_CONST_TUPLE_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::ConstBindingPattern), Node::Ref(Rule::Comma), Node::Ref(Rule::ConstBindingPattern), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstBindingPattern)])), Node::Opt(&Node::Ref(Rule::Comma)), Node::Ref(Rule::RightParenthesis)]);
 static BODY_CONST_STRUCT_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::QualifiedName), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Alt(&[Node::Ref(Rule::ExclusiveRange), Node::Seq(&[Node::Ref(Rule::ConstFieldPattern), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstFieldPattern)])), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ExclusiveRange)]))])])), Node::Opt(&Node::Ref(Rule::Comma)), Node::Ref(Rule::RightBrace)]);
 static BODY_CONST_FIELD_PATTERN: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ConstBindingPattern)]), Node::Ref(Rule::ConstNamePattern)]);
-static BODY_CONST_ASSIGNMENT: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Alt(&[Node::Ref(Rule::Assign), Node::Ref(Rule::AddAssign), Node::Ref(Rule::SubtractAssign), Node::Ref(Rule::XorAssign)]), Node::Ref(Rule::Expression)]);
+static BODY_CONST_ASSIGNMENT: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Alt(&[Node::Ref(Rule::Assign), Node::Ref(Rule::AddAssign), Node::Ref(Rule::SubtractAssign), Node::Ref(Rule::XorAssign), Node::Ref(Rule::MultiplyAssign), Node::Ref(Rule::DivideAssign), Node::Ref(Rule::RemainderAssign), Node::Ref(Rule::AndAssign), Node::Ref(Rule::OrAssign), Node::Ref(Rule::ShiftLeftAssign), Node::Ref(Rule::ShiftRightAssign), Node::Ref(Rule::RotateLeftAssign), Node::Ref(Rule::RotateRightAssign)]), Node::Ref(Rule::Expression)]);
+static BODY_MULTIPLY_ASSIGN: Node = Node::Term("*=");
+static BODY_DIVIDE_ASSIGN: Node = Node::Term("/=");
+static BODY_REMAINDER_ASSIGN: Node = Node::Term("%=");
+static BODY_AND_ASSIGN: Node = Node::Term("&=");
+static BODY_OR_ASSIGN: Node = Node::Term("|=");
+static BODY_SHIFT_LEFT_ASSIGN: Node = Node::Term("<<=");
+static BODY_SHIFT_RIGHT_ASSIGN: Node = Node::Term(">>=");
 static BODY_CONST_IF: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Ref(Rule::ConstBlock), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ConstIf), Node::Ref(Rule::ConstBlock)])]))]);
 static BODY_CONST_FOR: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::ModernForRange), Node::Ref(Rule::ConstBlock)]);
 static BODY_CONST_WHILE: Node = Node::Seq(&[Node::Term("while"), Node::Ref(Rule::Expression), Node::Ref(Rule::ConstBlock)]);
@@ -1891,7 +1970,7 @@ static BODY_SCALAR_LIMIT: Node = Node::Seq(&[Node::Special(Special::ModernEditio
 static BODY_STEP_KEYWORD: Node = Node::Term("step_by");
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 119] = [
+pub static TERMINALS: [&str; 126] = [
     "declassify",
     "out_commit",
     "decreases",
@@ -1940,10 +2019,12 @@ pub static TERMINALS: [&str; 119] = [
     "wake",
     "with",
     "..=",
+    "<<=",
     "<=$",
     "<=>",
     ">=$",
     ">>$",
+    ">>=",
     "end",
     "for",
     "i16",
@@ -1960,12 +2041,16 @@ pub static TERMINALS: [&str; 119] = [
     "u64",
     "!=",
     "%$",
+    "%=",
     "&&",
+    "&=",
+    "*=",
     "+=",
     "-=",
     "->",
     "..",
     "/$",
+    "/=",
     "::",
     "<$",
     "<<",
@@ -1985,6 +2070,7 @@ pub static TERMINALS: [&str; 119] = [
     "in",
     "to",
     "u8",
+    "|=",
     "||",
     "!",
     "#",
@@ -2028,11 +2114,17 @@ pub const REMAINDER: &str = "%";
 /// The terminal `%$`.
 pub const SIGNED_REMAINDER: &str = "%$";
 
+/// The terminal `%=`.
+pub const REMAINDER_ASSIGN: &str = "%=";
+
 /// The terminal `&`.
 pub const AND: &str = "&";
 
 /// The terminal `&&`.
 pub const LOGICAL_AND: &str = "&&";
+
+/// The terminal `&=`.
+pub const AND_ASSIGN: &str = "&=";
 
 /// The terminal `(`.
 pub const LEFT_PARENTHESIS: &str = "(";
@@ -2042,6 +2134,9 @@ pub const RIGHT_PARENTHESIS: &str = ")";
 
 /// The terminal `*`.
 pub const TIMES: &str = "*";
+
+/// The terminal `*=`.
+pub const MULTIPLY_ASSIGN: &str = "*=";
 
 /// The terminal `+`.
 pub const PLUS: &str = "+";
@@ -2076,6 +2171,9 @@ pub const DIVIDE: &str = "/";
 /// The terminal `/$`.
 pub const SIGNED_DIVIDE: &str = "/$";
 
+/// The terminal `/=`.
+pub const DIVIDE_ASSIGN: &str = "/=";
+
 /// The terminal `:`.
 pub const COLON: &str = ":";
 
@@ -2093,6 +2191,9 @@ pub const SIGNED_LESS: &str = "<$";
 
 /// The terminal `<<`.
 pub const SHIFT_LEFT: &str = "<<";
+
+/// The terminal `<<=`.
+pub const SHIFT_LEFT_ASSIGN: &str = "<<=";
 
 /// The terminal `<=`.
 pub const LESS_EQUAL: &str = "<=";
@@ -2129,6 +2230,9 @@ pub const SHIFT_RIGHT: &str = ">>";
 
 /// The terminal `>>$`.
 pub const ARITHMETIC_SHIFT_RIGHT: &str = ">>$";
+
+/// The terminal `>>=`.
+pub const SHIFT_RIGHT_ASSIGN: &str = ">>=";
 
 /// The terminal `[`.
 pub const LEFT_BRACKET: &str = "[";
@@ -2360,6 +2464,9 @@ pub const LEFT_BRACE: &str = "{";
 
 /// The terminal `|`.
 pub const OR: &str = "|";
+
+/// The terminal `|=`.
+pub const OR_ASSIGN: &str = "|=";
 
 /// The terminal `||`.
 pub const LOGICAL_OR: &str = "||";

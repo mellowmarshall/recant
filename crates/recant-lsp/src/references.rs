@@ -40,7 +40,12 @@ pub(crate) fn collect(
                 if is_declaration && !declaration {
                     continue;
                 }
-                let shorthand = analysis.const_pattern_field(file, index, true);
+                let shorthand = analysis.const_pattern_field(file, index, true).or_else(|| {
+                    analysis
+                        .const_record_field(file, index)
+                        .filter(|(_, shorthand)| *shorthand)
+                        .map(|(hit, _)| (hit, token.span, false))
+                });
                 let hit = if target.symbol.class == crate::symbols::Class::Field {
                     shorthand
                         .as_ref()

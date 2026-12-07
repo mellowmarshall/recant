@@ -6,7 +6,6 @@ use crate::const_fn_records::{expect, signature};
 use crate::const_fn_types::{
     check_binary, check_condition, check_unary, range_type, require_scalar,
 };
-use crate::grammar::Rule;
 use crate::structs::StructLayout;
 use crate::types::ScalarType;
 use recant_ast::ast::Name;
@@ -128,16 +127,9 @@ pub(crate) fn block(
                     0,
                 )?;
                 let value_ty = expr(value, layout, locals, 0)?;
-                let next = match op {
-                    Rule::AddAssign | Rule::SubtractAssign | Rule::XorAssign => {
-                        let op = match op {
-                            Rule::AddAssign => Rule::Plus,
-                            Rule::SubtractAssign => Rule::Minus,
-                            _ => Rule::Xor,
-                        };
-                        check_binary(op, &target, &value_ty, name.span)?
-                    }
-                    _ => value_ty,
+                let next = match crate::const_assignment_ops::binary(*op) {
+                    Some(op) => check_binary(op, &target, &value_ty, name.span)?,
+                    None => value_ty,
                 };
                 expect(&target, &next, name.span)?;
                 let next = crate::const_fn_records::refine(target.clone(), next, name.span)?;
@@ -285,9 +277,15 @@ pub(crate) fn expr(
     let next = depth + 1;
     match value {
         ConstExpr::Branch(branch) => crate::const_value_check::branch(branch, layout, locals, next),
-        ConstExpr::Record(owner, fields, span) => {
-            crate::const_fn_records::literal(owner, fields, *span, layout, locals, next)
-        }
+        ConstExpr::Record(owner, fields, base, span) => crate::const_fn_records::literal(
+            owner,
+            fields,
+            base.as_deref(),
+            *span,
+            layout,
+            locals,
+            next,
+        ),
         ConstExpr::Field(value, name) => match expr(value, layout, locals, next)? {
             ExprType::Aggregate(value) => {
                 crate::const_records::field(&value, name).map(|v| value_type(&v))

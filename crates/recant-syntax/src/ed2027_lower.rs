@@ -3,6 +3,27 @@ use crate::grammar::Rule::{self, *};
 use crate::lexer::Token;
 
 pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
+    if node.rule == ConstShorthandField {
+        let name = node.kids[0].clone();
+        node.rule = ConstRecordField;
+        node.kids.push(Cst {
+            rule: ConstArrayValue,
+            start: node.start,
+            end: node.end,
+            kids: vec![Cst {
+                rule: Expression,
+                start: node.start,
+                end: node.end,
+                kids: vec![Cst {
+                    rule: Place,
+                    start: node.start,
+                    end: node.end,
+                    kids: vec![name],
+                }],
+            }],
+        });
+        return node;
+    }
     if node.rule == TupleIndex {
         node.rule = Identifier;
         node.kids.clear();
@@ -27,7 +48,7 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
     }
     if matches!(
         node.rule,
-        ModernEdition | ModernImport | ModernItem | ImplItem
+        ModernEdition | ModernImport | ModernItem | ImplItem | ConstRecordField
     ) || (node.rule == ModernParameter
         && matches!(node.kids[0].rule, Parameter | ReceiverParameter))
         || (node.rule == ModernField && node.kids[0].rule == FieldDeclaration)
@@ -89,6 +110,22 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
             })
             .collect();
     }
+    if matches!(node.rule, ConstRecordLiteral | ConstExpressionRecord) {
+        fn entries(node: Cst, out: &mut Vec<Cst>) {
+            if matches!(node.rule, ConstRecordEntries | ConstRecordTail) {
+                for child in node.kids {
+                    entries(child, out);
+                }
+            } else {
+                out.push(node);
+            }
+        }
+        let mut out = Vec::new();
+        for child in node.kids {
+            entries(child, &mut out);
+        }
+        node.kids = out;
+    }
     let modern_if = matches!(node.rule, ModernIf | ModernConditional | ModernIfLet);
     node.rule = core_rule(node.rule);
     node.kids = node
@@ -121,6 +158,7 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
 fn core_rule(rule: Rule) -> Rule {
     match rule {
         ConstExpressionRecord => ConstRecordLiteral,
+        ConstExplicitField | ConstShorthandField => ConstRecordField,
         RecordFieldRead => Place,
         ModernConstDeclaration => ConstDeclaration,
         ModernProgram => Program,

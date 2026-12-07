@@ -26,13 +26,19 @@ impl Evaluator<'_> {
         &mut self,
         owner: &Option<Name>,
         fields: &[(Name, ConstExpr)],
+        base: Option<&ConstExpr>,
         span: Span,
     ) -> Result<ConstValue, Diagnostic> {
         if let Some(owner) = owner {
             let shape = named(&owner.text, self.layout, owner.span, 0)?;
             return self.record_value(
                 &shape,
-                &ConstExpr::Record(Some(owner.clone()), fields.to_vec(), span),
+                &ConstExpr::Record(
+                    Some(owner.clone()),
+                    fields.to_vec(),
+                    base.cloned().map(Box::new),
+                    span,
+                ),
                 span,
             );
         }
@@ -76,7 +82,7 @@ impl Evaluator<'_> {
             return coerce(*ty, value, span);
         }
         match (shape, expr) {
-            (Shape::Record(key, fields), ConstExpr::Record(owner, values, at)) => {
+            (Shape::Record(key, fields), ConstExpr::Record(owner, values, base, at)) => {
                 if let Some(owner) = owner {
                     let Shape::Record(actual, _) = named(&owner.text, self.layout, owner.span, 0)?
                     else {
@@ -88,23 +94,35 @@ impl Evaluator<'_> {
                 } else if !key.starts_with('(') {
                     return Err(invalid(*at, "tuple initializer requires a tuple type"));
                 }
-                if fields.len() != values.len() {
-                    return Err(invalid(*at, "constant record field count mismatch"));
-                }
                 let mut seen = std::collections::HashSet::new();
                 for (name, _) in values {
                     if !seen.insert(&name.text) || !fields.iter().any(|(f, _)| f == &name.text) {
                         return Err(invalid(name.span, "duplicate or unknown constant field"));
                     }
                 }
+                let inherited = base
+                    .as_deref()
+                    .map(|base| {
+                        let value = self.expr(base)?;
+                        self.coerce_record(shape, value, *at)
+                    })
+                    .transpose()?;
                 let mut out = Vec::new();
                 for (name, ty) in fields {
-                    let value = &values
-                        .iter()
-                        .find(|(f, _)| &f.text == name)
-                        .ok_or_else(|| invalid(*at, "missing constant field"))?
-                        .1;
-                    out.push((name.clone(), self.record_value(ty, value, *at)?));
+                    let value =
+                        if let Some((_, value)) = values.iter().find(|(f, _)| &f.text == name) {
+                            self.record_value(ty, value, *at)?
+                        } else if let Some(ConstValue::Record(_, values)) = &inherited {
+                            values
+                                .iter()
+                                .find(|(f, _)| f == name)
+                                .ok_or_else(|| invalid(*at, "missing constant field"))?
+                                .1
+                                .clone()
+                        } else {
+                            return Err(invalid(*at, "missing constant field"));
+                        };
+                    out.push((name.clone(), value));
                 }
                 Ok(ConstValue::Record(key.clone(), out.into()))
             }

@@ -426,6 +426,14 @@ failed` and the optional message. An assertion uses one evaluation step and does
 not return a value. See [const_assert_showcase.rc](ed2027/const_assert_showcase.rc).
 
 Declare a pure compile-time function with `const fn name(arg: u32) -> u32 { ... }`.
+Mutable constant-function places support `=`, `+=`, `-=`, `^=`, `*=`, `/=`,
+`%=`, `&=`, `|=`, `<<=`, `>>=`, `rotl=`, and `rotr=`. Places include mutable
+locals, receiver fields, tuple fields, and indexed array elements. Each operator
+uses the corresponding constant scalar operation. As with `/` and `%`, `/=`
+and `%=` require unsigned scalars or words. Division by zero and invalid shift
+counts are errors. Rotations use the target's 32-bit or 64-bit width. Typed
+rotation counts must be below that width; word rotation counts wrap.
+Runtime reversible updates retain their existing operator set.
 
 
 Const functions can declare `u32` const parameters:
@@ -554,6 +562,17 @@ a popcount table, recursive Fibonacci, a matrix, and a reversible caller.
 ## Constant records and tuples
 
 In edition 2027, use typed constant struct and tuple literals for fixed data.
+Field shorthand `Point { x, y }` means `Point { x: x, y: y }`. A final `..base`
+fills omitted fields from a value of exactly the same struct type, including
+constant arguments: `Point { x: 9, ..base }`. Explicit fields override base
+fields. The base is checked and evaluated even when all fields are explicit.
+There is no comma after `..base`. Unknown and duplicate fields are errors.
+Without a base, all fields are required. These forms support imported types,
+nested records, arrays and tuples of structs, and `Self` in an implementation.
+They also work in constant initializers of runtime locals. Single-field
+shorthand is `Wrap { x }` in a constant or local initializer. In a general
+expression, use `Wrap { x, }` to distinguish it from a block such as
+`if flag { x } else { y }`. See `ed2027/const_struct_assign.rc`.
 Use two or more tuple elements; `(expr)` is a parenthesized expression.
 Nested fields may use earlier constants, constant functions, and scalar array
 initializers. Record and tuple arrays support literals, repeats, and bounded

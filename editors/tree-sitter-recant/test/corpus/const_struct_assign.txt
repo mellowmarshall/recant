@@ -1,0 +1,291 @@
+==================
+Constant struct shorthand, update and compounds
+==================
+edition "2027"
+
+struct Point { x: u32, y: u32 }
+const fn point(x: u32, y: u32) -> Point {
+  Point { x, y }
+}
+const fn combine(seed: Point) -> Point {
+  let mut p = Point { x: 9, ..seed }
+  p.x *= 6
+  p.x /= 3
+  p.x %= 7
+  p.x &= 15
+  p.x |= 8
+  p.x <<= 2
+  p.x >>= 1
+  p.x rotl= 5
+  p.x rotr= 5
+  Point { y: p.y + 1, ..p }
+}
+const BASE: Point = point(1, 2)
+const RESULT: Point = combine(BASE)
+const assert RESULT.x == 24 && RESULT.y == 3
+out: u32
+fn main() {
+  out += RESULT.x + RESULT.y
+}
+// run: [0] -> [27]
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type))))
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (modern_type
+      (identifier))
+    (const_block
+      (const_record_literal
+        (identifier)
+        (const_record_field
+          (identifier))
+        (const_record_field
+          (identifier)))))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (identifier)))
+    (modern_type
+      (identifier))
+    (const_block
+      (const_let
+        (identifier)
+        (const_record_literal
+          (identifier)
+          (const_record_field
+            (identifier)
+            (number))
+          (const_record_update
+            (place
+              (identifier)))))
+      (const_assignment
+        (place
+          (identifier)
+          (identifier))
+        (number))
+      (const_assignment
+        (place
+          (identifier)
+          (identifier))
+        (number))
+      (const_assignment
+        (place
+          (identifier)
+          (identifier))
+        (number))
+      (const_assignment
+        (place
+          (identifier)
+          (identifier))
+        (number))
+      (const_assignment
+        (place
+          (identifier)
+          (identifier))
+        (number))
+      (const_assignment
+        (place
+          (identifier)
+          (identifier))
+        (number))
+      (const_assignment
+        (place
+          (identifier)
+          (identifier))
+        (number))
+      (const_assignment
+        (place
+          (identifier)
+          (identifier))
+        (number))
+      (const_assignment
+        (place
+          (identifier)
+          (identifier))
+        (number))
+      (const_record_literal
+        (identifier)
+        (const_record_field
+          (identifier)
+          (binary_expression
+            (place
+              (identifier)
+              (identifier))
+            (number)))
+        (const_record_update
+          (place
+            (identifier))))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (identifier))
+    (const_call
+      (identifier)
+      (number)
+      (number)))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (identifier))
+    (const_call
+      (identifier)
+      (place
+        (identifier))))
+  (const_assert
+    (binary_expression
+      (comparison_expression
+        (place
+          (identifier)
+          (identifier))
+        (number))
+      (comparison_expression
+        (place
+          (identifier)
+          (identifier))
+        (number))))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (update_statement
+        (place
+          (identifier))
+        (binary_expression
+          (place
+            (identifier)
+            (identifier))
+          (place
+            (identifier)
+            (identifier))))))
+  (run_directive))
+
+==================
+Single shorthand and control blocks
+==================
+edition "2027"
+struct Wrap { x: u32 }
+const x: u32 = 1
+const W: Wrap = Wrap { x }
+const fn choose(flag: bool, x: u32, y: u32) -> u32 {
+  let z = if flag { x } else { y }
+  let mut active = flag
+  while active { active = false }
+  match x { 0 => { y }, _ => { z } }
+}
+fn main() {}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (number))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (identifier))
+    (const_record_literal
+      (identifier)
+      (const_record_field
+        (identifier))))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (modern_type
+      (scalar_type))
+    (const_block
+      (const_let
+        (identifier)
+        (const_if_expression
+          (place
+            (identifier))
+          (const_block
+            (place
+              (identifier)))
+          (const_block
+            (place
+              (identifier)))))
+      (const_let
+        (identifier)
+        (place
+          (identifier)))
+      (const_while
+        (place
+          (identifier))
+        (const_block
+          (const_assignment
+            (place
+              (identifier))
+            (place
+              (identifier)))))
+      (const_match
+        (place
+          (identifier))
+        (const_match_arm
+          (modern_match_pattern
+            (number))
+          (const_block
+            (place
+              (identifier))))
+        (const_match_arm
+          (modern_match_pattern
+            (identifier))
+          (const_block
+            (place
+              (identifier)))))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))

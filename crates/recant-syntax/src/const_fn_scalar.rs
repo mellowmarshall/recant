@@ -144,11 +144,21 @@ pub(crate) fn binary(
     }
     let (ta, mut a_bits) = parts(&a, span)?;
     let (tb, mut b_bits) = parts(&b, span)?;
-    let shift = matches!(op, ShiftLeft | ShiftRight | ArithmeticShiftRight);
+    let rotate = matches!(op, RotateLeftAssign | RotateRightAssign);
+    let shift = rotate || matches!(op, ShiftLeft | ShiftRight | ArithmeticShiftRight);
     if shift && tb == Some(ScalarType::Bool) {
         return Err(invalid(span, "shift count must be an integer"));
     }
     let ty = if shift { ta } else { ta.or(tb) };
+    if rotate
+        && (ta.is_some_and(|t| !t.allows_rotate() && !t.is_wide())
+            || tb.is_some_and(|t| t.is_signed() || t == ScalarType::Bool))
+    {
+        return Err(invalid(
+            span,
+            "rotation requires a word-sized scalar and an unsigned count",
+        ));
+    }
     if let (Some(a), Some(b)) = (ta, tb)
         && a != b
         && a != ScalarType::Word
@@ -202,7 +212,11 @@ pub(crate) fn binary(
     {
         return Err(invalid(span, "use the signed operator for a signed scalar"));
     }
-    if shift && (integer(&b, span)? < 0 || b_bits >= u64::from(width)) {
+    if shift
+        && (integer(&b, span)? < 0
+            || b_bits >= u64::from(width)
+                && !(rotate && (ty.is_none() || ty == Some(ScalarType::Word))))
+    {
         return Err(invalid(span, "constant shift count is out of range"));
     }
     let predicate = match op {
@@ -239,6 +253,20 @@ pub(crate) fn binary(
         And => a_bits & b_bits,
         Or => a_bits | b_bits,
         Xor => a_bits ^ b_bits,
+        RotateLeftAssign => {
+            if wide {
+                a_bits.rotate_left(b_bits as u32)
+            } else {
+                u64::from((a_bits as u32).rotate_left(b_bits as u32))
+            }
+        }
+        RotateRightAssign => {
+            if wide {
+                a_bits.rotate_right(b_bits as u32)
+            } else {
+                u64::from((a_bits as u32).rotate_right(b_bits as u32))
+            }
+        }
         ShiftLeft => a_bits << b_bits,
         ShiftRight => a_bits >> b_bits,
         ArithmeticShiftRight => (sa >> b_bits) as u64,

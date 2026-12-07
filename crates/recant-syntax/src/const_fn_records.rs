@@ -113,6 +113,7 @@ fn expect_value(target: &ConstValue, actual: &ConstValue, span: Span) -> Result<
 pub(crate) fn literal(
     owner: &Option<Name>,
     fields: &[(Name, ConstExpr)],
+    base: Option<&ConstExpr>,
     span: Span,
     layout: &StructLayout,
     locals: &Locals,
@@ -138,7 +139,20 @@ pub(crate) fn literal(
         let ConstValue::Record(_, fields) = value else {
             unreachable!()
         };
-        let actual = ConstValue::Record(key.clone(), fields);
+        let mut fields = fields.to_vec();
+        if let Some(base) = base {
+            let actual = placeholder(expr(base, layout, locals, depth)?, span)?;
+            expect_value(&expected, &actual, span)?;
+            let ConstValue::Record(_, inherited) = actual else {
+                return Err(invalid(span, "struct update requires a struct value"));
+            };
+            for (name, value) in inherited.iter() {
+                if !fields.iter().any(|(f, _)| f == name) {
+                    fields.push((name.clone(), value.clone()));
+                }
+            }
+        }
+        let actual = ConstValue::Record(key.clone(), fields.into());
         expect_value(&expected, &actual, span)?;
         Ok(value_type(&expected))
     } else {

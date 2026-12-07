@@ -54,6 +54,22 @@ impl Reader<'_> {
                 )?])
             }
             (Shape::Record(ty, fields), Rule::ConstRecordLiteral | Rule::ConstTupleLiteral) => {
+                if !kids(node, Rule::ConstRecordUpdate).is_empty()
+                    || kids(node, Rule::ConstRecordField)
+                        .iter()
+                        .any(|field| field.end == field.start + 1)
+                {
+                    let expr = self.const_value_expr(node)?;
+                    let locals = self.locals.borrow();
+                    let value =
+                        crate::const_fn_eval::Evaluator::new(&locals.structs).expr(&expr)?;
+                    return self.init_constants(
+                        shape,
+                        &[value],
+                        &crate::wide64::lit(0, span),
+                        span,
+                    );
+                }
                 let tuple = node.rule == Rule::ConstTupleLiteral;
                 if tuple != ty.starts_with('(') {
                     return Err(mismatch(span));

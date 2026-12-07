@@ -118,6 +118,11 @@ impl Layout<'_> {
                     }
                 }
             }
+            Rule::ConstRecordUpdate => {
+                self.at[node.start].space_left = true;
+                self.at[node.start].prefix = true;
+                self.children(node, depth);
+            }
             Rule::ExclusiveRange | Rule::InclusiveRange => {
                 self.at[node.start].prefix = true;
                 self.at[node.start].tight_left = true;

@@ -19,13 +19,19 @@ impl Reader<'_> {
                 let fields = kids(node, Rule::ConstRecordField)
                     .into_iter()
                     .map(|field| {
-                        Ok((
-                            self.name(kids(field, Rule::Identifier)[0])?,
-                            self.const_value_expr(kids(field, Rule::ConstArrayValue)[0])?,
-                        ))
+                        let name = self.name(kids(field, Rule::Identifier)[0])?;
+                        let value = self.const_value_expr(kids(field, Rule::ConstArrayValue)[0])?;
+                        Ok((name, value))
                     })
                     .collect::<Result<Vec<_>, Diagnostic>>()?;
-                Ok(ConstExpr::Record(Some(name), fields, self.span(node)))
+                let base = kids(node, Rule::ConstRecordUpdate)
+                    .first()
+                    .map(|base| {
+                        self.const_expr(kids(base, Rule::Expression)[0])
+                            .map(Box::new)
+                    })
+                    .transpose()?;
+                Ok(ConstExpr::Record(Some(name), fields, base, self.span(node)))
             }
             Rule::ConstTupleLiteral => {
                 let values = kids(node, Rule::ConstArrayValue)
@@ -41,7 +47,7 @@ impl Reader<'_> {
                         ))
                     })
                     .collect::<Result<Vec<_>, Diagnostic>>()?;
-                Ok(ConstExpr::Record(None, values, self.span(node)))
+                Ok(ConstExpr::Record(None, values, None, self.span(node)))
             }
             _ => self.const_expr(node),
         }

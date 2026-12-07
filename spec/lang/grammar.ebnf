@@ -556,9 +556,16 @@ modern boundary = semicolon, { semicolon } | ? line boundary ? ;
 modern const declaration = "const", identifier, [ colon, modern type ], assign, const array value ;
 const array literal = left bracket, ( const comprehension | const array value, semicolon, expression | [ const array value, { comma, const array value }, [ comma ] ] ), right bracket ;
 const array value = const array literal | const record literal | const tuple literal | expression ;
-const record literal = ? modern edition ?, qualified name, left brace, [ const record field, { comma, const record field }, [ comma ] ], right brace ;
-const expression record = ? modern edition ?, qualified name, left brace, const record field, { comma, const record field }, [ comma ], right brace ;
-const record field = identifier, colon, const array value ;
+const record literal = ? modern edition ?, qualified name, left brace, [ const record entries ], right brace ;
+const expression record = ? modern edition ?, qualified name, left brace,
+    ( const record update | const explicit field, const record tail | const shorthand field, comma, [ const record entries ] ), right brace ;
+const record entries = const record update | const record field, const record tail ;
+const record tail = { comma, const record field }, [ comma, [ const record update ] ] ;
+const record field = const explicit field | const shorthand field ;
+const explicit field = identifier, colon, const array value ;
+const shorthand field = identifier ;
+const record update = "..", expression ;
+
 const tuple literal = ? modern edition ?, left parenthesis, const array value, comma, const array value, { comma, const array value }, [ comma ], right parenthesis ;
 
 const expression array = ? modern edition ?, const array literal ;
@@ -579,7 +586,14 @@ const name pattern = [ mutable qualifier ], identifier ;
 const tuple pattern = left parenthesis, const binding pattern, comma, const binding pattern, { comma, const binding pattern }, [ comma ], right parenthesis ;
 const struct pattern = qualified name, left brace, [ exclusive range | const field pattern, { comma, const field pattern }, [ comma, exclusive range ] ], [ comma ], right brace ;
 const field pattern = identifier, colon, const binding pattern | const name pattern ;
-const assignment = ( array element | place ), ( assign | add assign | subtract assign | xor assign ), expression ;
+const assignment = ( array element | place ), ( assign | add assign | subtract assign | xor assign | multiply assign | divide assign | remainder assign | and assign | or assign | shift left assign | shift right assign | rotate left assign | rotate right assign ), expression ;
+multiply assign = "*=" ;
+divide assign = "/=" ;
+remainder assign = "%=" ;
+and assign = "&=" ;
+or assign = "|=" ;
+shift left assign = "<<=" ;
+shift right assign = ">>=" ;
 const if = "if", expression, const block, [ "else", ( const if | const block ) ] ;
 const for = "for", identifier, "in", modern for range, const block ;
 const while = "while", expression, const block ;

@@ -164,17 +164,9 @@ impl Evaluator<'_> {
             }
         }
         let value = self.expr(expr)?;
-        let value = match op {
-            Rule::AddAssign => {
-                crate::const_fn_scalar::binary(Rule::Plus, old.clone(), value, name.span)?
-            }
-            Rule::SubtractAssign => {
-                crate::const_fn_scalar::binary(Rule::Minus, old.clone(), value, name.span)?
-            }
-            Rule::XorAssign => {
-                crate::const_fn_scalar::binary(Rule::Xor, old.clone(), value, name.span)?
-            }
-            _ => value,
+        let value = match crate::const_assignment_ops::binary(op) {
+            Some(op) => crate::const_fn_scalar::binary(op, old.clone(), value, name.span)?,
+            None => value,
         };
         let value = crate::const_fn_records::assign_value(&old, value, name.span)?;
         replace(&mut root, &resolved, value, name.span)?;

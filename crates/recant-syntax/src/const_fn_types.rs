@@ -130,11 +130,21 @@ pub(crate) fn check_binary(
         ExprType::Scalar(t) => Some(*t),
         _ => None,
     };
-    let shift = matches!(op, ShiftLeft | ShiftRight | ArithmeticShiftRight);
+    let rotate = matches!(op, RotateLeftAssign | RotateRightAssign);
+    let shift = rotate || matches!(op, ShiftLeft | ShiftRight | ArithmeticShiftRight);
     if shift && tb == Some(ScalarType::Bool) {
         return Err(invalid(span, "shift count must be an integer"));
     }
     let ty = if shift { ta } else { ta.or(tb) };
+    if rotate
+        && (ta.is_some_and(|t| !t.allows_rotate() && !t.is_wide())
+            || tb.is_some_and(|t| t.is_signed() || t == ScalarType::Bool))
+    {
+        return Err(invalid(
+            span,
+            "rotation requires a word-sized scalar and an unsigned count",
+        ));
+    }
     if let (Some(a), Some(b)) = (ta, tb)
         && a != b
         && a != ScalarType::Word

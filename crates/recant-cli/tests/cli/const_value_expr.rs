@@ -101,7 +101,7 @@ fn native_binding(lang: &str, bindings: &str, expected: u32) {
                 Command::new("go")
                     .args(["test", "./..."])
                     .current_dir(root.path())
-                    .env("GOCACHE", root.path().join("cache"))
+                    .env("GOCACHE", crate::support::go_cache())
                     .env("GOPATH", root.path().join("gopath"))
                     .env("GOTMPDIR", root.path())
                     .env("GOWORK", "off")

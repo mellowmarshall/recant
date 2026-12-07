@@ -1,0 +1,93 @@
+use super::engine::{Execution, Fault, Runner};
+use super::{Args, requires};
+use recant_mir::interp::State;
+
+pub(super) fn replay_command(a: &Args, input: Option<&[u32]>) -> String {
+    let file = format!("'{}'", a.file.replace('\'', "'\"'\"'"));
+    let mut command = format!(
+        "recant fuzz {file} --seed {} --iterations {} --engine {} --max-steps {}{}",
+        a.seed,
+        a.iterations,
+        a.engine.name(),
+        a.max_steps,
+        if a.opt { " --opt" } else { "" }
+    );
+    if let Some(input) = input.filter(|input| !input.is_empty()) {
+        command += &format!(
+            " --replay {}",
+            input
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+    }
+    command
+}
+
+pub(super) fn check(
+    base: &Runner<'_, '_>,
+    optimized: Option<&Runner<'_, '_>>,
+    input: &[u32],
+) -> Option<Fault> {
+    let invalid = if !requires(base.sub, input) {
+        Some(("requires", "replay input violates requires"))
+    } else if base.sub.zero.iter().any(|&i| input[i] != 0) {
+        Some(("entry_zero", "replay input has a nonzero scope slot"))
+    } else {
+        None
+    };
+    if let Some((property, detail)) = invalid {
+        return Some(Fault {
+            property,
+            detail: detail.into(),
+            result: String::new(),
+            horizon: false,
+            replay_only: true,
+        });
+    }
+    let start = State::flat(base.sub.program.vars.len(), input).expect("validated store width");
+    let forward = base.forward(&start);
+    let backward = base.backwards(&forward);
+    let original = base.check(input, &forward, &backward);
+    let Some(opt) = optimized else {
+        return original;
+    };
+    let optimized = opt.forward(&start);
+    let reversed = opt.backwards(&optimized);
+    let parity = compare(base, &forward, &optimized, "forward", true).or_else(|| {
+        (forward.iter().chain(&optimized).all(|r| r.outcome.is_ok()))
+            .then(|| compare(base, &backward, &reversed, "backward", false))
+            .flatten()
+    });
+    let optimized = opt.check(input, &optimized, &reversed);
+    parity.or(original).or(optimized)
+}
+
+fn compare(
+    base: &Runner<'_, '_>,
+    original: &[Execution],
+    optimized: &[Execution],
+    direction: &str,
+    outputs: bool,
+) -> Option<Fault> {
+    let n = base.sub.program.vars.len();
+    for (a, b) in original.iter().zip(optimized) {
+        if a.outcome != b.outcome || (outputs && (a.output != b.output || a.horizon != b.horizon)) {
+            return Some(Fault {
+                property: "opt_parity",
+                detail: format!(
+                    "{direction}: unoptimized {} out {:?}; optimized {} out {:?}",
+                    a.detail(n),
+                    a.output,
+                    b.detail(n),
+                    b.output
+                ),
+                result: a.result(n, base.uses_memory),
+                horizon: a.horizon,
+                replay_only: true,
+            });
+        }
+    }
+    None
+}

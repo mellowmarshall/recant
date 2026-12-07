@@ -36,6 +36,20 @@ The store is `x`, `y`, `out.sum`, `out.diff`, then the scratch slot `t`. Arithme
 
 ## Toolchain workflow
 
+Use `recant fuzz kernel.rc --opt --engine both --json` to check the optimizer
+against unoptimized execution on R-MIR and PISA-T. The command also checks
+contracts and reversal. Use the reported `--replay W,W,...` command to check a
+counterexample again. Replay uses the exact store, including scope slots and
+memory, and does not shrink it. Invalid preconditions fail; malformed words or
+wrong store widths are usage errors. JSON includes `opt` and `replay`.
+
+Use `recant mir kernel.rc --dot` for a Graphviz CFG with procedure clusters and
+dashed call/uncall edges. Use `--json` for variable names, memory size, summary
+counts and procedure blocks. Add `--opt` to inspect the optimized program.
+Choose one export format; without either flag, the original text format stays
+unchanged. Block heads, instructions and tails use canonical R-MIR text in the
+JSON export. Memory size is in words, or null for raw memory with no run vector.
+
 Save the kernel as `kernel.rc`, then use:
 
 ```sh

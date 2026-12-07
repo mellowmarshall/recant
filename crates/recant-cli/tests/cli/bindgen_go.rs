@@ -57,7 +57,7 @@ impl Suite {
                 Command::new(go)
                     .args(args)
                     .current_dir(self.root.path())
-                    .env("GOCACHE", self.root.path().join("cache"))
+                    .env("GOCACHE", crate::support::go_cache())
                     .env("GOPATH", self.root.path().join("gopath"))
                     .env("GOTMPDIR", self.root.path())
                     .env("GOFLAGS", "")

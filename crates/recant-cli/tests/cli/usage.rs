@@ -55,7 +55,7 @@ fn tier2_usage_errors_say_one_line() {
         &["check", f, "--nope"],
         &["check", f, "--json", "--json"],
         &["check", f, "-o", "x.s"],
-        &["mir", f, "--json"],
+        &["mir", f, "--dot", "--json"],
         &["build", f, "-o"],
         &["run", f, "--engine", "jit"],
         &["run", f, "--engine", "emu", "--fuel", "3"],

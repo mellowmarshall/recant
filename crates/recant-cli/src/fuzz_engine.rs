@@ -84,12 +84,12 @@ impl<'a, 'm> Runner<'a, 'm> {
     }
 }
 
-struct Execution {
-    outcome: Result<State, String>,
-    output: Vec<u32>,
+pub(super) struct Execution {
+    pub outcome: Result<State, String>,
+    pub output: Vec<u32>,
     detail: String,
     success: Option<(&'static str, Dir)>,
-    horizon: bool,
+    pub horizon: bool,
 }
 
 fn is_core_stop(stop: &str) -> bool {
@@ -111,7 +111,7 @@ fn is_run_line_outcome(outcome: &Result<State, String>) -> bool {
 }
 
 impl Execution {
-    fn detail(&self, n: usize) -> String {
+    pub(super) fn detail(&self, n: usize) -> String {
         if let Some((engine, dir)) = self.success {
             format!(
                 "{engine} {dir:?}: {}",
@@ -122,7 +122,7 @@ impl Execution {
         }
     }
 
-    fn result(&self, n: usize, uses_memory: bool) -> String {
+    pub(super) fn result(&self, n: usize, uses_memory: bool) -> String {
         match &self.outcome {
             Ok(state) => {
                 let ws = state.words();
@@ -286,7 +286,7 @@ impl Runner<'_, '_> {
         }
     }
 
-    fn forward(&self, start: &State) -> Vec<Execution> {
+    pub(super) fn forward(&self, start: &State) -> Vec<Execution> {
         let mut runs = Vec::new();
         if self.args.engine != Engines::Emu {
             runs.push(self.mir(start.clone(), Dir::Forward));
@@ -297,10 +297,29 @@ impl Runner<'_, '_> {
         runs
     }
 
-    pub fn check(&self, input: &[u32]) -> Option<Fault> {
+    pub(super) fn backward(&self, end: &State, index: usize) -> Execution {
+        if self.args.engine == Engines::Emu || index == 1 {
+            self.emu(end, Dir::Backward)
+        } else {
+            self.mir(end.clone(), Dir::Backward)
+        }
+    }
+
+    pub(super) fn backwards(&self, runs: &[Execution]) -> Vec<Execution> {
+        runs.iter()
+            .enumerate()
+            .filter_map(|(i, run)| run.outcome.as_ref().ok().map(|end| self.backward(end, i)))
+            .collect()
+    }
+
+    pub fn check(
+        &self,
+        input: &[u32],
+        runs: &[Execution],
+        backwards: &[Execution],
+    ) -> Option<Fault> {
         let n = self.sub.program.vars.len();
         let start = State::flat(n, input).expect("generated store width");
-        let runs = self.forward(&start);
         let horizon = runs.iter().any(|r| r.horizon);
         let fault = |property, detail, replay_only| {
             Some(Fault {
@@ -345,7 +364,7 @@ impl Runner<'_, '_> {
         }
         if self.has_ensures {
             let entry = words(self.sub, input);
-            for run in &runs {
+            for run in runs {
                 let end = run.outcome.as_ref().expect("forward completed").words();
                 let exit = words(self.sub, &end);
                 for clause in self.sub.clauses.iter().filter(|c| c.side == Side::Ensures) {
@@ -358,16 +377,6 @@ impl Runner<'_, '_> {
                     }
                 }
             }
-        }
-        let mut backwards = Vec::new();
-        for (i, forward) in runs.iter().enumerate() {
-            let end = forward.outcome.as_ref().expect("forward completed");
-            let backward = if self.args.engine == Engines::Emu || i == 1 {
-                self.emu(end, Dir::Backward)
-            } else {
-                self.mir(end.clone(), Dir::Backward)
-            };
-            backwards.push(backward);
         }
         if backwards.iter().any(|r| is_resource_stop(&r.outcome)) {
             return fault(
@@ -397,7 +406,7 @@ impl Runner<'_, '_> {
             );
         }
         if !horizon {
-            for backward in &backwards {
+            for backward in backwards {
                 if backward.outcome.as_ref() != Ok(&start) {
                     return fault(
                         "backward_identity",
@@ -413,7 +422,7 @@ impl Runner<'_, '_> {
             }
         } else {
             let want = Stop::Horizon.to_string();
-            for backward in &backwards {
+            for backward in backwards {
                 if backward.outcome.as_ref().err().map(String::as_str) != Some(want.as_str()) {
                     return fault(
                         "horizon_backward",

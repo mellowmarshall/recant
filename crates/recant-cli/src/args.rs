@@ -90,6 +90,10 @@ pub enum Cmd {
         file: String,
         /// Rewrite the linear regions first.
         opt: bool,
+        #[doc = "Emit Graphviz control flow."]
+        dot: bool,
+        #[doc = "Emit structured R-MIR."]
+        json: bool,
     },
     /// `build FILE [-o OUT] [--opt] [--msize N]`.
     Build {
@@ -323,9 +327,14 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             budgets: val("--budgets").map(String::from),
             params: val("--params").map(String::from),
         }),
+        "mir" if get("--dot").is_some() && get("--json").is_some() => {
+            return Err("--dot and --json cannot be combined".into());
+        }
         "mir" => Cmd::Mir {
             file,
             opt: get("--opt").is_some(),
+            dot: get("--dot").is_some(),
+            json: get("--json").is_some(),
         },
         "build" => Cmd::Build {
             file,

@@ -11,6 +11,39 @@ This is the reference for the shipped Recant language, including edition 2027 an
 
 The recognizer is `crates/recant-syntax` (see [Recognizer](#recognizer)).
 
+## Fuzzing and R-MIR inspection
+
+`recant fuzz FILE.rc --opt --engine mir|emu|both` compares the original and
+optimized program for each generated store. It checks forward outcomes, stores,
+output words and horizons, then backward outcomes and stores, as well as the
+usual contracts, reversibility and MIR/emulator parity. An optimizer difference
+is reported as `opt_parity` and is shrunk deterministically. The optimizer uses
+the same certification policy as `recant mir --opt`.
+
+`recant fuzz FILE.rc --replay W,W,...` checks one exact store, with variables
+first and memory words last. Words can be decimal or hexadecimal. The command
+rejects empty values, malformed words and wrong widths with usage exit 2.
+Replay does not generate or shrink inputs. A failed precondition or nonzero
+scope slot is a failed property. `--opt` also enables optimizer comparisons on
+replay. Success exits 0; a property failure exits 1 and includes a counterexample
+and replay command. JSON adds `opt` (boolean) and `replay` (word array or null);
+replay reports one iteration. The existing `failure.shrunk_input` field contains
+the exact supplied store for replay failures.
+
+`recant mir FILE.rc [--opt] [--dot | --json]` retains the plain R-MIR text by
+default. DOT output starts with `digraph recant_mir`, puts each procedure in a
+cluster, labels CFG edges with branch conditions or jump labels, and uses dashed
+edges for calls and uncalls. Uncalls target the callee's exit block.
+JSON contains `vars`, `memory`, `summary`, `main`, and `procs`. Each procedure has
+`name` and `blocks`; each block has a local numeric `id`, canonical text `head`,
+an `instrs` array of instruction strings, and canonical text `tail`.
+`memory` is the declared array size or the largest raw-memory run-vector size,
+in words; it is null when raw-memory size is unknown. Summary counts include
+main in `procs`, count both call directions in `calls`, both burn directions in
+`burns`, and park/wake operations in `parks`. I/O instructions contribute to
+`instructions` but not to those operation categories. Combining `--dot` and
+`--json` is a usage error.
+
 ## Edition 2027
 
 Put `edition "2027"` before imports and declarations. Omit the header, or write `edition "2026"`, for legacy syntax. Each imported file selects its own edition. `recant editions --json` lists supported editions and the default.

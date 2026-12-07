@@ -53,6 +53,7 @@ mod doc_html;
 mod doc_json;
 mod doc_param;
 mod doc_render;
+mod doc_search;
 pub mod energy_budget;
 pub mod energy_lock;
 pub mod energy_notes;
@@ -262,4 +263,6 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
     }
 }
 
+mod doc_const_fn;
+mod doc_const_render;
 mod doc_constants;

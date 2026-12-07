@@ -90,7 +90,23 @@ pub(crate) struct ModuleDoc {
     pub(crate) enums: Vec<EnumDoc>,
     pub(crate) arrays: Vec<ArrayDoc>,
     pub(crate) globals: Vec<GlobalDoc>,
+    pub(crate) const_fns: Vec<ConstFnDoc>,
+    pub(crate) const_asserts: Vec<ConstAssertDoc>,
     pub(crate) procs: Vec<ProcDoc>,
+}
+
+pub(crate) struct ConstFnDoc {
+    pub(crate) name: String,
+    pub(crate) signature: String,
+    pub(crate) doc: Option<String>,
+    pub(crate) line: u32,
+}
+
+pub(crate) struct ConstAssertDoc {
+    pub(crate) expr: String,
+    pub(crate) message: Option<String>,
+    pub(crate) doc: Option<String>,
+    pub(crate) line: u32,
 }
 
 pub(crate) struct ImportDoc {
@@ -102,6 +118,7 @@ pub(crate) struct ImportDoc {
 pub(crate) struct ConstDoc {
     pub(crate) name: String,
     pub(crate) expr: String,
+    pub(crate) value: Option<String>,
     pub(crate) doc: Option<String>,
     pub(crate) line: u32,
 }

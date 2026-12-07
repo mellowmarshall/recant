@@ -43,6 +43,7 @@ mod diagnostics;
 mod diff;
 mod diff_eta;
 mod doc;
+mod doc_v2;
 #[cfg(unix)]
 mod doctor;
 mod ed2027;

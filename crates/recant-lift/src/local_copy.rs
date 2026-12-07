@@ -99,6 +99,12 @@ impl Pass {
         {
             return Err((Some(a.0), "a copy within it".into()));
         }
+        if d == s && len > 0 {
+            self.why
+                .insert(n, "a copy between identical pointers".into());
+            self.out.push((n, raw.to_string()));
+            return Ok(());
+        }
         if !len.is_multiple_of(4) {
             if let Some((l, _)) = dl.or(sl) {
                 return Err((

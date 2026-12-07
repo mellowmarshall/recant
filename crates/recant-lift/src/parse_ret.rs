@@ -213,7 +213,10 @@ impl Reader {
             let k = after(k, self.target.index())
                 .and_then(|k| k.parse::<u32>().ok())
                 .ok_or_else(|| self.unsupported(line, format!("offset `{k}`")))?;
-            b.writes.geps.insert(name, at + k);
+            let sum = at
+                .checked_add(k)
+                .ok_or_else(|| self.unsupported(line, format!("offset `{k}`")))?;
+            b.writes.geps.insert(name, sum);
             return Ok(true);
         }
         if let Some(rest) = after(rhs, "store") {

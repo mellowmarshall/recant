@@ -119,6 +119,7 @@ mod optimized;
 mod pebble;
 mod pebble_calibrated;
 mod pid_fft;
+mod pid_new;
 mod pid_step;
 mod pisa;
 mod proofs;

@@ -178,10 +178,8 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
         why: HashMap::new(),
         refused: None,
     };
-    if !body
-        .iter()
-        .any(|(_, l)| l.contains(" alloca ") || l.contains("@llvm.memcpy."))
-    {
+    let has_alloca = body.iter().any(|(_, l)| l.contains(" alloca "));
+    if !has_alloca && !body.iter().any(|(_, l)| l.contains("@llvm.memcpy.")) {
         return same();
     }
     // every name of the function, read by LLVM's rule (or the reason not):
@@ -192,7 +190,7 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
         Err(why) => {
             let mut r = same();
             // no word was touched: the narrower shapes' refusal first
-            if let Some(refused) = narrow(def, body, target) {
+            if has_alloca && let Some(refused) = narrow(def, body, target) {
                 r.refused = Some(refused);
                 return r;
             }
@@ -249,7 +247,8 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
     // every line of the function, after the comment cut and the tail
     // parser, is one of them to its end; else the reader refuses the
     // function at that line
-    if !p.touched_word
+    if has_alloca
+        && !p.touched_word
         && let Some(refused) = narrow(def, body, target)
     {
         let mut r = same();

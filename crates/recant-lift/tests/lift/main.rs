@@ -81,6 +81,8 @@ mod q16_div_ir;
 mod q16_hypot_ir;
 #[path = "../support/q16_sqrt_ir.rs"]
 mod q16_sqrt_ir;
+#[path = "../support/qmatrix_fit_ir.rs"]
+mod qmatrix_fit_ir;
 #[path = "../support/rules_ir.rs"]
 mod rules_ir;
 #[path = "../support/shift_loop.rs"]
@@ -145,6 +147,7 @@ mod pure_fold_bitwise;
 mod q16_div;
 mod q16_hypot;
 mod q16_sqrt;
+mod qmatrix_fit;
 mod quant;
 #[path = "../support/quant_ir.rs"]
 mod quant_ir;

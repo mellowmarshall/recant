@@ -2,9 +2,11 @@
 //! of `q16::sqrt`, whose `Result<i32, Q16Error>` slot `%_0` is
 //! `writable writeonly sret([8 x i8])` with no `initializes` attribute
 //! (#1224: or with `initializes((0, 1))`, the tag byte, when the join has
-//! three arms or more, `q16::div`'s; the walk, `crate::fixed`, takes such
-//! a slot joined from two arms and refuses a branch that joins at an outer
-//! branch's join, so it leaves these to this pass, [`nested`]),
+//! three arms or more, `q16::div`'s, or two arms with an `i64` payload
+//! store into the slot, `qmatrix::Fmt::fit`'s (#1329); the walk,
+//! `crate::fixed`, takes two-arm narrow slots and refuses a branch that
+//! joins at an outer branch's join or a 64-bit payload at a join, so it
+//! leaves these to this pass, [`nested`]),
 //! each arm writing its payload (`Err(NotPositiveDefinite)` byte 1 = 2,
 //! `Err(Overflow)` byte 1 = 0, `Ok` bytes 4 to 7) and branching to the one
 //! returning block, which stores the arms' tag:
@@ -28,7 +30,8 @@
 //!
 //! **Which functions.** A first parameter `ptr ... writeonly sret([N x
 //! i8]) ... %s` with `1 < N` and no `initializes` (or `initializes((0,
-//! 1))` and a tag phi of three entries or more), one block that returns,
+//! 1))` and a tag phi of three entries or more, or two entries with a
+//! `store i64` into `%s` or a `getelementptr` of `%s`), one block that returns,
 //! that block's first line a `phi i8` whose value its next line stores
 //! into `%s`, and a pointer into `%s` defined in another block. Any other
 //! function is not taken, and the reader's own refusals stand.
@@ -39,7 +42,7 @@
 //! join, at byte 0, or other than one `store` through a `getelementptr`
 //! of a constant `K` in the same arm; a field past the slot ("an access of
 //! B bytes at offset K of `%s`, past its N bytes"), misaligned, or wider
-//! than 32 bits; two fields of one arm that overlap; an arm with no
+//! than 64 bits; two fields of one arm that overlap; an arm with no
 //! payload, arms of one tag with other fields, or arms of two tags whose
 //! fields share a byte ("a tagged return slot arm with no exclusive
 //! payload"); and a name `%tj.*`. recant-smt joins apart
@@ -94,13 +97,52 @@ fn arm_count(t: &str) -> usize {
         .map_or(0, |(_, r)| r.matches('[').count())
 }
 
+/// Whether any non-debug line stores an `i64` through `%s` or a
+/// `getelementptr` of `%s` (#1329: `qmatrix::Fmt::fit`).
+fn has_slot_store64(s: &str, lines: &[(usize, String)]) -> bool {
+    let slot = format!("%{s}");
+    let mut ptrs = vec![slot.clone()];
+    for (_, raw) in lines {
+        let t = crate::line::text(raw).unwrap_or_default();
+        let t = t.trim();
+        if t.is_empty() || t.starts_with("#dbg_") || t == "}" {
+            continue;
+        }
+        if let Some((d, rhs)) = t.split_once(" = ") {
+            let ws = toks(rhs);
+            if ws.first() == Some(&"getelementptr")
+                && ws
+                    .iter()
+                    .position(|w| *w == "ptr")
+                    .and_then(|i| ws.get(i + 1))
+                    == Some(&slot.as_str())
+            {
+                ptrs.push(d.trim().to_string());
+            }
+        }
+    }
+    lines.iter().any(|(_, raw)| {
+        let t = crate::line::text(raw).unwrap_or_default();
+        let t = t.trim();
+        if t.is_empty() || t.starts_with("#dbg_") || t == "}" {
+            return false;
+        }
+        let ws = toks(t);
+        ws.first() == Some(&"store")
+            && ws.get(1) == Some(&"i64")
+            && ws.get(3) == Some(&"ptr")
+            && ws.get(4).is_some_and(|p| ptrs.iter().any(|q| q == p))
+    })
+}
+
 /// Whether this pass, not the walk, joins the function of `head` and
 /// `lines`: its slot is `initializes((0, 1))` and its one returning
-/// block's first line is the tag phi of three entries or more (#1224).
+/// block's first line is the tag phi of three entries or more (#1224), or
+/// two entries with an `i64` store into the slot (#1329).
 pub(crate) fn nested(head: &str, lines: &[(usize, String)]) -> bool {
-    if !slot(head).is_some_and(|s| s.3) {
+    let Some((s, _, _, true)) = slot(head) else {
         return false;
-    }
+    };
     let (mut first, mut joins) = (None, Vec::new());
     for (_, raw) in lines {
         let t = crate::line::text(raw).unwrap_or_default();
@@ -117,7 +159,10 @@ pub(crate) fn nested(head: &str, lines: &[(usize, String)]) -> bool {
             joins.push(first.clone().unwrap_or_default());
         }
     }
-    matches!(&joins[..], [j] if arm_count(j) >= 3)
+    matches!(
+        &joins[..],
+        [j] if arm_count(j) >= 3 || (arm_count(j) >= 2 && has_slot_store64(&s, lines))
+    )
 }
 
 /// The tokens of line text `t`, commas apart.
@@ -180,7 +225,8 @@ pub(crate) fn rewrite(
     else {
         return Ok(None);
     };
-    if init && arm_count(&phi) < 3 {
+    let count = arm_count(&phi);
+    if init && count < 3 && !(count >= 2 && has_slot_store64(&s, lines)) {
         return Ok(None);
     }
     let store = text(&lines[k_store].1);
@@ -276,10 +322,10 @@ pub(crate) fn rewrite(
             let w = st[1]
                 .strip_prefix('i')
                 .and_then(|w| w.parse::<u32>().ok())
-                .filter(|w| [8, 16, 32].contains(w))
+                .filter(|w| [8, 16, 32, 64].contains(w))
                 .ok_or((at(u), format!("a payload of `%{s}` of type `{}`", st[1])))?;
             let size = w / 8;
-            if off + size > bytes {
+            if off.checked_add(size).is_none_or(|end| end > bytes) {
                 let why = format!(
                     "an access of {size} bytes at offset {off} of `%{s}`, past its {bytes} bytes"
                 );

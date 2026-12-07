@@ -2,15 +2,17 @@
 //! checker's reading, written apart from `recant_lift::tag_join`: the form
 //! of `q16::sqrt`, whose `writeonly sret([8 x i8])` slot has no
 //! `initializes` attribute (#1224: or `q16::div`'s `initializes((0, 1))`,
-//! the tag byte, with three arms or more: [`nested`], which the walk,
-//! `crate::llvm_fixed`, leaves to this join) and whose arms each write
+//! the tag byte, with three arms or more, or `qmatrix::Fmt::fit`'s two
+//! arms with a 64-bit payload store into the slot (#1329): [`nested`],
+//! which the walk, `crate::llvm_fixed`, leaves to this join) and whose arms each write
 //! their payload, then
 //! branch to the one returning block `J`: `%t = phi i8 [ T1, %P1 ], ...`,
 //! `store i8 %t, ptr %s`, `ret void`. Trusted code.
 //!
 //! **Taken** when the first parameter is `ptr ... writeonly sret([N x
 //! i8]) ... %s` (`1 < N`, no `initializes`, or `initializes((0, 1))` and
-//! a tag phi of three entries or more), one block returns, its first
+//! a tag phi of three entries or more, or two entries with a `store i64`
+//! into `%s` or a `getelementptr` of `%s`), one block returns, its first
 //! line is a `phi i8` that its second line stores into `%s`, and a block
 //! other than `J` defines a pointer into `%s`. Else the reading's own
 //! refusal of a result written outside the returning block stands.
@@ -19,7 +21,7 @@
 //! is a constant from 0 to 255, two of them distinct; the slot is written
 //! only by arms of `J` (an entry of its tag phi that ends `br label %J`),
 //! each write a `getelementptr inbounds nuw i8, ptr %s, IX K` (`K >= 1`)
-//! read by exactly one `store iW V` of the same arm (W 8, 16 or 32), at
+//! read by exactly one `store iW V` of the same arm (W 8, 16, 32 or 64), at
 //! a multiple of its size, inside the slot; an arm's fields do not
 //! overlap; each arm has one; arms of one tag have the same fields, arms
 //! of two tags no shared byte; no name is `%tj.*`. Then every run stores
@@ -95,7 +97,8 @@ pub(crate) fn rewrite(
     let Some((tag, entries)) = body[kp].1.split_once(" = phi i8 ") else {
         return Ok(None);
     };
-    if init && entries.matches('[').count() < 3 {
+    let count = entries.matches('[').count();
+    if init && count < 3 && !(count >= 2 && slot_store64(&s, lines)) {
         return Ok(None);
     }
     let tag = tag.trim_start_matches('%').to_string();
@@ -201,6 +204,7 @@ pub(crate) fn rewrite(
                 "i8" => 8,
                 "i16" => 16,
                 "i32" => 32,
+                "i64" => 64,
                 t => {
                     return Err(format!(
                         "line {}: a payload of `%{s}` of type `{t}`",
@@ -209,7 +213,7 @@ pub(crate) fn rewrite(
                 }
             };
             let n = w / 8;
-            if off + n > bytes {
+            if off.checked_add(n).is_none_or(|end| end > bytes) {
                 return Err(format!(
                     "line {}: an access of {n} bytes at offset {off} of `%{s}`, past its {bytes} bytes",
                     line(u)
@@ -338,13 +342,51 @@ fn slot(head: &str) -> Option<(String, u32, u32, bool)> {
         .then(|| (name.to_string(), bytes, align, init))
 }
 
-/// Whether the join, not the walk, takes the function of `head` and
-/// `lines` (#1224): an `initializes((0, 1))` slot, and the one block that
-/// returns opens with the tag phi of three entries or more.
-pub(crate) fn nested(head: &str, lines: &[(usize, String)]) -> bool {
-    if !matches!(slot(head), Some((.., true))) {
-        return false;
+/// Whether any code line stores an `i64` through `%s` or a `getelementptr`
+/// of `%s` (#1329: `qmatrix::Fmt::fit`).
+fn slot_store64(s: &str, lines: &[(usize, String)]) -> bool {
+    let slot = format!("%{s}");
+    let mut ptrs = BTreeSet::from([slot.clone()]);
+    let texts: Vec<&str> = lines
+        .iter()
+        .filter_map(|(_, raw)| {
+            let t = crate::llvm_tail::text(raw).ok()?.trim();
+            (!t.is_empty() && !t.starts_with("#dbg_") && t != "}").then_some(t)
+        })
+        .collect();
+    for &t in &texts {
+        if let Some((d, rhs)) = t.split_once(" = ") {
+            let ws: Vec<&str> = rhs
+                .split_whitespace()
+                .map(|w| w.trim_end_matches(','))
+                .collect();
+            if ws.first() == Some(&"getelementptr")
+                && ws.iter().skip_while(|w| **w != "ptr").nth(1) == Some(&slot.as_str())
+            {
+                ptrs.insert(d.trim().to_string());
+            }
+        }
     }
+    texts.iter().any(|&t| {
+        let ws: Vec<&str> = t
+            .split_whitespace()
+            .map(|w| w.trim_end_matches(','))
+            .collect();
+        ws.first() == Some(&"store")
+            && ws.get(1) == Some(&"i64")
+            && ws.get(3) == Some(&"ptr")
+            && ws.get(4).is_some_and(|p| ptrs.contains(*p))
+    })
+}
+
+/// Whether the join, not the walk, takes the function of `head` and
+/// `lines` (#1224, #1329): an `initializes((0, 1))` slot, and the one
+/// block that returns opens with the tag phi of three entries or more, or
+/// two entries with an `i64` store into the slot.
+pub(crate) fn nested(head: &str, lines: &[(usize, String)]) -> bool {
+    let Some((s, _, _, true)) = slot(head) else {
+        return false;
+    };
     let mut blocks: Vec<Vec<String>> = Vec::new();
     for (_, raw) in lines {
         let raw = crate::llvm_tail::text(raw).unwrap_or("");
@@ -367,5 +409,8 @@ pub(crate) fn nested(head: &str, lines: &[(usize, String)]) -> bool {
     };
     b.first()
         .and_then(|l| l.split_once(" = phi i8 "))
-        .is_some_and(|(_, es)| es.matches('[').count() >= 3)
+        .is_some_and(|(_, es)| {
+            let n = es.matches('[').count();
+            n >= 3 || (n >= 2 && slot_store64(&s, lines))
+        })
 }

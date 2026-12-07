@@ -1,4 +1,3 @@
-use crate::const_expr::ConstExpr;
 use crate::const_fn::{Function, Statement, invalid};
 use crate::engine::Cst;
 use crate::grammar::Rule;
@@ -23,12 +22,31 @@ impl Reader<'_> {
 
     pub(crate) fn const_function(&self, node: &Cst) -> Result<Function, Diagnostic> {
         let name = self.name(kids(node, Rule::Identifier)[0])?;
+        let mut receiver = None;
         let params = kids(
             kids(node, Rule::ConstFunctionParameters)[0],
             Rule::ConstFunctionParameter,
         )
         .into_iter()
         .map(|p| {
+            if let Some(r) = kids(p, Rule::ConstReceiverParameter).first() {
+                let ty = type_node(r)
+                    .ok_or_else(|| invalid(self.span(r), "self is only valid in impl const fn"))?;
+                receiver = Some(!kids(r, Rule::MutableQualifier).is_empty());
+                return Ok((
+                    recant_ast::ast::Name {
+                        text: "self".into(),
+                        span: self.span(r),
+                    },
+                    self.const_type(ty)?,
+                ));
+            }
+            if self.name(kids(p, Rule::Identifier)[0])?.text == "self" {
+                return Err(invalid(
+                    self.span(p),
+                    "self is only valid as an impl receiver",
+                ));
+            }
             Ok((
                 self.name(kids(p, Rule::Identifier)[0])?,
                 self.const_type(type_node(p).ok_or_else(|| self.odd(p))?)?,
@@ -42,6 +60,7 @@ impl Reader<'_> {
             const_params: crate::const_generics_check::parameters(node, self.toks)?,
             name,
             params,
+            receiver,
             environment: None,
             result: self.const_type(type_node(node).ok_or_else(|| self.odd(node))?)?,
             body: self.const_block(kids(node, Rule::ConstBlock)[0])?,
@@ -130,46 +149,6 @@ impl Reader<'_> {
             no,
             self.span(node),
         ))
-    }
-
-    pub(crate) fn const_call(&self, node: &Cst) -> Result<ConstExpr, Diagnostic> {
-        let mut value = ConstExpr::Call(
-            self.name(kids(node, Rule::Identifier)[0])?,
-            kids(node, Rule::ConstArguments)
-                .first()
-                .map(|args| {
-                    kids(args, Rule::ConstWord)
-                        .into_iter()
-                        .map(|n| self.const_expr(n))
-                        .collect::<Result<Vec<_>, _>>()
-                })
-                .transpose()?,
-            node.kids
-                .iter()
-                .take_while(|n| n.rule != Rule::RightParenthesis)
-                .filter(|n| n.rule == Rule::Expression)
-                .map(|e| self.const_expr(e))
-                .collect::<Result<_, _>>()?,
-        );
-        let close = node
-            .kids
-            .iter()
-            .position(|n| n.rule == Rule::RightParenthesis)
-            .ok_or_else(|| self.odd(node))?;
-        for child in &node.kids[close + 1..] {
-            match child.rule {
-                Rule::Expression => {
-                    value = ConstExpr::ByteIndex(
-                        Box::new(value),
-                        Box::new(self.const_expr(child)?),
-                        self.span(child),
-                    )
-                }
-                Rule::Identifier => value = ConstExpr::Field(Box::new(value), self.name(child)?),
-                _ => {}
-            }
-        }
-        Ok(value)
     }
 }
 

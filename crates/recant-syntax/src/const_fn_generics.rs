@@ -115,6 +115,18 @@ pub(crate) fn call_type(
     locals: &Locals,
     depth: usize,
 ) -> Result<ExprType, Diagnostic> {
+    let receiver = if name.text.starts_with('.') {
+        args.first()
+            .map(|arg| expr(arg, layout, locals, depth))
+            .transpose()?
+    } else {
+        None
+    };
+    let receiver = match &receiver {
+        Some(ExprType::Aggregate(value)) => Some(value),
+        _ => None,
+    };
+    let name = &crate::const_impl_fns::method_name(name, receiver, layout)?;
     let function = layout
         .const_fns
         .get(&name.text)

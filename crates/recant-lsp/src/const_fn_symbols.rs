@@ -31,7 +31,12 @@ impl Index<'_> {
         crate::const_generics::index(node, self.tokens, scope, &mut self.symbols);
         if let Some(params) = child(node, Rule::ConstFunctionParameters) {
             for param in &params.kids {
-                if param.rule == Rule::ConstFunctionParameter {
+                if param.rule == Rule::ConstFunctionParameter
+                    && !param
+                        .kids
+                        .iter()
+                        .any(|n| n.rule == Rule::ConstReceiverParameter)
+                {
                     self.const_binding(param, scope);
                 }
             }

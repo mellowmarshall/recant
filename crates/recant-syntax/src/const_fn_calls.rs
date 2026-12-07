@@ -18,12 +18,6 @@ impl Evaluator<'_> {
         if self.depth >= MAX_CONST_CALL_DEPTH {
             return Err(invalid(name.span, "MAX_CONST_CALL_DEPTH (64) exceeded"));
         }
-        let function = self.layout.const_fns.get(&name.text).ok_or_else(|| {
-            invalid(
-                name.span,
-                "only const fn calls are allowed in constant expressions",
-            )
-        })?;
         let explicit = const_args
             .map(|args| {
                 args.iter()
@@ -35,6 +29,13 @@ impl Evaluator<'_> {
             .iter()
             .map(|a| self.expr(a))
             .collect::<Result<Vec<_>, _>>()?;
+        let name = &crate::const_impl_fns::method_name(name, values.first(), self.layout)?;
+        let function = self.layout.const_fns.get(&name.text).ok_or_else(|| {
+            invalid(
+                name.span,
+                "only const fn calls are allowed in constant expressions",
+            )
+        })?;
         let types = values.iter().map(value_type).collect::<Vec<_>>();
         let bound = bindings(function, explicit, &types, self.layout, name.span)?;
         let layout = bind(function, self.layout, bound);
@@ -54,7 +55,11 @@ impl Evaluator<'_> {
         for ((param, alias), value) in function.params.iter().zip(values) {
             let shape = crate::const_record_types::shape(&alias.kind, &layout, name.span, 0)?;
             let value = callee.coerce_shape(&shape, value, name.span)?;
-            callee.bind(param, value, false)?;
+            callee.bind(
+                param,
+                value,
+                param.text == "self" && function.receiver == Some(true),
+            )?;
         }
         let result_type =
             crate::const_record_types::shape(&function.result.kind, &layout, name.span, 0)?;

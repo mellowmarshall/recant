@@ -1,6 +1,7 @@
 use crate::const_expr::{ConstExpr, ConstValue};
 use crate::const_fn::{Function, Statement, invalid};
 pub(crate) use crate::const_fn_bindings::Locals;
+use crate::const_fn_bindings::merge_locals;
 use crate::const_fn_records::{expect, signature};
 use crate::const_fn_types::{
     check_binary, check_condition, check_unary, range_type, require_scalar,
@@ -43,7 +44,10 @@ pub(crate) fn function_in(
     }
     for (name, alias) in &function.params {
         let ty = signature(alias, layout, name.span)?;
-        locals.insert(name.text.clone(), (ty, false));
+        locals.insert(
+            name.text.clone(),
+            (ty, name.text == "self" && function.receiver == Some(true)),
+        );
     }
     let result = signature(&function.result, layout, function.name.span)?;
     let returns = block(&function.body, &result, layout, &mut locals, false)?;
@@ -249,35 +253,6 @@ pub(crate) fn block(
     Ok(returns)
 }
 
-fn merge_locals(outer: &mut Locals, branch: &Locals, span: Span) -> Result<(), Diagnostic> {
-    outer.forget_mutable();
-    for (name, (outer_ty, mutable)) in outer.iter_mut() {
-        if !*mutable {
-            continue;
-        }
-        let Some((branch_ty, _)) = branch.get(name) else {
-            continue;
-        };
-        match (&*outer_ty, branch_ty) {
-            (ExprType::UntypedInt, ExprType::Scalar(ty)) => {
-                *outer_ty = ExprType::Scalar(*ty);
-            }
-            (ExprType::Scalar(a), ExprType::Scalar(b))
-                if a != b && *a != ScalarType::Word && *b != ScalarType::Word =>
-            {
-                return Err(invalid(span, "const fn scalar type mismatch"));
-            }
-            (ExprType::Aggregate(_), ExprType::Aggregate(_)) => {
-                expect(outer_ty, branch_ty, span)?;
-                *outer_ty =
-                    crate::const_fn_records::refine(outer_ty.clone(), branch_ty.clone(), span)?;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn expr(
     value: &ConstExpr,
     layout: &StructLayout,
@@ -333,6 +308,17 @@ pub(crate) fn expr(
             } else {
                 Ok(ExprType::Scalar(ScalarType::Bool))
             }
+        }
+        ConstExpr::Name(name)
+            if !layout.generic_records.is_empty()
+                && layout.const_exprs.contains_key(&name.text) =>
+        {
+            expr(
+                &layout.const_exprs[&name.text],
+                layout,
+                &Locals::new(),
+                next,
+            )
         }
         ConstExpr::Name(name) => resolve_name(name, layout, locals),
         ConstExpr::Call(name, const_args, args) => crate::const_fn_generics::call_type(
@@ -442,6 +428,10 @@ pub(crate) fn expr(
             let key = format!("{}::{}", ty.text.trim_start_matches("enum "), variant.text);
             if let Some(value) = layout.consts.get(&key) {
                 Ok(value_type(value))
+            } else if !layout.generic_records.is_empty()
+                && let Some(value) = layout.const_exprs.get(&key)
+            {
+                expr(value, layout, &Locals::new(), next)
             } else if crate::enums::tag(layout, ty, variant).is_some() {
                 Ok(ExprType::UntypedInt)
             } else {
@@ -480,6 +470,9 @@ fn resolve_name(
     }
     if let Some(value) = layout.consts.get(&name.text) {
         return Ok(value_type(value));
+    }
+    if layout.generic_consts.contains_key(&name.text) {
+        return Ok(ExprType::Scalar(ScalarType::U32));
     }
     if layout.bad_consts.contains(&name.text) {
         return Ok(ExprType::Unknown);

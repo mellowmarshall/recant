@@ -79,7 +79,7 @@ module.exports = {
   ),
   modern_variant_field: $ => seq(field('name', $.identifier), ':', optional($.secret_qualifier), field('type', $.modern_scalar_type)),
 
-  impl_block: $ => seq('impl', optional($.const_parameters), field('type', $._qualified_identifier), optional($.type_const_arguments), '{', repeat(choice(alias($.modern_const_declaration, $.const_declaration), $.modern_procedure)), '}'),
+  impl_block: $ => seq('impl', optional($.const_parameters), field('type', $._qualified_identifier), optional($.type_const_arguments), '{', repeat(choice(alias($.modern_const_declaration, $.const_declaration), $.const_function, $.modern_procedure)), '}'),
   receiver_parameter: $ => seq(optional($.secret_qualifier), optional($.borrow_qualifier), optional($.secret_qualifier), 'self'),
 
   modern_procedure: $ => seq(

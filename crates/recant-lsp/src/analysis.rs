@@ -297,7 +297,7 @@ impl Analysis {
                 .filter(move |symbol| {
                     matches!(
                         symbol.class,
-                        Class::Variant | Class::Procedure | Class::Const
+                        Class::Variant | Class::Procedure | Class::ConstFunction | Class::Const
                     ) && symbol.owner.as_deref() == Some(&owner.name)
                 })
                 .map(move |symbol| Resolved {

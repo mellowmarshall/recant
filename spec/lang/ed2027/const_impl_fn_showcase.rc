@@ -1,0 +1,47 @@
+edition "2027"
+
+struct Point { x: u32, y: u32 }
+const P: Point = Point::new(3, 4)
+const O: Point = Point::origin()
+const T: [Point; 3] = P.repeat::<3>()
+const N: u32 = Point::new(3, 4).shifted(1).norm2()
+const X: u32 = Point::new(3, 4).shifted(1).x
+const assert N == 32
+const assert Point::norm2(P) == 25
+const assert P.x == 3
+const assert T[0].norm2() == 25
+const assert P.add(O).offset().total() == 8
+x: u32
+impl Point {
+  const OFFSET: u32 = 1
+  const fn origin() -> Self {
+    Self { x: 0, y: 0 }
+  }
+  const fn new(x: u32, y: u32) -> Self {
+    Self { x: x, y: y }
+  }
+  const fn norm2(self) -> u32 {
+    self.x * self.x + self.y * self.y
+  }
+  const fn add(self, other: Self) -> Self {
+    Self::new(self.x + other.x, self.y + other.y)
+  }
+  const fn shifted(mut self, dx: u32) -> Self {
+    self.x += dx
+    self
+  }
+  const fn repeat<const K: u32>(self) -> [Self; K] {
+    [self; K]
+  }
+  const fn offset(self) -> Self {
+    self.shifted(Self::OFFSET)
+  }
+  const fn total(self) -> u32 {
+    let Self { x, y } = self;
+    x + y
+  }
+}
+fn main() {
+  x += N + X
+}
+// run: [0] -> [36]

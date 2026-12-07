@@ -98,7 +98,7 @@ impl Expansion {
                 for proc in node
                     .kids
                     .iter()
-                    .filter(|n| matches!(n.rule, Procedure | ConstDeclaration))
+                    .filter(|n| matches!(n.rule, Procedure | ConstDeclaration | ConstFunction))
                 {
                     let method = self.name(unit, kids(proc, Identifier)[0])?;
                     if let Some(ty) = self.types.get(&name)
@@ -157,7 +157,8 @@ impl Expansion {
                 }
             }
         }
-        crate::assoc_const_check::templates(self)
+        crate::assoc_const_check::templates(self)?;
+        crate::const_impl_templates::check(self)
     }
 
     pub fn instantiate_impls(
@@ -220,14 +221,14 @@ impl Expansion {
                 .map_err(|d| (unit, d))?;
             for declaration in header_kids(&tree, Declaration) {
                 let d = &declaration.kids[0];
-                if d.rule == ConstDeclaration
+                if matches!(d.rule, ConstDeclaration | ConstFunction)
                     && self
                         .name(unit, kids(d, Identifier)[0])?
                         .starts_with(&format!("{concrete}::"))
                     && !header_kids(&self.units[unit].tree, Declaration)
                         .iter()
                         .any(|old| {
-                            old.kids[0].rule == ConstDeclaration
+                            old.kids[0].rule == d.rule
                                 && self.name(unit, kids(&old.kids[0], Identifier)[0]).ok()
                                     == self.name(unit, kids(d, Identifier)[0]).ok()
                         })

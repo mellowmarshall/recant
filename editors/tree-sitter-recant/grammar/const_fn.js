@@ -2,7 +2,8 @@
 
 module.exports = {
   const_function: $ => seq('const', 'fn', field('name', $.identifier), optional($.const_parameters), '(', optional(seq($.const_function_parameter, repeat(seq(',', $.const_function_parameter)), optional(','))), ')', '->', field('type', $.modern_type), $.const_block),
-  const_function_parameter: $ => seq(field('name', $.identifier), ':', field('type', $.modern_type)),
+  const_function_parameter: $ => choice(seq(field('name', $.identifier), ':', field('type', $.modern_type)), $.const_receiver_parameter),
+  const_receiver_parameter: $ => seq(optional('mut'), 'self'),
   const_block: $ => seq('{', optional(seq($._const_statement, repeat(seq(repeat1($._const_boundary), $._const_statement)), repeat($._const_boundary))), '}'),
   _const_boundary: _ => choice(';', /\r?\n/),
   _const_statement: $ => choice($.const_assert_statement, $.const_let, $.const_assignment, $.const_if, $.const_for, $.const_while, $.const_break, $.const_continue, $.const_match, $.const_return, $._expression),
@@ -24,6 +25,7 @@ module.exports = {
   const_continue: _ => 'continue',
   const_assert_statement: $ => seq('assert', field('condition', $._expression), optional(seq(',', field('message', $.string_literal)))),
   const_return: $ => seq('return', $._expression),
-  const_call: $ => seq(field('callee', $._qualified_identifier), optional($.const_arguments), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')', repeat(choice(seq('[', $._expression, ']'), seq('.', choice($.identifier, $.tuple_index))))),
+  const_call: $ => seq(field('callee', choice($.method_target, $.associated_target, $._qualified_identifier)), optional($.const_arguments), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')', repeat(choice($.const_method_suffix, seq('[', $._expression, ']'), seq('.', choice($.identifier, $.tuple_index))))),
+  const_method_suffix: $ => seq('.', $.identifier, optional($.const_arguments), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')'),
   const_comprehension: $ => seq($._const_value, 'for', field('variable', $.identifier), 'in', $._range),
 };

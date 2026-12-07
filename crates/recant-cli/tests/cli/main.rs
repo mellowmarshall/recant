@@ -133,6 +133,7 @@ mod const_fn_destructure;
 mod const_fn_generics;
 mod const_fn_records;
 mod const_fn_while_control;
+mod const_impl_fn;
 mod const_records;
 mod const_value_expr;
 

@@ -1,7 +1,12 @@
 use crate::const_expr::{ConstExpr, ConstValue};
+use crate::const_fn::invalid;
 use crate::const_fn_check::ExprType;
 use crate::const_fn_eval::Evaluator;
+use crate::const_fn_records::expect;
 use crate::structs::StructLayout;
+use crate::types::ScalarType;
+use recant_ast::diag::Diagnostic;
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 
@@ -131,4 +136,37 @@ impl Locals {
         self.known
             .retain(|n, _| self.types.get(n).is_some_and(|(_, mutable)| !mutable));
     }
+}
+
+pub(crate) fn merge_locals(
+    outer: &mut Locals,
+    branch: &Locals,
+    span: Span,
+) -> Result<(), Diagnostic> {
+    outer.forget_mutable();
+    for (name, (outer_ty, mutable)) in outer.iter_mut() {
+        if !*mutable {
+            continue;
+        }
+        let Some((branch_ty, _)) = branch.get(name) else {
+            continue;
+        };
+        match (&*outer_ty, branch_ty) {
+            (ExprType::UntypedInt, ExprType::Scalar(ty)) => {
+                *outer_ty = ExprType::Scalar(*ty);
+            }
+            (ExprType::Scalar(a), ExprType::Scalar(b))
+                if a != b && *a != ScalarType::Word && *b != ScalarType::Word =>
+            {
+                return Err(invalid(span, "const fn scalar type mismatch"));
+            }
+            (ExprType::Aggregate(_), ExprType::Aggregate(_)) => {
+                expect(outer_ty, branch_ty, span)?;
+                *outer_ty =
+                    crate::const_fn_records::refine(outer_ty.clone(), branch_ty.clone(), span)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }

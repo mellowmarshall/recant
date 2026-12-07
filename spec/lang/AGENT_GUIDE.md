@@ -604,3 +604,15 @@ Emulator reports use null source locations and an empty backtrace. With
 `--opt`, source locations are unavailable and appear as null in JSON or `?:?`
 in text. `--trace` requires the MIR engine; `--trace-limit` requires `--trace`.
 Without `--trace` or `--json`, the run output is unchanged.
+
+Associated `const fn` functions belong to a struct defined in the same module.
+Use `const fn new(x: u32) -> Self { Self { x: x } }` inside its `impl`.
+Use first parameter `self` for a value receiver or `mut self` for a mutable
+local copy. The caller's value stays unchanged. Do not use reference receivers
+or `self` in free constant functions. A function without `self` must use
+`Type::function(...)`, not dot syntax. Receiver methods also accept
+`Type::method(value, ...)`. Const parameters, generic owner types, imports,
+`Self` literals and destructuring, and chained calls follow the normal constant
+type checks. Keep module declarations before `impl` blocks and runtime functions.
+Use `const assert` to check results. The formatter and LSP retain these functions
+as source items; MIR and all host bindings erase them.

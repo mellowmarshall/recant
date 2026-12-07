@@ -50,6 +50,18 @@ pub(crate) fn named(
     if depth > 32 {
         return Err(invalid(span, "constant type nesting exceeds 32"));
     }
+    if let Some(fields) = layout.generic_records.get(name) {
+        let fields = fields
+            .iter()
+            .map(|(name, alias)| {
+                if alias.secret {
+                    return Err(invalid(span, "secret constant fields are unsupported"));
+                }
+                Ok((name.clone(), shape(&alias.kind, layout, span, depth + 1)?))
+            })
+            .collect::<Result<Vec<_>, Diagnostic>>()?;
+        return Ok(Shape::Record(name.to_owned(), fields));
+    }
     if let Some(alias) = layout.aliases.get(name) {
         if alias.secret {
             return Err(invalid(span, "secret constant types are unsupported"));

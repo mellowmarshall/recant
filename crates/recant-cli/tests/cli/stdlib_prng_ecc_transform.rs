@@ -397,29 +397,39 @@ fn stdlib_prng_ecc_transform_check_fmt_doc_and_both_engines_with_opt() {
             "{name} missing from docs"
         );
     }
-    let harnesses: Vec<_> = [prng_harnesses(), ecc_harnesses(), transform_harnesses()]
-        .into_iter()
-        .flatten()
-        .collect();
-    std::thread::scope(|scope| {
-        for h in &harnesses {
-            scope.spawn(move || {
-                let path = h.file.path().to_str().unwrap();
-                let result = recant(&["check", path]);
-                assert_eq!(result.code, Exit::Ok, "{result:?}");
-                let result = recant(&["test", "--opt", "--engine", "both", path]);
-                assert_eq!(result.code, Exit::Ok, "{result:?}");
-                let n = h.vectors;
-                assert!(n > 0);
-                assert!(
-                    result
-                        .out
-                        .contains(&format!("{n}/{n} vectors passed (0 failed)")),
-                    "{result:?}"
-                );
-            });
-        }
-    });
+}
+
+fn run_harnesses(harnesses: Vec<Harness>) {
+    for h in &harnesses {
+        let path = h.file.path().to_str().unwrap();
+        let result = recant(&["check", path]);
+        assert_eq!(result.code, Exit::Ok, "{result:?}");
+        let result = recant(&["test", "--opt", "--engine", "both", path]);
+        assert_eq!(result.code, Exit::Ok, "{result:?}");
+        let n = h.vectors;
+        assert!(n > 0);
+        assert!(
+            result
+                .out
+                .contains(&format!("{n}/{n} vectors passed (0 failed)")),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn stdlib_prng_harnesses_match_reference() {
+    run_harnesses(prng_harnesses());
+}
+
+#[test]
+fn stdlib_ecc_harnesses_match_reference() {
+    run_harnesses(ecc_harnesses());
+}
+
+#[test]
+fn stdlib_transform_harnesses_match_reference() {
+    run_harnesses(transform_harnesses());
 }
 
 #[path = "stdlib_prng_ecc_transform_bindings.rs"]

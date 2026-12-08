@@ -15,6 +15,9 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
     if let Some(action) = crate::organize_imports::action(doc, params) {
         actions.push(action);
     }
+    if let Some(action) = crate::extract_proc::action(doc, params, range) {
+        actions.push(action);
+    }
     let allowed = params
         .get("context")
         .and_then(|c| c.get("only"))
@@ -68,6 +71,16 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
         }
     });
     crate::cleanup_v2::edits(&source.text, &source.tokens, &tree, &mut edits);
+    crate::invert_refactor::edits(
+        &crate::statement_selection::Surface {
+            text: &source.text,
+            tokens: &source.tokens,
+        },
+        &tree,
+        start,
+        end,
+        &mut edits,
+    );
     edits.sort_by_key(|e| (e.span, e.title));
     edits.dedup_by(|a, b| a.span == b.span && a.title == b.title);
     for edit in edits {
@@ -228,6 +241,12 @@ fn casts(doc: &Analysis, source: &Surface<'_>, node: &Cst, edits: &mut Vec<Edit>
 }
 
 pub(crate) fn valid(doc: &Analysis, edit: &Edit) -> bool {
+    let mut text = doc.graph.files[0].text.clone();
+    text.replace_range(edit.span.start..edit.span.end, &edit.replacement);
+    valid_text(doc, text)
+}
+
+pub(crate) fn valid_text(doc: &Analysis, text: String) -> bool {
     let source = &doc.graph.files[0];
     let mut buffers: Buffers = doc
         .graph
@@ -243,10 +262,6 @@ pub(crate) fn valid(doc: &Analysis, edit: &Edit) -> bool {
             )
         })
         .collect();
-    buffers
-        .get_mut(&source.uri)
-        .unwrap()
-        .text
-        .replace_range(edit.span.start..edit.span.end, &edit.replacement);
+    buffers.insert(source.uri.clone(), Buffer { text, version: 0 });
     Analysis::new(&source.uri, &buffers).diagnostics.is_empty()
 }

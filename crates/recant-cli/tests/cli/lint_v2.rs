@@ -155,6 +155,53 @@ fn mutated_const_bindings_keep_mut() {
     assert!(codes(&source).is_empty());
 }
 
+const LOOP_TABLES: &str = "const XS: [u32; 3] = [1, 2, 3]\nconst PAIRS: [(u32, u32); 2] = [(1, 2), (3, 4)]\nconst PTS: [Point; 2] = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]\n";
+
+fn const_loop(body: &str) -> String {
+    format!(
+        "{HEADER}{LOOP_TABLES}const fn f() -> u32 {{ let mut t = 0; {body}; t }}\nconst K: u32 = f()\nv: u32\nfn main() {{ v += K }}\n"
+    )
+}
+
+#[test]
+fn unused_const_mut_for_pattern_bindings_are_fixed() {
+    for (body, want) in [
+        ("for mut x in XS { t += x }", "for x in XS { t += x }"),
+        (
+            "for (mut a, b) in PAIRS { t += a + b }",
+            "for (a, b) in PAIRS { t += a + b }",
+        ),
+        (
+            "for Point { x: mut px, y } in PTS { t += px + y }",
+            "for Point { x: px, y } in PTS { t += px + y }",
+        ),
+        (
+            "for (mut a, mut b) in PAIRS { b += 1; t += a + b }",
+            "for (a, mut b) in PAIRS { b += 1; t += a + b }",
+        ),
+    ] {
+        assert!(
+            fixed(&const_loop(body), "LINT-009", 1).contains(want),
+            "{body}"
+        );
+    }
+    let both = "for mut x in XS { t += x }; for (mut a, b) in PAIRS { t += a + b }";
+    let text = fixed(&const_loop(both), "unused-const-mut", 2);
+    assert!(text.contains("for x in XS") && text.contains("for (a, b) in PAIRS"));
+}
+
+#[test]
+fn mutated_const_for_pattern_bindings_keep_mut() {
+    for body in [
+        "for mut x in XS { x += 1; t += x }",
+        "for (mut a, b) in PAIRS { a ^= b; t += a }",
+        "for Point { x: mut px, y } in PTS { px = y; t += px }",
+        "for mut x in XS { if x > 1 { x -= 1 }; t += x }",
+    ] {
+        assert!(codes(&const_loop(body)).is_empty(), "{body}");
+    }
+}
+
 fn runtime(decls: &str, body: &str) -> String {
     format!("edition \"2027\"\n{decls}\nfn main() {{\n  x += 3\n  {body}\n}}\n")
 }

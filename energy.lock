@@ -26,6 +26,13 @@ crates/recant-lift-kernels/src/lib.rs@kernels::ops_sext main 3 0 7 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_shift8 main 27 0 31 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_signed main 51 0 121 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_unsigned main 25 0 55 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::q16::add main 9 0 20 0 0 5
+crates/recant-lift-kernels/src/lib.rs@kernels::q16::div main 1609 0 3275 0 0 9
+crates/recant-lift-kernels/src/lib.rs@kernels::q16::mul main 75 0 156 0 0 5
+crates/recant-lift-kernels/src/lib.rs@kernels::q16::narrow main 25 0 50 0 0 5
+crates/recant-lift-kernels/src/lib.rs@kernels::q16::sqrt main 8263 0 20289 0 0 1053
+crates/recant-lift-kernels/src/lib.rs@kernels::q16::sqrt_round main 8230 0 20234 0 0 1045
+crates/recant-lift-kernels/src/lib.rs@kernels::q16::sub main 9 0 18 0 0 5
 crates/recant-lift-kernels/src/lib.rs@kernels::q16::wrap_angle main 499 0 711 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr main 12 0 8 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr_a main 15 0 11 0 0 1
@@ -347,6 +354,7 @@ spec/lang/examples/scoped/siphash_round.rc arx_add__st__v2_st__v1 1 0 1 0 0 1
 spec/lang/examples/scoped/siphash_round.rc arx_add__st__v2_st__v3 1 0 1 0 0 1
 spec/lang/examples/scoped/siphash_round.rc main 75 0 46 0 0 57
 spec/lang/examples/scoped/siphash_round.rc sip_round__st 14 0 8 0 0 9
+spec/lang/examples/scoped/tagged_state.rc main 8 0 6 0 0 11
 spec/lang/examples/scoped/typed_packet.rc apply_packet__pkt_out_seq_out_half_alert 26 0 10 0 4 61
 spec/lang/examples/scoped/typed_packet.rc main 26 0 10 0 4 63
 spec/lang/examples/scoped/typed_packet.rc mix_crc__pkt__body__crc_b 6 0 1 0 0 9

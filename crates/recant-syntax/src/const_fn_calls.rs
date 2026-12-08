@@ -39,7 +39,7 @@ impl Evaluator<'_> {
             && let Some(receiver) = values.first()
             && crate::const_fn_builtins::applies_value(receiver)
         {
-            return crate::const_fn_builtins::eval(name, const_args.is_some(), &values);
+            return crate::const_fn_builtins::eval(name, explicit.as_deref(), &values);
         }
         let name = &crate::const_impl_fns::method_name(name, values.first(), self.layout)?;
         let function = self.layout.const_fns.get(&name.text).ok_or_else(|| {

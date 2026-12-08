@@ -1,6 +1,7 @@
 use crate::const_expr::ConstValue;
 use crate::const_fn::invalid;
 use crate::const_fn_check::ExprType;
+use crate::const_fn_generic_types::Length;
 use crate::const_fn_scalar::{coerce, integer, parts};
 use crate::const_fn_types::expect_scalar;
 use crate::types::ScalarType;
@@ -23,20 +24,35 @@ fn arity(method: &str) -> Option<usize> {
     Some(match method {
         "count_ones" | "count_zeros" | "leading_zeros" | "trailing_zeros" | "reverse_bits"
         | "swap_bytes" | "abs" | "len" | "is_power_of_two" | "next_power_of_two" | "ilog2"
-        | "signum" | "first" | "last" | "reverse" | "sum" => 0,
+        | "signum" | "first" | "last" | "reverse" | "sum" | "slice" | "take" | "chunks"
+        | "windows" | "flatten" | "enumerate" => 0,
         "rotate_left" | "rotate_right" | "min" | "max" | "pow" | "abs_diff" | "contains"
-        | "count" | "starts_with" | "ends_with" => 1,
+        | "count" | "starts_with" | "ends_with" | "concat" | "zip" => 1,
         "clamp" => 2,
         _ => return None,
     })
 }
 
-fn method(name: &Name, turbofish: bool, extra: usize) -> Result<&str, Diagnostic> {
+fn method<'a>(
+    name: &'a Name,
+    const_args: Option<&[Length]>,
+    extra: usize,
+) -> Result<&'a str, Diagnostic> {
     let method = name.text.trim_start_matches('.');
-    if turbofish {
+    let consts = crate::const_fn_array_combinators::const_arity(method);
+    if const_args.is_some() && consts == 0 {
         return Err(invalid(
             name.span,
             format!("built-in method `.{method}` takes no const arguments"),
+        ));
+    }
+    let found = const_args.map_or(0, <[Length]>::len);
+    if found != consts {
+        return Err(invalid(
+            name.span,
+            format!(
+                "built-in method `.{method}` expects {consts} const argument(s), found {found}"
+            ),
         ));
     }
     let expected = arity(method).ok_or_else(|| {
@@ -102,12 +118,21 @@ fn not_signed(span: Span, method: &str) -> Diagnostic {
 
 pub(crate) fn check(
     name: &Name,
-    turbofish: bool,
+    const_args: Option<&[Length]>,
     receiver: &ExprType,
     args: &[ExprType],
 ) -> Result<ExprType, Diagnostic> {
     let span = name.span;
-    let method = method(name, turbofish, args.len())?;
+    let method = method(name, const_args, args.len())?;
+    if crate::const_fn_array_combinators::is_combinator(method) {
+        return crate::const_fn_array_combinator_types::check(
+            span,
+            method,
+            receiver,
+            const_args.unwrap_or_default(),
+            args,
+        );
+    }
     if method == "len" {
         return match receiver {
             ExprType::Aggregate(
@@ -177,12 +202,29 @@ pub(crate) fn check(
 
 pub(crate) fn eval(
     name: &Name,
-    turbofish: bool,
+    const_args: Option<&[Length]>,
     values: &[ConstValue],
 ) -> Result<ConstValue, Diagnostic> {
     let span = name.span;
-    let method = method(name, turbofish, values.len() - 1)?;
+    let method = method(name, const_args, values.len() - 1)?;
     let receiver = &values[0];
+    if crate::const_fn_array_combinators::is_combinator(method) {
+        let consts = const_args
+            .unwrap_or_default()
+            .iter()
+            .map(|length| match length {
+                Length::Known(n) => Ok(*n),
+                Length::Symbolic(_) => Err(invalid(span, "const fn argument must be constant")),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        return crate::const_fn_array_combinators::eval(
+            span,
+            method,
+            receiver,
+            &consts,
+            values.get(1),
+        );
+    }
     if method == "len" {
         let n = match receiver {
             ConstValue::Array(_, _, dims) => dims.first().copied().unwrap_or(0),

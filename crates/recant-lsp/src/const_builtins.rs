@@ -3,7 +3,7 @@ use crate::json::{Json, number, object, string};
 use crate::symbols::{self, Class, Symbol};
 use recant_syntax::lexer::Kind as TokenKind;
 
-const METHODS: [(&str, &str, &str, Kind); 27] = [
+const METHODS: [(&str, &str, &str, Kind); 35] = [
     (
         "count_ones",
         "fn count_ones(self) -> u32",
@@ -166,6 +166,54 @@ const METHODS: [(&str, &str, &str, Kind); 27] = [
         "True when the trailing elements equal `suffix`.",
         Kind::Array,
     ),
+    (
+        "concat",
+        "fn concat(self, other: Self) -> [T; N + M]",
+        "Receiver followed by `other`; arrays share one element type, byte strings join byte strings.",
+        Kind::Array,
+    ),
+    (
+        "slice",
+        "fn slice::<START, LEN>(self) -> [T; LEN]",
+        "`LEN` elements from `START`, bounds checked at compile time; a byte string stays a byte string.",
+        Kind::Array,
+    ),
+    (
+        "take",
+        "fn take::<K>(self) -> [T; K]",
+        "First `K` elements; `K` must not exceed the length.",
+        Kind::Array,
+    ),
+    (
+        "chunks",
+        "fn chunks::<K>(self) -> [[T; K]; N / K]",
+        "Consecutive rows of `K` elements; the length must be divisible by `K`.",
+        Kind::Array,
+    ),
+    (
+        "windows",
+        "fn windows::<K>(self) -> [[T; K]; N - K + 1]",
+        "Every sliding window of `K` elements; requires `1 <= K <= N`.",
+        Kind::Array,
+    ),
+    (
+        "flatten",
+        "fn flatten(self) -> [T; N * M]",
+        "Rows of a two-dimensional array joined in order; the inverse of `chunks`.",
+        Kind::Array,
+    ),
+    (
+        "enumerate",
+        "fn enumerate(self) -> [(u32, T); N]",
+        "Each element paired with its index, ready for `for (i, x) in`.",
+        Kind::Array,
+    ),
+    (
+        "zip",
+        "fn zip(self, other: [U; N]) -> [(T, U); N]",
+        "Pairs of elements from two arrays or byte strings of equal length.",
+        Kind::Array,
+    ),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -318,7 +366,10 @@ fn method(doc: &Analysis, index: usize) -> Option<Method> {
 }
 
 pub(crate) fn hover(doc: &Analysis, index: usize) -> Option<String> {
-    if doc.graph.files[0].tokens.get(index + 1)?.text != "(" {
+    if !matches!(
+        doc.graph.files[0].tokens.get(index + 1)?.text.as_str(),
+        "(" | "::"
+    ) {
         return None;
     }
     let (_, label, doc, _) = method(doc, index)?;

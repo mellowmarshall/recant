@@ -1,0 +1,162 @@
+================================================================================
+const array combinators
+================================================================================
+
+edition "2027"
+const A: [u32; 4] = [1, 2, 3, 4]
+const M = A.slice::<1, 2>()
+const R = A.chunks::<2>().flatten()
+const Z = A.zip(A)
+const E = [1, 2].concat([3, 4]).enumerate()
+const B = b"ab".concat(b"cd").take::<3>()
+const W = [x + i for (i, x) in A.windows::<2>().flatten().enumerate()]
+const fn dot(a: [u32; 4], b: [u32; 4]) -> u32 {
+  let mut t = 0
+  for (x, y) in a.zip(b) {
+    t += x * y
+  }
+  t
+}
+fn main() {}
+
+--------------------------------------------------------------------------------
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
+    (const_array_literal
+      (number)
+      (number)
+      (number)
+      (number)))
+  (const_declaration
+    (identifier)
+    (const_call
+      (method_target
+        (identifier)
+        (identifier))
+      (const_arguments
+        (const_word
+          (number))
+        (const_word
+          (number)))))
+  (const_declaration
+    (identifier)
+    (const_call
+      (method_target
+        (identifier)
+        (identifier))
+      (const_arguments
+        (const_word
+          (number)))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (const_call
+      (method_target
+        (identifier)
+        (identifier))
+      (place
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (const_postfix
+      (const_postfix
+        (const_array_literal
+          (number)
+          (number))
+        (const_method_suffix
+          (identifier)
+          (const_array_literal
+            (number)
+            (number))))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (const_postfix
+      (const_postfix
+        (byte_string_literal)
+        (const_method_suffix
+          (identifier)
+          (byte_string_literal)))
+      (const_method_suffix
+        (identifier)
+        (const_arguments
+          (const_word
+            (number))))))
+  (const_declaration
+    (identifier)
+    (const_array_literal
+      (const_comprehension
+        (binary_expression
+          (place
+            (identifier))
+          (place
+            (identifier)))
+        (const_tuple_pattern
+          (identifier)
+          (identifier))
+        (const_call
+          (method_target
+            (identifier)
+            (identifier))
+          (const_arguments
+            (const_word
+              (number)))
+          (const_method_suffix
+            (identifier))
+          (const_method_suffix
+            (identifier))))))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)
+        (const_word
+          (number))))
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)
+        (const_word
+          (number))))
+    (modern_type
+      (scalar_type))
+    (const_block
+      (const_let
+        (identifier)
+        (number))
+      (const_for
+        (const_tuple_pattern
+          (identifier)
+          (identifier))
+        (const_call
+          (method_target
+            (identifier)
+            (identifier))
+          (place
+            (identifier)))
+        (const_block
+          (const_assignment
+            (place
+              (identifier))
+            (binary_expression
+              (place
+                (identifier))
+              (place
+                (identifier))))))
+      (place
+        (identifier))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))

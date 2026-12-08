@@ -506,6 +506,39 @@ prefix or suffix may be longer than the receiver; the result is then `false`.
 A byte string compares only with a byte string or a `u8`. `sum()` returns the
 wrapping sum of an integer array at the element width.
 
+Edition "2027" also gives constant arrays and byte strings eight combinators.
+Some of them take const arguments in a turbofish, and the compiler checks every
+length and bound.
+
+| Call | Result | Conditions |
+| --- | --- | --- |
+| `a.concat(b)` | `[T; M + N]`, or a byte string for two byte strings | The element types must be the same. An array does not join a byte string. |
+| `a.slice::<START, LEN>()` | `[T; LEN]`, or a byte string of length `LEN` | `START + LEN <= a.len()`. An array needs `LEN >= 1`; a byte string permits `LEN == 0`. |
+| `a.take::<K>()` | `[T; K]`, or a byte string of length `K` | The same as `a.slice::<0, K>()`. |
+| `a.chunks::<K>()` | `[[T; K]; N / K]` | `K >= 1` and `N` divisible by `K`. |
+| `a.windows::<K>()` | `[[T; K]; N - K + 1]` | `1 <= K <= N`. |
+| `a.flatten()` | `[T; N * M]` from `[[T; M]; N]` | The receiver must be a two-dimensional array. It is the inverse of `chunks::<M>()`. |
+| `a.enumerate()` | `[(u32, T); N]` | The index is the first tuple field. |
+| `a.zip(b)` | `[(T, U); N]` | The two lengths must be equal. |
+
+`chunks`, `windows`, `enumerate` and `zip` read a byte string as `[u8; N]`, and
+they reject an empty byte string. `flatten` rejects a byte string. A typed
+array keeps its element type: `[u8; 4]` joined with `[1, 2]` is `[u8; 6]`, and
+a literal that does not fit the element type is an error. A result has 1 to
+1024 scalar leaves, as each constant array has. The sum `START + LEN` cannot
+overflow. A const argument must be a `u32` constant; in a generic `const fn` it
+can be a const parameter, and `a.take::<K>()` then has the type `[T; K]`. When
+a result length depends on a const parameter in a different way, the compiler
+checks the lengths at each call of the generic function. The combinators chain
+with the other methods, and their results work in `for` loops, comprehensions
+and destructuring: `for (i, x) in a.enumerate() { ... }`,
+`[x ^ y for (x, y) in a.zip(b)]`, `a.chunks::<2>().flatten().reverse()` and
+`[1, 2, 3].concat([4, 5]).slice::<1, 3>()`. An incorrect number of const
+arguments, a length or bound that is not permitted, different element types
+and an incorrect receiver are R-WF-017 errors. There is no `skip` method,
+because `skip` is a reserved word: use `a.slice::<K, a.len() - K>()` to drop the
+first `K` elements.
+
 A method call, an index, a field or a tuple index can also follow a number, a
 byte string, an array literal or comprehension, a record literal, a tuple
 literal or a parenthesized expression: `16.ilog2()`, `[1, 2, 3].reverse().first()`,

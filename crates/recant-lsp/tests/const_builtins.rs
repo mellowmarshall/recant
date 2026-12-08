@@ -5,7 +5,7 @@ mod json;
 mod support;
 use support::*;
 
-const ARRAY_METHODS: [&str; 9] = [
+const ARRAY_METHODS: [&str; 17] = [
     "len",
     "first",
     "last",
@@ -15,6 +15,14 @@ const ARRAY_METHODS: [&str; 9] = [
     "sum",
     "starts_with",
     "ends_with",
+    "concat",
+    "slice",
+    "take",
+    "chunks",
+    "windows",
+    "flatten",
+    "enumerate",
+    "zip",
 ];
 
 fn array_methods() -> Vec<String> {

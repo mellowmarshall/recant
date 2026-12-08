@@ -222,6 +222,7 @@ run_tier3 -p recant-cli --test cli -- --ignored --exact \
   check_prove_loops::annotated_loops_are_proved_with_no_fuel_and_no_run_line \
   derived_ops::with_the_solver_check_prove_proves_the_frame_codec_and_refutes_a_broken_one \
   diff::diff_live_z3_proved_refuted_unknown_and_no_contracts \
+  analyze_diff_parity::diff_set_with_live_prove_keeps_verdicts \
   harness::with_the_solver_harness_proves_and_refuses_on_a_fresh_cache \
   opt::with_the_solver_every_kept_rewrite_is_proved \
   opt::with_the_solver_a_rewrite_that_does_not_prove_is_refused \

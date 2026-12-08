@@ -112,8 +112,10 @@ impl Reader<'_> {
             } else {
                 alternatives
             };
+            let guarded = crate::match_arm_guard::has_guard(arm);
             let mut tags = Vec::new();
             let mut bindings = Vec::new();
+            let mut any = false;
             for alternative in &alternatives {
                 let Some(discriminant) = kids(alternative, Rule::VariantTag).first().copied()
                 else {
@@ -130,7 +132,7 @@ impl Reader<'_> {
                             "expected a variant; wildcard cannot be used in if let or an OR-pattern",
                         ));
                     }
-                    otherwise = Some(self.stmts(body)?);
+                    any = true;
                     continue;
                 };
                 let (arm_ty, variant) = self.variant_tag(discriminant)?;
@@ -146,11 +148,14 @@ impl Reader<'_> {
                     .position(|v| v.name == variant.text)
                     .filter(|_| arm_ty.text == ty)
                     .ok_or_else(|| crate::enums::unknown_variant(&arm_ty, &variant))?;
-                if !covered.insert(tag) {
+                if covered.contains(&tag) {
                     return Err(pattern(
                         pat_span,
                         format!("variant {} is matched twice", variant.text),
                     ));
+                }
+                if !guarded {
+                    covered.insert(tag);
                 }
                 let bound = self.pattern_bindings(alternative, &variants[tag].fields)?;
                 if alternatives.len() > 1 && !bound.is_empty() {
@@ -161,9 +166,6 @@ impl Reader<'_> {
                 }
                 bindings.extend(bound);
                 tags.push(tag as u32);
-            }
-            if tags.is_empty() {
-                continue;
             }
             let (before, before_pairs) = {
                 let locals = self.locals.borrow();
@@ -184,14 +186,19 @@ impl Reader<'_> {
                     path.pop();
                     bound?;
                 }
-                self.stmts(body)
+                Ok((self.arm_guard(arm)?, self.stmts(body)?))
             })();
             {
                 let mut locals = self.locals.borrow_mut();
                 locals.arm_bindings.truncate(before);
                 locals.arm_word_pairs.truncate(before_pairs);
             }
-            arms.push((tags, arm_body?, pat_span));
+            let (guard, arm_body) = arm_body?;
+            if any && guard.is_none() {
+                otherwise = Some(arm_body);
+            } else {
+                arms.push(((!any).then_some(tags), guard, arm_body, pat_span));
+            }
         }
 
         if if_let {
@@ -224,17 +231,13 @@ impl Reader<'_> {
             );
             out = vec![branch(c, out, vec![skip(span)], span)];
         } else {
-            for (discriminants, body, pat_span) in arms.into_iter().rev() {
-                out = vec![branch(
-                    discriminants
-                        .into_iter()
+            for (discriminants, guard, body, pat_span) in arms.into_iter().rev() {
+                let matched = discriminants.and_then(|tags| {
+                    tags.into_iter()
                         .map(|v| compare(BinOp::Eq, &tag, v))
                         .reduce(|a, b| crate::wide64::bin(BinOp::Or, a, b, pat_span))
-                        .expect("variant"),
-                    body,
-                    out,
-                    pat_span,
-                )];
+                });
+                out = self.guarded_arm(matched, guard, body, out, pat_span)?;
             }
         }
         if !wildcard || if_let {

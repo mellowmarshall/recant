@@ -184,16 +184,6 @@ fn false_guard_drops_payload_bindings_before_the_next_arm() {
 }
 
 #[test]
-fn runtime_match_arms_refuse_guards() {
-    for declaration in [
-        "o: Option\nfn g() { match o { Option::Some(v) if v > 0 => { x += v } Option::None => { x += 1 } } }",
-        "n: u32\nfn g() { match n { 1 if x > 0 => { x += 1 } _ => { x += 2 } } }",
-    ] {
-        rejected(declaration, Code::Syntax, "found `if`");
-    }
-}
-
-#[test]
 fn imported_aliases_in_patterns_and_guards() {
     let source = "edition \"2027\"\nimport \"lib.rc\" as lib\nenum Option { None, Some(u32) }\nconst C: u32 = match lib::Option::Some(7) { lib::Option::Some(v) if v == lib::LIMIT => 70, lib::Option::Some(v) if lib::pred(v) => v, _ => 0 }\nconst fn near(o: Option) -> u32 { match o { Option::Some(lib) if lib > 3 => lib, Option::Some(v) if lib::pred(v + 3) => lib::LIMIT, Option::Some(_) => 2, Option::None => 0 } }\nconst assert C == 70 && near(Option::Some(5)) == 5 && near(Option::Some(1)) == 7 && near(Option::Some(0)) == 2\nconst assert lib::pick(lib::Option::Some(7)) == 1 && lib::pick(lib::Option::Some(5)) == 5\nconst assert lib::pick(lib::Option::Some(2)) == 2 && lib::pick(lib::Option::None) == 1000\nx: u32\nfn main() { x += C }\n";
     let read = |path: &std::path::Path| -> std::io::Result<String> {

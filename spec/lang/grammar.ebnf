@@ -571,10 +571,10 @@ const tuple literal = ? modern edition ?, left parenthesis, const array value, c
 const expression array = ? modern edition ?, const array literal ;
 const if expression = ? modern edition ?, "if", ( "let", modern match pattern, assign, expression | expression ), const block, "else", ( const if expression | const block ) ;
 const match expression = ? modern edition ?, "match", expression, left brace, [ const match expr arm, { comma, const match expr arm }, [ comma ] ], right brace ;
-const match expr arm = modern match pattern, [ const match guard ], arrow, ( const block | expression ) ;
-const match guard = "if", expression ;
+const match expr arm = modern match pattern, [ match guard ], arrow, ( const block | expression ) ;
+match guard = "if", expression ;
 const match = "match", expression, left brace, [ const match arm, { comma, const match arm }, [ comma ] ], right brace ;
-const match arm = modern match pattern, [ const match guard ], arrow, const block ;
+const match arm = modern match pattern, [ match guard ], arrow, const block ;
 const function = "const", "fn", identifier, [ const parameters ], const function parameters, thin arrow, modern type, const block ;
 const function parameters = left parenthesis, [ const function parameter, { comma, const function parameter }, [ comma ] ], right parenthesis ;
 const function parameter = const binding pattern, colon, modern type | const receiver parameter ;
@@ -669,7 +669,7 @@ modern if let = "if", "let", modern match pattern, assign, ( array element | pla
 modern conditional = "if", expression, modern block, [ "else", ( modern if let | modern conditional | modern block ) ] ;
 
 modern match = "match", expression, left brace, [ modern match arm, { comma, modern match arm }, [ comma ] ], right brace ;
-modern match arm = modern match pattern, arrow, modern block ;
+modern match arm = modern match pattern, [ match guard ], arrow, modern block ;
 modern match pattern = modern pattern alternative, { or, modern pattern alternative } ;
 modern pattern alternative = scalar pattern range
                            | variant tag, [ tuple pattern | modern record pattern ]

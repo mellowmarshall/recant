@@ -94,6 +94,7 @@ mod local_arrays;
 mod local_records;
 mod loop_spec;
 pub mod manifest;
+mod match_arm_guard;
 mod match_indexed;
 mod match_patterns;
 mod match_stmt;

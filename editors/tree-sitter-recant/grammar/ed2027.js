@@ -132,7 +132,7 @@ module.exports = {
     optionalList(alias($.modern_match_arm, $.match_arm)),
     '}',
   ),
-  modern_match_arm: $ => seq(field('pattern', alias($.modern_match_pattern, $.match_pattern)), '=>', field('body', $.block)),
+  modern_match_arm: $ => seq(field('pattern', alias($.modern_match_pattern, $.match_pattern)), optional(field('guard', alias($.const_match_guard, $.match_guard))), '=>', field('body', $.block)),
   modern_match_pattern: $ => seq($._modern_pattern_alternative, repeat(seq('|', $._modern_pattern_alternative))),
   _modern_pattern_alternative: $ => choice(prec.dynamic(2, seq($.variant_tag, optional(choice($.tuple_pattern, alias($.modern_record_pattern, $.record_pattern))))), $.identifier, $._scalar_pattern_value, $.scalar_pattern_range),
   _scalar_pattern_value: $ => choice($.const_call, $.scalar_limit, seq('-', $.number), $.number, $.character_literal),

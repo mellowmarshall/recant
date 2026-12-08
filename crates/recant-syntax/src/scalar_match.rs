@@ -48,7 +48,9 @@ impl Reader<'_> {
                 ));
             }
             let alternatives = kids(pat, Rule::ModernPatternAlternative);
+            let guarded = crate::match_arm_guard::has_guard(arm);
             let mut conditions = Vec::new();
+            let mut any = false;
             for alternative in &alternatives {
                 if self.toks[alternative.start..alternative.end]
                     .iter()
@@ -61,7 +63,7 @@ impl Reader<'_> {
                             "wildcard cannot be used in an OR-pattern",
                         ));
                     }
-                    otherwise = Some(self.stmts(body)?);
+                    any = true;
                     continue;
                 }
                 let interval = self.scalar_interval(alternative, ty)?;
@@ -74,7 +76,9 @@ impl Reader<'_> {
                         "scalar match patterns overlap",
                     ));
                 }
-                covered.push(interval);
+                if !guarded {
+                    covered.push(interval);
+                }
                 conditions.push(crate::scalar_match_condition::interval(
                     &value,
                     ty,
@@ -82,11 +86,15 @@ impl Reader<'_> {
                     self.span(alternative),
                 ));
             }
-            if let Some(condition) = conditions
-                .into_iter()
-                .reduce(|a, b| bin(BinOp::Or, a, b, span))
-            {
-                arms.push((condition, self.stmts(body)?));
+            let guard = self.arm_guard(arm)?;
+            let body = self.stmts(body)?;
+            if any && guard.is_none() {
+                otherwise = Some(body);
+            } else {
+                let condition = conditions
+                    .into_iter()
+                    .reduce(|a, b| bin(BinOp::Or, a, b, span));
+                arms.push((condition, guard, body));
             }
         }
         covered.sort_unstable();
@@ -105,16 +113,8 @@ impl Reader<'_> {
             ));
         }
         let mut out = otherwise.unwrap_or_else(|| vec![crate::scoped::assert(lit(0, span), span)]);
-        for (c, t) in arms.into_iter().rev() {
-            out = vec![RawStmt::If {
-                for_bounds: false,
-                c,
-                t,
-                f: out,
-                d: None,
-                fi_span: span,
-                span,
-            }];
+        for (condition, guard, body) in arms.into_iter().rev() {
+            out = self.guarded_arm(condition, guard, body, out, span)?;
         }
         let dependency = match value.hi {
             Some(hi) => bin(BinOp::Or, value.lo, hi, span),

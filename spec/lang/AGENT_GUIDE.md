@@ -456,6 +456,22 @@ counts are errors. Rotations use the target's 32-bit or 64-bit width. Typed
 rotation counts must be below that width; word rotation counts wrap.
 Runtime reversible updates retain their existing operator set.
 
+Edition "2027" constant expressions and `const fn` bodies also accept built-in
+methods on integer scalars: `count_ones`, `count_zeros`, `leading_zeros` and
+`trailing_zeros` return `u32`; `reverse_bits`, `swap_bytes`,
+`rotate_left(n: u32)` and `rotate_right(n: u32)` return the receiver type;
+`min(other)`, `max(other)` and `clamp(lo, hi)` compare signed or unsigned by
+type; `abs()` accepts only `i8`, `i16`, `i32` and `i64`. Each method uses the
+exact width of the receiver (8, 16, 32 or 64 bits); a word or untyped value uses
+32 bits, or 64 bits when it is too large for 32. `.len()` returns the outer
+length of a constant array, record array, byte string or `[T; N]` parameter as
+`u32`. Calls chain (`x.rotate_left(7).count_ones()`) and accept fields and
+indexed elements as receivers. Const arguments, wrong arity, `bool` receivers,
+`abs()` on unsigned types or the signed minimum, `clamp` with `lo > hi`,
+mismatched operand types and unknown methods are R-WF-017 errors. Struct and
+enum receivers use only their own `impl` methods. In `recant-lsp`, dot
+completion, hover and signature help show these built-in methods.
+
 
 Const functions can declare `u32` const parameters:
 `const fn sum<const N: u32>(a: [u32; N]) -> u32 { ... }`.

@@ -127,6 +127,15 @@ pub(crate) fn call_type(
     } else {
         None
     };
+    if let Some(ty) = &receiver
+        && crate::const_fn_builtins::applies(ty)
+    {
+        let rest = args[1..]
+            .iter()
+            .map(|a| expr(a, layout, locals, depth))
+            .collect::<Result<Vec<_>, _>>()?;
+        return crate::const_fn_builtins::check(name, const_args.is_some(), ty, &rest);
+    }
     let tag = match &receiver {
         Some(ExprType::Tag(key)) => Some(ConstValue::Tag(key.clone(), 0)),
         _ => None,

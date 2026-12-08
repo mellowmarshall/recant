@@ -45,7 +45,14 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
     };
     let token = &root.tokens[index];
     let mut notes = Vec::new();
-    if let Some(hit) = doc.resolve(0, index) {
+    let resolved = doc.resolve(0, index);
+    let builtin = resolved
+        .is_none()
+        .then(|| crate::const_builtins::hover(&root.tokens, index))
+        .flatten();
+    if let Some(note) = builtin {
+        notes.push(note);
+    } else if let Some(hit) = resolved {
         notes.push(describe(doc, &hit));
         if let Some(value) = crate::const_values::value(doc, &hit) {
             notes.push(format!("Value: `{value}`"));
@@ -243,11 +250,14 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
             }
         }
         Some(".") => {
-            if let Some(fields) = previous
-                .and_then(|index| index.checked_sub(1))
-                .and_then(|base| doc.fields(0, base, offset))
-            {
+            let base = previous.and_then(|index| index.checked_sub(1));
+            if let Some(fields) = base.and_then(|base| doc.fields(0, base, offset)) {
                 fields.for_each(push_symbol);
+            }
+            if items.is_empty()
+                && let Some(base) = base
+            {
+                crate::const_builtins::complete(doc, base, offset, prefix, &mut items);
             }
         }
         _ => {

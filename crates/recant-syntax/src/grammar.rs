@@ -376,6 +376,8 @@ pub enum Rule {
     ConstArrayLiteral,
     /// `const array value`
     ConstArrayValue,
+    /// `const value continuation`
+    ConstValueContinuation,
     /// `const record literal`
     ConstRecordLiteral,
     /// `const expression record`
@@ -638,7 +640,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 313] = [
+    pub const ALL: [Rule; 314] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -823,6 +825,7 @@ impl Rule {
         Rule::ModernConstDeclaration,
         Rule::ConstArrayLiteral,
         Rule::ConstArrayValue,
+        Rule::ConstValueContinuation,
         Rule::ConstRecordLiteral,
         Rule::ConstExpressionRecord,
         Rule::ConstRecordEntries,
@@ -1141,6 +1144,7 @@ impl Rule {
             Rule::ModernConstDeclaration => "modern const declaration",
             Rule::ConstArrayLiteral => "const array literal",
             Rule::ConstArrayValue => "const array value",
+            Rule::ConstValueContinuation => "const value continuation",
             Rule::ConstRecordLiteral => "const record literal",
             Rule::ConstExpressionRecord => "const expression record",
             Rule::ConstRecordEntries => "const record entries",
@@ -1460,6 +1464,7 @@ impl Rule {
             Rule::ModernConstDeclaration => &BODY_MODERN_CONST_DECLARATION,
             Rule::ConstArrayLiteral => &BODY_CONST_ARRAY_LITERAL,
             Rule::ConstArrayValue => &BODY_CONST_ARRAY_VALUE,
+            Rule::ConstValueContinuation => &BODY_CONST_VALUE_CONTINUATION,
             Rule::ConstRecordLiteral => &BODY_CONST_RECORD_LITERAL,
             Rule::ConstExpressionRecord => &BODY_CONST_EXPRESSION_RECORD,
             Rule::ConstRecordEntries => &BODY_CONST_RECORD_ENTRIES,
@@ -1847,7 +1852,7 @@ static BODY_OLD_VALUE: Node = Node::Seq(&[Node::Term("old"), Node::Ref(Rule::Lef
 static BODY_DECLASSIFY_VALUE: Node = Node::Seq(&[Node::Term("declassify"), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
 static BODY_MEMORY_READ: Node = Node::Ref(Rule::MemoryWord);
 static BODY_ARRAY_READ: Node = Node::Ref(Rule::ArrayElement);
-static BODY_BYTE_LITERAL_READ: Node = Node::Seq(&[Node::Ref(Rule::ByteStringLiteral), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]);
+static BODY_BYTE_LITERAL_READ: Node = Node::Seq(&[Node::Ref(Rule::ByteStringLiteral), Node::Except(&Node::Opt(&Node::Seq(&[Node::Special(Special::ModernEdition), Node::Special(Special::LineBoundary)])), &Node::Seq(&[Node::Special(Special::ModernEdition), Node::Special(Special::LineBoundary)])), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]);
 static BODY_BYTE_LENGTH: Node = Node::Seq(&[Node::Term("len"), Node::Ref(Rule::LeftParenthesis), Node::Alt(&[Node::Ref(Rule::ByteStringLiteral), Node::Ref(Rule::ConstCall), Node::Ref(Rule::ArrayElement), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::Place)]), Node::Ref(Rule::RightParenthesis)]);
 static BODY_LEFT_PARENTHESIS: Node = Node::Term("(");
 static BODY_RIGHT_PARENTHESIS: Node = Node::Term(")");
@@ -1862,7 +1867,8 @@ static BODY_MODERN_DECLARATION: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::C
 static BODY_MODERN_BOUNDARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Semicolon), Node::Rep(&Node::Ref(Rule::Semicolon))]), Node::Special(Special::LineBoundary)]);
 static BODY_MODERN_CONST_DECLARATION: Node = Node::Seq(&[Node::Term("const"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)])), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstArrayValue)]);
 static BODY_CONST_ARRAY_LITERAL: Node = Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Alt(&[Node::Ref(Rule::ConstComprehension), Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Ref(Rule::Semicolon), Node::Ref(Rule::Expression)]), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstArrayValue)])), Node::Opt(&Node::Ref(Rule::Comma))]))]), Node::Ref(Rule::RightBracket)]);
-static BODY_CONST_ARRAY_VALUE: Node = Node::Alt(&[Node::Seq(&[Node::Alt(&[Node::Ref(Rule::ConstArrayLiteral), Node::Ref(Rule::ConstRecordLiteral), Node::Ref(Rule::ConstTupleLiteral)]), Node::Except(&Node::Opt(&Node::Alt(&[Node::Ref(Rule::Dot), Node::Ref(Rule::LeftBracket)])), &Node::Alt(&[Node::Ref(Rule::Dot), Node::Ref(Rule::LeftBracket)]))]), Node::Ref(Rule::Expression)]);
+static BODY_CONST_ARRAY_VALUE: Node = Node::Alt(&[Node::Seq(&[Node::Alt(&[Node::Ref(Rule::ConstArrayLiteral), Node::Ref(Rule::ConstRecordLiteral), Node::Ref(Rule::ConstTupleLiteral)]), Node::Except(&Node::Opt(&Node::Ref(Rule::ConstValueContinuation)), &Node::Ref(Rule::ConstValueContinuation))]), Node::Ref(Rule::Expression)]);
+static BODY_CONST_VALUE_CONTINUATION: Node = Node::Alt(&[Node::Ref(Rule::Dot), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::ComparisonOperator), Node::Ref(Rule::LogicalOr), Node::Ref(Rule::LogicalAnd), Node::Ref(Rule::Or), Node::Ref(Rule::Xor), Node::Ref(Rule::And), Node::Ref(Rule::ShiftOperator), Node::Ref(Rule::SumOperator), Node::Ref(Rule::ProductOperator), Node::Term("as")]);
 static BODY_CONST_RECORD_LITERAL: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::QualifiedName), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Ref(Rule::ConstRecordEntries)), Node::Ref(Rule::RightBrace)]);
 static BODY_CONST_EXPRESSION_RECORD: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::QualifiedName), Node::Ref(Rule::LeftBrace), Node::Alt(&[Node::Ref(Rule::ConstRecordUpdate), Node::Seq(&[Node::Ref(Rule::ConstExplicitField), Node::Ref(Rule::ConstRecordTail)]), Node::Seq(&[Node::Ref(Rule::ConstShorthandField), Node::Ref(Rule::Comma), Node::Opt(&Node::Ref(Rule::ConstRecordEntries))])]), Node::Ref(Rule::RightBrace)]);
 static BODY_CONST_RECORD_ENTRIES: Node = Node::Alt(&[Node::Ref(Rule::ConstRecordUpdate), Node::Seq(&[Node::Ref(Rule::ConstRecordField), Node::Ref(Rule::ConstRecordTail)])]);

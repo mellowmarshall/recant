@@ -44,6 +44,7 @@ module.exports = grammar({
     [$.place],
     [$.const_call],
     [$.array_element],
+    [$._primary, $.const_postfix],
   ],
 
   rules: {
@@ -97,6 +98,7 @@ module.exports = grammar({
     type_const_arguments: $ => seq('<', $.const_word, repeat(seq(',', $.const_word)), '>'),
     const_word: $ => choice(
       $.const_call,
+      $.const_postfix,
       $.byte_string_length, $.associated_target,
       $.number,
       $.character_literal,

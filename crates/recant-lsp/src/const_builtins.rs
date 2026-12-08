@@ -1,6 +1,7 @@
 use crate::analysis::Analysis;
 use crate::json::{Json, number, object, string};
 use crate::symbols::{self, Class, Symbol};
+use recant_syntax::lexer::Kind as TokenKind;
 
 const METHODS: [(&str, &str, &str, Kind); 27] = [
     (
@@ -210,7 +211,50 @@ fn is_array(doc: &Analysis, file: usize, symbol: &Symbol) -> bool {
     value.starts_with('[') || value.starts_with("b\"")
 }
 
+fn literal(doc: &Analysis, base: usize) -> Option<Receiver> {
+    let tokens = &doc.graph.files[0].tokens;
+    let operand = |index: usize| {
+        let token = &tokens[index];
+        matches!(
+            token.kind,
+            TokenKind::Identifier
+                | TokenKind::Number(_)
+                | TokenKind::WideNumber(_)
+                | TokenKind::ByteString
+        ) || matches!(token.text.as_str(), ")" | "]")
+    };
+    let token = tokens.get(base)?;
+    match token.kind {
+        TokenKind::Number(_) | TokenKind::WideNumber(_)
+            if base == 0 || tokens[base - 1].text != "." =>
+        {
+            Some(Receiver::Unsigned)
+        }
+        TokenKind::ByteString => Some(Receiver::Array),
+        _ if token.text == "]" => {
+            let mut depth = 0usize;
+            let open = (0..base).rev().find(|i| match tokens[*i].text.as_str() {
+                "]" => {
+                    depth += 1;
+                    false
+                }
+                "[" if depth == 0 => true,
+                "[" => {
+                    depth -= 1;
+                    false
+                }
+                _ => false,
+            })?;
+            (open == 0 || !operand(open - 1)).then_some(Receiver::Array)
+        }
+        _ => None,
+    }
+}
+
 fn receiver(doc: &Analysis, base: usize, offset: usize) -> Option<Receiver> {
+    if let Some(receiver) = literal(doc, base) {
+        return Some(receiver);
+    }
     let hit = doc.resolve(0, base)?;
     let symbol = hit.symbol;
     let constant = symbol.class == Class::Const

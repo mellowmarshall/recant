@@ -174,7 +174,7 @@ pub(crate) fn plan(
         .get(key)
         .and_then(|def| def.variants.as_ref())
         .ok_or_else(|| invalid(span, "match requires a declared enum"))?;
-    let mut covered = HashSet::new();
+    let mut covered = HashSet::<u32>::new();
     let mut wildcard = false;
     let mut out = Vec::new();
     for arm in arms {
@@ -188,7 +188,7 @@ pub(crate) fn plan(
                     if arm.patterns.len() != 1 {
                         return Err(invalid(arm.span, "wildcard cannot appear in OR-pattern"));
                     }
-                    wildcard = true;
+                    wildcard = arm.guard.is_none();
                     entry.wildcard = true;
                 }
                 Pattern::Variant(pattern) => {
@@ -205,7 +205,7 @@ pub(crate) fn plan(
                             "an OR-pattern cannot bind payload values",
                         ));
                     }
-                    if !covered.insert(found.tag) {
+                    if covered.contains(&found.tag) || entry.tags.contains(&found.tag) {
                         return Err(invalid(
                             pattern.span,
                             format!(
@@ -224,6 +224,9 @@ pub(crate) fn plan(
                     ));
                 }
             }
+        }
+        if arm.guard.is_none() {
+            covered.extend(&entry.tags);
         }
         out.push(entry);
     }
@@ -337,6 +340,12 @@ impl Evaluator<'_> {
                     self.bind(&name, payload[index].clone(), false)?;
                     bound.push(name.text);
                 }
+            }
+            let holds = self.guard_holds(arm);
+            if !matches!(holds, Ok(true)) {
+                self.unbind(bound);
+                holds?;
+                continue;
             }
             return Ok(Some((arm, bound)));
         }

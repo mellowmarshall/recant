@@ -93,3 +93,117 @@ fn main() {}
     (identifier)
     (parameter_list)
     (block)))
+
+==================
+Const match arm guards
+==================
+edition "2027"
+enum Option { None, Some(u32) }
+const K: u32 = match O { Option::Some(v) if v > 10 => v + 1, _ if F => 0, _ => 1 }
+const fn f(n: u32) -> u32 {
+  match n {
+    0..=255 if n % 2 == 0 => { return 1 },
+    1 | 2 if n == 1 => { return 2 },
+    _ => { return 0 },
+  }
+}
+fn main() {}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (enum_definition
+    (identifier)
+    (enum_variant
+      (identifier))
+    (enum_variant
+      (identifier)
+      (tuple_variant
+        (scalar_type))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_match_expression
+      (place
+        (identifier))
+      (const_match_expr_arm
+        (modern_match_pattern
+          (variant_tag
+            (identifier)
+            (identifier))
+          (tuple_pattern
+            (identifier)))
+        (const_match_guard
+          (comparison_expression
+            (place
+              (identifier))
+            (number)))
+        (binary_expression
+          (place
+            (identifier))
+          (number)))
+      (const_match_expr_arm
+        (modern_match_pattern
+          (identifier))
+        (const_match_guard
+          (place
+            (identifier)))
+        (number))
+      (const_match_expr_arm
+        (modern_match_pattern
+          (identifier))
+        (number))))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (modern_type
+      (scalar_type))
+    (const_block
+      (const_match
+        (place
+          (identifier))
+        (const_match_arm
+          (modern_match_pattern
+            (scalar_pattern_range
+              (scalar_pattern_atom
+                (number))
+              (scalar_pattern_atom
+                (number))))
+          (const_match_guard
+            (comparison_expression
+              (binary_expression
+                (place
+                  (identifier))
+                (number))
+              (number)))
+          (const_block
+            (const_return
+              (number))))
+        (const_match_arm
+          (modern_match_pattern
+            (number)
+            (number))
+          (const_match_guard
+            (comparison_expression
+              (place
+                (identifier))
+              (number)))
+          (const_block
+            (const_return
+              (number))))
+        (const_match_arm
+          (modern_match_pattern
+            (identifier))
+          (const_block
+            (const_return
+              (number)))))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))

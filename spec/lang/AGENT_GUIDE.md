@@ -656,6 +656,13 @@ and `_`. Cover every variant or end with `_`. Do not match a variant twice,
 put an arm after `_`, bind names in an OR-pattern, or reuse a local name for
 a payload binding. Bindings are immutable copies with the payload type.
 
+Add a guard to an arm with `Option::Some(v) if v > 10 => v`, `0..=255 if x % 2
+== 0 => 1`, or `_ if flag => 0`. The guard is a `const if` condition and can
+read the payload names of its arm. A false guard continues with the next arm.
+A guarded arm covers nothing: repeat its pattern in a later arm, and make the
+unguarded arms exhaustive. Guards are for constant `match` only; the
+reversible `match` statement refuses them.
+
 Use `if let Option::Some(v) = opt { v + 1 } else { 0 }` to test one pattern,
 as a statement or as a value. Use `while let Step::Next(n) = step(cur) { cur =
 n }` to loop until the value does not match. Both accept enum and scalar

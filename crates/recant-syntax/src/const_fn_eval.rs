@@ -322,16 +322,8 @@ impl<'a> Evaluator<'a> {
                     self.unbind(bound);
                     return result;
                 }
-                let ty = crate::const_fn_match::scalar(&value, *span)?;
-                let intervals = crate::const_fn_match::intervals(arms, ty, self, *span)?;
-                let value = integer(&value, *span)?;
-                for (arm, ranges) in arms.iter().zip(intervals) {
-                    self.step(*span)?;
-                    if ranges.is_empty()
-                        || ranges.iter().any(|&(lo, hi)| lo <= value && value <= hi)
-                    {
-                        return self.block(&arm.body);
-                    }
+                if let Some(arm) = self.scalar_arm(arms, &value, *span)? {
+                    return self.block(&arm.body);
                 }
             }
             Statement::If(cond, yes, no, span) => {

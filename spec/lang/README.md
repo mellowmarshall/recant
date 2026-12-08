@@ -800,6 +800,16 @@ fields are errors. Payload names are immutable, have the exact payload type,
 and are in scope in their arm only. They cannot repeat or shadow a local, and
 an OR-pattern cannot bind names.
 
+An arm of a constant `match` can have a guard: `Option::Some(v) if v > 10 =>
+v`, `0..=255 if x % 2 == 0 => 1`, `1 | 2 if flag => 0`, and `_ if flag => 0`.
+The guard follows the `const if` condition rule and can read the payload
+names of its arm. An arm is selected only when its pattern matches and its
+guard is true; if the guard is false, the next arms are tested. A guarded arm
+does not cover its pattern. Thus later arms can repeat its variants, values,
+or ranges, and the match must be exhaustive without its guarded arms. An arm
+after an unguarded `_`, or on an unguarded variant or value, is an error. The
+reversible `match` statement in a procedure accepts no guards.
+
 `if let Option::Some(v) = opt { v + 1 } else { 0 }` tests one pattern in a
 `const fn` body or a constant expression. `while let Step::Next(n) = step(cur)
 { cur = n }` evaluates its value before each iteration and stops at the first

@@ -12,6 +12,7 @@ use recant_ast::span::Span;
 #[derive(Clone, Debug)]
 pub(crate) struct Arm {
     pub(crate) patterns: Vec<Pattern>,
+    pub(crate) guard: Option<ConstExpr>,
     pub(crate) body: Vec<Statement>,
     pub(crate) span: Span,
 }
@@ -78,8 +79,13 @@ impl Reader<'_> {
                 Ok(Pattern::Value(self.const_expr(alt)?))
             })
             .collect::<Result<Vec<_>, Diagnostic>>()?;
+        let guard = kids(arm, Rule::ConstMatchGuard)
+            .first()
+            .map(|guard| self.const_expr(kids(guard, Rule::Expression)[0]))
+            .transpose()?;
         Ok(Arm {
             patterns,
+            guard,
             body,
             span: self.span(arm),
         })
@@ -122,7 +128,7 @@ pub(crate) fn intervals(
                     if arm.patterns.len() != 1 {
                         return Err(invalid(arm.span, "wildcard cannot appear in OR-pattern"));
                     }
-                    wildcard = true;
+                    wildcard = arm.guard.is_none();
                     continue;
                 }
                 Pattern::Value(value) => {
@@ -147,11 +153,17 @@ pub(crate) fn intervals(
                     "match pattern range is empty or inverted",
                 ));
             }
-            if covered.iter().any(|&(a, b)| lo <= b && a <= hi) {
+            if covered
+                .iter()
+                .chain(&ranges)
+                .any(|&(a, b)| lo <= b && a <= hi)
+            {
                 return Err(invalid(arm.span, "match patterns overlap"));
             }
-            covered.push((lo, hi));
             ranges.push((lo, hi));
+        }
+        if arm.guard.is_none() {
+            covered.extend(&ranges);
         }
         out.push(ranges);
     }
@@ -167,6 +179,52 @@ pub(crate) fn intervals(
         return Err(invalid(span, "match is not exhaustive; add a wildcard"));
     }
     Ok(out)
+}
+
+pub(crate) fn check_guard(
+    arm: &Arm,
+    layout: &crate::structs::StructLayout,
+    locals: &crate::const_fn_check::Locals,
+) -> Result<(), Diagnostic> {
+    if let Some(guard) = &arm.guard {
+        let ty = crate::const_fn_check::expr(guard, layout, locals, 0)?;
+        crate::const_fn_types::check_condition(&ty, arm.span)?;
+    }
+    Ok(())
+}
+
+impl Evaluator<'_> {
+    pub(crate) fn guard_holds(&mut self, arm: &Arm) -> Result<bool, Diagnostic> {
+        let Some(guard) = &arm.guard else {
+            return Ok(true);
+        };
+        let value = self.expr(guard)?;
+        let (ty, bits) = parts(&value, arm.span)?;
+        if ty.is_some_and(|t| t != ScalarType::Bool && t != ScalarType::Word) {
+            return Err(invalid(arm.span, "condition requires bool or word"));
+        }
+        Ok(bits != 0)
+    }
+
+    pub(crate) fn scalar_arm<'b>(
+        &mut self,
+        arms: &'b [Arm],
+        value: &crate::const_expr::ConstValue,
+        span: Span,
+    ) -> Result<Option<&'b Arm>, Diagnostic> {
+        let ty = scalar(value, span)?;
+        let intervals = intervals(arms, ty, self, span)?;
+        let value = integer(value, span)?;
+        for (arm, ranges) in arms.iter().zip(intervals) {
+            self.step(span)?;
+            if (ranges.is_empty() || ranges.iter().any(|&(lo, hi)| lo <= value && value <= hi))
+                && self.guard_holds(arm)?
+            {
+                return Ok(Some(arm));
+            }
+        }
+        Ok(None)
+    }
 }
 
 pub(crate) fn scalar(

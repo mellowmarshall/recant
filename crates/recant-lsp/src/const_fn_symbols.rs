@@ -116,9 +116,9 @@ impl Index<'_> {
         else {
             return;
         };
-        let scope = if let Some(arrow) = child(arm, Rule::Arrow) {
+        let scope = if child(arm, Rule::Arrow).is_some() {
             Span::new(
-                self.tokens[arrow.end - 1].span.end,
+                self.tokens[pattern.end - 1].span.end,
                 self.tokens[arm.end - 1].span.end,
             )
         } else if let Some(body) = child(arm, Rule::ConstBlock) {

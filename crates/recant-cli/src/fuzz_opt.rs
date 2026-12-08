@@ -21,6 +21,9 @@ pub(super) fn replay_command(a: &Args, input: Option<&[u32]>) -> String {
         for (path, value) in &a.sets {
             command += &format!(" --set {}", quote(&format!("{path}={value}")));
         }
+        if let Some(n) = a.max_attempts {
+            command += &format!(" --max-attempts {n}");
+        }
     }
     if let Some(input) = input {
         command += &format!(

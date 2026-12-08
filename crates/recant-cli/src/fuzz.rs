@@ -10,6 +10,8 @@ use recant_ast::contracts::{Side, Subject, Term, Words};
 use recant_syntax::contracts;
 use std::path::Path;
 
+#[path = "fuzz_corpus.rs"]
+mod corpus;
 #[path = "fuzz_engine.rs"]
 mod engine;
 #[path = "fuzz_opt.rs"]
@@ -35,6 +37,9 @@ pub struct Args {
     named_replay: Option<String>,
     sets: Vec<Set>,
     named: bool,
+    corpus: Option<String>,
+    no_shrink: bool,
+    max_attempts: Option<u64>,
 }
 
 pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
@@ -50,6 +55,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
         named_replay: None,
         sets: Vec::new(),
         named: false,
+        corpus: None,
+        no_shrink: false,
+        max_attempts: None,
     };
     let mut sets = Vec::new();
     let mut file = None;
@@ -75,15 +83,22 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
             return Err(format!("{a} is given twice"));
         }
         seen.push(a.clone());
-        if matches!(a.as_str(), "--json" | "--opt" | "--named") {
+        if matches!(a.as_str(), "--json" | "--opt" | "--named" | "--no-shrink") {
             out.json |= a == "--json";
             out.opt |= a == "--opt";
             out.named |= a == "--named";
+            out.no_shrink |= a == "--no-shrink";
             continue;
         }
         if !matches!(
             a.as_str(),
-            "--iterations" | "--seed" | "--engine" | "--max-steps" | "--replay"
+            "--iterations"
+                | "--seed"
+                | "--engine"
+                | "--max-steps"
+                | "--replay"
+                | "--corpus"
+                | "--max-attempts"
         ) {
             return Err(format!("fuzz takes no flag {a}"));
         }
@@ -99,6 +114,13 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|e| format!("--replay: {e}"))?,
             );
+            continue;
+        }
+        if a == "--corpus" {
+            if v.is_empty() {
+                return Err("--corpus needs a directory".into());
+            }
+            out.corpus = Some(v.clone());
             continue;
         }
         if a == "--engine" {
@@ -117,6 +139,11 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
         .map_err(|_| format!("{a} needs an unsigned integer"))?;
         if a == "--seed" {
             out.seed = n;
+        } else if a == "--max-attempts" {
+            if n == 0 {
+                return Err("--max-attempts needs at least 1".into());
+            }
+            out.max_attempts = Some(n);
         } else {
             let n = u32::try_from(n)
                 .ok()
@@ -131,8 +158,14 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
     out.file = file.ok_or("no input file")?;
     out.sets = crate::named_store::sets(sets.iter().map(String::as_str), false)?;
     let replay = out.replay.is_some() || out.named_replay.is_some();
-    if replay && !out.sets.is_empty() {
-        return Err("--set cannot be combined with --replay".into());
+    let conflicts = [
+        ("--set", !out.sets.is_empty()),
+        ("--corpus", out.corpus.is_some()),
+        ("--no-shrink", out.no_shrink),
+        ("--max-attempts", out.max_attempts.is_some()),
+    ];
+    if let Some((flag, _)) = conflicts.iter().find(|(_, used)| replay && *used) {
+        return Err(format!("{flag} cannot be combined with --replay"));
     }
     if replay {
         out.iterations = 1;
@@ -240,6 +273,10 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
             format!("--replay has {} words; expected {width}", input.len()),
         ));
     }
+    let seeds = match &a.corpus {
+        Some(dir) => corpus::load(dir, width).map_err(usage)?,
+        None => Vec::new(),
+    };
     let optimized = a
         .opt
         .then(|| stages::module(&a.file, &src, true))
@@ -261,80 +298,113 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
                 .opt
                 .then(|| engine::Runner::new(oc, optimized_build.as_ref(), &sub, a, uses_memory));
             let check = |input: &[u32]| opt::check(&runner, optimized_runner.as_ref(), input);
-            let mut generator = types::Generator(a.seed);
-            let (mut checked, mut skipped) = (0, 0);
-            let cap = u64::from(a.iterations) * 128 + 1024;
+            let found = |input: Vec<u32>,
+                         kind: &'static str,
+                         corpus_file|
+             -> Result<report::Failure, Exit> {
+                let fault = check(&input).expect("the failure reproduces");
+                let replay_command = opt::replay_command(a, Some(&input));
+                let start_slice = if uses_memory {
+                    &input[..]
+                } else {
+                    &input[..module.vars.len()]
+                };
+                let run_line = if fault.replay_only {
+                    replay_command.clone()
+                } else {
+                    format!(
+                        "// run: {} -> {} with fuel {} with budget {}{}",
+                        report::store(start_slice, module.vars.len()),
+                        fault.result,
+                        a.max_steps,
+                        a.max_steps,
+                        if fault.horizon && !fault.result.starts_with("stop ") {
+                            " with horizon"
+                        } else {
+                            ""
+                        }
+                    )
+                };
+                let named = match (a.named, layout) {
+                    (true, Some(l)) => Some(
+                        decode(l, &module.vars, &input)
+                            .map_err(|e| stages::fail(Exit::Internal, format!("--named: {e}")))?,
+                    ),
+                    _ => None,
+                };
+                Ok(report::Failure {
+                    replay_command,
+                    fault,
+                    input,
+                    run_line,
+                    named,
+                    kind,
+                    shrunk: kind == "shrunk",
+                    corpus_file,
+                })
+            };
+            let mut tally = report::Tally {
+                cap: (a.max_attempts).unwrap_or(u64::from(a.iterations) * 128 + 1024),
+                ..report::Tally::default()
+            };
             let mut failure = None;
-            for attempt in 0..cap {
-                let input =
-                    (a.replay.clone()).unwrap_or_else(|| types.input(&mut generator, attempt));
-                if a.replay.is_none() && !requires(&sub, &input) {
-                    skipped += 1;
+            for (path, words) in &seeds {
+                if !types.admits(words) {
                     continue;
                 }
-                checked += 1;
-                if let Some(fault) = check(&input) {
-                    let property = fault.property;
-                    let input = if a.replay.is_some() {
-                        input
-                    } else {
-                        shrink::shrink(input, &types, |candidate| {
-                            requires(&sub, candidate)
-                                && check(candidate).is_some_and(|f| f.property == property)
-                        })
-                    };
-                    let fault = check(&input).expect("shrinking preserves the failure");
-                    let replay_command = opt::replay_command(a, Some(&input));
-                    let start_slice = if uses_memory {
-                        &input[..]
-                    } else {
-                        &input[..module.vars.len()]
-                    };
-                    let run_line = if fault.replay_only {
-                        replay_command.clone()
-                    } else {
-                        format!(
-                            "// run: {} -> {} with fuel {} with budget {}{}",
-                            report::store(start_slice, module.vars.len()),
-                            fault.result,
-                            a.max_steps,
-                            a.max_steps,
-                            if fault.horizon && !fault.result.starts_with("stop ") {
-                                " with horizon"
-                            } else {
-                                ""
-                            }
-                        )
-                    };
-                    let named = match (a.named, layout) {
-                        (true, Some(l)) => {
-                            Some(decode(l, &module.vars, &input).map_err(|e| {
-                                stages::fail(Exit::Internal, format!("--named: {e}"))
-                            })?)
-                        }
-                        _ => None,
-                    };
-                    failure = Some(report::Failure {
-                        replay_command: replay_command.clone(),
-                        fault,
-                        input,
-                        run_line,
-                        named,
-                    });
-                    break;
+                if !requires(&sub, words) {
+                    tally.skipped += 1;
+                    continue;
                 }
-                if checked == a.iterations {
+                tally.replayed += 1;
+                if check(words).is_some() {
+                    failure = Some(found(words.clone(), "corpus", Some(path.clone()))?);
                     break;
                 }
             }
-            if failure.is_none() && checked < a.iterations {
+            let mut generator = types::Generator(a.seed);
+            for attempt in 0..tally.cap {
+                if failure.is_some() || tally.checked == a.iterations {
+                    break;
+                }
+                let input =
+                    (a.replay.clone()).unwrap_or_else(|| types.input(&mut generator, attempt));
+                if a.replay.is_none() && !requires(&sub, &input) {
+                    tally.skipped += 1;
+                    continue;
+                }
+                tally.checked += 1;
+                let Some(fault) = check(&input) else {
+                    continue;
+                };
+                let kind = match (a.replay.is_some(), a.no_shrink) {
+                    (true, _) => "replay",
+                    (false, true) => "raw",
+                    (false, false) => "shrunk",
+                };
+                let input = match kind {
+                    "shrunk" => shrink::shrink(input, &types, |candidate| {
+                        requires(&sub, candidate)
+                            && check(candidate).is_some_and(|f| f.property == fault.property)
+                    }),
+                    _ => input,
+                };
+                let f = found(input, kind, None)?;
+                if let Some(dir) = &a.corpus {
+                    let saved = corpus::save(dir, f.fault.property, a.seed, &f.input)
+                        .map_err(|e| stages::fail(Exit::Io, format!("--corpus {dir}: {e}")))?;
+                    tally.saved = Some(saved);
+                }
+                failure = Some(f);
+            }
+            if failure.is_none() && tally.checked < a.iterations {
                 failure = Some(report::Failure {
                     named: None,
                     fault: engine::Fault {
                         property: "requires_exhausted",
                         detail: format!(
-                            "attempt cap {cap} reached; requires admitted {checked}/{} inputs",
-                            a.iterations
+                            "attempt cap {} reached; requires admitted {}/{} inputs",
+                            tally.cap, tally.checked, a.iterations
                         ),
                         result: String::new(),
                         horizon: false,
@@ -343,10 +413,13 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
                     input: Vec::new(),
                     run_line: String::new(),
                     replay_command: opt::replay_command(a, None),
+                    kind: "shrunk",
+                    shrunk: false,
+                    corpus_file: None,
                 });
             }
             let passed = failure.is_none();
-            stages::say(&report::text(a, checked, skipped, failure))?;
+            stages::say(&report::text(a, &tally, failure))?;
             Ok(if passed { Exit::Ok } else { Exit::Diagnostics })
         })
     })

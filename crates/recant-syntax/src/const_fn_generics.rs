@@ -134,7 +134,27 @@ pub(crate) fn call_type(
             .iter()
             .map(|a| expr(a, layout, locals, depth))
             .collect::<Result<Vec<_>, _>>()?;
-        return crate::const_fn_builtins::check(name, const_args.is_some(), ty, &rest);
+        let method = name.text.trim_start_matches('.');
+        let consts = match const_args {
+            Some(values)
+                if crate::const_fn_array_combinators::const_arity(method) == values.len() =>
+            {
+                Some(lengths(values, name.span, layout, locals, depth)?)
+            }
+            Some(values) => Some(vec![Length::Known(0); values.len()]),
+            None => None,
+        };
+        let result = crate::const_fn_builtins::check(name, consts.as_deref(), ty, &rest)?;
+        if result == ExprType::Unknown
+            && crate::const_fn_array_combinators::is_combinator(method)
+            && let Some(value) = locals.constant(
+                &ConstExpr::Call(name.clone(), const_args.map(<[_]>::to_vec), args.to_vec()),
+                layout,
+            )
+        {
+            return Ok(crate::const_fn_check::value_type(&value));
+        }
+        return Ok(result);
     }
     let tag = match &receiver {
         Some(ExprType::Tag(key)) => Some(ConstValue::Tag(key.clone(), 0)),
@@ -150,23 +170,7 @@ pub(crate) fn call_type(
         .get(&name.text)
         .ok_or_else(|| invalid(name.span, "constant expressions can call only const fn"))?;
     let explicit = const_args
-        .map(|args| {
-            args.iter()
-                .map(|arg| {
-                    let ty = expr(arg, layout, locals, depth)?;
-                    crate::const_fn_types::expect_scalar(ScalarType::U32, &ty, name.span)?;
-                    if let Some(s) = symbolic(arg, layout) {
-                        return Ok(Length::Symbolic(s));
-                    }
-                    argument(arg, name.span, &mut |e| {
-                        locals
-                            .constant(e, layout)
-                            .ok_or_else(|| invalid(name.span, "const fn argument must be constant"))
-                    })
-                    .map(Length::Known)
-                })
-                .collect::<Result<Vec<_>, Diagnostic>>()
-        })
+        .map(|args| lengths(args, name.span, layout, locals, depth))
         .transpose()?;
     let args = args
         .iter()
@@ -189,6 +193,30 @@ pub(crate) fn call_type(
         crate::const_fn_check::function_in(function, &instantiated, locals)?;
     }
     Ok(result)
+}
+
+fn lengths(
+    args: &[ConstExpr],
+    span: Span,
+    layout: &StructLayout,
+    locals: &Locals,
+    depth: usize,
+) -> Result<Vec<Length>, Diagnostic> {
+    args.iter()
+        .map(|arg| {
+            let ty = expr(arg, layout, locals, depth)?;
+            crate::const_fn_types::expect_scalar(ScalarType::U32, &ty, span)?;
+            if let Some(s) = symbolic(arg, layout) {
+                return Ok(Length::Symbolic(s));
+            }
+            argument(arg, span, &mut |e| {
+                locals
+                    .constant(e, layout)
+                    .ok_or_else(|| invalid(span, "const fn argument must be constant"))
+            })
+            .map(Length::Known)
+        })
+        .collect()
 }
 
 pub(crate) fn number(value: ConstValue, span: Span) -> Result<u32, Diagnostic> {

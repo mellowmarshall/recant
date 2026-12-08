@@ -131,6 +131,19 @@ impl Pattern {
         Ok(())
     }
 
+    fn open(&self, locals: &mut Locals) {
+        match self {
+            Self::Binding(name, mutable) => {
+                locals.insert(name.text.clone(), (ExprType::Unknown, *mutable));
+            }
+            Self::Tuple(patterns, _) | Self::Array(patterns, _) => {
+                patterns.iter().for_each(|p| p.open(locals));
+            }
+            Self::Struct(_, fields, _) => fields.iter().for_each(|(_, p)| p.open(locals)),
+            Self::Discard(_) => {}
+        }
+    }
+
     pub(crate) fn check(
         &self,
         ty: ExprType,
@@ -142,6 +155,10 @@ impl Pattern {
             return Ok(());
         }
         if matches!(self, Self::Discard(_)) {
+            return Ok(());
+        }
+        if ty == ExprType::Unknown {
+            self.open(locals);
             return Ok(());
         }
         let ExprType::Aggregate(value) = ty else {

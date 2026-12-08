@@ -192,6 +192,8 @@ mod const_assignment_ops;
 mod const_fn;
 mod const_fn_array_builtins;
 mod const_fn_array_check;
+mod const_fn_array_combinator_types;
+mod const_fn_array_combinators;
 mod const_fn_array_ops;
 mod const_fn_arrays;
 mod const_fn_bindings;

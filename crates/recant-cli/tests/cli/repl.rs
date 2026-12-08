@@ -383,3 +383,36 @@ fn repl_usage_errors_help_completion_and_man() {
         assert!(out.contains("repl") && out.contains("load"), "{args:?}");
     }
 }
+
+#[test]
+fn repl_const_prefix_identifiers_and_ed2027_file_load_forms() {
+    let out = repl(
+        &[],
+        "const fn constrain(v: u32) -> u32 { v + 1 }; constrain(3); const constant: u32 = 4; constant; import \"std/prng.rc\" as constants; constants::WEYL",
+    );
+    assert!(out.contains("\n4\n"), "{out}");
+    assert!(out.contains("2654435769"), "{out}");
+    assert!(!out.contains("error:"), "{out}");
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    for rel in [
+        "spec/lang/ed2027/scalar_casts.rc",
+        "spec/lang/ed2027/range_totals.rc",
+        "spec/lang/ed2027/qualified_cross_edition.rc",
+    ] {
+        let path = root.join(rel);
+        let r = recant(&[
+            "repl",
+            "--load",
+            path.to_str().unwrap(),
+            "--commands",
+            ":store",
+        ]);
+        assert_eq!(r.code, Exit::Ok, "{rel}: {r:?}");
+        assert!(!r.out.contains("error:"), "{rel}: {r:?}");
+    }
+}

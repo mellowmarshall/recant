@@ -54,6 +54,28 @@ fn store_decl(h: &str) -> Option<String> {
     (rest.starts_with(':') && !rest.starts_with("::")).then(|| name.to_owned())
 }
 
+fn bare_decl(h: &str) -> Option<String> {
+    let trimmed = h.trim().trim_end_matches(';').trim();
+    let name = ident(trimmed);
+    if !name.is_empty()
+        && name.len() == trimmed.len()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && !KEYWORDS.contains(&name)
+    {
+        return Some(name.to_owned());
+    }
+    for kw in [
+        "array", "word", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "bool",
+    ] {
+        if let Some(n) = word_after(trimmed, kw)
+            && !n.is_empty()
+        {
+            return Some(n.to_owned());
+        }
+    }
+    None
+}
+
 pub(super) fn classify(text: &str) -> Option<(Section, Option<String>)> {
     let h = head(text);
     let h = h.trim();
@@ -61,7 +83,10 @@ pub(super) fn classify(text: &str) -> Option<(Section, Option<String>)> {
     if word_after(h, "import").is_some() || h.starts_with("import\"") {
         return Some((Section::Import, None));
     }
-    if let Some(rest) = h.strip_prefix("const") {
+    if let Some(rest) = h
+        .strip_prefix("const")
+        .filter(|r| r.starts_with(char::is_whitespace))
+    {
         let rest = rest.trim_start();
         return Some(match ident(rest) {
             "fn" => (Section::Decl, named(word_after(rest, "fn"))),
@@ -98,8 +123,7 @@ impl Defs {
         self.base.join(FILE)
     }
 
-    pub(super) fn with(&self, text: &str) -> Result<Defs, String> {
-        let (section, key) = classify(text).ok_or("not a definition")?;
+    pub(super) fn with_entry(&self, section: Section, key: Option<String>, text: &str) -> Defs {
         let mut next = self.clone();
         let entry = Entry {
             section,
@@ -113,7 +137,12 @@ impl Defs {
             Some(i) => next.entries[i] = entry,
             None => next.entries.push(entry),
         }
-        Ok(next)
+        next
+    }
+
+    pub(super) fn with(&self, text: &str) -> Result<Defs, String> {
+        let (section, key) = classify(text).ok_or("not a definition")?;
+        Ok(self.with_entry(section, key, text))
     }
 
     pub(super) fn has_main(&self) -> bool {
@@ -156,14 +185,28 @@ impl Defs {
         let mut edition = None;
         for item in items(text) {
             let h = head(&item);
-            if let Some(rest) = h.trim().strip_prefix("edition") {
-                edition = Some(rest.trim().trim_matches('"').to_owned());
+            if let Some(rest) = h
+                .trim()
+                .strip_prefix("edition")
+                .filter(|r| r.starts_with(char::is_whitespace) || r.starts_with('"'))
+            {
+                edition = Some(
+                    rest.trim()
+                        .trim_end_matches(';')
+                        .trim()
+                        .trim_matches('"')
+                        .to_owned(),
+                );
                 continue;
             }
-            defs = defs.with(&item).map_err(|_| {
+            if let Ok(next) = defs.with(&item) {
+                defs = next;
+            } else if let Some(name) = bare_decl(&h) {
+                defs = defs.with_entry(Section::Decl, Some(name), &item);
+            } else {
                 let first = item.lines().find(|l| !l.trim().starts_with("//"));
-                format!("cannot read item `{}`", first.unwrap_or("").trim())
-            })?;
+                return Err(format!("cannot read item `{}`", first.unwrap_or("").trim()));
+            }
         }
         match edition.as_deref() {
             Some("2027") => Ok(defs),

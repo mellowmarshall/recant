@@ -729,6 +729,26 @@ mismatched operand types and unknown methods are R-WF-017 errors. Struct and
 enum receivers use only their own `impl` methods. In `recant-lsp`, dot
 completion, hover and signature help show these built-in methods.
 
+Edition "2027" adds more built-in integer methods. `pow(exp: u32)` wraps at the
+receiver width. `abs_diff(other)` returns the exact distance as the unsigned
+type of the same width (`i8` gives `u8`). `signum()` accepts only signed types.
+`is_power_of_two()`, `next_power_of_two()` and `ilog2()` accept only `u8`,
+`u16`, `u32` and `u64`. A narrow receiver is masked or sign-extended to its
+width first, so a value that wrapped before the call gives the same result. A
+negative or non-`u32` exponent, `next_power_of_two()` past the type maximum and
+`ilog2()` of zero are R-WF-017 errors. Constant arrays (including nested,
+struct, tuple, enum and `[T; N]` parameters) and byte strings accept `first()`,
+`last()`, `reverse()`, `contains(x)`, `count(x)` (returns `u32`),
+`starts_with(prefix)` and `ends_with(suffix)`. On a byte string, `first()` and
+`last()` return `u8`, and an empty byte string is an R-WF-017 error. On a nested
+array, `reverse()` reverses the outer rows. Arguments must match the element
+type, and untyped literals must fit it (`[u8; 2]` rejects `contains(256)`). A
+prefix or suffix may be longer than the receiver; the result is then `false`.
+A byte string compares only with a byte string or a `u8`. `sum()` returns the
+wrapping sum of an integer array at the element width. Receivers are names,
+fields, indexed elements or call results, so write `A.reverse().first()`, not
+`[1, 2].reverse()`.
+
 Edition "2027" also permits `const fn` in a local struct's `impl` block.
 `Point::new(3, 4)` calls an associated function. A first parameter `self` or
 `mut self` permits `p.norm2()` or `p.shifted(1)`. Both copy the receiver;

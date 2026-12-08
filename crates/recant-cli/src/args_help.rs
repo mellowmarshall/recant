@@ -27,6 +27,7 @@ pub fn usage() -> String {
   recant doctor [--json]
   recant mir FILE.rc [--opt] [--dot | --json]
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
+                 [--opt] [--consts]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                      [--engine mir|emu] [--fuel N] [--budget N] [--steps N] [--opt]
@@ -86,7 +87,9 @@ pub fn usage() -> String {
              in source order. State also holds recant_slots and recant_flags (0 live,
              1 parked, 2 NullZero). Stops leave state unchanged. Calls and loops run
              without interpreter fuel limits. File-relative, std/, and recant.toml
-             imports are supported. Recursion and I/O horizons are refused.
+             imports are supported. Recursion and I/O horizons are refused. --opt
+             applies the verified R-MIR optimizer first. --consts also exports
+             top-level scalar, 1D array and byte string constants.
   build      print the PISA-T assembly, or write it to OUT.s with -o
   --budgets F build, cost, check: the entry-point budgets (default config/energy.budgets at the program's
              repository root, the nearest directory above it that holds one; programs are named

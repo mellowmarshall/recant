@@ -100,7 +100,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "bindgen",
         summary: "Generate C99, C++20, Go, safe Rust or Python 3 host bindings for a Recant kernel",
         choices: &[],
-        flags: &["--lang=", "--out=", "--name="],
+        flags: &["--lang=", "--out=", "--name=", "--opt", "--consts"],
     },
     CommandSpec {
         name: "build",
@@ -328,6 +328,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--opt" => {
             "Optimize R-MIR before lowering or execution; fuzz and test compare both versions"
         }
+        "--consts" => "Export evaluated top-level scalar and 1D array constants in bindings",
         "-o" => "Write compiled PISA-T assembly to a file",
         "--msize" => "Data memory size in 32-bit words",
         "--store" => "Initial store words (comma-separated)",

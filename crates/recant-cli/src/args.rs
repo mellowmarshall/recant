@@ -75,7 +75,7 @@ pub enum Cmd {
     #[doc = "Check the installed Recant toolchain."]
     Doctor(doctor::Args),
     #[doc = "Generate host bindings."]
-    Bindgen(crate::bindgen::Args),
+    Bindgen(crate::bindgen::args::Args),
     /// `check FILE ...` (`crate::check_gate`).
     Check(CheckCmd),
     #[doc = "Check Recant source for avoidable thermodynamic costs."]
@@ -265,7 +265,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         }
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
         "fuzz" => return crate::fuzz::parse(rest).map(|a| Some(Cmd::Fuzz(a))),
-        "bindgen" => return crate::bindgen::parse(rest).map(|c| Some(Cmd::Bindgen(c))),
+        "bindgen" => return crate::bindgen::args::parse(rest).map(|c| Some(Cmd::Bindgen(c))),
         "laws" => return listing(cmd, rest).map(|json| Some(Cmd::Laws { json })),
         "editions" => return listing(cmd, rest).map(|json| Some(Cmd::Editions { json })),
         "doctor" => return doctor::parse(rest).map(|args| args.map(Cmd::Doctor)),

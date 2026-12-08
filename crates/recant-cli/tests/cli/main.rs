@@ -18,6 +18,7 @@ mod bindgen_cpp;
 mod bindgen_go;
 mod bindgen_js;
 mod bindgen_native;
+mod bindgen_opt_consts;
 mod bindgen_python;
 mod borrows;
 mod budgets;

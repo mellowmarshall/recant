@@ -16,6 +16,36 @@ pub fn read(
     src: &str,
     read: &ReadImport<'_>,
 ) -> Result<BTreeMap<String, String>, Vec<Diagnostic>> {
+    let (_, layout) = evaluate(path, src, read)?;
+    Ok(layout
+        .consts
+        .iter()
+        .map(|(name, value)| (name.clone(), display(&layout, value, 0)))
+        .collect())
+}
+
+#[doc = "Evaluate the root module's scalar and one-dimensional scalar array constants in source order."]
+#[doc = "The caller must run on the parser stack; composite constants are skipped."]
+pub fn typed(
+    path: Option<&Path>,
+    src: &str,
+    read: &ReadImport<'_>,
+) -> Result<Vec<crate::const_typed::TypedConst>, Vec<Diagnostic>> {
+    let (names, layout) = evaluate(path, src, read)?;
+    Ok(names
+        .into_iter()
+        .filter_map(|name| {
+            let value = layout.consts.get(&name)?;
+            crate::const_typed::TypedConst::new(name, value)
+        })
+        .collect())
+}
+
+fn evaluate(
+    path: Option<&Path>,
+    src: &str,
+    read: &ReadImport<'_>,
+) -> Result<(Vec<String>, StructLayout), Vec<Diagnostic>> {
     let parsed = crate::parse::parse_tokens(src, true)?;
     let (mut tokens, mut tree) = (parsed.tokens, parsed.tree);
     let imports = Reader::new(&tokens)
@@ -49,15 +79,18 @@ pub fn read(
         .map(|d| reader.top_decl(d))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|d| vec![d])?;
+    let names = decls
+        .iter()
+        .filter_map(|d| match d {
+            structs::TopDecl::Const { name, .. } => Some(name.text.clone()),
+            _ => None,
+        })
+        .collect();
     let (_, _, layout) = structs::build_decls(&decls, &HashSet::new(), initial, &mut errors);
     if !errors.is_empty() {
         return Err(errors);
     }
-    Ok(layout
-        .consts
-        .iter()
-        .map(|(name, value)| (name.clone(), display(&layout, value, 0)))
-        .collect())
+    Ok((names, layout))
 }
 
 fn scalar(ty: ScalarType, value: u64) -> String {

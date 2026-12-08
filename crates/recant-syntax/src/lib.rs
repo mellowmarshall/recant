@@ -52,6 +52,7 @@ mod const_enum_eval;
 mod const_enum_match;
 mod const_enum_types;
 mod const_expr;
+pub mod const_typed;
 pub mod const_values;
 mod const_word;
 pub mod contracts;

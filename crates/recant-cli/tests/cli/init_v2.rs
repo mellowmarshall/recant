@@ -284,6 +284,33 @@ fn init_v2_refusals_roll_back_and_keep_existing_files() {
         assert_eq!(fs::read(&path).unwrap(), b"keep me\n");
         assert_eq!(project.files(), [existing]);
     }
+    let blocker = Project::new();
+    fs::create_dir_all(blocker.path()).unwrap();
+    let file = blocker.path().join("file");
+    fs::write(&file, b"not a dir\n").unwrap();
+    let nested = file.join("nested");
+    let refused = recant(&["init", nested.to_str().unwrap()]);
+    assert_eq!(refused.code, Exit::Io, "{refused:?}");
+    assert!(
+        refused
+            .err
+            .contains(&format!("{}: not a directory", file.display())),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"not a dir\n");
+    #[cfg(unix)]
+    {
+        let project = Project::new();
+        let outside = Project::new();
+        fs::create_dir_all(project.path()).unwrap();
+        fs::create_dir_all(outside.path()).unwrap();
+        std::os::unix::fs::symlink(outside.path(), project.path().join("src")).unwrap();
+        let refused = project.init(&["--template", "minimal"]);
+        assert_eq!(refused.code, Exit::Io, "{refused:?}");
+        assert!(refused.err.contains("not a directory"), "{refused:?}");
+        assert!(!outside.path().join("main.rc").exists());
+        assert!(!project.path().join("recant.toml").exists());
+    }
 }
 
 #[test]

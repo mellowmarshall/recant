@@ -95,24 +95,44 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<crate::args::Cmd>, String>
     })))
 }
 
-fn make_dirs(path: &Path, made: &mut Vec<PathBuf>) -> io::Result<()> {
-    if fs::symlink_metadata(path).is_ok() {
-        return if path.is_dir() {
-            Ok(())
-        } else {
-            Err(io::ErrorKind::AlreadyExists.into())
-        };
+fn make_dirs(path: &Path, follow: bool, made: &mut Vec<PathBuf>) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            let is_dir = if follow { path.is_dir() } else { meta.is_dir() };
+            return if is_dir {
+                Ok(())
+            } else {
+                Err(format!("{}: not a directory", path.display()))
+            };
+        }
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) => {}
+        Err(e) => return Err(format!("{}: {e}", path.display())),
     }
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        make_dirs(parent, made)?;
+        make_dirs(parent, true, made)?;
     }
     match fs::create_dir(path) {
         Ok(()) => {
             made.push(path.to_path_buf());
             Ok(())
         }
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && path.is_dir() => Ok(()),
-        Err(e) => Err(e),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let is_dir = if follow {
+                path.is_dir()
+            } else {
+                fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+            };
+            if is_dir {
+                Ok(())
+            } else {
+                Err(format!("{}: not a directory", path.display()))
+            }
+        }
+        Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }
 
@@ -158,11 +178,11 @@ fn scaffold(args: &Args, name: &str) -> Result<Vec<&'static str>, String> {
     files.extend(args.template.sources(args.edition).iter().copied());
     let mut made = Vec::new();
     let mut created = Vec::new();
-    let result = ["src", "tests"]
-        .into_iter()
-        .try_for_each(|dir| {
-            let path = args.dir.join(dir);
-            make_dirs(&path, &mut made).map_err(|e| format!("{}: {e}", path.display()))
+    let result = make_dirs(&args.dir, true, &mut made)
+        .and_then(|()| {
+            ["src", "tests"]
+                .into_iter()
+                .try_for_each(|dir| make_dirs(&args.dir.join(dir), false, &mut made))
         })
         .and_then(|()| {
             files.iter().try_for_each(|(file, text)| {

@@ -67,7 +67,7 @@ pub(super) fn js(shape: &ConstShape, data: &ConstData, name: &str, lang: &str) -
     format!(
         "export const {name}{} = {};\n",
         js::annotation(ts, &ts_type(shape)),
-        js_value(shape, data)
+        js_value(shape, data, ts)
     )
 }
 
@@ -99,13 +99,13 @@ fn ts_type(shape: &ConstShape) -> String {
     }
 }
 
-fn js_value(shape: &ConstShape, data: &ConstData) -> String {
+fn js_value(shape: &ConstShape, data: &ConstData, ts: bool) -> String {
     if let Some(leaf) = leaf(shape, data, "js") {
         return leaf;
     }
     let items: Vec<String> = parts(shape, data)
         .into_iter()
-        .map(|(s, d)| js_value(s, d))
+        .map(|(s, d)| js_value(s, d, ts))
         .collect();
     if let ConstShape::Struct(_, fields) = shape {
         let body: Vec<String> = field_names(fields, "js")
@@ -114,6 +114,9 @@ fn js_value(shape: &ConstShape, data: &ConstData) -> String {
             .map(|(field, value)| format!("{field}: {value}"))
             .collect();
         return format!("Object.freeze({{ {} }})", body.join(", "));
+    }
+    if ts && matches!(shape, ConstShape::Tuple(_)) {
+        return format!("Object.freeze([{}] as const)", items.join(", "));
     }
     format!("Object.freeze([{}])", items.join(", "))
 }

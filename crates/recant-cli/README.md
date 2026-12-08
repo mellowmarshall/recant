@@ -154,7 +154,10 @@ the synopsis, the flags with their defaults and the exit codes
   const` arrays, tuples and `Copy` structs, Go inline struct types,
   Python nested tuples and `NamedTuple` classes, TypeScript and
   JavaScript values frozen at every depth with exact `readonly` types).
-  Payload enums, empty arrays and symbolic values are skipped
+  Generated constant struct types are distinct from kernel state record
+  types, and host-keyword field names fall back to a trailing `_` or
+  positional `f0`/`F0` names where needed. Payload enums, empty arrays
+  and symbolic values are skipped
   (`src/bindgen_consts.rs` and its `_c`, `_native` and `_script` siblings).
 - `recant-energy-lock energy.lock [--check]` writes (checks) the
   repository's `energy.lock` (`src/energy_lock.rs`, from the programs of

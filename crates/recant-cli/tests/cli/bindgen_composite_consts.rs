@@ -227,18 +227,36 @@ fn javascript(lang: &str, ext: &str) {
         &[
             "export const G2: readonly (readonly number[])[] = Object.freeze([Object.freeze([1, -2, 3]), Object.freeze([-4, 5, -6])]);\n",
             "export const ORIGIN: { readonly x: number; readonly y: boolean } = Object.freeze({ x: -3, y: true });\n",
-            "export const T: readonly [number, bigint, boolean] = Object.freeze([7, -9n, true]);\n",
+            "export const T: readonly [number, bigint, boolean] = Object.freeze([7, -9n, true] as const);\n",
+            "export const PAIRS: readonly (readonly [number, number])[] = Object.freeze([Object.freeze([1, -1] as const), Object.freeze([2, -2] as const)]);\n",
             "export const PTS: readonly { readonly x: number; readonly y: boolean }[] = ",
             "export const C: number = 1;\n",
         ]
     } else {
-        &["export const ONE = Object.freeze([Object.freeze([42])]);\n"]
+        &[
+            "export const ONE = Object.freeze([Object.freeze([42])]);\n",
+            "export const PAIRS = Object.freeze([Object.freeze([1, -1]), Object.freeze([2, -2])]);\n",
+        ]
     };
     for line in lines {
         assert!(out.contains(line), "{line}\n{out}");
     }
     dir.write("package.json", "{\"type\":\"module\"}");
-    dir.write(&format!("kernel.{ext}"), &out);
+    let kernel = dir.write(&format!("kernel.{ext}"), &out);
+    if ts
+        && Command::new("tsc")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    {
+        native(
+            Command::new("tsc")
+                .args([
+                    "--noEmit", "--strict", "--target", "es2022", "--module", "nodenext",
+                ])
+                .arg(&kernel),
+        );
+    }
     let typed = if ts {
         "const g2: readonly (readonly number[])[] = k.G2;\nconst big: { readonly w: bigint; readonly t: readonly [number, boolean] } = k.BIG;\nassert.equal(g2.length + big.t.length, 4);\n"
     } else {

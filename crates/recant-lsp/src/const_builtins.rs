@@ -2,86 +2,194 @@ use crate::analysis::Analysis;
 use crate::json::{Json, number, object, string};
 use crate::symbols::{self, Class, Symbol};
 
-const METHODS: [(&str, &str, &str); 13] = [
+const METHODS: [(&str, &str, &str, Kind); 27] = [
     (
         "count_ones",
         "fn count_ones(self) -> u32",
         "Number of one bits.",
+        Kind::Int,
     ),
     (
         "count_zeros",
         "fn count_zeros(self) -> u32",
         "Number of zero bits at the receiver width.",
+        Kind::Int,
     ),
     (
         "leading_zeros",
         "fn leading_zeros(self) -> u32",
         "Zero bits above the highest one bit.",
+        Kind::Int,
     ),
     (
         "trailing_zeros",
         "fn trailing_zeros(self) -> u32",
         "Zero bits below the lowest one bit.",
+        Kind::Int,
     ),
     (
         "reverse_bits",
         "fn reverse_bits(self) -> Self",
         "Bit order reversed at the receiver width.",
+        Kind::Int,
     ),
     (
         "swap_bytes",
         "fn swap_bytes(self) -> Self",
         "Byte order reversed at the receiver width.",
+        Kind::Int,
     ),
     (
         "rotate_left",
         "fn rotate_left(self, n: u32) -> Self",
         "Rotate left by `n % width` bits.",
+        Kind::Int,
     ),
     (
         "rotate_right",
         "fn rotate_right(self, n: u32) -> Self",
         "Rotate right by `n % width` bits.",
+        Kind::Int,
     ),
     (
         "abs",
         "fn abs(self) -> Self",
         "Absolute value of a signed scalar; `MIN.abs()` is an error.",
+        Kind::Signed,
     ),
     (
         "min",
         "fn min(self, other: Self) -> Self",
         "Smaller of two values of the same type.",
+        Kind::Int,
     ),
     (
         "max",
         "fn max(self, other: Self) -> Self",
         "Larger of two values of the same type.",
+        Kind::Int,
     ),
     (
         "clamp",
         "fn clamp(self, lo: Self, hi: Self) -> Self",
         "Receiver limited to `lo..=hi`; requires `lo <= hi`.",
+        Kind::Int,
+    ),
+    (
+        "pow",
+        "fn pow(self, exp: u32) -> Self",
+        "Wrapping power at the receiver width.",
+        Kind::Int,
+    ),
+    (
+        "abs_diff",
+        "fn abs_diff(self, other: Self) -> Unsigned",
+        "Exact distance as the unsigned type of the same width.",
+        Kind::Int,
+    ),
+    (
+        "signum",
+        "fn signum(self) -> Self",
+        "`-1`, `0`, or `1` by the sign of a signed scalar.",
+        Kind::Signed,
+    ),
+    (
+        "is_power_of_two",
+        "fn is_power_of_two(self) -> bool",
+        "True when exactly one bit is set.",
+        Kind::Unsigned,
+    ),
+    (
+        "next_power_of_two",
+        "fn next_power_of_two(self) -> Self",
+        "Smallest power of two `>= self`; overflow is an error.",
+        Kind::Unsigned,
+    ),
+    (
+        "ilog2",
+        "fn ilog2(self) -> u32",
+        "Index of the highest one bit; `0.ilog2()` is an error.",
+        Kind::Unsigned,
     ),
     (
         "len",
         "fn len(self) -> u32",
         "Outer length of a constant array or byte string.",
+        Kind::Array,
+    ),
+    (
+        "first",
+        "fn first(self) -> T",
+        "First element (a `u8` for a byte string); empty is an error.",
+        Kind::Array,
+    ),
+    (
+        "last",
+        "fn last(self) -> T",
+        "Last element (a `u8` for a byte string); empty is an error.",
+        Kind::Array,
+    ),
+    (
+        "reverse",
+        "fn reverse(self) -> Self",
+        "Same array or byte string with the outer order reversed.",
+        Kind::Array,
+    ),
+    (
+        "contains",
+        "fn contains(self, elem: T) -> bool",
+        "True when an element equals `elem`.",
+        Kind::Array,
+    ),
+    (
+        "count",
+        "fn count(self, elem: T) -> u32",
+        "Number of elements equal to `elem`.",
+        Kind::Array,
+    ),
+    (
+        "sum",
+        "fn sum(self) -> T",
+        "Wrapping sum of an integer array at the element width.",
+        Kind::Array,
+    ),
+    (
+        "starts_with",
+        "fn starts_with(self, prefix: [T; M]) -> bool",
+        "True when the leading elements equal `prefix`.",
+        Kind::Array,
+    ),
+    (
+        "ends_with",
+        "fn ends_with(self, suffix: [T; M]) -> bool",
+        "True when the trailing elements equal `suffix`.",
+        Kind::Array,
     ),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
-enum Receiver {
+enum Kind {
+    Int,
     Signed,
     Unsigned,
     Array,
 }
 
-fn applies(method: &str, receiver: Receiver) -> bool {
-    match receiver {
-        Receiver::Array => method == "len",
-        Receiver::Unsigned => method != "len" && method != "abs",
-        Receiver::Signed => method != "len",
+#[derive(Clone, Copy, PartialEq)]
+enum Receiver {
+    Signed,
+    Unsigned,
+    Word,
+    Array,
+}
+
+fn applies(kind: Kind, receiver: Receiver) -> bool {
+    match (kind, receiver) {
+        (Kind::Array, r) => r == Receiver::Array,
+        (_, Receiver::Array) => false,
+        (Kind::Int, _) => true,
+        (Kind::Signed, r) => r == Receiver::Signed,
+        (Kind::Unsigned, r) => r == Receiver::Unsigned,
     }
 }
 
@@ -120,7 +228,8 @@ fn receiver(doc: &Analysis, base: usize, offset: usize) -> Option<Receiver> {
     }
     match doc.scalar_type(hit.file, symbol)? {
         "i8" | "i16" | "i32" | "i64" => Some(Receiver::Signed),
-        "u8" | "u16" | "u32" | "u64" | "word" => Some(Receiver::Unsigned),
+        "u8" | "u16" | "u32" | "u64" => Some(Receiver::Unsigned),
+        "word" => Some(Receiver::Word),
         _ => None,
     }
 }
@@ -135,8 +244,8 @@ pub(crate) fn complete(
     let Some(receiver) = receiver(doc, base, offset) else {
         return;
     };
-    for (name, label, _) in METHODS {
-        if applies(name, receiver) && name.starts_with(prefix) {
+    for (name, label, _, kind) in METHODS {
+        if applies(kind, receiver) && name.starts_with(prefix) {
             items.push(object([
                 ("label", string(name)),
                 ("kind", number(2)),
@@ -146,7 +255,9 @@ pub(crate) fn complete(
     }
 }
 
-fn method(doc: &Analysis, index: usize) -> Option<(&'static str, &'static str, &'static str)> {
+type Method = (&'static str, &'static str, &'static str, Kind);
+
+fn method(doc: &Analysis, index: usize) -> Option<Method> {
     let tokens = &doc.graph.files[0].tokens;
     let name = &tokens.get(index)?.text;
     if index == 0 || tokens[index - 1].text != "." {
@@ -166,14 +277,14 @@ pub(crate) fn hover(doc: &Analysis, index: usize) -> Option<String> {
     if doc.graph.files[0].tokens.get(index + 1)?.text != "(" {
         return None;
     }
-    let (_, label, doc) = method(doc, index)?;
+    let (_, label, doc, _) = method(doc, index)?;
     Some(format!(
         "**built-in const method**\n\n```recant\n{label}\n```\n\n{doc}"
     ))
 }
 
 pub(crate) fn signature(doc: &Analysis, callee: usize, active: usize) -> Option<Json> {
-    let (_, label, _) = method(doc, callee)?;
+    let (_, label, ..) = method(doc, callee)?;
     let params = label
         .split_once('(')?
         .1

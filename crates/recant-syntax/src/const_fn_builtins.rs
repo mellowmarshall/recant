@@ -22,8 +22,10 @@ pub(crate) fn applies_value(receiver: &ConstValue) -> bool {
 fn arity(method: &str) -> Option<usize> {
     Some(match method {
         "count_ones" | "count_zeros" | "leading_zeros" | "trailing_zeros" | "reverse_bits"
-        | "swap_bytes" | "abs" | "len" => 0,
-        "rotate_left" | "rotate_right" | "min" | "max" => 1,
+        | "swap_bytes" | "abs" | "len" | "is_power_of_two" | "next_power_of_two" | "ilog2"
+        | "signum" | "first" | "last" | "reverse" | "sum" => 0,
+        "rotate_left" | "rotate_right" | "min" | "max" | "pow" | "abs_diff" | "contains"
+        | "count" | "starts_with" | "ends_with" => 1,
         "clamp" => 2,
         _ => return None,
     })
@@ -60,7 +62,28 @@ fn counting(method: &str) -> bool {
 }
 
 fn ordering(method: &str) -> bool {
-    matches!(method, "min" | "max" | "clamp")
+    matches!(method, "min" | "max" | "clamp" | "abs_diff")
+}
+
+fn unsigned_only(method: &str) -> bool {
+    matches!(method, "is_power_of_two" | "next_power_of_two" | "ilog2")
+}
+
+fn not_unsigned(span: Span, method: &str) -> Diagnostic {
+    invalid(
+        span,
+        format!("`.{method}()` requires an unsigned u8, u16, u32, or u64 receiver"),
+    )
+}
+
+pub(crate) fn unsigned(t: ScalarType) -> ScalarType {
+    match t {
+        ScalarType::I8 => ScalarType::U8,
+        ScalarType::I16 => ScalarType::U16,
+        ScalarType::I32 => ScalarType::U32,
+        ScalarType::I64 => ScalarType::U64,
+        other => other,
+    }
 }
 
 fn bool_receiver(span: Span, method: &str) -> Diagnostic {
@@ -70,10 +93,10 @@ fn bool_receiver(span: Span, method: &str) -> Diagnostic {
     )
 }
 
-fn not_signed(span: Span) -> Diagnostic {
+fn not_signed(span: Span, method: &str) -> Diagnostic {
     invalid(
         span,
-        "`.abs()` requires a signed i8, i16, i32, or i64 receiver",
+        format!("`.{method}()` requires a signed i8, i16, i32, or i64 receiver"),
     )
 }
 
@@ -98,6 +121,9 @@ pub(crate) fn check(
             )),
         };
     }
+    if crate::const_fn_array_builtins::is_array_method(method) {
+        return crate::const_fn_array_builtins::check(span, method, receiver, args);
+    }
     let mut ty = match receiver {
         ExprType::Scalar(ScalarType::Bool) => return Err(bool_receiver(span, method)),
         ExprType::Scalar(t) => Some(*t),
@@ -109,15 +135,25 @@ pub(crate) fn check(
             ));
         }
     };
-    if counting(method) {
+    if unsigned_only(method) && ty.is_some_and(|t| !t.is_unsigned()) {
+        return Err(not_unsigned(span, method));
+    }
+    if counting(method) || method == "ilog2" {
         return Ok(ExprType::Scalar(ScalarType::U32));
+    }
+    if method == "is_power_of_two" {
+        return Ok(ExprType::Scalar(ScalarType::Bool));
     }
     if *receiver == ExprType::Unknown {
         return Ok(ExprType::Unknown);
     }
     match method {
-        "rotate_left" | "rotate_right" => expect_scalar(ScalarType::U32, &args[0], span)?,
-        "abs" if !ty.is_some_and(ScalarType::is_signed) => return Err(not_signed(span)),
+        "rotate_left" | "rotate_right" | "pow" => {
+            expect_scalar(ScalarType::U32, &args[0], span)?;
+        }
+        "abs" | "signum" if !ty.is_some_and(ScalarType::is_signed) => {
+            return Err(not_signed(span, method));
+        }
         _ if ordering(method) => {
             for arg in args {
                 match (arg, ty) {
@@ -132,6 +168,9 @@ pub(crate) fn check(
             }
         }
         _ => {}
+    }
+    if method == "abs_diff" {
+        ty = ty.map(unsigned);
     }
     Ok(ty.map_or(ExprType::UntypedInt, ExprType::Scalar))
 }
@@ -158,11 +197,40 @@ pub(crate) fn eval(
         };
         return Ok(ConstValue::Scalar(ScalarType::U32, n.into()));
     }
+    if crate::const_fn_array_builtins::is_array_method(method) {
+        return crate::const_fn_array_builtins::eval(span, method, receiver, values.get(1));
+    }
+    if method == "abs_diff" {
+        return crate::const_fn_int_builtins::abs_diff(values, span);
+    }
     if ordering(method) {
         return order(method, values, span);
     }
     let (ty, u, w) = operand(receiver, method, span)?;
+    if unsigned_only(method) && ty.is_some_and(|t| !t.is_unsigned()) {
+        return Err(not_unsigned(span, method));
+    }
     let bits = match method {
+        "is_power_of_two" => {
+            return Ok(ConstValue::Scalar(
+                ScalarType::Bool,
+                u64::from(u.is_power_of_two()),
+            ));
+        }
+        "ilog2" if u == 0 => return Err(invalid(span, "`.ilog2()` of zero is undefined")),
+        "ilog2" => return Ok(count(u.ilog2())),
+        "next_power_of_two" => return crate::const_fn_int_builtins::next_power(u, w, ty, span),
+        "pow" => return crate::const_fn_int_builtins::pow(u, w, ty, &values[1], span),
+        "signum" => {
+            if !ty.is_some_and(ScalarType::is_signed) {
+                return Err(not_signed(span, method));
+            }
+            match (extend(u, w) as i64).signum() {
+                0 => 0,
+                1 => 1,
+                _ => mask(w),
+            }
+        }
         "count_ones" => return Ok(count(u.count_ones())),
         "count_zeros" => return Ok(count(w - u.count_ones())),
         "leading_zeros" => return Ok(count(u.leading_zeros() - (64 - w))),
@@ -184,7 +252,7 @@ pub(crate) fn eval(
         }
         _ => {
             if !ty.is_some_and(ScalarType::is_signed) {
-                return Err(not_signed(span));
+                return Err(not_signed(span, method));
             }
             let s = extend(u, w) as i64;
             if s == i64::MIN >> (64 - w) {
@@ -200,11 +268,11 @@ fn count(n: u32) -> ConstValue {
     ConstValue::Scalar(ScalarType::U32, n.into())
 }
 
-fn mask(w: u32) -> u64 {
+pub(crate) fn mask(w: u32) -> u64 {
     u64::MAX >> (64 - w)
 }
 
-fn extend(u: u64, w: u32) -> u64 {
+pub(crate) fn extend(u: u64, w: u32) -> u64 {
     (((u << (64 - w)) as i64) >> (64 - w)) as u64
 }
 
@@ -244,7 +312,7 @@ fn operand(
     }
 }
 
-fn value(ty: Option<ScalarType>, w: u32, bits: u64) -> ConstValue {
+pub(crate) fn value(ty: Option<ScalarType>, w: u32, bits: u64) -> ConstValue {
     match ty {
         None if w == 64 => ConstValue::Wide(bits),
         None => ConstValue::Word(bits as u32),
@@ -262,7 +330,9 @@ fn value(ty: Option<ScalarType>, w: u32, bits: u64) -> ConstValue {
     }
 }
 
-fn order(method: &str, values: &[ConstValue], span: Span) -> Result<ConstValue, Diagnostic> {
+pub(crate) type Keys = (Option<ScalarType>, Vec<ConstValue>, Vec<i128>);
+
+pub(crate) fn keys(method: &str, values: &[ConstValue], span: Span) -> Result<Keys, Diagnostic> {
     let mut target = None;
     for v in values {
         match parts(v, span)? {
@@ -294,6 +364,11 @@ fn order(method: &str, values: &[ConstValue], span: Span) -> Result<ConstValue, 
             None => integer(v, span),
         })
         .collect::<Result<Vec<_>, _>>()?;
+    Ok((target, values, keys))
+}
+
+fn order(method: &str, values: &[ConstValue], span: Span) -> Result<ConstValue, Diagnostic> {
+    let (target, values, keys) = keys(method, values, span)?;
     let pick = match method {
         "min" => usize::from(keys[1] < keys[0]),
         "max" => usize::from(keys[1] > keys[0]),

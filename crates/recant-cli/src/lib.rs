@@ -67,6 +67,7 @@ pub mod harness;
 mod harness_json;
 pub mod harness_vectors;
 pub mod init;
+pub mod init_templates;
 mod lint;
 pub mod man;
 mod mir_export;

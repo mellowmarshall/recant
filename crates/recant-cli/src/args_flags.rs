@@ -31,9 +31,9 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "init",
-        summary: "Initialize a Recant project with recant.toml and src/main.rc",
+        summary: "Initialize a Recant project from a minimal, crypto, dsp, ecc or lib template",
         choices: &[],
-        flags: &["--name="],
+        flags: &["--name=", "--edition=", "--template=", "--json"],
     },
     CommandSpec {
         name: "check",
@@ -273,6 +273,8 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
             "js",
             "javascript",
         ],
+        ("init", "--edition") => &["2026", "2027"],
+        ("init", "--template") => &crate::init_templates::Template::NAMES,
         ("run", "--engine") => &["mir", "emu"],
         ("test" | "fuzz" | "bench", "--engine") => &["mir", "emu", "both"],
         _ => &[],
@@ -290,6 +292,10 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--name" => "Override project or binding name prefix",
         "--lang" => {
             "Select target binding language (c, rust, python or py, cpp or c++, go, ts or typescript, js or javascript)"
+        }
+        "--edition" => "Select the project edition (2026 or 2027)",
+        "--template" => {
+            "Select the init template (minimal, crypto, dsp, ecc or lib; all but minimal need 2027)"
         }
         "--markdown" => "Emit Markdown tables",
         "--dot" => "Emit Graphviz R-MIR control flow with procedure clusters",

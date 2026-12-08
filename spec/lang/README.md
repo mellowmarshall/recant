@@ -1100,7 +1100,8 @@ not execute the program again or repeat input/output effects.
 
 `break LINE` or `break PROC` returns an ID; `breaks` lists IDs and `delete ID`
 removes one. `break LINE if COND` and `break PROC if COND` stop only when COND
-holds on the state after the event. COND is `LHS OP RHS` with OP one of `==`,
+holds on the state after the step (in reverse, the rewound state before the
+reversed step ran). COND is `LHS OP RHS` with OP one of `==`,
 `!=`, `<`, `<=`, `>`, `>=`. LHS is a scalar source path (`p.x`, `t.1`,
 `pts[0].y`, `grid[1][2]`), a lowered word (`s__x`), or `m[ADDR]`. RHS is a
 decimal or `0x` literal, `true`, `false`, or another scalar. Values compare by

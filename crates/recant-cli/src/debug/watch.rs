@@ -24,19 +24,22 @@ pub(super) fn target(s: &Session, host: &Host, value: &str) -> Result<(String, T
         .collect();
     let typed = path::layout(host)
         .and_then(|l| path::resolve(l, &s.names, value))
-        .and_then(|t| t.slots());
-    match typed {
-        Ok(slots) => targets.extend(slots.into_iter().map(|slot| match s.names.get(slot) {
-            Some(name) => name.clone(),
-            None => format!("m[{}]", slot - s.names.len()),
-        })),
+        .and_then(|t| Ok((t.canonical().to_owned(), t.slots()?)));
+    let name = match typed {
+        Ok((canonical, slots)) => {
+            targets.extend(slots.into_iter().map(|slot| match s.names.get(slot) {
+                Some(name) => name.clone(),
+                None => format!("m[{}]", slot - s.names.len()),
+            }));
+            canonical
+        }
         Err(e) if targets.is_empty() && path::structured(value) => return Err(e),
-        Err(_) => {}
-    }
+        Err(_) => value.into(),
+    };
     if targets.is_empty() {
         return Err(format!("unknown watch target `{value}`"));
     }
-    Ok((value.into(), targets))
+    Ok((name, targets))
 }
 
 pub(super) fn touched(targets: &Targets, delta: &str) -> bool {

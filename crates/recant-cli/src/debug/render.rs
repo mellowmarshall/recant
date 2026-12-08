@@ -143,6 +143,7 @@ Line breaks match the executed step in either direction, after its deltas.
 Procedure breaks: forward enters PROC; reverse crosses either boundary of PROC.
 Conditions compare one scalar path, lowered word, or m[ADDR] with ==, !=, <, <=,
 >, >= against a literal (decimal, 0x hex, true, false) or another scalar.
+In reverse, conditions see the rewound state (before the reversed step ran).
 PATH is a declared global, field, tuple position, or element: p.x, t.1, pts[0].y,
 grid[1]. state decodes globals with their declared types; watch PATH tracks
 every word under PATH, including memory words and both halves of 64-bit values.

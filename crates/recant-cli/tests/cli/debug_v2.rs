@@ -117,12 +117,16 @@ assert '  t.1\n' not in r[39]['output'] and '  wide\n' in r[39]['output']
     script(
         SRC,
         MEM,
-        "watch p; watch pts[0]; c; c; rc; watch m[00]; watches",
+        "watch p; watch pts[0]; c; c; rc; watch m[00]; watch grid[01]; watch grid[1]; watches; unwatch grid[1]; watches; state grid[01]",
         r#"
 assert all(j['ok'] for j in r[1:])
 assert r[3]['hit']=='watch p' and r[4]['hit']=='watch pts[0]' and r[4]['memory'][11]==4
 assert r[5]['hit']=='watch pts[0]'
-assert r[7]['output']=='watches:\n  m[0]\n  p\n  pts[0]\n'
+assert r[7]['output']=='watch grid[1]\n' and r[8]['output']=='watch grid[1]\n'
+assert r[9]['output']=='watches:\n  grid[1]\n  m[0]\n  p\n  pts[0]\n'
+assert r[10]['output']=='removed watch grid[1]\n'
+assert r[11]['output']=='watches:\n  m[0]\n  p\n  pts[0]\n'
+assert r[12]['output']=='grid[1] = [0, 0, 3]\n'
 "#,
     );
 }

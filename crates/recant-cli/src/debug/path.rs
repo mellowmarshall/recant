@@ -9,6 +9,21 @@ pub(super) type Host = Result<Layout, String>;
 pub(super) struct Typed<'a> {
     tree: Tree<'a>,
     part: Part<'a>,
+    canonical: String,
+}
+
+fn format_segments(segments: &[Segment]) -> String {
+    segments
+        .iter()
+        .map(|seg| {
+            let mut s = seg.name.clone();
+            for i in &seg.index {
+                s.push_str(&format!("[{i}]"));
+            }
+            s
+        })
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 pub(super) fn layout(host: &Host) -> Result<&Layout, String> {
@@ -77,7 +92,11 @@ pub(super) fn resolve<'a>(
         if !last {
             return Err(format!("`{}` has no fields", seg.name));
         }
-        return Ok(Typed { tree, part });
+        return Ok(Typed {
+            tree,
+            part,
+            canonical: format_segments(&segments),
+        });
     }
     Err("empty path".into())
 }
@@ -116,6 +135,10 @@ fn slice<'a>(
 }
 
 impl Typed<'_> {
+    pub fn canonical(&self) -> &str {
+        &self.canonical
+    }
+
     pub fn scalar(&self) -> Option<&'static str> {
         match &self.part {
             Part::Field(field, _) => match field.kind {
@@ -148,9 +171,9 @@ pub(super) fn show(s: &Session, host: &Host, path: Option<&str>) -> Result<Strin
     let words = s.words();
     match path {
         None => Ok(render::decode(layout, &s.names, &words)?.human()),
-        Some(path) => Ok(format!(
-            "{path} = {}\n",
-            resolve(layout, &s.names, path)?.text(&words)?
-        )),
+        Some(path) => {
+            let typed = resolve(layout, &s.names, path)?;
+            Ok(format!("{} = {}\n", typed.canonical(), typed.text(&words)?))
+        }
     }
 }

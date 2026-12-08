@@ -24,8 +24,8 @@ pub fn read(
         .collect())
 }
 
-#[doc = "Evaluate the root module's scalar and one-dimensional scalar array constants in source order."]
-#[doc = "The caller must run on the parser stack; composite constants are skipped."]
+#[doc = "Evaluate the root module's host-exportable constants in source order."]
+#[doc = "The caller must run on the parser stack; payload enums, empty arrays, and symbolic values are skipped."]
 pub fn typed(
     path: Option<&Path>,
     src: &str,
@@ -36,7 +36,7 @@ pub fn typed(
         .into_iter()
         .filter_map(|name| {
             let value = layout.consts.get(&name)?;
-            crate::const_typed::TypedConst::new(name, value)
+            crate::const_typed::TypedConst::new(name, value, &layout)
         })
         .collect())
 }

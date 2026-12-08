@@ -1,28 +1,79 @@
-use super::{cpp_layout, go_layout, ident, js, js_layout, python_layout};
-use recant_syntax::const_typed::{ConstType, TypedConst};
+use super::python_layout;
+use super::{consts_c, consts_native, consts_script, cpp_layout, go_layout, ident, js_layout};
+use recant_syntax::const_typed::{ConstData, ConstShape, ConstType, TypedConst};
 use std::collections::BTreeSet;
 
+pub(super) struct Out<'a> {
+    pub(super) lang: &'a str,
+    taken: BTreeSet<String>,
+    types: Vec<(ConstShape, String)>,
+    pub(super) defs: String,
+}
+
+impl Out<'_> {
+    pub(super) fn lookup(&self, shape: &ConstShape) -> Option<String> {
+        self.types
+            .iter()
+            .find(|(s, _)| s == shape)
+            .map(|(_, n)| n.clone())
+    }
+
+    pub(super) fn define(&mut self, shape: &ConstShape, candidate: &str) -> String {
+        let base: String = candidate
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let base = base.trim_matches('_').replace("__", "_");
+        let base = if base.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            base
+        } else {
+            format!("T{base}")
+        };
+        let name = (1..)
+            .map(|n| match n {
+                1 => base.clone(),
+                n => format!("{base}{n}"),
+            })
+            .find(|n| valid(n, self.lang) && !self.taken.contains(n))
+            .expect("unbounded candidates");
+        self.taken.insert(name.clone());
+        self.types.push((shape.clone(), name.clone()));
+        name
+    }
+
+    pub(super) fn defined(&self) -> usize {
+        self.types.len()
+    }
+}
+
 pub(super) fn attach(text: String, consts: &[TypedConst], lang: &str, prefix: &str) -> String {
-    let mut taken: BTreeSet<String> = text
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .chain("int bool tuple number bigint boolean readonly Object freeze".split(' '))
-        .map(String::from)
-        .collect();
+    let mut out = Out {
+        lang,
+        taken: text
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .chain("int bool tuple number bigint boolean readonly Object freeze".split(' '))
+            .map(String::from)
+            .collect(),
+        types: Vec::new(),
+        defs: String::new(),
+    };
     let mut block = String::new();
-    if lang == "c" && consts.iter().any(|c| c.ty == ConstType::Bool) {
+    if lang == "c" && consts.iter().any(|c| has_bool(&c.shape)) {
         block += "#include <stdbool.h>\n";
     }
-    for c in consts.iter().filter(|c| !c.array || !c.values.is_empty()) {
+    for c in consts {
         let mut raw = c.name.clone();
         let name = loop {
             let candidate = spelled(&raw, lang, prefix);
-            if valid(&candidate, lang) && !taken.contains(&candidate) {
+            if valid(&candidate, lang) && !out.taken.contains(&candidate) {
                 break candidate;
             }
             raw = format!("const_{raw}");
         };
-        block += &declaration(c, &name, lang);
-        taken.insert(name);
+        out.taken.insert(name.clone());
+        let decl = declaration(c, &name, &mut out);
+        block += &std::mem::take(&mut out.defs);
+        block += &decl;
     }
     if lang == "c" {
         let body = text.strip_suffix("#endif\n").expect("C header guard");
@@ -37,17 +88,91 @@ pub(super) fn attach(text: String, consts: &[TypedConst], lang: &str, prefix: &s
     }
 }
 
+fn declaration(c: &TypedConst, name: &str, out: &mut Out<'_>) -> String {
+    match out.lang {
+        "c" => consts_c::c(&c.shape, &c.data, name),
+        "cpp" | "c++" => consts_c::cpp(&c.shape, &c.data, name, out),
+        "rust" => consts_native::rust(&c.shape, &c.data, name, out),
+        "go" => consts_native::go(&c.shape, &c.data, name),
+        "python" | "py" => consts_script::python(&c.shape, &c.data, name, out),
+        _ => consts_script::js(&c.shape, &c.data, name, out.lang),
+    }
+}
+
+fn has_bool(shape: &ConstShape) -> bool {
+    match shape {
+        ConstShape::Scalar(ty) => *ty == ConstType::Bool,
+        ConstShape::Array(item, _) => has_bool(item),
+        ConstShape::Tuple(items) => items.iter().any(has_bool),
+        ConstShape::Struct(_, fields) => fields.iter().any(|(_, s)| has_bool(s)),
+        ConstShape::Enum(_) => false,
+    }
+}
+
+pub(super) fn parts<'a>(
+    shape: &'a ConstShape,
+    data: &'a ConstData,
+) -> Vec<(&'a ConstShape, &'a ConstData)> {
+    let ConstData::Items(items) = data else {
+        return Vec::new();
+    };
+    match shape {
+        ConstShape::Array(item, _) => items.iter().map(|d| (&**item, d)).collect(),
+        ConstShape::Tuple(shapes) => shapes.iter().zip(items).collect(),
+        ConstShape::Struct(_, fields) => fields.iter().map(|(_, s)| s).zip(items).collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub(super) fn field_names(fields: &[(String, ConstShape)], lang: &str) -> Vec<String> {
+    let mut used = BTreeSet::new();
+    fields
+        .iter()
+        .enumerate()
+        .map(|(i, (raw, _))| {
+            let base = if lang == "go" {
+                camel(raw)
+            } else {
+                raw.clone()
+            };
+            let positional = if lang == "go" { "F" } else { "f" };
+            let mut tries = vec![base.clone(), format!("{base}_")];
+            tries.extend(
+                (0..)
+                    .map(|n| match n {
+                        0 => format!("{positional}{i}"),
+                        n => format!("{positional}{i}_{n}"),
+                    })
+                    .take(used.len() + 2),
+            );
+            let name = tries
+                .into_iter()
+                .find(|n| !used.contains(n) && field_valid(n, lang))
+                .expect("positional field name");
+            used.insert(name.clone());
+            name
+        })
+        .collect()
+}
+
+fn field_valid(name: &str, lang: &str) -> bool {
+    if matches!(lang, "python" | "py") {
+        return python_layout::identifier(name).is_ok() && python_layout::name(name) == name;
+    }
+    ident::host_identifier(name, lang).is_ok()
+}
+
+fn camel(raw: &str) -> String {
+    raw.split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| go_layout::name(&w.to_ascii_lowercase()))
+        .collect()
+}
+
 fn spelled(raw: &str, lang: &str, prefix: &str) -> String {
     match lang {
         "c" => format!("{prefix}_{raw}"),
-        "go" => {
-            let words: String = raw
-                .split('_')
-                .filter(|w| !w.is_empty())
-                .map(|w| go_layout::name(&w.to_ascii_lowercase()))
-                .collect();
-            format!("{}{words}", go_layout::name(prefix))
-        }
+        "go" => format!("{}{}", go_layout::name(prefix), camel(raw)),
         _ => raw.into(),
     }
 }
@@ -65,11 +190,11 @@ fn valid(name: &str, lang: &str) -> bool {
     }
 }
 
-fn wide(ty: ConstType) -> bool {
+pub(super) fn wide(ty: ConstType) -> bool {
     matches!(ty, ConstType::I64 | ConstType::U64)
 }
 
-fn native(ty: ConstType, lang: &str) -> &'static str {
+pub(super) fn native(ty: ConstType, lang: &str) -> &'static str {
     let i = ty as usize;
     match lang {
         "c" => [
@@ -94,7 +219,7 @@ fn native(ty: ConstType, lang: &str) -> &'static str {
     }
 }
 
-fn literal(ty: ConstType, v: i128, lang: &str) -> String {
+pub(super) fn literal(ty: ConstType, v: i128, lang: &str) -> String {
     if ty == ConstType::Bool {
         return match (lang, v != 0) {
             ("python" | "py", true) => "True".into(),
@@ -116,63 +241,10 @@ fn literal(ty: ConstType, v: i128, lang: &str) -> String {
     }
 }
 
-fn declaration(c: &TypedConst, name: &str, lang: &str) -> String {
-    let items: Vec<String> = c.values.iter().map(|v| literal(c.ty, *v, lang)).collect();
-    let n = items.len();
-    let list = items.join(", ");
-    let value = items.first().cloned().unwrap_or_default();
-    let ty = native(c.ty, lang);
-    match (lang, c.array) {
-        ("c", false) => format!("static const {ty} {name} = {value};\n"),
-        ("c", true) => format!("static const {ty} {name}[{n}] = {{ {list} }};\n"),
-        ("cpp" | "c++", false) => format!("inline constexpr {ty} {name} = {value};\n"),
-        ("cpp" | "c++", true) => {
-            format!("inline constexpr std::array<{ty}, {n}> {name} = {{ {list} }};\n")
-        }
-        ("rust", false) => format!(
-            "#[allow(dead_code, non_upper_case_globals)]\npub const {name}: {ty} = {value};\n"
-        ),
-        ("rust", true) => format!(
-            "#[allow(dead_code, non_upper_case_globals)]\npub const {name}: [{ty}; {n}] = [{list}];\n"
-        ),
-        ("go", false) => format!("const {name} {ty} = {value}\n"),
-        ("go", true) => format!("var {name} = [{n}]{ty}{{{list}}}\n"),
-        ("python" | "py", false) => {
-            let ty = if c.ty == ConstType::Bool {
-                "bool"
-            } else {
-                "int"
-            };
-            format!("{name}: {ty} = {value}\n")
-        }
-        ("python" | "py", true) => {
-            let ty = if c.ty == ConstType::Bool {
-                "bool"
-            } else {
-                "int"
-            };
-            let comma = if n == 1 { "," } else { "" };
-            format!("{name}: tuple[{ty}, ...] = ({list}{comma})\n")
-        }
-        (_, array) => {
-            let ts = matches!(lang, "ts" | "typescript");
-            let ty = match c.ty {
-                ConstType::Bool => "boolean",
-                t if wide(t) => "bigint",
-                _ => "number",
-            };
-            let (ty, value) = if array {
-                (
-                    format!("readonly {ty}[]"),
-                    format!("Object.freeze([{list}])"),
-                )
-            } else {
-                (ty.to_string(), value)
-            };
-            format!(
-                "export const {name}{} = {value};\n",
-                js::annotation(ts, &ty)
-            )
-        }
+pub(super) fn leaf(shape: &ConstShape, data: &ConstData, lang: &str) -> Option<String> {
+    match (shape, data) {
+        (ConstShape::Scalar(ty), ConstData::Scalar(v)) => Some(literal(*ty, *v, lang)),
+        (_, ConstData::Tag(_, v)) => Some(literal(ConstType::U32, i128::from(*v), lang)),
+        _ => None,
     }
 }

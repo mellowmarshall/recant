@@ -159,7 +159,8 @@ fn read_with(
     }
     let mut borrowed_types = borrowed_records(&proc_csts, &tokens, &layout);
     borrowed_types.extend(borrowed_imports);
-    let used_types = used_records(&decls, &borrowed_types, &layout, import_span);
+    let used_types = used_records(&decls, &borrowed_types, &layout, import_span, true);
+    let state_types = used_records(&decls, &HashSet::new(), &layout, import_span, false);
     let mut imported: Vec<_> = imported_names
         .iter()
         .filter(|name| crate::record_arrays::parts(name).is_none())
@@ -218,8 +219,12 @@ fn read_with(
     for d in decls {
         let (name, kind) = match d {
             TopDecl::Const { .. } | TopDecl::ConstFunction(_) | TopDecl::ConstAssert(_) => continue,
-            TopDecl::EnumDef { name, .. }
-                if !tagged_enums && !borrowed_types.contains(&name.text) =>
+            TopDecl::EnumDef { name, variants }
+                if !tagged_enums
+                    && !borrowed_types.contains(&name.text)
+                    && (!crate::enums::unit_only(&variants)
+                        || state_types.contains_key(&name.text)
+                        || state_types.contains_key(&crate::enums::type_key(&name.text))) =>
             {
                 return Err(vec![Diagnostic::new(
                     Code::StructKind,
@@ -373,6 +378,7 @@ fn used_records(
     borrowed: &HashSet<String>,
     layout: &structs::StructLayout,
     fallback: recant_ast::span::Span,
+    defs: bool,
 ) -> HashMap<String, recant_ast::span::Span> {
     let mut todo: Vec<(String, recant_ast::span::Span)> = borrowed
         .iter()
@@ -380,7 +386,7 @@ fn used_records(
         .collect();
     for d in decls {
         match d {
-            TopDecl::StructDef { name, .. } => todo.push((name.text.clone(), name.span)),
+            TopDecl::StructDef { name, .. } if defs => todo.push((name.text.clone(), name.span)),
             TopDecl::StructVar {
                 type_name,
                 infer_enum,

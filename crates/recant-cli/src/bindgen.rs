@@ -115,11 +115,40 @@ pub fn command(args: &args::Args) -> Result<Exit, Exit> {
         text
     };
     match &args.out {
+        Some(path) if args.check => return check(path, &text),
         None => stages::say(&text)?,
         Some(path) => std::fs::write(path, text)
             .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?,
     }
     Ok(Exit::Ok)
+}
+
+fn check(path: &str, text: &str) -> Result<Exit, Exit> {
+    let old = match std::fs::read(path) {
+        Ok(old) => old,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(stages::fail(
+                Exit::Diagnostics,
+                format!("{path}: binding file is missing (run without --check to generate)"),
+            ));
+        }
+        Err(e) => return Err(stages::fail(Exit::Io, format!("{path}: {e}"))),
+    };
+    if old == text.as_bytes() {
+        return Ok(Exit::Ok);
+    }
+    let line = old
+        .split_inclusive(|b| *b == b'\n')
+        .zip(text.as_bytes().split_inclusive(|b| *b == b'\n'))
+        .take_while(|(a, b)| a == b)
+        .count()
+        + 1;
+    Ok(stages::fail(
+        Exit::Diagnostics,
+        format!(
+            "{path}: binding is out of date from line {line} (run without --check to regenerate)"
+        ),
+    ))
 }
 
 fn exported(

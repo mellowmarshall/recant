@@ -80,6 +80,7 @@ pub mod bank_burst_summary;
 pub mod bank_burst_trace;
 pub mod bank_card_key;
 pub mod bank_clampgen_bench;
+pub mod bank_corner_g;
 pub mod bank_cosim;
 pub mod bank_cosim_coupled;
 pub mod bank_cosim_deck;

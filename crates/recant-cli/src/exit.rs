@@ -38,7 +38,7 @@ pub const EXITS: [(Exit, &str); 9] = [
     ),
     (
         Exit::Diagnostics,
-        "the program has diagnostics (R-* codes, spec/lang/DIAGNOSTICS.md); `check --prove` or `--budgets`: a contract is not proved (or there is no Z3) or an entry point is over its budget; `analyze` or `check` with #[deny(thermodynamic_loss)] (or `--deny-thermodynamic-loss`): a governed procedure is Tier B (R-NRG-004); `onnx`: the model is refused, or it does not match the ONNX Runtime record (src/onnx.rs); `doctor`: a required toolchain check failed",
+        "the program has diagnostics (R-* codes, spec/lang/DIAGNOSTICS.md); `check --prove` or `--budgets`: a contract is not proved (or there is no Z3) or an entry point is over its budget; `analyze` or `check` with #[deny(thermodynamic_loss)] (or `--deny-thermodynamic-loss`): a governed procedure is Tier B (R-NRG-004); `onnx`: the model is refused, or it does not match the ONNX Runtime record (src/onnx.rs); `doctor`: a required toolchain check failed; `bench`: a run stopped, did not reverse to its start, or the optimized run differs",
     ),
     (
         Exit::Usage,

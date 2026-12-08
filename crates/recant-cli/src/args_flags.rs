@@ -197,6 +197,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
     },
     CommandSpec {
+        name: "bench",
+        summary: "Verify and time a program on R-MIR or PISA-T, optionally against the optimizer",
+        choices: &[],
+        flags: crate::bench::args::FLAGS,
+    },
+    CommandSpec {
         name: "completions",
         summary: "Generate shell completion scripts for bash, zsh, or fish",
         choices: &["bash", "zsh", "fish"],
@@ -256,7 +262,7 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
             "javascript",
         ],
         ("run", "--engine") => &["mir", "emu"],
-        ("test" | "fuzz", "--engine") => &["mir", "emu", "both"],
+        ("test" | "fuzz" | "bench", "--engine") => &["mir", "emu", "both"],
         _ => &[],
     }
 }
@@ -272,10 +278,13 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--lang" => {
             "Select target binding language (c, rust, python or py, cpp or c++, go, ts or typescript, js or javascript)"
         }
-        "--markdown" => "Emit a Markdown diff table",
+        "--markdown" => "Emit Markdown tables",
         "--dot" => "Emit Graphviz R-MIR control flow with procedure clusters",
         "--replay" => "Check one comma-separated fuzz store without generation or shrinking",
-        "--iterations" => "Number of fuzz iterations to execute",
+        "--iterations" => "Number of fuzz iterations or timed bench iterations",
+        "--warmup" => "Untimed bench iterations before timing (default 3)",
+        "--compare-opt" => "Time the baseline and optimized program and require equal results",
+        "--round-trip" => "Run backward after forward and require the start store back",
         "--seed" => "Deterministic PRNG seed for fuzzing",
         "--max-steps" => "Maximum forward or backward execution steps",
         "--json" => "Emit machine-readable JSON output",

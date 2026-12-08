@@ -12,6 +12,7 @@ mod apps_battery;
 mod array_expr_reads;
 mod arx256;
 mod bank;
+mod bench;
 mod bindgen;
 mod bindgen_cpp;
 mod bindgen_go;

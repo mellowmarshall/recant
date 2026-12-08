@@ -30,6 +30,19 @@ and replay command. JSON adds `opt` (boolean) and `replay` (word array or null);
 replay reports one iteration. The existing `failure.shrunk_input` field contains
 the exact supplied store for replay failures.
 
+`recant bench FILE.rc` verifies one run, then times `--warmup` untimed runs
+(default 3) and `--iterations` timed runs (default 20, at least 1) on
+`--engine mir|emu|both` (default `mir`). Loading, checking, optimizing and
+compiling happen once, before timing. `--round-trip` also runs backward and
+requires the start store back. `--opt` times the optimized program;
+`--compare-opt` times both and requires equal forward stores and output. It
+reports exact step or cycle deltas, the PISA-T code-size delta, and the median
+speedup. A stop, failed round trip or optimizer mismatch exits 1; invalid flags
+exit 2. Reports show deterministic counts (steps, cycles, burns, code words,
+ancillas, spills) and `min`, `median`, `mean`, `p95` and `max` latency.
+`--markdown` prints tables, and `--json` prints schema `recant.bench.v1` with
+`null` for undefined rates.
+
 `recant mir FILE.rc [--opt] [--dot | --json]` retains the plain R-MIR text by
 default. DOT output starts with `digraph recant_mir`, puts each procedure in a
 cluster, labels CFG edges with branch conditions or jump labels, and uses dashed

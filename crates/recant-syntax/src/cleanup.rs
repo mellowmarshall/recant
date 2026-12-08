@@ -1,8 +1,9 @@
-//! Source rewrites that remove redundant code: an unused `mut` in an edition
-//! 2027 `const fn`, a rotation by a whole multiple of the word width, and a
-//! `local` block whose variable the body never names. The detection is
-//! syntactic and conservative; `recant lint` and the language server check
-//! every rewrite again before they offer or apply it.
+//! Source rewrites that remove redundant code: an unused `mut` or `let` in an
+//! edition 2027 `const fn`, a rotation by a whole multiple of the word width, a
+//! `local` block whose variable the body never names, a self-swap, a pair of
+//! cancelling swaps, and an empty `else` block. The detection is syntactic and
+//! conservative; `recant lint` and the language server check every rewrite
+//! again before they offer or apply it.
 
 use crate::engine::Cst;
 use crate::grammar::Rule;
@@ -18,6 +19,14 @@ pub enum Cleanup {
     RedundantRotate,
     #[doc = "A `local` block whose body never names its variable."]
     UnusedLocal,
+    #[doc = "A swap whose two operands are the same place."]
+    SelfSwap,
+    #[doc = "Two adjacent swaps of the same two places."]
+    DoubleSwap,
+    #[doc = "A `const fn` `let` binding that nothing in its scope names."]
+    UnusedConstLet,
+    #[doc = "An edition 2027 statement `if` with an empty `else {}` block."]
+    EmptyElse,
 }
 
 #[doc = "One redundant construct and the source edit that removes it."]
@@ -27,10 +36,8 @@ pub struct Rewrite {
     pub cleanup: Cleanup,
     #[doc = "The source of the redundant code."]
     pub span: Span,
-    #[doc = "The bytes to replace."]
-    pub edit: Span,
-    #[doc = "The new text for `edit`."]
-    pub replacement: String,
+    #[doc = "The bytes to replace and their new text, or `None` when no edit is proved safe."]
+    pub edit: Option<(Span, String)>,
 }
 
 #[doc = "Find every cleanup rewrite in one parsed source file."]
@@ -43,6 +50,8 @@ pub fn scan(src: &str, tokens: &[Token], tree: &Cst) -> Vec<Rewrite> {
     let mut out = Vec::new();
     if source.modern {
         crate::cleanup_mut::scan(&source, tree, &mut out);
+        crate::cleanup_const_let::scan(&source, tree, &mut out);
+        crate::cleanup_else::scan(&source, tree, &mut out);
     }
     let mut widths = crate::cleanup_widths::Widths::new(&source, tree);
     scan_node(&source, &mut widths, tree, &mut out);
@@ -121,6 +130,7 @@ fn scan_node(
             for index in 0..statements.len() {
                 crate::cleanup_rotate::check(source, widths, &statements, index, out);
                 crate::cleanup_local::check(source, &statements, index, out);
+                crate::cleanup_swaps::check(source, &statements, index, out);
                 if let Some(first) = statements[index].kids.first()
                     && first.rule == Rule::LetStatement
                 {
@@ -176,26 +186,30 @@ impl Source<'_> {
         out
     }
 
-    pub(crate) fn remove(&self, statements: &[&Cst], index: usize) -> (Span, String) {
-        let mut span = self.span(statements[index]);
-        if let Some(next) = self.tokens.get(statements[index].end)
+    pub(crate) fn remove(&self, statements: &[&Cst], first: usize, last: usize) -> (Span, String) {
+        let mut span = Span::new(
+            self.span(statements[first]).start,
+            self.span(statements[last]).end,
+        );
+        if let Some(next) = self.tokens.get(statements[last].end)
             && next.text == ";"
         {
             span.end = next.span.end;
-        } else if index > 0
-            && let Some(previous) = self.tokens.get(statements[index].start - 1)
+        } else if first > 0
+            && let Some(previous) = self.tokens.get(statements[first].start - 1)
             && previous.text == ";"
         {
             span.start = previous.span.start;
         }
-        if self.modern {
+        if self.modern && self.comments(span).is_empty() {
             let before = self.src[..span.start].trim_end_matches([' ', '\t']);
             let after = self.src[span.end..].trim_start_matches([' ', '\t']);
             if before.ends_with('\n') && after.starts_with('\n') {
                 span = Span::new(before.len(), self.src.len() - after.len() + 1);
             }
         }
-        let mut replacement = if statements.len() == 1 && !self.modern {
+        let whole = first == 0 && last + 1 == statements.len();
+        let mut replacement = if whole && !self.modern {
             "skip".to_owned()
         } else {
             String::new()

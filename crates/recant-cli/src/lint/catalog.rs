@@ -14,12 +14,16 @@ impl Rule {
             Self::UnusedConstMut => ("LINT-009", "unused-const-mut", "L11"),
             Self::RedundantRotate => ("LINT-010", "redundant-rotate", "L1"),
             Self::UnusedLocal => ("LINT-011", "unused-local", "L7"),
+            Self::SelfSwap => ("LINT-012", "self-swap", "L1"),
+            Self::DoubleSwap => ("LINT-013", "double-swap", "L1"),
+            Self::UnusedConstLet => ("LINT-014", "unused-const-let", "L11"),
+            Self::EmptyElse => ("LINT-015", "empty-else", "L1"),
         }
     }
 }
 
 impl Rule {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 15] = [
         Self::ManualUncompute,
         Self::AvoidableBurn,
         Self::IdlePark,
@@ -31,6 +35,10 @@ impl Rule {
         Self::UnusedConstMut,
         Self::RedundantRotate,
         Self::UnusedLocal,
+        Self::SelfSwap,
+        Self::DoubleSwap,
+        Self::UnusedConstLet,
+        Self::EmptyElse,
     ];
 
     pub(crate) fn parse(text: &str) -> Option<Self> {

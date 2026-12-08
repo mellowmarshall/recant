@@ -9,13 +9,20 @@ pub(crate) fn edits(text: &str, tokens: &[Token], tree: &Cst, edits: &mut Vec<Ed
         if rewrite.cleanup == Cleanup::UnusedLocal && has_runs {
             continue;
         }
+        let Some((span, replacement)) = rewrite.edit else {
+            continue;
+        };
         edits.push(Edit {
-            span: rewrite.edit,
-            replacement: rewrite.replacement,
+            span,
+            replacement,
             title: match rewrite.cleanup {
                 Cleanup::UnusedConstMut => "Remove unused mut (unused-const-mut)",
                 Cleanup::RedundantRotate => "Remove redundant rotate (redundant-rotate)",
                 Cleanup::UnusedLocal => "Remove unused local (unused-local)",
+                Cleanup::SelfSwap => "Remove no-op self-swap (self-swap)",
+                Cleanup::DoubleSwap => "Remove cancelling swap pair (double-swap)",
+                Cleanup::EmptyElse => "Remove empty else block (empty-else)",
+                Cleanup::UnusedConstLet => continue,
             },
         });
     }

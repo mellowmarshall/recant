@@ -62,8 +62,10 @@ fn function(source: &Source<'_>, node: &Cst, out: &mut Vec<Rewrite>) {
         out.push(Rewrite {
             cleanup: Cleanup::UnusedConstMut,
             span: source.span(binding.pattern),
-            edit: Span::new(token.span.start, token.span.end + gap),
-            replacement: String::new(),
+            edit: Some((
+                Span::new(token.span.start, token.span.end + gap),
+                String::new(),
+            )),
         });
     }
 }

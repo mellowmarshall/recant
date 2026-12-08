@@ -142,6 +142,9 @@ mod quant_whole;
 mod refused;
 mod ret_reader;
 mod rewrite;
+mod round_sat;
+#[path = "../../../recant-lift/tests/support/round_sat_ir.rs"]
+mod round_sat_ir;
 mod rules;
 #[path = "aes_call.rs"]
 mod scall_aes_call;

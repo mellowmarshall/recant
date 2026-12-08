@@ -89,19 +89,43 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
         "ret i16 %_0",
         "ret i64 %_0.sroa.0.0.i",
     );
-    let array = edited(
-        &edited(
-            ir,
+    let array = {
+        let def = ir
+            .lines()
+            .find(|l| l.starts_with("define ") && l.contains(AT))
+            .expect("round_sat_q15 define");
+        let grp = def
+            .rsplit(')')
+            .next()
+            .and_then(|t| t.split_whitespace().find(|w| w.starts_with('#')))
+            .expect("round_sat_q15 attr group");
+        let attr_head = format!("attributes {grp} = ");
+        let with_mem: String = ir
+            .lines()
+            .map(|l| {
+                if l.starts_with(&attr_head) {
+                    l.replacen("memory(none)", "memory(argmem: read)", 1)
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        edited(
+            &edited(
+                &with_mem,
+                AT,
+                "(i64 noundef %acc)",
+                "(i64 noundef %acc, ptr noalias noundef readonly align 4 captures(none) dereferenceable(8) %t, i32 noundef %i)",
+            ),
             AT,
-            "(i64 noundef %acc)",
-            "(i64 noundef %acc, ptr noalias noundef readonly align 4 captures(none) dereferenceable(8) %t, i32 noundef %i)",
-        ),
-        AT,
-        trunc,
-        &format!(
-            "%im = and i32 %i, 1\n  %iz = zext nneg i32 %im to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %iz\n  %k = load i32, ptr %p, align 4\n  {trunc}"
-        ),
-    );
+            trunc,
+            &format!(
+                "%im = and i32 %i, 1\n  %iz = zext nneg i32 %im to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %iz\n  %k = load i32, ptr %p, align 4\n  {trunc}"
+            ),
+        )
+    };
     vec![
         // `sub` is in the form since #536 (RV32IM's split of `srem`)
         one(

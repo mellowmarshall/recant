@@ -83,6 +83,8 @@ mod q16_div_ir;
 mod q16_hypot_ir;
 #[path = "../support/q16_sqrt_ir.rs"]
 mod q16_sqrt_ir;
+#[path = "../support/qgemm_lcg_ir.rs"]
+mod qgemm_lcg_ir;
 #[path = "../support/qmatrix_fit_ir.rs"]
 mod qmatrix_fit_ir;
 #[path = "../support/qtensor_new_ir.rs"]
@@ -152,6 +154,7 @@ mod pure_fold_bitwise;
 mod q16_div;
 mod q16_hypot;
 mod q16_sqrt;
+mod qgemm_lcg;
 mod qmatrix_fit;
 mod qtensor_new;
 mod quant;

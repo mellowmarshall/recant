@@ -10,9 +10,24 @@ use recant_ast::span::Span;
 
 pub(crate) fn arity(method: &str) -> Option<usize> {
     Some(match method {
-        "is_ascii" | "to_ascii_uppercase" | "to_ascii_lowercase" => 0,
+        "to_ascii_uppercase" | "to_ascii_lowercase" => 0,
+        _ if class(method, 0).is_some() => 0,
         "fill" | "eq_ignore_ascii_case" => 1,
         "set" | "swap" => 2,
+        _ => return None,
+    })
+}
+
+fn class(method: &str, b: u8) -> Option<bool> {
+    Some(match method {
+        "is_ascii" => b.is_ascii(),
+        "is_ascii_digit" => b.is_ascii_digit(),
+        "is_ascii_alphabetic" => b.is_ascii_alphabetic(),
+        "is_ascii_alphanumeric" => b.is_ascii_alphanumeric(),
+        "is_ascii_hexdigit" => b.is_ascii_hexdigit(),
+        "is_ascii_uppercase" => b.is_ascii_uppercase(),
+        "is_ascii_lowercase" => b.is_ascii_lowercase(),
+        "is_ascii_whitespace" => b.is_ascii_whitespace(),
         _ => return None,
     })
 }
@@ -208,8 +223,8 @@ pub(crate) fn check(
         }
     }
     Ok(match method {
-        "is_ascii" | "eq_ignore_ascii_case" => ExprType::Scalar(ScalarType::Bool),
-        _ => receiver.clone(),
+        "to_ascii_uppercase" | "to_ascii_lowercase" => receiver.clone(),
+        _ => ExprType::Scalar(ScalarType::Bool),
     })
 }
 
@@ -338,8 +353,10 @@ fn scalar_ascii(
     b: u8,
     arg: Option<&ConstValue>,
 ) -> Result<ConstValue, Diagnostic> {
+    if let Some(hit) = class(method, b) {
+        return Ok(flag(hit));
+    }
     Ok(match (method, arg) {
-        ("is_ascii", _) => flag(b.is_ascii()),
         ("eq_ignore_ascii_case", Some(other)) => {
             flag(b.eq_ignore_ascii_case(&byte(other, span, method)?))
         }
@@ -360,8 +377,11 @@ pub(crate) fn eval(
         return scalar_ascii(span, method, *bits as u8, values.get(1));
     }
     let bytes = byte_items(receiver).ok_or_else(|| ascii_error(span, method))?;
+    if class(method, 0).is_some() {
+        let all = bytes.iter().all(|b| class(method, *b) == Some(true));
+        return Ok(flag(all));
+    }
     match method {
-        "is_ascii" => Ok(flag(bytes.is_ascii())),
         "eq_ignore_ascii_case" => {
             let other = values
                 .get(1)

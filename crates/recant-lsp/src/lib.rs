@@ -6,6 +6,7 @@ mod cleanup_casts;
 mod cleanup_patterns;
 mod cleanup_v2;
 mod const_array_shape;
+mod const_ascii_catalog;
 mod const_builtins;
 mod const_builtins_catalog;
 mod const_let_methods;

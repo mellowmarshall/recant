@@ -1,7 +1,12 @@
 use crate::analysis::Analysis;
+use crate::const_ascii_catalog::ASCII;
 use crate::const_builtins_catalog::{Kind, METHODS, Method};
 use crate::const_receiver::{Receiver, receiver, sequence};
 use crate::json::{Json, number, object, string};
+
+fn methods() -> impl Iterator<Item = Method> {
+    METHODS.into_iter().chain(ASCII)
+}
 
 fn applies(kind: Kind, receiver: Receiver) -> bool {
     match (kind, receiver.general()) {
@@ -26,7 +31,7 @@ pub(crate) fn complete(
     let Some(receiver) = receiver(doc, base, offset) else {
         return;
     };
-    for (name, label, _, kind) in METHODS {
+    for (name, label, _, kind) in methods() {
         if applies(kind, receiver) && name.starts_with(prefix) {
             items.push(object([
                 ("label", string(name)),
@@ -53,7 +58,7 @@ fn method(doc: &Analysis, index: usize) -> Option<Method> {
     let shape = index
         .checked_sub(2)
         .and_then(|base| receiver(doc, base, tokens[index].span.start));
-    let mut found = METHODS.into_iter().filter(|(m, ..)| m == name);
+    let mut found = methods().filter(|(m, ..)| m == name);
     let first = found.next()?;
     let fits = |kind: Kind| shape.is_some_and(|r| applies(kind, r));
     Some(if fits(first.3) {

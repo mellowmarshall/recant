@@ -1,5 +1,5 @@
 use crate::analysis::Analysis;
-use crate::const_array_shape::{UNKNOWN, declared, element, marks, subscript};
+use crate::const_array_shape::{UNKNOWN, declared, element, marks, member, subscript};
 use crate::const_let_methods::{BYTES, UNTYPED};
 use crate::symbols::{self, Class, Symbol};
 use recant_syntax::grammar::Rule;
@@ -154,11 +154,26 @@ fn at(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<String
             {
                 Some(UNTYPED.into())
             }
+            TokenKind::Number(index) => {
+                let call = base
+                    .checked_sub(2)
+                    .filter(|call| tokens[*call].text == ")")?;
+                let outer = at(doc, call, offset, depth)?;
+                member(&outer, index as usize).map(str::to_owned)
+            }
             TokenKind::ByteString => Some(BYTES.into()),
+            TokenKind::Identifier if bit_width(tokens, base) => Some("u32".into()),
             TokenKind::Identifier => named(doc, base, offset, depth),
             _ => None,
         },
     }
+}
+
+fn bit_width(tokens: &[Token], base: usize) -> bool {
+    base >= 2
+        && tokens[base].text == "BITS"
+        && tokens[base - 1].text == "::"
+        && crate::const_let_methods::typed(&tokens[base - 2].text)
 }
 
 fn literal(
@@ -232,11 +247,12 @@ fn returns(name: &str, inner: &str) -> Option<String> {
         ),
         "rotate_left" | "rotate_right" | "min" | "max" if !sequence => same(),
         "rotate_left" | "rotate_right" | "reverse" | "sort" | "concat" | "slice" | "take"
-        | "repeat"
+        | "repeat" | "skip"
             if sequence =>
         {
             same()
         }
+        "split_at" if sequence => Some(format!("({inner}, {inner})")),
         "chunks" | "windows" if sequence => Some(format!("[[{}; _]; _]", element(inner)?)),
         "flatten" if sequence => element(inner)
             .filter(|item| item.starts_with('['))

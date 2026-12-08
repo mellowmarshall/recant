@@ -19,13 +19,15 @@ pub(crate) fn is_combinator(method: &str) -> bool {
             | "enumerate"
             | "zip"
             | "repeat"
+            | "skip"
+            | "split_at"
     )
 }
 
 pub(crate) fn const_arity(method: &str) -> usize {
     match method {
         "slice" => 2,
-        "take" | "chunks" | "windows" | "repeat" => 1,
+        "take" | "chunks" | "windows" | "repeat" | "skip" | "split_at" => 1,
         _ => 0,
     }
 }
@@ -302,6 +304,39 @@ fn repeat(receiver: &ConstValue, k: u32, span: Span) -> Result<ConstValue, Diagn
     pack(tiled, &cell, "repeat", span)
 }
 
+fn split(
+    span: Span,
+    method: &str,
+    receiver: &ConstValue,
+    k: u32,
+) -> Result<ConstValue, Diagnostic> {
+    let at = k as usize;
+    let bounds = |len: usize| {
+        if at > len {
+            return Err(invalid(
+                span,
+                format!("`.{method}::<{k}>()` is out of bounds for length {len}"),
+            ));
+        }
+        Ok(())
+    };
+    if let ConstValue::Bytes(bytes) = receiver {
+        bounds(bytes.len())?;
+        let tail = ConstValue::Bytes(bytes[at..].into());
+        return Ok(match method {
+            "skip" => tail,
+            _ => tuple(ConstValue::Bytes(bytes[..at].into()), tail),
+        });
+    }
+    let (items, cell) = sequence(receiver, method, "receiver", span)?;
+    bounds(items.len())?;
+    let tail = pack(items[at..].to_vec(), &cell, method, span)?;
+    Ok(match method {
+        "skip" => tail,
+        _ => tuple(pack(items[..at].to_vec(), &cell, method, span)?, tail),
+    })
+}
+
 pub(crate) fn eval(
     span: Span,
     method: &str,
@@ -314,6 +349,7 @@ pub(crate) fn eval(
         "concat" => concat(receiver, arg()?, span),
         "flatten" => flatten(receiver, span),
         "repeat" => repeat(receiver, consts[0], span),
+        "skip" | "split_at" => split(span, method, receiver, consts[0]),
         "slice" | "take" => {
             if let ConstValue::Bytes(bytes) = receiver {
                 let (start, count) = range(method, consts, bytes.len(), span)?;

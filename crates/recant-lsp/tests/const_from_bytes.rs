@@ -64,7 +64,7 @@ fn constructors_complete_after_every_integer_type() {
         "let h = i64::",
     ] {
         let found = labels(&mut client, marker);
-        for name in ["from_le_bytes", "from_be_bytes", "MIN", "MAX"] {
+        for name in ["from_le_bytes", "from_be_bytes", "MIN", "MAX", "BITS"] {
             assert_eq!(
                 found.iter().filter(|label| *label == name).count(),
                 1,
@@ -73,7 +73,7 @@ fn constructors_complete_after_every_integer_type() {
         }
     }
     let boolean = labels(&mut client, "let i = bool::");
-    for name in ["from_le_bytes", "from_be_bytes", "MIN", "MAX"] {
+    for name in ["from_le_bytes", "from_be_bytes", "MIN", "MAX", "BITS"] {
         assert!(!boolean.contains(&name.to_owned()), "{boolean:?}");
     }
     assert_eq!(

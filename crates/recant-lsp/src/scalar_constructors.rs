@@ -1,5 +1,5 @@
 //! Associated items of the integer scalar types (issue #1438): the limits
-//! `T::MIN` and `T::MAX`, and the byte-order constructors
+//! `T::MIN` and `T::MAX`, the bit width `T::BITS`, and the byte-order constructors
 //! `T::from_le_bytes(bytes)` and `T::from_be_bytes(bytes)`.
 
 use crate::json::{Json, number, object, string};
@@ -17,6 +17,7 @@ const CONSTRUCTORS: [(&str, &str); 2] = [
 ];
 
 const LIMITS: [&str; 2] = ["MIN", "MAX"];
+const BITS: &str = "BITS";
 
 fn bytes(ty: &str) -> Option<u32> {
     Some(match ty {
@@ -52,7 +53,11 @@ pub(crate) fn complete(tokens: &[Token], base: usize, prefix: &str, items: &mut 
     if bytes(ty).is_none() {
         return;
     }
-    for name in LIMITS.into_iter().filter(|name| name.starts_with(prefix)) {
+    let constants = LIMITS
+        .into_iter()
+        .map(|name| (name, ty))
+        .chain([(BITS, "u32")]);
+    for (name, ty) in constants.filter(|(name, _)| name.starts_with(prefix)) {
         items.push(object([
             ("label", string(name)),
             ("kind", number(21)),
@@ -77,6 +82,12 @@ fn limit(tokens: &[Token], index: usize) -> Option<String> {
     }
     let ty = tokens[owner].text.as_str();
     let bits = bytes(ty)? * 8;
+    if tokens[index].text == BITS {
+        return Some(format!(
+            "**built-in const**\n\n```recant\nconst BITS: u32 = {bits}\n```\n\n\
+             Bit width of the integer type `{ty}`."
+        ));
+    }
     let name = LIMITS.into_iter().find(|n| *n == tokens[index].text)?;
     let signed = ty.starts_with('i');
     let value = match (name, signed) {

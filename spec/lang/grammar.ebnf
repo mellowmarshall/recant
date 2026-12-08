@@ -84,7 +84,7 @@ const sum = const product, { ( plus | minus ), const product } ;
 const product = const cast, { ( times | divide | remainder ), const cast } ;
 const cast = const unary, { "as", cast type } ;
 const unary = ( minus | complement ), const unary | const atom ;
-const atom = number, { const postfix suffix } | character literal | byte length | const call | associated target | qualified name
+const atom = number, { const postfix suffix } | character literal | byte length | const call | scalar limit, { const postfix suffix } | associated target | qualified name
            | left parenthesis, expression, right parenthesis, { const postfix suffix } ;
 
 enum definition = "enum", identifier, left brace, [ enum variant, { comma, enum variant }, [ comma ] ], right brace ;
@@ -494,7 +494,7 @@ primary = const if expression
         | declassify value
         | memory read
         | const call
-        | scalar limit
+        | scalar limit, { const postfix suffix }
         | array read
         | const expression array, { const postfix suffix }
         | const expression record, { const postfix suffix }
@@ -771,9 +771,10 @@ const parameters = less, const parameter, { comma, const parameter }, greater ;
 const parameter = "const", identifier, colon, type u32 ;
 const arguments = namespace separator, less, const word, { comma, const word }, greater ;
 
-(* T::MIN, T::MAX: a limit of the scalar type T. As the callee of a const
-   call, T::from_le_bytes(bytes) and T::from_be_bytes(bytes) build an integer
-   of type T from its bytes (R-WF-017 for any other name or a bool T). *)
+(* T::MIN, T::MAX: a limit of the scalar type T; T::BITS: its bit width, a
+   u32. As the callee of a const call, T::from_le_bytes(bytes) and
+   T::from_be_bytes(bytes) build an integer of type T from its bytes
+   (R-WF-017 for any other name or a bool T). *)
 scalar limit = ? modern edition ?, scalar type, "::", identifier ;
 
 step keyword = "step_by" ;

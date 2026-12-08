@@ -82,6 +82,11 @@ struct Chars<'a> {
 }
 
 impl Chars<'_> {
+    fn is_method(&self, i: usize, text: &str) -> bool {
+        let dot = |at: usize| at.checked_sub(1).map(|at| self.chars[at]) == Some('.');
+        self.modern && text == "skip" && dot(i) && !dot(i.saturating_sub(1))
+    }
+
     fn text(&self, start: usize, end: usize) -> &str {
         &self.source[self.offsets[start]..self.offsets[end]]
     }
@@ -120,6 +125,7 @@ impl Stream for Chars<'_> {
     fn is_keyword(&self, i: usize, j: usize) -> bool {
         let text = self.text(i, j);
         !is_contextual(text)
+            && !self.is_method(i, text)
             && (self.modern || !crate::edition::modern_only(text))
             && TERMINALS.contains(&text)
     }
@@ -287,7 +293,8 @@ impl Lexer<'_> {
                 ),
             };
         }
-        let kind = match end == ident && (end > term || is_contextual(text)) {
+        let named = is_contextual(text) || self.input.is_method(i, text);
+        let kind = match end == ident && (end > term || named) {
             true => Kind::Identifier,
             false => Kind::Terminal,
         };

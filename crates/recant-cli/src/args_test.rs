@@ -12,11 +12,12 @@ pub(crate) const FLAGS: &[&str] = &[
     "-x",
     "--json",
     "--format=",
+    "--doc",
 ];
 pub(crate) const USAGE: &str =
     "  recant test [PATH...] [--engine mir|emu|both] [--opt] [--prove] [--budgets FILE]
                        [--params PARAMS] [--filter SUBSTR] [--list] [--fail-fast|-x]
-                       [--json | --format human|json|sarif|junit]
+                       [--json | --format human|json|sarif|junit] [--doc]
              Check .rc files recursively (default recant.toml test roots or .).
              --filter selects paths containing SUBSTR.
              Verify each run line forward. From a final store, run backward to the start store
@@ -28,6 +29,8 @@ pub(crate) const USAGE: &str =
              --fail-fast (-x) stops after the first failing file.
              --json prints the suite verdict, counts and per-file results.
              --format sarif prints SARIF 2.1.0 diagnostics; --format junit prints JUnit XML.
+             --doc runs the fenced recant or rc doc-tests of the selected files instead,
+             with --engine, --opt, --filter, --list and --fail-fast; one result per doc-test.
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +84,7 @@ pub struct TestCmd {
     pub(crate) params: Option<String>,
     pub(crate) list: bool,
     pub(crate) fail_fast: bool,
+    pub(crate) doc: bool,
     pub(crate) format: TestFormat,
 }
 
@@ -100,6 +104,14 @@ pub(crate) fn test<'a>(
     if list && matches!(format, TestFormat::Sarif | TestFormat::Junit) {
         return Err("`--list` prints human or JSON output only".into());
     }
+    let doc = get("--doc").is_some();
+    if doc {
+        for flag in ["--prove", "--budgets", "--params"] {
+            if get(flag).is_some() {
+                return Err(format!("`--doc` cannot be combined with `{flag}`"));
+            }
+        }
+    }
     Ok(TestCmd {
         paths,
         engine,
@@ -110,6 +122,7 @@ pub(crate) fn test<'a>(
         params: val("--params").map(String::from),
         list,
         fail_fast: get("--fail-fast").is_some() || get("-x").is_some(),
+        doc,
         format,
     })
 }

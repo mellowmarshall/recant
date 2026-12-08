@@ -3,7 +3,7 @@
 //! in one human or JSON report.
 
 use crate::doc::{Args, DocSet, ModuleDoc};
-use crate::doc_links::{Linker, comment_lines, links};
+use crate::doc_links::{Kind, Linker, comment_lines, links};
 use crate::doc_test::{self, Report};
 use crate::exit::Exit;
 use crate::stages;
@@ -101,7 +101,10 @@ fn check(set: &DocSet) -> Check {
     let mut c = Check::default();
     for m in &set.modules {
         let lk = Linker::new(set, m);
-        for d in comment_lines(&m.source).iter().filter(|d| !d.fence) {
+        for d in comment_lines(&m.source)
+            .iter()
+            .filter(|d| d.kind == Kind::Text)
+        {
             for (_, _, target) in links(d.text) {
                 c.links += 1;
                 if lk.resolve(target).is_none() {

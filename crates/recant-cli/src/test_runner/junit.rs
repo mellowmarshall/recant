@@ -2,7 +2,7 @@ use super::FileResult;
 use crate::args_test::TestCmd;
 use crate::test_runner_json::human;
 
-fn escape(s: &str) -> String {
+pub(super) fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {

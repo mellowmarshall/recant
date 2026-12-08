@@ -23,6 +23,7 @@ pub mod apps_battery_power;
 pub mod apps_battery_radio;
 pub mod apps_battery_report;
 pub mod args;
+pub mod args_cost;
 pub mod args_flags;
 pub mod args_harness;
 pub mod args_help;
@@ -38,6 +39,7 @@ pub mod check_gate;
 pub mod check_prove;
 pub mod completions;
 pub mod cost;
+pub mod cost_render;
 #[doc = "Interactive and scripted reversible trace debugging."]
 pub mod debug;
 pub mod diff;
@@ -283,8 +285,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 cmos_ops: None,
                 cmos_rv32: None,
             })?;
-            let (file, lift, b) = (&c.file, c.lift.as_deref(), c.budgets.as_deref());
-            cost::command(file, lift, c.json, b, &params)
+            cost::command(&c, &params)
         }
     }
 }

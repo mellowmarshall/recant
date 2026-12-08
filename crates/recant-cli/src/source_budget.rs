@@ -123,6 +123,6 @@ pub fn diagnostics(file: &str, src: &str) -> Result<(Vec<Diagnostic>, bool), Exi
         Ok(k) if !k.budgets.is_empty() => k,
         _ => return Ok((Vec::new(), false)),
     };
-    let (c, _) = cost::costed(file, None)?;
+    let (c, _) = cost::costed(file, None, false)?;
     Ok((diagnostics_checked(file, src, &k, &c)?, true))
 }

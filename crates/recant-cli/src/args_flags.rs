@@ -1,6 +1,6 @@
 //! Shared CLI subcommand and flag registry for parsing, completions, and man pages.
 
-use crate::{args_harness, args_lint, args_onnx, args_test};
+use crate::{args_cost, args_harness, args_lint, args_onnx, args_test};
 
 /// Metadata for one `recant` subcommand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,7 +207,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "cost",
         summary: "Infer static worst-case event counts and check entry-point budgets",
         choices: &[],
-        flags: &["--lift=", "--json", "--budgets=", "--params="],
+        flags: args_cost::FLAGS,
     },
     CommandSpec {
         name: "onnx",
@@ -424,6 +424,8 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--out" => "Write generated output to file or directory",
         "--project" => "Also check a project's recant.toml, .rc sources and energy files",
         "--strict" => "Fail on optional tool checks too",
+        "--summary" => "Leave out per-statement R-NRG-001 notes (cost)",
+        "--zero-burn" => "Refuse each selected procedure that erases bits or is unbounded (cost)",
         _ => "Command option",
     }
 }

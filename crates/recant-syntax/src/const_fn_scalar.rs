@@ -135,6 +135,9 @@ pub(crate) fn binary(
     if let Some(result) = crate::const_enum_eval::equal(op, &a, &b, span) {
         return result;
     }
+    if let Some(result) = crate::const_eq::eval(op, &a, &b, span) {
+        return result;
+    }
     let (a, b) = (untag(a), untag(b));
     if matches!(a, ConstValue::Integer(_)) || matches!(b, ConstValue::Integer(_)) {
         let untyped = |v: &ConstValue| {

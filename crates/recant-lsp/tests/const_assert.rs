@@ -103,3 +103,33 @@ fn const_assert_failures_through_stdio() {
         client.close();
     }
 }
+
+const EQ_URI: &str = "file:///const-eq/main.rc";
+const EQ_SOURCE: &str = "edition \"2027\"\nenum Option { None, Some(u32) }\nstruct Point { x: u32, y: i32 }\nconst A: [u32; 3] = [1, 2, 3]\nconst P: Point = Point { x: 1, y: -2 }\nconst T: (u32, bool) = (1, true)\nconst O: [Option; 2] = [Option::None, Option::Some(5)]\nconst M = b\"RC01\"\nconst ARR_EQ: bool = A == [1, 2, 3]\nconst REC_NE: bool = P == Point { x: 1, y: 2 }\nconst TUP_EQ: bool = T == (1, true)\nconst ENUM_NE: bool = O != [Option::None, Option::Some(5)]\nconst BYTES_EQ: bool = M == b\"RC01\"\nconst assert P != Point { x: 2, y: -2 } && b\"a\" != b\"ab\"\nx: u32\nfn main() { x += 1 }\n";
+
+#[test]
+fn structural_equality_hovers_and_has_no_diagnostics() {
+    recant_syntax::parse_checked(EQ_SOURCE).unwrap();
+    let mut client = Client::start();
+    client.initialize();
+    client.open(EQ_URI, EQ_SOURCE);
+    for (needle, value) in [
+        ("ARR_EQ", "Value: `true`"),
+        ("REC_NE", "Value: `false`"),
+        ("TUP_EQ", "Value: `true`"),
+        ("ENUM_NE", "Value: `false`"),
+        ("BYTES_EQ", "Value: `true`"),
+    ] {
+        let offset = EQ_SOURCE.find(needle).unwrap();
+        let hover = client
+            .result("textDocument/hover", at(EQ_URI, EQ_SOURCE, offset))
+            .encode();
+        assert!(hover.contains(value), "{needle}: {hover}");
+    }
+    assert!(
+        client.diagnostics[EQ_URI].array().unwrap().is_empty(),
+        "{:?}",
+        client.diagnostics
+    );
+    client.close();
+}

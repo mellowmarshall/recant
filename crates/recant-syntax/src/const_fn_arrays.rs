@@ -55,9 +55,13 @@ impl ConstExpr {
                 .iter()
                 .chain(repeat.as_deref())
                 .any(Self::needs_evaluator),
-            Self::Bin(_, _, a, b) | Self::ByteIndex(a, b, _) => {
-                a.needs_evaluator() || b.needs_evaluator()
+            Self::Bin(_, _, a, b) => {
+                a.needs_evaluator()
+                    || b.needs_evaluator()
+                    || matches!(**a, Self::Array(..))
+                    || matches!(**b, Self::Array(..))
             }
+            Self::ByteIndex(a, b, _) => a.needs_evaluator() || b.needs_evaluator(),
             _ => false,
         }
     }

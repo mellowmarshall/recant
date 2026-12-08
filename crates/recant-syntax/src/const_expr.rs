@@ -307,8 +307,18 @@ impl ConstExpr {
             }
             Self::Bin(op, span, a, b) => {
                 let (a, b) = (a.eval(layout, errors), b.eval(layout, errors));
-                let is_enum = |v: &Option<ConstValue>| matches!(v, Some(ConstValue::Record(key, _)) if crate::const_enum_types::is_enum(key));
-                if is_enum(&a) || is_enum(&b) {
+                let composite = |v: &Option<ConstValue>| {
+                    matches!(
+                        v,
+                        Some(
+                            ConstValue::Record(..)
+                                | ConstValue::RecordArray(_)
+                                | ConstValue::Array(..)
+                                | ConstValue::Bytes(_)
+                        )
+                    )
+                };
+                if composite(&a) || composite(&b) {
                     return crate::const_fn::evaluate(self, layout, errors);
                 }
                 let value = match (

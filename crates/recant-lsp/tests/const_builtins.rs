@@ -76,5 +76,47 @@ fn const_builtins_completion_hover_signature_and_diagnostics() {
     assert!(source.contains("TABLE.len()"), "{source}");
     let collision = client.request("textDocument/rename", rename(URI, SOURCE, offset, "out"));
     invalid(&collision);
+    let user_len_uri = "file:///const-builtins/user_len.rc";
+    let user_len = concat!(
+        "edition \"2027\"\n",
+        "struct P { x: u32 }\n",
+        "const Q: P = P { x: 1 }\n",
+        "const fn use_arr(xs: [u32; 4]) -> u32 { xs.len() + Q.len() }\n",
+        "const K: u32 = use_arr([1, 2, 3, 4])\n",
+        "out: u32\n",
+        "impl P {\n",
+        "  const fn len(self) -> u32 { 42 }\n",
+        "}\n",
+        "fn main() { out += K }\n",
+    );
+    recant_syntax::parse_checked(user_len).unwrap();
+    client.open(user_len_uri, user_len);
+    let xs_items = client
+        .result(
+            "textDocument/completion",
+            at(user_len_uri, user_len, user_len.find("xs.").unwrap() + 3),
+        )
+        .array()
+        .unwrap()
+        .iter()
+        .map(|item| field(item, "label").str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(xs_items, vec!["len".to_owned()]);
+    let q_hover = client.result(
+        "textDocument/hover",
+        at(user_len_uri, user_len, user_len.find("Q.len").unwrap() + 3),
+    );
+    assert!(
+        !q_hover.encode().contains("built-in const method"),
+        "user struct method len must not show array built-in hover: {q_hover:?}"
+    );
+    let q_sig = client.result(
+        "textDocument/signatureHelp",
+        at(user_len_uri, user_len, user_len.find("Q.len(").unwrap() + 6),
+    );
+    assert!(
+        !q_sig.encode().contains("fn len() -> u32"),
+        "user struct method len must not show array built-in signature: {q_sig:?}"
+    );
     client.close();
 }

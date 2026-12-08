@@ -48,7 +48,7 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
     let resolved = doc.resolve(0, index);
     let builtin = resolved
         .is_none()
-        .then(|| crate::const_builtins::hover(&root.tokens, index))
+        .then(|| crate::const_builtins::hover(doc, index))
         .flatten();
     if let Some(note) = builtin {
         notes.push(note);

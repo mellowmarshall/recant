@@ -280,7 +280,19 @@ fn order(method: &str, values: &[ConstValue], span: Span) -> Result<ConstValue, 
         .collect::<Result<Vec<_>, _>>()?;
     let keys = values
         .iter()
-        .map(|v| integer(v, span))
+        .map(|v| match target {
+            Some(t) => {
+                let w = t.width().unwrap_or(32);
+                let (_, bits) = parts(v, span)?;
+                let u = bits & mask(w);
+                Ok(if t.is_signed() {
+                    i128::from(extend(u, w) as i64)
+                } else {
+                    i128::from(u)
+                })
+            }
+            None => integer(v, span),
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let pick = match method {
         "min" => usize::from(keys[1] < keys[0]),
@@ -298,5 +310,11 @@ fn order(method: &str, values: &[ConstValue], span: Span) -> Result<ConstValue, 
             }
         }
     };
-    Ok(values[pick].clone())
+    if let Some(t) = target {
+        let w = t.width().unwrap_or(32);
+        let (_, bits) = parts(&values[pick], span)?;
+        Ok(value(Some(t), w, bits & mask(w)))
+    } else {
+        Ok(values[pick].clone())
+    }
 }

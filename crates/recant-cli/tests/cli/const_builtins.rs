@@ -134,6 +134,20 @@ fn const_builtins_every_tool_accepts_the_showcase() {
         doc.out.contains("const fn bitrev(i: u32) -> u32"),
         "{doc:?}"
     );
+    let wrapped = concat!(
+        "edition \"2027\"\n",
+        "const fn wrap_check() -> u32 {\n",
+        "  let mut y: u8 = 255\n",
+        "  y += 1\n",
+        "  if y.count_ones() == 0 && y.min(5) == 0 && y.max(5) == 5 && y.clamp(2, 5) == 2 { 1 } else { 0 }\n",
+        "}\n",
+        "const assert wrap_check() == 1\n",
+        "out: u32\n",
+        "fn main() { out += wrap_check() }\n",
+    );
+    let file = Temp::with("const-builtins-wrap.rc", wrapped);
+    let checked = recant(&["check", file.path().to_str().unwrap()]);
+    assert_eq!(checked.code, Exit::Ok, "{checked:?}");
 }
 
 #[test]

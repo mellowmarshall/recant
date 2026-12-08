@@ -1,7 +1,6 @@
 use crate::analysis::Analysis;
 use crate::json::{Json, number, object, string};
-use crate::symbols::{self, Class};
-use recant_syntax::lexer::Token;
+use crate::symbols::{self, Class, Symbol};
 
 const METHODS: [(&str, &str, &str); 13] = [
     (
@@ -86,17 +85,11 @@ fn applies(method: &str, receiver: Receiver) -> bool {
     }
 }
 
-fn receiver(doc: &Analysis, base: usize, offset: usize) -> Option<Receiver> {
-    let hit = doc.resolve(0, base)?;
-    let symbol = hit.symbol;
-    let constant = symbol.class == Class::Const
-        || doc.indexes[0]
-            .iter()
-            .any(|s| s.class == Class::ConstFunction && symbols::contains(s.span, offset));
-    if !constant || symbol.struct_type.is_some() {
-        return None;
+fn is_array(doc: &Analysis, file: usize, symbol: &Symbol) -> bool {
+    if symbol.scalar.as_deref().is_some_and(|s| s.starts_with('[')) {
+        return true;
     }
-    let text = &doc.graph.files[hit.file].text;
+    let text = &doc.graph.files[file].text;
     let declared = text
         .get(symbol.selection.end..symbol.signature.end)
         .unwrap_or("")
@@ -106,8 +99,24 @@ fn receiver(doc: &Analysis, base: usize, offset: usize) -> Option<Receiver> {
         .or_else(|| declared.strip_prefix('='))
         .unwrap_or("")
         .trim_start();
-    if value.starts_with('[') || value.starts_with("b\"") {
+    value.starts_with('[') || value.starts_with("b\"")
+}
+
+fn receiver(doc: &Analysis, base: usize, offset: usize) -> Option<Receiver> {
+    let hit = doc.resolve(0, base)?;
+    let symbol = hit.symbol;
+    let constant = symbol.class == Class::Const
+        || doc.indexes[0]
+            .iter()
+            .any(|s| s.class == Class::ConstFunction && symbols::contains(s.span, offset));
+    if !constant {
+        return None;
+    }
+    if is_array(doc, hit.file, symbol) {
         return Some(Receiver::Array);
+    }
+    if symbol.struct_type.is_some() {
+        return None;
     }
     match doc.scalar_type(hit.file, symbol)? {
         "i8" | "i16" | "i32" | "i64" => Some(Receiver::Signed),
@@ -137,25 +146,34 @@ pub(crate) fn complete(
     }
 }
 
-fn method(tokens: &[Token], index: usize) -> Option<(&'static str, &'static str, &'static str)> {
+fn method(doc: &Analysis, index: usize) -> Option<(&'static str, &'static str, &'static str)> {
+    let tokens = &doc.graph.files[0].tokens;
     let name = &tokens.get(index)?.text;
-    (index > 0 && tokens[index - 1].text == ".")
-        .then(|| METHODS.into_iter().find(|(m, ..)| m == name))
-        .flatten()
-}
-
-pub(crate) fn hover(tokens: &[Token], index: usize) -> Option<String> {
-    if tokens.get(index + 1)?.text != "(" {
+    if index == 0 || tokens[index - 1].text != "." {
         return None;
     }
-    let (_, label, doc) = method(tokens, index)?;
+    if index >= 2
+        && let Some(hit) = doc.resolve(0, index - 2)
+        && !is_array(doc, hit.file, hit.symbol)
+        && hit.symbol.struct_type.is_some()
+    {
+        return None;
+    }
+    METHODS.into_iter().find(|(m, ..)| m == name)
+}
+
+pub(crate) fn hover(doc: &Analysis, index: usize) -> Option<String> {
+    if doc.graph.files[0].tokens.get(index + 1)?.text != "(" {
+        return None;
+    }
+    let (_, label, doc) = method(doc, index)?;
     Some(format!(
         "**built-in const method**\n\n```recant\n{label}\n```\n\n{doc}"
     ))
 }
 
-pub(crate) fn signature(tokens: &[Token], callee: usize, active: usize) -> Option<Json> {
-    let (_, label, _) = method(tokens, callee)?;
+pub(crate) fn signature(doc: &Analysis, callee: usize, active: usize) -> Option<Json> {
+    let (_, label, _) = method(doc, callee)?;
     let params = label
         .split_once('(')?
         .1

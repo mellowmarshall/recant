@@ -1,4 +1,4 @@
-use crate::support::{Ran, Temp, examples_dir, recant};
+use crate::support::{Ran, Temp, examples_dir, no_tools, recant, recant_tools};
 use recant_cli::exit::Exit;
 use recant_cli::sarif::normalize_uri;
 use std::fs;
@@ -292,6 +292,45 @@ fn check_v2_usage_errors_exit_2() {
     assert!(check(&[&empty]).err.contains("no .rc files found"));
     assert_eq!(check(&[]).code, Exit::Usage);
     assert_eq!(check(&["--json"]).code, Exit::Usage);
+    assert_eq!(check(&["--", &good, "--json"]).code, Exit::Usage);
+}
+
+#[test]
+fn check_v2_library_enforces_budgets_deny_prove_and_params() {
+    let d = Directory::new();
+    let over_budget = d.write(
+        "over_budget.rc",
+        "edition \"2027\"\nb: u32\n#[budget(erased_bits <= 0)]\nfn leaky() {\n  burn b\n}\n",
+    );
+    let r = check(&[&over_budget, "--library"]);
+    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+    assert!(r.err.contains("R-NRG-003"), "{r:?}");
+
+    let deny_lib = d.write(
+        "deny_lib.rc",
+        "edition \"2027\"\nb: u32\n#[deny(thermodynamic_loss)]\nfn leaky() {\n  burn b\n}\n",
+    );
+    let r = check(&[&deny_lib, "--library"]);
+    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+    assert!(r.err.contains("R-NRG-004"), "{r:?}");
+
+    let lib = d.write("clean_lib.rc", LIBRARY);
+    let bad_params = check(&[&lib, "--library", "--params", "/nonexistent"]);
+    assert_eq!(bad_params.code, Exit::Usage, "{bad_params:?}");
+
+    let contract_lib = d.write(
+        "contract_lib.rc",
+        "x\n\nprocedure bad\n  ensures x == old(x) + 2\n  x += 1\n",
+    );
+    let no_z3 = recant_tools(
+        &["check", &contract_lib, "--library", "--prove", "--json"],
+        &no_tools(),
+    );
+    assert_eq!(no_z3.code, Exit::Diagnostics, "{no_z3:?}");
+    json(
+        &no_z3,
+        "assert not s['ok'] and s['proofs'] is not None and s['proofs']['contract_count'] == 1 and s['proofs']['error'] is not None",
+    );
 }
 
 #[test]

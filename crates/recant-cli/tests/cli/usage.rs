@@ -37,7 +37,7 @@ fn usage_errors_sample_say_one_line() {
         &["check", f, "--nope"],
         &["run", f, "--engine", "jit"],
         &["run", f, "--steps", "-1"],
-        &["check", "--", f, "--json"],
+        &["mir", "--", f, "--json"],
     ]);
 }
 
@@ -51,7 +51,7 @@ fn tier2_usage_errors_say_one_line() {
         &[],
         &["frobnicate", f],
         &["check"],
-        &["check", f, f],
+        &["mir", f, f],
         &["check", f, "--nope"],
         &["check", f, "--json", "--json"],
         &["check", f, "-o", "x.s"],
@@ -68,7 +68,7 @@ fn tier2_usage_errors_say_one_line() {
         &["--help", "check"],
         &["help", "run"],
         &["build", f, "-o", f],
-        &["check", "--", f, "--json"],
+        &["mir", "--", f, "--json"],
         &["run", f, "--engine", "emu", "--steps", "0x100000000"],
         &["check", f, "--opt"],
         &["mir", f, "--opt", "--opt"],

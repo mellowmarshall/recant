@@ -43,7 +43,7 @@ use crate::project;
 use crate::sarif::{self, OutputFormat};
 use crate::source_budget;
 use crate::stages;
-use recant_ast::diag::Diagnostic;
+use recant_ast::diag::{Code, Diagnostic};
 use recant_energy::Range;
 use recant_mir::cost::{CLASSES, Events};
 use recant_syntax::attrs::DENY_LOSS;
@@ -51,6 +51,7 @@ use recant_syntax::laws::{
     BY_BUDGET, BY_CHECK, BY_COST, BY_DENY, BY_EDITION, BY_PARK, BY_SPEC, checked_by, strings,
 };
 use recant_syntax::render::{json_all, string};
+use std::borrow::Cow;
 
 /// One budgeted entry point's verdict.
 pub(crate) struct Entry {
@@ -75,6 +76,7 @@ pub(crate) struct Budgets {
 pub(crate) struct Diagnosed {
     pub(crate) ds: Vec<Diagnostic>,
     pub(crate) library: bool,
+    stub: Option<&'static str>,
     clean: bool,
     denied: bool,
     budgets: Option<String>,
@@ -145,12 +147,16 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
 pub(crate) fn diagnose(c: &CheckCmd, file: &str, src: &str) -> Result<Diagnosed, Exit> {
     let mut ds = stages::diagnose_file(file, src)?.err().unwrap_or_default();
     let mut library = false;
+    let mut stub = None;
+    let mut effective = Cow::Borrowed(src);
     if c.library
         && !ds.is_empty()
-        && let Some(stub) = crate::source_entry::library_stub(src)
+        && let Some(s) = crate::source_entry::library_stub(src)
     {
         library = true;
-        let stubbed = (stages::diagnose_file(file, &format!("{src}{stub}"))?)
+        stub = Some(s);
+        let shimmed = format!("{src}{s}");
+        let stubbed = (stages::diagnose_file(file, &shimmed)?)
             .err()
             .unwrap_or_default();
         let real: Vec<_> = (stubbed.iter())
@@ -160,6 +166,7 @@ pub(crate) fn diagnose(c: &CheckCmd, file: &str, src: &str) -> Result<Diagnosed,
         if stubbed.is_empty() || !real.is_empty() {
             ds = real;
         }
+        effective = Cow::Owned(shimmed);
     }
     let clean = ds.is_empty();
     let manifest = if clean {
@@ -175,28 +182,44 @@ pub(crate) fn diagnose(c: &CheckCmd, file: &str, src: &str) -> Result<Diagnosed,
         m.energy.params.as_ref()
     })
     .map_err(|e| stages::fail(Exit::Usage, e))?;
-    let entry = clean && !library;
     // a program with no `#` and no `import` has no attribute
-    let denied = match entry && (src.contains('#') || src.contains("import")) {
-        true => analyze_deny::denied_file(file, src),
+    let denied = match clean && (src.contains('#') || src.contains("import")) {
+        true => analyze_deny::denied_file(file, &effective),
         false => analyze_deny::Denied::default(),
     };
-    if entry && denied.names.is_empty() && c.params.is_some() && budgets.is_none() {
+    if clean && denied.names.is_empty() && c.params.is_some() && budgets.is_none() {
         let why = format!("`--params` is for --budgets or a program with {DENY_LOSS} {HINT}");
         return Err(stages::fail(Exit::Usage, why));
     }
     if !denied.names.is_empty() {
-        let set = params.as_deref();
-        ds.extend(analyze_deny::diagnostics(file, src, &denied, set)?);
+        if library {
+            for name in &denied.names {
+                if name.span.end <= src.len() {
+                    ds.push(Diagnostic {
+                        code: Code::ThermodynamicLoss,
+                        span: name.span,
+                        message: format!(
+                            "{DENY_LOSS} on `{}` requires a `main` entry point to measure (not verifiable in `--library` mode)",
+                            name.text
+                        ),
+                        expected: Vec::new(),
+                    });
+                }
+            }
+        } else {
+            let set = params.as_deref();
+            ds.extend(analyze_deny::diagnostics(file, src, &denied, set)?);
+        }
     }
-    let (own, in_source) = match entry {
-        true => source_budget::diagnostics(file, src)?,
+    let (own, in_source) = match clean {
+        true => source_budget::diagnostics(file, &effective)?,
         false => (Vec::new(), false),
     };
-    ds.extend(own);
+    ds.extend(own.into_iter().filter(|d| d.span.end <= src.len()));
     Ok(Diagnosed {
         ds,
         library,
+        stub,
         clean,
         denied: !denied.names.is_empty(),
         budgets,
@@ -206,10 +229,13 @@ pub(crate) fn diagnose(c: &CheckCmd, file: &str, src: &str) -> Result<Diagnosed,
 }
 
 pub(crate) fn gate(c: &CheckCmd, file: &str, src: &str, d: &Diagnosed) -> Result<Gate, Exit> {
-    let entry = d.clean && !d.library;
-    let proofs = match c.prove && entry {
+    let effective = match d.stub {
+        Some(s) if d.library => Cow::Owned(format!("{src}{s}")),
+        _ => Cow::Borrowed(src),
+    };
+    let proofs = match c.prove && d.clean {
         true => {
-            let lines: Vec<_> = crate::named_runs::runs_with_io(file, src)
+            let lines: Vec<_> = crate::named_runs::runs_with_io(file, &effective)
                 .map_err(|e| stages::fail(Exit::Usage, format!("{file}: {e}")))?
                 .into_iter()
                 .map(|v| v.run)
@@ -219,11 +245,11 @@ pub(crate) fn gate(c: &CheckCmd, file: &str, src: &str, d: &Diagnosed) -> Result
             } else {
                 prove_file
             };
-            Some(prove(file, src, &lines))
+            Some(prove(file, &effective, &lines))
         }
         false => None,
     };
-    let budgets = match (&d.budgets, entry) {
+    let budgets = match (&d.budgets, d.clean && !d.library) {
         (Some(f), true) => Some(budgeted(file, f, d.params.as_deref(), false)?),
         _ => None,
     };

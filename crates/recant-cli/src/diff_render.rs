@@ -277,14 +277,19 @@ fn header(a: &Args, r: &Report) -> String {
         out += "Optimized: both sides with --opt (native optimizer; no source lines)\n";
     }
     match start(a) {
-        "store" => out += &format!("Start: --store {}\n", words(r.vectors[0].store.as_deref())),
+        "store" => {
+            out += &format!(
+                "Start: --store {}\n",
+                words(r.vectors[0].store.as_deref(), r.base_vars)
+            )
+        }
         "set" => {
             let sets: Vec<_> = a.sets.iter().map(|(p, v)| format!("{p}={v}")).collect();
             out += &format!(
                 "Start: --set {}; base store {}; target store {}\n",
                 sets.join(" --set "),
-                words(r.vectors[0].store.as_deref()),
-                words(r.target_vectors[0].store.as_deref())
+                words(r.vectors[0].store.as_deref(), r.base_vars),
+                words(r.target_vectors[0].store.as_deref(), r.target_vars)
             );
         }
         _ => {}
@@ -292,9 +297,20 @@ fn header(a: &Args, r: &Report) -> String {
     out
 }
 
-fn words(s: Option<&[u32]>) -> String {
+fn words(s: Option<&[u32]>, vars: usize) -> String {
+    let join = |slice: &[u32]| {
+        slice
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     s.map_or("all 0".into(), |s| {
-        s.iter().map(u32::to_string).collect::<Vec<_>>().join(",")
+        if s.len() > vars {
+            format!("{} m {}", join(&s[..vars]), join(&s[vars..]))
+        } else {
+            join(s)
+        }
     })
 }
 

@@ -121,12 +121,14 @@ the synopsis, the flags with their defaults and the exit codes
   line (`site (no line)`). `--set` sets typed start values by name, as
   `recant run --set` does (not with `--store` or `--lift`).
 - `recant diff BASE TARGET [--json | --markdown] [--params PARAMS]
-  [--prove] [--opt] [--store W,W,... | --set PATH=VALUE ...]`: compare
+  [--prove] [--opt] [--store W,W,... | --set PATH=VALUE ...] [--fuel N]
+  [--budget N] [--steps N]`: compare
   two files or `git` `REV:PATH` revisions on their `// run:` vectors (or
   one all-zero store). `--store` gives one explicit vector for both
   sides; `--set` resolves typed paths on each side's own layout, so a
   refactor that changes the store width or the variable order still
-  compares; `--opt` optimizes both sides first. The JSON schema
+  compares; `--fuel`, `--budget` and `--steps` set the R-MIR and PISA-T
+  limits for explicit or discovered vectors; `--opt` optimizes both sides first. The JSON schema
   (`recant.diff.v1`) adds `opt`, `start`, `set` and, when the sides'
   stores differ, `target_store` on a vector.
 - `recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params

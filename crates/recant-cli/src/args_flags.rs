@@ -180,6 +180,9 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--opt",
             "--set=",
             "--store=",
+            "--fuel=",
+            "--budget=",
+            "--steps=",
         ],
     },
     CommandSpec {

@@ -168,7 +168,7 @@ fn diff_set_same_layout_in_all_formats_matches_store() {
     assert!(
         table
             .out
-            .contains("base store 5,4294967294,1,7,0,4294967293,1,0,0,0,9")
+            .contains("base store 5,4294967294,1,7,0,4294967293,1,0,0 m 0,9")
     );
     assert!(table.out.contains("TOTAL"), "{table:?}");
     let md = recant(&with_sets(&["diff", b, t], SETS, &["--markdown"]));
@@ -266,7 +266,7 @@ fn diff_store_overrides_run_lines_and_refuses_conflicts() {
     );
     let table = recant(&["diff", f, f, "--store", FLAT]);
     assert!(
-        ok(&table).contains("Start: --store 5,4294967294,"),
+        ok(&table).contains("Start: --store 5,4294967294,1,7,0,4294967293,1,0,0 m 0,9"),
         "{table:?}"
     );
     let wide = Temp::with("parity-store-wide.rc", BASE_RUNS);
@@ -289,7 +289,87 @@ fn diff_store_overrides_run_lines_and_refuses_conflicts() {
         (vec!["diff", f, f, "--set"], "--set needs a value"),
         (
             vec!["diff", w, n, "--store", "1,0,0"],
-            "--store has 3 words",
+            &format!("--store on TARGET {n} has 3 words"),
+        ),
+        (
+            vec!["diff", n, w, "--store", "1,0,0"],
+            &format!("--store on BASE {n} has 3 words"),
+        ),
+    ] {
+        refused(&recant(&args), Exit::Usage, why);
+    }
+}
+
+#[test]
+fn diff_fuel_budget_and_steps_complete_loop_kernels() {
+    let file = examples_dir().join("scoped/crc32_byte.rc");
+    let f = file.to_str().unwrap();
+    let by_set = recant(&[
+        "diff",
+        f,
+        f,
+        "--set",
+        "msg[0]=49",
+        "--set",
+        "msg[1]=50",
+        "--set",
+        "msg[2]=51",
+        "--set",
+        "msg[3]=52",
+        "--fuel",
+        "10",
+        "--budget",
+        "3",
+        "--json",
+    ]);
+    json(
+        &by_set,
+        "assert s['energy_runs']==1\nassert s['totals']['rmir_stopped_runs']['base']==0\nassert s['totals']['pisa_stopped_runs']['base']==0\nassert s['totals']['rmir_steps']['base']==328\nv=s['vectors'][0]\nassert v['fuel']==10 and v['budget']==3",
+    );
+    let by_store = recant(&[
+        "diff",
+        f,
+        f,
+        "--store",
+        "0,0,0,0,0,0 m 49,50,51,52",
+        "--fuel",
+        "10",
+        "--budget",
+        "3",
+        "--json",
+    ]);
+    json(
+        &by_store,
+        "assert s['energy_runs']==1\nassert s['totals']['rmir_stopped_runs']['base']==0\nassert s['totals']['pisa_stopped_runs']['base']==0",
+    );
+    let capped = recant(&[
+        "diff",
+        f,
+        f,
+        "--set",
+        "msg[0]=49",
+        "--fuel",
+        "10",
+        "--budget",
+        "3",
+        "--steps",
+        "50",
+        "--json",
+    ]);
+    json(
+        &capped,
+        "assert s['energy_runs']==0\nassert s['totals']['pisa_stopped_runs']['base']==1\nassert s['vectors'][0]['steps']==50",
+    );
+    for (args, why) in [
+        (vec!["diff", f, f, "--fuel"], "--fuel needs a value"),
+        (vec!["diff", f, f, "--budget"], "--budget needs a value"),
+        (vec!["diff", f, f, "--steps"], "--steps needs a value"),
+        (vec!["diff", f, f, "--fuel", "nope"], "--fuel"),
+        (vec!["diff", f, f, "--budget", "nope"], "--budget"),
+        (vec!["diff", f, f, "--steps", "nope"], "--steps"),
+        (
+            vec!["diff", f, f, "--fuel", "1", "--fuel", "2"],
+            "given twice",
         ),
     ] {
         refused(&recant(&args), Exit::Usage, why);
@@ -383,7 +463,7 @@ fn completions_and_man_list_the_new_flags() {
         let analyze = between(out, &format!("\n{pad}analyze)"), &format!("\n{pad}diff)"));
         assert!(analyze.contains("--set"), "{analyze}");
         let diff = between(out, &format!("\n{pad}diff)"), &format!("\n{pad}cost)"));
-        for flag in ["--opt", "--set", "--store"] {
+        for flag in ["--opt", "--set", "--store", "--fuel", "--budget", "--steps"] {
             assert!(diff.contains(flag), "{flag}: {diff}");
         }
     }
@@ -393,6 +473,9 @@ fn completions_and_man_list_the_new_flags() {
         ("diff", "opt"),
         ("diff", "set"),
         ("diff", "store"),
+        ("diff", "fuel"),
+        ("diff", "budget"),
+        ("diff", "steps"),
     ] {
         let line = format!("__fish_seen_subcommand_from {cmd}' -l {flag}");
         assert!(ok(&fish).contains(&line), "{line}");

@@ -35,7 +35,7 @@ impl Report {
         self.items.len() - self.fixed
     }
 
-    pub(super) fn output(mut self, files: usize, ok: bool, format: OutputFormat) -> String {
+    fn sort(&mut self) {
         self.items.sort_by(|a, b| {
             (&a.file, a.start, a.end, a.finding.rule).cmp(&(
                 &b.file,
@@ -44,6 +44,26 @@ impl Report {
                 b.finding.rule,
             ))
         });
+    }
+
+    pub(super) fn session(mut self) -> (String, String) {
+        self.sort();
+        let mut human = String::new();
+        let mut json = String::from("[");
+        for (i, item) in self.items.iter().enumerate() {
+            let (code, name, _) = item.finding.rule.fields();
+            let _ = writeln!(human, "{code} {name}: {}", item.finding.message);
+            if i > 0 {
+                json.push(',');
+            }
+            item.json(&mut json);
+        }
+        json.push(']');
+        (human, json)
+    }
+
+    pub(super) fn output(mut self, files: usize, ok: bool, format: OutputFormat) -> String {
+        self.sort();
         if format == OutputFormat::Sarif {
             return sarif::render(&self.items);
         }

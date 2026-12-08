@@ -6,13 +6,19 @@ pub(super) const HELP: &str = "\
 Recant REPL (edition \"2027\")
   EXPR | :eval EXPR    evaluate a constant expression against the session
   DEFINITION           add or replace import, const, type, struct, enum, fn, impl or `x: T`
-  :set TARGET VALUE    set x, p.x (or p__x), arr[i] or m[addr] (decimal, 0x hex or -N)
+  :set TARGET VALUE    set a typed path (x, w, flag, p.x, t.0, a[i], grid[i][j], pts[i].x),
+                       p__x or m[addr]; VALUE is decimal, 0x hex, -N, true or false
   :store | :vars       print the live store
+  :state               print the store decoded by the declared types
   :run [STMT]          run STMT forward, or fn main with no STMT
   :back [STMT]         run STMT backward, or undo the last :run with no STMT
   :mir                 print the session's R-MIR (optimized with --opt)
   :cost                print the session's static event, erasure and energy bounds
   :load FILE.rc        replace the session with an edition \"2027\" file
+  :save FILE.rc        write the session as a formatted edition \"2027\" file
+  :fmt                 print the session's formatted source
+  :opt [on|off]        print or set R-MIR optimization for :mir, :run and :back
+  :lint                run recant lint on the session
   :items | :list       list the session's imports and definitions
   :undo                undo the last definition, :set, :run, :back, :load or :reset
   :reset               clear the session and the store

@@ -67,17 +67,28 @@ fn build(layout: &Layout, vars: &[String], sets: &[Set]) -> Result<Vec<u32>, Str
         .max()
         .unwrap_or(0);
     let mut store = vec![0; vars.len() + memory];
-    let tree = Tree { layout, vars };
     for (path, value) in sets {
-        let (ty, slots) = parse_path(path)
-            .and_then(|segments| tree.locate(&segments))
-            .map_err(|e| format!("`{path}`: {e}"))?;
+        let (ty, slots) = slots(layout, vars, path).map_err(|e| format!("`{path}`: {e}"))?;
         let words = parse_value(ty, value).map_err(|e| format!("`{path}={value}`: {e}"))?;
-        for (slot, word) in slots.into_iter().zip(words) {
-            *store.get_mut(slot).ok_or("a slot outside the store")? = word;
-        }
+        write(&mut store, &slots, &words)?;
     }
     Ok(store)
+}
+
+pub(crate) fn slots(
+    layout: &Layout,
+    vars: &[String],
+    path: &str,
+) -> Result<(&'static str, Vec<usize>), String> {
+    let tree = Tree { layout, vars };
+    parse_path(path).and_then(|segments| tree.locate(&segments))
+}
+
+pub(crate) fn write(store: &mut [u32], slots: &[usize], words: &[u32]) -> Result<(), String> {
+    for (&slot, &word) in slots.iter().zip(words) {
+        *store.get_mut(slot).ok_or("a slot outside the store")? = word;
+    }
+    Ok(())
 }
 
 struct Segment {
@@ -334,7 +345,7 @@ fn integer(v: &str) -> Option<i128> {
     Some(if negative { -magnitude } else { magnitude })
 }
 
-fn parse_value(ty: &str, v: &str) -> Result<Vec<u32>, String> {
+pub(crate) fn parse_value(ty: &str, v: &str) -> Result<Vec<u32>, String> {
     if ty == "bool" {
         return match v {
             "true" | "1" => Ok(vec![1]),

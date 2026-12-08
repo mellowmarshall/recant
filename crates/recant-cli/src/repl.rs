@@ -8,6 +8,7 @@ mod input;
 mod json;
 mod render;
 mod session;
+mod tools;
 
 use crate::exit::Exit;
 use crate::stages::{self, fail};
@@ -22,12 +23,14 @@ const HISTORY: usize = 256;
 pub(crate) struct Reply {
     text: String,
     value: Option<String>,
+    fields: String,
 }
 
 fn reply(text: impl Into<String>) -> Result<Reply, String> {
     Ok(Reply {
         text: text.into(),
         value: None,
+        fields: String::new(),
     })
 }
 
@@ -184,6 +187,14 @@ impl Repl {
             }),
             "load" if !rest.is_empty() => ("load", self.load(rest)),
             "load" => ("load", Err(":load needs a file".into())),
+            "save" if !rest.is_empty() => ("save", tools::save(&self.now.defs, rest)),
+            "save" => ("save", Err(":save needs a file".into())),
+            "state" => none("state", &mut || {
+                tools::state(&self.now.defs, &self.now.store)
+            }),
+            "fmt" => none("fmt", &mut || tools::fmt(&self.now.defs)),
+            "lint" => none("lint", &mut || tools::lint(&self.now.defs)),
+            "opt" => ("opt", tools::opt(&mut self.limits, rest)),
             "items" | "list" => none("items", &mut || reply(render::items(&self.now.defs))),
             "undo" => none("undo", &mut || self.undo()),
             "reset" => none("reset", &mut || {
@@ -212,6 +223,7 @@ impl Repl {
         Ok(Reply {
             text: format!("{value}\n"),
             value: Some(value),
+            fields: String::new(),
         })
     }
 
@@ -235,13 +247,27 @@ impl Repl {
     fn set(&mut self, rest: &str) -> Result<Reply, String> {
         let (target, value) = rest
             .rsplit_once(char::is_whitespace)
+            .or_else(|| rest.split_once('='))
             .ok_or(":set needs a target and a value: :set x 5")?;
-        let value = exec::parse_value(value)?;
-        let built = check::defs(&self.now.defs)?;
+        let target = target.trim().trim_end_matches('=').trim();
+        let value = value.trim().trim_start_matches('=').trim();
         let mut next = self.now.clone();
-        let name = next.store.set(target, value, &built)?;
+        let text = match tools::set(&self.now.defs, &self.now.store, target, value)? {
+            tools::Typed::Set(store, text) => {
+                next.store = store;
+                text
+            }
+            tools::Typed::Raw(typed) => {
+                let raw = exec::parse_value(value).and_then(|value| {
+                    let built = check::defs(&self.now.defs)?;
+                    let name = next.store.set(target, value, &built)?;
+                    Ok(format!("{name} = {value} (0x{value:08x})\n"))
+                });
+                raw.map_err(|e| typed.unwrap_or(e))?
+            }
+        };
         self.commit(next);
-        reply(format!("{name} = {value} (0x{value:08x})\n"))
+        reply(text)
     }
 
     fn run(&mut self, stmt: Option<String>, dir: Dir) -> Result<Reply, String> {

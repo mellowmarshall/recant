@@ -96,6 +96,10 @@ fn scalar(ty: &str, w: &[u32]) -> Value {
     })
 }
 
+pub(crate) fn scalar_text(ty: &str, words: &[u32]) -> String {
+    human(&scalar(ty, words))
+}
+
 fn human(v: &Value) -> String {
     let list = |vs: &[Value]| vs.iter().map(human).collect::<Vec<_>>().join(", ");
     match v {

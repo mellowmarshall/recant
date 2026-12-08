@@ -52,7 +52,15 @@ starts with `import`, `const`, `type`, `struct`, `enum`, `fn`, `impl`, `#[`,
 replaces the old one. The REPL keeps a definition only when the whole session
 still checks. Otherwise it prints the diagnostics and keeps the old state.
 The live store keeps its values by name when definitions change. `:set TARGET
-VALUE` sets `x`, `p.x`, `arr[i]` or `m[addr]`. `:run [STMT]` runs `STMT` (or
+VALUE` (or `:set TARGET = VALUE`) sets a declared path by its type: `x`, a
+64-bit `w`, `flag` (`true` or `false`), `p.x`, `s.inner.y`, `t.0`, `arr[i]`,
+`grid[i][j]` or `pts[i].x`. It also sets a lowered word `p__x` or `m[addr]`. An
+out-of-range value, an unknown path or a bad index leaves the store unchanged.
+`:state` prints the store decoded by the declared types. `:save FILE.rc` writes
+the session as a formatted edition `"2027"` file that passes `recant check` and
+`recant fmt --check`. `:fmt` prints that source. `:opt [on|off]` prints or sets
+R-MIR optimization for `:mir`, `:run` and `:back`. `:lint` runs `recant lint`
+on the session. `:run [STMT]` runs `STMT` (or
 `fn main`) forward on R-MIR, and `:back [STMT]` runs it backward. `:back`
 without a statement reverses the last `:run`. A stop leaves the store
 unchanged. `:store`, `:mir`, `:cost`, `:items`, `:load FILE.rc`, `:undo`,

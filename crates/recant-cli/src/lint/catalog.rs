@@ -11,12 +11,15 @@ impl Rule {
             Self::IdentityCast => ("LINT-006", "identity-cast", "L1"),
             Self::ZeroUpdate => ("LINT-007", "zero-update", "L1"),
             Self::InversePair => ("LINT-008", "inverse-pair", "L1"),
+            Self::UnusedConstMut => ("LINT-009", "unused-const-mut", "L11"),
+            Self::RedundantRotate => ("LINT-010", "redundant-rotate", "L1"),
+            Self::UnusedLocal => ("LINT-011", "unused-local", "L7"),
         }
     }
 }
 
 impl Rule {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::ManualUncompute,
         Self::AvoidableBurn,
         Self::IdlePark,
@@ -25,6 +28,9 @@ impl Rule {
         Self::IdentityCast,
         Self::ZeroUpdate,
         Self::InversePair,
+        Self::UnusedConstMut,
+        Self::RedundantRotate,
+        Self::UnusedLocal,
     ];
 
     pub(crate) fn parse(text: &str) -> Option<Self> {

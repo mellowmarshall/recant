@@ -4,6 +4,7 @@ mod analysis;
 mod cleanup_actions;
 mod cleanup_casts;
 mod cleanup_patterns;
+mod cleanup_v2;
 mod const_values;
 mod document_links;
 mod energy;

@@ -31,6 +31,15 @@ pub(super) fn lint(
         candidates
             .findings
             .retain(|finding| options.rules.contains(&finding.rule));
+        let unused: Vec<_> = candidates
+            .findings
+            .iter()
+            .filter(|f| f.rule == Rule::UnusedLocal)
+            .map(|f| f.span)
+            .collect();
+        candidates
+            .findings
+            .retain(|f| f.rule != Rule::ManualUncompute || !unused.contains(&f.span));
         if options.fix {
             for (i, finding) in candidates.findings.iter().enumerate() {
                 let Some(edit) = &finding.edit else { continue };
@@ -51,7 +60,12 @@ pub(super) fn lint(
                                         && verify_burn(&src, &checked.mir, &next.mir)
                                 })
                     }
-                    Rule::ZeroUpdate | Rule::InversePair => {
+                    Rule::UnusedLocal => {
+                        (!checked.budgets_ok || next.budgets_ok)
+                            && count_burns(&next.mir) <= count_burns(&checked.mir)
+                            && verify_projected(&src, &checked.mir, &next.mir)
+                    }
+                    Rule::ZeroUpdate | Rule::InversePair | Rule::RedundantRotate => {
                         (!checked.budgets_ok || next.budgets_ok)
                             && count_burns(&next.mir) <= count_burns(&checked.mir)
                             && verify_execution(&src, &checked.mir, &next.mir, false)
@@ -171,4 +185,54 @@ fn execution_matches(
     let recovers = after.as_deref() == Ok(start);
     (before == after || (burn && before == Err(Stop::Horizon) && recovers))
         && (vector.is_none() || recovers)
+}
+
+fn verify_projected(src: &str, original: &Module, fixed: &Module) -> bool {
+    if original.vars == fixed.vars {
+        return verify_execution(src, original, fixed, false);
+    }
+    let Some(map) = fixed
+        .vars
+        .iter()
+        .map(|name| original.vars.iter().position(|v| v == name))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let (Ok(original), Ok(fixed), Ok(vectors)) = (wf::check(original), wf::check(fixed), runs(src))
+    else {
+        return false;
+    };
+    let n = original.module().vars.len();
+    let project = |store: &[u32]| -> Vec<u32> {
+        map.iter()
+            .map(|&i| store[i])
+            .chain(store[n..].iter().copied())
+            .collect()
+    };
+    let zero = [(vec![0; n], DEFAULT_FUEL, DEFAULT_BUDGET)];
+    let starts: Vec<_> = if vectors.is_empty() {
+        zero.to_vec()
+    } else if vectors.iter().any(|v| v.horizon || v.start.len() < n) {
+        return false;
+    } else {
+        vectors
+            .iter()
+            .map(|v| (v.start.clone(), v.fuel, v.budget))
+            .collect()
+    };
+    starts.iter().all(|(start, fuel, budget)| {
+        let before = run(&original, Dir::Forward, *fuel, *budget, start);
+        let after = run(&fixed, Dir::Forward, *fuel, *budget, &project(start));
+        match (before, after) {
+            (Ok(before), Ok(after)) => {
+                let kept = (0..n).all(|i| map.contains(&i) || before[i] == start[i]);
+                kept && after == project(&before)
+                    && run(&fixed, Dir::Backward, *fuel, *budget, &after)
+                        .is_ok_and(|back| back == project(start))
+            }
+            (Err(before), Err(after)) => before == after,
+            _ => false,
+        }
+    })
 }

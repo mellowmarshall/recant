@@ -2,6 +2,7 @@ mod algebraic;
 mod burn;
 mod cast_types;
 mod catalog;
+mod cleanup;
 mod files;
 mod fix;
 mod idle;
@@ -35,6 +36,9 @@ pub(crate) enum Rule {
     IdentityCast,
     ZeroUpdate,
     InversePair,
+    UnusedConstMut,
+    RedundantRotate,
+    UnusedLocal,
 }
 
 struct Edit {

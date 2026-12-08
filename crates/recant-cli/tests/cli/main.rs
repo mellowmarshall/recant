@@ -68,6 +68,7 @@ mod lint;
 mod lint_algebraic;
 mod lint_doc_ed2027;
 mod lint_options;
+mod lint_v2;
 mod local_arrays;
 mod local_records;
 mod onnx;

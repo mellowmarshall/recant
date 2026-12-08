@@ -140,7 +140,6 @@ fn main() {
     let want = r#"edition "2027"
 x: u32
 fn main() {
-  local a: u32 = 0 {} delocal a = 0
   if x == 0 { skip }
   if x == 0 {
     skip

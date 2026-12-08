@@ -66,27 +66,43 @@ fn lets<'a>(source: &'a Source<'_>, node: &'a Cst, bindings: &mut Vec<Binding<'a
     if node.rule == Rule::ConstBlock {
         for statement in children(node, Rule::ConstStatement) {
             for binding in children(statement, Rule::ConstLet) {
-                let mut patterns = vec![binding];
-                while let Some(pattern) = patterns.pop() {
-                    if pattern.rule == Rule::ConstNamePattern
-                        && children(pattern, Rule::MutableQualifier).next().is_some()
-                        && let Some(name) = children(pattern, Rule::Identifier).next()
-                    {
-                        bindings.push(Binding {
-                            pattern,
-                            name: source.tokens[name.start].text.as_str(),
-                            scope: (binding.end, node.end),
-                        });
-                    }
-                    if pattern.rule != Rule::Expression {
-                        patterns.extend(&pattern.kids);
-                    }
-                }
+                names(source, binding, (binding.end, node.end), bindings);
             }
+        }
+    }
+    if node.rule == Rule::ConstFor
+        && let Some(body) = children(node, Rule::ConstBlock).next()
+    {
+        for pattern in children(node, Rule::ConstBindingPattern) {
+            names(source, pattern, (body.start, body.end), bindings);
         }
     }
     for child in &node.kids {
         lets(source, child, bindings);
+    }
+}
+
+fn names<'a>(
+    source: &'a Source<'_>,
+    root: &'a Cst,
+    scope: (usize, usize),
+    bindings: &mut Vec<Binding<'a>>,
+) {
+    let mut patterns = vec![root];
+    while let Some(pattern) = patterns.pop() {
+        if pattern.rule == Rule::ConstNamePattern
+            && children(pattern, Rule::MutableQualifier).next().is_some()
+            && let Some(name) = children(pattern, Rule::Identifier).next()
+        {
+            bindings.push(Binding {
+                pattern,
+                name: source.tokens[name.start].text.as_str(),
+                scope,
+            });
+        }
+        if pattern.rule != Rule::Expression {
+            patterns.extend(&pattern.kids);
+        }
     }
 }
 

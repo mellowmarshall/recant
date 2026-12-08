@@ -64,3 +64,7 @@ mod type_definition;
 
 mod organize_imports;
 mod range_format;
+
+mod extract_proc;
+mod invert_refactor;
+mod statement_selection;

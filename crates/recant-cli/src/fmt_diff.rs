@@ -4,6 +4,7 @@
 use std::fmt::Write;
 
 const CONTEXT: usize = 3;
+const MAX_DIFF_D: usize = 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Op {
@@ -21,7 +22,11 @@ pub(crate) fn unified(path: &str, old: &str, new: &str) -> String {
     let a: Vec<&str> = old.split_inclusive('\n').collect();
     let b: Vec<&str> = new.split_inclusive('\n').collect();
     let ops = edits(&a, &b);
-    let mut out = format!("--- a/{path}\n+++ b/{path}\n");
+    let mut out = format!(
+        "--- {}\n+++ {}\n",
+        header_path('a', path),
+        header_path('b', path)
+    );
     let (mut ai, mut bi, mut at) = (0, 0, 0);
     for (start, end) in hunks(&ops) {
         for op in &ops[at..start] {
@@ -76,13 +81,52 @@ fn hunks(ops: &[Op]) -> Vec<(usize, usize)> {
     out
 }
 
+fn header_path(prefix: char, path: &str) -> String {
+    let special = path
+        .chars()
+        .any(|c| c.is_ascii_whitespace() || matches!(c, '"' | '\\') || c.is_control());
+    if !special {
+        return format!("{prefix}/{path}");
+    }
+    let mut quoted = String::with_capacity(path.len() + 6);
+    quoted.push('"');
+    quoted.push(prefix);
+    quoted.push('/');
+    for c in path.chars() {
+        match c {
+            '\\' => quoted.push_str("\\\\"),
+            '"' => quoted.push_str("\\\""),
+            '\t' => quoted.push_str("\\t"),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            c if c.is_control() => {
+                let _ = write!(quoted, "\\{:03o}", c as u32);
+            }
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
 fn edits(a: &[&str], b: &[&str]) -> Vec<Op> {
-    let (n, m) = (a.len() as isize, b.len() as isize);
+    let prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let suffix = a[prefix..]
+        .iter()
+        .rev()
+        .zip(b[prefix..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let mid_a = &a[prefix..a.len() - suffix];
+    let mid_b = &b[prefix..b.len() - suffix];
+    let (n, m) = (mid_a.len() as isize, mid_b.len() as isize);
     let max = (n + m) as usize;
-    let off = max as isize + 1;
-    let mut v = vec![0isize; 2 * max + 3];
+    let limit = max.min(MAX_DIFF_D);
+    let off = limit as isize + 1;
+    let mut v = vec![0isize; 2 * limit + 3];
     let mut snaps: Vec<Vec<isize>> = Vec::new();
-    'search: for d in 0..=max as isize {
+    let mut found = false;
+    'search: for d in 0..=limit as isize {
         for k in (-d..=d).step_by(2) {
             let i = (k + off) as usize;
             let mut x = if k == -d || (k != d && v[i - 1] < v[i + 1]) {
@@ -91,19 +135,28 @@ fn edits(a: &[&str], b: &[&str]) -> Vec<Op> {
                 v[i - 1] + 1
             };
             let mut y = x - k;
-            while x < n && y < m && a[x as usize] == b[y as usize] {
+            while x < n && y < m && mid_a[x as usize] == mid_b[y as usize] {
                 x += 1;
                 y += 1;
             }
             v[i] = x;
             if x >= n && y >= m {
                 snaps.push(v[(off - d) as usize..=(off + d) as usize].to_vec());
+                found = true;
                 break 'search;
             }
         }
         snaps.push(v[(off - d) as usize..=(off + d) as usize].to_vec());
     }
-    let mut ops = Vec::new();
+    let mut ops = Vec::with_capacity(a.len() + b.len());
+    ops.extend(std::iter::repeat_n(Op::Same, prefix));
+    if !found {
+        ops.extend(std::iter::repeat_n(Op::Del, mid_a.len()));
+        ops.extend(std::iter::repeat_n(Op::Ins, mid_b.len()));
+        ops.extend(std::iter::repeat_n(Op::Same, suffix));
+        return ops;
+    }
+    let mut mid = Vec::new();
     let (mut x, mut y) = (n, m);
     for d in (1..snaps.len() as isize).rev() {
         let prev = &snaps[(d - 1) as usize];
@@ -117,14 +170,16 @@ fn edits(a: &[&str], b: &[&str]) -> Vec<Op> {
         let px = at(pk);
         let py = px - pk;
         while x > px && y > py {
-            ops.push(Op::Same);
+            mid.push(Op::Same);
             x -= 1;
             y -= 1;
         }
-        ops.push(if x == px { Op::Ins } else { Op::Del });
+        mid.push(if x == px { Op::Ins } else { Op::Del });
         (x, y) = (px, py);
     }
-    ops.extend(std::iter::repeat_n(Op::Same, x as usize));
-    ops.reverse();
+    mid.extend(std::iter::repeat_n(Op::Same, x as usize));
+    mid.reverse();
+    ops.extend(mid);
+    ops.extend(std::iter::repeat_n(Op::Same, suffix));
     ops
 }

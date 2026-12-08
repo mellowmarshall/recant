@@ -304,3 +304,35 @@ fn fmt_v2_flags_reach_help_completions_and_man() {
         assert!(man.out.contains(text), "{text}");
     }
 }
+
+#[test]
+fn fmt_diff_handles_large_all_changed_files_and_spaced_paths() {
+    let dir = Directory::new();
+    let root = dir.root();
+    let spaced = "my \"file\" — a.rc";
+    dir.write(spaced, RAW);
+    let expected_spaced = recant_in(root, &["fmt", spaced]).out;
+    let diff = recant_in(root, &["fmt", "--diff", spaced]);
+    assert_eq!(diff.code, Exit::Diagnostics, "{diff:?}");
+    assert!(
+        diff.out.starts_with("--- \"a/my \\\"file\\\" — a.rc\"\n"),
+        "{}",
+        diff.out
+    );
+    let applied = piped("patch", root, &["-p1", "--silent"], &diff.out);
+    assert!(applied.status.success(), "{applied:?}\n{}", diff.out);
+    assert_eq!(dir.read(spaced), expected_spaced);
+
+    let mut large = String::from("edition \"2027\"\r\nx: u32\r\n");
+    for i in 0..3200 {
+        large.push_str(&format!("// line {i}   \r\n"));
+    }
+    large.push_str("fn main(){x+=1}\r\n");
+    dir.write("large.rc", &large);
+    let expected_large = recant_in(root, &["fmt", "large.rc"]).out;
+    let diff = recant_in(root, &["fmt", "--diff", "large.rc"]);
+    assert_eq!(diff.code, Exit::Diagnostics, "{diff:?}");
+    let applied = piped("patch", root, &["-p1", "--silent"], &diff.out);
+    assert!(applied.status.success(), "{applied:?}");
+    assert_eq!(dir.read("large.rc"), expected_large);
+}

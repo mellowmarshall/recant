@@ -7,6 +7,7 @@ use crate::bench::args::USAGE as BENCH_USAGE;
 use crate::completions::USAGE as COMPLETIONS_USAGE;
 use crate::doc::USAGE as DOC_USAGE;
 use crate::man::USAGE as MAN_USAGE;
+use crate::repl::args::USAGE as REPL_USAGE;
 use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL};
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::DEFAULT_PATH;
@@ -42,7 +43,7 @@ pub fn usage() -> String {
   recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt] [--replay W,W,...] [--json]
-{BENCH_USAGE}{COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
+{BENCH_USAGE}{REPL_USAGE}{COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
 
   After `--` every argument is a path; `fmt` reads stdin for `-`.
   debug      reversible trace session; default max-events is 100000. Type help for commands.
@@ -103,6 +104,10 @@ pub fn usage() -> String {
              timed runs per engine (default mir); --round-trip also runs backward to the start;
              --opt times the optimized program; --compare-opt times both and requires equal
              stores and output. A stop or mismatch exits 1. --json schema is recant.bench.v1.
+  repl       edition 2027 scratchpad: evaluate constant expressions, add definitions (kept
+             only when the session still checks), :set the live store, :run and :back
+             statements on R-MIR, :mir, :cost, :load, :undo. Reads --commands (split at
+             top-level `;` or newline) or stdin; --json prints one JSON object per line.
   profile    run main forward on both engines and count each step by class at R-MIR
              and PISA-T level, with u, the burn fraction, the spills and ancillas
              (crates/recant-cli/src/profile.rs defines each; src/profile_json.rs

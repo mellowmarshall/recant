@@ -203,6 +203,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: crate::bench::args::FLAGS,
     },
     CommandSpec {
+        name: "repl",
+        summary: "Evaluate, define and run edition 2027 code forward and backward in a live scratchpad",
+        choices: &[],
+        flags: crate::repl::args::FLAGS,
+    },
+    CommandSpec {
         name: "completions",
         summary: "Generate shell completion scripts for bash, zsh, or fish",
         choices: &["bash", "zsh", "fish"],
@@ -271,7 +277,8 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
 pub fn flag_summary(flag: &str) -> &'static str {
     match flag {
         "--max-events" => "Maximum retained debugger events (default 100000)",
-        "--commands" => "Run debugger commands separated by semicolons or newlines",
+        "--commands" => "Run debugger or REPL commands separated by semicolons or newlines",
+        "--load" => "Load an edition 2027 source file into the REPL session",
         "--check" => "Check canonical source formatting without writing",
         "--write" => "Write canonical source formatting in place",
         "--name" => "Override project or binding name prefix",

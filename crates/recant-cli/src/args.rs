@@ -70,6 +70,8 @@ pub enum Cmd {
     Fuzz(crate::fuzz::Args),
     #[doc = "Verified, timed executions with an optional optimizer comparison."]
     Bench(crate::bench::args::Args),
+    #[doc = "An interactive or scripted reversible scratchpad."]
+    Repl(crate::repl::args::Args),
     #[doc = "Check the installed Recant toolchain."]
     Doctor(doctor::Args),
     #[doc = "Generate host bindings."]
@@ -247,6 +249,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     let cmd = cmd.as_str();
     match cmd {
         "debug" => return crate::debug::args::parse(rest).map(|c| Some(Cmd::Debug(c))),
+        "repl" => return crate::repl::args::parse(rest).map(|c| Some(Cmd::Repl(c))),
         "fmt" => return crate::fmt_cmd::parse(rest),
         "init" => return crate::init::parse(rest),
         "diff" => return diff::parse(rest),

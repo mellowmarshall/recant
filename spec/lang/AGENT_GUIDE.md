@@ -47,6 +47,11 @@ Use `recant bench kernel.rc --engine both --compare-opt --round-trip --json` to
 measure a kernel. It verifies the baseline and optimized runs before timing,
 then reports exact step and cycle deltas with wall-clock statistics.
 
+Use `recant repl --load kernel.rc --json --commands ':set x 5; :run; :back'` to
+try a kernel on a live store. Expressions use the compiler's constant
+evaluator. `:back` reverses the last `:run`, and failed definitions leave the
+session unchanged.
+
 Use `recant mir kernel.rc --dot` for a Graphviz CFG with procedure clusters and
 dashed call/uncall edges. Use `--json` for variable names, memory size, summary
 counts and procedure blocks. Add `--opt` to inspect the optimized program.

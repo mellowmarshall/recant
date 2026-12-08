@@ -67,11 +67,7 @@ impl Evaluator<'_> {
         for ((param, alias), value) in function.params.iter().zip(values) {
             let shape = crate::const_record_types::shape(&alias.kind, &layout, name.span, 0)?;
             let value = callee.coerce_shape(&shape, value, name.span)?;
-            callee.bind(
-                param,
-                value,
-                param.text == "self" && function.receiver == Some(true),
-            )?;
+            callee.bind_item(param, &value)?;
         }
         let result_type =
             crate::const_record_types::shape(&function.result.kind, &layout, name.span, 0)?;

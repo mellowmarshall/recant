@@ -80,7 +80,10 @@ impl Analysis {
         }
         if !matches!(
             node.rule,
-            Rule::ConstLet | Rule::ConstFor | Rule::ConstComprehension
+            Rule::ConstLet
+                | Rule::ConstFor
+                | Rule::ConstComprehension
+                | Rule::ConstFunctionParameter
         ) {
             return None;
         }
@@ -91,7 +94,11 @@ impl Analysis {
             self.pattern_source_type(file, child(node, Rule::Expression)?, depth)?
         };
         let value = match value {
-            ValueType::Scalar(ty) if node.rule != Rule::ConstLet => ValueType::Scalar(element(ty)),
+            ValueType::Scalar(ty)
+                if matches!(node.rule, Rule::ConstFor | Rule::ConstComprehension) =>
+            {
+                ValueType::Scalar(element(ty))
+            }
             value => value,
         };
         self.pattern_projection(file, pattern, symbol.selection, value, depth)
@@ -175,6 +182,10 @@ impl Analysis {
                 self.pattern_symbol_type(self.resolve(file, id)?, depth)
             }
             Rule::ScalarType => Some(ValueType::Scalar(&tokens[node.start].text)),
+            Rule::ModernArrayType => self.graph.files[file]
+                .text
+                .get(tokens[node.start].span.start..tokens[node.end - 1].span.end)
+                .map(ValueType::Scalar),
             _ => {
                 let children: Vec<_> = node
                     .kids
@@ -206,6 +217,18 @@ impl Analysis {
             }
             Rule::ConstNamePattern => {
                 (tokens[name(pattern)?.start].span == selection).then_some(value)
+            }
+            Rule::ConstArrayPattern => {
+                let part = pattern.kids.iter().find(|part| {
+                    part.rule == Rule::ConstBindingPattern
+                        && tokens[part.start].span.start <= selection.start
+                        && selection.end <= tokens[part.end - 1].span.end
+                })?;
+                let value = match value {
+                    ValueType::Scalar(ty) => ValueType::Scalar(element(ty)),
+                    record => record,
+                };
+                self.pattern_projection(file, part, selection, value, depth)
             }
             Rule::ConstTuplePattern | Rule::ConstStructPattern => {
                 let ValueType::Record(owner) = value else {

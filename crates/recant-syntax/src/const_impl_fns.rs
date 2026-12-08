@@ -59,8 +59,10 @@ pub(crate) fn lower(
                     kids: vec![id],
                 }],
             });
-        } else if kids(param, Identifier)
+        } else if kids(param, ConstBindingPattern)
             .first()
+            .and_then(|pattern| kids(pattern, ConstNamePattern).first().copied())
+            .and_then(|pattern| kids(pattern, Identifier).first().copied())
             .is_some_and(|id| Reader::new(tokens).name(id).is_ok_and(|n| n.text == "self"))
         {
             return Err(invalid(

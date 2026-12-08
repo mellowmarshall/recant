@@ -42,6 +42,7 @@ impl Index<'_> {
                         .kids
                         .iter()
                         .any(|n| n.rule == Rule::ConstReceiverParameter)
+                    && !self.const_pattern_bindings(param, scope, false)
                 {
                     self.const_binding(param, scope);
                 }

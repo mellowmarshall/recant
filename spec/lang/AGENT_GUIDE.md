@@ -503,11 +503,22 @@ no runtime storage or host binding declarations. See
 `ed2027/const_fn_generics_showcase.rc` for complete examples.
 Functions accept zero to eight scalar, struct, tuple, or fixed-size array parameters,
 including type aliases and imported types, and return any of these types.
-Parameters are immutable. Local bindings support `let`,
+A parameter is a binding pattern with a type: a name, `mut` name, `_`, or a
+tuple, struct, or array pattern, as in
+`const fn dot((a, b): (u32, u32), [c, d]: [u32; 2]) -> u32` and
+`const fn area(Rect { w, h }: Rect) -> u32`. A parameter binding is immutable
+unless it has `mut`. A `mut` binding is a copy, so an assignment does not change
+the caller's value. Parameter names must be unique across all parameters, and a
+local cannot shadow them. `self` is valid only as the `self` or `mut self`
+receiver. Local bindings support `let`,
 `let mut`, optional type annotations, and assignments `=`, `+=`, `-=`, and `^=`.
 Bindings also accept `_`, tuple patterns with at least two elements, and struct
 patterns: `let (mut q, r) = divmod(17, 5)` and
-`let Point { x, y: mut py, .. } = point`. Patterns can nest. Struct names can
+`let Point { x, y: mut py, .. } = point`. An array pattern
+`let [a, mut b, _] = arr` binds every element of a fixed-size array. Its
+element count must equal the array length, also when a const-generic `[T; N]`
+gets its length from a call. A byte string is not an array for this pattern.
+Patterns can nest. Struct names can
 be qualified imports or type aliases. Use `..` to discard remaining fields;
 without it, list every field once. A trailing comma is permitted. An optional
 `: Type` checks the whole right-hand value before destructuring. Each binding
@@ -603,7 +614,8 @@ const-generic `[T; N]` parameter, an array literal, a call result, a field, or
 `b"..."`. A nested array gives its rows, a record or tuple array gives its
 elements, and a byte string gives untyped bytes, as `b"..."[i]` does. The
 binding is a `let` pattern: a name, `mut` name, `_`, a tuple pattern
-`(a, b)`, or a struct pattern `Point { x, .. }`. A `mut` binding is a copy
+`(a, b)`, a struct pattern `Point { x, .. }`, or an array pattern `[a, b]`.
+A `mut` binding is a copy
 for one iteration; a comprehension binding cannot be `mut`. A range loop
 accepts a name, `mut` name, or `_`. Append `.rev()`, `.step_by(K)`,
 `.rev().step_by(K)`, or `.step_by(K).rev()` to the source; the modifiers

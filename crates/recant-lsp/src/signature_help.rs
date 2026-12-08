@@ -7,8 +7,13 @@ pub(crate) fn find(doc: &Analysis, offset: usize) -> Json {
 }
 
 fn signature(doc: &Analysis, offset: usize) -> Option<Json> {
+    arguments(&doc.graph.files[0].text, offset)?
+        .into_iter()
+        .find_map(|(open, active)| call(doc, open, active))
+}
+
+fn call(doc: &Analysis, open: usize, active: usize) -> Option<Json> {
     let source = &doc.graph.files[0];
-    let (open, active) = arguments(&source.text, offset)?;
     let tokens = &source.tokens;
     let open = tokens
         .iter()
@@ -56,28 +61,34 @@ fn signature(doc: &Analysis, offset: usize) -> Option<Json> {
     ]))
 }
 
-fn arguments(text: &str, offset: usize) -> Option<(usize, usize)> {
+fn arguments(text: &str, offset: usize) -> Option<Vec<(usize, usize)>> {
     let code = punctuation(text, offset)?;
     let mut stack = Vec::new();
     let mut commas = 0;
+    let mut calls = Vec::new();
     for (at, ch) in code.into_iter().rev() {
         match ch {
             ')' => stack.push('('),
             ']' => stack.push('['),
             '}' => stack.push('{'),
             '>' => stack.push('<'),
-            '(' if stack.is_empty() => return Some((at, commas)),
+            '(' | '[' | '{' if stack.is_empty() => {
+                if ch == '(' {
+                    calls.push((at, commas));
+                }
+                commas = 0;
+            }
             '(' | '[' | '{' | '<' => {
                 if stack.pop() != Some(ch) {
-                    return None;
+                    break;
                 }
             }
             ',' if stack.is_empty() => commas += 1,
-            ';' if stack.is_empty() => return None,
+            ';' if stack.is_empty() => break,
             _ => {}
         }
     }
-    None
+    Some(calls)
 }
 
 fn punctuation(text: &str, offset: usize) -> Option<Vec<(usize, char)>> {
@@ -116,6 +127,21 @@ fn punctuation(text: &str, offset: usize) -> Option<Vec<(usize, char)>> {
         }
     }
     (quote.is_none() && !comment).then_some(code)
+}
+
+pub(crate) fn names(label: &str) -> Vec<Option<&str>> {
+    let Some((_, params, _)) = parameters(label) else {
+        return Vec::new();
+    };
+    params
+        .into_iter()
+        .map(|param| {
+            let name = param.split_once(':').map_or(param, |(name, _)| name).trim();
+            let name = name.strip_prefix("mut ").map_or(name, str::trim);
+            let plain = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+            (plain && name != "_").then_some(name)
+        })
+        .collect()
 }
 
 fn parameters(label: &str) -> Option<(&str, Vec<&str>, &str)> {

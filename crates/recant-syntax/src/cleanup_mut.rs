@@ -36,6 +36,12 @@ fn function(source: &Source<'_>, node: &Cst, out: &mut Vec<Rewrite>) {
             });
         }
     }
+    for pattern in children(node, Rule::ConstFunctionParameters)
+        .flat_map(|ps| children(ps, Rule::ConstFunctionParameter))
+        .flat_map(|p| children(p, Rule::ConstBindingPattern))
+    {
+        names(source, pattern, (body.start, body.end), &mut bindings);
+    }
     lets(source, body, &mut bindings);
     let mut targets = Vec::new();
     assignments(source, body, &mut targets);

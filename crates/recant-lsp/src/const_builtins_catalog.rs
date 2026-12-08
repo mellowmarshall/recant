@@ -1,6 +1,6 @@
 pub(crate) type Method = (&'static str, &'static str, &'static str, Kind);
 
-pub(crate) const METHODS: [Method; 68] = [
+pub(crate) const METHODS: [Method; 66] = [
     (
         "count_ones",
         "fn count_ones(self) -> u32",
@@ -386,28 +386,16 @@ pub(crate) const METHODS: [Method; 68] = [
         Kind::Array,
     ),
     (
-        "is_ascii",
-        "fn is_ascii(self) -> bool",
-        "True when a `u8`, or every byte of a `[u8; N]` or byte string, is at most `0x7f`.",
-        Kind::Ascii,
+        "skip",
+        "fn skip::<K>(self) -> [T; N - K]",
+        "Elements from index `K` to the end; an array needs `K < N`, and a byte string needs `K <= N`.",
+        Kind::Array,
     ),
     (
-        "to_ascii_uppercase",
-        "fn to_ascii_uppercase(self) -> Self",
-        "ASCII letters `a..=z` mapped to `A..=Z` in a `u8`, `[u8; N]` or byte string; other bytes are unchanged.",
-        Kind::Ascii,
-    ),
-    (
-        "to_ascii_lowercase",
-        "fn to_ascii_lowercase(self) -> Self",
-        "ASCII letters `A..=Z` mapped to `a..=z` in a `u8`, `[u8; N]` or byte string; other bytes are unchanged.",
-        Kind::Ascii,
-    ),
-    (
-        "eq_ignore_ascii_case",
-        "fn eq_ignore_ascii_case(self, other: Self) -> bool",
-        "Equality of two `u8` values or two byte sequences that ignores ASCII letter case; different lengths give `false`.",
-        Kind::Ascii,
+        "split_at",
+        "fn split_at::<K>(self) -> ([T; K], [T; N - K])",
+        "The tuple of the first `K` elements and the remaining elements; an array needs `1 <= K < N`, and a byte string needs `K <= N`.",
+        Kind::Array,
     ),
 ];
 

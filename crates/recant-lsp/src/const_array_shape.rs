@@ -7,7 +7,7 @@ use recant_syntax::lexer::Token;
 pub(crate) const UNKNOWN: &str = "?";
 
 const ELEMENT: [&str; 2] = ["first", "last"];
-const WHOLE: [&str; 11] = [
+const WHOLE: [&str; 12] = [
     "reverse",
     "sort",
     "set",
@@ -18,6 +18,7 @@ const WHOLE: [&str; 11] = [
     "concat",
     "slice",
     "take",
+    "skip",
     "repeat",
 ];
 
@@ -37,6 +38,28 @@ pub(crate) fn element(ty: &str) -> Option<&str> {
         }
     }
     None
+}
+
+pub(crate) fn member(ty: &str, index: usize) -> Option<&str> {
+    let inner = ty.trim().strip_prefix('(')?.strip_suffix(')')?;
+    let mut depth = 0usize;
+    let mut from = 0;
+    let mut found = 0;
+    for (at, c) in inner.char_indices() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.checked_sub(1)?,
+            ',' if depth == 0 => {
+                if found == index {
+                    return Some(inner[from..at].trim());
+                }
+                found += 1;
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    (found == index).then(|| inner[from..].trim())
 }
 
 pub(crate) fn declared(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<String> {

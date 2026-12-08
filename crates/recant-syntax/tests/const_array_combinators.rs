@@ -364,9 +364,20 @@ fn receivers_and_element_types_are_checked() {
 
 #[test]
 fn skip_stays_a_reserved_statement_keyword() {
-    let errors = parse_checked(&source("const X = A.skip::<1>()", "out += 1")).unwrap_err();
+    for declaration in [
+        "const skip = 1",
+        "const X = skip",
+        "const X = A. skip::<1>()",
+        "struct S { skip: u32 }",
+    ] {
+        let errors = parse_checked(&source(declaration, "out += 1")).unwrap_err();
+        assert!(errors.iter().any(|e| e.code == Code::Syntax), "{errors:?}");
+    }
+    accepted("const X = A.skip::<1>()", "skip\n  out += 1");
+    holds(&["A.slice::<1, A.len() - 1>() == [2, 3, 4] && A.skip::<1>() == [2, 3, 4]"]);
+    let legacy = "const A: [u32; 2] = [1, 2]\nconst X = A.skip\nout: u32\nprocedure main\n  skip\n";
+    let errors = parse_checked(legacy).unwrap_err();
     assert!(errors.iter().any(|e| e.code == Code::Syntax), "{errors:?}");
-    holds(&["A.slice::<1, A.len() - 1>() == [2, 3, 4]"]);
 }
 
 #[test]

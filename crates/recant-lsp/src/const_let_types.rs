@@ -1,5 +1,7 @@
 use crate::analysis::Analysis;
-use crate::const_let_methods::{BYTES, UNTYPED, fits, item, merge, returns, signed, stores, typed};
+use crate::const_let_methods::{
+    BYTES, UNTYPED, ascii, fits, item, merge, resized, returns, signed, stores, typed,
+};
 use crate::const_receiver::{opener, operand};
 use crate::let_annotation::spaced;
 use crate::symbols::Class;
@@ -170,6 +172,9 @@ fn tail(doc: &Analysis, start: usize, last: usize, depth: usize) -> Shape {
         "MIN" | "MAX" if last > start && tokens[last - 1].text == "::" => {
             associated(tokens, start, last)
         }
+        "BITS" if last > start && tokens[last - 1].text == "::" => {
+            Some(associated(tokens, start, last)?.map(|_| "u32".into()))
+        }
         _ if token.kind == Kind::ByteString => Some(Some(BYTES.into())),
         _ if token.kind == Kind::Identifier && (last == start || tokens[last - 1].text != ".") => {
             named(doc, last, depth)
@@ -246,9 +251,12 @@ fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {
         return None;
     }
     let method = tokens[callee].text.as_str();
-    let receiver = element(doc, start, callee - 1, depth);
-    if method == "repeat" {
-        return Some(receiver.and_then(|shape| repeated(tokens, callee, &shape)));
+    let receiver = element(doc, start, callee - 1, depth)
+        .filter(|_| !(ascii(method) && byte_read(doc, start, callee - 2, depth)));
+    if matches!(method, "repeat" | "skip" | "split_at") {
+        return Some(
+            receiver.and_then(|shape| resized(method, &turbofish(tokens, callee)?.text, &shape)),
+        );
     }
     let commas: Vec<usize> = top_level(tokens, open + 1, close)?
         .into_iter()
@@ -276,29 +284,24 @@ fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {
     )
 }
 
+fn byte_read(doc: &Analysis, start: usize, last: usize, depth: usize) -> bool {
+    let tokens = tokens(doc);
+    tokens[last].text == "]"
+        && opener(tokens, last)
+            .is_some_and(|open| element(doc, start, open, depth).as_deref() == Some(BYTES))
+}
+
 fn associated(tokens: &[Token], start: usize, name: usize) -> Shape {
     let owner = name.checked_sub(2).filter(|owner| *owner >= start)?;
     (tokens[name - 1].text == "::" && typed(&tokens[owner].text))
         .then(|| Some(tokens[owner].text.clone()))
 }
 
-fn repeated(tokens: &[Token], callee: usize, shape: &str) -> Option<String> {
+fn turbofish(tokens: &[Token], callee: usize) -> Option<&Token> {
     let [colons, open, count, close] = tokens.get(callee + 1..callee + 5)? else {
         return None;
     };
-    if colons.text != "::" || open.text != "<" || close.text != ">" {
-        return None;
-    }
-    let (element, length) = shape
-        .strip_prefix('[')?
-        .strip_suffix(']')?
-        .rsplit_once(';')?;
-    let total = length
-        .trim()
-        .parse::<u32>()
-        .ok()?
-        .checked_mul(count.text.parse().ok()?)?;
-    (total > 0).then(|| format!("[{}; {total}]", element.trim()))
+    (colons.text == "::" && open.text == "<" && close.text == ">").then_some(count)
 }
 
 fn scalar(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<String> {

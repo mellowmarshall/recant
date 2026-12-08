@@ -835,7 +835,29 @@ a struct array), an argument of a different type, a const argument and an
 incorrect number of arguments are R-WF-017 errors. The methods chain:
 `b"ab".set(0, 'Z').swap(0, 1).to_ascii_lowercase()` is `b"bz"`.
 
-Edition "2027" also gives constant arrays and byte strings nine combinators.
+Edition "2027" also adds seven ASCII character-class predicates for `u8`,
+`[u8; N]` and byte strings. Each one takes no arguments and returns `bool`, as
+the Rust method of the same name does: `is_ascii_digit()` (`0..=9`),
+`is_ascii_alphabetic()` (`A..=Z` or `a..=z`), `is_ascii_alphanumeric()` (a
+letter or a digit), `is_ascii_hexdigit()` (`0..=9`, `A..=F` or `a..=f`),
+`is_ascii_uppercase()` (`A..=Z`), `is_ascii_lowercase()` (`a..=z`) and
+`is_ascii_whitespace()` (`0x09`, `0x0A`, `0x0C`, `0x0D` or `0x20`; the vertical
+tab `0x0B` is not whitespace). On a `[u8; N]` array or a byte string, the
+result is `true` when each byte is in the class, thus `b"".is_ascii_digit()` is
+`true`. The receiver rules and the R-WF-017 errors are those of `is_ascii()`:
+write `(65 as u8).is_ascii_uppercase()` for an untyped receiver.
+
+Edition "2027" also adds the bit width `T::BITS` for the integer types `u8`,
+`i8`, `u16`, `i16`, `u32`, `i32`, `u64` and `i64`. Its value is `8`, `16`, `32`
+or `64`, and its type is `u32` for each `T`, as in Rust: `u8::BITS == 8` and
+`let n: u32 = i64::BITS` are correct, and `let n: u64 = u64::BITS` in a
+`const fn` is a type mismatch. `T::BITS`, `T::MIN` and `T::MAX` work in `const`,
+`const assert`, `const fn`, match patterns, array lengths
+(`[u8; u8::BITS]`), runtime expressions (`out += u64::BITS`) and as the
+receiver of a method (`u64::BITS.trailing_zeros()`). `bool::BITS`, `bool::MIN`,
+`bool::MAX` and a different name after `T::` are R-WF-017 errors.
+
+Edition "2027" also gives constant arrays and byte strings eleven combinators.
 Some of them take const arguments in a turbofish, and the compiler checks every
 length and bound.
 
@@ -844,6 +866,8 @@ length and bound.
 | `a.concat(b)` | `[T; M + N]`, or a byte string for two byte strings | The element types must be the same. An array does not join a byte string. |
 | `a.slice::<START, LEN>()` | `[T; LEN]`, or a byte string of length `LEN` | `START + LEN <= a.len()`. An array needs `LEN >= 1`; a byte string permits `LEN == 0`. |
 | `a.take::<K>()` | `[T; K]`, or a byte string of length `K` | The same as `a.slice::<0, K>()`. |
+| `a.skip::<K>()` | `[T; N - K]`, or a byte string of length `N - K` | The elements from index `K`. An array needs `K < N`; a byte string permits `K == N`. |
+| `a.split_at::<K>()` | `([T; K], [T; N - K])`, or a tuple of two byte strings | The same as `(a.take::<K>(), a.skip::<K>())`. An array needs `1 <= K < N`; a byte string needs `K <= N`. |
 | `a.chunks::<K>()` | `[[T; K]; N / K]` | `K >= 1` and `N` divisible by `K`. |
 | `a.windows::<K>()` | `[[T; K]; N - K + 1]` | `1 <= K <= N`. |
 | `a.flatten()` | `[T; N * M]` from `[[T; M]; N]` | The receiver must be a two-dimensional array. It is the inverse of `chunks::<M>()`. |
@@ -866,10 +890,12 @@ and destructuring: `for (i, x) in a.enumerate() { ... }`,
 `[x ^ y for (x, y) in a.zip(b)]`, `a.chunks::<2>().flatten().reverse()` and
 `[1, 2, 3].concat([4, 5]).slice::<1, 3>()`. An incorrect number of const
 arguments, a length or bound that is not permitted, different element types
-and an incorrect receiver are R-WF-017 errors. There is no `skip` method,
-because `skip` is a reserved word: use `A.slice::<K, A.len() - K>()` on a
-top-level constant, or `a.slice::<K, M>()` with an explicit constant length
-`M` inside a `const fn`, to drop the first `K` elements.
+and an incorrect receiver are R-WF-017 errors. `skip` stays a reserved word:
+it is a method name only directly after a dot, as in `a.skip::<K>()`. The two
+parts of `split_at` work in destructuring and with a tuple index:
+`let (head, tail) = b"hello".split_at::<2>()` and `a.split_at::<1>().0`. When
+`K` or the length of the receiver is a const parameter, the compiler checks
+`skip` and `split_at` at each call of the generic function.
 
 Edition "2027" also adds byte serialization, array ordering and array
 rotation. `x.to_le_bytes()` and `x.to_be_bytes()` accept only an integer

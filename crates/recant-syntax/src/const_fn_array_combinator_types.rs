@@ -72,6 +72,13 @@ fn symbolic(
             span,
             "`.repeat::<0>()` would produce a zero-length array",
         )),
+        ("split_at", ..) if consts[0] == Length::Known(0) => Err(invalid(
+            span,
+            "`.split_at::<0>()` would produce a zero-length array",
+        )),
+        ("skip", ConstValue::SymbolicArray(..), _) if consts[0] == Length::Known(0) => {
+            Ok(ExprType::Aggregate(receiver.clone()))
+        }
         ("enumerate", ConstValue::SymbolicArray(_, length), _) => {
             Ok(ExprType::Aggregate(ConstValue::SymbolicArray(
                 Arc::new(tuple(ConstValue::Scalar(ScalarType::U32, 0), first)),
@@ -118,7 +125,11 @@ pub(crate) fn check(
                     Ok(ExprType::Bytes)
                 }
                 "concat" => Err(mixed_error(span)),
-                "slice" | "take" | "repeat" => Ok(ExprType::Bytes),
+                "slice" | "take" | "repeat" | "skip" => Ok(ExprType::Bytes),
+                "split_at" => Ok(ExprType::Aggregate(tuple(
+                    ConstValue::Bytes(Vec::new().into()),
+                    ConstValue::Bytes(Vec::new().into()),
+                ))),
                 "flatten" => Err(flatten_error(span)),
                 _ => Ok(ExprType::Unknown),
             };

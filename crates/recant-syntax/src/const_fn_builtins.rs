@@ -26,7 +26,7 @@ fn arity(method: &str) -> Option<usize> {
         | "swap_bytes" | "abs" | "len" | "is_power_of_two" | "next_power_of_two" | "ilog2"
         | "signum" | "first" | "last" | "reverse" | "sum" | "slice" | "take" | "chunks"
         | "windows" | "flatten" | "enumerate" | "to_le_bytes" | "to_be_bytes" | "sort"
-        | "is_sorted" | "product" | "repeat" => 0,
+        | "is_sorted" | "product" | "repeat" | "skip" | "split_at" => 0,
         "rotate_left" | "rotate_right" | "min" | "max" | "pow" | "abs_diff" | "contains"
         | "count" | "starts_with" | "ends_with" | "concat" | "zip" => 1,
         "clamp" => 2,

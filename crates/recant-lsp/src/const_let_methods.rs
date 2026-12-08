@@ -99,6 +99,42 @@ pub(crate) fn item(sequence: &str) -> Option<&str> {
     Some(inner.rsplit_once(';')?.0.trim())
 }
 
+pub(crate) fn resized(method: &str, count: &str, shape: &str) -> Option<String> {
+    let (element, length) = shape
+        .strip_prefix('[')?
+        .strip_suffix(']')?
+        .rsplit_once(';')?;
+    let (element, length) = (element.trim(), length.trim().parse::<u32>().ok()?);
+    let count = count.parse::<u32>().ok()?;
+    let rest = length.checked_sub(count).filter(|rest| *rest > 0);
+    match method {
+        "repeat" => {
+            let total = length.checked_mul(count).filter(|total| *total > 0)?;
+            Some(format!("[{element}; {total}]"))
+        }
+        "skip" => Some(format!("[{element}; {}]", rest?)),
+        _ if count > 0 => Some(format!("([{element}; {count}], [{element}; {}])", rest?)),
+        _ => None,
+    }
+}
+
+const ASCII_TESTS: [&str; 9] = [
+    "is_ascii",
+    "eq_ignore_ascii_case",
+    "is_ascii_digit",
+    "is_ascii_alphabetic",
+    "is_ascii_alphanumeric",
+    "is_ascii_hexdigit",
+    "is_ascii_uppercase",
+    "is_ascii_lowercase",
+    "is_ascii_whitespace",
+];
+const ASCII_FOLDS: [&str; 2] = ["to_ascii_uppercase", "to_ascii_lowercase"];
+
+pub(crate) fn ascii(method: &str) -> bool {
+    ASCII_TESTS.contains(&method) || ASCII_FOLDS.contains(&method)
+}
+
 pub(crate) fn stores(method: &str, receiver: &str, value: Option<&str>, signless: bool) -> bool {
     !matches!(method, "set" | "fill")
         || match value {
@@ -110,10 +146,11 @@ pub(crate) fn stores(method: &str, receiver: &str, value: Option<&str>, signless
 
 pub(crate) fn returns(method: &str, receiver: &str, args: &[Option<String>]) -> Option<String> {
     let byte = receiver == "u8" || item(receiver) == Some("u8");
-    match method {
-        "is_ascii" | "eq_ignore_ascii_case" => return byte.then(|| "bool".into()),
-        "to_ascii_uppercase" | "to_ascii_lowercase" => return byte.then(|| receiver.to_owned()),
-        _ => {}
+    if ascii(method) {
+        return byte.then(|| match ASCII_FOLDS.contains(&method) {
+            true => receiver.to_owned(),
+            false => "bool".into(),
+        });
     }
     if integer(receiver) {
         return scalar(method, receiver, args);

@@ -256,8 +256,7 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
         }
         Some(".") => {
             let base = previous.and_then(|index| index.checked_sub(1));
-            let owner = base.map(|base| crate::record_array_symbols::grouped(&root.tokens, base));
-            if let Some(fields) = owner.and_then(|base| doc.fields(0, base, offset)) {
+            if let Some(fields) = base.and_then(|base| doc.fields(0, base, offset)) {
                 fields.for_each(push_symbol);
             }
             if items.is_empty()

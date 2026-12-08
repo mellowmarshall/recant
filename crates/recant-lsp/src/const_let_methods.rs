@@ -1,5 +1,48 @@
+use recant_syntax::lexer::{Kind, Token};
+
 pub(crate) const UNTYPED: &str = "{integer}";
 pub(crate) const BYTES: &str = "{bytes}";
+
+pub(crate) fn fits(tokens: &[Token], mut start: usize, mut end: usize, ty: &str) -> bool {
+    let Some((min, max)) = bounds(ty) else {
+        return false;
+    };
+    while start + 1 < end
+        && tokens[start].text == "("
+        && crate::const_receiver::opener(tokens, end - 1) == Some(start)
+    {
+        start += 1;
+        end -= 1;
+    }
+    let value = match &tokens[start..end] {
+        [tok] => literal(tok),
+        [minus, tok] if minus.text == "-" => literal(tok).map(|n| -n),
+        _ => None,
+    };
+    value.is_some_and(|n| min <= n && n <= max)
+}
+
+fn bounds(ty: &str) -> Option<(i128, i128)> {
+    Some(match ty {
+        "u8" => (0, i128::from(u8::MAX)),
+        "i8" => (i128::from(i8::MIN), i128::from(i8::MAX)),
+        "u16" => (0, i128::from(u16::MAX)),
+        "i16" => (i128::from(i16::MIN), i128::from(i16::MAX)),
+        "u32" => (0, i128::from(u32::MAX)),
+        "i32" => (i128::from(i32::MIN), i128::from(i32::MAX)),
+        "u64" => (0, i128::from(u64::MAX)),
+        "i64" => (i128::from(i64::MIN), i128::from(i64::MAX)),
+        _ => return None,
+    })
+}
+
+fn literal(token: &Token) -> Option<i128> {
+    match token.kind {
+        Kind::Number(n) => Some(i128::from(n)),
+        Kind::WideNumber(n) => Some(i128::from(n)),
+        _ => None,
+    }
+}
 
 pub(crate) fn typed(ty: &str) -> bool {
     width(ty).is_some()

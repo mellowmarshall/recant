@@ -324,9 +324,132 @@ fn parenthesized_struct_receivers_complete_fields() {
     let array = labels(&mut c, "((a))");
     assert!(array.iter().any(|l| l == "len"), "{array:?}");
     assert!(array.iter().all(|l| l != "x"), "{array:?}");
-    for expr in ["(u + p)", "(p, u)"] {
+    for expr in ["(u + p)", "(p, u)", "(p))"] {
         let got = labels(&mut c, expr);
         assert!(got.iter().all(|l| l != "x" && l != "y"), "{expr}: {got:?}");
+    }
+    c.close();
+}
+
+#[test]
+fn mixed_array_and_indexed_field_hints_compile_when_evaluated() {
+    let source = r#"edition "2027"
+struct Inner { a: u16, b: u8 }
+struct Boxed { x: u32, inner: Inner, bytes: [u8; 2] }
+const C300 = 300
+const fn check(b8: u8, ps: [Boxed; 2]) -> u32 {
+  let bad_u8_neg = [-1, 2 as u8]
+  let bad_u16_neg = [-1, 2 as u16, 3]
+  let bad_u32_neg = [-2, 2 as u32]
+  let bad_u8_hi = [2 as u8, 300]
+  let bad_i8_hi = [2 as i8, 200]
+  let bad_i8_lo = [-129, 1 as i8]
+  let bad_max_neg = [u8::MAX, -1]
+  let bad_neg_max = [-1, u8::MAX]
+  let bad_max_hi = [u8::MAX, 256]
+  let bad_arith = [0 - 1, 2 as u8]
+  let bad_const = [2 as u8, C300]
+  let bad_param_neg = [-1, b8]
+  let bad_param_hi = [b8, 256]
+  let bad_paren = [(-1), 2 as u8]
+  let ok_u8 = [1, 2 as u8]
+  let ok_i8 = [-128, 127 as i8]
+  let ok_paren = [(-1), 2 as i8]
+  let idx_field = ps[0].x
+  let idx_nested = ps[0].inner
+  let idx_deep = ps[0].inner.a
+  let idx_arr = ps[0].bytes
+  idx_field + (idx_deep as u32) + (idx_arr[0] as u32) + (idx_nested.b as u32)
+}
+const CHECK: u32 = check(
+  1 as u8,
+  [
+    Boxed { x: 1, inner: Inner { a: 2 as u16, b: 3 as u8 }, bytes: [4 as u8, 5 as u8] },
+    Boxed { x: 6, inner: Inner { a: 7 as u16, b: 8 as u8 }, bytes: [9 as u8, 10 as u8] },
+  ],
+)
+out: u32
+fn main() { out += CHECK }
+"#;
+    recant_syntax::parse_checked(source).unwrap();
+    let mut c = Client::start();
+    c.initialize();
+    c.open(URI, source);
+    let got = hints(&mut c, source);
+    assert_eq!(c.diagnostics[URI], Json::Array(vec![]));
+    let named: Vec<(&str, &str)> = got
+        .iter()
+        .map(|(at, label)| (source[..*at].rsplit(' ').next().unwrap(), label.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        vec![
+            ("ok_u8", ": [u8; 2]"),
+            ("ok_i8", ": [i8; 2]"),
+            ("ok_paren", ": [i8; 2]"),
+            ("idx_field", ": u32"),
+            ("idx_nested", ": Inner"),
+            ("idx_deep", ": u16"),
+        ]
+    );
+    let mut annotated = source.to_owned();
+    for (at, label) in got.iter().rev() {
+        annotated.insert_str(*at, label);
+    }
+    recant_syntax::parse_checked(&annotated).unwrap_or_else(|e| panic!("{e:?}\n{annotated}"));
+    c.open(URI, &annotated);
+    assert!(hints(&mut c, &annotated).is_empty(), "{annotated}");
+    assert_eq!(c.diagnostics[URI], Json::Array(vec![]), "{annotated}");
+    c.close();
+}
+
+#[test]
+fn parenthesized_nested_field_chains_complete_fields() {
+    let mut c = Client::start();
+    c.initialize();
+    for expr in [
+        "p.inner",
+        "(p.inner)",
+        "((p.inner))",
+        "((p).inner)",
+        "((p)).inner",
+        "(((p).inner))",
+        "(ps[0]).inner",
+        "((ps[0]).inner)",
+    ] {
+        let text = format!(
+            "edition \"2027\"\nstruct Inner {{ a: u32, b: u32 }}\nstruct Outer {{ inner: Inner }}\nconst fn probe(p: Outer, ps: [Outer; 2]) -> u32 {{\n  let z = {expr}.\n  0\n}}\nout: u32\nfn main() {{ out += 1 }}\n"
+        );
+        let needle = format!("{expr}.");
+        let offset = text.find(&needle).unwrap() + needle.len();
+        c.open(URI, &text);
+        let got: Vec<String> = c
+            .result("textDocument/completion", at(URI, &text, offset))
+            .array()
+            .unwrap()
+            .iter()
+            .map(|item| field(item, "label").str().unwrap().to_owned())
+            .collect();
+        assert_eq!(got, ["a", "b"], "{expr}");
+    }
+    for bad in ["((p)", "(p))", "((p + p)).inner"] {
+        let text = format!(
+            "edition \"2027\"\nstruct Inner {{ a: u32, b: u32 }}\nstruct Outer {{ inner: Inner }}\nconst fn probe(p: Outer) -> u32 {{\n  let z = {bad}.\n  0\n}}\nout: u32\nfn main() {{ out += 1 }}\n"
+        );
+        let needle = format!("{bad}.");
+        let offset = text.find(&needle).unwrap() + needle.len();
+        c.open(URI, &text);
+        let got: Vec<String> = c
+            .result("textDocument/completion", at(URI, &text, offset))
+            .array()
+            .unwrap()
+            .iter()
+            .map(|item| field(item, "label").str().unwrap().to_owned())
+            .collect();
+        assert!(
+            got.iter().all(|l| l != "a" && l != "b" && l != "inner"),
+            "{bad}: {got:?}"
+        );
     }
     c.close();
 }

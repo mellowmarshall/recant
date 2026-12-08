@@ -1,5 +1,5 @@
 use crate::analysis::Analysis;
-use crate::const_let_methods::{BYTES, UNTYPED, item, merge, returns, signed, typed};
+use crate::const_let_methods::{BYTES, UNTYPED, fits, item, merge, returns, signed, typed};
 use crate::const_receiver::{opener, operand};
 use crate::let_annotation::spaced;
 use crate::symbols::Class;
@@ -174,11 +174,21 @@ fn tail(doc: &Analysis, start: usize, last: usize, depth: usize) -> Shape {
         _ if token.kind == Kind::Identifier && (last == start || tokens[last - 1].text != ".") => {
             named(doc, last, depth)
         }
-        _ if last > start && tokens[last - 1].text == "." && doc.resolve(0, last).is_none() => {
-            Some(None)
-        }
+        _ if last > start && tokens[last - 1].text == "." => Some(field_type(doc, last, depth)),
         _ => None,
     }
+}
+
+fn field_type(doc: &Analysis, last: usize, depth: usize) -> Option<String> {
+    let hit = doc.resolve(0, last)?;
+    if hit.symbol.class != Class::Field {
+        return None;
+    }
+    if let Some(shape) = named(doc, last, depth) {
+        return shape;
+    }
+    let ty = doc.scalar_type(hit.file, hit.symbol)?;
+    Some(if ty == "word" { UNTYPED } else { ty }.to_owned())
 }
 
 fn named(doc: &Analysis, index: usize, depth: usize) -> Shape {
@@ -352,8 +362,22 @@ fn array(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<Strin
     if parts.is_empty() {
         return None;
     }
-    let types = parts.iter().map(|(s, e)| element(doc, *s, *e, depth));
-    let ty = unify(doc, start, end, types)?;
+    let types: Vec<_> = parts
+        .iter()
+        .map(|&(s, e)| element(doc, s, e, depth))
+        .collect();
+    let merged = merge(types.iter().cloned())?;
+    let ty = if merged == UNTYPED {
+        signless(doc, 0, start, end, 16).then(|| "u32".into())?
+    } else {
+        let valid = parts.iter().zip(&types).all(|(&(s, e), inferred)| {
+            inferred.as_deref() != Some(UNTYPED) || fits(tokens, s, e, &merged)
+        });
+        if !valid {
+            return None;
+        }
+        merged
+    };
     Some(format!("[{ty}; {}]", parts.len()))
 }
 

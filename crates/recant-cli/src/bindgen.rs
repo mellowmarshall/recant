@@ -5,12 +5,16 @@ use recant_mir::ir::{Dir, Expr, Instr, Link, Module, Proc, Value};
 use recant_syntax::host_layout::Layout;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "bindgen_args.rs"]
+pub mod args;
 #[path = "bindgen_c.rs"]
 mod c;
 #[path = "bindgen_c_expr.rs"]
 mod c_expr;
 #[path = "bindgen_cells.rs"]
 mod cells;
+#[path = "bindgen_consts.rs"]
+mod consts;
 #[path = "bindgen_cpp.rs"]
 mod cpp;
 #[path = "bindgen_cpp_expr.rs"]
@@ -53,86 +57,10 @@ mod python_proc;
 mod rust;
 use cells::Cell;
 
-#[doc = "The bindgen command's arguments."]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Args {
-    file: String,
-    lang: String,
-    out: Option<String>,
-    name: String,
-}
-
-#[doc = "Parse bindgen's file and flags, rejecting duplicates and unknown options."]
-pub fn parse(args: &[String]) -> Result<Args, String> {
-    let mut file = None;
-    let mut options = BTreeMap::new();
-    let mut files_only = false;
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--" && !files_only {
-            files_only = true;
-        } else if !files_only && a.starts_with('-') && a != "-" {
-            if !matches!(a.as_str(), "--lang" | "--out" | "--name") {
-                return Err(format!("unknown bindgen option `{a}`"));
-            }
-            let value = it
-                .next()
-                .filter(|v| !v.starts_with("--"))
-                .ok_or_else(|| format!("{a} needs a value"))?;
-            if options.insert(a.as_str(), value.clone()).is_some() {
-                return Err(format!("duplicate option {a}"));
-            }
-        } else if file.replace(a.clone()).is_some() {
-            return Err("bindgen takes exactly one file".into());
-        }
-    }
-    let file = file.ok_or("bindgen needs FILE.rc")?;
-    let lang = options.remove("--lang").ok_or(
-        "bindgen needs --lang c|rust|python|cpp|go|ts|js (aliases py, c++, typescript, javascript)",
-    )?;
-    if !matches!(
-        lang.as_str(),
-        "c" | "rust"
-            | "python"
-            | "py"
-            | "cpp"
-            | "c++"
-            | "go"
-            | "ts"
-            | "typescript"
-            | "js"
-            | "javascript"
-    ) {
-        return Err("bindgen --lang must be c, rust, python or py, cpp or c++, go, ts or typescript, js or javascript".into());
-    }
-    let name = options.remove("--name").unwrap_or_else(|| "recant".into());
-    if lang == "go" {
-        go_layout::package(&name)?;
-    } else {
-        ident::host_identifier(&name, &lang)?;
-    }
-    if matches!(lang.as_str(), "cpp" | "c++") && (name.ends_with('_') || name == "std") {
-        return Err("C++ namespace must not be std or end with an underscore".into());
-    }
-    let out = options.remove("--out");
-    if out
-        .as_ref()
-        .is_some_and(|p| crate::args::same_file(p, &file))
-    {
-        return Err("--out must not replace the input file".into());
-    }
-    Ok(Args {
-        file,
-        lang,
-        out,
-        name,
-    })
-}
-
 #[doc = "Check the kernel, generate its bindings, and write the requested output."]
-pub fn command(args: &Args) -> Result<Exit, Exit> {
+pub fn command(args: &args::Args) -> Result<Exit, Exit> {
     let src = stages::read(&args.file)?;
-    let module = stages::module(&args.file, &src, false)?;
+    let module = stages::module(&args.file, &src, args.opt)?;
     let path = std::path::Path::new(&args.file);
     let layout = if matches!(
         args.lang.as_str(),
@@ -170,12 +98,38 @@ pub fn command(args: &Args) -> Result<Exit, Exit> {
     } else {
         python::generate(&kernel)
     };
+    let text = if args.consts {
+        consts::attach(
+            text,
+            &exported(path, &src, &args.file)?,
+            &args.lang,
+            &args.name,
+        )
+    } else {
+        text
+    };
     match &args.out {
         None => stages::say(&text)?,
         Some(path) => std::fs::write(path, text)
             .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?,
     }
     Ok(Exit::Ok)
+}
+
+fn exported(
+    path: &std::path::Path,
+    src: &str,
+    file: &str,
+) -> Result<Vec<recant_syntax::const_typed::TypedConst>, Exit> {
+    let read = |p: &std::path::Path| std::fs::read_to_string(p);
+    recant_syntax::parse::with_concrete(src, move |_, _| {
+        recant_syntax::const_values::typed(Some(path), src, &read)
+    })
+    .and_then(|r| r)
+    .map_err(|ds| {
+        stages::report(file, &ds, src);
+        Exit::Diagnostics
+    })
 }
 
 struct Kernel {

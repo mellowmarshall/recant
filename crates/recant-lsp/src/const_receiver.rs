@@ -1,4 +1,6 @@
 use crate::analysis::Analysis;
+use crate::const_array_shape::{UNKNOWN, declared, element, marks, subscript};
+use crate::const_let_methods::{BYTES, UNTYPED};
 use crate::symbols::{self, Class, Symbol};
 use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::{Kind as TokenKind, Token};
@@ -59,8 +61,9 @@ fn typed(ty: &str) -> Option<Receiver> {
     match ty {
         "i8" | "i16" | "i32" | "i64" => Some(Receiver::Signed),
         "u8" => Some(Receiver::Byte),
-        "u16" | "u32" | "u64" => Some(Receiver::Unsigned),
+        "u16" | "u32" | "u64" | UNTYPED => Some(Receiver::Unsigned),
         "word" => Some(Receiver::Word),
+        BYTES => Some(Receiver::Bytes),
         _ => None,
     }
 }
@@ -122,10 +125,10 @@ pub(crate) fn sequence(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<R
 }
 
 pub(crate) fn receiver(doc: &Analysis, base: usize, offset: usize) -> Option<Receiver> {
-    at(doc, base, offset, 64)
+    typed(&at(doc, base, offset, 64)?)
 }
 
-fn at(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<Receiver> {
+fn at(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<String> {
     let depth = depth.checked_sub(1)?;
     let tokens = &doc.graph.files[0].tokens;
     let token = tokens.get(base)?;
@@ -133,22 +136,58 @@ fn at(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<Receiv
         ")" => call(doc, base, offset, depth),
         "]" => {
             let open = opener(tokens, base)?;
-            (open == 0 || !operand(&tokens[open - 1])).then_some(Receiver::Array)
+            if open == 0 || !operand(&tokens[open - 1]) {
+                return literal(doc, open + 1, base, offset, depth);
+            }
+            if !subscript(tokens, open, base) {
+                return None;
+            }
+            let outer = at(doc, open - 1, offset, depth)?;
+            element(&outer).map(str::to_owned)
         }
         _ => match token.kind {
             TokenKind::Number(_) | TokenKind::WideNumber(_)
                 if base == 0 || tokens[base - 1].text != "." =>
             {
-                Some(Receiver::Unsigned)
+                Some(UNTYPED.into())
             }
-            TokenKind::ByteString => Some(Receiver::Bytes),
+            TokenKind::ByteString => Some(BYTES.into()),
             TokenKind::Identifier => named(doc, base, offset, depth),
             _ => None,
         },
     }
 }
 
-fn call(doc: &Analysis, close: usize, offset: usize, depth: usize) -> Option<Receiver> {
+fn literal(
+    doc: &Analysis,
+    start: usize,
+    end: usize,
+    offset: usize,
+    depth: usize,
+) -> Option<String> {
+    let tokens = &doc.graph.files[0].tokens;
+    let mut typed = None;
+    let mut untyped = false;
+    let mut from = start;
+    for stop in marks(tokens, start, end)?.into_iter().chain([end]) {
+        let budget = if from == start { depth } else { depth.min(1) };
+        match expression(doc, from, stop, offset, budget) {
+            Some(ty) if ty == UNTYPED => untyped = true,
+            Some(ty) => {
+                typed.get_or_insert(ty);
+            }
+            None => {}
+        }
+        if tokens[stop].text == ";" {
+            break;
+        }
+        from = stop + 1;
+    }
+    let item = typed.unwrap_or_else(|| if untyped { "word" } else { UNKNOWN }.into());
+    Some(format!("[{item}; _]"))
+}
+
+fn call(doc: &Analysis, close: usize, offset: usize, depth: usize) -> Option<String> {
     let tokens = &doc.graph.files[0].tokens;
     let open = opener(tokens, close)?;
     if open == 0 || !operand(&tokens[open - 1]) && tokens[open - 1].text != ">" {
@@ -157,43 +196,53 @@ fn call(doc: &Analysis, close: usize, offset: usize, depth: usize) -> Option<Rec
     let callee = crate::const_generics::callee(tokens, open)?;
     if let Some(hit) = doc.resolve(0, callee) {
         return (hit.symbol.class == Class::ConstFunction)
-            .then_some(hit.symbol.scalar.as_deref())
-            .flatten()
-            .and_then(typed);
+            .then_some(hit.symbol.scalar.clone())
+            .flatten();
     }
     if callee < 2 || tokens[callee - 1].text != "." {
         return None;
     }
     let inner = at(doc, callee - 2, offset, depth)?;
-    returns(&tokens[callee].text, inner)
+    returns(&tokens[callee].text, &inner)
 }
 
-fn returns(name: &str, inner: Receiver) -> Option<Receiver> {
-    let sequence = inner.sequence();
+fn returns(name: &str, inner: &str) -> Option<String> {
+    let kind = typed(inner)?;
+    let sequence = kind.sequence();
+    let same = || Some(inner.to_owned());
+    let scalar = |ty: &&str| typed(ty).is_some_and(|kind| !kind.sequence());
     match name {
         "len" | "count" | "count_ones" | "count_zeros" | "leading_zeros" | "trailing_zeros"
-        | "ilog2" | "leading_ones" | "trailing_ones" | "ilog10" | "ilog" => {
-            Some(Receiver::Unsigned)
-        }
+        | "ilog2" | "leading_ones" | "trailing_ones" | "ilog10" | "ilog" => Some("u32".into()),
         "to_le_bytes" | "to_be_bytes" | "abs_diff" if sequence => None,
-        "to_le_bytes" | "to_be_bytes" => Some(Receiver::ByteArray),
-        "to_ascii_uppercase" | "to_ascii_lowercase" if inner.ascii() => Some(inner),
-        "set" | "swap" | "fill" if sequence => Some(inner),
-        "abs_diff" => Some(Receiver::Unsigned),
-        "rotate_left" | "rotate_right" | "min" | "max" if !sequence => Some(inner),
+        "to_le_bytes" | "to_be_bytes" => Some("[u8; _]".into()),
+        "to_ascii_uppercase" | "to_ascii_lowercase" if kind.ascii() => same(),
+        "set" | "swap" | "fill" if sequence => same(),
+        "abs_diff" => Some(
+            match inner {
+                "i8" | "u8" => "u8",
+                "i16" | "u16" => "u16",
+                "i64" | "u64" => "u64",
+                _ => "u32",
+            }
+            .into(),
+        ),
+        "rotate_left" | "rotate_right" | "min" | "max" if !sequence => same(),
         "rotate_left" | "rotate_right" | "reverse" | "sort" | "concat" | "slice" | "take"
         | "repeat"
             if sequence =>
         {
-            Some(inner)
+            same()
         }
-        "chunks" | "windows" | "flatten" | "enumerate" | "zip" if sequence => Some(Receiver::Array),
-        "min" | "max" | "sum" | "product" | "first" | "last" if sequence => {
-            Some(if inner.ascii() {
-                Receiver::Byte
-            } else {
-                Receiver::Word
-            })
+        "chunks" | "windows" if sequence => Some(format!("[[{}; _]; _]", element(inner)?)),
+        "flatten" if sequence => element(inner)
+            .filter(|item| item.starts_with('['))
+            .or(Some("[?; _]"))
+            .map(str::to_owned),
+        "enumerate" | "zip" if sequence => Some(format!("[{UNKNOWN}; _]")),
+        "first" | "last" if sequence => element(inner).map(str::to_owned),
+        "min" | "max" | "sum" | "product" if sequence => {
+            element(inner).filter(scalar).map(str::to_owned)
         }
         "clamp" | "pow" | "abs" | "signum" | "reverse_bits" | "swap_bytes"
         | "next_power_of_two" | "wrapping_add" | "wrapping_sub" | "wrapping_mul"
@@ -201,7 +250,7 @@ fn returns(name: &str, inner: Receiver) -> Option<Receiver> {
         | "next_multiple_of" | "midpoint" | "isqrt"
             if !sequence =>
         {
-            Some(inner)
+            same()
         }
         _ => None,
     }
@@ -213,7 +262,7 @@ fn expression(
     end: usize,
     offset: usize,
     depth: usize,
-) -> Option<Receiver> {
+) -> Option<String> {
     let tokens = &doc.graph.files[0].tokens;
     let mut nesting = 0usize;
     let mut angles = 0usize;
@@ -232,11 +281,12 @@ fn expression(
         }
     }
     if let Some(cast) = cast {
-        let ty: String = tokens[cast + 1..end]
-            .iter()
-            .map(|t| t.text.as_str())
-            .collect();
-        return typed(&ty);
+        return Some(
+            tokens[cast + 1..end]
+                .iter()
+                .map(|t| t.text.as_str())
+                .collect(),
+        );
     }
     at(
         doc,
@@ -246,7 +296,7 @@ fn expression(
     )
 }
 
-fn named(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<Receiver> {
+fn named(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<String> {
     let hit = doc.resolve(0, base)?;
     let symbol = hit.symbol;
     let constant = symbol.class == Class::Const
@@ -256,14 +306,20 @@ fn named(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<Rec
     if !constant {
         return None;
     }
-    if let Some(sequence) = sequence(doc, hit.file, symbol) {
-        return Some(sequence);
+    if let Some(ty) = symbol.scalar.as_deref().filter(|s| s.starts_with('[')) {
+        return Some(ty.to_owned());
     }
-    if let Some(ty) = symbol.scalar.as_deref() {
-        return typed(ty);
+    if let Some(ty) = declared(doc, hit.file, symbol) {
+        return Some(ty);
     }
-    if symbol.struct_type.is_some() {
-        return None;
+    let fallback = sequence(doc, hit.file, symbol);
+    if fallback.is_none() {
+        if let Some(ty) = symbol.scalar.as_deref() {
+            return Some(ty.to_owned());
+        }
+        if symbol.struct_type.is_some() {
+            return None;
+        }
     }
     if hit.file == 0
         && let Some(value) = symbol
@@ -275,5 +331,9 @@ fn named(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<Rec
     {
         return Some(kind);
     }
-    typed(doc.scalar_type(hit.file, symbol)?)
+    match fallback {
+        Some(Receiver::Bytes) => Some(BYTES.into()),
+        Some(_) => Some("[word; _]".into()),
+        None => doc.scalar_type(hit.file, symbol).map(str::to_owned),
+    }
 }

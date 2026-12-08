@@ -181,6 +181,9 @@ fn tail(doc: &Analysis, start: usize, last: usize, depth: usize) -> Shape {
 
 fn field_type(doc: &Analysis, last: usize, depth: usize) -> Option<String> {
     let hit = doc.resolve(0, last)?;
+    if hit.symbol.class == Class::Array && hit.symbol.owner.is_some() {
+        return crate::const_array_shape::declared(doc, hit.file, hit.symbol);
+    }
     if hit.symbol.class != Class::Field {
         return None;
     }
@@ -314,7 +317,9 @@ fn scalar(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<Stri
     }
     match &tokens[start..end] {
         [word] if matches!(word.text.as_str(), "true" | "false") => Some("bool".into()),
-        [number] if matches!(number.kind, Kind::Number(_)) => Some(UNTYPED.into()),
+        [number] if matches!(number.kind, Kind::Number(_) | Kind::WideNumber(_)) => {
+            Some(UNTYPED.into())
+        }
         [.., dot, _] if dot.text == "." => {
             let hit = doc.resolve(0, end - 1)?;
             let ty = doc.scalar_type(hit.file, hit.symbol)?;

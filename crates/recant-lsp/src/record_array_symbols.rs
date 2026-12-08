@@ -2,6 +2,8 @@ use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::{Kind, Token};
 
+pub(crate) const INDEXED: &str = "[]";
+
 pub(crate) fn record_type(tokens: &[Token], node: &Cst) -> Option<String> {
     if node.rule == Rule::ModernTupleType {
         return Some(crate::tuple_symbols::key(node));
@@ -88,7 +90,9 @@ fn receiver_chain(tokens: &[Token], end: usize, depth: usize) -> Option<(usize, 
         }
         "]" => {
             let open = crate::const_receiver::opener(tokens, end)?;
-            receiver_chain(tokens, open.checked_sub(1)?, depth)
+            let (start, root, mut names) = receiver_chain(tokens, open.checked_sub(1)?, depth)?;
+            names.push(INDEXED);
+            Some((start, root, names))
         }
         _ => {
             if token.kind != Kind::Identifier && !crate::tuple_symbols::positional(tokens, end) {

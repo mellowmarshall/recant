@@ -390,6 +390,7 @@ fn main() { out += CHECK }
             ("idx_field", ": u32"),
             ("idx_nested", ": Inner"),
             ("idx_deep", ": u16"),
+            ("idx_arr", ": [u8; 2]"),
         ]
     );
     let mut annotated = source.to_owned();

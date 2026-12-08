@@ -17,7 +17,6 @@
 
 use crate::exit::Exit;
 use crate::stages::{self, emulated, fail, result, uses_memory};
-use recant_ast::runs;
 use recant_ast::runs::{Outcome, Run};
 use recant_backend::compile_mem;
 use recant_emu::machine::Dir as EmuDir;
@@ -85,12 +84,7 @@ impl Vectors {
     }
 }
 
-/// The vectors of the file `file` (module documentation, Input rules):
-/// [`Exit::Io`] when it cannot be read, [`Exit::Usage`] when it holds no
-/// golden vector.
-pub fn read(file: &str) -> Result<Vec<Run>, Exit> {
-    let text = stages::read(file)?;
-    let lines = runs::runs(&text).map_err(|e| fail(Exit::Usage, format!("{file}: {e}")))?;
+fn validate(file: &str, lines: Vec<Run>) -> Result<Vec<Run>, Exit> {
     if lines.is_empty() {
         return Err(fail(
             Exit::Usage,
@@ -110,6 +104,28 @@ pub fn read(file: &str) -> Result<Vec<Run>, Exit> {
         ));
     }
     Ok(lines)
+}
+
+/// Flat golden vectors read without a candidate layout.
+pub fn parse_flat(file: &str, text: &str) -> Result<Vec<Run>, Exit> {
+    let lines =
+        recant_ast::runs::runs(text).map_err(|e| fail(Exit::Usage, format!("{file}: {e}")))?;
+    validate(file, lines)
+}
+
+/// Named golden vectors resolved against the candidate program's host layout.
+pub fn parse_named(
+    file: &str,
+    text: &str,
+    candidate: &str,
+    candidate_src: &str,
+    m: &Module,
+) -> Result<Vec<Run>, Exit> {
+    let names = crate::named_runs::Names::new(candidate, candidate_src, m)
+        .map_err(|e| fail(Exit::Usage, format!("{file}: {e}")))?;
+    let lines = crate::named_runs::runs_with_names(text, &names)
+        .map_err(|e| fail(Exit::Usage, format!("{file}: {e}")))?;
+    validate(file, lines)
 }
 
 /// Run every vector of `lines` on the checked candidate `m`.

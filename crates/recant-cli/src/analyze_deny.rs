@@ -50,7 +50,7 @@ use crate::exit::Exit;
 use crate::profile_energy::{params, word};
 use recant_ast::ast::Name;
 use recant_ast::diag::{Code, Diagnostic};
-use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, runs_with_io};
+use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL};
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::{EtaBreakeven, Params, eta_breakeven_of};
 use recant_syntax::laws::{laws_of, strings};
@@ -330,8 +330,8 @@ pub fn diagnostics(
         cmos_rv32: None,
     };
     let (ps, _) = params(&e)?;
-    let lines =
-        runs_with_io(src).map_err(|e| crate::stages::fail(Exit::Usage, format!("{file}: {e}")))?;
+    let lines = crate::named_runs::runs_with_io(file, src)
+        .map_err(|e| crate::stages::fail(Exit::Usage, format!("{file}: {e}")))?;
     let starts = match lines.is_empty() {
         true => vec![(None, DEFAULT_FUEL, DEFAULT_BUDGET, Vec::new())],
         false => (lines.into_iter())

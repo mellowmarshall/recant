@@ -67,9 +67,14 @@ pub(crate) struct Verdict {
 /// `recant harness`.
 pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
     let src = stages::read(&c.candidate)?;
-    let lines = harness_vectors::read(&c.vectors)?;
+    let vec_text = stages::read(&c.vectors)?;
     let text = stages::read(&c.budgets)?;
     energy_budget::parse(&text, &c.budgets).map_err(|e| fail(Exit::Usage, e))?;
+    let flat_lines = if !vec_text.lines().any(crate::named_runs::named) {
+        Some(harness_vectors::parse_flat(&c.vectors, &vec_text)?)
+    } else {
+        None
+    };
     let (ds, m) = match stages::diagnose_file(&c.candidate, &src)? {
         Ok(m) => (Vec::new(), Some(m)),
         Err(ds) => (ds, None),
@@ -90,6 +95,10 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
     };
     let mut passes = vec![BY_CHECK, BY_PARK, BY_EDITION];
     if let Some(m) = &m {
+        let lines = match flat_lines {
+            Some(lines) => lines,
+            None => harness_vectors::parse_named(&c.vectors, &vec_text, &c.candidate, &src, m)?,
+        };
         v.vectors = Some(harness_vectors::gate(&c.vectors, m, &lines)?);
         passes.push(BY_EMU);
         if c.prove {

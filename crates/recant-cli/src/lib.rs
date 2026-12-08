@@ -71,6 +71,7 @@ pub mod init_templates;
 mod lint;
 pub mod man;
 mod mir_export;
+mod named_runs;
 mod named_store;
 mod named_store_render;
 pub mod onnx;

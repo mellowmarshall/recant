@@ -1080,6 +1080,29 @@ for a repeated path wins. An unknown path, an out-of-bounds index, a wrong
 index count, a whole struct or array, an out-of-range value, or `--set` with
 `--store` or `profile --lift` exits 2.
 
+A `// run:` line can write either store, or both, with the same paths:
+`// run: { PATH = VALUE, ... } -> { PATH = VALUE, ... }` (an optional trailing
+comma is allowed). Unnamed words are
+0, and `{}` is the all-zero store. A named side can face a flat `[...]` side,
+and the line takes the same `in [...]`, `out [...]`, `stop REASON`, `with fuel
+N`, `with budget N` and `with horizon` as a flat line. A path given twice
+(also as `arr[01]` and `arr[1]`), an unknown or composite path, a bad index,
+an out-of-range value, or a malformed `{ ... }` fails that vector. `recant
+test`, `fuzz`, `check`, `diff`, `lint` and `harness --vectors` read named
+lines. When a named vector fails, `recant test` prints the wanted and actual
+stores decoded on one line, for example `{ x: 4, p: { x: 3, y: -6 } }`; flat
+vectors keep their word lists.
+
+```recant
+edition "2027"
+struct Point { x: i32, y: i32 }
+x: u32
+p: Point
+fn main() { x += 1; p.y -= 1 }
+// run: { x = 3, p.y = -5 } -> { x = 4, p.y = -6 }
+// run: {} -> { x = 1, p.y = -1 } with fuel 8
+```
+
 `recant run --named` prints the run line, then one `name = value` line per
 declared global in source order, for example `p = { x: 3, y: -4 }`,
 `t = (1, -4)`, `grid = [[1, 2], [3, 4]]`, or `(no globals)`. With `--json`,

@@ -4,6 +4,7 @@ use crate::args_test::{TestCmd, TestFormat};
 use crate::check_gate::{Budgets, budgeted};
 use crate::check_prove::{Proofs, prove_file};
 use crate::exit::Exit;
+use crate::named_runs::{self, NO_MAIN, Names};
 use crate::project;
 use crate::sarif::{self, SarifResult};
 use crate::{energy_budget, stages, test_runner_json};
@@ -316,6 +317,7 @@ fn test_file(
     let mut targets = vec![vectors::Target::new(&checked, false)];
     targets.extend(optimized.as_ref().map(|o| vectors::Target::new(o, true)));
     let mut lines = Vec::new();
+    let mut names: Option<Result<Names, String>> = None;
     for (line_no, line) in src
         .lines()
         .enumerate()
@@ -323,15 +325,31 @@ fn test_file(
     {
         file.vectors_total += 1;
         let mut failures = Vec::new();
-        match runs_with_io(line) {
+        let named = named_runs::named(line);
+        let names = match (named, file.library) {
+            (true, false) => Some(
+                names
+                    .get_or_insert_with(|| Names::new(path, &src, checked.module()))
+                    .as_ref()
+                    .map_err(Clone::clone),
+            ),
+            _ => None,
+        };
+        let parsed = match (named, file.library, names.clone()) {
+            (true, true, _) => Err(NO_MAIN.into()),
+            (_, _, Some(n)) => n.and_then(|n| named_runs::line(line, n)),
+            _ => runs_with_io(line),
+        };
+        let layout = names.and_then(Result::ok).map(|n| &n.layout);
+        match parsed {
             Err(e) => failures.push(e),
             Ok(parsed) => {
                 for r in parsed {
                     if file.library {
-                        failures.push("a run line needs a procedure main".into());
+                        failures.push(NO_MAIN.into());
                     } else {
                         for target in &mut targets {
-                            vectors::vector(target, &r, c.engine, &mut failures);
+                            vectors::vector(target, &r, c.engine, layout, &mut failures);
                         }
                     }
                     lines.push(r.run);

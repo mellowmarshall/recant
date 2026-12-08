@@ -128,7 +128,7 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     }
     let proofs = match c.prove && clean {
         true => {
-            let lines: Vec<_> = recant_ast::runs::runs_with_io(&src)
+            let lines: Vec<_> = crate::named_runs::runs_with_io(&c.file, &src)
                 .map_err(|e| stages::fail(Exit::Usage, format!("{}: {e}", c.file)))?
                 .into_iter()
                 .map(|v| v.run)

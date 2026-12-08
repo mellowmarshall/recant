@@ -33,7 +33,7 @@ fn memory(file: &str, src: &str, m: &Module) -> Result<Option<usize>, Exit> {
     if declared.is_some() || !stages::uses_memory(m) {
         return Ok(Some(declared.unwrap_or(0)));
     }
-    let runs = recant_ast::runs::runs(src).map_err(|e| stages::fail(Exit::Usage, e))?;
+    let runs = crate::named_runs::runs(file, src).map_err(|e| stages::fail(Exit::Usage, e))?;
     Ok(runs
         .iter()
         .filter_map(|r| r.start.len().checked_sub(m.vars.len()))

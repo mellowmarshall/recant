@@ -22,8 +22,14 @@
 //!    data balance spends `0` even budget; trap trim (`#486` 12 sets at
 //!    `10 MHz`, `#494` 4 sets at `1 MHz`) sets the even demand:
 //!    `FROZEN_EVEN_BUDGET = [0.50, 0.45]`× own 2° cost (covers `#486`'s
-//!    `0.4977×` and `#494`'s `0.4436×`; `< 1%` block `G` `[I]` inferred
-//!    from control rows, no direct `[0.50, 0.45]×` block run).
+//!    `0.4977×` and `#494`'s `0.4436×`). Direct 8-phase block measurement
+//!    (`#1367`, `tests/spice/bank_anchor_block_586.rs`, `after_waves = 1`,
+//!    `ramp/40`, `Random` and `Seeded(1..=3)`, `#486` `Code(255)` / `#494`
+//!    `Code(169)` scaled by [`FROZEN_EVEN_SCALE`] to `0.5011×` / `0.4506×`
+//!    on steady `SRAM` `tick/3200`) confirms `functional() == true` on all
+//!    runs and max block-`G_rel` drop `0.302%` (`10 MHz`, `Each >= 0.996980`,
+//!    `Shared >= 0.998009`) and `0.470%` (`1 MHz`, `Each >= 0.995296`,
+//!    `Shared >= 0.996140`), strictly within the `<= 1.0%` criterion.
 //! 3. **Odd joint share & Goal 4 pre-registered pass criteria:**
 //!    - Under block-`G` admissibility (`<= 5%` combined drop on 2 of 256
 //!      joint patterns, `pat(0,0)` and bench-worst `pat(3,9)`, `Random`,
@@ -38,6 +44,18 @@
 //!      the continuous split shares are `STRICT_OWN_SHARE = [0.114, 0.140]`
 //!      (linearly interpolated from [`JOINT_CURVE_WORST`], audited
 //!      alongside `0.15` on the same unseen verification runs).
+//! 4. **Converged 3-seed `RAIL_SEARCHED_070/060` block judge (`#1367`):**
+//!    At converged `ramp/320` across `Seeded(1..=3)` (`after_waves = 1`,
+//!    [`RAIL_SEARCHED_BLOCK_320`]), `RAIL_SEARCHED_070/060` lowers kept
+//!    energy by `-0.0358 pt` (`-0.0360..-0.0355 pt`, `10 MHz`) and
+//!    `-0.0334 pt` (`-0.0336..-0.0331 pt`, `1 MHz`) while raising coupled
+//!    `G_rel` (`Each >= 1.008680` / `1.007471`, `Shared >= 1.022989` /
+//!    `1.009790`). The gain exceeds both the paired 3-seed spread (`0.0005` /
+//!    `0.0004 pt`) and nominal 3-seed spread (`0.0258` / `0.0246 pt`), but
+//!    shrinks `17–22%` vs `ramp/40` and sits below the `0.05 pt`
+//!    ([`crate::bank_block_control::FLOOR`]) adoption floor (with no corner,
+//!    trap, or slow-loop validation), so `Bank::ideal(9)` remains the code
+//!    reference (`RAIL_SEARCHED_*` is not adopted).
 
 use crate::bank::Design;
 use crate::bank_cosim as bc;
@@ -49,6 +67,59 @@ pub use crate::bank_settle::{GUARDED_060, GUARDED_070, WEIGHTS_060, WEIGHTS_070}
 
 /// Frozen Goal 1 even-user budget allocation (× own 2° cost): `[10 MHz, 1 MHz]`.
 pub const FROZEN_EVEN_BUDGET: [f64; 2] = [0.50, 0.45];
+
+/// Pre-registered maximum block-`G_rel` drop at [`FROZEN_EVEN_BUDGET`] (`1.0%`: `G_rel >= 0.99`).
+pub const EVEN_BLOCK_G_DROP_MAX: f64 = 0.01;
+
+/// Scale factors on `#486` (`Code(255)`) and `#494` (`Code(169)`) 8-rail model even vectors
+/// placing worst-phase (`φ2`) steady `SRAM` `Error::Evens` cost at [`FROZEN_EVEN_BUDGET`]:
+/// `[10 MHz, 1 MHz]`.
+pub const FROZEN_EVEN_SCALE: [f64; 2] = [1.0327, 1.0253];
+
+/// Verified steady `SRAM` `tick/3200` worst-phase (`φ2`) `Error::Evens` cost (× own `2°` cost)
+/// of the [`FROZEN_EVEN_SCALE`]-scaled vectors: `[10 MHz, 1 MHz]`.
+pub const FROZEN_EVEN_CAL_COST_X: [f64; 2] = [0.5011, 0.4506];
+
+/// Worst-across-patterns direct 8-phase block `G_rel` low ends `[Each_lo, Shared_lo]` at
+/// [`FROZEN_EVEN_BUDGET`] (`after_waves = 1`, `ramp/40`, `Random` + `Seeded(1..=3)`):
+/// `[10 MHz, 1 MHz]` (max drop `0.302%` / `0.470% <= 1.0%`).
+pub const FROZEN_EVEN_BLOCK_G_REL_MIN: [[f64; 2]; 2] = [[0.996980, 0.998009], [0.995296, 0.996140]];
+
+/// Per-pattern direct 8-phase block `G_rel` low ends `[Each_lo, Shared_lo]` at
+/// [`FROZEN_EVEN_BUDGET`] (`after_waves = 1`, `ramp/40`), ordered
+/// `[Random, Seeded(1), Seeded(2), Seeded(3)]`: `[10 MHz, 1 MHz]`.
+pub const FROZEN_EVEN_BLOCK_G_REL: [[[f64; 2]; 4]; 2] = [
+    [
+        [0.996982, 0.998009],
+        [0.997083, 0.998139],
+        [0.996980, 0.998025],
+        [0.996999, 0.998021],
+    ],
+    [
+        [0.995329, 0.996169],
+        [0.995359, 0.996201],
+        [0.995296, 0.996140],
+        [0.995355, 0.996192],
+    ],
+];
+
+/// Converged `ramp/320` 3-seed (`Seeded(1..=3)`, `after_waves = 1`) `RAIL_SEARCHED_070/060`
+/// block judge rows: `[nom_kept_pt, rs_kept_pt, dkept_pt, grel_each_lo, grel_shared_lo]`
+/// per seed, `[10 MHz, 1 MHz]`. Kept-energy gain (`-0.0358 / -0.0334 pt`) exceeds the 3-seed
+/// spread (`0.0258 / 0.0246 pt` nominal, `0.0005 / 0.0004 pt` paired) but sits below
+/// [`crate::bank_block_control::FLOOR`] (`0.05 pt`), so `Bank::ideal(9)` remains the reference.
+pub const RAIL_SEARCHED_BLOCK_320: [[[f64; 5]; 3]; 2] = [
+    [
+        [1.154940, 1.119457, -0.035483, 1.008680, 1.022989],
+        [1.129139, 1.093289, -0.035850, 1.008839, 1.023422],
+        [1.149402, 1.113421, -0.035981, 1.008833, 1.023275],
+    ],
+    [
+        [4.203537, 4.170422, -0.033115, 1.007471, 1.009790],
+        [4.187816, 4.154255, -0.033560, 1.007574, 1.009912],
+        [4.178977, 4.145455, -0.033522, 1.007546, 1.009901],
+    ],
+];
 
 /// Frozen Goal 1 primary odd joint share on `SRAM_070` / `SRAM_060`
 /// (block-`G` admissible on `Random` `pat(3,9)`, `ramp/40`: `-1.4%` / `-2.7%` block `G`;

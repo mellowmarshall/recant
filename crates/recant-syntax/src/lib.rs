@@ -44,6 +44,7 @@ mod cleanup_local;
 mod cleanup_mut;
 mod cleanup_rotate;
 mod cleanup_swaps;
+mod cleanup_v4;
 mod cleanup_widths;
 mod composite_places;
 mod composite_swaps;

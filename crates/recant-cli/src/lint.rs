@@ -43,6 +43,10 @@ pub(crate) enum Rule {
     DoubleSwap,
     UnusedConstLet,
     EmptyElse,
+    RedundantMatchGuard,
+    RedundantAssert,
+    DoubleNegation,
+    ZeroShift,
 }
 
 struct Edit {

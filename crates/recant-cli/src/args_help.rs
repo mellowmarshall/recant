@@ -57,7 +57,7 @@ pub fn usage() -> String {
              --commands splits on semicolons or newlines; --json emits NDJSON.
   Other commands treat `-` as a file named `-`.
   lint       --rule selects rules; --exclude removes them from reports and fixes.
-             Both flags accept repeated lists of names or LINT-001 through LINT-015.
+             Both flags accept repeated lists of names or LINT-001 through LINT-019.
   fmt        print canonical source; --check lists drift; --write updates changed files.
              Directories recurse over .rc files, excluding hidden directories and target.
              With no paths, --check and --write use project roots or the current directory.

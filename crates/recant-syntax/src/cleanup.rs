@@ -1,7 +1,8 @@
 //! Source rewrites that remove redundant code: an unused `mut` or `let` in an
 //! edition 2027 `const fn`, a rotation by a whole multiple of the word width, a
 //! `local` block whose variable the body never names, a self-swap, a pair of
-//! cancelling swaps, and an empty `else` block. The detection is syntactic and
+//! cancelling swaps, an empty `else` block, a literal match guard, an
+//! `assert true`, a double negation and a shift by zero. The detection is syntactic and
 //! conservative; `recant lint` and the language server check every rewrite
 //! again before they offer or apply it.
 
@@ -27,6 +28,14 @@ pub enum Cleanup {
     UnusedConstLet,
     #[doc = "An edition 2027 statement `if` with an empty `else {}` block."]
     EmptyElse,
+    #[doc = "An edition 2027 match guard that is always true (`true`) or always false (`false`)."]
+    RedundantMatchGuard(bool),
+    #[doc = "A runtime `assert` whose condition is always true."]
+    RedundantAssert,
+    #[doc = "`~~e`, or `!!e` where `e` is already 0 or 1."]
+    DoubleNegation,
+    #[doc = "A shift by the integer literal zero."]
+    ZeroShift,
 }
 
 #[doc = "One redundant construct and the source edit that removes it."]
@@ -53,6 +62,7 @@ pub fn scan(src: &str, tokens: &[Token], tree: &Cst) -> Vec<Rewrite> {
         crate::cleanup_const_let::scan(&source, tree, &mut out);
         crate::cleanup_else::scan(&source, tree, &mut out);
     }
+    crate::cleanup_v4::scan(&source, tree, &mut out);
     let mut widths = crate::cleanup_widths::Widths::new(&source, tree);
     scan_node(&source, &mut widths, tree, &mut out);
     out.sort_by_key(|r| (r.span, r.cleanup));

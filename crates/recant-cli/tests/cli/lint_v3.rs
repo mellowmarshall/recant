@@ -255,7 +255,7 @@ fn lint_v3_rules_select_exclude_and_report() {
         let result = recant(&args);
         assert_eq!(result.code, Exit::Ok, "{result:?}");
         assert!(
-            result.out.replace("\\-", "-").contains("LINT-015"),
+            result.out.replace("\\-", "-").contains("LINT-019"),
             "{args:?}"
         );
     }
@@ -274,6 +274,6 @@ fn lint_v3_rules_select_exclude_and_report() {
         }
     }
     for flag in ["--rule", "--exclude"] {
-        assert_eq!(lint(file.path(), &[flag, "LINT-016"]).code, Exit::Usage);
+        assert_eq!(lint(file.path(), &[flag, "LINT-020"]).code, Exit::Usage);
     }
 }

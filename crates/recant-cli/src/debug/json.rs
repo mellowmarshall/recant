@@ -1,4 +1,4 @@
-use super::{engine::Session, path, render::View};
+use super::{audit::Reply, engine::Session, path, render::View};
 use crate::named_store_render::decode;
 use crate::{run_trace::direction, run_trace_json::store};
 use recant_syntax::render::string;
@@ -79,16 +79,17 @@ fn named(s: &Session, view: &View<'_>) -> String {
 
 pub(super) fn response(
     command: &str,
-    result: &Result<String, String>,
+    result: &Result<Reply, String>,
     s: &Session,
     view: &View<'_>,
 ) -> String {
-    let (field, text) = match result {
-        Ok(text) => ("output", text),
-        Err(text) => ("error", text),
+    let (field, text, audit) = match result {
+        Ok(reply) => ("output", &reply.text, reply.audit.as_ref()),
+        Err(text) => ("error", text, None),
     };
+    let audit = audit.map_or(String::new(), |a| format!("\"audit\":{a},"));
     format!(
-        "{{\"command\":{},\"ok\":{},\"{field}\":{},{}}}\n",
+        "{{\"command\":{},\"ok\":{},\"{field}\":{},{audit}{}}}\n",
         string(command),
         result.is_ok(),
         string(text),

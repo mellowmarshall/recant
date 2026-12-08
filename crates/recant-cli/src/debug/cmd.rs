@@ -8,6 +8,10 @@ pub(super) enum Nav {
     Rfinish,
     Continue,
     Rcontinue,
+    Burn,
+    Rburn,
+    Park,
+    Rpark,
 }
 
 pub(super) enum Command {
@@ -22,6 +26,11 @@ pub(super) enum Command {
     Print(Option<String>),
     State(Option<String>),
     Mem(usize, Option<usize>),
+    Burns,
+    Parks,
+    History(Option<String>),
+    Diff(usize, Option<usize>),
+    Stats,
     Backtrace,
     List(usize),
     Status,
@@ -90,6 +99,15 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             none()?;
             Some(Nav::Rfinish)
         }
+        "burn" | "rburn" | "park" | "rpark" => {
+            none()?;
+            Some(match verb.as_str() {
+                "burn" => Nav::Burn,
+                "rburn" => Nav::Rburn,
+                "park" => Nav::Park,
+                _ => Nav::Rpark,
+            })
+        }
         _ => None,
     };
     if let Some(nav) = nav {
@@ -127,6 +145,16 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             [a, n] => Command::Mem(index(a)?, Some(index(n)?)),
             _ => return Err("expected mem [ADDR [LEN]]".into()),
         },
+        "history" | "hist" => Command::History(match rest {
+            [] => None,
+            [arg] => Some((*arg).into()),
+            _ => return Err("expected at most one target".into()),
+        }),
+        "diff" => match rest {
+            [a] => Command::Diff(index(a)?, None),
+            [a, b] => Command::Diff(index(a)?, Some(index(b)?)),
+            _ => return Err("expected diff STEP_A [STEP_B]".into()),
+        },
         "list" | "l" | "where" => Command::List(match rest {
             [] => 3,
             [n] => index(n)?,
@@ -137,6 +165,9 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             match other {
                 "breaks" => Command::Breaks,
                 "watches" => Command::Watches,
+                "burns" => Command::Burns,
+                "parks" => Command::Parks,
+                "stats" => Command::Stats,
                 "bt" | "backtrace" => Command::Backtrace,
                 "status" | "info" => Command::Status,
                 "help" | "?" => Command::Help,
@@ -151,7 +182,16 @@ pub(super) fn repeats(c: &Command) -> bool {
     matches!(
         c,
         Command::Move(
-            Nav::Step | Nav::Back | Nav::Next | Nav::Rnext | Nav::Continue | Nav::Rcontinue,
+            Nav::Step
+                | Nav::Back
+                | Nav::Next
+                | Nav::Rnext
+                | Nav::Continue
+                | Nav::Rcontinue
+                | Nav::Burn
+                | Nav::Rburn
+                | Nav::Park
+                | Nav::Rpark,
             _
         )
     )

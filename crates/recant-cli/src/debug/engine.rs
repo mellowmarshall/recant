@@ -1,5 +1,5 @@
 use super::cmd::{Nav, index};
-use super::{cond::Condition, watch};
+use super::{audit, cond::Condition, watch};
 use crate::run_trace::Locations;
 use recant_mir::interp::{State, TraceDelta, TraceFrame, TraceReport, TraceSite};
 use std::collections::BTreeMap;
@@ -44,6 +44,32 @@ pub(super) fn matches(target: &str, name: &str) -> bool {
         || name
             .strip_prefix(target)
             .is_some_and(|s| s.starts_with("__"))
+}
+
+fn apply(names: &[String], state: &mut State, delta: &TraceDelta, forward: bool) {
+    let value = if forward { delta.after } else { delta.before };
+    if let Some(addr) = delta
+        .target
+        .strip_prefix("m[")
+        .and_then(|s| s.strip_suffix(']'))
+        .and_then(|s| index(s).ok())
+    {
+        state.mem[addr] = value;
+    } else if let Some(name) = delta
+        .target
+        .strip_prefix("park(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        if let Some(i) = names.iter().position(|n| n == name) {
+            state.vars[i].park = match value {
+                0 => None,
+                1 => Some(false),
+                _ => Some(true),
+            };
+        }
+    } else if let Some(i) = names.iter().position(|n| n == &delta.target) {
+        state.vars[i].w = value;
+    }
 }
 
 impl Session {
@@ -106,30 +132,17 @@ impl Session {
         }
     }
 
-    fn apply(&mut self, delta: &TraceDelta, forward: bool) {
-        let value = if forward { delta.after } else { delta.before };
-        if let Some(addr) = delta
-            .target
-            .strip_prefix("m[")
-            .and_then(|s| s.strip_suffix(']'))
-            .and_then(|s| index(s).ok())
-        {
-            self.state.mem[addr] = value;
-        } else if let Some(name) = delta
-            .target
-            .strip_prefix("park(")
-            .and_then(|s| s.strip_suffix(')'))
-        {
-            if let Some(i) = self.names.iter().position(|n| n == name) {
-                self.state.vars[i].park = match value {
-                    0 => None,
-                    1 => Some(false),
-                    _ => Some(true),
-                };
-            }
-        } else if let Some(i) = self.names.iter().position(|n| n == &delta.target) {
-            self.state.vars[i].w = value;
+    pub fn state_at(&self, step: usize) -> Result<State, String> {
+        if step > self.report.events.len() {
+            return Err("step is outside the retained trace".into());
         }
+        let mut state = self.report.initial_state.clone();
+        for e in &self.report.events[..step] {
+            for d in &e.deltas {
+                apply(&self.names, &mut state, d, true);
+            }
+        }
+        Ok(state)
     }
 
     fn advance(&mut self, forward: bool, locations: &Locations<'_>, detect: bool) -> bool {
@@ -144,15 +157,15 @@ impl Session {
             };
             i
         };
-        let deltas = self.report.events[i].deltas.clone();
+        let deltas = &self.report.events[i].deltas;
         if forward {
-            for d in &deltas {
-                self.apply(d, true);
+            for d in deltas {
+                apply(&self.names, &mut self.state, d, true);
             }
             self.cursor += 1;
         } else {
             for d in deltas.iter().rev() {
-                self.apply(d, false);
+                apply(&self.names, &mut self.state, d, false);
             }
             self.cursor -= 1;
         }
@@ -211,12 +224,26 @@ impl Session {
 
     pub fn navigate(&mut self, nav: Nav, count: u64, locations: &Locations<'_>) {
         self.hit = None;
-        let forward = matches!(nav, Nav::Step | Nav::Next | Nav::Finish | Nav::Continue);
+        let forward = matches!(
+            nav,
+            Nav::Step | Nav::Next | Nav::Finish | Nav::Continue | Nav::Burn | Nav::Park
+        );
         for _ in 0..count {
             let depth = self.depth();
             loop {
                 if !self.advance(forward, locations, true) {
                     return;
+                }
+                let i = if forward {
+                    self.cursor - 1
+                } else {
+                    self.cursor
+                };
+                if let Some(mark) = audit::mark(nav, &self.report.events[i].op) {
+                    self.hit = Some(match self.hit.take() {
+                        Some(hit) => format!("{hit}, {mark}"),
+                        None => mark.into(),
+                    });
                 }
                 if self.hit.is_some() || (forward && self.stopped()) {
                     return;
@@ -225,7 +252,12 @@ impl Session {
                     Nav::Step | Nav::Back => true,
                     Nav::Next | Nav::Rnext => self.depth() <= depth,
                     Nav::Finish | Nav::Rfinish => self.depth() < depth,
-                    Nav::Continue | Nav::Rcontinue => false,
+                    Nav::Continue
+                    | Nav::Rcontinue
+                    | Nav::Burn
+                    | Nav::Rburn
+                    | Nav::Park
+                    | Nav::Rpark => false,
                 };
                 if done {
                     break;

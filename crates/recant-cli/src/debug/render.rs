@@ -133,12 +133,16 @@ pub(super) fn breaks(s: &Session) -> String {
 
 pub(super) const HELP: &str = "step/s [N], back/b [N], next/n [N], rnext/rn [N]
 finish, rfinish, continue/c, rcontinue/rc, goto STEP, restart
+burn, rburn, park, rpark: run to the next or previous burn, or park/wake
+burns, parks, history/hist [TARGET], diff STEP_A [STEP_B], stats
 break LINE|PROC [if LHS OP RHS], breaks, delete ID
 watch PATH|VAR|STRUCT|m[ADDR], watches, unwatch TARGET
 print/p [VAR|PATH], state [PATH], mem [ADDR [LEN]], bt/backtrace, list/l [RADIUS]
 where, status/info
 help/?, quit/q
-Empty input repeats the last step, back, next, rnext, continue, or rcontinue.
+Empty input repeats the last step, back, next, rnext, continue, rcontinue,
+burn, rburn, park, or rpark. diff compares recorded states (STEP_B defaults to
+the cursor) and does not move the cursor.
 Line breaks match the executed step in either direction, after its deltas.
 Procedure breaks: forward enters PROC; reverse crosses either boundary of PROC.
 Conditions compare one scalar path, lowered word, or m[ADDR] with ==, !=, <, <=,

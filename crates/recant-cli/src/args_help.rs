@@ -3,6 +3,7 @@
 use crate::args_harness::USAGE as HARNESS_USAGE;
 use crate::args_lint::USAGE as LINT_USAGE;
 use crate::args_test::USAGE as TEST_USAGE;
+use crate::bench::args::USAGE as BENCH_USAGE;
 use crate::completions::USAGE as COMPLETIONS_USAGE;
 use crate::doc::USAGE as DOC_USAGE;
 use crate::man::USAGE as MAN_USAGE;
@@ -41,7 +42,7 @@ pub fn usage() -> String {
   recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt] [--replay W,W,...] [--json]
-{COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
+{BENCH_USAGE}{COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
 
   After `--` every argument is a path; `fmt` reads stdin for `-`.
   debug      reversible trace session; default max-events is 100000. Type help for commands.
@@ -98,6 +99,10 @@ pub fn usage() -> String {
              --opt compares original and optimized execution on each selected engine.
              --replay checks exactly one store (variables then memory), without shrinking;
              invalid requires or nonzero scope slots fail. JSON includes opt and replay.
+  bench      verify one run, then time --warmup (default 3) untimed and --iterations (default 20)
+             timed runs per engine (default mir); --round-trip also runs backward to the start;
+             --opt times the optimized program; --compare-opt times both and requires equal
+             stores and output. A stop or mismatch exits 1. --json schema is recant.bench.v1.
   profile    run main forward on both engines and count each step by class at R-MIR
              and PISA-T level, with u, the burn fraction, the spills and ancillas
              (crates/recant-cli/src/profile.rs defines each; src/profile_json.rs

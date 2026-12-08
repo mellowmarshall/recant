@@ -30,6 +30,7 @@ pub mod args_help;
 pub mod args_lint;
 pub mod args_onnx;
 pub mod args_test;
+pub mod bench;
 pub mod bindgen;
 pub mod certify;
 mod check_explain;
@@ -139,6 +140,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         Cmd::Init(c) => init::command(&c),
         Cmd::Diff(c) => diff::command(&c),
         Cmd::Fuzz(c) => fuzz::command(&c),
+        Cmd::Bench(c) => bench::command(&c),
         Cmd::Doctor(c) => args::doctor::command(c),
         Cmd::Bindgen(c) => bindgen::command(&c),
         Cmd::Check(c) => check_gate::command(&c),

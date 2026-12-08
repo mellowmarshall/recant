@@ -43,6 +43,10 @@ counterexample again. Replay uses the exact store, including scope slots and
 memory, and does not shrink it. Invalid preconditions fail; malformed words or
 wrong store widths are usage errors. JSON includes `opt` and `replay`.
 
+Use `recant bench kernel.rc --engine both --compare-opt --round-trip --json` to
+measure a kernel. It verifies the baseline and optimized runs before timing,
+then reports exact step and cycle deltas with wall-clock statistics.
+
 Use `recant mir kernel.rc --dot` for a Graphviz CFG with procedure clusters and
 dashed call/uncall edges. Use `--json` for variable names, memory size, summary
 counts and procedure blocks. Add `--opt` to inspect the optimized program.

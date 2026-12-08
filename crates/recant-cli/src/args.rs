@@ -68,6 +68,8 @@ pub enum Cmd {
     Diff(diff::Args),
     #[doc = "Bounded reversible property fuzzing."]
     Fuzz(crate::fuzz::Args),
+    #[doc = "Verified, timed executions with an optional optimizer comparison."]
+    Bench(crate::bench::args::Args),
     #[doc = "Check the installed Recant toolchain."]
     Doctor(doctor::Args),
     #[doc = "Generate host bindings."]
@@ -261,7 +263,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "completions" => return completions::parse(rest).map(|c| Some(Cmd::Completions(c))),
         "man" => return man::parse(rest).map(|c| Some(Cmd::Man(c))),
         "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" | "harness"
-        | "test" | "lint" | "doc" => {}
+        | "test" | "lint" | "doc" | "bench" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
     }
     let mut files = Vec::new();
@@ -348,6 +350,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                 .transpose()?,
             budgets: val("--budgets").map(String::from),
         },
+        "bench" => Cmd::Bench(crate::bench::args::parse(file, &get)?),
         "onnx" => Cmd::Onnx(args_onnx::onnx(file, get("--json").is_some(), &val)?),
         "harness" => Cmd::Harness(args_harness::harness(
             file,

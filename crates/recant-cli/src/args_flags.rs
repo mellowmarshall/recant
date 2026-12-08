@@ -94,7 +94,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "doctor",
         summary: "Verify installed Recant toolchain binaries, stdlib, pinned Z3, and optional tools",
         choices: &[],
-        flags: &["--json"],
+        flags: &["--json", "--project=", "--strict"],
     },
     CommandSpec {
         name: "mir",
@@ -416,6 +416,8 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--verify-ort" => "Verify model outputs against ONNX Runtime TSV",
         "--row" => "Select ONNX Runtime TSV row index",
         "--out" => "Write generated output to file or directory",
+        "--project" => "Also check a project's recant.toml, .rc sources and energy files",
+        "--strict" => "Fail on optional tool checks too",
         _ => "Command option",
     }
 }

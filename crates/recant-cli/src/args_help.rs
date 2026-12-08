@@ -24,7 +24,7 @@ pub fn usage() -> String {
                  [--prove] [--json]
   recant laws [--json]
   recant editions [--json]
-  recant doctor [--json]
+  recant doctor [--json] [--project DIR] [--strict]
   recant mir FILE.rc [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
                  [--opt] [--consts] [--check]

@@ -47,6 +47,7 @@ impl Reader<'_> {
             arm,
             Arm {
                 patterns: vec![Pattern::Wildcard],
+                guard: None,
                 body: no,
                 span,
             },

@@ -31,6 +31,7 @@ pub(crate) fn branch(
                 let inner = crate::const_enum_match::arm_locals(arms, key, layout, locals, span)?;
                 let mut result = None;
                 for (arm, inner) in arms.iter().zip(&inner) {
+                    crate::const_fn_match::check_guard(arm, layout, inner)?;
                     let ty = value_block(&arm.body, layout, inner, depth)?;
                     result = Some(match result {
                         Some(previous) => unify(previous, ty, span)?,
@@ -59,6 +60,7 @@ pub(crate) fn branch(
             }
             let mut result = None;
             for arm in arms {
+                crate::const_fn_match::check_guard(arm, layout, locals)?;
                 let ty = value_block(&arm.body, layout, locals, depth)?;
                 result = Some(match result {
                     Some(previous) => unify(previous, ty, span)?,

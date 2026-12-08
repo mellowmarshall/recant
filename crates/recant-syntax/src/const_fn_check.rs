@@ -173,6 +173,7 @@ pub(crate) fn block(
                 };
                 let mut all_return = true;
                 for (arm, mut inner) in arms.iter().zip(inner) {
+                    crate::const_fn_match::check_guard(arm, layout, &inner)?;
                     all_return &= block(&arm.body, result, layout, &mut inner, in_loop)?;
                     merge_locals(locals, &inner, *span)?;
                 }

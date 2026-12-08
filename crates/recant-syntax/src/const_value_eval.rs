@@ -2,7 +2,7 @@ use crate::const_expr::ConstValue;
 use crate::const_fn::invalid;
 use crate::const_fn_check::{Locals, value_type};
 use crate::const_fn_eval::{Control, Evaluator};
-use crate::const_fn_scalar::{integer, parts};
+use crate::const_fn_scalar::parts;
 use crate::const_value_expr::Branch;
 use recant_ast::diag::Diagnostic;
 
@@ -36,21 +36,9 @@ impl Evaluator<'_> {
                     bound = names;
                     break 'arm &arm.body;
                 }
-                let scalar = crate::const_fn_match::scalar(&value, span)?;
-                let intervals = crate::const_fn_match::intervals(arms, scalar, self, span)?;
-                let value = integer(&value, span)?;
-                let mut selected = None;
-                for (arm, ranges) in arms.iter().zip(intervals) {
-                    self.step(span)?;
-                    if ranges.is_empty()
-                        || ranges.iter().any(|&(lo, hi)| lo <= value && value <= hi)
-                    {
-                        selected = Some(&arm.body);
-                        break;
-                    }
-                }
-                selected
-                    .ok_or_else(|| invalid(span, "match value expression has no matching arm"))?
+                let arm = self.scalar_arm(arms, &value, span)?;
+                &arm.ok_or_else(|| invalid(span, "match value expression has no matching arm"))?
+                    .body
             }
         };
         let result = self.block(body);

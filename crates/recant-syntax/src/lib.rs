@@ -206,6 +206,7 @@ mod const_fn_from_bytes;
 mod const_fn_generic_types;
 mod const_fn_generics;
 mod const_fn_int_builtins;
+mod const_fn_int_math;
 mod const_fn_iter;
 mod const_fn_match;
 mod const_fn_parse;

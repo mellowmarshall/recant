@@ -7,7 +7,7 @@ use crate::types::ScalarType;
 use recant_ast::diag::Diagnostic;
 use recant_ast::span::Span;
 
-fn untyped(bits: u64) -> ConstValue {
+pub(crate) fn untyped(bits: u64) -> ConstValue {
     match u32::try_from(bits) {
         Ok(n) => ConstValue::Word(n),
         Err(_) => ConstValue::Wide(bits),

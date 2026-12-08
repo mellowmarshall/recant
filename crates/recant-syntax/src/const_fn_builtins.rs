@@ -30,7 +30,7 @@ fn arity(method: &str) -> Option<usize> {
         "rotate_left" | "rotate_right" | "min" | "max" | "pow" | "abs_diff" | "contains"
         | "count" | "starts_with" | "ends_with" | "concat" | "zip" => 1,
         "clamp" => 2,
-        _ => return None,
+        _ => return crate::const_fn_int_math::arity(method),
     })
 }
 
@@ -92,7 +92,7 @@ fn unsigned_only(method: &str) -> bool {
     matches!(method, "is_power_of_two" | "next_power_of_two" | "ilog2")
 }
 
-fn not_unsigned(span: Span, method: &str) -> Diagnostic {
+pub(crate) fn not_unsigned(span: Span, method: &str) -> Diagnostic {
     invalid(
         span,
         format!("`.{method}()` requires an unsigned u8, u16, u32, or u64 receiver"),
@@ -164,17 +164,10 @@ pub(crate) fn check(
     if crate::const_fn_array_builtins::is_array_method(method) {
         return crate::const_fn_array_builtins::check(span, method, receiver, args);
     }
-    let mut ty = match receiver {
-        ExprType::Scalar(ScalarType::Bool) => return Err(bool_receiver(span, method)),
-        ExprType::Scalar(t) => Some(*t),
-        ExprType::UntypedInt | ExprType::Unknown => None,
-        _ => {
-            return Err(invalid(
-                span,
-                format!("built-in method `.{method}` requires an integer scalar receiver"),
-            ));
-        }
-    };
+    if crate::const_fn_int_math::arity(method).is_some() {
+        return crate::const_fn_int_math::check(span, method, receiver, args);
+    }
+    let mut ty = scalar_receiver(span, method, receiver)?;
     if unsigned_only(method) && ty.is_some_and(|t| !t.is_unsigned()) {
         return Err(not_unsigned(span, method));
     }
@@ -194,25 +187,47 @@ pub(crate) fn check(
         "abs" | "signum" if !ty.is_some_and(ScalarType::is_signed) => {
             return Err(not_signed(span, method));
         }
-        _ if ordering(method) => {
-            for arg in args {
-                match (arg, ty) {
-                    (ExprType::Scalar(ScalarType::Bool), _) => {
-                        return Err(bool_receiver(span, method));
-                    }
-                    (ExprType::Scalar(t), None) => ty = Some(*t),
-                    (_, Some(t)) => expect_scalar(t, arg, span)?,
-                    (ExprType::UntypedInt | ExprType::Unknown, None) => {}
-                    _ => return Err(invalid(span, "expected a constant scalar")),
-                }
-            }
-        }
+        _ if ordering(method) => ty = unify(span, method, ty, args)?,
         _ => {}
     }
     if method == "abs_diff" {
         ty = ty.map(unsigned);
     }
     Ok(ty.map_or(ExprType::UntypedInt, ExprType::Scalar))
+}
+
+pub(crate) fn scalar_receiver(
+    span: Span,
+    method: &str,
+    receiver: &ExprType,
+) -> Result<Option<ScalarType>, Diagnostic> {
+    match receiver {
+        ExprType::Scalar(ScalarType::Bool) => Err(bool_receiver(span, method)),
+        ExprType::Scalar(t) => Ok(Some(*t)),
+        ExprType::UntypedInt | ExprType::Unknown => Ok(None),
+        _ => Err(invalid(
+            span,
+            format!("built-in method `.{method}` requires an integer scalar receiver"),
+        )),
+    }
+}
+
+pub(crate) fn unify(
+    span: Span,
+    method: &str,
+    mut ty: Option<ScalarType>,
+    args: &[ExprType],
+) -> Result<Option<ScalarType>, Diagnostic> {
+    for arg in args {
+        match (arg, ty) {
+            (ExprType::Scalar(ScalarType::Bool), _) => return Err(bool_receiver(span, method)),
+            (ExprType::Scalar(t), None) => ty = Some(*t),
+            (_, Some(t)) => expect_scalar(t, arg, span)?,
+            (ExprType::UntypedInt | ExprType::Unknown, None) => {}
+            _ => return Err(invalid(span, "expected a constant scalar")),
+        }
+    }
+    Ok(ty)
 }
 
 pub(crate) fn eval(
@@ -263,6 +278,9 @@ pub(crate) fn eval(
     }
     if crate::const_fn_array_builtins::is_array_method(method) {
         return crate::const_fn_array_builtins::eval(span, method, receiver, values.get(1));
+    }
+    if crate::const_fn_int_math::arity(method).is_some() {
+        return crate::const_fn_int_math::eval(span, method, values);
     }
     if method == "abs_diff" {
         return crate::const_fn_int_builtins::abs_diff(values, span);

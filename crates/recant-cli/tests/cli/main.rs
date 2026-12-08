@@ -167,6 +167,7 @@ mod const_fn_while_control;
 mod const_from_bytes;
 mod const_if_while_let;
 mod const_impl_fn;
+mod const_int_math;
 mod const_iter;
 mod const_match_guards;
 mod const_postfix_receivers;

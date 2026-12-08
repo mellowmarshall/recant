@@ -778,6 +778,20 @@ prefix or suffix may be longer than the receiver; the result is then `false`.
 A byte string compares only with a byte string or a `u8`. `sum()` returns the
 wrapping sum of an integer array at the element width.
 
+Edition "2027" also adds integer arithmetic methods. `wrapping_add(rhs)`,
+`wrapping_sub(rhs)`, `wrapping_mul(rhs)` and `wrapping_neg()` wrap at the
+receiver width, so `(-128 as i8).wrapping_neg()` is `-128`.
+`saturating_add(rhs)`, `saturating_sub(rhs)` and `saturating_mul(rhs)` compute
+the exact result and clamp it to the range of the type. `div_ceil(rhs)` rounds
+the quotient up, and `next_multiple_of(rhs)` returns the smallest multiple of
+`rhs` that is not less than the receiver; these two accept only `u8`, `u16`,
+`u32`, `u64`, a word or an untyped integer. The argument and the result have the
+type of the receiver, as for `min`. Two untyped integers in `0..=u32::MAX` wrap
+or saturate as a word; other untyped values need a cast such as `as i64`. A zero
+divisor, `next_multiple_of` past the type maximum, a signed receiver for
+`div_ceil` or `next_multiple_of`, a `bool` or composite receiver, mismatched
+types and an incorrect number of arguments are R-WF-017 errors.
+
 Edition "2027" also gives constant arrays and byte strings eight combinators.
 Some of them take const arguments in a turbofish, and the compiler checks every
 length and bound.

@@ -172,6 +172,21 @@ fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {
     }
 }
 
+fn same_width(method: &str) -> bool {
+    matches!(
+        method,
+        "wrapping_add"
+            | "wrapping_sub"
+            | "wrapping_mul"
+            | "wrapping_neg"
+            | "saturating_add"
+            | "saturating_sub"
+            | "saturating_mul"
+            | "div_ceil"
+            | "next_multiple_of"
+    )
+}
+
 fn scalar(doc: &Analysis, start: usize, end: usize) -> Option<String> {
     let tokens = tokens(doc);
     let ops = top_level(tokens, start, end)?;
@@ -193,6 +208,11 @@ fn scalar(doc: &Analysis, start: usize, end: usize) -> Option<String> {
         }
         [open, ..] if open.text == "(" && opener(tokens, end - 1) == Some(start) => {
             scalar(doc, start + 1, end - 1)
+        }
+        [.., close] if close.text == ")" => {
+            let name = opener(tokens, end - 1)?.checked_sub(1)?;
+            (name >= start + 2 && tokens[name - 1].text == "." && same_width(&tokens[name].text))
+                .then(|| scalar(doc, start, name - 1))?
         }
         _ => None,
     }

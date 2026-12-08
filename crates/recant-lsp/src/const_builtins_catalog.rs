@@ -1,6 +1,6 @@
 pub(crate) type Method = (&'static str, &'static str, &'static str, Kind);
 
-pub(crate) const METHODS: [Method; 44] = [
+pub(crate) const METHODS: [Method; 53] = [
     (
         "count_ones",
         "fn count_ones(self) -> u32",
@@ -107,6 +107,60 @@ pub(crate) const METHODS: [Method; 44] = [
         "ilog2",
         "fn ilog2(self) -> u32",
         "Index of the highest one bit; `0.ilog2()` is an error.",
+        Kind::Unsigned,
+    ),
+    (
+        "wrapping_add",
+        "fn wrapping_add(self, rhs: Self) -> Self",
+        "Sum wrapped at the receiver width; two untyped integers wrap at 32 bits.",
+        Kind::Int,
+    ),
+    (
+        "wrapping_sub",
+        "fn wrapping_sub(self, rhs: Self) -> Self",
+        "Difference wrapped at the receiver width; two untyped integers wrap at 32 bits.",
+        Kind::Int,
+    ),
+    (
+        "wrapping_mul",
+        "fn wrapping_mul(self, rhs: Self) -> Self",
+        "Product wrapped at the receiver width; two untyped integers wrap at 32 bits.",
+        Kind::Int,
+    ),
+    (
+        "wrapping_neg",
+        "fn wrapping_neg(self) -> Self",
+        "Two's-complement negation at the receiver width; `MIN.wrapping_neg()` is `MIN`.",
+        Kind::Int,
+    ),
+    (
+        "saturating_add",
+        "fn saturating_add(self, rhs: Self) -> Self",
+        "Exact sum clamped to the receiver type range.",
+        Kind::Int,
+    ),
+    (
+        "saturating_sub",
+        "fn saturating_sub(self, rhs: Self) -> Self",
+        "Exact difference clamped to the receiver type range.",
+        Kind::Int,
+    ),
+    (
+        "saturating_mul",
+        "fn saturating_mul(self, rhs: Self) -> Self",
+        "Exact product clamped to the receiver type range.",
+        Kind::Int,
+    ),
+    (
+        "div_ceil",
+        "fn div_ceil(self, rhs: Self) -> Self",
+        "Quotient rounded up; a zero divisor is an error.",
+        Kind::Unsigned,
+    ),
+    (
+        "next_multiple_of",
+        "fn next_multiple_of(self, rhs: Self) -> Self",
+        "Smallest multiple of `rhs` that is `>= self`; a zero divisor or overflow is an error.",
         Kind::Unsigned,
     ),
     (

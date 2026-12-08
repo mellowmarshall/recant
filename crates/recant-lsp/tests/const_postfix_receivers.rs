@@ -146,7 +146,7 @@ fn literal_receivers_complete_built_in_methods() {
     }
     assert_eq!(
         labels(&mut client, uri, source, "[4, 5].re"),
-        vec!["reverse".to_owned()]
+        vec!["reverse".to_owned(), "repeat".to_owned()]
     );
     client.close();
 }

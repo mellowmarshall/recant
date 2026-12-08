@@ -162,6 +162,7 @@ fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {
             Some(Some(format!("[u8; {width}]")))
         }
         ("reverse" | "sort" | "rotate_left" | "rotate_right", Some(shape)) => Some(shape),
+        ("repeat", Some(Some(shape))) => Some(repeated(tokens, callee, &shape)),
         (
             "len" | "count" | "contains" | "starts_with" | "ends_with" | "is_sorted" | "sum"
             | "product" | "min" | "max" | "first" | "last",
@@ -170,6 +171,25 @@ fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {
         (_, Some(_)) => Some(None),
         (_, None) => None,
     }
+}
+
+fn repeated(tokens: &[Token], callee: usize, shape: &str) -> Option<String> {
+    let [colons, open, count, close] = tokens.get(callee + 1..callee + 5)? else {
+        return None;
+    };
+    if colons.text != "::" || open.text != "<" || close.text != ">" {
+        return None;
+    }
+    let (element, length) = shape
+        .strip_prefix('[')?
+        .strip_suffix(']')?
+        .rsplit_once(';')?;
+    let total = length
+        .trim()
+        .parse::<u32>()
+        .ok()?
+        .checked_mul(count.text.parse().ok()?)?;
+    (total > 0).then(|| format!("[{}; {total}]", element.trim()))
 }
 
 fn same_width(method: &str) -> bool {
@@ -184,6 +204,8 @@ fn same_width(method: &str) -> bool {
             | "saturating_mul"
             | "div_ceil"
             | "next_multiple_of"
+            | "midpoint"
+            | "isqrt"
     )
 }
 

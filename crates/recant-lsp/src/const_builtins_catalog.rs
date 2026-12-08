@@ -1,6 +1,6 @@
 pub(crate) type Method = (&'static str, &'static str, &'static str, Kind);
 
-pub(crate) const METHODS: [Method; 53] = [
+pub(crate) const METHODS: [Method; 61] = [
     (
         "count_ones",
         "fn count_ones(self) -> u32",
@@ -164,6 +164,48 @@ pub(crate) const METHODS: [Method; 53] = [
         Kind::Unsigned,
     ),
     (
+        "leading_ones",
+        "fn leading_ones(self) -> u32",
+        "One bits above the highest zero bit at the receiver width.",
+        Kind::Int,
+    ),
+    (
+        "trailing_ones",
+        "fn trailing_ones(self) -> u32",
+        "One bits below the lowest zero bit at the receiver width.",
+        Kind::Int,
+    ),
+    (
+        "is_multiple_of",
+        "fn is_multiple_of(self, rhs: Self) -> bool",
+        "True when `self % rhs == 0`; `0.is_multiple_of(0)` is true and any other value is not a multiple of 0.",
+        Kind::Unsigned,
+    ),
+    (
+        "midpoint",
+        "fn midpoint(self, rhs: Self) -> Self",
+        "Exact average rounded toward zero; never overflows.",
+        Kind::Int,
+    ),
+    (
+        "isqrt",
+        "fn isqrt(self) -> Self",
+        "Exact integer square root; a negative value is an error.",
+        Kind::Int,
+    ),
+    (
+        "ilog10",
+        "fn ilog10(self) -> u32",
+        "Exact base-10 logarithm rounded down; a value `<= 0` is an error.",
+        Kind::Int,
+    ),
+    (
+        "ilog",
+        "fn ilog(self, base: Self) -> u32",
+        "Exact logarithm in `base` rounded down; a value `<= 0` or a base below 2 is an error.",
+        Kind::Int,
+    ),
+    (
         "to_le_bytes",
         "fn to_le_bytes(self) -> [u8; W / 8]",
         "Little-endian two's-complement bytes at the receiver width; an untyped integer gives 4 bytes.",
@@ -245,6 +287,12 @@ pub(crate) const METHODS: [Method; 53] = [
         "take",
         "fn take::<K>(self) -> [T; K]",
         "First `K` elements; `K` must not exceed the length.",
+        Kind::Array,
+    ),
+    (
+        "repeat",
+        "fn repeat::<K>(self) -> [T; N * K]",
+        "The array repeated `K` times along its outer axis; a byte string stays a byte string and may repeat 0 times.",
         Kind::Array,
     ),
     (

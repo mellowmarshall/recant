@@ -10,14 +10,22 @@ use recant_ast::span::Span;
 pub(crate) fn is_combinator(method: &str) -> bool {
     matches!(
         method,
-        "concat" | "slice" | "take" | "chunks" | "windows" | "flatten" | "enumerate" | "zip"
+        "concat"
+            | "slice"
+            | "take"
+            | "chunks"
+            | "windows"
+            | "flatten"
+            | "enumerate"
+            | "zip"
+            | "repeat"
     )
 }
 
 pub(crate) fn const_arity(method: &str) -> usize {
     match method {
         "slice" => 2,
-        "take" | "chunks" | "windows" => 1,
+        "take" | "chunks" | "windows" | "repeat" => 1,
         _ => 0,
     }
 }
@@ -266,6 +274,34 @@ fn flatten(receiver: &ConstValue, span: Span) -> Result<ConstValue, Diagnostic> 
     pack(items, &cell(&rows[0]), "flatten", span)
 }
 
+fn repeat(receiver: &ConstValue, k: u32, span: Span) -> Result<ConstValue, Diagnostic> {
+    let too_large = || {
+        invalid(
+            span,
+            format!("`.repeat::<{k}>()` result exceeds 1024 scalar leaves"),
+        )
+    };
+    let k = k as usize;
+    if let ConstValue::Bytes(bytes) = receiver {
+        if k > 1 && bytes.len().saturating_mul(k) > 1024 {
+            return Err(too_large());
+        }
+        return Ok(ConstValue::Bytes(bytes.repeat(k).into()));
+    }
+    if k == 0 {
+        return Err(invalid(
+            span,
+            "`.repeat::<0>()` would produce a zero-length array",
+        ));
+    }
+    let (items, cell) = sequence(receiver, "repeat", "receiver", span)?;
+    if items.iter().map(leaves).sum::<usize>().saturating_mul(k) > 1024 {
+        return Err(too_large());
+    }
+    let tiled = (0..k).flat_map(|_| items.iter().cloned()).collect();
+    pack(tiled, &cell, "repeat", span)
+}
+
 pub(crate) fn eval(
     span: Span,
     method: &str,
@@ -277,6 +313,7 @@ pub(crate) fn eval(
     match method {
         "concat" => concat(receiver, arg()?, span),
         "flatten" => flatten(receiver, span),
+        "repeat" => repeat(receiver, consts[0], span),
         "slice" | "take" => {
             if let ConstValue::Bytes(bytes) = receiver {
                 let (start, count) = range(method, consts, bytes.len(), span)?;

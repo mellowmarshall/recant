@@ -26,11 +26,14 @@ fn arity(method: &str) -> Option<usize> {
         | "swap_bytes" | "abs" | "len" | "is_power_of_two" | "next_power_of_two" | "ilog2"
         | "signum" | "first" | "last" | "reverse" | "sum" | "slice" | "take" | "chunks"
         | "windows" | "flatten" | "enumerate" | "to_le_bytes" | "to_be_bytes" | "sort"
-        | "is_sorted" | "product" => 0,
+        | "is_sorted" | "product" | "repeat" => 0,
         "rotate_left" | "rotate_right" | "min" | "max" | "pow" | "abs_diff" | "contains"
         | "count" | "starts_with" | "ends_with" | "concat" | "zip" => 1,
         "clamp" => 2,
-        _ => return crate::const_fn_int_math::arity(method),
+        _ => {
+            return crate::const_fn_int_math::arity(method)
+                .or_else(|| crate::const_fn_int_exact::arity(method));
+        }
     })
 }
 
@@ -167,6 +170,9 @@ pub(crate) fn check(
     if crate::const_fn_int_math::arity(method).is_some() {
         return crate::const_fn_int_math::check(span, method, receiver, args);
     }
+    if crate::const_fn_int_exact::arity(method).is_some() {
+        return crate::const_fn_int_exact::check(span, method, receiver, args);
+    }
     let mut ty = scalar_receiver(span, method, receiver)?;
     if unsigned_only(method) && ty.is_some_and(|t| !t.is_unsigned()) {
         return Err(not_unsigned(span, method));
@@ -282,6 +288,9 @@ pub(crate) fn eval(
     if crate::const_fn_int_math::arity(method).is_some() {
         return crate::const_fn_int_math::eval(span, method, values);
     }
+    if crate::const_fn_int_exact::arity(method).is_some() {
+        return crate::const_fn_int_exact::eval(span, method, values);
+    }
     if method == "abs_diff" {
         return crate::const_fn_int_builtins::abs_diff(values, span);
     }
@@ -358,7 +367,7 @@ pub(crate) fn extend(u: u64, w: u32) -> u64 {
     (((u << (64 - w)) as i64) >> (64 - w)) as u64
 }
 
-fn operand(
+pub(crate) fn operand(
     value: &ConstValue,
     method: &str,
     span: Span,

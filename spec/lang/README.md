@@ -792,7 +792,23 @@ divisor, `next_multiple_of` past the type maximum, a signed receiver for
 `div_ceil` or `next_multiple_of`, a `bool` or composite receiver, mismatched
 types and an incorrect number of arguments are R-WF-017 errors.
 
-Edition "2027" also gives constant arrays and byte strings eight combinators.
+Edition "2027" also adds exact integer methods. `leading_ones()` and
+`trailing_ones()` count the one bits at the receiver width and return `u32`.
+`midpoint(rhs)` returns the exact average rounded toward zero, so
+`(-1 as i32).midpoint(0)` is `0` and `i64::MIN` with `i64::MAX` gives `0`; it
+does not overflow. `isqrt()` returns the integer square root, so
+`u64::MAX.isqrt()` is `4294967295`. `ilog10()` and `ilog(base)` return the
+logarithm rounded down as `u32`. These methods accept all signed and unsigned
+types, a word and an untyped integer; `midpoint` needs a cast for an untyped
+value outside `0..=u32::MAX`. `is_multiple_of(rhs)` returns `bool` and accepts
+only `u8`, `u16`, `u32`, `u64`, a word or a non-negative untyped integer.
+`0.is_multiple_of(0)` is `true`, and another value is not a multiple of `0`.
+The argument of `midpoint`, `ilog` and `is_multiple_of` has the type of the
+receiver. A negative receiver for `isqrt`, a receiver `<= 0` for `ilog10` or
+`ilog`, a base less than 2, a signed receiver for `is_multiple_of`, a `bool` or
+composite receiver and mismatched types are R-WF-017 errors.
+
+Edition "2027" also gives constant arrays and byte strings nine combinators.
 Some of them take const arguments in a turbofish, and the compiler checks every
 length and bound.
 
@@ -804,6 +820,7 @@ length and bound.
 | `a.chunks::<K>()` | `[[T; K]; N / K]` | `K >= 1` and `N` divisible by `K`. |
 | `a.windows::<K>()` | `[[T; K]; N - K + 1]` | `1 <= K <= N`. |
 | `a.flatten()` | `[T; N * M]` from `[[T; M]; N]` | The receiver must be a two-dimensional array. It is the inverse of `chunks::<M>()`. |
+| `a.repeat::<K>()` | `[T; N * K]`, or a byte string of length `N * K` | An array needs `K >= 1`; a byte string permits `K == 0`. A nested array repeats its outer rows. |
 | `a.enumerate()` | `[(u32, T); N]` | The index is the first tuple field. |
 | `a.zip(b)` | `[(T, U); N]` | The two lengths must be equal. |
 
@@ -811,7 +828,8 @@ length and bound.
 they reject an empty byte string. `flatten` rejects a byte string. A typed
 array keeps its element type: `[u8; 4]` joined with `[1, 2]` is `[u8; 6]`, and
 a literal that does not fit the element type is an error. A result has 1 to
-1024 scalar leaves, as each constant array has. The sum `START + LEN` cannot
+1024 scalar leaves, as each constant array has, and a repeated byte string has
+at most 1024 bytes. The sum `START + LEN` cannot
 overflow. A const argument must be a `u32` constant; in a generic `const fn` it
 can be a const parameter, and `a.take::<K>()` then has the type `[T; K]`. When
 a result length depends on a const parameter in a different way, the compiler

@@ -158,6 +158,7 @@ mod const_assert;
 mod const_builtins;
 mod const_builtins_v2;
 mod const_builtins_v4;
+mod const_builtins_v6;
 mod const_eq;
 mod const_fn;
 mod const_fn_arrays_match;

@@ -1,0 +1,47 @@
+//! Reversible frame checksums on catalogue check strings.
+//! CRC-8-SMBus and CRC-16-CCITT-FALSE read `123456789`, Fletcher-16 reads
+//! `abcde`, Adler-32 reads `Wikipedia`, and XOR-8 and LRC-8 read a Modbus frame.
+edition "2027"
+
+import "std/checksum.rc" as csum
+
+/// A Modbus ASCII read request: slave 0x11, function 3, address 0x6B, count 3.
+const FRAME: [u8; 6] = [0x11, 0x03, 0x00, 0x6B, 0x00, 0x03]
+
+crc8: u8
+crc16: u16
+sum1: u32
+sum2: u32
+a: u32
+b: u32
+x8: u8
+lrc: u8
+digits: [u8; 9]
+abc: [u8; 8]
+wiki: [u8; 9]
+frame: [u8; 6]
+
+/// Load the messages, then run every checksum family on them.
+#[budget(erased_bits <= 0)]
+fn main() {
+  digits ^= csum::CHECK_DIGITS
+  abc ^= csum::ABCDEFGH
+  wiki ^= csum::WIKIPEDIA
+  frame ^= FRAME
+  crc16 ^= 0xFFFF
+  a ^= 1
+  with {
+    let nine: u32 = 9
+    let five: u32 = 5
+    let six: u32 = 6
+  } do {
+    cant csum::crc8_smbus_block::<9>(&mut crc8, &digits, &nine)
+    cant csum::crc16_ccitt_block::<9>(&mut crc16, &digits, &nine)
+    cant csum::fletcher16_block::<8>(&mut sum1, &mut sum2, &abc, &five)
+    cant csum::adler32_block::<9>(&mut a, &mut b, &wiki, &nine)
+    cant csum::xor8_block::<6>(&mut x8, &frame, &six)
+    cant csum::lrc8_block::<6>(&mut lrc, &frame, &six)
+  }
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [244, 10673, 240, 200, 920, 4582, 122, 126, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102, 103, 104, 87, 105, 107, 105, 112, 101, 100, 105, 97, 17, 3, 0, 107, 0, 3] with fuel 1000000 with budget 1000000

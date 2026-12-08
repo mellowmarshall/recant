@@ -94,6 +94,8 @@ pub(crate) fn extract_module(
     crate::doc_generic::methods(&tree, &toks, &src, &mut procs);
     Ok(ModuleDoc {
         path: rel.to_string(),
+        file: label.to_string(),
+        source: src.clone(),
         title: rel.strip_suffix(".rc").unwrap_or(rel).to_string(),
         doc,
         edition,

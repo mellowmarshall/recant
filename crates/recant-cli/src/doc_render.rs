@@ -2,6 +2,8 @@
 
 use crate::doc::{CostDoc, DocSet, ModuleDoc, ProcDoc};
 use crate::doc_html;
+use crate::doc_links::{Linker, md_anchor, md_anchors, variant_names};
+use crate::doc_search::anchors;
 use std::fmt::Write;
 
 pub(crate) fn mod_file(rel_rc: &str, ext: &str) -> String {
@@ -77,7 +79,8 @@ pub(crate) fn render_index_md(set: &DocSet) -> String {
     o
 }
 
-pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
+pub(crate) fn render_module_md(m: &ModuleDoc, set: &DocSet) -> String {
+    let lk = Linker::new(set, m);
     let cur = mod_file(&m.path, "md");
     let mut o = String::new();
     let _ = writeln!(o, "[Index]({})\n", rel_href(&cur, "index.md"));
@@ -88,7 +91,7 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
     }
     o.push('\n');
     if let Some(doc) = &m.doc {
-        let _ = writeln!(o, "{doc}\n");
+        let _ = writeln!(o, "{}\n", lk.md(doc));
     }
     if !m.imports.is_empty() {
         let _ = writeln!(o, "## Imports\n");
@@ -107,6 +110,8 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
     }
     if !m.aliases.is_empty() {
         let _ = writeln!(o, "## Type aliases\n");
+        let names: Vec<&str> = m.aliases.iter().map(|a| a.name.as_str()).collect();
+        md_anchors(&mut o, "type", &names);
         for a in &m.aliases {
             let _ = writeln!(o, "- `type {} = {}`", a.name, a.expr);
         }
@@ -114,6 +119,8 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
     }
     if !m.consts.is_empty() {
         let _ = writeln!(o, "## Constants\n");
+        let names: Vec<&str> = m.consts.iter().map(|c| c.name.as_str()).collect();
+        md_anchors(&mut o, "const", &names);
         let _ = writeln!(o, "| Name | Value | Docs |");
         let _ = writeln!(o, "|---|---|---|");
         for c in &m.consts {
@@ -122,17 +129,19 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
                 "| `{}` | {} | {} |",
                 c.name,
                 md_cell(&crate::doc_const_render::value_md(c)),
-                md_cell(c.doc.as_deref().unwrap_or(""))
+                md_cell(&lk.md(c.doc.as_deref().unwrap_or("")))
             );
         }
         o.push('\n');
     }
     if !m.structs.is_empty() {
         let _ = writeln!(o, "## Structs\n");
-        for s in &m.structs {
+        let ids = anchors("struct", m.structs.iter().map(|s| s.name.as_str()));
+        for (s, id) in m.structs.iter().zip(ids) {
+            md_anchor(&mut o, &id);
             let _ = writeln!(o, "### `{}`\n", s.signature);
             if let Some(d) = &s.doc {
-                let _ = writeln!(o, "{d}\n");
+                let _ = writeln!(o, "{}\n", lk.md(d));
             }
             let _ = writeln!(o, "| Field | Type | Secrecy |");
             let _ = writeln!(o, "|---|---|---|");
@@ -145,11 +154,14 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
     }
     if !m.enums.is_empty() {
         let _ = writeln!(o, "## Enums\n");
-        for e in &m.enums {
+        let ids = anchors("enum", m.enums.iter().map(|e| e.name.as_str()));
+        for (e, id) in m.enums.iter().zip(ids) {
+            md_anchor(&mut o, &id);
             let _ = writeln!(o, "### `{}`\n", e.signature);
             if let Some(d) = &e.doc {
-                let _ = writeln!(o, "{d}\n");
+                let _ = writeln!(o, "{}\n", lk.md(d));
             }
+            md_anchors(&mut o, "variant", &variant_names(e));
             for variant in &e.variants {
                 let _ = writeln!(o, "- `{variant}`");
             }
@@ -158,6 +170,8 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
     }
     if !m.arrays.is_empty() {
         let _ = writeln!(o, "## Arrays\n");
+        let names: Vec<&str> = m.arrays.iter().map(|a| a.name.as_str()).collect();
+        md_anchors(&mut o, "array", &names);
         let _ = writeln!(o, "| Name | Type | Secrecy | Docs |");
         let _ = writeln!(o, "|---|---|---|---|");
         for a in &m.arrays {
@@ -167,13 +181,15 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
                 "| `{}` | `{}` | {sec} | {} |",
                 a.name,
                 a.ty,
-                md_cell(a.doc.as_deref().unwrap_or(""))
+                md_cell(&lk.md(a.doc.as_deref().unwrap_or("")))
             );
         }
         o.push('\n');
     }
     if !m.globals.is_empty() {
         let _ = writeln!(o, "## Globals\n");
+        let names: Vec<&str> = m.globals.iter().map(|g| g.name.as_str()).collect();
+        md_anchors(&mut o, "global", &names);
         let _ = writeln!(o, "| Name | Type | Secrecy | Docs |");
         let _ = writeln!(o, "|---|---|---|---|");
         for g in &m.globals {
@@ -183,26 +199,28 @@ pub(crate) fn render_module_md(m: &ModuleDoc, _set: &DocSet) -> String {
                 "| `{}` | `{}` | {sec} | {} |",
                 g.name,
                 g.ty,
-                md_cell(g.doc.as_deref().unwrap_or(""))
+                md_cell(&lk.md(g.doc.as_deref().unwrap_or("")))
             );
         }
         o.push('\n');
     }
-    crate::doc_const_render::write_md(&mut o, m);
+    crate::doc_const_render::write_md(&mut o, m, &lk);
     if !m.procs.is_empty() {
         let _ = writeln!(o, "## Procedures\n");
-        for p in &m.procs {
-            write_proc_md(&mut o, p);
+        let ids = anchors("fn", m.procs.iter().map(|p| p.name.as_str()));
+        for (p, id) in m.procs.iter().zip(ids) {
+            md_anchor(&mut o, &id);
+            write_proc_md(&mut o, p, &lk);
         }
     }
     o
 }
 
-fn write_proc_md(o: &mut String, p: &ProcDoc) {
+fn write_proc_md(o: &mut String, p: &ProcDoc, lk: &Linker<'_>) {
     let _ = writeln!(o, "### `{}`\n", p.name);
     let _ = writeln!(o, "```recant\n{}\n```\n", p.signature);
     if let Some(d) = &p.doc {
-        let _ = writeln!(o, "{d}\n");
+        let _ = writeln!(o, "{}\n", lk.md(d));
     }
     if !p.params.is_empty() {
         let _ = writeln!(o, "**Parameters:**\n");

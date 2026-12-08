@@ -50,6 +50,7 @@ mod diagnostics;
 mod diff;
 mod diff_eta;
 mod doc;
+mod doc_gate;
 mod doc_v2;
 #[cfg(unix)]
 mod doctor;

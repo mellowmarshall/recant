@@ -3,6 +3,7 @@
 
 use crate::doc::{ConstDoc, ModuleDoc};
 use crate::doc_html::html_escape;
+use crate::doc_links::{Linker, md_anchor};
 use crate::doc_search::{anchors, assert_names};
 use std::fmt::Write;
 
@@ -28,14 +29,16 @@ pub(crate) fn value_html(c: &ConstDoc) -> String {
     }
 }
 
-pub(crate) fn write_md(o: &mut String, m: &ModuleDoc) {
+pub(crate) fn write_md(o: &mut String, m: &ModuleDoc, lk: &Linker<'_>) {
     if !m.const_fns.is_empty() {
         let _ = writeln!(o, "## Const Functions\n");
-        for f in &m.const_fns {
+        let ids = anchors("constfn", m.const_fns.iter().map(|f| f.name.as_str()));
+        for (f, id) in m.const_fns.iter().zip(ids) {
+            md_anchor(o, &id);
             let _ = writeln!(o, "### `{}`\n", f.name);
             let _ = writeln!(o, "```recant\n{}\n```\n", f.signature);
             if let Some(d) = &f.doc {
-                let _ = writeln!(o, "{d}\n");
+                let _ = writeln!(o, "{}\n", lk.md(d));
             }
             let _ = writeln!(o, "- Line: {}\n", f.line);
         }
@@ -48,7 +51,7 @@ pub(crate) fn write_md(o: &mut String, m: &ModuleDoc) {
                 let _ = write!(o, " — {msg}");
             }
             if let Some(d) = &a.doc {
-                let _ = write!(o, " ({})", d.replace('\n', " "));
+                let _ = write!(o, " ({})", lk.md(d).replace('\n', " "));
             }
             o.push('\n');
         }
@@ -56,7 +59,7 @@ pub(crate) fn write_md(o: &mut String, m: &ModuleDoc) {
     }
 }
 
-pub(crate) fn write_html(b: &mut String, m: &ModuleDoc) {
+pub(crate) fn write_html(b: &mut String, m: &ModuleDoc, lk: &Linker<'_>) {
     if !m.const_fns.is_empty() {
         let _ = writeln!(b, "<h2>Const Functions</h2>");
         let ids = anchors("constfn", m.const_fns.iter().map(|f| f.name.as_str()));
@@ -69,7 +72,7 @@ pub(crate) fn write_html(b: &mut String, m: &ModuleDoc) {
             );
             let _ = writeln!(b, "<pre><code>{}</code></pre>", html_escape(&f.signature));
             if let Some(d) = &f.doc {
-                let _ = writeln!(b, "<div class=\"doc\">{}</div>", html_escape(d));
+                let _ = writeln!(b, "<div class=\"doc\">{}</div>", lk.html(d));
             }
             let _ = writeln!(b, "<p class=\"meta\">line {}</p></section>", f.line);
         }
@@ -89,7 +92,7 @@ pub(crate) fn write_html(b: &mut String, m: &ModuleDoc) {
                 let _ = write!(b, " &mdash; {}", html_escape(msg));
             }
             if let Some(d) = &a.doc {
-                let _ = write!(b, "<div class=\"doc\">{}</div>", html_escape(d));
+                let _ = write!(b, "<div class=\"doc\">{}</div>", lk.html(d));
             }
             let _ = writeln!(b, "</li>");
         }

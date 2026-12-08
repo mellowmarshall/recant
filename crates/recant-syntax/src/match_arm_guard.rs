@@ -51,7 +51,7 @@ impl Reader<'_> {
             let c = pattern.unwrap_or_else(|| lit(1, span));
             return Ok(vec![branch(c, body, rest, None, span)]);
         };
-        if guard.reads.is_empty() {
+        if guard.reads.is_empty() && !(pattern.is_some() && has_partial(&guard.expr)) {
             let c = match pattern {
                 Some(pattern) => bin(BinOp::And, pattern, guard.expr, span),
                 None => guard.expr,
@@ -97,6 +97,14 @@ impl Reader<'_> {
             },
             span,
         ))
+    }
+}
+
+fn has_partial(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Lit(_) | ExprKind::Var(_) => false,
+        ExprKind::Not(inner) | ExprKind::Shift(_, inner, _) => has_partial(inner),
+        ExprKind::Bin(op, a, b) => op.is_partial() || has_partial(a) || has_partial(b),
     }
 }
 

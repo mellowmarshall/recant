@@ -299,3 +299,93 @@ fn runtime_match_guards_report_coverage_reversibility_and_secrecy() {
         "{result:?}"
     );
 }
+
+#[test]
+fn runtime_match_guards_stage_partial_division_and_remainder_guards() {
+    let source = r#"edition "2027"
+enum Mode { Idle, Add(u32), Signed(i32) }
+mode: Mode
+x: u32
+k: u32
+out: u32
+
+#[budget(erased_bits <= 0)]
+fn main() {
+    match mode {
+        Mode::Add(v) if 100 / v > 5 => { out += 1 },
+        Mode::Add(v) if 21 % v == 1 => { out += 2 },
+        Mode::Add(v) => { out += 4 },
+        Mode::Signed(s) if (-100 as i32) /$ s <$ (-5 as i32) => { out += 8 },
+        Mode::Signed(s) => { out += 16 },
+        Mode::Idle => {},
+    }
+    match x {
+        0..=3 if 100 / k > 5 => { out += 32 },
+        _ => { out += 64 },
+    }
+}
+
+// run: { mode.tag = 0, mode.p0 = 0, x = 9, k = 0 } -> { mode.tag = 0, mode.p0 = 0, x = 9, k = 0, out = 64 }
+// run: { mode.tag = 1, mode.p0 = 4, x = 2, k = 5 } -> { mode.tag = 1, mode.p0 = 4, x = 2, k = 5, out = 33 }
+// run: { mode.tag = 1, mode.p0 = 20, x = 9, k = 0 } -> { mode.tag = 1, mode.p0 = 20, x = 9, k = 0, out = 66 }
+// run: { mode.tag = 1, mode.p0 = 25, x = 9, k = 0 } -> { mode.tag = 1, mode.p0 = 25, x = 9, k = 0, out = 68 }
+// run: { mode.tag = 2, mode.p0 = 4, x = 9, k = 0 } -> { mode.tag = 2, mode.p0 = 4, x = 9, k = 0, out = 72 }
+// run: { mode.tag = 2, mode.p0 = 25, x = 9, k = 0 } -> { mode.tag = 2, mode.p0 = 25, x = 9, k = 0, out = 80 }
+"#;
+    let file = Temp::with("runtime-match-guards-partial.rc", source);
+    let path = file.path().to_str().unwrap();
+    for args in [
+        vec!["test", path, "--engine", "both", "--opt"],
+        vec!["check", path],
+    ] {
+        let ran = recant(&args);
+        assert_eq!(ran.code, Exit::Ok, "{args:?}: {ran:?}");
+    }
+    for engine in ["mir", "emu"] {
+        for opt in [false, true] {
+            let mut forward = vec![
+                "run",
+                path,
+                "--engine",
+                engine,
+                "--named",
+                "--set",
+                "mode.tag=0",
+                "--set",
+                "mode.p0=0",
+                "--set",
+                "x=9",
+                "--set",
+                "k=0",
+            ];
+            let mut backward = vec![
+                "run",
+                path,
+                "--engine",
+                engine,
+                "--named",
+                "--backward",
+                "--set",
+                "mode.tag=0",
+                "--set",
+                "mode.p0=0",
+                "--set",
+                "x=9",
+                "--set",
+                "k=0",
+                "--set",
+                "out=64",
+            ];
+            if opt {
+                forward.push("--opt");
+                backward.push("--opt");
+            }
+            let fwd = recant(&forward);
+            assert_eq!(fwd.code, Exit::Ok, "{forward:?}: {fwd:?}");
+            assert!(fwd.out.contains("out = 64"), "{forward:?}: {fwd:?}");
+            let bwd = recant(&backward);
+            assert_eq!(bwd.code, Exit::Ok, "{backward:?}: {bwd:?}");
+            assert!(bwd.out.contains("out = 0"), "{backward:?}: {bwd:?}");
+        }
+    }
+}

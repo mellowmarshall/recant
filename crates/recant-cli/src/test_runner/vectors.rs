@@ -8,7 +8,20 @@ use recant_emu::step::DEFAULT_STEPS;
 use recant_mir::interp::{State, Stop, Streams, run_seen_io};
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
+use recant_syntax::host_layout::Layout;
 use std::collections::BTreeMap;
+
+type Show<'a> = Option<(&'a Layout, &'a [String])>;
+
+fn shown(show: Show<'_>, o: &Outcome) -> String {
+    match (show, o) {
+        (Some((layout, vars)), Outcome::Ok(ws)) => {
+            crate::named_store_render::decode(layout, vars, ws)
+                .map_or_else(|_| o.to_string(), |n| n.line())
+        }
+        _ => o.to_string(),
+    }
+}
 
 fn inverse(r: &Run) -> Outcome {
     if r.horizon {
@@ -18,12 +31,22 @@ fn inverse(r: &Run) -> Outcome {
     }
 }
 
-fn compare(engine: &str, direction: &str, want: &Outcome, got: String) -> Result<(), String> {
+fn compare(
+    show: Show<'_>,
+    engine: &str,
+    direction: &str,
+    want: &Outcome,
+    got: String,
+) -> Result<(), String> {
     if got == want.to_string() {
-        Ok(())
-    } else {
-        Err(format!("{engine} {direction}: want {want}, got {got}"))
+        return Ok(());
     }
+    let got = match recant_ast::runs::outcome(&got) {
+        Ok(o) if show.is_some() => shown(show, &o),
+        _ => got,
+    };
+    let want = shown(show, want);
+    Err(format!("{engine} {direction}: want {want}, got {got}"))
 }
 
 pub(super) struct Target<'a> {
@@ -49,10 +72,17 @@ impl<'a> Target<'a> {
     }
 }
 
-pub(super) fn vector(t: &mut Target<'_>, v: &IoRun, engines: Engines, failures: &mut Vec<String>) {
+pub(super) fn vector(
+    t: &mut Target<'_>,
+    v: &IoRun,
+    engines: Engines,
+    layout: Option<&Layout>,
+    failures: &mut Vec<String>,
+) {
     let (checked, mir_name, emu_name) = (t.checked, t.mir, t.emu);
     let r = &v.run;
     let m = checked.module();
+    let show = layout.map(|l| (l, m.vars.as_slice()));
     let Some(msize) = r
         .start
         .len()
@@ -75,12 +105,12 @@ pub(super) fn vector(t: &mut Target<'_>, v: &IoRun, engines: Engines, failures: 
             Ok(stages::result(got).0)
         };
         let forward = mir(Dir::Forward, &r.start, &v.input, &v.output)
-            .and_then(|got| compare(mir_name, "forward", &r.want, got));
+            .and_then(|got| compare(show, mir_name, "forward", &r.want, got));
         if let Err(e) = forward {
             failures.push(e);
         } else if let Outcome::Ok(end) = &r.want
             && let Err(e) = mir(Dir::Backward, end, &[], &[])
-                .and_then(|got| compare(mir_name, "backward", &inverse(r), got))
+                .and_then(|got| compare(show, mir_name, "backward", &inverse(r), got))
         {
             failures.push(e);
         }
@@ -99,7 +129,7 @@ pub(super) fn vector(t: &mut Target<'_>, v: &IoRun, engines: Engines, failures: 
             return;
         }
     };
-    if let Err(e) = emulator(checked, b, v, fuel_stop, emu_name) {
+    if let Err(e) = emulator(checked, b, v, (fuel_stop, show), emu_name) {
         failures.push(e);
     }
 }
@@ -132,7 +162,7 @@ fn emulator(
     c: &Checked,
     b: &Compiled,
     v: &IoRun,
-    fuel_stop: bool,
+    (fuel_stop, show): (bool, Show<'_>),
     emu: &str,
 ) -> Result<(), String> {
     let r = &v.run;
@@ -164,7 +194,7 @@ fn emulator(
             }
             Err(stop) => Outcome::Stop(stop.name().into()),
         };
-        return compare(emu, "forward", &want, got);
+        return compare(show, emu, "forward", &want, got);
     }
     let out = b.run_observed(
         start,
@@ -174,6 +204,7 @@ fn emulator(
     );
     compare_output(emu, &v.output, &output)?;
     compare(
+        show,
         emu,
         "forward",
         &r.want,
@@ -188,6 +219,7 @@ fn emulator(
         );
         compare_output(&format!("{emu} backward"), &[], &output)?;
         compare(
+            show,
             emu,
             "backward",
             &inverse(r),

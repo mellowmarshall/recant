@@ -179,6 +179,16 @@ impl Named {
             .collect()
     }
 
+    pub(crate) fn line(&self) -> String {
+        let fields: Vec<_> = (self.globals.iter())
+            .map(|(k, v)| format!("{k}: {}", human(v)))
+            .collect();
+        match fields.is_empty() {
+            true => "{}".into(),
+            false => format!("{{ {} }}", fields.join(", ")),
+        }
+    }
+
     pub(crate) fn json(&self) -> String {
         object(&self.globals)
     }

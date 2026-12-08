@@ -12,7 +12,7 @@ use crate::check_prove::{Proofs, prove_file};
 use crate::exit::Exit;
 use crate::stages::{self, fail};
 use input::Input;
-use recant_ast::runs::{Run, runs};
+use recant_ast::runs::Run;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[doc = "Arguments for recant diff."]
@@ -97,7 +97,8 @@ struct Report {
 }
 
 fn lines(i: &Input) -> Result<Vec<Run>, Exit> {
-    runs(&i.src).map_err(|e| fail(Exit::Diagnostics, format!("{}: {e}", i.file)))
+    crate::named_runs::runs(&i.file, &i.src)
+        .map_err(|e| fail(Exit::Diagnostics, format!("{}: {e}", i.file)))
 }
 
 fn vectors(a: &[Run], b: &[Run]) -> Vec<RunOpts> {

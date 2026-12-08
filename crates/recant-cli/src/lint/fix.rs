@@ -1,6 +1,6 @@
 use super::{Checked, Edit, Rule, idle, render::Report, rules};
 use crate::args_lint::LintCmd;
-use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, Outcome, Run, runs};
+use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, Outcome, Run};
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::{Dir, FlagOp, Instr, Module};
 use recant_mir::{lower, wf};
@@ -57,18 +57,18 @@ pub(super) fn lint(
                                 .and_then(|program| lower::lower(&program).ok())
                                 .is_some_and(|normalized| {
                                     normalized == next.mir
-                                        && verify_burn(&src, &checked.mir, &next.mir)
+                                        && verify_burn((&filename, &src), &checked.mir, &next.mir)
                                 })
                     }
                     Rule::UnusedLocal => {
                         (!checked.budgets_ok || next.budgets_ok)
                             && count_burns(&next.mir) <= count_burns(&checked.mir)
-                            && verify_projected(&src, &checked.mir, &next.mir)
+                            && verify_projected((&filename, &src), &checked.mir, &next.mir)
                     }
                     Rule::ZeroUpdate | Rule::InversePair | Rule::RedundantRotate => {
                         (!checked.budgets_ok || next.budgets_ok)
                             && count_burns(&next.mir) <= count_burns(&checked.mir)
-                            && verify_execution(&src, &checked.mir, &next.mir, false)
+                            && verify_execution((&filename, &src), &checked.mir, &next.mir, false)
                     }
                     _ => same_control_and_data(&checked, &next),
                 };
@@ -124,15 +124,16 @@ fn count_burns(m: &Module) -> usize {
         .count()
 }
 
-fn verify_burn(src: &str, original: &Module, fixed: &Module) -> bool {
+fn verify_burn(src: (&str, &str), original: &Module, fixed: &Module) -> bool {
     if count_burns(fixed) >= count_burns(original) {
         return false;
     }
     verify_execution(src, original, fixed, true)
 }
 
-fn verify_execution(src: &str, original: &Module, fixed: &Module, burn: bool) -> bool {
-    let (Ok(original), Ok(fixed), Ok(vectors)) = (wf::check(original), wf::check(fixed), runs(src))
+fn verify_execution(src: (&str, &str), original: &Module, fixed: &Module, burn: bool) -> bool {
+    let vectors = crate::named_runs::runs(src.0, src.1);
+    let (Ok(original), Ok(fixed), Ok(vectors)) = (wf::check(original), wf::check(fixed), vectors)
     else {
         return false;
     };
@@ -187,11 +188,11 @@ fn execution_matches(
         && (vector.is_none() || recovers)
 }
 
-fn verify_projected(src: &str, original: &Module, fixed: &Module) -> bool {
+fn verify_projected(src: (&str, &str), original: &Module, fixed: &Module) -> bool {
     if original.vars == fixed.vars {
         return verify_execution(src, original, fixed, false);
     }
-    if src.lines().any(|line| line.starts_with("// run:")) {
+    if src.1.lines().any(|line| line.starts_with("// run:")) {
         return false;
     }
     let Some(map) = fixed

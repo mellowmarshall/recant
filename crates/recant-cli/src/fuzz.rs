@@ -4,7 +4,7 @@ use crate::args_test::Engines;
 use crate::exit::Exit;
 use crate::stages;
 use recant_ast::contracts::{Side, Subject, Term, Words};
-use recant_ast::runs::{Outcome, runs};
+use recant_ast::runs::Outcome;
 use recant_syntax::contracts;
 use recant_syntax::render::string;
 use std::path::Path;
@@ -184,7 +184,7 @@ fn reads_memory(t: &Term) -> bool {
     }
 }
 
-fn memory(sub: &Subject, src: &str, used: bool) -> Result<u32, String> {
+fn memory(sub: &Subject, (file, src): (&str, &str), used: bool) -> Result<u32, String> {
     let declared = sub
         .arrays
         .iter()
@@ -197,7 +197,7 @@ fn memory(sub: &Subject, src: &str, used: bool) -> Result<u32, String> {
     if !used {
         return Ok(0);
     }
-    let lines = runs(src)?;
+    let lines = crate::named_runs::runs(file, src)?;
     lines
         .iter()
         .find_map(|r| {
@@ -282,7 +282,8 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let sub = contracted.main_subject();
     let module = stages::module(&a.file, &src, false)?;
     let uses_memory = stages::uses_memory(&module);
-    let msize = memory(&sub, &src, uses_memory).map_err(|e| stages::fail(Exit::Usage, e))?;
+    let msize =
+        memory(&sub, (&a.file, &src), uses_memory).map_err(|e| stages::fail(Exit::Usage, e))?;
     let width = module.vars.len() + msize as usize;
     if let Some(input) = &a.replay
         && input.len() != width

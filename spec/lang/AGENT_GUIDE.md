@@ -378,6 +378,8 @@ A run line is `// run: START -> RESULT [with fuel N] [with budget N] [with horiz
 
 Fuel defaults to 4 and bounds call depth. The loop budget defaults to 0 and bounds loop backedges in `main`; called loops use the callee's fuel. RESULT is a store or `stop REASON`. Input uses `in [words]`, output uses `out [words]`. Mark an expected irreversible boundary with `with horizon`.
 
+Either side can be a named store instead: `// run: { p.x = 3, p.y = -5, wide = 0x100000001, arr[1] = 7 } -> { p.x = 8, p.y = -5, wide = 0x100000002, arr[1] = 7 }`. Each `PATH = VALUE` names one declared scalar, as `--set` does (`x`, `p.x`, `t.1`, `arr[1]`, `grid[1][2]`, `pts[0].y`). Values are checked against the declared type. Every word you do not name, including scratch slots and array memory, is 0; `{}` is the all-zero store. Give each path once. Named and flat sides can mix, and `in`, `out`, `stop REASON`, `with fuel N`, `with budget N` and `with horizon` work as on flat lines. When a named vector fails, `recant test` prints both stores decoded, for example `{ x: 8, p: { x: 8, y: -5 } }`.
+
 ```recant
 edition "2027"
 word: u32

@@ -17,7 +17,6 @@
 
 use crate::exit::Exit;
 use crate::stages::{self, emulated, fail, result, uses_memory};
-use recant_ast::runs;
 use recant_ast::runs::{Outcome, Run};
 use recant_backend::compile_mem;
 use recant_emu::machine::Dir as EmuDir;
@@ -90,7 +89,8 @@ impl Vectors {
 /// golden vector.
 pub fn read(file: &str) -> Result<Vec<Run>, Exit> {
     let text = stages::read(file)?;
-    let lines = runs::runs(&text).map_err(|e| fail(Exit::Usage, format!("{file}: {e}")))?;
+    let lines = crate::named_runs::runs(file, &text)
+        .map_err(|e| fail(Exit::Usage, format!("{file}: {e}")))?;
     if lines.is_empty() {
         return Err(fail(
             Exit::Usage,

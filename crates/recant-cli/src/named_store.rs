@@ -59,14 +59,18 @@ pub(crate) fn resolve(file: &str, m: &Module, sets: &[Set], o: &RunOpts) -> Resu
     })
 }
 
-fn build(layout: &Layout, vars: &[String], sets: &[Set]) -> Result<Vec<u32>, String> {
+pub(crate) fn blank(layout: &Layout, vars: &[String]) -> Vec<u32> {
     let memory = layout
         .arrays
         .iter()
         .map(|(_, base, len)| (base + len) as usize)
         .max()
         .unwrap_or(0);
-    let mut store = vec![0; vars.len() + memory];
+    vec![0; vars.len() + memory]
+}
+
+fn build(layout: &Layout, vars: &[String], sets: &[Set]) -> Result<Vec<u32>, String> {
+    let mut store = blank(layout, vars);
     for (path, value) in sets {
         let (ty, slots) = slots(layout, vars, path).map_err(|e| format!("`{path}`: {e}"))?;
         let words = parse_value(ty, value).map_err(|e| format!("`{path}={value}`: {e}"))?;

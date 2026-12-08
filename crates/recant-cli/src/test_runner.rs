@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod doc;
+mod doc_report;
 mod junit;
 mod list;
 mod vectors;
@@ -160,6 +162,9 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
         c.paths.clone()
     };
     let paths = discover(&args, c.filter.as_deref(), &mut errors);
+    if c.doc {
+        return doc::command(c, &paths, errors);
+    }
     if c.list {
         return list::command(c, &paths, &errors);
     }

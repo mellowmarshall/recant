@@ -9,25 +9,78 @@ use crate::doc_render::{mod_file, rel_href};
 use crate::doc_search::anchors;
 use std::collections::HashMap;
 
+/// What one doc line is to Markdown: prose, or a part of a code block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Text,
+    Open,
+    Body,
+    Close,
+    Indented,
+}
+
 /// One line of a `//!` or `///` comment.
 pub(crate) struct DocLine<'a> {
     pub(crate) line: u32,
     pub(crate) inner: bool,
     pub(crate) block: u32,
     pub(crate) text: &'a str,
-    pub(crate) fence: bool,
+    pub(crate) kind: Kind,
 }
 
-fn is_fence(text: &str) -> bool {
-    text.trim_start().starts_with("```")
+/// A CommonMark fence opener of `text`: its character, run length and info
+/// string. At most 3 spaces may precede it; a backtick info string has no
+/// backtick.
+pub(crate) fn opener(text: &str) -> Option<(u8, usize, &str)> {
+    let lead = text.len() - text.trim_start_matches(' ').len();
+    let rest = &text[lead..];
+    let ch = *rest.as_bytes().first()?;
+    let len = rest.len() - rest.trim_start_matches(char::from(ch)).len();
+    let info = rest[len..].trim();
+    let ok = lead <= 3 && len >= 3 && (ch == b'~' || (ch == b'`' && !info.contains('`')));
+    ok.then_some((ch, len, info))
+}
+
+fn closes(open: (u8, usize), text: &str) -> bool {
+    let lead = text.len() - text.trim_start_matches(' ').len();
+    let rest = &text[lead..];
+    let len = rest.len() - rest.trim_start_matches(char::from(open.0)).len();
+    lead <= 3 && len >= open.1 && rest[len..].trim_matches([' ', '\t']).is_empty()
+}
+
+/// The fence state of one doc-comment block, fed one line at a time.
+#[derive(Default)]
+pub(crate) struct Fences {
+    open: Option<(u8, usize)>,
+}
+
+impl Fences {
+    /// The kind of `text`, the next line of the block.
+    pub(crate) fn kind(&mut self, text: &str) -> Kind {
+        if let Some(open) = self.open {
+            if closes(open, text) {
+                self.open = None;
+                return Kind::Close;
+            }
+            return Kind::Body;
+        }
+        if let Some((ch, len, _)) = opener(text) {
+            self.open = Some((ch, len));
+            Kind::Open
+        } else if text.starts_with("    ") || text.starts_with('\t') {
+            Kind::Indented
+        } else {
+            Kind::Text
+        }
+    }
 }
 
 /// The doc-comment lines of `src`, numbered from 1, grouped in blocks of
-/// adjacent lines of one kind; `fence` marks fence lines and fenced text.
+/// adjacent lines of one kind, each with its Markdown [`Kind`].
 pub(crate) fn comment_lines(src: &str) -> Vec<DocLine<'_>> {
     let mut out: Vec<DocLine<'_>> = Vec::new();
     let mut block = 0;
-    let mut open = false;
+    let mut fences = Fences::default();
     for (i, raw) in src.lines().enumerate() {
         let line = u32::try_from(i + 1).unwrap_or(u32::MAX);
         let t = raw.trim_start();
@@ -42,19 +95,14 @@ pub(crate) fn comment_lines(src: &str) -> Vec<DocLine<'_>> {
             .is_some_and(|p| p.line + 1 == line && p.inner == inner);
         if !joined {
             block += 1;
-            open = false;
-        }
-        let marker = is_fence(text);
-        let fence = open || marker;
-        if marker {
-            open = !open;
+            fences = Fences::default();
         }
         out.push(DocLine {
             line,
             inner,
             block,
             text,
-            fence,
+            kind: fences.kind(text),
         });
     }
     out
@@ -70,7 +118,30 @@ fn valid(target: &str) -> bool {
     })
 }
 
-/// The intra-doc links of one line outside a fence, as `(start, end, target)`
+fn run_len(b: &[u8], at: usize) -> usize {
+    b[at..].iter().take_while(|&&c| c == b'`').count()
+}
+
+/// The end of the code span opened by the backtick run at `at`: past the
+/// next run of the same length, or past the opening run when none closes it.
+fn span_end(b: &[u8], at: usize) -> usize {
+    let n = run_len(b, at);
+    let mut j = at + n;
+    while j < b.len() {
+        if b[j] == b'`' {
+            let m = run_len(b, j);
+            if m == n {
+                return j + m;
+            }
+            j += m;
+        } else {
+            j += 1;
+        }
+    }
+    at + n
+}
+
+/// The intra-doc links of one prose line, as `(start, end, target)`
 /// byte ranges; inline code spans and `` [`x`](url) `` links are skipped.
 pub(crate) fn links(line: &str) -> Vec<(usize, usize, &str)> {
     let b = line.as_bytes();
@@ -89,7 +160,7 @@ pub(crate) fn links(line: &str) -> Vec<(usize, usize, &str)> {
             }
             i += 1;
         } else if b[i] == b'`' {
-            i = line[i + 1..].find('`').map_or(b.len(), |c| i + c + 2);
+            i = span_end(b, i);
         } else {
             i += 1;
         }
@@ -186,12 +257,10 @@ impl<'a> Linker<'a> {
         text: impl Fn(&str) -> String,
         link: impl Fn(&str) -> Option<String>,
     ) -> String {
-        let mut open = false;
+        let mut fences = Fences::default();
         let mut out = Vec::new();
         for line in doc.split('\n') {
-            let marker = is_fence(line);
-            if open || marker {
-                open ^= marker;
+            if fences.kind(line) != Kind::Text {
                 out.push(text(line));
                 continue;
             }

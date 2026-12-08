@@ -6,15 +6,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const RECANT: &str = env!("CARGO_BIN_EXE_recant");
+pub(crate) const RECANT: &str = env!("CARGO_BIN_EXE_recant");
 const COMPANIONS: [&str; 3] = ["recant-fmt", "recant-lsp", "recant-emu"];
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-struct Dir(PathBuf);
+pub(crate) struct Dir(PathBuf);
 
 impl Dir {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let base = std::env::temp_dir();
         loop {
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -27,7 +27,7 @@ impl Dir {
         }
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -38,7 +38,13 @@ impl Drop for Dir {
     }
 }
 
-fn doctor(recant: &Path, cwd: &Path, path: &Path, tools: &Path, flags: &[&str]) -> Output {
+pub(crate) fn doctor(
+    recant: &Path,
+    cwd: &Path,
+    path: &Path,
+    tools: &Path,
+    flags: &[&str],
+) -> Output {
     Command::new(recant)
         .arg("doctor")
         .args(flags)
@@ -64,7 +70,8 @@ fn report(output: Output, status: &str, script: &str, args: &[&Path]) {
         r##"
 import json, pathlib, sys
 doc = json.load(sys.stdin)
-assert set(doc) == {{"status", "required", "optional", "checks"}}, doc
+assert set(doc) == {{"status", "required", "optional", "strict", "checks"}}, doc
+assert doc["strict"] is False, doc
 assert doc["status"] == sys.argv[1], doc
 assert (doc["required"], doc["optional"]) == (6, 5), doc
 assert [c["name"] for c in doc["checks"]] == [

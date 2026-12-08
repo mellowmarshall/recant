@@ -119,7 +119,7 @@ fn bash_command(out: &mut String, spec: &CommandSpec) {
                     "          COMPREPLY=($(compgen -W \"{}\" -- \"$cur\"))\n",
                     vals.join(" ")
                 );
-            } else if flag == "--out" && matches!(spec.name, "doc" | "man") {
+            } else if flag == "--out" && matches!(spec.name, "doc" | "man") || flag == "--project" {
                 *out += "          COMPREPLY=($(compgen -d -- \"$cur\"))\n";
             } else {
                 *out += "          COMPREPLY=($(compgen -f -- \"$cur\"))\n";
@@ -205,7 +205,7 @@ fn zsh_command(out: &mut String, spec: &CommandSpec) {
                 ":commands:".into()
             } else if !vals.is_empty() {
                 format!(":value:({})", vals.join(" "))
-            } else if flag == "--out" && matches!(spec.name, "doc" | "man") {
+            } else if flag == "--out" && matches!(spec.name, "doc" | "man") || flag == "--project" {
                 ":dir:_directories".into()
             } else {
                 ":value:_files".into()
@@ -260,7 +260,9 @@ fn fish() -> String {
                         "complete -c recant -n '{cond}' {opt} -x -a '{}' -d '{desc}'\n",
                         vals.join(" ")
                     );
-                } else if flag == "--out" && matches!(spec.name, "doc" | "man") {
+                } else if flag == "--out" && matches!(spec.name, "doc" | "man")
+                    || flag == "--project"
+                {
                     out += &format!(
                         "complete -c recant -n '{cond}' {opt} -x -a '(__fish_complete_directories)' -d '{desc}'\n"
                     );

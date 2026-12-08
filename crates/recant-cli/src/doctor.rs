@@ -11,20 +11,46 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const INSTALL: &str =
     "Extract the Recant release bundle and keep its bin and share directories together.";
 const STDLIB: &str = "spec/lang/examples/scoped";
+const USAGE: &str = "expected recant doctor [--json] [--project DIR] [--strict]";
+
+#[path = "doctor_project.rs"]
+mod project;
 
 #[doc = "Options for the toolchain health check."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
     json: bool,
+    strict: bool,
+    project: Option<PathBuf>,
 }
 
 pub(crate) fn parse(args: &[String]) -> Result<Option<Args>, String> {
-    match args {
-        [] => Ok(Some(Args { json: false })),
-        [flag] if flag == "--json" => Ok(Some(Args { json: true })),
-        [flag] if flag == "--help" || flag == "-h" => Ok(None),
-        _ => Err("expected recant doctor [--json]".into()),
+    let mut out = Args {
+        json: false,
+        strict: false,
+        project: None,
+    };
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--help" | "-h" => return Ok(None),
+            "--json" if !out.json => out.json = true,
+            "--strict" if !out.strict => out.strict = true,
+            "--project" if out.project.is_none() => {
+                let dir = rest
+                    .next()
+                    .filter(|dir| !dir.is_empty() && !dir.starts_with('-'))
+                    .ok_or_else(|| format!("--project needs a directory; {USAGE}"))?;
+                if !fs::metadata(dir).is_ok_and(|meta| meta.is_dir()) {
+                    return Err(format!("--project {dir} is not a directory"));
+                }
+                out.project = Some(PathBuf::from(dir));
+            }
+            "--json" | "--strict" | "--project" => return Err(format!("duplicate {arg}; {USAGE}")),
+            _ => return Err(USAGE.into()),
+        }
     }
+    Ok(Some(out))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -286,7 +312,7 @@ fn optional(dirs: &[PathBuf]) -> impl Iterator<Item = Check> + '_ {
     })
 }
 
-fn human(checks: &[Check], status: Status, required: usize) -> String {
+fn human(checks: &[Check], status: Status, required: usize, strict: bool) -> String {
     let version_width = checks
         .iter()
         .filter_map(|check| check.version.as_deref())
@@ -318,9 +344,10 @@ fn human(checks: &[Check], status: Status, required: usize) -> String {
     }
     let _ = writeln!(
         out,
-        "Toolchain: {} ({required} required, {} optional)",
+        "Toolchain: {} ({required} required, {} optional{})",
         status.name(),
-        checks.len() - required
+        checks.len() - required,
+        if strict { ", strict" } else { "" },
     );
     out
 }
@@ -341,24 +368,33 @@ pub(crate) fn command(args: Args) -> Result<Exit, Exit> {
     checks
         .extend(["recant-fmt", "recant-lsp", "recant-emu"].map(|name| companion(name, bin, &dirs)));
     checks.extend([stdlib(bin), z3()]);
+    if let Some(dir) = &args.project {
+        checks.extend(project::checks(dir));
+    }
     let required = checks.len();
-    let status = checks
+    checks.extend(optional(&dirs));
+    let gated = if args.strict {
+        &checks[..]
+    } else {
+        &checks[..required]
+    };
+    let status = gated
         .iter()
         .map(|check| check.status)
         .max()
         .unwrap_or(Status::Ok);
-    checks.extend(optional(&dirs));
 
     let out = if args.json {
         let items: Vec<_> = checks.iter().map(Check::json).collect();
         format!(
-            "{{\"status\":{},\"required\":{required},\"optional\":{},\"checks\":[{}]}}\n",
+            "{{\"status\":{},\"required\":{required},\"optional\":{},\"strict\":{},\"checks\":[{}]}}\n",
             string(status.name()),
             checks.len() - required,
+            args.strict,
             items.join(","),
         )
     } else {
-        human(&checks, status, required)
+        human(&checks, status, required, args.strict)
     };
     stages::say(&out)?;
     Ok(if status == Status::Ok {

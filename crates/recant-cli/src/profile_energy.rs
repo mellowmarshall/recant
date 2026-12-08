@@ -92,11 +92,17 @@ pub fn params(e: &EnergyOpts) -> Result<(Params, String), Exit> {
         Some(f) => (stages::read(f)?, f.clone()),
         None => (DEFAULT.to_string(), DEFAULT_PATH.to_string()),
     };
-    let bad = |m: String| fail(Exit::Usage, format!("{name}: {m}"));
-    let p = recant_energy::parse(&text).map_err(bad)?;
-    let names: Vec<&str> = CLASSES.iter().map(|(_, n)| *n).collect();
-    recant_energy::priced(&p, &names).map_err(bad)?;
+    let p = checked(&text).map_err(|m| fail(Exit::Usage, format!("{name}: {m}")))?;
     Ok((p, name))
+}
+
+/// The parameter set `text`, parsed and checked against the classes the
+/// profile counts.
+pub fn checked(text: &str) -> Result<Params, String> {
+    let p = recant_energy::parse(text)?;
+    let names: Vec<&str> = CLASSES.iter().map(|(_, n)| *n).collect();
+    recant_energy::priced(&p, &names)?;
+    Ok(p)
 }
 
 /// The name of a class.

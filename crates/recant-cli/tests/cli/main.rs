@@ -58,6 +58,8 @@ mod doc_test_v2;
 mod doc_v2;
 #[cfg(unix)]
 mod doctor;
+#[cfg(unix)]
+mod doctor_v2;
 mod ed2027;
 mod editions;
 mod energy;

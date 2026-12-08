@@ -653,6 +653,17 @@ line of its receiver. The receiver must be a constant: a receiver that reads a
 run-time variable is an R-WF-017 error. An array length or a const argument
 accepts the number and parenthesized forms, for example `[u32; 2.pow(3)]`.
 
+An array, tuple or record literal can be the left operand of a binary operator
+in a `const` value without parentheses: `const EQ: bool = [1, 2] == [1, 2]`,
+`(1, 2) != (1, 3)` and `Point { x: 1, y: 2 } == Point { x: 1, y: 2 }`. This
+also applies to array elements, tuple members, record fields, `const assert`
+and `const fn` bodies, and the comparisons chain with `&&` and `||`. A record
+operand that starts with a shorthand field needs a comma after that field:
+`One { x, } == One { x: 4 }`. A record literal that stands alone keeps
+`One { x }`. The index of a byte string, `b"hi"[0]`, must also start on the
+line of the literal in edition 2027: a `[` on the next line starts a new
+value. Edition 2026 is not changed.
+
 
 Const functions can declare `u32` const parameters:
 `const fn sum<const N: u32>(a: [u32; N]) -> u32 { ... }`.

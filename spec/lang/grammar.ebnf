@@ -527,7 +527,11 @@ memory read = memory word ;
    place, which shares its leading identifier. *)
 array read = array element ;
 
-byte literal read = byte string literal, left bracket, expression, right bracket ;
+(* b"hi"[e]: byte e of the literal. In edition 2027 the bracket stands on
+   the line of the literal, as an index suffix does; a bracket on a later
+   line starts a new construct. *)
+byte literal read = byte string literal, ( [ ? modern edition ?, ? line boundary ? ] - ( ? modern edition ?, ? line boundary ? ) ),
+                    left bracket, expression, right bracket ;
 
 byte length = "len", left parenthesis, ( byte string literal | const call | array element | associated target | place ), right parenthesis ;
 
@@ -555,7 +559,13 @@ modern boundary = semicolon, { semicolon } | ? line boundary ? ;
 
 modern const declaration = "const", identifier, [ colon, modern type ], assign, const array value ;
 const array literal = left bracket, ( const comprehension | const array value, semicolon, expression | [ const array value, { comma, const array value }, [ comma ] ] ), right bracket ;
-const array value = ( const array literal | const record literal | const tuple literal ), ( [ dot | left bracket ] - ( dot | left bracket ) ) | expression ;
+(* A composite literal stands alone only when no postfix or binary
+   continuation follows it; otherwise the value is an expression, whose
+   primary reads the same literal as its first operand
+   ([1, 2] == [1, 2], P { x: 1 }.x). *)
+const array value = ( const array literal | const record literal | const tuple literal ), ( [ const value continuation ] - const value continuation ) | expression ;
+const value continuation = dot | left bracket | comparison operator | logical or | logical and | or | xor | and
+                         | shift operator | sum operator | product operator | "as" ;
 const record literal = ? modern edition ?, qualified name, left brace, [ const record entries ], right brace ;
 const expression record = ? modern edition ?, qualified name, left brace,
     ( const record update | const explicit field, const record tail | const shorthand field, comma, [ const record entries ] ), right brace ;

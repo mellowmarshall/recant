@@ -290,7 +290,7 @@ pub(crate) fn arm_locals(
                 .first()
                 .and_then(|tag| variants?.get(*tag as usize));
             for (name, index) in &entry.bindings {
-                if name.text == "m" || locals.contains_key(&name.text) {
+                if matches!(name.text.as_str(), "m" | "self") || locals.contains_key(&name.text) {
                     return Err(invalid(
                         name.span,
                         format!("payload binding `{}` shadows a constant binding", name.text),

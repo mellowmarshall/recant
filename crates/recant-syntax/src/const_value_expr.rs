@@ -42,7 +42,11 @@ impl Reader<'_> {
             } else {
                 return Err(invalid(span, "if value expression requires else"));
             };
-            Branch::If(value, yes, no, span)
+            if crate::const_if_let::is_let(node) {
+                Branch::Match(value, self.const_let_arms(node, yes, no)?, span)
+            } else {
+                Branch::If(value, yes, no, span)
+            }
         } else {
             let arms = node
                 .kids

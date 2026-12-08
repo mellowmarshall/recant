@@ -174,6 +174,14 @@ fn visit(
             }
         }
     }
+    if matches!(node.rule, ConstMatchArm | ConstMatchExprArm) {
+        scope.extend(crate::const_if_let::bindings(node, tokens));
+    }
+    let mut matched = if crate::const_if_let::is_let(node) {
+        crate::const_if_let::bindings(node, tokens)
+    } else {
+        HashSet::new()
+    };
     let mut local = HashSet::new();
     if matches!(node.rule, LocalStatement | ForStatement) {
         local.extend(
@@ -274,6 +282,9 @@ fn visit(
                 || (parent == ConstComprehension && child.rule == ConstArrayValue)
             {
                 child_scope.extend(local.iter().cloned());
+            }
+            if child.rule == ConstBlock {
+                child_scope.extend(std::mem::take(&mut matched));
             }
             visit(
                 child,

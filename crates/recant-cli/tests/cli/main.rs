@@ -147,6 +147,7 @@ mod const_fn_enums;
 mod const_fn_generics;
 mod const_fn_records;
 mod const_fn_while_control;
+mod const_if_while_let;
 mod const_impl_fn;
 mod const_iter;
 mod const_records;

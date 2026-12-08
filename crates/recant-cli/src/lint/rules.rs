@@ -1,4 +1,4 @@
-use super::{Checked, Edit, Finding, Rule, algebraic, burn, fix, modern, statement_edit};
+use super::{Checked, Edit, Finding, Rule, algebraic, burn, cleanup, fix, modern, statement_edit};
 use recant_ast::span::Span;
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule as Syntax;
@@ -55,6 +55,7 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
     if source.modern {
         modern::scan(path, &source, &tree, checked, &mut candidates.findings);
     }
+    cleanup::scan(path, src, &tokens, &tree, checked, &mut candidates.findings);
     let effects = algebraic::effects(&checked.ast);
     candidates.findings.retain(|finding| {
         !matches!(finding.rule, Rule::ZeroUpdate | Rule::InversePair)

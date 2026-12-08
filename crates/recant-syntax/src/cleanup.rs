@@ -1,0 +1,213 @@
+//! Source rewrites that remove redundant code: an unused `mut` in an edition
+//! 2027 `const fn`, a rotation by a whole multiple of the word width, and a
+//! `local` block whose variable the body never names. The detection is
+//! syntactic and conservative; `recant lint` and the language server check
+//! every rewrite again before they offer or apply it.
+
+use crate::engine::Cst;
+use crate::grammar::Rule;
+use crate::lexer::Token;
+use recant_ast::span::Span;
+
+#[doc = "The kind of redundant code that a rewrite removes."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Cleanup {
+    #[doc = "A `mut` binding or receiver in a `const fn` that no assignment targets."]
+    UnusedConstMut,
+    #[doc = "`x rotl= k` or `x rotr= k` where `k` is a non-zero multiple of the width of `x`."]
+    RedundantRotate,
+    #[doc = "A `local` block whose body never names its variable."]
+    UnusedLocal,
+}
+
+#[doc = "One redundant construct and the source edit that removes it."]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rewrite {
+    #[doc = "The kind of redundant code."]
+    pub cleanup: Cleanup,
+    #[doc = "The source of the redundant code."]
+    pub span: Span,
+    #[doc = "The bytes to replace."]
+    pub edit: Span,
+    #[doc = "The new text for `edit`."]
+    pub replacement: String,
+}
+
+#[doc = "Find every cleanup rewrite in one parsed source file."]
+pub fn scan(src: &str, tokens: &[Token], tree: &Cst) -> Vec<Rewrite> {
+    let source = Source {
+        src,
+        tokens,
+        modern: crate::edition::is_modern(tokens),
+    };
+    let mut out = Vec::new();
+    if source.modern {
+        crate::cleanup_mut::scan(&source, tree, &mut out);
+    }
+    let mut widths = crate::cleanup_widths::Widths::new(&source, tree);
+    scan_node(&source, &mut widths, tree, &mut out);
+    out.sort_by_key(|r| (r.span, r.cleanup));
+    out
+}
+
+fn scan_node(
+    source: &Source<'_>,
+    widths: &mut crate::cleanup_widths::Widths,
+    node: &Cst,
+    out: &mut Vec<Rewrite>,
+) {
+    match node.rule {
+        Rule::ConstFunction => return,
+        Rule::Procedure => {
+            widths.enter();
+            for params in children(node, Rule::ParameterList) {
+                widths.bind_tree(source, params);
+            }
+            for child in &node.kids {
+                if child.rule != Rule::ParameterList {
+                    scan_node(source, widths, child, out);
+                }
+            }
+            widths.leave();
+            return;
+        }
+        Rule::LocalStatement | Rule::ForStatement => {
+            widths.enter();
+            widths.bind_node(source, node);
+            for child in &node.kids {
+                scan_node(source, widths, child, out);
+            }
+            widths.leave();
+            return;
+        }
+        Rule::WithStatement => {
+            widths.enter();
+            for child in &node.kids {
+                scan_node(source, widths, child, out);
+            }
+            widths.leave();
+            return;
+        }
+        Rule::MatchArm => {
+            widths.enter();
+            for pattern in children(node, Rule::MatchPattern) {
+                widths.bind_pattern(source, pattern);
+            }
+            for child in &node.kids {
+                if child.rule != Rule::MatchPattern {
+                    scan_node(source, widths, child, out);
+                }
+            }
+            widths.leave();
+            return;
+        }
+        Rule::ModernIfLet => {
+            let mut bodies = children(node, Rule::Statements);
+            if let Some(then_body) = bodies.next() {
+                widths.enter();
+                for pattern in children(node, Rule::MatchPattern) {
+                    widths.bind_pattern(source, pattern);
+                }
+                scan_node(source, widths, then_body, out);
+                widths.leave();
+            }
+            for else_body in bodies {
+                scan_node(source, widths, else_body, out);
+            }
+            return;
+        }
+        Rule::Statements => {
+            let statements: Vec<_> = children(node, Rule::Statement).collect();
+            for index in 0..statements.len() {
+                crate::cleanup_rotate::check(source, widths, &statements, index, out);
+                crate::cleanup_local::check(source, &statements, index, out);
+                if let Some(first) = statements[index].kids.first()
+                    && first.rule == Rule::LetStatement
+                {
+                    widths.bind_node(source, first);
+                }
+                scan_node(source, widths, statements[index], out);
+            }
+            return;
+        }
+        _ => {}
+    }
+    for child in &node.kids {
+        scan_node(source, widths, child, out);
+    }
+}
+
+pub(crate) struct Source<'a> {
+    pub(crate) src: &'a str,
+    pub(crate) tokens: &'a [Token],
+    pub(crate) modern: bool,
+}
+
+pub(crate) fn children(node: &Cst, rule: Rule) -> impl Iterator<Item = &Cst> {
+    node.kids.iter().filter(move |child| child.rule == rule)
+}
+
+impl Source<'_> {
+    pub(crate) fn span(&self, node: &Cst) -> Span {
+        Span::new(
+            self.tokens[node.start].span.start,
+            self.tokens[node.end - 1].span.end,
+        )
+    }
+
+    pub(crate) fn words<'b>(&'b self, node: &Cst) -> impl Iterator<Item = &'b str> {
+        self.tokens[node.start..node.end]
+            .iter()
+            .map(|t| t.text.as_str())
+    }
+
+    pub(crate) fn comments(&self, span: Span) -> String {
+        let mut start = span.start;
+        let mut out = String::new();
+        let from = self.tokens.partition_point(|t| t.span.start < span.start);
+        for token in self.tokens[from..]
+            .iter()
+            .take_while(|t| t.span.end <= span.end)
+        {
+            push_comment(&self.src[start..token.span.start], &mut out);
+            start = token.span.end;
+        }
+        push_comment(&self.src[start..span.end], &mut out);
+        out
+    }
+
+    pub(crate) fn remove(&self, statements: &[&Cst], index: usize) -> (Span, String) {
+        let mut span = self.span(statements[index]);
+        if let Some(next) = self.tokens.get(statements[index].end)
+            && next.text == ";"
+        {
+            span.end = next.span.end;
+        } else if index > 0
+            && let Some(previous) = self.tokens.get(statements[index].start - 1)
+            && previous.text == ";"
+        {
+            span.start = previous.span.start;
+        }
+        if self.modern {
+            let before = self.src[..span.start].trim_end_matches([' ', '\t']);
+            let after = self.src[span.end..].trim_start_matches([' ', '\t']);
+            if before.ends_with('\n') && after.starts_with('\n') {
+                span = Span::new(before.len(), self.src.len() - after.len() + 1);
+            }
+        }
+        let mut replacement = if statements.len() == 1 && !self.modern {
+            "skip".to_owned()
+        } else {
+            String::new()
+        };
+        replacement.push_str(&self.comments(span));
+        (span, replacement)
+    }
+}
+
+fn push_comment(layout: &str, out: &mut String) {
+    if let Some(i) = layout.find("//") {
+        out.push(' ');
+        out.push_str(&layout[i..]);
+    }
+}

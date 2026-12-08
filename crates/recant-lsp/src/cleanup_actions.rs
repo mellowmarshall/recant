@@ -67,6 +67,7 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
             casts(doc, &surface, node, &mut edits);
         }
     });
+    crate::cleanup_v2::edits(&source.text, &source.tokens, &tree, &mut edits);
     edits.sort_by_key(|e| (e.span, e.title));
     edits.dedup_by(|a, b| a.span == b.span && a.title == b.title);
     for edit in edits {

@@ -31,6 +31,15 @@ pub(super) fn lint(
         candidates
             .findings
             .retain(|finding| options.rules.contains(&finding.rule));
+        let unused: Vec<_> = candidates
+            .findings
+            .iter()
+            .filter(|f| f.rule == Rule::UnusedLocal)
+            .map(|f| f.span)
+            .collect();
+        candidates
+            .findings
+            .retain(|f| f.rule != Rule::ManualUncompute || !unused.contains(&f.span));
         if options.fix {
             for (i, finding) in candidates.findings.iter().enumerate() {
                 let Some(edit) = &finding.edit else { continue };
@@ -51,7 +60,12 @@ pub(super) fn lint(
                                         && verify_burn(&src, &checked.mir, &next.mir)
                                 })
                     }
-                    Rule::ZeroUpdate | Rule::InversePair => {
+                    Rule::UnusedLocal => {
+                        (!checked.budgets_ok || next.budgets_ok)
+                            && count_burns(&next.mir) <= count_burns(&checked.mir)
+                            && verify_projected(&src, &checked.mir, &next.mir)
+                    }
+                    Rule::ZeroUpdate | Rule::InversePair | Rule::RedundantRotate => {
                         (!checked.budgets_ok || next.budgets_ok)
                             && count_burns(&next.mir) <= count_burns(&checked.mir)
                             && verify_execution(&src, &checked.mir, &next.mir, false)
@@ -171,4 +185,56 @@ fn execution_matches(
     let recovers = after.as_deref() == Ok(start);
     (before == after || (burn && before == Err(Stop::Horizon) && recovers))
         && (vector.is_none() || recovers)
+}
+
+fn verify_projected(src: &str, original: &Module, fixed: &Module) -> bool {
+    if original.vars == fixed.vars {
+        return verify_execution(src, original, fixed, false);
+    }
+    if src.lines().any(|line| line.starts_with("// run:")) {
+        return false;
+    }
+    let Some(map) = fixed
+        .vars
+        .iter()
+        .map(|name| original.vars.iter().position(|v| v == name))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let (Ok(original), Ok(fixed)) = (wf::check(original), wf::check(fixed)) else {
+        return false;
+    };
+    let n = original.module().vars.len();
+    let start = vec![0; n];
+    let projected = vec![0; map.len()];
+    let before = run(
+        &original,
+        Dir::Forward,
+        DEFAULT_FUEL,
+        DEFAULT_BUDGET,
+        &start,
+    );
+    let after = run(
+        &fixed,
+        Dir::Forward,
+        DEFAULT_FUEL,
+        DEFAULT_BUDGET,
+        &projected,
+    );
+    match (before, after) {
+        (Ok(before), Ok(after)) => {
+            let kept = (0..n).all(|i| map.contains(&i) || before[i] == start[i]);
+            let projected_before: Vec<u32> = map
+                .iter()
+                .map(|&i| before[i])
+                .chain(before[n..].iter().copied())
+                .collect();
+            kept && after == projected_before
+                && run(&fixed, Dir::Backward, DEFAULT_FUEL, DEFAULT_BUDGET, &after)
+                    .is_ok_and(|back| back == projected)
+        }
+        (Err(before), Err(after)) => before == after,
+        _ => false,
+    }
 }

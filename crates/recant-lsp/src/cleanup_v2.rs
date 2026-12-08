@@ -1,0 +1,22 @@
+use crate::cleanup_actions::Edit;
+use recant_syntax::cleanup::{Cleanup, scan};
+use recant_syntax::engine::Cst;
+use recant_syntax::lexer::Token;
+
+pub(crate) fn edits(text: &str, tokens: &[Token], tree: &Cst, edits: &mut Vec<Edit>) {
+    let has_runs = text.lines().any(|line| line.starts_with("// run:"));
+    for rewrite in scan(text, tokens, tree) {
+        if rewrite.cleanup == Cleanup::UnusedLocal && has_runs {
+            continue;
+        }
+        edits.push(Edit {
+            span: rewrite.edit,
+            replacement: rewrite.replacement,
+            title: match rewrite.cleanup {
+                Cleanup::UnusedConstMut => "Remove unused mut (unused-const-mut)",
+                Cleanup::RedundantRotate => "Remove redundant rotate (redundant-rotate)",
+                Cleanup::UnusedLocal => "Remove unused local (unused-local)",
+            },
+        });
+    }
+}

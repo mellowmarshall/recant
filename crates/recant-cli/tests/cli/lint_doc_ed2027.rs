@@ -198,7 +198,11 @@ fn lint_keeps_legacy_skip_and_zero_initialized_composite_locals() {
         "edition \"2027\"\nstruct Point { x: u32 }\nfn main() {\n local buf: [u32; 4] {} delocal buf\n local p: Point {} delocal p\n}\n",
     ] {
         let file = Temp::with("kept-locals.rc", source);
-        let result = command("lint", file.path(), &["--fix", "--json"]);
+        let result = command(
+            "lint",
+            file.path(),
+            &["--fix", "--json", "--exclude", "unused-local"],
+        );
         assert_eq!(result.code, Exit::Ok, "{result:?}");
         json(&result, "assert s['lints'] == [] and s['fixed_count'] == 0");
         assert_eq!(fs::read_to_string(file.path()).unwrap(), source);

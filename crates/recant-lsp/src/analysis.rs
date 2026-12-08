@@ -17,6 +17,7 @@ pub(crate) struct Analysis {
     pub(crate) energy: Option<Energy>,
     pub(crate) call_values: std::collections::BTreeMap<Span, String>,
     pub(crate) const_values: Vec<std::collections::BTreeMap<String, String>>,
+    pub(crate) const_types: crate::const_values::Typed,
 }
 
 pub(crate) struct Report {
@@ -94,10 +95,10 @@ impl Analysis {
                 }
             },
         };
-        let const_values = if diagnostics.is_empty() {
+        let (const_values, const_types) = if diagnostics.is_empty() {
             crate::const_values::collect(&graph)
         } else {
-            Vec::new()
+            Default::default()
         };
         let root = &graph.files[0];
         let call_values = recant_syntax::const_values::call_sites(
@@ -109,6 +110,7 @@ impl Analysis {
         Self {
             call_values,
             const_values,
+            const_types,
             graph,
             indexes,
             lines,

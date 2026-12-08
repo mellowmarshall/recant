@@ -157,7 +157,12 @@ fn array_and_byte_string_receivers_complete_the_combinators() {
     for marker in ["[1, 2, 3].", "b\"abc\".", "= XS."] {
         let items = labels(&mut client, uri, source, marker);
         for method in COMBINATORS {
-            assert!(items.contains(&method.to_owned()), "{marker}: {items:?}");
+            let bytes = marker.starts_with('b') && method == "flatten";
+            assert_eq!(
+                items.contains(&method.to_owned()),
+                !bytes,
+                "{marker}: {items:?}"
+            );
         }
     }
     let scalar = labels(&mut client, uri, source, "= N.");

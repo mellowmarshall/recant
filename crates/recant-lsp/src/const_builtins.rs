@@ -1,114 +1,16 @@
 use crate::analysis::Analysis;
 use crate::const_builtins_catalog::{Kind, METHODS, Method};
+use crate::const_receiver::{Receiver, receiver, sequence};
 use crate::json::{Json, number, object, string};
-use crate::symbols::{self, Class, Symbol};
-use recant_syntax::lexer::Kind as TokenKind;
-
-#[derive(Clone, Copy, PartialEq)]
-enum Receiver {
-    Signed,
-    Unsigned,
-    Word,
-    Array,
-    Bytes,
-}
 
 fn applies(kind: Kind, receiver: Receiver) -> bool {
     match (kind, receiver) {
         (Kind::Array, r) => matches!(r, Receiver::Array | Receiver::Bytes),
-        (Kind::IntArray, r) => r == Receiver::Array,
+        (Kind::ArrayOnly, r) => r == Receiver::Array,
         (_, Receiver::Array | Receiver::Bytes) => false,
         (Kind::Int, _) => true,
         (Kind::Signed, r) => r == Receiver::Signed,
         (Kind::Unsigned, r) => r == Receiver::Unsigned,
-    }
-}
-
-fn sequence(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<Receiver> {
-    if symbol.scalar.as_deref().is_some_and(|s| s.starts_with('[')) {
-        return Some(Receiver::Array);
-    }
-    let text = &doc.graph.files[file].text;
-    let declared = text
-        .get(symbol.selection.end..symbol.signature.end)
-        .unwrap_or("")
-        .trim_start();
-    let value = declared
-        .strip_prefix(':')
-        .or_else(|| declared.strip_prefix('='))
-        .unwrap_or("")
-        .trim_start();
-    if value.starts_with('[') {
-        Some(Receiver::Array)
-    } else {
-        value.starts_with("b\"").then_some(Receiver::Bytes)
-    }
-}
-
-fn literal(doc: &Analysis, base: usize) -> Option<Receiver> {
-    let tokens = &doc.graph.files[0].tokens;
-    let operand = |index: usize| {
-        let token = &tokens[index];
-        matches!(
-            token.kind,
-            TokenKind::Identifier
-                | TokenKind::Number(_)
-                | TokenKind::WideNumber(_)
-                | TokenKind::ByteString
-        ) || matches!(token.text.as_str(), ")" | "]")
-    };
-    let token = tokens.get(base)?;
-    match token.kind {
-        TokenKind::Number(_) | TokenKind::WideNumber(_)
-            if base == 0 || tokens[base - 1].text != "." =>
-        {
-            Some(Receiver::Unsigned)
-        }
-        TokenKind::ByteString => Some(Receiver::Bytes),
-        _ if token.text == "]" => {
-            let mut depth = 0usize;
-            let open = (0..base).rev().find(|i| match tokens[*i].text.as_str() {
-                "]" => {
-                    depth += 1;
-                    false
-                }
-                "[" if depth == 0 => true,
-                "[" => {
-                    depth -= 1;
-                    false
-                }
-                _ => false,
-            })?;
-            (open == 0 || !operand(open - 1)).then_some(Receiver::Array)
-        }
-        _ => None,
-    }
-}
-
-fn receiver(doc: &Analysis, base: usize, offset: usize) -> Option<Receiver> {
-    if let Some(receiver) = literal(doc, base) {
-        return Some(receiver);
-    }
-    let hit = doc.resolve(0, base)?;
-    let symbol = hit.symbol;
-    let constant = symbol.class == Class::Const
-        || doc.indexes[0]
-            .iter()
-            .any(|s| s.class == Class::ConstFunction && symbols::contains(s.span, offset));
-    if !constant {
-        return None;
-    }
-    if let Some(sequence) = sequence(doc, hit.file, symbol) {
-        return Some(sequence);
-    }
-    if symbol.struct_type.is_some() {
-        return None;
-    }
-    match doc.scalar_type(hit.file, symbol)? {
-        "i8" | "i16" | "i32" | "i64" => Some(Receiver::Signed),
-        "u8" | "u16" | "u32" | "u64" => Some(Receiver::Unsigned),
-        "word" => Some(Receiver::Word),
-        _ => None,
     }
 }
 
@@ -181,18 +83,39 @@ pub(crate) fn signature(doc: &Analysis, callee: usize, active: usize) -> Option<
         .0
         .split(", ")
         .skip(1)
-        .map(|p| object([("label", string(p))]))
+        .map(str::to_owned)
         .collect();
     let label = label.replacen("self, ", "", 1).replacen("self", "", 1);
-    Some(object([
+    Some(help(label, params, active))
+}
+
+pub(crate) fn turbofish(doc: &Analysis, callee: usize, active: usize) -> Option<Json> {
+    let (_, label, ..) = method(doc, callee)?;
+    let (head, rest) = label.split_once("::<")?;
+    let (generics, tail) = rest.split_once('>')?;
+    let params: Vec<String> = generics.split(", ").map(|n| format!("{n}: u32")).collect();
+    let label = format!("{head}::<{}>{tail}", params.join(", "));
+    Some(help(label, params, active))
+}
+
+fn help(label: String, params: Vec<String>, active: usize) -> Json {
+    object([
         (
             "signatures",
             Json::Array(vec![object([
                 ("label", string(label)),
-                ("parameters", Json::Array(params)),
+                (
+                    "parameters",
+                    Json::Array(
+                        params
+                            .into_iter()
+                            .map(|p| object([("label", string(p))]))
+                            .collect(),
+                    ),
+                ),
             ])]),
         ),
         ("activeSignature", number(0)),
         ("activeParameter", number(active)),
-    ]))
+    ])
 }

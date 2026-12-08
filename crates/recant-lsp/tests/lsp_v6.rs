@@ -418,7 +418,7 @@ fn checked_field_shorthand_and_ambiguous_single_field() {
             .array()
             .unwrap()
             .iter()
-            .find(|a| field(a, "title").str() == Some("Use field shorthand"))
+            .find(|a| field(a, "title").str() == Some("Use struct field shorthand"))
             .unwrap();
         let next = apply(text, field(field(field(shorthand, "edit"), "changes"), URI));
         assert!(next.contains("Point { x, y: y }"));
@@ -428,7 +428,7 @@ fn checked_field_shorthand_and_ambiguous_single_field() {
         assert!(
             !action(&mut c, &next, start, Some(&["refactor.rewrite"]))
                 .encode()
-                .contains("Use field shorthand")
+                .contains("Use struct field shorthand")
         );
         c.open(URI, text);
     }
@@ -436,14 +436,14 @@ fn checked_field_shorthand_and_ambiguous_single_field() {
         assert!(
             !action(&mut c, text, start, Some(&[only]))
                 .encode()
-                .contains("Use field shorthand")
+                .contains("Use struct field shorthand")
         );
     }
     let ambiguous = text.rfind("x: x").unwrap();
     assert!(
         !action(&mut c, text, ambiguous, None)
             .encode()
-            .contains("Use field shorthand")
+            .contains("Use struct field shorthand")
     );
     c.close();
 }

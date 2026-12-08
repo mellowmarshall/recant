@@ -116,7 +116,7 @@ fn variant_owner(
     (!owner.is_empty()).then_some(owner)
 }
 
-fn spaced(ty: &str) -> String {
+pub(crate) fn spaced(ty: &str) -> String {
     ty.replace(';', "; ").replace(',', ", ")
 }
 

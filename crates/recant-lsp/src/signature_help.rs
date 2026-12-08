@@ -9,7 +9,25 @@ pub(crate) fn find(doc: &Analysis, offset: usize) -> Json {
 fn signature(doc: &Analysis, offset: usize) -> Option<Json> {
     arguments(&doc.graph.files[0].text, offset)?
         .into_iter()
-        .find_map(|(open, active)| call(doc, open, active))
+        .find_map(|(open, active, generic)| {
+            if generic {
+                turbofish(doc, open, active)
+            } else {
+                call(doc, open, active)
+            }
+        })
+}
+
+fn turbofish(doc: &Analysis, open: usize, active: usize) -> Option<Json> {
+    let tokens = &doc.graph.files[0].tokens;
+    let open = tokens
+        .iter()
+        .position(|token| token.span.start == open && token.text == "<")?;
+    let callee = open.checked_sub(2)?;
+    if tokens[open - 1].text != "::" || doc.resolve(0, callee).is_some() {
+        return None;
+    }
+    crate::const_builtins::turbofish(doc, callee, active)
 }
 
 fn call(doc: &Analysis, open: usize, active: usize) -> Option<Json> {
@@ -61,7 +79,7 @@ fn call(doc: &Analysis, open: usize, active: usize) -> Option<Json> {
     ]))
 }
 
-fn arguments(text: &str, offset: usize) -> Option<Vec<(usize, usize)>> {
+fn arguments(text: &str, offset: usize) -> Option<Vec<(usize, usize, bool)>> {
     let code = punctuation(text, offset)?;
     let mut stack = Vec::new();
     let mut commas = 0;
@@ -74,8 +92,12 @@ fn arguments(text: &str, offset: usize) -> Option<Vec<(usize, usize)>> {
             '>' => stack.push('<'),
             '(' | '[' | '{' if stack.is_empty() => {
                 if ch == '(' {
-                    calls.push((at, commas));
+                    calls.push((at, commas, false));
                 }
+                commas = 0;
+            }
+            '<' if stack.is_empty() => {
+                calls.push((at, commas, true));
                 commas = 0;
             }
             '(' | '[' | '{' | '<' => {

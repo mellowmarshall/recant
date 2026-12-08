@@ -408,6 +408,9 @@ impl Reader<'_> {
                 return Ok((self.const_value_expr(n)?, 1));
             }
             Rule::ConstCall => return Ok((self.const_call(n)?, 1)),
+            Rule::Primary | Rule::ConstAtom if crate::const_postfix::is_postfix(n) => {
+                return self.const_postfix(n);
+            }
             Rule::ScalarLimit => return Ok((self.scalar_limit(n)?, 1)),
             Rule::Number | Rule::CharacterLiteral => {
                 return Ok((ConstExpr::Lit(self.number_value(n)?), 1));

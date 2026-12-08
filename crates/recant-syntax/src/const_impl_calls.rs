@@ -53,27 +53,12 @@ impl Reader<'_> {
             .position(|n| n.rule == Rule::RightParenthesis)
             .ok_or_else(|| self.odd(node))?;
         for child in &node.kids[close + 1..] {
-            match child.rule {
-                Rule::ConstMethodSuffix => {
-                    let mut name = self.name(kids(child, Rule::Identifier)[0])?;
-                    name.text.insert(0, '.');
-                    value = self.const_invocation(child, name, Some(value))?;
-                }
-                Rule::Expression => {
-                    value = ConstExpr::ByteIndex(
-                        Box::new(value),
-                        Box::new(self.const_expr(child)?),
-                        self.span(child),
-                    );
-                }
-                Rule::Identifier => value = ConstExpr::Field(Box::new(value), self.name(child)?),
-                _ => {}
-            }
+            value = self.const_suffix(value, child)?;
         }
         Ok(value)
     }
 
-    fn const_invocation(
+    pub(crate) fn const_invocation(
         &self,
         node: &Cst,
         name: Name,

@@ -61,7 +61,9 @@ impl ConstExpr {
                     || matches!(**a, Self::Array(..))
                     || matches!(**b, Self::Array(..))
             }
-            Self::ByteIndex(a, b, _) => a.needs_evaluator() || b.needs_evaluator(),
+            Self::ByteIndex(a, b, _) => {
+                a.needs_evaluator() || b.needs_evaluator() || matches!(**a, Self::Array(..))
+            }
             _ => false,
         }
     }

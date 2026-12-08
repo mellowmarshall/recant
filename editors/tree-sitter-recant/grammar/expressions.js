@@ -126,6 +126,7 @@ module.exports = {
     $.const_if_expression,
     $.const_match_expression,
     $.const_call,
+    $.const_postfix,
     $.const_array_literal,
     $.const_record_literal,
     $.const_tuple_literal,
@@ -145,16 +146,34 @@ module.exports = {
     $.parenthesized_expression,
   ),
 
+  const_postfix: $ => prec.dynamic(-1, prec.left(seq(
+    field('receiver', choice(
+      $.number,
+      $.byte_string_literal,
+      $.byte_string_index,
+      $.const_array_literal,
+      $.const_record_literal,
+      $.const_tuple_literal,
+      $.parenthesized_expression,
+      $.const_postfix,
+    )),
+    choice(
+      $.const_method_suffix,
+      seq('[', field('index', $._expression), ']'),
+      seq('.', field('field', choice($.identifier, $.tuple_index))),
+    ),
+  ))),
+
   character_literal: _ => token(/'(?:[\x00-\x09\x0B\x0C\x0E-\x26\x28-\x5B\x5D-\x7F]|\\(?:[nrt0\\']|x[0-9A-Fa-f]{2}))'/),
 
   byte_string_literal: _ => token(/b"(?:[\x00-\x09\x0B\x0C\x0E-\x21\x23-\x5B\x5D-\x7F]|\\(?:[nrt0\\"]|x[0-9A-Fa-f]{2}))*"/),
 
-  byte_string_index: $ => seq(
+  byte_string_index: $ => prec(3, seq(
     field('string', $.byte_string_literal),
     '[',
     field('index', $._expression),
     ']',
-  ),
+  )),
 
   byte_string_length: $ => seq(
     'len',

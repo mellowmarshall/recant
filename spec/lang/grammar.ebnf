@@ -84,8 +84,8 @@ const sum = const product, { ( plus | minus ), const product } ;
 const product = const cast, { ( times | divide | remainder ), const cast } ;
 const cast = const unary, { "as", cast type } ;
 const unary = ( minus | complement ), const unary | const atom ;
-const atom = number | character literal | byte length | const call | associated target | qualified name
-           | left parenthesis, expression, right parenthesis ;
+const atom = number, { const postfix suffix } | character literal | byte length | const call | associated target | qualified name
+           | left parenthesis, expression, right parenthesis, { const postfix suffix } ;
 
 enum definition = "enum", identifier, left brace, [ enum variant, { comma, enum variant }, [ comma ] ], right brace ;
 
@@ -486,24 +486,24 @@ complement = "~" ;
 primary = const if expression
         | const match expression
         | scalar limit
-        | number
+        | number, { const postfix suffix }
         | character literal
-        | byte literal read
+        | byte literal read, { const postfix suffix }
         | byte length
-        | byte string literal
+        | byte string literal, { const postfix suffix }
         | old value
         | declassify value
         | memory read
         | const call
         | array read
-        | const expression array
-        | const expression record
-        | const tuple literal
+        | const expression array, { const postfix suffix }
+        | const expression record, { const postfix suffix }
+        | const tuple literal, { const postfix suffix }
         | associated target
         | record field read
         | variant tag
         | place
-        | left parenthesis, expression, right parenthesis ;
+        | left parenthesis, expression, right parenthesis, { const postfix suffix } ;
 
 (* old(x), old(a[e]): the word of x, or of element e of a with e also read
    on the entry state, when the procedure was entered; only in an ensures
@@ -555,7 +555,7 @@ modern boundary = semicolon, { semicolon } | ? line boundary ? ;
 
 modern const declaration = "const", identifier, [ colon, modern type ], assign, const array value ;
 const array literal = left bracket, ( const comprehension | const array value, semicolon, expression | [ const array value, { comma, const array value }, [ comma ] ] ), right bracket ;
-const array value = const array literal | const record literal | const tuple literal | expression ;
+const array value = ( const array literal | const record literal | const tuple literal ), ( [ dot | left bracket ] - ( dot | left bracket ) ) | expression ;
 const record literal = ? modern edition ?, qualified name, left brace, [ const record entries ], right brace ;
 const expression record = ? modern edition ?, qualified name, left brace,
     ( const record update | const explicit field, const record tail | const shorthand field, comma, [ const record entries ] ), right brace ;
@@ -607,6 +607,9 @@ const assert = ? modern edition ?, "const", "assert", expression, [ comma, strin
 const assert statement = "assert", expression, [ comma, string literal ] ;
 const call = ? modern edition ?, ( method target | associated target | qualified name ), [ const arguments ], left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis, { const method suffix | left bracket, expression, right bracket | dot, ( identifier | tuple index ) } ;
 const method suffix = dot, identifier, [ const arguments ], left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis ;
+const postfix suffix = ? modern edition ?, ( const method suffix
+                     | ( [ ? line boundary ? ] - ? line boundary ? ), left bracket, expression, right bracket
+                     | dot, ( identifier | tuple index ) ) ;
 const comprehension = const array value, "for", const binding pattern, "in", const iterable ;
 
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;

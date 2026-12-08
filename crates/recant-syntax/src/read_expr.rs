@@ -209,8 +209,10 @@ impl Reader<'_> {
             return Ok(Some(value));
         }
         Ok(Some(match n.rule {
-            Rule::ConstCall => {
-                let expr = self.const_call(n)?;
+            Rule::ConstCall | Rule::Primary
+                if n.rule == Rule::ConstCall || crate::const_postfix::is_postfix(n) =>
+            {
+                let expr = self.const_expr(n)?;
                 if expr.has_value_branch() {
                     return Err(crate::const_fn::invalid(
                         span,

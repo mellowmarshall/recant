@@ -504,9 +504,19 @@ array, `reverse()` reverses the outer rows. Arguments must match the element
 type, and untyped literals must fit it (`[u8; 2]` rejects `contains(256)`). A
 prefix or suffix may be longer than the receiver; the result is then `false`.
 A byte string compares only with a byte string or a `u8`. `sum()` returns the
-wrapping sum of an integer array at the element width. Receivers are names,
-fields, indexed elements or call results, so write `A.reverse().first()`, not
-`[1, 2].reverse()`.
+wrapping sum of an integer array at the element width.
+
+A method call, an index, a field or a tuple index can also follow a number, a
+byte string, an array literal or comprehension, a record literal, a tuple
+literal or a parenthesized expression: `16.ilog2()`, `[1, 2, 3].reverse().first()`,
+`[1, 2, 3][1]`, `b"abc".starts_with(b"a")`, `(a + b).count_ones()`,
+`Point { x: 3, y: 4 }.norm()` and `(10, 20).1`. These suffixes chain, and they
+bind tighter than a prefix operator and `as`: `-2.pow(2)` is `-(2.pow(2))`, and
+`255.count_ones() as u8` casts the count. Use parentheses to call a method on a
+negative or cast value: `(-3 as i8).pow(3)`. An index `[i]` must start on the
+line of its receiver. The receiver must be a constant: a receiver that reads a
+run-time variable is an R-WF-017 error. An array length or a const argument
+accepts the number and parenthesized forms, for example `[u32; 2.pow(3)]`.
 
 
 Const functions can declare `u32` const parameters:

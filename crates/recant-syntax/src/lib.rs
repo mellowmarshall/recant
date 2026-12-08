@@ -216,6 +216,7 @@ mod const_fn_check;
 mod imports_exports;
 
 mod const_fn_records;
+mod const_postfix;
 mod const_record_eval;
 mod const_record_types;
 mod const_records;

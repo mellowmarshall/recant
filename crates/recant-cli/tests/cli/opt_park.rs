@@ -24,14 +24,16 @@
 use crate::opt_corpus::{certs, stdlib};
 use crate::support::example;
 use recant_backend::exec::Outcome as Emu;
+use recant_backend::regs::MAX_RESIDENT;
 use recant_backend::{Compiled, compile_mem};
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::step::DEFAULT_STEPS;
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Expr, FlagOp, Instr, Module, Proc};
 use recant_mir::{lower::lower, park, wf};
-use recant_opt::park_opt::{ParkPrice, park_idle};
+use recant_opt::park_opt::{ParkPrice, park_idle, park_targets};
 use recant_opt::pipeline::{self, flags_kept, optimize};
+use recant_smt::cert::{Certificate, Claim};
 use std::sync::Arc;
 
 /// One real program that parks: its module, data-memory size and run
@@ -39,8 +41,8 @@ use std::sync::Arc;
 pub(crate) struct Parked {
     pub(crate) name: &'static str,
     pub(crate) module: Module,
-    msize: u32,
-    runs: Vec<(Vec<u32>, u32, u32)>,
+    pub(crate) msize: u32,
+    pub(crate) runs: Vec<(Vec<u32>, u32, u32)>,
 }
 
 /// `memory/FILE` as written.
@@ -61,7 +63,7 @@ fn memory(name: &'static str) -> Parked {
 }
 
 /// The Stdlib v0 kernel `name`, parked by Pass 2 when `pass2`.
-fn kernel(name: &'static str, pass2: bool) -> Parked {
+pub(crate) fn kernel(name: &'static str, pass2: bool) -> Parked {
     let k = stdlib(name);
     let module = match pass2 {
         true => park_idle(&k.module, &[], &ParkPrice::default()).0,
@@ -91,7 +93,7 @@ const PINS: [(&str, [usize; 4]); 7] = [
     ("pid_struct", [13, 0, 13, 0]),
     ("iir_biquad_q14", [14, 0, 14, 1]),
     ("siphash_round", [2, 1, 3, 0]),
-    ("fft8_q15", [2, 0, 1, 1]),
+    ("fft8_q15", [4, 0, 1, 1]),
     ("park_wake", [0, 0, 0, 0]),
     ("call_park", [0, 0, 0, 0]),
     ("burn", [0, 0, 0, 0]),
@@ -127,13 +129,13 @@ pub(crate) fn mir(m: &Module, dir: Dir, fb: (u32, u32), store: &[u32]) -> Result
 }
 
 /// `m` compiled for `msize` data words, or why the backend refuses it.
-fn compiled(m: &Module, msize: u32) -> Result<Compiled, String> {
+pub(crate) fn compiled(m: &Module, msize: u32) -> Result<Compiled, String> {
     compile_mem(&wf::check(m).expect("well formed"), msize).map_err(|e| e.to_string())
 }
 
 /// `b` from `store` in `dir` on PISA-T: the end store or the R-MIR stop
 /// its trap stands for.
-fn on(b: &Compiled, dir: EmuDir, store: &[u32]) -> Result<Vec<u32>, String> {
+pub(crate) fn on(b: &Compiled, dir: EmuDir, store: &[u32]) -> Result<Vec<u32>, String> {
     match b.run(b.load(store, dir), DEFAULT_STEPS) {
         Emu::Done(ws) => Ok(ws),
         Emu::Assert(_) => Err("SAssert".to_string()),
@@ -149,25 +151,13 @@ fn emu(m: &Module, dir: EmuDir, store: &[u32]) -> Result<Vec<u32>, String> {
     on(&compiled(m, 0).expect("compiles"), dir, store)
 }
 
-/// The real program the backend refuses once Pass 2 parks it: a park of
-/// a variable the backend keeps in the frame (#462's fourth item, refused
-/// by name). It runs on the interpreter only.
-const FRAME_PARK: (&str, &str) = ("fft8_q15", "park or wake of a variable in the frame");
-
 /// `o` against `m` on every run line of `p`: the same end (or stop)
 /// forward on both engines, and from that end the same backward (the
 /// start, or `SHorizon` after a burn).
 fn runs_equal(p: &Parked, m: &Module, o: &Module) {
     let both = [m, o].map(|x| compiled(x, p.msize));
     let pisa: Vec<&Compiled> = both.iter().filter_map(|b| b.as_ref().ok()).collect();
-    if p.name == FRAME_PARK.0 {
-        assert!(
-            both.iter()
-                .all(|b| b.as_ref().is_err_and(|e| e.contains(FRAME_PARK.1)))
-        );
-    } else {
-        assert_eq!(pisa.len(), 2, "{}: {:?}", p.name, both.map(|b| b.err()));
-    }
+    assert_eq!(pisa.len(), 2, "{}: {:?}", p.name, both.map(|b| b.err()));
     for (start, fuel, budget) in &p.runs {
         let name = format!("{} {:x?}", p.name, &start[..m.vars.len()]);
         // Pass 2's parks and wakes are steps the run lines' fuel does not
@@ -243,6 +233,25 @@ fn parked_real_programs_keep_their_flags_and_run_equal_both_ways_on_both_engines
                 1,
                 "one rewrite while ki is parked"
             );
+        }
+        if p.name == "fft8_q15" {
+            assert_eq!(park_targets(m).len(), MAX_RESIDENT);
+            assert_eq!(park_targets(&o).len(), MAX_RESIDENT);
+            let want = [
+                Claim::Backend,
+                Claim::BackendBack,
+                Claim::BackendSim,
+                Claim::BackendBackSim,
+            ];
+            for (tag, md) in [("fft8_q15 parked", m), ("fft8_q15 parked+opt", &o)] {
+                let bcs = backend_certs(tag, md, p.msize);
+                let got_claims: Vec<Claim> = bcs.iter().map(|c| c.claim).collect();
+                assert_eq!(got_claims, want, "{tag}");
+                assert!(
+                    bcs.iter()
+                        .all(|c| c.query.matches("(check-sat)").count() >= 2)
+                );
+            }
         }
     }
     println!("pins: {got:?}");
@@ -407,4 +416,45 @@ fn a_wrong_constant_while_a_value_is_parked_changes_a_run() {
     assert!(differs, "a run line changes");
     assert!(flags_kept(m, &bad), "the flags alone do not show it");
     assert_eq!(certs(m, &bad, "wrong").expect("made").len(), 26);
+}
+
+pub(crate) fn backend_certs(tag: &str, m: &Module, msize: u32) -> Vec<Certificate> {
+    let c = wf::check(m).expect("well formed");
+    let b = compiled(m, msize).expect("compiles");
+    vec![
+        recant_smt::backend_cert::backend(&c, &b, &format!("{tag} backend")).expect("backend"),
+        recant_smt::backend_cert::backend_back(&b, &format!("{tag} backend-back"))
+            .expect("backend-back"),
+        recant_smt::sim_backend::backend(&c, &b, &format!("{tag} backend-sim"))
+            .expect("backend-sim"),
+        recant_smt::sim_backend::backend_back(&c, &b, &format!("{tag} backend-back-sim"))
+            .expect("backend-back-sim"),
+    ]
+}
+
+#[test]
+fn more_than_max_resident_park_targets_is_still_refused_by_backend() {
+    let vars = (0..30)
+        .map(|i| format!("v{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let parks = (0..=MAX_RESIDENT)
+        .map(|i| format!("park v{i}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let wakes = (0..=MAX_RESIDENT)
+        .rev()
+        .map(|i| format!("wake v{i}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let m = lowered(&format!(
+        "{vars}\nprocedure main\n  {parks}; v29 += 1; {wakes}"
+    ));
+    park::check(&wf::check(&m).expect("wf")).expect("park clean");
+    assert_eq!(park_targets(&m).len(), MAX_RESIDENT + 1);
+    let err = compiled(&m, 0).expect_err("backend must refuse frame park");
+    assert!(
+        err.contains("park or wake of a variable in the frame"),
+        "{err}"
+    );
 }

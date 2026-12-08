@@ -11,10 +11,11 @@ use crate::pebble_fixtures::{
     self, ARX_HASH, DOT_PRODUCT, DOT_PRODUCT_ZERO, MULTI_CALL_PARK, MULTI_CALL_PARK_ZERO,
     NESTED_LOCALS, NESTED_LOCALS_ZERO, STEP_ZERO, TWO_ZERO, lowered, two,
 };
+use recant_backend::regs::MAX_RESIDENT;
 use recant_mir::interp::{State, Stop, run, run_state};
 use recant_mir::ir::{Dir, FlagOp, Instr, Module};
 use recant_mir::{park, wf};
-use recant_opt::park_opt::{ParkPrice, park_idle, spans};
+use recant_opt::park_opt::{ParkPrice, park_idle, park_targets, spans};
 use recant_opt::pebble::{PebbleCost, PebblePark, pebble, pebble_with_park};
 use recant_opt::pipeline;
 use recant_workloads::crc32::{POLY, step};
@@ -511,4 +512,54 @@ fn shared_zero_track_handles_swap_park_wake_in_pebble_and_extreme_prices() {
     );
     assert_clean(&om);
     assert_monotone(&rm);
+}
+
+fn join_items(items: impl IntoIterator<Item = String>, sep: &str) -> String {
+    items.into_iter().collect::<Vec<_>>().join(sep)
+}
+
+#[test]
+fn park_idle_caps_to_max_resident_by_savings_and_counts_preexisting_targets() {
+    let vars = join_items((0..25).map(|i| format!("v{i}")), " ");
+    let step5 = join_items((1..=5).map(|k| format!("v0 += {k}")), "; ");
+    let src = format!("{vars}\nprocedure main\n  {step5}; v1 += 1; v2 += 1; {step5}");
+    let m = lowered(&src);
+    let price = ParkPrice::uniform(1, 2);
+    let (out, rep) = park_idle(&m, &[], &price);
+    assert_clean(&out);
+    assert_eq!(rep.peak_parks, MAX_RESIDENT);
+    assert_eq!(park_targets(&out), (3..=23).collect::<Vec<_>>());
+    assert!(recant_backend::compile(&wf::check(&out).expect("wf")).is_ok());
+    let start: Vec<u32> = (0..25).map(|i| i + 10).collect();
+    let ends = agree(&m, &out, 4, std::slice::from_ref(&start));
+    let c_out = wf::check(&out).expect("wf");
+    assert_eq!(
+        run(&c_out, Dir::Backward, 4, 4, ends[0].as_ref().expect("ok")),
+        Ok(start)
+    );
+    let (idem, irep) = park_idle(&out, &[], &price);
+    assert_eq!((irep.peak_parks, irep.zero_parks), (0, 0));
+    assert_eq!(idem, out);
+
+    let pre_src = format!(
+        "{vars}\nprocedure helper\n  park v2; v0 += 1; wake v2\n\
+         procedure main\n  park v1; {step5}; {step5}; wake v1; call helper"
+    );
+    let pre = lowered(&pre_src);
+    let (pout, prep) = park_idle(&pre, &[], &price);
+    assert_clean(&pout);
+    assert_eq!(prep.peak_parks, MAX_RESIDENT - 1);
+    assert_eq!(park_targets(&pout), (1..=21).collect::<Vec<_>>());
+    assert!(recant_backend::compile(&wf::check(&pout).expect("wf")).is_ok());
+
+    for k in [MAX_RESIDENT, MAX_RESIDENT + 1] {
+        let pk = join_items((1..=k).map(|i| format!("park v{i}")), "; ");
+        let wk = join_items((1..=k).rev().map(|i| format!("wake v{i}")), "; ");
+        let full = lowered(&format!(
+            "{vars}\nprocedure main\n  {pk}; {step5}; {step5}; {wk}"
+        ));
+        let (fout, frep) = park_idle(&full, &[], &price);
+        assert_eq!((frep.peak_parks, frep.zero_parks), (0, 0));
+        assert_eq!(fout, full);
+    }
 }

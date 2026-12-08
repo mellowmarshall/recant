@@ -176,6 +176,19 @@ pub fn wrapper(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftErro
                 app("bvult", &[&sel(&array, x), &lim]),
             ));
         }
+        if let Some(sl) = f
+            .slices
+            .iter()
+            .find(|sl| sl.len == f.params[scalars + k].name)
+        {
+            pre.push((
+                format!("pre_slice_word_{k}"),
+                app(
+                    "bvule",
+                    &[&sel(&array, x), &lit(32, u64::from(sl.capacity))],
+                ),
+            ));
+        }
     }
     pre.extend(narrow);
     let encoded = |e: rmir::EncodeError| refused(e.to_string());

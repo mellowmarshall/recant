@@ -281,7 +281,7 @@ pub(crate) struct Reader<'a> {
     fixed: Vec<usize>,
     /// Name, bytes, width (once accessed) and a global's bytes of each
     /// array.
-    arrays: Vec<ArrayRead>,
+    pub(super) arrays: Vec<ArrayRead>,
     /// Each pointer: array and byte offset.
     pub(super) ptrs: HashMap<String, (usize, u32)>,
     /// Each load: the word (array, offset), its width and its name.
@@ -302,14 +302,16 @@ pub(crate) struct Reader<'a> {
     /// The words the returning blocks store: (array, offset, width).
     stored: Option<Vec<(usize, u32, u32)>>,
     /// Accessed constant-offset field spans `(offset, width)` per array.
-    spans: HashMap<usize, Vec<(u32, u32)>>,
+    pub(super) spans: HashMap<usize, Vec<(u32, u32)>>,
     /// Whether 64-bit constant-offset struct fields are read (for `llvm_two64`).
     allow_64: bool,
     /// External slice capacities `(ptr, capacity)`.
     slice_opts: &'a [(&'a str, u32)],
     /// Placed read-only slice parameters.
-    slices: Vec<crate::llvm_slice::Slice>,
+    pub(super) slices: Vec<crate::llvm_slice::Slice>,
     mutable_slices: Vec<usize>,
+    /// Pointer-load SSA names bound to virtual read-only field slices (#1458).
+    pub(super) field_ptr_loads: Vec<String>,
     /// The module's target (#511): the type of an index.
     pub(super) target: Option<Target>,
 }
@@ -493,6 +495,9 @@ impl<'a> Reader<'a> {
             "getelementptr" => self.gep(name, tail),
             "load" => {
                 let ps = split_top(tail);
+                if ps.first().is_some_and(|t| t.trim() == "ptr") {
+                    return self.check_field_ptr_load(name);
+                }
                 let indexed = ps
                     .get(1)
                     .and_then(|p| p.trim().strip_prefix("ptr %"))

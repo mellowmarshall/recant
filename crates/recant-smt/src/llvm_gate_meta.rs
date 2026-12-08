@@ -11,13 +11,14 @@ use crate::llvm_lex::Token;
 use crate::llvm_lex_line::{Tok, tokens as lex_tokens};
 use std::collections::BTreeSet;
 
-const INST_ORDER: [&str; 7] = [
+const INST_ORDER: [&str; 8] = [
     "!dbg",
     "!prof",
     "!llvm.loop",
     "!alias.scope",
     "!noalias",
     "!range",
+    "!nonnull",
     "!noundef",
 ];
 const GLOB_ORDER: [&str; 2] = ["!dbg", "!guid"];
@@ -224,7 +225,7 @@ enum Duty<'a> {
     Define(&'a str, &'a str),
     Global(&'a str, &'a str),
     ScopeCall(&'a str),
-    Body(&'a str, bool, &'a str, &'a str),
+    Body(&'a str, bool, bool, &'a str, &'a str),
 }
 
 fn discharge<'a>(
@@ -298,7 +299,7 @@ fn discharge<'a>(
                 return Err(format!("line {ln}: invalid scope list `{id}`"));
             }
         }
-        Duty::Body(p, cond_br, kind, id) => {
+        Duty::Body(p, cond_br, load_ptr, kind, id) => {
             let def = fetch(id)?;
             let ok = match kind {
                 "!dbg" => {
@@ -311,6 +312,7 @@ fn discharge<'a>(
                     ALIAS_PRODS.contains(&p) && check_scope_list(def, false, index)
                 }
                 "!range" => p == "load" && check_range(def),
+                "!nonnull" => p == "load" && load_ptr && check_noundef(def),
                 "!noundef" => p == "load" && check_noundef(def),
                 _ => false,
             };
@@ -393,8 +395,9 @@ pub(crate) fn check(
                         ));
                     };
                     let cond_br = *p == "br" && toks.iter().any(|t| t.0 == "i1");
+                    let load_ptr = *p == "load" && toks.get(3).is_some_and(|t| t.0 == "ptr");
                     for (kind, id) in atts {
-                        duties.push((ln, Duty::Body(p, cond_br, kind, id)));
+                        duties.push((ln, Duty::Body(p, cond_br, load_ptr, kind, id)));
                     }
                 }
             }

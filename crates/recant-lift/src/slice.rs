@@ -208,6 +208,9 @@ pub(crate) fn check_options(
 ) -> Result<(), Error> {
     let mut seen = HashSet::new();
     for (ptr, _) in opts {
+        if ptr.contains('@') {
+            continue;
+        }
         if !seen.insert(*ptr) {
             return Err(r.unsupported(line, format!("duplicate slice capacity for `%{ptr}`")));
         }

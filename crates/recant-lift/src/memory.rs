@@ -312,8 +312,10 @@ pub(crate) struct Reading<'a> {
     /// External slice capacities `(ptr, capacity)`.
     slice_opts: &'a [(&'a str, u32)],
     /// Placed read-only slice parameters.
-    slices: Vec<crate::slice::Slice>,
+    pub(super) slices: Vec<crate::slice::Slice>,
     writable_slices: Vec<usize>,
+    /// Pointer-load SSA names bound to virtual read-only field slices (#1458).
+    pub(super) field_ptr_loads: Vec<String>,
 }
 
 impl<'a> Reading<'a> {
@@ -544,6 +546,13 @@ impl<'a> Reading<'a> {
                 let [ty, p, ..] = ps.as_slice() else {
                     return Ok(false);
                 };
+                if ty.trim() == "ptr" {
+                    return if self.field_ptr_loads.iter().any(|f| f == &name) {
+                        Ok(true)
+                    } else {
+                        Err(r.unsupported(line, "undeclared pointer load (`load ptr`)".into()))
+                    };
+                }
                 if let Some(at) = p
                     .strip_prefix("ptr %")
                     .and_then(|q| self.dynamic.get(q.trim_matches('"')).cloned())

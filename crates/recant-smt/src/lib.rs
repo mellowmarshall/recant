@@ -150,6 +150,8 @@ mod llvm_ptr_use;
 pub mod llvm_ret;
 pub mod llvm_scall;
 pub mod llvm_slice;
+mod llvm_slice_field;
+mod llvm_slice_field_guard;
 mod llvm_slice_ptr;
 pub mod llvm_store;
 pub mod llvm_summary;

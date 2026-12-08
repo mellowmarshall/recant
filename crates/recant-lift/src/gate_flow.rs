@@ -71,15 +71,19 @@ pub(crate) fn scope(c: &mut Cur) -> bool {
         && c.p(')')
 }
 
-/// A panic's argument: `IX noundef %v|N` (a `usize`, `IX` the target's
-/// index type, #511); `i8 noundef [zeroext] N` (`assert_failed`'s kind);
-/// `ptr noundef nonnull @g`; `ptr [noundef] nonnull inttoptr (IX N to ptr)`
-/// (the one constant expression a real line holds); or `ptr noalias nofree
-/// noundef [nonnull] readonly [align N] captures(address, read_provenance)
-/// [dereferenceable(N)] @g`.
+/// A panic's argument: `IX noundef [range(IX lo, hi)] %v|N` (a `usize`, `IX`
+/// the target's index type, #511, #1458); `i8 noundef [zeroext] N`
+/// (`assert_failed`'s kind); `ptr noundef nonnull @g`; `ptr [noundef] nonnull
+/// inttoptr (IX N to ptr)` (the one constant expression a real line holds); or
+/// `ptr noalias nofree noundef [nonnull] readonly [align N] captures(address,
+/// read_provenance) [dereferenceable(N)] @g`.
 fn panic_arg(c: &mut Cur) -> bool {
-    c.attempt(|c| c.index() && c.w("noundef") && (c.local() || c.int_of(c.target.index_bits())))
-        || c.attempt(|c| c.w("i8 noundef") && c.opt("zeroext") && c.int_of(8))
+    c.attempt(|c| {
+        c.index()
+            && c.w("noundef")
+            && c.range().is_none_or(|k| k == c.target.index_bits())
+            && (c.local() || c.int_of(c.target.index_bits()))
+    }) || c.attempt(|c| c.w("i8 noundef") && c.opt("zeroext") && c.int_of(8))
         || c.attempt(|c| c.w("ptr noundef nonnull") && c.global())
         || c.attempt(|c| {
             c.w("ptr")

@@ -10,11 +10,11 @@ fn word(c: &mut Cur) -> Option<u32> {
     c.ty_int().filter(|w| matches!(w, 8 | 16 | 32 | 64))
 }
 
-/// `%v = load iK, ptr %p, align N`.
+/// `%v = load iK|ptr, ptr %p, align N`.
 pub(crate) fn load(c: &mut Cur) -> bool {
     c.def()
         && c.w("load")
-        && word(c).is_some()
+        && (word(c).is_some() || c.w("ptr"))
         && c.p(',')
         && c.w("ptr")
         && c.local()

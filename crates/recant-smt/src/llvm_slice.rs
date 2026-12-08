@@ -136,6 +136,9 @@ pub(crate) fn read_param(
 pub(crate) fn check_options(opts: &[(&str, u32)], slices: &[Slice]) -> Result<(), String> {
     let mut seen = HashSet::new();
     for (ptr, _) in opts {
+        if ptr.contains('@') {
+            continue;
+        }
         if !seen.insert(*ptr) {
             return Err(format!("duplicate slice capacity for `%{ptr}`"));
         }

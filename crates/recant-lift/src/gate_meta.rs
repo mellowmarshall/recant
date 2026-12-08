@@ -9,13 +9,14 @@ use crate::gate_text::uncommented;
 use crate::lex::Tok;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-const BODY_KINDS: [&str; 7] = [
+const BODY_KINDS: [&str; 8] = [
     "dbg",
     "prof",
     "llvm.loop",
     "alias.scope",
     "noalias",
     "range",
+    "nonnull",
     "noundef",
 ];
 const GLOBAL_KINDS: [&str; 2] = ["dbg", "guid"];
@@ -402,6 +403,11 @@ pub(crate) fn check(
                                 ) && scope_list(rhs, false, &metas)
                             }
                             "range" => *p == "load" && range_node(rhs),
+                            "nonnull" => {
+                                *p == "load"
+                                    && matches!(toks.get(3), Some(Tok::Word(w)) if w == "ptr")
+                                    && noundef_node(rhs)
+                            }
                             "noundef" => *p == "load" && noundef_node(rhs),
                             _ => false,
                         };

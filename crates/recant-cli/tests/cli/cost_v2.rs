@@ -19,8 +19,7 @@ fn cost(file: &Temp, flags: &[&str]) -> Ran {
 }
 
 fn id(file: &Temp) -> String {
-    let abs = std::fs::canonicalize(file.path()).expect("the file exists");
-    abs.to_str().expect("UTF-8 path").to_string()
+    recant_cli::energy_budget::locate(file.path().to_str().expect("UTF-8 path")).0
 }
 
 fn json(r: &Ran, code: Exit, assertions: &str) {

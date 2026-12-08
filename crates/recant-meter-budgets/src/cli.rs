@@ -8,9 +8,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
         &[
-            // 143_372 before #1255 added scoped/{dsp,hash,search}.rc
-            // (147_012 spent × 1.25; 112_943 before #1071)
-            (Parse, 183_765),
+            // 183_765 before #1471 added scoped/checksum.rc
+            // (191_450 spent × 1.25; 143_372 before #1255)
+            (Parse, 239_313),
             // 85_087 before #938 (69_250 spent × 1.25; 68_069 before)
             (Compile, 86_563),
             // 4_409_745 before #976 added scoped/ekf_1d_q16.rc (5 runs)

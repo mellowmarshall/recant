@@ -1,0 +1,270 @@
+//! Reversible frame checksums with zero erasure: CRC-8-SMBus, CRC-16-CCITT-FALSE,
+//! Fletcher-16, Adler-32, XOR-8 and LRC-8.
+//! Every update is a bijection on the checksum state for a fixed input, so
+//! `recant` returns the previous state. Callers supply the initial value.
+edition "2027"
+
+/// CRC-8-SMBus generator polynomial `x^8 + x^2 + x + 1`, without the top bit.
+const CRC8_POLY: u32 = 0x07
+/// CRC-16-CCITT generator polynomial `x^16 + x^12 + x^5 + 1`, without the top bit.
+const CRC16_POLY: u32 = 0x1021
+/// CRC-16-CCITT-FALSE initial value.
+const CRC16_INIT: u32 = 0xFFFF
+/// The ASCII check string `123456789` used by the CRC catalogue.
+const CHECK_DIGITS: [u8; 9] = [49, 50, 51, 52, 53, 54, 55, 56, 57]
+/// The ASCII string `Wikipedia`.
+const WIKIPEDIA: [u8; 9] = [87, 105, 107, 105, 112, 101, 100, 105, 97]
+/// The ASCII string `abcdefgh`.
+const ABCDEFGH: [u8; 8] = [97, 98, 99, 100, 101, 102, 103, 104]
+
+/// Reference CRC-8-SMBus update of `crc` with one byte, MSB first.
+const fn crc8_smbus_step(crc: u8, byte: u8) -> u8 {
+  let mut c = (crc ^ byte) as u32
+  for i in 0..8 {
+    c = ((c << 1) & 0xFF) ^ ((0 - ((c >> 7) & 1)) & CRC8_POLY)
+  }
+  c as u8
+}
+
+/// Reference CRC-8-SMBus of the first `n` bytes of `data`, from zero.
+const fn crc8_smbus_slice<const N: u32>(data: [u8; N], n: u32) -> u8 {
+  let mut c: u8 = 0
+  for i in 0..n {
+    c = crc8_smbus_step(c, data[i])
+  }
+  c
+}
+
+/// Reference CRC-16-CCITT update of `crc` with one byte, MSB first.
+const fn crc16_ccitt_step(crc: u16, byte: u8) -> u16 {
+  let mut c = (crc as u32) ^ ((byte as u32) << 8)
+  for i in 0..8 {
+    c = ((c << 1) & 0xFFFF) ^ ((0 - ((c >> 15) & 1)) & CRC16_POLY)
+  }
+  c as u16
+}
+
+/// Reference CRC-16-CCITT-FALSE of the first `n` bytes of `data`.
+const fn crc16_ccitt_slice<const N: u32>(data: [u8; N], n: u32) -> u16 {
+  let mut c = CRC16_INIT as u16
+  for i in 0..n {
+    c = crc16_ccitt_step(c, data[i])
+  }
+  c
+}
+
+/// Reference Fletcher-16 digest of two residues: `sum2 << 8 | sum1`.
+const fn fletcher16_pack(sum1: u32, sum2: u32) -> u16 {
+  (((sum2 & 0xFF) << 8) | (sum1 & 0xFF)) as u16
+}
+
+/// Reference Fletcher-16 residues after one byte.
+const fn fletcher16_step(sum1: u32, sum2: u32, byte: u8) -> (u32, u32) {
+  let s1 = (sum1 + (byte as u32)) % 255
+  (s1, (sum2 + s1) % 255)
+}
+
+/// Reference Fletcher-16 digest of the first `n` bytes of `data`.
+const fn fletcher16_slice<const N: u32>(data: [u8; N], n: u32) -> u16 {
+  let mut s1: u32 = 0
+  let mut s2: u32 = 0
+  for i in 0..n {
+    let (a, b) = fletcher16_step(s1, s2, data[i])
+    s1 = a
+    s2 = b
+  }
+  fletcher16_pack(s1, s2)
+}
+
+/// Reference Adler-32 digest of two residues: `b << 16 | a`.
+const fn adler32_pack(a: u32, b: u32) -> u32 {
+  ((b & 0xFFFF) << 16) | (a & 0xFFFF)
+}
+
+/// Reference Adler-32 residues after one byte.
+const fn adler32_step(a: u32, b: u32, byte: u8) -> (u32, u32) {
+  let a1 = (a + (byte as u32)) % 65521
+  (a1, (b + a1) % 65521)
+}
+
+/// Reference Adler-32 digest of the first `n` bytes of `data`.
+const fn adler32_slice<const N: u32>(data: [u8; N], n: u32) -> u32 {
+  let mut a: u32 = 1
+  let mut b: u32 = 0
+  for i in 0..n {
+    let (x, y) = adler32_step(a, b, data[i])
+    a = x
+    b = y
+  }
+  adler32_pack(a, b)
+}
+
+const assert crc8_smbus_slice(CHECK_DIGITS, 9) == 0xF4
+const assert crc8_smbus_step(0, 0x80) == 0x89
+const assert crc16_ccitt_slice(CHECK_DIGITS, 9) == 0x29B1
+const assert crc16_ccitt_slice(CHECK_DIGITS, 0) == 0xFFFF
+const assert fletcher16_slice(ABCDEFGH, 5) == 0xC8F0
+const assert fletcher16_slice(ABCDEFGH, 6) == 0x2057
+const assert fletcher16_slice(ABCDEFGH, 8) == 0x0627
+const assert adler32_slice(WIKIPEDIA, 9) == 0x11E60398
+
+/// Update a CRC-8-SMBus register in place with one byte, MSB first.
+/// Each bit step is a bijection because the polynomial is odd: bit 0 of the
+/// new register is the old top bit, so `recant` shifts it back.
+#[budget(erased_bits <= 0)]
+fn crc8_smbus_byte(crc: &mut u8, byte: &u8) {
+  crc ^= byte
+  for i in 0..8 {
+    local next: u8 = 0 {
+      next ^= ((crc << 1) & 0xFF) ^ ((0 - ((crc >> 7) & 1)) & 0x07)
+      crc <=> next
+      next ^= ((crc ^ ((0 - (crc & 1)) & 0x07)) >> 1) | ((crc & 1) << 7)
+    } delocal next = 0
+  }
+}
+
+/// Feed the first `n` bytes of `data` into a CRC-8-SMBus register.
+/// Requires `n <= N`; both directions stop with SAssert otherwise.
+#[budget(erased_bits <= 0)]
+fn crc8_smbus_block<const N: u32>(crc: &mut u8, data: &[u8; N], n: &u32) {
+  assert n <= len(data)
+  for i in 0..n {
+    with {
+      let byte: u8 = 0;
+      byte ^= data[i]
+    } do {
+      cant crc8_smbus_byte(crc, &byte)
+    }
+  }
+  assert n <= len(data)
+}
+
+/// Update a CRC-16-CCITT register in place with one byte, MSB first.
+/// Start at `0xFFFF` for CRC-16-CCITT-FALSE. The polynomial is odd, so each
+/// bit step is a bijection and `recant` restores the previous register.
+#[budget(erased_bits <= 0)]
+fn crc16_ccitt_byte(crc: &mut u16, byte: &u8) {
+  crc ^= (byte as u16) << 8
+  for i in 0..8 {
+    local next: u16 = 0 {
+      next ^= ((crc << 1) & 0xFFFF) ^ ((0 - ((crc >> 15) & 1)) & 0x1021)
+      crc <=> next
+      next ^= ((crc ^ ((0 - (crc & 1)) & 0x1021)) >> 1) | ((crc & 1) << 15)
+    } delocal next = 0
+  }
+}
+
+/// Feed the first `n` bytes of `data` into a CRC-16-CCITT register.
+/// Requires `n <= N`; both directions stop with SAssert otherwise.
+#[budget(erased_bits <= 0)]
+fn crc16_ccitt_block<const N: u32>(crc: &mut u16, data: &[u8; N], n: &u32) {
+  assert n <= len(data)
+  for i in 0..n {
+    with {
+      let byte: u8 = 0;
+      byte ^= data[i]
+    } do {
+      cant crc16_ccitt_byte(crc, &byte)
+    }
+  }
+  assert n <= len(data)
+}
+
+/// Add one byte to Fletcher-16 residues modulo 255.
+/// Requires `sum1 < 255` and `sum2 < 255`; both directions stop with SAssert
+/// otherwise. Start both at 0 and pack with `sum2 << 8 | sum1`.
+#[budget(erased_bits <= 0)]
+fn fletcher16_byte(sum1: &mut u32, sum2: &mut u32, byte: &u8) {
+  assert sum1 < 255 && sum2 < 255
+  sum1 += byte as u32
+  if sum1 >= 255 {
+    sum1 -= 255
+  } fi sum1 < (byte as u32)
+  sum2 += sum1
+  if sum2 >= 255 {
+    sum2 -= 255
+  } fi sum2 < sum1
+  assert sum1 < 255 && sum2 < 255
+}
+
+/// Feed the first `n` bytes of `data` into Fletcher-16 residues.
+/// Requires `n <= N` and residues below 255.
+#[budget(erased_bits <= 0)]
+fn fletcher16_block<const N: u32>(sum1: &mut u32, sum2: &mut u32, data: &[u8; N], n: &u32) {
+  assert n <= len(data)
+  for i in 0..n {
+    with {
+      let byte: u8 = 0;
+      byte ^= data[i]
+    } do {
+      cant fletcher16_byte(sum1, sum2, &byte)
+    }
+  }
+  assert n <= len(data)
+}
+
+/// Add one byte to Adler-32 residues modulo 65521.
+/// Requires `a < 65521` and `b < 65521`; both directions stop with SAssert
+/// otherwise. Start at `a = 1`, `b = 0` and pack with `b << 16 | a`.
+#[budget(erased_bits <= 0)]
+fn adler32_byte(a: &mut u32, b: &mut u32, byte: &u8) {
+  assert a < 65521 && b < 65521
+  a += byte as u32
+  if a >= 65521 {
+    a -= 65521
+  } fi a < (byte as u32)
+  b += a
+  if b >= 65521 {
+    b -= 65521
+  } fi b < a
+  assert a < 65521 && b < 65521
+}
+
+/// Feed the first `n` bytes of `data` into Adler-32 residues.
+/// Requires `n <= N` and residues below 65521.
+#[budget(erased_bits <= 0)]
+fn adler32_block<const N: u32>(a: &mut u32, b: &mut u32, data: &[u8; N], n: &u32) {
+  assert n <= len(data)
+  for i in 0..n {
+    with {
+      let byte: u8 = 0;
+      byte ^= data[i]
+    } do {
+      cant adler32_byte(a, b, &byte)
+    }
+  }
+  assert n <= len(data)
+}
+
+/// XOR the first `n` bytes of `data` into `acc`, as in NMEA 0183 sentences.
+/// Requires `n <= N`; `recant` XORs the same bytes out again.
+#[budget(erased_bits <= 0)]
+fn xor8_block<const N: u32>(acc: &mut u8, data: &[u8; N], n: &u32) {
+  assert n <= len(data)
+  for i in 0..n {
+    acc ^= data[i]
+  }
+  assert n <= len(data)
+}
+
+/// Subtract the first `n` bytes of `data` from `acc` modulo 256.
+/// From 0 this is the Modbus ASCII LRC, the two's complement of the byte sum.
+/// Requires `n <= N` and `acc < 256`; `recant` adds the bytes back.
+/// A wrapped difference gains 256 in two steps, as `u8` literals stop at 255.
+#[budget(erased_bits <= 0)]
+fn lrc8_block<const N: u32>(acc: &mut u8, data: &[u8; N], n: &u32) {
+  assert n <= len(data) && acc <= 255
+  for i in 0..n {
+    with {
+      let byte: u8 = 0;
+      byte ^= data[i]
+    } do {
+      acc -= byte
+      if acc > 255 {
+        acc += 255
+        acc += 1
+      } fi acc + byte > 255
+    }
+  }
+  assert n <= len(data) && acc <= 255
+}

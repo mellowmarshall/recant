@@ -2,7 +2,7 @@ use crate::const_expr::ConstValue;
 use crate::const_fn::invalid;
 use crate::const_fn_check::ExprType;
 use crate::const_fn_generic_types::Length;
-use crate::const_fn_scalar::{coerce, integer, parts};
+use crate::const_fn_scalar::{integer, parts};
 use crate::const_fn_types::expect_scalar;
 use crate::types::ScalarType;
 use recant_ast::ast::Name;
@@ -25,7 +25,8 @@ fn arity(method: &str) -> Option<usize> {
         "count_ones" | "count_zeros" | "leading_zeros" | "trailing_zeros" | "reverse_bits"
         | "swap_bytes" | "abs" | "len" | "is_power_of_two" | "next_power_of_two" | "ilog2"
         | "signum" | "first" | "last" | "reverse" | "sum" | "slice" | "take" | "chunks"
-        | "windows" | "flatten" | "enumerate" => 0,
+        | "windows" | "flatten" | "enumerate" | "to_le_bytes" | "to_be_bytes" | "sort"
+        | "is_sorted" | "product" => 0,
         "rotate_left" | "rotate_right" | "min" | "max" | "pow" | "abs_diff" | "contains"
         | "count" | "starts_with" | "ends_with" | "concat" | "zip" => 1,
         "clamp" => 2,
@@ -37,6 +38,7 @@ fn method<'a>(
     name: &'a Name,
     const_args: Option<&[Length]>,
     extra: usize,
+    sequence: Option<bool>,
 ) -> Result<&'a str, Diagnostic> {
     let method = name.text.trim_start_matches('.');
     let consts = crate::const_fn_array_combinators::const_arity(method);
@@ -61,6 +63,11 @@ fn method<'a>(
             format!("unknown built-in const method `.{method}`"),
         )
     })?;
+    let expected = match (method, sequence) {
+        ("min" | "max", Some(true)) => 0,
+        ("min" | "max", None) if extra == 0 => 0,
+        _ => expected,
+    };
     if extra != expected {
         return Err(invalid(
             name.span,
@@ -102,7 +109,7 @@ pub(crate) fn unsigned(t: ScalarType) -> ScalarType {
     }
 }
 
-fn bool_receiver(span: Span, method: &str) -> Diagnostic {
+pub(crate) fn bool_receiver(span: Span, method: &str) -> Diagnostic {
     invalid(
         span,
         format!("built-in method `.{method}` requires an integer receiver, not bool"),
@@ -123,7 +130,15 @@ pub(crate) fn check(
     args: &[ExprType],
 ) -> Result<ExprType, Diagnostic> {
     let span = name.span;
-    let method = method(name, const_args, args.len())?;
+    let sequence = crate::const_fn_array_order::is_sequence(receiver);
+    let shape = (*receiver != ExprType::Unknown).then_some(sequence);
+    let method = method(name, const_args, args.len(), shape)?;
+    if matches!(method, "to_le_bytes" | "to_be_bytes") {
+        return crate::const_fn_int_builtins::bytes_type(span, method, receiver);
+    }
+    if crate::const_fn_array_order::claims(method, sequence) {
+        return crate::const_fn_array_order::check(span, method, receiver, args);
+    }
     if crate::const_fn_array_combinators::is_combinator(method) {
         return crate::const_fn_array_combinator_types::check(
             span,
@@ -206,8 +221,15 @@ pub(crate) fn eval(
     values: &[ConstValue],
 ) -> Result<ConstValue, Diagnostic> {
     let span = name.span;
-    let method = method(name, const_args, values.len() - 1)?;
     let receiver = &values[0];
+    let sequence = crate::const_fn_array_order::is_sequence_value(receiver);
+    let method = method(name, const_args, values.len() - 1, Some(sequence))?;
+    if matches!(method, "to_le_bytes" | "to_be_bytes") {
+        return crate::const_fn_int_builtins::to_bytes(span, method, receiver);
+    }
+    if crate::const_fn_array_order::claims(method, sequence) {
+        return crate::const_fn_array_order::eval(span, method, receiver, values.get(1));
+    }
     if crate::const_fn_array_combinators::is_combinator(method) {
         let consts = const_args
             .unwrap_or_default()
@@ -246,7 +268,7 @@ pub(crate) fn eval(
         return crate::const_fn_int_builtins::abs_diff(values, span);
     }
     if ordering(method) {
-        return order(method, values, span);
+        return crate::const_fn_int_builtins::order(method, values, span);
     }
     let (ty, u, w) = operand(receiver, method, span)?;
     if unsigned_only(method) && ty.is_some_and(|t| !t.is_unsigned()) {
@@ -369,69 +391,5 @@ pub(crate) fn value(ty: Option<ScalarType>, w: u32, bits: u64) -> ConstValue {
                 },
             )
         }
-    }
-}
-
-pub(crate) type Keys = (Option<ScalarType>, Vec<ConstValue>, Vec<i128>);
-
-pub(crate) fn keys(method: &str, values: &[ConstValue], span: Span) -> Result<Keys, Diagnostic> {
-    let mut target = None;
-    for v in values {
-        match parts(v, span)? {
-            (Some(ScalarType::Bool), _) => return Err(bool_receiver(span, method)),
-            (Some(t), _) if target.is_none() => target = Some(t),
-            _ => {}
-        }
-    }
-    let values = values
-        .iter()
-        .map(|v| match target {
-            Some(t) => coerce(t, v.clone(), span),
-            None => Ok(v.clone()),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let keys = values
-        .iter()
-        .map(|v| match target {
-            Some(t) => {
-                let w = t.width().unwrap_or(32);
-                let (_, bits) = parts(v, span)?;
-                let u = bits & mask(w);
-                Ok(if t.is_signed() {
-                    i128::from(extend(u, w) as i64)
-                } else {
-                    i128::from(u)
-                })
-            }
-            None => integer(v, span),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok((target, values, keys))
-}
-
-fn order(method: &str, values: &[ConstValue], span: Span) -> Result<ConstValue, Diagnostic> {
-    let (target, values, keys) = keys(method, values, span)?;
-    let pick = match method {
-        "min" => usize::from(keys[1] < keys[0]),
-        "max" => usize::from(keys[1] > keys[0]),
-        _ => {
-            if keys[1] > keys[2] {
-                return Err(invalid(span, "`.clamp(lo, hi)` requires lo <= hi"));
-            }
-            if keys[0] < keys[1] {
-                1
-            } else if keys[0] > keys[2] {
-                2
-            } else {
-                0
-            }
-        }
-    };
-    if let Some(t) = target {
-        let w = t.width().unwrap_or(32);
-        let (_, bits) = parts(&values[pick], span)?;
-        Ok(value(Some(t), w, bits & mask(w)))
-    } else {
-        Ok(values[pick].clone())
     }
 }

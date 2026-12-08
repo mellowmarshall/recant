@@ -5,7 +5,7 @@ mod json;
 mod support;
 use support::*;
 
-const ARRAY_METHODS: [&str; 17] = [
+const ARRAY_METHODS: [&str; 24] = [
     "len",
     "first",
     "last",
@@ -23,10 +23,23 @@ const ARRAY_METHODS: [&str; 17] = [
     "flatten",
     "enumerate",
     "zip",
+    "rotate_left",
+    "rotate_right",
+    "min",
+    "max",
+    "sort",
+    "is_sorted",
+    "product",
 ];
 
 fn array_methods() -> Vec<String> {
     ARRAY_METHODS.map(str::to_owned).to_vec()
+}
+
+fn byte_methods() -> Vec<String> {
+    let mut methods = array_methods();
+    methods.retain(|m| m != "product");
+    methods
 }
 
 const URI: &str = "file:///const-builtins/main.rc";
@@ -185,10 +198,11 @@ fn const_builtins_v2_array_and_integer_methods() {
     let mut client = Client::start();
     client.initialize();
     client.open(V2_URI, V2);
-    for marker in ["xs.", "pair.", "assert ARR.", "assert BYTES."] {
+    for marker in ["xs.", "pair.", "assert ARR."] {
         let items = v2_labels(&mut client, marker);
         assert_eq!(items, array_methods(), "{marker}");
     }
+    assert_eq!(v2_labels(&mut client, "assert BYTES."), byte_methods());
     let unsigned = v2_labels(&mut client, "n.");
     for method in [
         "pow",

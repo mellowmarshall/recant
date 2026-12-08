@@ -642,6 +642,15 @@ and `_`. Cover every variant or end with `_`. Do not match a variant twice,
 put an arm after `_`, bind names in an OR-pattern, or reuse a local name for
 a payload binding. Bindings are immutable copies with the payload type.
 
+Use `if let Option::Some(v) = opt { v + 1 } else { 0 }` to test one pattern,
+as a statement or as a value. Use `while let Step::Next(n) = step(cur) { cur =
+n }` to loop until the value does not match. Both accept enum and scalar
+`match` patterns, such as `Packet::Data { len, .. }`, `1..=3`, and `1 | 2`.
+Chain with `else if let` or `else if`. Payload names exist in the matched
+block only. A value `if let` requires `else` with the same type in both
+branches. Do not use a bare `_` pattern. `break`, `continue`, and `return`
+work in a `while let` body.
+
 Define `impl Option { const fn some(v: u32) -> Self { Self::Some(v) } }` for
 constructors and `const fn unwrap_or(self, d: u32) -> u32` for methods. Call
 them as `Option::some(5).unwrap_or(0)` or `opt.unwrap_or(0)`. A `mut self`

@@ -105,11 +105,7 @@ impl Reader<'_> {
                         self.const_iteration(n, None)?,
                         self.const_block(kids(n, Rule::ConstBlock)[0])?,
                     ),
-                    Rule::ConstWhile => Statement::While(
-                        self.const_expr(exprs[0])?,
-                        self.const_block(kids(n, Rule::ConstBlock)[0])?,
-                        self.span(n),
-                    ),
+                    Rule::ConstWhile => self.const_while(n)?,
                     Rule::ConstBreak => Statement::Break(self.span(n)),
                     Rule::ConstContinue => Statement::Continue(self.span(n)),
                     Rule::ConstReturn => {
@@ -138,12 +134,14 @@ impl Reader<'_> {
         } else {
             Vec::new()
         };
-        Ok(Statement::If(
-            self.const_expr(kids(node, Rule::Expression)[0])?,
-            self.const_block(blocks[0])?,
-            no,
-            self.span(node),
-        ))
+        let value = self.const_expr(kids(node, Rule::Expression)[0])?;
+        let yes = self.const_block(blocks[0])?;
+        let span = self.span(node);
+        Ok(if crate::const_if_let::is_let(node) {
+            Statement::Match(value, self.const_let_arms(node, yes, no)?, span)
+        } else {
+            Statement::If(value, yes, no, span)
+        })
     }
 }
 

@@ -57,7 +57,14 @@ impl Index<'_> {
                 self.const_binding(node, scope);
             }
         }
-        if matches!(node.rule, Rule::ConstMatchArm | Rule::ConstMatchExprArm) {
+        if matches!(
+            node.rule,
+            Rule::ConstMatchArm
+                | Rule::ConstMatchExprArm
+                | Rule::ConstIf
+                | Rule::ConstIfExpression
+                | Rule::ConstWhile
+        ) {
             self.const_arm_bindings(node);
         }
         if node.rule == Rule::ConstComprehension {
@@ -109,13 +116,19 @@ impl Index<'_> {
         else {
             return;
         };
-        let Some(arrow) = child(arm, Rule::Arrow) else {
+        let scope = if let Some(arrow) = child(arm, Rule::Arrow) {
+            Span::new(
+                self.tokens[arrow.end - 1].span.end,
+                self.tokens[arm.end - 1].span.end,
+            )
+        } else if let Some(body) = child(arm, Rule::ConstBlock) {
+            Span::new(
+                self.tokens[body.start].span.start,
+                self.tokens[body.end - 1].span.end,
+            )
+        } else {
             return;
         };
-        let scope = Span::new(
-            self.tokens[arrow.end - 1].span.end,
-            self.tokens[arm.end - 1].span.end,
-        );
         for name in fields.kids.iter().filter(|n| n.rule == Rule::Identifier) {
             if self.tokens[name.start].text == "_" {
                 continue;

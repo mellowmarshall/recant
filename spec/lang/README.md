@@ -777,6 +777,17 @@ fields are errors. Payload names are immutable, have the exact payload type,
 and are in scope in their arm only. They cannot repeat or shadow a local, and
 an OR-pattern cannot bind names.
 
+`if let Option::Some(v) = opt { v + 1 } else { 0 }` tests one pattern in a
+`const fn` body or a constant expression. `while let Step::Next(n) = step(cur)
+{ cur = n }` evaluates its value before each iteration and stops at the first
+value that does not match. Both accept the `match` patterns for enums and
+scalars: `Phase::Idle`, `Packet::Data { len, .. }`, `1..=3`, and `1 | 2`.
+An `else` can continue with `if let` or `if`. Payload names are in scope in
+the matched block only, not in `else` and not after the statement. In a value
+position `if let` requires `else`, and both branches must have one type. A
+bare `_` pattern is an error, because it always matches. A `while let` that
+never stops fails at the 100,000-step limit.
+
 `impl Option { const fn some(v: u32) -> Self { Self::Some(v) } }` adds
 associated constructors, and a `self` or `mut self` receiver adds methods:
 `Option::some(5).unwrap_or(0)` and `opt.unwrap_or(0)`. `Self` works in types,

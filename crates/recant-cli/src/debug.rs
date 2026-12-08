@@ -1,5 +1,6 @@
 #[doc = "Debugger command-line options."]
 pub mod args;
+mod audit;
 mod cmd;
 mod cond;
 mod engine;
@@ -9,6 +10,7 @@ mod render;
 mod watch;
 
 use crate::{exit::Exit, stages};
+use audit::Reply;
 use cmd::Command;
 use engine::Session;
 use recant_ast::span::Lines;
@@ -147,7 +149,7 @@ fn execute(
         json::response(text, &result, s, view)
     } else {
         match result {
-            Ok(text) => text,
+            Ok(reply) => reply.text,
             Err(e) => format!("error: {e}\n"),
         }
     };
@@ -155,8 +157,13 @@ fn execute(
     Ok(quit)
 }
 
-fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<String, String> {
+fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply, String> {
     match command {
+        Command::Burns => return Ok(audit::burns(s, view)),
+        Command::Parks => return Ok(audit::parks(s, view)),
+        Command::History(target) => return audit::history(s, view, target.as_deref()),
+        Command::Diff(from, to) => return audit::diff(s, from, to),
+        Command::Stats => return Ok(audit::stats(s)),
         Command::Move(nav, count) => s.navigate(nav, count, &view.locations),
         Command::Goto(step) => s.jump(step, &view.locations)?,
         Command::Break(value, cond) => {
@@ -166,19 +173,19 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<String
                 .map_or(value.clone(), |c| format!("{value} if {}", c.text));
             return s
                 .add_break(&value, cond, &view.locations, view.source.lines().count())
-                .map(|id| format!("breakpoint {id}: {shown}\n"));
+                .map(|id| format!("breakpoint {id}: {shown}\n").into());
         }
-        Command::Breaks => return Ok(render::breaks(s)),
+        Command::Breaks => return Ok(render::breaks(s).into()),
         Command::Delete(id) => {
             s.breaks
                 .remove(&id)
                 .ok_or_else(|| format!("unknown breakpoint {id}"))?;
-            return Ok(format!("deleted breakpoint {id}\n"));
+            return Ok(format!("deleted breakpoint {id}\n").into());
         }
         Command::Watch(value) => {
             let (value, targets) = watch::target(s, view.host, &value)?;
             s.watches.insert(value.clone(), targets);
-            return Ok(format!("watch {value}\n"));
+            return Ok(format!("watch {value}\n").into());
         }
         Command::Watches => {
             return Ok(format!(
@@ -187,29 +194,34 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<String
                     .keys()
                     .map(|s| format!("  {s}\n"))
                     .collect::<String>()
-            ));
+            )
+            .into());
         }
         Command::Unwatch(value) => {
             let (value, _) = watch::target(s, view.host, &value)?;
             if s.watches.remove(&value).is_none() {
                 return Err(format!("unknown watch {value}"));
             }
-            return Ok(format!("removed watch {value}\n"));
+            return Ok(format!("removed watch {value}\n").into());
         }
         Command::Print(target) => {
-            return render::variables(s, target.as_deref()).or_else(|e| match target {
-                Some(t) => path::show(s, view.host, Some(&t))
-                    .map_err(|typed| if path::structured(&t) { typed } else { e }),
-                None => Err(e),
-            });
+            return render::variables(s, target.as_deref())
+                .or_else(|e| match target {
+                    Some(t) => path::show(s, view.host, Some(&t))
+                        .map_err(|typed| if path::structured(&t) { typed } else { e }),
+                    None => Err(e),
+                })
+                .map(Into::into);
         }
-        Command::State(target) => return path::show(s, view.host, target.as_deref()),
-        Command::Mem(addr, len) => return render::memory(s, addr, len),
-        Command::Backtrace => return Ok(view.backtrace(s)),
-        Command::List(radius) => return view.list(s, radius),
+        Command::State(target) => {
+            return path::show(s, view.host, target.as_deref()).map(Into::into);
+        }
+        Command::Mem(addr, len) => return render::memory(s, addr, len).map(Into::into),
+        Command::Backtrace => return Ok(view.backtrace(s).into()),
+        Command::List(radius) => return view.list(s, radius).map(Into::into),
         Command::Status => {}
-        Command::Help => return Ok(render::HELP.into()),
-        Command::Quit => return Ok("bye\n".into()),
+        Command::Help => return Ok(String::from(render::HELP).into()),
+        Command::Quit => return Ok(String::from("bye\n").into()),
     }
-    Ok(view.status(s))
+    Ok(view.status(s).into())
 }

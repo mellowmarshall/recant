@@ -14,7 +14,9 @@ fn signature(doc: &Analysis, offset: usize) -> Option<Json> {
         .iter()
         .position(|token| token.span.start == open && token.text == "(")?;
     let callee = crate::const_generics::callee(tokens, open)?;
-    let hit = doc.resolve(0, callee)?;
+    let Some(hit) = doc.resolve(0, callee) else {
+        return crate::const_builtins::signature(doc, callee, active);
+    };
     if !matches!(hit.symbol.class, Class::Procedure | Class::ConstFunction)
         || (hit.file == 0 && hit.symbol.selection == tokens[callee].span)
     {

@@ -189,6 +189,7 @@ mod const_fn_array_check;
 mod const_fn_array_ops;
 mod const_fn_arrays;
 mod const_fn_bindings;
+mod const_fn_builtins;
 mod const_fn_calls;
 mod const_fn_eval;
 mod const_fn_generic_types;

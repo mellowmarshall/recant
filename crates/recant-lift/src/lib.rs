@@ -93,6 +93,8 @@ mod scall_module;
 pub mod slice;
 mod slice_field;
 mod slice_field_guard;
+mod slice_field_wide;
+mod slice_field_wide_guard;
 pub(crate) mod slice_ptr;
 pub mod store;
 pub mod straight;

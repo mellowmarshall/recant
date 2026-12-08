@@ -99,7 +99,7 @@ pub(super) fn parse_icmp(rhs: &str) -> Option<(&str, &str, &str, &str)> {
     Some((pred, ty.trim(), lhs.trim(), b.trim()))
 }
 
-fn parse_cond_br(term: &str) -> Option<(Option<&str>, &str, &str)> {
+pub(super) fn parse_cond_br(term: &str) -> Option<(Option<&str>, &str, &str)> {
     let rest = term.strip_prefix("br ")?;
     let [c, t, f] = parts(rest)[..] else {
         return None;
@@ -116,7 +116,7 @@ fn parse_cond_br(term: &str) -> Option<(Option<&str>, &str, &str)> {
     ))
 }
 
-fn canon_tok(tok: &str) -> String {
+pub(super) fn canon_tok(tok: &str) -> String {
     match tok.strip_prefix('%') {
         Some(n) => format!("%{}", n.trim_matches('"')),
         None => tok.trim().to_string(),

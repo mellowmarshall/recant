@@ -9,7 +9,7 @@ use crate::gate_text::uncommented;
 use crate::lex::Tok;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-const BODY_KINDS: [&str; 8] = [
+const BODY_KINDS: [&str; 9] = [
     "dbg",
     "prof",
     "llvm.loop",
@@ -17,6 +17,7 @@ const BODY_KINDS: [&str; 8] = [
     "noalias",
     "range",
     "nonnull",
+    "align",
     "noundef",
 ];
 const GLOBAL_KINDS: [&str; 2] = ["dbg", "guid"];
@@ -143,6 +144,19 @@ fn range_node(rhs: &str) -> bool {
 fn noundef_node(rhs: &str) -> bool {
     let mut c = Sc::new(rhs);
     c.eat("!{") && c.ch(b'}') && c.done()
+}
+
+fn align_node(rhs: &str) -> bool {
+    let mut c = Sc::new(rhs);
+    c.eat("!{")
+        && c.word_is("i64")
+        && c.num_tok().is_some_and(|n| {
+            !n.starts_with('0')
+                && n.bytes().all(|b| b.is_ascii_digit())
+                && n.parse::<u64>().is_ok_and(u64::is_power_of_two)
+        })
+        && c.ch(b'}')
+        && c.done()
 }
 
 fn prof_node(rhs: &str) -> bool {
@@ -407,6 +421,11 @@ pub(crate) fn check(
                                 *p == "load"
                                     && matches!(toks.get(3), Some(Tok::Word(w)) if w == "ptr")
                                     && noundef_node(rhs)
+                            }
+                            "align" => {
+                                *p == "load"
+                                    && matches!(toks.get(3), Some(Tok::Word(w)) if w == "ptr")
+                                    && align_node(rhs)
                             }
                             "noundef" => *p == "load" && noundef_node(rhs),
                             _ => false,

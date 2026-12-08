@@ -67,9 +67,9 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
         .collect();
     let slot_lifetimes = crate::llvm_panic_alloca_check::slot_lifetimes(&clean, &blocks, &slots);
     let summary = summarize_blocks(&clean, &blocks, &debug_slots, &slot_lifetimes)?;
-    let entry_sexts = blocks[0]
-        .lines
+    let sext64: BTreeSet<String> = blocks
         .iter()
+        .flat_map(|b| &b.lines)
         .filter_map(|&line| crate::llvm_tail::assigned(clean[line].trim()))
         .filter_map(|(name, rhs)| {
             let mut words = rhs.split_whitespace();
@@ -130,6 +130,8 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
                 }
             }
         }
+        let non_panic_sexts: BTreeSet<String> =
+            sext64.intersection(&outside_defs).cloned().collect();
         let mut next_active = BTreeSet::new();
         let mut next_rewrites = BTreeMap::new();
         let mut touched_slots = BTreeSet::new();
@@ -141,7 +143,7 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
                     &blocks[bi],
                     &slots,
                     &slot_map,
-                    (&outside_defs, &entry_sexts),
+                    (&outside_defs, &non_panic_sexts),
                     noreturn,
                     target,
                 )

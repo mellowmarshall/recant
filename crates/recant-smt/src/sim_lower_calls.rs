@@ -79,7 +79,7 @@ impl Calls for Record {
         let free = fresh(s, &mut self.inputs, &name, &args);
         // a callee is a function of its store: a second call of it on the
         // same store has the first one's outcome
-        let c = same_outcome(&self.made, (proc, dir, &args), free);
+        let c = same_outcome(s, &self.made, (proc, dir, &args), free);
         self.made.push((proc, dir, args, c.clone()));
         Ok(c)
     }
@@ -109,7 +109,7 @@ impl core_seg::Calls for Match<'_> {
             true => Dir::Backward,
             false => Dir::Forward,
         };
-        let c = same_outcome(self.made, (proc, dir, &args), free);
+        let c = same_outcome(s, self.made, (proc, dir, &args), free);
         let o = c.machine.unwrap_or_else(|| Outcome {
             stop: Code::Assert.lit(),
             parks: st.parks.clone(),
@@ -134,8 +134,14 @@ impl core_seg::Calls for Match<'_> {
 /// calls already `made`: the outcome of the first of them of the same
 /// procedure and direction on an equal store, else `free` (the callee's
 /// certificate makes it a function of its store).
-fn same_outcome(made: &[Made], (proc, dir, args): (usize, Dir, &Args), free: Called) -> Called {
+fn same_outcome(
+    s: &mut Script,
+    made: &[Made],
+    (proc, dir, args): (usize, Dir, &Args),
+    free: Called,
+) -> Called {
     let mut c = free;
+    let share = args.2.is_some();
     for (p, d, a, m) in made.iter().rev() {
         if *p != proc || *d != dir || a.0.len() != args.0.len() {
             continue;
@@ -156,29 +162,38 @@ fn same_outcome(made: &[Made], (proc, dir, args): (usize, Dir, &Args), free: Cal
         {
             all.push(eq(x, y));
         }
-        let same = and(&all);
-        let pick = |theirs: &String, mine: &String| ite(&same, theirs, mine);
+        let same = match share {
+            true => s.define("lsame", Sort::Bool, &and(&all)),
+            false => and(&all),
+        };
+        let mut pick = |tag: &str, sort: Sort, theirs: &String, mine: &String| {
+            let t = ite(&same, theirs, mine);
+            match share {
+                true => s.define(tag, sort, &t),
+                false => t,
+            }
+        };
         let machine = match (&m.machine, &c.machine) {
             (Some(t), Some(o)) => Some(Outcome {
-                stop: pick(&t.stop, &o.stop),
+                stop: pick("lstop", machine::CODE, &t.stop, &o.stop),
                 parks: t
                     .parks
                     .iter()
                     .zip(&o.parks)
-                    .map(|(x, y)| pick(x, y))
+                    .map(|(x, y)| pick("lp", machine::PARK, x, y))
                     .collect(),
                 mem: match (&t.mem, &o.mem) {
-                    (Some(x), Some(y)) => Some(pick(x, y)),
+                    (Some(x), Some(y)) => Some(pick("lm", Sort::Mem, x, y)),
                     _ => o.mem.clone(),
                 },
             }),
             _ => c.machine.clone(),
         };
         c = Called {
-            ok: pick(&m.ok, &c.ok),
-            assert: pick(&m.assert, &c.assert),
+            ok: pick("lok", Sort::Bool, &m.ok, &c.ok),
+            assert: pick("lass", Sort::Bool, &m.assert, &c.assert),
             results: (c.results.iter().zip(&m.results))
-                .map(|(mine, theirs)| pick(theirs, mine))
+                .map(|(mine, theirs)| pick("lr", Sort::Bv(32), theirs, mine))
                 .collect(),
             machine,
         };

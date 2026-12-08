@@ -78,9 +78,9 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
     let slot_lifetimes =
         crate::panic_alloca_check::slot_lifetimes(&cleaned, &blocks, &entry_allocas, target);
     let block_info = collect_block_info(&cleaned, &blocks, &slot_debugs, &slot_lifetimes)?;
-    let entry_sexts = blocks[0]
-        .lines
+    let sext64: HashSet<String> = blocks
         .iter()
+        .flat_map(|b| &b.lines)
         .filter_map(|&line| crate::line::assignment(cleaned[line].trim()))
         .filter(|(_, rhs)| {
             matches!(
@@ -136,6 +136,10 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
             .into_iter()
             .filter(|n| !allocas.contains_key(n))
             .collect();
+        let non_panic_sexts: HashSet<String> = sext64
+            .intersection(&non_panic_non_alloca)
+            .cloned()
+            .collect();
         let mut next_verified = HashSet::new();
         let mut next_rewrites = HashMap::new();
         let mut used_allocas: HashSet<usize> = HashSet::new();
@@ -147,7 +151,7 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
                     &blocks[bi],
                     &entry_allocas,
                     &allocas,
-                    (&non_panic_non_alloca, &entry_sexts),
+                    (&non_panic_non_alloca, &non_panic_sexts),
                     noreturn,
                     target,
                 )

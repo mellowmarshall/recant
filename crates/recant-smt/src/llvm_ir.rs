@@ -491,7 +491,8 @@ pub(crate) fn read_at_gated(
     if let Some(x) = crate::llvm_names::twice(head, &fn_lines[1..]) {
         return Err(format!("`%{x}` is defined twice"));
     }
-    crate::llvm_slice_field::analyze(target, &noreturn, &rewritten, slices, &mut mem)?;
+    let field_ptrs =
+        crate::llvm_slice_field::analyze(target, &noreturn, &rewritten, slices, &mut mem)?;
     let (mut writes, mut rets, mut overflows) = (
         crate::llvm_ret::Writes::default(),
         None::<Vec<u32>>,
@@ -582,9 +583,12 @@ pub(crate) fn read_at_gated(
             _ => (None, text.as_str()),
         };
         let (op, tail) = rest.split_once(' ').unwrap_or((rest, ""));
-        if ptrs
+        if (ptrs
             .line(&mut mem, name, op, tail, (phis, insts))
-            .map_err(line_err)?
+            .map_err(line_err)?)
+            || (field_ptrs
+                .line(&mut mem, name, op, tail, (phis, insts))
+                .map_err(line_err)?)
         {
             continue;
         }

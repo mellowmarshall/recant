@@ -74,7 +74,7 @@ pub(crate) fn or_slices(
         && let Ok(f) = crate::llvm_ir::read_at_gated(gated, symbol, slices, (true, false))
         && f.memory
             .as_ref()
-            .is_some_and(|m| m.arrays.iter().any(|a| a.slice && a.shadow.is_some()))
+            .is_some_and(|m| m.arrays.iter().any(|a| a.slice))
         && let Ok(words) = expand_with(&f, false, true)
     {
         return Ok(words);

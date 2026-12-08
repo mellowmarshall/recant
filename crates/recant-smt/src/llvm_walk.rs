@@ -434,12 +434,13 @@ pub(crate) fn walk_mode(
             } = &i.kind
             {
                 let x = operand(&env, idx, *from)?;
-                let slice_len = f
-                    .memory
-                    .as_ref()
-                    .and_then(|m| f.slices.iter().find(|sl| sl.ptr == m.arrays[*array].name))
-                    .map(|sl| &sl.len);
-                let past = match slice_len {
+                let slice_info = f.memory.as_ref().and_then(|m| {
+                    let a = &m.arrays[*array];
+                    let sl = f.slices.iter().find(|sl| sl.ptr == a.name)?;
+                    let wpe = a.len().checked_div(sl.capacity).unwrap_or(1).max(1);
+                    Some((sl.len.as_str(), wpe))
+                });
+                let past = match slice_info {
                     None => crate::smtlib::app(
                         "bvuge",
                         &[
@@ -447,7 +448,7 @@ pub(crate) fn walk_mode(
                             &lit(32, u64::from(*len)),
                         ],
                     ),
-                    Some(slen_name) => {
+                    Some((slen_name, wpe)) => {
                         let slen = env.get(slen_name).ok_or_else(|| {
                             LlvmError::Refused(format!("slice length %{slen_name} is not in scope"))
                         })?;
@@ -468,9 +469,19 @@ pub(crate) fn walk_mode(
                             64 => slen.bits.clone(),
                             w => crate::smtlib::zext(64 - w, &slen.bits),
                         };
+                        let slen_words64 = if wpe == 1 {
+                            slen64
+                        } else if wpe.is_power_of_two() {
+                            crate::smtlib::app(
+                                "bvshl",
+                                &[&slen64, &lit(64, u64::from(wpe.trailing_zeros()))],
+                            )
+                        } else {
+                            crate::smtlib::app("bvmul", &[&slen64, &lit(64, u64::from(wpe))])
+                        };
                         or(&[
                             crate::smtlib::app("bvuge", &[&x64, &lit(64, u64::from(*len))]),
-                            crate::smtlib::app("bvuge", &[&at64, &slen64]),
+                            crate::smtlib::app("bvuge", &[&at64, &slen_words64]),
                         ])
                     }
                 };

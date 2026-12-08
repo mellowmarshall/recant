@@ -117,6 +117,11 @@ mod names;
 mod ops_signed_lemmas;
 mod ops_signed_split;
 mod optimized;
+mod output_quant;
+#[path = "../../../recant-lift/tests/support/output_quant_ir.rs"]
+mod output_quant_ir;
+#[path = "../../../recant-lift/tests/support/output_quant_near.rs"]
+mod output_quant_near;
 mod pebble;
 mod pebble_calibrated;
 mod pid_fft;

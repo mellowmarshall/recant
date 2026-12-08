@@ -159,6 +159,7 @@ pub(crate) fn returns(method: &str, receiver: &str, args: &[Option<String>]) -> 
     match method {
         "len" | "count" => Some("u32".into()),
         "contains" | "starts_with" | "ends_with" | "is_sorted" => Some("bool".into()),
+        "sort" if width(element).is_none() => None,
         "reverse" | "sort" | "rotate_left" | "rotate_right" | "set" | "swap" | "fill" => {
             Some(receiver.to_owned())
         }

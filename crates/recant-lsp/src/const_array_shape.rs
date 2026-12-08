@@ -1,15 +1,15 @@
 use crate::analysis::{Analysis, Resolved};
 use crate::const_let_methods::BYTES;
 use crate::record_array_symbols::INDEXED;
-use crate::symbols::Symbol;
+use crate::symbols::{Class, Symbol};
 use recant_syntax::lexer::Token;
 
 pub(crate) const UNKNOWN: &str = "?";
 
 const ELEMENT: [&str; 2] = ["first", "last"];
-const WHOLE: [&str; 12] = [
+const SPLIT: &str = "split_at";
+const WHOLE: [&str; 11] = [
     "reverse",
-    "sort",
     "set",
     "swap",
     "fill",
@@ -118,46 +118,129 @@ pub(crate) fn marks(tokens: &[Token], start: usize, end: usize) -> Option<Vec<us
     Some(found)
 }
 
+fn nesting(ty: &str) -> (usize, &str) {
+    let mut rest = ty.trim_start();
+    loop {
+        let bare = rest.trim_start_matches('&').trim_start();
+        let bare = ["mut", "secret"]
+            .iter()
+            .find_map(|word| {
+                bare.strip_prefix(word)
+                    .filter(|tail| !tail.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+            })
+            .map_or(bare, str::trim_start);
+        if bare.len() == rest.len() {
+            break;
+        }
+        rest = bare;
+    }
+    let mut layers = 0;
+    while let Some(inner) = rest.strip_prefix('[') {
+        layers += 1;
+        rest = inner.trim_start();
+    }
+    let end = rest
+        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
+        .unwrap_or(rest.len());
+    (layers, &rest[..end])
+}
+
 impl Analysis {
+    fn layers(&self, file: usize, offset: usize, ty: &str) -> usize {
+        let (mut total, name) = nesting(ty);
+        let mut name = name.to_owned();
+        let (mut file, mut offset) = (file, offset);
+        for _ in 0..16 {
+            let alias = match name.split_once("::") {
+                Some((module, member)) => self
+                    .module(file, module)
+                    .and_then(|target| self.exported_in(target, member, &[Class::TypeAlias])),
+                None => self.named(file, offset, &name, Some(Class::TypeAlias)),
+            };
+            let Some(alias) = alias else { break };
+            let symbol = alias.symbol;
+            let Some(target) = self.graph.files[alias.file]
+                .text
+                .get(symbol.selection.end..symbol.signature.end)
+                .and_then(|text| text.trim_start().strip_prefix('='))
+            else {
+                break;
+            };
+            let (layers, inner) = nesting(target);
+            total += layers;
+            name = inner.to_owned();
+            (file, offset) = (alias.file, symbol.selection.start);
+        }
+        total
+    }
+
+    fn depth(&self, hit: &Resolved<'_>, before: usize) -> usize {
+        let symbol = hit.symbol;
+        let offset = symbol.selection.start;
+        let annotation = self.graph.files[hit.file]
+            .text
+            .get(symbol.selection.end..symbol.signature.end)
+            .and_then(|text| text.trim_start().strip_prefix(':'));
+        if let Some(ty) = annotation {
+            return self.layers(hit.file, offset, ty);
+        }
+        if let Some(ty) = crate::const_receiver::shape(self, hit.file, symbol, before) {
+            return self.layers(hit.file, offset, &ty);
+        }
+        if symbol.class == Class::Array {
+            return 1;
+        }
+        symbol
+            .scalar
+            .as_deref()
+            .map_or(0, |ty| self.layers(hit.file, offset, ty))
+    }
+
     pub(crate) fn fields(
         &self,
         file: usize,
         base: usize,
         offset: usize,
     ) -> Option<impl Iterator<Item = Resolved<'_>>> {
+        let (hit, layers) = self.chain(file, base, offset)?;
+        if layers > 0 {
+            return None;
+        }
+        self.members(&hit)
+    }
+
+    pub(crate) fn chain(
+        &self,
+        file: usize,
+        base: usize,
+        offset: usize,
+    ) -> Option<(Resolved<'_>, usize)> {
         let tokens = &self.graph.files[file].tokens;
         let path = crate::record_array_symbols::field_path(tokens, base)?;
         let mut names = path.into_iter();
         names.next()?;
         let root = crate::record_array_symbols::field_base(tokens, base)?;
+        let before = if file == 0 { root } else { 0 };
         let mut hit = self.qualified(file, root, offset)?;
-        let mut unwrapped = false;
-        for name in names {
+        let mut layers = self.depth(&hit, before);
+        while let Some(name) = names.next() {
             if name == INDEXED {
-                unwrapped = true;
-                continue;
-            }
-            let array =
-                !unwrapped && crate::const_receiver::sequence(self, hit.file, hit.symbol).is_some();
-            if array {
-                if ELEMENT.contains(&name) {
-                    unwrapped = true;
-                    continue;
-                }
-                if WHOLE.contains(&name) {
-                    continue;
-                }
+                layers = layers.checked_sub(1)?;
+            } else if layers == 0 {
+                hit = self
+                    .members(&hit)
+                    .and_then(|mut members| members.find(|field| field.symbol.name == name))?;
+                layers = self.depth(&hit, before);
+            } else if ELEMENT.contains(&name) || name == "flatten" && layers > 1 {
+                layers -= 1;
+            } else if matches!(name, "chunks" | "windows") {
+                layers += 1;
+            } else if name == SPLIT {
+                names.next().filter(|half| matches!(*half, "0" | "1"))?;
+            } else if !WHOLE.contains(&name) {
                 return None;
             }
-            let member = self
-                .members(&hit)
-                .and_then(|mut members| members.find(|field| field.symbol.name == name))?;
-            hit = member;
-            unwrapped = false;
         }
-        if !unwrapped && crate::const_receiver::sequence(self, hit.file, hit.symbol).is_some() {
-            return None;
-        }
-        self.members(&hit)
+        Some((hit, layers))
     }
 }

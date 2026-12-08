@@ -50,7 +50,7 @@ fn method(doc: &Analysis, index: usize) -> Option<Method> {
     }
     if index >= 2
         && let Some(hit) = doc.resolve(0, index - 2)
-        && sequence(doc, hit.file, hit.symbol).is_none()
+        && sequence(doc, hit.file, hit.symbol, index).is_none()
         && hit.symbol.struct_type.is_some()
     {
         return None;

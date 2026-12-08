@@ -1,4 +1,5 @@
 use crate::analysis::Analysis;
+use crate::const_array_shape::member;
 use crate::const_let_methods::{
     BYTES, UNTYPED, ascii, fits, item, merge, resized, returns, signed, stores, typed,
 };
@@ -179,7 +180,16 @@ fn tail(doc: &Analysis, start: usize, last: usize, depth: usize) -> Shape {
         _ if token.kind == Kind::Identifier && (last == start || tokens[last - 1].text != ".") => {
             named(doc, last, depth)
         }
-        _ if last > start && tokens[last - 1].text == "." => Some(field_type(doc, last, depth)),
+        _ if last > start && tokens[last - 1].text == "." => {
+            let half = match token.kind {
+                Kind::Number(index) if last >= start + 2 && tokens[last - 2].text == ")" => {
+                    element(doc, start, last - 1, depth)
+                        .and_then(|pair| member(&pair, index as usize).map(str::to_owned))
+                }
+                _ => None,
+            };
+            Some(half.or_else(|| field_type(doc, last, depth)))
+        }
         _ => None,
     }
 }
@@ -205,18 +215,24 @@ fn named(doc: &Analysis, index: usize, depth: usize) -> Shape {
     if let Some(ty) = symbol.scalar.as_deref() {
         return matches!(ty.chars().next(), Some('[' | '(')).then(|| Some(spaced(ty)));
     }
+    let value = symbol
+        .initializer
+        .as_ref()
+        .filter(|n| hit.file == 0 && n.rule == Rule::Expression && n.end <= index);
+    let inferred = value.and_then(|n| expression(doc, n.start, n.end, depth));
+    if let Some(Some(ty)) = &inferred
+        && ty.starts_with('[')
+    {
+        return inferred;
+    }
     if let Some(ty) = symbol.struct_type.as_deref()
         && !ty.starts_with('$')
     {
         let ty = ty.strip_prefix("type ").unwrap_or(ty);
         return Some(Some(ty.strip_prefix("enum ").unwrap_or(ty).to_owned()));
     }
-    let value = symbol
-        .initializer
-        .as_ref()
-        .filter(|n| hit.file == 0 && n.rule == Rule::Expression && n.end <= index)?;
-    expression(doc, value.start, value.end, depth)
-        .or_else(|| symbol.struct_type.is_some().then_some(None))
+    value?;
+    inferred.or_else(|| symbol.struct_type.is_some().then_some(None))
 }
 
 fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {
@@ -239,7 +255,18 @@ fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {
             .scalar
             .as_deref()
             .filter(|_| hit.symbol.class == Class::ConstFunction)?;
-        return matches!(ty.chars().next(), Some('[' | '(')).then(|| Some(spaced(ty)));
+        if matches!(ty.chars().next(), Some('[' | '(')) {
+            return Some(Some(spaced(ty)));
+        }
+        let record = hit.symbol.struct_type.as_deref()?;
+        doc.resolve_record(hit.file, hit.symbol.selection.start, record, false)?;
+        let record = record.strip_prefix("type ").unwrap_or(record);
+        let named = ty
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == ':');
+        return Some(Some(
+            if named && ty != "Self" { ty } else { record }.to_owned(),
+        ));
     }
     if matches!(
         tokens[callee].text.as_str(),

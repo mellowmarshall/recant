@@ -100,10 +100,7 @@ pub(crate) fn opener(tokens: &[Token], close: usize) -> Option<usize> {
     None
 }
 
-pub(crate) fn sequence(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<Receiver> {
-    if let Some(ty) = symbol.scalar.as_deref().filter(|s| s.starts_with('[')) {
-        return Some(array(ty));
-    }
+fn textual(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<Receiver> {
     let text = &doc.graph.files[file].text;
     let declared = text
         .get(symbol.selection.end..symbol.signature.end)
@@ -122,6 +119,72 @@ pub(crate) fn sequence(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<R
     } else {
         value.starts_with("b\"").then_some(Receiver::Bytes)
     }
+}
+
+fn series(ty: &str) -> bool {
+    ty == BYTES || ty.starts_with('[')
+}
+
+fn constant(doc: &Analysis, symbol: &Symbol, offset: usize) -> bool {
+    symbol.class == Class::Const
+        || doc.indexes[0]
+            .iter()
+            .any(|s| s.class == Class::ConstFunction && symbols::contains(s.span, offset))
+}
+
+fn fixed(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<String> {
+    if let Some(ty) = symbol.scalar.as_deref().filter(|s| s.starts_with('[')) {
+        return Some(ty.to_owned());
+    }
+    declared(doc, file, symbol)
+}
+
+fn value(
+    doc: &Analysis,
+    file: usize,
+    symbol: &Symbol,
+    before: usize,
+    offset: usize,
+    depth: usize,
+) -> Option<String> {
+    let value = symbol
+        .initializer
+        .as_ref()
+        .filter(|n| matches!(n.rule, Rule::Expression | Rule::ConstArrayValue))
+        .filter(|n| file == 0 && n.end <= before)?;
+    expression(doc, value.start, value.end, offset, depth)
+}
+
+fn plain(kind: Receiver) -> String {
+    match kind {
+        Receiver::Bytes => BYTES.into(),
+        _ => "[word; _]".into(),
+    }
+}
+
+pub(crate) fn shape(doc: &Analysis, file: usize, symbol: &Symbol, before: usize) -> Option<String> {
+    if let Some(ty) = fixed(doc, file, symbol) {
+        return Some(ty);
+    }
+    let fallback = textual(doc, file, symbol);
+    if fallback.is_none() && symbol.scalar.is_some() {
+        return None;
+    }
+    let offset = symbol.selection.start;
+    let inferred = constant(doc, symbol, offset)
+        .then(|| value(doc, file, symbol, before, offset, 16))
+        .flatten()
+        .filter(|ty| series(ty));
+    inferred.or_else(|| fallback.map(plain))
+}
+
+pub(crate) fn sequence(
+    doc: &Analysis,
+    file: usize,
+    symbol: &Symbol,
+    before: usize,
+) -> Option<Receiver> {
+    typed(&shape(doc, file, symbol, before)?)
 }
 
 pub(crate) fn receiver(doc: &Analysis, base: usize, offset: usize) -> Option<Receiver> {
@@ -163,6 +226,7 @@ fn at(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<String
             }
             TokenKind::ByteString => Some(BYTES.into()),
             TokenKind::Identifier if bit_width(tokens, base) => Some("u32".into()),
+            TokenKind::Identifier if limit(tokens, base) => Some(tokens[base - 2].text.clone()),
             TokenKind::Identifier => named(doc, base, offset, depth),
             _ => None,
         },
@@ -172,6 +236,13 @@ fn at(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<String
 fn bit_width(tokens: &[Token], base: usize) -> bool {
     base >= 2
         && tokens[base].text == "BITS"
+        && tokens[base - 1].text == "::"
+        && crate::const_let_methods::typed(&tokens[base - 2].text)
+}
+
+fn limit(tokens: &[Token], base: usize) -> bool {
+    base >= 2
+        && matches!(tokens[base].text.as_str(), "MIN" | "MAX")
         && tokens[base - 1].text == "::"
         && crate::const_let_methods::typed(&tokens[base - 2].text)
 }
@@ -246,8 +317,11 @@ fn returns(name: &str, inner: &str) -> Option<String> {
             .into(),
         ),
         "rotate_left" | "rotate_right" | "min" | "max" if !sequence => same(),
-        "rotate_left" | "rotate_right" | "reverse" | "sort" | "concat" | "slice" | "take"
-        | "repeat" | "skip"
+        "sort" if sequence => element(inner)
+            .filter(|item| *item == UNKNOWN || scalar(item))
+            .and_then(|_| same()),
+        "rotate_left" | "rotate_right" | "reverse" | "concat" | "slice" | "take" | "repeat"
+        | "skip"
             if sequence =>
         {
             same()
@@ -319,41 +393,29 @@ fn expression(
 fn named(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<String> {
     let hit = doc.resolve(0, base)?;
     let symbol = hit.symbol;
-    let constant = symbol.class == Class::Const
-        || doc.indexes[0]
-            .iter()
-            .any(|s| s.class == Class::ConstFunction && symbols::contains(s.span, offset));
-    if !constant {
+    if !constant(doc, symbol, offset) {
         return None;
     }
-    if let Some(ty) = symbol.scalar.as_deref().filter(|s| s.starts_with('[')) {
-        return Some(ty.to_owned());
-    }
-    if let Some(ty) = declared(doc, hit.file, symbol) {
+    if let Some(ty) = fixed(doc, hit.file, symbol) {
         return Some(ty);
     }
-    let fallback = sequence(doc, hit.file, symbol);
-    if fallback.is_none() {
-        if let Some(ty) = symbol.scalar.as_deref() {
-            return Some(ty.to_owned());
-        }
-        if symbol.struct_type.is_some() {
-            return None;
-        }
+    let fallback = textual(doc, hit.file, symbol);
+    if fallback.is_none()
+        && let Some(ty) = symbol.scalar.as_deref()
+    {
+        return Some(ty.to_owned());
     }
-    if hit.file == 0
-        && let Some(value) = symbol
-            .initializer
-            .as_ref()
-            .filter(|n| matches!(n.rule, Rule::Expression | Rule::ConstArrayValue))
-        && value.end <= base
-        && let Some(kind) = expression(doc, value.start, value.end, offset, depth)
+    let record = fallback.is_none() && symbol.struct_type.is_some();
+    if let Some(kind) =
+        value(doc, hit.file, symbol, base, offset, depth).filter(|ty| !record || series(ty))
     {
         return Some(kind);
     }
+    if record {
+        return None;
+    }
     match fallback {
-        Some(Receiver::Bytes) => Some(BYTES.into()),
-        Some(_) => Some("[word; _]".into()),
+        Some(kind) => Some(plain(kind)),
         None => doc.scalar_type(hit.file, symbol).map(str::to_owned),
     }
 }

@@ -210,6 +210,16 @@ pub(crate) fn report_check(
     proofs: Option<&Proofs>,
     budgets: Option<&Budgets>,
 ) -> String {
+    render(&check_results(file, src, ds, proofs, budgets))
+}
+
+pub(crate) fn check_results(
+    file: &str,
+    src: &str,
+    ds: &[Diagnostic],
+    proofs: Option<&Proofs>,
+    budgets: Option<&Budgets>,
+) -> Vec<SarifResult> {
     let mut results = from_diagnostics(file, src, ds);
     if let Some(p) = proofs {
         results.extend(from_proofs(file, p));
@@ -217,7 +227,7 @@ pub(crate) fn report_check(
     if let Some(b) = budgets {
         results.extend(from_notes(file, Some(src), &b.refusals));
     }
-    render(&results)
+    results
 }
 
 pub(crate) fn report_test(files: &[FileResult], errors: &[String]) -> String {

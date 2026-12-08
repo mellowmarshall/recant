@@ -1,6 +1,6 @@
 //! Shared CLI subcommand and flag registry for parsing, completions, and man pages.
 
-use crate::{args_cost, args_harness, args_lint, args_onnx, args_test};
+use crate::{args_check, args_cost, args_harness, args_lint, args_onnx, args_test};
 
 /// Metadata for one `recant` subcommand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,16 +43,9 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "check",
-        summary: "Parse and check a Recant program, optionally proving contracts or budgets",
+        summary: "Check Recant files or directories, optionally proving contracts or budgets",
         choices: &[],
-        flags: &[
-            "--json",
-            "--format=",
-            "--prove",
-            "--explain",
-            "--budgets=",
-            "--params=",
-        ],
+        flags: args_check::FLAGS,
     },
     CommandSpec {
         name: "test",
@@ -378,7 +371,8 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--json" => "Emit machine-readable JSON output",
         "--format" => "Select output format (human, json, sarif; test also junit)",
         "--list" => "List the selected test files and vector counts without running them",
-        "--fail-fast" | "-x" => "Stop after the first failing test file",
+        "--fail-fast" | "-x" => "Stop after the first failing file (check or test)",
+        "--library" => "Check modules with no main entry point",
         "--prove" => "Prove procedure contracts with Z3",
         "--explain" => "Show counterexamples for refuted contracts",
         "--budgets" => "Check entry points against a budget file",

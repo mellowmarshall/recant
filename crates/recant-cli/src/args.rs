@@ -3,6 +3,7 @@
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
 
+use crate::args_check;
 use crate::args_cost::{self, CostCmd};
 use crate::args_harness::{self, HarnessCmd};
 use crate::args_lint::{self, LintCmd};
@@ -77,7 +78,7 @@ pub enum Cmd {
     Doctor(doctor::Args),
     #[doc = "Generate host bindings."]
     Bindgen(crate::bindgen::args::Args),
-    /// `check FILE ...` (`crate::check_gate`).
+    /// `check PATH... ...` (`crate::check_gate`).
     Check(CheckCmd),
     #[doc = "Check Recant source for avoidable thermodynamic costs."]
     Lint(LintCmd),
@@ -185,11 +186,11 @@ pub enum Cmd {
     Man(ManCmd),
 }
 
-/// `check FILE ...` (`crate::check_gate`).
+/// `check PATH... ...` (`crate::check_gate`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckCmd {
-    /// The file.
-    pub file: String,
+    /// The files and directories.
+    pub files: Vec<String>,
     /// Output format (`human`, `json`, or `sarif`).
     pub format: OutputFormat,
     /// Prove the contracts (`crate::check_prove`).
@@ -200,6 +201,10 @@ pub struct CheckCmd {
     pub budgets: Option<String>,
     /// The parameter set file; `None` is the default set.
     pub params: Option<String>,
+    /// Accept a module with no entry point.
+    pub library: bool,
+    /// Stop at the first file that fails.
+    pub fail_fast: bool,
 }
 
 /// The options of `profile --energy`.
@@ -267,7 +272,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             continue;
         }
         if files_only || !a.starts_with('-') || a == "-" {
-            if !matches!(cmd, "test" | "lint" | "doc") && !files.is_empty() {
+            if !matches!(cmd, "test" | "lint" | "doc" | "check") && !files.is_empty() {
                 return Err(format!("a second file `{a}`"));
             }
             files.push(a.to_owned());
@@ -302,6 +307,9 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     if cmd == "test" {
         return args_test::test(files, &get).map(|c| Some(Cmd::Test(c)));
     }
+    if cmd == "check" {
+        return args_check::check(files, &get).map(|c| Some(Cmd::Check(c)));
+    }
     if cmd == "lint" {
         return args_lint::lint(files, &get, &seen).map(|c| Some(Cmd::Lint(c)));
     }
@@ -324,14 +332,6 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         return Err(format!("`-o {out}` would overwrite the input"));
     }
     Ok(Some(match cmd {
-        "check" => Cmd::Check(CheckCmd {
-            file,
-            format: OutputFormat::parse(get("--json").is_some(), val("--format"))?,
-            prove: get("--prove").is_some(),
-            explain: get("--explain").is_some(),
-            budgets: val("--budgets").map(String::from),
-            params: val("--params").map(String::from),
-        }),
         "mir" => Cmd::Mir(crate::mir_export::parse(file, &get)?),
         "build" => Cmd::Build {
             file,

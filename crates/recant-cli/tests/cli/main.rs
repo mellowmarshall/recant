@@ -32,6 +32,7 @@ mod chacha_reg;
 mod check_explain;
 mod check_gate;
 mod check_prove_loops;
+mod check_v2;
 mod completions_sarif;
 mod const_array_combinators;
 mod const_array_param_patterns;

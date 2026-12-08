@@ -81,9 +81,10 @@ fn help_lists_commands_and_exit_codes() {
     for flag in ["--help", "-h", "help"] {
         let r = recant(&[flag]);
         assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{flag}");
-        for cmd in ["check", "mir", "build", "run", "debug"] {
+        for cmd in ["mir", "build", "run", "debug"] {
             assert!(r.out.contains(&format!("recant {cmd} FILE.rc")), "{cmd}");
         }
+        assert!(r.out.contains("recant check PATH..."), "check");
         assert!(r.out.ends_with(&format!("\n{}", help())), "{flag}");
     }
 }

@@ -43,6 +43,7 @@ use crate::project;
 use crate::sarif::{self, OutputFormat};
 use crate::source_budget;
 use crate::stages;
+use recant_ast::diag::Diagnostic;
 use recant_energy::Range;
 use recant_mir::cost::{CLASSES, Events};
 use recant_syntax::attrs::DENY_LOSS;
@@ -71,6 +72,29 @@ pub(crate) struct Budgets {
     pub(crate) refusals: Vec<Note>,
 }
 
+pub(crate) struct Diagnosed {
+    pub(crate) ds: Vec<Diagnostic>,
+    pub(crate) library: bool,
+    clean: bool,
+    denied: bool,
+    budgets: Option<String>,
+    params: Option<String>,
+    in_source: bool,
+}
+
+impl Diagnosed {
+    pub(crate) fn gated(&self, c: &CheckCmd) -> bool {
+        c.prove || self.budgets.is_some()
+    }
+}
+
+pub(crate) struct Gate {
+    pub(crate) ok: bool,
+    pub(crate) laws: Vec<&'static str>,
+    pub(crate) proofs: Option<Proofs>,
+    pub(crate) budgets: Option<Budgets>,
+}
+
 /// `recant check`.
 pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     if c.explain && !c.prove {
@@ -79,15 +103,69 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
             format!("`--explain` needs `--prove` {HINT}"),
         ));
     }
-    let src = stages::read(&c.file)?;
-    let mut ds = stages::diagnose_file(&c.file, &src)?
-        .err()
-        .unwrap_or_default();
+    let file = match c.files.as_slice() {
+        [one] if !std::fs::metadata(one).is_ok_and(|m| m.is_dir()) => one,
+        _ => return crate::check_batch::command(c),
+    };
+    let src = stages::read(file)?;
+    let d = diagnose(c, file, &src)?;
+    let ds = &d.ds;
+    let gated = d.gated(c);
+    match (c.format, gated) {
+        (OutputFormat::Json, false) => stages::say(&format!("{}\n", json_all(ds, &src)))?,
+        (OutputFormat::Sarif, false) => {
+            stages::say(&sarif::report_check(file, &src, ds, None, None))?;
+        }
+        (OutputFormat::Sarif, true) => {}
+        _ => stages::report(file, ds, &src),
+    }
+    if !gated {
+        return Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ds.is_empty())]);
+    }
+    let g = gate(c, file, &src, &d)?;
+    let text = match c.format {
+        OutputFormat::Json => format!(
+            "{{\"ok\":{},\"file\":{},\"laws_checked\":{},\"diagnostics\":{},\"proofs\":{},\"budgets\":{}}}\n",
+            g.ok,
+            string(file),
+            strings(&g.laws),
+            json_all(ds, &src).replace('\n', ""),
+            proofs_json(c, &g),
+            g.budgets.as_ref().map_or("null".to_string(), budgets_json),
+        ),
+        OutputFormat::Sarif => {
+            sarif::report_check(file, &src, ds, g.proofs.as_ref(), g.budgets.as_ref())
+        }
+        OutputFormat::Human => human(file, &g),
+    };
+    stages::say(&text)?;
+    Ok([Exit::Ok, Exit::Diagnostics][usize::from(!g.ok)])
+}
+
+pub(crate) fn diagnose(c: &CheckCmd, file: &str, src: &str) -> Result<Diagnosed, Exit> {
+    let mut ds = stages::diagnose_file(file, src)?.err().unwrap_or_default();
+    let mut library = false;
+    if c.library
+        && !ds.is_empty()
+        && let Some(stub) = crate::source_entry::library_stub(src)
+    {
+        library = true;
+        let stubbed = (stages::diagnose_file(file, &format!("{src}{stub}"))?)
+            .err()
+            .unwrap_or_default();
+        let real: Vec<_> = (stubbed.iter())
+            .filter(|d| d.span.end <= src.len())
+            .cloned()
+            .collect();
+        if stubbed.is_empty() || !real.is_empty() {
+            ds = real;
+        }
+    }
     let clean = ds.is_empty();
     let manifest = if clean {
-        project::configuration(&c.file)?
+        project::configuration(file)?
     } else {
-        project::for_file(&c.file).ok().flatten()
+        project::for_file(file).ok().flatten()
     };
     let budgets = project::defaults(manifest.as_ref(), c.budgets.clone(), |m| {
         m.energy.budgets.as_ref()
@@ -97,40 +175,42 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
         m.energy.params.as_ref()
     })
     .map_err(|e| stages::fail(Exit::Usage, e))?;
+    let entry = clean && !library;
     // a program with no `#` and no `import` has no attribute
-    let denied = match clean && (src.contains('#') || src.contains("import")) {
-        true => analyze_deny::denied_file(&c.file, &src),
+    let denied = match entry && (src.contains('#') || src.contains("import")) {
+        true => analyze_deny::denied_file(file, src),
         false => analyze_deny::Denied::default(),
     };
-    if clean && denied.names.is_empty() && c.params.is_some() && budgets.is_none() {
+    if entry && denied.names.is_empty() && c.params.is_some() && budgets.is_none() {
         let why = format!("`--params` is for --budgets or a program with {DENY_LOSS} {HINT}");
         return Err(stages::fail(Exit::Usage, why));
     }
     if !denied.names.is_empty() {
         let set = params.as_deref();
-        ds.extend(analyze_deny::diagnostics(&c.file, &src, &denied, set)?);
+        ds.extend(analyze_deny::diagnostics(file, src, &denied, set)?);
     }
-    let (own, budgeted_in_source) = match clean {
-        true => source_budget::diagnostics(&c.file, &src)?,
+    let (own, in_source) = match entry {
+        true => source_budget::diagnostics(file, src)?,
         false => (Vec::new(), false),
     };
     ds.extend(own);
-    let gate = c.prove || budgets.is_some();
-    match (c.format, gate) {
-        (OutputFormat::Json, false) => stages::say(&format!("{}\n", json_all(&ds, &src)))?,
-        (OutputFormat::Sarif, false) => {
-            stages::say(&sarif::report_check(&c.file, &src, &ds, None, None))?;
-        }
-        (OutputFormat::Sarif, true) => {}
-        _ => stages::report(&c.file, &ds, &src),
-    }
-    if !gate {
-        return Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ds.is_empty())]);
-    }
-    let proofs = match c.prove && clean {
+    Ok(Diagnosed {
+        ds,
+        library,
+        clean,
+        denied: !denied.names.is_empty(),
+        budgets,
+        params,
+        in_source,
+    })
+}
+
+pub(crate) fn gate(c: &CheckCmd, file: &str, src: &str, d: &Diagnosed) -> Result<Gate, Exit> {
+    let entry = d.clean && !d.library;
+    let proofs = match c.prove && entry {
         true => {
-            let lines: Vec<_> = crate::named_runs::runs_with_io(&c.file, &src)
-                .map_err(|e| stages::fail(Exit::Usage, format!("{}: {e}", c.file)))?
+            let lines: Vec<_> = crate::named_runs::runs_with_io(file, src)
+                .map_err(|e| stages::fail(Exit::Usage, format!("{file}: {e}")))?
                 .into_iter()
                 .map(|v| v.run)
                 .collect();
@@ -139,53 +219,42 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
             } else {
                 prove_file
             };
-            Some(prove(&c.file, &src, &lines))
+            Some(prove(file, src, &lines))
         }
         false => None,
     };
-    let budgets = match (&budgets, clean) {
-        (Some(f), true) => Some(budgeted(&c.file, f, params.as_deref(), false)?),
+    let budgets = match (&d.budgets, entry) {
+        (Some(f), true) => Some(budgeted(file, f, d.params.as_deref(), false)?),
         _ => None,
     };
-    let ok = ds.is_empty()
+    let ok = d.ds.is_empty()
         && proofs.as_ref().is_none_or(Proofs::ok)
         && budgets.as_ref().is_none_or(|b| b.refusals.is_empty());
     let mut passes = vec![BY_CHECK, BY_PARK, BY_EDITION];
-    if !denied.names.is_empty() {
+    if d.denied {
         passes.push(BY_DENY);
     }
     if proofs.is_some() {
         passes.push(BY_SPEC);
     }
-    if budgets.is_some() || budgeted_in_source {
+    if budgets.is_some() || d.in_source {
         passes.extend([BY_COST, BY_BUDGET]);
     }
-    let laws = checked_by(&passes);
     if c.format != OutputFormat::Sarif
         && let Some(e) = proofs.as_ref().and_then(|p| p.error.as_ref())
     {
-        warn!("recant: {}: --prove: {e}", c.file);
+        warn!("recant: {file}: --prove: {e}");
     }
-    let text = match c.format {
-        OutputFormat::Json => {
-            let ds = json_all(&ds, &src).replace('\n', "");
-            let proofs = proofs
-                .as_ref()
-                .map_or("null".to_string(), |p| p.json_explained(c.explain));
-            let budgets = budgets.as_ref().map_or("null".to_string(), budgets_json);
-            format!(
-                "{{\"ok\":{ok},\"file\":{},\"laws_checked\":{},\"diagnostics\":{ds},\"proofs\":{proofs},\"budgets\":{budgets}}}\n",
-                string(&c.file),
-                strings(&laws)
-            )
-        }
-        OutputFormat::Sarif => {
-            sarif::report_check(&c.file, &src, &ds, proofs.as_ref(), budgets.as_ref())
-        }
-        OutputFormat::Human => human(&c.file, ok, &laws, proofs.as_ref(), budgets.as_ref()),
-    };
-    stages::say(&text)?;
-    Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ok)])
+    Ok(Gate {
+        ok,
+        laws: checked_by(&passes),
+        proofs,
+        budgets,
+    })
+}
+
+pub(crate) fn proofs_json(c: &CheckCmd, g: &Gate) -> String {
+    (g.proofs.as_ref()).map_or("null".to_string(), |p| p.json_explained(c.explain))
 }
 
 /// The budget verdict of the native program `file` under the budget file
@@ -279,15 +348,9 @@ pub(crate) fn budgets_json(b: &Budgets) -> String {
     )
 }
 
-fn human(
-    file: &str,
-    ok: bool,
-    laws: &[&str],
-    proofs: Option<&Proofs>,
-    budgets: Option<&Budgets>,
-) -> String {
+pub(crate) fn human(file: &str, g: &Gate) -> String {
     let mut o = String::new();
-    if let Some(p) = proofs {
+    if let Some(p) = &g.proofs {
         let solver = p.solver.as_deref().unwrap_or("no solver");
         o += &format!("{file}: prove: {solver}: contracts: {}\n", p.contract_count);
         for r in &p.results {
@@ -297,7 +360,7 @@ fn human(
             }
         }
     }
-    if let Some(b) = budgets {
+    if let Some(b) = &g.budgets {
         let label = b.label.as_deref().unwrap_or("no entry point priced");
         o += &format!("{file}: budgets: {} (aJ {label})\n", b.file);
         for e in &b.entries {
@@ -309,7 +372,7 @@ fn human(
             o += &format!("  {}\n", n.human());
         }
     }
-    let verdict = ["FAILED", "ok"][usize::from(ok)];
-    o += &format!("{file}: {verdict} (laws checked: {})\n", laws.join(", "));
+    let verdict = ["FAILED", "ok"][usize::from(g.ok)];
+    o += &format!("{file}: {verdict} (laws checked: {})\n", g.laws.join(", "));
     o
 }

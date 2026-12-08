@@ -46,10 +46,11 @@ pub(crate) fn missing(doc: &Analysis, report: &Report) -> Vec<(String, Span, Str
     };
     let inline = !surface.slice(node).contains('\n');
     let indent = surface.indent(report.span.start);
-    let span = if gap.contains("//") {
-        Span::point(previous.span.end)
+    let span = Span::new(previous.span.end, close.span.start);
+    let comment_tail = if !inline && gap.contains("//") {
+        gap.rfind('\n').map_or(gap, |nl| &gap[..nl])
     } else {
-        Span::new(previous.span.end, close.span.start)
+        ""
     };
     bodies(doc, &surface, node, result)
         .into_iter()
@@ -62,13 +63,11 @@ pub(crate) fn missing(doc: &Analysis, report: &Report) -> Vec<(String, Span, Str
                 let tail = if previous.text == "," { "," } else { "" };
                 format!("{comma} {}{tail} ", arms.join(", "))
             } else {
-                let mut text = comma.to_owned();
+                let mut text = format!("{comma}{comment_tail}");
                 for arm in arms {
                     text.push_str(&format!("\n{indent}  {arm},"));
                 }
-                if span.start != span.end {
-                    text.push_str(&format!("\n{indent}"));
-                }
+                text.push_str(&format!("\n{indent}"));
                 text
             };
             (title.to_owned(), span, text)

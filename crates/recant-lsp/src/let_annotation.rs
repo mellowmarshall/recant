@@ -42,12 +42,17 @@ pub(crate) fn edits(
         let Some(value) = node.kids.iter().find(|n| n.rule == Rule::Expression) else {
             return;
         };
-        let mut candidates = types(doc, value, 64);
-        for ty in SCALARS {
-            if !candidates.iter().any(|known| known == ty) {
-                candidates.push(ty.to_owned());
+        let candidates = if let Some(enum_ty) = variant_enum(doc, value) {
+            vec![enum_ty]
+        } else {
+            let mut candidates = types(doc, value, 64);
+            for ty in SCALARS {
+                if !candidates.iter().any(|known| known == ty) {
+                    candidates.push(ty.to_owned());
+                }
             }
-        }
+            candidates
+        };
         let edit = candidates
             .into_iter()
             .map(|ty| Edit {
@@ -58,6 +63,57 @@ pub(crate) fn edits(
             .find(|edit| valid(doc, edit));
         out.extend(edit);
     });
+}
+
+fn variant_enum(doc: &Analysis, mut node: &Cst) -> Option<String> {
+    let tokens = &doc.graph.files[0].tokens;
+    for _ in 0..64 {
+        let parts: Vec<_> = node
+            .kids
+            .iter()
+            .filter(|n| n.rule.terminal().is_none())
+            .collect();
+        if node.rule == Rule::ConstCall {
+            if parts.iter().any(|n| n.rule == Rule::ConstMethodSuffix) {
+                return None;
+            }
+            let open = node.kids.iter().find(|n| n.rule == Rule::LeftParenthesis)?;
+            return variant_owner(doc, tokens, node.start, open.start);
+        }
+        if let Some(owner) = variant_owner(doc, tokens, node.start, node.end) {
+            return Some(owner);
+        }
+        let [only] = parts[..] else {
+            return None;
+        };
+        node = only;
+    }
+    None
+}
+
+fn variant_owner(
+    doc: &Analysis,
+    tokens: &[recant_syntax::lexer::Token],
+    start: usize,
+    end: usize,
+) -> Option<String> {
+    if end < start + 3 {
+        return None;
+    }
+    let slice = &tokens[start..end];
+    if !slice
+        .iter()
+        .all(|t| t.kind == recant_syntax::lexer::Kind::Identifier || t.text == "::")
+    {
+        return None;
+    }
+    let hit = doc.resolve(0, end - 1)?;
+    if hit.symbol.class != Class::Variant {
+        return None;
+    }
+    let sep = slice.iter().rposition(|t| t.text == "::")?;
+    let owner: String = slice[..sep].iter().map(|t| t.text.as_str()).collect();
+    (!owner.is_empty()).then_some(owner)
 }
 
 fn spaced(ty: &str) -> String {

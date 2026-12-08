@@ -243,7 +243,7 @@ fn scalar_const_match_gets_a_wildcard_arm() {
     for (body, arm) in [
         (
             "const fn pick(n: u32) -> u32 {\n  match n {\n    0 => 1,\n    _ if n > 4 => 2 // keep\n  }\n}\n",
-            "    _ if n > 4 => 2,\n    _ => 0, // keep\n  }",
+            "    _ if n > 4 => 2, // keep\n    _ => 0,\n  }",
         ),
         (
             "const fn side(n: u8) -> u32 {\n  let mut t: u32 = 0\n  match n {\n    0 => { t += 1 }\n  }\n  t\n}\n",
@@ -445,5 +445,20 @@ fn untyped_const_fn_lets_get_explicit_annotations() {
         refused(&mut c, LETS, needle, None, ANNOTATE);
     }
     refused(&mut c, LETS, "a = n + 1", Some("quickfix"), ANNOTATE);
+    let enum_let = "edition \"2027\"\nenum Opt { None, Some(u32) }\nconst fn pick(x: u32) -> u32 {\n  let opt = Opt::None\n  let sm = Opt::Some(x)\n  let tag = Opt::None\n  let a: u32 = if opt == Opt::None { 0 } else { 1 }\n  a + match sm { Opt::None => 0, Opt::Some(v) => v } + tag\n}\nx: u32\nfn main() { x += pick(3) }\n";
+    let next = rewritten(&mut c, enum_let, "opt = Opt::None", ANNOTATE);
+    assert!(next.contains("let opt: Opt = Opt::None"), "{next}");
+    recant_syntax::parse_checked(&next).unwrap();
+    let next = rewritten(&mut c, enum_let, "sm = Opt::Some(x)", ANNOTATE);
+    assert!(next.contains("let sm: Opt = Opt::Some(x)"), "{next}");
+    recant_syntax::parse_checked(&next).unwrap();
+    refused(&mut c, enum_let, "tag = Opt::None", None, ANNOTATE);
+    c.open(LIB_URI, LIB);
+    let imported = "edition \"2027\"\nimport \"lib.rc\" as lib\nconst fn pick() -> u32 {\n  let opt = lib::Option::None\n  if opt == lib::Option::None { 0 } else { 1 }\n}\nx: u32\nfn main() { x += pick() }\n";
+    let next = rewritten(&mut c, imported, "opt = lib::Option::None", ANNOTATE);
+    assert!(
+        next.contains("let opt: lib::Option = lib::Option::None"),
+        "{next}"
+    );
     c.close();
 }

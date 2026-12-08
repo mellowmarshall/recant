@@ -12,6 +12,7 @@ pub(crate) const FLAGS: &[&str] = &[
     "--max-events=",
     "--commands=",
     "--json",
+    "--named",
 ];
 
 #[doc = "Options for an interactive or scripted trace session."]
@@ -25,6 +26,7 @@ pub struct Args {
     pub(crate) max_events: usize,
     pub(crate) commands: Option<String>,
     pub(crate) json: bool,
+    pub(crate) named: bool,
 }
 
 pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
@@ -84,5 +86,6 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
         max_events,
         commands: values.get("--commands").map(|v| (*v).to_owned()),
         json: values.contains_key("--json"),
+        named: values.contains_key("--named"),
     })
 }

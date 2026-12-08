@@ -803,11 +803,18 @@ breakpoints and restore recorded state, including memory and park flags.
 Rewind does not repeat input or output. Empty stdin lines repeat the last
 navigation command except finish/rfinish. Scripts split on semicolons/newlines.
 
-`break LINE|PROC`, `breaks`, and `delete ID` manage numbered breakpoints. Line
+`break LINE|PROC [if LHS OP RHS]`, `breaks`, and `delete ID` manage numbered
+breakpoints. A condition compares a scalar path (`p.x`, `pts[0].y`), lowered
+word, or `m[ADDR]` with `==`, `!=`, `<`, `<=`, `>`, `>=` against a literal that
+fits its type, `true`/`false`, or another scalar; it is checked after each
+event in either direction. Line
 breaks match executed events after their changes in either direction. Procedure
 breaks match forward entry; reverse traversal stops at either boundary of that
-frame. `watch VAR|STRUCT|m[ADDR]`, `watches`, and `unwatch TARGET` manage watches;
-struct prefixes match flattened fields and watches also detect park changes.
+frame. `watch VAR|STRUCT|m[ADDR]|PATH`, `watches`, and `unwatch TARGET` manage watches;
+struct prefixes match flattened fields, paths match every word under them
+(memory elements and 64-bit halves), and watches also detect park changes.
+`state [PATH]` and `print PATH` decode declared globals and paths by type;
+`--named` adds the decoded globals to each status and JSON record (`named`).
 `print/p [VAR]`, `mem [ADDR [LEN]]`, `bt/backtrace`, `list/l [RADIUS]`, `where`,
 and `status/info` inspect state and source. `help/?` lists commands; `quit/q`
 ends the session. Verbs ignore case. See the language README for cursor and

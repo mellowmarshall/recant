@@ -1,9 +1,12 @@
 #[doc = "Debugger command-line options."]
 pub mod args;
 mod cmd;
+mod cond;
 mod engine;
 mod json;
+mod path;
 mod render;
+mod watch;
 
 use crate::{exit::Exit, stages};
 use cmd::Command;
@@ -49,8 +52,22 @@ pub(crate) fn command(args: &args::Args) -> Result<Exit, Exit> {
         .chain(&module.procs)
         .map(|p| p.name.clone())
         .collect();
+    let host = match recant_syntax::host_layout::read_file_tagged(
+        std::path::Path::new(&args.file),
+        &src,
+        false,
+    ) {
+        Ok(layout) => Ok(layout),
+        Err(ds) if args.named => {
+            stages::report(&args.file, &ds, &src);
+            return Err(Exit::Diagnostics);
+        }
+        Err(_) => Err("the host layout of this program could not be read".into()),
+    };
     let mut session = Session::new(module.vars, procedures, report);
     let view = View {
+        host: &host,
+        named: args.named,
         file: &args.file,
         source: &src,
         locations: crate::run_trace::Locations {
@@ -142,10 +159,14 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<String
     match command {
         Command::Move(nav, count) => s.navigate(nav, count, &view.locations),
         Command::Goto(step) => s.jump(step, &view.locations)?,
-        Command::Break(value) => {
+        Command::Break(value, cond) => {
+            let cond = cond.map(|c| cond::parse(&c, s, view.host)).transpose()?;
+            let shown = cond
+                .as_ref()
+                .map_or(value.clone(), |c| format!("{value} if {}", c.text));
             return s
-                .add_break(&value, &view.locations, view.source.lines().count())
-                .map(|id| format!("breakpoint {id}: {value}\n"));
+                .add_break(&value, cond, &view.locations, view.source.lines().count())
+                .map(|id| format!("breakpoint {id}: {shown}\n"));
         }
         Command::Breaks => return Ok(render::breaks(s)),
         Command::Delete(id) => {
@@ -155,27 +176,34 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<String
             return Ok(format!("deleted breakpoint {id}\n"));
         }
         Command::Watch(value) => {
-            let value = s.watch_target(&value)?;
-            s.watches.insert(value.clone());
+            let (value, targets) = watch::target(s, view.host, &value)?;
+            s.watches.insert(value.clone(), targets);
             return Ok(format!("watch {value}\n"));
         }
         Command::Watches => {
             return Ok(format!(
                 "watches:\n{}",
                 s.watches
-                    .iter()
+                    .keys()
                     .map(|s| format!("  {s}\n"))
                     .collect::<String>()
             ));
         }
         Command::Unwatch(value) => {
-            let value = s.watch_target(&value)?;
-            if !s.watches.remove(&value) {
+            let (value, _) = watch::target(s, view.host, &value)?;
+            if s.watches.remove(&value).is_none() {
                 return Err(format!("unknown watch {value}"));
             }
             return Ok(format!("removed watch {value}\n"));
         }
-        Command::Print(target) => return render::variables(s, target.as_deref()),
+        Command::Print(target) => {
+            return render::variables(s, target.as_deref()).or_else(|e| match target {
+                Some(t) => path::show(s, view.host, Some(&t))
+                    .map_err(|typed| if path::structured(&t) { typed } else { e }),
+                None => Err(e),
+            });
+        }
+        Command::State(target) => return path::show(s, view.host, target.as_deref()),
         Command::Mem(addr, len) => return render::memory(s, addr, len),
         Command::Backtrace => return Ok(view.backtrace(s)),
         Command::List(radius) => return view.list(s, radius),

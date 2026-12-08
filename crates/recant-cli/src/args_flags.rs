@@ -333,7 +333,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--msize" => "Data memory size in 32-bit words",
         "--store" => "Initial store words (comma-separated)",
         "--set" => "Set one declared global, field or element by name (PATH=VALUE, repeatable)",
-        "--named" => "Print the final store decoded as declared globals",
+        "--named" => "Decode declared globals (run: final store; debug: every status)",
         "--input" => "Input stream words (comma-separated)",
         "--trace" => "Emit source-mapped execution steps and stop backtraces (mir only)",
         "--trace-limit" => {

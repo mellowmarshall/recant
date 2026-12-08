@@ -91,12 +91,12 @@ pub(crate) fn write(store: &mut [u32], slots: &[usize], words: &[u32]) -> Result
     Ok(())
 }
 
-struct Segment {
-    name: String,
-    index: Vec<u32>,
+pub(crate) struct Segment {
+    pub(crate) name: String,
+    pub(crate) index: Vec<u32>,
 }
 
-fn parse_path(path: &str) -> Result<Vec<Segment>, String> {
+pub(crate) fn parse_path(path: &str) -> Result<Vec<Segment>, String> {
     path.split('.')
         .map(|part| {
             let (name, mut rest) = part.split_at(part.find('[').unwrap_or(part.len()));
@@ -298,7 +298,7 @@ impl Tree<'_> {
     }
 }
 
-fn find<'a>(fields: &'a [Field], name: &str) -> Option<&'a Field> {
+pub(crate) fn find<'a>(fields: &'a [Field], name: &str) -> Option<&'a Field> {
     let tuple = name
         .bytes()
         .all(|b| b.is_ascii_digit())
@@ -308,15 +308,15 @@ fn find<'a>(fields: &'a [Field], name: &str) -> Option<&'a Field> {
         .find(|f| f.name == name || tuple.as_deref() == Some(f.name.as_str()))
 }
 
-fn bounds(name: &str, axis: usize, i: u32, n: u32) -> String {
+pub(crate) fn bounds(name: &str, axis: usize, i: u32, n: u32) -> String {
     format!("index {i} is out of bounds for axis {axis} of `{name}` (length {n})")
 }
 
-fn dims(name: &str, want: usize, got: usize) -> String {
+pub(crate) fn dims(name: &str, want: usize, got: usize) -> String {
     format!("`{name}` has {want} dimension(s) but {got} index(es) were given")
 }
 
-fn range(ty: &str) -> (i128, i128) {
+pub(crate) fn range(ty: &str) -> (i128, i128) {
     match ty {
         "u8" => (0, u8::MAX.into()),
         "i8" => (i8::MIN.into(), i8::MAX.into()),
@@ -329,7 +329,7 @@ fn range(ty: &str) -> (i128, i128) {
     }
 }
 
-fn integer(v: &str) -> Option<i128> {
+pub(crate) fn integer(v: &str) -> Option<i128> {
     let (negative, body) = v.strip_prefix('-').map_or((false, v), |b| (true, b));
     let (digits, radix) = match body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
         Some(hex) => (hex, 16),

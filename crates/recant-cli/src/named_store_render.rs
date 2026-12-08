@@ -14,38 +14,63 @@ pub(crate) struct Named {
     globals: Vec<(String, Value)>,
 }
 
+pub(crate) type Read<'r> = dyn Fn(Vec<usize>) -> Vec<u32> + 'r;
+
+pub(crate) enum Part<'a> {
+    Field(&'a Field, At),
+    Record(&'a str, At),
+    Array(At, &'a [u32], &'static str, u32),
+}
+
 pub(crate) fn decode(layout: &Layout, vars: &[String], words: &[u32]) -> Result<Named, String> {
     let tree = Tree { layout, vars };
+    let read = reader(words);
     let globals = layout
         .globals
         .iter()
-        .map(|f| Ok((f.name.clone(), value(&tree, words, f, &At::default())?)))
+        .map(|f| Ok((f.name.clone(), value(&tree, &read, f, &At::default())?)))
         .collect::<Result<_, String>>()?;
     Ok(Named { globals })
 }
 
-fn value(tree: &Tree<'_>, words: &[u32], field: &Field, parent: &At) -> Result<Value, String> {
-    let at = parent.child(&field.name);
-    let read = |slots: Vec<usize>| -> Vec<u32> {
+pub(crate) fn reader(words: &[u32]) -> impl Fn(Vec<usize>) -> Vec<u32> + '_ {
+    |slots| {
         slots
             .into_iter()
             .map(|s| words.get(s).copied().unwrap_or(0))
             .collect()
+    }
+}
+
+pub(crate) fn part_text(
+    tree: &Tree<'_>,
+    read: &Read<'_>,
+    part: &Part<'_>,
+) -> Result<String, String> {
+    let v = match part {
+        Part::Field(field, parent) => value(tree, read, field, parent)?,
+        Part::Record(record, at) => record_value(tree, read, record, at.clone())?,
+        Part::Array(at, shape, ty, prefix) => array(tree, read, at, shape, ty, *prefix)?,
     };
+    Ok(human(&v))
+}
+
+fn value(tree: &Tree<'_>, read: &Read<'_>, field: &Field, parent: &At) -> Result<Value, String> {
+    let at = parent.child(&field.name);
     Ok(match &field.kind {
         Kind::Word(ty) => scalar(ty, &read(tree.scalar(&at)?)),
-        Kind::Array(n, ty) => array(tree, &read, &at, &[*n], ty, 0)?,
-        Kind::MultiArray(shape, ty) => array(tree, &read, &at, shape, ty, 0)?,
-        Kind::Record(record) => record_value(tree, words, record, at.into_record(None))?,
+        Kind::Array(n, ty) => array(tree, read, &at, &[*n], ty, 0)?,
+        Kind::MultiArray(shape, ty) => array(tree, read, &at, shape, ty, 0)?,
+        Kind::Record(record) => record_value(tree, read, record, at.into_record(None))?,
         Kind::RecordArray(n, record) => Value::List(
             (0..*n)
-                .map(|row| record_value(tree, words, record, at.clone().into_record(Some(row))))
+                .map(|row| record_value(tree, read, record, at.clone().into_record(Some(row))))
                 .collect::<Result<_, _>>()?,
         ),
     })
 }
 
-fn record_value(tree: &Tree<'_>, words: &[u32], record: &str, at: At) -> Result<Value, String> {
+fn record_value(tree: &Tree<'_>, read: &Read<'_>, record: &str, at: At) -> Result<Value, String> {
     let fields = tree.fields(record)?;
     let tuple = record.starts_with("Tuple")
         && fields
@@ -54,7 +79,7 @@ fn record_value(tree: &Tree<'_>, words: &[u32], record: &str, at: At) -> Result<
             .all(|(i, f)| f.name == format!("f{i}"));
     let values = fields
         .iter()
-        .map(|f| Ok((f.name.clone(), value(tree, words, f, &at)?)))
+        .map(|f| Ok((f.name.clone(), value(tree, read, f, &at)?)))
         .collect::<Result<Vec<_>, String>>()?;
     Ok(match tuple {
         true => Value::Tuple(values.into_iter().map(|(_, v)| v).collect()),
@@ -64,7 +89,7 @@ fn record_value(tree: &Tree<'_>, words: &[u32], record: &str, at: At) -> Result<
 
 fn array(
     tree: &Tree<'_>,
-    read: &impl Fn(Vec<usize>) -> Vec<u32>,
+    read: &Read<'_>,
     at: &At,
     shape: &[u32],
     ty: &str,
@@ -98,6 +123,14 @@ fn scalar(ty: &str, w: &[u32]) -> Value {
 
 pub(crate) fn scalar_text(ty: &str, words: &[u32]) -> String {
     human(&scalar(ty, words))
+}
+
+pub(crate) fn scalar_int(ty: &str, words: &[u32]) -> i128 {
+    match scalar(ty, words) {
+        Value::Int(n) => n,
+        Value::Bool(b) => b.into(),
+        _ => 0,
+    }
 }
 
 fn human(v: &Value) -> String {

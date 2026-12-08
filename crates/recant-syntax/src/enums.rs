@@ -42,6 +42,12 @@ pub(crate) struct Field {
     pub(crate) record: Option<String>,
 }
 
+pub(crate) fn unit_only(declarations: &[VariantDecl]) -> bool {
+    declarations
+        .iter()
+        .all(|d| matches!(d.payload, Payload::Unit))
+}
+
 pub(crate) fn type_key(name: &str) -> String {
     format!("enum {name}")
 }

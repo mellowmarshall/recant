@@ -23,6 +23,7 @@ mod bindgen_js;
 mod bindgen_native;
 mod bindgen_opt_consts;
 mod bindgen_python;
+mod bindgen_v3;
 mod borrows;
 mod budgets;
 mod bulk_composite_ops;

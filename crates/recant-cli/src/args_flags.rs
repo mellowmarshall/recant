@@ -106,7 +106,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "bindgen",
         summary: "Generate C99, C++20, Go, safe Rust or Python 3 host bindings for a Recant kernel",
         choices: &[],
-        flags: &["--lang=", "--out=", "--name=", "--opt", "--consts"],
+        flags: &[
+            "--lang=", "--out=", "--name=", "--opt", "--consts", "--check",
+        ],
     },
     CommandSpec {
         name: "build",
@@ -326,7 +328,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--max-events" => "Maximum retained debugger events (default 100000)",
         "--commands" => "Run debugger or REPL commands separated by semicolons or newlines",
         "--load" => "Load an edition 2027 source file into the REPL session",
-        "--check" => "Check canonical source formatting without writing",
+        "--check" => {
+            "Check formatting (fmt) or binding drift against --out (bindgen) without writing"
+        }
         "--write" => "Write canonical source formatting in place",
         "--diff" => "Print a unified diff to canonical source formatting",
         "--stdin-filepath" => "Name stdin (-) in fmt diagnostics, diffs and JSON",

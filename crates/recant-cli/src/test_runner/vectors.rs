@@ -38,15 +38,23 @@ fn compare(
     want: &Outcome,
     got: String,
 ) -> Result<(), String> {
-    if got == want.to_string() {
+    let raw_want = want.to_string();
+    if got == raw_want {
         return Ok(());
     }
-    let got = match recant_ast::runs::outcome(&got) {
+    let shown_got = match recant_ast::runs::outcome(&got) {
         Ok(o) if show.is_some() => shown(show, &o),
-        _ => got,
+        _ => got.clone(),
     };
-    let want = shown(show, want);
-    Err(format!("{engine} {direction}: want {want}, got {got}"))
+    let shown_want = shown(show, want);
+    if shown_want == shown_got {
+        return Err(format!(
+            "{engine} {direction}: want {shown_want} (raw {raw_want}), got {shown_got} (raw {got})"
+        ));
+    }
+    Err(format!(
+        "{engine} {direction}: want {shown_want}, got {shown_got}"
+    ))
 }
 
 pub(super) struct Target<'a> {

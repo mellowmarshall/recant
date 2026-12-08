@@ -31,9 +31,14 @@ impl Names {
     fn store(&self, block: &str) -> Result<String, String> {
         let mut words = blank(&self.layout, &self.vars);
         let mut seen: Vec<(Vec<usize>, &str)> = Vec::new();
-        let entries = match block.trim() {
+        let trimmed = block.trim();
+        let trimmed = match trimmed.strip_suffix(',') {
+            Some(rest) if !rest.trim().is_empty() => rest,
+            _ => trimmed,
+        };
+        let entries = match trimmed {
             "" => Vec::new(),
-            _ => block.split(',').collect(),
+            _ => trimmed.split(',').collect(),
         };
         for entry in entries {
             let entry = entry.trim();
@@ -52,6 +57,11 @@ impl Names {
             }
             let (ty, at) =
                 slots(&self.layout, &self.vars, path).map_err(|e| format!("`{path}`: {e}"))?;
+            if !self.memory && at.iter().any(|&slot| slot >= self.vars.len()) {
+                return Err(format!(
+                    "`{path}`: array has no memory because the program never accesses it"
+                ));
+            }
             if let Some((_, first)) = seen.iter().find(|(s, _)| *s == at) {
                 return Err(match *first == path {
                     true => format!("duplicate path `{path}`: give each path once"),
@@ -91,7 +101,14 @@ pub(crate) fn line(line: &str, names: &Names) -> Result<Vec<IoRun>, String> {
         if rest[open..].starts_with('}') {
             return Err(at("unmatched `}`, want `{ PATH = VALUE, ... }`".into()));
         }
-        out.push_str(&rest[..open]);
+        let before = &rest[..open];
+        let trimmed_before = before.trim_end();
+        if trimmed_before == "m" || trimmed_before.ends_with(" m") {
+            return Err(at(
+                "cannot combine a named `{ ... }` store with `m [...]`".into()
+            ));
+        }
+        out.push_str(before);
         let inner = &rest[open + 1..];
         let close = inner
             .find('}')
@@ -99,10 +116,24 @@ pub(crate) fn line(line: &str, names: &Names) -> Result<Vec<IoRun>, String> {
             .ok_or_else(|| at("unclosed `{`, want `{ PATH = VALUE, ... }`".into()))?;
         out.push_str(&names.store(&inner[..close]).map_err(at)?);
         rest = &inner[close + 1..];
+        let trimmed_after = rest.trim_start();
+        if trimmed_after == "m"
+            || trimmed_after.starts_with("m ")
+            || trimmed_after.starts_with("m[")
+        {
+            return Err(at(
+                "cannot combine a named `{ ... }` store with `m [...]`".into()
+            ));
+        }
     }
     out.push_str(rest);
-    flat(&format!("{PREFIX}{out}"))
-        .map_err(|e| e.replacen(&format!("{out:?}"), &format!("{body:?}"), 1))
+    flat(&format!("{PREFIX}{out}")).map_err(|e| {
+        if e.contains(&format!("{out:?}")) {
+            e.replacen(&format!("{out:?}"), &format!("{body:?}"), 1)
+        } else {
+            format!("{body:?}: {e}")
+        }
+    })
 }
 
 fn names(file: &str, src: &str) -> Result<Names, String> {
@@ -127,15 +158,24 @@ pub(crate) fn runs_with_io(file: &str, src: &str) -> Result<Vec<IoRun>, String> 
         .concat())
 }
 
-pub(crate) fn runs(file: &str, src: &str) -> Result<Vec<Run>, String> {
-    if !src.lines().any(named) {
-        return recant_ast::runs::runs(src);
-    }
-    runs_with_io(file, src)?
+pub(crate) fn runs_with_names(src: &str, names: &Names) -> Result<Vec<Run>, String> {
+    let lines = src.lines().filter(|l| l.starts_with(PREFIX));
+    lines
+        .map(|l| line(l, names))
+        .collect::<Result<Vec<_>, _>>()?
+        .concat()
         .into_iter()
         .map(|v| match v.input.is_empty() && v.output.is_empty() {
             true => Ok(v.run),
             false => Err("I/O run vectors require an engine that checks input and output".into()),
         })
         .collect()
+}
+
+pub(crate) fn runs(file: &str, src: &str) -> Result<Vec<Run>, String> {
+    if !src.lines().any(named) {
+        return recant_ast::runs::runs(src);
+    }
+    let names = names(file, src)?;
+    runs_with_names(src, &names)
 }

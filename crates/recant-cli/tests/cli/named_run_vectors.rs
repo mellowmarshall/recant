@@ -151,10 +151,38 @@ fn a_named_mismatch_prints_decoded_stores() {
         r.out.contains("mir forward: want [3, 4], got [3, 3]"),
         "{r:?}"
     );
+    let wrap = Temp::with(
+        "named-run-wrap-diff.rc",
+        "edition \"2027\"\nb: u8\nfn main() { b += 1 }\n// run: { b = 255 } -> { b = 0 }\n",
+    );
+    let r = test(&wrap, &["--engine", "both"]);
+    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+    assert!(
+        r.out
+            .contains("mir forward: want { b: 0 } (raw [0]), got { b: 0 } (raw [256])"),
+        "{r:?}"
+    );
+    assert!(
+        r.out
+            .contains("emu forward: want { b: 0 } (raw [0]), got { b: 0 } (raw [256])"),
+        "{r:?}"
+    );
+    let short = Temp::with(
+        "named-run-short-diff.rc",
+        "edition \"2027\"\nx: u32\ny: u32\nfn main() { x += 1 }\n// run: { x = 1 } -> [2]\n",
+    );
+    let r = test(&short, &[]);
+    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+    assert!(
+        r.out.contains(
+            "mir forward: want { x: 2, y: 0 } (raw [2]), got { x: 2, y: 0 } (raw [2, 0])"
+        ),
+        "{r:?}"
+    );
 }
 
 #[test]
-fn fuzz_check_and_lint_read_named_vectors() {
+fn fuzz_check_harness_and_lint_read_named_vectors() {
     let file = Temp::with("named-run-tools.rc", &shapes());
     let path = file.path().to_str().unwrap();
     let fuzz = recant(&["fuzz", path, "--iterations", "8"]);
@@ -163,6 +191,31 @@ fn fuzz_check_and_lint_read_named_vectors() {
     assert_eq!(check.code, Exit::Ok, "{check:?}");
     let prove = recant(&["check", path, "--prove"]);
     assert_eq!(prove.code, Exit::Ok, "{prove:?}");
+    let separate_prog = Temp::with("named-run-harness.rc", PAIR);
+    let prog_path = separate_prog.path().to_str().unwrap();
+    let separate_vecs = Temp::with(
+        "named-run-harness.vectors",
+        "// run: { x = 3, } -> { x = 3, y = 3, }\n// run: {} -> {}\n",
+    );
+    let (id, _) = recant_cli::energy_budget::locate(prog_path);
+    let budgets = Temp::with(
+        "named-run-harness.budgets",
+        &format!("{id} main data<=4294967295\n"),
+    );
+    let h = recant(&[
+        "harness",
+        prog_path,
+        "--vectors",
+        separate_vecs.path().to_str().unwrap(),
+        "--budgets",
+        budgets.path().to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(h.code, Exit::Ok, "{h:?}");
+    assert!(
+        h.out.contains("\"ok\":true") && h.out.contains("\"passed\":2"),
+        "{h:?}"
+    );
     let src = "edition \"2027\"\nx: u32\nfn main() {\n  local t: u32 = 0 { x += 1 } delocal t = 0\n}\n// run: { x = 4 } -> { x = 5 }\n";
     let lint = Temp::with("named-run-lint.rc", src);
     passes(&lint, &[], 1);
@@ -176,7 +229,7 @@ fn fuzz_check_and_lint_read_named_vectors() {
 
 #[test]
 fn bad_paths_and_values_are_refused() {
-    let small = "edition \"2027\"\nstruct Point { x: i32, y: i32 }\nn: u8\nx: u32\np: Point\narr: [u32; 3]\ngrid: [[u32; 2]; 2]\nfn main() { x += 1 }\n";
+    let small = "edition \"2027\"\nstruct Point { x: i32, y: i32 }\nn: u8\nx: u32\np: Point\narr: [u32; 3]\ngrid: [[u32; 2]; 2]\nfn main() { x += 1; arr[0] += 1; grid[0][0] += 1 }\n";
     for (line, want) in [
         ("{ x = 1, x = 2 } -> {}", "duplicate path `x`"),
         (
@@ -197,6 +250,16 @@ fn bad_paths_and_values_are_refused() {
         let out = fails(small, line);
         assert!(out.contains(want), "{line}: {out}");
     }
+    let unused_arr = "edition \"2027\"\nx: u32\narr: [u32; 3]\nfn main() { x += 1 }\n";
+    let ok = Temp::with(
+        "named-run-unused-ok.rc",
+        &format!("{unused_arr}// run: {{ x = 1 }} -> {{ x = 2 }}\n"),
+    );
+    passes(&ok, &[], 1);
+    let out = fails(unused_arr, "{ arr[0] = 1 } -> { arr[0] = 7, x = 1 }");
+    assert!(out.contains("array has no memory"), "{out}");
+    let out = fails(unused_arr, "{ x = 1 } -> { arr[0] = 7, x = 2 }");
+    assert!(out.contains("array has no memory"), "{out}");
 }
 
 #[test]
@@ -206,9 +269,18 @@ fn malformed_named_lines_are_refused() {
         ("{ x = } -> {}", "empty value"),
         ("{ = 1 } -> {}", "empty path"),
         ("{ , } -> {}", "empty entry"),
+        ("{ x = 1,, } -> {}", "empty entry"),
         ("{ x = 1, , y = 2 } -> {}", "empty entry"),
         ("{ x = 1 -> {}", "unclosed `{`"),
         ("{ x = 1 } } -> {}", "unmatched `}`"),
+        (
+            "{ x = 1 } m [0] -> { x = 1 }",
+            "cannot combine a named `{ ... }` store with `m [...]`",
+        ),
+        (
+            "[0] m { x = 1 } -> [0]",
+            "cannot combine a named `{ ... }` store with `m [...]`",
+        ),
         (
             "{ x = 200 } -> stop SAssert with horizon",
             "`with horizon` on a run that stops",

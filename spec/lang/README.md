@@ -1081,7 +1081,8 @@ index count, a whole struct or array, an out-of-range value, or `--set` with
 `--store` or `profile --lift` exits 2.
 
 A `// run:` line can write either store, or both, with the same paths:
-`// run: { PATH = VALUE, ... } -> { PATH = VALUE, ... }`. Unnamed words are
+`// run: { PATH = VALUE, ... } -> { PATH = VALUE, ... }` (an optional trailing
+comma is allowed). Unnamed words are
 0, and `{}` is the all-zero store. A named side can face a flat `[...]` side,
 and the line takes the same `in [...]`, `out [...]`, `stop REASON`, `with fuel
 N`, `with budget N` and `with horizon` as a flat line. A path given twice

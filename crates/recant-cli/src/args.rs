@@ -539,7 +539,7 @@ fn run_opts<'a>(
     let engine = match val("--engine") {
         None | Some("mir") => Engine::Mir,
         Some("emu") => Engine::Emu,
-        Some(e) => return Err(format!("unknown engine `{e}`: mir or emu")),
+        Some(e) => return Err(format!("unknown engine `{e}`: mir, emu or both")),
     };
     let only = |f: &str, e: Engine, why: &str| match val(f) {
         Some(_) if engine != e && !both => Err(format!("`{f}` is for --engine {why}")),

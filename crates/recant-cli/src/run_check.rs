@@ -174,24 +174,44 @@ fn body(r: &Report, named: &Named<'_>) -> Result<String, Exit> {
     Ok(text)
 }
 
-fn divergence(mir: &Report, emu: &Report) -> Option<String> {
-    for r in [mir, emu] {
-        if r.run.store.is_none() {
-            return Some(format!("{}: {}", r.engine, r.run.line));
-        }
+fn compare(mir: &Report, emu: &Report) -> (bool, bool, Option<String>) {
+    let matched = mir.run.line == emu.run.line
+        && mir.run.store == emu.run.store
+        && mir.run.output == emu.run.output
+        && mir.round_trip() == emu.round_trip();
+    let failed_runs: Vec<String> = [mir, emu]
+        .into_iter()
+        .filter(|r| r.run.store.is_none())
+        .map(|r| format!("{}: {}", r.engine, r.run.line))
+        .collect();
+    if !failed_runs.is_empty() {
+        let why = match matched {
+            true => format!("both: {}", mir.run.line),
+            false => failed_runs.join("; "),
+        };
+        return (matched, false, Some(why));
     }
     if mir.run.store != emu.run.store {
-        return Some("stores differ".into());
+        return (false, false, Some("stores differ".into()));
     }
     if mir.run.output != emu.run.output {
-        return Some("outputs differ".into());
+        return (false, false, Some("outputs differ".into()));
     }
-    for r in [mir, emu] {
-        if let Some(Err(why)) = r.round_trip() {
-            return Some(format!("{} roundtrip: {why}", r.engine));
-        }
+    let failed_rt: Vec<String> = [mir, emu]
+        .into_iter()
+        .filter_map(|r| match r.round_trip() {
+            Some(Err(why)) => Some(format!("{} roundtrip: {why}", r.engine)),
+            _ => None,
+        })
+        .collect();
+    if !failed_rt.is_empty() {
+        let why = match (matched, mir.round_trip()) {
+            (true, Some(Err(w))) => format!("both roundtrip: {w}"),
+            _ => failed_rt.join("; "),
+        };
+        return (matched, false, Some(why));
     }
-    None
+    (true, true, None)
 }
 
 pub(crate) fn command(
@@ -230,11 +250,10 @@ pub(crate) fn command(
     );
     let (text, passed) = match reports.as_slice() {
         [mir, emu] => {
-            let why = divergence(mir, emu);
-            let passed = why.is_none();
+            let (matched, passed, why) = compare(mir, emu);
             let text = match json {
                 true => format!(
-                    "{head},\"match\":{passed},\"passed\":{passed},\"reason\":{},\"mir\":{{{}}},\"emu\":{{{}}}}}\n",
+                    "{head},\"match\":{matched},\"passed\":{passed},\"reason\":{},\"mir\":{{{}}},\"emu\":{{{}}}}}\n",
                     reason(why.as_deref()),
                     body(mir, &named)?,
                     body(emu, &named)?
@@ -245,9 +264,11 @@ pub(crate) fn command(
                         let out = stages::output_suffix(&r.run.output);
                         t += &format!("{}: {}{out}\n{}", r.engine, r.run.line, rt_human(r));
                     }
-                    match &why {
-                        None => t += "engines: match\n",
-                        Some(w) => t += &format!("engines: diverge ({w})\n"),
+                    match (matched, &why) {
+                        (true, None) => t += "engines: match\n",
+                        (true, Some(w)) => t += &format!("engines: match\ncheck: failed ({w})\n"),
+                        (false, Some(w)) => t += &format!("engines: diverge ({w})\n"),
+                        (false, None) => t += "engines: diverge\n",
                     }
                     t + &named.human(mir.run.store.as_deref().filter(|_| passed))?
                 }

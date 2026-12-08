@@ -261,7 +261,39 @@ fn both_engines_fail_on_a_burn_round_trip() {
         r.out,
         "mir: [0, 3]\nroundtrip: failed (backward: stop SHorizon)\n\
 emu: [0, 3]\nroundtrip: failed (backward: stop SHorizon)\n\
-engines: diverge (mir roundtrip: backward: stop SHorizon)\n"
+engines: match\ncheck: failed (both roundtrip: backward: stop SHorizon)\n"
+    );
+    let r = run(
+        &[
+            &burn,
+            "--engine",
+            "both",
+            "--round-trip",
+            "--store",
+            "3,0",
+            "--json",
+        ],
+        Exit::Diagnostics,
+    );
+    json(
+        &r,
+        "assert j['match'] is True and j['passed'] is False
+assert j['reason'] == 'both roundtrip: backward: stop SHorizon'",
+    );
+    let assert_fail = Temp::with(
+        "assert_fail.rc",
+        "edition \"2027\"\nx: u32\nfn main() { assert x == 1; x += 1 }\n",
+    );
+    let ap = assert_fail.path().to_str().unwrap();
+    let r = run(&[ap, "--engine", "both"], Exit::Diagnostics);
+    assert_eq!(
+        r.out,
+        "mir: stop SAssert\nemu: stop SAssert\nengines: match\ncheck: failed (both: stop SAssert)\n"
+    );
+    let r = run(&[ap, "--engine", "both", "--json"], Exit::Diagnostics);
+    json(
+        &r,
+        "assert j['match'] is True and j['passed'] is False and j['reason'] == 'both: stop SAssert'",
     );
 }
 
@@ -290,6 +322,24 @@ fn both_engines_diverge_when_mir_runs_out_of_fuel() {
         "assert j['match'] is False and j['passed'] is False and j['reason'] == 'mir: stop SFuel'
 assert j['mir'] == {'outcome': 'stop SFuel', 'store': None, 'output': []}
 assert j['emu'] == {'outcome': 'ok', 'store': [5, 15, 5], 'output': []}",
+    );
+    let r = run(
+        &[
+            sum.as_str(),
+            "--engine",
+            "both",
+            "--store",
+            "0,0,5",
+            "--steps",
+            "2",
+            "--json",
+        ],
+        Exit::Diagnostics,
+    );
+    json(
+        &r,
+        "assert j['match'] is False and j['passed'] is False
+assert j['reason'] == 'mir: stop SFuel; emu: limit 2'",
     );
 }
 

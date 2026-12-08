@@ -37,12 +37,10 @@ pub(crate) fn check(
     let redundant = amount > 0
         && (amount % 64 == 0 || (amount % 32 == 0 && widths.place(source, place) == Some(32)));
     if redundant {
-        let (edit, replacement) = source.remove(statements, index);
         out.push(Rewrite {
             cleanup: Cleanup::RedundantRotate,
             span: source.span(node),
-            edit,
-            replacement,
+            edit: Some(source.remove(statements, index, index)),
         });
     }
 }

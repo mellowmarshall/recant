@@ -13,11 +13,12 @@ pub(crate) const USAGE: &str =
     "  recant lint [--fix] [--format human|json|sarif] [--json] [--params SET]
               [--rule RULE[,RULE...]] [--exclude RULE[,RULE...]] PATH...
              Check .rc files and directories for thermodynamic lints.
-             Rules accept names or LINT-001 through LINT-011; flags can repeat.
+             Rules accept names or LINT-001 through LINT-015; flags can repeat.
              Exclusions take priority. --json is an alias for --format json.
-             Algebraic rules: zero-update, inverse-pair (both editions).
-             Cleanup rules: unused-const-mut (2027 const fn), redundant-rotate,
-             unused-local (both editions).
+             Algebraic rules: zero-update, inverse-pair, self-swap, double-swap
+             (both editions).
+             Cleanup rules: unused-const-mut, unused-const-let (2027 const fn),
+             redundant-rotate, unused-local (both editions), empty-else (2027).
              --fix applies verified rewrites. Exit 1 if any lint remains.
 ";
 

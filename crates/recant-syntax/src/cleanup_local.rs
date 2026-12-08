@@ -42,7 +42,7 @@ pub(crate) fn check(
         return;
     }
     let span = source.span(node);
-    let (edit, replacement) = match (inner.first(), inner.last()) {
+    let edit = match (inner.first(), inner.last()) {
         (Some(first), Some(last)) => {
             let (first, last) = (source.span(first), source.span(last));
             let mut text = source.src[first.start..last.end].to_owned();
@@ -50,13 +50,12 @@ pub(crate) fn check(
             text.push_str(&source.comments(Span::new(last.end, span.end)));
             (span, text)
         }
-        _ => source.remove(statements, index),
+        _ => source.remove(statements, index, index),
     };
     out.push(Rewrite {
         cleanup: Cleanup::UnusedLocal,
         span,
-        edit,
-        replacement,
+        edit: Some(edit),
     });
 }
 

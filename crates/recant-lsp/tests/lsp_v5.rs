@@ -289,8 +289,6 @@ fn inverse_pairs_comments_skip_identity_cast_and_action_filters() {
         "x ^= y; x ^= y",
         "x rotl= y; x rotr= y",
         "x rotr= y; x rotl= y",
-        "x <=> y; x <=> y",
-        "x <=> y; y <=> x",
     ] {
         let text = format!("edition \"2027\"\nx: u32\ny: u32\nfn main() {{ {body} }}\n");
         client.open(URI, &text);
@@ -302,6 +300,20 @@ fn inverse_pairs_comments_skip_identity_cast_and_action_filters() {
                 .str()
                 .unwrap()
                 .contains("inverse-pair")
+        );
+        apply_action(&mut client, &text, &found[0]);
+    }
+    for body in ["x <=> y; x <=> y", "x <=> y; y <=> x"] {
+        let text = format!("edition \"2027\"\nx: u32\ny: u32\nfn main() {{ {body} }}\n");
+        client.open(URI, &text);
+        clean(&mut client, URI);
+        let found = actions(&mut client, &text, 0, text.len(), None);
+        assert_eq!(found.len(), 1, "{body}: {found:?}");
+        assert!(
+            field(&found[0], "title")
+                .str()
+                .unwrap()
+                .contains("double-swap")
         );
         apply_action(&mut client, &text, &found[0]);
     }

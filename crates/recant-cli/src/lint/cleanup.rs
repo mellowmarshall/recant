@@ -14,19 +14,17 @@ pub(super) fn scan(
 ) {
     for rewrite in rewrites(src, tokens, tree) {
         let text = &src[rewrite.span.start..rewrite.span.end];
+        let name = tokens
+            .iter()
+            .rev()
+            .find(|token| token.span.end <= rewrite.span.end)
+            .map_or(text, |token| token.text.as_str());
         let (rule, message, suggestion) = match rewrite.cleanup {
-            Cleanup::UnusedConstMut => {
-                let name = tokens
-                    .iter()
-                    .rev()
-                    .find(|token| token.span.end <= rewrite.span.end)
-                    .map_or(text, |token| token.text.as_str());
-                (
-                    Rule::UnusedConstMut,
-                    format!("No assignment in scope changes {name}"),
-                    "Remove the unused mut",
-                )
-            }
+            Cleanup::UnusedConstMut => (
+                Rule::UnusedConstMut,
+                format!("No assignment in scope changes {name}"),
+                "Remove the unused mut",
+            ),
             Cleanup::RedundantRotate => (
                 Rule::RedundantRotate,
                 "Rotating by a whole multiple of the word width preserves the value".into(),
@@ -38,26 +36,44 @@ pub(super) fn scan(
                     .into(),
                 "Replace the local block with its body",
             ),
+            Cleanup::SelfSwap => (
+                Rule::SelfSwap,
+                "Swapping a place with itself preserves its value".into(),
+                "Remove the no-op self-swap",
+            ),
+            Cleanup::DoubleSwap => (
+                Rule::DoubleSwap,
+                "The second swap exchanges the same two places back".into(),
+                "Remove the cancelling swap pair",
+            ),
+            Cleanup::UnusedConstLet => (
+                Rule::UnusedConstLet,
+                format!("Nothing in scope reads or assigns {name}"),
+                "Remove the binding or prefix its name with _",
+            ),
+            Cleanup::EmptyElse => (
+                Rule::EmptyElse,
+                "The else block is empty".into(),
+                "Remove the empty else block",
+            ),
         };
-        let edit = Edit {
-            span: rewrite.edit,
-            replacement: rewrite.replacement,
-        };
+        let edit = rewrite
+            .edit
+            .map(|(span, replacement)| Edit { span, replacement });
         if rule == Rule::UnusedConstMut
-            && !Checked::read(path, &edit.apply(src))
-                .is_ok_and(|next| fix::same_control_and_data(checked, &next))
+            && !edit.as_ref().is_some_and(|edit| {
+                Checked::read(path, &edit.apply(src))
+                    .is_ok_and(|next| fix::same_control_and_data(checked, &next))
+            })
         {
             continue;
         }
-        let edit = if rule == Rule::UnusedLocal
-            && src.lines().any(|line| line.starts_with("// run:"))
-            && !Checked::read(path, &edit.apply(src))
-                .is_ok_and(|next| next.mir.vars == checked.mir.vars)
-        {
-            None
-        } else {
-            Some(edit)
-        };
+        let edit = edit.filter(|edit| {
+            rule != Rule::UnusedLocal
+                || !src.lines().any(|line| line.starts_with("// run:"))
+                || Checked::read(path, &edit.apply(src))
+                    .is_ok_and(|next| next.mir.vars == checked.mir.vars)
+        });
         findings.push(Finding {
             rule,
             span: rewrite.span,

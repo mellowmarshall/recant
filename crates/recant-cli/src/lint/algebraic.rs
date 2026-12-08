@@ -166,9 +166,6 @@ fn inverse(source: &Surface<'_>, a: &Cst, b: &Cst) -> bool {
             ) && same(ae, be)
                 && total(source, ae)
         }
-        (Syntax::Swap, Syntax::Swap, [x, y], [z, w]) => {
-            (same(x, z) && same(y, w)) || (same(x, w) && same(y, z))
-        }
         _ => false,
     }
 }

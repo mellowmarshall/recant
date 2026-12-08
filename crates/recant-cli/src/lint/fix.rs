@@ -65,7 +65,11 @@ pub(super) fn lint(
                             && count_burns(&next.mir) <= count_burns(&checked.mir)
                             && verify_projected((&filename, &src), &checked.mir, &next.mir)
                     }
-                    Rule::ZeroUpdate | Rule::InversePair | Rule::RedundantRotate => {
+                    Rule::ZeroUpdate
+                    | Rule::InversePair
+                    | Rule::RedundantRotate
+                    | Rule::SelfSwap
+                    | Rule::DoubleSwap => {
                         (!checked.budgets_ok || next.budgets_ok)
                             && count_burns(&next.mir) <= count_burns(&checked.mir)
                             && verify_execution((&filename, &src), &checked.mir, &next.mir, false)

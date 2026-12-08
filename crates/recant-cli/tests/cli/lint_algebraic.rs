@@ -154,7 +154,7 @@ fn lint_algebraic_inverse_pairs_and_separators() {
                         3 + usize::from(!prefix.is_empty()) + usize::from(!suffix.is_empty());
                     let source =
                         format!("{}// run: [7, 3] -> [7, {end_y}]\n", program(modern, &body));
-                    let text = fixed(&source, "inverse-pair");
+                    let text = fixed(&source, "inverse-pair,double-swap");
                     assert!(!text.contains(&a) && !text.contains(&b), "{text}");
                 }
             }

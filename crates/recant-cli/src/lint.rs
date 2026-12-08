@@ -39,6 +39,10 @@ pub(crate) enum Rule {
     UnusedConstMut,
     RedundantRotate,
     UnusedLocal,
+    SelfSwap,
+    DoubleSwap,
+    UnusedConstLet,
+    EmptyElse,
 }
 
 struct Edit {

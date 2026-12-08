@@ -642,6 +642,11 @@ compare an enum value with an integer. A bare unit variant such as
 (`const T: u32 = Color::Red`, `state.tag == Color::Red`) and is an enum value
 where the type is `Color`.
 
+In edition `"2027"` constant code, also use `==` and `!=` on two structs of
+one type, two tuples, two arrays of one length and element type (inline
+literals included, on either side), and two byte strings. Do not order or do
+arithmetic on these values, and do not compare them with a scalar.
+
 In a `const fn`, `match` statements and `match` values accept
 `Option::None`, `Color::Red | Color::Blue`, `Option::Some(v)`,
 `Pair::Both(a, _)`, `Op::Add { a, b }`, `Op::Add { a, .. }`, `Op::Add { .. }`,

@@ -51,6 +51,7 @@ mod const_enum_check;
 mod const_enum_eval;
 mod const_enum_match;
 mod const_enum_types;
+mod const_eq;
 mod const_expr;
 pub mod const_typed;
 pub mod const_values;

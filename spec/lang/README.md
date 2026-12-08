@@ -766,6 +766,16 @@ variant and its payload are equal. Two different enums, an enum value and an
 integer, and all other operators are refused. An enum value has no fields:
 read the payload with `match`.
 
+In edition `"2027"` constant code, `==` and `!=` also compare two structs of
+one type, two tuples, two arrays, and two byte strings, and give `bool`.
+Structs and tuples compare field by field, arrays element by element at any
+depth, and byte strings byte by byte (`b"a" != b"ab"`). An inline literal
+compares with a typed value on either side: `A == [1, 2, 3]`,
+`Point { x: 1, y: 2 } == P`, `(1, true) == T`. Ordering and arithmetic on
+these values, different struct types, a struct and a tuple, different tuple
+arity, array length or element type, different `[T; N]` lengths, an aggregate
+and a scalar, and an untyped element out of the typed range are `R-WF-017`.
+
 A bare unit variant keeps its scalar meaning. `const T: u32 = Color::Red`,
 `match tag { Color::Red => ... }` on a `u32`, and `state.tag == Color::Red`
 read the tag word. The same `Color::Red` is an enum value where the context

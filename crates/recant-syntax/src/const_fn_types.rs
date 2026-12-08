@@ -110,6 +110,9 @@ pub(crate) fn check_binary(
     if let Some(result) = crate::const_enum_check::equality(op, a, b, span) {
         return result;
     }
+    if let Some(result) = crate::const_eq::check(op, a, b, span) {
+        return result;
+    }
     let (a, b) = (&untag(a), &untag(b));
     require_scalar(a, span)?;
     require_scalar(b, span)?;

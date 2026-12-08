@@ -1,0 +1,185 @@
+//! Runs for the command line: the step loop with its bounded trace and
+//! statistics, and the output of a plain run.
+
+use recant_emu::disasm::word_text;
+use recant_emu::machine::{Dir, Machine, Trap};
+use recant_emu::step::step;
+use recant_emu::trace;
+
+use crate::cli_args::Opts;
+use crate::cli_json::{self as json, Obj};
+use crate::stats::Stats;
+
+/// The trace events of one or more runs, each as a text line or a JSON
+/// object. Only the first `limit` are kept; the rest are counted.
+pub struct Tracer {
+    limit: Option<u64>,
+    json: bool,
+    lines: Vec<String>,
+    events: u64,
+}
+
+impl Tracer {
+    /// A tracer for the options, if they ask for a trace.
+    pub fn of(o: &Opts) -> Option<Tracer> {
+        o.trace.then(|| Tracer {
+            limit: o.trace_limit,
+            json: o.json,
+            lines: Vec::new(),
+            events: 0,
+        })
+    }
+
+    fn record(&mut self, n: u64, before: &Machine, outcome: Result<&Machine, Trap>) {
+        self.events += 1;
+        if self.limit.is_some_and(|l| self.lines.len() as u64 >= l) {
+            return;
+        }
+        self.lines.push(if self.json {
+            event(n, before, outcome)
+        } else {
+            trace::line(n, before, outcome)
+        });
+    }
+
+    fn truncated(&self) -> bool {
+        self.events > self.lines.len() as u64
+    }
+
+    /// Print the text lines and, if events were dropped, a notice.
+    pub fn print(&self) {
+        for l in &self.lines {
+            println!("{l}");
+        }
+        if self.truncated() {
+            println!(
+                "... (trace truncated at {} of {} events)",
+                self.lines.len(),
+                self.events
+            );
+        }
+    }
+
+    /// Add `trace` and `trace_truncated` to `o`.
+    pub fn json(&self, o: Obj) -> Obj {
+        o.raw("trace", json::array(&self.lines))
+            .raw("trace_truncated", self.truncated())
+    }
+}
+
+/// One trace event as a JSON object.
+fn event(n: u64, before: &Machine, outcome: Result<&Machine, Trap>) -> String {
+    let pc = trace::step_pc(before);
+    let instr = before
+        .prog
+        .get(pc as usize)
+        .map_or_else(|| "-".to_string(), |&w| word_text(w));
+    let (changes, stop) = match outcome {
+        Ok(after) => (trace::changes(before, after), None),
+        Err(t) => (Vec::new(), Some(t)),
+    };
+    let dir = match before.dir {
+        Dir::Forward => "F",
+        Dir::Backward => "B",
+    };
+    Obj::default()
+        .raw("step", n)
+        .str("dir", dir)
+        .raw("pc", pc)
+        .str("instr", &instr)
+        .raw(
+            "changes",
+            json::array(changes.iter().map(|c| json::string(c))),
+        )
+        .raw("stop", json::trap(stop))
+        .end()
+}
+
+/// How a run ended.
+pub struct Outcome {
+    /// The trap of the stopping step; `None` at the step limit.
+    pub trap: Option<Trap>,
+    /// Completed steps; the stopping step does not count.
+    pub steps: u64,
+    /// Statistics, if asked for.
+    pub stats: Option<Stats>,
+}
+
+impl Outcome {
+    /// The text of the stop: `stops with T after N steps`.
+    pub fn text(&self) -> String {
+        match self.trap {
+            Some(t) => format!("stops with {t} after {} steps", self.steps),
+            None => format!("reaches the step limit after {} steps", self.steps),
+        }
+    }
+}
+
+/// Step `m` in its direction until a step stops, at most `limit` attempts.
+pub fn run(m: &mut Machine, limit: u64, mut tracer: Option<&mut Tracer>, stats: bool) -> Outcome {
+    let mut stats = stats.then(|| Stats::new(m));
+    let mut n = 0;
+    let trap = loop {
+        if n == limit {
+            break None;
+        }
+        let before = (tracer.is_some() || stats.is_some()).then(|| m.clone());
+        let r = step(m);
+        n += 1;
+        if let Some(b) = &before {
+            if let Some(t) = tracer.as_deref_mut() {
+                t.record(n, b, r.map(|()| &*m));
+            }
+            if let (Ok(()), Some(s)) = (r, stats.as_mut()) {
+                s.record(b, m);
+            }
+        }
+        if let Err(t) = r {
+            break Some(t);
+        }
+    };
+    let steps = if trap.is_some() { n - 1 } else { n };
+    Outcome { trap, steps, stats }
+}
+
+/// A plain run: trace, stop, final state and statistics.
+pub fn run_mode(o: &Opts, mut m: Machine) {
+    let mut tracer = Tracer::of(o);
+    let out = run(&mut m, o.steps, tracer.as_mut(), o.stats);
+    if o.json {
+        let status = if out.trap.is_some() {
+            "stopped"
+        } else {
+            "running"
+        };
+        let mut obj = Obj::default()
+            .str("mode", "run")
+            .str("status", status)
+            .raw("trap", json::trap(out.trap))
+            .raw("steps", out.steps);
+        obj = json::machine(obj, &m);
+        if let Some(t) = &tracer {
+            obj = t.json(obj);
+        }
+        if let Some(s) = &out.stats {
+            obj = obj.raw("stats", s.json());
+        }
+        println!("{}", obj.end());
+        return;
+    }
+    if let Some(t) = &tracer {
+        t.print();
+    }
+    match out.trap {
+        Some(t) => println!(
+            "stopped: {t} at step {} ({} steps ran)",
+            out.steps + 1,
+            out.steps
+        ),
+        None => println!("running: step limit {} reached", out.steps),
+    }
+    print!("{}", trace::state(&m));
+    if let Some(s) = &out.stats {
+        print!("{}", s.human("stats"));
+    }
+}

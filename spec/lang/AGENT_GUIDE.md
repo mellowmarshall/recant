@@ -540,6 +540,29 @@ because `skip` is a reserved word: use `A.slice::<K, A.len() - K>()` on a
 top-level constant, or `a.slice::<K, M>()` with an explicit constant length
 `M` inside a `const fn`, to drop the first `K` elements.
 
+Edition "2027" also adds byte serialization, array ordering and array
+rotation. `x.to_le_bytes()` and `x.to_be_bytes()` accept only an integer
+receiver. They return the two's-complement bytes of the value in little-endian
+or big-endian order: `u8` and `i8` give `[u8; 1]`, `u16` and `i16` give
+`[u8; 2]`, `u32`, `i32`, a word and an untyped integer give `[u8; 4]`, and `u64`
+and `i64` give `[u8; 8]`. An untyped integer that is too large for 32 bits is
+an R-WF-017 error; cast it with `as u64` first. On a constant array or a byte
+string, `rotate_left(n: u32)` and `rotate_right(n: u32)` turn the elements by
+`n % len` and keep the receiver type; an empty byte string stays empty. These
+two methods keep their bit meaning on an integer receiver. On an integer array
+or a byte string, `min()` and `max()` take no argument and return the smallest
+or largest element (`u8` for a byte string); on an integer, they still take one
+argument. `sort()` returns the elements in ascending order with the receiver
+type, and `is_sorted()` returns `true` when the elements do not decrease. An
+empty byte string or an array with one element is sorted. All of these
+comparisons are signed for `i8`, `i16`, `i32` and `i64` elements and unsigned
+for the other types. `product()` returns the wrapping product of an integer
+array at the element width, as `sum()` does. These methods chain with the
+others: `(0x01020304 as u32).to_be_bytes().reverse()` and
+`a.sort().rotate_left(1)`. A `bool` receiver or element, a struct, tuple or
+nested element, `product()` on a byte string, `min()` or `max()` of an empty
+byte string and an incorrect number of arguments are R-WF-017 errors.
+
 A method call, an index, a field or a tuple index can also follow a number, a
 byte string, an array literal or comprehension, a record literal, a tuple
 literal or a parenthesized expression: `16.ilog2()`, `[1, 2, 3].reverse().first()`,

@@ -206,8 +206,17 @@ pub fn say(text: &str) -> Result<(), Exit> {
 /// line's RESULT (or, on the emulator, the trap, `unclean STORE` or the
 /// step limit); the exit says how the run ended.
 pub fn run(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Exit, Exit> {
+    let (line, exit, _) = outcome(m, o, input)?;
+    say(&format!("{line}\n"))?;
+    Ok(exit)
+}
+
+pub(crate) type Finished = (String, Exit, Option<Vec<u32>>);
+
+pub(crate) fn outcome(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Finished, Exit> {
     let store = start(m, o)?;
     let mut output = Vec::new();
+    let mut last = None;
     let (line, exit) = checked(m, |c| match o.engine {
         Engine::Mir => {
             let dir = [Dir::Forward, Dir::Backward][usize::from(o.backward)];
@@ -218,6 +227,7 @@ pub fn run(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Exit, Exit> {
             };
             let run = run_seen_io(c, dir, (o.fuel, o.budget), start, &mut streams, |_| {});
             output = streams.output;
+            last = run.as_ref().ok().map(State::words);
             Ok(result(run.map(|s| s.words())))
         }
         Engine::Emu => {
@@ -228,12 +238,13 @@ pub fn run(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Exit, Exit> {
             let mut start = b.load(&store, dir);
             start.input.extend(input);
             let run = b.run_observed(start, o.steps, |_| {}, |m| output.clone_from(&m.output));
+            if let Emu::Done(ws) = &run {
+                last = Some(ws.clone());
+            }
             Ok(emulated(&b, run, o.steps))
         }
     })?;
-    let output = output_suffix(&output);
-    say(&format!("{line}{output}\n"))?;
-    Ok(exit)
+    Ok((format!("{line}{}", output_suffix(&output)), exit, last))
 }
 
 pub(crate) fn output_suffix(output: &[u32]) -> String {

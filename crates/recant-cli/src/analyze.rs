@@ -267,7 +267,7 @@ pub(crate) fn analyze_io(
         None => "",
     };
     let mut a = Analyzer::new(lines, ll);
-    let (profile, exit) = watched_io(file, lift, o, input, opt, &mut a)?;
+    let (profile, exit) = watched_io(file, lift, o, (input, &[]), opt, &mut a)?;
     let debug = recant_lift::position::Debug::of(ll);
     finish_analysis(file, lift, &mut a, &debug, profile, exit)
 }

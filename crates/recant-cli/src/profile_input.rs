@@ -78,11 +78,13 @@ pub(crate) fn input(
     lift: Option<&str>,
     o: &RunOpts,
     opt: bool,
+    sets: &[crate::named_store::Set],
 ) -> Result<(Prepared, Vec<u32>), Exit> {
     let src = stages::read(file)?;
     let Some(func) = lift else {
         let module = stages::module(file, &src, opt)?;
-        let store = stages::start(&module, o)?;
+        let named = crate::named_store::resolve(file, &module, sets, o)?;
+        let store = stages::start(&module, &named)?;
         let p = Prepared {
             module,
             copy: None,

@@ -71,6 +71,8 @@ pub mod init_templates;
 mod lint;
 pub mod man;
 mod mir_export;
+mod named_store;
+mod named_store_render;
 pub mod onnx;
 mod onnx_fields;
 pub mod onnx_json;
@@ -196,12 +198,19 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             opt,
             trace,
             json,
+            sets,
+            named,
         } => {
             if trace.is_some() || json {
-                run_trace::command(&file, &opts, &input, opt, trace, json)
+                let flags = run_trace::Flags { trace, json, named };
+                run_trace::command(&file, &opts, &input, opt, &sets, flags)
             } else {
                 let m = stages::module(&file, &stages::read(&file)?, opt)?;
-                stages::run(&m, &opts, &input)
+                let opts = named_store::resolve(&file, &m, &sets, &opts)?;
+                match named {
+                    true => named_store_render::run(&file, &m, &opts, &input),
+                    false => stages::run(&m, &opts, &input),
+                }
             }
         }
         Cmd::Profile {
@@ -212,6 +221,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             opt,
             json,
             energy,
+            sets,
         } => {
             let resolve = |mut e: args::EnergyOpts| {
                 e.params = project::energy_params(&file, e.params)?;
@@ -222,7 +232,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 &file,
                 lift.as_deref(),
                 &opts,
-                &input,
+                (&input, &sets),
                 opt,
                 json,
                 energy.as_ref(),

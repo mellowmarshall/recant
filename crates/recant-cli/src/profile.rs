@@ -364,18 +364,18 @@ pub fn watched(
     opt: bool,
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
-    watched_io(file, lift, o, &[], opt, w)
+    watched_io(file, lift, o, (&[], &[]), opt, w)
 }
 
 pub(crate) fn watched_io(
     file: &str,
     lift: Option<&str>,
     o: &RunOpts,
-    input_words: &[u32],
+    (input_words, sets): (&[u32], &[crate::named_store::Set]),
     opt: bool,
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
-    let (i, store) = input(file, lift, o, opt)?;
+    let (i, store) = input(file, lift, o, opt, sets)?;
     watched_input(file, lift, &i, (&store, input_words), &[], o, w, &mut None)
 }
 
@@ -486,13 +486,13 @@ pub fn command(
     file: &str,
     lift: Option<&str>,
     o: &RunOpts,
-    input_words: &[u32],
+    start: (&[u32], &[(String, String)]),
     opt: bool,
     json: bool,
     energy: Option<&EnergyOpts>,
 ) -> Result<Exit, Exit> {
     let params = energy.map(crate::profile_energy::params).transpose()?;
-    let (p, exit) = watched_io(file, lift, o, input_words, opt, &mut ())?;
+    let (p, exit) = watched_io(file, lift, o, start, opt, &mut ())?;
     let text = match (energy.zip(params), json) {
         (Some((e, (ps, f))), true) => crate::profile_energy::json(&p, &ps, &f, e),
         (Some((e, (ps, f))), false) => crate::profile_energy::table(&p, &ps, &f, e),

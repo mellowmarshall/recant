@@ -4,7 +4,7 @@ use recant_emu::step::DEFAULT_STEPS;
 
 #[doc = "The usage line of `recant bench`."]
 pub const USAGE: &str =
-    "  recant bench FILE.rc [--store W,W,...] [--input W,W,...] [--engine mir|emu|both]
+    "  recant bench FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--engine mir|emu|both]
                       [--iterations N] [--warmup N] [--fuel N] [--budget N] [--steps N]
                       [--opt | --compare-opt] [--round-trip] [--json | --markdown]
 ";
@@ -12,6 +12,7 @@ pub const USAGE: &str =
 #[doc = "The flags of `recant bench`; a trailing `=` takes a value."]
 pub const FLAGS: &[&str] = &[
     "--store=",
+    "--set=",
     "--input=",
     "--engine=",
     "--iterations=",
@@ -55,6 +56,8 @@ pub struct Args {
     pub file: String,
     #[doc = "The start store; `None` is all 0."]
     pub store: Option<Vec<u32>>,
+    #[doc = "Named `--set PATH=VALUE` start values."]
+    pub sets: Vec<(String, String)>,
     #[doc = "Input words in stream order."]
     pub input: Vec<u32>,
     #[doc = "The engines, in report order."]
@@ -98,6 +101,7 @@ impl Args {
 
 pub(crate) fn parse<'a>(
     file: String,
+    sets: Vec<(String, String)>,
     get: &impl Fn(&str) -> Option<Option<&'a str>>,
 ) -> Result<Args, String> {
     let on = |f: &str| get(f).is_some();
@@ -124,6 +128,7 @@ pub(crate) fn parse<'a>(
         store: val("--store")
             .map(|s| store(s).map_err(|e| format!("--store: {e}")))
             .transpose()?,
+        sets,
         input: words(val("--input").unwrap_or_default()).map_err(|e| format!("--input: {e}"))?,
         engines,
         iterations,

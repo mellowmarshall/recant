@@ -735,6 +735,27 @@ Emulator reports use null source locations and an empty backtrace. With
 in text. `--trace` requires the MIR engine; `--trace-limit` requires `--trace`.
 Without `--trace` or `--json`, the run output is unchanged.
 
+## Named store
+
+`recant run`, `recant debug`, `recant bench`, and `recant profile` accept
+repeatable `--set PATH=VALUE` instead of positional `--store` words. A path
+names one declared scalar: a global (`x`), a struct or tuple field (`p.x`,
+`s.inner.y`, `t.0`), or an array element (`a[2]`, `grid[1][2]`, `pts[1].x`).
+Values are checked against the declared type: `bool` takes `true`, `false`,
+`0`, or `1`; integers take decimal or `0x` hex, and signed types take a
+leading `-`. `u64` and `i64` fill their low and high words. Every other word,
+including compiler scratch words and array memory, starts at 0. The last value
+for a repeated path wins. An unknown path, an out-of-bounds index, a wrong
+index count, a whole struct or array, an out-of-range value, or `--set` with
+`--store` or `profile --lift` exits 2.
+
+`recant run --named` prints the run line, then one `name = value` line per
+declared global in source order, for example `p = { x: 3, y: -4 }`,
+`t = (1, -4)`, `grid = [[1, 2], [3, 4]]`, or `(no globals)`. With `--json`,
+the report adds `named`, an object with JSON numbers, booleans, arrays, and
+objects (tuples are arrays); it is null when the run stops. With `--trace`,
+the named lines follow the trace.
+
 ## Scriptable time-travel debugging
 
 Use `recant debug FILE.rc --commands "step 2; bt; back 2; print; status" --json`

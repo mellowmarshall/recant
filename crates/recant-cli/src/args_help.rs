@@ -28,12 +28,14 @@ pub fn usage() -> String {
   recant mir FILE.rc [--opt] [--dot | --json]
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
-  recant run FILE.rc [--store W,W,...] [--input W,W,...] [--backward] [--engine mir|emu]
-                     [--fuel N] [--budget N] [--steps N] [--opt] [--trace [--trace-limit N]] [--json]
-  recant debug FILE.rc [--store W,W,...] [--input W,W,...] [--backward]
+  recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
+                     [--engine mir|emu] [--fuel N] [--budget N] [--steps N] [--opt]
+                     [--trace [--trace-limit N]] [--json] [--named]
+  recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                        [--fuel N] [--budget N] [--opt] [--max-events N]
                        [--commands CMDS] [--json]
-  recant profile FILE [--lift FUNC] [--store W,W,...] [--input W,W,...] [--fuel N] [--budget N]
+  recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
+                      [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
   recant analyze FILE [--lift FUNC [--opt]] [--store W,W,...] [--input W,W,...] [--fuel N] [--budget N]
@@ -158,6 +160,13 @@ pub fn usage() -> String {
              method and its limits); a function it cannot count is refused, with no figure
   --store    the start store, one word (decimal or 0x hex) per variable (default all 0);
              a program that uses the data memory may add its words: W,W m W,W
+  --set PATH=VALUE  run, debug, bench, profile (not with --store or --lift): set one declared
+             global, struct or tuple field, or array element by name (x, p.x, t.0, grid[1][2],
+             pts[1].x) to a value checked against its declared type (bool: true, false, 0 or 1;
+             integers: decimal or 0x hex; u64 and i64 fill their low and high words); repeatable,
+             the last value for a path wins; every other word starts at 0
+  --named    run: after the run report, print each declared global as `name = value` in source
+             order (`(no globals)` when there are none); with --json, a `named` object
   --input    input stream words (decimal or 0x hex), in read order
   --trace    run: source-mapped steps, changes, and stop backtrace; requires --engine mir
   --trace-limit N  retain at most N events (positive integer, default 1000); requires --trace

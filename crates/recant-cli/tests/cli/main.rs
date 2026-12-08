@@ -128,6 +128,7 @@ mod lift_support;
 pub(crate) use lift_support::ir;
 
 mod multi_dim;
+mod named_store;
 
 mod fmt_cmd;
 mod stdlib_codec;

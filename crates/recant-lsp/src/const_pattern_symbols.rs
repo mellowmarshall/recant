@@ -18,11 +18,11 @@ pub(crate) fn name(node: &Cst) -> Option<&Cst> {
 }
 
 impl Index<'_> {
-    pub(crate) fn const_pattern_bindings(&mut self, node: &Cst, scope: Span) -> bool {
+    pub(crate) fn const_pattern_bindings(&mut self, node: &Cst, scope: Span, named: bool) -> bool {
         let Some(pattern) = child(node, Rule::ConstBindingPattern) else {
             return false;
         };
-        if child(pattern, Rule::ConstNamePattern).is_some() {
+        if !named && child(pattern, Rule::ConstNamePattern).is_some() {
             return false;
         }
         crate::syntax_nodes::walk(pattern, &mut |part| {
@@ -45,6 +45,22 @@ impl Index<'_> {
     }
 }
 
+fn element(ty: &str) -> &str {
+    let Some(inner) = ty.strip_prefix('[') else {
+        return ty;
+    };
+    let mut depth = 0usize;
+    for (index, ch) in inner.char_indices() {
+        match ch {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            ';' if depth == 0 => return &inner[..index],
+            _ => {}
+        }
+    }
+    ty
+}
+
 pub(crate) enum ValueType<'a> {
     Scalar(&'a str),
     Record(Resolved<'a>),
@@ -62,7 +78,10 @@ impl Analysis {
         if node.rule == Rule::ModernPatternAlternative {
             return self.enum_payload_type(file, symbol, node);
         }
-        if node.rule != Rule::ConstLet {
+        if !matches!(
+            node.rule,
+            Rule::ConstLet | Rule::ConstFor | Rule::ConstComprehension
+        ) {
             return None;
         }
         let pattern = child(node, Rule::ConstBindingPattern)?;
@@ -70,6 +89,10 @@ impl Analysis {
             self.pattern_source_type(file, ty, depth)?
         } else {
             self.pattern_source_type(file, child(node, Rule::Expression)?, depth)?
+        };
+        let value = match value {
+            ValueType::Scalar(ty) if node.rule != Rule::ConstLet => ValueType::Scalar(element(ty)),
+            value => value,
         };
         self.pattern_projection(file, pattern, symbol.selection, value, depth)
     }

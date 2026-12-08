@@ -98,7 +98,7 @@ impl Sequence {
     }
 }
 
-pub(crate) fn reads_local(expr: &ConstExpr, local: &impl Fn(&str) -> bool) -> bool {
+pub(crate) fn reads_local(expr: &ConstExpr, local: &dyn Fn(&str) -> bool) -> bool {
     match expr {
         ConstExpr::Name(name) | ConstExpr::Boolean(name, _) => local(&name.text),
         ConstExpr::Record(_, fields, base, _) => fields
@@ -120,6 +120,10 @@ pub(crate) fn reads_local(expr: &ConstExpr, local: &impl Fn(&str) -> bool) -> bo
         }
         ConstExpr::ArrayLength(path, indices, _) => {
             local(&path[0].text) || indices.iter().any(|e| reads_local(e, local))
+        }
+        ConstExpr::Comprehension(iteration, value) => {
+            iteration.any(&|e| reads_local(e, local))
+                || reads_local(value, &|name| !iteration.pattern.binds(name) && local(name))
         }
         _ => false,
     }

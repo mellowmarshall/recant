@@ -102,29 +102,6 @@ impl Evaluator<'_> {
         checked_array(out, span)
     }
 
-    pub(crate) fn comprehension(&mut self, expr: &ConstExpr) -> Result<ConstValue, Diagnostic> {
-        let ConstExpr::Comprehension(name, lo, hi, inclusive, mods, value, span) = expr else {
-            unreachable!()
-        };
-        let (start, end, ty) = self.range(lo, hi, *inclusive, *span)?;
-        let sequence = mods.sequence(start, end, self.stride(mods, *span)?);
-        if !(1..=1024).contains(&sequence.count) {
-            return Err(invalid(*span, "invalid constant comprehension length"));
-        }
-        let mut out = Vec::new();
-        for i in 0..sequence.count {
-            self.step(*span)?;
-            self.bind(name, self.cursor(ty, sequence.at(i)), false)?;
-            let item = self.expr(value)?;
-            self.locals.remove(&name.text);
-            if leaves(&item).saturating_mul(sequence.count as usize) > 1024 {
-                return Err(invalid(*span, "constant array exceeds 1024 scalar leaves"));
-            }
-            out.push(item);
-        }
-        checked_array(out, *span)
-    }
-
     pub(crate) fn assign(
         &mut self,
         name: &Name,

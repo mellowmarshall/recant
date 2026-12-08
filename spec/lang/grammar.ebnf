@@ -595,7 +595,8 @@ or assign = "|=" ;
 shift left assign = "<<=" ;
 shift right assign = ">>=" ;
 const if = "if", expression, const block, [ "else", ( const if | const block ) ] ;
-const for = "for", identifier, "in", modern for range, const block ;
+const for = "for", const binding pattern, "in", const iterable, const block ;
+const iterable = modern for range | expression, [ range modifiers ] ;
 const while = "while", expression, const block ;
 const break = "break" ;
 const continue = "continue" ;
@@ -604,7 +605,7 @@ const assert = ? modern edition ?, "const", "assert", expression, [ comma, strin
 const assert statement = "assert", expression, [ comma, string literal ] ;
 const call = ? modern edition ?, ( method target | associated target | qualified name ), [ const arguments ], left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis, { const method suffix | left bracket, expression, right bracket | dot, ( identifier | tuple index ) } ;
 const method suffix = dot, identifier, [ const arguments ], left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis ;
-const comprehension = const array value, "for", identifier, "in", modern for range ;
+const comprehension = const array value, "for", const binding pattern, "in", const iterable ;
 
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;
 type alias = "type", identifier, assign, modern type ;

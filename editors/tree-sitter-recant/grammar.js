@@ -41,6 +41,9 @@ module.exports = grammar({
     [$.qualified_name, $.variant_tag],
     [$.qualified_name, $._qualified_identifier],
     [$.qualified_name],
+    [$.place],
+    [$.const_call],
+    [$.array_element],
   ],
 
   rules: {

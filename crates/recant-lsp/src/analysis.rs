@@ -397,7 +397,13 @@ impl Analysis {
             return None;
         }
         let expr = symbol.initializer.as_ref()?;
-        if matches!(expr.rule, Rule::ConstLet | Rule::ModernPatternAlternative) {
+        if matches!(
+            expr.rule,
+            Rule::ConstLet
+                | Rule::ConstFor
+                | Rule::ConstComprehension
+                | Rule::ModernPatternAlternative
+        ) {
             return None;
         }
         self.expression_type(file, expr, depth)

@@ -342,25 +342,7 @@ impl<'a> Evaluator<'a> {
                 }
                 return self.block(if bits == 0 { no } else { yes });
             }
-            Statement::For(name, lo, hi, inclusive, mods, body) => {
-                let (start, end, ty) = self.range(lo, hi, *inclusive, name.span)?;
-                if self.locals.contains_key(&name.text) {
-                    return Err(invalid(name.span, "loop variable shadows a binding"));
-                }
-                let sequence = mods.sequence(start, end, self.stride(mods, name.span)?);
-                for index in 0..sequence.count {
-                    let cursor = sequence.at(index);
-                    self.step(name.span)?;
-                    self.bind(name, self.cursor(ty, cursor), false)?;
-                    let result = self.block(body)?;
-                    self.locals.remove(&name.text);
-                    match result {
-                        Control::Break => break,
-                        Control::Return(value) => return Ok(Control::Return(value)),
-                        Control::Next | Control::Continue => {}
-                    }
-                }
-            }
+            Statement::For(iteration, body) => return self.for_each(iteration, body),
         }
         Ok(Control::Next)
     }
@@ -394,21 +376,5 @@ impl<'a> Evaluator<'a> {
                 .ok_or_else(|| invalid(span, "constant range overflow"))?,
             ty,
         ))
-    }
-
-    pub(crate) fn cursor(&self, ty: Option<ScalarType>, value: i128) -> ConstValue {
-        match ty {
-            Some(t) => ConstValue::Scalar(
-                t,
-                if t.is_wide() {
-                    value as u64
-                } else {
-                    value as u32 as u64
-                },
-            ),
-            None if value < 0 => ConstValue::Integer(value),
-            None if value > i128::from(u32::MAX) => ConstValue::Wide(value as u64),
-            None => ConstValue::Word(value as u32),
-        }
     }
 }

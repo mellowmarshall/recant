@@ -80,6 +80,24 @@ impl Pattern {
         }
     }
 
+    pub(crate) fn mutable(&self) -> Option<Span> {
+        match self {
+            Self::Binding(name, mutable) => mutable.then_some(name.span),
+            Self::Tuple(patterns, _) => patterns.iter().find_map(Self::mutable),
+            Self::Struct(_, fields, _) => fields.iter().find_map(|(_, p)| p.mutable()),
+            Self::Discard(_) => None,
+        }
+    }
+
+    pub(crate) fn binds(&self, text: &str) -> bool {
+        match self {
+            Self::Binding(name, _) => name.text == text,
+            Self::Tuple(patterns, _) => patterns.iter().any(|p| p.binds(text)),
+            Self::Struct(_, fields, _) => fields.iter().any(|(_, p)| p.binds(text)),
+            Self::Discard(_) => false,
+        }
+    }
+
     pub(crate) fn names(
         &self,
         visit: &mut impl FnMut(&Name) -> Result<(), Diagnostic>,

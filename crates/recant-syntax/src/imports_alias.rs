@@ -101,8 +101,6 @@ fn bind(node: &Cst, tokens: &[Token], bound: &mut HashSet<String>) {
             | EnumDeclaration
             | ConstFunctionParameter
             | ConstNamePattern
-            | ConstFor
-            | ConstComprehension
             | ConstParameter
             | LocalStatement
             | LetStatement
@@ -176,17 +174,20 @@ fn visit(
             }
         }
     }
-    let local = if matches!(
-        node.rule,
-        LocalStatement | ForStatement | ConstFor | ConstComprehension
-    ) {
-        kids(node, Identifier)
-            .first()
-            .and_then(|id| Reader::new(tokens).name(id).ok())
-            .map(|n| n.text)
-    } else {
-        None
-    };
+    let mut local = HashSet::new();
+    if matches!(node.rule, LocalStatement | ForStatement) {
+        local.extend(
+            kids(node, Identifier)
+                .first()
+                .and_then(|id| Reader::new(tokens).name(id).ok())
+                .map(|n| n.text),
+        );
+    }
+    if matches!(node.rule, ConstFor | ConstComprehension) {
+        for pattern in kids(node, ConstBindingPattern) {
+            bind(pattern, tokens, &mut local);
+        }
+    }
     if node.rule == VariantTag {
         let ids: Vec<usize> = node
             .kids
@@ -268,12 +269,11 @@ fn visit(
             id_index += 1;
         } else {
             let mut child_scope = scope.clone();
-            if (child.rule == Statements
+            if child.rule == Statements
                 || child.rule == ConstBlock
-                || (parent == ConstComprehension && child.rule == ConstArrayValue))
-                && let Some(name) = &local
+                || (parent == ConstComprehension && child.rule == ConstArrayValue)
             {
-                child_scope.insert(name.clone());
+                child_scope.extend(local.iter().cloned());
             }
             visit(
                 child,

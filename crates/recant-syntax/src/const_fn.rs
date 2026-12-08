@@ -28,14 +28,7 @@ pub(crate) enum Statement {
     Assign(Name, Vec<Access>, Rule, ConstExpr),
     Match(ConstExpr, Vec<crate::const_fn_match::Arm>, Span),
     If(ConstExpr, Vec<Self>, Vec<Self>, Span),
-    For(
-        Name,
-        ConstExpr,
-        ConstExpr,
-        bool,
-        crate::strided_range::Modifiers,
-        Vec<Self>,
-    ),
+    For(crate::const_fn_iter::Iteration, Vec<Self>),
     While(ConstExpr, Vec<Self>, Span),
     Break(Span),
     Continue(Span),
@@ -171,9 +164,11 @@ fn check_block(body: &[Statement], mut names: HashSet<String>) -> Result<(), Dia
                 check_block(no, names.clone())?;
             }
             Statement::While(_, body, _) => check_block(body, names.clone())?,
-            Statement::For(name, _, _, _, _, body) => {
+            Statement::For(iteration, body) => {
                 let mut inner = names.clone();
-                bind(&mut inner, name)?;
+                iteration
+                    .pattern
+                    .names(&mut |name| bind(&mut inner, name))?;
                 check_block(body, inner)?;
             }
             _ => {}

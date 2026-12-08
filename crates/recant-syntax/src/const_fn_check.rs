@@ -3,9 +3,7 @@ use crate::const_fn::{Function, Statement, invalid};
 pub(crate) use crate::const_fn_bindings::Locals;
 use crate::const_fn_bindings::merge_locals;
 use crate::const_fn_records::{expect, signature};
-use crate::const_fn_types::{
-    check_binary, check_condition, check_unary, range_type, require_scalar,
-};
+use crate::const_fn_types::{check_binary, check_condition, check_unary, require_scalar};
 use crate::structs::StructLayout;
 use crate::types::ScalarType;
 use recant_ast::ast::Name;
@@ -191,36 +189,8 @@ pub(crate) fn block(
                 merge_locals(locals, &no_locals, *span)?;
                 returns |= yes_returns && no_returns;
             }
-            Statement::For(name, lo, hi, _, mods, body) => {
-                if name.text == "m" || locals.contains_key(&name.text) {
-                    return Err(invalid(
-                        name.span,
-                        "duplicate, shadowed, or reserved const fn binding",
-                    ));
-                }
-                locals.forget_mutable();
-                if let Some(stride) = &mods.stride {
-                    if crate::strided_range::reads_local(stride, &|name| locals.contains_key(name))
-                    {
-                        return Err(invalid(
-                            name.span,
-                            "step_by stride must not depend on const fn locals or parameters",
-                        ));
-                    }
-                    let ty = expr(stride, layout, locals, 0)?;
-                    let _ = range_type(&ty, &ty, name.span)?;
-                    mods.stride(layout, name.span)?;
-                }
-                let lo_ty = expr(lo, layout, locals, 0)?;
-                let hi_ty = expr(hi, layout, locals, 0)?;
-                let cursor_ty = range_type(&lo_ty, &hi_ty, name.span)?;
-                if mods.stride.is_some() && cursor_ty == ExprType::Scalar(ScalarType::Bool) {
-                    return Err(invalid(name.span, "strided range requires integer bounds"));
-                }
-                let mut inner = locals.clone();
-                inner.insert(name.text.clone(), (cursor_ty, false));
-                let _ = block(body, result, layout, &mut inner, true)?;
-                merge_locals(locals, &inner, name.span)?;
+            Statement::For(iteration, body) => {
+                crate::const_fn_iter::check_for(iteration, body, result, layout, locals)?;
             }
             Statement::While(cond, body, span) => {
                 locals.forget_mutable();
@@ -444,7 +414,7 @@ pub(crate) fn expr(
             crate::const_fn_records::array(values, repeat.as_deref(), *span, layout, locals, next)
         }
         ConstExpr::Comprehension(..) => {
-            crate::const_fn_array_check::comprehension(value, layout, locals, next)
+            crate::const_fn_iter::comprehension(value, layout, locals, next)
         }
         ConstExpr::NotConst(span, what) => Err(invalid(*span, format!("{what} is not constant"))),
     }

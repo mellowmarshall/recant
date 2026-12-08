@@ -7,6 +7,12 @@ fn child(node: &Cst, rule: Rule) -> Option<&Cst> {
     node.kids.iter().find(|n| n.rule == rule)
 }
 
+pub(crate) fn ranged(node: &Cst) -> bool {
+    node.kids
+        .iter()
+        .any(|n| matches!(n.rule, Rule::ExclusiveRange | Rule::InclusiveRange))
+}
+
 impl Index<'_> {
     pub(crate) fn const_function(&mut self, node: &Cst) {
         let Some(name) = child(node, Rule::Identifier) else {
@@ -47,7 +53,7 @@ impl Index<'_> {
     pub(crate) fn const_scopes(&mut self, node: &Cst, scope: Span) {
         if node.rule == Rule::ConstLet {
             let scope = Span::new(self.tokens[node.end - 1].span.end, scope.end);
-            if !self.const_pattern_bindings(node, scope) {
+            if !self.const_pattern_bindings(node, scope, false) {
                 self.const_binding(node, scope);
             }
         }
@@ -59,18 +65,20 @@ impl Index<'_> {
                 self.tokens[node.start].span.start,
                 self.tokens[node.end - 1].span.end,
             );
-            self.const_binding(node, span);
+            if !self.const_pattern_bindings(node, span, !ranged(node)) {
+                self.const_binding(node, span);
+            }
         }
         if node.rule == Rule::ConstFor
             && let Some(body) = child(node, Rule::ConstBlock)
         {
-            self.const_binding(
-                node,
-                Span::new(
-                    self.tokens[body.start].span.start,
-                    self.tokens[body.end - 1].span.end,
-                ),
+            let span = Span::new(
+                self.tokens[body.start].span.start,
+                self.tokens[body.end - 1].span.end,
             );
+            if !self.const_pattern_bindings(node, span, !ranged(node)) {
+                self.const_binding(node, span);
+            }
         }
         for child in &node.kids {
             let scope = if child.rule == Rule::ConstBlock {

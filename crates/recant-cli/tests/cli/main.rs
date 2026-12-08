@@ -14,6 +14,7 @@ mod array_expr_reads;
 mod arx256;
 mod bank;
 mod bench;
+mod bench_baseline;
 mod bindgen;
 mod bindgen_composite_consts;
 mod bindgen_cpp;

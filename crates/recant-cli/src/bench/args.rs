@@ -7,6 +7,7 @@ pub const USAGE: &str =
     "  recant bench FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--engine mir|emu|both]
                       [--iterations N] [--warmup N] [--fuel N] [--budget N] [--steps N]
                       [--opt | --compare-opt] [--round-trip] [--json | --markdown]
+                      [--save-baseline FILE] [--baseline FILE [--fail-on-regression] [--max-regression-pct PCT]]
 ";
 
 #[doc = "The flags of `recant bench`; a trailing `=` takes a value."]
@@ -25,6 +26,10 @@ pub const FLAGS: &[&str] = &[
     "--round-trip",
     "--json",
     "--markdown",
+    "--save-baseline=",
+    "--baseline=",
+    "--fail-on-regression",
+    "--max-regression-pct=",
 ];
 
 #[doc = "Which optimizer variants run."]
@@ -48,6 +53,12 @@ pub enum Format {
     #[doc = "GitHub Flavored Markdown tables."]
     Markdown,
 }
+
+#[doc = "A finite, non-negative regression threshold in percent."]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pct(pub f64);
+
+impl Eq for Pct {}
 
 #[doc = "The bench command's program, run options, iteration counts and report form."]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +89,12 @@ pub struct Args {
     pub round_trip: bool,
     #[doc = "The report format."]
     pub format: Format,
+    #[doc = "Write the `recant.bench.v1` snapshot of this run here."]
+    pub save_baseline: Option<String>,
+    #[doc = "Compare this run with the snapshot here."]
+    pub baseline: Option<String>,
+    #[doc = "Fail when a deterministic count regresses past this threshold."]
+    pub fail_on_regression: Option<Pct>,
 }
 
 impl Args {
@@ -119,6 +136,25 @@ pub(crate) fn parse<'a>(
         Some(e) => return Err(format!("unknown engine `{e}`: mir, emu or both")),
     };
     let num = |f: &str, d: u32| val(f).map_or(Ok(d), |v| word(v).map_err(|e| format!("{f}: {e}")));
+    let path = |f: &str| match val(f) {
+        Some("") => Err(format!("{f}: an empty file name")),
+        v => Ok(v.map(String::from)),
+    };
+    let baseline = path("--baseline")?;
+    let save_baseline = path("--save-baseline")?;
+    if let Some(s) = &save_baseline
+        && crate::args::same_file(s, &file)
+    {
+        return Err(format!("`--save-baseline {s}` would overwrite the input"));
+    }
+    let fail_on_regression = match (on("--fail-on-regression"), val("--max-regression-pct")) {
+        (_, Some(v)) => Some(pct(v)?),
+        (true, None) => Some(Pct(0.0)),
+        (false, None) => None,
+    };
+    if fail_on_regression.is_some() && baseline.is_none() {
+        return Err("--fail-on-regression and --max-regression-pct require --baseline".into());
+    }
     let iterations = num("--iterations", 20)?;
     if iterations == 0 {
         return Err("--iterations: at least 1 timed iteration".into());
@@ -149,5 +185,17 @@ pub(crate) fn parse<'a>(
             (_, true) => Format::Markdown,
             _ => Format::Human,
         },
+        save_baseline,
+        baseline,
+        fail_on_regression,
     })
+}
+
+fn pct(v: &str) -> Result<Pct, String> {
+    match v.parse::<f64>() {
+        Ok(p) if p.is_finite() && p >= 0.0 => Ok(Pct(p.abs())),
+        _ => Err(format!(
+            "--max-regression-pct: `{v}` is not a finite percentage of at least 0"
+        )),
+    }
 }

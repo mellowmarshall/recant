@@ -125,6 +125,9 @@ pub fn usage() -> String {
              timed runs per engine (default mir); --round-trip also runs backward to the start;
              --opt times the optimized program; --compare-opt times both and requires equal
              stores and output. A stop or mismatch exits 1. --json schema is recant.bench.v1.
+             --save-baseline FILE writes that snapshot; --baseline FILE compares counts with
+             one; --fail-on-regression (or --max-regression-pct PCT) exits 1 when a count
+             grows. Latency is never gated.
   repl       edition 2027 scratchpad: evaluate constant expressions, add definitions (kept
              only when the session still checks), :set typed paths in the live store,
              :state, :run and :back statements on R-MIR, :mir, :cost, :load, :save,

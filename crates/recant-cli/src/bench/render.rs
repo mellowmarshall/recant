@@ -1,3 +1,4 @@
+use super::baseline::{Compared, Metric};
 use super::stats::Delta;
 use super::{Measured, Report, engine_name};
 use crate::args::Engine;
@@ -104,7 +105,105 @@ pub(super) fn human(r: &Report<'_>) -> String {
         }
         let _ = writeln!(o, "  {:<16}{}", "speedup", speedup(d.speedup));
     }
+    if let Some(c) = &r.baseline {
+        human_baseline(&mut o, c);
+    }
     o
+}
+
+fn human_metric(o: &mut String, name: &str, m: &Metric) {
+    let _ = writeln!(
+        o,
+        "  {name:<16}{} -> {}  ({:+}, {})",
+        m.baseline,
+        m.current,
+        m.delta,
+        pct(m.delta_pct)
+    );
+}
+
+fn regression_line(g: &super::baseline::Regression) -> String {
+    format!(
+        "{} {} {}: {} -> {} ({:+}, {})",
+        g.variant,
+        engine_name(g.engine),
+        g.metric,
+        g.baseline,
+        g.current,
+        g.delta,
+        pct(g.delta_pct)
+    )
+}
+
+fn human_baseline(o: &mut String, c: &Compared) {
+    for k in &c.comparisons {
+        let _ = writeln!(
+            o,
+            "\nbaseline comparison {} {} (current - baseline)",
+            k.variant,
+            engine_name(k.engine)
+        );
+        human_metric(o, &format!("total_{}", unit(k.engine)), &k.total);
+        human_metric(o, "burns", &k.burns);
+        if let Some(e) = &k.emu {
+            for (name, m) in ["code_words", "ancillas", "spills"].iter().zip(e) {
+                human_metric(o, name, m);
+            }
+        }
+        let (b, cur) = k.median_ns;
+        let _ = writeln!(
+            o,
+            "  {:<16}{} -> {}  (speedup {})",
+            "median",
+            ns(b),
+            ns(cur),
+            speedup(k.speedup)
+        );
+    }
+    if !c.regressions.is_empty() {
+        let _ = writeln!(o, "\nregressions:");
+        for g in &c.regressions {
+            let _ = writeln!(o, "  {}", regression_line(g));
+        }
+    } else if c.threshold.is_some() {
+        let _ = writeln!(o, "\nregression check: passed");
+    }
+}
+
+fn md_baseline(o: &mut String, c: &Compared) {
+    *o += "\n### Baseline comparison\n\n";
+    *o += "| Variant | Engine | Baseline | Current | Delta | Delta % | Burns delta | Code words delta | Ancillas delta | Spills delta | Speedup |\n";
+    *o += "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|\n";
+    for k in &c.comparisons {
+        let emu = |i: usize| {
+            k.emu
+                .as_ref()
+                .map_or_else(|| "-".into(), |e| format!("{:+}", e[i].delta))
+        };
+        let _ = writeln!(
+            o,
+            "| {} | {} | {} | {} | {:+} | {} | {:+} | {} | {} | {} | {} |",
+            k.variant,
+            engine_name(k.engine),
+            k.total.baseline,
+            k.total.current,
+            k.total.delta,
+            pct(k.total.delta_pct),
+            k.burns.delta,
+            emu(0),
+            emu(1),
+            emu(2),
+            speedup(k.speedup)
+        );
+    }
+    if !c.regressions.is_empty() {
+        *o += "\n**Regressions:**\n\n";
+        for g in &c.regressions {
+            let _ = writeln!(o, "- {}", cell(&regression_line(g)));
+        }
+    } else if c.threshold.is_some() {
+        *o += "\nRegression check: passed\n";
+    }
 }
 
 fn cell(s: &str) -> String {
@@ -159,6 +258,9 @@ pub(super) fn markdown(r: &Report<'_>) -> String {
         for (e, d) in &r.deltas {
             let _ = writeln!(o, "{}", comparison_row(*e, d));
         }
+    }
+    if let Some(c) = &r.baseline {
+        md_baseline(&mut o, c);
     }
     o
 }

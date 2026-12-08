@@ -1,0 +1,102 @@
+//! Associated items of the integer scalar types (issue #1438): the limits
+//! `T::MIN` and `T::MAX`, and the byte-order constructors
+//! `T::from_le_bytes(bytes)` and `T::from_be_bytes(bytes)`.
+
+use crate::json::{Json, number, object, string};
+use recant_syntax::lexer::Token;
+
+const CONSTRUCTORS: [(&str, &str); 2] = [
+    (
+        "from_le_bytes",
+        "from its little-endian bytes: the first byte is the least significant",
+    ),
+    (
+        "from_be_bytes",
+        "from its big-endian bytes: the first byte is the most significant",
+    ),
+];
+
+const LIMITS: [&str; 2] = ["MIN", "MAX"];
+
+fn bytes(ty: &str) -> Option<u32> {
+    Some(match ty {
+        "u8" | "i8" => 1,
+        "u16" | "i16" => 2,
+        "u32" | "i32" => 4,
+        "u64" | "i64" => 8,
+        _ => return None,
+    })
+}
+
+fn label(ty: &str, name: &str) -> Option<String> {
+    let bytes = bytes(ty)?;
+    Some(format!("fn {name}(bytes: [u8; {bytes}]) -> {ty}"))
+}
+
+fn constructor(tokens: &[Token], index: usize) -> Option<(&str, &'static str, &'static str)> {
+    let owner = index.checked_sub(2)?;
+    if tokens[index - 1].text != "::" {
+        return None;
+    }
+    let ty = tokens[owner].text.as_str();
+    bytes(ty)?;
+    let name = &tokens.get(index)?.text;
+    let (name, doc) = CONSTRUCTORS.into_iter().find(|(n, _)| n == name)?;
+    Some((ty, name, doc))
+}
+
+pub(crate) fn complete(tokens: &[Token], base: usize, prefix: &str, items: &mut Vec<Json>) {
+    let Some(ty) = tokens.get(base).map(|token| token.text.as_str()) else {
+        return;
+    };
+    if bytes(ty).is_none() {
+        return;
+    }
+    for name in LIMITS.into_iter().filter(|name| name.starts_with(prefix)) {
+        items.push(object([
+            ("label", string(name)),
+            ("kind", number(21)),
+            ("detail", string(format!("const {name}: {ty}"))),
+        ]));
+    }
+    for (name, _) in CONSTRUCTORS {
+        if let Some(label) = label(ty, name).filter(|_| name.starts_with(prefix)) {
+            items.push(object([
+                ("label", string(name)),
+                ("kind", number(3)),
+                ("detail", string(label)),
+            ]));
+        }
+    }
+}
+
+pub(crate) fn hover(tokens: &[Token], index: usize) -> Option<String> {
+    let (ty, name, doc) = constructor(tokens, index)?;
+    let (label, bytes) = (label(ty, name)?, bytes(ty)?);
+    Some(format!(
+        "**built-in const constructor**\n\n```recant\n{label}\n```\n\nThe `{ty}` {doc}. \
+         `bytes` is a `[u8; {bytes}]` array or a byte string of {bytes} byte(s)."
+    ))
+}
+
+pub(crate) fn signature(tokens: &[Token], callee: usize, active: usize) -> Option<Json> {
+    let (ty, name, _) = constructor(tokens, callee)?;
+    let bytes = bytes(ty)?;
+    Some(object([
+        (
+            "signatures",
+            Json::Array(vec![object([
+                ("label", string(label(ty, name)?)),
+                (
+                    "parameters",
+                    Json::Array(vec![object([(
+                        "label",
+                        string(format!("bytes: [u8; {bytes}]")),
+                    )])]),
+                ),
+            ])]),
+        ),
+        ("activeSignature", number(0)),
+        ("activeParameter", number(active)),
+    ]))
+}

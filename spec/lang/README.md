@@ -828,6 +828,48 @@ others: `(0x01020304 as u32).to_be_bytes().reverse()` and
 nested element, `product()` on a byte string, `min()` or `max()` of an empty
 byte string and an incorrect number of arguments are R-WF-017 errors.
 
+Edition "2027" also adds the integer byte-order constructors
+`T::from_le_bytes(bytes)` and `T::from_be_bytes(bytes)`, where `T` is `u8`,
+`i8`, `u16`, `i16`, `u32`, `i32`, `u64` or `i64`. They are the inverse of
+`to_le_bytes()` and `to_be_bytes()`: `T::from_le_bytes(x.to_le_bytes()) == x`
+and `T::from_be_bytes(x.to_be_bytes()) == x` for each value `x` of type `T`.
+The one argument is a `[u8; W / 8]` array, an array literal of untyped integers
+in `0..=255`, or a byte string of `W / 8` bytes, where `W` is the width of `T`:
+1 byte for `u8` and `i8`, 2 for `u16` and `i16`, 4 for `u32` and `i32`, and 8
+for `u64` and `i64`. The first byte is the least significant byte for
+`from_le_bytes` and the most significant byte for `from_be_bytes`. The result
+has the type `T` and the exact two's-complement value, so
+`i8::from_le_bytes([0xFF]) == -1` and `i16::from_be_bytes([0x80, 0]) == i16::MIN`.
+The constructors are valid where a constant expression is valid: a `const`
+declaration, a `const fn` body (also a generic one), `const assert`, an array
+comprehension, an array length, a const argument, a match pattern and a
+constant operand of a procedure statement:
+
+```recant
+edition "2027"
+
+const SIGMA: [u32; 4] = [u32::from_le_bytes(w) for w in b"expand 32-byte k".chunks::<4>()]
+const MAGIC: u32 = u32::from_be_bytes(b"\xde\xad\xbe\xef")
+const ROUNDTRIP: i64 = i64::from_le_bytes((-42 as i64).to_le_bytes())
+const assert SIGMA == [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574]
+const assert MAGIC == 0xDEADBEEF && ROUNDTRIP == -42
+
+out: u32
+
+fn main() {
+  out ^= u32::from_le_bytes(b"expa")
+}
+```
+
+Method calls, indexes and fields chain after the call:
+`u32::from_be_bytes(b"ABCD").swap_bytes()`. `bool::from_le_bytes`, an unknown
+function such as `u32::nope(...)`, const arguments (`::<4>`), an incorrect
+number of arguments, an incorrect number of bytes, an untyped element that is
+not in `0..=255`, an element type that is not `u8`, an argument that is not an
+array or a byte string, and a run-time variable argument are R-WF-017 errors.
+In a generic `const fn`, a `[u8; N]` parameter is accepted and its length is
+checked for each instance. The limits `T::MIN` and `T::MAX` are not changed.
+
 A method call, an index, a field or a tuple index can also follow a number, a
 byte string, an array literal or comprehension, a record literal, a tuple
 literal or a parenthesized expression: `16.ilog2()`, `[1, 2, 3].reverse().first()`,

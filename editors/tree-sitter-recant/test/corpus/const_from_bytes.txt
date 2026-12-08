@@ -1,0 +1,228 @@
+================================================================================
+const from bytes
+================================================================================
+
+edition "2027"
+const B4: [u8; 4] = [0x78, 0x56, 0x34, 0x12]
+const WORD: u32 = u32::from_le_bytes(B4)
+const MAGIC = u32::from_be_bytes(b"ABCD").swap_bytes()
+const WIDE: i64 = i64::from_le_bytes((-42 as i64).to_le_bytes())
+const FIRST = u32::from_le_bytes(b"expa").to_be_bytes()[0]
+const SIGMA: [u32; 4] = [u32::from_le_bytes(w) for w in b"expand 32-byte k".chunks::<4>()]
+const Z: [u32; u32::from_le_bytes([4, 0, 0, 0])] = [7; 4]
+const TOP = u16::from_be_bytes([1, 2]) + u16::MAX
+const assert i8::from_le_bytes([0xFF]) == -1
+const fn load<const N: u32>(b: [u8; N]) -> u32 {
+  u32::from_be_bytes(b)
+}
+out: u32
+x: u32
+fn main() {
+  out ^= u32::from_le_bytes(b"expa")
+  match x {
+    u32::from_le_bytes([1, 0, 0, 0]) => { out += 1 },
+    u32::MAX => { out += 2 },
+    _ => { out += 3 }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
+    (const_array_literal
+      (number)
+      (number)
+      (number)
+      (number)))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (scalar_limit
+        (scalar_type)
+        (identifier))
+      (place
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (const_call
+      (scalar_limit
+        (scalar_type)
+        (identifier))
+      (byte_string_literal)
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (scalar_limit
+        (scalar_type)
+        (identifier))
+      (const_postfix
+        (parenthesized_expression
+          (cast_expression
+            (unary_expression
+              (number))
+            (scalar_type)))
+        (const_method_suffix
+          (identifier)))))
+  (const_declaration
+    (identifier)
+    (const_call
+      (scalar_limit
+        (scalar_type)
+        (identifier))
+      (byte_string_literal)
+      (const_method_suffix
+        (identifier))
+      (number)))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
+    (const_array_literal
+      (const_comprehension
+        (const_call
+          (scalar_limit
+            (scalar_type)
+            (identifier))
+          (place
+            (identifier)))
+        (identifier)
+        (const_postfix
+          (byte_string_literal)
+          (const_method_suffix
+            (identifier)
+            (const_arguments
+              (const_word
+                (number))))))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (const_call
+          (scalar_limit
+            (scalar_type)
+            (identifier))
+          (const_array_literal
+            (number)
+            (number)
+            (number)
+            (number)))))
+    (const_array_literal
+      (number)
+      (number)))
+  (const_declaration
+    (identifier)
+    (binary_expression
+      (const_call
+        (scalar_limit
+          (scalar_type)
+          (identifier))
+        (const_array_literal
+          (number)
+          (number)))
+      (scalar_limit
+        (scalar_type)
+        (identifier))))
+  (const_assert
+    (comparison_expression
+      (const_call
+        (scalar_limit
+          (scalar_type)
+          (identifier))
+        (const_array_literal
+          (number)))
+      (unary_expression
+        (number))))
+  (const_function
+    (identifier)
+    (const_parameters
+      (const_parameter
+        (identifier)))
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)
+        (const_word
+          (identifier))))
+    (modern_type
+      (scalar_type))
+    (const_block
+      (const_call
+        (scalar_limit
+          (scalar_type)
+          (identifier))
+        (place
+          (identifier)))))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)))
+  (typed_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (update_statement
+        (place
+          (identifier))
+        (const_call
+          (scalar_limit
+            (scalar_type)
+            (identifier))
+          (byte_string_literal)))
+      (modern_match
+        (place
+          (identifier))
+        (match_arm
+          (match_pattern
+            (const_call
+              (scalar_limit
+                (scalar_type)
+                (identifier))
+              (const_array_literal
+                (number)
+                (number)
+                (number)
+                (number))))
+          (block
+            (update_statement
+              (place
+                (identifier))
+              (number))))
+        (match_arm
+          (match_pattern
+            (scalar_limit
+              (scalar_type)
+              (identifier)))
+          (block
+            (update_statement
+              (place
+                (identifier))
+              (number))))
+        (match_arm
+          (match_pattern
+            (identifier))
+          (block
+            (update_statement
+              (place
+                (identifier))
+              (number))))))))

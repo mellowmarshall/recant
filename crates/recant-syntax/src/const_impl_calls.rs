@@ -36,6 +36,10 @@ impl Reader<'_> {
                 },
                 Some(value),
             )
+        } else if let Some(limit) = kids(node, Rule::ScalarLimit).first() {
+            let ty = self.scalar_type(limit)?.ok_or_else(|| self.odd(limit))?;
+            let function = self.name(kids(limit, Rule::Identifier)[0])?;
+            (crate::const_fn_from_bytes::call_name(ty, &function), None)
         } else {
             (
                 self.name(

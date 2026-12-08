@@ -8,16 +8,19 @@
 //! and mutants decided. Each certificate's time and rlimit is printed.
 
 use crate::opt_corpus::certs;
-use crate::opt_park::{MERGED, MOVED, NEAR, lowered, real, wrong_in_the_parked_span};
+use crate::opt_park::{
+    MERGED, MOVED, NEAR, backend_certs, kernel, lowered, real, wrong_in_the_parked_span,
+};
 use recant_mir::ir::Module;
 use recant_opt::pipeline::{optimize, optimize_checked};
 use recant_smt::cert::{self, Certificate, Outcome, Verdict};
 use recant_smt::cert_cache::Cache;
 use recant_smt::solver::{self, Z3};
 
-/// `c` decided in `cache`, printed.
-fn decide(z3: &Z3, cache: &Cache, c: &Certificate) -> Verdict {
-    let v = cert::prove_in(z3, cache, c, solver::ATTEMPT_RLIMIT).expect("the solver runs");
+/// `c` decided in `cache` with `first` order, printed.
+fn decide_with(z3: &Z3, cache: &Cache, c: &Certificate, first: cert::First) -> Verdict {
+    let v =
+        cert::prove_first(z3, cache, c, solver::ATTEMPT_RLIMIT, first).expect("the solver runs");
     let what = match &v.outcome {
         Outcome::Proved => "PROVED",
         Outcome::Refuted(_) => "REFUTED",
@@ -32,6 +35,11 @@ fn decide(z3: &Z3, cache: &Cache, c: &Certificate) -> Verdict {
         c.query.len()
     );
     v
+}
+
+/// `c` decided in `cache`, printed.
+fn decide(z3: &Z3, cache: &Cache, c: &Certificate) -> Verdict {
+    decide_with(z3, cache, c, cert::First::Abstract)
 }
 
 /// The outcome of each certificate of `after` against `before`, by name:
@@ -74,7 +82,7 @@ fn with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted(
         assert!(whole.chars().all(|c| c == 'P'), "{}: {whole}", p.name);
     }
     println!("{kept} rewrites kept, {made} certificates proved");
-    assert_eq!((kept, made), (32, 64));
+    assert_eq!((kept, made), (34, 68));
     // a merge across `burn` changes the words forward (the inverse stops at
     // the horizon either way); across `park b`/`wake b` it is right
     for (src, merged, want) in [(NEAR[1], MERGED[0], "RP"), (NEAR[2], MERGED[1], "PP")] {
@@ -97,4 +105,16 @@ fn with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted(
     let got = outcomes(&z3, &cache, &p.module, &bad, "wrong");
     assert_eq!(got.matches('R').count(), 2, "{got}");
     assert_eq!(got.matches('P').count(), got.len() - 2, "{got}");
+
+    let fft = kernel("fft8_q15", true);
+    let (fft_opt, _) = optimize(&fft.module);
+    for (tag, md) in [
+        ("fft8_q15 parked", &fft.module),
+        ("fft8_q15 parked+opt", &fft_opt),
+    ] {
+        for cert in backend_certs(tag, md, fft.msize) {
+            let v = decide_with(&z3, &cache, &cert, cert::First::Exact);
+            assert_eq!(v.outcome, Outcome::Proved, "{}: {v:?}", cert.name);
+        }
+    }
 }

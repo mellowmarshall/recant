@@ -35,6 +35,7 @@
 //! identically), and total idle/park cost strictly drops whenever any span is
 //! parked.
 
+mod resident;
 mod spans;
 
 use crate::ancilla;
@@ -340,6 +341,19 @@ fn rewrite_block(b: &Block, chosen: &[ParkSpan], next_val: &mut u32) -> (Vec<Ins
     (out, tail)
 }
 
+/// Distinct variable indices targeted by `park`/`wake`/`parkz`/`wakez` in `m`.
+/// Returns empty when `m` fails `wf::check`.
+pub fn park_targets(m: &Module) -> Vec<usize> {
+    if wf::check(m).is_err() {
+        return Vec::new();
+    }
+    resident::existing_park_targets(m)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(s, p)| p.then_some(s))
+        .collect()
+}
+
 /// Analyze every maximal contiguous idle span of `m`'s `main` under entry
 /// contract `zero`. Returns empty when `m` fails `wf::check` or `park::check`.
 pub fn spans(m: &Module, zero: &[u32]) -> Vec<ParkSpan> {
@@ -414,7 +428,6 @@ pub(crate) fn park_idle_with(
 
     let mut per_block: Vec<Vec<ParkSpan>> = vec![Vec::new(); m.main.blocks.len()];
     let mut spans_found = 0usize;
-    let mut total_chosen = 0usize;
     for (bi, (b, states)) in m.main.blocks.iter().zip(&trace.blocks).enumerate() {
         let Some(flags) = states.as_deref() else {
             continue;
@@ -434,10 +447,10 @@ pub(crate) fn park_idle_with(
             if let Some(z) = price.pick_mode(sp.steps, sp.zero) {
                 sp.zero = z;
                 per_block[bi].push(sp);
-                total_chosen += 1;
             }
         }
     }
+    let total_chosen = resident::cap_to_resident(m, price, &mut per_block);
     if total_chosen == 0 {
         return unchanged(spans_found);
     }

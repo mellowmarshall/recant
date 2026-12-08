@@ -79,6 +79,7 @@ mod opt_energy;
 mod opt_energy_lifted;
 mod opt_energy_pins;
 mod opt_park;
+mod opt_park_bend;
 mod opt_park_z3;
 mod pattern_matching;
 mod profile;

@@ -65,7 +65,10 @@ pub(super) fn set(defs: &Defs, store: &Store, target: &str, value: &str) -> Resu
     };
     let (ty, slots) = match named_store::slots(&live.layout, &live.built.module.vars, target) {
         Ok(found) => found,
-        Err(e) => return Ok(Typed::Raw(Some(format!("`{target}`: {e}")))),
+        Err(e) if e.starts_with("unknown variable `") => {
+            return Ok(Typed::Raw(Some(format!("`{target}`: {e}"))));
+        }
+        Err(e) => return Err(format!("`{target}`: {e}")),
     };
     let (words, text) = match ty {
         "u32" => {
@@ -112,13 +115,33 @@ pub(super) fn fmt(defs: &Defs) -> Result<Reply, String> {
 }
 
 pub(super) fn save(defs: &Defs, file: &str) -> Result<Reply, String> {
+    if file.is_empty() || file.ends_with(['/', '\\']) {
+        return Err(format!("{file}: not a file path"));
+    }
     let path = Path::new(file);
+    if path.is_dir() {
+        return Err(format!("{file}: is a directory"));
+    }
     let name = path
         .file_name()
         .ok_or_else(|| format!("{file}: not a file path"))?;
     let source = formatted(defs)?;
-    let tmp = path.with_file_name(format!(".{}.tmp", name.to_string_lossy()));
-    std::fs::write(&tmp, source)
+    if let Err(ds) = recant_syntax::parse_file_checked(path, &source) {
+        return Err(format!(
+            "{file}: saved file would not check at destination:\n{}",
+            check::diagnostics(&ds)
+        ));
+    }
+    let tmp = path.with_file_name(format!(
+        ".{}.tmp.{}",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    let mut temp = std::fs::File::create_new(&tmp).map_err(|e| format!("{file}: {e}"))?;
+    let wrote =
+        std::io::Write::write_all(&mut temp, source.as_bytes()).and_then(|()| temp.sync_all());
+    drop(temp);
+    wrote
         .and_then(|()| std::fs::rename(&tmp, path))
         .map_err(|e| {
             let _ = std::fs::remove_file(&tmp);

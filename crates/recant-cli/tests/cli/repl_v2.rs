@@ -203,6 +203,60 @@ fn repl_v2_save_writes_a_file_that_checks_formats_and_runs() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(leftovers.len(), 2, "{leftovers:?}");
+    let keep_tmp = dir.path().join(".session.rc.tmp");
+    std::fs::write(&keep_tmp, b"keep\n").unwrap();
+    assert_eq!(
+        repl(&[], &format!("x: u32; :save {path}")),
+        format!("defined x\nsaved {path}\n")
+    );
+    assert_eq!(std::fs::read(&keep_tmp).unwrap(), b"keep\n");
+    let sub = dir.path().join("sub");
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(
+        sub.join("lib.rc"),
+        "edition \"2027\"\nfn inc(x: &mut u32) { x += 1 }\nfn main() {}\n",
+    )
+    .unwrap();
+    let main_rc = sub.join("a.rc");
+    std::fs::write(
+        &main_rc,
+        "edition \"2027\"\nimport \"lib.rc\" as lib\nx: u32\nfn main() { cant lib::inc(&mut x) }\n",
+    )
+    .unwrap();
+    let bad_dst = other.join("moved.rc");
+    let good_dst = sub.join("copied.rc");
+    let moved = repl(
+        &[],
+        &format!(
+            ":load {}; :save {}; :save {}",
+            main_rc.to_str().unwrap(),
+            bad_dst.to_str().unwrap(),
+            good_dst.to_str().unwrap()
+        ),
+    );
+    assert!(moved.contains("error: ") && !bad_dst.exists(), "{moved}");
+    assert!(
+        moved.contains(&format!("saved {}\n", good_dst.display())),
+        "{moved}"
+    );
+    assert_eq!(
+        recant(&["check", good_dst.to_str().unwrap()]).code,
+        Exit::Ok
+    );
+    let partial_set = repl(
+        &[],
+        "struct Pt { x: u32, y: u32 }; grid: [[u32; 3]; 2]; pts: [Pt; 2]; \
+         :set grid[1] 4; :set pts[1] 3; :state",
+    );
+    assert!(
+        partial_set.contains("error: `grid[1]`:")
+            && partial_set.contains("error: `pts[1]`:")
+            && partial_set.contains("grid = [[0, 0, 0], [0, 0, 0]]\n")
+            && partial_set.contains("pts = [{ x: 0, y: 0 }, { x: 0, y: 0 }]\n"),
+        "{partial_set}"
+    );
     let _ = std::fs::remove_dir_all(dir.path());
 }
 

@@ -214,6 +214,7 @@ mod const_fn_match;
 mod const_fn_parse;
 mod const_fn_pattern;
 mod const_fn_scalar;
+mod const_fn_seq_ascii;
 mod const_if_let;
 mod const_impl_calls;
 mod const_impl_fns;

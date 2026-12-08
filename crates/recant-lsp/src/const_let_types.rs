@@ -1,5 +1,5 @@
 use crate::analysis::Analysis;
-use crate::const_let_methods::{BYTES, UNTYPED, fits, item, merge, returns, signed, typed};
+use crate::const_let_methods::{BYTES, UNTYPED, fits, item, merge, returns, signed, stores, typed};
 use crate::const_receiver::{opener, operand};
 use crate::let_annotation::spaced;
 use crate::symbols::Class;
@@ -251,11 +251,26 @@ fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {
         .into_iter()
         .filter(|c| tokens[*c].text == ",")
         .collect();
-    let args: Vec<_> = split(open + 1, close, &commas)
-        .into_iter()
-        .map(|(s, e)| element(doc, s, e, depth))
+    let parts = split(open + 1, close, &commas);
+    let args: Vec<_> = parts
+        .iter()
+        .map(|&(s, e)| element(doc, s, e, depth))
         .collect();
-    Some(receiver.and_then(|ty| returns(method, &ty, &args)))
+    let plain = parts
+        .last()
+        .is_some_and(|&(s, e)| signless(doc, 0, s, e, 16));
+    let character = parts
+        .last()
+        .is_some_and(|&(s, e)| e == s + 1 && matches!(tokens[s].kind, Kind::Character(_)));
+    let value = match args.last() {
+        _ if character => Some(UNTYPED),
+        value => value.and_then(Option::as_deref),
+    };
+    Some(
+        receiver
+            .filter(|ty| stores(method, ty, value, plain))
+            .and_then(|ty| returns(method, &ty, &args)),
+    )
 }
 
 fn associated(tokens: &[Token], start: usize, name: usize) -> Shape {

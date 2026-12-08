@@ -8,24 +8,58 @@ pub(crate) enum Receiver {
     Signed,
     Unsigned,
     Word,
+    Byte,
     Array,
+    ByteArray,
     Bytes,
 }
 
 impl Receiver {
-    fn sequence(self) -> bool {
-        matches!(self, Self::Array | Self::Bytes)
+    pub(crate) fn sequence(self) -> bool {
+        matches!(self, Self::Array | Self::ByteArray | Self::Bytes)
+    }
+
+    pub(crate) fn ascii(self) -> bool {
+        matches!(self, Self::Byte | Self::ByteArray | Self::Bytes)
+    }
+
+    pub(crate) fn general(self) -> Self {
+        match self {
+            Self::Byte => Self::Unsigned,
+            Self::ByteArray => Self::Array,
+            other => other,
+        }
+    }
+}
+
+fn array(ty: &str) -> Receiver {
+    let mut depth = 0usize;
+    let mut element = None;
+    for (at, c) in ty.char_indices() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' if depth == 1 => break,
+            ']' | ')' => depth -= 1,
+            ';' if depth == 1 => element = Some(ty[1..at].trim()),
+            _ => {}
+        }
+    }
+    if element == Some("u8") {
+        Receiver::ByteArray
+    } else {
+        Receiver::Array
     }
 }
 
 fn typed(ty: &str) -> Option<Receiver> {
     let ty = ty.trim();
     if ty.starts_with('[') {
-        return Some(Receiver::Array);
+        return Some(array(ty));
     }
     match ty {
         "i8" | "i16" | "i32" | "i64" => Some(Receiver::Signed),
-        "u8" | "u16" | "u32" | "u64" => Some(Receiver::Unsigned),
+        "u8" => Some(Receiver::Byte),
+        "u16" | "u32" | "u64" => Some(Receiver::Unsigned),
         "word" => Some(Receiver::Word),
         _ => None,
     }
@@ -64,16 +98,19 @@ pub(crate) fn opener(tokens: &[Token], close: usize) -> Option<usize> {
 }
 
 pub(crate) fn sequence(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<Receiver> {
-    if symbol.scalar.as_deref().is_some_and(|s| s.starts_with('[')) {
-        return Some(Receiver::Array);
+    if let Some(ty) = symbol.scalar.as_deref().filter(|s| s.starts_with('[')) {
+        return Some(array(ty));
     }
     let text = &doc.graph.files[file].text;
     let declared = text
         .get(symbol.selection.end..symbol.signature.end)
         .unwrap_or("")
         .trim_start();
-    let value = declared
-        .strip_prefix(':')
+    let annotation = declared.strip_prefix(':').map(str::trim_start);
+    if let Some(ty) = annotation.filter(|ty| ty.starts_with('[')) {
+        return Some(array(ty));
+    }
+    let value = annotation
         .or_else(|| declared.strip_prefix('='))
         .unwrap_or("")
         .trim_start();
@@ -139,7 +176,9 @@ fn returns(name: &str, inner: Receiver) -> Option<Receiver> {
             Some(Receiver::Unsigned)
         }
         "to_le_bytes" | "to_be_bytes" | "abs_diff" if sequence => None,
-        "to_le_bytes" | "to_be_bytes" => Some(Receiver::Array),
+        "to_le_bytes" | "to_be_bytes" => Some(Receiver::ByteArray),
+        "to_ascii_uppercase" | "to_ascii_lowercase" if inner.ascii() => Some(inner),
+        "set" | "swap" | "fill" if sequence => Some(inner),
         "abs_diff" => Some(Receiver::Unsigned),
         "rotate_left" | "rotate_right" | "min" | "max" if !sequence => Some(inner),
         "rotate_left" | "rotate_right" | "reverse" | "sort" | "concat" | "slice" | "take"
@@ -150,8 +189,8 @@ fn returns(name: &str, inner: Receiver) -> Option<Receiver> {
         }
         "chunks" | "windows" | "flatten" | "enumerate" | "zip" if sequence => Some(Receiver::Array),
         "min" | "max" | "sum" | "product" | "first" | "last" if sequence => {
-            Some(if inner == Receiver::Bytes {
-                Receiver::Unsigned
+            Some(if inner.ascii() {
+                Receiver::Byte
             } else {
                 Receiver::Word
             })

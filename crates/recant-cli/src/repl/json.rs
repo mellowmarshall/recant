@@ -38,12 +38,13 @@ pub(super) fn start(limits: Limits, loaded: Option<&str>, s: &Store) -> String {
 pub(super) fn response(input: &str, kind: &str, r: &Result<Reply, String>, s: &Store) -> String {
     let fields = match r {
         Ok(reply) => format!(
-            "\"ok\":true,\"text\":{}{}",
+            "\"ok\":true,\"text\":{}{}{}",
             string(&reply.text),
             reply
                 .value
                 .as_ref()
-                .map_or(String::new(), |v| format!(",\"value\":{}", string(v)))
+                .map_or(String::new(), |v| format!(",\"value\":{}", string(v))),
+            reply.fields
         ),
         Err(e) => format!("\"ok\":false,\"error\":{}", string(e)),
     };

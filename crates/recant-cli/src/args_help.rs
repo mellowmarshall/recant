@@ -114,9 +114,10 @@ pub fn usage() -> String {
              --opt times the optimized program; --compare-opt times both and requires equal
              stores and output. A stop or mismatch exits 1. --json schema is recant.bench.v1.
   repl       edition 2027 scratchpad: evaluate constant expressions, add definitions (kept
-             only when the session still checks), :set the live store, :run and :back
-             statements on R-MIR, :mir, :cost, :load, :undo. Reads --commands (split at
-             top-level `;` or newline) or stdin; --json prints one JSON object per line.
+             only when the session still checks), :set typed paths in the live store,
+             :state, :run and :back statements on R-MIR, :mir, :cost, :load, :save,
+             :fmt, :opt, :lint, :undo. Reads --commands (split at top-level `;` or
+             newline) or stdin; --json prints one JSON object per line.
   profile    run main forward on both engines and count each step by class at R-MIR
              and PISA-T level, with u, the burn fraction, the spills and ancillas
              (crates/recant-cli/src/profile.rs defines each; src/profile_json.rs

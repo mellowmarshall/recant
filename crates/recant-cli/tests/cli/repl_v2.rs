@@ -1,0 +1,275 @@
+//! `recant repl` v2 (#1399): typed `:set`, decoded `:state`, `:save`, `:fmt`,
+//! `:opt` and `:lint`, through the real binary.
+
+use crate::support::{Temp, recant};
+use recant_cli::exit::Exit;
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+const DEFS: &str = "struct Point { x: i32, y: i32 }; struct Inner { y: u16 }; \
+    struct Outer { a: u8, inner: Inner }; x: u32; s8: i8; flag: bool; wide: u64; swide: i64; \
+    s: Outer; t: (u32, i64); grid: [[u32; 3]; 2]; pts: [Point; 2]; arr: [u32; 2]";
+
+const SETS: &str = ":set wide 0x123456789abcdef0; :set swide = -3; :set s8 -128; :set flag true; \
+    :set s.inner.y 9; :set t.1 -5; :set grid[1][2] 5; :set pts[1].x -7; :set m[1] 4; :set x 5";
+
+const STATE: &str = "x = 5
+s8 = -128
+flag = true
+wide = 1311768467463790320
+swide = -3
+s = { a: 0, inner: { y: 9 } }
+t = (0, -5)
+grid = [[0, 4, 0], [0, 0, 5]]
+pts = [{ x: 0, y: 0 }, { x: -7, y: 0 }]
+arr = [0, 0]
+";
+
+fn repl(flags: &[&str], commands: &str) -> String {
+    let r = recant(&[vec!["repl", "--commands", commands], flags.to_vec()].concat());
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    assert!(r.err.is_empty(), "{r:?}");
+    r.out
+}
+
+fn json(output: &str, assertions: &str) {
+    let code = format!(
+        "import json,sys\nr=[json.loads(line) for line in sys.stdin]\nassert r[0]['event']=='start'\n{assertions}\n"
+    );
+    let mut child = Command::new("python3")
+        .args(["-I", "-c", &code])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(output.as_bytes())
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}\n{output}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn repl_v2_typed_set_and_state_decode_every_shape() {
+    let out = repl(
+        &[],
+        &format!(
+            ":state; {DEFS}; {SETS}; :set s.a 256; :set flag maybe; :set nope 1; \
+             :set grid[2][0] 1; :set pts[2].x 1; :set grid[1][3] 1; :state"
+        ),
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "the store is empty", "{out}");
+    assert_eq!(
+        lines[14..24],
+        [
+            "wide = 1311768467463790320",
+            "swide = -3",
+            "s8 = -128",
+            "flag = true",
+            "s.inner.y = 9",
+            "t.1 = -5",
+            "grid[1][2] = 5 (0x00000005)",
+            "pts[1].x = -7",
+            "grid[1] = 4 (0x00000004)",
+            "x = 5 (0x00000005)",
+        ],
+        "{out}"
+    );
+    assert!(
+        lines[24..30].iter().all(|l| l.starts_with("error: ")),
+        "{out}"
+    );
+    assert!(lines[24].contains("out of range for u8"), "{out}");
+    assert!(lines[25].contains("not a bool"), "{out}");
+    assert!(lines[26].contains("unknown variable `nope`"), "{out}");
+    assert!(lines[27].contains("out of bounds"), "{out}");
+    assert!(out.ends_with(STATE), "{out}");
+}
+
+#[test]
+fn repl_v2_typed_set_runs_backs_and_undoes() {
+    let out = repl(
+        &[],
+        &format!(
+            "{DEFS}; {SETS}; :run wide += 1; :run swide -= 2; :run t.1 += 1; :state; \
+             :back; :back; :back; :state; :set swide -0x8000000000000000; :set wide 18446744073709551615; \
+             :state; :undo; :undo; :state; :set flag false; :state; :undo; :state"
+        ),
+    );
+    let after = STATE
+        .replace("1311768467463790320", "1311768467463790321")
+        .replace("swide = -3", "swide = -5")
+        .replace("t = (0, -5)", "t = (0, -4)");
+    let extreme = STATE
+        .replace("1311768467463790320", "18446744073709551615")
+        .replace("swide = -3", "swide = -9223372036854775808");
+    let off = STATE.replace("flag = true", "flag = false");
+    let (_, reversed) = out.split_once(&after).expect(&out);
+    let tail = format!(
+        "{STATE}swide = -9223372036854775808\nwide = 18446744073709551615\n{extreme}undone\nundone\n{STATE}flag = false\n{off}undone\n{STATE}"
+    );
+    assert!(reversed.ends_with(&tail), "{out}");
+    assert_eq!(reversed.lines().count(), 3 + tail.lines().count(), "{out}");
+}
+
+#[test]
+fn repl_v2_json_state_set_and_tools_are_structured() {
+    let out = repl(
+        &["--json"],
+        &format!(
+            ":state; {DEFS}; :set wide 0x123456789abcdef0; :set s8 -1; :set flag true; \
+             :set pts[1].y -2; :set grid[0][1] 3; :set s.a 999; :state; :undo; :state; \
+             :opt; :opt on; :opt maybe; :fmt; :lint"
+        ),
+    );
+    json(
+        &out,
+        r#"
+assert r[1]['kind']=='state' and r[1]['ok'] and r[1]['named']=={}
+sets=r[15:21]
+assert [j['kind'] for j in sets]==['set']*6
+assert [j['ok'] for j in sets]==[True]*5+[False]
+assert sets[0]['store']['vars']['wide.lo']==0x9abcdef0 and sets[0]['store']['vars']['wide.hi']==0x12345678
+assert 'out of range for u8' in sets[5]['error']
+assert sets[5]['store']==sets[4]['store']
+n=r[21]['named']
+assert r[21]['kind']=='state' and n['wide']==0x123456789abcdef0 and n['s8']==-1 and n['flag'] is True
+assert n['pts']==[{'x':0,'y':0},{'x':0,'y':-2}] and n['grid']==[[0,3,0],[0,0,0]]
+assert n['s']=={'a':0,'inner':{'y':0}} and n['t']==[0,0]
+assert r[23]['named']['grid']==[[0,0,0],[0,0,0]] and r[23]['named']['pts'][1]['y']==-2
+assert [(j['kind'],j['ok'],j.get('opt')) for j in r[24:27]]==[('opt',True,False),('opt',True,True),('opt',False,None)]
+assert r[27]['kind']=='fmt' and r[27]['source'].startswith('edition "2027"\n') and r[27]['source']==r[27]['text']
+assert r[28]['kind']=='lint' and r[28]['ok'] and r[28]['lints']==[] and r[28]['text']=='no lints\n'
+"#,
+    );
+}
+
+#[test]
+fn repl_v2_save_writes_a_file_that_checks_formats_and_runs() {
+    let dir = Temp::new("repl-v2-save");
+    std::fs::create_dir_all(dir.path()).unwrap();
+    let file = dir.path().join("session.rc");
+    let path = file.to_str().unwrap();
+    let missing = dir.path().join("no/such/dir/x.rc");
+    let out = repl(
+        &[],
+        &format!(
+            "struct Point {{ x: u32, y: u32 }}; const STEP: u32 = 3; total: u64; p: Point; \
+             fn bump() {{ p.x += STEP }}; fn main() {{ cant bump(); total += 5 }}; \
+             :save; :save {}; :items; :save {path}; :fmt",
+            missing.to_str().unwrap()
+        ),
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[6], "error: :save needs a file", "{out}");
+    assert!(
+        lines[7].starts_with("error: ") && !missing.exists(),
+        "{out}"
+    );
+    assert!(out.contains(&format!("saved {path}\n")), "{out}");
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(out.ends_with(&saved), "{out}");
+    assert!(saved.starts_with("edition \"2027\"\n"), "{saved}");
+    assert_eq!(recant(&["check", path]).code, Exit::Ok);
+    let fmt = recant(&["fmt", "--check", path]);
+    assert_eq!(fmt.code, Exit::Ok, "{fmt:?}");
+    let formatted = recant(&["fmt", path]);
+    assert_eq!(formatted.out, saved);
+    let run = recant(&["run", path, "--named"]);
+    assert_eq!(run.code, Exit::Ok, "{run:?}");
+    assert!(
+        run.out.contains("total = 5\np = { x: 3, y: 0 }\n"),
+        "{run:?}"
+    );
+    let empty = dir.path().join("empty.rc");
+    let empty_path = empty.to_str().unwrap();
+    assert_eq!(
+        repl(&[], &format!(":save {empty_path}")),
+        format!("saved {empty_path}\n")
+    );
+    assert_eq!(recant(&["check", empty_path]).code, Exit::Ok);
+    assert_eq!(recant(&["fmt", "--check", empty_path]).code, Exit::Ok);
+    let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(leftovers.len(), 2, "{leftovers:?}");
+    let _ = std::fs::remove_dir_all(dir.path());
+}
+
+#[test]
+fn repl_v2_opt_toggles_mir_and_run_live() {
+    let out = repl(
+        &[],
+        "x: u32; fn main() { x += 3; x += 4 }; :opt; :mir; :opt on; :opt; :mir; :run; :opt foo; \
+         :opt; :back; :opt off; :mir; :opt on extra",
+    );
+    let sections: Vec<&str> = out.split("opt is ").collect();
+    assert!(sections[1].starts_with("off\n"), "{out}");
+    assert!(
+        sections[1].contains("+= 3") && sections[1].contains("+= 4"),
+        "{out}"
+    );
+    assert!(sections[2].starts_with("on\n") && sections[3].starts_with("on\n"));
+    assert!(
+        sections[3].contains("+= 7") && !sections[3].contains("+= 3"),
+        "{out}"
+    );
+    assert!(
+        sections[3].contains("x: 0 -> 7 (0x00000007)\nerror: :opt takes on or off, not `foo`\n")
+    );
+    assert!(
+        sections[4].starts_with("on\nx: 7 -> 0 (0x00000000)\n"),
+        "{out}"
+    );
+    assert!(
+        sections[5].starts_with("off\n") && sections[5].contains("+= 4"),
+        "{out}"
+    );
+    assert!(
+        out.ends_with("error: :opt takes on or off, not `on extra`\n"),
+        "{out}"
+    );
+    json(
+        &repl(&["--json", "--opt"], ":opt; :opt off; :opt"),
+        "assert r[0]['opt'] is True\nassert [j['opt'] for j in r[1:]]==[True,False,False]",
+    );
+}
+
+#[test]
+fn repl_v2_lint_reports_findings_and_clean_sessions() {
+    let commands = "x: u32; const fn f(n: u32) -> u32 { let mut a = n; a }; const K: u32 = f(2); \
+         fn main() { x += K; x rotl= 32 as u32 }; :lint; \
+         const fn f(n: u32) -> u32 { let a = n; a }; fn main() { x += K }; :lint";
+    let out = repl(&[], commands);
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[4].starts_with("LINT-009 unused-const-mut: "), "{out}");
+    assert!(lines[5].starts_with("LINT-010 redundant-rotate: "), "{out}");
+    assert_eq!(
+        lines[6..],
+        ["defined f", "defined main", "no lints"],
+        "{out}"
+    );
+    json(
+        &repl(&["--json"], commands),
+        r#"
+l=r[5]
+assert l['kind']=='lint' and l['ok']
+assert [(i['code'],i['name']) for i in l['lints']]==[('LINT-009','unused-const-mut'),('LINT-010','redundant-rotate')]
+assert r[8]['kind']=='lint' and r[8]['lints']==[]
+"#,
+    );
+    let help = repl(&[], ":help");
+    for cmd in [":state", ":save FILE.rc", ":fmt", ":opt [on|off]", ":lint"] {
+        assert!(help.contains(cmd), "{help}");
+    }
+}

@@ -50,7 +50,7 @@ impl Store {
         }
     }
 
-    fn memory(&self, b: &Built) -> Vec<u32> {
+    pub(super) fn memory(&self, b: &Built) -> Vec<u32> {
         let mut mem = vec![0; b.msize()];
         for r in &b.arrays {
             if let Some(words) = self.array(&r.name) {

@@ -88,6 +88,7 @@ mod pattern_matching;
 mod profile;
 mod record_arrays;
 mod repl;
+mod repl_v2;
 mod retag;
 mod runtime_for_loops;
 mod scalar_casts;

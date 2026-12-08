@@ -145,3 +145,24 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
     stages::say(&report.output(paths.len(), ok, c.format))?;
     Ok(if ok { Exit::Ok } else { Exit::Diagnostics })
 }
+
+pub(crate) fn session(path: &Path, src: &str) -> Result<(String, String), String> {
+    let checked = match Checked::read(path, src) {
+        Ok(checked) => checked,
+        Err(Invalid::Source(ds)) => return Err(recant_syntax::render::human_all(&ds, src)),
+        Err(Invalid::Mir(es)) => {
+            let lines: Vec<String> = es.iter().map(|e| format!("R-MIR: {e}")).collect();
+            return Err(lines.join("\n"));
+        }
+    };
+    let options = LintCmd {
+        paths: Vec::new(),
+        fix: false,
+        format: crate::sarif::OutputFormat::Json,
+        rules: Rule::ALL.to_vec(),
+        params: None,
+    };
+    let mut report = render::Report::default();
+    fix::lint(path, src, checked, None, &options, &mut report);
+    Ok(report.session())
+}

@@ -1,0 +1,154 @@
+use super::Reply;
+use super::check::{self, Built};
+use super::exec::{Limits, Store};
+use super::session::Defs;
+use crate::{named_store, named_store_render};
+use recant_syntax::host_layout::{self, Layout};
+use recant_syntax::render::string;
+use std::path::Path;
+
+pub(super) enum Typed {
+    Set(Store, String),
+    Raw(Option<String>),
+}
+
+struct Live {
+    layout: Layout,
+    built: Built,
+    words: Vec<u32>,
+}
+
+fn live(defs: &Defs, store: &Store) -> Result<Live, String> {
+    let built = check::defs(defs)?;
+    let layout = host_layout::read_file(&defs.path(), &defs.source(None, None))
+        .map_err(|ds| check::diagnostics(&ds))?;
+    let mut words: Vec<u32> = built
+        .module
+        .vars
+        .iter()
+        .map(|n| store.var(n).unwrap_or(0))
+        .collect();
+    words.extend(store.memory(&built));
+    Ok(Live {
+        layout,
+        built,
+        words,
+    })
+}
+
+fn sync(store: &Store, built: &Built, flat: &[u32]) -> Store {
+    let (vars, mem) = flat.split_at(built.module.vars.len());
+    let at = |name: &str| built.module.vars.iter().position(|v| v == name);
+    Store {
+        vars: store
+            .vars
+            .iter()
+            .map(|(n, v)| (n.clone(), at(n).map_or(*v, |i| vars[i])))
+            .collect(),
+        arrays: built
+            .arrays
+            .iter()
+            .map(|r| {
+                let (base, len) = (r.base as usize, r.len as usize);
+                (r.name.clone(), mem[base..base + len].to_vec())
+            })
+            .collect(),
+    }
+}
+
+pub(super) fn set(defs: &Defs, store: &Store, target: &str, value: &str) -> Result<Typed, String> {
+    if target.starts_with("m[") {
+        return Ok(Typed::Raw(None));
+    }
+    let Ok(live) = live(defs, store) else {
+        return Ok(Typed::Raw(None));
+    };
+    let (ty, slots) = match named_store::slots(&live.layout, &live.built.module.vars, target) {
+        Ok(found) => found,
+        Err(e) => return Ok(Typed::Raw(Some(format!("`{target}`: {e}")))),
+    };
+    let (words, text) = match ty {
+        "u32" => {
+            let v = super::exec::parse_value(value)?;
+            (vec![v], format!("{target} = {v} (0x{v:08x})\n"))
+        }
+        _ => {
+            let words =
+                named_store::parse_value(ty, value).map_err(|e| format!("`{target}`: {e}"))?;
+            let text = named_store_render::scalar_text(ty, &words);
+            (words, format!("{target} = {text}\n"))
+        }
+    };
+    let mut flat = live.words;
+    named_store::write(&mut flat, &slots, &words)?;
+    Ok(Typed::Set(sync(store, &live.built, &flat), text))
+}
+
+fn with(text: String, fields: String) -> Result<Reply, String> {
+    Ok(Reply {
+        text,
+        value: None,
+        fields,
+    })
+}
+
+pub(super) fn state(defs: &Defs, store: &Store) -> Result<Reply, String> {
+    if store.vars.is_empty() && store.arrays.is_empty() {
+        return with("the store is empty\n".into(), ",\"named\":{}".into());
+    }
+    let live = live(defs, store)?;
+    let named = named_store_render::decode(&live.layout, &live.built.module.vars, &live.words)?;
+    with(named.human(), format!(",\"named\":{}", named.json()))
+}
+
+fn formatted(defs: &Defs) -> Result<String, String> {
+    recant_fmt::format_str(&defs.source(None, None)).map_err(|ds| check::diagnostics(&ds))
+}
+
+pub(super) fn fmt(defs: &Defs) -> Result<Reply, String> {
+    let source = formatted(defs)?;
+    let fields = format!(",\"source\":{}", string(&source));
+    with(source, fields)
+}
+
+pub(super) fn save(defs: &Defs, file: &str) -> Result<Reply, String> {
+    let path = Path::new(file);
+    let name = path
+        .file_name()
+        .ok_or_else(|| format!("{file}: not a file path"))?;
+    let source = formatted(defs)?;
+    let tmp = path.with_file_name(format!(".{}.tmp", name.to_string_lossy()));
+    std::fs::write(&tmp, source)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("{file}: {e}")
+        })?;
+    with(
+        format!("saved {file}\n"),
+        format!(",\"path\":{}", string(file)),
+    )
+}
+
+pub(super) fn lint(defs: &Defs) -> Result<Reply, String> {
+    let (human, json) = crate::lint::session(&defs.path(), &defs.source(None, None))?;
+    let text = match human.is_empty() {
+        true => "no lints\n".into(),
+        false => human,
+    };
+    with(text, format!(",\"lints\":{json}"))
+}
+
+pub(super) fn opt(limits: &mut Limits, arg: &str) -> Result<Reply, String> {
+    limits.opt = match arg {
+        "" => limits.opt,
+        "on" => true,
+        "off" => false,
+        _ => return Err(format!(":opt takes on or off, not `{arg}`")),
+    };
+    let state = if limits.opt { "on" } else { "off" };
+    with(
+        format!("opt is {state}\n"),
+        format!(",\"opt\":{}", limits.opt),
+    )
+}

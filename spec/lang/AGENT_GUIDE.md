@@ -55,7 +55,11 @@ then reports exact step and cycle deltas with wall-clock statistics.
 Use `recant repl --load kernel.rc --json --commands ':set x 5; :run; :back'` to
 try a kernel on a live store. Expressions use the compiler's constant
 evaluator. `:back` reverses the last `:run`, and failed definitions leave the
-session unchanged.
+session unchanged. `:set w 0x123456789abcdef0`, `:set pts[1].x -7` and
+`:set grid[1][2] = 5` set typed paths; `:state` decodes the store. Use `:lint`,
+`:fmt`, `:opt on` and `:save kernel.rc` to export a session that passes
+`recant check` and `recant fmt --check`. In `--json` mode these add `named`,
+`lints`, `source`, `opt` or `path` to the object.
 
 Use `recant mir kernel.rc --dot` for a Graphviz CFG with procedure clusters and
 dashed call/uncall edges. Use `--json` for variable names, memory size, summary

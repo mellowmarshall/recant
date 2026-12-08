@@ -331,6 +331,35 @@ fn check_v2_library_enforces_budgets_deny_prove_and_params() {
         &no_z3,
         "assert not s['ok'] and s['proofs'] is not None and s['proofs']['contract_count'] == 1 and s['proofs']['error'] is not None",
     );
+
+    let ext_lib = d.write(
+        "ext_budget_lib.rc",
+        "edition \"2027\"\nx: u32\nfn step() {\n  x += 1\n}\n",
+    );
+    let lib_id = recant_cli::energy_budget::locate(&ext_lib).0;
+    let tight = d.write("tight.budgets", &format!("{lib_id} step data<=0\n"));
+    let over = check(&[&ext_lib, "--library", "--budgets", &tight, "--json"]);
+    assert_eq!(over.code, Exit::Diagnostics, "{over:?}");
+    json(
+        &over,
+        "assert not s['ok'] and s['budgets'] is not None and len(s['budgets']['refusals']) == 1 and s['budgets']['refusals'][0]['code'] == 'R-NRG-003'",
+    );
+
+    let loose = d.write("loose.budgets", &format!("{lib_id} step data<=10\n"));
+    let ok = check(&[&ext_lib, "--library", "--budgets", &loose, "--json"]);
+    assert_eq!(ok.code, Exit::Ok, "{ok:?}");
+    json(
+        &ok,
+        "assert s['ok'] and s['budgets'] is not None and len(s['budgets']['entries']) == 1 and s['budgets']['entries'][0]['ok']",
+    );
+
+    let bad_main = d.write("main.budgets", &format!("{lib_id} main data<=10\n"));
+    let no_main = check(&[&ext_lib, "--library", "--budgets", &bad_main]);
+    assert_eq!(no_main.code, Exit::Usage, "{no_main:?}");
+    assert!(
+        no_main.err.contains("has no procedure `main`"),
+        "{no_main:?}"
+    );
 }
 
 #[test]

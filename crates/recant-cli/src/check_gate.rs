@@ -249,8 +249,15 @@ pub(crate) fn gate(c: &CheckCmd, file: &str, src: &str, d: &Diagnosed) -> Result
         }
         false => None,
     };
-    let budgets = match (&d.budgets, d.clean && !d.library) {
-        (Some(f), true) => Some(budgeted(file, f, d.params.as_deref(), false)?),
+    let budgets = match (&d.budgets, d.clean) {
+        (Some(f), true) => Some(budgeted_source(
+            file,
+            &effective,
+            d.library && d.stub.is_some(),
+            f,
+            d.params.as_deref(),
+            false,
+        )?),
         _ => None,
     };
     let ok = d.ds.is_empty()
@@ -292,13 +299,55 @@ pub(crate) fn budgeted(
     params: Option<&str>,
     in_source: bool,
 ) -> Result<Budgets, Exit> {
+    let (c, root) = cost::costed(file, None, false)?;
+    budgeted_costed(file, c, root.as_deref(), false, budgets, params, in_source)
+}
+
+fn budgeted_source(
+    file: &str,
+    src: &str,
+    stubbed: bool,
+    budgets: &str,
+    params: Option<&str>,
+    in_source: bool,
+) -> Result<Budgets, Exit> {
+    let (id, root) = crate::energy_budget::locate(file);
+    let k = recant_syntax::contracts::parse_file(std::path::Path::new(file), src)
+        .map_err(|_| Exit::Internal)?;
+    let (m, map) = recant_mir::lower::lower_contracted(&k).map_err(|_| Exit::Internal)?;
+    let c = crate::energy_programs::Costed::new(id, m, Some((src.to_owned(), map)));
+    budgeted_costed(
+        file,
+        c,
+        root.as_deref(),
+        stubbed,
+        budgets,
+        params,
+        in_source,
+    )
+}
+
+fn budgeted_costed(
+    file: &str,
+    c: crate::energy_programs::Costed,
+    root: Option<&std::path::Path>,
+    stubbed: bool,
+    budgets: &str,
+    params: Option<&str>,
+    in_source: bool,
+) -> Result<Budgets, Exit> {
     let (params, _) = profile_energy::params(&EnergyOpts {
         params: params.map(String::from),
         cmos_ops: None,
         cmos_rv32: None,
     })?;
-    let (c, root) = cost::costed(file, None, false)?;
-    let mut bs = cost::budgets(Some(budgets), root.as_deref())?;
+    let mut bs = cost::budgets(Some(budgets), root)?;
+    if stubbed && let Some(b) = bs.iter().find(|b| b.program == c.id && b.proc == "main") {
+        return Err(stages::fail(
+            Exit::Usage,
+            format!("{}:{}: {} has no procedure `main`", b.file, b.line, c.id),
+        ));
+    }
     let from_file = bs.len();
     if in_source {
         bs.extend(source_budget::read(file, &c));

@@ -184,7 +184,11 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         } => {
             let m = stages::module(&file, &stages::read(&file)?, opt)?;
             cost::gate(&file, budgets.as_deref())?;
-            let msize = stages::msize(&m, msize)?;
+            let declared = || {
+                Some(named_store::declared_memory(&file))
+                    .filter(|&n| n > 0 && stages::uses_memory(&m))
+            };
+            let msize = stages::msize(&m, msize.or_else(declared))?;
             let asm = stages::checked(&m, |c| stages::build_mem(c, msize))?.asm;
             match out {
                 None => stages::say(&asm)?,

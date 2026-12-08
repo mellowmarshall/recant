@@ -107,8 +107,9 @@ pub fn usage() -> String {
              its budget, or with a budget and no worst case, is refused (exit 1, R-NRG codes);
              check: F is required, and the verdict names each budgeted entry point
   --msize N  build: the data memory's size, words 0 .. N, below the frame and stack;
-             required for a program that uses the data memory (recant-backend README,
-             The data memory); run --engine emu takes it from --store
+             with none, a program that uses the data memory takes the size of its declared
+             arrays, else must give it (recant-backend README, The data memory);
+             run --engine emu takes it from --store
   run        run main and print the result as a run line writes it: the final store
              [w0, w1, ...], or `stop REASON`; on the emulator also `trap TRAP`,
              `unclean [w0, ...]` or `limit N`. Emitted words follow as `out [w0, ...]`.

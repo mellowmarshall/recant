@@ -100,7 +100,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "mir",
         summary: "Print a program's lowered R-MIR representation",
         choices: &[],
-        flags: &["--opt", "--dot", "--json"],
+        flags: &[
+            "--opt",
+            "--dot",
+            "--json",
+            "--proc=",
+            "--stats",
+            "--callgraph",
+        ],
     },
     CommandSpec {
         name: "bindgen",
@@ -344,6 +351,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         }
         "--markdown" => "Emit Markdown tables",
         "--dot" => "Emit Graphviz R-MIR control flow with procedure clusters",
+        "--proc" => "Show only the named procedure (main or a procedure)",
+        "--stats" => "Count blocks, instructions and instruction kinds per procedure",
+        "--callgraph" => "Show procedure call and uncall edges with counts",
         "--replay" => {
             "Check one comma-separated fuzz store or named { PATH = VALUE, ... } store, without shrinking"
         }

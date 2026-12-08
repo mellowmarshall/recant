@@ -25,7 +25,7 @@ pub fn usage() -> String {
   recant laws [--json]
   recant editions [--json]
   recant doctor [--json]
-  recant mir FILE.rc [--opt] [--dot | --json]
+  recant mir FILE.rc [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
                  [--opt] [--consts] [--check]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
@@ -90,6 +90,8 @@ pub fn usage() -> String {
   editions   the supported language editions and the default edition
   mir        print the program's R-MIR; --dot emits Graphviz procedure clusters and call edges.
              --json emits vars, memory size, summary counts, main and procedure blocks.
+             --proc NAME shows one procedure (--json: its summary and proc); --stats counts
+             instruction kinds per procedure; --callgraph lists call and uncall edges.
   bindgen    generate C99, C++20, Go, Rust, Python, TypeScript or JavaScript host bindings
              in source order. State also holds recant_slots and recant_flags (0 live,
              1 parked, 2 NullZero). Stops leave state unchanged. Calls and loops run

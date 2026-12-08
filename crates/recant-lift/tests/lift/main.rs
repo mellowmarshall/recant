@@ -89,6 +89,8 @@ mod qgemm_lcg_ir;
 mod qmatrix_fit_ir;
 #[path = "../support/qtensor_new_ir.rs"]
 mod qtensor_new_ir;
+#[path = "../support/round_sat_ir.rs"]
+mod round_sat_ir;
 #[path = "../support/rules_ir.rs"]
 mod rules_ir;
 #[path = "../support/shift_loop.rs"]
@@ -161,6 +163,7 @@ mod quant;
 #[path = "../support/quant_ir.rs"]
 mod quant_ir;
 mod refused;
+mod round_sat;
 mod sha256;
 #[path = "../support/sha256_ir.rs"]
 mod sha256_ir;

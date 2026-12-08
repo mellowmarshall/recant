@@ -34,7 +34,7 @@ pub fn usage() -> String {
                      [--trace [--trace-limit N]] [--json] [--named]
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                        [--fuel N] [--budget N] [--opt] [--max-events N]
-                       [--commands CMDS] [--json]
+                       [--commands CMDS] [--json] [--named]
   recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
                       [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
@@ -170,7 +170,8 @@ pub fn usage() -> String {
              integers: decimal or 0x hex; u64 and i64 fill their low and high words); repeatable,
              the last value for a path wins; every other word starts at 0
   --named    run: after the run report, print each declared global as `name = value` in source
-             order (`(no globals)` when there are none); with --json, a `named` object
+             order (`(no globals)` when there are none); with --json, a `named` object;
+             debug: add the decoded globals to each status, or `named` to each JSON record
   --input    input stream words (decimal or 0x hex), in read order
   --trace    run: source-mapped steps, changes, and stop backtrace; requires --engine mir
   --trace-limit N  retain at most N events (positive integer, default 1000); requires --trace

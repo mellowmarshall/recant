@@ -1081,7 +1081,8 @@ the named lines follow the trace.
 
 `recant debug FILE.rc` opens a trace session at step 0, with the initial store.
 It accepts `--store W,W,...`, `--input W,W,...`, `--backward`, `--fuel N`,
-`--budget N`, `--opt`, and `--max-events N` (default 100000, minimum 1).
+`--budget N`, `--opt`, `--max-events N` (default 100000, minimum 1), and
+`--named`.
 Memory words follow the variable words in `--store`, as for `run`.
 Execution completes before the session opens. The event cap retains a prefix;
 status distinguishes the retained step count from the full execution count.
@@ -1098,14 +1099,27 @@ recorded changes in reverse order, including memory and park flags. It does
 not execute the program again or repeat input/output effects.
 
 `break LINE` or `break PROC` returns an ID; `breaks` lists IDs and `delete ID`
-removes one. Line breakpoints match the executed event, after its changes in
+removes one. `break LINE if COND` and `break PROC if COND` stop only when COND
+holds on the state after the event. COND is `LHS OP RHS` with OP one of `==`,
+`!=`, `<`, `<=`, `>`, `>=`. LHS is a scalar source path (`p.x`, `t.1`,
+`pts[0].y`, `grid[1][2]`), a lowered word (`s__x`), or `m[ADDR]`. RHS is a
+decimal or `0x` literal, `true`, `false`, or another scalar. Values compare by
+declared type, signed and 64-bit included. The literal must fit the LHS type;
+bool takes only `==` and `!=` against bool. Composite paths, unknown names, bad
+indices and malformed conditions are refused, and no breakpoint is added.
+Line breakpoints match the executed event, after its changes in
 either direction. Procedure breakpoints stop after forward entry. In reverse,
 they stop when crossing either the return or the entry boundary of that frame.
-`watch TARGET` accepts a variable, a struct prefix (matching `s__*`), or
-`m[ADDR]`. Word and park changes trigger watches in both directions. Use
+`watch TARGET` accepts a variable, a struct prefix (matching `s__*`),
+`m[ADDR]`, or a source path. A path watches every word under it: a field,
+an element (its memory word), a record element, an array slice (`grid[1]`), or
+both halves of a 64-bit value. Word and park changes trigger watches in both directions. Use
 `watches` and `unwatch TARGET` to inspect or remove them.
 
-`print [VAR]` (`p`) shows decimal and hexadecimal words and park status;
+`print [VAR]` (`p`) shows decimal and hexadecimal words and park status; for a
+source path such as `p.x` or `pts[0]`, it prints `PATH = VALUE` decoded with
+the declared type. `state` prints each declared global as `name = value`, and
+`state PATH` prints one global, field, tuple position, element or slice;
 `mem [ADDR [LEN]]` shows up to 16 words by default. `bt` (`backtrace`) shows the
 active frames from `main` inward, their directions, depths, and source sites.
 Waiting callers point to their call instruction; the innermost frame points
@@ -1122,6 +1136,7 @@ stdin; semicolons and newlines separate commands. `--json` emits NDJSON: one
 `event: start` object, then one object per command with `command`, `ok`,
 `output` or `error`, and the current state (`step`, `total_steps`,
 `executed_steps`, `phase`, `truncated`, `vars`, `memory`, `parks`, `backtrace`,
-`last`, `line`, `col`, `stop`, `hit`). Bad commands report errors without
+`last`, `line`, `col`, `stop`, `hit`). With `--named`, each record also
+has `named`, the decoded globals, and each human status ends with them. Bad commands report errors without
 changing the session. Runtime stops remain inspectable and can be rewound;
 leaving the debugger returns 0. Invalid CLI arguments return 2.

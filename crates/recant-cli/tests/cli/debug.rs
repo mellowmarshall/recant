@@ -3,7 +3,7 @@ use recant_cli::exit::Exit;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-fn check(output: &str, assertions: &str) {
+pub(crate) fn check(output: &str, assertions: &str) {
     let code = format!(
         "import json,sys\nr=[json.loads(line) for line in sys.stdin]\nassert r[0]['event']=='start'\n{assertions}\n"
     );
@@ -28,7 +28,7 @@ fn check(output: &str, assertions: &str) {
     );
 }
 
-fn script(source: &str, flags: &[&str], commands: &str, assertions: &str) {
+pub(crate) fn script(source: &str, flags: &[&str], commands: &str, assertions: &str) {
     let file = Temp::with("debug.rc", source);
     let r = recant(
         &[

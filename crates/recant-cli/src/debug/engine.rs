@@ -1,11 +1,30 @@
 use super::cmd::{Nav, index};
+use super::{cond::Condition, watch};
 use crate::run_trace::Locations;
 use recant_mir::interp::{State, TraceDelta, TraceFrame, TraceReport, TraceSite};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-pub(super) enum Breakpoint {
+pub(super) enum Place {
     Line(usize),
     Proc(String),
+}
+
+pub(super) struct Breakpoint {
+    pub place: Place,
+    pub cond: Option<Condition>,
+}
+
+impl Breakpoint {
+    pub fn describe(&self) -> String {
+        let place = match &self.place {
+            Place::Line(n) => format!("line {n}"),
+            Place::Proc(p) => format!("procedure {p}"),
+        };
+        match &self.cond {
+            Some(c) => format!("{place} if {}", c.text),
+            None => place,
+        }
+    }
 }
 
 pub(super) struct Session {
@@ -15,7 +34,7 @@ pub(super) struct Session {
     pub state: State,
     pub cursor: usize,
     pub breaks: BTreeMap<u64, Breakpoint>,
-    pub watches: BTreeSet<String>,
+    pub watches: BTreeMap<String, watch::Targets>,
     pub hit: Option<String>,
     next_id: u64,
 }
@@ -36,10 +55,19 @@ impl Session {
             report,
             cursor: 0,
             breaks: BTreeMap::new(),
-            watches: BTreeSet::new(),
+            watches: BTreeMap::new(),
             hit: None,
             next_id: 1,
         }
+    }
+
+    pub fn words(&self) -> Vec<u32> {
+        self.state
+            .vars
+            .iter()
+            .map(|c| c.w)
+            .chain(self.state.mem.iter().copied())
+            .collect()
     }
 
     pub fn frames(&self) -> &[TraceFrame] {
@@ -139,35 +167,30 @@ impl Session {
         let from = &self.report.frames[if forward { i } else { i + 1 }];
         let to = &self.report.frames[self.cursor];
         let boundary = from.len() != to.len();
-        let hit = self.breaks.iter().find(|(_, b)| match b {
-            Breakpoint::Line(line) => locations
-                .at(e.site)
-                .is_some_and(|p| p.line as usize == *line),
-            Breakpoint::Proc(name) => {
-                boundary
-                    && if forward {
-                        to.len() > from.len() && to.last().is_some_and(|f| &f.proc == name)
-                    } else {
-                        let longer = if to.len() > from.len() { to } else { from };
-                        longer.last().is_some_and(|f| &f.proc == name)
-                    }
-            }
+        let hit = self.breaks.iter().find(|(_, b)| {
+            let at = match &b.place {
+                Place::Line(line) => locations
+                    .at(e.site)
+                    .is_some_and(|p| p.line as usize == *line),
+                Place::Proc(name) => {
+                    boundary
+                        && if forward {
+                            to.len() > from.len() && to.last().is_some_and(|f| &f.proc == name)
+                        } else {
+                            let longer = if to.len() > from.len() { to } else { from };
+                            longer.last().is_some_and(|f| &f.proc == name)
+                        }
+                }
+            };
+            at && b.cond.as_ref().is_none_or(|c| c.holds(&self.state))
         });
         let mut hits = Vec::new();
         if let Some((id, _)) = hit {
             hits.push(format!("breakpoint {id}"));
         }
-        for watch in &self.watches {
-            if e.deltas.iter().any(|d| {
-                matches(
-                    watch,
-                    d.target
-                        .strip_prefix("park(")
-                        .and_then(|s| s.strip_suffix(')'))
-                        .unwrap_or(&d.target),
-                )
-            }) {
-                hits.push(format!("watch {watch}"));
+        for (name, targets) in &self.watches {
+            if e.deltas.iter().any(|d| watch::touched(targets, &d.target)) {
+                hits.push(format!("watch {name}"));
             }
         }
         if !hits.is_empty() {
@@ -214,6 +237,7 @@ impl Session {
     pub fn add_break(
         &mut self,
         value: &str,
+        cond: Option<Condition>,
         locations: &Locations<'_>,
         lines: usize,
     ) -> Result<u64, String> {
@@ -225,28 +249,16 @@ impl Session {
             if locations.map.is_none() {
                 return Err("source map is unavailable with --opt".into());
             }
-            Breakpoint::Line(line)
+            Place::Line(line)
         } else {
             if !self.procedures.iter().any(|p| p == value) {
                 return Err(format!("unknown procedure `{value}`"));
             }
-            Breakpoint::Proc(value.into())
+            Place::Proc(value.into())
         };
         let id = self.next_id;
         self.next_id = id.checked_add(1).ok_or("breakpoint IDs exhausted")?;
-        self.breaks.insert(id, b);
+        self.breaks.insert(id, Breakpoint { place: b, cond });
         Ok(id)
-    }
-
-    pub fn watch_target(&self, value: &str) -> Result<String, String> {
-        if let Some(addr) = value.strip_prefix("m[").and_then(|s| s.strip_suffix(']')) {
-            let addr = index(addr)?;
-            if addr < self.state.mem.len() {
-                return Ok(format!("m[{addr}]"));
-            }
-        } else if self.names.iter().any(|n| matches(value, n)) {
-            return Ok(value.into());
-        }
-        Err(format!("unknown watch target `{value}`"))
     }
 }

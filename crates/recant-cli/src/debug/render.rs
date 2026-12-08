@@ -1,4 +1,5 @@
-use super::engine::{Breakpoint, Session, matches};
+use super::engine::{Session, matches};
+use super::path::{self, Host};
 use crate::run_trace::{Locations, direction};
 use recant_mir::interp::TraceSite;
 
@@ -6,6 +7,8 @@ pub(super) struct View<'a> {
     pub file: &'a str,
     pub source: &'a str,
     pub locations: Locations<'a>,
+    pub host: &'a Host,
+    pub named: bool,
 }
 
 impl View<'_> {
@@ -58,6 +61,9 @@ impl View<'_> {
                 out += &format!("stop {stop}\n");
             }
             out += &self.backtrace(s);
+        }
+        if self.named {
+            out += &path::show(s, self.host, None).unwrap_or_else(|e| format!("named: {e}\n"));
         }
         out
     }
@@ -120,22 +126,26 @@ pub(super) fn memory(s: &Session, addr: usize, len: Option<usize>) -> Result<Str
 pub(super) fn breaks(s: &Session) -> String {
     let mut out = String::from("breakpoints:\n");
     for (id, b) in &s.breaks {
-        out += &match b {
-            Breakpoint::Line(n) => format!("  {id}: line {n}\n"),
-            Breakpoint::Proc(p) => format!("  {id}: procedure {p}\n"),
-        };
+        out += &format!("  {id}: {}\n", b.describe());
     }
     out
 }
 
 pub(super) const HELP: &str = "step/s [N], back/b [N], next/n [N], rnext/rn [N]
 finish, rfinish, continue/c, rcontinue/rc, goto STEP, restart
-break LINE|PROC, breaks, delete ID, watch VAR|STRUCT|m[ADDR], watches, unwatch TARGET
-print/p [VAR], mem [ADDR [LEN]], bt/backtrace, list/l [RADIUS], where, status/info
+break LINE|PROC [if LHS OP RHS], breaks, delete ID
+watch PATH|VAR|STRUCT|m[ADDR], watches, unwatch TARGET
+print/p [VAR|PATH], state [PATH], mem [ADDR [LEN]], bt/backtrace, list/l [RADIUS]
+where, status/info
 help/?, quit/q
 Empty input repeats the last step, back, next, rnext, continue, or rcontinue.
 Line breaks match the executed step in either direction, after its deltas.
 Procedure breaks: forward enters PROC; reverse crosses either boundary of PROC.
+Conditions compare one scalar path, lowered word, or m[ADDR] with ==, !=, <, <=,
+>, >= against a literal (decimal, 0x hex, true, false) or another scalar.
+PATH is a declared global, field, tuple position, or element: p.x, t.1, pts[0].y,
+grid[1]. state decodes globals with their declared types; watch PATH tracks
+every word under PATH, including memory words and both halves of 64-bit values.
 goto and restart ignore breakpoints and watches. Rewind restores recorded state;
 it does not repeat input or output. Source locations are unavailable with --opt.
 ";

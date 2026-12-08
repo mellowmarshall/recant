@@ -13,13 +13,14 @@ pub(super) enum Nav {
 pub(super) enum Command {
     Move(Nav, u64),
     Goto(usize),
-    Break(String),
+    Break(String, Option<String>),
     Breaks,
     Delete(u64),
     Watch(String),
     Watches,
     Unwatch(String),
     Print(Option<String>),
+    State(Option<String>),
     Mem(usize, Option<usize>),
     Backtrace,
     List(usize),
@@ -100,7 +101,13 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             none()?;
             Command::Goto(0)
         }
-        "break" => Command::Break(one()?.into()),
+        "break" => match rest {
+            [target] => Command::Break((*target).into(), None),
+            [target, "if", cond @ ..] if !cond.is_empty() => {
+                Command::Break((*target).into(), Some(cond.join(" ")))
+            }
+            _ => return Err("expected break LINE|PROC [if LHS OP RHS]".into()),
+        },
         "delete" => Command::Delete(number(one()?)?),
         "watch" => Command::Watch(one()?.into()),
         "unwatch" => Command::Unwatch(one()?.into()),
@@ -108,6 +115,11 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             [] => None,
             [arg] => Some((*arg).into()),
             _ => return Err("expected at most one variable".into()),
+        }),
+        "state" => Command::State(match rest {
+            [] => None,
+            [arg] => Some((*arg).into()),
+            _ => return Err("expected at most one path".into()),
         }),
         "mem" => match rest {
             [] => Command::Mem(0, None),

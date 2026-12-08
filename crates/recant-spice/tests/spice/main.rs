@@ -6,6 +6,7 @@ mod bank;
 mod bank_anchor;
 mod bank_anchor_block;
 mod bank_anchor_block_586;
+mod bank_anchor_joint_586;
 mod bank_balance;
 mod bank_ballast_cal_unit;
 mod bank_ballast_unit;

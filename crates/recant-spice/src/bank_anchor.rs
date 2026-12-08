@@ -56,12 +56,48 @@
 //!    ([`crate::bank_block_control::FLOOR`]) adoption floor (with no corner,
 //!    trap, or slow-loop validation), so `Bank::ideal(9)` remains the code
 //!    reference (`RAIL_SEARCHED_*` is not adopted).
+//! 5. **Coupled `#142 G` step convergence (`#1385`, `ramp/40..640`):**
+//!    Both plain and trapped 8-phase coupled rails (`Random`, `after_waves = 0`)
+//!    and the plain block run across `ramp/{40, 80, 160, 320, 640}`
+//!    (`tests/spice/bank_anchor_joint_586.rs`). Under the [`MOVE`]-propagated
+//!    single-deck tolerance (`tol_g`, [`coupled_g_tols`]), all 8 series
+//!    (`Each`/`Shared` × `lo`/`hi` × both picks) converge by `ramp/160`
+//!    ([`COUPLED_G_CONVERGED_STEPS`]; `ramp/640` values in [`COUPLED_G_640`]),
+//!    with `ramp/320 -> 640` movement `<= 5.55e-4` (`10 MHz`) and `<= 1.21e-4`
+//!    (`1 MHz`). At `ramp/320`, `max|du|, max|dt| <= 6.52e-6` (`<= 3.33e-5` at
+//!    `ramp/40`): block-side `dG_blk` dominates `dG_eta` across all `10 MHz`
+//!    series and both `1 MHz _lo` series, whereas on `1 MHz _hi` the two terms
+//!    are comparable or opposite (`Each_hi`: `dG_eta = -1.08e-4` vs `dG_blk =
+//!    +7.9e-5`; `Shared_hi`: `dG_eta = -1.28e-4` nearly cancels `dG_blk =
+//!    +1.30e-4`, causing its apparent `move_320_640 = 2.86e-6` and lone
+//!    `tol_paired` convergence at `ramp/320`). Under the stricter paired-kept
+//!    tolerance (`tol_paired`, cancelling shared block `kept0` drift), the
+//!    other 7 series remain `1.6×–3.4×` `tol_paired` (`1.61×–3.42×`) at `320 -> 640`.
+//! 6. **Block-screened 256-pattern joint validation (`#1385`, `PRIMARY_JOINT_SHARE = 0.15`):**
+//!    A 2nd-order single-harmonic block fit (16 block probes per pick at `±2°`,
+//!    `±2%`, `k=3,5,7,9`, fixed nominal trapped `η`, `after_waves = 1`, `ramp/40`)
+//!    scores all 256 `Error::Joint` patterns and validates 12 unique patterns
+//!    (top-8 worst, top-2 best, `pat(0,0)`, `pat(3,9)`) on the real 8-phase block.
+//!    Cross-harmonic interaction and extrapolation past the `±2°`/`±2%` probes
+//!    (at `k=9`, `0.15×` drives `5.34°`/`5.78°` and `3.0%`) produce up to
+//!    [`JOINT_256_MODEL_MAX_ERR`] (`0.007299` / `0.022122`) prediction error
+//!    (`rho = 0.4755` / `0.2308`), so the screen cannot guarantee global worst-case
+//!    optimality across unvalidated patterns. Still, the worst of the 12 validated
+//!    patterns ([`JOINT_256_WORST_PAT`], `pat(12, 8)`, ranked `#1`) is strictly
+//!    worse than `#1367`'s bench-worst `pat(3, 9)` at both picks (`-0.71 pt` at
+//!    `10 MHz`, `-0.91 pt` at `1 MHz`; [`JOINT_256_WORST_G_REL_40`] vs
+//!    [`JOINT_256_PAT39_G_REL_40`]), holds across `Seeded(1..=3)`, and stays
+//!    strictly within `>= 0.95` (`<= 5%` drop) at converged `ramp/320`
+//!    ([`JOINT_256_WORST_G_REL_320`]: `-2.30%` / `-3.77%` worst `Each_lo`).
 
 use crate::bank::Design;
 use crate::bank_cosim as bc;
 use crate::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
 use crate::bank_margins::{self as ms, Device, Set};
+use crate::bank_slow_cost as cost;
 use crate::bank_slow_run::Cycle;
+use crate::bank_step::MOVE;
+use crate::bank_trap_g::GBase;
 
 pub use crate::bank_settle::{GUARDED_060, GUARDED_070, WEIGHTS_060, WEIGHTS_070};
 
@@ -246,6 +282,192 @@ pub fn share_stats(d: &Design, cy: &[Cycle], dev: &Device, tail_len: usize) -> S
     }
 }
 
+/// Pre-registered maximum block-`G_rel` drop on `PRIMARY_JOINT_SHARE = 0.15` patterns (`5.0%`: `G_rel >= 0.95`).
+pub const JOINT_BLOCK_G_REL_MIN: f64 = 0.95;
+
+/// Coarsest `ramp/N` step (`#1385`) where coupled `#142 G` converges within
+/// single-deck [`MOVE`]-propagated `tol_g`, `[pick][driver (Each, Shared)][lo, hi]`.
+pub const COUPLED_G_CONVERGED_STEPS: [[[u32; 2]; 2]; 2] =
+    [[[160, 80], [160, 160]], [[80, 80], [160, 80]]];
+
+/// Finest `ramp/640` coupled `#142 G` (`#1385`, `Random`, `after_waves = 0`),
+/// `[pick][driver (Each, Shared)][lo, hi]`.
+pub const COUPLED_G_640: [[[f64; 2]; 2]; 2] = [
+    [[0.936920, 0.961143], [0.926316, 0.934119]],
+    [[0.964466, 0.975430], [0.960827, 0.963651]],
+];
+
+/// Worst validated `(pflip, aflip)` pattern out of 256 at `PRIMARY_JOINT_SHARE = 0.15` (`#1385`).
+pub const JOINT_256_WORST_PAT: [(u8, u8); 2] = [(12, 8), (12, 8)];
+
+/// Real 8-phase block `G_rel` `[Each_lo, Shared_lo]` at `ramp/40` (`Random`, fixed nominal
+/// trapped `η`) for [`JOINT_256_WORST_PAT`] (`pat(12, 8)`).
+pub const JOINT_256_WORST_G_REL_40: [[f64; 2]; 2] = [[0.978228, 0.978994], [0.963662, 0.967539]];
+
+/// Real 8-phase block `G_rel` `[Each_lo, Shared_lo]` at `ramp/40` (`Random`, fixed nominal
+/// trapped `η`) for bench-worst `pat(3, 9)` (strictly better than `pat(12, 8)` on both picks).
+pub const JOINT_256_PAT39_G_REL_40: [[f64; 2]; 2] = [[0.985641, 0.985310], [0.972804, 0.975438]];
+
+/// Converged `ramp/320` real 8-phase block `G_rel` `[Each_lo, Shared_lo]` (`Random`, fixed
+/// nominal `ramp/320` trapped `η`) for [`JOINT_256_WORST_PAT`] (`pat(12, 8)`).
+pub const JOINT_256_WORST_G_REL_320: [[f64; 2]; 2] = [[0.977039, 0.977489], [0.962327, 0.966254]];
+
+/// Worst absolute prediction error `max(|err_Each|, |err_Shared|)` of the separable
+/// 2nd-order single-harmonic block model across the 12 validated joint patterns (`#1385`).
+pub const JOINT_256_MODEL_MAX_ERR: [f64; 2] = [0.007299, 0.022122];
+
+/// Coupled `#142 G` of the trapped bank against the plain (untrapped) bank.
+pub fn coupled_g(
+    u_eta: [[f64; 2]; 2],
+    t_eta: [[f64; 2]; 2],
+    d0: f64,
+    k0: f64,
+    ct_v2: f64,
+) -> [[f64; 2]; 2] {
+    GBase {
+        base: [0, 1].map(|d| cost::loss_per_op(k0, d0, u_eta[d])),
+        eta: t_eta,
+        kept0: k0,
+        del0: d0,
+        ct_v2,
+    }
+    .g(k0, d0, 0.0)
+}
+
+/// Convergence tolerances on coupled `G` propagated directly from [`MOVE`] (`0.005 pt`)
+/// on kept energy through [`GBase::g`]: `(single_deck_tol, paired_kept_tol)`.
+pub fn coupled_g_tols(
+    u_eta: [[f64; 2]; 2],
+    t_eta: [[f64; 2]; 2],
+    d0: f64,
+    k0: f64,
+    ct_v2: f64,
+) -> ([[f64; 2]; 2], [[f64; 2]; 2]) {
+    let gb = GBase {
+        base: [0, 1].map(|d| cost::loss_per_op(k0, d0, u_eta[d])),
+        eta: t_eta,
+        kept0: k0,
+        del0: d0,
+        ct_v2,
+    };
+    let g0 = gb.g(k0, d0, 0.0);
+    let k1 = k0 + MOVE * d0;
+    let g_single = gb.g(k1, d0, 0.0);
+    let g_paired = coupled_g(u_eta, t_eta, d0, k1, ct_v2);
+    let tol_g = [0, 1].map(|d| [0, 1].map(|s| (g0[d][s] - g_single[d][s]).abs()));
+    let tol_p = [0, 1].map(|d| [0, 1].map(|s| (g_paired[d][s] - g0[d][s]).abs()));
+    (tol_g, tol_p)
+}
+
+/// Exact 2nd-order `(slope, curvature)` fit `[a_k, b_k, a_d, b_d]` for `(Δkept/d0, Δdel/d0)`
+/// through `(-step, minus)`, `(0, (d0, k0))`, `(+step, plus)`.
+pub fn fit_joint_axis(
+    d0: f64,
+    k0: f64,
+    plus: (f64, f64),
+    minus: (f64, f64),
+    step: f64,
+) -> [f64; 4] {
+    let (dk_p, dk_m) = ((plus.1 - k0) / d0, (minus.1 - k0) / d0);
+    let (dd_p, dd_m) = ((plus.0 - d0) / d0, (minus.0 - d0) / d0);
+    [
+        (dk_p - dk_m) / (2.0 * step),
+        (dk_p + dk_m) / (2.0 * step * step),
+        (dd_p - dd_m) / (2.0 * step),
+        (dd_p + dd_m) / (2.0 * step * step),
+    ]
+}
+
+/// Predict `(Each_lo, Shared_lo, min)` block `G_rel` for `Error::Joint { pflip, aflip }`
+/// at [`PRIMARY_JOINT_SHARE`] from 8 harmonic `(slope, curvature)` terms (`[phase 0..4, amp 4..8]`).
+pub fn predict_joint_g(
+    coef: &[[f64; 4]; 8],
+    set: &Set,
+    gb: &GBase,
+    pflip: u8,
+    aflip: u8,
+) -> (f64, f64, f64) {
+    let (mut dk, mut dd) = (0.0, 0.0);
+    for (n, &(_, deg, amp)) in set.iter().enumerate() {
+        let sp = if (pflip >> n) & 1 == 1 { -1.0 } else { 1.0 };
+        let sa = if (aflip >> n) & 1 == 1 { -1.0 } else { 1.0 };
+        let (xp, xa) = (
+            sp * PRIMARY_JOINT_SHARE * deg,
+            sa * PRIMARY_JOINT_SHARE * 100.0 * amp,
+        );
+        let (cp, ca) = (coef[n], coef[n + 4]);
+        dk += cp[0] * xp + cp[1] * xp * xp + ca[0] * xa + ca[1] * xa * xa;
+        dd += cp[2] * xp + cp[3] * xp * xp + ca[2] * xa + ca[3] * xa * xa;
+    }
+    let g = gb.g(gb.kept0 + dk * gb.del0, gb.del0 * (1.0 + dd), 0.0);
+    (g[0][0], g[1][0], g[0][0].min(g[1][0]))
+}
+
+/// Score all 256 `Error::Joint { pflip, aflip }` patterns sorted ascending by predicted `min(Each_lo, Shared_lo)`.
+pub fn rank_joint_256(coef: &[[f64; 4]; 8], set: &Set, gb: &GBase) -> Vec<(u8, u8, f64, f64, f64)> {
+    let mut all = Vec::with_capacity(256);
+    for pflip in 0u8..16 {
+        for aflip in 0u8..16 {
+            let (ge, gs, gm) = predict_joint_g(coef, set, gb, pflip, aflip);
+            all.push((pflip, aflip, ge, gs, gm));
+        }
+    }
+    all.sort_by(|a, b| a.4.total_cmp(&b.4).then((a.0, a.1).cmp(&(b.0, b.1))));
+    all
+}
+
+/// Spearman rank correlation and pairwise concordance `(rho, concordant, total_pairs)`.
+pub fn rank_agreement(pred: &[f64], act: &[f64]) -> (f64, usize, usize) {
+    let to_ranks = |xs: &[f64]| {
+        let mut ord: Vec<usize> = (0..xs.len()).collect();
+        ord.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
+        let mut r = vec![0.0; xs.len()];
+        let mut i = 0;
+        while i < ord.len() {
+            let mut j = i + 1;
+            while j < ord.len() && (xs[ord[j]] - xs[ord[i]]).abs() < 1e-12 {
+                j += 1;
+            }
+            let avg = 0.5 * (i + j - 1) as f64;
+            for &k in &ord[i..j] {
+                r[k] = avg;
+            }
+            i = j;
+        }
+        r
+    };
+    let (rp, ra, n) = (to_ranks(pred), to_ranks(act), pred.len());
+    let (mp, ma) = (
+        rp.iter().sum::<f64>() / n as f64,
+        ra.iter().sum::<f64>() / n as f64,
+    );
+    let (mut cov, mut vp, mut va) = (0.0, 0.0, 0.0);
+    for i in 0..n {
+        let (dp, da) = (rp[i] - mp, ra[i] - ma);
+        cov += dp * da;
+        vp += dp * dp;
+        va += da * da;
+    }
+    let rho = if vp > 0.0 && va > 0.0 {
+        cov / (vp * va).sqrt()
+    } else {
+        1.0
+    };
+    let (mut conc, mut tot) = (0usize, 0usize);
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let (dp, da) = (pred[i] - pred[j], act[i] - act[j]);
+            if dp.abs() > 1e-12 && da.abs() > 1e-12 {
+                tot += 1;
+                if dp * da > 0.0 {
+                    conc += 1;
+                }
+            }
+        }
+    }
+    (rho, conc, tot)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,5 +563,46 @@ mod tests {
         assert!((st.p95_share - 0.25).abs() < 1e-6);
         assert!((st.median_share - 0.10).abs() < 1e-6);
         assert!((st.per_h_max[2] - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn issue_1385_pins_and_joint_helpers() {
+        for pick in 0..2 {
+            for d in 0..2 {
+                for s in 0..2 {
+                    assert!(COUPLED_G_CONVERGED_STEPS[pick][d][s] <= 160);
+                    assert!(COUPLED_G_640[pick][d][s] > 0.90 && COUPLED_G_640[pick][d][s] < 1.0);
+                }
+                assert!(JOINT_256_WORST_G_REL_40[pick][d] < JOINT_256_PAT39_G_REL_40[pick][d]);
+                assert!(JOINT_256_WORST_G_REL_40[pick][d] >= JOINT_BLOCK_G_REL_MIN);
+                assert!(JOINT_256_WORST_G_REL_320[pick][d] >= JOINT_BLOCK_G_REL_MIN);
+            }
+            assert!(JOINT_256_MODEL_MAX_ERR[pick] > 0.0 && JOINT_256_MODEL_MAX_ERR[pick] < 0.03);
+        }
+        let u = [[0.976, 0.988], [0.986, 0.990]];
+        let t = [[0.975, 0.986], [0.984, 0.989]];
+        let (tg, tp) = coupled_g_tols(u, t, 10e-15, 0.14e-15, 1.5e-10);
+        for d in 0..2 {
+            for s in 0..2 {
+                assert!(tp[d][s] > 0.0 && tp[d][s] < tg[d][s]);
+            }
+        }
+        let ax = fit_joint_axis(10.0, 0.2, (10.1, 0.24), (9.9, 0.22), 2.0);
+        assert!(((ax[0] * 2.0 + ax[1] * 4.0) - 0.004).abs() < 1e-12);
+        assert!(((-ax[0] * 2.0 + ax[1] * 4.0) - 0.002).abs() < 1e-12);
+        let gb = GBase {
+            base: [0, 1].map(|d| cost::loss_per_op(0.14e-15, 10e-15, t[d])),
+            eta: t,
+            kept0: 0.14e-15,
+            del0: 10e-15,
+            ct_v2: 1.5e-10,
+        };
+        let ranked = rank_joint_256(&[ax; 8], &ms::SRAM_070.set, &gb);
+        assert_eq!(ranked.len(), 256);
+        assert!(ranked.windows(2).all(|w| w[0].4 <= w[1].4));
+        let (r_pos, cp, tp2) = rank_agreement(&[0.97, 0.98, 0.99, 1.00], &[0.97, 0.98, 0.99, 1.00]);
+        assert!((r_pos - 1.0).abs() < 1e-12 && cp == 6 && tp2 == 6);
+        let (r_neg, cn, tn) = rank_agreement(&[0.97, 0.98, 0.99, 1.00], &[1.00, 0.99, 0.98, 0.97]);
+        assert!((r_neg + 1.0).abs() < 1e-12 && cn == 0 && tn == 6);
     }
 }

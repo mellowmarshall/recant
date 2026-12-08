@@ -30,34 +30,62 @@ use recant_spice::{
 };
 use std::path::{Path, PathBuf};
 
-const PATS: [Pattern; 4] = [
+pub(crate) const PATS: [Pattern; 4] = [
     Pattern::Random,
     Pattern::Seeded(1),
     Pattern::Seeded(2),
     Pattern::Seeded(3),
 ];
 const TARGETS: [Params; 2] = [bt::RAIL_SEARCHED_070, bt::RAIL_SEARCHED_060];
-const LABELS: [&str; 2] = ["10 MHz SRAM 0.70 V", "1 MHz SRAM 0.60 V"];
+pub(crate) const LABELS: [&str; 2] = ["10 MHz SRAM 0.70 V", "1 MHz SRAM 0.60 V"];
 /// Estimate for metered `tick/3200` `cell_steady` `Error::Evens` (`256 MiB` vs `216.004 MiB` peak).
 const FINE_CELL_BYTES: u64 = 256 << 20;
 
 type EtaPack = ([[f64; 2]; 2], [[f64; 2]; 2], f64);
 
-fn store_root() -> PathBuf {
-    std::env::var_os("RECANT_ANCHOR_BLOCK_STORE")
+pub(crate) fn store_root_env(var: &str) -> PathBuf {
+    std::env::var_os(var)
         .filter(|v| !v.is_empty())
         .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from)
+}
+
+fn store_root() -> PathBuf {
+    store_root_env("RECANT_ANCHOR_BLOCK_STORE")
 }
 
 fn rs_timing(base: Timing, pick: usize) -> Timing {
     base.with_shape(Error::Target(bt::bank_of(&TARGETS[pick])).shape())
 }
 
-fn ctx(cosim: &Path, pick: usize, after: usize, steps: Option<f64>) -> Ctx {
+pub(crate) fn ctx(cosim: &Path, pick: usize, after: usize, steps: Option<f64>) -> Ctx {
     let mut c = Ctx::new(&asap7::tools_dir(), cosim, pick).unwrap();
     kept_card(&bck::model_text(c.bench.tools()).unwrap()).unwrap();
     (c.after_waves, c.steps_per_ramp, c.threads) = (after, steps, 1);
     c
+}
+
+pub(crate) fn switch_and_bank(
+    cx: &Ctx,
+    pick: usize,
+    trap: &Path,
+) -> (tc::SwitchUnit, &'static tc::CapBank) {
+    let (vdd, b) = (cx.design.pick.vdd, &cx.bench);
+    let sw = tco::measure_corner_switch(
+        b.tools(),
+        &b.setup.pair.nmos,
+        tc::CONTACT_OHM_FIN,
+        vdd,
+        25.0,
+        Some(trap),
+    )
+    .unwrap()
+    .sw;
+    let bank = if pick == 0 {
+        &tc::DEFAULT_BANK
+    } else {
+        &tco::CORNER_SAFE_BANK
+    };
+    (sw, bank)
 }
 
 fn verify_even_budget(cx: &Ctx, margin: &Path, pick: usize, es: &[Even; TICKS]) -> f64 {
@@ -94,15 +122,16 @@ fn verify_even_budget(cx: &Ctx, margin: &Path, pick: usize, es: &[Even; TICKS]) 
     cost_x
 }
 
-fn coupled(
+pub(crate) fn coupled_at(
     cosim: &Path,
     pick: usize,
+    steps: Option<f64>,
     des: bank::Design,
     tm: Option<Timing>,
     blks: &[Block],
     l: &Ledger,
 ) -> Vec<ph::Eight> {
-    let mut tc = ctx(cosim, pick, 0, None);
+    let mut tc = ctx(cosim, pick, 0, steps);
     tc.design = des;
     if let Some(t) = tm {
         tc.timing = t;
@@ -120,26 +149,15 @@ fn setup_pick(
     let trap = root.join("bank-trap");
     let margin = root.join("steady-margins");
     let plain = ctx(&cosim, pick, 0, None);
-    let (vdd, b) = (plain.design.pick.vdd, &plain.bench);
-    let sw = tco::measure_corner_switch(
-        b.tools(),
-        &b.setup.pair.nmos,
-        tc::CONTACT_OHM_FIN,
-        vdd,
-        25.0,
-        Some(&trap),
-    )
-    .unwrap()
-    .sw;
-    let (bank, trim, want) = if pick == 0 {
+    let vdd = plain.design.pick.vdd;
+    let (sw, bank) = switch_and_bank(&plain, pick, &trap);
+    let (trim, want) = if pick == 0 {
         (
-            &tc::DEFAULT_BANK,
             CapTrim::new(0.25, tc::BIAS_12_PCT, tc::PREBIAS_PPM),
             CapCode::Code(255),
         )
     } else {
         (
-            &tco::CORNER_SAFE_BANK,
             tco::directional_trim(286.0, 0.25, tc::BIAS_12_PCT, tc::PREBIAS_PPM),
             CapCode::Code(169),
         )
@@ -167,10 +185,10 @@ fn setup_pick(
         let (c, l0, l1) = (&cosim, ledger.clone(), ledger.clone());
         let (tr0, tr1, bb, rb) = (e.trapped.clone(), rs_des.clone(), &base_blks, &rs_blks);
         let h0 = s.spawn(recant_meter::carry(move || {
-            coupled(c, pick, tr0, None, bb, &l0)
+            coupled_at(c, pick, None, tr0, None, bb, &l0)
         }));
         let h1 = s.spawn(recant_meter::carry(move || {
-            coupled(c, pick, tr1, Some(t_rs), rb, &l1)
+            coupled_at(c, pick, None, tr1, Some(t_rs), rb, &l1)
         }));
         (h0.join().unwrap(), h1.join().unwrap())
     });
@@ -182,7 +200,7 @@ fn setup_pick(
     ((t_eta, rs_eta, ct_v2), evens)
 }
 
-fn g_base(eta: [[f64; 2]; 2], d0: f64, k0: f64, ct_v2: f64) -> GBase {
+pub(crate) fn g_base(eta: [[f64; 2]; 2], d0: f64, k0: f64, ct_v2: f64) -> GBase {
     let base = [0, 1].map(|d| [0, 1].map(|s| k0 + (1.0 - eta[d][s]) * d0));
     GBase {
         base,
@@ -199,7 +217,7 @@ fn span(v: &[f64]) -> (f64, f64, f64) {
     (lo, hi, hi - lo)
 }
 
-fn finish_audit(name: &str, ledger: &Ledger, audit0: usize) {
+pub(crate) fn finish_audit(name: &str, ledger: &Ledger, audit0: usize) {
     let (peaks, bad) = check_budget(ledger);
     assert!(bad.is_empty(), "{name} budget failed: {bad:?}");
     let (total, audit_bad) = ngspice::audit();

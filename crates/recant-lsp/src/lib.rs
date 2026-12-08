@@ -7,6 +7,7 @@ mod cleanup_patterns;
 mod cleanup_v2;
 mod const_builtins;
 mod const_builtins_catalog;
+mod const_let_methods;
 mod const_let_types;
 mod const_receiver;
 mod const_values;

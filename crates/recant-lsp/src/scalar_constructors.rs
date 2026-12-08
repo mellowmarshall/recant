@@ -70,7 +70,36 @@ pub(crate) fn complete(tokens: &[Token], base: usize, prefix: &str, items: &mut 
     }
 }
 
+fn limit(tokens: &[Token], index: usize) -> Option<String> {
+    let owner = index.checked_sub(2)?;
+    if tokens[index - 1].text != "::" {
+        return None;
+    }
+    let ty = tokens[owner].text.as_str();
+    let bits = bytes(ty)? * 8;
+    let name = LIMITS.into_iter().find(|n| *n == tokens[index].text)?;
+    let signed = ty.starts_with('i');
+    let value = match (name, signed) {
+        ("MIN", false) => "0".to_owned(),
+        ("MIN", true) => (-(1i128 << (bits - 1))).to_string(),
+        (_, true) => ((1i128 << (bits - 1)) - 1).to_string(),
+        (_, false) => ((1i128 << bits) - 1).to_string(),
+    };
+    let (edge, kind) = match (name, signed) {
+        ("MIN", _) => ("Smallest", if signed { "signed" } else { "unsigned" }),
+        (_, true) => ("Largest", "signed"),
+        (_, false) => ("Largest", "unsigned"),
+    };
+    Some(format!(
+        "**built-in const limit**\n\n```recant\nconst {name}: {ty} = {value}\n```\n\n\
+         {edge} value of the {bits}-bit {kind} integer type `{ty}`."
+    ))
+}
+
 pub(crate) fn hover(tokens: &[Token], index: usize) -> Option<String> {
+    if let Some(note) = limit(tokens, index) {
+        return Some(note);
+    }
     let (ty, name, doc) = constructor(tokens, index)?;
     let (label, bytes) = (label(ty, name)?, bytes(ty)?);
     Some(format!(

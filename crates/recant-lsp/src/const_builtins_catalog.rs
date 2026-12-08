@@ -155,13 +155,13 @@ pub(crate) const METHODS: [Method; 61] = [
         "div_ceil",
         "fn div_ceil(self, rhs: Self) -> Self",
         "Quotient rounded up; a zero divisor is an error.",
-        Kind::Unsigned,
+        Kind::UnsignedOrWord,
     ),
     (
         "next_multiple_of",
         "fn next_multiple_of(self, rhs: Self) -> Self",
         "Smallest multiple of `rhs` that is `>= self`; a zero divisor or overflow is an error.",
-        Kind::Unsigned,
+        Kind::UnsignedOrWord,
     ),
     (
         "leading_ones",
@@ -179,7 +179,7 @@ pub(crate) const METHODS: [Method; 61] = [
         "is_multiple_of",
         "fn is_multiple_of(self, rhs: Self) -> bool",
         "True when `self % rhs == 0`; `0.is_multiple_of(0)` is true and any other value is not a multiple of 0.",
-        Kind::Unsigned,
+        Kind::UnsignedOrWord,
     ),
     (
         "midpoint",
@@ -374,6 +374,7 @@ pub(crate) enum Kind {
     Int,
     Signed,
     Unsigned,
+    UnsignedOrWord,
     Array,
     ArrayOnly,
 }

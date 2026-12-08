@@ -209,6 +209,16 @@ fn binding<'a>(
             known = Some(ty);
         }
     }
+    let word = &tokens[first.start];
+    if node.rule == ConstLet
+        && (word.kind == recant_syntax::lexer::Kind::Terminal
+            && word.text.chars().all(char::is_alphabetic)
+            && !matches!(word.text.as_str(), "true" | "false")
+            || known.is_none_or(|ty| ty == "word")
+                && !crate::const_let_types::signless(doc, 0, first.start, first.end, 16))
+    {
+        return None;
+    }
     let ty = known.unwrap_or("u32");
     Some((
         tokens[name.end - 1].span.end,

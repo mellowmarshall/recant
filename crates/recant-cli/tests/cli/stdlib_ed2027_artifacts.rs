@@ -1,7 +1,7 @@
 use crate::bindgen_native::{compile_with_c_flags, native};
 use crate::support::{examples_dir, recant};
 use recant_cli::exit::Exit;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 fn showcase() -> PathBuf {
@@ -122,9 +122,8 @@ fn stdlib_ed2027_showcase_runs_both_engines_and_native_round_trips() {
 
 #[test]
 fn stdlib_ed2027_sources_are_canonical() {
-    let formatter = Path::new(env!("CARGO_BIN_EXE_recant")).with_file_name("recant-fmt");
-    let mut command = Command::new(formatter);
-    command.arg("--check");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_recant"));
+    command.args(["fmt", "--check"]);
     for module in [
         "bits", "vec", "fixed", "crypto", "ring", "slice", "dsp", "hash", "search", "matrix",
         "codec", "bignum", "galois", "sort",

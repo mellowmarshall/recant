@@ -172,6 +172,8 @@ pub enum Cmd {
         energy: EnergyOpts,
         /// `--deny-thermodynamic-loss` (`crate::analyze_deny`).
         deny: bool,
+        #[doc = "Named `--set PATH=VALUE` start values."]
+        sets: Vec<(String, String)>,
     },
     /// `cost FILE ...`.
     Cost(CostCmd),
@@ -425,6 +427,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                 cmos_rv32: None,
             }),
             deny: get("--deny-thermodynamic-loss").is_some(),
+            sets,
         },
         _ => Cmd::Run {
             trace: crate::run_trace::parse_limit(

@@ -246,19 +246,22 @@ pub fn analyze(
     opt: bool,
     o: &RunOpts,
 ) -> Result<(Analysis, Exit), Exit> {
-    analyze_io(file, lift, opt, o, &[])
+    analyze_io(file, lift, opt, o, (&[], &[]))
 }
 
+/// [`analyze`] with input words and `--set` start values; a native
+/// program optimized with `opt` names no source line ([`Lines::unmapped`]).
 pub(crate) fn analyze_io(
     file: &str,
     lift: Option<&str>,
     opt: bool,
     o: &RunOpts,
-    input: &[u32],
+    start: (&[u32], &[crate::named_store::Set]),
 ) -> Result<(Analysis, Exit), Exit> {
     let src = stages::read(file)?;
     let lines = match lift {
         Some(_) => Lines::empty(),
+        None if opt => Lines::unmapped(&stages::module(file, &src, true)?),
         None => Lines::native_file(file, &src)
             .map_err(|e| fail(Exit::Internal, format!("{file}: {e}")))?,
     };
@@ -267,7 +270,7 @@ pub(crate) fn analyze_io(
         None => "",
     };
     let mut a = Analyzer::new(lines, ll);
-    let (profile, exit) = watched_io(file, lift, o, (input, &[]), opt, &mut a)?;
+    let (profile, exit) = watched_io(file, lift, o, start, opt, &mut a)?;
     let debug = recant_lift::position::Debug::of(ll);
     finish_analysis(file, lift, &mut a, &debug, profile, exit)
 }
@@ -528,7 +531,7 @@ pub fn command(
     file: &str,
     lift: Option<&str>,
     opt: bool,
-    (o, input): (&RunOpts, &[u32]),
+    (o, input, sets): (&RunOpts, &[u32], &[crate::named_store::Set]),
     json: bool,
     e: &EnergyOpts,
     deny: bool,
@@ -539,7 +542,7 @@ pub fn command(
         Some(_) => gate::Denied::default(),
         None => gate::denied_file(file, &stages::read(file)?),
     };
-    let (a, exit) = analyze_io(file, lift, opt, o, input)?;
+    let (a, exit) = analyze_io(file, lift, opt, o, (input, sets))?;
     let g = Governed {
         flag: deny,
         attribute: denied.names.into_iter().map(|n| n.text).collect(),

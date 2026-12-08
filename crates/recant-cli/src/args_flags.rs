@@ -274,6 +274,10 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
             "double-swap",
             "unused-const-let",
             "empty-else",
+            "redundant-match-guard",
+            "redundant-assert",
+            "double-negation",
+            "zero-shift",
             "LINT-001",
             "LINT-002",
             "LINT-003",
@@ -289,6 +293,10 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
             "LINT-013",
             "LINT-014",
             "LINT-015",
+            "LINT-016",
+            "LINT-017",
+            "LINT-018",
+            "LINT-019",
         ],
         ("doc", "--format") => &["md", "html", "both"],
         ("bindgen", "--lang") => &[
@@ -351,9 +359,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--params" => "Select energy calibration parameter file",
         "--engine" => "Select execution engine",
         "--filter" => "Select paths containing a substring",
-        "--rule" => "Select lint names or codes LINT-001 to LINT-015 (repeatable, comma-separated)",
+        "--rule" => "Select lint names or codes LINT-001 to LINT-019 (repeatable, comma-separated)",
         "--exclude" => {
-            "Exclude lint names or codes LINT-001 to LINT-015 (repeatable, comma-separated)"
+            "Exclude lint names or codes LINT-001 to LINT-019 (repeatable, comma-separated)"
         }
         "--fix" => "Apply verified thermodynamic lint rewrites",
         "--vectors" => "Path to golden vector file",

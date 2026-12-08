@@ -69,7 +69,11 @@ pub(super) fn lint(
                     | Rule::InversePair
                     | Rule::RedundantRotate
                     | Rule::SelfSwap
-                    | Rule::DoubleSwap => {
+                    | Rule::DoubleSwap
+                    | Rule::RedundantMatchGuard
+                    | Rule::RedundantAssert
+                    | Rule::DoubleNegation
+                    | Rule::ZeroShift => {
                         (!checked.budgets_ok || next.budgets_ok)
                             && count_burns(&next.mir) <= count_burns(&checked.mir)
                             && verify_execution((&filename, &src), &checked.mir, &next.mir, false)

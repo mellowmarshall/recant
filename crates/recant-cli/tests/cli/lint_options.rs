@@ -105,7 +105,7 @@ fn lint_invalid_rules_formats_and_conflicts_are_usage_errors() {
             "zero-update,",
             ",zero-update",
             "LINT-000",
-            "LINT-016",
+            "LINT-020",
             "LINT-099",
             "triple-swap",
             "unknown",

@@ -18,12 +18,16 @@ impl Rule {
             Self::DoubleSwap => ("LINT-013", "double-swap", "L1"),
             Self::UnusedConstLet => ("LINT-014", "unused-const-let", "L11"),
             Self::EmptyElse => ("LINT-015", "empty-else", "L1"),
+            Self::RedundantMatchGuard => ("LINT-016", "redundant-match-guard", "L1"),
+            Self::RedundantAssert => ("LINT-017", "redundant-assert", "L1"),
+            Self::DoubleNegation => ("LINT-018", "double-negation", "L1"),
+            Self::ZeroShift => ("LINT-019", "zero-shift", "L1"),
         }
     }
 }
 
 impl Rule {
-    pub(crate) const ALL: [Self; 15] = [
+    pub(crate) const ALL: [Self; 19] = [
         Self::ManualUncompute,
         Self::AvoidableBurn,
         Self::IdlePark,
@@ -39,6 +43,10 @@ impl Rule {
         Self::DoubleSwap,
         Self::UnusedConstLet,
         Self::EmptyElse,
+        Self::RedundantMatchGuard,
+        Self::RedundantAssert,
+        Self::DoubleNegation,
+        Self::ZeroShift,
     ];
 
     pub(crate) fn parse(text: &str) -> Option<Self> {

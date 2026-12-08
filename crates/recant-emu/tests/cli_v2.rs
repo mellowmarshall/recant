@@ -547,10 +547,25 @@ fn overrides_set_registers_memory_and_input() {
     assert_eq!(j.num("mem.2"), -3);
     assert_eq!(j.num("mem.3"), 99);
 
-    let j = json(&program("op_in_exch.s", &["--json", "--input", "0x10, -1"]));
+    let j = json(&program(
+        "op_in_exch.s",
+        &[
+            "--json",
+            "--reg",
+            "r0=0",
+            "--reg",
+            "r4=-2147483648",
+            "--reg",
+            "r5=0X10",
+            "--input",
+            "0x10, -1",
+        ],
+    ));
     assert_eq!(j.num("regs.r1"), 16);
     assert_eq!(j.num("regs.r2"), 15);
     assert_eq!(j.num("regs.r3"), -1);
+    assert_eq!(j.num("regs.r4"), -2147483648);
+    assert_eq!(j.num("regs.r5"), 16);
 
     let j = json(&program("op_in_exch.s", &["--json", "--input", ""]));
     assert_eq!(j.str("trap"), "TIn");
@@ -587,9 +602,12 @@ fn overrides_apply_to_round_trip_and_debug_scripts() {
 fn overrides_reject_bad_syntax_and_out_of_range_targets() {
     rejected(&["--reg", "r0=1"], "ex_loop.s", "r0 is hardwired to 0");
     rejected(&["--reg", "R1=1"], "ex_loop.s", "is not a register");
+    rejected(&["--reg", "r-1=1"], "ex_loop.s", "is not a register");
+    rejected(&["--reg", "1=1"], "ex_loop.s", "is not a register");
     rejected(&["--reg", "r1"], "ex_loop.s", "expected rN=VALUE");
-    rejected(&["--reg", "r1=x"], "ex_loop.s", "bad value `x`");
-    rejected(&["--reg", "r1=4294967296"], "ex_loop.s", "bad value");
+    for bad in ["", "-", "0x", "4294967296", "-2147483649", "+1", "1e3", "x"] {
+        rejected(&["--reg", &format!("r1={bad}")], "ex_loop.s", "bad value");
+    }
     rejected(&["--mem", "-1=1"], "ex_loop.s", "bad address `-1`");
     rejected(&["--input", "1,,2"], "ex_loop.s", "bad value ``");
     rejected(

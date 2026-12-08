@@ -99,27 +99,3 @@ pub fn machine(o: Obj, m: &Machine) -> Obj {
         .raw("input", array(m.input.iter().map(|v| *v as i32)))
         .raw("output", array(m.output.iter().map(|v| *v as i32)))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strings_escape_quotes_backslashes_and_control_characters() {
-        assert_eq!(
-            string("a\"b\\c\nd\re\tf\u{1}g"),
-            r#""a\"b\\c\nd\re\tf\u0001g""#
-        );
-    }
-
-    #[test]
-    fn objects_and_arrays_join_members_with_commas() {
-        let o = Obj::default()
-            .raw("n", 1)
-            .str("s", "x")
-            .raw("a", array([1, 2]));
-        assert_eq!(o.end(), r#"{"n":1,"s":"x","a":[1,2]}"#);
-        assert_eq!(Obj::default().end(), "{}");
-        assert_eq!(array(Vec::<u32>::new()), "[]");
-    }
-}

@@ -55,7 +55,14 @@ pub(crate) fn resolve_on(
     o: &RunOpts,
 ) -> Result<RunOpts, Exit> {
     if sets.is_empty() {
-        return Ok(o.clone());
+        if o.store.is_some() || !stages::uses_memory(m) {
+            return Ok(o.clone());
+        }
+        let store = match declared_memory(file) {
+            0 => None,
+            n => Some(vec![0; m.vars.len() + n as usize]),
+        };
+        return Ok(RunOpts { store, ..o.clone() });
     }
     let layout = layout(file)?;
     let mut store = build(&layout, &m.vars, sets)
@@ -69,14 +76,25 @@ pub(crate) fn resolve_on(
     })
 }
 
-pub(crate) fn blank(layout: &Layout, vars: &[String]) -> Vec<u32> {
-    let memory = layout
+pub(crate) fn declared_memory(file: &str) -> u32 {
+    let Ok(src) = std::fs::read_to_string(file) else {
+        return 0;
+    };
+    recant_syntax::host_layout::read_file_tagged(std::path::Path::new(file), &src, false)
+        .map_or(0, |layout| memory(&layout))
+}
+
+fn memory(layout: &Layout) -> u32 {
+    layout
         .arrays
         .iter()
-        .map(|(_, base, len)| (base + len) as usize)
+        .map(|(_, base, len)| base.saturating_add(*len))
         .max()
-        .unwrap_or(0);
-    vec![0; vars.len() + memory]
+        .unwrap_or(0)
+}
+
+pub(crate) fn blank(layout: &Layout, vars: &[String]) -> Vec<u32> {
+    vec![0; vars.len() + memory(layout) as usize]
 }
 
 fn build(layout: &Layout, vars: &[String], sets: &[Set]) -> Result<Vec<u32>, String> {

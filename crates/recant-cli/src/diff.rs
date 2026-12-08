@@ -210,7 +210,7 @@ fn starts(
         let v = vec![explicit(a, Some(words.clone()))];
         return Ok((v.clone(), v));
     }
-    if !a.sets.is_empty() {
+    if !a.sets.is_empty() || (bl.is_empty() && tl.is_empty()) {
         let opts = explicit(a, None);
         let side = |name: &str, spec: &str, i: &Input, m: &Module| {
             let on = format!("on {name} {spec}: ");

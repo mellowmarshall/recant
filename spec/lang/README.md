@@ -43,6 +43,25 @@ ancillas, spills) and `min`, `median`, `mean`, `p95` and `max` latency.
 `--markdown` prints tables, and `--json` prints schema `recant.bench.v1` with
 `null` for undefined rates.
 
+`recant repl [--load FILE.rc] [--commands "LINE; ..."] [--opt] [--fuel N]
+[--budget N] [--json]` is an edition `"2027"` scratchpad. An expression (or
+`:eval EXPR`) is evaluated by the compiler's constant evaluator against the
+session, including `const fn`s, `impl` methods and `std/` imports. A line that
+starts with `import`, `const`, `type`, `struct`, `enum`, `fn`, `impl`, `#[`,
+`secret` or `NAME: TYPE` is a definition; a definition with the same name
+replaces the old one. The REPL keeps a definition only when the whole session
+still checks. Otherwise it prints the diagnostics and keeps the old state.
+The live store keeps its values by name when definitions change. `:set TARGET
+VALUE` sets `x`, `p.x`, `arr[i]` or `m[addr]`. `:run [STMT]` runs `STMT` (or
+`fn main`) forward on R-MIR, and `:back [STMT]` runs it backward. `:back`
+without a statement reverses the last `:run`. A stop leaves the store
+unchanged. `:store`, `:mir`, `:cost`, `:items`, `:load FILE.rc`, `:undo`,
+`:reset`, `:help` and `:quit` complete the set. `--commands` splits at
+top-level `;` and newlines. Stdin reads a `{ ... }` block over many lines.
+`--json` prints a `start` event and then one object per command with `ok`,
+`kind`, `input`, `store` and `text`, `value` or `error`. A missing `--load`
+file exits 7, an invalid one exits 1, and invalid flags exit 2.
+
 `recant mir FILE.rc [--opt] [--dot | --json]` retains the plain R-MIR text by
 default. DOT output starts with `digraph recant_mir`, puts each procedure in a
 cluster, labels CFG edges with branch conditions or jump labels, and uses dashed

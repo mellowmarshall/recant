@@ -1,0 +1,138 @@
+use super::exec::Store;
+use super::session::{Defs, Section};
+use recant_mir::ir::Module;
+
+pub(super) const HELP: &str = "\
+Recant REPL (edition \"2027\")
+  EXPR | :eval EXPR    evaluate a constant expression against the session
+  DEFINITION           add or replace import, const, type, struct, enum, fn, impl or `x: T`
+  :set TARGET VALUE    set x, p.x (or p__x), arr[i] or m[addr] (decimal, 0x hex or -N)
+  :store | :vars       print the live store
+  :run [STMT]          run STMT forward, or fn main with no STMT
+  :back [STMT]         run STMT backward, or undo the last :run with no STMT
+  :mir                 print the session's R-MIR (optimized with --opt)
+  :cost                print the session's static event, erasure and energy bounds
+  :load FILE.rc        replace the session with an edition \"2027\" file
+  :items | :list       list the session's imports and definitions
+  :undo                undo the last definition, :set, :run, :back, :load or :reset
+  :reset               clear the session and the store
+  :help | :h           print this help
+  :quit | :q           leave
+";
+
+pub(super) fn label(name: &str) -> String {
+    name.replace("__", ".")
+}
+
+fn hex(v: u32) -> String {
+    format!("{v} (0x{v:08x})")
+}
+
+fn words(ws: &[u32]) -> String {
+    let shown: Vec<String> = ws.iter().take(16).map(u32::to_string).collect();
+    let more = match ws.len() > 16 {
+        true => format!(", ... ({})", ws.len()),
+        false => String::new(),
+    };
+    format!("[{}{more}]", shown.join(", "))
+}
+
+pub(super) fn store(s: &Store) -> String {
+    if s.vars.is_empty() && s.arrays.is_empty() {
+        return "the store is empty\n".into();
+    }
+    let mut out = String::new();
+    for (n, v) in &s.vars {
+        out += &format!("{} = {}\n", label(n), hex(*v));
+    }
+    for (n, ws) in &s.arrays {
+        out += &format!("{n} = {}\n", words(ws));
+        for (i, v) in ws.iter().enumerate().filter(|(_, v)| **v != 0) {
+            out += &format!("  {n}[{i}] = {}\n", hex(*v));
+        }
+    }
+    out
+}
+
+pub(super) fn diff(before: &Store, after: &Store) -> String {
+    let mut out = String::new();
+    for ((n, a), (_, b)) in before.vars.iter().zip(&after.vars) {
+        if a != b {
+            out += &format!("{}: {a} -> {}\n", label(n), hex(*b));
+        }
+    }
+    for ((n, a), (_, b)) in before.arrays.iter().zip(&after.arrays) {
+        for (i, (x, y)) in a.iter().zip(b).enumerate().filter(|(_, (x, y))| x != y) {
+            out += &format!("{n}[{i}]: {x} -> {}\n", hex(*y));
+        }
+    }
+    match out.is_empty() {
+        true => "no change\n".into(),
+        false => out,
+    }
+}
+
+pub(super) fn output(ws: &[u32]) -> String {
+    match ws.is_empty() {
+        true => String::new(),
+        false => format!("out {}\n", words(ws)),
+    }
+}
+
+pub(super) fn items(d: &Defs) -> String {
+    if d.entries.is_empty() {
+        return "the session is empty\n".into();
+    }
+    let mut out = String::new();
+    for (section, title) in [
+        (Section::Import, "imports"),
+        (Section::Decl, "declarations"),
+        (Section::Item, "items"),
+    ] {
+        let mut entries = d.entries.iter().filter(|e| e.section == section).peekable();
+        if entries.peek().is_none() {
+            continue;
+        }
+        out += &format!("{title}:\n");
+        for e in entries {
+            let first = e
+                .text
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with("#["))
+                .unwrap_or("");
+            out += &format!("  {first}\n");
+        }
+    }
+    out
+}
+
+pub(super) fn cost(m: &Module) -> Result<String, String> {
+    let costs = recant_mir::cost::infer(m);
+    let (params, _) = crate::profile_energy::params(&crate::args::EnergyOpts {
+        params: None,
+        cmos_ops: None,
+        cmos_rv32: None,
+    })
+    .map_err(|_| "the default energy parameters do not load".to_string())?;
+    let mut out = String::from("worst case per procedure (event counts)\n");
+    let procs = std::iter::once((None, &m.main))
+        .chain(m.procs.iter().enumerate().map(|(i, p)| (Some(i), p)));
+    for (id, p) in procs {
+        match costs.of(id) {
+            Ok(e) => {
+                let counts: Vec<String> = recant_mir::cost::CLASSES
+                    .iter()
+                    .zip(e.0)
+                    .map(|(c, n)| format!("{c} {n}"))
+                    .collect();
+                let aj = crate::cost::priced(&params, e)
+                    .map(|(r, _)| format!("  aJ {:.3e}..{:.3e}", r.lo, r.hi))
+                    .unwrap_or_default();
+                out += &format!("  {}  {}{aj}\n", p.name, counts.join(", "));
+            }
+            Err(u) => out += &format!("  {}  unbounded: {}\n", p.name, u.reason(m)),
+        }
+    }
+    Ok(out)
+}

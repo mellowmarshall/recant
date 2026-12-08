@@ -87,6 +87,7 @@ pub mod profile_pisa;
 pub mod profile_trace;
 pub mod profile_watch;
 mod project;
+pub mod repl;
 mod run_trace;
 mod run_trace_emu;
 mod run_trace_json;
@@ -141,6 +142,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         Cmd::Diff(c) => diff::command(&c),
         Cmd::Fuzz(c) => fuzz::command(&c),
         Cmd::Bench(c) => bench::command(&c),
+        Cmd::Repl(c) => repl::command(&c),
         Cmd::Doctor(c) => args::doctor::command(c),
         Cmd::Bindgen(c) => bindgen::command(&c),
         Cmd::Check(c) => check_gate::command(&c),

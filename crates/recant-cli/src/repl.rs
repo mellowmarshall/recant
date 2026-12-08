@@ -1,0 +1,295 @@
+#![doc = "`recant repl`: an interactive and scriptable reversible scratchpad for edition \"2027\"."]
+
+#[doc = "The command line of `recant repl`."]
+pub mod args;
+mod check;
+mod exec;
+mod input;
+mod json;
+mod render;
+mod session;
+
+use crate::exit::Exit;
+use crate::stages::{self, fail};
+use exec::{Limits, Store};
+use recant_mir::ir::Dir;
+use session::Defs;
+use std::io::{BufRead, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+
+const HISTORY: usize = 256;
+
+pub(crate) struct Reply {
+    text: String,
+    value: Option<String>,
+}
+
+fn reply(text: impl Into<String>) -> Result<Reply, String> {
+    Ok(Reply {
+        text: text.into(),
+        value: None,
+    })
+}
+
+#[derive(Clone)]
+struct State {
+    defs: Defs,
+    store: Store,
+    runs: Vec<Option<String>>,
+}
+
+impl State {
+    fn empty() -> State {
+        State {
+            defs: Defs::new(PathBuf::from(".")),
+            store: Store::default(),
+            runs: Vec::new(),
+        }
+    }
+
+    fn load(file: &str, text: &str) -> Result<State, String> {
+        let defs = Defs::load(Path::new(file), text)?;
+        let built = check::defs(&defs)?;
+        Ok(State {
+            store: Store::default().relayout(&built),
+            defs,
+            runs: Vec::new(),
+        })
+    }
+}
+
+struct Repl {
+    now: State,
+    history: Vec<State>,
+    limits: Limits,
+    json: bool,
+}
+
+#[doc = "Run `recant repl` as `a` says."]
+pub fn command(a: &args::Args) -> Result<Exit, Exit> {
+    let limits = Limits {
+        fuel: a.fuel,
+        budget: a.budget,
+        opt: a.opt,
+    };
+    let now = match &a.load {
+        Some(file) => State::load(file, &stages::read(file)?)
+            .map_err(|e| fail(Exit::Diagnostics, format!("{file}: {e}")))?,
+        None => State::empty(),
+    };
+    let mut repl = Repl {
+        now,
+        history: Vec::new(),
+        limits,
+        json: a.json,
+    };
+    match a.json {
+        true => stages::say(&json::start(limits, a.load.as_deref(), &repl.now.store))?,
+        false if a.commands.is_none() && std::io::stdin().is_terminal() => {
+            stages::say("Recant REPL (edition \"2027\"); :help lists the commands\n")?;
+        }
+        false => {}
+    }
+    if let Some(commands) = &a.commands {
+        for text in input::commands(commands) {
+            if repl.execute(&text)? {
+                break;
+            }
+        }
+        return Ok(Exit::Ok);
+    }
+    let stdin = std::io::stdin();
+    let terminal = stdin.is_terminal() && !a.json;
+    let mut lines = stdin.lock();
+    let mut pending = String::new();
+    loop {
+        if terminal {
+            stages::say(if pending.is_empty() {
+                "recant> "
+            } else {
+                "   ...> "
+            })?;
+            std::io::stdout().flush().map_err(|_| Exit::Io)?;
+        }
+        let mut line = String::new();
+        let read = lines.read_line(&mut line).map_err(|e| fail(Exit::Io, e))?;
+        pending.push_str(&line);
+        if read != 0 && !input::complete(&pending) {
+            continue;
+        }
+        for text in input::commands(&std::mem::take(&mut pending)) {
+            if repl.execute(&text)? {
+                return Ok(Exit::Ok);
+            }
+        }
+        if read == 0 {
+            return Ok(Exit::Ok);
+        }
+    }
+}
+
+impl Repl {
+    fn execute(&mut self, text: &str) -> Result<bool, Exit> {
+        let code = input::code(text);
+        if code.trim().is_empty() {
+            return Ok(false);
+        }
+        let (kind, result) = self.dispatch(code.trim());
+        let out = match (self.json, &result) {
+            (true, r) => json::response(text, kind, r, &self.now.store),
+            (false, Ok(r)) => r.text.clone(),
+            (false, Err(e)) => format!("error: {e}\n"),
+        };
+        stages::say(&out)?;
+        Ok(kind == "quit")
+    }
+
+    fn commit(&mut self, next: State) {
+        let prev = std::mem::replace(&mut self.now, next);
+        self.history.push(prev);
+        if self.history.len() > HISTORY {
+            self.history.remove(0);
+        }
+    }
+
+    fn dispatch(&mut self, text: &str) -> (&'static str, Result<Reply, String>) {
+        let Some(command) = text.strip_prefix(':') else {
+            return match session::classify(text) {
+                Some(_) => ("define", self.define(text)),
+                None => ("eval", self.eval(text)),
+            };
+        };
+        let (verb, rest) = command
+            .split_once(char::is_whitespace)
+            .map_or((command, ""), |(v, r)| (v, r.trim()));
+        let none = |kind, f: &mut dyn FnMut() -> Result<Reply, String>| match rest.is_empty() {
+            true => (kind, f()),
+            false => (kind, Err(format!(":{verb} takes no argument"))),
+        };
+        let arg = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+        match verb {
+            "eval" if !rest.is_empty() => ("eval", self.eval(rest)),
+            "eval" => ("eval", Err(":eval needs an expression".into())),
+            "set" => ("set", self.set(rest)),
+            "store" | "vars" => none("store", &mut || reply(render::store(&self.now.store))),
+            "run" => ("run", self.run(arg(rest), Dir::Forward)),
+            "back" => ("back", self.back(arg(rest))),
+            "mir" => none("mir", &mut || {
+                self.module()
+                    .map(|m| recant_mir::print::print(&m))
+                    .and_then(reply)
+            }),
+            "cost" => none("cost", &mut || {
+                self.module().and_then(|m| render::cost(&m)).and_then(reply)
+            }),
+            "load" if !rest.is_empty() => ("load", self.load(rest)),
+            "load" => ("load", Err(":load needs a file".into())),
+            "items" | "list" => none("items", &mut || reply(render::items(&self.now.defs))),
+            "undo" => none("undo", &mut || self.undo()),
+            "reset" => none("reset", &mut || {
+                self.commit(State::empty());
+                reply("reset\n")
+            }),
+            "help" | "h" => none("help", &mut || reply(render::HELP)),
+            "quit" | "q" => none("quit", &mut || reply("bye\n")),
+            _ => (
+                "command",
+                Err(format!(
+                    "unknown command `:{verb}`; :help lists the commands"
+                )),
+            ),
+        }
+    }
+
+    fn eval(&self, expr: &str) -> Result<Reply, String> {
+        let value = match check::eval(&self.now.defs, expr) {
+            Ok(v) => v,
+            Err(e) => match self.now.store.read(expr) {
+                Some(v) => v.to_string(),
+                None => return Err(e),
+            },
+        };
+        Ok(Reply {
+            text: format!("{value}\n"),
+            value: Some(value),
+        })
+    }
+
+    fn define(&mut self, text: &str) -> Result<Reply, String> {
+        let defs = self.now.defs.with(text)?;
+        let built = check::defs(&defs)?;
+        let (_, key) = session::classify(text).unwrap_or((session::Section::Item, None));
+        let next = State {
+            store: self.now.store.relayout(&built),
+            defs,
+            runs: self.now.runs.clone(),
+        };
+        self.commit(next);
+        let first = text.lines().next().unwrap_or("").trim();
+        reply(format!(
+            "defined {}\n",
+            key.unwrap_or_else(|| first.to_owned())
+        ))
+    }
+
+    fn set(&mut self, rest: &str) -> Result<Reply, String> {
+        let (target, value) = rest
+            .rsplit_once(char::is_whitespace)
+            .ok_or(":set needs a target and a value: :set x 5")?;
+        let value = exec::parse_value(value)?;
+        let built = check::defs(&self.now.defs)?;
+        let mut next = self.now.clone();
+        let name = next.store.set(target, value, &built)?;
+        self.commit(next);
+        reply(format!("{name} = {value} (0x{value:08x})\n"))
+    }
+
+    fn run(&mut self, stmt: Option<String>, dir: Dir) -> Result<Reply, String> {
+        let ran = exec::run(
+            &self.now.defs,
+            &self.now.store,
+            stmt.as_deref(),
+            dir,
+            self.limits,
+        )?;
+        let text = render::diff(&self.now.store, &ran.store) + &render::output(&ran.output);
+        let mut next = self.now.clone();
+        next.store = ran.store;
+        if dir == Dir::Forward {
+            next.runs.push(stmt);
+        }
+        self.commit(next);
+        reply(text)
+    }
+
+    fn back(&mut self, stmt: Option<String>) -> Result<Reply, String> {
+        if stmt.is_some() {
+            return self.run(stmt, Dir::Backward);
+        }
+        let last = self.now.runs.last().cloned().ok_or("no :run to reverse")?;
+        let r = self.run(last, Dir::Backward)?;
+        self.now.runs.pop();
+        Ok(r)
+    }
+
+    fn module(&self) -> Result<recant_mir::ir::Module, String> {
+        let m = check::defs(&self.now.defs)?.module;
+        Ok(match self.limits.opt {
+            true => crate::certify::optimized(&m),
+            false => m,
+        })
+    }
+
+    fn load(&mut self, file: &str) -> Result<Reply, String> {
+        let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+        let next = State::load(file, &text).map_err(|e| format!("{file}: {e}"))?;
+        let n = next.defs.entries.len();
+        self.commit(next);
+        reply(format!("loaded {file} ({n} items)\n"))
+    }
+
+    fn undo(&mut self) -> Result<Reply, String> {
+        self.now = self.history.pop().ok_or("nothing to undo")?;
+        reply("undone\n")
+    }
+}

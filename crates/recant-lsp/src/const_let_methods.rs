@@ -99,7 +99,22 @@ pub(crate) fn item(sequence: &str) -> Option<&str> {
     Some(inner.rsplit_once(';')?.0.trim())
 }
 
+pub(crate) fn stores(method: &str, receiver: &str, value: Option<&str>, signless: bool) -> bool {
+    !matches!(method, "set" | "fill")
+        || match value {
+            Some(UNTYPED) => signless,
+            Some(ty) => item(receiver) == Some(ty),
+            None => false,
+        }
+}
+
 pub(crate) fn returns(method: &str, receiver: &str, args: &[Option<String>]) -> Option<String> {
+    let byte = receiver == "u8" || item(receiver) == Some("u8");
+    match method {
+        "is_ascii" | "eq_ignore_ascii_case" => return byte.then(|| "bool".into()),
+        "to_ascii_uppercase" | "to_ascii_lowercase" => return byte.then(|| receiver.to_owned()),
+        _ => {}
+    }
     if integer(receiver) {
         return scalar(method, receiver, args);
     }
@@ -107,7 +122,9 @@ pub(crate) fn returns(method: &str, receiver: &str, args: &[Option<String>]) -> 
     match method {
         "len" | "count" => Some("u32".into()),
         "contains" | "starts_with" | "ends_with" | "is_sorted" => Some("bool".into()),
-        "reverse" | "sort" | "rotate_left" | "rotate_right" => Some(receiver.to_owned()),
+        "reverse" | "sort" | "rotate_left" | "rotate_right" | "set" | "swap" | "fill" => {
+            Some(receiver.to_owned())
+        }
         "first" | "last" => Some(element.to_owned()),
         "min" | "max" | "sum" | "product" if width(element).is_some() => Some(element.to_owned()),
         _ => None,

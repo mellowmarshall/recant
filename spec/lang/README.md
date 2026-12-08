@@ -808,6 +808,33 @@ receiver. A negative receiver for `isqrt`, a receiver `<= 0` for `ilog10` or
 `ilog`, a base less than 2, a signed receiver for `is_multiple_of`, a `bool` or
 composite receiver and mismatched types are R-WF-017 errors.
 
+Edition "2027" also adds sequence update methods for constant arrays of each
+element type and for byte strings. They do not change the receiver; each one
+returns a new sequence of the same type and length. `a.set(index, value)`
+replaces one element, `a.swap(i, j)` exchanges two elements (`i == j` changes
+nothing), and `a.fill(value)` sets every element. Thus `[1, 2, 3].set(1, 9)` is
+`[1, 9, 3]`, `b"abc".swap(0, 2)` is `b"cba"` and `b"".fill(0)` is `b""`. An
+index is an integer in `0..len`. A value must have the element type: a byte
+string and a `[u8; N]` array accept a `u8` or an untyped integer in `0..=255`,
+and an array of nested arrays, tuples, structs or enums accepts a value of
+that element type. A negative index, an index `>= len`, an index that is not an
+integer, a value of a different type, a scalar, struct, tuple or enum receiver,
+a const argument and an incorrect number of arguments are R-WF-017 errors.
+
+Edition "2027" also adds ASCII byte methods for `u8`, `[u8; N]` and byte
+strings. `is_ascii()` returns `true` when each byte is at most `0x7f`;
+`b"".is_ascii()` is `true`. `to_ascii_uppercase()` changes `a..=z` to `A..=Z`
+and `to_ascii_lowercase()` changes `A..=Z` to `a..=z`; all other bytes,
+including `0x80..=0xFF`, stay the same, and the result has the type of the
+receiver. `eq_ignore_ascii_case(other)` returns `bool`. On a `u8`, `other` is a
+`u8` or an untyped integer in `0..=255`. On a `[u8; N]` array or a byte string,
+`other` is a `[u8; M]` array or a byte string; different lengths give `false`.
+Write a cast for an untyped receiver: `(65 as u8).is_ascii()`. A receiver of a
+different type (such as `65`, a word, `i8`, `u16`, `u32`, `bool`, `[u16; N]` or
+a struct array), an argument of a different type, a const argument and an
+incorrect number of arguments are R-WF-017 errors. The methods chain:
+`b"ab".set(0, 'Z').swap(0, 1).to_ascii_lowercase()` is `b"bz"`.
+
 Edition "2027" also gives constant arrays and byte strings nine combinators.
 Some of them take const arguments in a turbofish, and the compiler checks every
 length and bound.

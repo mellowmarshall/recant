@@ -32,7 +32,8 @@ fn arity(method: &str) -> Option<usize> {
         "clamp" => 2,
         _ => {
             return crate::const_fn_int_math::arity(method)
-                .or_else(|| crate::const_fn_int_exact::arity(method));
+                .or_else(|| crate::const_fn_int_exact::arity(method))
+                .or_else(|| crate::const_fn_seq_ascii::arity(method));
         }
     })
 }
@@ -173,6 +174,9 @@ pub(crate) fn check(
     if crate::const_fn_int_exact::arity(method).is_some() {
         return crate::const_fn_int_exact::check(span, method, receiver, args);
     }
+    if crate::const_fn_seq_ascii::arity(method).is_some() {
+        return crate::const_fn_seq_ascii::check(span, method, receiver, args);
+    }
     let mut ty = scalar_receiver(span, method, receiver)?;
     if unsigned_only(method) && ty.is_some_and(|t| !t.is_unsigned()) {
         return Err(not_unsigned(span, method));
@@ -290,6 +294,9 @@ pub(crate) fn eval(
     }
     if crate::const_fn_int_exact::arity(method).is_some() {
         return crate::const_fn_int_exact::eval(span, method, values);
+    }
+    if crate::const_fn_seq_ascii::arity(method).is_some() {
+        return crate::const_fn_seq_ascii::eval(span, method, values);
     }
     if method == "abs_diff" {
         return crate::const_fn_int_builtins::abs_diff(values, span);

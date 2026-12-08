@@ -256,7 +256,10 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
         }
         Some(".") => {
             let base = previous.and_then(|index| index.checked_sub(1));
-            if let Some(fields) = base.and_then(|base| doc.fields(0, base, offset)) {
+            let sequence = base
+                .and_then(|base| crate::const_receiver::receiver(doc, base, offset))
+                .is_some_and(crate::const_receiver::Receiver::sequence);
+            if !sequence && let Some(fields) = base.and_then(|base| doc.fields(0, base, offset)) {
                 fields.for_each(push_symbol);
             }
             if items.is_empty()

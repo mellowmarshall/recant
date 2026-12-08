@@ -4,7 +4,8 @@ use crate::const_receiver::{Receiver, receiver, sequence};
 use crate::json::{Json, number, object, string};
 
 fn applies(kind: Kind, receiver: Receiver) -> bool {
-    match (kind, receiver) {
+    match (kind, receiver.general()) {
+        (Kind::Ascii, _) => receiver.ascii(),
         (Kind::Array, r) => matches!(r, Receiver::Array | Receiver::Bytes),
         (Kind::ArrayOnly, r) => r == Receiver::Array,
         (_, Receiver::Array | Receiver::Bytes) => false,

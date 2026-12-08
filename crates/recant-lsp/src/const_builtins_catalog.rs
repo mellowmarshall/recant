@@ -1,6 +1,6 @@
 pub(crate) type Method = (&'static str, &'static str, &'static str, Kind);
 
-pub(crate) const METHODS: [Method; 61] = [
+pub(crate) const METHODS: [Method; 68] = [
     (
         "count_ones",
         "fn count_ones(self) -> u32",
@@ -367,6 +367,48 @@ pub(crate) const METHODS: [Method; 61] = [
         "Wrapping product of an integer array at the element width.",
         Kind::ArrayOnly,
     ),
+    (
+        "set",
+        "fn set(self, index: u32, value: T) -> Self",
+        "Copy of an array or byte string with element `index` replaced by `value`; `index` must be in `0..len`.",
+        Kind::Array,
+    ),
+    (
+        "swap",
+        "fn swap(self, i: u32, j: u32) -> Self",
+        "Copy of an array or byte string with elements `i` and `j` exchanged; both must be in `0..len`.",
+        Kind::Array,
+    ),
+    (
+        "fill",
+        "fn fill(self, value: T) -> Self",
+        "Copy of an array or byte string with every element set to `value`.",
+        Kind::Array,
+    ),
+    (
+        "is_ascii",
+        "fn is_ascii(self) -> bool",
+        "True when a `u8`, or every byte of a `[u8; N]` or byte string, is at most `0x7f`.",
+        Kind::Ascii,
+    ),
+    (
+        "to_ascii_uppercase",
+        "fn to_ascii_uppercase(self) -> Self",
+        "ASCII letters `a..=z` mapped to `A..=Z` in a `u8`, `[u8; N]` or byte string; other bytes are unchanged.",
+        Kind::Ascii,
+    ),
+    (
+        "to_ascii_lowercase",
+        "fn to_ascii_lowercase(self) -> Self",
+        "ASCII letters `A..=Z` mapped to `a..=z` in a `u8`, `[u8; N]` or byte string; other bytes are unchanged.",
+        Kind::Ascii,
+    ),
+    (
+        "eq_ignore_ascii_case",
+        "fn eq_ignore_ascii_case(self, other: Self) -> bool",
+        "Equality of two `u8` values or two byte sequences that ignores ASCII letter case; different lengths give `false`.",
+        Kind::Ascii,
+    ),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -377,4 +419,5 @@ pub(crate) enum Kind {
     UnsignedOrWord,
     Array,
     ArrayOnly,
+    Ascii,
 }

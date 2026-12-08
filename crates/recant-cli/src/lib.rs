@@ -248,6 +248,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             json,
             mut energy,
             deny,
+            sets,
         } => {
             energy.params = project::energy_params(&file, energy.params)?;
             let energy = profile_cmos::resolve(&file, lift.as_deref(), &opts, energy)?;
@@ -255,7 +256,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 &file,
                 lift.as_deref(),
                 opt,
-                (&opts, &input),
+                (&opts, &input, &sets),
                 json,
                 &energy,
                 deny,

@@ -1,4 +1,5 @@
 use super::{Args, Metrics, Report, Value};
+use crate::args::RunOpts;
 use crate::check_prove::Proofs;
 use recant_syntax::render::string;
 use std::collections::BTreeSet;
@@ -149,16 +150,30 @@ pub(super) fn json(args: &Args, r: &Report) -> String {
             )
         })
         .collect();
+    let words = |v: &RunOpts| v.store.as_ref().map_or("null".into(), |s| format!("{s:?}"));
     let vectors: Vec<_> = r
         .vectors
         .iter()
-        .map(|v| {
-            let store = v.store.as_ref().map_or("null".into(), |s| format!("{s:?}"));
+        .zip(&r.target_vectors)
+        .map(|(v, t)| {
+            let target = if t.store == v.store {
+                String::new()
+            } else {
+                format!(",\"target_store\":{}", words(t))
+            };
             format!(
-                "{{\"store\":{store},\"fuel\":{},\"budget\":{},\"steps\":{}}}",
-                v.fuel, v.budget, v.steps
+                "{{\"store\":{}{target},\"fuel\":{},\"budget\":{},\"steps\":{}}}",
+                words(v),
+                v.fuel,
+                v.budget,
+                v.steps
             )
         })
+        .collect();
+    let sets: Vec<_> = args
+        .sets
+        .iter()
+        .map(|(p, v)| string(&format!("{p}={v}")))
         .collect();
     let prove = r.proof.as_ref().map_or(String::new(), |(a, b)| {
         let (am, bm) = proof_metrics(a, b);
@@ -170,10 +185,13 @@ pub(super) fn json(args: &Args, r: &Report) -> String {
         )
     });
     format!(
-        "{{\"schema\":\"recant.diff.v1\",\"base\":{},\"target\":{},\"params\":{},\"method\":{},\"vectors\":[{}],\"energy_runs\":{},\"totals\":{},\"procedures\":{{{}}}{prove}}}\n",
+        "{{\"schema\":\"recant.diff.v1\",\"base\":{},\"target\":{},\"params\":{},\"opt\":{},\"start\":{},\"set\":[{}],\"method\":{},\"vectors\":[{}],\"energy_runs\":{},\"totals\":{},\"procedures\":{{{}}}{prove}}}\n",
         string(&args.base),
         string(&args.target),
         string(&r.params),
+        args.opt,
+        string(start(args)),
+        sets.join(","),
         string(METHOD),
         vectors.join(","),
         r.energy_runs,
@@ -245,15 +263,70 @@ fn rows(out: &mut String, scope: &str, a: &Metrics, b: &Metrics, markdown: bool)
     }
 }
 
+fn start(a: &Args) -> &'static str {
+    match (&a.store, a.sets.is_empty()) {
+        (Some(_), _) => "store",
+        (None, false) => "set",
+        (None, true) => "runs",
+    }
+}
+
+fn header(a: &Args, r: &Report) -> String {
+    let mut out = String::new();
+    if a.opt {
+        out += "Optimized: both sides with --opt (native optimizer; no source lines)\n";
+    }
+    match start(a) {
+        "store" => {
+            out += &format!(
+                "Start: --store {}\n",
+                words(r.vectors[0].store.as_deref(), r.base_vars)
+            )
+        }
+        "set" => {
+            let sets: Vec<_> = a.sets.iter().map(|(p, v)| format!("{p}={v}")).collect();
+            out += &format!(
+                "Start: --set {}; base store {}; target store {}\n",
+                sets.join(" --set "),
+                words(r.vectors[0].store.as_deref(), r.base_vars),
+                words(r.target_vectors[0].store.as_deref(), r.target_vars)
+            );
+        }
+        _ => {}
+    }
+    out
+}
+
+fn words(s: Option<&[u32]>, vars: usize) -> String {
+    let join = |slice: &[u32]| {
+        slice
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    s.map_or("all 0".into(), |s| {
+        if s.len() > vars {
+            format!("{} m {}", join(&s[..vars]), join(&s[vars..]))
+        } else {
+            join(s)
+        }
+    })
+}
+
 pub(super) fn table(a: &Args, r: &Report) -> String {
     let fmt = |s: &str| {
         if a.markdown { clean(s) } else { s.to_string() }
     };
     let mut out = format!(
-        "Base: {}\nTarget: {}\nParameters: {}\nVectors: {}; energy vectors completed on both sides: {}\n{}\n\n",
+        "Base: {}\nTarget: {}\nParameters: {}\n{}Vectors: {}; energy vectors completed on both sides: {}\n{}\n\n",
         fmt(&a.base),
         fmt(&a.target),
         fmt(&r.params),
+        header(a, r)
+            .lines()
+            .map(|l| fmt(l) + "\n")
+            .collect::<String>(),
         r.vectors.len(),
         r.energy_runs,
         METHOD

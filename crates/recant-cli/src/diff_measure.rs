@@ -19,6 +19,7 @@ pub(super) fn measure(
     i: &Input,
     m: &recant_mir::ir::Module,
     vectors: &[RunOpts],
+    opt: bool,
 ) -> Result<(Side, Vec<Analysis>), Exit> {
     let c = cost::infer(m);
     let mut side = Side::default();
@@ -101,7 +102,7 @@ pub(super) fn measure(
     count(&mut side.totals, "static_memory_words", u64::from(memory));
     let mut analyses = Vec::new();
     for o in vectors {
-        let (a, exit) = analyze::analyze(&i.file, None, false, o)?;
+        let (a, exit) = analyze::analyze(&i.file, None, opt, o)?;
         if !matches!(exit, Exit::Ok | Exit::Stop | Exit::Limit | Exit::Trap) {
             return Err(fail(
                 exit,

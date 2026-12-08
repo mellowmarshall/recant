@@ -353,7 +353,7 @@ pub fn diagnostics(
             budget,
             steps: DEFAULT_STEPS,
         };
-        let (a, _) = analyze_io(file, None, false, &o, &input)?;
+        let (a, _) = analyze_io(file, None, false, &o, (&input, &[]))?;
         let v = judge(&a, &ps, &e, governed.clone());
         let run = o
             .store

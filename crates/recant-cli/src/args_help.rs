@@ -39,10 +39,12 @@ pub fn usage() -> String {
                       [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
-  recant analyze FILE [--lift FUNC [--opt]] [--store W,W,...] [--input W,W,...] [--fuel N] [--budget N]
+  recant analyze FILE [--lift FUNC [--opt]] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
+                      [--fuel N] [--budget N]
                       [--steps N] [--json] [--params PARAMS]
                       [--cmos-ops N | --cmos-rv32 CRATE.rs] [--deny-thermodynamic-loss]
-  recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove]
+  recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove] [--opt]
+                          [--store W,W,... | --set PATH=VALUE ...] [--fuel N] [--budget N] [--steps N]
   recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt]
@@ -135,6 +137,9 @@ pub fn usage() -> String {
              source lines that carry its cost; labelled by the parameter set (CALIBRATED where the
              gate is closed at its pick, else UNCALIBRATED; with its [I] inputs either way; src/analyze.rs states the rules,
              src/analyze_json.rs the --json schema)
+  diff       compare BASE and TARGET (files or git REV:PATH) on the // run: vectors (else all 0):
+             --store gives one explicit vector for both sides; --opt optimizes both
+             (recant-opt, as run --opt) before measuring; JSON schema recant.diff.v1
   cost       each procedure's worst-case event counts, inferred from the R-MIR with no run
              (crates/recant-mir/src/cost.rs states the classes; unbounded, with the reason, where
              no bound is proven), priced in aJ by the parameter set and labelled by it
@@ -171,11 +176,12 @@ pub fn usage() -> String {
              method and its limits); a function it cannot count is refused, with no figure
   --store    the start store, one word (decimal or 0x hex) per variable (default all 0);
              a program that uses the data memory may add its words: W,W m W,W
-  --set PATH=VALUE  run, debug, bench, profile (not with --store or --lift): set one declared
+  --set PATH=VALUE  run, debug, bench, profile, analyze, diff (not with --store or --lift): set one declared
              global, struct or tuple field, or array element by name (x, p.x, t.0, grid[1][2],
              pts[1].x) to a value checked against its declared type (bool: true, false, 0 or 1;
              integers: decimal or 0x hex; u64 and i64 fill their low and high words); repeatable,
-             the last value for a path wins; every other word starts at 0
+             the last value for a path wins; every other word starts at 0;
+             diff resolves it on BASE and TARGET separately (one vector per side, no // run:)
   --named    run: after the run report, print each declared global as `name = value` in source
              order (`(no globals)` when there are none); with --json, a `named` object;
              debug: add the decoded globals to each status, or `named` to each JSON record
@@ -186,10 +192,10 @@ pub fn usage() -> String {
   --json     run: structured final store or stop, on mir or emu; trace events when --trace is set
   --backward run the inverse program (from a final store back to the start)
   --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
-  --fuel N   R-MIR only (run --engine mir, profile): core.bend fuel (default {DEFAULT_FUEL})
-  --budget N R-MIR only (run --engine mir, profile): core.bend iteration budget (default {DEFAULT_BUDGET})
-  --steps N  emulator only (run --engine emu, profile): the step limit, a word (default {DEFAULT_STEPS})
-  --opt      mir, build, run, profile (analyze: with --lift, above): first optimize the R-MIR (recant-opt: update operands by
+  --fuel N   R-MIR only (run --engine mir, profile, analyze, diff): core.bend fuel (default {DEFAULT_FUEL})
+  --budget N R-MIR only (run --engine mir, profile, analyze, diff): core.bend iteration budget (default {DEFAULT_BUDGET})
+  --steps N  emulator only (run --engine emu, profile, analyze, diff): the step limit, a word (default {DEFAULT_STEPS})
+  --opt      mir, build, run, profile, diff (analyze: with --lift, above): first optimize the R-MIR (recant-opt: update operands by
              e-graph, then linear regions), each rewrite kept only when neither the
              R-MIR nor the PISA-T count rises and one falls;
              with the pinned Z3 (RECANT_TOOLS) each kept rewrite must be proved by the

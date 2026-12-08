@@ -44,12 +44,22 @@ pub(crate) fn layout(file: &str) -> Result<Layout, Exit> {
 }
 
 pub(crate) fn resolve(file: &str, m: &Module, sets: &[Set], o: &RunOpts) -> Result<RunOpts, Exit> {
+    resolve_on("", file, m, sets, o)
+}
+
+pub(crate) fn resolve_on(
+    side: &str,
+    file: &str,
+    m: &Module,
+    sets: &[Set],
+    o: &RunOpts,
+) -> Result<RunOpts, Exit> {
     if sets.is_empty() {
         return Ok(o.clone());
     }
     let layout = layout(file)?;
     let mut store = build(&layout, &m.vars, sets)
-        .map_err(|e| fail(Exit::Usage, format!("--set {e} {HINT}")))?;
+        .map_err(|e| fail(Exit::Usage, format!("--set {side}{e} {HINT}")))?;
     if !stages::uses_memory(m) {
         store.truncate(m.vars.len());
     }

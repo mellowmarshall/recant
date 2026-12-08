@@ -13,6 +13,7 @@ use crate::exit::Exit;
 use crate::stages::{self, fail};
 use input::Input;
 use recant_ast::runs::Run;
+use recant_mir::ir::Module;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[doc = "Arguments for recant diff."]
@@ -24,6 +25,12 @@ pub struct Args {
     markdown: bool,
     params: Option<String>,
     prove: bool,
+    opt: bool,
+    store: Option<Vec<u32>>,
+    sets: Vec<crate::named_store::Set>,
+    fuel: Option<u32>,
+    budget: Option<u32>,
+    steps: Option<u64>,
 }
 
 pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
@@ -37,7 +44,14 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
         markdown: false,
         params: None,
         prove: false,
+        opt: false,
+        store: None,
+        sets: Vec::new(),
+        fuel: None,
+        budget: None,
+        steps: None,
     };
+    let mut specs = Vec::new();
     let mut files = Vec::new();
     let mut seen = BTreeSet::new();
     let mut only_files = false;
@@ -48,14 +62,36 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
         } else if only_files || !arg.starts_with('-') || arg == "-" {
             files.push(arg.clone());
         } else {
-            if !seen.insert(arg) {
+            if arg != "--set" && !seen.insert(arg) {
                 return Err(format!("`{arg}` is given twice"));
             }
             match arg.as_str() {
                 "--json" => a.json = true,
                 "--markdown" => a.markdown = true,
                 "--prove" => a.prove = true,
+                "--opt" => a.opt = true,
                 "--params" => a.params = Some(it.next().ok_or("--params needs a value")?.clone()),
+                "--set" => specs.push(it.next().ok_or("--set needs a value")?.as_str()),
+                "--store" => {
+                    let v = it.next().ok_or("--store needs a value")?;
+                    let words = recant_ast::runs::store(v).map_err(|e| format!("--store: {e}"))?;
+                    a.store = Some(words);
+                }
+                "--fuel" => {
+                    let v = it.next().ok_or("--fuel needs a value")?;
+                    a.fuel = Some(recant_ast::runs::word(v).map_err(|e| format!("--fuel: {e}"))?);
+                }
+                "--budget" => {
+                    let v = it.next().ok_or("--budget needs a value")?;
+                    a.budget =
+                        Some(recant_ast::runs::word(v).map_err(|e| format!("--budget: {e}"))?);
+                }
+                "--steps" => {
+                    let v = it.next().ok_or("--steps needs a value")?;
+                    a.steps = Some(u64::from(
+                        recant_ast::runs::word(v).map_err(|e| format!("--steps: {e}"))?,
+                    ));
+                }
                 _ => return Err(format!("`diff` takes no flag `{arg}`")),
             }
         }
@@ -63,6 +99,7 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
     if a.json && a.markdown {
         return Err("choose --json or --markdown".into());
     }
+    a.sets = crate::named_store::sets(specs, a.store.is_some())?;
     let [base, target] = files.as_slice() else {
         return Err("diff needs BASE and TARGET".into());
     };
@@ -90,7 +127,10 @@ struct Side {
 struct Report {
     base: Side,
     target: Side,
+    base_vars: usize,
+    target_vars: usize,
     vectors: Vec<RunOpts>,
+    target_vectors: Vec<RunOpts>,
     energy_runs: usize,
     params: String,
     proof: Option<(Proofs, Proofs)>,
@@ -101,30 +141,36 @@ fn lines(i: &Input) -> Result<Vec<Run>, Exit> {
         .map_err(|e| fail(Exit::Diagnostics, format!("{}: {e}", i.file)))
 }
 
-fn vectors(a: &[Run], b: &[Run]) -> Vec<RunOpts> {
+fn explicit(a: &Args, store: Option<Vec<u32>>) -> RunOpts {
+    RunOpts {
+        store,
+        fuel: a.fuel.unwrap_or(recant_ast::runs::DEFAULT_FUEL),
+        budget: a.budget.unwrap_or(recant_ast::runs::DEFAULT_BUDGET),
+        steps: a.steps.unwrap_or(recant_emu::step::DEFAULT_STEPS),
+        engine: Engine::Mir,
+        backward: false,
+    }
+}
+
+fn vectors(a: &Args, left: &[Run], right: &[Run]) -> Vec<RunOpts> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for r in a.iter().chain(b) {
-        if seen.insert((r.start.clone(), r.fuel, r.budget)) {
+    for r in left.iter().chain(right) {
+        let fuel = a.fuel.unwrap_or(r.fuel);
+        let budget = a.budget.unwrap_or(r.budget);
+        if seen.insert((r.start.clone(), fuel, budget)) {
             out.push(RunOpts {
                 store: Some(r.start.clone()),
-                fuel: r.fuel,
-                budget: r.budget,
-                steps: recant_emu::step::DEFAULT_STEPS,
+                fuel,
+                budget,
+                steps: a.steps.unwrap_or(recant_emu::step::DEFAULT_STEPS),
                 engine: Engine::Mir,
                 backward: false,
             });
         }
     }
     if out.is_empty() {
-        out.push(RunOpts {
-            store: None,
-            fuel: recant_ast::runs::DEFAULT_FUEL,
-            budget: recant_ast::runs::DEFAULT_BUDGET,
-            steps: recant_emu::step::DEFAULT_STEPS,
-            engine: Engine::Mir,
-            backward: false,
-        });
+        out.push(explicit(a, None));
     }
     out
 }
@@ -137,12 +183,42 @@ fn proofs(i: &Input, lines: &[Run]) -> Result<Proofs, Exit> {
     Ok(p)
 }
 
-pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
-    let base = Input::load(&a.base)?;
-    let target = Input::load(&a.target)?;
-    let (bl, tl) = (lines(&base)?, lines(&target)?);
-    let bm = stages::module(&base.file, &base.src, false)?;
-    let tm = stages::module(&target.file, &target.src, false)?;
+fn starts(
+    a: &Args,
+    (base, bm, bl): (&Input, &Module, &[Run]),
+    (target, tm, tl): (&Input, &Module, &[Run]),
+) -> Result<(Vec<RunOpts>, Vec<RunOpts>), Exit> {
+    if let Some(words) = &a.store {
+        let check = |name: &str, spec: &str, m: &Module| {
+            let n = m.vars.len();
+            if words.len() == n || (words.len() > n && stages::uses_memory(m)) {
+                Ok(())
+            } else {
+                Err(fail(
+                    Exit::Usage,
+                    format!(
+                        "--store on {name} {spec} has {} words; the program has {n} variables ({}) {}",
+                        words.len(),
+                        m.vars.join(" "),
+                        crate::args::HINT
+                    ),
+                ))
+            }
+        };
+        check("BASE", &a.base, bm)?;
+        check("TARGET", &a.target, tm)?;
+        let v = vec![explicit(a, Some(words.clone()))];
+        return Ok((v.clone(), v));
+    }
+    if !a.sets.is_empty() {
+        let opts = explicit(a, None);
+        let side = |name: &str, spec: &str, i: &Input, m: &Module| {
+            let on = format!("on {name} {spec}: ");
+            crate::named_store::resolve_on(&on, &i.file, m, &a.sets, &opts)
+        };
+        let b = side("BASE", &a.base, base, bm)?;
+        return Ok((vec![b], vec![side("TARGET", &a.target, target, tm)?]));
+    }
     if bm.vars.len() != tm.vars.len() && (!bl.is_empty() || !tl.is_empty()) {
         return Err(fail(
             Exit::Usage,
@@ -153,7 +229,17 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
             ),
         ));
     }
-    let vectors = vectors(&bl, &tl);
+    let v = vectors(a, bl, tl);
+    Ok((v.clone(), v))
+}
+
+pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
+    let base = Input::load(&a.base)?;
+    let target = Input::load(&a.target)?;
+    let (bl, tl) = (lines(&base)?, lines(&target)?);
+    let bm = stages::module(&base.file, &base.src, a.opt)?;
+    let tm = stages::module(&target.file, &target.src, a.opt)?;
+    let (vectors, target_vectors) = starts(a, (&base, &bm, &bl), (&target, &tm, &tl))?;
     let (params, pfile) = crate::profile_energy::params(&EnergyOpts {
         params: a.params.clone(),
         cmos_ops: None,
@@ -164,8 +250,8 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     } else {
         None
     };
-    let (base, br) = measure::measure(&base, &bm, &vectors)?;
-    let (target, tr) = measure::measure(&target, &tm, &vectors)?;
+    let (base, br) = measure::measure(&base, &bm, &vectors, a.opt)?;
+    let (target, tr) = measure::measure(&target, &tm, &target_vectors, a.opt)?;
     let eligible: Vec<bool> = br
         .iter()
         .zip(&tr)
@@ -179,8 +265,11 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let mut report = Report {
         base,
         target,
+        base_vars: bm.vars.len(),
+        target_vars: tm.vars.len(),
         energy_runs: eligible.iter().filter(|&&v| v).count(),
         vectors,
+        target_vectors,
         params: pfile,
         proof,
     };

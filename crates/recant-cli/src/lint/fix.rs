@@ -191,6 +191,9 @@ fn verify_projected(src: &str, original: &Module, fixed: &Module) -> bool {
     if original.vars == fixed.vars {
         return verify_execution(src, original, fixed, false);
     }
+    if src.lines().any(|line| line.starts_with("// run:")) {
+        return false;
+    }
     let Some(map) = fixed
         .vars
         .iter()
@@ -199,40 +202,39 @@ fn verify_projected(src: &str, original: &Module, fixed: &Module) -> bool {
     else {
         return false;
     };
-    let (Ok(original), Ok(fixed), Ok(vectors)) = (wf::check(original), wf::check(fixed), runs(src))
-    else {
+    let (Ok(original), Ok(fixed)) = (wf::check(original), wf::check(fixed)) else {
         return false;
     };
     let n = original.module().vars.len();
-    let project = |store: &[u32]| -> Vec<u32> {
-        map.iter()
-            .map(|&i| store[i])
-            .chain(store[n..].iter().copied())
-            .collect()
-    };
-    let zero = [(vec![0; n], DEFAULT_FUEL, DEFAULT_BUDGET)];
-    let starts: Vec<_> = if vectors.is_empty() {
-        zero.to_vec()
-    } else if vectors.iter().any(|v| v.horizon || v.start.len() < n) {
-        return false;
-    } else {
-        vectors
-            .iter()
-            .map(|v| (v.start.clone(), v.fuel, v.budget))
-            .collect()
-    };
-    starts.iter().all(|(start, fuel, budget)| {
-        let before = run(&original, Dir::Forward, *fuel, *budget, start);
-        let after = run(&fixed, Dir::Forward, *fuel, *budget, &project(start));
-        match (before, after) {
-            (Ok(before), Ok(after)) => {
-                let kept = (0..n).all(|i| map.contains(&i) || before[i] == start[i]);
-                kept && after == project(&before)
-                    && run(&fixed, Dir::Backward, *fuel, *budget, &after)
-                        .is_ok_and(|back| back == project(start))
-            }
-            (Err(before), Err(after)) => before == after,
-            _ => false,
+    let start = vec![0; n];
+    let projected = vec![0; map.len()];
+    let before = run(
+        &original,
+        Dir::Forward,
+        DEFAULT_FUEL,
+        DEFAULT_BUDGET,
+        &start,
+    );
+    let after = run(
+        &fixed,
+        Dir::Forward,
+        DEFAULT_FUEL,
+        DEFAULT_BUDGET,
+        &projected,
+    );
+    match (before, after) {
+        (Ok(before), Ok(after)) => {
+            let kept = (0..n).all(|i| map.contains(&i) || before[i] == start[i]);
+            let projected_before: Vec<u32> = map
+                .iter()
+                .map(|&i| before[i])
+                .chain(before[n..].iter().copied())
+                .collect();
+            kept && after == projected_before
+                && run(&fixed, Dir::Backward, DEFAULT_FUEL, DEFAULT_BUDGET, &after)
+                    .is_ok_and(|back| back == projected)
         }
-    })
+        (Err(before), Err(after)) => before == after,
+        _ => false,
+    }
 }

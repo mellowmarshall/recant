@@ -15,14 +15,18 @@ pub(super) fn scan(
     for rewrite in rewrites(src, tokens, tree) {
         let text = &src[rewrite.span.start..rewrite.span.end];
         let (rule, message, suggestion) = match rewrite.cleanup {
-            Cleanup::UnusedConstMut => (
-                Rule::UnusedConstMut,
-                format!(
-                    "No assignment in scope changes {}",
-                    text.trim_start_matches("mut").trim_start()
-                ),
-                "Remove the unused mut",
-            ),
+            Cleanup::UnusedConstMut => {
+                let name = tokens
+                    .iter()
+                    .rev()
+                    .find(|token| token.span.end <= rewrite.span.end)
+                    .map_or(text, |token| token.text.as_str());
+                (
+                    Rule::UnusedConstMut,
+                    format!("No assignment in scope changes {name}"),
+                    "Remove the unused mut",
+                )
+            }
             Cleanup::RedundantRotate => (
                 Rule::RedundantRotate,
                 "Rotating by a whole multiple of the word width preserves the value".into(),
@@ -45,12 +49,21 @@ pub(super) fn scan(
         {
             continue;
         }
+        let edit = if rule == Rule::UnusedLocal
+            && src.lines().any(|line| line.starts_with("// run:"))
+            && !Checked::read(path, &edit.apply(src))
+                .is_ok_and(|next| next.mir.vars == checked.mir.vars)
+        {
+            None
+        } else {
+            Some(edit)
+        };
         findings.push(Finding {
             rule,
             span: rewrite.span,
             message,
             suggestion: suggestion.into(),
-            edit: Some(edit),
+            edit,
         });
     }
 }

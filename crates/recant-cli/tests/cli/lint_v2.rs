@@ -201,6 +201,84 @@ fn rotations_that_change_bits_are_kept() {
     assert_eq!(codes(&runtime(decls, "x rotl= 0 as u32")), vec!["LINT-007"]);
     assert_eq!(codes(&runtime(decls, "w rotr= 0")), vec!["LINT-007"]);
     assert!(codes("u64 w\nprocedure main\n  w += 1;\n  w rotl= 32\n").is_empty());
+    let if_let_payload = concat!(
+        "edition \"2027\"\n",
+        "enum Phase { Idle, Active(u64) }\n",
+        "x: u32\n",
+        "p: Phase\n",
+        "fn a() { local v: u32 = 0 { v += 1; x ^= v; v -= 1 } delocal v = 0 }\n",
+        "fn bump() { if let Phase::Active(v) = p { v rotl= 32 } }\n",
+        "fn main() { cant bump() }\n",
+    );
+    assert!(
+        !codes(if_let_payload).contains(&"LINT-010".to_owned()),
+        "{:?}",
+        codes(if_let_payload)
+    );
+    let match_and_params = concat!(
+        "edition \"2027\"\n",
+        "enum Phase { Idle, Active(u64), Rec { v: u64 } }\n",
+        "x: u32\n",
+        "p: Phase\n",
+        "fn a() { local v: u32 = 0 { v += 1; x ^= v; v -= 1 } delocal v = 0 }\n",
+        "fn f(u: &mut u32) { u rotl= 32 as u32 }\n",
+        "fn g(u: &mut u64) { u rotl= 32 }\n",
+        "fn main() {\n",
+        "  match p {\n",
+        "    Phase::Active(v) => { v rotl= 32 },\n",
+        "    Phase::Rec { v } => { v rotl= 32 },\n",
+        "    Phase::Idle => { x rotl= 32 as u32 },\n",
+        "  }\n",
+        "}\n",
+    );
+    let file = Temp::with("scoped-widths.rc", match_and_params);
+    let detected = lint(file.path(), &["--rule", "LINT-010", "--json"]);
+    assert_eq!(detected.code, Exit::Diagnostics, "{detected:?}");
+    json(
+        &detected,
+        "assert [i['line'] for i in s['lints']] == [6, 12]",
+    );
+    let text = fixed(match_and_params, "LINT-010", 2);
+    assert!(text.contains("fn g(u: &mut u64) { u rotl= 32 }"), "{text}");
+    assert!(
+        text.contains("Phase::Active(v) => { v rotl= 32 }"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Phase::Rec { v } => { v rotl= 32 }"),
+        "{text}"
+    );
+}
+
+#[test]
+fn unused_local_with_run_vectors_is_advisory_and_keeps_tests_green() {
+    let source = concat!(
+        "edition \"2027\"\n",
+        "x: u32\n",
+        "fn main() {\n",
+        "  local t: u32 = 0 { x += 1 } delocal t = 0\n",
+        "}\n",
+        "// run: [4, 0] -> [5, 0]\n",
+    );
+    let file = Temp::with("unused-local-run.rc", source);
+    assert_eq!(
+        recant(&["test", file.path().to_str().unwrap()]).code,
+        Exit::Ok
+    );
+    let detected = lint(file.path(), &["--rule", "LINT-011", "--json"]);
+    assert_eq!(detected.code, Exit::Diagnostics, "{detected:?}");
+    json(
+        &detected,
+        "assert len(s['lints']) == 1 and not s['lints'][0]['fixable']",
+    );
+    let attempt = lint(file.path(), &["--rule", "LINT-011", "--fix", "--json"]);
+    assert_eq!(attempt.code, Exit::Diagnostics, "{attempt:?}");
+    json(&attempt, "assert not s['ok'] and s['fixed_count'] == 0");
+    assert_eq!(fs::read_to_string(file.path()).unwrap(), source);
+    assert_eq!(
+        recant(&["test", file.path().to_str().unwrap()]).code,
+        Exit::Ok
+    );
 }
 
 #[test]

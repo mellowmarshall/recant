@@ -224,5 +224,38 @@ fn unsafe_rotate_and_local_candidates_are_not_offered() {
     let found = actions(&mut client, text, None);
     assert!(titled(&found, "Remove redundant rotate").is_empty());
     assert_eq!(titled(&found, "zero-update").len(), 1, "{found:?}");
+    let payload = concat!(
+        "edition \"2027\"\n",
+        "enum Phase { Idle, Active(u64), Rec { w: u64 } }\n",
+        "x: u32\n",
+        "p: Phase\n",
+        "fn a() { local u: u32 = 0 { u += 1; x ^= u; u -= 1 } delocal u = 0 }\n",
+        "fn b() { local w: u32 = 0 { w += 1; x ^= w; w -= 1 } delocal w = 0 }\n",
+        "fn bump() { if let Phase::Active(u) = p { u rotl= 32 } }\n",
+        "fn main() {\n",
+        "  cant bump()\n",
+        "  match p {\n",
+        "    Phase::Active(u) => { u rotl= 32 },\n",
+        "    Phase::Rec { w } => { w rotl= 32 },\n",
+        "    Phase::Idle => { x += 1 },\n",
+        "  }\n",
+        "}\n",
+    );
+    assert!(
+        offered(&mut client, payload, "Remove redundant rotate").is_empty(),
+        "64-bit enum payload bindings must not trigger 32-bit rotate cleanup"
+    );
+    let with_runs = concat!(
+        "edition \"2027\"\n",
+        "x: u32\n",
+        "fn main() {\n",
+        "  local t: u32 = 0 { x += 1 } delocal t = 0\n",
+        "}\n",
+        "// run: [4, 0] -> [5, 0]\n",
+    );
+    assert!(
+        offered(&mut client, with_runs, "Remove unused local").is_empty(),
+        "files with // run: vectors must not offer store-shrinking unused-local removal"
+    );
     client.close();
 }

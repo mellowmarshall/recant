@@ -44,20 +44,97 @@ pub fn scan(src: &str, tokens: &[Token], tree: &Cst) -> Vec<Rewrite> {
     if source.modern {
         crate::cleanup_mut::scan(&source, tree, &mut out);
     }
-    let widths = crate::cleanup_widths::Widths::new(&source, tree);
-    let mut nodes = vec![tree];
-    while let Some(node) = nodes.pop() {
-        if node.rule == Rule::Statements {
-            let statements: Vec<_> = children(node, Rule::Statement).collect();
-            for index in 0..statements.len() {
-                crate::cleanup_rotate::check(&source, &widths, &statements, index, &mut out);
-                crate::cleanup_local::check(&source, &statements, index, &mut out);
-            }
-        }
-        nodes.extend(node.kids.iter().rev());
-    }
+    let mut widths = crate::cleanup_widths::Widths::new(&source, tree);
+    scan_node(&source, &mut widths, tree, &mut out);
     out.sort_by_key(|r| (r.span, r.cleanup));
     out
+}
+
+fn scan_node(
+    source: &Source<'_>,
+    widths: &mut crate::cleanup_widths::Widths,
+    node: &Cst,
+    out: &mut Vec<Rewrite>,
+) {
+    match node.rule {
+        Rule::ConstFunction => return,
+        Rule::Procedure => {
+            widths.enter();
+            for params in children(node, Rule::ParameterList) {
+                widths.bind_tree(source, params);
+            }
+            for child in &node.kids {
+                if child.rule != Rule::ParameterList {
+                    scan_node(source, widths, child, out);
+                }
+            }
+            widths.leave();
+            return;
+        }
+        Rule::LocalStatement | Rule::ForStatement => {
+            widths.enter();
+            widths.bind_node(source, node);
+            for child in &node.kids {
+                scan_node(source, widths, child, out);
+            }
+            widths.leave();
+            return;
+        }
+        Rule::WithStatement => {
+            widths.enter();
+            for child in &node.kids {
+                scan_node(source, widths, child, out);
+            }
+            widths.leave();
+            return;
+        }
+        Rule::MatchArm => {
+            widths.enter();
+            for pattern in children(node, Rule::MatchPattern) {
+                widths.bind_pattern(source, pattern);
+            }
+            for child in &node.kids {
+                if child.rule != Rule::MatchPattern {
+                    scan_node(source, widths, child, out);
+                }
+            }
+            widths.leave();
+            return;
+        }
+        Rule::ModernIfLet => {
+            let mut bodies = children(node, Rule::Statements);
+            if let Some(then_body) = bodies.next() {
+                widths.enter();
+                for pattern in children(node, Rule::MatchPattern) {
+                    widths.bind_pattern(source, pattern);
+                }
+                scan_node(source, widths, then_body, out);
+                widths.leave();
+            }
+            for else_body in bodies {
+                scan_node(source, widths, else_body, out);
+            }
+            return;
+        }
+        Rule::Statements => {
+            let statements: Vec<_> = children(node, Rule::Statement).collect();
+            for index in 0..statements.len() {
+                crate::cleanup_rotate::check(source, widths, &statements, index, out);
+                crate::cleanup_local::check(source, &statements, index, out);
+                if let Some(first) = statements[index].kids.first()
+                    && first.rule == Rule::LetStatement
+                {
+                    widths.bind_node(source, first);
+                }
+                scan_node(source, widths, statements[index], out);
+            }
+            return;
+        }
+        _ => {}
+    }
+    for child in &node.kids {
+        scan_node(source, widths, child, out);
+    }
 }
 
 pub(crate) struct Source<'a> {

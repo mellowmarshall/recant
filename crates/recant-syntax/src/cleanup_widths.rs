@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 type Names = BTreeMap<String, Option<String>>;
 
 pub(crate) struct Widths {
-    names: Names,
+    scopes: Vec<Names>,
     aliases: Names,
     fields: BTreeMap<String, Names>,
 }
@@ -14,7 +14,7 @@ pub(crate) struct Widths {
 impl Widths {
     pub(crate) fn new(source: &Source<'_>, tree: &Cst) -> Self {
         let mut widths = Self {
-            names: Names::new(),
+            scopes: vec![Names::new()],
             aliases: Names::new(),
             fields: BTreeMap::new(),
         };
@@ -22,11 +22,42 @@ impl Widths {
         widths
     }
 
+    pub(crate) fn enter(&mut self) {
+        self.scopes.push(Names::new());
+    }
+
+    pub(crate) fn leave(&mut self) {
+        self.scopes.pop();
+    }
+
+    pub(crate) fn bind_node(&mut self, source: &Source<'_>, node: &Cst) {
+        if let Some(scope) = self.scopes.last_mut() {
+            bind(source, node, scope);
+        }
+    }
+
+    pub(crate) fn bind_tree(&mut self, source: &Source<'_>, node: &Cst) {
+        if let Some(scope) = self.scopes.last_mut() {
+            declarations(source, node, scope);
+        }
+    }
+
+    pub(crate) fn bind_pattern(&mut self, source: &Source<'_>, node: &Cst) {
+        if let Some(scope) = self.scopes.last_mut() {
+            pattern_bindings(source, node, scope);
+        }
+    }
+
     pub(crate) fn place(&self, source: &Source<'_>, place: &Cst) -> Option<u32> {
         let words: Vec<_> = source.words(place).collect();
         let mut parts = words.split(|w| *w == ".");
         let [first] = parts.next()? else { return None };
-        let mut ty = self.names.get(*first)?.clone()?;
+        let mut ty = self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(*first))?
+            .clone()?;
         for part in parts {
             let [field] = part else { return None };
             let named = self.resolve(&ty, 0)?;
@@ -49,6 +80,7 @@ impl Widths {
 
     fn collect(&mut self, source: &Source<'_>, node: &Cst) {
         match node.rule {
+            Rule::Procedure | Rule::ConstFunction | Rule::ImplBlock => return,
             Rule::TypeAlias => {
                 if let (Some(name), Some(ty)) = (
                     children(node, Rule::Identifier).next(),
@@ -73,7 +105,7 @@ impl Widths {
             }
             _ => {}
         }
-        bind(source, node, &mut self.names);
+        bind(source, node, &mut self.scopes[0]);
         for child in &node.kids {
             self.collect(source, child);
         }
@@ -84,6 +116,27 @@ fn declarations(source: &Source<'_>, node: &Cst, names: &mut Names) {
     bind(source, node, names);
     for child in &node.kids {
         declarations(source, child, names);
+    }
+}
+
+fn pattern_bindings(source: &Source<'_>, node: &Cst, names: &mut Names) {
+    match node.rule {
+        Rule::VariantTag | Rule::ConstCall | Rule::ScalarLimit => return,
+        Rule::TuplePattern | Rule::RecordPattern => {
+            for name in children(node, Rule::Identifier) {
+                names.insert(name_text(source, name), None);
+            }
+            return;
+        }
+        Rule::MatchPattern | Rule::ScalarPatternAtom => {
+            for name in children(node, Rule::Identifier) {
+                names.insert(name_text(source, name), None);
+            }
+        }
+        _ => {}
+    }
+    for child in &node.kids {
+        pattern_bindings(source, child, names);
     }
 }
 
@@ -116,10 +169,13 @@ fn bind(source: &Source<'_>, node: &Cst, names: &mut Names) {
                 insert(names, source, name, Some(name_text(source, ty)));
             }
         }
-        Rule::ForStatement | Rule::ConstFor | Rule::WithStatement => {
+        Rule::ArrayDeclaration | Rule::ConstDeclaration | Rule::ForStatement | Rule::ConstFor => {
             for name in ids {
                 insert(names, source, name, None);
             }
+        }
+        Rule::ReceiverParameter => {
+            names.insert("self".to_owned(), None);
         }
         _ => {}
     }

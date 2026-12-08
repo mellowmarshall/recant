@@ -228,6 +228,17 @@ fn fuzz_v2_set_usage_errors() {
     assert_eq!(r.code, Exit::Usage, "{r:?}");
     let r = fuzz(&unused, &["--replay", "{ x = 1 }"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
+    let contract_only = Temp::with(
+        "fuzz-v2-contract-arr.rc",
+        "edition \"2027\"\nx: u32\narr: [u8; 2]\nfn main()\n  ensures arr[1] < 200 {\n  x += 1\n}\n",
+    );
+    let r = fuzz(&contract_only, &["--set", "arr[1]=3", "--iterations", "16"]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    let r = fuzz(&contract_only, &["--replay", "{ arr[1] = 3 }"]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    let r = fuzz(&contract_only, &["--replay", "{ arr[1] = 200 }", "--named"]);
+    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+    assert!(named_input(&r).contains("arr: [0, 200]"), "{r:?}");
 }
 
 #[test]

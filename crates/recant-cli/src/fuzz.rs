@@ -202,12 +202,13 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let sub = contracted.main_subject();
     let module = stages::module(&a.file, &src, false)?;
     let uses_memory = stages::uses_memory(&module);
+    let has_memory = uses_memory || sub.clauses.iter().any(|c| reads_memory(&c.term));
     let msize =
         memory(&sub, (&a.file, &src), uses_memory).map_err(|e| stages::fail(Exit::Usage, e))?;
     let width = module.vars.len() + msize as usize;
     let needs_names = a.named || !a.sets.is_empty() || a.named_replay.is_some();
     let names = match Names::new(&a.file, &src, &module) {
-        Ok(names) => Some(names),
+        Ok(names) => Some(names.with_memory(has_memory)),
         Err(e) if needs_names => return Err(stages::fail(Exit::Diagnostics, e)),
         Err(_) => None,
     };
@@ -219,7 +220,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     }
     let a = &resolved;
     let pins = match layout {
-        Some(l) => types::pins(l, &module.vars, &a.sets, uses_memory, width)
+        Some(l) => types::pins(l, &module.vars, &a.sets, has_memory, width)
             .map_err(|e| usage(format!("--set {e}")))?,
         None => Vec::new(),
     };

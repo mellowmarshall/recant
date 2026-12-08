@@ -28,6 +28,11 @@ impl Names {
         })
     }
 
+    pub(crate) fn with_memory(mut self, memory: bool) -> Self {
+        self.memory = memory;
+        self
+    }
+
     fn store(&self, block: &str) -> Result<String, String> {
         let mut words = self.words(block)?;
         if !self.memory {

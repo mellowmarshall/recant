@@ -143,6 +143,22 @@ the synopsis, the flags with their defaults and the exit codes
   (`config/energy.budgets` at the program's repository root, or
   `--budgets FILE`; a program is named by its path from that root, however
   it is spelled; `src/energy_budget.rs`).
+- `recant bindgen FILE --lang LANG [--name NAME] [--opt] [--consts]`:
+  host bindings for C99, C++20, Rust, Go, Python 3, TypeScript and
+  JavaScript. `--consts` (#1425) also exports the evaluated top-level
+  constants in source order (`recant_syntax::const_typed`): scalars, byte
+  strings, unit-only enum tags as `u32`, and any nesting of
+  multidimensional arrays, tuples and structs of those, as native
+  immutable host values (C `static const` arrays and anonymous structs,
+  C++ `inline constexpr` `std::array` and generated structs, Rust `pub
+  const` arrays, tuples and `Copy` structs, Go inline struct types,
+  Python nested tuples and `NamedTuple` classes, TypeScript and
+  JavaScript values frozen at every depth with exact `readonly` types).
+  Generated constant struct types are distinct from kernel state record
+  types, and host-keyword field names fall back to a trailing `_` or
+  positional `f0`/`F0` names where needed. Payload enums, empty arrays
+  and symbolic values are skipped
+  (`src/bindgen_consts.rs` and its `_c`, `_native` and `_script` siblings).
 - `recant-energy-lock energy.lock [--check]` writes (checks) the
   repository's `energy.lock` (`src/energy_lock.rs`, from the programs of
   `src/energy_programs.rs`); scripts/generate/all.sh runs it. `recant-energy-lock

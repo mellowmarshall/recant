@@ -15,6 +15,12 @@ mod c_expr;
 mod cells;
 #[path = "bindgen_consts.rs"]
 mod consts;
+#[path = "bindgen_consts_c.rs"]
+mod consts_c;
+#[path = "bindgen_consts_native.rs"]
+mod consts_native;
+#[path = "bindgen_consts_script.rs"]
+mod consts_script;
 #[path = "bindgen_cpp.rs"]
 mod cpp;
 #[path = "bindgen_cpp_expr.rs"]

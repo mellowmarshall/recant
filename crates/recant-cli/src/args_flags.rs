@@ -192,6 +192,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: &[
             "--opt",
             "--replay=",
+            "--set=",
+            "--named",
             "--iterations=",
             "--seed=",
             "--engine=",
@@ -302,7 +304,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         }
         "--markdown" => "Emit Markdown tables",
         "--dot" => "Emit Graphviz R-MIR control flow with procedure clusters",
-        "--replay" => "Check one comma-separated fuzz store without generation or shrinking",
+        "--replay" => {
+            "Check one comma-separated fuzz store or named { PATH = VALUE, ... } store, without shrinking"
+        }
         "--iterations" => "Number of fuzz iterations or timed bench iterations",
         "--warmup" => "Untimed bench iterations before timing (default 3)",
         "--compare-opt" => "Time the baseline and optimized program and require equal results",
@@ -332,8 +336,12 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "-o" => "Write compiled PISA-T assembly to a file",
         "--msize" => "Data memory size in 32-bit words",
         "--store" => "Initial store words (comma-separated)",
-        "--set" => "Set one declared global, field or element by name (PATH=VALUE, repeatable)",
-        "--named" => "Decode declared globals (run: final store; debug: every status)",
+        "--set" => {
+            "Set one declared global, field or element by name (PATH=VALUE, repeatable; fuzz pins it)"
+        }
+        "--named" => {
+            "Decode declared globals (run: final store; debug: every status; fuzz: counterexample)"
+        }
         "--input" => "Input stream words (comma-separated)",
         "--trace" => "Emit source-mapped execution steps and stop backtraces (mir only)",
         "--trace-limit" => {

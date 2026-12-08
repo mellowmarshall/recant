@@ -30,6 +30,22 @@ and replay command. JSON adds `opt` (boolean) and `replay` (word array or null);
 replay reports one iteration. The existing `failure.shrunk_input` field contains
 the exact supplied store for replay failures.
 
+`recant fuzz` reads the declared types of the globals. A `bool` gets only 0 or
+1. A `u8`, `i8`, `u16` or `i16` gets its edge values and random values in its
+range; signed values use the canonical sign-extended word. A `u64` or `i64`,
+also as an array element, gets coordinated 64-bit edges and random 64-bit
+pairs. Other words keep the 32-bit edges. Shrinking keeps each value in its
+type and moves it toward 0: signed values by magnitude, 64-bit values as one
+pair. Repeatable `--set PATH=VALUE` pins a declared scalar, field, tuple
+element or array element in every input; shrinking does not change it. The last
+value for a path wins. `--replay '{ PATH = VALUE, ... }'` replays a named store
+with the same rules as a named `// run:` store; `{}` is the all-zero store.
+`--set` with `--replay`, a bad path or index, an out-of-range value, an array
+that the program never accesses, or a malformed store is a usage error (exit
+2). `--named` adds the decoded counterexample: a `named_input: { ... }` line,
+and `failure.named_input` in JSON (`null` when there is no input, as for
+`requires_exhausted`). Without `--named` the output does not change.
+
 `recant bench FILE.rc` verifies one run, then times `--warmup` untimed runs
 (default 3) and `--iterations` timed runs (default 20, at least 1) on
 `--engine mir|emu|both` (default `mir`). Loading, checking, optimizing and

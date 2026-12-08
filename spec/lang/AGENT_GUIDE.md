@@ -47,6 +47,11 @@ contracts and reversal. Use the reported `--replay W,W,...` command to check a
 counterexample again. Replay uses the exact store, including scope slots and
 memory, and does not shrink it. Invalid preconditions fail; malformed words or
 wrong store widths are usage errors. JSON includes `opt` and `replay`.
+Fuzz inputs follow the declared types (`bool`, 8/16-bit ranges, full 64-bit
+pairs), and shrinking keeps them in range. Use repeatable `--set PATH=VALUE`
+to pin a value in every input, `--replay '{ PATH = VALUE, ... }'` to replay a
+named store, and `--named` to print the decoded counterexample
+(`failure.named_input` in JSON).
 
 Use `recant bench kernel.rc --engine both --compare-opt --round-trip --json` to
 measure a kernel. It verifies the baseline and optimized runs before timing,

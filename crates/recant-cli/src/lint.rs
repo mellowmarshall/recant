@@ -3,7 +3,7 @@ mod burn;
 mod cast_types;
 mod catalog;
 mod cleanup;
-mod files;
+pub(crate) mod files;
 mod fix;
 mod idle;
 mod idle_flow;

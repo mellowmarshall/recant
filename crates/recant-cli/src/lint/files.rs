@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-pub(super) fn discover(args: &[String]) -> Result<Vec<PathBuf>, Exit> {
+pub(crate) fn discover(args: &[String]) -> Result<Vec<PathBuf>, Exit> {
     let mut paths = BTreeSet::new();
     for arg in args {
         let path = Path::new(arg);

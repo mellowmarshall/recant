@@ -1,5 +1,6 @@
 //! CLI usage text (`recant --help`).
 
+use crate::args_check::USAGE as CHECK_USAGE;
 use crate::args_harness::USAGE as HARNESS_USAGE;
 use crate::args_lint::USAGE as LINT_USAGE;
 use crate::args_test::USAGE as TEST_USAGE;
@@ -19,8 +20,7 @@ pub fn usage() -> String {
   recant fmt FILE.rc|- [--stdin-filepath PATH]
   recant fmt --check|--write|--diff [--json] [--stdin-filepath PATH] [PATH...]
   recant init [DIR] [--name NAME] [--edition 2026|2027] [--template minimal|crypto|dsp|ecc|lib] [--json]
-  recant check FILE.rc [--json | --format sarif] [--prove [--explain]] [--budgets FILE] [--params PARAMS]
-{TEST_USAGE}{LINT_USAGE}{DOC_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
+{CHECK_USAGE}{TEST_USAGE}{LINT_USAGE}{DOC_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
                  [--prove] [--json]
   recant laws [--json]
   recant editions [--json]

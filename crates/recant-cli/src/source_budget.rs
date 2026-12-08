@@ -15,7 +15,6 @@
 //! judge the in-source budgets with the budget file's ([`read`]). A lifted
 //! program has no source and no in-source budget.
 
-use crate::cost;
 use crate::energy_budget::{self, Budget};
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
@@ -24,6 +23,7 @@ use recant_ast::contracts::Contracted;
 use recant_ast::diag::Diagnostic;
 use recant_ast::span::{Lines, Span};
 use recant_mir::cost::class;
+use recant_mir::lower::lower_contracted;
 use recant_syntax::contracts;
 use std::path::Path;
 
@@ -123,6 +123,8 @@ pub fn diagnostics(file: &str, src: &str) -> Result<(Vec<Diagnostic>, bool), Exi
         Ok(k) if !k.budgets.is_empty() => k,
         _ => return Ok((Vec::new(), false)),
     };
-    let (c, _) = cost::costed(file, None, false)?;
+    let (id, _) = energy_budget::locate(file);
+    let (m, map) = lower_contracted(&k).map_err(|_| Exit::Internal)?;
+    let c = Costed::new(id, m, Some((src.to_owned(), map)));
     Ok((diagnostics_checked(file, src, &k, &c)?, true))
 }

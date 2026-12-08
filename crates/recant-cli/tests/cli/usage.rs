@@ -37,7 +37,7 @@ fn usage_errors_sample_say_one_line() {
         &["check", f, "--nope"],
         &["run", f, "--engine", "jit"],
         &["run", f, "--steps", "-1"],
-        &["check", "--", f, "--json"],
+        &["mir", "--", f, "--json"],
     ]);
 }
 
@@ -51,7 +51,7 @@ fn tier2_usage_errors_say_one_line() {
         &[],
         &["frobnicate", f],
         &["check"],
-        &["check", f, f],
+        &["mir", f, f],
         &["check", f, "--nope"],
         &["check", f, "--json", "--json"],
         &["check", f, "-o", "x.s"],
@@ -68,7 +68,7 @@ fn tier2_usage_errors_say_one_line() {
         &["--help", "check"],
         &["help", "run"],
         &["build", f, "-o", f],
-        &["check", "--", f, "--json"],
+        &["mir", "--", f, "--json"],
         &["run", f, "--engine", "emu", "--steps", "0x100000000"],
         &["check", f, "--opt"],
         &["mir", f, "--opt", "--opt"],
@@ -81,9 +81,10 @@ fn help_lists_commands_and_exit_codes() {
     for flag in ["--help", "-h", "help"] {
         let r = recant(&[flag]);
         assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{flag}");
-        for cmd in ["check", "mir", "build", "run", "debug"] {
+        for cmd in ["mir", "build", "run", "debug"] {
             assert!(r.out.contains(&format!("recant {cmd} FILE.rc")), "{cmd}");
         }
+        assert!(r.out.contains("recant check PATH..."), "check");
         assert!(r.out.ends_with(&format!("\n{}", help())), "{flag}");
     }
 }

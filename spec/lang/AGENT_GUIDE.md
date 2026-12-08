@@ -536,8 +536,9 @@ and destructuring: `for (i, x) in a.enumerate() { ... }`,
 `[1, 2, 3].concat([4, 5]).slice::<1, 3>()`. An incorrect number of const
 arguments, a length or bound that is not permitted, different element types
 and an incorrect receiver are R-WF-017 errors. There is no `skip` method,
-because `skip` is a reserved word: use `a.slice::<K, a.len() - K>()` to drop the
-first `K` elements.
+because `skip` is a reserved word: use `A.slice::<K, A.len() - K>()` on a
+top-level constant, or `a.slice::<K, M>()` with an explicit constant length
+`M` inside a `const fn`, to drop the first `K` elements.
 
 A method call, an index, a field or a tuple index can also follow a number, a
 byte string, an array literal or comprehension, a record literal, a tuple

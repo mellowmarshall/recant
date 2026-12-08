@@ -130,6 +130,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--set=",
             "--input=",
             "--backward",
+            "--round-trip",
             "--engine=",
             "--fuel=",
             "--budget=",
@@ -316,8 +317,7 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
         ],
         ("init", "--edition") => &["2026", "2027"],
         ("init", "--template") => &crate::init_templates::Template::NAMES,
-        ("run", "--engine") => &["mir", "emu"],
-        ("test" | "fuzz" | "bench", "--engine") => &["mir", "emu", "both"],
+        ("run" | "test" | "fuzz" | "bench", "--engine") => &["mir", "emu", "both"],
         _ => &[],
     }
 }

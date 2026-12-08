@@ -132,6 +132,8 @@ pub enum Cmd {
         sets: Vec<(String, String)>,
         #[doc = "Decode the final store as declared globals."]
         named: bool,
+        #[doc = "Round-trip and cross-engine checks."]
+        check: crate::run_check::Mode,
     },
     /// `profile FILE ...` (both engines, forward: `opts.engine` and
     /// `opts.backward` are not used).
@@ -429,21 +431,36 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             deny: get("--deny-thermodynamic-loss").is_some(),
             sets,
         },
-        _ => Cmd::Run {
-            trace: crate::run_trace::parse_limit(
-                get("--trace").is_some(),
-                val("--trace-limit"),
-                val("--engine"),
-            )?,
-            json: get("--json").is_some(),
-            file,
-            opts: run_opts(&val, get("--backward").is_some(), false)?,
-            input: input_words(val("--input"))?,
-            opt: get("--opt").is_some(),
-            sets,
-            named: get("--named").is_some(),
-        },
+        _ => {
+            let check = crate::run_check::mode(&get)?;
+            let run_val = |f: &str| val(f).filter(|_| !(check.both && f == "--engine"));
+            run_cmd(file, sets, check, &get, &run_val)?
+        }
     }))
+}
+
+fn run_cmd<'a>(
+    file: String,
+    sets: Vec<crate::named_store::Set>,
+    check: crate::run_check::Mode,
+    get: &impl Fn(&str) -> Option<Option<&'a str>>,
+    val: &impl Fn(&str) -> Option<&'a str>,
+) -> Result<Cmd, String> {
+    Ok(Cmd::Run {
+        trace: crate::run_trace::parse_limit(
+            get("--trace").is_some(),
+            val("--trace-limit"),
+            val("--engine"),
+        )?,
+        json: get("--json").is_some(),
+        file,
+        opts: run_opts(val, get("--backward").is_some(), check.both)?,
+        input: input_words(val("--input"))?,
+        opt: get("--opt").is_some(),
+        sets,
+        named: get("--named").is_some(),
+        check,
+    })
 }
 
 /// Whether the paths `a` and `b` name one file (spelled alike, or the
@@ -522,7 +539,7 @@ fn run_opts<'a>(
     let engine = match val("--engine") {
         None | Some("mir") => Engine::Mir,
         Some("emu") => Engine::Emu,
-        Some(e) => return Err(format!("unknown engine `{e}`: mir or emu")),
+        Some(e) => return Err(format!("unknown engine `{e}`: mir, emu or both")),
     };
     let only = |f: &str, e: Engine, why: &str| match val(f) {
         Some(_) if engine != e && !both => Err(format!("`{f}` is for --engine {why}")),

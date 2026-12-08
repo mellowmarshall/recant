@@ -187,3 +187,4 @@ mod stdlib_sort;
 mod strided_loops;
 
 mod run_trace;
+mod run_v2;

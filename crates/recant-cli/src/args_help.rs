@@ -30,8 +30,8 @@ pub fn usage() -> String {
                  [--opt] [--consts] [--check]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
-                     [--engine mir|emu] [--fuel N] [--budget N] [--steps N] [--opt]
-                     [--trace [--trace-limit N]] [--json] [--named]
+                     [--engine mir|emu|both] [--fuel N] [--budget N] [--steps N] [--opt]
+                     [--trace [--trace-limit N]] [--round-trip] [--json] [--named]
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                        [--fuel N] [--budget N] [--opt] [--max-events N]
                        [--commands CMDS] [--json] [--named]
@@ -110,6 +110,11 @@ pub fn usage() -> String {
   run        run main and print the result as a run line writes it: the final store
              [w0, w1, ...], or `stop REASON`; on the emulator also `trap TRAP`,
              `unclean [w0, ...]` or `limit N`. Emitted words follow as `out [w0, ...]`.
+             --round-trip runs forward, then backward from the final store with no input, and
+             prints `roundtrip: ok` or `roundtrip: failed (REASON)`; --engine both runs mir and
+             emu and prints `engines: match` or `engines: diverge (REASON)`. Either exits 1 on a
+             failure; with --json, one recant.run.v1 object. Neither takes --trace;
+             --round-trip does not take --backward.
   fuzz       test deterministic inputs (default 256, seed 0x524543414E540001, engine both).
              Keep scope slots zero; filter requires, then check ensures and reverse execution.
              --max-steps is a hard bound per engine run (default 100000); raw memory size
@@ -199,6 +204,7 @@ pub fn usage() -> String {
   --json     run: structured final store or stop, on mir or emu; trace events when --trace is set
   --backward run the inverse program (from a final store back to the start)
   --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
+             (run: both compares the two engines)
   --fuel N   R-MIR only (run --engine mir, profile, analyze, diff): core.bend fuel (default {DEFAULT_FUEL})
   --budget N R-MIR only (run --engine mir, profile, analyze, diff): core.bend iteration budget (default {DEFAULT_BUDGET})
   --steps N  emulator only (run --engine emu, profile, analyze, diff): the step limit, a word (default {DEFAULT_STEPS})

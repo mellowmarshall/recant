@@ -71,14 +71,20 @@ pub(crate) fn scope(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// A panic's argument: `iP noundef %v|N` (a `usize`, `iP` the target's:
-/// #511); `i8 noundef [zeroext] N` (`assert_failed`'s kind); `ptr noundef
-/// nonnull @g` or `ptr [noundef] nonnull inttoptr (iP N to ptr)` (the one
-/// constant expression of a real line); `ptr noalias nofree noundef [nonnull]
-/// readonly [align N] captures(address, read_provenance) [dereferenceable(N)] @g`.
+/// A panic's argument: `iP noundef [range(iP lo, hi)] %v|N` (a `usize`, `iP`
+/// the target's: #511, #1458); `i8 noundef [zeroext] N` (`assert_failed`'s
+/// kind); `ptr noundef nonnull @g` or `ptr [noundef] nonnull inttoptr (iP N
+/// to ptr)` (the one constant expression of a real line); `ptr noalias nofree
+/// noundef [nonnull] readonly [align N] captures(address, read_provenance)
+/// [dereferenceable(N)] @g`.
 fn argument<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
     let ty = target.usize_type();
     if let Some(t) = lit(t, &format!("{ty} noundef")) {
+        let t = match crate::llvm_gate::range(t) {
+            Some((k, rest)) if k == target.bits() => rest,
+            Some(_) => return None,
+            None => t,
+        };
         return one(t, |s| local(s) || int_of(s, target.bits()));
     }
     if let Some(t) = lit(t, "i8 noundef") {

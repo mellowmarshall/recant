@@ -79,7 +79,12 @@ fn check_refusals(ir: &str) {
         "floating point (`float`)",
         "load float",
     );
-    refused(ir, "ptr_field_struct", "no allowed shape", "load ptr");
+    refused(
+        ir,
+        "ptr_field_struct",
+        "undeclared pointer load (`load ptr`)",
+        "load ptr",
+    );
     refused(ir, "packed_struct", "packed struct", "%struct.packed_s_t");
     refused(
         ir,

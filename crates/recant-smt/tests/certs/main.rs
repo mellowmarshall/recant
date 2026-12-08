@@ -128,6 +128,9 @@ mod pure_fold_bitwise;
 mod q16_div;
 mod q16_hypot;
 mod q16_sqrt;
+mod qconv_at;
+#[path = "../../../recant-lift/tests/support/qconv_at_ir.rs"]
+mod qconv_at_ir;
 mod qgemm_lcg;
 #[path = "../../../recant-lift/tests/support/qgemm_lcg_ir.rs"]
 mod qgemm_lcg_ir;

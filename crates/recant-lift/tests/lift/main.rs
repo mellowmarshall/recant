@@ -156,6 +156,9 @@ mod pure_fold_bitwise;
 mod q16_div;
 mod q16_hypot;
 mod q16_sqrt;
+mod qconv_at;
+#[path = "../support/qconv_at_ir.rs"]
+mod qconv_at_ir;
 mod qgemm_lcg;
 mod qmatrix_fit;
 mod qtensor_new;

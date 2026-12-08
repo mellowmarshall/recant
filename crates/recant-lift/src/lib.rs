@@ -91,6 +91,8 @@ pub mod rules;
 pub mod scall;
 mod scall_module;
 pub mod slice;
+mod slice_field;
+mod slice_field_guard;
 pub(crate) mod slice_ptr;
 pub mod store;
 pub mod straight;

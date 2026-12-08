@@ -16,10 +16,11 @@ fn aligned<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
     one(lit(t, ", align")?, pow2)
 }
 
-/// `%v = load iK, ptr %p, align N`.
+/// `%v = load iK|ptr, ptr %p, align N`.
 pub(crate) fn load(t: &[&str], _: Target) -> bool {
     let read = || {
-        let (_, t) = word(lit(def(t)?, "load")?)?;
+        let t = lit(def(t)?, "load")?;
+        let t = lit(t, "ptr").or_else(|| word(t).map(|(_, r)| r))?;
         aligned(one(lit(t, ", ptr")?, local)?)
     };
     whole(read())

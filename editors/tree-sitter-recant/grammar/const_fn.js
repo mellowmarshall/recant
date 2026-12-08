@@ -19,7 +19,9 @@ module.exports = {
   const_if: $ => prec.right(1, seq('if', $._expression, $.const_block, optional(seq('else', choice($.const_if, $.const_block))))),
   const_match: $ => prec(1, seq('match', $._expression, '{', optional(seq($.const_match_arm, repeat(seq(',', $.const_match_arm)), optional(','))), '}')),
   const_match_arm: $ => prec.dynamic(1, seq($.modern_match_pattern, '=>', $.const_block)),
-  const_for: $ => seq('for', field('variable', $.identifier), 'in', $._range, $.const_block),
+  const_for: $ => seq('for', $._const_iteration_pattern, 'in', $._const_iterable, $.const_block),
+  _const_iteration_pattern: $ => choice(seq(optional('mut'), field('variable', $.identifier)), $.const_tuple_pattern, $.const_struct_pattern),
+  _const_iterable: $ => choice($._range, seq(field('iterable', $._expression), optional($._range_modifiers))),
   const_while: $ => seq('while', $._expression, $.const_block),
   const_break: _ => 'break',
   const_continue: _ => 'continue',
@@ -27,5 +29,5 @@ module.exports = {
   const_return: $ => seq('return', $._expression),
   const_call: $ => seq(field('callee', choice($.method_target, $.associated_target, $._qualified_identifier)), optional($.const_arguments), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')', repeat(choice($.const_method_suffix, seq('[', $._expression, ']'), seq('.', choice($.identifier, $.tuple_index))))),
   const_method_suffix: $ => seq('.', $.identifier, optional($.const_arguments), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')'),
-  const_comprehension: $ => seq($._const_value, 'for', field('variable', $.identifier), 'in', $._range),
+  const_comprehension: $ => seq($._const_value, 'for', $._const_iteration_pattern, 'in', $._const_iterable),
 };

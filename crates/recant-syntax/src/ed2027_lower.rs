@@ -68,17 +68,20 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
         node.kids = head.kids;
     }
     if matches!(node.rule, ModernFor | ConstFor | ConstComprehension) {
-        node.kids = node
-            .kids
-            .into_iter()
-            .flat_map(|child| {
-                if child.rule == ModernForRange {
-                    child.kids
-                } else {
-                    vec![child]
+        fn spread(child: Cst, out: &mut Vec<Cst>) {
+            if matches!(child.rule, ModernForRange | ConstIterable) {
+                for part in child.kids {
+                    spread(part, out);
                 }
-            })
-            .collect();
+            } else {
+                out.push(child);
+            }
+        }
+        let mut out = Vec::new();
+        for child in node.kids {
+            spread(child, &mut out);
+        }
+        node.kids = out;
     }
     if matches!(node.rule, ModernLocal | ModernLet) {
         node.kids = node

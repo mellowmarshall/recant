@@ -193,6 +193,7 @@ mod const_fn_calls;
 mod const_fn_eval;
 mod const_fn_generic_types;
 mod const_fn_generics;
+mod const_fn_iter;
 mod const_fn_match;
 mod const_fn_parse;
 mod const_fn_pattern;

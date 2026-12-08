@@ -883,6 +883,24 @@ and match its declared axis. The total array size cannot exceed 1024 scalar
 elements. The compiler checks the size before it allocates the element vector.
 Loop variables cannot shadow an enclosing binding.
 
+A `const fn` loop and a comprehension can also read the elements of a constant
+array or byte string: `for x in xs { ... }` and `[expression for x in xs]`.
+The source is a constant expression: an array constant or parameter, a
+const-generic `[T; N]` parameter, an array literal, a call result, a field, or
+`b"..."`. A nested array gives its rows, a record or tuple array gives its
+elements, and a byte string gives untyped bytes, as `b"..."[i]` does. The
+binding is a `let` pattern: a name, `mut` name, `_`, a tuple pattern
+`(a, b)`, or a struct pattern `Point { x, .. }`. A `mut` binding is a copy
+for one iteration; a comprehension binding cannot be `mut`. A range loop
+accepts a name, `mut` name, or `_`. Append `.rev()`, `.step_by(K)`,
+`.rev().step_by(K)`, or `.step_by(K).rev()` to the source; the modifiers
+select element positions as they select range values. The source is evaluated
+one time. A loop over `b""` does nothing. A comprehension needs 1 to 1024
+elements. Over a const-generic `[T; N]` parameter a comprehension keeps the
+length `N` and accepts `.rev()` but not `.step_by(K)`. A source that is not an
+array or byte string, a pattern that does not match the element, and a
+shadowed or duplicate name produce `R-WF-017`.
+
 Evaluation permits at most 64 nested calls and 100000 steps per constant expression.
 Statements, calls, loop iterations, and comprehension elements consume steps.
 The expression nesting limit also applies. Invalid types, nonconstant arguments,

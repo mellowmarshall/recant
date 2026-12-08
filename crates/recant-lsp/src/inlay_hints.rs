@@ -160,6 +160,13 @@ fn binding<'a>(doc: &'a Analysis, node: &recant_syntax::engine::Cst) -> Option<(
     if tokens[name.start].text == "_" {
         return None;
     }
+    if node.rule == ConstFor && !crate::const_fn_symbols::ranged(node) {
+        let pattern = node.kids.iter().find(|n| n.rule == ConstBindingPattern)?;
+        pattern.kids.iter().find(|n| n.rule == ConstNamePattern)?;
+        let hit = doc.resolve(0, name.start)?;
+        let ty = doc.scalar_type(hit.file, hit.symbol)?;
+        return Some((tokens[name.end - 1].span.end, ty));
+    }
     let expressions: Vec<_> = node.kids.iter().filter(|n| n.rule == Expression).collect();
     let first = *expressions.first()?;
     if node.rule != ForStatement

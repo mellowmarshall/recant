@@ -118,9 +118,7 @@ fn reject_return(body: &[Statement]) -> Result<(), Diagnostic> {
                     reject_return(&arm.body)?;
                 }
             }
-            Statement::For(_, _, _, _, _, body) | Statement::While(_, body, _) => {
-                reject_return(body)?
-            }
+            Statement::For(_, body) | Statement::While(_, body, _) => reject_return(body)?,
             _ => {}
         }
     }
@@ -140,11 +138,8 @@ impl ConstExpr {
                 .iter()
                 .chain(const_args.iter().flatten())
                 .any(Self::has_value_branch),
-            Self::Comprehension(_, lo, hi, _, mods, value, _) => {
-                lo.has_value_branch()
-                    || hi.has_value_branch()
-                    || value.has_value_branch()
-                    || mods.stride.as_deref().is_some_and(Self::has_value_branch)
+            Self::Comprehension(iteration, value) => {
+                value.has_value_branch() || iteration.any(&Self::has_value_branch)
             }
             Self::Field(e, _)
             | Self::Cast(_, e, _)

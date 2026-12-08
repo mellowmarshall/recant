@@ -77,7 +77,6 @@ impl Reader<'_> {
             .map(|(index, wrapper)| {
                 let n = &wrapper.kids[0];
                 let exprs = kids(n, Rule::Expression);
-                let name = || self.name(kids(n, Rule::Identifier)[0]);
                 if index + 1 == statements.len()
                     && matches!(n.rule, Rule::ConstIf | Rule::ConstMatch)
                     && let Ok(value) = self.const_branch(n)
@@ -103,11 +102,7 @@ impl Reader<'_> {
                     Rule::ConstMatch => self.const_match(n)?,
                     Rule::ConstIf => self.const_if(n)?,
                     Rule::ConstFor => Statement::For(
-                        name()?,
-                        self.const_expr(exprs[0])?,
-                        self.const_expr(exprs[1])?,
-                        !kids(n, Rule::InclusiveRange).is_empty(),
-                        self.range_modifiers(n)?,
+                        self.const_iteration(n, None)?,
                         self.const_block(kids(n, Rule::ConstBlock)[0])?,
                     ),
                     Rule::ConstWhile => Statement::While(

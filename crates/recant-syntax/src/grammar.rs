@@ -450,6 +450,8 @@ pub enum Rule {
     ConstIf,
     /// `const for`
     ConstFor,
+    /// `const iterable`
+    ConstIterable,
     /// `const while`
     ConstWhile,
     /// `const break`
@@ -630,7 +632,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 309] = [
+    pub const ALL: [Rule; 310] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -852,6 +854,7 @@ impl Rule {
         Rule::ShiftRightAssign,
         Rule::ConstIf,
         Rule::ConstFor,
+        Rule::ConstIterable,
         Rule::ConstWhile,
         Rule::ConstBreak,
         Rule::ConstContinue,
@@ -1166,6 +1169,7 @@ impl Rule {
             Rule::ShiftRightAssign => "shift right assign",
             Rule::ConstIf => "const if",
             Rule::ConstFor => "const for",
+            Rule::ConstIterable => "const iterable",
             Rule::ConstWhile => "const while",
             Rule::ConstBreak => "const break",
             Rule::ConstContinue => "const continue",
@@ -1481,6 +1485,7 @@ impl Rule {
             Rule::ShiftRightAssign => &BODY_SHIFT_RIGHT_ASSIGN,
             Rule::ConstIf => &BODY_CONST_IF,
             Rule::ConstFor => &BODY_CONST_FOR,
+            Rule::ConstIterable => &BODY_CONST_ITERABLE,
             Rule::ConstWhile => &BODY_CONST_WHILE,
             Rule::ConstBreak => &BODY_CONST_BREAK,
             Rule::ConstContinue => &BODY_CONST_CONTINUE,
@@ -1879,7 +1884,8 @@ static BODY_OR_ASSIGN: Node = Node::Term("|=");
 static BODY_SHIFT_LEFT_ASSIGN: Node = Node::Term("<<=");
 static BODY_SHIFT_RIGHT_ASSIGN: Node = Node::Term(">>=");
 static BODY_CONST_IF: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Ref(Rule::ConstBlock), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ConstIf), Node::Ref(Rule::ConstBlock)])]))]);
-static BODY_CONST_FOR: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::ModernForRange), Node::Ref(Rule::ConstBlock)]);
+static BODY_CONST_FOR: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::ConstBindingPattern), Node::Term("in"), Node::Ref(Rule::ConstIterable), Node::Ref(Rule::ConstBlock)]);
+static BODY_CONST_ITERABLE: Node = Node::Alt(&[Node::Ref(Rule::ModernForRange), Node::Seq(&[Node::Ref(Rule::Expression), Node::Opt(&Node::Ref(Rule::RangeModifiers))])]);
 static BODY_CONST_WHILE: Node = Node::Seq(&[Node::Term("while"), Node::Ref(Rule::Expression), Node::Ref(Rule::ConstBlock)]);
 static BODY_CONST_BREAK: Node = Node::Term("break");
 static BODY_CONST_CONTINUE: Node = Node::Term("continue");
@@ -1888,7 +1894,7 @@ static BODY_CONST_ASSERT: Node = Node::Seq(&[Node::Special(Special::ModernEditio
 static BODY_CONST_ASSERT_STATEMENT: Node = Node::Seq(&[Node::Term("assert"), Node::Ref(Rule::Expression), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::StringLiteral)]))]);
 static BODY_CONST_CALL: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Alt(&[Node::Ref(Rule::MethodTarget), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::QualifiedName)]), Node::Opt(&Node::Ref(Rule::ConstArguments)), Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Expression), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Expression)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis), Node::Rep(&Node::Alt(&[Node::Ref(Rule::ConstMethodSuffix), Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]), Node::Seq(&[Node::Ref(Rule::Dot), Node::Alt(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::TupleIndex)])])]))]);
 static BODY_CONST_METHOD_SUFFIX: Node = Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ConstArguments)), Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Expression), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Expression)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis)]);
-static BODY_CONST_COMPREHENSION: Node = Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Term("for"), Node::Ref(Rule::Identifier), Node::Term("in"), Node::Ref(Rule::ModernForRange)]);
+static BODY_CONST_COMPREHENSION: Node = Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Term("for"), Node::Ref(Rule::ConstBindingPattern), Node::Term("in"), Node::Ref(Rule::ConstIterable)]);
 static BODY_MODERN_TYPED_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]);
 static BODY_TYPE_ALIAS: Node = Node::Seq(&[Node::Term("type"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ModernType)]);
 static BODY_MODERN_SCALAR_TYPE: Node = Node::Alt(&[Node::Ref(Rule::ScalarType), Node::Ref(Rule::ModernNamedType)]);

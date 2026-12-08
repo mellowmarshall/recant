@@ -54,15 +54,7 @@ pub(crate) enum ConstExpr {
     Record(Option<Name>, Vec<(Name, Self)>, Option<Box<Self>>, Span),
     Field(Box<Self>, Name),
     Call(Name, Option<Vec<Self>>, Vec<Self>),
-    Comprehension(
-        Name,
-        Box<Self>,
-        Box<Self>,
-        bool,
-        crate::strided_range::Modifiers,
-        Box<Self>,
-        Span,
-    ),
+    Comprehension(Box<crate::const_fn_iter::Iteration>, Box<Self>),
     /// A number.
     Lit(ConstValue),
     Boolean(Name, bool),

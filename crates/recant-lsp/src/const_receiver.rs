@@ -135,12 +135,15 @@ fn returns(name: &str, inner: Receiver) -> Option<Receiver> {
     let sequence = inner.sequence();
     match name {
         "len" | "count" | "count_ones" | "count_zeros" | "leading_zeros" | "trailing_zeros"
-        | "ilog2" => Some(Receiver::Unsigned),
+        | "ilog2" | "leading_ones" | "trailing_ones" | "ilog10" | "ilog" => {
+            Some(Receiver::Unsigned)
+        }
         "to_le_bytes" | "to_be_bytes" | "abs_diff" if sequence => None,
         "to_le_bytes" | "to_be_bytes" => Some(Receiver::Array),
         "abs_diff" => Some(Receiver::Unsigned),
         "rotate_left" | "rotate_right" | "min" | "max" if !sequence => Some(inner),
         "rotate_left" | "rotate_right" | "reverse" | "sort" | "concat" | "slice" | "take"
+        | "repeat"
             if sequence =>
         {
             Some(inner)
@@ -156,7 +159,7 @@ fn returns(name: &str, inner: Receiver) -> Option<Receiver> {
         "clamp" | "pow" | "abs" | "signum" | "reverse_bits" | "swap_bytes"
         | "next_power_of_two" | "wrapping_add" | "wrapping_sub" | "wrapping_mul"
         | "wrapping_neg" | "saturating_add" | "saturating_sub" | "saturating_mul" | "div_ceil"
-        | "next_multiple_of"
+        | "next_multiple_of" | "midpoint" | "isqrt"
             if !sequence =>
         {
             Some(inner)

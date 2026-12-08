@@ -68,6 +68,10 @@ fn symbolic(
     match (method, receiver, arg) {
         ("take", ..) => sized(first, &consts[0], method, span),
         ("slice", ..) => sized(first, &consts[1], method, span),
+        ("repeat", ..) if consts[0] == Length::Known(0) => Err(invalid(
+            span,
+            "`.repeat::<0>()` would produce a zero-length array",
+        )),
         ("enumerate", ConstValue::SymbolicArray(_, length), _) => {
             Ok(ExprType::Aggregate(ConstValue::SymbolicArray(
                 Arc::new(tuple(ConstValue::Scalar(ScalarType::U32, 0), first)),
@@ -114,7 +118,7 @@ pub(crate) fn check(
                     Ok(ExprType::Bytes)
                 }
                 "concat" => Err(mixed_error(span)),
-                "slice" | "take" => Ok(ExprType::Bytes),
+                "slice" | "take" | "repeat" => Ok(ExprType::Bytes),
                 "flatten" => Err(flatten_error(span)),
                 _ => Ok(ExprType::Unknown),
             };

@@ -5,7 +5,7 @@ mod json;
 mod support;
 use support::*;
 
-const ARRAY_METHODS: [&str; 24] = [
+const ARRAY_METHODS: [&str; 25] = [
     "len",
     "first",
     "last",
@@ -18,6 +18,7 @@ const ARRAY_METHODS: [&str; 24] = [
     "concat",
     "slice",
     "take",
+    "repeat",
     "chunks",
     "windows",
     "flatten",

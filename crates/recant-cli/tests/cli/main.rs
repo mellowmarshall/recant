@@ -190,6 +190,7 @@ mod const_value_expr;
 mod runtime_match_guards;
 
 mod stdlib_checksum;
+mod stdlib_filter;
 mod stdlib_galois;
 mod stdlib_prng_ecc_transform;
 mod stdlib_sort;

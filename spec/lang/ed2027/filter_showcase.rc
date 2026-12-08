@@ -1,0 +1,70 @@
+//! Reversible image filters on one scanline, eight RGB pixels and a step edge.
+//! The PNG filters read the same row above, YCoCg-R and the JPEG 2000 RCT
+//! read RGB corners and signed samples, and Le Gall 5/3 lifts a step edge.
+edition "2027"
+
+import "std/filter.rc" as filt
+
+/// The scanline above, with both byte extremes.
+const PREV: [u8; 8] = [0, 255, 128, 64, 10, 200, 255, 1]
+/// The scanline to filter; most predictors wrap modulo 256 on it.
+const ROW: [u8; 8] = [255, 0, 130, 60, 250, 199, 0, 2]
+/// Red samples: black, white, the primaries and four mixed pixels.
+const RED: [i32; 8] = [0, 255, 255, 0, 0, 10, -5, 255]
+/// Green samples.
+const GREEN: [i32; 8] = [0, 255, 0, 255, 0, 20, 7, 128]
+/// Blue samples.
+const BLUE: [i32; 8] = [0, 255, 0, 0, 255, 30, -100, 0]
+/// A step edge from 10 to 90.
+const EDGE: [i32; 8] = [10, 10, 10, 10, 90, 90, 90, 90]
+
+/// The scanline above.
+prev: [u8; 8]
+/// The row after the Sub filter.
+sub: [u8; 8]
+/// The row after the Up filter.
+up: [u8; 8]
+/// The row after the Average filter.
+avg: [u8; 8]
+/// The row after the Paeth filter.
+paeth: [u8; 8]
+/// Red, then luma `Y` after YCoCg-R.
+yr: [i32; 8]
+/// Green, then orange chroma `Co` after YCoCg-R.
+yg: [i32; 8]
+/// Blue, then green chroma `Cg` after YCoCg-R.
+yb: [i32; 8]
+/// Red, then luma `Y` after the RCT.
+jr: [i32; 8]
+/// Green, then blue chroma `Cb` after the RCT.
+jg: [i32; 8]
+/// Blue, then red chroma `Cr` after the RCT.
+jb: [i32; 8]
+/// The step edge, then its 5/3 approximation and detail bands.
+wave: [i32; 8]
+
+/// Load the samples, then run every filter family on them.
+#[budget(erased_bits <= 0)]
+fn main() {
+  prev ^= PREV
+  sub ^= ROW
+  up ^= ROW
+  avg ^= ROW
+  paeth ^= ROW
+  yr ^= RED
+  yg ^= GREEN
+  yb ^= BLUE
+  jr ^= RED
+  jg ^= GREEN
+  jb ^= BLUE
+  wave ^= EDGE
+  cant filt::png_sub::<8>(&mut sub)
+  cant filt::png_up::<8>(&mut up, &prev)
+  cant filt::png_avg::<8>(&mut avg, &prev)
+  cant filt::png_paeth::<8>(&mut paeth, &prev)
+  cant filt::ycocg_r_block::<8>(&mut yr, &mut yg, &mut yb)
+  cant filt::rct_block::<8>(&mut jr, &mut jg, &mut jb)
+  cant filt::legall53_lift::<8>(&mut wave)
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 128, 64, 10, 200, 255, 1, 255, 1, 130, 186, 190, 205, 57, 2, 255, 1, 2, 252, 240, 255, 1, 1, 255, 1, 66, 219, 215, 230, 29, 2, 255, 1, 130, 252, 240, 205, 1, 2, 0, 255, 63, 127, 63, 20, 4294967273, 127, 0, 0, 255, 0, 4294967041, 4294967276, 95, 255, 0, 0, 4294967169, 255, 4294967169, 0, 60, 1, 0, 255, 63, 127, 63, 20, 4294967273, 127, 0, 0, 0, 4294967041, 255, 10, 4294967189, 4294967168, 0, 0, 255, 4294967041, 0, 4294967286, 4294967284, 127, 10, 0, 0, 4294967256, 80, 0, 90, 0, 0, 0, 0, 0] with fuel 1000000 with budget 1000000

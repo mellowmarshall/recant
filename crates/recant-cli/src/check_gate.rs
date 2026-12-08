@@ -34,7 +34,8 @@
 use crate::analyze_deny;
 use crate::args::{CheckCmd, EnergyOpts, HINT};
 use crate::check_prove::{Proofs, prove_explained, prove_file};
-use crate::cost::{self, counts, priced};
+use crate::cost::{self, priced};
+use crate::cost_render::counts;
 use crate::energy_notes::{Note, words};
 use crate::exit::Exit;
 use crate::profile_energy;
@@ -201,7 +202,7 @@ pub(crate) fn budgeted(
         cmos_ops: None,
         cmos_rv32: None,
     })?;
-    let (c, root) = cost::costed(file, None)?;
+    let (c, root) = cost::costed(file, None, false)?;
     let mut bs = cost::budgets(Some(budgets), root.as_deref())?;
     let from_file = bs.len();
     if in_source {

@@ -32,17 +32,25 @@
 //! [{"name", "worst": {CLASS: N, ...} | null, "unbounded": REASON | null,
 //! "aj": {"lo", "hi"} | null, "contract": {CLASS: N, ...} | null,
 //! "contract_unbounded": REASON | null}],
-//! "diagnostics": [NOTE, ...]}`.
+//! "diagnostics": [NOTE, ...]}`; [`crate::cost_render`] writes each form.
+//!
+//! **v2 flags** (#1482): `--opt` costs the R-MIR recant-opt gives (sites
+//! then name R-MIR places, and a lifted program has no entry-contract
+//! count); `--proc NAME` shows one procedure, every budget still checked;
+//! `--summary` leaves out the R-NRG-001 notes; `--zero-burn` adds the
+//! budget `erased_bits<=0` to each procedure shown.
 
+use crate::args_cost::CostCmd;
+use crate::cost_render::{Report, Row, render};
 use crate::energy_budget::{self, Budget};
-use crate::energy_notes::{Note, blame, words};
+use crate::energy_notes::{Note, blame};
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
 use crate::stages::{self, fail};
+use recant_ast::diag::Code;
 use recant_energy::{Params, Range, Reference, WORD_BITS, estimate, label};
 use recant_mir::cost::Events;
-use recant_mir::lower::lower_contracted;
-use recant_syntax::render::string;
+use recant_mir::lower::{SourceMap, lower_contracted};
 use std::path::{Path, PathBuf};
 
 /// The aJ range of `e` under `p`, and the figure's label.
@@ -73,20 +81,40 @@ pub fn priced(p: &Params, e: &Events) -> Result<(Range, String), String> {
 }
 
 /// The program `file` (`lift`: a function of LLVM IR `file`), with its
-/// id from its repository root (`energy_budget::locate`), and that root.
-pub fn costed(file: &str, lift: Option<&str>) -> Result<(Costed, Option<PathBuf>), Exit> {
+/// id from its repository root (`energy_budget::locate`), and that root;
+/// with `opt`, its R-MIR optimized (`crate::certify::optimized`). An
+/// optimized native program keeps its source (its in-source budgets) and
+/// no map, so each site is its R-MIR place.
+pub fn costed(
+    file: &str,
+    lift: Option<&str>,
+    opt: bool,
+) -> Result<(Costed, Option<PathBuf>), Exit> {
     let src = stages::read(file)?;
     let (id, root) = energy_budget::locate(file);
     let Some(func) = lift else {
-        let m = stages::module(file, &src, false)?;
-        let p = recant_syntax::contracts::parse_file(Path::new(file), &src)
-            .map_err(|_| Exit::Internal)?;
-        let (_, map) = lower_contracted(&p).map_err(|_| Exit::Internal)?;
+        let m = stages::module(file, &src, opt)?;
+        let map = match opt {
+            true => SourceMap {
+                main: Vec::new(),
+                procs: Vec::new(),
+            },
+            false => {
+                let p = recant_syntax::contracts::parse_file(Path::new(file), &src)
+                    .map_err(|_| Exit::Internal)?;
+                lower_contracted(&p).map_err(|_| Exit::Internal)?.1
+            }
+        };
         return Ok((Costed::new(id, m, Some((src, map))), root));
     };
     let l = recant_lift::lift(&src, func)
         .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
-    Ok((Costed::lifted(format!("{id}@{func}"), l), root))
+    let id = format!("{id}@{func}");
+    if !opt {
+        return Ok((Costed::lifted(id, l), root));
+    }
+    let m = l.memory.map_or(l.module, |w| w.module);
+    Ok((Costed::new(id, crate::certify::optimized(&m), None), root))
 }
 
 /// The budgets: `--budgets FILE` (which must exist), else
@@ -138,7 +166,7 @@ pub fn with_source(
 
 /// `recant build`'s budget gate for the native program `file`.
 pub fn gate(file: &str, budgets_file: Option<&str>) -> Result<(), Exit> {
-    let (c, root) = costed(file, None)?;
+    let (c, root) = costed(file, None, false)?;
     let bs = with_source(file, &c, budgets_file, root.as_deref())?;
     let notes = refused(&c, &bs)?;
     for n in &notes {
@@ -150,17 +178,42 @@ pub fn gate(file: &str, budgets_file: Option<&str>) -> Result<(), Exit> {
     }
 }
 
+/// The `--zero-burn` budget of procedure `proc` of `c`: no erased bit.
+fn zero_burn(c: &Costed, proc: &str) -> Budget {
+    let erased = recant_mir::cost::class("erased_bits").expect("erased_bits is a class");
+    Budget {
+        program: c.id.clone(),
+        proc: proc.to_string(),
+        limits: vec![(erased, 0)],
+        file: "--zero-burn".into(),
+        line: 0,
+    }
+}
+
 /// `recant cost`.
-pub fn command(
-    file: &str,
-    lift: Option<&str>,
-    json: bool,
-    budgets_file: Option<&str>,
-    params: &Params,
-) -> Result<Exit, Exit> {
-    let (c, root) = costed(file, lift)?;
-    let refusals = refused(&c, &with_source(file, &c, budgets_file, root.as_deref())?)?;
-    let mut rows = Vec::new();
+pub fn command(a: &CostCmd, params: &Params) -> Result<Exit, Exit> {
+    let (c, root) = costed(&a.file, a.lift.as_deref(), a.opt)?;
+    let names: Vec<&str> = c.procs().map(|(_, n)| n).collect();
+    if let Some(p) = a.proc.as_deref()
+        && !names.contains(&p)
+    {
+        let msg = format!(
+            "{}: no procedure `{p}`; available: {}",
+            c.id,
+            names.join(", ")
+        );
+        return Err(fail(Exit::Usage, msg));
+    }
+    let picked = |n: &str| a.proc.as_deref().is_none_or(|p| p == n);
+    let mut bs = with_source(&a.file, &c, a.budgets.as_deref(), root.as_deref())?;
+    if a.zero_burn {
+        bs.extend(names.iter().filter(|n| picked(n)).map(|n| zero_burn(&c, n)));
+    }
+    let refusals: Vec<Note> = refused(&c, &bs)?
+        .into_iter()
+        .filter(|n| picked(&n.proc))
+        .collect();
+    let mut rows: Vec<Row> = Vec::new();
     let mut set_label = String::new();
     for (p, name) in c.procs() {
         let (worst, why, aj) = match c.costs.of(p) {
@@ -175,99 +228,23 @@ pub fn command(
                 None,
             ),
         };
-        let under = c.under_contract(p);
-        rows.push((name.to_string(), worst, why, aj, under));
+        if picked(name) {
+            rows.push((name.to_string(), worst, why, aj, c.under_contract(p)));
+        }
     }
     let notes: Vec<Note> = blame(&c)
         .into_iter()
+        .filter(|n| !(a.summary && n.code == Code::StatementEvents) && picked(&n.proc))
         .chain(refusals.iter().cloned())
         .collect();
-    let branch_words = c.module.branch_token_words();
-    let text = match json {
-        true => json_form(&c.id, &set_label, branch_words, &rows, &notes),
-        false => table(&c.id, &set_label, branch_words, &rows, &notes),
+    let report = Report {
+        id: &c.id,
+        label: &set_label,
+        branch_words: c.module.branch_token_words(),
+        rows: &rows,
+        notes: &notes,
+        summary: a.summary,
     };
-    stages::say(&text)?;
+    stages::say(&render(a.format, &report))?;
     Ok([Exit::Ok, Exit::Diagnostics][usize::from(!refusals.is_empty())])
-}
-
-/// One procedure's row: its name, worst case or reason, aJ range, and
-/// worst case under the entry contract.
-type Row = (
-    String,
-    Option<Events>,
-    Option<String>,
-    Option<Range>,
-    Option<Result<Events, String>>,
-);
-
-/// The JSON object of `e`'s counts.
-pub fn counts(e: &Events) -> String {
-    let kv: Vec<String> = recant_mir::cost::CLASSES
-        .iter()
-        .zip(e.0)
-        .map(|(c, n)| format!("{}:{n}", string(c)))
-        .collect();
-    format!("{{{}}}", kv.join(","))
-}
-
-fn table(id: &str, set: &str, branch_words: usize, rows: &[Row], notes: &[Note]) -> String {
-    let mut o = format!("{id}: worst case per procedure (event counts; aJ {set})\n");
-    for (name, worst, why, aj, under) in rows {
-        o += &match (worst, why, aj) {
-            (Some(e), _, Some(r)) => {
-                format!("  {name}  {}  aJ {:.3e}..{:.3e}\n", words(e), r.lo, r.hi)
-            }
-            (_, Some(w), _) => format!("  {name}  unbounded: {w}\n"),
-            _ => String::new(),
-        };
-        o += &match under {
-            Some(Ok(u)) => format!("  {name}  under the entry contract: {}\n", words(u)),
-            Some(Err(w)) => format!("  {name}  under the entry contract: none ({w})\n"),
-            None => String::new(),
-        };
-    }
-    if branch_words != 0 {
-        o += &format!("branch-token word slots: {branch_words}\n");
-    }
-    o += "statements:\n";
-    for n in notes {
-        o += &format!("  {}\n", n.human());
-    }
-    o
-}
-
-fn json_form(id: &str, set: &str, branch_words: usize, rows: &[Row], notes: &[Note]) -> String {
-    let procs: Vec<String> = rows
-        .iter()
-        .map(|(name, worst, why, aj, under)| {
-            let worst = worst.as_ref().map_or("null".to_string(), counts);
-            let (under, unbounded) = match under {
-                Some(Ok(e)) => (counts(e), "null".to_string()),
-                Some(Err(w)) => ("null".to_string(), string(w)),
-                None => ("null".to_string(), "null".to_string()),
-            };
-            let why = why.as_deref().map_or("null".to_string(), string);
-            let aj = aj.map_or("null".to_string(), |r| {
-                format!("{{\"lo\":{:e},\"hi\":{:e}}}", r.lo, r.hi)
-            });
-            format!(
-                "{{\"name\":{},\"worst\":{worst},\"unbounded\":{why},\"aj\":{aj},\"contract\":{under},\"contract_unbounded\":{unbounded}}}",
-                string(name)
-            )
-        })
-        .collect();
-    let ds: Vec<String> = notes.iter().map(Note::json).collect();
-    let branch = if branch_words == 0 {
-        String::new()
-    } else {
-        format!("\"branch_token_words\":{branch_words},")
-    };
-    format!(
-        "{{\"program\":{},\"label\":{},{branch}\"procedures\":[{}],\"diagnostics\":[\n{}\n]}}\n",
-        string(id),
-        string(set),
-        procs.join(","),
-        ds.join(",\n")
-    )
 }

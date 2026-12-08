@@ -44,6 +44,7 @@ mod cost_recur;
 mod cost_recur_facts;
 mod cost_recur_more;
 mod cost_recur_tight;
+mod cost_v2;
 mod debug;
 mod debug_v2;
 mod declared_memory;

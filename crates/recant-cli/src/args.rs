@@ -3,6 +3,7 @@
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
 
+use crate::args_cost::{self, CostCmd};
 use crate::args_harness::{self, HarnessCmd};
 use crate::args_lint::{self, LintCmd};
 use crate::args_onnx::{self, OnnxCmd};
@@ -201,21 +202,6 @@ pub struct CheckCmd {
     pub params: Option<String>,
 }
 
-/// `cost FILE ...` (`crate::cost`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CostCmd {
-    /// The file.
-    pub file: String,
-    /// The lifted function, when FILE is LLVM IR.
-    pub lift: Option<String>,
-    /// As JSON.
-    pub json: bool,
-    /// The budget file.
-    pub budgets: Option<String>,
-    /// The parameter set file; `None` is the default set.
-    pub params: Option<String>,
-}
-
 /// The options of `profile --energy`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnergyOpts {
@@ -364,13 +350,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             get("--json").is_some(),
             &val,
         )?),
-        "cost" => Cmd::Cost(CostCmd {
-            file,
-            lift: val("--lift").map(String::from),
-            json: get("--json").is_some(),
-            budgets: val("--budgets").map(String::from),
-            params: val("--params").map(String::from),
-        }),
+        "cost" => Cmd::Cost(args_cost::parse(file, &get)?),
         "profile"
             if get("--energy").is_some()
                 && get("--lift").is_some()

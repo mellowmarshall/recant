@@ -46,7 +46,8 @@ pub fn usage() -> String {
   recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove] [--opt]
                           [--store W,W,... | --set PATH=VALUE ...] [--fuel N] [--budget N] [--steps N]
                           [--fail-on-regression [--max-regression-pct PCT]]
-  recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
+  recant cost FILE [--lift FUNC] [--json | --markdown] [--budgets FILE] [--params PARAMS]
+                   [--opt] [--proc NAME] [--summary] [--zero-burn]
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt]
                      [--set PATH=VALUE ... | --replay W,W,... | --replay '{{ PATH = VALUE, ... }}']
@@ -168,7 +169,11 @@ pub fn usage() -> String {
              no bound is proven), priced in aJ by the parameter set and labelled by it
              (CALIBRATED where the gate is closed at its pick, else UNCALIBRATED), each statement's
              events as R-NRG-001 notes
-             and the budgets' refusals (src/cost.rs states the --json schema)
+             and the budgets' refusals (src/cost.rs states the --json schema); --markdown: a
+             GitHub-Flavored Markdown report; --opt: the R-MIR optimized first (recant-opt; sites
+             are R-MIR places, not lines); --proc NAME: that procedure only (its budgets too);
+             --summary: no R-NRG-001 notes; --zero-burn: each selected procedure must be
+             bounded and erase no bit (R-NRG-002, R-NRG-003, exit 1)
   onnx       import a QDQ-quantized ONNX model (recant-onnx): its input and output quantization,
              its stages, ROM and store, and its R-MIR checked well formed; --json: one object
              (src/onnx_json.rs states the schema); exit 1 when a check against the record fails

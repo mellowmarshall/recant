@@ -101,6 +101,16 @@ pub fn read(path: &str, required: bool) -> Result<Vec<Budget>, String> {
     }
 }
 
+/// Where `b` is written: its file and line, or its file alone for a budget
+/// a flag makes (line 0, as `--zero-burn`'s).
+pub fn source(b: &Budget) -> String {
+    if b.line == 0 {
+        b.file.clone()
+    } else {
+        format!("{}:{}", b.file, b.line)
+    }
+}
+
 /// The refusals of `c` under `budgets`: for each of its entry points
 /// with a budget, an R-NRG-002 error when it has no worst case, and an
 /// R-NRG-003 error per class over its limit, at the statement that takes
@@ -112,8 +122,10 @@ pub fn check(c: &Costed, budgets: &[Budget]) -> Result<Vec<Note>, String> {
     for b in budgets.iter().filter(|b| b.program == c.id) {
         let Some((p, _)) = c.procs().find(|(_, n)| *n == b.proc) else {
             return Err(format!(
-                "{}:{}: {} has no procedure `{}`",
-                b.file, b.line, c.id, b.proc
+                "{}: {} has no procedure `{}`",
+                source(b),
+                c.id,
+                b.proc
             ));
         };
         let worst = match c.costs.of(p) {
@@ -127,10 +139,9 @@ pub fn check(c: &Costed, budgets: &[Budget]) -> Result<Vec<Note>, String> {
             }
             Err(u) => {
                 let msg = format!(
-                    "`{}` has a budget ({}:{}) and no worst case: {}: {}",
+                    "`{}` has a budget ({}) and no worst case: {}: {}",
                     b.proc,
-                    b.file,
-                    b.line,
+                    source(b),
                     c.place(p, u.site()),
                     u.reason(&c.module)
                 );
@@ -145,11 +156,10 @@ pub fn check(c: &Costed, budgets: &[Budget]) -> Result<Vec<Note>, String> {
                 continue;
             };
             let msg = format!(
-                "`{}` is over its budget {}<={limit} ({}:{}): this statement takes {} to {at}; the worst case is {}",
+                "`{}` is over its budget {}<={limit} ({}): this statement takes {} to {at}; the worst case is {}",
                 b.proc,
                 CLASSES[k],
-                b.file,
-                b.line,
+                source(b),
                 CLASSES[k],
                 words(&worst)
             );

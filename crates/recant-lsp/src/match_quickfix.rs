@@ -68,7 +68,7 @@ pub(crate) fn missing(doc: &Analysis, report: &Report) -> Option<(String, Span, 
             .iter()
             .filter(|t| t.span.start >= variant.selection.end && t.span.end <= variant.span.end)
             .collect();
-        let payload = payload(&variant_tokens)?;
+        let payload = payload(&variant_tokens, false)?;
         arms.push(format!("{spelling}::{name}{payload} => {body}"));
     }
     let close = tokens.get(node.end - 1)?;
@@ -89,7 +89,7 @@ pub(crate) fn missing(doc: &Analysis, report: &Report) -> Option<(String, Span, 
     ))
 }
 
-fn payload(tokens: &[&Token]) -> Option<String> {
+pub(crate) fn payload(tokens: &[&Token], discard: bool) -> Option<String> {
     match tokens.first().map(|t| t.text.as_str()) {
         Some("(") => {
             let mut depth = 0;
@@ -105,11 +105,16 @@ fn payload(tokens: &[&Token]) -> Option<String> {
             Some(format!(
                 "({})",
                 (0..count)
-                    .map(|n| format!("_{n}"))
+                    .map(|n| if discard {
+                        "_".to_owned()
+                    } else {
+                        format!("_{n}")
+                    })
                     .collect::<Vec<_>>()
                     .join(", ")
             ))
         }
+        Some("{") if discard => Some(" { .. }".into()),
         Some("{") => {
             let mut fields = Vec::new();
             let mut depth = 0;

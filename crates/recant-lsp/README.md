@@ -43,3 +43,8 @@ Quick fixes can add missing match arms, add an absent edition 2027 header, chang
 a shared parameter to `&mut`, or correct a mismatched `delocal` name. These actions
 return workspace edits only when the edited source passes the syntax and language
 checks. Existing diagnostic guidance commands remain available.
+
+In edition 2027 constant code, quick fixes also add missing `const` `match` arms
+or a wildcard arm and fill the absent fields of a struct literal. The
+`refactor.rewrite` actions convert between `if let` and a two-arm `match` and add
+an explicit type to an untyped `let` in a `const fn`.

@@ -485,7 +485,6 @@ complement = "~" ;
 
 primary = const if expression
         | const match expression
-        | scalar limit
         | number, { const postfix suffix }
         | character literal
         | byte literal read, { const postfix suffix }
@@ -495,6 +494,7 @@ primary = const if expression
         | declassify value
         | memory read
         | const call
+        | scalar limit
         | array read
         | const expression array, { const postfix suffix }
         | const expression record, { const postfix suffix }
@@ -605,7 +605,7 @@ const continue = "continue" ;
 const return = "return", expression ;
 const assert = ? modern edition ?, "const", "assert", expression, [ comma, string literal ] ;
 const assert statement = "assert", expression, [ comma, string literal ] ;
-const call = ? modern edition ?, ( method target | associated target | qualified name ), [ const arguments ], left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis, { const method suffix | left bracket, expression, right bracket | dot, ( identifier | tuple index ) } ;
+const call = ? modern edition ?, ( method target | associated target | scalar limit | qualified name ), [ const arguments ], left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis, { const method suffix | left bracket, expression, right bracket | dot, ( identifier | tuple index ) } ;
 const method suffix = dot, identifier, [ const arguments ], left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis ;
 const postfix suffix = ? modern edition ?, ( const method suffix
                      | ( [ ? line boundary ? ] - ? line boundary ? ), left bracket, expression, right bracket
@@ -761,6 +761,9 @@ const parameters = less, const parameter, { comma, const parameter }, greater ;
 const parameter = "const", identifier, colon, type u32 ;
 const arguments = namespace separator, less, const word, { comma, const word }, greater ;
 
+(* T::MIN, T::MAX: a limit of the scalar type T. As the callee of a const
+   call, T::from_le_bytes(bytes) and T::from_be_bytes(bytes) build an integer
+   of type T from its bytes (R-WF-017 for any other name or a bool T). *)
 scalar limit = ? modern edition ?, scalar type, "::", identifier ;
 
 step keyword = "step_by" ;

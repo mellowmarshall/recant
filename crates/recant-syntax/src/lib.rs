@@ -202,6 +202,7 @@ mod const_fn_bindings;
 mod const_fn_builtins;
 mod const_fn_calls;
 mod const_fn_eval;
+mod const_fn_from_bytes;
 mod const_fn_generic_types;
 mod const_fn_generics;
 mod const_fn_int_builtins;

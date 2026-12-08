@@ -31,7 +31,7 @@ module.exports = {
   const_continue: _ => 'continue',
   const_assert_statement: $ => seq('assert', field('condition', $._expression), optional(seq(',', field('message', $.string_literal)))),
   const_return: $ => seq('return', $._expression),
-  const_call: $ => seq(field('callee', choice($.method_target, $.associated_target, $._qualified_identifier)), optional($.const_arguments), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')', repeat(choice($.const_method_suffix, seq('[', $._expression, ']'), seq('.', choice($.identifier, $.tuple_index))))),
+  const_call: $ => seq(field('callee', choice($.method_target, $.associated_target, $.scalar_limit, $._qualified_identifier)), optional($.const_arguments), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')', repeat(choice($.const_method_suffix, seq('[', $._expression, ']'), seq('.', choice($.identifier, $.tuple_index))))),
   const_method_suffix: $ => seq('.', $.identifier, optional($.const_arguments), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')'),
   const_comprehension: $ => seq($._const_value, 'for', $._const_iteration_pattern, 'in', $._const_iterable),
 };

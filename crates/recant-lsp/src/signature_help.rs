@@ -37,6 +37,9 @@ fn call(doc: &Analysis, open: usize, active: usize) -> Option<Json> {
         .iter()
         .position(|token| token.span.start == open && token.text == "(")?;
     let callee = crate::const_generics::callee(tokens, open)?;
+    if let Some(help) = crate::scalar_constructors::signature(tokens, callee, active) {
+        return Some(help);
+    }
     let Some(hit) = doc.resolve(0, callee) else {
         return crate::const_builtins::signature(doc, callee, active);
     };

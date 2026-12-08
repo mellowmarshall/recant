@@ -46,10 +46,12 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
     let token = &root.tokens[index];
     let mut notes = Vec::new();
     let resolved = doc.resolve(0, index);
-    let builtin = resolved
-        .is_none()
-        .then(|| crate::const_builtins::hover(doc, index))
-        .flatten();
+    let builtin = crate::scalar_constructors::hover(&root.tokens, index).or_else(|| {
+        resolved
+            .is_none()
+            .then(|| crate::const_builtins::hover(doc, index))
+            .flatten()
+    });
     if let Some(note) = builtin {
         notes.push(note);
     } else if let Some(hit) = resolved {
@@ -247,6 +249,9 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
                 .and_then(|base| doc.variants(0, base, offset))
             {
                 variants.for_each(push_symbol);
+            }
+            if let Some(base) = previous.and_then(|i| i.checked_sub(1)) {
+                crate::scalar_constructors::complete(&root.tokens, base, prefix, &mut items);
             }
         }
         Some(".") => {

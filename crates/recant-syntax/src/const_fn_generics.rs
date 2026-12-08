@@ -115,6 +115,13 @@ pub(crate) fn call_type(
     locals: &Locals,
     depth: usize,
 ) -> Result<ExprType, Diagnostic> {
+    if crate::const_fn_from_bytes::is_call(name) {
+        let args = args
+            .iter()
+            .map(|a| expr(a, layout, locals, depth))
+            .collect::<Result<Vec<_>, _>>()?;
+        return crate::const_fn_from_bytes::check(name, const_args.is_some(), &args);
+    }
     if !layout.const_fns.contains_key(&name.text)
         && let Some(result) = crate::const_enum_check::call(name, args, layout, locals, depth)
     {

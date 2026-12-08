@@ -4,6 +4,7 @@ use crate::symbols::Class;
 use crate::utf16::Position;
 use crate::{const_generics, record_array_symbols, syntax_nodes};
 use recant_syntax::grammar::Rule;
+use std::borrow::Cow;
 
 pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
     let source = &doc.graph.files[0];
@@ -145,7 +146,10 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
     Json::Array(hints.into_iter().map(|(_, _, hint)| hint).collect())
 }
 
-fn binding<'a>(doc: &'a Analysis, node: &recant_syntax::engine::Cst) -> Option<(usize, &'a str)> {
+fn binding<'a>(
+    doc: &'a Analysis,
+    node: &recant_syntax::engine::Cst,
+) -> Option<(usize, Cow<'a, str>)> {
     use Rule::*;
     if !matches!(
         node.rule,
@@ -163,7 +167,7 @@ fn binding<'a>(doc: &'a Analysis, node: &recant_syntax::engine::Cst) -> Option<(
         pattern.kids.iter().find(|n| n.rule == ConstNamePattern)?;
         let hit = doc.resolve(0, name.start)?;
         let ty = doc.scalar_type(hit.file, hit.symbol)?;
-        return Some((tokens[name.end - 1].span.end, ty));
+        return Some((tokens[name.end - 1].span.end, ty.into()));
     }
     let expressions: Vec<_> = node.kids.iter().filter(|n| n.rule == Expression).collect();
     let first = *expressions.first()?;
@@ -174,12 +178,20 @@ fn binding<'a>(doc: &'a Analysis, node: &recant_syntax::engine::Cst) -> Option<(
     {
         return None;
     }
+    if node.rule == ConstLet
+        && let Some(shape) = crate::const_let_types::composite(doc, first.start, first.end)
+    {
+        return Some((tokens[name.end - 1].span.end, shape?.into()));
+    }
     if let Some(hit) = doc.resolve(0, name.start)
         && let Some(ty) = hit.symbol.struct_type.as_deref()
     {
+        if ty.starts_with('$') {
+            return None;
+        }
         return Some((
             tokens[name.end - 1].span.end,
-            ty.strip_prefix("type ").unwrap_or(ty),
+            ty.strip_prefix("type ").unwrap_or(ty).into(),
         ));
     }
     let count = if node.rule == ForStatement { 2 } else { 1 };
@@ -200,6 +212,6 @@ fn binding<'a>(doc: &'a Analysis, node: &recant_syntax::engine::Cst) -> Option<(
     let ty = known.unwrap_or("u32");
     Some((
         tokens[name.end - 1].span.end,
-        if ty == "word" { "u32" } else { ty },
+        if ty == "word" { "u32" } else { ty }.into(),
     ))
 }

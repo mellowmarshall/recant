@@ -31,14 +31,36 @@ pub fn typed(
     src: &str,
     read: &ReadImport<'_>,
 ) -> Result<Vec<crate::const_typed::TypedConst>, Vec<Diagnostic>> {
+    read_typed(path, src, read).map(|(_, typed)| typed)
+}
+
+#[doc = "Display values by name together with the root module's typed constants."]
+pub type ReadTyped = (
+    BTreeMap<String, String>,
+    Vec<crate::const_typed::TypedConst>,
+);
+
+#[doc = "Evaluate declarations once for both [`read`] display values and [`typed`] root constants."]
+#[doc = "The caller must run on the parser stack and check the complete program separately."]
+pub fn read_typed(
+    path: Option<&Path>,
+    src: &str,
+    read: &ReadImport<'_>,
+) -> Result<ReadTyped, Vec<Diagnostic>> {
     let (names, layout) = evaluate(path, src, read)?;
-    Ok(names
+    let values = layout
+        .consts
+        .iter()
+        .map(|(name, value)| (name.clone(), display(&layout, value, 0)))
+        .collect();
+    let typed = names
         .into_iter()
         .filter_map(|name| {
             let value = layout.consts.get(&name)?;
             crate::const_typed::TypedConst::new(name, value, &layout)
         })
-        .collect())
+        .collect();
+    Ok((values, typed))
 }
 
 fn evaluate(

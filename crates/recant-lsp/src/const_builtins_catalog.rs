@@ -209,7 +209,7 @@ pub(crate) const METHODS: [Method; 44] = [
         "flatten",
         "fn flatten(self) -> [T; N * M]",
         "Rows of a two-dimensional array joined in order; the inverse of `chunks`.",
-        Kind::Array,
+        Kind::ArrayOnly,
     ),
     (
         "enumerate",
@@ -263,7 +263,7 @@ pub(crate) const METHODS: [Method; 44] = [
         "product",
         "fn product(self) -> T",
         "Wrapping product of an integer array at the element width.",
-        Kind::IntArray,
+        Kind::ArrayOnly,
     ),
 ];
 
@@ -273,5 +273,5 @@ pub(crate) enum Kind {
     Signed,
     Unsigned,
     Array,
-    IntArray,
+    ArrayOnly,
 }

@@ -4,19 +4,29 @@ use crate::symbols::Class;
 use crate::utf16::file_path;
 use std::collections::BTreeMap;
 
-pub(crate) fn collect(graph: &Graph) -> Vec<BTreeMap<String, String>> {
-    graph
+pub(crate) type Typed = Vec<recant_syntax::const_typed::TypedConst>;
+
+pub(crate) fn collect(graph: &Graph) -> (Vec<BTreeMap<String, String>>, Typed) {
+    let mut typed = Vec::new();
+    let values = graph
         .files
         .iter()
-        .map(|file| {
-            recant_syntax::const_values::read(
-                file_path(&file.uri).as_deref(),
-                &file.text,
-                &|path| graph.read(path),
-            )
-            .unwrap_or_default()
+        .enumerate()
+        .map(|(index, file)| {
+            let path = file_path(&file.uri);
+            let read = |path: &std::path::Path| graph.read(path);
+            if index > 0 {
+                return recant_syntax::const_values::read(path.as_deref(), &file.text, &read)
+                    .unwrap_or_default();
+            }
+            let (values, root) =
+                recant_syntax::const_values::read_typed(path.as_deref(), &file.text, &read)
+                    .unwrap_or_default();
+            typed = root;
+            values
         })
-        .collect()
+        .collect();
+    (values, typed)
 }
 
 pub(crate) fn value<'a>(doc: &'a Analysis, hit: &Resolved<'_>) -> Option<&'a str> {

@@ -48,21 +48,6 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
     };
     let mut edits = Vec::new();
     crate::syntax_nodes::walk(&tree, &mut |node| {
-        if surface.modern && node.rule == Rule::ConstRecordField {
-            let words = &surface.tokens[node.start..node.end];
-            if let [name, colon, value] = words
-                && colon.text == ":"
-                && name.text == value.text
-                && name.kind == recant_syntax::lexer::Kind::Identifier
-                && surface.comments(surface.span(node)).is_empty()
-            {
-                edits.push(Edit {
-                    span: surface.span(node),
-                    replacement: name.text.clone(),
-                    title: "Use field shorthand",
-                });
-            }
-        }
         if node.rule == Rule::Statements {
             statements(&surface, node, &mut edits);
         }
@@ -87,6 +72,8 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
     };
     crate::if_let_refactor::edits(&selection, &tree, start, end, &mut edits);
     crate::let_annotation::edits(doc, &selection, &tree, start, end, &mut edits);
+    crate::const_type_annotation::edits(doc, &tree, &mut edits);
+    crate::shorthand_refactor::edits(&selection, &tree, &mut edits);
     edits.sort_by_key(|e| (e.span, e.title));
     edits.dedup_by(|a, b| a.span == b.span && a.title == b.title);
     for edit in edits {

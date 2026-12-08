@@ -38,7 +38,7 @@ fn array_methods() -> Vec<String> {
 
 fn byte_methods() -> Vec<String> {
     let mut methods = array_methods();
-    methods.retain(|m| m != "product");
+    methods.retain(|m| !matches!(m.as_str(), "product" | "flatten"));
     methods
 }
 

@@ -11,6 +11,7 @@ fn applies(kind: Kind, receiver: Receiver) -> bool {
         (Kind::Int, _) => true,
         (Kind::Signed, r) => r == Receiver::Signed,
         (Kind::Unsigned, r) => r == Receiver::Unsigned,
+        (Kind::UnsignedOrWord, r) => matches!(r, Receiver::Unsigned | Receiver::Word),
     }
 }
 
@@ -95,6 +96,7 @@ pub(crate) fn turbofish(doc: &Analysis, callee: usize, active: usize) -> Option<
     let (generics, tail) = rest.split_once('>')?;
     let params: Vec<String> = generics.split(", ").map(|n| format!("{n}: u32")).collect();
     let label = format!("{head}::<{}>{tail}", params.join(", "));
+    let active = active.min(params.len().saturating_sub(1));
     Some(help(label, params, active))
 }
 

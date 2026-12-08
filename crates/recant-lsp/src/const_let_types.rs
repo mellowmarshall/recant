@@ -1,4 +1,5 @@
 use crate::analysis::Analysis;
+use crate::const_let_methods::{BYTES, UNTYPED, item, merge, returns, signed, typed};
 use crate::const_receiver::{opener, operand};
 use crate::let_annotation::spaced;
 use crate::symbols::Class;
@@ -7,10 +8,62 @@ use recant_syntax::lexer::{Kind, Token};
 
 type Shape = Option<Option<String>>;
 
-const UNTYPED: &str = "{integer}";
+const PREDICATES: [&str; 8] = ["==", "!=", "<", ">", "<=", ">=", "&&", "||"];
 
 pub(crate) fn composite(doc: &Analysis, start: usize, end: usize) -> Shape {
-    expression(doc, start, end, 32)
+    let tokens = tokens(doc);
+    let ops = top_level(tokens, start, end)?;
+    let shape = if ops.iter().any(|o| tokens[*o].matches_terminal("as")) {
+        return None;
+    } else if ops
+        .iter()
+        .any(|o| PREDICATES.contains(&tokens[*o].text.as_str()))
+    {
+        Some("bool".into())
+    } else if ops.is_empty() {
+        expression(doc, start, end, 32)?
+    } else if ops.iter().all(|o| arithmetic(&tokens[*o])) {
+        scalar(doc, start, end, 32)
+    } else {
+        return None;
+    };
+    Some(shape.and_then(|ty| {
+        if ty == UNTYPED {
+            return signless(doc, 0, start, end, 16).then(|| "u32".into());
+        }
+        (!ty.contains('{')).then_some(ty)
+    }))
+}
+
+pub(crate) fn signless(
+    doc: &Analysis,
+    file: usize,
+    start: usize,
+    end: usize,
+    depth: usize,
+) -> bool {
+    let Some(depth) = depth.checked_sub(1) else {
+        return false;
+    };
+    let tokens = &doc.graph.files[file].tokens;
+    (start..end).all(|index| {
+        let token = &tokens[index];
+        if token.text == "-" || matches!(token.kind, Kind::WideNumber(_)) {
+            return false;
+        }
+        if token.kind != Kind::Identifier || index > start && tokens[index - 1].text == "." {
+            return true;
+        }
+        let Some(hit) = doc.resolve(file, index) else {
+            return true;
+        };
+        let value = hit.symbol.initializer.as_ref().filter(|n| {
+            hit.symbol.scalar.is_none()
+                && matches!(n.rule, Rule::Expression | Rule::ConstLet)
+                && (hit.file != file || n.end <= index)
+        });
+        value.is_none_or(|n| signless(doc, hit.file, n.start, n.end, depth))
+    })
 }
 
 fn tokens(doc: &Analysis) -> &[Token] {
@@ -48,6 +101,13 @@ fn top_level(tokens: &[Token], start: usize, end: usize) -> Option<Vec<usize>> {
     Some(found)
 }
 
+fn arithmetic(token: &Token) -> bool {
+    matches!(
+        token.text.as_str(),
+        "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^"
+    )
+}
+
 fn split(start: usize, end: usize, commas: &[usize]) -> Vec<(usize, usize)> {
     let mut parts = Vec::new();
     let mut from = start;
@@ -63,10 +123,19 @@ fn split(start: usize, end: usize, commas: &[usize]) -> Vec<(usize, usize)> {
 
 fn expression(doc: &Analysis, start: usize, end: usize, depth: usize) -> Shape {
     let depth = depth.checked_sub(1)?;
-    if end <= start || !top_level(tokens(doc), start, end)?.is_empty() {
+    let tokens = tokens(doc);
+    if end <= start || !top_level(tokens, start, end)?.is_empty() {
         return None;
     }
-    tail(doc, start, end - 1, depth)
+    let sign = tokens[start].text.as_str();
+    if !matches!(sign, "-" | "!") {
+        return tail(doc, start, end - 1, depth);
+    }
+    let inner = element(doc, start + 1, end, depth)?;
+    Some(match sign {
+        "-" => (inner == UNTYPED || signed(&inner)).then_some(inner),
+        _ => Some("bool".into()),
+    })
 }
 
 fn tail(doc: &Analysis, start: usize, last: usize, depth: usize) -> Shape {
@@ -76,10 +145,11 @@ fn tail(doc: &Analysis, start: usize, last: usize, depth: usize) -> Shape {
         "]" => {
             let open = opener(tokens, last)?;
             if open > start && operand(&tokens[open - 1]) {
-                let outer = tail(doc, start, open - 1, depth)??;
-                let inner = outer.strip_prefix('[')?.rsplit_once(';')?.0.trim();
-                return matches!(inner.chars().next(), Some('[' | '('))
-                    .then(|| Some(inner.to_owned()));
+                let plain = top_level(tokens, open + 1, last)?
+                    .iter()
+                    .all(|o| !matches!(tokens[*o].text.as_str(), "," | ".." | "..="));
+                let outer = element(doc, start, open, depth).filter(|_| plain);
+                return Some(outer.and_then(|ty| item(&ty).map(str::to_owned)));
             }
             Some(array(doc, open + 1, last, depth))
         }
@@ -97,9 +167,15 @@ fn tail(doc: &Analysis, start: usize, last: usize, depth: usize) -> Shape {
             }
             Some(Some(words(&tokens[first..open])))
         }
-        _ if token.kind == Kind::ByteString => Some(None),
+        "MIN" | "MAX" if last > start && tokens[last - 1].text == "::" => {
+            associated(tokens, start, last)
+        }
+        _ if token.kind == Kind::ByteString => Some(Some(BYTES.into())),
         _ if token.kind == Kind::Identifier && (last == start || tokens[last - 1].text != ".") => {
             named(doc, last, depth)
+        }
+        _ if last > start && tokens[last - 1].text == "." && doc.resolve(0, last).is_none() => {
+            Some(None)
         }
         _ => None,
     }
@@ -147,30 +223,35 @@ fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {
             .filter(|_| hit.symbol.class == Class::ConstFunction)?;
         return matches!(ty.chars().next(), Some('[' | '(')).then(|| Some(spaced(ty)));
     }
+    if matches!(
+        tokens[callee].text.as_str(),
+        "from_le_bytes" | "from_be_bytes"
+    ) {
+        return associated(tokens, start, callee);
+    }
     if callee < start + 2 || tokens[callee - 1].text != "." {
         return None;
     }
-    let base = tail(doc, start, callee - 2, depth);
-    match (tokens[callee].text.as_str(), base) {
-        ("to_le_bytes" | "to_be_bytes", None) => {
-            let width = match scalar(doc, start, callee - 1)?.as_str() {
-                "u8" | "i8" => 1,
-                "u16" | "i16" => 2,
-                "u64" | "i64" => 8,
-                _ => 4,
-            };
-            Some(Some(format!("[u8; {width}]")))
-        }
-        ("reverse" | "sort" | "rotate_left" | "rotate_right", Some(shape)) => Some(shape),
-        ("repeat", Some(Some(shape))) => Some(repeated(tokens, callee, &shape)),
-        (
-            "len" | "count" | "contains" | "starts_with" | "ends_with" | "is_sorted" | "sum"
-            | "product" | "min" | "max" | "first" | "last",
-            Some(_),
-        ) => None,
-        (_, Some(_)) => Some(None),
-        (_, None) => None,
+    let method = tokens[callee].text.as_str();
+    let receiver = element(doc, start, callee - 1, depth);
+    if method == "repeat" {
+        return Some(receiver.and_then(|shape| repeated(tokens, callee, &shape)));
     }
+    let commas: Vec<usize> = top_level(tokens, open + 1, close)?
+        .into_iter()
+        .filter(|c| tokens[*c].text == ",")
+        .collect();
+    let args: Vec<_> = split(open + 1, close, &commas)
+        .into_iter()
+        .map(|(s, e)| element(doc, s, e, depth))
+        .collect();
+    Some(receiver.and_then(|ty| returns(method, &ty, &args)))
+}
+
+fn associated(tokens: &[Token], start: usize, name: usize) -> Shape {
+    let owner = name.checked_sub(2).filter(|owner| *owner >= start)?;
+    (tokens[name - 1].text == "::" && typed(&tokens[owner].text))
+        .then(|| Some(tokens[owner].text.clone()))
 }
 
 fn repeated(tokens: &[Token], callee: usize, shape: &str) -> Option<String> {
@@ -192,36 +273,27 @@ fn repeated(tokens: &[Token], callee: usize, shape: &str) -> Option<String> {
     (total > 0).then(|| format!("[{}; {total}]", element.trim()))
 }
 
-fn same_width(method: &str) -> bool {
-    matches!(
-        method,
-        "wrapping_add"
-            | "wrapping_sub"
-            | "wrapping_mul"
-            | "wrapping_neg"
-            | "saturating_add"
-            | "saturating_sub"
-            | "saturating_mul"
-            | "div_ceil"
-            | "next_multiple_of"
-            | "midpoint"
-            | "isqrt"
-    )
-}
-
-fn scalar(doc: &Analysis, start: usize, end: usize) -> Option<String> {
+fn scalar(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<String> {
+    let depth = depth.checked_sub(1)?;
     let tokens = tokens(doc);
     let ops = top_level(tokens, start, end)?;
     if let Some(cast) = ops.last().filter(|c| tokens[**c].matches_terminal("as")) {
         return Some(words(&tokens[cast + 1..end]));
     }
+    if !ops.is_empty() {
+        let parts = split(start, end, &ops).into_iter();
+        return ops
+            .iter()
+            .all(|o| arithmetic(&tokens[*o]))
+            .then(|| merge(parts.map(|(s, e)| element(doc, s, e, depth))))?;
+    }
     match &tokens[start..end] {
         [word] if matches!(word.text.as_str(), "true" | "false") => Some("bool".into()),
-        [number] if matches!(number.kind, Kind::Number(_) | Kind::WideNumber(_)) => {
-            Some(UNTYPED.into())
-        }
-        [minus, number] if minus.text == "-" && matches!(number.kind, Kind::Number(_)) => {
-            Some(UNTYPED.into())
+        [number] if matches!(number.kind, Kind::Number(_)) => Some(UNTYPED.into()),
+        [.., dot, _] if dot.text == "." => {
+            let hit = doc.resolve(0, end - 1)?;
+            let ty = doc.scalar_type(hit.file, hit.symbol)?;
+            Some(if ty == "word" { UNTYPED } else { ty }.to_owned())
         }
         [word] if word.kind == Kind::Identifier => {
             let hit = doc.resolve(0, start)?;
@@ -229,12 +301,13 @@ fn scalar(doc: &Analysis, start: usize, end: usize) -> Option<String> {
             Some(if ty == "word" { UNTYPED } else { ty }.to_owned())
         }
         [open, ..] if open.text == "(" && opener(tokens, end - 1) == Some(start) => {
-            scalar(doc, start + 1, end - 1)
+            scalar(doc, start + 1, end - 1, depth)
         }
         [.., close] if close.text == ")" => {
-            let name = opener(tokens, end - 1)?.checked_sub(1)?;
-            (name >= start + 2 && tokens[name - 1].text == "." && same_width(&tokens[name].text))
-                .then(|| scalar(doc, start, name - 1))?
+            let open = opener(tokens, end - 1)?;
+            let hit = doc.resolve(0, crate::const_generics::callee(tokens, open)?)?;
+            let ty = hit.symbol.scalar.as_deref()?;
+            (hit.symbol.class == Class::ConstFunction).then(|| spaced(ty))
         }
         _ => None,
     }
@@ -243,23 +316,21 @@ fn scalar(doc: &Analysis, start: usize, end: usize) -> Option<String> {
 fn element(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<String> {
     match expression(doc, start, end, depth) {
         Some(shape) => shape,
-        None => scalar(doc, start, end),
+        None => scalar(doc, start, end, depth),
     }
 }
 
-fn unify(types: impl IntoIterator<Item = Option<String>>) -> Option<String> {
-    let mut known: Option<String> = None;
-    for ty in types {
-        let ty = ty?;
-        if ty == UNTYPED {
-            continue;
-        }
-        if known.as_ref().is_some_and(|k| *k != ty) {
-            return None;
-        }
-        known = Some(ty);
+fn unify(
+    doc: &Analysis,
+    start: usize,
+    end: usize,
+    types: impl IntoIterator<Item = Option<String>>,
+) -> Option<String> {
+    let ty = merge(types)?;
+    if ty != UNTYPED {
+        return Some(ty);
     }
-    Some(known.unwrap_or_else(|| "u32".into()))
+    signless(doc, 0, start, end, 16).then(|| "u32".into())
 }
 
 fn array(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<String> {
@@ -272,7 +343,7 @@ fn array(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<Strin
             .collect()
     };
     if let [semi] = marks(";")[..] {
-        let ty = unify([element(doc, start, semi, depth)])?;
+        let ty = unify(doc, start, semi, [element(doc, start, semi, depth)])?;
         let length = &tokens[semi + 1..end];
         return matches!(length, [n] if matches!(n.kind, Kind::Number(_)))
             .then(|| format!("[{ty}; {}]", words(length)));
@@ -281,7 +352,8 @@ fn array(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<Strin
     if parts.is_empty() {
         return None;
     }
-    let ty = unify(parts.iter().map(|(s, e)| element(doc, *s, *e, depth)))?;
+    let types = parts.iter().map(|(s, e)| element(doc, *s, *e, depth));
+    let ty = unify(doc, start, end, types)?;
     Some(format!("[{ty}; {}]", parts.len()))
 }
 
@@ -294,7 +366,7 @@ fn tuple(
 ) -> Option<String> {
     let fields = split(start, end, commas)
         .into_iter()
-        .map(|(s, e)| unify([element(doc, s, e, depth)]))
+        .map(|(s, e)| unify(doc, s, e, [element(doc, s, e, depth)]))
         .collect::<Option<Vec<_>>>()?;
     Some(format!("({})", fields.join(", ")))
 }

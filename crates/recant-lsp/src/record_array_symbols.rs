@@ -112,3 +112,21 @@ pub(crate) fn field_base(tokens: &[Token], mut at: usize) -> Option<usize> {
         }
     }
 }
+
+pub(crate) fn grouped(tokens: &[Token], base: usize) -> usize {
+    let mut last = base;
+    let mut first = None;
+    while tokens[last].text == ")"
+        && let Some(open) = crate::const_receiver::opener(tokens, last)
+        && (open == 0
+            || !crate::const_receiver::operand(&tokens[open - 1]) && tokens[open - 1].text != ">")
+        && last > open + 1
+    {
+        first = Some(open + 1);
+        last -= 1;
+    }
+    match first {
+        Some(first) if field_base(tokens, last) == Some(first) => last,
+        _ => base,
+    }
+}

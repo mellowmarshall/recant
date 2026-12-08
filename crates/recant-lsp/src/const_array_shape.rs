@@ -7,7 +7,7 @@ use recant_syntax::lexer::Token;
 pub(crate) const UNKNOWN: &str = "?";
 
 const ELEMENT: [&str; 2] = ["first", "last"];
-const WHOLE: [&str; 7] = [
+const WHOLE: [&str; 11] = [
     "reverse",
     "sort",
     "set",
@@ -15,6 +15,10 @@ const WHOLE: [&str; 7] = [
     "fill",
     "rotate_left",
     "rotate_right",
+    "concat",
+    "slice",
+    "take",
+    "repeat",
 ];
 
 pub(crate) fn element(ty: &str) -> Option<&str> {
@@ -105,33 +109,30 @@ impl Analysis {
         let root = crate::record_array_symbols::field_base(tokens, base)?;
         let mut hit = self.qualified(file, root, offset)?;
         let mut unwrapped = false;
-        let mut whole = false;
         for name in names {
             if name == INDEXED {
                 unwrapped = true;
-                whole = false;
-                continue;
-            }
-            let member = self
-                .members(&hit)
-                .and_then(|mut members| members.find(|field| field.symbol.name == name));
-            if let Some(member) = member {
-                hit = member;
-                unwrapped = false;
                 continue;
             }
             let array =
                 !unwrapped && crate::const_receiver::sequence(self, hit.file, hit.symbol).is_some();
-            if array && ELEMENT.contains(&name) {
-                unwrapped = true;
-                whole = false;
-            } else if array && WHOLE.contains(&name) {
-                whole = true;
-            } else {
+            if array {
+                if ELEMENT.contains(&name) {
+                    unwrapped = true;
+                    continue;
+                }
+                if WHOLE.contains(&name) {
+                    continue;
+                }
                 return None;
             }
+            let member = self
+                .members(&hit)
+                .and_then(|mut members| members.find(|field| field.symbol.name == name))?;
+            hit = member;
+            unwrapped = false;
         }
-        if whole {
+        if !unwrapped && crate::const_receiver::sequence(self, hit.file, hit.symbol).is_some() {
             return None;
         }
         self.members(&hit)

@@ -125,12 +125,12 @@ fn indexed_elements_complete_their_element_methods() {
     let mut c = Client::start();
     c.initialize();
     for expr in [
-        "b\"hi\"[0]",
         "by[0]",
         "u.to_le_bytes()[0]",
         "by.set(0, 1)[0]",
         "by.reverse()[0]",
         "grid[0][1]",
+        "b\"hi\".chunks::<1>()[0][0]",
         "[1 as u8, 2][0]",
         "(by)[0]",
         "by[u as u32]",
@@ -138,7 +138,16 @@ fn indexed_elements_complete_their_element_methods() {
         let got = labels(&mut c, expr);
         assert!(byte_like(&got), "{expr}: {got:?}");
     }
-    for expr in ["w16[0]", "w32[0]", "w64[0]", "mat[0][1]", "w16.sort()[1]"] {
+    for expr in [
+        "b\"hi\"[0]",
+        "b\"hi\".reverse()[0]",
+        "b\"hi\".to_ascii_uppercase()[0]",
+        "w16[0]",
+        "w32[0]",
+        "w64[0]",
+        "mat[0][1]",
+        "w16.sort()[1]",
+    ] {
         let got = labels(&mut c, expr);
         assert!(unsigned(&got), "{expr}: {got:?}");
     }
@@ -146,7 +155,12 @@ fn indexed_elements_complete_their_element_methods() {
         let got = labels(&mut c, expr);
         assert!(signed(&got), "{expr}: {got:?}");
     }
-    for expr in ["grid[0]", "grid.reverse()[1]", "[by, by][0]"] {
+    for expr in [
+        "grid[0]",
+        "grid.reverse()[1]",
+        "[by, by][0]",
+        "b\"hi\".chunks::<1>()[0]",
+    ] {
         let got = labels(&mut c, expr);
         assert!(byte_array(&got), "{expr}: {got:?}");
     }
@@ -201,6 +215,8 @@ fn first_and_last_propagate_the_element_receiver() {
         "pl.first()",
         "grid.sum()",
         "mat.min()",
+        "b\"hi\".sum()",
+        "b\"hi\".product()",
     ] {
         assert_eq!(labels(&mut c, expr), [""; 0], "{expr}");
     }
@@ -213,10 +229,12 @@ fn first_and_last_propagate_the_element_receiver() {
         assert!(unsigned(&got), "w16.{method}: {got:?}");
         let got = labels(&mut c, &format!("by.{method}()"));
         assert!(byte_like(&got), "by.{method}: {got:?}");
-        let got = labels(&mut c, &format!("b\"hi\".{method}()"));
-        assert!(byte_like(&got), "bytes.{method}: {got:?}");
         let got = labels(&mut c, &format!("[1, 2].{method}()"));
         assert!(word(&got), "word.{method}: {got:?}");
+    }
+    for method in ["first", "last", "min", "max"] {
+        let got = labels(&mut c, &format!("b\"hi\".{method}()"));
+        assert!(byte_like(&got), "bytes.{method}: {got:?}");
     }
     for method in ["first", "last"] {
         let got = labels(&mut c, &format!("grid.{method}()"));
@@ -456,5 +474,105 @@ fn wide_literals_hint_only_inside_their_64_bit_bounds() {
         }
     }
     assert!(hinted >= 3, "{hinted}");
+    c.close();
+}
+
+const SHADOWED: &str = r#"edition "2027"
+struct Other { z: u32, w: u32 }
+struct Point { x: u32, y: u32 }
+struct Wrap { pts: [Point; 2] }
+struct Plain { first: u32, other: u32 }
+const fn probe(p: Point, ps: [Point; 2], wr: Wrap, pls: [Plain; 2]) -> u32 {
+  let a = ps.first().x
+  let b = ps.first().first().z
+  let c = wr.pts.first().x
+  let d = p.first().z
+  let e = pls.first().other
+  a + b + c + d + e
+}
+const P: Point = Point { x: 1, y: 2 }
+const PL: Plain = Plain { first: 3, other: 4 }
+const R: u32 = probe(P, [P, P], Wrap { pts: [P, P] }, [PL, PL])
+out: u32
+impl Point {
+  const fn first(self) -> Other { Other { z: self.x, w: self.y } }
+}
+fn main() { out += R }
+"#;
+
+#[test]
+fn array_builtins_beat_element_members_of_the_same_name() {
+    recant_syntax::parse_checked(SHADOWED).unwrap();
+    let mut c = Client::start();
+    c.initialize();
+    for expr in [
+        "ps.first()",
+        "(ps.first())",
+        "wr.pts.first()",
+        "ps.reverse().first()",
+        "ps.take::<1>().first()",
+        "ps.slice::<0, 1>().first()",
+        "ps.concat(ps).first()",
+        "ps.repeat::<2>().first()",
+    ] {
+        let line = format!("  let q = {expr}.\n");
+        let text = SHADOWED.replacen("  a + b", &format!("{line}  a + b"), 1);
+        assert_eq!(
+            completions(&mut c, &text, line.trim_end_matches('\n')),
+            ["x", "y", "first"],
+            "{expr}"
+        );
+    }
+    for expr in ["p.first()", "ps.first().first()"] {
+        let line = format!("  let q = {expr}.\n");
+        let text = SHADOWED.replacen("  a + b", &format!("{line}  a + b"), 1);
+        assert_eq!(
+            completions(&mut c, &text, line.trim_end_matches('\n')),
+            ["z", "w"],
+            "{expr}"
+        );
+    }
+    let line = "  let q = pls.first().\n";
+    let text = SHADOWED.replacen("  a + b", &format!("{line}  a + b"), 1);
+    assert_eq!(
+        completions(&mut c, &text, line.trim_end_matches('\n')),
+        ["first", "other"]
+    );
+    let line = "  let q = p.last().\n";
+    let text = SHADOWED.replacen("  a + b", &format!("{line}  a + b"), 1);
+    assert_eq!(
+        completions(&mut c, &text, line.trim_end_matches('\n')),
+        [""; 0]
+    );
+    c.open(URI, SHADOWED);
+    let x_pos = SHADOWED.find("ps.first().x").unwrap() + "ps.first().".len();
+    let x_hover = c.result("textDocument/hover", at(URI, SHADOWED, x_pos));
+    assert_eq!(c.diagnostics[URI], Json::Array(vec![]));
+    assert!(
+        field(field(&x_hover, "contents"), "value")
+            .str()
+            .unwrap()
+            .contains("field · u32")
+    );
+    let x_def = c.result("textDocument/definition", at(URI, SHADOWED, x_pos));
+    assert_eq!(
+        byte(SHADOWED, field(field(&x_def, "range"), "start")),
+        SHADOWED.find("x: u32").unwrap()
+    );
+    let arr_first_pos = SHADOWED.find("ps.first().x").unwrap() + "ps.".len();
+    let arr_first_hover = c.result("textDocument/hover", at(URI, SHADOWED, arr_first_pos));
+    assert!(
+        field(field(&arr_first_hover, "contents"), "value")
+            .str()
+            .unwrap()
+            .contains("built-in const method")
+    );
+    let invalid = SHADOWED.replacen("ps.first().x", "ps.first().z", 1);
+    c.open(URI, &invalid);
+    let bad_pos = invalid.find("ps.first().z").unwrap() + "ps.first().".len();
+    assert_eq!(
+        c.result("textDocument/hover", at(URI, &invalid, bad_pos)),
+        Json::Null
+    );
     c.close();
 }

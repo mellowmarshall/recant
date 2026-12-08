@@ -143,6 +143,9 @@ fn at(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<String
                 return None;
             }
             let outer = at(doc, open - 1, offset, depth)?;
+            if outer == BYTES {
+                return Some(UNTYPED.into());
+            }
             element(&outer).map(str::to_owned)
         }
         _ => match token.kind {
@@ -241,7 +244,8 @@ fn returns(name: &str, inner: &str) -> Option<String> {
             .map(str::to_owned),
         "enumerate" | "zip" if sequence => Some(format!("[{UNKNOWN}; _]")),
         "first" | "last" if sequence => element(inner).map(str::to_owned),
-        "min" | "max" | "sum" | "product" if sequence => {
+        "min" | "max" if sequence => element(inner).filter(scalar).map(str::to_owned),
+        "sum" | "product" if sequence && inner != BYTES => {
             element(inner).filter(scalar).map(str::to_owned)
         }
         "clamp" | "pow" | "abs" | "signum" | "reverse_bits" | "swap_bytes"

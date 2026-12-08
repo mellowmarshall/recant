@@ -770,8 +770,11 @@ In edition `"2027"` constant code, `==` and `!=` also compare two structs of
 one type, two tuples, two arrays, and two byte strings, and give `bool`.
 Structs and tuples compare field by field, arrays element by element at any
 depth, and byte strings byte by byte (`b"a" != b"ab"`). An inline literal
-compares with a typed value on either side: `A == [1, 2, 3]`,
-`Point { x: 1, y: 2 } == P`, `(1, true) == T`. Ordering and arithmetic on
+compares with a typed value on either side in `const assert` and `const fn`:
+`A == [1, 2, 3]`, `Point { x: 1, y: 2 } == P`, `(1, true) == T` (in a
+top-level `const` initializer, put the named constant on the left or wrap a
+leading struct, tuple, or array literal in parentheses, e.g.
+`(Point { x: 1, y: 2 }) == P`). Ordering and arithmetic on
 these values, different struct types, a struct and a tuple, different tuple
 arity, array length or element type, different `[T; N]` lengths, an aggregate
 and a scalar, and an untyped element out of the typed range are `R-WF-017`.

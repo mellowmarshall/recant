@@ -644,7 +644,9 @@ where the type is `Color`.
 
 In edition `"2027"` constant code, also use `==` and `!=` on two structs of
 one type, two tuples, two arrays of one length and element type (inline
-literals included, on either side), and two byte strings. Do not order or do
+literals included, on either side in `const assert` and `const fn`; in a
+top-level `const` initializer, put the named constant first or parenthesize a
+leading aggregate literal), and two byte strings. Do not order or do
 arithmetic on these values, and do not compare them with a scalar.
 
 In a `const fn`, `match` statements and `match` values accept

@@ -26,10 +26,12 @@ fn store(s: &Store) -> String {
 
 pub(super) fn start(limits: Limits, loaded: Option<&str>, s: &Store) -> String {
     format!(
-        "{{\"event\":\"start\",\"edition\":\"2027\",\"opt\":{},\"fuel\":{},\"budget\":{},\"loaded\":{},\"store\":{}}}\n",
+        "{{\"event\":\"start\",\"edition\":\"2027\",\"opt\":{},\"fuel\":{},\"budget\":{},\"engine\":\"{}\",\"steps\":{},\"loaded\":{},\"store\":{}}}\n",
         limits.opt,
         limits.fuel,
         limits.budget,
+        super::engine::name(limits.engine),
+        limits.steps,
         loaded.map_or("null".into(), string),
         store(s)
     )

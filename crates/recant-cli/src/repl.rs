@@ -3,8 +3,10 @@
 #[doc = "The command line of `recant repl`."]
 pub mod args;
 mod check;
+mod engine;
 mod exec;
 mod input;
+mod inspect;
 mod json;
 mod render;
 mod session;
@@ -74,6 +76,8 @@ pub fn command(a: &args::Args) -> Result<Exit, Exit> {
         fuel: a.fuel,
         budget: a.budget,
         opt: a.opt,
+        engine: a.engine,
+        steps: a.steps,
     };
     let now = match &a.load {
         Some(file) => State::load(file, &stages::read(file)?)
@@ -185,6 +189,18 @@ impl Repl {
             "cost" => none("cost", &mut || {
                 self.module().and_then(|m| render::cost(&m)).and_then(reply)
             }),
+            "type" | "t" => ("type", inspect::type_of(&self.now.defs, rest)),
+            "asm" => none("asm", &mut || inspect::asm(&self.now.defs, self.limits)),
+            "engine" => ("engine", inspect::engine(&mut self.limits, rest)),
+            "roundtrip" | "rt" => (
+                "roundtrip",
+                inspect::roundtrip(
+                    &self.now.defs,
+                    &self.now.store,
+                    arg(rest).as_deref(),
+                    self.limits,
+                ),
+            ),
             "load" if !rest.is_empty() => ("load", self.load(rest)),
             "load" => ("load", Err(":load needs a file".into())),
             "save" if !rest.is_empty() => ("save", tools::save(&self.now.defs, rest)),

@@ -5,6 +5,7 @@ use recant_ast::diag::Diagnostic;
 use recant_mir::ir::Module;
 use recant_mir::lower::lower_contracted;
 use recant_mir::{park, wf};
+use recant_syntax::const_typed::ConstShape;
 use std::path::Path;
 
 pub(super) struct Built {
@@ -59,15 +60,19 @@ fn read_import(path: &Path) -> std::io::Result<String> {
 fn annotation(d: &Defs, expr: &str) -> Option<String> {
     let expr = expr.trim();
     if let Some(inner) = expr.strip_prefix('[').and_then(|e| e.strip_suffix(']')) {
-        let len = match split_top(inner, ';').as_slice() {
-            [_, n] => n.trim().to_owned(),
-            _ => split_top(inner, ',')
-                .iter()
-                .filter(|p| !p.trim().is_empty())
-                .count()
-                .to_string(),
+        let (first, len) = match split_top(inner, ';').as_slice() {
+            [e, n] => (e.clone(), n.trim().to_owned()),
+            _ => {
+                let items = split_top(inner, ',');
+                let n = items.iter().filter(|p| !p.trim().is_empty()).count();
+                (items[0].clone(), n.to_string())
+            }
         };
-        return Some(format!("[u32; {len}]"));
+        let element = match first.trim().starts_with('[') {
+            true => annotation(d, &first)?,
+            false => "u32".to_owned(),
+        };
+        return Some(format!("[{element}; {len}]"));
     }
     let name = expr
         .split_once("::")
@@ -81,6 +86,10 @@ fn annotation(d: &Defs, expr: &str) -> Option<String> {
 }
 
 pub(super) fn eval(d: &Defs, expr: &str) -> Result<String, String> {
+    typed(d, expr).map(|(value, _)| value)
+}
+
+pub(super) fn typed(d: &Defs, expr: &str) -> Result<(String, Option<ConstShape>), String> {
     let plain = format!(" = {expr}");
     match annotation(d, expr) {
         Some(ty) => {
@@ -90,18 +99,20 @@ pub(super) fn eval(d: &Defs, expr: &str) -> Result<String, String> {
     }
 }
 
-fn evaluate(d: &Defs, decl: &str, expr: &str) -> Result<String, String> {
+fn evaluate(d: &Defs, decl: &str, expr: &str) -> Result<(String, Option<ConstShape>), String> {
     let src = d.source(None, Some(decl));
     let path = d.path();
     let path = path.as_path();
     let src = src.as_str();
-    let values = recant_syntax::parse::with_concrete(src, move |_, _| {
-        recant_syntax::const_values::read(Some(path), src, &read_import)
+    let (values, typed) = recant_syntax::parse::with_concrete(src, move |_, _| {
+        recant_syntax::const_values::read_typed(Some(path), src, &read_import)
     })
     .and_then(|r| r)
     .map_err(|ds| diagnostics(&ds))?;
-    values
+    let value = values
         .get(EXPR)
         .cloned()
-        .ok_or_else(|| format!("`{expr}` is not a constant expression"))
+        .ok_or_else(|| format!("`{expr}` is not a constant expression"))?;
+    let shape = typed.into_iter().find(|t| t.name == EXPR).map(|t| t.shape);
+    Ok((value, shape))
 }

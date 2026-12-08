@@ -10,8 +10,13 @@ Recant REPL (edition \"2027\")
                        p__x or m[addr]; VALUE is decimal, 0x hex, -N, true or false
   :store | :vars       print the live store
   :state               print the store decoded by the declared types
-  :run [STMT]          run STMT forward, or fn main with no STMT
+  :type EXPR | :t EXPR print a constant expression's type and value, or a store variable's type
+  :run [STMT]          run STMT forward, or fn main with no STMT, on the active engine
   :back [STMT]         run STMT backward, or undo the last :run with no STMT
+  :roundtrip [STMT]    run STMT (or fn main) forward then backward and check the start store
+  | :rt [STMT]         comes back; the live store is not changed
+  :engine [mir|emu]    print or set the engine of :run, :back and :roundtrip
+  :asm                 print the session's PISA-T assembly (optimized with :opt on)
   :mir                 print the session's R-MIR (optimized with --opt)
   :cost                print the session's static event, erasure and energy bounds
   :load FILE.rc        replace the session with an edition \"2027\" file

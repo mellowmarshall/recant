@@ -327,3 +327,218 @@ assert r[8]['kind']=='lint' and r[8]['lints']==[]
         assert!(help.contains(cmd), "{help}");
     }
 }
+
+const KINDS: &str = "struct Point { x: u32, y: u32 }; enum Color { Red, Green }; x: u16; \
+    a: [u32; 4]; p: Point";
+
+#[test]
+fn repl_v2_type_reports_constants_and_store_variables() {
+    let out = repl(
+        &[],
+        &format!(
+            "{KINDS}; :type 1145258561; :t 5 as u8; :type -3 as i64; :type [1, 0]; \
+             :type [[1, 2], [3, 4]]; :type (1 as u16).to_le_bytes(); \
+             :type u32::from_le_bytes([1, 2, 3, 4]); :type (1 as u8, 2); \
+             :type Point {{ x: 1, y: 2 }}; :type Color::Green; :t x; :t a; :t p; :t nope; :type"
+        ),
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines[5..19],
+        [
+            "u32 = 1145258561",
+            "u8 = 5",
+            "i64 = -3",
+            "[u32; 2] = [1, 0]",
+            "[[u32; 2]; 2] = [[1, 2], [3, 4]]",
+            "[u8; 2] = [1, 0]",
+            "u32 = 67305985",
+            "(u8, u32) = (1, 2)",
+            "Point = Point { x: 1, y: 2 }",
+            "Color = Color::Green",
+            "x: u16",
+            "a: [u32; 4]",
+            "p: Point",
+            "error: R-WF-017 invalid-const: `nope` is not a declared const",
+        ],
+        "{out}"
+    );
+    assert!(
+        out.ends_with("error: :type needs an expression or variable\n"),
+        "{out}"
+    );
+    json(
+        &repl(
+            &["--json"],
+            &format!("{KINDS}; :t (1 as u16).to_le_bytes(); :t p; :t; :t nope"),
+        ),
+        r#"
+t=r[6]
+assert t['kind']=='type' and t['ok'] and t['type']=='[u8; 2]' and t['value']=='[1, 0]'
+v=r[7]
+assert v['kind']=='type' and v['type']=='Point' and 'value' not in v and v['text']=='p: Point\n'
+assert [(j['kind'],j['ok']) for j in r[8:]]==[('type',False),('type',False)]
+"#,
+    );
+}
+
+#[test]
+fn repl_v2_asm_prints_pisa_t_with_layout_summary() {
+    let session = "x: u32; a: [u32; 2]; fn main() { x += 3; x += 4; a[1] += x }";
+    let out = repl(&[], &format!("{session}; :asm; :opt on; :asm; :asm extra"));
+    let parts: Vec<&str> = out.split("; PISA-T: ").collect();
+    assert_eq!(parts.len(), 3, "{out}");
+    for part in &parts[1..] {
+        assert!(part.contains("main_halt: HALT"), "{out}");
+        assert!(part.contains(".mem "), "{out}");
+    }
+    let adds = |s: &str| s.lines().filter(|l| l.trim().starts_with("ADDI")).count();
+    assert!(adds(parts[2]) < adds(parts[1]), "{out}");
+    assert!(out.ends_with("error: :asm takes no argument\n"), "{out}");
+    json(
+        &repl(&["--json"], &format!("{session}; :asm; :opt on; :asm")),
+        r#"
+plain,opt=r[4],r[6]
+for j in (plain,opt):
+    assert j['kind']=='asm' and j['ok'] and j['text'].startswith('; PISA-T: ')
+    assert j['text'].splitlines()[0]=='; PISA-T: %d code words, %d ancillas, %d spills'%(j['code_words'],j['ancillas'],j['spills'])
+    assert j['code_words']>1 and j['ancillas']>=0 and j['spills']==0
+assert opt['code_words']<plain['code_words']
+"#,
+    );
+}
+
+#[test]
+fn repl_v2_emu_engine_runs_backs_undoes_and_limits() {
+    let session = "x: u32; a: [u32; 4]; fn main() { x += 5; a[2] += x; a[0] ^= 9 }";
+    let script = format!(
+        "{session}; :engine; :run; :store; :back; :store; :run a[3] += 7; :undo; :store; \
+         :engine mir; :run; :engine emu; :back; :engine; :engine riscv; :engine"
+    );
+    let mir = repl(&[], &script.replacen(":engine;", ":engine emu;", 1));
+    let emu = repl(&["--engine", "emu"], &script);
+    let run = "x: 0 -> 5 (0x00000005)\na[0]: 0 -> 9 (0x00000009)\na[2]: 0 -> 5 (0x00000005)\n";
+    let back = "x: 5 -> 0 (0x00000000)\na[0]: 9 -> 0 (0x00000000)\na[2]: 5 -> 0 (0x00000000)\n";
+    let stored =
+        "x = 5 (0x00000005)\na = [9, 0, 5, 0]\n  a[0] = 9 (0x00000009)\n  a[2] = 5 (0x00000005)\n";
+    let empty = "x = 0 (0x00000000)\na = [0, 0, 0, 0]\n";
+    let expected = format!(
+        "defined x\ndefined a\ndefined main\nengine: emu\n{run}{stored}{back}{empty}\
+         a[3]: 0 -> 7 (0x00000007)\nundone\n{empty}engine: mir\n{run}engine: emu\n{back}\
+         engine: emu\nerror: :engine expects mir or emu\nengine: emu\n"
+    );
+    assert_eq!(emu, expected);
+    assert_eq!(mir, expected);
+    let limited = repl(
+        &["--engine", "emu", "--steps", "4", "--budget", "100"],
+        "x: u32; :set x 2; fn main() { for i in 0..50 { x += 1 } }; :run; :store; \
+         :engine mir; :run",
+    );
+    assert!(
+        limited.contains("error: limit 4 steps: the store is unchanged\nx = 2 (0x00000002)\n"),
+        "{limited}"
+    );
+    assert!(limited.ends_with("x: 2 -> 52 (0x00000034)\n"), "{limited}");
+    json(
+        &repl(
+            &["--json", "--engine", "emu", "--steps", "0x40"],
+            "x: u32; :run x += 2; :engine; :engine mir; :engine",
+        ),
+        r#"
+assert r[0]['engine']=='emu' and r[0]['steps']==64 and r[0]['fuel']>0 and 'budget' in r[0]
+assert r[2]['kind']=='run' and r[2]['store']['vars']['x']==2
+assert [(j['kind'],j['engine']) for j in r[3:]]==[('engine','emu'),('engine','mir'),('engine','mir')]
+"#,
+    );
+    json(
+        &repl(&["--json"], ":engine"),
+        "assert r[0]['engine']=='mir' and r[0]['steps']==1000000",
+    );
+    for (flags, why) in [
+        (
+            vec!["--engine", "riscv"],
+            "--engine: unknown engine `riscv`",
+        ),
+        (vec!["--steps", "many"], "--steps: "),
+    ] {
+        let r = recant(&[vec!["repl", "--commands", ":quit"], flags].concat());
+        assert_eq!(r.code, Exit::Usage, "{r:?}");
+        assert!(r.err.contains(why), "{r:?}");
+    }
+}
+
+#[test]
+fn repl_v2_roundtrip_checks_reversibility_on_both_engines() {
+    let session = "x: u32; a: [u32; 2]; :set x 4; fn main() { a[1] += x; x += 3 }";
+    for engine in ["mir", "emu"] {
+        for opt in ["off", "on"] {
+            let out = repl(
+                &[],
+                &format!(
+                    "{session}; :engine {engine}; :opt {opt}; :roundtrip; :rt burn x; \
+                     :rt x += 1; :rt nope += 1; :store"
+                ),
+            );
+            let unit = if engine == "mir" {
+                "steps"
+            } else {
+                "instructions"
+            };
+            let pass = format!("roundtrip PASS ({engine}, forward ");
+            let lines: Vec<&str> = out.lines().collect();
+            assert!(lines[6].starts_with(&pass), "{out}");
+            assert!(lines[6].contains(&format!(" {unit}, backward ")), "{out}");
+            assert!(lines[6].ends_with(", burns 0)"), "{out}");
+            assert_eq!(
+                lines[7..9],
+                ["x: 4 -> 7 (0x00000007)", "a[1]: 0 -> 4 (0x00000004)"],
+                "{out}"
+            );
+            let fail = format!("roundtrip FAIL ({engine}, forward ");
+            assert!(lines[9].starts_with(&fail), "{out}");
+            assert!(
+                lines[9].ends_with("the backward run failed: stop SHorizon"),
+                "{out}"
+            );
+            assert!(lines[9].contains("backward stopped, burns "), "{out}");
+            assert_eq!(lines[10], "x: 4 -> 0 (0x00000000)", "{out}");
+            assert!(lines[11].starts_with(&pass), "{out}");
+            assert!(lines[13].starts_with("error: "), "{out}");
+            assert!(out.ends_with("x = 4 (0x00000004)\na = [0, 0]\n"), "{out}");
+        }
+    }
+    let none = repl(&[], ":rt");
+    assert!(none.starts_with("error: no `fn main` is defined"), "{none}");
+    json(
+        &repl(
+            &["--json", "--engine", "emu"],
+            &format!(
+                "{session}; :rt; :rt burn x; :engine mir; :rt burn x; :rt x += 1; :undo; :store"
+            ),
+        ),
+        r#"
+p=r[5]
+assert p['kind']=='roundtrip' and p['ok'] and p['roundtrip_ok'] is True and p['engine']=='emu'
+assert p['forward_steps']>0 and p['backward_steps']>0 and p['burns']==0 and p['reason'] is None and p['output']==[]
+assert p['store']=={'vars':{'x':4},'arrays':{'a':[0,0]}}
+for f,e in ((r[6],'emu'),(r[8],'mir')):
+    assert f['kind']=='roundtrip' and f['ok'] and f['roundtrip_ok'] is False and f['engine']==e
+    assert f['backward_steps'] is None and f['burns']>=1 and 'SHorizon' in f['reason']
+    assert f['store']==p['store']
+assert r[8]['burns']==1
+assert r[9]['roundtrip_ok'] is True
+assert r[10]['kind']=='undo' and r[10]['ok'] and r[10]['store']['vars']['x']==4
+assert r[11]['store']=={'vars':{'x':4},'arrays':{'a':[0,0]}}
+"#,
+    );
+    let help = repl(&[], ":help");
+    for cmd in [
+        ":type EXPR | :t EXPR",
+        ":asm",
+        ":engine [mir|emu]",
+        ":roundtrip [STMT]",
+        ":rt",
+    ] {
+        assert!(help.contains(cmd), "{help}");
+    }
+}

@@ -76,7 +76,8 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Po
             continue;
         }
         if let Some((title, span, replacement)) = fix(doc, report)
-            && valid(doc, span, &replacement)
+            .into_iter()
+            .find(|(_, span, replacement)| valid(doc, *span, replacement))
         {
             let action = object([
                 ("title", string(title)),
@@ -112,9 +113,25 @@ fn overlap(a: Span, b: Span) -> bool {
     }
 }
 
-fn fix(doc: &Analysis, report: &Report) -> Option<(String, Span, String)> {
+fn fix(doc: &Analysis, report: &Report) -> Vec<(String, Span, String)> {
+    let Some(code) = report.code else {
+        return Vec::new();
+    };
+    if code == Code::InvalidConst {
+        return if crate::const_match_quickfix::reported(report) {
+            crate::const_match_quickfix::missing(doc, report)
+        } else {
+            crate::struct_quickfix::missing(doc, report)
+                .into_iter()
+                .collect()
+        };
+    }
+    single(doc, report, code).into_iter().collect()
+}
+
+fn single(doc: &Analysis, report: &Report, code: Code) -> Option<(String, Span, String)> {
     let source = &doc.graph.files[0];
-    match report.code? {
+    match code {
         Code::MatchPattern
             if report.message.starts_with("match is missing variants ")
                 || report.message == "scalar match is not exhaustive; add a wildcard" =>

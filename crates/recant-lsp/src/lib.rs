@@ -42,7 +42,9 @@ mod inlay_hints;
 mod quickfix;
 mod syntax_nodes;
 
+mod const_match_quickfix;
 mod match_quickfix;
+mod struct_quickfix;
 
 mod const_fn_symbols;
 mod const_pattern_fields;
@@ -67,5 +69,7 @@ mod organize_imports;
 mod range_format;
 
 mod extract_proc;
+mod if_let_refactor;
 mod invert_refactor;
+mod let_annotation;
 mod statement_selection;

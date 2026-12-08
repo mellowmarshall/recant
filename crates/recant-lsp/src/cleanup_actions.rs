@@ -81,6 +81,12 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
         end,
         &mut edits,
     );
+    let selection = crate::statement_selection::Surface {
+        text: &source.text,
+        tokens: &source.tokens,
+    };
+    crate::if_let_refactor::edits(&selection, &tree, start, end, &mut edits);
+    crate::let_annotation::edits(doc, &selection, &tree, start, end, &mut edits);
     edits.sort_by_key(|e| (e.span, e.title));
     edits.dedup_by(|a, b| a.span == b.span && a.title == b.title);
     for edit in edits {

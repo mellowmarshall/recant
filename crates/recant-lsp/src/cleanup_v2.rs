@@ -22,7 +22,9 @@ pub(crate) fn edits(text: &str, tokens: &[Token], tree: &Cst, edits: &mut Vec<Ed
                 Cleanup::SelfSwap => "Remove no-op self-swap (self-swap)",
                 Cleanup::DoubleSwap => "Remove cancelling swap pair (double-swap)",
                 Cleanup::EmptyElse => "Remove empty else block (empty-else)",
-                Cleanup::RedundantMatchGuard => "Remove always-true guard (redundant-match-guard)",
+                Cleanup::RedundantMatchGuard(_) => {
+                    "Remove always-true guard (redundant-match-guard)"
+                }
                 Cleanup::RedundantAssert => "Remove always-true assert (redundant-assert)",
                 Cleanup::DoubleNegation => "Remove double negation (double-negation)",
                 Cleanup::ZeroShift => "Remove shift by zero (zero-shift)",

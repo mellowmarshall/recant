@@ -56,12 +56,12 @@ pub(super) fn scan(
                 "The else block is empty".into(),
                 "Remove the empty else block",
             ),
-            Cleanup::RedundantMatchGuard if rewrite.edit.is_some() => (
+            Cleanup::RedundantMatchGuard(true) => (
                 Rule::RedundantMatchGuard,
                 "Match guard is always true".into(),
                 "Remove the redundant guard",
             ),
-            Cleanup::RedundantMatchGuard => (
+            Cleanup::RedundantMatchGuard(false) => (
                 Rule::RedundantMatchGuard,
                 "Match guard is always false and the arm can never run".into(),
                 "Remove the arm or change its guard",

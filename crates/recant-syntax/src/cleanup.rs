@@ -28,9 +28,9 @@ pub enum Cleanup {
     UnusedConstLet,
     #[doc = "An edition 2027 statement `if` with an empty `else {}` block."]
     EmptyElse,
-    #[doc = "An edition 2027 match guard that is the literal `true` or `false`."]
-    RedundantMatchGuard,
-    #[doc = "An edition 2027 runtime `assert true`."]
+    #[doc = "An edition 2027 match guard that is always true (`true`) or always false (`false`)."]
+    RedundantMatchGuard(bool),
+    #[doc = "A runtime `assert` whose condition is always true."]
     RedundantAssert,
     #[doc = "`~~e`, or `!!e` where `e` is already 0 or 1."]
     DoubleNegation,

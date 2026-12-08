@@ -143,6 +143,16 @@ fn lint_v4_quick_fixes_apply_cleanly() {
             "x += y }",
         ),
         (
+            "x y\nprocedure main\n  x ^= ~~!!y\n".to_owned(),
+            "Remove double negation (double-negation)",
+            "x ^= !!y\n",
+        ),
+        (
+            "x y\nprocedure main\n  x ^= ~(~(!(!y)))\n".to_owned(),
+            "Remove double negation (double-negation)",
+            "x ^= !(!y)\n",
+        ),
+        (
             format!("{MODERN}fn main() {{ x += y << 0 << 2 }}\n"),
             "Remove shift by zero (zero-shift)",
             "x += y << 2 }",

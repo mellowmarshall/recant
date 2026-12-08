@@ -58,7 +58,7 @@ fn guard(source: &Source<'_>, node: &Cst, constant: bool, out: &mut Vec<Rewrite>
         .filter(|edit| source.comments(*edit).is_empty())
         .map(|edit| (edit, String::new()));
     out.push(Rewrite {
-        cleanup: Cleanup::RedundantMatchGuard,
+        cleanup: Cleanup::RedundantMatchGuard(value),
         span,
         edit,
     });
@@ -192,8 +192,8 @@ fn negation<'a>(
     if op == Rule::Not && !boolean(source, operand, constant) {
         return None;
     }
-    while let Some((_, next)) = double(core(operand)) {
-        if op == Rule::Not && !boolean(source, next, constant) {
+    while let Some((inner_op, next)) = double(core(operand)) {
+        if inner_op == Rule::Not && !boolean(source, next, constant) {
             break;
         }
         operand = next;

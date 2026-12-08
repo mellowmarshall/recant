@@ -18,8 +18,8 @@ pub(crate) const USAGE: &str =
              Algebraic rules: zero-update, inverse-pair, self-swap, double-swap
              (both editions).
              Cleanup rules: unused-const-mut, unused-const-let (2027 const fn),
-             redundant-rotate, unused-local, double-negation, zero-shift (both
-             editions), empty-else, redundant-match-guard, redundant-assert (2027).
+             redundant-rotate, unused-local, redundant-assert, double-negation,
+             zero-shift (both editions), empty-else, redundant-match-guard (2027).
              --fix applies verified rewrites. Exit 1 if any lint remains.
 ";
 

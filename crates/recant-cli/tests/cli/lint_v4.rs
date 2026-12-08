@@ -110,7 +110,7 @@ fn lint_v4_redundant_match_guard_fixes_true_and_reports_false() {
         unchanged(
             &source,
             if kept {
-                "assert [(i['code'], i['fixable']) for i in s['lints']] == [('LINT-016', False)]"
+                "assert [(i['code'], i['fixable'], 'always true' in i['message']) for i in s['lints']] == [('LINT-016', False, True)], s"
             } else {
                 "assert s['lints'] == []"
             },
@@ -206,6 +206,18 @@ fn lint_v4_double_negation_keeps_precedence_and_truthiness() {
         ("x += !(!y)", "[0, 5] -> [1, 5]"),
     ] {
         unchanged(&program(false, body, run), "assert s['lints'] == []");
+    }
+    for body in ["x ^= ~~!!y", "x ^= ~(~(!(!y)))"] {
+        let text = fixed(
+            &program(false, body, "[0, 5] -> [1, 5]"),
+            "double-negation",
+            1,
+        );
+        assert!(
+            text.contains("x ^= !!y\n") || text.contains("x ^= !(!y)\n"),
+            "{body}: {text}"
+        );
+        assert!(!text.contains("x ^= y\n"), "{body}: {text}");
     }
     let file = Temp::with(
         "lint-v4-flags.rc",

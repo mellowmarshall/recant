@@ -1,7 +1,8 @@
 use super::check::{self, Built};
+use super::engine::Runner;
 use super::session::Defs;
-use recant_mir::interp::{State, Streams, run_seen_io};
-use recant_mir::ir::Dir;
+use crate::args::Engine;
+use recant_mir::ir::{Dir, Module};
 use recant_mir::wf;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -15,6 +16,8 @@ pub(super) struct Limits {
     pub(super) fuel: u32,
     pub(super) budget: u32,
     pub(super) opt: bool,
+    pub(super) engine: Engine,
+    pub(super) steps: u64,
 }
 
 pub(super) struct Ran {
@@ -132,6 +135,71 @@ pub(super) fn parse_value(text: &str) -> Result<u32, String> {
     }
 }
 
+pub(super) struct Prepared {
+    pub(super) built: Built,
+    pub(super) module: Module,
+}
+
+pub(super) fn prepare(defs: &Defs, stmt: Option<&str>, opt: bool) -> Result<Prepared, String> {
+    if stmt.is_none() && !defs.has_main() {
+        return Err("no `fn main` is defined; give a statement: :run STMT".into());
+    }
+    let built = check::build(&defs.path(), &defs.source(stmt, None))?;
+    let module = match opt {
+        true => crate::certify::optimized(&built.module),
+        false => built.module.clone(),
+    };
+    Ok(Prepared { built, module })
+}
+
+impl Prepared {
+    pub(super) fn checked(&self) -> Result<wf::Checked<'_>, String> {
+        wf::check(&self.module)
+            .map_err(|_| "the lowered R-MIR is not well formed (a compiler bug)".to_string())
+    }
+
+    pub(super) fn flat(&self, store: &Store) -> Vec<u32> {
+        let mut words: Vec<u32> = self
+            .module
+            .vars
+            .iter()
+            .map(|n| store.var(n).unwrap_or(0))
+            .collect();
+        words.extend(store.memory(&self.built));
+        words
+    }
+
+    pub(super) fn unflat(&self, store: &Store, end: &[u32]) -> Store {
+        let (vars, mem) = end.split_at(self.module.vars.len().min(end.len()));
+        let value = |name: &str| {
+            self.module
+                .vars
+                .iter()
+                .position(|n| n == name)
+                .map_or(0, |i| vars[i])
+        };
+        Store {
+            vars: store
+                .vars
+                .iter()
+                .map(|(n, _)| (n.clone(), value(n)))
+                .collect(),
+            arrays: self
+                .built
+                .arrays
+                .iter()
+                .map(|r| {
+                    let (base, len) = (r.base as usize, r.len as usize);
+                    let words = mem
+                        .get(base..base + len)
+                        .map_or(vec![0; len], <[u32]>::to_vec);
+                    (r.name.clone(), words)
+                })
+                .collect(),
+        }
+    }
+}
+
 pub(super) fn run(
     defs: &Defs,
     store: &Store,
@@ -139,59 +207,14 @@ pub(super) fn run(
     dir: Dir,
     limits: Limits,
 ) -> Result<Ran, String> {
-    if stmt.is_none() && !defs.has_main() {
-        return Err("no `fn main` is defined; give a statement: :run STMT".into());
-    }
-    let built = check::build(&defs.path(), &defs.source(stmt, None))?;
-    let module = match limits.opt {
-        true => crate::certify::optimized(&built.module),
-        false => built.module.clone(),
-    };
-    let mut words: Vec<u32> = module
-        .vars
-        .iter()
-        .map(|n| store.var(n).unwrap_or(0))
-        .collect();
-    words.extend(store.memory(&built));
-    let checked = wf::check(&module)
-        .map_err(|_| "the lowered R-MIR is not well formed (a compiler bug)".to_string())?;
-    let start = State::flat(module.vars.len(), &words).ok_or("the store does not fit")?;
-    let mut streams = Streams {
-        input: Default::default(),
-        output: Vec::new(),
-    };
-    let budget = (limits.fuel, limits.budget);
-    let end = run_seen_io(&checked, dir, budget, start, &mut streams, |_| {})
-        .map_err(|stop| format!("stop {}: the store is unchanged", stop.name()))?
-        .words();
-    let (vars, mem) = end.split_at(module.vars.len().min(end.len()));
-    let value = |name: &str| {
-        module
-            .vars
-            .iter()
-            .position(|n| n == name)
-            .map_or(0, |i| vars[i])
-    };
-    let next = Store {
-        vars: store
-            .vars
-            .iter()
-            .map(|(n, _)| (n.clone(), value(n)))
-            .collect(),
-        arrays: built
-            .arrays
-            .iter()
-            .map(|r| {
-                let (base, len) = (r.base as usize, r.len as usize);
-                let words = mem
-                    .get(base..base + len)
-                    .map_or(vec![0; len], <[u32]>::to_vec);
-                (r.name.clone(), words)
-            })
-            .collect(),
-    };
+    let p = prepare(defs, stmt, limits.opt)?;
+    let checked = p.checked()?;
+    let runner = Runner::new(&checked, p.built.msize(), limits)?;
+    let went = runner
+        .go(&p.flat(store), dir)
+        .map_err(|e| format!("{e}: the store is unchanged"))?;
     Ok(Ran {
-        store: next,
-        output: streams.output,
+        store: p.unflat(store, &went.words),
+        output: went.output,
     })
 }

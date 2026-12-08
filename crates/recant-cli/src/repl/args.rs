@@ -1,7 +1,9 @@
+use crate::args::Engine;
 use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, word};
+use recant_emu::step::DEFAULT_STEPS;
 
 #[doc = "The usage line of `recant repl`."]
-pub const USAGE: &str = "  recant repl [--load FILE.rc] [--commands \"LINE; ...\"] [--opt] [--fuel N] [--budget N] [--json]
+pub const USAGE: &str = "  recant repl [--load FILE.rc] [--commands \"LINE; ...\"] [--opt] [--engine mir|emu] [--fuel N] [--budget N] [--steps N] [--json]
 ";
 
 #[doc = "The flags of `recant repl`; a trailing `=` takes a value."]
@@ -11,6 +13,8 @@ pub const FLAGS: &[&str] = &[
     "--opt",
     "--fuel=",
     "--budget=",
+    "--engine=",
+    "--steps=",
     "--json",
 ];
 
@@ -22,6 +26,8 @@ pub struct Args {
     pub(crate) opt: bool,
     pub(crate) fuel: u32,
     pub(crate) budget: u32,
+    pub(crate) engine: Engine,
+    pub(crate) steps: u64,
     pub(crate) json: bool,
 }
 
@@ -52,12 +58,23 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
             .get(flag)
             .map_or(Ok(default), |v| word(v).map_err(|e| format!("{flag}: {e}")))
     };
+    let engine = match values.get("--engine").copied() {
+        None | Some("mir") => Engine::Mir,
+        Some("emu") => Engine::Emu,
+        Some(e) => return Err(format!("--engine: unknown engine `{e}`: mir or emu")),
+    };
+    let steps = match values.get("--steps") {
+        None => DEFAULT_STEPS,
+        Some(v) => u64::from(word(v).map_err(|e| format!("--steps: {e}"))?),
+    };
     Ok(Args {
         load: values.get("--load").map(|v| (*v).to_owned()),
         commands: values.get("--commands").map(|v| (*v).to_owned()),
         opt: values.contains_key("--opt"),
         fuel: num("--fuel", DEFAULT_FUEL)?,
         budget: num("--budget", DEFAULT_BUDGET)?,
+        engine,
+        steps,
         json: values.contains_key("--json"),
     })
 }

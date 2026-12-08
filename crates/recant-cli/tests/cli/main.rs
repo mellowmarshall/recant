@@ -29,6 +29,7 @@ mod check_explain;
 mod check_gate;
 mod check_prove_loops;
 mod completions_sarif;
+mod const_array_param_patterns;
 mod const_arrays;
 mod cost;
 mod cost_contract;

@@ -16,6 +16,7 @@ pub(crate) enum Pattern {
     Discard(Span),
     Binding(Name, bool),
     Tuple(Vec<Self>, Span),
+    Array(Vec<Self>, Span),
     Struct(Name, Vec<(Name, Self)>, bool),
 }
 
@@ -36,6 +37,13 @@ impl Reader<'_> {
                 }
             }
             Rule::ConstTuplePattern => Ok(Pattern::Tuple(
+                kids(node, Rule::ConstBindingPattern)
+                    .into_iter()
+                    .map(|n| self.const_pattern(n))
+                    .collect::<Result<_, _>>()?,
+                self.span(node),
+            )),
+            Rule::ConstArrayPattern => Ok(Pattern::Array(
                 kids(node, Rule::ConstBindingPattern)
                     .into_iter()
                     .map(|n| self.const_pattern(n))
@@ -75,7 +83,7 @@ impl Reader<'_> {
 impl Pattern {
     pub(crate) fn span(&self) -> Span {
         match self {
-            Self::Discard(span) | Self::Tuple(_, span) => *span,
+            Self::Discard(span) | Self::Tuple(_, span) | Self::Array(_, span) => *span,
             Self::Binding(name, _) | Self::Struct(name, ..) => name.span,
         }
     }
@@ -83,7 +91,9 @@ impl Pattern {
     pub(crate) fn mutable(&self) -> Option<Span> {
         match self {
             Self::Binding(name, mutable) => mutable.then_some(name.span),
-            Self::Tuple(patterns, _) => patterns.iter().find_map(Self::mutable),
+            Self::Tuple(patterns, _) | Self::Array(patterns, _) => {
+                patterns.iter().find_map(Self::mutable)
+            }
             Self::Struct(_, fields, _) => fields.iter().find_map(|(_, p)| p.mutable()),
             Self::Discard(_) => None,
         }
@@ -92,7 +102,9 @@ impl Pattern {
     pub(crate) fn binds(&self, text: &str) -> bool {
         match self {
             Self::Binding(name, _) => name.text == text,
-            Self::Tuple(patterns, _) => patterns.iter().any(|p| p.binds(text)),
+            Self::Tuple(patterns, _) | Self::Array(patterns, _) => {
+                patterns.iter().any(|p| p.binds(text))
+            }
             Self::Struct(_, fields, _) => fields.iter().any(|(_, p)| p.binds(text)),
             Self::Discard(_) => false,
         }
@@ -104,7 +116,7 @@ impl Pattern {
     ) -> Result<(), Diagnostic> {
         match self {
             Self::Binding(name, _) => visit(name)?,
-            Self::Tuple(patterns, _) => {
+            Self::Tuple(patterns, _) | Self::Array(patterns, _) => {
                 for pattern in patterns {
                     pattern.names(visit)?;
                 }
@@ -135,7 +147,11 @@ impl Pattern {
         let ExprType::Aggregate(value) = ty else {
             return Err(invalid(
                 self.span(),
-                "destructuring requires a tuple or struct",
+                if matches!(self, Self::Array(..)) {
+                    "array pattern requires an array"
+                } else {
+                    "destructuring requires a tuple or struct"
+                },
             ));
         };
         self.values(&value, layout, &mut |name, mutable, value| {
@@ -166,6 +182,32 @@ impl Pattern {
                         .find(|(name, _)| name == &index.to_string())
                         .ok_or_else(|| invalid(*span, "tuple pattern requires a tuple"))?;
                     pattern.values(&field.1, layout, bind)?;
+                }
+                Ok(())
+            }
+            Self::Array(patterns, span) => {
+                if let ConstValue::SymbolicArray(element, _) = value {
+                    return patterns
+                        .iter()
+                        .try_for_each(|pattern| pattern.values(element, layout, bind));
+                }
+                let length = match value {
+                    ConstValue::RecordArray(values) => values.len(),
+                    ConstValue::Array(_, _, dims) => dims[0] as usize,
+                    _ => return Err(invalid(*span, "array pattern requires an array")),
+                };
+                if length != patterns.len() {
+                    return Err(invalid(
+                        *span,
+                        format!(
+                            "array pattern binds {} elements but the array has {length}",
+                            patterns.len()
+                        ),
+                    ));
+                }
+                let values = crate::const_record_reads::elements(value, *span)?;
+                for (pattern, value) in patterns.iter().zip(&values) {
+                    pattern.values(value, layout, bind)?;
                 }
                 Ok(())
             }

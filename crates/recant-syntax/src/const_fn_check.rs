@@ -40,12 +40,9 @@ pub(crate) fn function_in(
             (ExprType::Scalar(ScalarType::U32), false),
         );
     }
-    for (name, alias) in &function.params {
-        let ty = signature(alias, layout, name.span)?;
-        locals.insert(
-            name.text.clone(),
-            (ty, name.text == "self" && function.receiver == Some(true)),
-        );
+    for (pattern, alias) in &function.params {
+        let ty = signature(alias, layout, pattern.span())?;
+        pattern.check(ty, layout, &mut locals)?;
     }
     let result = signature(&function.result, layout, function.name.span)?;
     let returns = block(&function.body, &result, layout, &mut locals, false)?;

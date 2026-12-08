@@ -5,7 +5,7 @@ use recant_syntax::grammar::Rule;
 impl Layout<'_> {
     pub(super) fn modern_layout(&mut self, node: &Cst, depth: usize) -> bool {
         match node.rule {
-            Rule::ModernArrayType | Rule::ConstArrayLiteral => {
+            Rule::ModernArrayType | Rule::ConstArrayLiteral | Rule::ConstArrayPattern => {
                 self.at[node.start].space_left = node.start > 0
                     && !matches!(self.tokens[node.start - 1].text.as_str(), "[" | "(");
                 self.children(node, depth);

@@ -55,18 +55,15 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
                         .resolve(0, callee)
                         .filter(|h| h.symbol.class == Class::ConstFunction)
                 {
-                    let mut params: Vec<_> = doc.indexes[hit.file]
-                        .iter()
-                        .filter(|p| {
-                            p.class == Class::Variable
-                                && p.selection.start > hit.symbol.selection.end
-                                && p.selection.end <= hit.symbol.signature.end
-                                && (callee == 0
-                                    || tokens[callee - 1].text != "."
-                                    || p.name != "self")
-                        })
-                        .collect();
-                    params.sort_by_key(|p| p.selection.start);
+                    let signature = hit.symbol.signature;
+                    let dotted = callee > 0 && tokens[callee - 1].text == ".";
+                    let params = doc.graph.files[hit.file]
+                        .text
+                        .get(signature.start..signature.end)
+                        .map(crate::signature_help::names)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|name| !dotted || *name != Some("self"));
                     for (arg, param) in node
                         .kids
                         .iter()
@@ -74,13 +71,14 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
                         .filter(|n| n.rule == Rule::Expression)
                         .zip(params)
                     {
-                        if tokens[arg.start..arg.end]
-                            .iter()
-                            .map(|t| t.text.as_str())
-                            .collect::<String>()
-                            != param.name
+                        if let Some(name) = param
+                            && tokens[arg.start..arg.end]
+                                .iter()
+                                .map(|t| t.text.as_str())
+                                .collect::<String>()
+                                != name
                         {
-                            push(tokens[arg.start].span.start, format!("{}:", param.name), 2);
+                            push(tokens[arg.start].span.start, format!("{name}:"), 2);
                         }
                     }
                 }

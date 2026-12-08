@@ -13,7 +13,7 @@ pub(crate) const MAX_CONST_STEPS: usize = 100_000;
 #[derive(Clone, Debug)]
 pub(crate) struct Function {
     pub(crate) name: Name,
-    pub(crate) params: Vec<(Name, Alias)>,
+    pub(crate) params: Vec<(crate::const_fn_pattern::Pattern, Alias)>,
     pub(crate) receiver: Option<bool>,
     pub(crate) const_params: Vec<Name>,
     pub(crate) result: Alias,
@@ -125,11 +125,11 @@ pub(crate) fn check_names(function: &Function) -> Result<(), Diagnostic> {
     for name in &function.const_params {
         bind(&mut names, name)?;
     }
-    for (name, _) in &function.params {
-        if name.text == "self" && function.receiver.is_some() {
-            names.insert(name.text.clone());
+    for (index, (pattern, _)) in function.params.iter().enumerate() {
+        if index == 0 && function.receiver.is_some() {
+            names.insert("self".into());
         } else {
-            bind(&mut names, name)?;
+            pattern.names(&mut |name| bind(&mut names, name))?;
         }
     }
     check_block(&function.body, names)

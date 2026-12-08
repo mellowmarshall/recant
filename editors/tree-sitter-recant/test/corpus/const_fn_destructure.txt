@@ -276,3 +276,135 @@ fn main() {}
     (identifier)
     (parameter_list)
     (block)))
+
+==================
+Const array patterns and pattern parameters
+==================
+edition "2027"
+const S = [x + y for [x, y] in ROWS]
+const fn f(mut k: u32, _: u32, (a, b): (u32, u32), Point { x, y: mut z, .. }: Point, [c, [mut d, _],]: [u32; 2]) -> u32 {
+  let [p, (q, r), Point { x: s }] = v
+  for [mut t, u] in ROWS {
+    k += t
+  }
+  k
+}
+impl Point {
+  const fn g(mut self, [a, b]: [u32; 2]) -> u32 {
+    a
+  }
+}
+fn main() {}
+
+---
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (const_array_literal
+      (const_comprehension
+        (binary_expression
+          (place
+            (identifier))
+          (place
+            (identifier)))
+        (const_array_pattern
+          (identifier)
+          (identifier))
+        (place
+          (identifier)))))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (const_function_parameter
+      (const_tuple_pattern
+        (identifier)
+        (identifier))
+      (modern_type
+        (tuple_type
+          (modern_type
+            (scalar_type))
+          (modern_type
+            (scalar_type)))))
+    (const_function_parameter
+      (const_struct_pattern
+        (identifier)
+        (const_field_pattern
+          (identifier))
+        (const_field_pattern
+          (identifier)
+          (identifier)))
+      (modern_type
+        (identifier)))
+    (const_function_parameter
+      (const_array_pattern
+        (identifier)
+        (const_array_pattern
+          (identifier)
+          (identifier)))
+      (modern_type
+        (scalar_type)
+        (const_word
+          (number))))
+    (modern_type
+      (scalar_type))
+    (const_block
+      (const_let
+        (const_array_pattern
+          (identifier)
+          (const_tuple_pattern
+            (identifier)
+            (identifier))
+          (const_struct_pattern
+            (identifier)
+            (const_field_pattern
+              (identifier)
+              (identifier))))
+        (place
+          (identifier)))
+      (const_for
+        (const_array_pattern
+          (identifier)
+          (identifier))
+        (place
+          (identifier))
+        (const_block
+          (const_assignment
+            (place
+              (identifier))
+            (place
+              (identifier)))))
+      (place
+        (identifier))))
+  (impl_block
+    (identifier)
+    (const_function
+      (identifier)
+      (const_function_parameter
+        (const_receiver_parameter))
+      (const_function_parameter
+        (const_array_pattern
+          (identifier)
+          (identifier))
+        (modern_type
+          (scalar_type)
+          (const_word
+            (number))))
+      (modern_type
+        (scalar_type))
+      (const_block
+        (place
+          (identifier)))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block)))

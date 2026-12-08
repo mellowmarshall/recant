@@ -96,6 +96,7 @@ pub mod profile_trace;
 pub mod profile_watch;
 mod project;
 pub mod repl;
+mod run_check;
 mod run_trace;
 mod run_trace_emu;
 mod run_trace_json;
@@ -205,8 +206,12 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             json,
             sets,
             named,
+            check,
         } => {
-            if trace.is_some() || json {
+            if check.round_trip || check.both {
+                let flags = run_trace::Flags { trace, json, named };
+                run_check::command(&file, &opts, &input, (opt, &sets), check, flags)
+            } else if trace.is_some() || json {
                 let flags = run_trace::Flags { trace, json, named };
                 run_trace::command(&file, &opts, &input, opt, &sets, flags)
             } else {

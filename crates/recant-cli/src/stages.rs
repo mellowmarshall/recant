@@ -214,6 +214,14 @@ pub fn run(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Exit, Exit> {
 pub(crate) type Finished = (String, Exit, Option<Vec<u32>>);
 
 pub(crate) fn outcome(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Finished, Exit> {
+    let (line, exit, last, output) = execute(m, o, input)?;
+    Ok((format!("{line}{}", output_suffix(&output)), exit, last))
+}
+
+/// A run's line (without its output), exit, final store and output words.
+pub(crate) type Executed = (String, Exit, Option<Vec<u32>>, Vec<u32>);
+
+pub(crate) fn execute(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Executed, Exit> {
     let store = start(m, o)?;
     let mut output = Vec::new();
     let mut last = None;
@@ -244,7 +252,7 @@ pub(crate) fn outcome(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Finished
             Ok(emulated(&b, run, o.steps))
         }
     })?;
-    Ok((format!("{line}{}", output_suffix(&output)), exit, last))
+    Ok((line, exit, last, output))
 }
 
 pub(crate) fn output_suffix(output: &[u32]) -> String {

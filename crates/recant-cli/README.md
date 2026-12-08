@@ -72,6 +72,28 @@ the synopsis, the flags with their defaults and the exit codes
   requires it to fail (`src/doc_test.rs`). These flags cannot be combined
   with `--out` or `--format`; the exit is 0 only when all requested
   checks pass.
+- `recant fmt FILE.rc|-` and `recant fmt --check|--write|--diff [--json]
+  [--stdin-filepath PATH] [PATH...]` (#1433): print, check, write or diff
+  canonical source (`recant_fmt`). Directories recurse over `.rc` files;
+  with no paths the project roots of `recant.toml` (or the current
+  directory) are used; `-` reads stdin, but not with `--write`. `--diff`
+  prints a unified diff (`--- a/PATH`, `+++ b/PATH`, three context lines,
+  `src/fmt_diff.rs`) for each file that differs. `--check` and `--diff`
+  exit 1 when a file differs; `--write` exits 0. `--stdin-filepath PATH`
+  needs `-` among the paths and names stdin in diagnostics, `--check`
+  lines, diff headers and JSON paths. `--json` (only with `--check`,
+  `--write` or `--diff`) prints one object on stdout and nothing else:
+
+  ```json
+  {"schema":"recant.fmt.v1","mode":"check|write|diff","clean":true,
+   "checked":2,"changed":1,
+   "files":[{"path":"a.rc","changed":false},
+            {"path":"b.rc","changed":true,"diff":"--- a/b.rc\n+++ b/b.rc\n..."}]}
+  ```
+
+  `checked` counts the files read, `changed` those whose source was not
+  canonical (with `--write`, the files updated), and `clean` is
+  `changed == 0`. `diff` appears only in `diff` mode on a changed file.
 - `recant laws [--json]`: the built-in laws L1 to L12
   (`recant_syntax::laws`): status, passes and codes; with `--json`,
   exactly spec/lang/laws.json.

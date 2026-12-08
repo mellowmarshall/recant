@@ -172,7 +172,11 @@ fn fmt_help_completions_and_man_are_registered() {
         let result = recant(&args);
         assert_eq!(result.code, Exit::Ok);
         assert!(result.out.contains("recant fmt FILE.rc|-"));
-        assert!(result.out.contains("recant fmt --check|--write [PATH...]"));
+        assert!(
+            result
+                .out
+                .contains("recant fmt --check|--write|--diff [--json]")
+        );
     }
     for shell in ["bash", "zsh", "fish"] {
         let result = recant(&["completions", shell]);

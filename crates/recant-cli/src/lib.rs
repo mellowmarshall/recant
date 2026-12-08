@@ -65,6 +65,7 @@ pub mod energy_programs;
 pub mod exit;
 #[doc = "Unified source formatter."]
 pub mod fmt_cmd;
+mod fmt_diff;
 pub mod fuzz;
 pub mod harness;
 mod harness_json;

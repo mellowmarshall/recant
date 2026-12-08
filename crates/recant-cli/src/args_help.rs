@@ -16,8 +16,8 @@ use recant_energy::DEFAULT_PATH;
 pub fn usage() -> String {
     format!(
         "usage:
-  recant fmt FILE.rc|-
-  recant fmt --check|--write [PATH...]
+  recant fmt FILE.rc|- [--stdin-filepath PATH]
+  recant fmt --check|--write|--diff [--json] [--stdin-filepath PATH] [PATH...]
   recant init [DIR] [--name NAME] [--edition 2026|2027] [--template minimal|crypto|dsp|ecc|lib] [--json]
   recant check FILE.rc [--json | --format sarif] [--prove [--explain]] [--budgets FILE] [--params PARAMS]
 {TEST_USAGE}{LINT_USAGE}{DOC_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
@@ -62,6 +62,9 @@ pub fn usage() -> String {
              Directories recurse over .rc files, excluding hidden directories and target.
              With no paths, --check and --write use project roots or the current directory.
              The path - reads stdin; --write does not accept stdin.
+             --diff prints unified diffs (3 context lines); --check and --diff exit 1 on drift.
+             --json prints one recant.fmt.v1 object with --check, --write or --diff.
+             --stdin-filepath PATH names stdin in diagnostics, --check, diffs and JSON.
   init       write recant.toml, src/ and tests/ in DIR (default .); existing files are never replaced
              --template minimal (default) uses edition 2026 unless --edition 2027;
              crypto, dsp and ecc import std/crypto.rc, std/transform.rc or std/ecc.rc;

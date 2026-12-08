@@ -142,6 +142,7 @@ mod named_run_vectors;
 mod named_store;
 
 mod fmt_cmd;
+mod fmt_v2;
 mod stdlib_codec;
 mod stdlib_codec_targets;
 mod stdlib_matrix;

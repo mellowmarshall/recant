@@ -27,7 +27,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "fmt",
         summary: "Format source to stdout, check formatting, or write canonical files",
         choices: &[],
-        flags: &["--check", "--write"],
+        flags: &[
+            "--check",
+            "--write",
+            "--diff",
+            "--json",
+            "--stdin-filepath=",
+        ],
     },
     CommandSpec {
         name: "init",
@@ -314,6 +320,8 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--load" => "Load an edition 2027 source file into the REPL session",
         "--check" => "Check canonical source formatting without writing",
         "--write" => "Write canonical source formatting in place",
+        "--diff" => "Print a unified diff to canonical source formatting",
+        "--stdin-filepath" => "Name stdin (-) in fmt diagnostics, diffs and JSON",
         "--name" => "Override project or binding name prefix",
         "--lang" => {
             "Select target binding language (c, rust, python or py, cpp or c++, go, ts or typescript, js or javascript)"

@@ -138,6 +138,10 @@ impl Types {
         self.pins.iter().any(|&(p, _)| p == i)
     }
 
+    pub(super) fn admits(&self, input: &[u32]) -> bool {
+        self.pins.iter().all(|&(i, v)| input.get(i) == Some(&v))
+    }
+
     pub(super) fn input(&self, g: &mut Generator, attempt: u64) -> Vec<u32> {
         let mut input = vec![0; self.kinds.len()];
         for i in 0..input.len() {

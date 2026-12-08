@@ -49,7 +49,7 @@ pub fn usage() -> String {
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt]
                      [--set PATH=VALUE ... | --replay W,W,... | --replay '{{ PATH = VALUE, ... }}']
-                     [--named] [--json]
+                     [--corpus DIR] [--no-shrink] [--max-attempts N] [--named] [--json]
 {BENCH_USAGE}{REPL_USAGE}{COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
 
   After `--` every argument is a path; `fmt` reads stdin for `-`.
@@ -129,6 +129,10 @@ pub fn usage() -> String {
              as full 64-bit pairs; shrinking keeps each value in its type.
              --set PATH=VALUE (repeatable, not with --replay) pins a value in every input.
              --named adds the decoded counterexample (named_input; JSON failure.named_input).
+             --corpus DIR replays DIR/*.seed (one comma-separated store each, # comments)
+             in name order first; a new failure is saved as DIR/fail-HASH.seed.
+             --no-shrink keeps the raw failing input. --max-attempts N replaces the attempt cap.
+             --corpus, --no-shrink and --max-attempts do not take --replay.
   bench      verify one run, then time --warmup (default 3) untimed and --iterations (default 20)
              timed runs per engine (default mir); --round-trip also runs backward to the start;
              --opt times the optimized program; --compare-opt times both and requires equal

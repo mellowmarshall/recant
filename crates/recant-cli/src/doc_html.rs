@@ -1,6 +1,7 @@
 //! Self-contained static HTML rendering for `recant doc`.
 
 use crate::doc::{CostDoc, DocSet, ModuleDoc, ProcDoc};
+use crate::doc_links::{Linker, variant_names};
 use crate::doc_render::{mod_file, rel_href, summary_line};
 use crate::doc_search::anchors;
 use recant_mir::cost::CLASSES;
@@ -79,7 +80,8 @@ pub(crate) fn render_index_html(set: &DocSet) -> String {
     html_page("Recant Documentation", "", &b)
 }
 
-pub(crate) fn render_module_html(m: &ModuleDoc, _set: &DocSet) -> String {
+pub(crate) fn render_module_html(m: &ModuleDoc, set: &DocSet) -> String {
+    let lk = Linker::new(set, m);
     let cur = mod_file(&m.path, "html");
     let nav = format!(
         "<nav><a href=\"{}\">&larr; Index</a></nav>\n",
@@ -101,7 +103,7 @@ pub(crate) fn render_module_html(m: &ModuleDoc, _set: &DocSet) -> String {
     }
     let _ = writeln!(b, "</p>");
     if let Some(doc) = &m.doc {
-        let _ = writeln!(b, "<div class=\"doc\">{}</div>", html_escape(doc));
+        let _ = writeln!(b, "<div class=\"doc\">{}</div>", lk.html(doc));
     }
     if !m.imports.is_empty() {
         let _ = writeln!(b, "<h2>Imports</h2><ul>");
@@ -136,19 +138,19 @@ pub(crate) fn render_module_html(m: &ModuleDoc, _set: &DocSet) -> String {
             );
         }
     }
-    write_decls_html(&mut b, m);
-    crate::doc_const_render::write_html(&mut b, m);
+    write_decls_html(&mut b, m, &lk);
+    crate::doc_const_render::write_html(&mut b, m, &lk);
     if !m.procs.is_empty() {
         let _ = writeln!(b, "<h2>Procedures</h2>");
         let ids = anchors("fn", m.procs.iter().map(|p| p.name.as_str()));
         for (p, id) in m.procs.iter().zip(ids) {
-            write_proc_html(&mut b, p, &id);
+            write_proc_html(&mut b, p, &id, &lk);
         }
     }
     html_page(&format!("{} — Recant Docs", m.title), &nav, &b)
 }
 
-fn write_decls_html(b: &mut String, m: &ModuleDoc) {
+fn write_decls_html(b: &mut String, m: &ModuleDoc, lk: &Linker<'_>) {
     let sec_badge = |s: bool| {
         if s {
             "<span class=\"badge secret\">secret</span>"
@@ -169,7 +171,7 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
                 html_escape(&id),
                 html_escape(&c.name),
                 crate::doc_const_render::value_html(c),
-                html_escape(c.doc.as_deref().unwrap_or(""))
+                lk.html(c.doc.as_deref().unwrap_or(""))
             );
         }
         let _ = writeln!(b, "</tbody></table>");
@@ -185,7 +187,7 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
                 html_escape(&s.signature)
             );
             if let Some(d) = &s.doc {
-                let _ = writeln!(b, "<div class=\"doc\">{}</div>", html_escape(d));
+                let _ = writeln!(b, "<div class=\"doc\">{}</div>", lk.html(d));
             }
             let _ = writeln!(
                 b,
@@ -214,11 +216,17 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
                 html_escape(&e.signature)
             );
             if let Some(d) = &e.doc {
-                let _ = writeln!(b, "<div class=\"doc\">{}</div>", html_escape(d));
+                let _ = writeln!(b, "<div class=\"doc\">{}</div>", lk.html(d));
             }
             let _ = writeln!(b, "<ul>");
-            for variant in &e.variants {
-                let _ = writeln!(b, "<li><code>{}</code></li>", html_escape(variant));
+            let ids = anchors("variant", variant_names(e));
+            for (variant, id) in e.variants.iter().zip(ids) {
+                let _ = writeln!(
+                    b,
+                    "<li id=\"{}\"><code>{}</code></li>",
+                    html_escape(&id),
+                    html_escape(variant)
+                );
             }
             let _ = writeln!(b, "</ul>");
         }
@@ -238,7 +246,7 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
                 html_escape(&a.name),
                 html_escape(&ty),
                 sec_badge(a.secret),
-                html_escape(a.doc.as_deref().unwrap_or(""))
+                lk.html(a.doc.as_deref().unwrap_or(""))
             );
         }
         let _ = writeln!(b, "</tbody></table>");
@@ -257,14 +265,14 @@ fn write_decls_html(b: &mut String, m: &ModuleDoc) {
                 html_escape(&g.name),
                 html_escape(&g.ty),
                 sec_badge(g.secret),
-                html_escape(g.doc.as_deref().unwrap_or(""))
+                lk.html(g.doc.as_deref().unwrap_or(""))
             );
         }
         let _ = writeln!(b, "</tbody></table>");
     }
 }
 
-fn write_proc_html(b: &mut String, p: &ProcDoc, id: &str) {
+fn write_proc_html(b: &mut String, p: &ProcDoc, id: &str, lk: &Linker<'_>) {
     let _ = writeln!(
         b,
         "<section class=\"card\" id=\"{}\"><h3><code>{}</code></h3>",
@@ -273,7 +281,7 @@ fn write_proc_html(b: &mut String, p: &ProcDoc, id: &str) {
     );
     let _ = writeln!(b, "<pre><code>{}</code></pre>", html_escape(&p.signature));
     if let Some(d) = &p.doc {
-        let _ = writeln!(b, "<div class=\"doc\">{}</div>", html_escape(d));
+        let _ = writeln!(b, "<div class=\"doc\">{}</div>", lk.html(d));
     }
     if !p.deny.is_empty() || !p.budgets.is_empty() {
         let _ = write!(b, "<p>");

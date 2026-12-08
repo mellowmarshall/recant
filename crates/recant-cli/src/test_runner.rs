@@ -265,8 +265,19 @@ fn test_file(
     budgets: Option<&str>,
     params: Option<&str>,
 ) -> Result<(), (String, bool)> {
+    let src = fs::read_to_string(&file.path).map_err(|e| (e.to_string(), false))?;
+    test_source(c, file, src, budgets, params)
+}
+
+/// Check `src` as the text of `file.path` and run its vectors.
+pub(crate) fn test_source(
+    c: &TestCmd,
+    file: &mut FileResult,
+    mut src: String,
+    budgets: Option<&str>,
+    params: Option<&str>,
+) -> Result<(), (String, bool)> {
     let path = &file.path;
-    let mut src = fs::read_to_string(path).map_err(|e| (e.to_string(), false))?;
     let lower = |src: &str| {
         recant_syntax::contracts::parse_file(Path::new(path), src)
             .and_then(|p| recant_mir::lower::lower_contracted(&p))

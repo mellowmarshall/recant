@@ -14,12 +14,26 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-pub(crate) const FLAGS: &[&str] = &["--out=", "--format=", "--params=", "--json"];
+pub(crate) const FLAGS: &[&str] = &[
+    "--out=",
+    "--format=",
+    "--params=",
+    "--json",
+    "--check",
+    "--test",
+    "--deny-missing-docs",
+];
 
 pub(crate) const USAGE: &str =
     "  recant doc [PATH...] [--out DIR] [--format md|html|both] [--params PARAMS] [--json]
              Generate Markdown, HTML or JSON documentation from .rc files (default .),
              including //! and /// comments, contracts, secrecy, attributes and energy bounds.
+             Intra-doc links [`Name`], [`Type::Item`] and [`alias::Item`] link to their items.
+  recant doc [PATH...] [--check] [--deny-missing-docs] [--test] [--params PARAMS] [--json]
+             --check reports broken intra-doc links and doc coverage of modules and items.
+             --deny-missing-docs implies --check and fails when a module or item has no docs.
+             --test runs fenced recant or rc code blocks in docs: each must check and pass
+             its // run: lines; `ignore` skips a block, `compile_fail` requires it to fail.
 ";
 
 /// Output format for `recant doc`.
@@ -41,6 +55,9 @@ pub struct Args {
     pub(crate) format: Format,
     pub(crate) params: Option<String>,
     pub(crate) json: bool,
+    pub(crate) check: bool,
+    pub(crate) test: bool,
+    pub(crate) deny_missing: bool,
 }
 
 pub(crate) fn parse_args<'a>(
@@ -50,6 +67,20 @@ pub(crate) fn parse_args<'a>(
     let val = |f| get(f).flatten();
     let out = val("--out").map(String::from);
     let json = get("--json").is_some();
+    let (check, test, deny_missing) = (
+        get("--check").is_some(),
+        get("--test").is_some(),
+        get("--deny-missing-docs").is_some(),
+    );
+    if check || test || deny_missing {
+        for flag in ["--out", "--format"] {
+            if get(flag).is_some() {
+                return Err(format!(
+                    "`{flag}` cannot be combined with --check, --test or --deny-missing-docs"
+                ));
+            }
+        }
+    }
     let format = match val("--format") {
         Some("md") => Format::Md,
         Some("html") => Format::Html,
@@ -70,6 +101,9 @@ pub(crate) fn parse_args<'a>(
         format,
         params: val("--params").map(String::from),
         json,
+        check: check || deny_missing,
+        test,
+        deny_missing,
     })
 }
 
@@ -80,6 +114,8 @@ pub(crate) struct DocSet {
 
 pub(crate) struct ModuleDoc {
     pub(crate) path: String,
+    pub(crate) file: String,
+    pub(crate) source: String,
     pub(crate) title: String,
     pub(crate) doc: Option<String>,
     pub(crate) edition: Option<String>,
@@ -233,6 +269,9 @@ pub(crate) fn command(args: &Args) -> Result<Exit, Exit> {
         label: base_label,
         modules,
     };
+    if args.check || args.test {
+        return crate::doc_check::command(args, &set);
+    }
     if let Some(dir) = &args.out {
         write_tree(Path::new(dir), args.format, args.json, &set)?;
     }

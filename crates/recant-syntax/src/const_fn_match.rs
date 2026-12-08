@@ -79,7 +79,7 @@ impl Reader<'_> {
                 Ok(Pattern::Value(self.const_expr(alt)?))
             })
             .collect::<Result<Vec<_>, Diagnostic>>()?;
-        let guard = kids(arm, Rule::ConstMatchGuard)
+        let guard = kids(arm, Rule::MatchGuard)
             .first()
             .map(|guard| self.const_expr(kids(guard, Rule::Expression)[0]))
             .transpose()?;

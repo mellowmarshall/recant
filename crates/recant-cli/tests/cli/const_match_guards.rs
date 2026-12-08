@@ -390,16 +390,6 @@ fn const_match_guards_reject_unsound_coverage_types_and_scopes() {
             "R-SYN-001",
             "syntax",
         ),
-        (
-            "o: Option\nfn g() { match o { Option::Some(v) if v > 0 => { x += v } Option::None => { x += 1 } } }",
-            "R-SYN-001",
-            "found `if`",
-        ),
-        (
-            "n: u32\nfn g() { match n { 1 if x > 0 => { x += 1 } _ => { x += 2 } } }",
-            "R-SYN-001",
-            "found `if`",
-        ),
     ] {
         let result = check(body);
         assert_eq!(result.code, Exit::Diagnostics, "{body}: {result:?}");

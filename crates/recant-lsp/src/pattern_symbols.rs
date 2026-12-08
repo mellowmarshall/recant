@@ -25,6 +25,9 @@ impl Index<'_> {
             if body.end == self.tokens.len() {
                 scope.end = scope.end.saturating_add(1);
             }
+            if let Some(guard) = child(arm, Rule::MatchGuard).and_then(|g| self.span(g)) {
+                scope.start = guard.start;
+            }
             for name in fields.kids.iter().filter(|n| n.rule == Rule::Identifier) {
                 if let Some(mut symbol) = self.symbol(name, Class::Variable, name) {
                     if symbol.name == "_" && recant_syntax::edition::is_modern(self.tokens) {

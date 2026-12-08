@@ -120,7 +120,7 @@ fn to_if_let(surface: &Surface<'_>, node: &Cst) -> Option<(usize, String)> {
     };
     if arms
         .iter()
-        .any(|arm| arm.kids.iter().any(|n| n.rule == Rule::ConstMatchGuard))
+        .any(|arm| arm.kids.iter().any(|n| n.rule == Rule::MatchGuard))
     {
         return None;
     }

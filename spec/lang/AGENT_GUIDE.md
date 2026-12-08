@@ -247,6 +247,27 @@ fn main() {
 
 Use `mode.tag` for the tag and `Mode::Add` for its numeric constant. Secret payloads keep their secrecy; a secret tag cannot select an arm.
 
+In edition 2027, add a guard to a runtime arm with `Mode::Add(v) if v > 10 => { ... }`, `Mode::Idle | Mode::Stop if flag => { ... }`, `0..=15 if flag => { ... }` or `_ if flag => { ... }`. Guards work for `match mode`, `match modes[i]`, scalar and range matches, and expression subjects such as `match a + b`. The guard is an `if` condition: it can read the payload names of its arm and array elements such as `tab[v]`, and it cannot read a secret. A false guard continues with the next arm. A guarded arm covers nothing: repeat its pattern in a later unguarded arm or end with an unguarded `_`.
+
+```recant
+edition "2027"
+enum Mode { Idle, Add(u32) }
+mode: Mode
+limit: u32
+out: u32
+fn main() {
+  match mode {
+    Mode::Add(value) if value > limit => { out += 2 },
+    Mode::Add(value) => { out += 1 },
+    Mode::Idle => {},
+  }
+}
+// run: [1, 5, 3, 0] -> [1, 5, 3, 2]
+// run: [1, 2, 3, 0] -> [1, 2, 3, 1]
+```
+
+Do not change a value that a guard reads in the guarded arm or in a later arm of the same `match`; the compiler reports `R-WF-026`. In the example, no arm can write `value` or `limit`. Move such an update after the `match`.
+
 ## Arrays, const parameters and aliases
 
 In edition 2027, scalar array elements are values in expressions: `out += a[i] * b[j]` and `dst[i] += a[i] + b[j]`. This includes shared parameters, struct fields, local arrays, matrices and 64-bit elements. The compiler loads each element into zero scratch words and uncomputes the reads after use. The update cannot write an array or index that its expression reads (Law L2). Nested indices such as `b[a[i]]` are supported. Indices must be public; secret elements retain their secrecy (Law L8). The direct `x ^= a[i]` form keeps its existing layout with no scratch words.
@@ -420,6 +441,7 @@ Place `#[budget(erased_bits <= 0, data <= N * 4)]` before `fn` to bound static e
 | A second `cant` meant to undo a call | Repeats forward work | Use `recant` with the same arguments. |
 | Omitted `fi` after changing the condition outside a supported `with` setup | R-WF-026 | Supply the correct exit assertion. |
 | Changing an enum tag in its match arm | Inverse cannot select the same arm | Keep the tag unchanged. |
+| Changing a value read by a match guard, in that arm or a later arm | Inverse cannot select the same arm (`R-WF-026`) | Keep guard inputs unchanged in the `match`. |
 | `let` outside a `with` setup | R-SYN-001 | Use `local ... { ... } delocal ...`, or a `with` setup. |
 | Changing setup storage in a `with` body | R-WF-028 | Read it and change a distinct output. |
 | `out += a[i]` in a legacy edition | R-WF-024 | Use edition 2027 for expression reads, or read and uncompute with `tmp ^= a[i]`. |
@@ -768,8 +790,8 @@ Add a guard to an arm with `Option::Some(v) if v > 10 => v`, `0..=255 if x % 2
 == 0 => 1`, or `_ if flag => 0`. The guard is a `const if` condition and can
 read the payload names of its arm. A false guard continues with the next arm.
 A guarded arm covers nothing: repeat its pattern in a later arm, and make the
-unguarded arms exhaustive. Guards are for constant `match` only; the
-reversible `match` statement refuses them.
+unguarded arms exhaustive. The reversible `match` statement has the same guard
+syntax (Enums and reversible match).
 
 Use `if let Option::Some(v) = opt { v + 1 } else { 0 }` to test one pattern,
 as a statement or as a value. Use `while let Step::Next(n) = step(cur) { cur =

@@ -402,8 +402,8 @@ pub enum Rule {
     ConstMatchExpression,
     /// `const match expr arm`
     ConstMatchExprArm,
-    /// `const match guard`
-    ConstMatchGuard,
+    /// `match guard`
+    MatchGuard,
     /// `const match`
     ConstMatch,
     /// `const match arm`
@@ -836,7 +836,7 @@ impl Rule {
         Rule::ConstIfExpression,
         Rule::ConstMatchExpression,
         Rule::ConstMatchExprArm,
-        Rule::ConstMatchGuard,
+        Rule::MatchGuard,
         Rule::ConstMatch,
         Rule::ConstMatchArm,
         Rule::ConstFunction,
@@ -1154,7 +1154,7 @@ impl Rule {
             Rule::ConstIfExpression => "const if expression",
             Rule::ConstMatchExpression => "const match expression",
             Rule::ConstMatchExprArm => "const match expr arm",
-            Rule::ConstMatchGuard => "const match guard",
+            Rule::MatchGuard => "match guard",
             Rule::ConstMatch => "const match",
             Rule::ConstMatchArm => "const match arm",
             Rule::ConstFunction => "const function",
@@ -1473,7 +1473,7 @@ impl Rule {
             Rule::ConstIfExpression => &BODY_CONST_IF_EXPRESSION,
             Rule::ConstMatchExpression => &BODY_CONST_MATCH_EXPRESSION,
             Rule::ConstMatchExprArm => &BODY_CONST_MATCH_EXPR_ARM,
-            Rule::ConstMatchGuard => &BODY_CONST_MATCH_GUARD,
+            Rule::MatchGuard => &BODY_MATCH_GUARD,
             Rule::ConstMatch => &BODY_CONST_MATCH,
             Rule::ConstMatchArm => &BODY_CONST_MATCH_ARM,
             Rule::ConstFunction => &BODY_CONST_FUNCTION,
@@ -1875,10 +1875,10 @@ static BODY_CONST_TUPLE_LITERAL: Node = Node::Seq(&[Node::Special(Special::Moder
 static BODY_CONST_EXPRESSION_ARRAY: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::ConstArrayLiteral)]);
 static BODY_CONST_IF_EXPRESSION: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Term("if"), Node::Alt(&[Node::Seq(&[Node::Term("let"), Node::Ref(Rule::ModernMatchPattern), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]), Node::Ref(Rule::Expression)]), Node::Ref(Rule::ConstBlock), Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ConstIfExpression), Node::Ref(Rule::ConstBlock)])]);
 static BODY_CONST_MATCH_EXPRESSION: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Term("match"), Node::Ref(Rule::Expression), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstMatchExprArm), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstMatchExprArm)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
-static BODY_CONST_MATCH_EXPR_ARM: Node = Node::Seq(&[Node::Ref(Rule::ModernMatchPattern), Node::Opt(&Node::Ref(Rule::ConstMatchGuard)), Node::Ref(Rule::Arrow), Node::Alt(&[Node::Ref(Rule::ConstBlock), Node::Ref(Rule::Expression)])]);
-static BODY_CONST_MATCH_GUARD: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression)]);
+static BODY_CONST_MATCH_EXPR_ARM: Node = Node::Seq(&[Node::Ref(Rule::ModernMatchPattern), Node::Opt(&Node::Ref(Rule::MatchGuard)), Node::Ref(Rule::Arrow), Node::Alt(&[Node::Ref(Rule::ConstBlock), Node::Ref(Rule::Expression)])]);
+static BODY_MATCH_GUARD: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression)]);
 static BODY_CONST_MATCH: Node = Node::Seq(&[Node::Term("match"), Node::Ref(Rule::Expression), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstMatchArm), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstMatchArm)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
-static BODY_CONST_MATCH_ARM: Node = Node::Seq(&[Node::Ref(Rule::ModernMatchPattern), Node::Opt(&Node::Ref(Rule::ConstMatchGuard)), Node::Ref(Rule::Arrow), Node::Ref(Rule::ConstBlock)]);
+static BODY_CONST_MATCH_ARM: Node = Node::Seq(&[Node::Ref(Rule::ModernMatchPattern), Node::Opt(&Node::Ref(Rule::MatchGuard)), Node::Ref(Rule::Arrow), Node::Ref(Rule::ConstBlock)]);
 static BODY_CONST_FUNCTION: Node = Node::Seq(&[Node::Term("const"), Node::Term("fn"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ConstParameters)), Node::Ref(Rule::ConstFunctionParameters), Node::Ref(Rule::ThinArrow), Node::Ref(Rule::ModernType), Node::Ref(Rule::ConstBlock)]);
 static BODY_CONST_FUNCTION_PARAMETERS: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ConstFunctionParameter), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstFunctionParameter)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_CONST_FUNCTION_PARAMETER: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ConstBindingPattern), Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]), Node::Ref(Rule::ConstReceiverParameter)]);
@@ -1949,7 +1949,7 @@ static BODY_MODERN_IF: Node = Node::Alt(&[Node::Ref(Rule::ModernIfLet), Node::Se
 static BODY_MODERN_IF_LET: Node = Node::Seq(&[Node::Term("if"), Node::Term("let"), Node::Ref(Rule::ModernMatchPattern), Node::Ref(Rule::Assign), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ModernIfLet), Node::Ref(Rule::ModernConditional), Node::Ref(Rule::ModernBlock)])]))]);
 static BODY_MODERN_CONDITIONAL: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Ref(Rule::ModernBlock), Node::Opt(&Node::Seq(&[Node::Term("else"), Node::Alt(&[Node::Ref(Rule::ModernIfLet), Node::Ref(Rule::ModernConditional), Node::Ref(Rule::ModernBlock)])]))]);
 static BODY_MODERN_MATCH: Node = Node::Seq(&[Node::Term("match"), Node::Ref(Rule::Expression), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ModernMatchArm), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ModernMatchArm)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
-static BODY_MODERN_MATCH_ARM: Node = Node::Seq(&[Node::Ref(Rule::ModernMatchPattern), Node::Ref(Rule::Arrow), Node::Ref(Rule::ModernBlock)]);
+static BODY_MODERN_MATCH_ARM: Node = Node::Seq(&[Node::Ref(Rule::ModernMatchPattern), Node::Opt(&Node::Ref(Rule::MatchGuard)), Node::Ref(Rule::Arrow), Node::Ref(Rule::ModernBlock)]);
 static BODY_MODERN_MATCH_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::ModernPatternAlternative), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Or), Node::Ref(Rule::ModernPatternAlternative)]))]);
 static BODY_MODERN_PATTERN_ALTERNATIVE: Node = Node::Alt(&[Node::Ref(Rule::ScalarPatternRange), Node::Seq(&[Node::Ref(Rule::VariantTag), Node::Opt(&Node::Alt(&[Node::Ref(Rule::TuplePattern), Node::Ref(Rule::ModernRecordPattern)]))]), Node::Ref(Rule::ScalarPatternAtom)]);
 static BODY_SCALAR_PATTERN_RANGE: Node = Node::Seq(&[Node::Ref(Rule::ScalarPatternAtom), Node::Alt(&[Node::Ref(Rule::InclusiveRange), Node::Ref(Rule::ExclusiveRange)]), Node::Ref(Rule::ScalarPatternAtom)]);

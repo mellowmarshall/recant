@@ -53,16 +53,26 @@ pub(crate) fn direction(dir: Dir) -> &'static str {
     }
 }
 
+pub(crate) struct Flags {
+    pub trace: Option<usize>,
+    pub json: bool,
+    pub named: bool,
+}
+
 pub(crate) fn command(
     file: &str,
     opts: &RunOpts,
     input: &[u32],
     opt: bool,
-    trace: Option<usize>,
-    json: bool,
+    sets: &[crate::named_store::Set],
+    Flags { trace, json, named }: Flags,
 ) -> Result<Exit, Exit> {
     let src = stages::read(file)?;
     let (m, map) = stages::module_mapped(file, &src, opt)?;
+    let opts = &crate::named_store::resolve(file, &m, sets, opts)?;
+    let layout = named
+        .then(|| crate::named_store::layout(file))
+        .transpose()?;
     let store = stages::start(&m, opts)?;
     let start = State::flat(m.vars.len(), &store).ok_or(Exit::Internal)?;
     let dir = if opts.backward {
@@ -74,7 +84,7 @@ pub(crate) fn command(
         map: map.as_ref(),
         lines: Lines::new(&src),
     };
-    let (text, exit) = stages::checked(&m, |c| {
+    let (text, exit, last) = stages::checked(&m, |c| {
         if opts.engine == Engine::Emu {
             return crate::run_trace_emu::run(c, opts, input, start);
         }
@@ -107,8 +117,18 @@ pub(crate) fn command(
         } else {
             human(&report, &locations, &streams.output)
         };
-        Ok((text, exit))
+        Ok((text, exit, report.result.as_ref().ok().map(State::words)))
     })?;
+    let text = match &layout {
+        None => text,
+        Some(layout) => {
+            let named = crate::named_store_render::report(layout, &m.vars, last.as_deref(), json)?;
+            match text.strip_suffix("}\n").filter(|_| json) {
+                Some(body) => format!("{body}{named}}}\n"),
+                None => text + &named,
+            }
+        }
+    };
     stages::say(&text)?;
     Ok(exit)
 }

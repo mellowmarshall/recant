@@ -23,7 +23,8 @@ pub(crate) fn help() -> &'static str {
 pub(crate) fn command(args: &args::Args) -> Result<Exit, Exit> {
     let src = stages::read(&args.file)?;
     let (module, map) = stages::module_mapped(&args.file, &src, args.opt)?;
-    let words = stages::start(&module, &args.run)?;
+    let run = crate::named_store::resolve(&args.file, &module, &args.sets, &args.run)?;
+    let words = stages::start(&module, &run)?;
     let start = State::flat(module.vars.len(), &words).ok_or(Exit::Internal)?;
     let dir = if args.run.backward {
         Dir::Backward

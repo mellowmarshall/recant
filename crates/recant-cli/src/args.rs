@@ -128,6 +128,10 @@ pub enum Cmd {
         trace: Option<usize>,
         #[doc = "Emit a structured run result."]
         json: bool,
+        #[doc = "Named `--set PATH=VALUE` start values."]
+        sets: Vec<(String, String)>,
+        #[doc = "Decode the final store as declared globals."]
+        named: bool,
     },
     /// `profile FILE ...` (both engines, forward: `opts.engine` and
     /// `opts.backward` are not used).
@@ -146,6 +150,8 @@ pub enum Cmd {
         json: bool,
         /// The energy figure instead of the profile (`--energy`).
         energy: Option<EnergyOpts>,
+        #[doc = "Named `--set PATH=VALUE` start values."]
+        sets: Vec<(String, String)>,
     },
     /// `analyze FILE ...` (`crate::analyze`).
     Analyze {
@@ -304,6 +310,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         };
         if seen.iter().any(|(f, _)| *f == a)
             && !(cmd == "lint" && matches!(a, "--rule" | "--exclude"))
+            && a != "--set"
         {
             return Err(format!("`{a}` is given twice"));
         }
@@ -321,6 +328,15 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         return doc::parse_args(files, &get).map(|c| Some(Cmd::Doc(c)));
     }
     let file = files.pop().ok_or("no input file")?;
+    let sets = crate::named_store::sets(
+        seen.iter()
+            .filter(|(f, _)| *f == "--set")
+            .filter_map(|(_, v)| *v),
+        get("--store").is_some(),
+    )?;
+    if !sets.is_empty() && get("--lift").is_some() {
+        return Err("--set requires a Recant source file, not --lift".into());
+    }
     if let Some(out) = val("-o")
         && same_file(out, &file)
     {
@@ -353,7 +369,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                 .transpose()?,
             budgets: val("--budgets").map(String::from),
         },
-        "bench" => Cmd::Bench(crate::bench::args::parse(file, &get)?),
+        "bench" => Cmd::Bench(crate::bench::args::parse(file, sets, &get)?),
         "onnx" => Cmd::Onnx(args_onnx::onnx(file, get("--json").is_some(), &val)?),
         "harness" => Cmd::Harness(args_harness::harness(
             file,
@@ -384,6 +400,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             opt: get("--opt").is_some(),
             json: get("--json").is_some(),
             energy: energy_opts(&val, get("--energy").is_some())?,
+            sets,
         },
         "analyze"
             if get("--lift").is_some()
@@ -420,6 +437,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             opts: run_opts(&val, get("--backward").is_some(), false)?,
             input: input_words(val("--input"))?,
             opt: get("--opt").is_some(),
+            sets,
+            named: get("--named").is_some(),
         },
     }))
 }

@@ -3,6 +3,7 @@ use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word, words};
 
 pub(crate) const FLAGS: &[&str] = &[
     "--store=",
+    "--set=",
     "--input=",
     "--backward",
     "--fuel=",
@@ -18,6 +19,7 @@ pub(crate) const FLAGS: &[&str] = &[
 pub struct Args {
     pub(crate) file: String,
     pub(crate) run: RunOpts,
+    pub(crate) sets: Vec<(String, String)>,
     pub(crate) input: Vec<u32>,
     pub(crate) opt: bool,
     pub(crate) max_events: usize,
@@ -27,6 +29,7 @@ pub struct Args {
 
 pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
     let mut values = std::collections::BTreeMap::new();
+    let mut sets = Vec::new();
     let mut file = None;
     let mut files_only = false;
     let mut args = args.iter();
@@ -45,7 +48,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
             } else {
                 ""
             };
-            if values.insert(a.as_str(), value).is_some() {
+            if a == "--set" {
+                sets.push(value);
+            } else if values.insert(a.as_str(), value).is_some() {
                 return Err(format!("{a} is given twice"));
             }
         } else if file.replace(a.clone()).is_some() {
@@ -73,6 +78,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
             budget: num("--budget", DEFAULT_BUDGET)?,
             steps: 0,
         },
+        sets: crate::named_store::sets(sets, values.contains_key("--store"))?,
         input: words(values.get("--input").copied().unwrap_or_default())?,
         opt: values.contains_key("--opt"),
         max_events,

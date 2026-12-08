@@ -9,7 +9,7 @@ pub(crate) fn run(
     opts: &RunOpts,
     input: &[u32],
     start: State,
-) -> Result<(String, Exit), Exit> {
+) -> Result<crate::stages::Finished, Exit> {
     let b = stages::build_mem(c, start.mem.len() as u32)?;
     let dir = if opts.backward {
         Dir::Backward
@@ -60,5 +60,10 @@ pub(crate) fn run(
             )
         }
     }
-    Ok((text + &run_trace_json::outputs(&outputs) + "}\n", exit))
+    let last = (exit == Exit::Ok).then(|| state.words());
+    Ok((
+        text + &run_trace_json::outputs(&outputs) + "}\n",
+        exit,
+        last,
+    ))
 }

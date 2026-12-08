@@ -117,7 +117,9 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--trace",
             "--trace-limit=",
             "--json",
+            "--named",
             "--store=",
+            "--set=",
             "--input=",
             "--backward",
             "--engine=",
@@ -133,6 +135,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: &[
             "--lift=",
             "--store=",
+            "--set=",
             "--input=",
             "--fuel=",
             "--budget=",
@@ -328,6 +331,8 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "-o" => "Write compiled PISA-T assembly to a file",
         "--msize" => "Data memory size in 32-bit words",
         "--store" => "Initial store words (comma-separated)",
+        "--set" => "Set one declared global, field or element by name (PATH=VALUE, repeatable)",
+        "--named" => "Print the final store decoded as declared globals",
         "--input" => "Input stream words (comma-separated)",
         "--trace" => "Emit source-mapped execution steps and stop backtraces (mir only)",
         "--trace-limit" => {

@@ -41,16 +41,17 @@ pub(crate) fn engine_name(e: Engine) -> &'static str {
 pub fn command(a: &Args) -> Result<Exit, Exit> {
     let src = stages::read(&a.file)?;
     let base = stages::module(&a.file, &src, a.variants == Variants::Opt)?;
+    let named = |o: &RunOpts| crate::named_store::resolve(&a.file, &base, &a.sets, o);
     let start = stages::start(
         &base,
-        &RunOpts {
+        &named(&RunOpts {
             store: a.store.clone(),
             backward: false,
             engine: Engine::Mir,
             fuel: a.fuel,
             budget: a.budget,
             steps: a.steps,
-        },
+        })?,
     )?;
     let mut variants: Vec<(&'static str, Module)> = Vec::new();
     match a.variants {

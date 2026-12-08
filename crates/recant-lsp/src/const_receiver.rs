@@ -154,7 +154,9 @@ fn returns(name: &str, inner: Receiver) -> Option<Receiver> {
             })
         }
         "clamp" | "pow" | "abs" | "signum" | "reverse_bits" | "swap_bytes"
-        | "next_power_of_two"
+        | "next_power_of_two" | "wrapping_add" | "wrapping_sub" | "wrapping_mul"
+        | "wrapping_neg" | "saturating_add" | "saturating_sub" | "saturating_mul" | "div_ceil"
+        | "next_multiple_of"
             if !sequence =>
         {
             Some(inner)

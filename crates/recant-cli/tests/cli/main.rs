@@ -52,6 +52,7 @@ mod derived_ops;
 mod diagnostics;
 mod diff;
 mod diff_eta;
+mod diff_v2;
 mod doc;
 mod doc_gate;
 mod doc_test_v2;

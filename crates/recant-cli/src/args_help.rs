@@ -45,6 +45,7 @@ pub fn usage() -> String {
                       [--cmos-ops N | --cmos-rv32 CRATE.rs] [--deny-thermodynamic-loss]
   recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove] [--opt]
                           [--store W,W,... | --set PATH=VALUE ...] [--fuel N] [--budget N] [--steps N]
+                          [--fail-on-regression [--max-regression-pct PCT]]
   recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt]
@@ -159,6 +160,9 @@ pub fn usage() -> String {
   diff       compare BASE and TARGET (files or git REV:PATH) on the // run: vectors (else all 0):
              --store gives one explicit vector for both sides; --opt optimizes both
              (recant-opt, as run --opt) before measuring; JSON schema recant.diff.v1
+             --fail-on-regression exits 1 when TARGET stops more runs, loses a cost bound,
+             degrades a tier, loses a proof, starts erasing bits, or grows erased bits,
+             steps or PISA-T words by more than --max-regression-pct PCT (default 0)
   cost       each procedure's worst-case event counts, inferred from the R-MIR with no run
              (crates/recant-mir/src/cost.rs states the classes; unbounded, with the reason, where
              no bound is proven), priced in aJ by the parameter set and labelled by it

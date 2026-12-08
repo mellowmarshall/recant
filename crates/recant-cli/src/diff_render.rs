@@ -1,4 +1,4 @@
-use super::{Args, Metrics, Report, Value};
+use super::{Args, Metrics, Report, Value, gate};
 use crate::args::RunOpts;
 use crate::check_prove::Proofs;
 use recant_syntax::render::string;
@@ -129,7 +129,7 @@ fn proof_metrics(a: &Proofs, b: &Proofs) -> (Metrics, Metrics) {
     (left, right)
 }
 
-pub(super) fn json(args: &Args, r: &Report) -> String {
+pub(super) fn json(args: &Args, r: &Report, verdict: Option<&gate::Verdict>) -> String {
     let procs: BTreeSet<_> = r
         .base
         .procedures
@@ -185,7 +185,7 @@ pub(super) fn json(args: &Args, r: &Report) -> String {
         )
     });
     format!(
-        "{{\"schema\":\"recant.diff.v1\",\"base\":{},\"target\":{},\"params\":{},\"opt\":{},\"start\":{},\"set\":[{}],\"method\":{},\"vectors\":[{}],\"energy_runs\":{},\"totals\":{},\"procedures\":{{{}}}{prove}}}\n",
+        "{{\"schema\":\"recant.diff.v1\",\"base\":{},\"target\":{},\"params\":{},\"opt\":{},\"start\":{},\"set\":[{}],\"method\":{},\"vectors\":[{}],\"energy_runs\":{},\"totals\":{},\"procedures\":{{{}}}{prove},\"regression\":{}}}\n",
         string(&args.base),
         string(&args.target),
         string(&r.params),
@@ -196,7 +196,8 @@ pub(super) fn json(args: &Args, r: &Report) -> String {
         vectors.join(","),
         r.energy_runs,
         metrics(&r.base.totals, &r.target.totals),
-        procedures.join(",")
+        procedures.join(","),
+        gate::json(verdict)
     )
 }
 
@@ -314,7 +315,7 @@ fn words(s: Option<&[u32]>, vars: usize) -> String {
     })
 }
 
-pub(super) fn table(a: &Args, r: &Report) -> String {
+pub(super) fn table(a: &Args, r: &Report, verdict: Option<&gate::Verdict>) -> String {
     let fmt = |s: &str| {
         if a.markdown { clean(s) } else { s.to_string() }
     };
@@ -376,6 +377,9 @@ pub(super) fn table(a: &Args, r: &Report) -> String {
     if let Some((x, y)) = &r.proof {
         let (x, y) = proof_metrics(x, y);
         rows(&mut out, "PROOF", &x, &y, a.markdown);
+    }
+    if let Some(v) = verdict {
+        out += &gate::table(v, fmt);
     }
     out
 }

@@ -199,6 +199,8 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--fuel=",
             "--budget=",
             "--steps=",
+            "--fail-on-regression",
+            "--max-regression-pct=",
         ],
     },
     CommandSpec {
@@ -363,6 +365,10 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--iterations" => "Number of fuzz iterations or timed bench iterations",
         "--warmup" => "Untimed bench iterations before timing (default 3)",
         "--compare-opt" => "Time the baseline and optimized program and require equal results",
+        "--fail-on-regression" => "Exit 1 when bench or diff finds a regression",
+        "--max-regression-pct" => {
+            "Allowed count growth in percent before --fail-on-regression fails (default 0)"
+        }
         "--round-trip" => "Run backward after forward and require the start store back",
         "--seed" => "Deterministic PRNG seed for fuzzing",
         "--corpus" => "Replay DIR/*.seed before fuzzing and save a new failure there",

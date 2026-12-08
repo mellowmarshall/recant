@@ -28,7 +28,25 @@ impl Names {
         })
     }
 
+    pub(crate) fn with_memory(mut self, memory: bool) -> Self {
+        self.memory = memory;
+        self
+    }
+
     fn store(&self, block: &str) -> Result<String, String> {
+        let mut words = self.words(block)?;
+        if !self.memory {
+            words.truncate(self.vars.len());
+        }
+        let (vars, mem) = words.split_at(self.vars.len().min(words.len()));
+        let list = |ws: &[u32]| Outcome::Ok(ws.to_vec()).to_string();
+        Ok(match mem.is_empty() {
+            true => list(vars),
+            false => format!("{} m {}", list(vars), list(mem)),
+        })
+    }
+
+    pub(crate) fn words(&self, block: &str) -> Result<Vec<u32>, String> {
         let mut words = blank(&self.layout, &self.vars);
         let mut seen: Vec<(Vec<usize>, &str)> = Vec::new();
         let trimmed = block.trim();
@@ -74,15 +92,7 @@ impl Names {
             write(&mut words, &at, &ws)?;
             seen.push((at, path));
         }
-        if !self.memory {
-            words.truncate(self.vars.len());
-        }
-        let (vars, mem) = words.split_at(self.vars.len().min(words.len()));
-        let list = |ws: &[u32]| Outcome::Ok(ws.to_vec()).to_string();
-        Ok(match mem.is_empty() {
-            true => list(vars),
-            false => format!("{} m {}", list(vars), list(mem)),
-        })
+        Ok(words)
     }
 }
 

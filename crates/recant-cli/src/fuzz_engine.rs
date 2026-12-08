@@ -1,4 +1,5 @@
-use super::{Args, store, words};
+use super::report::store;
+use super::{Args, words};
 use crate::args_test::Engines;
 use recant_ast::contracts::{Side, Subject};
 use recant_backend::Compiled;

@@ -2,19 +2,24 @@
 
 use crate::args_test::Engines;
 use crate::exit::Exit;
+use crate::named_runs::Names;
+use crate::named_store::Set;
+use crate::named_store_render::decode;
 use crate::stages;
 use recant_ast::contracts::{Side, Subject, Term, Words};
-use recant_ast::runs::Outcome;
 use recant_syntax::contracts;
-use recant_syntax::render::string;
 use std::path::Path;
 
 #[path = "fuzz_engine.rs"]
 mod engine;
 #[path = "fuzz_opt.rs"]
 mod opt;
+#[path = "fuzz_report.rs"]
+mod report;
 #[path = "fuzz_shrink.rs"]
 mod shrink;
+#[path = "fuzz_types.rs"]
+mod types;
 
 #[doc = "The fuzz command's input, deterministic seed, bounds and output format."]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +32,9 @@ pub struct Args {
     json: bool,
     opt: bool,
     replay: Option<Vec<u32>>,
+    named_replay: Option<String>,
+    sets: Vec<Set>,
+    named: bool,
 }
 
 pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
@@ -39,7 +47,11 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
         json: false,
         opt: false,
         replay: None,
+        named_replay: None,
+        sets: Vec::new(),
+        named: false,
     };
+    let mut sets = Vec::new();
     let mut file = None;
     let mut seen = Vec::new();
     let mut files_only = false;
@@ -55,13 +67,18 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
             }
             continue;
         }
+        if a == "--set" {
+            sets.push(it.next().ok_or("--set needs a value")?.clone());
+            continue;
+        }
         if seen.contains(a) {
             return Err(format!("{a} is given twice"));
         }
         seen.push(a.clone());
-        if a == "--json" || a == "--opt" {
+        if matches!(a.as_str(), "--json" | "--opt" | "--named") {
             out.json |= a == "--json";
             out.opt |= a == "--opt";
+            out.named |= a == "--named";
             continue;
         }
         if !matches!(
@@ -71,6 +88,10 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
             return Err(format!("fuzz takes no flag {a}"));
         }
         let v = it.next().ok_or_else(|| format!("{a} needs a value"))?;
+        if a == "--replay" && v.trim_start().starts_with('{') {
+            out.named_replay = Some(v.clone());
+            continue;
+        }
         if a == "--replay" {
             out.replay = Some(
                 v.split(',')
@@ -108,53 +129,15 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
         }
     }
     out.file = file.ok_or("no input file")?;
-    if out.replay.is_some() {
+    out.sets = crate::named_store::sets(sets.iter().map(String::as_str), false)?;
+    let replay = out.replay.is_some() || out.named_replay.is_some();
+    if replay && !out.sets.is_empty() {
+        return Err("--set cannot be combined with --replay".into());
+    }
+    if replay {
         out.iterations = 1;
     }
     Ok(out)
-}
-
-struct Generator(u64);
-
-impl Generator {
-    fn next(&mut self) -> u32 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        (z ^ (z >> 31)) as u32
-    }
-
-    fn edge(i: u64) -> u32 {
-        match i % 52 {
-            0 => 0,
-            1 => 1,
-            2 => 2,
-            3 => u32::MAX,
-            4 => i32::MIN as u32,
-            5 => i32::MAX as u32,
-            6..=37 => 1 << (i % 52 - 6),
-            k => (k - 35) as u32,
-        }
-    }
-
-    fn input(&mut self, attempt: u64, words: usize, zero: &[usize]) -> Vec<u32> {
-        let mut input: Vec<u32> = (0..words)
-            .map(|_| {
-                if attempt < 52 {
-                    Self::edge(attempt)
-                } else if self.next().is_multiple_of(2) {
-                    Self::edge(u64::from(self.next()))
-                } else {
-                    self.next()
-                }
-            })
-            .collect();
-        for &i in zero {
-            input[i] = 0;
-        }
-        input
-    }
 }
 
 fn words<'a>(sub: &'a Subject, input: &'a [u32]) -> Words<'a> {
@@ -210,69 +193,6 @@ fn memory(sub: &Subject, (file, src): (&str, &str), used: bool) -> Result<u32, S
         .ok_or_else(|| "the program uses raw memory: state its size with a // run: line".into())
 }
 
-fn store(input: &[u32], n: usize) -> String {
-    let vars = Outcome::Ok(input[..n].to_vec()).to_string();
-    if input.len() == n {
-        vars
-    } else {
-        format!("{vars} m {}", Outcome::Ok(input[n..].to_vec()))
-    }
-}
-
-struct Failure {
-    fault: engine::Fault,
-    input: Vec<u32>,
-    run_line: String,
-    replay_command: String,
-}
-
-fn report(a: &Args, checked: u32, skipped: u64, failure: Option<Failure>) -> String {
-    let passed = failure.is_none() && checked == a.iterations;
-    let engine = a.engine.name();
-    if a.json {
-        let failure = failure.map_or_else(
-            || "null".into(),
-            |f| {
-                format!(
-                    "{{\"property\":{},\"shrunk_input\":{:?},\"run_line\":{},\"detail\":{}}}",
-                    string(f.fault.property),
-                    f.input,
-                    string(&f.run_line),
-                    string(&format!("{}; replay: {}", f.fault.detail, f.replay_command))
-                )
-            },
-        );
-        format!(
-            "{{\"passed\":{passed},\"seed\":{},\"iterations\":{},\"checked\":{checked},\"skipped_requires\":{skipped},\"engine\":\"{engine}\",\"max_steps\":{},\"opt\":{},\"replay\":{},\"failure\":{failure}}}\n",
-            a.seed,
-            a.iterations,
-            a.max_steps,
-            a.opt,
-            a.replay
-                .as_ref()
-                .map_or_else(|| "null".into(), |ws| format!("{ws:?}"))
-        )
-    } else {
-        let status = if passed { "PASS" } else { "FAIL" };
-        let mut text = format!(
-            "{status} seed={} iterations={} checked={checked} skipped_requires={skipped} engine={engine} max_steps={} opt={} replay={:?}\n",
-            a.seed, a.iterations, a.max_steps, a.opt, a.replay
-        );
-        if let Some(f) = failure {
-            let kind = if a.replay.is_some() {
-                "replay"
-            } else {
-                "shrunk"
-            };
-            text += &format!(
-                "{}: {}\n{kind} start store: {:?}\n{}\nreplay: {}\n",
-                f.fault.property, f.fault.detail, f.input, f.run_line, f.replay_command
-            );
-        }
-        text
-    }
-}
-
 pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let src = stages::read(&a.file)?;
     let contracted = contracts::parse_file(Path::new(&a.file), &src).map_err(|ds| {
@@ -282,9 +202,36 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let sub = contracted.main_subject();
     let module = stages::module(&a.file, &src, false)?;
     let uses_memory = stages::uses_memory(&module);
+    let has_memory = uses_memory || sub.clauses.iter().any(|c| reads_memory(&c.term));
     let msize =
         memory(&sub, (&a.file, &src), uses_memory).map_err(|e| stages::fail(Exit::Usage, e))?;
     let width = module.vars.len() + msize as usize;
+    let needs_names = a.named || !a.sets.is_empty() || a.named_replay.is_some();
+    let names = match Names::new(&a.file, &src, &module) {
+        Ok(names) => Some(names.with_memory(has_memory)),
+        Err(e) if needs_names => return Err(stages::fail(Exit::Diagnostics, e)),
+        Err(_) => None,
+    };
+    let layout = names.as_ref().map(|n| &n.layout);
+    let usage = |e: String| stages::fail(Exit::Usage, e);
+    let mut resolved = a.clone();
+    if let (Some(spec), Some(names)) = (&a.named_replay, &names) {
+        resolved.replay = Some(types::named_replay(names, spec, width).map_err(usage)?);
+    }
+    let a = &resolved;
+    let pins = match layout {
+        Some(l) => types::pins(l, &module.vars, &a.sets, has_memory, width)
+            .map_err(|e| usage(format!("--set {e}")))?,
+        None => Vec::new(),
+    };
+    let types = types::Types::new(
+        width,
+        layout,
+        &module.vars,
+        &sub.zero,
+        contracted.enum_tags(),
+        pins,
+    );
     if let Some(input) = &a.replay
         && input.len() != width
     {
@@ -314,20 +261,13 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
                 .opt
                 .then(|| engine::Runner::new(oc, optimized_build.as_ref(), &sub, a, uses_memory));
             let check = |input: &[u32]| opt::check(&runner, optimized_runner.as_ref(), input);
-            let mut generator = Generator(a.seed);
+            let mut generator = types::Generator(a.seed);
             let (mut checked, mut skipped) = (0, 0);
             let cap = u64::from(a.iterations) * 128 + 1024;
             let mut failure = None;
             for attempt in 0..cap {
-                let mut input = a
-                    .replay
-                    .clone()
-                    .unwrap_or_else(|| generator.input(attempt, width, &sub.zero));
-                if a.replay.is_none() {
-                    for &(index, count) in contracted.enum_tags() {
-                        input[index] %= count;
-                    }
-                }
+                let input =
+                    (a.replay.clone()).unwrap_or_else(|| types.input(&mut generator, attempt));
                 if a.replay.is_none() && !requires(&sub, &input) {
                     skipped += 1;
                     continue;
@@ -338,7 +278,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
                     let input = if a.replay.is_some() {
                         input
                     } else {
-                        shrink::shrink(input, |candidate| {
+                        shrink::shrink(input, &types, |candidate| {
                             requires(&sub, candidate)
                                 && check(candidate).is_some_and(|f| f.property == property)
                         })
@@ -355,7 +295,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
                     } else {
                         format!(
                             "// run: {} -> {} with fuel {} with budget {}{}",
-                            store(start_slice, module.vars.len()),
+                            report::store(start_slice, module.vars.len()),
                             fault.result,
                             a.max_steps,
                             a.max_steps,
@@ -366,11 +306,20 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
                             }
                         )
                     };
-                    failure = Some(Failure {
+                    let named = match (a.named, layout) {
+                        (true, Some(l)) => {
+                            Some(decode(l, &module.vars, &input).map_err(|e| {
+                                stages::fail(Exit::Internal, format!("--named: {e}"))
+                            })?)
+                        }
+                        _ => None,
+                    };
+                    failure = Some(report::Failure {
                         replay_command: replay_command.clone(),
                         fault,
                         input,
                         run_line,
+                        named,
                     });
                     break;
                 }
@@ -379,7 +328,8 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
                 }
             }
             if failure.is_none() && checked < a.iterations {
-                failure = Some(Failure {
+                failure = Some(report::Failure {
+                    named: None,
                     fault: engine::Fault {
                         property: "requires_exhausted",
                         detail: format!(
@@ -396,7 +346,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
                 });
             }
             let passed = failure.is_none();
-            stages::say(&report(a, checked, skipped, failure))?;
+            stages::say(&report::text(a, checked, skipped, failure))?;
             Ok(if passed { Exit::Ok } else { Exit::Diagnostics })
         })
     })

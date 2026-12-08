@@ -3,7 +3,8 @@ use super::{Args, requires};
 use recant_mir::interp::State;
 
 pub(super) fn replay_command(a: &Args, input: Option<&[u32]>) -> String {
-    let file = format!("'{}'", a.file.replace('\'', "'\"'\"'"));
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\"'\"'"));
+    let file = quote(&a.file);
     let mut command = format!(
         "recant fuzz {file} --seed {} --iterations {} --engine {} --max-steps {}{}",
         a.seed,
@@ -12,7 +13,16 @@ pub(super) fn replay_command(a: &Args, input: Option<&[u32]>) -> String {
         a.max_steps,
         if a.opt { " --opt" } else { "" }
     );
-    if let Some(input) = input.filter(|input| !input.is_empty()) {
+    if a.named {
+        command += " --named";
+    }
+    let input = input.filter(|input| !input.is_empty());
+    if input.is_none() {
+        for (path, value) in &a.sets {
+            command += &format!(" --set {}", quote(&format!("{path}={value}")));
+        }
+    }
+    if let Some(input) = input {
         command += &format!(
             " --replay {}",
             input

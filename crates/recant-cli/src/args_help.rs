@@ -45,7 +45,9 @@ pub fn usage() -> String {
   recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove]
   recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
-  recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt] [--replay W,W,...] [--json]
+  recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt]
+                     [--set PATH=VALUE ... | --replay W,W,... | --replay '{{ PATH = VALUE, ... }}']
+                     [--named] [--json]
 {BENCH_USAGE}{REPL_USAGE}{COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
 
   After `--` every argument is a path; `fmt` reads stdin for `-`.
@@ -109,6 +111,11 @@ pub fn usage() -> String {
              --opt compares original and optimized execution on each selected engine.
              --replay checks exactly one store (variables then memory), without shrinking;
              invalid requires or nonzero scope slots fail. JSON includes opt and replay.
+             --replay '{{ PATH = VALUE, ... }}' names the store; unnamed words are 0.
+             Typed globals get typed inputs: bool 0 or 1, u8/i8/u16/i16 in range, u64/i64
+             as full 64-bit pairs; shrinking keeps each value in its type.
+             --set PATH=VALUE (repeatable, not with --replay) pins a value in every input.
+             --named adds the decoded counterexample (named_input; JSON failure.named_input).
   bench      verify one run, then time --warmup (default 3) untimed and --iterations (default 20)
              timed runs per engine (default mir); --round-trip also runs backward to the start;
              --opt times the optimized program; --compare-opt times both and requires equal

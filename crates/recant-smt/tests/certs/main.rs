@@ -128,6 +128,9 @@ mod pure_fold_bitwise;
 mod q16_div;
 mod q16_hypot;
 mod q16_sqrt;
+mod qgemm_lcg;
+#[path = "../../../recant-lift/tests/support/qgemm_lcg_ir.rs"]
+mod qgemm_lcg_ir;
 mod qmatrix_fit;
 mod qtensor_new;
 #[path = "../../../recant-lift/tests/support/qtensor_new_ir.rs"]

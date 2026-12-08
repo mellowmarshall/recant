@@ -141,20 +141,32 @@ fn panic_attributes(t: &[&str], target: Target) -> bool {
     whole(read())
 }
 
-pub(crate) fn effective_argmem_writable(toks: &[Token]) -> bool {
+/// Effective `(argmem_readable, argmem_writable)` permissions from an
+/// `attributes #N` token stream (LLVM defaults to `(true, true)` when no
+/// `memory(...)` clause restricts argument memory).
+pub(crate) fn effective_argmem_access(toks: &[Token]) -> (bool, bool) {
     let words: Vec<&str> = toks.iter().map(|tk| tk.0.as_str()).collect();
     let Some(m_pos) = words.iter().position(|&w| w == "memory") else {
-        return true;
+        return (true, true);
     };
     let rest = &words[m_pos + 2..];
     let close = rest.iter().position(|&w| w == ")").unwrap_or(rest.len());
-    let mut mode = "none";
+    let mut default_mode = "none";
+    let mut argmem_mode = None;
     for item in rest[..close].split(|&w| w == ",") {
         match item {
-            [m] => mode = m,
-            ["argmem", ":", m] => mode = m,
+            [m] => default_mode = m,
+            ["argmem", ":", m] => argmem_mode = Some(*m),
             _ => {}
         }
     }
-    matches!(mode, "write" | "readwrite")
+    let mode = argmem_mode.unwrap_or(default_mode);
+    (
+        matches!(mode, "read" | "readwrite"),
+        matches!(mode, "write" | "readwrite"),
+    )
+}
+
+pub(crate) fn effective_argmem_writable(toks: &[Token]) -> bool {
+    effective_argmem_access(toks).1
 }

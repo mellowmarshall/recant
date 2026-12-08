@@ -302,7 +302,7 @@ pub(crate) fn read_gated(
     }
     let panics = crate::panic::guard(&mut blocks, &panics, &|l, m| r.unsupported(l, m))?;
     // last, so every narrower refusal keeps its name (`crate::ptr_use`)
-    crate::ptr_use::check(lines[start], &r.sym, &local.lines)
+    crate::ptr_use::check(&lines, lines[start], &r.sym, &local.lines)
         .map_err(|(line, why)| r.unsupported(line, why))?;
     Ok(Function {
         name: name.to_string(),

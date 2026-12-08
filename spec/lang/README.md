@@ -57,7 +57,14 @@ speedup. A stop, failed round trip or optimizer mismatch exits 1; invalid flags
 exit 2. Reports show deterministic counts (steps, cycles, burns, code words,
 ancillas, spills) and `min`, `median`, `mean`, `p95` and `max` latency.
 `--markdown` prints tables, and `--json` prints schema `recant.bench.v1` with
-`null` for undefined rates.
+`null` for undefined rates. `--save-baseline FILE` writes the run's
+`recant.bench.v1` snapshot. `--baseline FILE` reads a snapshot before the run
+and compares each `(variant, engine)` with it (a top-level `baseline` object in
+JSON); a wrong schema or mode, or a missing or duplicate entry, exits 1.
+`--fail-on-regression` exits 1, without writing `--save-baseline`, when total
+steps or cycles, burns, code words, ancillas or spills grow;
+`--max-regression-pct PCT` allows growth up to PCT percent, but growth from 0
+always fails. Latency is reported, never gated.
 
 `recant repl [--load FILE.rc] [--commands "LINE; ..."] [--opt] [--fuel N]
 [--budget N] [--json]` is an edition `"2027"` scratchpad. An expression (or

@@ -18,7 +18,7 @@ pub fn usage() -> String {
         "usage:
   recant fmt FILE.rc|-
   recant fmt --check|--write [PATH...]
-  recant init [DIR] [--name NAME]
+  recant init [DIR] [--name NAME] [--edition 2026|2027] [--template minimal|crypto|dsp|ecc|lib] [--json]
   recant check FILE.rc [--json | --format sarif] [--prove [--explain]] [--budgets FILE] [--params PARAMS]
 {TEST_USAGE}{LINT_USAGE}{DOC_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
                  [--prove] [--json]
@@ -55,7 +55,11 @@ pub fn usage() -> String {
              Directories recurse over .rc files, excluding hidden directories and target.
              With no paths, --check and --write use project roots or the current directory.
              The path - reads stdin; --write does not accept stdin.
-  init       write recant.toml and src/main.rc in DIR (default .)
+  init       write recant.toml, src/ and tests/ in DIR (default .); existing files are never replaced
+             --template minimal (default) uses edition 2026 unless --edition 2027;
+             crypto, dsp and ecc import std/crypto.rc, std/transform.rc or std/ecc.rc;
+             lib writes src/lib.rc, src/main.rc and tests/roundtrip.rc. These four need edition 2027.
+             --json prints the recant.init.v1 object with the sorted files written
   Projects use recant.toml for package imports, test roots and energy defaults.
   std/ imports use RECANT_STDLIB, scoped examples above the source, or the compiler checkout.
   Paths in recant.toml are relative to that file. Explicit options override project defaults.

@@ -76,6 +76,10 @@ main in `procs`, count both call directions in `calls`, both burn directions in
 `instructions` but not to those operation categories. Combining `--dot` and
 `--json` is a usage error.
 
+## Starting a project
+
+`recant init [DIR] [--name NAME] [--edition 2026|2027] [--template minimal|crypto|dsp|ecc|lib] [--json]` writes `recant.toml`, `src/` and `tests/`. Without flags it writes the edition 2026 `minimal` counter; `--edition 2027` writes the same counter as `fn main()`. `crypto`, `dsp` and `ecc` import `std/crypto.rc`, `std/transform.rc` and `std/ecc.rc` with zero-erasure budgets. `lib` writes `src/lib.rc`, `src/main.rc` and `tests/roundtrip.rc`. These four templates use edition 2027; `--edition 2026` with them is a usage error (exit 2). Each generated file passes `recant check`, `recant test --opt --engine both`, `recant fmt --check`, `recant lint` and `recant doc`. Init never replaces a file: when one exists, it removes the files it wrote and exits 7. `--json` prints `{"schema":"recant.init.v1","ok":true,"dir":...,"name":...,"edition":...,"template":...,"files":[...]}` with the sorted relative paths it wrote.
+
 ## Edition 2027
 
 Put `edition "2027"` before imports and declarations. Omit the header, or write `edition "2026"`, for legacy syntax. Each imported file selects its own edition. `recant editions --json` lists supported editions and the default.

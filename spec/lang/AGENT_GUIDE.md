@@ -36,6 +36,11 @@ The store is `x`, `y`, `out.sum`, `out.diff`, then the scratch slot `t`. Arithme
 
 ## Toolchain workflow
 
+Use `recant init app --template lib --json` to start a project. Templates are
+`minimal` (edition 2026 unless `--edition 2027`), and the edition 2027
+`crypto`, `dsp`, `ecc` and `lib`. Each generated file passes check, test, fmt,
+lint and doc. Init refuses to replace files and removes its partial output.
+
 Use `recant fuzz kernel.rc --opt --engine both --json` to check the optimizer
 against unoptimized execution on R-MIR and PISA-T. The command also checks
 contracts and reversal. Use the reported `--replay W,W,...` command to check a

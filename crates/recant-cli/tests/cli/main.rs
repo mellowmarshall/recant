@@ -60,6 +60,7 @@ mod fuzz_opt_mir_dot;
 mod harness;
 mod impl_methods;
 mod init_manifest;
+mod init_v2;
 mod io;
 mod lifted_opt;
 mod lifted_opt_mem;

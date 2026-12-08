@@ -1,5 +1,7 @@
 #![doc = "Compare source revisions on the same input vectors."]
 
+#[path = "diff_gate.rs"]
+mod gate;
 #[path = "diff_input.rs"]
 mod input;
 #[path = "diff_measure.rs"]
@@ -8,6 +10,7 @@ mod measure;
 mod render;
 
 use crate::args::{Cmd, EnergyOpts, Engine, RunOpts};
+use crate::bench::args::Pct;
 use crate::check_prove::{Proofs, prove_file};
 use crate::exit::Exit;
 use crate::stages::{self, fail};
@@ -31,6 +34,8 @@ pub struct Args {
     fuel: Option<u32>,
     budget: Option<u32>,
     steps: Option<u64>,
+    fail_on_regression: bool,
+    max_regression_pct: Option<Pct>,
 }
 
 pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
@@ -50,6 +55,8 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
         fuel: None,
         budget: None,
         steps: None,
+        fail_on_regression: false,
+        max_regression_pct: None,
     };
     let mut specs = Vec::new();
     let mut files = Vec::new();
@@ -70,6 +77,18 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
                 "--markdown" => a.markdown = true,
                 "--prove" => a.prove = true,
                 "--opt" => a.opt = true,
+                "--fail-on-regression" => a.fail_on_regression = true,
+                "--max-regression-pct" => {
+                    let v = it.next().ok_or("--max-regression-pct needs a value")?;
+                    a.max_regression_pct = Some(match v.parse::<f64>() {
+                        Ok(p) if p.is_finite() && p >= 0.0 => Pct(p.abs()),
+                        _ => {
+                            return Err(format!(
+                                "--max-regression-pct: `{v}` is not a finite percentage of at least 0"
+                            ));
+                        }
+                    });
+                }
                 "--params" => a.params = Some(it.next().ok_or("--params needs a value")?.clone()),
                 "--set" => specs.push(it.next().ok_or("--set needs a value")?.as_str()),
                 "--store" => {
@@ -98,6 +117,9 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
     }
     if a.json && a.markdown {
         return Err("choose --json or --markdown".into());
+    }
+    if a.max_regression_pct.is_some() && !a.fail_on_regression {
+        return Err("--max-regression-pct requires --fail-on-regression".into());
     }
     a.sets = crate::named_store::sets(specs, a.store.is_some())?;
     let [base, target] = files.as_slice() else {
@@ -169,9 +191,6 @@ fn vectors(a: &Args, left: &[Run], right: &[Run]) -> Vec<RunOpts> {
             });
         }
     }
-    if out.is_empty() {
-        out.push(explicit(a, None));
-    }
     out
 }
 
@@ -229,6 +248,27 @@ fn starts(
             ),
         ));
     }
+    let memory = |i: &Input, m: &Module| {
+        if stages::uses_memory(m) {
+            crate::named_store::declared_memory(&i.file) as usize
+        } else {
+            0
+        }
+    };
+    let (base_mem, target_mem) = (memory(base, bm), memory(target, tm));
+    if base_mem != target_mem
+        && bl
+            .iter()
+            .chain(tl)
+            .any(|r| r.start.len().saturating_sub(bm.vars.len()) < base_mem.max(target_mem))
+    {
+        return Err(fail(
+            Exit::Usage,
+            format!(
+                "cannot share // run: vectors across mismatched declared memory widths ({base_mem} vs {target_mem} words)"
+            ),
+        ));
+    }
     let v = vectors(a, bl, tl);
     Ok((v.clone(), v))
 }
@@ -275,10 +315,17 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     };
     measure::dynamic(&mut report.base, &br, &eligible, &params)?;
     measure::dynamic(&mut report.target, &tr, &eligible, &params)?;
+    let verdict = a
+        .fail_on_regression
+        .then(|| gate::check(&report, a.max_regression_pct.map_or(0.0, |Pct(p)| p)));
     stages::say(&if a.json {
-        render::json(a, &report)
+        render::json(a, &report, verdict.as_ref())
     } else {
-        render::table(a, &report)
+        render::table(a, &report, verdict.as_ref())
     })?;
-    Ok(Exit::Ok)
+    Ok(if verdict.is_some_and(|v| !v.passed) {
+        Exit::Diagnostics
+    } else {
+        Exit::Ok
+    })
 }

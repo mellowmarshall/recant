@@ -142,6 +142,7 @@ mod lift_support;
 #[allow(unused_imports)]
 pub(crate) use lift_support::ir;
 
+mod mir_v2;
 mod multi_dim;
 mod named_run_vectors;
 mod named_store;

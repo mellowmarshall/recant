@@ -90,17 +90,8 @@ pub enum Cmd {
         #[doc = "Write JSON output."]
         json: bool,
     },
-    /// `mir FILE [--opt]`.
-    Mir {
-        /// The file.
-        file: String,
-        /// Rewrite the linear regions first.
-        opt: bool,
-        #[doc = "Emit Graphviz control flow."]
-        dot: bool,
-        #[doc = "Emit structured R-MIR."]
-        json: bool,
-    },
+    #[doc = "`mir FILE [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]`."]
+    Mir(crate::mir_export::Args),
     /// `build FILE [-o OUT] [--opt] [--msize N]`.
     Build {
         /// The file.
@@ -355,15 +346,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             budgets: val("--budgets").map(String::from),
             params: val("--params").map(String::from),
         }),
-        "mir" if get("--dot").is_some() && get("--json").is_some() => {
-            return Err("--dot and --json cannot be combined".into());
-        }
-        "mir" => Cmd::Mir {
-            file,
-            opt: get("--opt").is_some(),
-            dot: get("--dot").is_some(),
-            json: get("--json").is_some(),
-        },
+        "mir" => Cmd::Mir(crate::mir_export::parse(file, &get)?),
         "build" => Cmd::Build {
             file,
             out: val("-o").map(String::from),

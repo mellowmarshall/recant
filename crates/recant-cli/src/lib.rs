@@ -74,7 +74,8 @@ pub mod init;
 pub mod init_templates;
 mod lint;
 pub mod man;
-mod mir_export;
+pub mod mir_export;
+mod mir_stats;
 mod named_runs;
 mod named_store;
 mod named_store_render;
@@ -173,12 +174,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             stages::say(&text)?;
             Ok(Exit::Ok)
         }
-        Cmd::Mir {
-            file,
-            opt,
-            dot,
-            json,
-        } => mir_export::command(&file, opt, dot, json),
+        Cmd::Mir(a) => mir_export::command(&a),
         Cmd::Build {
             file,
             out,

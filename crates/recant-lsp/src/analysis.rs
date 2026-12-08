@@ -319,27 +319,7 @@ impl Analysis {
         )
     }
 
-    pub(crate) fn fields(
-        &self,
-        file: usize,
-        base: usize,
-        offset: usize,
-    ) -> Option<impl Iterator<Item = Resolved<'_>>> {
-        let tokens = &self.graph.files[file].tokens;
-        let path = crate::record_array_symbols::field_path(tokens, base)?;
-        let mut names = path.into_iter();
-        names.next()?;
-        let root = crate::record_array_symbols::field_base(tokens, base)?;
-        let mut hit = self.qualified(file, root, offset)?;
-        for name in names {
-            hit = self
-                .members(&hit)?
-                .find(|field| field.symbol.name == name)?;
-        }
-        self.members(&hit)
-    }
-
-    fn members<'a>(
+    pub(crate) fn members<'a>(
         &'a self,
         hit: &Resolved<'a>,
     ) -> Option<impl Iterator<Item = Resolved<'a>> + use<'a>> {

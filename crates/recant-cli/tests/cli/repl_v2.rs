@@ -370,14 +370,25 @@ fn repl_v2_type_reports_constants_and_store_variables() {
     json(
         &repl(
             &["--json"],
-            &format!("{KINDS}; :t (1 as u16).to_le_bytes(); :t p; :t; :t nope"),
+            &format!(
+                "{KINDS}; secret k: u32; :t (1 as u16).to_le_bytes(); :t p; :t k; \
+                 :t [1 as u8, 2, 3]; :t [1 as u8; 4]; :t [300 as u8]; :t [1, 2 as u16]; \
+                 :t [[1, 2], [3 as u8, 4]]; :t [1 as u8, 2 as u16]; :t; :t nope"
+            ),
         ),
         r#"
-t=r[6]
+t=r[7]
 assert t['kind']=='type' and t['ok'] and t['type']=='[u8; 2]' and t['value']=='[1, 0]'
-v=r[7]
+v=r[8]
 assert v['kind']=='type' and v['type']=='Point' and 'value' not in v and v['text']=='p: Point\n'
-assert [(j['kind'],j['ok']) for j in r[8:]]==[('type',False),('type',False)]
+sk=r[9]
+assert sk['kind']=='type' and sk['ok'] and sk['type']=='secret u32' and 'value' not in sk and sk['text']=='k: secret u32\n'
+assert (r[10]['type'], r[10]['value']) == ('[u8; 3]', '[1, 2, 3]')
+assert (r[11]['type'], r[11]['value']) == ('[u8; 4]', '[1, 1, 1, 1]')
+assert (r[12]['type'], r[12]['value']) == ('[u8; 1]', '[44]')
+assert (r[13]['type'], r[13]['value']) == ('[u16; 2]', '[1, 2]')
+assert (r[14]['type'], r[14]['value']) == ('[[u8; 2]; 2]', '[[1, 2], [3, 4]]')
+assert [(j['kind'],j['ok']) for j in r[15:]]==[('type',False),('type',False),('type',False)]
 "#,
     );
 }

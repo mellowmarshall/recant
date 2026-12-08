@@ -16,7 +16,7 @@ fn with(text: String, value: Option<String>, fields: String) -> Result<Reply, St
     })
 }
 
-fn shape(s: &ConstShape) -> String {
+pub(super) fn shape(s: &ConstShape) -> String {
     match s {
         ConstShape::Scalar(t) => format!("{t:?}").to_lowercase(),
         ConstShape::Array(e, n) => format!("[{}; {n}]", shape(e)),
@@ -35,13 +35,24 @@ fn declared(defs: &Defs, name: &str) -> Option<String> {
         .filter(|e| e.section == Section::Decl && e.key.as_deref() == Some(name))
         .find_map(|e| {
             let h = head(&e.text);
-            let rest = h
-                .trim()
-                .strip_prefix(name)?
-                .trim_start()
-                .strip_prefix(':')?;
+            let trimmed = h.trim();
+            let (secret, rest) = match trimmed
+                .strip_prefix("secret")
+                .filter(|r| r.starts_with(char::is_whitespace))
+            {
+                Some(r) => (true, r.trim_start()),
+                None => (false, trimmed),
+            };
+            let rest = rest.strip_prefix(name)?.trim_start().strip_prefix(':')?;
             let ty = rest.trim().trim_end_matches(';').trim();
-            (!rest.starts_with(':') && !ty.is_empty()).then(|| ty.to_owned())
+            if rest.starts_with(':') || ty.is_empty() {
+                return None;
+            }
+            Some(if secret {
+                format!("secret {ty}")
+            } else {
+                ty.to_owned()
+            })
         })
 }
 

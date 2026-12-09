@@ -51,6 +51,8 @@ mod js_layout;
 mod js_proc;
 #[path = "bindgen_js_values.rs"]
 mod js_values;
+#[path = "bindgen_json.rs"]
+mod json;
 #[path = "bindgen_plan.rs"]
 mod plan;
 #[path = "bindgen_python.rs"]
@@ -64,6 +66,7 @@ mod python_proc;
 #[path = "bindgen_rust.rs"]
 mod rust;
 use cells::Cell;
+use json::Status;
 
 #[doc = "Check the kernel, generate its bindings, and write the requested output."]
 pub fn command(args: &args::Args) -> Result<Exit, Exit> {
@@ -83,6 +86,11 @@ pub fn command(args: &args::Args) -> Result<Exit, Exit> {
         Kernel::new(&module, layout, &args.name, &args.lang)
             .map_err(|e| stages::fail(Exit::Compile, format!("bindgen: {e}")))
     })?;
+    let burn_sites = json::burn_sites(&module);
+    let mut stats = json::Stats::of(&module, &kernel);
+    if args.zero_burn && burn_sites > 0 {
+        return json::report(args, &Status::Refused, burn_sites, &stats);
+    }
     let text = if args.lang == "c" {
         c::generate(&kernel)
     } else if args.lang == "rust" {
@@ -97,37 +105,33 @@ pub fn command(args: &args::Args) -> Result<Exit, Exit> {
         python::generate(&kernel)
     };
     let text = if args.consts {
-        consts::attach(
-            text,
-            &exported(path, &src, &args.file)?,
-            &args.lang,
-            &args.name,
-        )
+        let exported = exported(path, &src, &args.file)?;
+        stats.consts = exported.len();
+        consts::attach(text, &exported, &args.lang, &args.name)
     } else {
         text
     };
-    match &args.out {
-        Some(path) if args.check => return check(path, &text),
-        None => stages::say(&text)?,
-        Some(path) => std::fs::write(path, text)
-            .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?,
-    }
-    Ok(Exit::Ok)
+    stats.text(&text);
+    let status = match &args.out {
+        Some(path) if args.check => check(path, &text, args.diff)?,
+        None => Status::Generated(text),
+        Some(path) => {
+            std::fs::write(path, text)
+                .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?;
+            Status::Written
+        }
+    };
+    json::report(args, &status, burn_sites, &stats)
 }
 
-fn check(path: &str, text: &str) -> Result<Exit, Exit> {
+fn check(path: &str, text: &str, diff: bool) -> Result<Status, Exit> {
     let old = match std::fs::read(path) {
         Ok(old) => old,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(stages::fail(
-                Exit::Diagnostics,
-                format!("{path}: binding file is missing (run without --check to generate)"),
-            ));
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Status::Missing),
         Err(e) => return Err(stages::fail(Exit::Io, format!("{path}: {e}"))),
     };
     if old == text.as_bytes() {
-        return Ok(Exit::Ok);
+        return Ok(Status::UpToDate);
     }
     let line = old
         .split_inclusive(|b| *b == b'\n')
@@ -135,12 +139,8 @@ fn check(path: &str, text: &str) -> Result<Exit, Exit> {
         .take_while(|(a, b)| a == b)
         .count()
         + 1;
-    Ok(stages::fail(
-        Exit::Diagnostics,
-        format!(
-            "{path}: binding is out of date from line {line} (run without --check to regenerate)"
-        ),
-    ))
+    let diff = diff.then(|| crate::fmt_diff::unified(path, &String::from_utf8_lossy(&old), text));
+    Ok(Status::OutOfDate { line, diff })
 }
 
 fn exported(

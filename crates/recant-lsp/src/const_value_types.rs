@@ -102,15 +102,8 @@ impl<'a> Walk<'a> {
     fn foreign(&self, (file, start, end): Place, field: bool) -> Option<String> {
         let tokens = self.tokens(file);
         match tokens.get(start..end)? {
-            [word] if matches!(word.text.as_str(), "true" | "false") => Some("bool".into()),
             [number] if field && matches!(number.kind, Kind::Number(_)) => Some("u32".into()),
-            [value @ .., cast, ty] if cast.matches_terminal("as") => {
-                let plain = value
-                    .iter()
-                    .all(|t| !crate::const_let_types::PREDICATES.contains(&t.text.as_str()));
-                (plain && crate::const_let_methods::typed(&ty.text)).then(|| ty.text.clone())
-            }
-            _ => self.record(file, start, end),
+            span => crate::foreign_types::cast(span).or_else(|| self.record(file, start, end)),
         }
     }
 
@@ -123,7 +116,7 @@ impl<'a> Walk<'a> {
                 .doc
                 .resolve(file, name)
                 .is_some_and(|hit| matches!(hit.symbol.class, Class::Struct | Class::TypeAlias));
-        known.then(|| words(&tokens[start..=name]))
+        known.then(|| self.doc.shown(file, &words(&tokens[start..=name])))
     }
 
     fn variant(&self, file: usize, start: usize, end: usize) -> Option<String> {
@@ -138,7 +131,8 @@ impl<'a> Walk<'a> {
                 .resolve(file, index)
                 .is_some_and(|hit| hit.symbol.class == class)
         };
-        (is(name, Class::Variant) && is(owner, Class::Enum)).then(|| words(&tokens[start..=owner]))
+        (is(name, Class::Variant) && is(owner, Class::Enum))
+            .then(|| self.doc.shown(file, &words(&tokens[start..=owner])))
     }
 
     fn declared(&self, place: Place, depth: usize) -> Option<String> {
@@ -159,7 +153,7 @@ impl<'a> Walk<'a> {
             return None;
         }
         let hit = self.doc.resolve(file, last)?;
-        annotation(self.doc, hit.file, hit.symbol)
+        annotation(self.doc, hit.file, hit.symbol).map(|ty| self.doc.shown(hit.file, &ty))
     }
 
     fn source(&self, place: Place, depth: usize) -> Place {

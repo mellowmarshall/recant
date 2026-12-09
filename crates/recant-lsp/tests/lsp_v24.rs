@@ -219,7 +219,7 @@ fn constant_uses_and_imported_constants_keep_the_declared_hover() {
     checks(&text);
     let mut c = client(&text);
     for (needle, detail) in [
-        ("ORIGIN\n", "**constant · Point**\n"),
+        ("ORIGIN\n", "**constant · alias::Point**\n"),
         ("TEXT\n", "**constant · [u8; 3]**\n"),
         ("ME.1", "**constant · (Mode, u8)**\n"),
         ("N }", "**constant · word**\n"),

@@ -87,7 +87,7 @@ pub(crate) fn shown(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<Opti
         if !literal {
             let written = source.text.get(owner.span.start..owner.span.end)?;
             let words: Vec<_> = written.split_whitespace().collect();
-            return Some(Some(words.join(" ")));
+            return Some(Some(doc.shown(file, &words.join(" "))));
         }
         let start = tokens.partition_point(|t| t.span.start < owner.span.start);
         let end = tokens.partition_point(|t| t.span.end <= owner.span.end);

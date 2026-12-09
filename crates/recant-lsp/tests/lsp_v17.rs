@@ -432,7 +432,10 @@ fn imported_constants_never_hint_a_guessed_type() {
     c.open(URI, source);
     let got = hints(&mut c, source);
     assert_eq!(c.diagnostics[URI], Json::Array(vec![]));
-    assert_eq!(named(source, &got), [("n", ": u32"), ("x", ": u8")]);
+    assert_eq!(
+        named(source, &got),
+        [("c8", ": u8"), ("n", ": u32"), ("x", ": u8")]
+    );
     for tuple in ["lib::PAIR", "lib::T"] {
         let line = format!("  let probe = {tuple}.");
         let text = source.replacen("  one\n", &format!("{line}\n  one\n"), 1);

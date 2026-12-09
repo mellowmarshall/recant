@@ -67,6 +67,7 @@ mod const_record_symbols;
 mod enum_pattern_symbols;
 
 mod folding;
+mod foreign_types;
 mod selection_range;
 mod signature_help;
 mod syntax_ranges;
@@ -81,6 +82,7 @@ mod type_definition;
 mod organize_imports;
 mod range_format;
 mod runtime_bool;
+mod scalar_types;
 
 mod const_type_annotation;
 mod extract_proc;

@@ -227,9 +227,15 @@ fn named(doc: &Analysis, index: usize, depth: usize) -> Shape {
     }
     if let Some(ty) = symbol.scalar.as_deref() {
         if matches!(ty.chars().next(), Some('[' | '(')) {
-            return Some(Some(spaced(ty)));
+            return Some(doc.spelled(hit.file, &spaced(ty)));
         }
         return (symbol.class == Class::Const).then(|| constant(doc, hit.file, symbol, depth));
+    }
+    if hit.file != 0
+        && symbol.class == Class::Const
+        && let Some(ty) = crate::foreign_types::scalar(doc, hit.file, symbol, depth)
+    {
+        return Some(Some(ty));
     }
     let value = symbol
         .initializer
@@ -245,7 +251,7 @@ fn named(doc: &Analysis, index: usize, depth: usize) -> Shape {
         && !ty.starts_with('$')
     {
         let ty = ty.strip_prefix("type ").unwrap_or(ty);
-        return Some(Some(ty.strip_prefix("enum ").unwrap_or(ty).to_owned()));
+        return Some(doc.spelled(hit.file, ty.strip_prefix("enum ").unwrap_or(ty)));
     }
     let value = value?;
     inferred
@@ -271,15 +277,14 @@ pub(crate) fn boolean(doc: &Analysis, file: usize, symbol: &Symbol) -> bool {
 
 fn constant(doc: &Analysis, file: usize, symbol: &Symbol, depth: usize) -> Option<String> {
     let ty = symbol.scalar.as_deref()?;
+    if file != 0 {
+        return crate::foreign_types::scalar(doc, file, symbol, depth);
+    }
     if ty != "word" {
         return (ty == "bool" || typed(ty)).then(|| ty.to_owned());
     }
     let value = symbol.initializer.as_ref()?;
     let (start, end) = (value.start, value.end);
-    if file != 0 {
-        let literal = &doc.graph.files[file].tokens[start..end];
-        return matches!(literal, [n] if matches!(n.kind, Kind::Number(_))).then(|| UNTYPED.into());
-    }
     let tokens = tokens(doc);
     let ops = top_level(tokens, start, end)?;
     if predicate(tokens, &ops) {
@@ -312,7 +317,7 @@ fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {
             .as_deref()
             .filter(|_| hit.symbol.class == Class::ConstFunction)?;
         if matches!(ty.chars().next(), Some('[' | '(')) {
-            return Some(Some(spaced(ty)));
+            return Some(doc.spelled(hit.file, &spaced(ty)));
         }
         let record = hit.symbol.struct_type.as_deref()?;
         doc.resolve_record(hit.file, hit.symbol.selection.start, record, false)?;
@@ -320,9 +325,8 @@ fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {
         let named = ty
             .chars()
             .all(|c| c.is_alphanumeric() || c == '_' || c == ':');
-        return Some(Some(
-            if named && ty != "Self" { ty } else { record }.to_owned(),
-        ));
+        let shown = if named && ty != "Self" { ty } else { record };
+        return Some(doc.spelled(hit.file, shown));
     }
     if matches!(
         tokens[callee].text.as_str(),

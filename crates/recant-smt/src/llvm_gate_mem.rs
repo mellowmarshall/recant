@@ -56,17 +56,41 @@ pub(crate) fn alloca(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// `%v = insertvalue { iW, iW } %a|poison, iW %b, 0|1` (`W` 16 or 32).
+/// A 2-field constant aggregate literal `{ iW (poison|C), iW (poison|C) }`
+/// with at least one `poison` field.
+fn const_pair<'a, 'b>(t: &'a [&'b str], w: u32) -> Option<&'a [&'b str]> {
+    let field = |t: &'a [&'b str]| -> Option<(bool, &'a [&'b str])> {
+        let (fw, rest) = width(t)?;
+        if fw != w {
+            return None;
+        }
+        if let Some(after) = lit(rest, "poison") {
+            Some((true, after))
+        } else {
+            Some((false, one(rest, |s| int_of(s, w))?))
+        }
+    };
+    let t = lit(t, "{")?;
+    let (p0, t) = field(t)?;
+    let (p1, t) = field(lit(t, ",")?)?;
+    (p0 || p1).then_some(())?;
+    lit(t, "}")
+}
+
+/// `%v = insertvalue { iW, iW } %a|poison|{ iW ..., iW ... }, iW v, 0|1`
+/// (`W` 8, 16 or 32; `v` a local or in-range integer constant).
 pub(crate) fn insertvalue(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = lit(def(t)?, "insertvalue")?;
-        let (op_ty, t) = if let Some(rest) = lit(t, "{ i32 , i32 }") {
-            (", i32", rest)
+        let (w, op_ty, t) = if let Some(rest) = lit(t, "{ i32 , i32 }") {
+            (32, ", i32", rest)
+        } else if let Some(rest) = lit(t, "{ i16 , i16 }") {
+            (16, ", i16", rest)
         } else {
-            (", i16", lit(t, "{ i16 , i16 }")?)
+            (8, ", i8", lit(t, "{ i8 , i8 }")?)
         };
-        let t = one(t, |s| local(s) || s == "poison")?;
-        let t = one(lit(t, op_ty)?, local)?;
+        let t = one(t, |s| local(s) || s == "poison").or_else(|| const_pair(t, w))?;
+        let t = value(lit(t, op_ty)?, w)?;
         one(lit(t, ",")?, |s| s == "0" || s == "1")
     };
     whole(read())

@@ -90,6 +90,9 @@ impl Reader {
         }
         let (_, ret) = last_two(head);
         if ret != Some("void") {
+            if ret == Some("i64") && self.two64 {
+                return Ok(Shape::Word(64));
+            }
             return Ok(Shape::Word(self.ty(line, ret)?));
         }
         let slot = first.filter(|p| p.contains(" sret(["));
@@ -176,6 +179,49 @@ impl Reader {
             };
             let mut fields = match *base {
                 "poison" | "undef" => vec![None; ws.len()],
+                b0 if b0.starts_with('{') && b0.ends_with('}') => {
+                    let elems = parts(&b0[1..b0.len() - 1]);
+                    if elems.len() != ws.len() {
+                        return Err(
+                            self.syntax(line, "`insertvalue` base aggregate arity mismatch")
+                        );
+                    }
+                    let mut fs = Vec::with_capacity(ws.len());
+                    let mut has_poison = false;
+                    for (e, &ew) in elems.iter().zip(ws) {
+                        let (et, ev) = e.trim().split_once(' ').ok_or_else(|| {
+                            self.syntax(line, "malformed aggregate constant field")
+                        })?;
+                        if self.ty(line, Some(et))? != ew {
+                            return Err(self.syntax(
+                                line,
+                                "`insertvalue` base field width is not the signature's",
+                            ));
+                        }
+                        let ev = ev.trim();
+                        if ev == "poison" {
+                            has_poison = true;
+                            fs.push(None);
+                        } else {
+                            let half = 1i128 << (ew - 1);
+                            let val = ev
+                                .parse::<i128>()
+                                .ok()
+                                .filter(|&x| -half <= x && x < half)
+                                .ok_or_else(|| {
+                                    self.unsupported(line, format!("aggregate base field `{e}`"))
+                                })?;
+                            fs.push(Some(Operand::Const(val as u32 & crate::ops::mask(ew))));
+                        }
+                    }
+                    if !has_poison {
+                        return Err(self.unsupported(
+                            line,
+                            "full-constant aggregate base without `poison`".into(),
+                        ));
+                    }
+                    fs
+                }
                 b0 => b
                     .writes
                     .aggs
@@ -185,6 +231,9 @@ impl Reader {
             };
             let k: usize = k.parse().map_err(|_| self.syntax(line, "field index"))?;
             let (vw, v) = self.typed(line, v)?;
+            if !matches!(v, Operand::Local(_) | Operand::Const(_)) {
+                return Err(self.unsupported(line, format!("`insertvalue` operand `{v:?}`")));
+            }
             if ws.get(k) != Some(&vw) {
                 return Err(self.syntax(line, "`insertvalue` field width is not the signature's"));
             }
@@ -261,7 +310,34 @@ impl Reader {
     /// The return `ret <rest>` of block `b`, and the result words' widths.
     pub(crate) fn ret(&self, line: usize, rest: &str, b: &Open) -> Result<(Term, Vec<u32>), Error> {
         match &self.ret {
+            Shape::Word(64) if self.two64 => {
+                let (ty, tok) = rest
+                    .trim()
+                    .split_once(' ')
+                    .ok_or_else(|| self.syntax(line, "malformed `ret`"))?;
+                if ty != "i64" {
+                    return Err(self.syntax(line, "the return's width is not the signature's"));
+                }
+                let n = tok
+                    .trim()
+                    .strip_prefix('%')
+                    .map(|n| n.trim_matches('"'))
+                    .filter(|n| !n.is_empty())
+                    .ok_or_else(|| {
+                        self.unsupported(line, format!("64-bit return operand `{rest}`"))
+                    })?;
+                Ok((
+                    Term::Ret(vec![
+                        Operand::Local(format!("{n}.lo")),
+                        Operand::Local(format!("{n}.hi")),
+                    ]),
+                    vec![32, 32],
+                ))
+            }
             Shape::Word(w) => {
+                if self.two64 && rest.trim_start().starts_with("i64 ") {
+                    return Err(self.syntax(line, "the return's width is not the signature's"));
+                }
                 let (tw, v) = self.typed(line, rest)?;
                 if tw != *w {
                     return Err(self.syntax(line, "the return's width is not the signature's"));

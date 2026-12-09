@@ -84,7 +84,12 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
     };
     let phi = "%s = ashr i64 %_4, 15\n  br label %pj\npj:\n  %_3 = phi i64 [ %s, %start ]";
     let ret = edited(
-        &edited(ir, AT, "define noundef i16 @", "define noundef i64 @"),
+        &edited(
+            ir,
+            AT,
+            "define noundef i16 @",
+            "define noundef range(i64 0, 100) i64 @",
+        ),
         AT,
         "ret i16 %_0",
         "ret i64 %_0.sroa.0.0.i",
@@ -216,11 +221,11 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             checker: "64-bit phi `%_3`",
         },
         NearMiss {
-            what: "a 64-bit return word",
+            what: "a 64-bit return word with range",
             ir: ret,
-            // no `define` production returns `i64` (#509): the gate refuses it
-            lifter: "a line of no allowed shape: `define noundef i64 @",
-            checker: "a line of no allowed shape: `define noundef i64 @",
+            // `define` refuses `range(i64 ...)` on an `i64` return (#1603): the gate refuses it
+            lifter: "a line of no allowed shape: `define noundef range(i64 0, 100) i64 @",
+            checker: "a line of no allowed shape: `define noundef range(i64 0, 100) i64 @",
         },
         NearMiss {
             what: "a run-time indexed array",

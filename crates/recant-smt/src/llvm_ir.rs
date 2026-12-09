@@ -296,8 +296,8 @@ pub(crate) fn split_top(s: &str) -> Vec<&str> {
     let (mut depth, mut start, mut out) = (0i32, 0, Vec::new());
     for (i, c) in s.char_indices() {
         match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth -= 1,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
             ',' if depth == 0 => {
                 out.push(s[start..i].trim());
                 start = i + 1;
@@ -462,20 +462,20 @@ pub(crate) fn read_at_gated(
     let ret_range = range(&head[..sym_at])?;
     let open =
         sym_at + 1 + symbol_name.len() + usize::from(head[sym_at + 1..].starts_with('"')) * 2;
-    let params_text = split_top(parens(&b.lines[0], open)?);
-    let mut shape = crate::llvm_ret::shape(&head[..sym_at], params_text.first().copied())?;
+    let pt = split_top(parens(&b.lines[0], open)?);
+    let two = allow_64 && (slices.is_empty() || wide || target.bits() == 32);
+    let mut shape = crate::llvm_ret::shape_with(&head[..sym_at], pt.first().copied(), two)?;
     if let (true, crate::llvm_ret::Shape::Slot(s, bytes, align, _)) = (b.joined, &shape) {
         // every run stores the joined slot's tag byte (`crate::llvm_tag_join`)
         shape = crate::llvm_ret::Shape::Slot(s.clone(), *bytes, *align, true);
     }
-    let two = allow_64 && (slices.is_empty() || wide || target.bits() == 32);
     let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));
     let body = b.text.as_deref().unwrap_or(function_text(ir, at));
     let mut mem = crate::llvm_mem::Reader::new(ir, body, slices, target, two);
     mem.folded = b.folded == Ok(true);
     mem.copied = b.copied;
     let mut params = Vec::new();
-    let ps = &params_text[usize::from(slot)..];
+    let ps = &pt[usize::from(slot)..];
     for (k, p) in ps.iter().enumerate() {
         if !mem.param(p, ps.get(k + 1).copied())? {
             params.push(crate::llvm_line::param(p, allow_64)?);
@@ -528,7 +528,7 @@ pub(crate) fn read_at_gated(
             if rets.is_empty() {
                 return Err("a function that returns nothing".to_string());
             }
-            crate::llvm_ptr_use::check(ir, fn_lines[0], &params_text, &rewritten)?;
+            crate::llvm_ptr_use::check(ir, fn_lines[0], &pt, &rewritten)?;
             let func = Func {
                 name: symbol_name.to_string(),
                 params,
@@ -570,13 +570,8 @@ pub(crate) fn read_at_gated(
         if cur.is_none() && !blocks.is_empty() {
             return Err(format!("line {n}: an instruction after a terminator"));
         }
-        let (label, phis, insts) = cur.get_or_insert_with(|| {
-            (
-                crate::llvm_line::entry_slot(&params_text),
-                Vec::new(),
-                Vec::new(),
-            )
-        });
+        let (label, phis, insts) =
+            cur.get_or_insert_with(|| (crate::llvm_line::entry_slot(&pt), Vec::new(), Vec::new()));
         let line_err = |e: String| format!("line {n}: {e}: `{text}`");
         let (name, rest) = match text.split_once(" = ") {
             Some((v, r)) if v.starts_with('%') => (Some(v[1..].trim_matches('"')), r),
@@ -604,7 +599,7 @@ pub(crate) fn read_at_gated(
         }
         let read = match (name, op) {
             (None, "ret") => {
-                let (mut t, mut ws) = writes.ret(&shape, tail).map_err(line_err)?;
+                let (mut t, mut ws) = writes.ret(&shape, tail, two).map_err(line_err)?;
                 let (more, more_ws) = mem.ret().map_err(line_err)?;
                 if let Term::Ret(vs) = &mut t {
                     vs.extend(more);

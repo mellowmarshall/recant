@@ -26,7 +26,7 @@
 //! An `i64` parameter is the two parameters `%v.lo`, `%v.hi`, in that
 //! order. The flags (`nuw nsw exact samesign`) only add poison; the groups
 //! carry none. Every other construct of `i64` (a `phi`, a `zext` of `i1`,
-//! an `icmp` other than `sgt`, `slt` or `ugt`, a return word, ...) is
+//! an `icmp` other than `sgt`, `slt` or `ugt`, a non-local `ret i64`, ...) is
 //! refused by the 32-bit reading itself, or by the group's reader here.
 //!
 //! **Where it applies.** The parser reads `i64` this way only when the
@@ -45,7 +45,7 @@ use std::collections::BTreeSet;
 
 /// What the refusals of the form say it is (shared by `recant-smt`'s independent
 /// `llvm_two64` reader as the single authoritative diagnostic text).
-pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `zext i32`, `sext i8`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `or`, `shl` by 1 to 31 or by a `zext nneg i32` count, `lshr` by 1 to 31, `ashr` by 0 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `freeze`, `select`, `abs`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, `icmp slt` or `icmp ugt` or by `trunc` to 32 bits or fewer";
+pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `zext i32`, `sext i8`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `or`, `shl` by 1 to 31 or by a `zext nneg i32` count, `lshr` by 1 to 31, `ashr` by 0 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `freeze`, `select`, `abs`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `ret i64`, by `icmp sgt`, `icmp slt` or `icmp ugt` or by `trunc` to 32 bits or fewer";
 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.

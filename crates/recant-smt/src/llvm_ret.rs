@@ -44,6 +44,11 @@ pub enum Shape {
 /// The return shape of a `define` line: `head` is its text before the
 /// symbol, `first` its first parameter. The slot parameter is no input.
 pub fn shape(head: &str, first: Option<&str>) -> Result<Shape, String> {
+    shape_with(head, first, false)
+}
+
+/// [`shape`], accepting `i64` scalar return when `allow_64`.
+pub fn shape_with(head: &str, first: Option<&str>, allow_64: bool) -> Result<Shape, String> {
     let head = head.trim_end();
     if let Some(inner) = head.strip_suffix('}') {
         let open = inner.rfind('{').ok_or("an aggregate return without `{`")?;
@@ -55,7 +60,7 @@ pub fn shape(head: &str, first: Option<&str>) -> Result<Shape, String> {
     }
     let ty = head.split_whitespace().last().unwrap_or_default();
     if ty != "void" {
-        return Ok(Shape::Word(width(ty)?));
+        return Ok(Shape::Word(width_with(ty, allow_64)?));
     }
     let Some(p) = first.filter(|p| p.contains(" sret([")) else {
         return Ok(Shape::Nothing);
@@ -161,6 +166,40 @@ impl Writes {
                 };
                 let mut fields = match base.trim() {
                     "poison" | "undef" => vec![None; ws.len()],
+                    b if b.starts_with('{') && b.ends_with('}') => {
+                        let elems = split_top(&b[1..b.len() - 1]);
+                        if elems.len() != ws.len() {
+                            return Err("insertvalue base aggregate arity mismatch".to_string());
+                        }
+                        let mut fs = Vec::with_capacity(ws.len());
+                        let mut has_poison = false;
+                        for (e, &ew) in elems.iter().zip(ws) {
+                            let (et, ev) =
+                                e.trim().split_once(' ').ok_or("insertvalue base field")?;
+                            if width(et)? != ew {
+                                return Err("insertvalue base field width is not the signature's"
+                                    .to_string());
+                            }
+                            let ev = ev.trim();
+                            if ev == "poison" {
+                                has_poison = true;
+                                fs.push(None);
+                            } else {
+                                let half = 1i128 << (ew - 1);
+                                let parsed = ev
+                                    .parse::<i128>()
+                                    .ok()
+                                    .filter(|&x| -half <= x && x < half)
+                                    .ok_or_else(|| format!("insertvalue base field `{e}`"))?;
+                                let mask = (1u64 << ew) - 1;
+                                fs.push(Some(Arg::Int((parsed as u64) & mask)));
+                            }
+                        }
+                        if !has_poison {
+                            return Err("full-constant aggregate base without `poison`".to_string());
+                        }
+                        fs
+                    }
                     b => {
                         let b = b.strip_prefix('%').unwrap_or(b).trim_matches('"');
                         self.aggs
@@ -176,6 +215,9 @@ impl Writes {
                     return Err("insertvalue field width is not the signature's".to_string());
                 }
                 let value = arg(v, vw)?;
+                if !matches!(value, Arg::Local(_) | Arg::Int(_)) {
+                    return Err(format!("insertvalue operand `{v}`"));
+                }
                 if fields.get_mut(k).is_none_or(|f| f.replace(value).is_some()) {
                     return Err(format!("field {k} is set twice"));
                 }
@@ -218,14 +260,23 @@ impl Writes {
 
     /// The return `ret <tail>` under `shape`: the terminator and the
     /// result words' widths.
-    pub(crate) fn ret(&self, shape: &Shape, tail: &str) -> Result<(Term, Vec<u32>), String> {
+    pub(crate) fn ret(
+        &self,
+        shape: &Shape,
+        tail: &str,
+        allow_64: bool,
+    ) -> Result<(Term, Vec<u32>), String> {
         match shape {
             Shape::Word(w) => {
                 let (ty, v) = tail.trim().split_once(' ').ok_or("ret operand")?;
-                if width(ty)? != *w {
+                if width_with(ty, allow_64)? != *w {
                     return Err("the return's width is not the signature's".to_string());
                 }
-                Ok((Term::Ret(vec![arg(v, *w)?]), vec![*w]))
+                let v = arg(v, *w)?;
+                if *w == 64 && !matches!(v, Arg::Local(_)) {
+                    return Err(format!("64-bit return operand `{tail}`"));
+                }
+                Ok((Term::Ret(vec![v]), vec![*w]))
             }
             Shape::Fields(ws) => {
                 let open = tail

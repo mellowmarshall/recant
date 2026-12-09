@@ -288,6 +288,7 @@ pub(crate) fn printed(indent: &str, toks: &[Tok], spaced: bool) -> String {
         let glued = match (before, t) {
             (None, _) => true,
             (Some(Tok::Word(w)), Tok::Punct('(')) => !CONSTANT_EXPRESSIONS.contains(&w.as_str()),
+            (Some(Tok::Punct(',')), Tok::Punct('(')) => false,
             (_, Tok::Punct('(' | ')' | ',' | ':')) => true,
             (_, Tok::Punct(']')) => !spaced,
             (Some(Tok::Punct('(')), _) => true,

@@ -121,7 +121,7 @@ fn assign(paths: &[Option<Lane>], words: &[u32]) -> String {
         } else {
             words[i].to_string()
         };
-        body += &format!("s.{} = {value}\n", lane.path);
+        body += &format!("s.{0} = type(s.{0})({value})\n", lane.path);
     }
     body
 }

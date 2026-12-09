@@ -112,7 +112,16 @@ pub(super) fn records(k: &Kernel) -> String {
     out
 }
 
-pub(super) fn validate(fields: &[Field], prefix: &str, k: &Kernel, depth: usize) -> String {
+fn fields<'a>(t: &str, k: &'a Kernel) -> &'a [Field] {
+    &k.layout
+        .records
+        .iter()
+        .find(|r| r.name == t)
+        .expect("host record")
+        .fields
+}
+
+fn validate(fields: &[Field], prefix: &str, k: &Kernel, depth: usize) -> String {
     let mut out = String::new();
     for f in fields {
         let path = format!("{prefix}.{}", name(&f.name));
@@ -121,50 +130,54 @@ pub(super) fn validate(fields: &[Field], prefix: &str, k: &Kernel, depth: usize)
     out
 }
 
+pub(super) fn validate_state(k: &Kernel) -> String {
+    format!(
+        "_recant_record(state, {})\n{}_recant_length(state.recant_slots, {})\nfor _recant_item in state.recant_slots:\n    _recant_int(_recant_item)\n_recant_length(state.recant_flags, {})\nfor _recant_item in state.recant_flags:\n    _recant_flag(_recant_item)\n",
+        k.state(),
+        validate(&k.layout.globals, "state", k, 0),
+        k.slots.max(1),
+        k.words.len().max(1)
+    )
+}
+
 fn validate_kind(kind: &Kind, path: &str, k: &Kernel, depth: usize) -> String {
     match kind {
-        Kind::Word(_) => String::new(),
-        Kind::Record(t) => {
-            let fields = &k
-                .layout
-                .records
-                .iter()
-                .find(|r| r.name == *t)
-                .expect("host record")
-                .fields;
-            validate(fields, path, k, depth)
-        }
-        Kind::Array(n, _) => format!("_recant_length({path}, {n})\n"),
+        Kind::Word(t) => format!(
+            "{}({path})\n",
+            if *t == "bool" {
+                "_recant_bool"
+            } else {
+                "_recant_int"
+            }
+        ),
+        Kind::Record(t) => format!(
+            "_recant_record({path}, {})\n{}",
+            record_type(t, k),
+            validate(fields(t, k), path, k, depth)
+        ),
+        Kind::Array(n, t) => validate_array(*n, &Kind::Word(t), path, k, depth),
+        Kind::RecordArray(n, t) => validate_array(*n, &Kind::Record(t.clone()), path, k, depth),
         Kind::MultiArray(dims, t) => {
-            let mut out = format!("_recant_length({path}, {})\n", dims[0]);
-            if dims.len() > 1 {
-                let var = format!("_recant_item{depth}");
-                let body =
-                    validate_kind(&Kind::MultiArray(dims[1..].to_vec(), t), &var, k, depth + 1);
-                out += &format!(
-                    "for {var} in {path}:\n{}",
-                    super::python_proc::indent(&body, 1)
-                );
-            }
-            out
-        }
-        Kind::RecordArray(n, t) => {
-            let mut out = format!("_recant_length({path}, {n})\n");
-            let var = format!("_recant_item{depth}");
-            let body = validate_kind(&Kind::Record(t.clone()), &var, k, depth + 1);
-            if !body.is_empty() {
-                out += &format!(
-                    "for {var} in {path}:\n{}",
-                    super::python_proc::indent(&body, 1)
-                );
-            }
-            out
+            let inner = if dims.len() == 1 {
+                Kind::Word(t)
+            } else {
+                Kind::MultiArray(dims[1..].to_vec(), t)
+            };
+            validate_array(dims[0], &inner, path, k, depth)
         }
     }
 }
 
+fn validate_array(n: u32, inner: &Kind, path: &str, k: &Kernel, depth: usize) -> String {
+    let var = format!("_recant_item{depth}");
+    format!(
+        "_recant_length({path}, {n})\nfor {var} in {path}:\n{}",
+        super::python_proc::indent(&validate_kind(inner, &var, k, depth + 1), 1)
+    )
+}
+
 fn word_type<'a>(raw: &str, k: &'a Kernel) -> &'a str {
-    let mut fields = &k.layout.globals;
+    let mut fields: &[Field] = &k.layout.globals;
     for part in raw.split('.') {
         let key = part.split('[').next().expect("field");
         let Some(field) = fields.iter().find(|f| f.name == key) else {
@@ -173,13 +186,7 @@ fn word_type<'a>(raw: &str, k: &'a Kernel) -> &'a str {
         match &field.kind {
             Kind::Word(t) | Kind::Array(_, t) | Kind::MultiArray(_, t) => return t,
             Kind::Record(t) | Kind::RecordArray(_, t) => {
-                fields = &k
-                    .layout
-                    .records
-                    .iter()
-                    .find(|r| r.name == *t)
-                    .expect("host record")
-                    .fields;
+                fields = self::fields(t, k);
             }
         }
     }

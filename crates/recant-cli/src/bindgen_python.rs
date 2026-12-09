@@ -1,6 +1,6 @@
 use super::Kernel;
 use super::python_expr::runtime;
-use super::python_layout::{load, records, store, validate};
+use super::python_layout::{load, records, store, validate_state};
 use super::python_proc::{indent, procedure};
 
 pub(super) fn generate(k: &Kernel) -> String {
@@ -18,16 +18,11 @@ pub(super) fn generate(k: &Kernel) -> String {
             k.prefix,
             k.state()
         );
-        let mut body = validate(&k.layout.globals, "state", k, 0);
-        body += &format!(
-            "_recant_length(state.recant_slots, {})\n_recant_length(state.recant_flags, {})\n",
-            k.slots.max(1),
-            k.words.len().max(1)
-        );
+        let mut body = validate_state(k);
         let words = k.words.iter().map(load).collect::<Vec<_>>().join(", ");
         let memory = k.memory.iter().map(load).collect::<Vec<_>>().join(", ");
         body += &format!(
-            "w = [{words}]\nm = [{memory}]\ng = list(state.recant_flags)\nif any(f not in (0, 1, 2) for f in g):\n    raise RecantError(RecantStop.SCheck)\nrc = {}(w, g, m)\nif rc != 0:\n    raise RecantError(RecantStop(rc))\n",
+            "w = [{words}]\nm = [{memory}]\ng = list(state.recant_flags)\nrc = {}(w, g, m)\nif rc != 0:\n    raise RecantError(RecantStop(rc))\n",
             k.function(id)
         );
         for (i, cell) in k.words.iter().enumerate() {

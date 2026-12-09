@@ -1,5 +1,5 @@
 use crate::analysis::Analysis;
-use crate::const_array_shape::member;
+use crate::const_array_shape::{annotates, member};
 use crate::const_let_methods::{
     BYTES, UNTYPED, ascii, fits, item, merge, resized, returns, signed, stores, typed,
 };
@@ -34,7 +34,7 @@ pub(crate) fn composite(doc: &Analysis, start: usize, end: usize) -> Shape {
         if ty == UNTYPED {
             return signless(doc, 0, start, end, 16).then(|| "u32".into());
         }
-        (!ty.contains('{')).then_some(ty)
+        (!ty.contains('{') && annotates(doc, tokens[start].span.start, &ty)).then_some(ty)
     }))
 }
 

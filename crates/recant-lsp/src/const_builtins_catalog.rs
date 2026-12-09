@@ -1,6 +1,6 @@
 pub(crate) type Method = (&'static str, &'static str, &'static str, Kind);
 
-pub(crate) const METHODS: [Method; 72] = [
+pub(crate) const METHODS: [Method; 74] = [
     (
         "count_ones",
         "fn count_ones(self) -> u32",
@@ -431,6 +431,18 @@ pub(crate) const METHODS: [Method; 72] = [
         "split_at",
         "fn split_at::<K>(self) -> ([T; K], [T; N - K])",
         "The tuple of the first `K` elements and the remaining elements; an array needs `1 <= K < N`, and a byte string needs `K <= N`.",
+        Kind::Array,
+    ),
+    (
+        "split_first",
+        "fn split_first(self) -> (T, [T; N - 1])",
+        "The tuple of the first element and the remaining elements; an array needs `N >= 2`, and a byte string must not be empty.",
+        Kind::Array,
+    ),
+    (
+        "split_last",
+        "fn split_last(self) -> ([T; N - 1], T)",
+        "The tuple of the leading elements and the last element; an array needs `N >= 2`, and a byte string must not be empty.",
         Kind::Array,
     ),
 ];

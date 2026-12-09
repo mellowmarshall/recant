@@ -8,6 +8,7 @@ pub(crate) const UNKNOWN: &str = "?";
 
 const ELEMENT: [&str; 2] = ["first", "last"];
 const SPLIT: &str = "split_at";
+const ENDS: [&str; 2] = ["split_first", "split_last"];
 const WHOLE: [&str; 11] = [
     "reverse",
     "set",
@@ -116,6 +117,38 @@ pub(crate) fn marks(tokens: &[Token], start: usize, end: usize) -> Option<Vec<us
         }
     }
     Some(found)
+}
+
+pub(crate) fn annotates(doc: &Analysis, offset: usize, ty: &str) -> bool {
+    let mut nested = false;
+    !ty.starts_with('(')
+        || ty.split('[').skip(1).all(|part| {
+            let end = part.find(|c| !word(c)).unwrap_or(part.len());
+            let name = &part[..end];
+            let outer = std::mem::replace(&mut nested, end == 0 && !part.starts_with('('));
+            end == 0
+                || name == "bool"
+                || crate::const_let_methods::typed(name)
+                || !outer && flat(doc, 0, offset, name, 8)
+        })
+}
+
+fn flat(doc: &Analysis, file: usize, offset: usize, name: &str, depth: usize) -> bool {
+    let Some(depth) = depth.checked_sub(1) else {
+        return false;
+    };
+    let Some(hit) = doc.named(file, offset, name, Some(Class::Struct)) else {
+        return false;
+    };
+    doc.indexes[hit.file]
+        .iter()
+        .filter(|field| field.owner.as_deref() == Some(name))
+        .all(|field| match (field.class, field.struct_type.as_deref()) {
+            (Class::Field, None) => true,
+            (Class::Field, Some(ty)) => flat(doc, hit.file, field.selection.start, ty, depth),
+            (Class::Array, _) => false,
+            _ => true,
+        })
 }
 
 fn nesting(ty: &str) -> (usize, &str) {
@@ -272,6 +305,11 @@ impl Analysis {
                 layers += 1;
             } else if name == SPLIT {
                 names.next().filter(|half| matches!(*half, "0" | "1"))?;
+            } else if ENDS.contains(&name) {
+                let half = names.next().filter(|half| matches!(*half, "0" | "1"))?;
+                if (half == "0") == (name == ENDS[0]) {
+                    layers -= 1;
+                }
             } else if !WHOLE.contains(&name) {
                 return None;
             }

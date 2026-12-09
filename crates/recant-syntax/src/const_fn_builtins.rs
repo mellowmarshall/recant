@@ -26,7 +26,8 @@ fn arity(method: &str) -> Option<usize> {
         | "swap_bytes" | "abs" | "len" | "is_power_of_two" | "next_power_of_two" | "ilog2"
         | "signum" | "first" | "last" | "reverse" | "sum" | "slice" | "take" | "chunks"
         | "windows" | "flatten" | "enumerate" | "to_le_bytes" | "to_be_bytes" | "sort"
-        | "is_sorted" | "product" | "repeat" | "skip" | "split_at" => 0,
+        | "is_sorted" | "product" | "repeat" | "skip" | "split_at" | "split_first"
+        | "split_last" => 0,
         "rotate_left" | "rotate_right" | "min" | "max" | "pow" | "abs_diff" | "contains"
         | "count" | "starts_with" | "ends_with" | "concat" | "zip" => 1,
         "clamp" => 2,
@@ -34,6 +35,7 @@ fn arity(method: &str) -> Option<usize> {
             return crate::const_fn_int_math::arity(method)
                 .or_else(|| crate::const_fn_int_exact::arity(method))
                 .or_else(|| crate::const_fn_int_overflow::arity(method))
+                .or_else(|| crate::const_fn_int_signed::arity(method))
                 .or_else(|| crate::const_fn_seq_ascii::arity(method));
         }
     })
@@ -121,7 +123,7 @@ pub(crate) fn bool_receiver(span: Span, method: &str) -> Diagnostic {
     )
 }
 
-fn not_signed(span: Span, method: &str) -> Diagnostic {
+pub(crate) fn not_signed(span: Span, method: &str) -> Diagnostic {
     invalid(
         span,
         format!("`.{method}()` requires a signed i8, i16, i32, or i64 receiver"),
@@ -177,6 +179,9 @@ pub(crate) fn check(
     }
     if crate::const_fn_int_overflow::arity(method).is_some() {
         return crate::const_fn_int_overflow::check(span, method, receiver, args);
+    }
+    if crate::const_fn_int_signed::arity(method).is_some() {
+        return crate::const_fn_int_signed::check(span, method, receiver, args);
     }
     if crate::const_fn_seq_ascii::arity(method).is_some() {
         return crate::const_fn_seq_ascii::check(span, method, receiver, args);
@@ -301,6 +306,9 @@ pub(crate) fn eval(
     }
     if crate::const_fn_int_overflow::arity(method).is_some() {
         return crate::const_fn_int_overflow::eval(span, method, values);
+    }
+    if crate::const_fn_int_signed::arity(method).is_some() {
+        return crate::const_fn_int_signed::eval(span, method, values);
     }
     if crate::const_fn_seq_ascii::arity(method).is_some() {
         return crate::const_fn_seq_ascii::eval(span, method, values);

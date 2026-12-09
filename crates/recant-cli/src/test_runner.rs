@@ -19,6 +19,7 @@ mod doc_report;
 mod junit;
 mod list;
 mod vectors;
+mod zero_burn;
 
 #[derive(Default)]
 pub(crate) struct FileResult {
@@ -330,6 +331,16 @@ pub(crate) fn test_source(
         .map(recant_mir::wf::check)
         .transpose()
         .map_err(|e| (format!("optimized R-MIR: {e:?}"), false))?;
+    if c.zero_burn {
+        let target = optimized.as_ref().unwrap_or(&checked).module();
+        let map = optimized.is_none().then_some(&map);
+        let out = zero_burn::Sink {
+            path,
+            errors: &mut file.errors,
+            sarif: &mut file.sarif_results,
+        };
+        zero_burn::check(c, out, target, map, &src);
+    }
     let mut targets = vec![vectors::Target::new(&checked, false)];
     targets.extend(optimized.as_ref().map(|o| vectors::Target::new(o, true)));
     let mut lines = Vec::new();

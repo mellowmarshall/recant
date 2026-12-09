@@ -446,7 +446,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--strict" => "Fail on optional tool checks too",
         "--summary" => "Leave out per-statement R-NRG-001 notes (cost)",
         "--zero-burn" => {
-            "Refuse each selected procedure that erases bits or is unbounded (cost), any BURN (build, bindgen) or any R-MIR burn or unburn in scope (mir)"
+            "Refuse each selected procedure that erases bits or is unbounded (cost), any BURN (build, bindgen), any R-MIR burn or unburn in the module or the selected procedure body (mir), or fail each file or doc-test whose R-MIR burns or unburns (test)"
         }
         _ => "Command option",
     }

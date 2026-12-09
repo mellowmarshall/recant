@@ -5,22 +5,31 @@
 //!   `[10 MHz SRAM 0.70 V, 1 MHz SRAM 0.60 V]`. All 8 nominal cell runs pass
 //!   `functional()` (`used = 0.0354..0.0602`). Compared against `TT 25 °C`
 //!   (`0.0389 / 0.0766 pt`), corner `2°` cost drops `0.088–0.354×` at `−40 °C`
-//!   and rises `1.84–4.63×` at `125 °C`. Hot `125 °C` shrinks `k3` amplitude
-//!   margin sharply (`0.6% / 0.8%` at `10 MHz`, `0.2%` at `1 MHz`) while worst
-//!   joint sign pattern shifts from `(3, 9)` (`−40 °C`, `0.725–0.806×`) to
-//!   `(5, 10)` (`125 °C`, `0.408–0.466×`). Single-cell `FROZEN_EVEN_BUDGET`
-//!   even-cost ratios exceed `[0.50, 0.45]×` on `10 MHz 125 °C` (`0.876× / 0.773×`)
-//!   and all 4 corners at `1 MHz` (`0.653× / 1.351× / 0.701× / 1.051×`), exceeding
-//!   `1.0×` own `2°` cost on `1 MHz SS/FF 125 °C`.
+//!   and rises `1.84–4.63×` at `125 °C`. Hot `125 °C` shrinks `k3` amplitude margin sharply (`0.6% / 0.8%` at
+//!   `10 MHz`, `0.2%` at `1 MHz`) while `k9` hits the `45.0°` phase ceiling
+//!   and `20.0%` (`-20%` probe) amplitude ceiling; worst joint sign pattern
+//!   shifts from `(3, 9)` (`−40 °C`, `0.725–0.806×`) to `(5, 10)` (`125 °C`,
+//!   `0.408–0.466×`). Single-cell `FROZEN_EVEN_BUDGET` applies frozen `TT
+//!   25 °C` even vectors (`frozen_even_vectors`, TT block + TT switch `.ac`,
+//!   not re-derived corner trap physics) to corner cells; ratios exceed
+//!   `[0.50, 0.45]×` on `10 MHz 125 °C` (`0.876× / 0.773×`) and all 4 corners
+//!   at `1 MHz` (`0.653× / 1.351× / 0.701× / 1.051×`), exceeding `1.0×` own
+//!   `2°` cost on `1 MHz SS/FF 125 °C`.
 //! - Part 2: Real 8-phase block admissibility (`Ctx::new_at`, `ramp/40`,
 //!   `Pattern::Random`, `after_waves = 1`, `32` live runs = `24` core + `8`
 //!   corner-margin `joint_corner` because Part 1 `Set` differs from `TT` on all
-//!   8 corner-pick pairs). All 32 runs pass `functional()` (`used = 0.3722..0.4498`).
-//!   `#142 G_rel` stays `>= 0.996696` on `evens` (`<= 0.330%` drop) and
-//!   `>= 0.975608` on `joint` (`pat(12, 8)` at `0.15×`, max drop `2.44%` at
-//!   `1 MHz FF 125 °C`, `<= 5%` limit). Caveat: `1 MHz 125 °C` nominal kept
-//!   energy is already `51.31–63.72 pt` (subthreshold leakage), so `Each == Shared`
-//!   and `G_rel` is relative to that high-leakage trapped baseline.
+//!   8 corner-pick pairs). All 32 runs pass `functional()` (`used = 0.3722..0.4498`);
+//!   evens `used` (`0.4427` at `10 MHz`, `0.4146` at `1 MHz`) is constant across
+//!   corners (set by the injected drive shape, not a corner discriminator).
+//!   `#142 G_rel` stays `>= 0.996696` on `evens` (`<= 0.330%` drop; slight
+//!   `G_rel > 1.0` on cold evens up to `1.001294` is single-seed `ramp/40`
+//!   `Random` noise, not a real gain) and `>= 0.975608` on `joint` (`pat(12, 8)`
+//!   at `0.15×`, max drop `2.44%` at `1 MHz FF 125 °C`, `<= 5%` limit).
+//!   Caveats: `1 MHz 125 °C` nominal `kept0` is already `51.31–63.72 pt`
+//!   (subthreshold leakage), so `G_rel` is relative to that high-leakage
+//!   trapped baseline; `Each == Shared` on `1 MHz 125 °C` comes from the
+//!   identical inherited trapped `η` on rescued corners (`bank_corner_g.rs`
+//!   `[1][2]` and `[1][4]`), not from high `kept0`.
 
 use crate::bank_corner_block::{BlockCaseMetrics, CornerBlockRow};
 use crate::bank_corner_margins::CornerMarginRow;

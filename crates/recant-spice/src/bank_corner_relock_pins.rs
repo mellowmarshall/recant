@@ -1,7 +1,8 @@
 //! Pinned live `ngspice 45.2` BSIM-CMG OSDI tables for issue #1537 (Refs #586)
 //! Part 3:
 //! - Part 3A: Live BSIM-CMG `tgate` corner stage `τ(cond) = R_on_max(cond) * C_stage`
-//!   (`C_stage = 1.036296 fF`, `LVT TT data τ = 9.853 ps`) across all 5
+//!   (`C_stage = 1.036296 fF` held fixed at LVT TT data across corners, ignoring
+//!   smaller corner/T capacitance drift; `LVT TT data τ = 9.853 ps`) across all 5
 //!   `BOUNDING_CORNERS` × 2 picks (`10` points). Cold temperature inversion
 //!   pushes `SS −40 °C` to `153.41 ps` (`3.205× SRAM TT`) on `10 MHz 0.70 V`
 //!   and `1,433.60 ps` (`7.435× SRAM TT`, `145.5× LVT data`) on `1 MHz 0.60 V`.
@@ -9,22 +10,25 @@
 //!   under corner-matched `τ`, `sramTT-vs-cor`, and `lvtTT-vs-cor`, judged on both
 //!   frozen `TT` margins and Part 1 corner margins. Two structural failure modes:
 //!   1. `SS −40 °C` TT-vs-corner mismatch fails `0/150` relock & hold (`b1 = 153,600`)
-//!      on both picks because `(ωτ)²` reaches `6.5e-3–7.5e-3` (`~6,500–7,500 ppm`
-//!      susceptance shift at `k=9` + `3.2×–7.4×` damping). Corner-matched `τ`
-//!      restores TT-margin hold to `149/150` (`10 MHz`) and `150/150` (`1 MHz`)
-//!      (`594/600` and `590/600` across all 4 corners).
+//!      on both picks because absolute `(ωτ)²` reaches `6.57e-3–7.53e-3`
+//!      (`Δ(ωτ)² ≈ 6.45e-3–6.80e-3` above SRAM TT's `1.2e-4–7.3e-4`, driving
+//!      susceptance drop at `k=9` + `3.2×–7.4×` damping). Corner-matched `τ`
+//!      restores TT-margin hold to `149/150` (`10 MHz`; 1 outlier with
+//!      `min_within = 0`, `longest = 1024`, `max_s = 1.1235`) and `150/150`
+//!      (`1 MHz`) (`594/600` and `590/600` across all 4 corners).
 //!   2. Judging against Part 1 hot `125 °C` corner margins exposes severe amplitude-
 //!      margin shrinkage (`1 MHz` `k3` amp `0.2%`, `0.15× = 0.03%`): `1 MHz` `SS/FF
 //!      125 °C` collapses to `0/150` hold even when corner-matched (`max_s = 1.49–1.66`);
 //!      `10 MHz` `SS/FF 125 °C` drops to `15/150` and `66/150` matched.
 //! - Part 3C: Live `ngspice 45.2` `6,144`-cycle validation (`32` runs = `12,272`
 //!   unique 16-cycle segments across `SS −40 °C` and `FF 125 °C`, unseen `seeds
-//!   15..17`, `budget_violations = 0`) confirms both failure modes directly:
+//!   15..17`; segments bypass the deck ledger) confirms both failure modes directly:
 //!   all 20 corner-matched runs hold `1024/1024` on TT margins (`0` `b1` fails),
 //!   all 6 `SS −40 °C` TT-mismatch runs fail `0/1024` (`held = None`, `b1 = 1024`,
 //!   `max_s = 6.71–10.07` TT / `11.40–14.53` COR), and all 8 `1 MHz FF 125 °C`
-//!   runs fail corner-margin hold (`136–311/1024`, `rel = false`, `max_s = 0.495–1.587`)
-//!   despite 7/8 holding `>= 996/1024` (`6/8` at `1024/1024`) on TT margins.
+//!   runs (`5/5` matched + `3/3` TT-mismatch) fail corner-margin hold
+//!   (`136–311/1024`, `rel = false`, `max_s = 0.495–1.587`) despite `8/8` holding
+//!   `>= 996/1024` (`7/8` at `1024/1024`) on TT margins.
 
 use crate::bank_corner_relock::{CornerTau, RelockSummary};
 use crate::bank_corner_relock_run::LiveRelockResult;

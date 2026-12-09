@@ -6,11 +6,14 @@
 //! Live `ngspice 45.2` `6,144`-cycle validation lives in
 //! [`crate::bank_corner_relock_run`].
 //!
-//! **Modeling scope:** `bank_relock_model` simulates the passive 1-rail BVD
-//! resonator bank loaded by a linear series `R–C` rail of time constant
-//! `τ(cond)` (no active 8-phase transistor block or even traps). Every sweep
-//! is judged honestly against both frozen `TT` margins (`SRAM_070` / `SRAM_060`)
-//! and Part 1's corner-derived margins at `PRIMARY_JOINT_SHARE = 0.15`.
+//! **Modeling scope:** `C_stage` is fixed at `Stage::of_data().c` (`1.036296 fF`,
+//! LVT TT data) across all corners, ignoring smaller corner/temperature
+//! capacitance variation relative to the `3.2×–7.4×` `R_on_max` swing.
+//! `bank_relock_model` simulates the passive 1-rail BVD resonator bank loaded
+//! by a linear series `R–C` rail of time constant `τ(cond)` (no active 8-phase
+//! transistor block or even traps). Every sweep is judged honestly against both
+//! frozen `TT` margins (`SRAM_070` / `SRAM_060`) and Part 1's corner-derived
+//! margins at `PRIMARY_JOINT_SHARE = 0.15`.
 
 use std::f64::consts::PI;
 use std::path::Path;

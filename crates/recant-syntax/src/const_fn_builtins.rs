@@ -33,6 +33,7 @@ fn arity(method: &str) -> Option<usize> {
         _ => {
             return crate::const_fn_int_math::arity(method)
                 .or_else(|| crate::const_fn_int_exact::arity(method))
+                .or_else(|| crate::const_fn_int_overflow::arity(method))
                 .or_else(|| crate::const_fn_seq_ascii::arity(method));
         }
     })
@@ -174,6 +175,9 @@ pub(crate) fn check(
     if crate::const_fn_int_exact::arity(method).is_some() {
         return crate::const_fn_int_exact::check(span, method, receiver, args);
     }
+    if crate::const_fn_int_overflow::arity(method).is_some() {
+        return crate::const_fn_int_overflow::check(span, method, receiver, args);
+    }
     if crate::const_fn_seq_ascii::arity(method).is_some() {
         return crate::const_fn_seq_ascii::check(span, method, receiver, args);
     }
@@ -294,6 +298,9 @@ pub(crate) fn eval(
     }
     if crate::const_fn_int_exact::arity(method).is_some() {
         return crate::const_fn_int_exact::eval(span, method, values);
+    }
+    if crate::const_fn_int_overflow::arity(method).is_some() {
+        return crate::const_fn_int_overflow::eval(span, method, values);
     }
     if crate::const_fn_seq_ascii::arity(method).is_some() {
         return crate::const_fn_seq_ascii::eval(span, method, values);

@@ -173,7 +173,7 @@ fn tail(doc: &Analysis, start: usize, last: usize, depth: usize) -> Shape {
         "MIN" | "MAX" if last > start && tokens[last - 1].text == "::" => {
             associated(tokens, start, last)
         }
-        "BITS" if last > start && tokens[last - 1].text == "::" => {
+        "BITS" | "BYTES" if last > start && tokens[last - 1].text == "::" => {
             Some(associated(tokens, start, last)?.map(|_| "u32".into()))
         }
         _ if token.kind == Kind::ByteString => Some(Some(BYTES.into())),
@@ -182,10 +182,8 @@ fn tail(doc: &Analysis, start: usize, last: usize, depth: usize) -> Shape {
         }
         _ if last > start && tokens[last - 1].text == "." => {
             let half = match token.kind {
-                Kind::Number(index) if last >= start + 2 && tokens[last - 2].text == ")" => {
-                    element(doc, start, last - 1, depth)
-                        .and_then(|pair| member(&pair, index as usize).map(str::to_owned))
-                }
+                Kind::Number(index) if last >= start + 2 => element(doc, start, last - 1, depth)
+                    .and_then(|pair| member(&pair, index as usize).map(str::to_owned)),
                 _ => None,
             };
             Some(half.or_else(|| field_type(doc, last, depth)))
@@ -374,9 +372,15 @@ fn scalar(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<Stri
 }
 
 fn element(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<String> {
-    match expression(doc, start, end, depth) {
+    let ty = match expression(doc, start, end, depth) {
         Some(shape) => shape,
         None => scalar(doc, start, end, depth),
+    }?;
+    let offset = tokens(doc).get(start)?.span.start;
+    match doc.expanded(0, offset, &ty) {
+        Some(full) if full != ty => Some(spaced(&full.replace("; ", ";").replace(", ", ","))),
+        Some(_) => Some(ty),
+        None => None,
     }
 }
 

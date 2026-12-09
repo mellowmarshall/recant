@@ -133,8 +133,19 @@ fn constant(doc: &Analysis, symbol: &Symbol, offset: usize) -> bool {
 }
 
 fn fixed(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<String> {
-    if let Some(ty) = symbol.scalar.as_deref().filter(|s| s.starts_with('[')) {
-        return Some(ty.to_owned());
+    let alias = |ty: &str| {
+        doc.expanded(file, symbol.selection.start, ty)
+            .filter(|full| full.starts_with('[') && full != ty)
+    };
+    let record = symbol.struct_type.as_deref();
+    let named = record.map(|ty| ty.strip_prefix("type ").unwrap_or(ty));
+    if let Some(ty) = symbol.scalar.as_deref().or(named) {
+        if ty.starts_with('[') {
+            return Some(ty.to_owned());
+        }
+        if let Some(full) = alias(ty) {
+            return Some(full);
+        }
     }
     declared(doc, file, symbol)
 }
@@ -211,6 +222,7 @@ fn at(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<String
             }
             element(&outer).map(str::to_owned)
         }
+        "true" | "false" if base == 0 || tokens[base - 1].text != "." => Some("bool".into()),
         _ => match token.kind {
             TokenKind::Number(_) | TokenKind::WideNumber(_)
                 if base == 0 || tokens[base - 1].text != "." =>
@@ -218,10 +230,7 @@ fn at(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<String
                 Some(UNTYPED.into())
             }
             TokenKind::Number(index) => {
-                let call = base
-                    .checked_sub(2)
-                    .filter(|call| tokens[*call].text == ")")?;
-                let outer = at(doc, call, offset, depth)?;
+                let outer = at(doc, base.checked_sub(2)?, offset, depth)?;
                 member(&outer, index as usize).map(str::to_owned)
             }
             TokenKind::ByteString => Some(BYTES.into()),
@@ -235,7 +244,7 @@ fn at(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<String
 
 fn bit_width(tokens: &[Token], base: usize) -> bool {
     base >= 2
-        && tokens[base].text == "BITS"
+        && matches!(tokens[base].text.as_str(), "BITS" | "BYTES")
         && tokens[base - 1].text == "::"
         && crate::const_let_methods::typed(&tokens[base - 2].text)
 }
@@ -284,9 +293,9 @@ fn call(doc: &Analysis, close: usize, offset: usize, depth: usize) -> Option<Str
     }
     let callee = crate::const_generics::callee(tokens, open)?;
     if let Some(hit) = doc.resolve(0, callee) {
-        return (hit.symbol.class == Class::ConstFunction)
-            .then_some(hit.symbol.scalar.clone())
-            .flatten();
+        let ty =
+            (hit.symbol.scalar.as_deref()).filter(|_| hit.symbol.class == Class::ConstFunction)?;
+        return doc.expanded(hit.file, hit.symbol.selection.start, ty);
     }
     if callee < 2 || tokens[callee - 1].text != "." {
         return None;
@@ -327,6 +336,13 @@ fn returns(name: &str, inner: &str) -> Option<String> {
             same()
         }
         "split_at" if sequence => Some(format!("({inner}, {inner})")),
+        "carrying_add" | "borrowing_sub" if kind == Receiver::Signed => None,
+        "overflowing_add" | "overflowing_sub" | "overflowing_mul" | "overflowing_neg"
+        | "carrying_add" | "borrowing_sub"
+            if !sequence =>
+        {
+            Some(format!("({inner}, bool)"))
+        }
         "chunks" | "windows" if sequence => Some(format!("[[{}; _]; _]", element(inner)?)),
         "flatten" if sequence => element(inner)
             .filter(|item| item.starts_with('['))
@@ -391,6 +407,12 @@ fn expression(
 }
 
 fn named(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<String> {
+    let ty = written(doc, base, offset, depth)?;
+    let hit = doc.resolve(0, base)?;
+    doc.expanded(hit.file, hit.symbol.selection.start, &ty)
+}
+
+fn written(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<String> {
     let hit = doc.resolve(0, base)?;
     let symbol = hit.symbol;
     if !constant(doc, symbol, offset) {

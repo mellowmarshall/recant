@@ -96,8 +96,8 @@ fn const_builtins_v8_header_parser_runs_forward_and_backward_on_both_engines() {
 #[test]
 fn const_builtins_v8_reports_invalid_const_diagnostics() {
     for (declaration, message) in [
-        ("const K = bool::BITS", "expected MIN, MAX, or BITS"),
-        ("const K = u8::WIDTH", "expected MIN, MAX, or BITS"),
+        ("const K = bool::BITS", "expected MIN, MAX, BITS, or BYTES"),
+        ("const K = u8::WIDTH", "expected MIN, MAX, BITS, or BYTES"),
         (
             "const K = [1, 2, 3].skip::<3>()",
             "would produce a zero-length array",

@@ -139,37 +139,72 @@ fn nesting(ty: &str) -> (usize, &str) {
         layers += 1;
         rest = inner.trim_start();
     }
-    let end = rest
-        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
-        .unwrap_or(rest.len());
+    let end = rest.find(|c| !word(c)).unwrap_or(rest.len());
     (layers, &rest[..end])
 }
 
+fn word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == ':'
+}
+
 impl Analysis {
+    fn alias(&self, file: usize, offset: usize, name: &str) -> Option<(usize, usize, &str)> {
+        let alias = match name.split_once("::") {
+            Some((module, member)) => self
+                .module(file, module)
+                .and_then(|target| self.exported_in(target, member, &[Class::TypeAlias])),
+            None => self.named(file, offset, name, Some(Class::TypeAlias)),
+        }?;
+        let symbol = alias.symbol;
+        let target = self.graph.files[alias.file]
+            .text
+            .get(symbol.selection.end..symbol.signature.end)
+            .and_then(|text| text.trim_start().strip_prefix('='))?;
+        Some((alias.file, symbol.selection.start, target.trim()))
+    }
+
+    pub(crate) fn expanded(&self, file: usize, offset: usize, ty: &str) -> Option<String> {
+        if ty.contains('{') {
+            return Some(ty.to_owned());
+        }
+        self.unfolded(file, offset, ty, &mut 64)
+    }
+
+    fn unfolded(&self, file: usize, offset: usize, ty: &str, budget: &mut usize) -> Option<String> {
+        let mut out = String::new();
+        let mut rest = ty;
+        while let Some(first) = rest.chars().next() {
+            let end = rest.find(|c| !word(c)).unwrap_or(rest.len());
+            if end == 0 {
+                out.push(first);
+                rest = &rest[first.len_utf8()..];
+                continue;
+            }
+            let (name, tail) = rest.split_at(end);
+            rest = tail;
+            match self.alias(file, offset, name) {
+                Some((file, offset, target)) => {
+                    *budget = budget.checked_sub(1)?;
+                    out.push_str(&self.unfolded(file, offset, target, budget)?);
+                }
+                None => out.push_str(name),
+            }
+        }
+        Some(out)
+    }
+
     fn layers(&self, file: usize, offset: usize, ty: &str) -> usize {
         let (mut total, name) = nesting(ty);
         let mut name = name.to_owned();
         let (mut file, mut offset) = (file, offset);
         for _ in 0..16 {
-            let alias = match name.split_once("::") {
-                Some((module, member)) => self
-                    .module(file, module)
-                    .and_then(|target| self.exported_in(target, member, &[Class::TypeAlias])),
-                None => self.named(file, offset, &name, Some(Class::TypeAlias)),
-            };
-            let Some(alias) = alias else { break };
-            let symbol = alias.symbol;
-            let Some(target) = self.graph.files[alias.file]
-                .text
-                .get(symbol.selection.end..symbol.signature.end)
-                .and_then(|text| text.trim_start().strip_prefix('='))
-            else {
+            let Some((next, start, target)) = self.alias(file, offset, &name) else {
                 break;
             };
             let (layers, inner) = nesting(target);
             total += layers;
             name = inner.to_owned();
-            (file, offset) = (alias.file, symbol.selection.start);
+            (file, offset) = (next, start);
         }
         total
     }

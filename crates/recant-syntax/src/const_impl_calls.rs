@@ -1,12 +1,25 @@
 use crate::const_expr::ConstExpr;
-use crate::engine::Cst;
+use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
-use crate::read::{Reader, kids};
+use crate::read::{Reader, kids, too_deep};
 use recant_ast::ast::Name;
 use recant_ast::diag::Diagnostic;
 
 impl Reader<'_> {
     pub(crate) fn const_call(&self, node: &Cst) -> Result<ConstExpr, Diagnostic> {
+        if let Some(receiver) = kids(node, Rule::ConstReceiver).first() {
+            let (head, steps) = receiver.kids.split_first().ok_or_else(|| self.odd(node))?;
+            let mut value = self.const_name(self.name(head)?);
+            let suffixes = kids(node, Rule::ConstPostfixSuffix);
+            let parts = (steps.iter()).chain(suffixes.iter().flat_map(|s| &s.kids));
+            for (depth, part) in parts.filter(|p| p.rule.terminal().is_none()).enumerate() {
+                if depth >= MAX_DEPTH {
+                    return Err(too_deep(self.span(part), false));
+                }
+                value = self.const_suffix(value, part)?;
+            }
+            return Ok(value);
+        }
         let (name, receiver) = if let Some(target) = kids(node, Rule::MethodTarget).first() {
             let ids = kids(target, Rule::Identifier);
             let method = self.name(ids.last().ok_or_else(|| self.odd(target))?)?;

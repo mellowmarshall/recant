@@ -185,6 +185,16 @@ fn scalar(method: &str, receiver: &str, args: &[Option<String>]) -> Option<Strin
         | "saturating_add" | "saturating_sub" | "saturating_mul" | "div_ceil"
         | "next_multiple_of" | "midpoint" => unified(),
         "abs_diff" => unified().map(|ty| unsigned(&ty).to_owned()),
+        "overflowing_neg" => Some(format!("({receiver}, bool)")),
+        "overflowing_add" | "overflowing_sub" | "overflowing_mul" => {
+            unified().map(|ty| format!("({ty}, bool)"))
+        }
+        "carrying_add" | "borrowing_sub" => {
+            let flag = args.get(1).and_then(Option::as_deref) == Some("bool");
+            let sum = merge([Some(receiver.to_owned()), args.first().cloned().flatten()]);
+            sum.filter(|ty| flag && integer(ty) && !signed(ty))
+                .map(|ty| format!("({ty}, bool)"))
+        }
         _ => None,
     }
 }

@@ -443,6 +443,7 @@ fn invoke(expr: &str, label: &str, detail: &str) -> String {
         .skip(1)
         .map(|param| match param.split_once(": ").unwrap().1 {
             "u32" => "1",
+            "bool" => "true",
             _ => expr,
         })
         .collect();

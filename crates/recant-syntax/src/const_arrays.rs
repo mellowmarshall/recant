@@ -45,14 +45,24 @@ impl Reader<'_> {
     pub(crate) fn scalar_limit(&self, n: &Cst) -> Result<ConstExpr, Diagnostic> {
         let ty = self.scalar_type(n)?.ok_or_else(|| self.odd(n))?;
         let name = self.name(kids(n, Rule::Identifier)[0])?;
-        let unknown =
-            || Diagnostic::new(Code::InvalidConst, name.span, "expected MIN, MAX, or BITS");
+        let unknown = || {
+            Diagnostic::new(
+                Code::InvalidConst,
+                name.span,
+                "expected MIN, MAX, BITS, or BYTES",
+            )
+        };
         let width = ty.width().ok_or_else(unknown)?;
         let value = match (name.text.as_str(), ty.is_signed()) {
-            ("BITS", _) => {
+            ("BITS" | "BYTES", _) => {
+                let count = if name.text == "BITS" {
+                    width
+                } else {
+                    width / 8
+                };
                 return Ok(ConstExpr::Lit(ConstValue::Scalar(
                     ScalarType::U32,
-                    u64::from(width),
+                    u64::from(count),
                 )));
             }
             ("MIN", true) => -(1i128 << (width - 1)),

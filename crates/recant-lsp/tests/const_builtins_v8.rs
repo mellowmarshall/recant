@@ -166,8 +166,8 @@ fn bits_completes_hovers_and_is_a_u32_receiver() {
         let limit = format!("const MAX: {ty}");
         assert!(found.iter().any(|(_, detail)| *detail == limit), "{ty}");
         let only = completions(&mut c, &format!("{ty}::B"), "");
-        assert_eq!(only.len(), 1, "{ty}: {only:?}");
-        assert_eq!(only[0].0, "BITS", "{ty}");
+        let names: Vec<_> = only.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(names, ["BITS", "BYTES"], "{ty}");
 
         let expr = format!("{ty}::BITS");
         let got = labels(&mut c, &expr);
@@ -334,10 +334,13 @@ fn completion_offers_exactly_the_methods_the_compiler_accepts() {
             assert!(!accepted(&mut c, &call(expr, name)), "{expr}.{name}");
         }
     }
-    for expr in ["halves.0", "pair.1", "halves"] {
+    let got = labels(&mut c, "halves");
+    assert!(got.is_empty(), "halves: {got:?}");
+    assert!(!accepted(&mut c, "halves.len()"));
+    for expr in ["halves.0", "pair.1"] {
         let got = labels(&mut c, expr);
-        assert!(got.is_empty(), "{expr}: {got:?}");
-        assert!(!accepted(&mut c, &format!("{expr}.len()")), "{expr}");
+        assert!(has(&got, &["len", "skip"]), "{expr}: {got:?}");
+        assert!(accepted(&mut c, &format!("{expr}.len()")), "{expr}");
     }
     for expr in ["(halves.0)", "(w.split_at::<1>()).1"] {
         let got = labels(&mut c, expr);

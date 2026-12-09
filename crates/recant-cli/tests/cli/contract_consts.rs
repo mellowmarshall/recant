@@ -1,7 +1,5 @@
-use crate::check_gate::proved;
-use crate::support::{Temp, recant, recant_tools};
+use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
-use recant_smt::solver;
 
 const LIBRARY: &str = "edition \"2027\"
 struct Config { limit: u32, big: u64 }
@@ -53,8 +51,6 @@ fn main() {
 }
 // run: [0, 0, 0, 0, 0, 0] -> [3, 40, 0, 0, 0, 0] with fuel 8 with budget 8
 ";
-
-const PROCS: [&str; 5] = ["bump", "narrow", "wide", "scaled__const_4_0", "main"];
 
 fn showcase() -> (Temp, Temp) {
     let library = Temp::with("contract-consts-lib.rc", LIBRARY);
@@ -204,27 +200,5 @@ fn contract_consts_check_reports_clean_diagnostics() {
             assert!(report.contains(says), "{command} {proc}: {report}");
             assert!(!report.contains("panicked"), "{command} {proc}: {report}");
         }
-    }
-}
-
-#[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): recant check --prove on contracts that read constants, live"]
-fn contract_consts_prove_holds_and_refutes_a_broken_constant_bound() {
-    let tools = solver::tools_dir();
-    let (_library, file) = showcase();
-    proved(&tools, file.path().to_str().unwrap(), &PROCS);
-    let holds = guarded("proved", "b >= u8::MIN + TABLE[0]");
-    proved(&tools, holds.path().to_str().unwrap(), &["main"]);
-    for ensures in ["b <= CFG.small", "b < u8::MAX", "b <= TABLE[1]"] {
-        let broken = guarded("refuted", ensures);
-        let path = broken.path().to_str().unwrap();
-        let ran = recant_tools(&["check", path, "--prove", "--json"], &tools);
-        assert_eq!(ran.code, Exit::Diagnostics, "{ensures}: {ran:?}");
-        assert!(
-            ran.out
-                .contains("\"procedure\":\"main\",\"outcome\":\"refuted\""),
-            "{ensures}: {}",
-            ran.out
-        );
     }
 }

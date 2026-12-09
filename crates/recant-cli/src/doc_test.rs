@@ -49,6 +49,7 @@ impl DocTest {
 pub(crate) struct Options {
     pub(crate) engine: Engines,
     pub(crate) opt: bool,
+    pub(crate) zero_burn: bool,
 }
 
 /// What one doc-test gave.
@@ -121,6 +122,7 @@ fn command(o: Options) -> TestCmd {
         list: false,
         fail_fast: false,
         doc: false,
+        zero_burn: o.zero_burn,
         format: TestFormat::Human,
     }
 }
@@ -166,6 +168,7 @@ pub(crate) fn run(set: &DocSet) -> Report {
     let o = Options {
         engine: Engines::Mir,
         opt: false,
+        zero_burn: false,
     };
     let mut report = Report::default();
     for m in &set.modules {

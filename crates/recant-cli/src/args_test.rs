@@ -13,11 +13,12 @@ pub(crate) const FLAGS: &[&str] = &[
     "--json",
     "--format=",
     "--doc",
+    "--zero-burn",
 ];
 pub(crate) const USAGE: &str =
     "  recant test [PATH...] [--engine mir|emu|both] [--opt] [--prove] [--budgets FILE]
                        [--params PARAMS] [--filter SUBSTR] [--list] [--fail-fast|-x]
-                       [--json | --format human|json|sarif|junit] [--doc]
+                       [--json | --format human|json|sarif|junit] [--doc] [--zero-burn]
              Check .rc files recursively (default recant.toml test roots or .).
              --filter selects paths containing SUBSTR.
              Verify each run line forward. From a final store, run backward to the start store
@@ -29,8 +30,11 @@ pub(crate) const USAGE: &str =
              --fail-fast (-x) stops after the first failing file.
              --json prints the suite verdict, counts and per-file results.
              --format sarif prints SARIF 2.1.0 diagnostics; --format junit prints JUnit XML.
+             --zero-burn fails each file whose R-MIR (after --opt) has a burn or unburn
+             in main or any procedure, library files too.
              --doc runs the fenced recant or rc doc-tests of the selected files instead,
-             with --engine, --opt, --filter, --list and --fail-fast; one result per doc-test.
+             with --engine, --opt, --filter, --list, --fail-fast and --zero-burn;
+             one result per doc-test. --list with --zero-burn lists and runs nothing.
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +89,7 @@ pub struct TestCmd {
     pub(crate) list: bool,
     pub(crate) fail_fast: bool,
     pub(crate) doc: bool,
+    pub(crate) zero_burn: bool,
     pub(crate) format: TestFormat,
 }
 
@@ -123,6 +128,7 @@ pub(crate) fn test<'a>(
         list,
         fail_fast: get("--fail-fast").is_some() || get("-x").is_some(),
         doc,
+        zero_burn: get("--zero-burn").is_some(),
         format,
     })
 }

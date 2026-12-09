@@ -64,6 +64,7 @@ pub(super) fn command(
     let o = Options {
         engine: c.engine,
         opt: c.opt,
+        zero_burn: c.zero_burn,
     };
     let mut ran = Vec::new();
     for test in tests {

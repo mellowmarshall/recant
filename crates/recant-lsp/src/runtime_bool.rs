@@ -44,6 +44,14 @@ pub(crate) fn expression(doc: &Analysis, file: usize, expr: &Cst, depth: usize) 
     }
 }
 
+pub(crate) fn combines(doc: &Analysis, file: usize, expr: &Cst) -> bool {
+    let mut found = false;
+    syntax_nodes::walk(expr, &mut |node| {
+        found |= expression(doc, file, node, 64);
+    });
+    found
+}
+
 pub(crate) fn reads_word(doc: &Analysis, file: usize, expr: &Cst) -> bool {
     let mut found = false;
     syntax_nodes::walk(expr, &mut |node| {

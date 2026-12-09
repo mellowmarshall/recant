@@ -138,6 +138,7 @@ mod with_invert;
 mod with_uncompute;
 
 pub use imports_path::resolve_import;
+pub use literals::decode_byte_string;
 pub use parse::{parse, parse_file};
 
 /// Parse `src` and run the static check: the program, or every diagnostic.

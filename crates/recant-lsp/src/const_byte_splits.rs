@@ -7,16 +7,7 @@ fn length(token: &Token) -> Option<usize> {
     if token.kind != Kind::ByteString {
         return None;
     }
-    let body = token.text.strip_prefix("b\"")?.strip_suffix('"')?;
-    let mut bytes = body.bytes();
-    let mut count = 0;
-    while let Some(byte) = bytes.next() {
-        if byte == b'\\' && bytes.next()? == b'x' {
-            bytes.nth(1)?;
-        }
-        count += 1;
-    }
-    Some(count)
+    recant_syntax::decode_byte_string(&token.text).map(|bytes| bytes.len())
 }
 
 fn literal(doc: &Analysis, start: usize, end: usize) -> Option<usize> {

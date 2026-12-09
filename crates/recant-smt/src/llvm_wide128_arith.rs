@@ -153,6 +153,15 @@ fn read(text: &str, defined: &mut Defined) -> Result<Option<Group>, String> {
                 _ => return Err(format!("an `i128` shift by `{k}`")),
             }
         }
+        [op @ ("lshr" | "ashr"), "i128", a, b] if b.starts_with('%') => {
+            let (a, b) = (value(a)?, value(b)?);
+            if !zext32.contains(&b) {
+                return Err(format!(
+                    "a `{op} i128` by `%{b}`, no `zext i32` value (one word, below 2^32)"
+                ));
+            }
+            crate::llvm_wide128_shift::var_group(&v, &a, &b, *op == "ashr")
+        }
         ["or", "i128", a, b] => {
             let (a, b) = (value(a)?, value(b)?);
             let ws = (0..4u32)
@@ -284,6 +293,7 @@ pub(crate) fn lines(g: &Group) -> Vec<String> {
         Op::Sub(b) => return sub_lines(g, b),
         Op::SubFrom(_) => return sub_from_lines(g),
         Op::Sdiv(_) => return crate::llvm_wide128_div::lines(g),
+        Op::LshrVar(_) | Op::AshrVar(_) => return crate::llvm_wide128_shift::var_lines(g),
         _ => {}
     }
     let mut out = Vec::new();

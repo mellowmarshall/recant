@@ -31,6 +31,8 @@
 //!                            %v.wj.z = zext i1 %v.wj.c to i32
 //!   j = 3:                   %v.w3.t1 = add i32 %a.w3, %b.w3
 //!                            %v.w3 = add i32 %v.w3.t1, %v.w2.z
+//! %v = lshr/ashr i128 %a, %b (%b a tracked zext i32 local, %b != %a):
+//!                            7-stage total mask-XOR barrel shifter (crate::wide128_shift)
 //! ```
 //!
 //! The carry out of word `j` is 1 exactly when the sum of its words and
@@ -226,6 +228,19 @@ fn expand(text: &str, sets: &mut Sets) -> Result<Option<Vec<String>>, String> {
             Ok(k) if k < 128 => shl(&v, local(a)?, k),
             _ => return Err(format!("an `i128` shift by `{k}`")),
         },
+        [op @ ("lshr" | "ashr"), "i128", a, b] if b.starts_with('%') => {
+            let (a, b) = (local(a)?, local(b)?);
+            if !zext32.contains(b) {
+                return Err(format!(
+                    "a `{op} i128` by `%{b}`, no `zext i32` value (one word, below 2^32)"
+                ));
+            }
+            if op == "ashr" {
+                crate::wide128_shift::ashr_var(&v, a, b)
+            } else {
+                crate::wide128_shift::lshr_var(&v, a, b)
+            }
+        }
         ["or", "i128", a, b] => {
             let (a, b) = (local(a)?, local(b)?);
             (0..4)

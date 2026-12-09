@@ -1,7 +1,14 @@
-//! `lshr i128 %a, K` by a constant `K` from 0 to 127 (#1011) in the
+//! Constant (`%a, K`, 0..128, #1011) and variable (`%a, %b` with `%b` a
+//! tracked `zext i32` local, #1536) right shifts `lshr`/`ashr i128` in the
 //! checker's four-word reading (`crate::llvm_wide128`), written apart from
-//! `recant_lift::wide128_shift`. The real program is `poly1305::limbs`
-//! (`v >> 52`, `v >> 78`, `v >> 104`).
+//! `recant_lift::wide128_shift`. The constant-shift real program is
+//! `poly1305::limbs`; the variable-shift real program is `q16::round_shift`.
+//!
+//! For variable shifts (`Op::LshrVar`, `Op::AshrVar`), word `j` is `%v.wj`,
+//! its `from` is the input word `%a.wj`, its `off` is the output lane `j`,
+//! and `words[0].c` is the shift word index (`0`, i.e. `%b.w0`), matching
+//! `crate::llvm_wide128_div`. [`var_lines`] emits a 7-stage total constant-
+//! shift mask-XOR barrel shifter (stages 64, 32, 16, 8, 4, 2, 1).
 //!
 //! With `K = 32q + r`, `r < 32`, word `j` of the result is word `s = j +
 //! q` of `%a` shifted right by `r`, the low `r` bits of word `s + 1` above
@@ -130,6 +137,117 @@ pub(crate) fn ashr_lines(g: &Group) -> Vec<String> {
                 out.push(format!("  %{n} = or i32 %{n}.t1, %{n}.t2"));
             }
         }
+    }
+    out
+}
+
+pub(crate) fn var_group(v: &str, a: &str, b: &str, arith: bool) -> Group {
+    let words = (0..4u32)
+        .map(|j| Word {
+            name: format!("{v}.w{j}"),
+            from: format!("{a}.w{j}"),
+            off: j,
+            c: 0,
+        })
+        .collect();
+    let op = if arith {
+        Op::AshrVar(b.to_string())
+    } else {
+        Op::LshrVar(b.to_string())
+    };
+    Group {
+        op,
+        value: v.to_string(),
+        operand: a.to_string(),
+        words,
+    }
+}
+
+pub(crate) fn var_stage_lines(g: &Group, k: u32) -> Vec<String> {
+    let (arith, b) = match &g.op {
+        Op::LshrVar(b) => (false, b.as_str()),
+        Op::AshrVar(b) => (true, b.as_str()),
+        _ => return Vec::new(),
+    };
+    if g.words.len() != 4 || g.words.iter().any(|w| w.off >= 4 || w.c >= 4) {
+        return Vec::new();
+    }
+    let v = &g.value;
+    let sw = format!("{b}.w{}", g.words[0].c);
+    let mut out = Vec::new();
+    let cur: [String; 4] = if k == 64 {
+        std::array::from_fn(|j| g.words[j].from.clone())
+    } else {
+        let prev = k * 2;
+        std::array::from_fn(|j| format!("{v}.s{prev}.w{j}"))
+    };
+    if arith && k == 64 {
+        out.push(format!("  %{v}.sign = ashr i32 %{}, 31", cur[3]));
+    }
+    let sign = format!("{v}.sign");
+    let p = format!("{v}.s{k}");
+    let mask = format!("{p}.m");
+    out.push(format!("  %{p}.b = and i32 %{sw}, {k}"));
+    out.push(format!("  %{p}.c = icmp ne i32 %{p}.b, 0"));
+    out.push(format!("  %{mask} = sext i1 %{p}.c to i32"));
+    let shifted: [Option<String>; 4] = match k {
+        64 => [
+            Some(cur[2].clone()),
+            Some(cur[3].clone()),
+            arith.then(|| sign.clone()),
+            arith.then(|| sign.clone()),
+        ],
+        32 => [
+            Some(cur[1].clone()),
+            Some(cur[2].clone()),
+            Some(cur[3].clone()),
+            arith.then(|| sign.clone()),
+        ],
+        _ => {
+            for j in 0..3 {
+                out.push(format!("  %{p}.l{j} = lshr i32 %{}, {k}", cur[j]));
+                out.push(format!("  %{p}.h{j} = shl i32 %{}, {}", cur[j + 1], 32 - k));
+                out.push(format!("  %{p}.r{j} = or i32 %{p}.l{j}, %{p}.h{j}"));
+            }
+            let top = if arith { "ashr" } else { "lshr" };
+            out.push(format!("  %{p}.r3 = {top} i32 %{}, {k}", cur[3]));
+            std::array::from_fn(|j| Some(format!("{p}.r{j}")))
+        }
+    };
+    let next: [String; 4] = std::array::from_fn(|j| {
+        if k == 1 {
+            g.words[j].name.clone()
+        } else {
+            format!("{p}.w{j}")
+        }
+    });
+    for j in 0..4 {
+        let lane = if k == 1 { g.words[j].off as usize } else { j };
+        match &shifted[lane] {
+            Some(s) => {
+                out.push(format!("  %{p}.d{j} = xor i32 %{}, %{s}", cur[lane]));
+                out.push(format!("  %{p}.a{j} = and i32 %{p}.d{j}, %{mask}"));
+                out.push(format!(
+                    "  %{} = xor i32 %{}, %{p}.a{j}",
+                    next[j], cur[lane]
+                ));
+            }
+            None => {
+                out.push(format!("  %{p}.a{j} = and i32 %{}, %{mask}", cur[lane]));
+                out.push(format!(
+                    "  %{} = xor i32 %{}, %{p}.a{j}",
+                    next[j], cur[lane]
+                ));
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn var_lines(g: &Group) -> Vec<String> {
+    let mut out = Vec::new();
+    for k in [64u32, 32, 16, 8, 4, 2, 1] {
+        out.extend(var_stage_lines(g, k));
     }
     out
 }

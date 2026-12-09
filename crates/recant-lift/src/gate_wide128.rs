@@ -56,14 +56,22 @@ fn shift(c: &mut Cur) -> bool {
     )
 }
 
-/// `%v = lshr i128 %a, K`, `K` from 0 to 127.
-pub(crate) fn lshr(c: &mut Cur) -> bool {
-    c.def() && c.w("lshr i128") && c.local() && c.p(',') && shift(c)
+fn rshift(c: &mut Cur, op: &str) -> bool {
+    if !(c.def() && c.w(op) && c.w("i128")) {
+        return false;
+    }
+    let a = c.t.get(c.i).cloned();
+    c.local() && c.p(',') && (shift(c) || (c.t.get(c.i) != a.as_ref() && c.local()))
 }
 
-/// `%v = ashr i128 %a, K`, `K` from 0 to 127.
+/// `%v = lshr i128 %a, K` (`K` from 0 to 127) or `%v = lshr i128 %a, %b` (`%b != %a`).
+pub(crate) fn lshr(c: &mut Cur) -> bool {
+    rshift(c, "lshr")
+}
+
+/// `%v = ashr i128 %a, K` (`K` from 0 to 127) or `%v = ashr i128 %a, %b` (`%b != %a`).
 pub(crate) fn ashr(c: &mut Cur) -> bool {
-    c.def() && c.w("ashr i128") && c.local() && c.p(',') && shift(c)
+    rshift(c, "ashr")
 }
 
 /// `%v = shl [nuw] [nsw] i128 %a, K`, `K` from 0 to 127.

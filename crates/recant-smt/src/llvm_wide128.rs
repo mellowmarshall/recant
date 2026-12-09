@@ -49,6 +49,10 @@ pub enum Op {
     Lshr(u32),
     /// `%v = ashr i128 %a, K` (#1193, `crate::llvm_wide128_shift`).
     Ashr(u32),
+    /// `%v = lshr i128 %a, %b` by a `zext i32` value `%b` (`crate::llvm_wide128_shift`).
+    LshrVar(String),
+    /// `%v = ashr i128 %a, %b` by a `zext i32` value `%b` (`crate::llvm_wide128_shift`).
+    AshrVar(String),
     /// `%v = trunc i128 %a to i64` (#1011, `crate::llvm_wide128_two`).
     Trunc,
     /// `%v = trunc i128 %a to i32` (#1193, `crate::llvm_wide128_two`).
@@ -207,6 +211,7 @@ fn lines(g: &Group, align: u64, target: Target) -> Vec<String> {
     match &g.op {
         Op::Lshr(_) => return crate::llvm_wide128_shift::lines(g),
         Op::Ashr(_) => return crate::llvm_wide128_shift::ashr_lines(g),
+        Op::LshrVar(_) | Op::AshrVar(_) => return crate::llvm_wide128_shift::var_lines(g),
         Op::Trunc | Op::Trunc32 | Op::Param => return crate::llvm_wide128_two::lines(g),
         Op::Zext
         | Op::Sext

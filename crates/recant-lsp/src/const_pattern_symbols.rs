@@ -179,7 +179,15 @@ impl Analysis {
                 } else {
                     node.end - 1
                 };
-                self.pattern_symbol_type(self.resolve(file, id)?, depth)
+                let hit = self.resolve(file, id).or_else(|| {
+                    let start = tokens[node.start].span.start;
+                    Some(self.chain(file, node.end - 1, start)?.0)
+                })?;
+                self.pattern_symbol_type(hit, depth)
+            }
+            Rule::ArrayElement | Rule::ConstArrayLiteral => {
+                let first = node.kids.iter().find(|n| n.rule.terminal().is_none())?;
+                self.pattern_source_type(file, first, depth)
             }
             Rule::ScalarType => Some(ValueType::Scalar(&tokens[node.start].text)),
             Rule::ModernArrayType => self.graph.files[file]

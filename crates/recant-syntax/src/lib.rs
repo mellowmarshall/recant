@@ -60,6 +60,7 @@ mod const_expr;
 pub mod const_typed;
 pub mod const_values;
 mod const_word;
+mod contract_consts;
 pub mod contracts;
 mod contracts_read;
 mod contracts_template;

@@ -43,6 +43,9 @@ impl Atoms {
 
 impl Reader<'_> {
     pub(crate) fn has_wide_contract_terms(&self, n: &Cst) -> bool {
+        if self.has_wide_contract_consts(n) {
+            return true;
+        }
         let l = self.locals.borrow();
         let tokens = &self.toks[n.start..n.end];
         if tokens.iter().any(|tok| {
@@ -119,6 +122,11 @@ impl Reader<'_> {
         atoms: &mut Atoms,
         errors: &mut Vec<Diagnostic>,
     ) -> Result<(), Diagnostic> {
+        if let Some(mut value) = self.contract_const(n)? {
+            value.depth = 1;
+            atoms.expressions.insert((n.rule, n.start, n.end), value);
+            return Ok(());
+        }
         match n.rule {
             Rule::Place => {
                 if let [name] = self.place(n)?.as_slice()

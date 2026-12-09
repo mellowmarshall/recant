@@ -5,11 +5,18 @@ use crate::asm_operand::{Labels, eval, reg};
 use crate::debug::{Session, Watch};
 use crate::{debug_fmt, trace};
 
-const HELP: &str = "\
+#[doc = "The debugger command summary printed by `help`."]
+pub const HELP: &str = "\
 s, step [N]           step forward (default 1)
 sb, step-back [N]     step backward (default 1)
 c, cont              continue forward
 rc, rcont            continue backward, stopping on return to the start
+burn                 continue forward until a BURN completes
+rburn                continue backward to the BURN horizon
+park                 continue forward until a PARK, WAKE, PARKZ or WAKEZ completes
+rpark                continue backward until one of those is undone
+until PC|LABEL       continue forward to PC without a breakpoint
+runtil PC|LABEL      continue backward to PC without a breakpoint
 b, break PC|LABEL     set a breakpoint at a machine PC
 db, delete PC|LABEL   remove a breakpoint
 bl, breaks           list breakpoints
@@ -21,13 +28,37 @@ mem [START [LEN]]    show data words (default first 16)
 flags                show park flags
 state                show machine state
 disasm [WINDOW]      show words within WINDOW of the PC (default 4)
-reset                restore initial state and keep breakpoints and watches
+stats                show executed step counts by direction and family
+reset                restore initial state and stats, keep breakpoints and watches
 help                 show commands
 q, quit              exit debugger
 
 Execution skips the breakpoint at the starting PC and checks where each step lands.
+A watchpoint or breakpoint hit wins over a burn, park or until stop on the same step.
+Backward continues also stop on return to the start.
 Step commands select an ISA direction for the command and preserve the machine's dir field.
 ";
+
+#[doc = "Run debugger commands from one string, split on `;` and newlines. `#` starts a comment within a command. Errors name `--commands` and the 1-based command index."]
+pub fn run_command_string(
+    session: &mut Session,
+    text: &str,
+    mut output: impl Write,
+) -> Result<(), String> {
+    let commands = text
+        .split([';', '\n'])
+        .map(|piece| piece.split('#').next().unwrap_or_default().trim())
+        .filter(|command| !command.is_empty());
+    for (index, command) in commands.enumerate() {
+        let tokens: Vec<_> = command.split_whitespace().collect();
+        match execute(session, &mut output, &tokens) {
+            Ok(true) => break,
+            Ok(false) => {}
+            Err(error) => return Err(format!("--commands:{}: {error}", index + 1)),
+        }
+    }
+    Ok(())
+}
 
 #[doc = "Read debugger commands from a terminal, pipe or script. Terminal command errors are printed and the prompt resumes. Batch command errors include the source and line number."]
 pub fn run_commands(
@@ -91,6 +122,25 @@ fn execute(
             let report = session.rcont();
             debug_fmt::stop(out, session, report)?;
         }
+        ["burn" | "rburn" | "park" | "rpark"] => {
+            let report = match tokens[0] {
+                "burn" => session.run_to_burn(),
+                "rburn" => session.run_to_rburn(),
+                "park" => session.run_to_park(),
+                _ => session.run_to_rpark(),
+            };
+            debug_fmt::stop(out, session, report)?;
+        }
+        ["until" | "runtil", at] => {
+            let pc = program_pc(session, at)?;
+            let report = if tokens[0] == "until" {
+                session.run_until(pc)
+            } else {
+                session.run_runtil(pc)
+            };
+            debug_fmt::stop(out, session, report)?;
+        }
+        ["stats"] => debug_fmt::totals(out, session.totals())?,
         ["b" | "break", at] => {
             let pc = breakpoint_pc(session, at)?;
             session.add_break(pc)?;
@@ -189,6 +239,14 @@ fn breakpoint_pc(session: &Session, text: &str) -> Result<u32, String> {
         let pc = eval(text, session.labels())?;
         return u32::try_from(pc).map_err(|_| format!("PC {pc} is outside program memory"));
     };
+    Ok(pc)
+}
+
+fn program_pc(session: &Session, text: &str) -> Result<u32, String> {
+    let pc = breakpoint_pc(session, text)?;
+    if session.machine().prog.get(pc as usize).is_none() {
+        return Err(format!("PC {pc} is outside program memory"));
+    }
     Ok(pc)
 }
 

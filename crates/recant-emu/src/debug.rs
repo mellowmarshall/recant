@@ -4,12 +4,13 @@ use std::convert::Infallible;
 use crate::asm::Program;
 use crate::asm_operand::Labels;
 use crate::code::Code;
-use crate::disasm::word_text;
+use crate::debug_diff::StepSnapshot;
+use crate::family::{FAMILIES, Family};
 use crate::isa::{Instr, Reg};
 use crate::machine::{Dir, Machine, Trap};
 use crate::step::{bstep_by, delta, fstep_by};
 
-pub use crate::debug_cmd::run_commands;
+pub use crate::debug_cmd::{HELP, run_command_string, run_commands};
 
 #[doc = "An addressable machine value that can trigger a watchpoint."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +49,7 @@ pub struct Change {
 }
 
 impl Change {
-    fn new(target: Watch, before: u32, after: u32) -> Option<Self> {
+    pub(crate) fn new(target: Watch, before: u32, after: u32) -> Option<Self> {
         (before != after).then_some(Self {
             target,
             before,
@@ -93,6 +94,12 @@ pub enum Stop {
     Breakpoint(u32),
     #[doc = "A step changed watched values. Each pair gives the watch index and change."]
     Watchpoint(Vec<(usize, Change)>),
+    #[doc = "Forward, a `BURN` at this PC completed. Backward, the `BURN` at this PC is the horizon: the step trapped with `THorizon` and left the machine unchanged."]
+    Burn(u32),
+    #[doc = "A `PARK`, `WAKE`, `PARKZ` or `WAKEZ` at this PC completed in the command's direction."]
+    Park(u32),
+    #[doc = "A step landed at this one-shot `until` or `runtil` target PC."]
+    Until(u32),
     #[doc = "The instruction PC and trap of an unsuccessful step."]
     Trap {
         #[doc = "The attempted instruction's PC."]
@@ -111,6 +118,36 @@ pub struct RunReport {
     pub stop: Stop,
 }
 
+#[doc = "Cumulative counts of the steps a session executed since it started or was reset. Trapping steps do not execute and are not counted."]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+    #[doc = "Completed forward steps."]
+    pub forward: u64,
+    #[doc = "Completed backward steps."]
+    pub backward: u64,
+    ops: [u64; FAMILIES.len()],
+}
+
+impl Totals {
+    #[doc = "All completed steps in both directions."]
+    pub fn executed(&self) -> u64 {
+        self.forward + self.backward
+    }
+
+    #[doc = "Completed steps whose instruction is in `family`, in both directions."]
+    pub fn count(&self, family: Family) -> u64 {
+        self.ops[family as usize]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    Any,
+    Burn,
+    Park,
+    Until(u32),
+}
+
 #[doc = "A reversible debugger over the native PISA-T machine, with an initial snapshot for reset."]
 pub struct Session {
     machine: Machine,
@@ -121,6 +158,7 @@ pub struct Session {
     watches: Vec<Watch>,
     position: i128,
     max_steps: u64,
+    totals: Totals,
 }
 
 impl Session {
@@ -135,6 +173,7 @@ impl Session {
             watches: Vec::new(),
             position: 0,
             max_steps,
+            totals: Totals::default(),
         }
     }
 
@@ -163,10 +202,16 @@ impl Session {
         &self.watches
     }
 
-    #[doc = "Restore the initial machine and step position. Keep breakpoints and watchpoints."]
+    #[doc = "The steps executed since the session started or was last reset."]
+    pub fn totals(&self) -> &Totals {
+        &self.totals
+    }
+
+    #[doc = "Restore the initial machine and step position, and clear the step totals. Keep breakpoints and watchpoints."]
     pub fn reset(&mut self) {
         self.machine.clone_from(&self.initial);
         self.position = 0;
+        self.totals = Totals::default();
     }
 
     #[doc = "Set a breakpoint at a program word. Return whether it was newly inserted."]
@@ -206,7 +251,7 @@ impl Session {
         count: u64,
         each: impl FnMut(StepDiff) -> Result<(), E>,
     ) -> Result<RunReport, E> {
-        self.run(Dir::Forward, Some(count), each)
+        self.run(Dir::Forward, Some(count), Goal::Any, each)
     }
 
     #[doc = "Step backward with the same reporting and stop rules as forward stepping."]
@@ -215,18 +260,51 @@ impl Session {
         count: u64,
         each: impl FnMut(StepDiff) -> Result<(), E>,
     ) -> Result<RunReport, E> {
-        self.run(Dir::Backward, Some(count), each)
+        self.run(Dir::Backward, Some(count), Goal::Any, each)
     }
 
     #[doc = "Continue forward to a breakpoint, watchpoint, trap or limit."]
     pub fn cont(&mut self) -> RunReport {
-        self.run(Dir::Forward, None, |_| Ok::<_, Infallible>(()))
-            .unwrap()
+        self.go(Dir::Forward, Goal::Any)
     }
 
     #[doc = "Continue backward to a breakpoint, watchpoint, trap, limit or return to the initial step position."]
     pub fn rcont(&mut self) -> RunReport {
-        self.run(Dir::Backward, None, |_| Ok::<_, Infallible>(()))
+        self.go(Dir::Backward, Goal::Any)
+    }
+
+    #[doc = "Continue forward until a `BURN` completes. A watchpoint or breakpoint hit by the same step wins, as in `cont`."]
+    pub fn run_to_burn(&mut self) -> RunReport {
+        self.go(Dir::Forward, Goal::Burn)
+    }
+
+    #[doc = "Continue backward until the `BURN` horizon, where PISA-T cannot invert the erasure. Stop earlier like `rcont`."]
+    pub fn run_to_rburn(&mut self) -> RunReport {
+        self.go(Dir::Backward, Goal::Burn)
+    }
+
+    #[doc = "Continue forward until a `PARK`, `WAKE`, `PARKZ` or `WAKEZ` completes. A watchpoint or breakpoint hit by the same step wins."]
+    pub fn run_to_park(&mut self) -> RunReport {
+        self.go(Dir::Forward, Goal::Park)
+    }
+
+    #[doc = "Continue backward until a `PARK`, `WAKE`, `PARKZ` or `WAKEZ` is undone. Stop earlier like `rcont`."]
+    pub fn run_to_rpark(&mut self) -> RunReport {
+        self.go(Dir::Backward, Goal::Park)
+    }
+
+    #[doc = "Continue forward until a step lands at `target`, without a permanent breakpoint. The starting PC does not match."]
+    pub fn run_until(&mut self, target: u32) -> RunReport {
+        self.go(Dir::Forward, Goal::Until(target))
+    }
+
+    #[doc = "Continue backward until a step lands at `target`. Stop earlier like `rcont`."]
+    pub fn run_runtil(&mut self, target: u32) -> RunReport {
+        self.go(Dir::Backward, Goal::Until(target))
+    }
+
+    fn go(&mut self, direction: Dir, goal: Goal) -> RunReport {
+        self.run(direction, None, goal, |_| Ok::<_, Infallible>(()))
             .unwrap()
     }
 
@@ -234,6 +312,7 @@ impl Session {
         &mut self,
         direction: Dir,
         count: Option<u64>,
+        goal: Goal,
         mut each: impl FnMut(StepDiff) -> Result<(), E>,
     ) -> Result<RunReport, E> {
         let limit = count.unwrap_or(self.max_steps).min(self.max_steps);
@@ -248,6 +327,7 @@ impl Session {
                 Dir::Forward => self.machine.pc,
                 Dir::Backward => self.machine.pc.wrapping_sub(delta(self.machine.br)),
             };
+            let instr = self.code.at(pc).map_or(Instr::Illegal, |(i, _)| i);
             let snapshot = count.map(|_| StepSnapshot::new(&self.machine, pc, &self.code));
             if !self.watches.is_empty() {
                 watched.clear();
@@ -260,15 +340,25 @@ impl Session {
             .err();
             if trap.is_none() {
                 self.position += offset;
+                match direction {
+                    Dir::Forward => self.totals.forward += 1,
+                    Dir::Backward => self.totals.backward += 1,
+                }
+                self.totals.ops[Family::of(instr) as usize] += 1;
             }
             if let Some(snapshot) = snapshot {
                 each(snapshot.diff(&self.machine, pc, direction, trap))?;
             }
             if let Some(trap) = trap {
-                return Ok(RunReport {
-                    steps,
-                    stop: Stop::Trap { pc, trap },
-                });
+                let horizon = goal == Goal::Burn
+                    && trap == Trap::THorizon
+                    && matches!(instr, Instr::Burn { .. });
+                let stop = if horizon {
+                    Stop::Burn(pc)
+                } else {
+                    Stop::Trap { pc, trap }
+                };
+                return Ok(RunReport { steps, stop });
             }
             let hits: Vec<_> = if self.watches.is_empty() {
                 Vec::new()
@@ -283,11 +373,13 @@ impl Session {
                     })
                     .collect()
             };
-            let pc = self.machine.pc;
+            let at = self.machine.pc;
             let stop = if !hits.is_empty() {
                 Stop::Watchpoint(hits)
-            } else if !self.breaks.is_empty() && self.breaks.contains(&pc) {
-                Stop::Breakpoint(pc)
+            } else if !self.breaks.is_empty() && self.breaks.contains(&at) {
+                Stop::Breakpoint(at)
+            } else if let Some(stop) = goal.reached(instr, pc, at) {
+                stop
             } else if undo_to_start && self.position == 0 {
                 Stop::Start
             } else {
@@ -309,109 +401,16 @@ impl Session {
     }
 }
 
-struct StepSnapshot {
-    word: Option<u32>,
-    regs: [(usize, u32); 2],
-    park: Option<(usize, u32)>,
-    mem: Option<(u32, u32)>,
-    br: u32,
-    input: (usize, Option<u32>),
-    output_len: usize,
-}
-
-impl StepSnapshot {
-    fn new(machine: &Machine, pc: u32, code: &Code) -> Self {
-        let word = machine.prog.get(pc as usize).copied();
-        let decoded = code.at(pc);
-        let mem = match decoded.map(|(i, _)| i) {
-            Some(Instr::Exch { a, .. }) => {
-                let addr = machine.reg(a);
-                machine.mem.get(addr as usize).map(|&value| (addr, value))
-            }
+impl Goal {
+    fn reached(self, instr: Instr, pc: u32, at: u32) -> Option<Stop> {
+        match (self, instr) {
+            (Self::Burn, Instr::Burn { .. }) => Some(Stop::Burn(pc)),
+            (
+                Self::Park,
+                Instr::Park { .. } | Instr::Wake { .. } | Instr::Parkz { .. } | Instr::Wakez { .. },
+            ) => Some(Stop::Park(pc)),
+            (Self::Until(target), _) if at == target => Some(Stop::Until(target)),
             _ => None,
-        };
-        let (registers, flag) = match decoded.map(|(i, _)| i) {
-            Some(Instr::Swap { a, b } | Instr::Cswap { a, b, .. }) => {
-                let mut indices = [a.index(), b.index()];
-                indices.sort_unstable();
-                if indices[0] == indices[1] {
-                    indices[1] = usize::MAX;
-                }
-                (indices, None)
-            }
-            Some(
-                Instr::Park { d } | Instr::Wake { d } | Instr::Parkz { d } | Instr::Wakez { d },
-            ) => ([usize::MAX; 2], Some(d.index())),
-            Some(
-                Instr::Add { d, .. }
-                | Instr::Sub { d, .. }
-                | Instr::Xor { d, .. }
-                | Instr::Neg { d }
-                | Instr::Addi { d, .. }
-                | Instr::Xori { d, .. }
-                | Instr::Andx { d, .. }
-                | Instr::Orx { d, .. }
-                | Instr::Mac { d, .. }
-                | Instr::Sllx { d, .. }
-                | Instr::Srlx { d, .. }
-                | Instr::Rotl { d, .. }
-                | Instr::Rotr { d, .. }
-                | Instr::Sltux { d, .. }
-                | Instr::Exch { d, .. }
-                | Instr::Mxor { d, .. }
-                | Instr::Swapbr { d }
-                | Instr::Burn { d }
-                | Instr::In { d },
-            ) => ([d.index(), usize::MAX], None),
-            Some(
-                Instr::Halt
-                | Instr::Illegal
-                | Instr::Bnz { .. }
-                | Instr::Cbnz { .. }
-                | Instr::Bgtz { .. }
-                | Instr::Cbgtz { .. }
-                | Instr::Bra { .. }
-                | Instr::Cbra { .. }
-                | Instr::Out { .. },
-            )
-            | None => ([usize::MAX; 2], None),
-        };
-        Self {
-            word,
-            regs: registers.map(|i| (i, machine.regs.get(i).copied().unwrap_or(0))),
-            park: flag.and_then(|i| machine.park.get(i).map(|&value| (i, value))),
-            mem,
-            br: machine.br,
-            input: (machine.input.len(), machine.input.front().copied()),
-            output_len: machine.output.len(),
-        }
-    }
-
-    fn diff(self, machine: &Machine, pc: u32, direction: Dir, trap: Option<Trap>) -> StepDiff {
-        let mut changes = Vec::new();
-        changes.extend(self.regs.into_iter().filter_map(|(i, before)| {
-            Change::new(Watch::Reg(i as u8), before, *machine.regs.get(i)?)
-        }));
-        changes.extend(self.park.into_iter().filter_map(|(i, before)| {
-            Change::new(Watch::Park(i as u8), before, *machine.park.get(i)?)
-        }));
-        if let Some((addr, before)) = self.mem {
-            changes.extend(Change::new(
-                Watch::Mem(addr),
-                before,
-                machine.mem[addr as usize],
-            ));
-        }
-        StepDiff {
-            direction,
-            pc,
-            next_pc: machine.pc,
-            instruction: self.word.map(word_text),
-            changes,
-            br: (self.br != machine.br).then_some((self.br, machine.br)),
-            input: self.input.1.filter(|_| self.input.0 > machine.input.len()),
-            output: machine.output.get(self.output_len).copied(),
-            trap,
         }
     }
 }

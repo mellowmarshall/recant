@@ -18,9 +18,11 @@ pub mod code;
 #[doc = "Reversible debugging sessions for the PISA-T emulator."]
 pub mod debug;
 mod debug_cmd;
+mod debug_diff;
 mod debug_fmt;
 pub mod disasm;
 pub mod encoding;
+pub mod family;
 pub mod isa;
 pub mod machine;
 pub mod step;

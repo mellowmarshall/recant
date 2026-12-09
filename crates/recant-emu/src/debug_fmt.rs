@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write};
 
-use crate::debug::{Change, RunReport, Session, StepDiff, Stop, Watch};
+use crate::debug::{Change, RunReport, Session, StepDiff, Stop, Totals, Watch};
 use crate::disasm::word_text;
+use crate::family::FAMILIES;
 use crate::machine::{Dir, LIVE, NULL_ZERO, PEAK};
 
 impl fmt::Display for Watch {
@@ -87,6 +88,15 @@ pub(crate) fn stop(out: &mut impl Write, session: &Session, report: RunReport) -
         Stop::Limit => writeln!(out, "step limit reached after {steps} steps at {at}"),
         Stop::Start => writeln!(out, "start reached after {steps} steps at {at}"),
         Stop::Breakpoint(_) => writeln!(out, "breakpoint at {at} after {steps} steps"),
+        Stop::Burn(pc) => {
+            let burn = location(session, pc);
+            writeln!(out, "burn at {burn} after {steps} steps | machine {at}")
+        }
+        Stop::Park(pc) => {
+            let park = location(session, pc);
+            writeln!(out, "park at {park} after {steps} steps | machine {at}")
+        }
+        Stop::Until(_) => writeln!(out, "until reached {at} after {steps} steps"),
         Stop::Watchpoint(hits) => {
             for (index, change) in hits {
                 writeln!(
@@ -157,4 +167,15 @@ pub(crate) fn disasm(out: &mut impl Write, session: &Session, window: usize) -> 
         writeln!(out, "{marker} {i}: {}", word_text(word))?;
     }
     Ok(())
+}
+
+pub(crate) fn totals(out: &mut impl Write, totals: &Totals) -> io::Result<()> {
+    writeln!(out, "forward steps: {}", totals.forward)?;
+    writeln!(out, "backward steps: {}", totals.backward)?;
+    writeln!(out, "executed steps: {}", totals.executed())?;
+    let ops: Vec<_> = FAMILIES
+        .iter()
+        .map(|&family| format!("{}={}", family.name(), totals.count(family)))
+        .collect();
+    writeln!(out, "ops: {}", ops.join(" "))
 }

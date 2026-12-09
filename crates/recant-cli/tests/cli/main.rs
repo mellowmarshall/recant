@@ -210,6 +210,7 @@ mod const_value_expr;
 mod contract_consts;
 mod contract_enums;
 mod contract_indexed_enums;
+mod enum_payload_substructs;
 mod enum_tuple_reads;
 mod indexed_enum_reads;
 mod runtime_match_guards;

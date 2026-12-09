@@ -282,8 +282,9 @@ pub(crate) fn define(
 
 pub(crate) fn tag_indices(layout: &StructLayout, words: &[Name]) -> Vec<(usize, u32)> {
     let mut tags = HashMap::new();
-    for instance in layout.instances.values() {
-        if let Some(variants) = layout.types[&instance.type_name].variants.as_ref()
+    for (key, instance) in &layout.instances {
+        if !layout.payloads.contains(key)
+            && let Some(variants) = layout.types[&instance.type_name].variants.as_ref()
             && let Some(tag) = instance.scalars.get("tag")
         {
             tags.insert(tag.as_str(), variants.len() as u32);

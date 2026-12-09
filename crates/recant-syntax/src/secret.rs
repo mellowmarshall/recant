@@ -177,6 +177,7 @@ impl Locals {
                     .filter(|rel| {
                         let word = (inst.scalars.get(rel)).or(inst.arrays.get(rel).map(|a| &a.0));
                         word.is_some_and(|w| self.is_secret(w))
+                            || self.secret_params.contains(&format!("{x}.{rel}"))
                     })
                     .collect()
             }

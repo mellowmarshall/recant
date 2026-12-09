@@ -27,6 +27,7 @@ pub(crate) fn check(
             &callee.params[i],
             caller,
             &callee.name.text,
+            layout,
             errors,
         );
         let footprint = layout.arg_footprint(&source);

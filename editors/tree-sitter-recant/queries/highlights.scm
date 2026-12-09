@@ -287,3 +287,7 @@
 (const_while "while" @keyword.repeat)
 (const_break) @keyword.repeat
 (const_continue) @keyword.repeat
+(scalar_limit (identifier) @constant.builtin)
+(const_method_suffix (identifier) @function.method)
+(const_receiver . (identifier) @variable)
+(const_receiver "." . (identifier) @property)

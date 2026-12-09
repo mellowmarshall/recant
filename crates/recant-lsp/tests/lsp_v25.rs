@@ -26,45 +26,45 @@ const CONSTANTS: [(&str, &str); 31] = [
         "(Point, bool, u8, [u8; 2])",
     ),
     ("const N = 42", "word"),
-    ("const LR = lib::REC", "Point"),
+    ("const LR = lib::REC", "lib::Point"),
     ("const LB = lib::BYTES", "[u8; 3]"),
-    ("const LT = lib::TUPLE", "(Point, u8)"),
-    ("const LT0 = lib::TUPLE.0", "Point"),
+    ("const LT = lib::TUPLE", "(lib::Point, u8)"),
+    ("const LT0 = lib::TUPLE.0", "lib::Point"),
     ("const LT1 = lib::TUPLE.1", "u8"),
-    ("const LEV = lib::ENUM_VAL", "Mode"),
+    ("const LEV = lib::ENUM_VAL", "lib::Mode"),
     ("const LF = lib::FLAG", "bool"),
     ("const LS = lib::SMALL", "u8"),
-    ("const LC = lib::CHAIN", "Point"),
+    ("const LC = lib::CHAIN", "lib::Point"),
     ("const LPR = lib::PAIR", "([u8; 2], [u8; 2])"),
     ("const LPR1 = lib::PAIR.1", "[u8; 2]"),
-    ("const LTG = lib::TAGGED", "(Mode, i16, u32)"),
+    ("const LTG = lib::TAGGED", "(lib::Mode, i16, u32)"),
     ("const LTG1 = lib::TAGGED.1", "i16"),
     ("const LA = lib::ANN", "[u8; 3]"),
-    ("const LP = lib::P", "Point"),
-    ("const LTA = lib::TA", "(Point, bool)"),
-    ("const LTA0 = lib::TA.0", "Point"),
+    ("const LP = lib::P", "lib::Point"),
+    ("const LTA = lib::TA", "(lib::Point, bool)"),
+    ("const LTA0 = lib::TA.0", "lib::Point"),
     ("const LTA1 = lib::TA.1", "bool"),
     (
         "const LL = (lib::REC, lib::FLAG, lib::BYTES)",
-        "(Point, bool, [u8; 3])",
+        "(lib::Point, bool, [u8; 3])",
     ),
-    ("const LRR = LR", "Point"),
+    ("const LRR = LR", "lib::Point"),
     ("const LTT = LT.1", "u8"),
     ("const Z0 = TA.0", "Point"),
 ];
 
 const USES: [(&str, &str); 12] = [
-    ("REC", "Point"),
+    ("REC", "lib::Point"),
     ("BYTES", "[u8; 3]"),
-    ("ENUM_VAL", "Mode"),
-    ("TUPLE", "(Point, u8)"),
+    ("ENUM_VAL", "lib::Mode"),
+    ("TUPLE", "(lib::Point, u8)"),
     ("PAIR", "([u8; 2], [u8; 2])"),
-    ("TAGGED", "(Mode, i16, u32)"),
+    ("TAGGED", "(lib::Mode, i16, u32)"),
     ("FLAG", "bool"),
     ("SMALL", "u8"),
-    ("CHAIN", "Point"),
-    ("P", "Point"),
-    ("TA", "(Point, bool)"),
+    ("CHAIN", "lib::Point"),
+    ("P", "lib::Point"),
+    ("TA", "(lib::Point, bool)"),
     ("ANN", "[u8;3]"),
 ];
 
@@ -284,7 +284,7 @@ fn cyclic_and_unknown_constants_end_cleanly_with_no_invented_type() {
     let offset = a.find("\nconst OK ").unwrap() + 7;
     assert_eq!(
         hover_at(&mut c, A_URI, &a, offset),
-        "**constant · (Point, bool)**"
+        "**constant · (b::Point, bool)**"
     );
     let mut params = doc(A_URI);
     put(

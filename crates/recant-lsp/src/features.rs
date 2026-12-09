@@ -146,10 +146,8 @@ fn describe(doc: &Analysis, hit: &Resolved<'_>) -> String {
             detail.push_str(&format!(" · {shape}"));
         }
     } else if let Some(record) = symbol.struct_type.as_deref() {
-        detail.push_str(&format!(
-            " · {}",
-            record.strip_prefix("type ").unwrap_or(record)
-        ));
+        let record = record.strip_prefix("type ").unwrap_or(record);
+        detail.push_str(&format!(" · {}", doc.shown(hit.file, record)));
     } else if let Some(ty) = crate::const_value_types::constant(doc, hit.file, symbol) {
         detail.push_str(&format!(" · {ty}"));
     } else if crate::const_let_types::boolean(doc, hit.file, symbol) {
@@ -164,7 +162,7 @@ fn describe(doc: &Analysis, hit: &Resolved<'_>) -> String {
     } else if let Some(crate::const_pattern_symbols::ValueType::Record(owner)) =
         doc.const_pattern_type(hit.file, symbol, 64)
     {
-        detail.push_str(&format!(" · {}", owner.symbol.name));
+        detail.push_str(&format!(" · {}", doc.shown(owner.file, &owner.symbol.name)));
     }
     if hit.secret {
         detail.push_str(" · secret");

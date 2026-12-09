@@ -395,6 +395,22 @@ impl Analysis {
             .map(|ty| ty.unwrap_or("word"))
     }
 
+    fn call_result<'a>(&'a self, file: usize, expr: &Cst) -> Option<&'a str> {
+        let tokens = &self.graph.files[file].tokens;
+        let close = expr.end.checked_sub(1)?;
+        if expr.rule != Rule::ConstCall || tokens.get(close)?.text != ")" {
+            return None;
+        }
+        let open = crate::const_receiver::opener(tokens, close)?;
+        let callee = crate::const_generics::callee(tokens, open)?;
+        if callee > 0 && tokens[callee - 1].text == "." {
+            return None;
+        }
+        let hit = self.resolve(file, callee)?;
+        let ty = hit.symbol.scalar.as_deref()?;
+        (hit.symbol.class == Class::ConstFunction && crate::symbols::scalar(ty)).then_some(ty)
+    }
+
     pub(crate) fn expression_type<'a>(
         &'a self,
         file: usize,
@@ -440,6 +456,9 @@ impl Analysis {
             }
             Rule::Unary if tokens.get(expr.start)?.text == "!" => Some(None),
             _ => {
+                if let Some(ty) = self.call_result(file, expr) {
+                    return Some(Some(ty));
+                }
                 let mut known = None;
                 for child in expr
                     .kids

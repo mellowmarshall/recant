@@ -2,12 +2,18 @@ use crate::analysis::Analysis;
 use crate::const_ascii_catalog::ASCII;
 use crate::const_builtins_catalog::{Kind, METHODS, Method};
 use crate::const_int_catalog::SIGNED;
+use crate::const_pow_div_catalog::{POW_DIV, listed};
 use crate::const_receiver::{Receiver, receiver, sequence};
 use crate::const_shift_catalog::SHIFTS;
 use crate::json::{Json, number, object, string};
 
 fn methods() -> impl Iterator<Item = Method> {
-    METHODS.into_iter().chain(SIGNED).chain(SHIFTS).chain(ASCII)
+    METHODS
+        .into_iter()
+        .chain(SIGNED)
+        .chain(SHIFTS)
+        .chain(POW_DIV)
+        .chain(ASCII)
 }
 
 fn applies(kind: Kind, receiver: Receiver) -> bool {
@@ -67,7 +73,9 @@ fn method(doc: &Analysis, index: usize) -> Option<Method> {
     Some(if fits(first.3) {
         first
     } else {
-        found.find(|m| fits(m.3)).unwrap_or(first)
+        found
+            .find(|m| fits(m.3))
+            .or_else(|| (shape.is_none() || !listed(name)).then_some(first))?
     })
 }
 

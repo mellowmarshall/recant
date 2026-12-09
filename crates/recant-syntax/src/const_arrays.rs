@@ -90,6 +90,18 @@ fn resolve(kind: &AliasKind, layout: &StructLayout) -> Option<AliasKind> {
     }
 }
 
+fn holds_bytes(expr: &ConstExpr) -> bool {
+    match expr {
+        ConstExpr::Lit(ConstValue::Bytes(_)) => true,
+        ConstExpr::Array(values, _, _) => values.iter().any(holds_bytes),
+        _ => false,
+    }
+}
+
+pub(crate) fn byte_string_array(ty: &Alias, expr: &ConstExpr, layout: &StructLayout) -> bool {
+    matches!(resolve(&ty.kind, layout), Some(AliasKind::Array(..))) && holds_bytes(expr)
+}
+
 pub(crate) fn evaluate(
     ty: &Alias,
     expr: &ConstExpr,

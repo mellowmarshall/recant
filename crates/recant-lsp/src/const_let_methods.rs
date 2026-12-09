@@ -169,6 +169,9 @@ pub(crate) fn returns(method: &str, receiver: &str, args: &[Option<String>]) -> 
             false => "bool".into(),
         });
     }
+    if crate::const_pow_div_catalog::listed(method) {
+        return crate::const_pow_div_catalog::called(method, receiver, args);
+    }
     if integer(receiver) {
         return scalar(method, receiver, args);
     }

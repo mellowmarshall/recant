@@ -345,6 +345,9 @@ fn returns(name: &str, inner: &str) -> Option<String> {
     let same = || Some(inner.to_owned());
     let scalar = |ty: &&str| typed(ty).is_some_and(|kind| !kind.sequence());
     match name {
+        _ if crate::const_pow_div_catalog::listed(name) => {
+            crate::const_pow_div_catalog::returns(name, inner)
+        }
         "len" | "count" | "count_ones" | "count_zeros" | "leading_zeros" | "trailing_zeros"
         | "ilog2" | "leading_ones" | "trailing_ones" | "ilog10" | "ilog" => Some("u32".into()),
         "to_le_bytes" | "to_be_bytes" | "abs_diff" if sequence => None,

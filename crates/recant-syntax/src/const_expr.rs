@@ -131,6 +131,7 @@ impl ConstExpr {
     ) -> Option<ConstValue> {
         if self.needs_evaluator()
             || matches!(self, Self::Typed(alias, _, _) if crate::const_records::contains_record(alias, layout))
+            || matches!(self, Self::Typed(alias, value, _) if crate::const_arrays::byte_string_array(alias, value, layout))
         {
             return crate::const_fn::evaluate(self, layout, errors);
         }

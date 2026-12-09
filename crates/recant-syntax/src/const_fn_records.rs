@@ -63,6 +63,28 @@ pub(crate) fn member(ty: ExprType, span: Span) -> Result<ConstValue, Diagnostic>
     }
 }
 
+pub(crate) fn byte_items(value: &ConstValue) -> Option<Vec<u64>> {
+    match value {
+        ConstValue::Array(ScalarType::U8, words, dims) if dims.len() == 1 => Some(words.to_vec()),
+        ConstValue::RecordArray(items) => items
+            .iter()
+            .map(|item| match item {
+                ConstValue::Scalar(ScalarType::U8, bits) => Some(*bits),
+                _ => None,
+            })
+            .collect(),
+        _ => None,
+    }
+}
+
+pub(crate) fn byte_array(bytes: &[u8]) -> ConstValue {
+    ConstValue::Array(
+        ScalarType::U8,
+        bytes.iter().map(|b| u64::from(*b)).collect(),
+        vec![bytes.len() as u32],
+    )
+}
+
 pub(crate) fn expect(target: &ExprType, actual: &ExprType, span: Span) -> Result<(), Diagnostic> {
     if *actual == ExprType::Unknown {
         return Ok(());
@@ -88,6 +110,7 @@ pub(crate) fn expect(target: &ExprType, actual: &ExprType, span: Span) -> Result
             Err(crate::const_enum_check::mismatch(key, actual, span))
         }
         (ExprType::Aggregate(a), ExprType::Aggregate(b)) => expect_value(a, b, span),
+        (ExprType::Aggregate(a), ExprType::Bytes) if byte_items(a).is_some() => Ok(()),
         _ if target == actual => Ok(()),
         _ => Err(invalid(span, "constant structural type mismatch")),
     }
@@ -125,6 +148,11 @@ fn expect_value(target: &ConstValue, actual: &ConstValue, span: Span) -> Result<
             for (a, b) in a.iter().zip(&b) {
                 expect_value(a, b, span)?;
             }
+            Ok(())
+        }
+        (ConstValue::RecordArray(_) | ConstValue::Array(..), ConstValue::Bytes(_))
+            if byte_items(target).is_some() =>
+        {
             Ok(())
         }
         (ConstValue::Record(key, _), actual) if is_enum(key) => {
@@ -210,7 +238,7 @@ pub(crate) fn array(
 ) -> Result<ExprType, Diagnostic> {
     let values = values
         .iter()
-        .map(|v| placeholder(expr(v, layout, locals, depth)?, span))
+        .map(|v| member(expr(v, layout, locals, depth)?, span))
         .collect::<Result<Vec<_>, _>>()?;
     let values = if let Some(repeat) = repeat {
         let ty = expr(repeat, layout, locals, depth)?;
@@ -301,6 +329,14 @@ pub(crate) fn assign_value(
                 })
                 .collect::<Result<Vec<_>, Diagnostic>>()?;
             Ok(ConstValue::Record(key.clone(), out.into()))
+        }
+        (old @ (ConstValue::Array(..) | ConstValue::RecordArray(_)), ConstValue::Bytes(bytes)) => {
+            let items = byte_items(old)
+                .ok_or_else(|| invalid(span, "constant structural type mismatch"))?;
+            if items.len() != bytes.len() {
+                return Err(invalid(span, "constant array length mismatch"));
+            }
+            Ok(byte_array(&bytes))
         }
         (old @ (ConstValue::Array(..) | ConstValue::RecordArray(_)), value) => {
             let old_values = crate::const_record_reads::elements(old, span)?;

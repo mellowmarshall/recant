@@ -38,6 +38,8 @@ fn arity(method: &str) -> Option<usize> {
                 .or_else(|| crate::const_fn_int_signed::arity(method))
                 .or_else(|| crate::const_fn_int_shifts::arity(method))
                 .or_else(|| crate::const_fn_int_widening::arity(method))
+                .or_else(|| crate::const_fn_int_sign_cast::arity(method))
+                .or_else(|| crate::const_fn_int_pow_div::arity(method))
                 .or_else(|| crate::const_fn_seq_ascii::arity(method));
         }
     })
@@ -191,6 +193,12 @@ pub(crate) fn check(
     if crate::const_fn_int_widening::arity(method).is_some() {
         return crate::const_fn_int_widening::check(span, method, receiver, args);
     }
+    if crate::const_fn_int_sign_cast::arity(method).is_some() {
+        return crate::const_fn_int_sign_cast::check(span, method, receiver);
+    }
+    if crate::const_fn_int_pow_div::arity(method).is_some() {
+        return crate::const_fn_int_pow_div::check(span, method, receiver, args);
+    }
     if crate::const_fn_seq_ascii::arity(method).is_some() {
         return crate::const_fn_seq_ascii::check(span, method, receiver, args);
     }
@@ -323,6 +331,12 @@ pub(crate) fn eval(
     }
     if crate::const_fn_int_widening::arity(method).is_some() {
         return crate::const_fn_int_widening::eval(span, method, values);
+    }
+    if crate::const_fn_int_sign_cast::arity(method).is_some() {
+        return crate::const_fn_int_sign_cast::eval(span, method, receiver);
+    }
+    if crate::const_fn_int_pow_div::arity(method).is_some() {
+        return crate::const_fn_int_pow_div::eval(span, method, values);
     }
     if crate::const_fn_seq_ascii::arity(method).is_some() {
         return crate::const_fn_seq_ascii::eval(span, method, values);

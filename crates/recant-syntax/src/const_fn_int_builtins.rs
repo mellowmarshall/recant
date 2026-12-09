@@ -14,11 +14,11 @@ pub(crate) fn untyped(bits: u64) -> ConstValue {
     }
 }
 
-fn exponent(exp: &ConstValue, span: Span) -> Result<u32, Diagnostic> {
+pub(crate) fn exponent(method: &str, exp: &ConstValue, span: Span) -> Result<u32, Diagnostic> {
     let bad = || {
         invalid(
             span,
-            "`.pow(exp)` requires a u32 exponent in 0..=4294967295",
+            format!("`.{method}(exp)` requires a u32 exponent in 0..=4294967295"),
         )
     };
     match parts(exp, span).map_err(|_| bad())? {
@@ -36,7 +36,7 @@ pub(crate) fn pow(
     exp: &ConstValue,
     span: Span,
 ) -> Result<ConstValue, Diagnostic> {
-    let e = exponent(exp, span)?;
+    let e = exponent("pow", exp, span)?;
     if ty.is_none() {
         return u.checked_pow(e).map(untyped).ok_or_else(|| {
             invalid(

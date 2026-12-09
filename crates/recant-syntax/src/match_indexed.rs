@@ -107,8 +107,14 @@ impl Reader<'_> {
             });
             let (tag, _) = locals.write_place(tag_path);
             if locals.is_secret(&tag.text) {
+                let mut source = vec![base.name.clone()];
+                source.push(Name {
+                    text: "tag".into(),
+                    span,
+                });
+                let (array, _) = locals.array_place(source);
                 let shown = Name {
-                    text: locals.shown(&tag.text),
+                    text: locals.shown(&array.text),
                     span: tag.span,
                 };
                 locals.secret_control(&Some(shown), "the tag of this match");

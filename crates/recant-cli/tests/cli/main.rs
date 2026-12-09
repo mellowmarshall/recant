@@ -206,6 +206,7 @@ mod const_typed_array_refs;
 mod const_value_expr;
 mod contract_consts;
 mod enum_tuple_reads;
+mod indexed_enum_reads;
 mod runtime_match_guards;
 mod with_composite_locals;
 

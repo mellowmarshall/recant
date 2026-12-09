@@ -103,14 +103,10 @@ fn omitted_fi_uses_transitive_effects() {
 
 #[test]
 fn scalar_reads_reject_invalid_element_kinds() {
-    for body in [
-        "out += a[i].bogus",
-        "out += out[0]",
-        "out += pts[0]",
-        "out += states[0]",
-    ] {
+    for body in ["out += a[i].bogus", "out += out[0]", "out += pts[0]"] {
         reject(body, Code::ArrayKind);
     }
+    reject("out += states[0]", Code::TypeMismatch);
 }
 
 #[test]

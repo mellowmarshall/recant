@@ -45,11 +45,26 @@ impl Reader<'_> {
                 if node.rule == Rule::ArrayElement {
                     let (record, _) =
                         crate::record_arrays::parts(ty).ok_or_else(|| mismatch(self.span(node)))?;
-                    if !kids(node, Rule::Identifier).is_empty() {
+                    if !kids(node, Rule::TupleIndex).is_empty() {
                         return Err(mismatch(self.span(node)));
                     }
+                    let mut field_ty = record.to_owned();
+                    let mut prefix = Vec::new();
+                    for field in kids(node, Rule::Identifier) {
+                        let field = self.name(field)?;
+                        let locals = self.locals.borrow();
+                        let kind = (locals.structs.types.get(&field_ty))
+                            .filter(|def| def.variants.is_none())
+                            .and_then(|def| def.fields.iter().find(|f| f.name == field.text))
+                            .map(|f| f.kind.clone());
+                        let Some(FieldKind::Struct { type_name }) = kind else {
+                            return Err(mismatch(self.span(node)));
+                        };
+                        field_ty = type_name;
+                        prefix.push(field.text);
+                    }
                     let index = self.array_index(node)?;
-                    self.record_shape(&arg, record, "", Some(index), &mut budget)
+                    self.record_shape(&arg, &field_ty, &prefix.join("."), Some(index), &mut budget)
                 } else {
                     self.record_shape(&arg, ty, "", None, &mut budget)
                 }

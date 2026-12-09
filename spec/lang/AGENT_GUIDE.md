@@ -1134,9 +1134,11 @@ constructors and `const fn unwrap_or(self, d: u32) -> u32` for methods. Call
 them as `Option::some(5).unwrap_or(0)` or `opt.unwrap_or(0)`. A `mut self`
 receiver changes a copy.
 
-Initialize a runtime enum local with a constant only:
+Initialize a runtime enum local with a constant:
 `local opt: Option = Option::Some(42) { ... } delocal opt = Option::Some(42)`.
-`make_opt(7)` and a named constant are also valid. The `delocal` value must
+`make_opt(7)`, a named constant, and a runtime place of exactly the same enum
+type (`with { let e: Mode = mode } do { ... }`) are also valid. A local cannot
+have the name of an open local of any kind (`R-WF-007`). The `delocal` value must
 equal the value the local holds at exit, or the run stops with `SAssert`.
 The C and Rust bindings need each locally declared enum to be borrowed by a
 function parameter. All constant enum work is removed before R-MIR and host

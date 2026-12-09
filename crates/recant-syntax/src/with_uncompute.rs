@@ -441,8 +441,24 @@ impl<'a> Table<'a> {
                 false => format!("local `{src}`"),
             };
         }
+        if let Some((src, rest)) = w.sources.iter().find_map(|(slot, src)| {
+            let rest = name.strip_prefix(slot.as_str())?;
+            rest.starts_with('.').then_some((src, rest))
+        }) {
+            let rest = crate::wide_places::PARAM_LANES
+                .iter()
+                .find_map(|lane| rest.strip_suffix(lane))
+                .unwrap_or(rest);
+            return format!("local `{src}{rest}`");
+        }
         let shown = self.structs.field_display.get(name);
-        format!("`{}`", shown.map_or(name, String::as_str))
+        let text = shown.map_or(name, String::as_str);
+        let text = crate::wide_places::CORE_LANES
+            .iter()
+            .chain(&crate::wide_places::PARAM_LANES)
+            .find_map(|lane| text.strip_suffix(lane))
+            .unwrap_or(text);
+        format!("`{text}`")
     }
 
     fn check(&self, w: &WithBlock, params: &[crate::arrays::Param], errors: &mut Vec<Diagnostic>) {
@@ -466,6 +482,7 @@ impl<'a> Table<'a> {
         }
         let mut body = Effects::default();
         self.walk(&w.body, &mut body);
+        let mut reported = std::collections::HashSet::new();
         for name in &body.writes.order {
             if w.inner.contains(name) {
                 continue;
@@ -476,12 +493,15 @@ impl<'a> Table<'a> {
                 (false, false) => continue,
             };
             let span = self.writer(&w.body, name).unwrap_or(w.span);
+            let shown = self.display(w, name);
+            if !reported.insert((span, shown.clone(), how)) {
+                continue;
+            }
             errors.push(Diagnostic::new(
                 Code::WithUncompute,
                 span,
                 format!(
-                    "the body of this `with` writes {}, which its setup {how}: the synthesized uncomputation would not restore it (L6 Bennett disjointness; the body may read the setup's words, and write only others)",
-                    self.display(w, name)
+                    "the body of this `with` writes {shown}, which its setup {how}: the synthesized uncomputation would not restore it (L6 Bennett disjointness; the body may read the setup's words, and write only others)",
                 ),
             ));
         }

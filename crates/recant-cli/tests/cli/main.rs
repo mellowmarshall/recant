@@ -206,6 +206,7 @@ mod const_typed_array_refs;
 mod const_value_expr;
 mod enum_tuple_reads;
 mod runtime_match_guards;
+mod with_composite_locals;
 
 mod stdlib_checksum;
 mod stdlib_cipher;

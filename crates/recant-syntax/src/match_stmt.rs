@@ -66,7 +66,11 @@ impl Reader<'_> {
                 .ok_or_else(|| pattern(self.span(place), "match requires an enum variable"))?;
             let (tag, _) = locals.write_place(path_with_tag);
             if locals.is_secret(&tag.text) {
-                locals.secret_control(&Some(tag.clone()), "the tag of this match");
+                let shown = Name {
+                    text: locals.shown(&tag.text),
+                    span: tag.span,
+                };
+                locals.secret_control(&Some(shown), "the tag of this match");
             }
             (variants, tag)
         };

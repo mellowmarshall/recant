@@ -314,10 +314,14 @@ fn invalid_payload_patterns() {
 }
 
 #[test]
-fn runtime_enum_locals_take_constants_only() {
+fn runtime_enum_locals_take_constants_and_matching_places() {
     for (local, code) in [
         (
-            "local q: Option = o { x += 1 } delocal q = o",
+            "local q: Option = c { x += 1 } delocal q = c",
+            Code::TypeMismatch,
+        ),
+        (
+            "local q: Color = o { x += 1 } delocal q = o",
             Code::TypeMismatch,
         ),
         (
@@ -333,10 +337,14 @@ fn runtime_enum_locals_take_constants_only() {
             Code::TypeMismatch,
         ),
     ] {
-        let source = format!("{TYPES}x: u32\no: Option\nfn main() {{ {local} }}\n");
+        let source = format!("{TYPES}x: u32\no: Option\nc: Color\nfn main() {{ {local} }}\n");
         let errors = parse_checked(&source).expect_err(local);
         assert!(errors.iter().any(|e| e.code == code), "{local}\n{errors:?}");
     }
+    parse_checked(&format!(
+        "{TYPES}x: u32\no: Option\nc: Color\nfn main() {{\n  local q: Option = o {{ if let Option::Some(v) = q {{ x += v }} }} delocal q = o\n  local d: Color = c {{ x += 1 }} delocal d = c\n}}\n"
+    ))
+    .unwrap();
     parse_checked(&format!(
         "{TYPES}const X: Option = Option::Some(7)\nconst fn none() -> Option {{ Option::None }}\nx: u32\nfn main() {{\n  local a: Option = X {{ if let Option::Some(v) = a {{ x += v }} }} delocal a = Option::Some(7)\n  local b: Option = none() {{ x += 1 }} delocal b = Option::None\n  local d: Color = Color::Green {{ x += 1 }} delocal d = Color::Green\n}}\n"
     ))

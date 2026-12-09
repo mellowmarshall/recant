@@ -68,13 +68,14 @@ impl Reader<'_> {
                     crate::const_fn_eval::Evaluator::new(&locals.structs)
                         .record_value(&target, &expr, span)
                 };
-                let value = value.map_err(|error| {
-                    if expr.is_place() {
-                        mismatch(span)
-                    } else {
-                        error
+                let value = match value {
+                    Ok(value) => value,
+                    Err(_) if expr.is_place() => {
+                        let source = self.init_shape(node)?;
+                        return self.init_copy(shape, &source, span);
                     }
-                })?;
+                    Err(error) => return Err(error),
+                };
                 self.init_constants(shape, &[value], &crate::wide64::lit(0, span), span)
             }
             (Shape::Record(ty, fields), Rule::ConstRecordLiteral | Rule::ConstTupleLiteral) => {
@@ -258,11 +259,13 @@ impl Reader<'_> {
     ) -> Result<Vec<Value>, Diagnostic> {
         match (target, source) {
             (Shape::Scalar(a, _), Shape::Scalar(b, index)) if a.ty == b.ty => {
-                let taint = self
-                    .locals
-                    .borrow()
-                    .is_secret(&b.words[0].text)
-                    .then(|| b.words[0].clone());
+                let taint = {
+                    let locals = self.locals.borrow();
+                    locals.is_secret(&b.words[0].text).then(|| Name {
+                        text: locals.shown(&b.words[0].text),
+                        span: b.words[0].span,
+                    })
+                };
                 let words = if let Some(index) = index {
                     let words = self.bulk_scratch(b, span);
                     self.array_reads
@@ -286,7 +289,7 @@ impl Reader<'_> {
                 }])
             }
             (Shape::Record(a, fields), Shape::Record(b, sources))
-                if a == b && !crate::const_enum_types::is_enum(a) =>
+                if a == b && fields.len() == sources.len() =>
             {
                 let mut out = Vec::new();
                 for ((_, a), (_, b)) in fields.iter().zip(sources) {

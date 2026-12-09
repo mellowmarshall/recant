@@ -441,6 +441,12 @@ impl<'a> Table<'a> {
                 false => format!("local `{src}`"),
             };
         }
+        if let Some((src, rest)) = w.sources.iter().find_map(|(slot, src)| {
+            let rest = name.strip_prefix(slot.as_str())?;
+            rest.starts_with('.').then_some((src, rest))
+        }) {
+            return format!("local `{src}{rest}`");
+        }
         let shown = self.structs.field_display.get(name);
         format!("`{}`", shown.map_or(name, String::as_str))
     }

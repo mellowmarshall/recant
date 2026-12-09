@@ -23,7 +23,7 @@ fn local_records_and_indexed_calls() {
         "cant lines[i].origin.translate(&dx)",
         "cant Point::translate(&mut pts[i], &dx)",
         "let tmp: Point; tmp.x += dx; out += tmp.x; tmp.x -= dx",
-        "local tmp: Point { local tmp: Line { tmp.origin.x += 1; tmp.origin.x -= 1 } delocal tmp; cant tmp.translate(&dx); recant tmp.translate(&dx) } delocal tmp",
+        "local tmp: Point { local line: Line { line.origin.x += 1; line.origin.x -= 1 } delocal line; cant tmp.translate(&dx); recant tmp.translate(&dx) } delocal tmp",
     ] {
         parse_checked(&program(body)).unwrap_or_else(|errors| panic!("{body}: {errors:?}"));
     }
@@ -38,8 +38,20 @@ fn local_records_and_indexed_calls_refuse_conflicts() {
         ("cant pair(&mut pts[i], &pts[0])", Code::BorrowConflict),
         ("cant pts[i].translate(&pts[0].x)", Code::BorrowConflict),
         (
-            "local tmp = 0 { local tmp: Point { out += tmp } delocal tmp } delocal tmp = 0",
+            "local tmp = 0 { local rec: Point { out += rec } delocal rec } delocal tmp = 0",
             Code::StructKind,
+        ),
+        (
+            "local tmp = 0 { local tmp: Point { out += tmp.x } delocal tmp } delocal tmp = 0",
+            Code::Shadow,
+        ),
+        (
+            "local tmp: Point { local tmp: Line { tmp.origin.x += 1; tmp.origin.x -= 1 } delocal tmp } delocal tmp",
+            Code::Shadow,
+        ),
+        (
+            "local tmp: Point { local tmp = 0 { out += tmp } delocal tmp = 0 } delocal tmp",
+            Code::Shadow,
         ),
         (
             "local secret tmp: Point { out += tmp.x } delocal tmp",

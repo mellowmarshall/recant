@@ -197,9 +197,29 @@ impl Locals {
         if let Some(path) = self.structs.field_display.get(x) {
             return path.clone();
         }
-        (self.open.iter().rev())
-            .find(|o| o.slot == x)
-            .map_or_else(|| x.to_string(), |o| o.source.clone())
+        for open in self.open.iter().rev() {
+            if open.slot == x {
+                return open.source.clone();
+            }
+            let Some(rest) = (open.record.as_deref())
+                .and_then(|slot| x.strip_prefix(slot))
+                .filter(|rest| rest.starts_with('.'))
+            else {
+                continue;
+            };
+            let unit = (self.struct_params.get(&open.slot))
+                .is_some_and(|ty| crate::enum_operands::unit_only(&self.structs, ty));
+            let rest = crate::wide_places::PARAM_LANES
+                .iter()
+                .find_map(|lane| rest.strip_suffix(lane))
+                .unwrap_or(rest);
+            return if unit {
+                open.source.clone()
+            } else {
+                format!("{}{rest}", open.source)
+            };
+        }
+        x.to_string()
     }
 
     /// `R-SEC-001`: a secret in the condition `what`.

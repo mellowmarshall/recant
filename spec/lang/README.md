@@ -1254,9 +1254,12 @@ A runtime enum local accepts a constant initializer:
 or `local opt: Option = make_opt(7) { ... } delocal opt = make_opt(7)`. The
 initializer sets the tag word and the active payload words; unused payload
 words stay zero. The `delocal` value must restore all words to zero, or the
-run stops with `SAssert` in both directions. A runtime enum place is not a
-valid initializer. Enum constants, constant functions, and their methods
-produce no runtime procedure and no host binding.
+run stops with `SAssert` in both directions. A runtime enum place of exactly
+the same enum type is also a valid initializer: `let e: Mode = mode` in a
+`with` setup, or `local e: Mode = mode { ... } delocal e = mode`. A local
+cannot have the name of an open local of any kind (`R-WF-007`). Enum
+constants, constant functions, and their methods produce no runtime procedure
+and no host binding.
 See [the constant enum showcase](ed2027/const_fn_enums.rc).
 
 

@@ -251,6 +251,16 @@ impl Reader<'_> {
                 "local record shadows a parameter or match binding",
             ));
         }
+        if locals.open.iter().any(|o| o.source == name.text) {
+            return Err(Diagnostic::new(
+                Code::Shadow,
+                name.span,
+                format!(
+                    "local `{}` has the name of a local of an enclosing scope",
+                    name.text
+                ),
+            ));
+        }
         let (slot, slots) = locals.allocate_record("$local_record", ty, name.span, secret)?;
         locals.open.push(Open {
             record: Some(slot.text.clone()),

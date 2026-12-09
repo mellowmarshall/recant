@@ -232,7 +232,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
         stages::report(&a.file, &ds, &src);
         Exit::Diagnostics
     })?;
-    let sub = contracted.main_subject();
+    let mut sub = contracted.main_subject();
     let module = stages::module(&a.file, &src, false)?;
     let uses_memory = stages::uses_memory(&module);
     let has_memory = uses_memory || sub.clauses.iter().any(|c| reads_memory(&c.term));
@@ -246,6 +246,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
         Err(_) => None,
     };
     let layout = names.as_ref().map(|n| &n.layout);
+    sub.zero = types::hidden_zero(&sub, layout, width);
     let usage = |e: String| stages::fail(Exit::Usage, e);
     let mut resolved = a.clone();
     if let (Some(spec), Some(names)) = (&a.named_replay, &names) {

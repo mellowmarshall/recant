@@ -1,5 +1,6 @@
 use crate::named_runs::Names;
 use crate::named_store::{At, Set, Tree, parse_value, slots};
+use recant_ast::contracts::Subject;
 use recant_syntax::host_layout::{Field, Kind as Shape, Layout};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -286,4 +287,20 @@ pub(super) fn named_replay(names: &Names, spec: &str, width: usize) -> Result<Ve
     }
     words.resize(width, 0);
     Ok(words)
+}
+
+pub(super) fn hidden_zero(sub: &Subject, layout: Option<&Layout>, width: usize) -> Vec<usize> {
+    let declared =
+        |name: &str| layout.is_some_and(|l| l.array_leaves.iter().any(|(core, _, _)| core == name));
+    let n = sub.program.vars.len();
+    let mut zero = sub.zero.clone();
+    for r in sub.arrays.iter() {
+        if r.name.starts_with('$') && !declared(&r.name) {
+            let (base, len) = (n + r.base as usize, r.len as usize);
+            zero.extend((base..base + len).filter(|&i| i < width));
+        }
+    }
+    zero.sort_unstable();
+    zero.dedup();
+    zero
 }

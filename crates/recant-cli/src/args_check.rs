@@ -10,14 +10,16 @@ pub(crate) const FLAGS: &[&str] = &[
     "--params=",
     "--library",
     "--fail-fast",
+    "--zero-burn",
 ];
 pub(crate) const USAGE: &str =
     "  recant check PATH... [--json | --format sarif] [--prove [--explain]] [--budgets FILE]
-               [--params PARAMS] [--library] [--fail-fast]
+               [--params PARAMS] [--library] [--fail-fast] [--zero-burn]
              Check .rc files and directories. More than one path, or a directory,
              checks each .rc file and prints one summary, JSON object or SARIF log.
              --library accepts a module with no main entry point.
              --fail-fast stops at the first file that fails.
+             --zero-burn refuses each burn or unburn (R-NRG-003).
 ";
 
 pub(crate) fn check<'a>(
@@ -37,5 +39,6 @@ pub(crate) fn check<'a>(
         params: val("--params"),
         library: get("--library").is_some(),
         fail_fast: get("--fail-fast").is_some(),
+        zero_burn: get("--zero-burn").is_some(),
     })
 }

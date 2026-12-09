@@ -126,6 +126,7 @@ mod source_entry;
 pub mod stages;
 pub mod test_runner;
 mod test_runner_json;
+mod zero_burn;
 
 use args::{Cmd, HINT};
 use exit::Exit;

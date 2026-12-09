@@ -617,6 +617,43 @@ absolute values, a `bool` or composite receiver, a shift count that is negative,
 larger than `u32::MAX` or not a `u32`, mismatched types, a const argument and
 an incorrect number of arguments are R-WF-017 errors.
 
+Edition "2027" also adds two sign casts, three powers and four wrapping
+divisions, as in Rust. These nine methods need a typed integer receiver; an
+untyped integer, a `bool` and a composite receiver are R-WF-017 errors.
+`cast_signed()` accepts only `u8`, `u16`, `u32` and `u64`, and
+`cast_unsigned()` accepts only `i8`, `i16`, `i32` and `i64`. Each one takes no
+arguments and returns the same bits as the type of the other sign and the same
+width: `(255 as u8).cast_signed()` is `-1` as `i8`, and
+`i64::MIN.cast_unsigned()` is `0x8000000000000000` as `u64`. `wrapping_pow(exp)`,
+`saturating_pow(exp)` and `overflowing_pow(exp)` accept all signed and unsigned
+types, and `exp` is a `u32`, as for `pow`. `wrapping_pow` wraps at the receiver
+width, thus `(2 as u64).wrapping_pow(64)` is `0`. `saturating_pow` clamps to
+`T::MIN..=T::MAX`: a negative base gives `T::MAX` for an even `exp` and
+`T::MIN` for an odd `exp`, thus `(-2 as i8).saturating_pow(8)` is `127` and
+`(-2 as i8).saturating_pow(9)` is `-128`. `overflowing_pow` returns
+`(Self, bool)` with a flag that is `true` when the exact power does not fit.
+`wrapping_div(rhs)`, `wrapping_rem(rhs)`, `wrapping_div_euclid(rhs)` and
+`wrapping_rem_euclid(rhs)` accept all signed and unsigned types, and `rhs` has
+the receiver type. They give the results of `/`, `%`, `div_euclid` and
+`rem_euclid`, but `T::MIN` with a divisor of `-1` does not fail: the quotient
+wraps to `T::MIN` and the remainder is `0`. A divisor of `0`, a sign cast on
+the incorrect sign, an `exp` that is negative, larger than `u32::MAX` or not a
+`u32`, mismatched types, a const argument and an incorrect number of arguments
+are R-WF-017 errors.
+
+Edition "2027" also accepts a byte string where the declared type is
+`[u8; N]`. This applies to a typed constant, an element of a typed tuple or
+array, a struct field, a `const fn` parameter, a `const fn` result and a typed
+`let`: `const P: ([u8; 2], u32) = (b"hi", 1)`,
+`const G: [[u8; 2]; 2] = [b"ab", b"cd"]` and
+`const H: Hdr = Hdr { magic: b"RECA", ver: 1 }`. The value becomes a `[u8; N]`
+array, and `N` must be the length of the byte string. `==` and `!=` also
+compare a byte string with a `[u8; N]` array of the same length, thus
+`P.0 == b"hi"` and `P == (b"hi", 1)` are `true`. A different length gives
+`constant array length mismatch`, and a different element type such as
+`[u32; 2]` or `[i8; 2]` gives `constant structural type mismatch`; the two are
+R-WF-017 errors.
+
 Edition "2027" also adds exact integer methods. `leading_ones()` and
 `trailing_ones()` count the one bits at the receiver width and return `u32`.
 `midpoint(rhs)` returns the exact average rounded toward zero, so

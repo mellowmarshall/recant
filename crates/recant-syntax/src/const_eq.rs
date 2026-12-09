@@ -2,6 +2,7 @@ use crate::const_enum_types::is_enum;
 use crate::const_expr::ConstValue;
 use crate::const_fn::invalid;
 use crate::const_fn_check::ExprType;
+use crate::const_fn_records::byte_items;
 use crate::const_fn_scalar::{coerce, integer, parts};
 use crate::grammar::Rule;
 use crate::types::ScalarType;
@@ -49,6 +50,11 @@ pub(crate) fn check(
     Some(match (a, b) {
         (ExprType::Unknown, _) | (_, ExprType::Unknown) => bool,
         (ExprType::Bytes, ExprType::Bytes) => bool,
+        (ExprType::Bytes, ExprType::Aggregate(v)) | (ExprType::Aggregate(v), ExprType::Bytes)
+            if byte_items(v).is_some() =>
+        {
+            bool
+        }
         (ExprType::Bytes, _) | (_, ExprType::Bytes) => Err(invalid(
             span,
             "a byte string compares only with a byte string",
@@ -103,6 +109,13 @@ pub(crate) fn values_equal(a: &ConstValue, b: &ConstValue, span: Span) -> Result
     };
     match (a, b) {
         (ConstValue::Bytes(x), ConstValue::Bytes(y)) => Ok(x == y),
+        (ConstValue::Bytes(bytes), other) | (other, ConstValue::Bytes(bytes)) => {
+            let items = byte_items(other).ok_or_else(|| mismatch(span))?;
+            if items.len() != bytes.len() {
+                return Err(invalid(span, "constant array length mismatch"));
+            }
+            Ok(items.iter().zip(bytes.iter()).all(|(a, b)| *a as u8 == *b))
+        }
         (ConstValue::Tag(x, s), ConstValue::Tag(y, t)) => {
             if x != y {
                 return Err(crate::const_enum_check::different(x, y, span));

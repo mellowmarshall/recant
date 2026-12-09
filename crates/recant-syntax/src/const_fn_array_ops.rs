@@ -64,6 +64,11 @@ pub(crate) fn checked_array(values: Vec<ConstValue>, span: Span) -> Result<Const
             "constant array requires 1..=1024 scalar leaves",
         ));
     }
+    if let ConstValue::Bytes(first) = &values[0]
+        && (values.iter()).any(|v| matches!(v, ConstValue::Bytes(b) if b.len() != first.len()))
+    {
+        return Err(invalid(span, "constant array length mismatch"));
+    }
     let ty = crate::const_fn_check::value_type(&values[0]);
     for value in &values[1..] {
         crate::const_fn_records::expect(&ty, &crate::const_fn_check::value_type(value), span)?;

@@ -224,6 +224,14 @@ impl Evaluator<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(pack_array(shape, values))
             }
+            (Shape::Array(element, len), ConstValue::Bytes(bytes))
+                if **element == Shape::Scalar(ScalarType::U8) =>
+            {
+                if bytes.len() != *len {
+                    return Err(invalid(span, "constant array length mismatch"));
+                }
+                Ok(crate::const_fn_records::byte_array(&bytes))
+            }
             _ => Err(invalid(span, "constant structural type mismatch")),
         }
     }

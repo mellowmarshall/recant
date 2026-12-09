@@ -237,11 +237,8 @@ fn const_fn_and_legacy_bindings_are_unchanged() {
     let legacy = "u32 a\nu32 out\nprocedure main\n  local t = a < 4 do out += 1 delocal t = a < 4;\n  with let p = a < 4 do out += 1 end;\n  local u = a + 1 do out += 1 delocal u = a + 1\n";
     assert!(checks(legacy));
     let found = hints(&mut c, legacy);
-    let expected: Vec<_> = [("t", "bool"), ("p", "bool"), ("u", "u32")]
-        .iter()
-        .map(|(name, ty)| (after(legacy, name), format!(": {ty}")))
-        .collect();
-    assert_eq!(found, expected);
+    assert_eq!(found, [(after(legacy, "p"), ": bool".to_owned())]);
+    assert!(checks(&annotated(legacy, &found)));
     for (binding, ty, other) in [
         ("local t", "bool", "u32"),
         ("let p", "bool", "u32"),

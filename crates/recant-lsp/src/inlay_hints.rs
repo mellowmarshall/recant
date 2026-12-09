@@ -158,6 +158,9 @@ fn binding<'a>(
         return None;
     }
     let tokens = &doc.graph.files[0].tokens;
+    if node.rule == LocalStatement && !recant_syntax::edition::is_modern(tokens) {
+        return None;
+    }
     let name = crate::const_pattern_symbols::name(node)?;
     if tokens[name.start].text == "_" {
         return None;
@@ -216,6 +219,12 @@ fn binding<'a>(
             }
             known = Some(ty);
         }
+    }
+    if matches!(node.rule, LocalStatement | LetStatement)
+        && known.is_none_or(|ty| ty == "word")
+        && crate::runtime_bool::combines(doc, 0, first)
+    {
+        return None;
     }
     let word = &tokens[first.start];
     if node.rule == ConstLet

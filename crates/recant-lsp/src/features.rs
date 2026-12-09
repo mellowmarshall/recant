@@ -139,7 +139,11 @@ fn describe(doc: &Analysis, hit: &Resolved<'_>) -> String {
     let symbol = hit.symbol;
     let signature = signature(doc, hit.file, symbol);
     let mut detail = symbol.class.label().to_owned();
-    if let Some(record) = symbol.struct_type.as_deref() {
+    if let Some(tuple) = crate::tuple_symbols::shown(doc, hit.file, symbol) {
+        if let Some(shape) = tuple {
+            detail.push_str(&format!(" · {shape}"));
+        }
+    } else if let Some(record) = symbol.struct_type.as_deref() {
         detail.push_str(&format!(
             " · {}",
             record.strip_prefix("type ").unwrap_or(record)

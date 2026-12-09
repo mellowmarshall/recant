@@ -17,6 +17,11 @@ pub(crate) fn quoted_extent(chars: &[char], start: usize) -> Option<(usize, bool
     Some((chars.len(), quote == '"'))
 }
 
+#[doc = "The bytes a `b\"...\"` byte-string literal spells, or `None` when it is unterminated or holds an invalid escape."]
+pub fn decode_byte_string(text: &str) -> Option<Vec<u8>> {
+    decode(text, true)
+}
+
 pub(crate) fn decode(text: &str, byte_string: bool) -> Option<Vec<u8>> {
     let quote = if byte_string { b'"' } else { b'\'' };
     let prefix = if byte_string { "b\"" } else { "'" };

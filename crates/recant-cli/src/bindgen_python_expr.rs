@@ -38,8 +38,8 @@ def _recant_bool(value):
     if not isinstance(value, bool):
         raise RecantError(RecantStop.SCheck)
 
-def _recant_int(value):
-    if not isinstance(value, int) or isinstance(value, bool):
+def _recant_int(value, lo, hi):
+    if not isinstance(value, int) or isinstance(value, bool) or value < lo or value > hi:
         raise RecantError(RecantStop.SCheck)
 
 def _recant_flag(value):

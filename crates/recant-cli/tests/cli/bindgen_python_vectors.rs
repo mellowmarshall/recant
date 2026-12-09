@@ -103,7 +103,27 @@ fn lanes(layout: &Layout, vars: &[recant_ast::ast::Name]) -> Vec<Option<Lane>> {
     out
 }
 
-fn assign(paths: &[Option<Lane>], words: &[u32]) -> String {
+fn scalar_type<'a>(path: &str, layout: &'a Layout) -> &'a str {
+    let mut fields = &layout.globals;
+    for part in path.split('.') {
+        let key = part.split('[').next().unwrap();
+        let Some(field) = fields.iter().find(|f| f.name == key) else {
+            return "word";
+        };
+        match &field.kind {
+            recant_syntax::host_layout::Kind::Word(t)
+            | recant_syntax::host_layout::Kind::Array(_, t)
+            | recant_syntax::host_layout::Kind::MultiArray(_, t) => return t,
+            recant_syntax::host_layout::Kind::Record(t)
+            | recant_syntax::host_layout::Kind::RecordArray(_, t) => {
+                fields = &layout.records.iter().find(|r| r.name == *t).unwrap().fields;
+            }
+        }
+    }
+    unreachable!()
+}
+
+fn assign(paths: &[Option<Lane>], words: &[u32], layout: &Layout) -> String {
     assert_eq!(paths.len(), words.len());
     let mut body = "s = KernelState()\n".to_string();
     for (i, lane) in paths.iter().enumerate() {
@@ -111,17 +131,28 @@ fn assign(paths: &[Option<Lane>], words: &[u32]) -> String {
         if lane.low {
             continue;
         }
-        let value = if let Some(signed) = lane.high {
-            let value = words[i - 1] as u64 | ((words[i] as u64) << 32);
-            if signed {
-                (value as i64).to_string()
-            } else {
-                value.to_string()
-            }
+        let value = if lane.high.is_some() {
+            words[i - 1] as u64 | ((words[i] as u64) << 32)
         } else {
-            words[i].to_string()
+            words[i] as u64
         };
-        body += &format!("s.{0} = type(s.{0})({value})\n", lane.path);
+        let value = match scalar_type(&lane.path, layout) {
+            "bool" => {
+                if value != 0 {
+                    "True".to_string()
+                } else {
+                    "False".to_string()
+                }
+            }
+            "i8" => (value as i8).to_string(),
+            "u8" => (value as u8).to_string(),
+            "i16" => (value as i16).to_string(),
+            "u16" => (value as u16).to_string(),
+            "i32" => (value as i32).to_string(),
+            "i64" => (value as i64).to_string(),
+            _ => value.to_string(),
+        };
+        body += &format!("s.{} = {value}\n", lane.path);
     }
     body
 }
@@ -180,7 +211,7 @@ fn bindgen_python_committed_vectors_match_all_words_and_reverse() {
                 run.budget,
             );
             assert_eq!(expected, run.want, "{relative}");
-            body += &assign(&paths, &run.start);
+            body += &assign(&paths, &run.start, &layout);
             body += "before = deepcopy(s)\n";
             match expected {
                 Outcome::Ok(end) => {

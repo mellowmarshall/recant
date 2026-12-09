@@ -130,9 +130,22 @@ fn validate(fields: &[Field], prefix: &str, k: &Kernel, depth: usize) -> String 
     out
 }
 
+fn bounds(ty: &str) -> (&'static str, &'static str) {
+    match ty {
+        "i8" => ("-128", "127"),
+        "u8" => ("0", "255"),
+        "i16" => ("-32768", "32767"),
+        "u16" => ("0", "65535"),
+        "i32" => ("-2147483648", "2147483647"),
+        "i64" => ("-9223372036854775808", "9223372036854775807"),
+        "u64" => ("0", "18446744073709551615"),
+        _ => ("0", "4294967295"),
+    }
+}
+
 pub(super) fn validate_state(k: &Kernel) -> String {
     format!(
-        "_recant_record(state, {})\n{}_recant_length(state.recant_slots, {})\nfor _recant_item in state.recant_slots:\n    _recant_int(_recant_item)\n_recant_length(state.recant_flags, {})\nfor _recant_item in state.recant_flags:\n    _recant_flag(_recant_item)\n",
+        "_recant_record(state, {})\n{}_recant_length(state.recant_slots, {})\nfor _recant_item0 in state.recant_slots:\n    _recant_int(_recant_item0, 0, 4294967295)\n_recant_length(state.recant_flags, {})\nfor _recant_item0 in state.recant_flags:\n    _recant_flag(_recant_item0)\n",
         k.state(),
         validate(&k.layout.globals, "state", k, 0),
         k.slots.max(1),
@@ -142,14 +155,11 @@ pub(super) fn validate_state(k: &Kernel) -> String {
 
 fn validate_kind(kind: &Kind, path: &str, k: &Kernel, depth: usize) -> String {
     match kind {
-        Kind::Word(t) => format!(
-            "{}({path})\n",
-            if *t == "bool" {
-                "_recant_bool"
-            } else {
-                "_recant_int"
-            }
-        ),
+        Kind::Word("bool") => format!("_recant_bool({path})\n"),
+        Kind::Word(t) => {
+            let (lo, hi) = bounds(t);
+            format!("_recant_int({path}, {lo}, {hi})\n")
+        }
         Kind::Record(t) => format!(
             "_recant_record({path}, {})\n{}",
             record_type(t, k),

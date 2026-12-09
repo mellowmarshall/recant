@@ -25,9 +25,15 @@ use recant_mir::ir::{Dir, Expr, UpdateOp, Value};
 
 /// Where the span runs: r1 the one home, r5 the condition register, the
 /// frame's last data word `frame`, and park flags or not.
-fn place(homes: &[Home], (frame, flags): (u32, bool)) -> Place<'_> {
+fn place<'a>(
+    homes: &'a [Home],
+    (reg_mask, word_vars): (u32, &'a [Option<usize>]),
+    (frame, flags): (u32, bool),
+) -> Place<'a> {
     Place {
         homes,
+        reg_mask,
+        word_vars,
         frame,
         cond: 5,
         flags,
@@ -66,10 +72,11 @@ fn outcomes(m: &Mach, effect_: Effect, dir: Dir, at: (u32, bool)) -> Option<Vec<
         below: None,
     };
     let homes = [Home::Reg(Reg::from_bits(1))];
+    let (reg_mask, word_vars) = crate::sim_relation::index_homes(&homes);
     effect(
         &mut w,
         &mut Known::default(),
-        place(&homes, at),
+        place(&homes, (reg_mask, &word_vars), at),
         m,
         (4, &sp),
         dir,

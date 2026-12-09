@@ -211,6 +211,7 @@ mod sim_back;
 pub mod sim_backend;
 mod sim_call;
 mod sim_effect;
+mod sim_effect_stops;
 mod sim_forward;
 mod sim_inverse;
 pub mod sim_invert;

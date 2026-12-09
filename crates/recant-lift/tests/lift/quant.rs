@@ -94,7 +94,7 @@ fn stores(lift: &Lifted, args: &[u32], output: u32) -> (Vec<u32>, Vec<u32>) {
 
 fn golden(lift: &Lifted, cases: &[(Vec<u32>, Option<u32>)], label: &str) {
     assert!(
-        !format!("{:?}", lift.module).contains("Burn"),
+        !crate::support::has_burn(&lift.module),
         "{label}: zero Burn"
     );
     let mir = lift.checked().expect("check R-MIR");

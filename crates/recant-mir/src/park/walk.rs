@@ -354,6 +354,7 @@ impl Walk<'_> {
             let what = self.cond_name(f.region, site);
             self.reads(&f.cond, what, site);
         }
+        debug_assert!(self.record == Record::None || self.proc.is_none());
         let n_vars = self.needs.len();
         let mut cur_flags = (self.record != Record::None).then(|| self.current_flags(n_vars));
         let mut states = match self.record {

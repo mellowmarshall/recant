@@ -268,7 +268,7 @@ pub(super) fn emit_field_init(
                 *body += &format!("s.{name}=[{list}];");
             } else {
                 *body += &format!(
-                    "{{static const uint32_t v[]={{{list}}};memcpy(s.{name},v,sizeof(s.{name}));}}"
+                    "{{static const uint32_t v[]={{{list}}};(void)sizeof(struct{{int ok:(sizeof(v)==sizeof(s.{name}))?1:-1;}});memcpy(s.{name},v,sizeof(s.{name}));}}"
                 );
             }
             off += len;
@@ -298,7 +298,7 @@ pub(super) fn emit_field_check(
                 *body += &format!("assert_eq!(&s.{name}[..],&[{list}][..]);");
             } else {
                 *body += &format!(
-                    "{{static const uint32_t v[]={{{list}}};assert(memcmp(s.{name},v,sizeof(s.{name}))==0);}}"
+                    "{{static const uint32_t v[]={{{list}}};(void)sizeof(struct{{int ok:(sizeof(v)==sizeof(s.{name}))?1:-1;}});assert(memcmp(s.{name},v,sizeof(s.{name}))==0);}}"
                 );
             }
             off += len;

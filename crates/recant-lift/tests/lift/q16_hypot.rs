@@ -156,10 +156,7 @@ fn q16_and_hypot_lift_and_run_bit_exact_on_both_engines() {
             l_dbg.stats.llvm_instructions, l.stats.llvm_instructions,
             "{name} dbg0 vs dbg2 instruction count"
         );
-        assert!(
-            !format!("{:?}", l.module).contains("Burn"),
-            "{name} zero Burn"
-        );
+        assert!(!crate::support::has_burn(&l.module), "{name} zero Burn");
     }
 
     let c_add = l_add.checked().expect("add checked");

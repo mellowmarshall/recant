@@ -93,28 +93,57 @@ fn ok(lang: &str, dir: &str) -> String {
     }
 }
 
-fn case(lang: &str, file: &Path, start: &[u32], fuel: u32, budget: u32) -> (String, bool) {
-    let (paths, name) = (layout(file), file.to_str().unwrap());
-    let mut body = assign(lang, &paths, start);
-    let reached = match golden(name, start, false, fuel, budget) {
+struct Golden {
+    start: Vec<u32>,
+    forward: Outcome,
+    backward_stop: Option<String>,
+}
+
+fn eval_golden(file: &Path, starts: &[(Vec<u32>, u32, u32)]) -> Vec<Golden> {
+    let name = file.to_str().unwrap();
+    starts
+        .iter()
+        .map(|(start, fuel, budget)| {
+            let forward = golden(name, start, false, *fuel, *budget);
+            let backward_stop = match &forward {
+                Outcome::Ok(end) => {
+                    assert_eq!(
+                        golden(name, end, true, *fuel, *budget),
+                        Outcome::Ok(start.clone())
+                    );
+                    None
+                }
+                Outcome::Stop(_) => match golden(name, start, true, *fuel, *budget) {
+                    Outcome::Stop(s) => Some(s),
+                    Outcome::Ok(_) => None,
+                },
+            };
+            Golden {
+                start: start.clone(),
+                forward,
+                backward_stop,
+            }
+        })
+        .collect()
+}
+
+fn case(lang: &str, paths: &[Option<Lane>], g: &Golden) -> (String, bool) {
+    let mut body = assign(lang, paths, &g.start);
+    let reached = match &g.forward {
         Outcome::Ok(end) => {
             body += &ok(lang, "forward");
-            body += &compare(lang, &paths, &end);
-            assert_eq!(
-                golden(name, &end, true, fuel, budget),
-                Outcome::Ok(start.to_vec())
-            );
+            body += &compare(lang, paths, end);
             body += &ok(lang, "backward");
-            body += &compare(lang, &paths, start);
+            body += &compare(lang, paths, &g.start);
             if lang == "rust" {
                 body += "assert_eq!(s, before);\n";
             }
             true
         }
         Outcome::Stop(s) => {
-            body += &stop(lang, "forward", &s, &paths, start);
-            if let Outcome::Stop(s) = golden(name, start, true, fuel, budget) {
-                body += &stop(lang, "backward", &s, &paths, start);
+            body += &stop(lang, "forward", s, paths, &g.start);
+            if let Some(s) = &g.backward_stop {
+                body += &stop(lang, "backward", s, paths, &g.start);
             }
             false
         }
@@ -166,12 +195,13 @@ fn bindings(file: &Path, lang: &str, extra: &[&str]) -> String {
     r.out
 }
 
-fn vectors(file: &Path, starts: &[(Vec<u32>, u32, u32)], extra: &[&str], tail: [&str; 2]) {
+fn vectors(file: &Path, goldens: &[Golden], extra: &[&str], tail: [&str; 2]) {
+    let paths = layout(file);
     for (lang, tail) in LANGS.into_iter().zip(tail) {
         let mut body = String::new();
         let mut reached = (false, false);
-        for (start, fuel, budget) in starts {
-            let (text, ok) = case(lang, file, start, *fuel, *budget);
+        for g in goldens {
+            let (text, ok) = case(lang, &paths, g);
             body += &text;
             reached = (reached.0 || ok, reached.1 || !ok);
         }
@@ -180,25 +210,19 @@ fn vectors(file: &Path, starts: &[(Vec<u32>, u32, u32)], extra: &[&str], tail: [
     }
 }
 
-fn committed(relative: &str) -> (std::path::PathBuf, Vec<(Vec<u32>, u32, u32)>) {
+fn committed(relative: &str) -> (std::path::PathBuf, Vec<Golden>) {
     let file = examples_dir().join(relative);
     let src = std::fs::read_to_string(&file).unwrap();
     let starts = runs(&src).unwrap();
-    for run in &starts {
-        let got = golden(
-            file.to_str().unwrap(),
-            &run.start,
-            false,
-            run.fuel,
-            run.budget,
-        );
-        assert_eq!(got, run.want, "{relative}");
-    }
-    let starts = starts
-        .into_iter()
-        .map(|r| (r.start, r.fuel, r.budget))
+    let inputs: Vec<(Vec<u32>, u32, u32)> = starts
+        .iter()
+        .map(|r| (r.start.clone(), r.fuel, r.budget))
         .collect();
-    (file, starts)
+    let goldens = eval_golden(&file, &inputs);
+    for (run, g) in starts.iter().zip(&goldens) {
+        assert_eq!(g.forward, run.want, "{relative}");
+    }
+    (file, goldens)
 }
 
 #[test]
@@ -283,8 +307,9 @@ fn bindgen_tagged_wide_nested_record_array_and_imported_enums_run_in_c_and_rust(
         "assert(kernel_LIMIT == 7u && kernel_ADD == 1u);\n",
         "assert_eq!((LIMIT, ADD), (7, 1));\n",
     ];
-    vectors(&file, &starts, &["--consts"], tails);
-    vectors(&file, &starts, &["--opt"], ["", ""]);
+    let goldens = eval_golden(&file, &starts);
+    vectors(&file, &goldens, &["--consts"], tails);
+    vectors(&file, &goldens, &["--opt"], ["", ""]);
     let c = bindings(&file, "c", &[]);
     assert!(c.contains("typedef struct Kernelother_Mode {"), "{c}");
     assert!(c.find("struct KernelBig {") < c.find("struct KernelHolder {"));

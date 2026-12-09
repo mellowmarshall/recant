@@ -252,7 +252,7 @@ fn qmatrix_fit_and_innovation_run_bit_exact_on_both_engines() {
     assert!(l_fit.memory.is_none(), "Fmt::fit pure scalar");
     assert!(l_fit.unrolled.is_empty(), "Fmt::fit no loop");
     assert!(
-        !format!("{:?}", l_fit.module).contains("Burn"),
+        !crate::support::has_burn(&l_fit.module),
         "Fmt::fit zero Burn"
     );
     let o_fit = lift_fn(dbg2, &qmatrix_fit_ir::fit(dbg2));
@@ -293,7 +293,7 @@ fn qmatrix_fit_and_innovation_run_bit_exact_on_both_engines() {
     let w_innov = l_innov.memory.as_ref().expect("innovation memory wrapper");
     assert_eq!(w_innov.memory.arrays.len(), 3, "self, z, and zhat arrays");
     assert!(
-        !format!("{:?}", l_innov.module).contains("Burn"),
+        !crate::support::has_burn(&l_innov.module),
         "innovation zero Burn"
     );
     let o_innov = lift_fn(dbg2, &qmatrix_fit_ir::innovation(dbg2));

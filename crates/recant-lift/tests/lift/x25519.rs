@@ -320,12 +320,12 @@ fn x25519_clamp_scalar_and_fe_mul_lift_and_run_bit_exact() {
 
     for (name, l) in [("clamp_scalar", &l_clamp), ("Fe::mul", &l_mul)] {
         assert!(
-            !format!("{:?}", l.module).contains("Burn"),
+            !crate::support::has_burn(&l.module),
             "{name} core zero Burn"
         );
         let w = l.memory.as_ref().expect("memory wrapper");
         assert!(
-            !format!("{:?}", w.module).contains("Burn"),
+            !crate::support::has_burn(&w.module),
             "{name} wrapper zero Burn"
         );
     }

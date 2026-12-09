@@ -116,7 +116,7 @@ fn q16_div_lifts_and_runs_bit_exact_on_both_engines() {
     assert_eq!(l.outputs.len(), 3, "result words");
     assert!(l.memory.is_none(), "pure scalar");
     assert!(l.unrolled.is_empty(), "no loop");
-    assert!(!format!("{:?}", l.module).contains("Burn"), "zero Burn");
+    assert!(!crate::support::has_burn(&l.module), "zero Burn");
     let alone0 =
         q16_div_ir::standalone_dbg0(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"));
     let alone2 =

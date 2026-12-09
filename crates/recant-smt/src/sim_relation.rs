@@ -11,7 +11,6 @@ use crate::pisa_word::Val;
 use crate::smtlib::{and, app, eq, lit};
 use recant_backend::regs::{Home, link, stack};
 use recant_backend::{At, Compiled, Target};
-use recant_emu::isa::Reg;
 use recant_mir::ir::{Instr, Link, Module, Proc};
 use std::collections::BTreeSet;
 
@@ -71,8 +70,42 @@ impl Code {
 pub struct Relation {
     /// Each variable's home.
     pub homes: Vec<Home>,
+    /// Bitmask of registers `0..32` that hold a variable home.
+    pub(crate) reg_mask: u32,
+    /// Map from frame word address `a` to variable index `i` where
+    /// `homes[i] == Home::Word(a)`.
+    pub(crate) word_vars: Vec<Option<usize>>,
     /// Every code of the program.
     pub codes: Vec<Code>,
+}
+
+pub(crate) fn index_homes(homes: &[Home]) -> (u32, Vec<Option<usize>>) {
+    let mut reg_mask = 0u32;
+    let mut max_word: Option<usize> = None;
+    for h in homes {
+        match *h {
+            Home::Reg(r) => {
+                let b = r.bits();
+                if b < 32 {
+                    reg_mask |= 1u32 << b;
+                }
+            }
+            Home::Word(a) => {
+                let idx = a as usize;
+                max_word = Some(max_word.map_or(idx, |m| m.max(idx)));
+            }
+        }
+    }
+    let mut word_vars = match max_word {
+        Some(m) => vec![None; m + 1],
+        None => Vec::new(),
+    };
+    for (i, h) in homes.iter().enumerate() {
+        if let Home::Word(a) = *h {
+            word_vars[a as usize] = Some(i);
+        }
+    }
+    (reg_mask, word_vars)
 }
 
 impl Relation {
@@ -153,8 +186,12 @@ impl Relation {
                 threaded,
             });
         }
+        let homes: Vec<Home> = (0..p.layout.vars()).map(|i| p.layout.home(i)).collect();
+        let (reg_mask, word_vars) = index_homes(&homes);
         Ok(Relation {
-            homes: (0..p.layout.vars()).map(|i| p.layout.home(i)).collect(),
+            homes,
+            reg_mask,
+            word_vars,
             codes,
         })
     }
@@ -192,7 +229,7 @@ impl Relation {
             out.push(eq(&at, x));
         }
         let (sp, lk) = (stack().index(), link().index());
-        for r in (1..32).filter(|r| !homes.contains(&Home::Reg(Reg::from_bits(*r as u32)))) {
+        for r in (1..32).filter(|r| (self.reg_mask & (1u32 << *r)) == 0) {
             let want = match r {
                 _ if r == sp => f.sp.term(),
                 _ if r == lk => f.link.term(),
@@ -200,11 +237,13 @@ impl Relation {
             };
             out.push(eq(&m.regs[r], &want));
         }
-        for (_, v) in m
-            .mem
-            .iter()
-            .filter(|(a, _)| !homes.contains(&Home::Word(**a)))
-        {
+        for (_, v) in m.mem.iter().filter(|(a, _)| {
+            self.word_vars
+                .get(**a as usize)
+                .copied()
+                .flatten()
+                .is_none()
+        }) {
             out.push(eq(v, &zero));
         }
         let want = f

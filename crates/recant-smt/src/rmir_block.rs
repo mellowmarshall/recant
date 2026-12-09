@@ -194,6 +194,58 @@ pub(crate) fn touched(i: &Instr) -> Vec<Value> {
     out
 }
 
+/// O(1) value-to-slot table alongside `vals: Vec<Value>`.
+pub(crate) struct Slots {
+    pub(crate) vals: Vec<Value>,
+    pos: HashMap<Value, usize>,
+}
+
+impl Slots {
+    pub(crate) fn new(vals: &[Value]) -> Self {
+        let pos = vals.iter().enumerate().map(|(k, &v)| (v, k)).collect();
+        Self {
+            vals: vals.to_vec(),
+            pos,
+        }
+    }
+
+    pub(crate) fn advance(&mut self, i: &Instr) {
+        match i {
+            Instr::Update { src, dst, .. }
+            | Instr::Mem { src, dst, .. }
+            | Instr::Flag { src, dst, .. } => {
+                if let Some(k) = self.pos.remove(src) {
+                    self.vals[k] = *dst;
+                    self.pos.insert(*dst, k);
+                }
+            }
+            Instr::Swap { src, dst } => {
+                let a = self.pos.remove(&src.0);
+                let b = self.pos.remove(&src.1);
+                if let Some(k) = a {
+                    self.vals[k] = dst.0;
+                    self.pos.insert(dst.0, k);
+                }
+                if let Some(k) = b {
+                    self.vals[k] = dst.1;
+                    self.pos.insert(dst.1, k);
+                }
+            }
+            Instr::Call { args, results, .. } => {
+                let moved: Vec<(usize, Value)> = args
+                    .iter()
+                    .zip(results)
+                    .filter_map(|(a, r)| self.pos.remove(a).map(|k| (k, *r)))
+                    .collect();
+                for (k, r) in moved {
+                    self.vals[k] = r;
+                    self.pos.insert(r, k);
+                }
+            }
+        }
+    }
+}
+
 /// The positions' values after instruction `i`.
 pub(crate) fn advance(slots: &mut [Value], i: &Instr) {
     let mut set = |from: Value, to: Value| {
@@ -313,9 +365,16 @@ impl Blocks {
         let mut events = Vec::new();
         let (mut before, mut call_events) = (Vec::new(), Vec::new());
         let mut stmts = Vec::new();
-        let mut slots = b.head.values().to_vec();
+        let mut slots = side.machine.then(|| Slots::new(b.head.values()));
+        let empty_snap = || Snap {
+            words: Vec::new(),
+            parks: Vec::new(),
+            mem: None,
+        };
         for (j, i) in b.body.iter().enumerate() {
-            let at = snap(&env, &side, &slots);
+            let at = slots
+                .as_ref()
+                .map_or_else(empty_snap, |s| snap(&env, &side, &s.vals));
             match i {
                 Instr::Call {
                     dir,
@@ -352,11 +411,15 @@ impl Blocks {
             }
             before.resize(events.len(), at);
             stmts.resize(events.len(), Some(j));
-            advance(&mut slots, i);
+            if let Some(s) = &mut slots {
+                s.advance(i);
+            }
         }
         let words = read_all(proc, &env, b.tail.values())?;
         if let Link::Fork(f) = &b.tail {
-            let at = snap(&env, &side, &slots);
+            let at = slots
+                .as_ref()
+                .map_or_else(empty_snap, |s| snap(&env, &side, &s.vals));
             events.push(side.check(&f.cond));
             before.resize(events.len(), at);
             stmts.resize(events.len(), None);

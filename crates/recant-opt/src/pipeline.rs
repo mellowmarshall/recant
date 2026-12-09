@@ -138,12 +138,12 @@ fn barriers(m: &Module) -> Option<(park::Sums, Barriers)> {
 /// Because [`flags_kept`] accepts a candidate only when its settled summaries
 /// and `main` barrier flags equal the base module's, the baseline is invariant
 /// across accepted rewrites. Checking a single-procedure rewrite only re-walks
-/// that procedure (when non-recursive) or `main`, reusing the caller's
-/// incremental [`wf::Checked`].
+/// that procedure (when no recursive procedure reaches it) or `main`, reusing
+/// the caller's incremental [`wf::Checked`].
 pub(crate) struct FlagGuard {
     sums: park::Sums,
     barriers: Barriers,
-    recursive: Vec<bool>,
+    recursive_reached: Vec<bool>,
 }
 
 impl FlagGuard {
@@ -182,10 +182,20 @@ impl FlagGuard {
                 }
             }
         }
+        let mut recursive_reached = recursive.clone();
+        let mut stack: Vec<usize> = (0..np).filter(|&p| recursive[p]).collect();
+        while let Some(u) = stack.pop() {
+            for &v in &adj[u] {
+                if !recursive_reached[v] {
+                    recursive_reached[v] = true;
+                    stack.push(v);
+                }
+            }
+        }
         Some(Self {
             sums,
             barriers,
-            recursive,
+            recursive_reached,
         })
     }
 
@@ -194,7 +204,7 @@ impl FlagGuard {
             pass::Place::Main => {
                 park::main_barriers_with_sums(next, &self.sums).is_ok_and(|b| b == self.barriers)
             }
-            pass::Place::Proc(p) if !self.recursive[p] => {
+            pass::Place::Proc(p) if !self.recursive_reached[p] => {
                 park::check_proc_with_sums(next, p, &self.sums).is_ok_and(|(call, uncall)| {
                     call == self.sums.call[p] && uncall == self.sums.uncall[p]
                 })
@@ -302,8 +312,8 @@ mod tests {
         };
         let base = mk_module(&["x", "y"], vec![p_nonrec, p_rec], main);
         let guard = FlagGuard::new(&base).expect("base is park-safe");
-        assert!(!guard.recursive[0]);
-        assert!(guard.recursive[1]);
+        assert!(!guard.recursive_reached[0]);
+        assert!(guard.recursive_reached[1]);
 
         // Valid rewrite in main: x += 1 -> x += 2
         let mut main_ok = base.clone();

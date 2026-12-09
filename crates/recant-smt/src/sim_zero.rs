@@ -111,12 +111,19 @@ fn at(m: &Mach, h: Home) -> Val {
 /// The span `sp`'s zero set's words of `m` at its start (forward) that
 /// are not 0 as terms, each with its claim that it is 0.
 pub(crate) fn span_needs(m: &Mach, sp: &Span, (homes, first): (&[Home], u32)) -> Vec<String> {
-    sp.zero_in
-        .iter()
-        .map(|i| at(m, sp.in_cache.place(homes, *i, first)))
-        .filter(|v| *v != Val::C(0))
-        .map(|v| is_zero(&v.term()))
-        .collect()
+    let mut out = Vec::new();
+    for &i in &sp.zero_in {
+        let v = match sp.in_cache.place(homes, i, first) {
+            Home::Reg(r) => Some(&m.regs[r.index()]),
+            Home::Word(a) => m.mem.get(&a),
+        };
+        if let Some(v) = v
+            && *v != Val::C(0)
+        {
+            out.push(is_zero(&v.term()));
+        }
+    }
+    out
 }
 
 /// The words of `m` at its end (`sp.out_cache`'s places) of the span

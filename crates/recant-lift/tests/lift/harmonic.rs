@@ -70,7 +70,7 @@ fn prog(l: &Lifted, with_pisa: bool) -> Prog<'_> {
         Some(w) => recant_backend::compile_mem(&checked, w.msize()).expect("compiles"),
         None => recant_backend::compile(&checked).expect("compiles"),
     });
-    assert!(!format!("{:?}", l.module).contains("Burn"), "zero Burn");
+    assert!(!crate::support::has_burn(&l.module), "zero Burn");
     Prog { l, checked, pisa }
 }
 
@@ -293,10 +293,7 @@ fn harmonic_functions_lift_and_run_bit_exact_on_both_engines() {
     assert_eq!(named, [("self", 32, 8)], "one 32-byte readonly struct");
     let read: Vec<(u32, u32)> = w.memory.words.iter().map(|x| (x.index, x.width)).collect();
     assert_eq!(read, [(20, 32), (24, 8)], "individual at 20, thd at 24");
-    assert!(
-        !format!("{:?}", w.module).contains("Burn"),
-        "wrapper zero Burn"
-    );
+    assert!(!crate::support::has_burn(&w.module), "wrapper zero Burn");
     let p_flags = prog(&l_flags, true);
     for thd in [false, true] {
         for individual in INDIVIDUAL {

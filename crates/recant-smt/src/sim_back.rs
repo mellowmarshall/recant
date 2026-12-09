@@ -78,7 +78,7 @@ use crate::pisa_word::{Cond, Words};
 use crate::rmir_word::Known;
 use crate::sim_backend::Query;
 use crate::sim_call::{Callee, Made, Summary};
-use crate::sim_effect::{NOWHERE, Place, effect};
+use crate::sim_effect::{NOWHERE, Place, effect_owned};
 use crate::sim_jumps::{Landings, undone};
 use crate::sim_relation::Frame;
 use crate::sim_state::CutState;
@@ -128,23 +128,15 @@ impl Query<'_> {
                 .ok_or_else(|| BackendError::Mismatch(format!("note {n} has no summary")))?;
             starts.push((g, s.entry.clone()));
         }
-        let mut spans = BTreeMap::new();
-        for (start, sp) in self.spans {
-            // the structural check lays spans end to end: one ends at each index
-            if spans.insert(sp.end, (*start, sp)).is_some() {
-                return Err(BackendError::Mismatch(format!(
-                    "two spans end at {}",
-                    sp.end
-                )));
-            }
-        }
         let mut hook = Back {
             cuts: &cuts,
-            spans: &spans,
+            spans: &self.ends,
             landings: self.landings,
             parks: self.parks,
             place: Place {
                 homes: &self.rel.homes,
+                reg_mask: self.rel.reg_mask,
+                word_vars: &self.rel.word_vars,
                 frame: self.frame,
                 cond: self.layout.cond().bits(),
                 flags: self.msize.is_some(),
@@ -361,54 +353,64 @@ pub(crate) fn burning(rel: &crate::sim_relation::Relation) -> BTreeSet<u32> {
 
 impl Hook for Back<'_> {
     fn at(&mut self, w: &mut Words, guard: &str, m: &Mach, fresh: bool) -> Result<At, PisaError> {
+        self.at_owned(w, guard, m.clone(), fresh).map(|(a, _)| a)
+    }
+
+    fn at_owned(
+        &mut self,
+        w: &mut Words,
+        guard: &str,
+        m: Mach,
+        fresh: bool,
+    ) -> Result<(At, Option<Mach>), PisaError> {
         // `m` is at the next index to undo: the path's own PC is past it
         let pc = m.pc.wrapping_add(if m.br == 0 { 1 } else { m.br });
         if m.calls.is_empty() {
             if !fresh && m.br == 0 && self.cuts.contains(&pc) {
-                return Ok(At::Cut);
+                return Ok((At::Cut, Some(m)));
             }
-            if let Some(r) = self.transfer(m, pc) {
-                return Ok(At::Replace(r));
+            if let Some(r) = self.transfer(&m, pc) {
+                return Ok((At::Replace(r), Some(m)));
             }
-            if let Some(r) = self.parks.pairs.undone(pc, m) {
-                return Ok(At::Replace(r));
+            if let Some(r) = self.parks.pairs.undone(pc, &m) {
+                return Ok((At::Replace(r), Some(m)));
             }
-            if let Some(r) = undone(self.landings, pc, m, self.parks.back.get(&(pc, m.br))) {
-                return Ok(At::Replace(r));
+            if let Some(r) = undone(self.landings, pc, &m, self.parks.back.get(&(pc, m.br))) {
+                return Ok((At::Replace(r), Some(m)));
             }
             if self.landings.contains_key(&(pc, m.br)) {
                 self.paths_run += 1;
             }
             if let Some(st) = self.links.to.get(&pc) {
-                match crate::sim_links::undone(w, m, st) {
-                    Some(r) => return Ok(At::Replace(r)),
+                match crate::sim_links::undone(w, &m, st) {
+                    Some(r) => return Ok((At::Replace(r), Some(m))),
                     None if m.br == 0 => self.links_run += 1,
                     None => {}
                 }
             }
             // a path in flight (BR not 0) undoes the word at PC − BR next,
             // not the span's last word: it is at no span's end
-            let span = self.spans.get(&pc).filter(|_| m.br == 0);
-            let undone = match span {
-                Some(sp) => effect(w, &mut self.known, self.place, m, *sp, Dir::Backward),
-                None => None,
+            let span = self.spans.get(&pc).filter(|_| m.br == 0).copied();
+            let (undone, orig) = match span {
+                Some(sp) => effect_owned(w, &mut self.known, self.place, m, sp, Dir::Backward),
+                None => (None, Some(m)),
             };
             if undone.is_none() && span.is_some() {
                 self.fell_back += 1;
             }
             return Ok(match undone {
-                Some(r) => At::Replace(r),
-                None => At::Step,
+                Some(r) => (At::Replace(r), orig),
+                None => (At::Step, orig),
             });
         }
-        if let Some(r) = self.transfer(m, pc) {
-            return Ok(At::Replace(r));
+        if let Some(r) = self.transfer(&m, pc) {
+            return Ok((At::Replace(r), Some(m)));
         }
         if fresh {
-            return Ok(At::Step);
+            return Ok((At::Step, Some(m)));
         }
         if m.br != 0 || !self.exits.contains_key(&pc) {
-            return Ok(At::Step);
+            return Ok((At::Step, Some(m)));
         }
         let site = m.calls.last().copied().unwrap_or(0);
         let mut made = self
@@ -419,7 +421,10 @@ impl Hook for Back<'_> {
             (Some(s), None) => s,
             // a path the forward run cannot take: it arrives nowhere
             (None, _) => {
-                return Ok(At::Replace(vec![(Cond::K(true), Replaced::Note(NOWHERE))]));
+                return Ok((
+                    At::Replace(vec![(Cond::K(true), Replaced::Note(NOWHERE))]),
+                    Some(m),
+                ));
             }
             (Some(_), Some(_)) => {
                 return Err(PisaError::Unsupported {
@@ -428,7 +433,7 @@ impl Hook for Back<'_> {
                 });
             }
         };
-        let mut here = m.clone();
+        let mut here = m;
         here.pc = pc;
         self.obligations
             .push(app("=>", &[guard, &same(&here, &s.exit)]));
@@ -438,12 +443,15 @@ impl Hook for Back<'_> {
                 &format!("horizon{}", self.obligations.len()),
                 crate::smtlib::Sort::Bool,
             );
-            return Ok(At::Replace(vec![
-                (Cond::S(h.clone()), Replaced::Note(HORIZON)),
-                (Cond::S(crate::smtlib::not(&h)), run),
-            ]));
+            return Ok((
+                At::Replace(vec![
+                    (Cond::S(h.clone()), Replaced::Note(HORIZON)),
+                    (Cond::S(crate::smtlib::not(&h)), run),
+                ]),
+                None,
+            ));
         }
-        Ok(At::Replace(vec![(Cond::K(true), run)]))
+        Ok((At::Replace(vec![(Cond::K(true), run)]), None))
     }
 }
 

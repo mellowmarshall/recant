@@ -18,8 +18,7 @@
 //! have written any variable the callee can write, through its own calls
 //! (its static footprint, [`Footprint`]).
 
-use super::env::Env;
-use super::{Cell, State};
+use super::{Act, Cell, State};
 use crate::invert::Oriented;
 use crate::ir::{Expr, Instr, Link, Module, Proc, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -219,11 +218,11 @@ impl Before {
         }
     }
 
-    /// Keep the store of `env` and `mem` before the step `i` (`None`: a
+    /// Keep the store of `act` and `mem` before the step `i` (`None`: a
     /// block's end).
-    pub(super) fn keep(&mut self, env: &Env, mem: &[u32], i: Option<Oriented<'_>>) {
+    pub(super) fn keep(&mut self, act: &Act<'_, '_>, mem: &[u32], i: Option<Oriented<'_>>) {
         let mut cells: Vec<Option<Cell>> = vec![None; self.vars];
-        env.for_each(|v, c| {
+        act.for_each_live(|v, c| {
             if let Some(k) = self.var.get(&v) {
                 cells[*k] = Some(c);
             }

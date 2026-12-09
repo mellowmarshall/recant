@@ -91,11 +91,22 @@ impl Analysis {
             let (name, tail) = rest.split_at(end);
             rest = tail;
             match self.nominal(file, name) {
-                Some((home, symbol)) => match self.spelling(home, symbol) {
-                    Some(path) => out.push_str(&path),
-                    None if strict => return None,
-                    None => out.push_str(&symbol.name),
-                },
+                Some((home, symbol)) => {
+                    if strict && home != file {
+                        return None;
+                    }
+                    match self.spelling(home, symbol) {
+                        Some(path) => out.push_str(&path),
+                        None if strict => return None,
+                        None => out.push_str(&symbol.name),
+                    }
+                }
+                None if strict
+                    && !crate::symbols::scalar(name)
+                    && !name.bytes().next().is_some_and(|b| b.is_ascii_digit()) =>
+                {
+                    return None;
+                }
                 None => out.push_str(name),
             }
         }

@@ -10,7 +10,7 @@ use support::*;
 const URI: &str = "file:///lsp-v26/main.rc";
 const HEAD: &str = "edition \"2027\"\n";
 const TAIL: &str = "out: u32\nfn main() { out += 1 }\n";
-const LIB: &str = "edition \"2027\"\nstruct Point { x: u32, y: u32 }\nenum Mode { A, B }\nconst REC = Point { x: 1, y: 2 }\nconst TA: (Point, bool) = (Point { x: 1, y: 2 }, true)\nconst ROW: [Point; 1] = [Point { x: 1, y: 2 }]\nconst EV = Mode::A\nconst SCALAR = 1 as u8\nconst TYPED: u8 = 1\nconst FLAG = true\nconst TFLAG: bool = true\nconst UNTYPED = 7\nconst fn make(v: u32) -> Point { Point { x: v, y: v } }\n";
+const LIB: &str = "edition \"2027\"\nstruct Point { x: u32, y: u32 }\nenum Mode { A, B }\nconst N = 2\nconst REC = Point { x: 1, y: 2 }\nconst TA: (Point, bool) = (Point { x: 1, y: 2 }, true)\nconst ROW: [Point; 1] = [Point { x: 1, y: 2 }]\nconst AN: [Point; N] = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]\nconst EV = Mode::A\nconst SCALAR = 1 as u8\nconst TYPED: u8 = 1\nconst FLAG = true\nconst TFLAG: bool = true\nconst UNTYPED = 7\nconst fn make(v: u32) -> Point { Point { x: v, y: v } }\n";
 const LEAF: &str = "edition \"2027\"\nstruct Point { x: u32, y: u32 }\nconst TA: (Point, bool) = (Point { x: 1, y: 2 }, true)\n";
 const MID: &str = "edition \"2027\"\nimport \"leaf.rc\" as leaf\nconst FWD_TA = leaf::TA\nconst FWD_T: (leaf::Point, bool) = leaf::TA\n";
 const IMPORTS: &str = "import \"lib.rc\" as lib\nimport \"mid.rc\" as mid\n";
@@ -34,7 +34,7 @@ const USES: [(&str, &str); 4] = [
     ("mid::FWD_TA", "(Point, bool)"),
 ];
 
-const LETS: [(&str, &str, &str); 16] = [
+const LETS: [(&str, &str, &str); 17] = [
     (
         "let u8v = lib::TA",
         ": (lib::Point, bool)",
@@ -45,6 +45,7 @@ const LETS: [(&str, &str, &str); 16] = [
         ": [lib::Point; 1]",
         " · [lib::Point; 1]",
     ),
+    ("let an = lib::AN", "", ""),
     ("let t0 = lib::TA.0", ": lib::Point", " · lib::Point"),
     ("let t1 = lib::TA.1", ": bool", " · bool"),
     ("let mk = lib::make(1)", ": lib::Point", " · lib::Point"),
@@ -312,11 +313,48 @@ fn imported_bindings_hint_only_types_that_compile() {
             "let ft = mid::FWD_T",
             "let ft: (leaf::Point, bool) = mid::FWD_T",
         ),
+        ("let an = lib::AN", "let an: [lib::Point; N] = lib::AN"),
     ] {
         assert!(!compiles(&text.replacen(statement, wrong, 1)), "{wrong}");
     }
     c.open(URI, &annotated);
     assert_eq!(hints(&mut c, URI, &annotated), vec![]);
     assert_eq!(c.diagnostics[URI], Json::Array(vec![]));
+    c.close();
+}
+
+#[test]
+fn transitive_alias_and_foreign_length_do_not_hint_invalid_types() {
+    let text = format!(
+        "{HEAD}import \"mid.rc\" as mid\nimport \"leaf.rc\" as lf\nconst MT = mid::FWD_T\nconst fn probe(v: u32) -> u32 {{\n  let ft = mid::FWD_T\n  let direct = lf::TA\n  v\n}}\n{TAIL}"
+    );
+    assert!(compiles(&text));
+    assert!(!compiles(&text.replacen(
+        "let ft = mid::FWD_T",
+        "let ft: (lf::Point, bool) = mid::FWD_T",
+        1,
+    )));
+    let mut c = imported(&text);
+    let all = hints(&mut c, URI, &text);
+    let named: Vec<(&str, &str)> = all
+        .iter()
+        .map(|(at, label)| (text[..*at].rsplit(' ').next().unwrap(), label.as_str()))
+        .collect();
+    assert_eq!(named, vec![("direct", ": (lf::Point, bool)")]);
+    let mut annotated = text.clone();
+    for (at, label) in all.iter().rev() {
+        annotated.insert_str(*at, label);
+    }
+    assert!(compiles(&annotated), "{annotated}");
+    let mt = text.find("\nconst MT = mid::FWD_T\n").unwrap() + 7;
+    assert_eq!(
+        hover(&mut c, URI, &text, mt).as_deref(),
+        Some("**constant · (lf::Point, bool)**")
+    );
+    let ft = text.find("  let ft = mid::FWD_T\n").unwrap() + 6;
+    assert_eq!(
+        hover(&mut c, URI, &text, ft).as_deref(),
+        Some("**variable**")
+    );
     c.close();
 }

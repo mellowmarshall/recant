@@ -1,0 +1,88 @@
+//! Reversible permutations on small fixed inputs: the 8x8 and 32x32
+//! bit-matrix transposes, a 4x4 byte shuffle, an 8-point bit reversal,
+//! Move-to-Front coding of `banana` and a swap schedule. Applying a
+//! transpose twice and `recant mtf_encode` both restore their input.
+edition "2027"
+
+import "std/permute.rc" as permute
+
+/// An 8x8 bit matrix: a diagonal, a full row and a mixed pattern.
+const ROWS8: [u8; 8] = [0x01, 0xFF, 0x04, 0x80, 0x5A, 0x00, 0x40, 0xC3]
+/// A 32x32 bit matrix of golden-ratio multiples with one diagonal bit set.
+const ROWS32: [u32; 32] = rows32()
+/// Four words whose bytes count `0x00` to `0x0F`.
+const WORDS: [u32; 4] = [0x03020100, 0x07060504, 0x0B0A0908, 0x0F0E0D0C]
+/// The indices `0..8` of an 8-point FFT.
+const INDEX: [u32; 8] = [0, 1, 2, 3, 4, 5, 6, 7]
+/// Eight values to permute.
+const VALUES: [u32; 8] = [10, 20, 30, 40, 50, 60, 70, 80]
+/// The text `banana`.
+const TEXT: [u8; 6] = [98, 97, 110, 97, 110, 97]
+/// The sorted alphabet `abn` of `TEXT`.
+const ALPHA: [u8; 3] = [97, 98, 110]
+/// A swap schedule with `i <= SWAPS[i] < 8`, including self-swaps.
+const SWAPS: [u32; 8] = [7, 1, 5, 6, 4, 7, 6, 7]
+
+/// Row `i` is `i * 0x9E3779B9` with bit `i` flipped.
+const fn rows32() -> [u32; 32] {
+  let mut rows: [u32; 32] = [0; 32]
+  for i in 0..32 {
+    rows[i] = (i * 0x9E3779B9) ^ (1 << i)
+  }
+  rows
+}
+
+/// `ROWS8`, transposed.
+t8: [u8; 8]
+/// `ROWS32`, transposed.
+t32: [u32; 32]
+/// `ROWS32`, transposed twice, then cleared by `ROWS32`.
+twice: [u32; 32]
+/// `WORDS`, byte-shuffled.
+bytes: [u32; 4]
+/// `INDEX`, in bit-reversed order.
+fft: [u32; 8]
+/// `TEXT`, Move-to-Front coded.
+mtf: [u8; 6]
+/// The alphabet after coding `mtf`.
+alpha: [u8; 3]
+/// `TEXT`, coded and decoded, then cleared by `TEXT`.
+round: [u8; 6]
+/// The alphabet of `round`, then cleared by `ALPHA`.
+ralpha: [u8; 3]
+/// `VALUES`, permuted by `SWAPS`.
+perm: [u32; 8]
+/// The swap schedule.
+swaps: [u32; 8]
+
+/// Load the inputs, then run every transform; the involution and the
+/// Move-to-Front round trip end at zero.
+#[budget(erased_bits <= 0)]
+fn main() {
+  t8 ^= ROWS8
+  t32 ^= ROWS32
+  twice ^= ROWS32
+  bytes ^= WORDS
+  fft ^= INDEX
+  mtf ^= TEXT
+  alpha ^= ALPHA
+  round ^= TEXT
+  ralpha ^= ALPHA
+  perm ^= VALUES
+  swaps ^= SWAPS
+  cant permute::bit_transpose_8x8(&mut t8)
+  cant permute::bit_transpose_32x32(&mut t32)
+  cant permute::bit_transpose_32x32(&mut twice)
+  cant permute::bit_transpose_32x32(&mut twice)
+  twice ^= ROWS32
+  cant permute::byte_shuffle_u32_4(&mut bytes)
+  cant permute::bitrev_permute(&mut fft)
+  cant permute::mtf_encode(&mut mtf, &mut alpha)
+  cant permute::mtf_encode(&mut round, &mut ralpha)
+  recant permute::mtf_encode(&mut round, &mut ralpha)
+  round ^= TEXT
+  ralpha ^= ALPHA
+  cant permute::fisher_yates_permute(&mut perm, &swaps)
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 131, 146, 6, 18, 18, 2, 210, 138, 2863311531, 3435973838, 4042322164, 1437226402, 865717366, 4034411582, 2773657876, 1825151922, 3821504014, 1251289172, 2363897752, 2779603274, 2623736006, 2212550718, 2145404926, 2864043348, 2576495410, 2274168590, 2155544830, 715281748, 2575905586, 2275872526, 714451540, 3429249944, 235389920, 1487754922, 1033686630, 4034674206, 402391550, 2326353236, 1932630424, 3916122954, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 201851904, 218694913, 235537922, 252380931, 0, 4, 2, 6, 1, 5, 3, 7, 1, 1, 2, 1, 1, 1, 97, 110, 98, 0, 0, 0, 0, 0, 0, 0, 0, 0, 80, 20, 60, 70, 50, 10, 40, 30, 7, 1, 5, 6, 4, 7, 6, 7] with fuel 10000000 with budget 10000000

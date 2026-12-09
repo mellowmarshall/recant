@@ -285,8 +285,9 @@ pub(crate) fn test_source(
 ) -> Result<(), (String, bool)> {
     let path = &file.path;
     let lower = |src: &str| {
-        recant_syntax::contracts::parse_file(Path::new(path), src)
-            .and_then(|p| recant_mir::lower::lower_contracted(&p))
+        recant_syntax::contracts::parse_file(Path::new(path), src).and_then(|p| {
+            recant_mir::lower::lower_contracted(&p).map(|(m, map)| (m, map, p.origins))
+        })
     };
     let mut module = lower(&src);
     if module.is_err()
@@ -301,7 +302,7 @@ pub(crate) fn test_source(
             .trim_end()
             .to_owned()
     };
-    let (module, map) = match module {
+    let (module, map, origins) = match module {
         Ok(ok) => ok,
         Err(ds) => {
             if c.format == TestFormat::Sarif {
@@ -339,7 +340,7 @@ pub(crate) fn test_source(
             errors: &mut file.errors,
             sarif: &mut file.sarif_results,
         };
-        zero_burn::check(c, out, target, map, &src);
+        zero_burn::check(c, out, target, map, &src, &origins);
     }
     let mut targets = vec![vectors::Target::new(&checked, false)];
     targets.extend(optimized.as_ref().map(|o| vectors::Target::new(o, true)));

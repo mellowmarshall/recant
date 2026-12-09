@@ -376,3 +376,122 @@ fn zero_burn_help_completions_and_man() {
         man.out
     );
 }
+
+#[test]
+fn zero_burn_catches_uncalled_parameterized_generic_and_impl_burns() {
+    let lib_param = "procedure drop(x, y)
+  if x == 0 then
+    skip
+  else
+    y += x;
+    burn x
+  fi y == 0
+";
+    let unused_param = "a b
+
+procedure drop(x, y)
+  if x == 0 then
+    skip
+  else
+    y += x;
+    burn x
+  fi y == 0
+
+procedure main
+  b += a
+";
+    let called_param = "// run: [3, 0] -> [0, 3] with horizon
+a b
+
+procedure drop(x, y)
+  if x == 0 then
+    skip
+  else
+    y += x;
+    burn x
+  fi y == 0
+
+procedure main
+  call drop(a, b)
+";
+    let ed2027_uncalled = r#"edition "2027"
+struct Box<const N: u32> {
+    x: u32,
+}
+b: Box<2>
+impl Box<2> {
+    fn step(&mut self) {
+        self.x += 1
+    }
+}
+impl Box<4> {
+    fn step(&mut self) {
+        burn self.x
+    }
+}
+fn wipe<const N: u32>(x: &mut u32) {
+    burn x
+}
+fn main() {
+    cant b.step()
+}
+"#;
+    let dir = suite(&[
+        ("01_lib_param.rc", lib_param),
+        ("02_unused_param.rc", unused_param),
+        ("03_called_param.rc", called_param),
+        ("04_ed2027_uncalled.rc", ed2027_uncalled),
+    ]);
+    let d = dir.path();
+
+    let r = run(d, &["test", "--zero-burn", "--json"], Exit::Diagnostics);
+    python(
+        &r,
+        "s = json.loads(out)
+assert not s['passed'] and s['files_failed'] == 4
+by = {f['path']: f for f in s['files']}
+assert by['./01_lib_param.rc']['kind'] == 'library'
+assert by['./01_lib_param.rc']['errors'] == ['--zero-burn failed: 1 burn/unburn instruction(s) in `drop`']
+assert by['./02_unused_param.rc']['errors'] == ['--zero-burn failed: 1 burn/unburn instruction(s) in `drop`']
+assert by['./03_called_param.rc']['errors'] == ['--zero-burn failed: 1 burn/unburn instruction(s) in `drop`']
+assert by['./04_ed2027_uncalled.rc']['errors'] == ['--zero-burn failed: 2 burn/unburn instruction(s) in `Box::step`, `wipe`']",
+    );
+
+    let r = run(
+        d,
+        &[
+            "test",
+            "--zero-burn",
+            "--format",
+            "sarif",
+            "01_lib_param.rc",
+        ],
+        Exit::Diagnostics,
+    );
+    python(
+        &r,
+        "res, = json.loads(out)['runs'][0]['results']
+assert res['locations'][0]['physicalLocation']['region']['startLine'] == 6, res
+assert '`drop`' in res['message']['text'], res",
+    );
+
+    let r = run(
+        d,
+        &[
+            "test",
+            "--zero-burn",
+            "--format",
+            "junit",
+            "01_lib_param.rc",
+        ],
+        Exit::Diagnostics,
+    );
+    python(
+        &r,
+        "root = ET.fromstring(out.encode())
+assert root.get('failures') == '1' and root.get('skipped') == '0'
+tc, = list(root.iter('testcase'))
+assert tc.find('failure') is not None and tc.find('skipped') is None",
+    );
+    fs::remove_dir_all(d).unwrap();
+}

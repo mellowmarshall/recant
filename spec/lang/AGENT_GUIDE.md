@@ -660,6 +660,15 @@ compare a byte string with a `[u8; N]` array of the same length, thus
 `[u32; 2]` or `[i8; 2]` gives `constant structural type mismatch`; the two are
 R-WF-017 errors.
 
+A typed array constant also accepts an earlier or imported byte-string or array
+constant, as a whole value, as a row, as a repeated row or as a row read by
+index: `const K: [u8; 3] = S`, `const B: [u32; 2] = lib::ROW`,
+`const MAT: [[u32; 2]; N] = [ROW; N]`, `const MIX: [[u8; 2]; 2] = [S, [1, 2]]`
+and `const R: [u32; 2] = M[0]`. The element type, each length and the number of
+dimensions must be the same; the total stays at 1 through 1024 scalars. A
+different shape, a different element type or an index out of bounds is an
+R-WF-017 error.
+
 Edition "2027" also adds exact integer methods. `leading_ones()` and
 `trailing_ones()` count the one bits at the receiver width and return `u32`.
 `midpoint(rhs)` returns the exact average rounded toward zero, so

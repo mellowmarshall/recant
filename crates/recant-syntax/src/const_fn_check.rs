@@ -142,7 +142,7 @@ pub(crate) fn block(
                     crate::const_fn_array_ops::replace(
                         &mut root,
                         &path,
-                        crate::const_fn_records::placeholder(next, name.span)?,
+                        crate::const_fn_records::member(next, name.span)?,
                         name.span,
                     )?;
                     locals.insert(name.text.clone(), (ExprType::Aggregate(root), true));

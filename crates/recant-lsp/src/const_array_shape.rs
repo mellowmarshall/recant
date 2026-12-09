@@ -135,6 +135,23 @@ pub(crate) fn marks(tokens: &[Token], start: usize, end: usize) -> Option<Vec<us
     Some(found)
 }
 
+pub(crate) fn commas(tokens: &[Token], start: usize, end: usize) -> Option<Vec<usize>> {
+    let mut found = Vec::new();
+    let mut nesting = 0usize;
+    let mut angles = 0usize;
+    for (index, token) in tokens.iter().enumerate().take(end).skip(start) {
+        match token.text.as_str() {
+            "(" | "[" | "{" => nesting += 1,
+            ")" | "]" | "}" => nesting = nesting.checked_sub(1)?,
+            "<" if index > 0 && tokens[index - 1].text == "::" => angles += 1,
+            ">" if angles > 0 => angles -= 1,
+            "," if nesting == 0 && angles == 0 => found.push(index),
+            _ => {}
+        }
+    }
+    Some(found)
+}
+
 pub(crate) fn annotates(doc: &Analysis, offset: usize, ty: &str) -> bool {
     let mut nested = false;
     !ty.starts_with('(')
@@ -161,7 +178,10 @@ fn flat(doc: &Analysis, file: usize, offset: usize, name: &str, depth: usize) ->
         .filter(|field| field.owner.as_deref() == Some(name))
         .all(|field| match (field.class, field.struct_type.as_deref()) {
             (Class::Field, None) => true,
-            (Class::Field, Some(ty)) => flat(doc, hit.file, field.selection.start, ty, depth),
+            (Class::Field, Some(ty)) => {
+                let ty = ty.strip_prefix("type ").unwrap_or(ty);
+                flat(doc, hit.file, field.selection.start, ty, depth)
+            }
             (Class::Array, _) => false,
             _ => true,
         })

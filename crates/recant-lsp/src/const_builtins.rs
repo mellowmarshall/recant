@@ -13,9 +13,10 @@ fn methods() -> impl Iterator<Item = Method> {
 fn applies(kind: Kind, receiver: Receiver) -> bool {
     match (kind, receiver.general()) {
         (Kind::Ascii, _) => receiver.ascii(),
-        (Kind::Array, r) => matches!(r, Receiver::Array | Receiver::Bytes),
-        (Kind::ArrayOnly, r) => r == Receiver::Array,
-        (_, Receiver::Array | Receiver::Bytes) => false,
+        (Kind::Grid, r) => r == Receiver::Grid,
+        (Kind::Array, r) => r.sequence(),
+        (Kind::ArrayOnly, r) => matches!(r, Receiver::Array | Receiver::Grid),
+        (_, Receiver::Array | Receiver::Grid | Receiver::Bytes) => false,
         (Kind::Int, _) => true,
         (Kind::Signed, r) => r == Receiver::Signed,
         (Kind::Unsigned, r) => r == Receiver::Unsigned,

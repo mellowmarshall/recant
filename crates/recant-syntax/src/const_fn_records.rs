@@ -56,6 +56,13 @@ pub(crate) fn placeholder(ty: ExprType, span: Span) -> Result<ConstValue, Diagno
     }
 }
 
+pub(crate) fn member(ty: ExprType, span: Span) -> Result<ConstValue, Diagnostic> {
+    match ty {
+        ExprType::Bytes => Ok(ConstValue::Bytes([].into())),
+        ty => placeholder(ty, span),
+    }
+}
+
 pub(crate) fn expect(target: &ExprType, actual: &ExprType, span: Span) -> Result<(), Diagnostic> {
     if *actual == ExprType::Unknown {
         return Ok(());
@@ -157,7 +164,7 @@ pub(crate) fn literal(
         }
         values.push((
             name.text.clone(),
-            placeholder(expr(value, layout, locals, depth)?, span)?,
+            member(expr(value, layout, locals, depth)?, span)?,
         ));
     }
     let value = ConstValue::Record(String::new(), values.into());
@@ -263,7 +270,7 @@ pub(crate) fn refine(
         ExprType::UntypedInt if matches!(actual, ExprType::Tag(_)) => ExprType::UntypedInt,
         ExprType::UntypedInt | ExprType::Tag(_) => actual,
         ExprType::Aggregate(mut v) => {
-            value(&mut v, &placeholder(actual, span)?);
+            value(&mut v, &member(actual, span)?);
             ExprType::Aggregate(v)
         }
         other => other,

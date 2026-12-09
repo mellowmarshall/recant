@@ -61,7 +61,7 @@ fn typed_receivers_complete_through_params_lets_parens_and_chains() {
     let mut c = Client::start();
     c.initialize();
     let int = ["count_ones", "rotate_left", "to_le_bytes"];
-    let array = ["len", "sort", "chunks", "flatten", "product"];
+    let array = ["len", "sort", "chunks", "product"];
     for expr in [
         "u",
         "n",
@@ -97,6 +97,8 @@ fn typed_receivers_complete_through_params_lets_parens_and_chains() {
             lacks(&got, &["count_ones", "to_le_bytes"]),
             "{expr}: {got:?}"
         );
+        let nested = matches!(expr, "g" | "a.chunks::<2>()");
+        assert_eq!(has(&got, &["flatten"]), nested, "{expr}: {got:?}");
     }
     for expr in ["bs", "B", "b\"ab\"", "(b\"ab\")", "b\"ab\".concat(b\"cd\")"] {
         let got = labels(&mut c, expr);

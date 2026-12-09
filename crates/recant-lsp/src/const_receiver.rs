@@ -1,5 +1,7 @@
 use crate::analysis::Analysis;
-use crate::const_array_shape::{UNKNOWN, declared, element, marks, member, subscript, transposed};
+use crate::const_array_shape::{
+    UNKNOWN, commas, declared, element, marks, member, subscript, transposed,
+};
 use crate::const_let_methods::{BYTES, UNTYPED};
 use crate::symbols::{self, Class, Symbol};
 use recant_syntax::grammar::Rule;
@@ -12,13 +14,17 @@ pub(crate) enum Receiver {
     Word,
     Byte,
     Array,
+    Grid,
     ByteArray,
     Bytes,
 }
 
 impl Receiver {
     pub(crate) fn sequence(self) -> bool {
-        matches!(self, Self::Array | Self::ByteArray | Self::Bytes)
+        matches!(
+            self,
+            Self::Array | Self::Grid | Self::ByteArray | Self::Bytes
+        )
     }
 
     pub(crate) fn ascii(self) -> bool {
@@ -46,10 +52,10 @@ fn array(ty: &str) -> Receiver {
             _ => {}
         }
     }
-    if element == Some("u8") {
-        Receiver::ByteArray
-    } else {
-        Receiver::Array
+    match element {
+        Some("u8") => Receiver::ByteArray,
+        Some(row) if row.starts_with('[') => Receiver::Grid,
+        _ => Receiver::Array,
     }
 }
 
@@ -289,7 +295,20 @@ fn call(doc: &Analysis, close: usize, offset: usize, depth: usize) -> Option<Str
     let tokens = &doc.graph.files[0].tokens;
     let open = opener(tokens, close)?;
     if open == 0 || !operand(&tokens[open - 1]) && tokens[open - 1].text != ">" {
-        return expression(doc, open + 1, close, offset, depth);
+        let commas = commas(tokens, open + 1, close)?;
+        if commas.is_empty() {
+            return expression(doc, open + 1, close, offset, depth);
+        }
+        let mut from = open + 1;
+        let mut fields = Vec::new();
+        for stop in commas.into_iter().chain([close]) {
+            if stop > from {
+                let field = expression(doc, from, stop, offset, depth.min(8));
+                fields.push(field.unwrap_or_else(|| UNKNOWN.into()));
+            }
+            from = stop + 1;
+        }
+        return Some(format!("({})", fields.join(", ")));
     }
     let callee = crate::const_generics::callee(tokens, open)?;
     if let Some(hit) = doc.resolve(0, callee) {
@@ -439,7 +458,14 @@ fn written(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<S
     if fallback.is_none()
         && let Some(ty) = symbol.scalar.as_deref()
     {
-        return Some(ty.to_owned());
+        let tuple = (ty == "word")
+            .then(|| value(doc, hit.file, symbol, base, offset, depth))
+            .flatten();
+        return Some(
+            tuple
+                .filter(|ty| ty.starts_with('('))
+                .unwrap_or_else(|| ty.to_owned()),
+        );
     }
     let record = fallback.is_none() && symbol.struct_type.is_some();
     if let Some(kind) =

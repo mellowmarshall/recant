@@ -1,7 +1,7 @@
 use crate::const_expr::ConstValue;
 use crate::const_fn::{Statement, invalid};
 use crate::const_fn_check::{ExprType, Locals, block, expr, value_type};
-use crate::const_fn_records::placeholder;
+use crate::const_fn_records::member;
 use crate::const_value_expr::Branch;
 use crate::structs::StructLayout;
 use crate::types::ScalarType;
@@ -178,6 +178,6 @@ fn unify_value(a: ConstValue, b: ConstValue, span: Span) -> Result<ConstValue, D
             | ConstValue::Array(..)
             | ConstValue::RecordArray(_),
         ) => Err(invalid(span, "value branch structural type mismatch")),
-        (a, b) => placeholder(unify(value_type(&a), value_type(&b), span)?, span),
+        (a, b) => member(unify(value_type(&a), value_type(&b), span)?, span),
     }
 }

@@ -7,11 +7,18 @@ use recant_ast::diag::Diagnostic;
 
 impl Reader<'_> {
     pub(crate) fn const_call(&self, node: &Cst) -> Result<ConstExpr, Diagnostic> {
-        if let Some(receiver) = kids(node, Rule::ConstReceiver).first() {
+        let receiver = (node.kids.iter())
+            .find(|n| matches!(n.rule, Rule::ConstReceiver | Rule::ConstFieldReceiver));
+        if let Some(receiver) = receiver {
             let (head, steps) = receiver.kids.split_first().ok_or_else(|| self.odd(node))?;
             let mut value = self.const_name(self.name(head)?);
             let suffixes = kids(node, Rule::ConstPostfixSuffix);
-            let parts = (steps.iter()).chain(suffixes.iter().flat_map(|s| &s.kids));
+            let step = |n: &'_ Cst| matches!(n.rule, Rule::ConstIndexStep | Rule::ConstFieldStep);
+            let steps = steps.iter().flat_map(|n| match step(n) {
+                true => n.kids.iter().collect::<Vec<_>>(),
+                false => vec![n],
+            });
+            let parts = steps.chain(suffixes.iter().flat_map(|s| &s.kids));
             for (depth, part) in parts.filter(|p| p.rule.terminal().is_none()).enumerate() {
                 if depth >= MAX_DEPTH {
                     return Err(too_deep(self.span(part), false));

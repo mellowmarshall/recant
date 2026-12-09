@@ -139,11 +139,13 @@ fn array_and_byte_string_receivers_complete_the_combinators() {
     let source = concat!(
         "edition \"2027\"\n",
         "const XS: [u32; 2] = [1, 2]\n",
+        "const GRID: [[u32; 2]; 1] = [[1, 2]]\n",
         "const N: u32 = 3\n",
         "const fn typing(a: [u32; 2]) -> u32 {\n",
         "  let p = [1, 2, 3].\n",
         "  let q = b\"abc\".\n",
         "  let r = XS.\n",
+        "  let w = GRID.\n",
         "  let s = N.\n",
         "  let t = XS.enu\n",
         "  let u = XS.c\n",
@@ -154,13 +156,13 @@ fn array_and_byte_string_receivers_complete_the_combinators() {
     let mut client = Client::start();
     client.initialize();
     client.open(uri, source);
-    for marker in ["[1, 2, 3].", "b\"abc\".", "= XS."] {
+    for marker in ["[1, 2, 3].", "b\"abc\".", "= XS.", "= GRID."] {
         let items = labels(&mut client, uri, source, marker);
         for method in COMBINATORS {
-            let bytes = marker.starts_with('b') && method == "flatten";
+            let nested = marker == "= GRID." || method != "flatten";
             assert_eq!(
                 items.contains(&method.to_owned()),
-                !bytes,
+                nested,
                 "{marker}: {items:?}"
             );
         }

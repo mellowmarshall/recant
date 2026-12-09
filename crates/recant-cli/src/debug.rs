@@ -167,6 +167,10 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply,
         Command::Stats => return Ok(audit::stats(s)),
         Command::Move(nav, count) => s.navigate(nav, count, &view.locations),
         Command::Goto(step) => s.jump(step, &view.locations)?,
+        Command::Until(forward, text) => {
+            let cond = cond::parse(&text, s, view.host)?;
+            s.run_until(forward, &cond, &view.locations);
+        }
         Command::Break(value, cond) => {
             let cond = cond.map(|c| cond::parse(&c, s, view.host)).transpose()?;
             let shown = cond
@@ -183,21 +187,14 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply,
                 .ok_or_else(|| format!("unknown breakpoint {id}"))?;
             return Ok(format!("deleted breakpoint {id}\n").into());
         }
-        Command::Watch(value) => {
+        Command::Watch(value, cond) => {
             let (value, targets) = watch::target(s, view.host, &value)?;
-            s.watches.insert(value.clone(), targets);
-            return Ok(format!("watch {value}\n").into());
+            let cond = cond.map(|c| cond::parse(&c, s, view.host)).transpose()?;
+            let shown = watch::describe(&value, cond.as_ref());
+            s.watches.insert(value, watch::Watch { targets, cond });
+            return Ok(format!("watch {shown}\n").into());
         }
-        Command::Watches => {
-            return Ok(format!(
-                "watches:\n{}",
-                s.watches
-                    .keys()
-                    .map(|s| format!("  {s}\n"))
-                    .collect::<String>()
-            )
-            .into());
-        }
+        Command::Watches => return Ok(render::watches(s).into()),
         Command::Unwatch(value) => {
             let (value, _) = watch::target(s, view.host, &value)?;
             if s.watches.remove(&value).is_none() {

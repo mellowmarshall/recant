@@ -34,7 +34,7 @@ pub(super) struct Session {
     pub state: State,
     pub cursor: usize,
     pub breaks: BTreeMap<u64, Breakpoint>,
-    pub watches: BTreeMap<String, watch::Targets>,
+    pub watches: BTreeMap<String, watch::Watch>,
     pub hit: Option<String>,
     next_id: u64,
 }
@@ -201,9 +201,13 @@ impl Session {
         if let Some((id, _)) = hit {
             hits.push(format!("breakpoint {id}"));
         }
-        for (name, targets) in &self.watches {
-            if e.deltas.iter().any(|d| watch::touched(targets, &d.target)) {
-                hits.push(format!("watch {name}"));
+        for (name, w) in &self.watches {
+            if e.deltas
+                .iter()
+                .any(|d| watch::touched(&w.targets, &d.target))
+                && w.cond.as_ref().is_none_or(|c| c.holds(&self.state))
+            {
+                hits.push(format!("watch {}", watch::describe(name, w.cond.as_ref())));
             }
         }
         if !hits.is_empty() {
@@ -262,6 +266,23 @@ impl Session {
                 if done {
                     break;
                 }
+            }
+        }
+    }
+
+    pub fn run_until(&mut self, forward: bool, cond: &Condition, locations: &Locations<'_>) {
+        self.hit = None;
+        let verb = if forward { "until" } else { "runtil" };
+        while self.advance(forward, locations, true) {
+            if cond.holds(&self.state) {
+                let mark = format!("{verb} {}", cond.text);
+                self.hit = Some(match self.hit.take() {
+                    Some(hit) => format!("{hit}, {mark}"),
+                    None => mark,
+                });
+            }
+            if self.hit.is_some() || (forward && self.stopped()) {
+                return;
             }
         }
     }

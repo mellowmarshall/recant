@@ -29,6 +29,22 @@ def _recant_rotate(a, b, left):
 def _recant_length(value, size):
     if not isinstance(value, list) or len(value) != size:
         raise RecantError(RecantStop.SMem)
+
+def _recant_record(value, cls):
+    if not isinstance(value, cls):
+        raise RecantError(RecantStop.SCheck)
+
+def _recant_bool(value):
+    if not isinstance(value, bool):
+        raise RecantError(RecantStop.SCheck)
+
+def _recant_int(value, lo, hi):
+    if not isinstance(value, int) or isinstance(value, bool) or value < lo or value > hi:
+        raise RecantError(RecantStop.SCheck)
+
+def _recant_flag(value):
+    if not isinstance(value, int) or isinstance(value, bool) or value not in (0, 1, 2):
+        raise RecantError(RecantStop.SCheck)
 "#
 }
 

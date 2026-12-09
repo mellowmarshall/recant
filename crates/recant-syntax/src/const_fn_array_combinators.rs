@@ -23,6 +23,7 @@ pub(crate) fn is_combinator(method: &str) -> bool {
             | "split_at"
             | "split_first"
             | "split_last"
+            | "transpose"
     )
 }
 
@@ -34,9 +35,9 @@ pub(crate) fn const_arity(method: &str) -> usize {
     }
 }
 
-type Cell = Option<(ScalarType, Vec<u32>)>;
+pub(crate) type Cell = Option<(ScalarType, Vec<u32>)>;
 
-fn cell(value: &ConstValue) -> Cell {
+pub(crate) fn cell(value: &ConstValue) -> Cell {
     match value {
         ConstValue::Array(ty, _, dims) => Some((*ty, dims[1..].to_vec())),
         _ => None,
@@ -50,10 +51,10 @@ pub(crate) fn operand_error(method: &str, role: &str, span: Span) -> Diagnostic 
     )
 }
 
-pub(crate) fn flatten_error(span: Span) -> Diagnostic {
+pub(crate) fn grid_error(method: &str, span: Span) -> Diagnostic {
     invalid(
         span,
-        "`.flatten()` requires a two-dimensional array receiver",
+        format!("`.{method}()` requires a two-dimensional array receiver"),
     )
 }
 
@@ -269,7 +270,7 @@ fn flatten(receiver: &ConstValue, span: Span) -> Result<ConstValue, Diagnostic> 
         ConstValue::RecordArray(rows) if !rows.is_empty() && rows.iter().all(nested) => {
             rows.to_vec()
         }
-        _ => return Err(flatten_error(span)),
+        _ => return Err(grid_error("flatten", span)),
     };
     let mut items = Vec::new();
     for row in &rows {
@@ -385,6 +386,7 @@ pub(crate) fn eval(
         "repeat" => repeat(receiver, consts[0], span),
         "skip" | "split_at" => split(span, method, receiver, consts[0]),
         "split_first" | "split_last" => ends(span, method, receiver),
+        "transpose" => crate::const_fn_array_transpose::eval(receiver, span),
         "slice" | "take" => {
             if let ConstValue::Bytes(bytes) = receiver {
                 let (start, count) = range(method, consts, bytes.len(), span)?;

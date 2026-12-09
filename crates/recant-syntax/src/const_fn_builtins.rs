@@ -27,7 +27,7 @@ fn arity(method: &str) -> Option<usize> {
         | "signum" | "first" | "last" | "reverse" | "sum" | "slice" | "take" | "chunks"
         | "windows" | "flatten" | "enumerate" | "to_le_bytes" | "to_be_bytes" | "sort"
         | "is_sorted" | "product" | "repeat" | "skip" | "split_at" | "split_first"
-        | "split_last" => 0,
+        | "split_last" | "transpose" => 0,
         "rotate_left" | "rotate_right" | "min" | "max" | "pow" | "abs_diff" | "contains"
         | "count" | "starts_with" | "ends_with" | "concat" | "zip" => 1,
         "clamp" => 2,
@@ -36,6 +36,8 @@ fn arity(method: &str) -> Option<usize> {
                 .or_else(|| crate::const_fn_int_exact::arity(method))
                 .or_else(|| crate::const_fn_int_overflow::arity(method))
                 .or_else(|| crate::const_fn_int_signed::arity(method))
+                .or_else(|| crate::const_fn_int_shifts::arity(method))
+                .or_else(|| crate::const_fn_int_widening::arity(method))
                 .or_else(|| crate::const_fn_seq_ascii::arity(method));
         }
     })
@@ -183,6 +185,12 @@ pub(crate) fn check(
     if crate::const_fn_int_signed::arity(method).is_some() {
         return crate::const_fn_int_signed::check(span, method, receiver, args);
     }
+    if crate::const_fn_int_shifts::arity(method).is_some() {
+        return crate::const_fn_int_shifts::check(span, method, receiver, args);
+    }
+    if crate::const_fn_int_widening::arity(method).is_some() {
+        return crate::const_fn_int_widening::check(span, method, receiver, args);
+    }
     if crate::const_fn_seq_ascii::arity(method).is_some() {
         return crate::const_fn_seq_ascii::check(span, method, receiver, args);
     }
@@ -309,6 +317,12 @@ pub(crate) fn eval(
     }
     if crate::const_fn_int_signed::arity(method).is_some() {
         return crate::const_fn_int_signed::eval(span, method, values);
+    }
+    if crate::const_fn_int_shifts::arity(method).is_some() {
+        return crate::const_fn_int_shifts::eval(span, method, values);
+    }
+    if crate::const_fn_int_widening::arity(method).is_some() {
+        return crate::const_fn_int_widening::eval(span, method, values);
     }
     if crate::const_fn_seq_ascii::arity(method).is_some() {
         return crate::const_fn_seq_ascii::eval(span, method, values);

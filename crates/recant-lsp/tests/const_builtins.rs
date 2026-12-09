@@ -5,7 +5,7 @@ mod json;
 mod support;
 use support::*;
 
-const ARRAY_METHODS: [&str; 32] = [
+const ARRAY_METHODS: [&str; 33] = [
     "len",
     "first",
     "last",
@@ -38,6 +38,7 @@ const ARRAY_METHODS: [&str; 32] = [
     "split_at",
     "split_first",
     "split_last",
+    "transpose",
 ];
 
 fn array_methods() -> Vec<String> {
@@ -46,7 +47,7 @@ fn array_methods() -> Vec<String> {
 
 fn byte_methods() -> Vec<String> {
     let mut methods = array_methods();
-    methods.retain(|m| !matches!(m.as_str(), "product" | "flatten"));
+    methods.retain(|m| !matches!(m.as_str(), "product" | "flatten" | "transpose"));
     methods.extend(
         [
             "is_ascii",

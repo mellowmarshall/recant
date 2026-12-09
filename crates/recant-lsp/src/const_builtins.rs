@@ -3,10 +3,11 @@ use crate::const_ascii_catalog::ASCII;
 use crate::const_builtins_catalog::{Kind, METHODS, Method};
 use crate::const_int_catalog::SIGNED;
 use crate::const_receiver::{Receiver, receiver, sequence};
+use crate::const_shift_catalog::SHIFTS;
 use crate::json::{Json, number, object, string};
 
 fn methods() -> impl Iterator<Item = Method> {
-    METHODS.into_iter().chain(SIGNED).chain(ASCII)
+    METHODS.into_iter().chain(SIGNED).chain(SHIFTS).chain(ASCII)
 }
 
 fn applies(kind: Kind, receiver: Receiver) -> bool {

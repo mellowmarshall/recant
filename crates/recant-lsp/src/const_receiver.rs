@@ -1,5 +1,5 @@
 use crate::analysis::Analysis;
-use crate::const_array_shape::{UNKNOWN, declared, element, marks, member, subscript};
+use crate::const_array_shape::{UNKNOWN, declared, element, marks, member, subscript, transposed};
 use crate::const_let_methods::{BYTES, UNTYPED};
 use crate::symbols::{self, Class, Symbol};
 use recant_syntax::grammar::Rule;
@@ -340,9 +340,18 @@ fn returns(name: &str, inner: &str) -> Option<String> {
         "split_last" if sequence => Some(format!("({inner}, {})", element(inner)?)),
         "unsigned_abs" if kind == Receiver::Signed => Some(inner.trim().replacen('i', "u", 1)),
         "saturating_abs" | "saturating_neg" if kind == Receiver::Signed => same(),
-        "carrying_add" | "borrowing_sub" if kind == Receiver::Signed => None,
+        "wrapping_abs" if kind == Receiver::Signed => same(),
+        "overflowing_abs" if kind == Receiver::Signed => Some(format!("({inner}, bool)")),
+        "wrapping_abs" | "overflowing_abs" => None,
+        "transpose" if sequence => transposed(inner),
+        "carrying_add" | "borrowing_sub" | "widening_mul" | "carrying_mul"
+            if kind == Receiver::Signed =>
+        {
+            None
+        }
+        "widening_mul" | "carrying_mul" if !sequence => Some(format!("({inner}, {inner})")),
         "overflowing_add" | "overflowing_sub" | "overflowing_mul" | "overflowing_neg"
-        | "carrying_add" | "borrowing_sub"
+        | "carrying_add" | "borrowing_sub" | "overflowing_shl" | "overflowing_shr"
             if !sequence =>
         {
             Some(format!("({inner}, bool)"))
@@ -362,6 +371,7 @@ fn returns(name: &str, inner: &str) -> Option<String> {
         | "next_power_of_two" | "wrapping_add" | "wrapping_sub" | "wrapping_mul"
         | "wrapping_neg" | "saturating_add" | "saturating_sub" | "saturating_mul" | "div_ceil"
         | "next_multiple_of" | "midpoint" | "isqrt" | "div_euclid" | "rem_euclid"
+        | "wrapping_shl" | "wrapping_shr" | "unbounded_shl" | "unbounded_shr"
             if !sequence =>
         {
             same()

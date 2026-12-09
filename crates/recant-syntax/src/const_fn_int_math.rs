@@ -63,7 +63,7 @@ pub(crate) fn integer_value(
     }
 }
 
-fn needs_type(span: Span, method: &str) -> Diagnostic {
+pub(crate) fn needs_type(span: Span, method: &str) -> Diagnostic {
     invalid(
         span,
         format!(

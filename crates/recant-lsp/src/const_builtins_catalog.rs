@@ -1,6 +1,6 @@
 pub(crate) type Method = (&'static str, &'static str, &'static str, Kind);
 
-pub(crate) const METHODS: [Method; 74] = [
+pub(crate) const METHODS: [Method; 75] = [
     (
         "count_ones",
         "fn count_ones(self) -> u32",
@@ -444,6 +444,12 @@ pub(crate) const METHODS: [Method; 74] = [
         "fn split_last(self) -> ([T; N - 1], T)",
         "The tuple of the leading elements and the last element; an array needs `N >= 2`, and a byte string must not be empty.",
         Kind::Array,
+    ),
+    (
+        "transpose",
+        "fn transpose(self) -> [[T; R]; C]",
+        "Rows and columns of a `[[T; C]; R]` array exchanged; element `[i][j]` moves to `[j][i]`.",
+        Kind::ArrayOnly,
     ),
 ];
 

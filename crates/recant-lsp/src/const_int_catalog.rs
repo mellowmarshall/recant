@@ -1,6 +1,6 @@
 use crate::const_builtins_catalog::{Kind, Method};
 
-pub(crate) const SIGNED: [Method; 7] = [
+pub(crate) const SIGNED: [Method; 11] = [
     (
         "is_positive",
         "fn is_positive(self) -> bool",
@@ -42,5 +42,29 @@ pub(crate) const SIGNED: [Method; 7] = [
         "fn rem_euclid(self, rhs: Self) -> Self",
         "Euclidean remainder in `0..rhs.abs()`; a zero divisor or `MIN.rem_euclid(-1)` is an error.",
         Kind::Int,
+    ),
+    (
+        "wrapping_abs",
+        "fn wrapping_abs(self) -> Self",
+        "Absolute value of a signed integer; `MIN` wraps and stays `MIN`.",
+        Kind::Signed,
+    ),
+    (
+        "overflowing_abs",
+        "fn overflowing_abs(self) -> (Self, bool)",
+        "The tuple of `wrapping_abs()` and a flag that is `true` only for `MIN`.",
+        Kind::Signed,
+    ),
+    (
+        "widening_mul",
+        "fn widening_mul(self, rhs: Self) -> (Self, Self)",
+        "The full unsigned product `self * rhs` as the tuple `(low, high)` of two halves at the receiver width.",
+        Kind::UnsignedOrWord,
+    ),
+    (
+        "carrying_mul",
+        "fn carrying_mul(self, rhs: Self, carry: Self) -> (Self, Self)",
+        "The full unsigned `self * rhs + carry` as the tuple `(low, high)`; the result never overflows.",
+        Kind::UnsignedOrWord,
     ),
 ];

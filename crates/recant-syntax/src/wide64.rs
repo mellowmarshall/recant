@@ -38,6 +38,13 @@ pub(crate) fn bin(op: BinOp, a: Expr, b: Expr, span: Span) -> Expr {
         match op {
             BinOp::Shl => return shift(a, ShiftOp::Left, amount, span),
             BinOp::Shr => return shift(a, ShiftOp::Right, amount, span),
+            BinOp::Sar => {
+                let at = crate::signed::At {
+                    op: span,
+                    whole: span,
+                };
+                return crate::signed::shift_right(a, amount, at);
+            }
             _ => {}
         }
     }
@@ -183,7 +190,15 @@ pub(crate) fn mul([a0, a1]: Pair, [b0, b1]: Pair, span: Span) -> Pair {
     ]
 }
 
-pub(crate) fn shift_wide(op: BinOp, [lo, hi]: Pair, [amount, amount_hi]: Pair, span: Span) -> Pair {
+fn folded(a: Expr) -> Expr {
+    match crate::const_array_loops::constant(&a) {
+        Some(word) => lit(word, a.span),
+        None => a,
+    }
+}
+
+pub(crate) fn shift_wide(op: BinOp, [lo, hi]: Pair, amount: Pair, span: Span) -> Pair {
+    let [amount, amount_hi] = amount.map(folded);
     let low_amount = bin(BinOp::And, amount.clone(), lit(31, span), span);
     let from_other = bin(BinOp::Sub, lit(32, span), low_amount.clone(), span);
     let in_first = bin(BinOp::Lt, amount.clone(), lit(32, span), span);

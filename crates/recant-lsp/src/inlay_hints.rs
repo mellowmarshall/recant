@@ -194,6 +194,14 @@ fn binding<'a>(
             ty.strip_prefix("type ").unwrap_or(ty).into(),
         ));
     }
+    if matches!(node.rule, LocalStatement | LetStatement) {
+        if crate::runtime_bool::expression(doc, 0, first, 64) {
+            return Some((tokens[name.end - 1].span.end, "bool".into()));
+        }
+        if crate::runtime_bool::reads_word(doc, 0, first) {
+            return None;
+        }
+    }
     let count = if node.rule == ForStatement { 2 } else { 1 };
     let mut known = None;
     for expr in expressions.into_iter().take(count) {

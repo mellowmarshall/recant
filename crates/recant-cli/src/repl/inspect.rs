@@ -1,14 +1,17 @@
+use super::check::Built;
 use super::engine::{self, Runner};
 use super::exec::{self, Limits, Store};
 use super::input::head;
 use super::session::{Defs, Section};
 use super::{Reply, check, render};
-use recant_backend::regs::Home;
+use crate::build_stats::{FAMILIES, Stats};
 use recant_mir::ir::Dir;
+use recant_mir::ir::Module;
+use recant_mir::wf;
 use recant_syntax::const_typed::ConstShape;
 use recant_syntax::render::string;
 
-fn with(text: String, value: Option<String>, fields: String) -> Result<Reply, String> {
+pub(super) fn with(text: String, value: Option<String>, fields: String) -> Result<Reply, String> {
     Ok(Reply {
         text,
         value,
@@ -76,28 +79,97 @@ pub(super) fn type_of(defs: &Defs, expr: &str) -> Result<Reply, String> {
     }
 }
 
-pub(super) fn asm(defs: &Defs, limits: Limits) -> Result<Reply, String> {
+pub(super) fn session(defs: &Defs, opt: bool) -> Result<(Built, Module), String> {
     let built = check::defs(defs)?;
-    let module = match limits.opt {
+    let module = match opt {
         true => crate::certify::optimized(&built.module),
         false => built.module.clone(),
     };
-    let checked = recant_mir::wf::check(&module)
-        .map_err(|_| "the lowered R-MIR is not well formed (a compiler bug)".to_string())?;
-    let b = engine::compile(&checked, built.msize())?;
-    let code = b.program.machine.prog.len();
-    let layout = b.layout;
-    let spills = (0..layout.vars())
-        .filter(|v| matches!(layout.home(*v), Home::Word(_)))
-        .count();
-    let ancillas = layout.temp_slots();
+    Ok((built, module))
+}
+
+fn well_formed(m: &Module) -> Result<wf::Checked<'_>, String> {
+    wf::check(m).map_err(|_| "the lowered R-MIR is not well formed (a compiler bug)".to_string())
+}
+
+pub(super) fn mir(defs: &Defs, limits: Limits, arg: &str) -> Result<Reply, String> {
+    let (built, m) = session(defs, limits.opt)?;
+    let mode =
+        |name: &str, json: String| format!(",\"mode\":\"{name}\",\"{name}\":{}", json.trim_end());
+    match arg {
+        "" => with(recant_mir::print::print(&m), None, String::new()),
+        "invert" => {
+            let inv = recant_mir::invert::module(&m);
+            well_formed(&inv)?;
+            with(
+                recant_mir::print::print(&inv),
+                None,
+                ",\"mode\":\"invert\"".into(),
+            )
+        }
+        "stats" => {
+            let memory = Some(built.msize());
+            let json = crate::mir_stats::stats(&m, None, limits.opt, memory, true);
+            let text = crate::mir_stats::stats(&m, None, limits.opt, memory, false);
+            with(text, None, mode("stats", json))
+        }
+        "callgraph" => {
+            let json = crate::mir_stats::callgraph(&m, None, limits.opt, false, true);
+            let text = crate::mir_stats::callgraph(&m, None, limits.opt, false, false);
+            with(text, None, mode("callgraph", json))
+        }
+        _ => Err(":mir expects invert, stats or callgraph".into()),
+    }
+}
+
+pub(super) fn asm(defs: &Defs, limits: Limits, arg: &str) -> Result<Reply, String> {
+    if !arg.is_empty() && arg != "stats" {
+        return Err(":asm expects stats".into());
+    }
+    let (built, module) = session(defs, limits.opt)?;
+    let b = engine::compile(&well_formed(&module)?, built.msize())?;
+    let ancillas = b.layout.temp_slots();
+    let s = Stats::of(&b);
+    if arg.is_empty() {
+        return with(
+            format!(
+                "; PISA-T: {} code words, {ancillas} ancillas, {} spills\n{}",
+                s.instructions, s.spills, b.asm
+            ),
+            None,
+            format!(
+                ",\"code_words\":{},\"ancillas\":{ancillas},\"spills\":{}",
+                s.instructions, s.spills
+            ),
+        );
+    }
+    let msize = built.msize();
+    let fams: Vec<(&str, usize)> = FAMILIES.iter().copied().zip(s.families).collect();
+    let human: Vec<String> = fams.iter().map(|(n, c)| format!("{n} {c}")).collect();
+    let json: Vec<String> = fams.iter().map(|(n, c)| format!("\"{n}\":{c}")).collect();
+    let zero = if s.burns() == 0 { "yes" } else { "no" };
     with(
         format!(
-            "; PISA-T: {code} code words, {ancillas} ancillas, {spills} spills\n{}",
-            b.asm
+            "PISA-T stats: {} code words, {} vars ({} registers, {} spills), {ancillas} ancillas, msize {msize}\n\
+             families: {}\nzero-burn: {zero} ({} burn instructions)\n",
+            s.instructions,
+            s.vars,
+            s.registers,
+            s.spills,
+            human.join(", "),
+            s.burns()
         ),
         None,
-        format!(",\"code_words\":{code},\"ancillas\":{ancillas},\"spills\":{spills}"),
+        format!(
+            ",\"code_words\":{},\"vars\":{},\"registers\":{},\"spills\":{},\"ancillas\":{ancillas},\"msize\":{msize},\"burn_instructions\":{},\"zero_burn\":{},\"families\":{{{}}}",
+            s.instructions,
+            s.vars,
+            s.registers,
+            s.spills,
+            s.burns(),
+            s.burns() == 0,
+            json.join(",")
+        ),
     )
 }
 

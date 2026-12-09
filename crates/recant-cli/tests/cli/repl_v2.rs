@@ -25,14 +25,14 @@ pts = [{ x: 0, y: 0 }, { x: -7, y: 0 }]
 arr = [0, 0]
 ";
 
-fn repl(flags: &[&str], commands: &str) -> String {
+pub(crate) fn repl(flags: &[&str], commands: &str) -> String {
     let r = recant(&[vec!["repl", "--commands", commands], flags.to_vec()].concat());
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     assert!(r.err.is_empty(), "{r:?}");
     r.out
 }
 
-fn json(output: &str, assertions: &str) {
+pub(crate) fn json(output: &str, assertions: &str) {
     let code = format!(
         "import json,sys\nr=[json.loads(line) for line in sys.stdin]\nassert r[0]['event']=='start'\n{assertions}\n"
     );
@@ -405,7 +405,7 @@ fn repl_v2_asm_prints_pisa_t_with_layout_summary() {
     }
     let adds = |s: &str| s.lines().filter(|l| l.trim().starts_with("ADDI")).count();
     assert!(adds(parts[2]) < adds(parts[1]), "{out}");
-    assert!(out.ends_with("error: :asm takes no argument\n"), "{out}");
+    assert!(out.ends_with("error: :asm expects stats\n"), "{out}");
     json(
         &repl(&["--json"], &format!("{session}; :asm; :opt on; :asm")),
         r#"

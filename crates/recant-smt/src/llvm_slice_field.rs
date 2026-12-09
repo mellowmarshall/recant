@@ -14,6 +14,8 @@ use crate::llvm_slice_field_guard::{
     Cmp, bare_local, block_panics, collect_blocks, gep_body, ptr_operand, read_icmp,
     verify_uses_and_guards,
 };
+use crate::llvm_slice_field_wide::{WideState, analyze_wide};
+use crate::llvm_slice_field_wide_guard::{classify_wide, non_panic_graph, path_exists};
 use crate::llvm_target::Target;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,7 +26,7 @@ struct FieldDecl<'a> {
     ptr_off: u32,
     len_off: u32,
     capacity: u32,
-    ptr_val: Option<String>,
+    ptr_loads: Vec<(usize, String)>,
     len_val: Option<String>,
 }
 
@@ -97,15 +99,16 @@ impl Reader<'_> {
     }
 }
 
-/// Independently analyze and validate struct-embedded read-only 1-byte field
-/// slices on `lines`, binding virtual slice arrays and loaded pointers in `mem`.
+/// Independently analyze and validate struct-embedded read-only field slices
+/// (1-byte `i8` and 8-byte `2 x i32`) on `lines`, binding virtual slice arrays
+/// and loaded pointers in `mem` and returning wide field-slice lowering state.
 pub(crate) fn analyze<'a>(
     target: Target,
     noreturn: &[String],
     lines: &[(usize, String)],
     opts: &[(&'a str, u32)],
     mem: &mut Reader<'a>,
-) -> Result<(), String> {
+) -> Result<WideState, String> {
     let mut cleaned: Vec<(usize, &str)> = Vec::with_capacity(lines.len());
     for (ln, raw) in lines {
         let txt = crate::llvm_tail::text(raw).map_err(|e| format!("line {ln}: {e}"))?;
@@ -127,7 +130,7 @@ pub(crate) fn analyze<'a>(
                 ));
             }
         }
-        return Ok(());
+        return Ok(WideState::default());
     }
     if target.bits() != 32 {
         return Err("struct field slices require a 32-bit target (RV32IM)".to_string());
@@ -190,7 +193,7 @@ pub(crate) fn analyze<'a>(
             ptr_off,
             len_off,
             capacity: cap,
-            ptr_val: None,
+            ptr_loads: Vec::new(),
             len_val: None,
         });
     }
@@ -295,13 +298,13 @@ pub(crate) fn analyze<'a>(
                         "line {ln}: misaligned field-slice pointer load `%{def}`"
                     ));
                 }
-                if let Some(prev) = &d.ptr_val {
+                if let Some((_, prev)) = d.ptr_loads.iter().find(|(b, _)| *b == bi) {
                     return Err(format!(
                         "line {ln}: duplicate `load ptr` for field slice `%{}` (`%{def}` and `%{prev}`)",
                         d.key
                     ));
                 }
-                d.ptr_val = Some(def.to_string());
+                d.ptr_loads.push((bi, def.to_string()));
                 continue;
             }
             if let Some((arr, off)) = ptr_operand(src).and_then(|q| struct_ptrs.get(q).copied())
@@ -342,39 +345,82 @@ pub(crate) fn analyze<'a>(
             }
         }
     }
+    let (_, adj) = non_panic_graph(&blocks, &panics);
+    let mut wide = WideState::default();
     for d in &decls {
-        let Some(ptr_ssa) = &d.ptr_val else {
+        if d.ptr_loads.is_empty() {
             return Err(format!(
                 "declared field-slice pointer `%{}` at byte {} of `%{}` is never loaded",
                 d.key, d.ptr_off, d.param
             ));
-        };
+        }
         let Some(len_ssa) = &d.len_val else {
             return Err(format!(
                 "declared field-slice length `%{}` at byte {} of `%{}` is never loaded",
                 d.key, d.len_off, d.param
             ));
         };
-        verify_uses_and_guards(
-            &blocks,
-            &panics,
-            &cmps,
-            (d.key, d.len_off, ptr_ssa, len_ssa),
-        )?;
+        for (i, (b1, n1)) in d.ptr_loads.iter().enumerate() {
+            for (b2, n2) in d.ptr_loads.iter().skip(i + 1) {
+                if *b1 == *b2 || path_exists(&adj, *b1, *b2) || path_exists(&adj, *b2, *b1) {
+                    return Err(format!(
+                        "duplicate `load ptr` for field slice `%{}` (`%{n2}` and `%{n1}`)",
+                        d.key
+                    ));
+                }
+            }
+        }
         let virt = mem.arrays.len();
-        mem.arrays
-            .push((d.key.to_string(), d.capacity, Some(8), None));
-        mem.slices.push(Slice {
-            ptr: d.key.to_string(),
-            len: len_ssa.clone(),
-            capacity: d.capacity,
-        });
-        mem.ptrs.insert(ptr_ssa.clone(), (virt, 0));
-        mem.spans
-            .entry(d.arr_idx)
-            .or_default()
-            .push((d.ptr_off, 32));
-        mem.field_ptr_loads.push(ptr_ssa.clone());
+        if classify_wide(&blocks, &d.ptr_loads) {
+            let bytes = analyze_wide(
+                &blocks,
+                &panics,
+                &cmps,
+                (d.key, d.len_off, d.capacity, len_ssa, virt),
+                &d.ptr_loads,
+                &mut wide,
+            )?;
+            mem.arrays.push((d.key.to_string(), bytes, Some(32), None));
+            mem.slices.push(Slice {
+                ptr: d.key.to_string(),
+                len: len_ssa.clone(),
+                capacity: d.capacity,
+            });
+            mem.spans
+                .entry(d.arr_idx)
+                .or_default()
+                .push((d.ptr_off, 32));
+            for (_, p) in &d.ptr_loads {
+                mem.field_ptr_loads.push(p.clone());
+            }
+        } else {
+            if d.ptr_loads.len() > 1 {
+                return Err(format!(
+                    "duplicate `load ptr` for field slice `%{}` (`%{}` and `%{}`)",
+                    d.key, d.ptr_loads[1].1, d.ptr_loads[0].1
+                ));
+            }
+            let ptr_ssa = &d.ptr_loads[0].1;
+            verify_uses_and_guards(
+                &blocks,
+                &panics,
+                &cmps,
+                (d.key, d.len_off, ptr_ssa, len_ssa),
+            )?;
+            mem.arrays
+                .push((d.key.to_string(), d.capacity, Some(8), None));
+            mem.slices.push(Slice {
+                ptr: d.key.to_string(),
+                len: len_ssa.clone(),
+                capacity: d.capacity,
+            });
+            mem.ptrs.insert(ptr_ssa.clone(), (virt, 0));
+            mem.spans
+                .entry(d.arr_idx)
+                .or_default()
+                .push((d.ptr_off, 32));
+            mem.field_ptr_loads.push(ptr_ssa.clone());
+        }
     }
-    Ok(())
+    Ok(wide)
 }

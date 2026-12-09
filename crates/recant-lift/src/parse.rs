@@ -87,7 +87,7 @@ pub fn function_with_gated(
             if let Ok(f) = read_gated(gated, name, slices, Mode::Two)
                 && f.memory
                     .as_ref()
-                    .is_some_and(|m| m.arrays.iter().any(|a| a.slice && a.shadow.is_some()))
+                    .is_some_and(|m| m.arrays.iter().any(|a| a.slice))
                 && crate::two64::check_with(&f, true).is_ok()
             {
                 return Ok(f);
@@ -180,7 +180,7 @@ pub(crate) fn read_gated(
     if let Some((line, why)) = local.refused.as_ref().or(prepared.fold_refusal.as_ref()) {
         return Err(r.unsupported(*line, why.clone()));
     }
-    crate::slice_field::analyze(&r, start + 1, &local.lines, slices, &mut mem)?;
+    let field_ptrs = crate::slice_field::analyze(&r, start + 1, &local.lines, slices, &mut mem)?;
     if r.two64 {
         r.word_shift_counts = crate::two64::word_shift_counts(&local.lines);
     }
@@ -268,6 +268,7 @@ pub(crate) fn read_gated(
                 term_line: line,
             });
         } else if !ptrs.line(&r, &mut mem, line, text, b)?
+            && !field_ptrs.line(&r, &mut mem, line, text, b)?
             && !mem.line(
                 &r,
                 line,

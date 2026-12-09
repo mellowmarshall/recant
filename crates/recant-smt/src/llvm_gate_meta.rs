@@ -11,7 +11,7 @@ use crate::llvm_lex::Token;
 use crate::llvm_lex_line::{Tok, tokens as lex_tokens};
 use std::collections::BTreeSet;
 
-const INST_ORDER: [&str; 8] = [
+const INST_ORDER: [&str; 9] = [
     "!dbg",
     "!prof",
     "!llvm.loop",
@@ -19,6 +19,7 @@ const INST_ORDER: [&str; 8] = [
     "!noalias",
     "!range",
     "!nonnull",
+    "!align",
     "!noundef",
 ];
 const GLOB_ORDER: [&str; 2] = ["!dbg", "!guid"];
@@ -86,6 +87,16 @@ fn check_range(toks: &[Tok<'_>]) -> bool {
 
 fn check_noundef(toks: &[Tok<'_>]) -> bool {
     matches!(toks, [(b'p', "!"), (b'p', "{"), (b'p', "}")])
+}
+
+fn check_align(toks: &[Tok<'_>]) -> bool {
+    matches!(
+        toks,
+        [(b'p', "!"), (b'p', "{"), (b'w', "i64"), (b'0', v), (b'p', "}")]
+            if !v.starts_with('0')
+                && v.bytes().all(|b| b.is_ascii_digit())
+                && v.parse::<u64>().is_ok_and(u64::is_power_of_two)
+    )
 }
 
 fn check_prof(toks: &[Tok<'_>]) -> bool {
@@ -313,6 +324,7 @@ fn discharge<'a>(
                 }
                 "!range" => p == "load" && check_range(def),
                 "!nonnull" => p == "load" && load_ptr && check_noundef(def),
+                "!align" => p == "load" && load_ptr && check_align(def),
                 "!noundef" => p == "load" && check_noundef(def),
                 _ => false,
             };

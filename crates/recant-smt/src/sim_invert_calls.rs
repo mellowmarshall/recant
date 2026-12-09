@@ -137,30 +137,43 @@ impl Calls for Match<'_> {
             }
             let mut same = vec![c.ok.clone()];
             same.extend(args.iter().zip(&c.results).map(|(x, y)| eq(x, y)));
-            if let (Some(o), Some(first)) = (machine.as_mut(), &c.machine) {
+            let same = if let (Some(o), Some(first)) = (machine.as_mut(), &c.machine) {
                 same.extend(parks.iter().zip(&first.parks).map(|(x, y)| eq(x, y)));
                 if let (Some(a), Some(b)) = (&here, &first.mem) {
                     same.push(eq(a, b));
                 }
-                let same = and(&same);
+                let same = s.define("same", Sort::Bool, &and(&same));
                 o.parks = o
                     .parks
                     .iter()
                     .zip(&m.parks)
-                    .map(|(r, x)| ite(&same, x, r))
+                    .map(|(r, x)| s.define("mp", machine::PARK, &ite(&same, x, r)))
                     .collect();
                 if let (Some(r), Some(x)) = (&o.mem, &m.mem) {
-                    o.mem = Some(ite(&same, x, r));
+                    o.mem = Some(s.define("mm", Sort::Mem, &ite(&same, x, r)));
                 }
-            }
-            let same = and(&same);
+                same
+            } else {
+                and(&same)
+            };
             // an undoing call given the first call's end ends (the callee's
             // own invert-sim claim, by induction over depth)
-            ok = ite(&same, "true", &ok);
+            ok = if machine.is_some() {
+                s.define("mok", Sort::Bool, &ite(&same, "true", &ok))
+            } else {
+                ite(&same, "true", &ok)
+            };
             results = results
                 .iter()
                 .zip(&m.args)
-                .map(|(r, x)| ite(&same, x, r))
+                .map(|(r, x)| {
+                    let t = ite(&same, x, r);
+                    if machine.is_some() {
+                        s.define("mr", Sort::Bv(32), &t)
+                    } else {
+                        t
+                    }
+                })
                 .collect();
         }
         Ok(Called {

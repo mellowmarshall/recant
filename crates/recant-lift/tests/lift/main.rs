@@ -148,6 +148,11 @@ mod mac;
 mod mul_mod;
 mod mut_scalars;
 mod names;
+mod output_quant;
+#[path = "../support/output_quant_ir.rs"]
+mod output_quant_ir;
+#[path = "../support/output_quant_near.rs"]
+mod output_quant_near;
 mod pid_fft;
 mod pid_new;
 mod pid_step;

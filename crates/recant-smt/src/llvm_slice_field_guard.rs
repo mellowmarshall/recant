@@ -13,10 +13,10 @@ pub(super) struct Block<'a> {
 
 #[derive(Clone, Debug)]
 pub(super) struct Cmp<'a> {
-    pred: &'a str,
-    ty: &'a str,
-    lhs: String,
-    rhs: String,
+    pub(super) pred: &'a str,
+    pub(super) ty: &'a str,
+    pub(super) lhs: String,
+    pub(super) rhs: String,
 }
 
 pub(super) fn bare_local(tok: &str) -> Option<&str> {
@@ -41,7 +41,7 @@ pub(super) fn gep_body(mut s: &str) -> &str {
     }
 }
 
-fn local_mentions(text: &str) -> Vec<String> {
+pub(super) fn local_mentions(text: &str) -> Vec<String> {
     let Ok((_, toks)) = crate::llvm_lex::tokens(text) else {
         return Vec::new();
     };
@@ -129,7 +129,7 @@ pub(super) fn read_icmp(rhs: &str) -> Option<Cmp<'_>> {
     })
 }
 
-fn read_cond_br(term: &str) -> Option<(Option<&str>, &str, &str)> {
+pub(super) fn read_cond_br(term: &str) -> Option<(Option<&str>, &str, &str)> {
     let ps = split_top(term.strip_prefix("br ")?);
     let [cond, t, f] = ps.as_slice() else {
         return None;

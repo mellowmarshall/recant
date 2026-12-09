@@ -347,3 +347,69 @@ fn contract_indexed_enums_check_imported_enum_arrays() {
         "{report}"
     );
 }
+
+#[test]
+fn contract_indexed_enums_struct_payload_and_shared_xor_zero() {
+    let head = "edition \"2027\"
+struct P { x: u32, y: u32 }
+enum Tagged { Off, On(u32) }
+enum Nest { Off, Pair(P) }
+tagged: [Tagged; 4]
+nests: [Nest; 2]
+i: u32
+out: u32
+fn bp(c: &mut P) { c.x += 1 }
+fn rd(c: &P, o: &mut u32) { o += c.x }
+";
+    for (body, code) in [
+        (
+            "fn main() { with { let s: [Nest; 2] = nests } do { match s[i] { Nest::Pair(p) => { call bp(&mut p) }, Nest::Off => {} } } }",
+            "R-WF-028",
+        ),
+        (
+            "fn main() { with { let s: [Nest; 2] = nests } do { if let Nest::Pair(p) = s[i] { call bp(&mut p) } } }",
+            "R-WF-028",
+        ),
+        (
+            "fn f(s: &[Tagged; 4], k: &u32) { match s[k] { Tagged::On(v) => { v ^= 0 }, Tagged::Off => {} } }\nfn main() {}",
+            "R-CHG-009",
+        ),
+        (
+            "fn f(s: &[Nest; 2], k: &u32) { match s[k] { Nest::Pair(p) => { call bp(&mut p) }, Nest::Off => {} } }\nfn main() {}",
+            "R-CHG-009",
+        ),
+    ] {
+        let file = Temp::with(
+            "contract-indexed-enums-sound.rc",
+            &format!("{head}{body}\n"),
+        );
+        let ran = recant(&["check", file.path().to_str().unwrap()]);
+        assert_eq!(ran.code, Exit::Diagnostics, "{body}: {ran:?}");
+        let report = format!("{}{}", ran.out, ran.err);
+        assert!(report.contains(code), "{body}: {report}");
+    }
+    let good = Temp::with(
+        "contract-indexed-enums-nest-ok.rc",
+        &format!(
+            "{head}fn main() requires i < 2 {{ with {{ let s: [Nest; 2] = nests }} do {{ match s[i] {{ Nest::Pair(p) => {{ call rd(&p, &mut out) }}, Nest::Off => {{}} }} }} }}\n// run: {{ i = 0, nests[0].tag = 1, nests[0].p0 = 7, nests[0].p1 = 3 }} -> {{ i = 0, nests[0].tag = 1, nests[0].p0 = 7, nests[0].p1 = 3, out = 7 }} with fuel 4096 with budget 4096\n"
+        ),
+    );
+    let path = good.path().to_str().unwrap();
+    for args in [
+        &["test", path, "--engine", "both"][..],
+        &["test", path, "--engine", "both", "--opt"][..],
+        &[
+            "fuzz",
+            path,
+            "--set",
+            "i=0",
+            "--set",
+            "nests[0].tag=1",
+            "--set",
+            "nests[1].tag=0",
+        ][..],
+    ] {
+        let ran = recant(args);
+        assert_eq!(ran.code, Exit::Ok, "{args:?}: {ran:?}");
+    }
+}

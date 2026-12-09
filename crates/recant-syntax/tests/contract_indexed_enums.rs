@@ -443,3 +443,80 @@ fn mutating_indexed_match_in_a_with_body_is_refused() {
         "{nested:?}"
     );
 }
+
+#[test]
+fn struct_payload_calls_and_shared_xor_zero_are_checked_soundly() {
+    let base = "edition \"2027\"
+struct P { x: u32, y: u32 }
+struct W { x: u64 }
+enum Tagged { Off, On(u32) }
+enum Nest { Off, Pair(P) }
+enum NestW { Off, Wide(W) }
+tagged: [Tagged; 4]
+nests: [Nest; 2]
+nestsw: [NestW; 2]
+i: u32
+out: u32
+w64: u64
+fn bp(c: &mut P) { c.x += 1 }
+fn rd(c: &P, o: &mut u32) { o += c.x }
+fn bw(c: &mut W) { c.x += 1 }
+fn rw(c: &W, o: &mut u64) { o += c.x }
+";
+    for ok in [
+        "fn main() { with { let s: [Nest; 2] = nests } do { match s[i] { Nest::Pair(p) => { call rd(&p, &mut out) }, Nest::Off => {} } } }",
+        "fn main() { with { let s: [NestW; 2] = nestsw } do { match s[i] { NestW::Wide(w) => { call rw(&w, &mut w64) }, NestW::Off => {} } } }",
+        "fn f(s: &[Nest; 2], k: &u32, o: &mut u32) { match s[k] { Nest::Pair(p) => { call rd(&p, o) }, Nest::Off => {} } }\nfn main() {}",
+    ] {
+        let src = format!("{base}{ok}\n");
+        parse_checked(&src).unwrap_or_else(|e| panic!("{src}\n{e:?}"));
+    }
+    for (bad, code, says) in [
+        (
+            "fn main() { with { let s: [Nest; 2] = nests } do { match s[i] { Nest::Pair(p) => { call bp(&mut p) }, Nest::Off => {} } } }",
+            Code::WithUncompute,
+            "local `s.p0`",
+        ),
+        (
+            "fn main() { with { let s: [Nest; 2] = nests } do { if let Nest::Pair(p) = s[i] { call bp(&mut p) } } }",
+            Code::WithUncompute,
+            "local `s.p0`",
+        ),
+        (
+            "fn main() { with { let s: [NestW; 2] = nestsw } do { match s[i] { NestW::Wide(w) => { call bw(&mut w) }, NestW::Off => {} } } }",
+            Code::WithUncompute,
+            "local `s.p0`",
+        ),
+        (
+            "fn main() { with { let s: [Tagged; 4] = tagged } do { match s[i] { Tagged::On(v) => { v ^= 0 }, Tagged::Off => {} } } }",
+            Code::WithUncompute,
+            "local `s.p0`",
+        ),
+        (
+            "fn f(s: &[Tagged; 4], k: &u32) { match s[k] { Tagged::On(v) => { v ^= 0 }, Tagged::Off => {} } }\nfn main() {}",
+            Code::BorrowMutation,
+            "shared array borrow",
+        ),
+        (
+            "fn f(s: &[Nest; 2], k: &u32) { match s[k] { Nest::Pair(p) => { call bp(&mut p) }, Nest::Off => {} } }\nfn main() {}",
+            Code::BorrowMutation,
+            "shared array borrow",
+        ),
+    ] {
+        let src = format!("{base}{bad}\n");
+        let errs = parse_checked(&src).expect_err(&src);
+        clean(&errs, &src);
+        let hit = errs
+            .iter()
+            .find(|e| e.code == code && e.message.contains(says))
+            .unwrap_or_else(|| panic!("{bad}\n{errs:?}"));
+        if code == Code::WithUncompute {
+            let with_pos = src.find("with {").unwrap();
+            assert!(
+                hit.span.start > with_pos,
+                "expected span inside with body, got {:?} (with at {with_pos}): {hit:?}",
+                hit.span
+            );
+        }
+    }
+}

@@ -129,6 +129,14 @@ pub(crate) fn bind(
                     "cannot resolve record payload high word",
                 ));
             };
+            for (word, lane) in [&name, &high]
+                .into_iter()
+                .zip(crate::wide_places::PARAM_LANES)
+            {
+                instance
+                    .scalars
+                    .insert(format!("{member}{lane}"), word.text.clone());
+            }
             instance.ordered_slots.push(high.text.clone());
             locals.arm_word_pairs.push([name, high]);
         }

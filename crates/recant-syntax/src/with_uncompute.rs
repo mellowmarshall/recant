@@ -311,10 +311,7 @@ impl<'a> Table<'a> {
     fn core(&self, st: &Stmt, e: &mut Effects) {
         match &st.kind {
             StmtKind::Skip => {}
-            StmtKind::Update { op, x, e: ex } => {
-                if match_guard::scope_mark(*op, x, ex) {
-                    return;
-                }
+            StmtKind::Update { x, e: ex, .. } => {
                 e.read_write(&x.text);
                 e.expr(ex);
             }
@@ -410,12 +407,19 @@ impl<'a> Table<'a> {
         };
         let arg = &args[k];
         let whole = || self.structs.arg_footprint(arg);
+        let instance = matches!(arg.kind, VarKind::GlobalStruct(_))
+            .then(|| self.structs.instances.get(&arg.name.text))
+            .flatten()
+            .or_else(|| {
+                (matches!(arg.kind, VarKind::StructParam(_)) && arg.name.text != arg.source)
+                    .then(|| self.structs.instances.get(&arg.name.text))
+                    .flatten()
+            });
         match (rel, &arg.kind) {
-            (Some(rel), VarKind::StructParam(_)) => vec![format!("{}.{rel}", arg.name.text)],
-            (Some(rel), VarKind::GlobalStruct(_)) => {
-                let Some(inst) = self.structs.instances.get(&arg.name.text) else {
-                    return whole();
-                };
+            (Some(rel), VarKind::GlobalStruct(_) | VarKind::StructParam(_))
+                if instance.is_some() =>
+            {
+                let inst = instance.expect("checked instance");
                 if let Some(slot) = inst.scalars.get(rel) {
                     vec![slot.clone()]
                 } else if let Some((key, _, _)) = inst.arrays.get(rel) {
@@ -424,14 +428,15 @@ impl<'a> Table<'a> {
                     whole()
                 }
             }
+            (Some(rel), VarKind::StructParam(_)) => vec![format!("{}.{rel}", arg.name.text)],
             _ => whole(),
         }
     }
 
     /// The innermost statement of `body` that writes `name`.
     fn writer(&self, body: &[RawStmt], name: &str) -> Option<Span> {
+        let mut e = Effects::default();
         for s in body {
-            let mut e = Effects::default();
             self.walk(std::slice::from_ref(s), &mut e);
             if !e.writes.contains(name) {
                 continue;

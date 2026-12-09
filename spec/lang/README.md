@@ -1518,6 +1518,16 @@ for a repeated path wins. An unknown path, an out-of-bounds index, a wrong
 index count, a whole struct or array, an out-of-range value, or `--set` with
 `--store` or `profile --lift` exits 2.
 
+A unit-only enum path (`mv`, `modes[1]`, `cfg.mode`, `pairs[0].0`) takes its
+nominal variant, `Mode::B` or `lib::Mode::B` for an imported enum, and writes
+its tag word. An enum `.tag` path (`mv.tag`, `t.tag`) takes an integer or the
+variant of its own enum. Another enum's variant, an unknown variant, a bare
+integer on a unit-only enum path, and a whole enum with payload variants (set
+`t.tag` and its payload fields) exit 2. The debugger compares a unit-only enum
+path with `==` or `!=` against a variant of its enum or a value of the same
+enum (`break 12 if modes[0] != Mode::A`); `fuzz` draws every enum tag word,
+also in enum arrays and nested fields, below its variant count.
+
 A `// run:` line can write either store, or both, with the same paths:
 `// run: { PATH = VALUE, ... } -> { PATH = VALUE, ... }` (an optional trailing
 comma is allowed). Unnamed words are

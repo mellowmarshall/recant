@@ -1,4 +1,5 @@
-use crate::named_store::{blank, parse_value, slots, write};
+use crate::named_enum;
+use crate::named_store::{blank, slots, write};
 use crate::source_entry::library_stub;
 use crate::stages;
 use recant_ast::runs::{IoRun, Outcome, Run, runs_with_io as flat};
@@ -88,7 +89,8 @@ impl Names {
                     ),
                 });
             }
-            let ws = parse_value(ty, value).map_err(|e| format!("`{path} = {value}`: {e}"))?;
+            let ws = named_enum::parse(ty, path, value)
+                .map_err(|e| format!("`{path} = {value}`: {e}"))?;
             write(&mut words, &at, &ws)?;
             seen.push((at, path));
         }

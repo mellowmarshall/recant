@@ -2,6 +2,7 @@ use super::Reply;
 use super::check::{self, Built};
 use super::exec::{Limits, Store, hidden};
 use super::session::Defs;
+use crate::named_enum::{self, Value};
 use crate::{named_store, named_store_render};
 use recant_syntax::host_layout::{self, Layout};
 use recant_syntax::render::string;
@@ -77,15 +78,23 @@ pub(super) fn set(defs: &Defs, store: &Store, target: &str, value: &str) -> Resu
         Err(e) => return Err(format!("`{target}`: {e}")),
     };
     let (words, text) = match ty {
-        "u32" => {
+        Value::Scalar("u32") | Value::EnumTag(_) if !value.contains("::") => {
             let v = super::exec::parse_value(value)?;
             (vec![v], format!("{target} = {v} (0x{v:08x})\n"))
         }
-        _ => {
+        Value::Scalar(ty) => {
             let words =
                 named_store::parse_value(ty, value).map_err(|e| format!("`{target}`: {e}"))?;
             let text = named_store_render::scalar_text(ty, &words);
             (words, format!("{target} = {text}\n"))
+        }
+        Value::UnitEnum(_) | Value::EnumTag(_) => {
+            let words =
+                named_enum::parse(ty, target, value).map_err(|e| format!("`{target}`: {e}"))?;
+            (
+                words.clone(),
+                format!("{target} = {value} ({})\n", words[0]),
+            )
         }
     };
     let mut flat = live.words;

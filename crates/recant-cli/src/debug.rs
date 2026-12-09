@@ -3,6 +3,7 @@ pub mod args;
 mod audit;
 mod cmd;
 mod cond;
+mod cond_enum;
 mod engine;
 mod json;
 mod path;

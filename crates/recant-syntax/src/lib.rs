@@ -81,6 +81,7 @@ pub mod tablegen;
 pub mod grammar;
 mod expression_match;
 mod for_loops;
+pub mod host_enums;
 pub mod host_layout;
 mod if_exit;
 mod imports;

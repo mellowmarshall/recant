@@ -73,6 +73,8 @@ pub struct Layout {
     pub array_leaves: Vec<(String, String, u32)>,
     #[doc = "Array core names and memory regions, in address order."]
     pub arrays: Vec<(String, u32, u32)>,
+    #[doc = "Enum types that host records store."]
+    pub enums: Vec<crate::host_enums::EnumInfo>,
 }
 
 #[doc = "Read layouts with the compiler's declaration and constant resolver. Imports are currently refused."]
@@ -215,6 +217,7 @@ fn read_with(
         array_leaves: Vec::new(),
         array_dims: layout.array_dims.clone(),
         arrays: Vec::new(),
+        enums: crate::host_enums::collect(&records, &tuple_names),
     };
     for d in decls {
         let (name, kind) = match d {

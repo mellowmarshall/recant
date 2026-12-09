@@ -7,7 +7,7 @@
 
 use crate::bank::{Cx, Design};
 use crate::bank_cosim::{self as bc, Drive, Pattern, Split};
-use crate::bank_cosim_deck::{self as deck, Rail};
+use crate::bank_cosim_deck::{self as deck, CapActDeck, Rail};
 use crate::bank_cosim_jobs::{Ctx, cond_deck};
 use crate::bank_cosim_sched::{self as sched, Job};
 use crate::bank_cosim_wire as wire;
@@ -39,9 +39,19 @@ pub struct Banked {
 /// traps on eight rails added 104 MiB over 7 cycles, 0.62 MiB each).
 pub const TRAP_CYCLE: u64 = 3 << 18;
 
+/// Extra peak memory per simulated cycle per rail per real BSIM-CMG
+/// switched-`C_L` trap actuator (3 switches + capacitor nodes + saved vectors),
+/// bytes (calibrated against live `ngspice 45.2` `VmHWM`).
+pub const CAP_TRAP_CYCLE: u64 = 12 << 18;
+
 /// [`sched::cosim_peak`] with `traps` undriven resonators on each rail.
 pub fn trapped_peak(rails: usize, cycles: usize, traps: usize) -> u64 {
     sched::cosim_peak(rails, cycles) + (cycles * rails * traps) as u64 * TRAP_CYCLE
+}
+
+/// [`trapped_peak`] with real BSIM-CMG switched-`C_L` actuators on `traps` per rail.
+pub fn cap_trapped_peak(rails: usize, cycles: usize, traps: usize) -> u64 {
+    sched::cosim_peak(rails, cycles) + (cycles * rails * traps) as u64 * CAP_TRAP_CYCLE
 }
 
 /// Co-simulation maximum timestep at `cycle` with optional `cosim_steps`.
@@ -74,11 +84,24 @@ pub(crate) fn cosim_job<'a>(
     (p, waves): (Pattern, usize),
     tag: &str,
 ) -> Result<Job<'a>, String> {
+    cosim_job_with_cap(cx, rails, (p, waves), tag, None)
+}
+
+/// [`cosim_job`] with an optional real BSIM-CMG switched-`C_L` trap actuator
+/// hook (`cap_act`). When `cap_act` is `None`, the deck, vectors, store key,
+/// and memory estimate are identical to [`cosim_job`].
+pub(crate) fn cosim_job_with_cap<'a>(
+    cx: &'a Ctx,
+    rails: &'a [Banked],
+    (p, waves): (Pattern, usize),
+    tag: &str,
+    cap_act: Option<CapActDeck<'a>>,
+) -> Result<Job<'a>, String> {
     let (b, t, w, d) = (&cx.bench, &cx.timing, &cx.wiring, &cx.design);
     let mut chain = px::chain(&p.waves(waves));
     cx.apply_cells(&mut chain);
     let pair = &b.setup.pair;
-    let body = coupled_deck(&cx.body(&chain, t), d, t, rails)?;
+    let body = coupled_deck_with_cap(&cx.body(&chain, t), d, t, rails, cap_act)?;
     let looped: Vec<(usize, &Drive)> = rails
         .iter()
         .filter(|r| r.control.is_some())
@@ -98,6 +121,9 @@ pub(crate) fn cosim_job<'a>(
     let mut cols = vec!["time".to_string()];
     for r in rails {
         cols.extend(deck::vectors(d, r.ph, &r.split));
+        if let Some(ca) = cap_act {
+            cols.extend(deck::cap_vectors(d, r.ph, ca));
+        }
     }
     let phs: Vec<usize> = looped.iter().map(|x| x.0).collect();
     let read = bank_loop::reads(d, &phs);
@@ -107,11 +133,18 @@ pub(crate) fn cosim_job<'a>(
         .collect();
     let traps = d.res.len() - d.bank.harmonics().count();
     let label = format!("{} {tag} {waves}", p.name());
-    let (key, bytes) = cosim_meta(
+    let (key, base_bytes) = cosim_meta(
         (b.tools(), cx.cond, cx.cosim_steps),
         (&body, &steer.0, &steer.1),
         (&label, rails.len(), n, traps),
     )?;
+    let ns = cx.cosim_steps.filter(|&s| s != bc::STEPS);
+    let scale = ns.map_or(1, |s| (s as u64).div_ceil(bc::STEPS as u64).max(1));
+    let bytes = if cap_act.is_some() {
+        cap_trapped_peak(rails.len(), n, traps) * scale
+    } else {
+        base_bytes
+    };
     let tmax_step = cosim_tmax(t.cycle(), cx.tmax(t), cx.cosim_steps);
     let threads = cx.threads.max(1);
     Ok(Job {
@@ -151,6 +184,18 @@ pub fn coupled_deck(
     t: &Timing,
     rails: &[Banked],
 ) -> Result<String, String> {
+    coupled_deck_with_cap(block, d, t, rails, None)
+}
+
+/// [`coupled_deck`] with an optional real BSIM-CMG switched-`C_L` trap
+/// actuator (`cap_act`). Byte-identical to [`coupled_deck`] when `None`.
+pub fn coupled_deck_with_cap(
+    block: &str,
+    d: &Design,
+    t: &Timing,
+    rails: &[Banked],
+    cap_act: Option<CapActDeck<'_>>,
+) -> Result<String, String> {
     let decked: Vec<Rail> = rails
         .iter()
         .map(|r| Rail {
@@ -163,7 +208,7 @@ pub fn coupled_deck(
             even: r.even,
         })
         .collect();
-    deck::deck(block, d, t, &decked)
+    deck::deck_with_cap(block, d, t, &decked, cap_act)
 }
 
 /// `v` with the vectors of `more` it does not hold yet.

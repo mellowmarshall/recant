@@ -256,7 +256,9 @@ fn render_emu() -> String {
             .B recant\\-emu\n\
             .B \\-\\-debug\n\
             .RB [ \\-\\-script\n\
-            .IR FILE ]\n\
+            .I FILE\n\
+            .RB \"| \" \\-\\-commands\n\
+            .IR STR ]\n\
             .RB [ \\-\\-steps\n\
             .IR N ]\n\
             .RB [ \\-\\-reg\n\
@@ -292,8 +294,13 @@ fn render_emu() -> String {
             .TP\n.B \\-\\-round\\-trip\nRun to stop, reverse direction, and verify exact restoration of initial state.\n\
             .TP\n.B \\-\\-debug\nRead reversible debugger commands from standard input.\n\
             .TP\n.BI \\-\\-script \" FILE\"\nRead debugger commands from FILE (implies \\-\\-debug).\n\
+            .TP\n.BI \\-\\-commands \" STR\"\nRun debugger commands from STR, split on semicolons or newlines, with # comments (implies \\-\\-debug; conflicts with \\-\\-script).\n\
             .TP\n.B \\-\\-\nTreat all following arguments as paths.\n\
             .TP\n.BR \\-h \", \" \\-\\-help\nShow usage summary and exit.\n\
+            .SH DEBUGGER\n\
+            .nf\n";
+    out += &escape_roff(recant_emu::debug::HELP);
+    out += ".fi\n\
             .SH EXIT STATUS\n\
             .TP\n.B 0\nExecution, disassembly, debug session, round\\-trip, or check succeeded.\n\
             .TP\n.B 1\nUsage error, assembly failure, IO error, or failed check or round\\-trip.\n\

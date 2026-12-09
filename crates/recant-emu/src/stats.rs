@@ -5,89 +5,12 @@
 use std::collections::BTreeSet;
 
 use recant_emu::encoding::decode;
+use recant_emu::family::{FAMILIES, Family};
 use recant_emu::isa::Instr;
 use recant_emu::machine::{LIVE, Machine};
 use recant_emu::trace::step_pc;
 
 use crate::cli_json::Obj;
-
-/// An instruction family. The order is the order of [`FAMILIES`].
-#[derive(Clone, Copy)]
-enum Family {
-    Alu,
-    Shift,
-    Branch,
-    Memory,
-    Swap,
-    Park,
-    Io,
-    Burn,
-    Control,
-}
-
-/// Every family, in output order.
-const FAMILIES: [Family; 9] = [
-    Family::Alu,
-    Family::Shift,
-    Family::Branch,
-    Family::Memory,
-    Family::Swap,
-    Family::Park,
-    Family::Io,
-    Family::Burn,
-    Family::Control,
-];
-
-impl Family {
-    fn name(self) -> &'static str {
-        match self {
-            Family::Alu => "alu",
-            Family::Shift => "shift",
-            Family::Branch => "branch",
-            Family::Memory => "memory",
-            Family::Swap => "swap",
-            Family::Park => "park",
-            Family::Io => "io",
-            Family::Burn => "burn",
-            Family::Control => "control",
-        }
-    }
-
-    /// The family of `i`. `HALT` and illegal words never complete a step,
-    /// so `control` counts stay 0; they are listed to keep the match whole.
-    fn of(i: Instr) -> Family {
-        match i {
-            Instr::Add { .. }
-            | Instr::Sub { .. }
-            | Instr::Xor { .. }
-            | Instr::Neg { .. }
-            | Instr::Addi { .. }
-            | Instr::Xori { .. }
-            | Instr::Andx { .. }
-            | Instr::Orx { .. }
-            | Instr::Mac { .. }
-            | Instr::Sltux { .. } => Family::Alu,
-            Instr::Sllx { .. } | Instr::Srlx { .. } | Instr::Rotl { .. } | Instr::Rotr { .. } => {
-                Family::Shift
-            }
-            Instr::Bnz { .. }
-            | Instr::Cbnz { .. }
-            | Instr::Bgtz { .. }
-            | Instr::Cbgtz { .. }
-            | Instr::Bra { .. }
-            | Instr::Cbra { .. }
-            | Instr::Swapbr { .. } => Family::Branch,
-            Instr::Exch { .. } | Instr::Mxor { .. } => Family::Memory,
-            Instr::Swap { .. } | Instr::Cswap { .. } => Family::Swap,
-            Instr::Park { .. } | Instr::Wake { .. } | Instr::Parkz { .. } | Instr::Wakez { .. } => {
-                Family::Park
-            }
-            Instr::In { .. } | Instr::Out { .. } => Family::Io,
-            Instr::Burn { .. } => Family::Burn,
-            Instr::Halt | Instr::Illegal => Family::Control,
-        }
-    }
-}
 
 /// The number of registers whose park flag is not [`LIVE`].
 fn parked(m: &Machine) -> usize {

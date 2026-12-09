@@ -167,6 +167,19 @@ fn man_pages_render_valid_roff_for_all_four_tools_and_out_dir() {
             .contains(&format!("(default {})", recant_emu::step::DEFAULT_STEPS)),
         "recant-emu.1 must document recant_emu::step::DEFAULT_STEPS"
     );
+    for needle in [
+        "\\-\\-commands",
+        ".SH DEBUGGER",
+        "rburn",
+        "rpark",
+        "runtil PC|LABEL",
+        "stats",
+    ] {
+        assert!(
+            rendered[1].1.contains(needle),
+            "recant-emu.1 missing `{needle}`"
+        );
+    }
 
     let dir = Temp::new("man-out");
     let out_arg = dir.path().to_str().expect("UTF-8");

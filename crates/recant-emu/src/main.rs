@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use recant_emu::asm::{Program, assemble};
 use recant_emu::check::check;
-use recant_emu::debug::{Session, run_commands};
+use recant_emu::debug::{Session, run_command_string, run_commands};
 use recant_emu::disasm::{disassemble, word_text};
 use recant_emu::machine::Dir;
 
@@ -23,7 +23,9 @@ use cli_json::Obj;
 fn debug(o: &Opts, p: Program) -> Result<(), String> {
     let mut session = Session::from_program(p, o.steps);
     let mut output = io::stdout().lock();
-    if let Some(path) = &o.script {
+    if let Some(text) = &o.commands {
+        run_command_string(&mut session, text, &mut output)?;
+    } else if let Some(path) = &o.script {
         let file = File::open(path).map_err(|error| format!("{path}: {error}"))?;
         run_commands(&mut session, BufReader::new(file), &mut output, path, false)?;
     } else {

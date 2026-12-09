@@ -10,7 +10,7 @@ pub fn usage() -> String {
         "usage: recant-emu [--trace [--trace-limit N]] [--backward] [--steps N] [--stats] [--json]
                   [--reg rN=V]... [--mem A=V]... [--input W,W,...]
                   [--check | --disasm | --round-trip] [--] FILE.s
-       recant-emu --debug [--script FILE] [--steps N] [--reg rN=V]... [--mem A=V]...
+       recant-emu --debug [--script FILE | --commands STR] [--steps N] [--reg rN=V]... [--mem A=V]...
                   [--input W,W,...] [--] FILE.s
 
   --trace          print one line per step
@@ -27,6 +27,7 @@ pub fn usage() -> String {
   --round-trip     run, back-run, and check that the initial machine comes back
   --debug          read debugger commands from stdin
   --script         read debugger commands from FILE (implies --debug)
+  --commands STR   run debugger commands split on ; or newlines (implies --debug)
   --               end of options: the next argument is FILE.s
 
 Values are decimal, -N (two's complement) or 0x hex, with optional _ separators.
@@ -48,6 +49,7 @@ pub struct Opts {
     pub round_trip: bool,
     pub debug: bool,
     pub script: Option<String>,
+    pub commands: Option<String>,
     pub overrides: Overrides,
     pub file: String,
 }
@@ -103,6 +105,14 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
                 o.script = Some(path.ok_or("--script needs a file")?.clone());
                 o.debug = true;
             }
+            "--commands" => {
+                if o.commands.is_some() {
+                    return Err("--commands can only be given once".into());
+                }
+                let text = it.next().filter(|t| !t.is_empty());
+                o.commands = Some(text.ok_or("--commands needs a command string")?.clone());
+                o.debug = true;
+            }
             "--steps" => {
                 let n = value(&mut it, a)?;
                 o.steps = n.parse().map_err(|_| format!("bad step count `{n}`"))?;
@@ -131,6 +141,9 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
 
 /// Reject flags that conflict.
 fn validate(o: &Opts) -> Result<(), String> {
+    if o.script.is_some() && o.commands.is_some() {
+        return Err("--script and --commands cannot be combined".into());
+    }
     if o.debug {
         let bad = set(&[
             (o.check, "--check"),

@@ -25,6 +25,7 @@ use std::collections::BTreeSet;
 
 use crate::asm::Program;
 use crate::asm_operand::{Labels, count, eval, field, reg};
+use crate::check_delta::{Delta, agree};
 use crate::encoding::decode;
 use crate::isa::Reg;
 use crate::machine::{Dir, Machine, Trap};
@@ -101,20 +102,23 @@ pub struct Report {
 
 /// Step with `step` until a stop, at most `limit` steps; check that the
 /// stopping step left the machine unchanged. Calls `each` with the step
-/// number and the machine after every completed step. A step that claims
-/// to have run an instruction past the end of program memory is a fault:
-/// the spec stops such a step with `TPc`.
+/// number, the step's undo record and the machine after every completed
+/// step. A step that claims to have run an instruction past the end of
+/// program memory is a fault: the spec stops such a step with `TPc`.
 fn run_to_stop(
     m: &mut Machine,
     limit: u64,
     executed: &mut BTreeSet<u32>,
     step: impl Fn(&mut Machine) -> Result<(), Trap>,
-    mut each: impl FnMut(u64, &Machine) -> Result<(), String>,
+    mut each: impl FnMut(u64, &Delta, &Machine) -> Result<(), String>,
 ) -> Result<(Trap, u64), String> {
     for n in 0..=limit {
-        let before = m.clone();
+        let d = Delta::capture(m);
+        let io = (m.input.len(), m.output.len());
         match step(m) {
-            Err(t) if *m == before => return Ok((t, n)),
+            Err(t) if d.unchanged(m) && io == (m.input.len(), m.output.len()) => {
+                return Ok((t, n));
+            }
             Err(t) => {
                 return Err(format!(
                     "step {} stopped with {t} but changed the machine",
@@ -123,14 +127,14 @@ fn run_to_stop(
             }
             Ok(()) => {
                 let at = match m.dir {
-                    Dir::Forward => before.pc,
+                    Dir::Forward => d.pc(),
                     Dir::Backward => m.pc,
                 };
                 let Some(&w) = m.prog.get(at as usize) else {
                     return Err(format!("step {} ran past the program end", n + 1));
                 };
                 executed.insert(decode(w).opcode());
-                each(n + 1, m)?;
+                each(n + 1, &d, m)?;
             }
         }
     }
@@ -190,28 +194,55 @@ fn matches_with_dir(got: &Machine, want: &Machine, dir: Dir) -> bool {
 /// Run a program, back-run it, and check every expectation (see module
 /// docs). `limit` bounds each run.
 pub fn check(p: &Program, limit: u64) -> Result<Report, String> {
+    check_by(p, limit, step)
+}
+
+/// [`check`] with the step `step`. The run keeps one undo record a step;
+/// the back run undoes them, one a step, on a single expected machine and
+/// compares what a step can change, and compares everything where it
+/// reaches the initial machine.
+fn check_by(
+    p: &Program,
+    limit: u64,
+    step: impl Fn(&mut Machine) -> Result<(), Trap>,
+) -> Result<Report, String> {
     let mut executed = BTreeSet::new();
-    let mut traj = vec![p.machine.clone()];
+    let mut trail: Vec<Delta> = Vec::new();
     let mut m = p.machine.clone();
-    let run = run_to_stop(&mut m, limit, &mut executed, step, |_, m| {
-        traj.push(m.clone());
+    let run = run_to_stop(&mut m, limit, &mut executed, &step, |_, d, _| {
+        trail.push(*d);
         Ok(())
     })
     .map_err(|e| format!("run: {e}"))?;
     for e in &p.expects {
         holds(e, &m).map_err(|e| format!("at the run's stop: {e}"))?;
     }
-    let dir = m.dir.flip();
-    let mut b = m.with_dir(dir);
-    let n = run.1 as usize;
-    let back = run_to_stop(&mut b, limit, &mut executed, step, |j, x| {
-        match n.checked_sub(j as usize) {
-            Some(k) if !matches_with_dir(x, &traj[k], dir) => Err(format!(
-                "back step {j} gives {x:?}, but the run had {:?} there",
-                traj[k]
-            )),
-            _ => Ok(()),
+    let run_dir = m.dir;
+    let dir = run_dir.flip();
+    m.dir = dir;
+    let mut expected = m.clone();
+    let mut b = m;
+    let n = run.1;
+    let back = run_to_stop(&mut b, limit, &mut executed, &step, |j, d, x| {
+        let Some(undo) = trail.pop().filter(|_| j <= n) else {
+            return Ok(());
+        };
+        undo.undo(&mut expected);
+        let same = if j == n {
+            matches_with_dir(x, &p.machine, dir)
+        } else {
+            agree(x, &expected, [undo.addr(), d.addr()])
+        };
+        if same {
+            return Ok(());
         }
+        let had = Machine {
+            dir: run_dir,
+            ..expected.clone()
+        };
+        Err(format!(
+            "back step {j} gives {x:?}, but the run had {had:?} there"
+        ))
     })
     .map_err(|e| format!("back: {e}"))?;
     for e in &p.expects {
@@ -255,7 +286,7 @@ mod tests {
             m.pc = m.pc.wrapping_add(1);
             Ok(())
         };
-        let r = run_to_stop(&mut m, 10, &mut executed, jump, |_, _| Ok(()));
+        let r = run_to_stop(&mut m, 10, &mut executed, jump, |_, _, _| Ok(()));
         assert_eq!(r, Err("step 1 ran past the program end".to_string()));
         assert_ne!(m, start);
         assert!(executed.is_empty());
@@ -274,5 +305,129 @@ mod tests {
         p.machine.dir = Dir::Backward;
         let r = check(&p, 10).expect("backward from pc 0 stops cleanly with TPc");
         assert_eq!(r.run, (Trap::TPc, 0));
+    }
+
+    const FAMILIES: &str = "\
+.mem 8
+.data 2, 5, 6
+.input 7, 9
+.reg r9, 1
+        ADDI  r1, 3
+        ADDI  r2, 2
+        ADD   r3, r1
+        EXCH  r1, [r2]
+        MXOR  r4, [r2]
+s0:     BRA   t0
+t0:     CBRA  s0
+        BNZ   r9, u0
+u0:     CBNZ  r9, -1
+        SWAP  r3, r4
+        CSWAP r9, r3, r4
+        PARK  r5
+        PARKZ r6
+        WAKEZ r6
+        WAKE  r5
+        IN_EXCH r7
+        OUT_COMMIT r7
+        HALT
+";
+
+    const CALL: &str = include_str!("../programs/ex_call.s");
+
+    /// Step `src` (from PC `pc` in direction `dir`) to its stop, then undo
+    /// the records one by one: each gives back exactly the machine before
+    /// its step. Then `check` passes.
+    fn undo_is_exact(src: &str, pc: Option<u32>, dir: Dir) {
+        let mut p = crate::asm::assemble(src).expect("assembles");
+        p.machine.dir = dir;
+        if let Some(pc) = pc {
+            p.machine.pc = pc;
+            p.expects.clear();
+        }
+        let mut m = p.machine.clone();
+        let mut states = Vec::new();
+        loop {
+            let (d, before) = (Delta::capture(&m), m.clone());
+            if step(&mut m).is_err() {
+                assert!(d.unchanged(&m));
+                break;
+            }
+            states.push((d, before));
+        }
+        assert!(states.len() > 3, "{src}: {} steps", states.len());
+        for (d, before) in states.into_iter().rev() {
+            d.undo(&mut m);
+            assert_eq!(m, before);
+        }
+        check(&p, 1000).expect("checks");
+    }
+
+    #[test]
+    fn a_delta_is_at_most_48_bytes() {
+        assert!(std::mem::size_of::<Delta>() <= 48);
+    }
+
+    #[test]
+    fn undo_is_exact_for_every_mutating_family_in_both_directions() {
+        undo_is_exact(FAMILIES, None, Dir::Forward);
+        undo_is_exact(CALL, None, Dir::Forward);
+        let io_free = FAMILIES
+            .replace("IN_EXCH r7\n", "")
+            .replace("OUT_COMMIT r7\n", "");
+        let end = crate::asm::assemble(&io_free).unwrap().machine.prog.len() as u32 - 1;
+        undo_is_exact(&io_free, Some(end), Dir::Backward);
+        let fwd = crate::asm::assemble(CALL).unwrap();
+        let mut m = fwd.machine.clone();
+        while step(&mut m).is_ok() {}
+        undo_is_exact(CALL, Some(m.pc), Dir::Backward);
+    }
+
+    /// A program whose back run is corrupted by `bad` after the back step
+    /// that reaches PC `at` fails at back step `j`, with the run's machine.
+    fn caught(at: u32, j: u64, bad: impl Fn(&mut Machine)) {
+        let src = ".mem 8\n.data 2, 5\n.input 4\n  ADDI r1, 3\n  ADDI r2, 2\n  \
+                   EXCH r1, [r2]\n  ADD r3, r1\n  XORI r4, 1\n  HALT\n";
+        let p = crate::asm::assemble(src).expect("assembles");
+        let bad_step = |m: &mut Machine| {
+            let r = step(m);
+            if r.is_ok() && m.dir == Dir::Backward && m.pc == at {
+                bad(m);
+            }
+            r
+        };
+        let err = check_by(&p, 100, bad_step).expect_err("corruption is caught");
+        let head = format!("back: back step {j} gives Machine {{");
+        assert!(err.starts_with(&head), "{err}");
+        assert!(err.contains(", but the run had Machine { pc: "), "{err}");
+        assert!(err.contains("dir: Forward"), "{err}");
+    }
+
+    #[test]
+    fn a_wrong_back_step_is_caught_at_that_step() {
+        caught(3, 2, |m| m.regs[9] ^= 1);
+        caught(3, 2, |m| m.park[9] = 1);
+        caught(2, 3, |m| m.mem[2] ^= 1);
+        caught(3, 5, |m| m.mem[6] = 1);
+        caught(3, 2, |m| m.pc = 4);
+        caught(3, 2, |m| m.br = 1);
+        caught(1, 4, |m| m.input.push_front(1));
+        caught(1, 4, |m| m.output.push(1));
+        let p = crate::asm::assemble("  ADDI r1, 1\n  HALT\n").unwrap();
+        assert!(check_by(&p, 10, step).is_ok());
+    }
+
+    #[test]
+    fn a_long_run_with_large_memories_checks() {
+        let body = "  XORI r7, 5\n".repeat(1000);
+        let src = format!(
+            ".mem 4096\n  ADDI r1, 250\ntop: CBNZ r2, back\n  ADD r2, r1\n  ADDI r5, 1\n  \
+             EXCH r6, [r5]\n{body}  ADDI r1, -1\nback: BNZ r1, top\n  HALT\n"
+        );
+        let p = crate::asm::assemble(&src).expect("assembles");
+        let r = check(&p, 1_000_000).expect("checks");
+        assert!(r.run.1 >= 200_000, "{:?}", r.run);
+        assert_eq!(r.run.0, Trap::THalt);
+        assert_eq!(r.back, (Trap::TPc, r.run.1));
+        assert_eq!(r.end, p.machine.with_dir(Dir::Backward));
     }
 }

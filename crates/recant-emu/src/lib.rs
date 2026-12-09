@@ -13,6 +13,7 @@
 pub mod asm;
 pub mod asm_operand;
 pub mod check;
+mod check_delta;
 pub mod code;
 #[doc = "Reversible debugging sessions for the PISA-T emulator."]
 pub mod debug;

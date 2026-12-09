@@ -31,6 +31,8 @@
 //!                            %v.wj.z = zext i1 %v.wj.c to i32
 //!   j = 3:                   %v.w3.t1 = add i32 %a.w3, %b.w3
 //!                            %v.w3 = add i32 %v.w3.t1, %v.w2.z
+//! %v = lshr/ashr i128 %a, %b (%b a tracked zext i32 local, %b != %a):
+//!                            7-stage total mask-XOR barrel shifter (crate::wide128_shift)
 //! ```
 //!
 //! The carry out of word `j` is 1 exactly when the sum of its words and

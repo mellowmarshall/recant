@@ -55,6 +55,7 @@ fn shift(s: &str) -> bool {
     nat(s) && s.parse::<u32>().is_ok_and(|k| k < 128)
 }
 
+/// `%v = lshr i128 %a, K` (`K` from 0 to 127) or `%v = lshr i128 %a, %b` (`%b != %a`).
 pub(crate) fn lshr(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = lit(def(t)?, "lshr i128")?;
@@ -66,6 +67,7 @@ pub(crate) fn lshr(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
+/// `%v = ashr i128 %a, K` (`K` from 0 to 127) or `%v = ashr i128 %a, %b` (`%b != %a`).
 pub(crate) fn ashr(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = lit(def(t)?, "ashr i128")?;

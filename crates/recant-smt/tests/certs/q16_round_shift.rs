@@ -192,11 +192,43 @@ fn q16_round_shift_readers_agree_refuse_near_misses_and_build_certs() {
         let (_, sim_c) = &certs[2];
         assert!(lift_c.query.contains(recant_smt::rmir_wide::MARK));
         assert!(sim_c.query.contains(recant_smt::rmir_wide::MARK));
-        for req in ["lift-wide128 ashr_var", "lift-wide128 lshr_var"] {
-            assert!(certs[0].1.lemmas.iter().any(|m| m.name == req), "{req}");
-            assert!(lift_c.lemmas.iter().any(|m| m.name == req), "{req}");
-            assert!(sim_c.lemmas.iter().any(|m| m.name == req), "{req}");
+        for (req, bv_op) in [
+            ("lift-wide128 ashr_var", "bvashr"),
+            ("lift-wide128 lshr_var", "bvlshr"),
+        ] {
+            let m = lift_c
+                .lemmas
+                .iter()
+                .find(|m| m.name == req)
+                .unwrap_or_else(|| panic!("{tag}: missing {req}"));
+            assert!(!m.query.contains("declare-fun sh"), "{req}: concrete op");
+            assert!(m.query.contains(bv_op), "{req}: uses concrete {bv_op}");
+            assert!(m.query.contains("plan_stage_64"), "{req}: stage 64 bound");
+            assert!(m.query.contains("plan_stage_1"), "{req}: stage 1 bound");
+            assert!(m.query.contains("plan_step_64"), "{req}: step 64 bound");
+            assert!(m.query.contains("plan_step_1"), "{req}: step 1 bound");
+            assert!(certs[0].1.lemmas.iter().any(|x| x.name == req), "{req}");
+            assert!(sim_c.lemmas.iter().any(|x| x.name == req), "{req}");
         }
+        let mut oob_off = f
+            .wide
+            .iter()
+            .find(|g| matches!(g.op, Op::LshrVar(_)))
+            .expect("lshr_var group")
+            .clone();
+        oob_off.words[0].off = 4;
+        assert!(
+            lift_wide128::lemma(&oob_off).is_err(),
+            "{tag}: rejects off=4"
+        );
+        let mut oob_c = f
+            .wide
+            .iter()
+            .find(|g| matches!(g.op, Op::AshrVar(_)))
+            .expect("ashr_var group")
+            .clone();
+        oob_c.words[0].c = 4;
+        assert!(lift_wide128::lemma(&oob_c).is_err(), "{tag}: rejects c=4");
     }
 
     let (_, l0) = both(ir0, &sym0);

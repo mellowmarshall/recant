@@ -64,10 +64,12 @@ fn rshift(c: &mut Cur, op: &str) -> bool {
     c.local() && c.p(',') && (shift(c) || (c.t.get(c.i) != a.as_ref() && c.local()))
 }
 
+/// `%v = lshr i128 %a, K` (`K` from 0 to 127) or `%v = lshr i128 %a, %b` (`%b != %a`).
 pub(crate) fn lshr(c: &mut Cur) -> bool {
     rshift(c, "lshr")
 }
 
+/// `%v = ashr i128 %a, K` (`K` from 0 to 127) or `%v = ashr i128 %a, %b` (`%b != %a`).
 pub(crate) fn ashr(c: &mut Cur) -> bool {
     rshift(c, "ashr")
 }

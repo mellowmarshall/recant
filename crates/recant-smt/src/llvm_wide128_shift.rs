@@ -1,7 +1,14 @@
-//! `lshr i128 %a, K` by a constant `K` from 0 to 127 (#1011) in the
+//! Constant (`%a, K`, 0..128, #1011) and variable (`%a, %b` with `%b` a
+//! tracked `zext i32` local, #1536) right shifts `lshr`/`ashr i128` in the
 //! checker's four-word reading (`crate::llvm_wide128`), written apart from
-//! `recant_lift::wide128_shift`. The real program is `poly1305::limbs`
-//! (`v >> 52`, `v >> 78`, `v >> 104`).
+//! `recant_lift::wide128_shift`. The constant-shift real program is
+//! `poly1305::limbs`; the variable-shift real program is `q16::round_shift`.
+//!
+//! For variable shifts (`Op::LshrVar`, `Op::AshrVar`), word `j` is `%v.wj`,
+//! its `from` is the input word `%a.wj`, its `off` is the output lane `j`,
+//! and `words[0].c` is the shift word index (`0`, i.e. `%b.w0`), matching
+//! `crate::llvm_wide128_div`. [`var_lines`] emits a 7-stage total constant-
+//! shift mask-XOR barrel shifter (stages 64, 32, 16, 8, 4, 2, 1).
 //!
 //! With `K = 32q + r`, `r < 32`, word `j` of the result is word `s = j +
 //! q` of `%a` shifted right by `r`, the low `r` bits of word `s + 1` above
@@ -162,7 +169,7 @@ pub(crate) fn var_stage_lines(g: &Group, k: u32) -> Vec<String> {
         Op::AshrVar(b) => (true, b.as_str()),
         _ => return Vec::new(),
     };
-    if g.words.len() != 4 {
+    if g.words.len() != 4 || g.words.iter().any(|w| w.off >= 4 || w.c >= 4) {
         return Vec::new();
     }
     let v = &g.value;
@@ -215,11 +222,7 @@ pub(crate) fn var_stage_lines(g: &Group, k: u32) -> Vec<String> {
         }
     });
     for j in 0..4 {
-        let lane = if k == 1 {
-            (g.words[j].off as usize).min(3)
-        } else {
-            j
-        };
+        let lane = if k == 1 { g.words[j].off as usize } else { j };
         match &shifted[lane] {
             Some(s) => {
                 out.push(format!("  %{p}.d{j} = xor i32 %{}, %{s}", cur[lane]));

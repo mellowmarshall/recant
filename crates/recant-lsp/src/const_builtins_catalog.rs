@@ -347,7 +347,7 @@ pub(crate) const METHODS: [Method; 75] = [
         "flatten",
         "fn flatten(self) -> [T; N * M]",
         "Rows of a two-dimensional array joined in order; the inverse of `chunks`.",
-        Kind::ArrayOnly,
+        Kind::Grid,
     ),
     (
         "enumerate",
@@ -449,7 +449,7 @@ pub(crate) const METHODS: [Method; 75] = [
         "transpose",
         "fn transpose(self) -> [[T; R]; C]",
         "Rows and columns of a `[[T; C]; R]` array exchanged; element `[i][j]` moves to `[j][i]`.",
-        Kind::ArrayOnly,
+        Kind::Grid,
     ),
 ];
 
@@ -461,5 +461,6 @@ pub(crate) enum Kind {
     UnsignedOrWord,
     Array,
     ArrayOnly,
+    Grid,
     Ascii,
 }

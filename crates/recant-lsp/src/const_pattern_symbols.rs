@@ -3,6 +3,7 @@ use crate::symbols::{Class, Index, Symbol};
 use recant_ast::span::Span;
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
+use recant_syntax::lexer::Kind;
 
 fn child(node: &Cst, rule: Rule) -> Option<&Cst> {
     node.kids.iter().find(|n| n.rule == rule)
@@ -194,6 +195,7 @@ impl Analysis {
                 .text
                 .get(tokens[node.start].span.start..tokens[node.end - 1].span.end)
                 .map(ValueType::Scalar),
+            _ if node.end == node.start + 1 && tokens[node.start].kind == Kind::ByteString => None,
             _ => {
                 let children: Vec<_> = node
                     .kids

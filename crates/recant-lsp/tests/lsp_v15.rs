@@ -170,7 +170,7 @@ fn evaluated(c: &mut Client, lets: &[(&str, &str)]) {
 }
 
 fn array(got: &[String]) -> bool {
-    has(got, &["len", "first", "transpose"])
+    has(got, &["len", "first"])
         && lacks(got, &["count_ones"])
         && lacks(got, &SHIFTS)
         && lacks(got, &WIDENING)
@@ -361,20 +361,23 @@ fn transpose_is_offered_on_arrays_and_keeps_depth_and_members() {
     let mut c = Client::start();
     c.initialize();
     let detail = "fn transpose(self) -> [[T; R]; C]";
-    for expr in [
-        "grid", "pg", "cube", "cube[0]", "MS", "PAIRS", "WIDE", "WS", "grid[0]",
-    ] {
+    for expr in ["grid", "pg", "cube", "cube[0]", "MS", "PAIRS", "WIDE"] {
         let got = completions(&mut c, expr);
         assert!(
             got.iter().any(|(l, d)| l == "transpose" && d == detail),
             "{expr}: {got:?}"
         );
     }
+    for expr in ["WS", "grid[0]", "cube[0][0]"] {
+        let got = labels(&mut c, expr);
+        assert!(lacks(&got, &["transpose"]), "{expr}: {got:?}");
+    }
     for expr in ["grid", "pg", "cube", "cube[0]", "MS", "PAIRS", "WIDE"] {
         let call = format!("{expr}.transpose()");
         assert!(accepted(&mut c, &call), "{call}");
         let got = labels(&mut c, &call);
         assert!(array(&got) && lacks(&got, &FIELDS), "{call}: {got:?}");
+        assert!(has(&got, &["transpose", "flatten"]), "{call}: {got:?}");
         assert_eq!(got, labels(&mut c, &format!("{call}.transpose()")));
         assert!(array(&labels(&mut c, &format!("{call}.first()"))), "{call}");
         assert!(array(&labels(&mut c, &format!("{call}[0]"))), "{call}");
@@ -408,6 +411,7 @@ fn transpose_is_offered_on_arrays_and_keeps_depth_and_members() {
     assert_eq!(byte, labels(&mut c, "grid.transpose().first().first()"));
     let row = labels(&mut c, "grid.transpose().first()");
     assert!(array(&row) && has(&row, &["is_ascii"]), "{row:?}");
+    assert!(lacks(&row, &["transpose", "flatten"]), "{row:?}");
     let cell = labels(&mut c, "cube.transpose()[0][0]");
     assert!(array(&cell) && lacks(&cell, &["is_ascii"]), "{cell:?}");
     let leaf = labels(&mut c, "cube.transpose().first().first().first()");

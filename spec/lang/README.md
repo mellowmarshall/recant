@@ -1084,6 +1084,30 @@ index, or a mix of indexes and fields, without parentheses:
 start on the line of its receiver. A reversible `cant` or `recant` method call
 keeps its receiver forms: a struct place or one index, then fields.
 
+An index can also follow a field of an indexed constant without parentheses
+and without a method call: `rows[0].0[1]`, `ps[0].arr[1]`, `rows[0].0[1][2]`
+and `alias::ROWS[0].0[1]`. The chain must contain an index, then a field, then
+an index. It reads a constant or a `const fn` local in `const` items,
+`const assert`, `const fn` bodies, `let` values, array lengths, `match`
+subjects and patterns, and procedure expressions. Each `[i]` must start on the
+line of its receiver. Statement targets, borrows and `cant` or `recant` calls
+keep the forms `a[i].f` and `p.f`; `cant ps[0].arr[1].bump()` is an R-SYN-001
+error.
+
+A byte string can be an element of a constant tuple at any depth:
+`(b"hi", 42 as u32)` and `((b"a", b"b"), 2)`. `==` and `!=` compare these
+tuples element by element, thus `b"abc".split_first() == ('a', b"bc")`,
+`b"ab".split_at::<1>() == (b"a", b"b")` and `(b"hi", 1) != (b"ho", 1)` are
+`true`. Read an element with `.0` or `.1`, call its methods
+(`(b"hi", 1).0.len()`), and bind it with `let (a, b) = (b"hi", 1)` or
+`let ((x, y), n) = ((b"a", b"b"), 2)`. A byte string has no type name, thus
+write these tuples without a type: `const P = (b"hi", 1)`. A declared type
+(`const P: ([u8; 2], u32) = (b"hi", 1)`), a `const fn` parameter or result of
+such a type, an operator other than `==` and `!=`, and a byte string compared
+with an array or a scalar element are R-WF-017 errors. In `recant-lsp`, dot
+completion and hover follow these chains and tuple elements, and completion
+shows `transpose` and `flatten` only on an array of two or more dimensions.
+
 Edition "2027" also permits `const fn` in a local struct's `impl` block.
 `Point::new(3, 4)` calls an associated function. A first parameter `self` or
 `mut self` permits `p.norm2()` or `p.shifted(1)`. Both copy the receiver;

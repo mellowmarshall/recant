@@ -243,7 +243,7 @@ fn visit(
                 | ModernNamedType | ImplBlock | AssociatedTarget | ConstCall | CallStatement
                 | UncallStatement | VariantTag => id_index == 0,
                 ConstWord | ConstAtom | ScalarPatternAtom => !scope.contains(&name.text),
-                Place | ByteLength | MethodTarget | ConstReceiver => {
+                Place | ByteLength | MethodTarget | ConstReceiver | ConstFieldReceiver => {
                     id_index == 0 && !indexed_method && !scope.contains(&name.text)
                 }
                 _ => false,

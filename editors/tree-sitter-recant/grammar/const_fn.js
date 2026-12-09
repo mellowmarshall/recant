@@ -34,8 +34,10 @@ module.exports = {
   const_call: $ => seq(choice(
     seq(field('callee', choice($.method_target, $.associated_target, $.scalar_limit, $._qualified_identifier)), optional($.const_arguments), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')'),
     prec.dynamic(-1, seq(field('receiver', $.const_receiver), $.const_method_suffix)),
+    prec.dynamic(-2, seq(field('receiver', $.const_field_receiver), '[', $._expression, ']')),
   ), repeat(choice($.const_method_suffix, seq('[', $._expression, ']'), seq('.', choice($.identifier, $.tuple_index))))),
   const_receiver: $ => seq($._qualified_identifier, repeat(choice(seq('[', $._expression, ']'), seq('.', choice($.identifier, $.tuple_index))))),
+  const_field_receiver: $ => seq($._qualified_identifier, repeat(seq('.', choice($.identifier, $.tuple_index))), repeat1(seq('[', $._expression, ']')), repeat1(seq('.', choice($.identifier, $.tuple_index)))),
   const_method_suffix: $ => seq('.', $.identifier, optional($.const_arguments), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')'),
   const_comprehension: $ => seq($._const_value, 'for', $._const_iteration_pattern, 'in', $._const_iterable),
 };

@@ -48,7 +48,8 @@ module.exports = grammar({
     [$._primary, $.const_postfix],
     [$._qualified_identifier, $.array_element],
     [$.const_receiver],
-    [$.method_target, $.const_receiver],
+    [$.method_target, $.const_receiver, $.const_field_receiver],
+    [$.const_receiver, $.const_field_receiver],
   ],
 
   rules: {

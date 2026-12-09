@@ -205,6 +205,9 @@ fn binding<'a>(
             return None;
         }
     }
+    if node.rule == ConstLet && crate::const_value_types::compound(doc, first.start, first.end) {
+        return None;
+    }
     let count = if node.rule == ForStatement { 2 } else { 1 };
     let mut known = None;
     for expr in expressions.into_iter().take(count) {

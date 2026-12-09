@@ -2,7 +2,7 @@ use crate::analysis::Analysis;
 use crate::const_array_shape::{annotates, commas, member};
 use crate::const_let_methods::item;
 use crate::const_receiver::opener;
-use crate::symbols::Symbol;
+use crate::symbols::{Class, Symbol};
 use recant_ast::span::Span;
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
@@ -55,6 +55,31 @@ pub(crate) fn compound(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<S
             && !ty.contains('{')
             && annotates(doc, symbol.selection.start, ty)
     })
+}
+
+fn bound<'a>(doc: &Analysis, file: usize, symbol: &'a Symbol) -> Option<&'a Cst> {
+    let value = symbol.initializer.as_ref().filter(|n| {
+        file == 0
+            && symbol.class == Class::Variable
+            && symbol.scalar.is_none()
+            && n.rule == Rule::Expression
+    })?;
+    let tokens = &doc.graph.files[0].tokens;
+    let after = tokens.partition_point(|t| t.span.start < symbol.selection.end);
+    (after + 1 == value.start
+        && tokens[after].text == "="
+        && crate::const_receiver::constant(doc, symbol, symbol.selection.start))
+    .then_some(value)
+}
+
+pub(crate) fn hinted(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<String> {
+    let value = bound(doc, file, symbol)?;
+    crate::const_let_types::composite(doc, value.start, value.end)?.filter(|ty| ty != "u32")
+}
+
+pub(crate) fn opaque(doc: &Analysis, file: usize, symbol: &Symbol) -> bool {
+    bound(doc, file, symbol)
+        .is_some_and(|value| crate::const_value_types::compound(doc, value.start, value.end))
 }
 
 fn covers(tokens: &[Token], node: &Cst, selection: Span) -> bool {

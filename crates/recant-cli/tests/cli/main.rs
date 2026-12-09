@@ -153,6 +153,7 @@ mod lift_support;
 pub(crate) use lift_support::ir;
 
 mod mir_v2;
+mod mir_v3;
 mod multi_dim;
 mod named_run_vectors;
 mod named_store;

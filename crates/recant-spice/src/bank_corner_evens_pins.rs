@@ -6,22 +6,32 @@
 //!   `c_gates` (`0.2900 fF` vs LVT `0.3216 fF`) + ASAP7 median metal wire
 //!   `c_metal` (`0.6712 fF`). Real nominal corner `C_stage(cond)` spans
 //!   `0.9911..1.0023 fF` (`−4.36%..−3.28%` vs `#1550`'s fixed `1.036296 fF` LVT
-//!   TT data, and `< ±0.63%` across corners around SRAM TT). Adding BEOL `±15%`
-//!   wire spread expands `C_stage(cond)` to `0.8905..1.1029 fF` (`−14.07%..+6.43%`
-//!   vs `#1550`, `±10.7%` around SRAM TT), well inside Part 1's `[-40%, +35%]`
-//!   (`10 MHz`) and `[-30%, +40%]` (`1 MHz`) trim tolerance.
+//!   TT data, `< ±0.63%` across corners around SRAM TT). Adding BEOL `±15%`
+//!   wire spread expands `C_stage(cond)` to `0.8905..1.1029 fF`
+//!   (`−14.07%..+6.43%` vs `#1550`, `±10.7%` around SRAM TT). Alone, this sits
+//!   inside Part 1's `[−40%, +35%]` (`10 MHz`) and `[−30%, +40%]` (`1 MHz`) trim
+//!   windows. Combined with 3-bit LUT quantization error, `10 MHz` stays inside
+//!   (`1.131 × 1.0363 / 0.8910 = 1.315`, `+31.5% <= +35%`), whereas `1 MHz FF 125 °C`
+//!   (`code 0` `+24.5%` LUT + BEOL-low `0.8994 fF` vs `#1550`'s `1.0363 fF`) reaches
+//!   `1.434` (`+43.4% > +40%`), requiring either a 4-bit LUT or centering the
+//!   3-bit LUT on real `C_nom` (`0.995 fF` -> `+37.7% <= +40%`).
 //! - Part 3B: True corner-derived even-trap vectors (`TrappedEnv::model_evens`
 //!   on corner `Ctx::new_at` at `after_waves = 0` + corner `measure_corner_switch`
 //!   on `CORNER_SAFE_BANK`) across all `8` extreme corner-pick pairs (`trimmed`
 //!   `Code(169)`) plus `2` leaky `Code(0)` states at `1 MHz SS/FF 125 °C`.
-//!   All `10` cases stay block-functional (`used = 0.3846..0.4286`) with `#142`
-//!   `G_rel >= 0.998202` (`<= 0.180%` drop, strictly inside `<= 1.0%`; slight
-//!   `G_rel > 1.0` on cold/`Code(0)` evens — `lo` up to `1.000875`, `hi` up to
-//!   `1.001594` — is single-seed `ramp/40` `Random` noise, not a real gain), while
-//!   disclosing that `1 MHz 125 °C` sits on the high-leakage `kept0 = 51.31 /
-//!   63.72 pt` baseline with inherited rescued `Each == Shared` `η`, and that
-//!   open-loop block `G_rel` holds `η` fixed (omitting `Code(0)`'s `17.4–39.9 Ω`
-//!   switch-leakage loss already measured coupled in `#1489`).
+//!   **Cell budget breach (pinned):** `7/10` vectors exceed `FROZEN_EVEN_BUDGET`
+//!   (`[0.50, 0.45]×` own `2°` cost): `10 MHz SS 125 °C` (`0.6372× > 0.50×`) and
+//!   all `6` `1 MHz` rows (`0.6662×, 1.4433×, 1.7962×, 0.7283×, 0.7638×, 1.3557×
+//!   > 0.45×`; `3/6` exceed `1.0×`). Parts 1 and 2 continue judging slow-loop hold
+//!   against `Device.even = FROZEN_EVEN_BUDGET`. All `10` cases stay block-functional
+//!   (`used = 0.3846..0.4286`) with `#142` `G_rel >= 0.998202` (`<= 0.180%` drop,
+//!   strictly inside `<= 1.0%`; slight `G_rel > 1.0` on cold/`Code(0)` evens —
+//!   `lo` up to `1.000875`, `hi` up to `1.001594` — is single-seed `ramp/40`
+//!   `Random` noise, not a real gain), while disclosing that `1 MHz 125 °C` sits
+//!   on the high-leakage `kept0 = 51.31 / 63.72 pt` baseline with inherited rescued
+//!   `Each == Shared` `η`, and that open-loop block `G_rel` holds `η` fixed
+//!   (omitting `Code(0)`'s `17.4–39.9 Ω` switch-leakage loss already measured
+//!   coupled in `#1489`).
 
 use crate::bank_corner_evens::{CornerCStageRow, CornerEvenRow};
 use crate::bank_trap_cap::CapCode;
@@ -294,8 +304,12 @@ mod tests {
                 assert!(chi / (stage_ref.c * 1e15) - 1.0 < 0.07);
             }
         }
+        let mut cell_breaches = 0usize;
         for row in &PINNED_CORNER_EVENS {
             assert!(row.8 < 0.5);
+            if row.7 > crate::bank_anchor::FROZEN_EVEN_BUDGET[row.0] {
+                cell_breaches += 1;
+            }
             for r in row.11 {
                 for v in r {
                     assert!(v >= 1.0 - EVEN_BLOCK_G_DROP_MAX, "even G_rel {v} < 0.99");
@@ -307,5 +321,7 @@ mod tests {
                 assert!(row.9 > 50.0);
             }
         }
+        // 7/10 true corner even vectors exceed FROZEN_EVEN_BUDGET (10 MHz SS 125 C + all 6 1 MHz rows).
+        assert_eq!(cell_breaches, 7);
     }
 }

@@ -167,12 +167,6 @@ pub const K3_SUBPCT_PROBES: [f64; 8] = [-2.0, -1.0, -0.5, -0.2, 0.2, 0.5, 1.0, 2
 /// Comparator noise levels swept in Part 2B, V.
 pub const SIGMA_GRID_V: [f64; 5] = [1.0e-3, 0.5e-3, 0.25e-3, 0.10e-3, 0.0];
 
-/// Feed-forward temperature reading error levels swept in Part 2B (fraction).
-pub const FF_ERR_GRID: [f64; 3] = [0.25, 0.10, 0.0];
-
-/// Loop update periods `M` swept in Part 2B (cycles).
-pub const M_GRID: [usize; 2] = [32, 64];
-
 /// Comparator energy & efficiency trade at comparator input noise `sigma_v` (V)
 /// and update period `m` (cycles), scaling StrongARM comparison energy `∝ 1/σ²`
 /// relative to [`SLOW`]`::noise` (`1.0 mV`) on [`COST`].
@@ -228,8 +222,8 @@ pub fn loop_energy_trade(d: &Design, sigma_v: f64, m: usize) -> LoopEnergyTrade 
     };
     let tot = c.per_cycle(&s);
     let comp = (
-        8.0 * c.comparison.0 / c.every as f64,
-        8.0 * c.comparison.1 / c.every as f64,
+        crate::bank_slow::STROBES as f64 * c.comparison.0 / c.every as f64,
+        crate::bank_slow::STROBES as f64 * c.comparison.1 / c.every as f64,
     );
     LoopEnergyTrade {
         sigma_v,

@@ -112,12 +112,20 @@ fn bank_corner_closure_586_unit_invariants() {
     let (c1, c2, lr, qr) = fit_k3_slope(&pts);
     assert!((c1 - 0.25).abs() < 1e-12 && (c2 - 0.04).abs() < 1e-12 && qr < 1e-12 && lr > 0.1);
     let d0 = design_for_tau(0, 47.8648e-12);
+    let d1 = design_for_tau(1, 192.8237e-12);
     let t10 = loop_energy_trade(&d0, 1.0e-3, 32);
     let t05 = loop_energy_trade(&d0, 0.5e-3, 32);
     let t01 = loop_energy_trade(&d0, 0.1e-3, 32);
+    let m01 = loop_energy_trade(&d1, 0.1e-3, 32);
     assert!((t05.comp_fj.0 / t10.comp_fj.0 - 4.0).abs() < 1e-9);
     assert!((t01.comp_fj.0 / t10.comp_fj.0 - 100.0).abs() < 1e-9);
-    assert!(t05.delta_eta_vs_base.0 < 0.0 && t01.delta_eta_vs_base.0 < -0.15);
+    assert!(((t05.comp_fj.0 - t10.comp_fj.0) - 96.0).abs() < 1e-6);
+    assert!(((t05.comp_fj.1 - t10.comp_fj.1) - 240.0).abs() < 1e-6);
+    assert!((t05.delta_eta_vs_base.0 - (-0.00490)).abs() < 1e-5);
+    assert!((t05.delta_eta_vs_base.1 - (-0.01224)).abs() < 1e-5);
+    assert!((m01.comp_fj.0 - 3200.0).abs() < 1e-6 && (m01.comp_fj.1 - 8000.0).abs() < 1e-6);
+    assert!((m01.delta_eta_vs_base.0 - (-0.22)).abs() < 1e-4);
+    assert!((m01.delta_eta_vs_base.1 - (-0.55)).abs() < 1e-4);
     let cm = fixed_stage_metal_f().unwrap();
     assert!(cm > 0.65e-15 && cm < 0.70e-15);
 }
@@ -286,6 +294,7 @@ fn bank_corner_closure_586_store_keys_distinct() {
                     &tco::portable_spec(&tl, &tgate_cap::deck(&tl, &tg, vdd, cond.temp, v_in, 1))
                         .unwrap(),
                 );
+                sp.push('\n');
             }
             let tag = format!("sram-{}-{:.0}c-{:.2}v", cond.corner, cond.temp, vdd);
             assert!(cap_keys.insert(wire::key("corner-tgcap", &tag, &sp)));

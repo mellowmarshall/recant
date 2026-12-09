@@ -12,13 +12,16 @@
 //!   `max_share: 1.1235 -> 0.0472`) with zero `sramTT-base` `TT 25 °C` regression
 //!   (`150/150`, `long = 0`; legacy `lvtTT-base`: `144/150` vs `145/150`) and lifts
 //!   `FixedBankCtrlTt` across all 4 corners to `597/600` (`0` `b1` fails).
-//! - Exact `±Δτ/τ` pass window (`>= 145/150`, `longest <= 100`, `b1 = 0`) on
+//! - Exact `±Δτ/τ` pass window (`>= 148/150`, `longest <= 55`, `b1 = 0`) on
 //!   `SS −40 °C` (`FixedBankCtrlTt`): `[-40%, +35%]` (`10 MHz`) and `[-30%, +40%]`
 //!   (`1 MHz`). Minimum uniform log-spaced on-chip `τ` LUT covering both picks
-//!   is `3` bits (`N = 8` entries: `[-11.6%, +13.1%]` at `10 MHz`, `[-19.7%, +24.5%]`
+//!   from the window math (2-bit reaches `~+55%` at `1 MHz`) is `3` bits
+//!   (`N = 8` entries: `[-11.6%, +13.1%]` at `10 MHz`, `[-19.7%, +24.5%]`
 //!   at `1 MHz`; `597/600` and `593/600` across all 4 corners, `4/4` live
 //!   `1024/1024` at worst-case `SS −40 °C` `code 7`, while outside-cliff `−55%`
-//!   fails live `565/1024` and `902/1024` TT / `39/1024` and `395/1024` COR).
+//!   fails live `565/1024` and `902/1024` TT / `39/1024` and `395/1024` COR;
+//!   at `1 MHz`, 4-bit scores `577/600` with `FF 125 °C` at `138/150` due to
+//!   finite-sample seed variance rather than LUT error).
 
 use crate::bank_corner_margins_pins::PINNED_CORNER_SETS;
 use crate::bank_corner_real_trap::EXTREME_CORNERS;
@@ -331,7 +334,9 @@ pub fn verify_part1_deterministic(taus: &[[CornerTau; 5]; 2], workers: usize) {
         &ms::SRAM_070,
     );
     assert_eq!((tr_base.held, tr_base.within), (Some(671), 0));
+    assert!((tr_base.window_max_share[5] - 1.1235).abs() < 2e-4);
     assert_eq!((tr_on25.held, tr_on25.within), (Some(2495), 1024));
+    assert!((tr_on25.window_max_share[5] - 0.0472).abs() < 2e-4);
     let (tt_sram, _) = sweep_model_custom(
         (&d_tt0, tau_tt0),
         (&d_tt0, tau_tt0),

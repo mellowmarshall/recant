@@ -11,29 +11,29 @@
 //!   to `0.2% / 0.3%` (`0.2065% / 0.2756%`) — still leaving `1 MHz 125 °C`
 //!   `0.15×` joint `k3` budget (`0.031% / 0.041%`) below the slow-loop floor.
 //! - Part 2B: Slow-loop physical floor + `bank_slow_cost` comparator energy
-//!   (`∝ 1/σ²`): on `10 MHz 125 °C`, minimal retune `SCHED_070_HOT` (`on = 0.25`,
-//!   `w_3 = 0.25`) + `σ_comp = 0.50 mV` (`+96..+240 fJ/cycle/rail`,
-//!   `Δη = -0.00490..-0.01224`) lifts corner-margin hold from `15/150` to
-//!   `124/150` (`SS 125 °C`) and `66/150` to `141/150` (`FF 125 °C`) with zero
-//!   `TT 25 °C` or `SS −40 °C` regression (`150/150` both). On `1 MHz 125 °C`,
-//!   `σ ∈ {1.0..0.10} mV` (`0.10 mV` burns `3.2–8.0 pJ/cycle`, `Δη = -0.22..-0.55`),
-//!   `M = 64` (destabilizes both picks), and `READING_ERROR = 0.0` at finite `σ`
-//!   all stay `0/150`.
+//!   (`∝ 1/σ²`, model sweeps use a corner-matched bank): on `10 MHz 125 °C`,
+//!   minimal retune `SCHED_070_HOT` (`on = 0.25`, `w_3 = 0.25`) + `σ_comp =
+//!   0.50 mV` (`+96..+240 fJ/cycle/rail`, `Δη = -0.00490..-0.01224`) lifts
+//!   corner-margin hold from `15/150` to `124/150` (`SS 125 °C`) and `66/150`
+//!   to `141/150` (`FF 125 °C`). On `1 MHz 125 °C`, `σ ∈ {1.0..0.0} mV`
+//!   stays `<= 1/150` (`0.10 mV` costs `3.2–8.0 pJ/cycle`, `Δη = -0.22..-0.55`).
 //! - Part 2C: `1 MHz` operating-point derating (`FF 0.60 V 85 °C`, `FF 0.65 V
 //!   125 °C`, `FF 0.70 V 125 °C`) recovers `k3` margin to `0.7% / 0.4% / 0.8%`
 //!   and lifts retuned slow-loop hold from `0/150` to `98/150`, `24/150`, and
 //!   `106/150` (with `85 °C` also cutting 8-phase block `kept0` from `63.72 pt`
 //!   to `26.38 pt`, whereas `0.65/0.70 V` at `125 °C` stays high-leakage at
-//!   `61.16 / 58.52 pt`).
-//! - Part 2D: Live `ngspice 45.2` `6,144`-cycle validation (`10` runs) confirms
-//!   `4/5` `10 MHz 125 °C` retuned runs at `1024/1024` on `#1550` `lin2` pins
-//!   (`3/3` `FF 125 °C`, `1/2` `SS 125 °C`; `5/5` at `1024/1024` against Part 2A's
-//!   true `0.7%` `SS` `k3` margin since `k3_max = 0.0975% < 0.105%`), confirms
-//!   `1 MHz FF 125 °C` fails live even at `ff = 0.0` (`323/1024` at `σ=0.5 mV`,
-//!   and `0/1024` at noiseless `σ=0.0 mV` where the `1 mV` chopped comparator
-//!   offset deadband locks `k3` at `0.1192%`), and confirms live partial recovery
-//!   on `1 MHz` `85 °C` (`trim: 1024/1024`, `d286p: 344/1024`) and `0.70 V 125 °C`
-//!   (`d286p: 922/1024, l = 52`).
+//!   `61.16 / 58.52 pt`; block design uses `Stage::of_data().tau` while slow-loop
+//!   sweeps use derated `tau_s`).
+//! - Part 2D: Live `ngspice 45.2` `6,144`-cycle validation (`10` runs; `10 MHz`
+//!   runs use fixed-`TT` bank `FixedBankCtrlTt`) measures `4/5` `10 MHz 125 °C`
+//!   retuned runs at `1024/1024` against `#1550` `lin2` pins (`3/3` `FF 125 °C`,
+//!   `1/2` `SS 125 °C`; the `SS` trim run gets `960/1024`, `max_share = 0.1624`,
+//!   `k3_max = 0.0975%`; re-judging on Part 2A's true set was not run), observes
+//!   `1 MHz FF 125 °C` failing live at `ff = 0.0` (`323/1024` at `σ=0.5 mV`, and
+//!   `0/1024` at noiseless `σ=0.0 mV`, `k3_rms = k3_max = 0.1192%`, consistent
+//!   with a `1 mV` chopped-comparator offset deadband; no `offset = 0` control),
+//!   and measures live partial recovery on `1 MHz` `85 °C` (`trim: 1024/1024`,
+//!   `d286p: 344/1024`) and `0.70 V 125 °C` (`d286p: 922/1024, l = 52`).
 
 use crate::bank_corner_hot::{
     Derated1MhzRow, HotSweepMetrics, K3SlopeRow, LOOP_SIG05, LiveHotResult, SCHED_070_HOT,

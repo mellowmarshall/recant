@@ -4,9 +4,10 @@
 //!   mismatched controller bank assumption (`FixedBankCtrlEst`) on `SS −40 °C`,
 //! - 3-bit log-spaced `τ` LUT worst-case quantization edge (inside pass
 //!   boundary) vs outside-cliff failure (`ratio = 0.45`, `−55%`) on `SS −40 °C`,
-//! - Direct live `ngspice 45.2` verification of the `10 MHz SS −40 °C` `1/150`
-//!   matched outlier (`model453`, `drift -286 ppm`, `ff = +0.25`, `k = 1`) under
-//!   baseline `GUARDED_070` (`on = 0.375`) vs retuned `GUARDED_070_ON25` (`on = 0.25`).
+//! - Live `ngspice 45.2` runs on the `10 MHz SS −40 °C` model-outlier seed
+//!   (`model453`, `drift -286 ppm`, `ff = +0.25`, `k = 1`) under baseline
+//!   `GUARDED_070` (`on = 0.375`) vs `GUARDED_070_ON25` (`on = 0.25`) — confirming
+//!   no live regression (the live plant does not reproduce the model outlier).
 //!
 //! **Modeling scope:** passive 1-rail BVD resonator bank loaded by linear series
 //! `R–C` rail at corner `τ(cond)` (same plant as [`crate::bank_corner_relock_run`];

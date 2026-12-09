@@ -5,8 +5,9 @@
 //! - Part 2C: `1 MHz` operating-point derating (`FF 0.60 V 85 °C`,
 //!   `FF 0.65 V 125 °C`, `FF 0.70 V 125 °C`): live `tgate` `τ`, full `tick/3200`
 //!   `cell_steady` margin derivation, `6` live 8-phase block runs (`nominal` +
-//!   `joint_corner`, `after_waves = 1`, `ramp/40`, `Pattern::Random`), and
-//!   `150`-run deterministic slow-loop hold.
+//!   `joint_corner`, `after_waves = 1`, `ramp/40`, `Pattern::Random`; block
+//!   design uses `Stage::of_data().tau` while slow-loop sweeps use derated
+//!   `tau_s`), and `150`-run deterministic slow-loop hold.
 //! - Part 2D: Live `ngspice 45.2` `6,144`-cycle slow-loop validation (`10` runs,
 //!   unseen `seeds 15..17`).
 

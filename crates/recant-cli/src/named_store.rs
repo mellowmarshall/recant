@@ -175,7 +175,7 @@ impl At {
     }
 
     pub(crate) fn into_record(mut self, row: Option<u32>) -> At {
-        if row.is_some() || self.row.is_some() {
+        if row.is_some() {
             self.path.push_str("[]");
         }
         self.row = row.or(self.row);

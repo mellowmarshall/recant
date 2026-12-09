@@ -25,7 +25,8 @@ Recant REPL (edition \"2027\")
   :opt [on|off]        print or set R-MIR optimization for :mir, :run and :back
   :lint                run recant lint on the session
   :items | :list       list the session's imports and definitions
-  :undo                undo the last definition, :set, :run, :back, :load or :reset
+  :undo                undo the last definition, :set, :run, :back, :load, :zero or :reset
+  :zero                set every store word to 0 and keep the session's definitions
   :reset               clear the session and the store
   :help | :h           print this help
   :quit | :q           leave

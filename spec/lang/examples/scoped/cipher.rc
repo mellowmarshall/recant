@@ -1,0 +1,215 @@
+//! Reversible lightweight block ciphers with zero erasure: XTEA, Speck 64/128,
+//! Simon 64/128 and LEA-128. Forward execution encrypts in place and
+//! `recant` decrypts bit for bit. Round counts and round-key indices are
+//! public; these are cipher building blocks, not a mode of operation.
+edition "2027"
+
+/// XTEA key-schedule constant, `floor(2^32 / phi)`.
+const XTEA_DELTA = 0x9E3779B9
+/// Simon 64/128 round-constant sequence `z_3`, bit `61 - j` at index `j`.
+const SIMON_Z3: u64 = 0x36EB19781229CD0F
+/// LEA key-schedule constants from ISO/IEC 29192-2.
+const LEA_DELTA: [u32; 4] = [0xC3EFE9DB, 0x44626B02, 0x79E27C8A, 0x78DF30EC]
+
+/// Reference XTEA encryption of `(v0, v1)` under `key` with 32 cycles.
+const fn xtea_block(v0: u32, v1: u32, key: [u32; 4]) -> (u32, u32) {
+  let mut a = v0
+  let mut b = v1
+  let mut sum: u32 = 0
+  for r in 0..32 {
+    a = a.wrapping_add((((b << 4) ^ (b >> 5)).wrapping_add(b)) ^ sum.wrapping_add(key[sum & 3]))
+    sum = sum.wrapping_add(XTEA_DELTA)
+    b = b.wrapping_add((((a << 4) ^ (a >> 5)).wrapping_add(a)) ^ sum.wrapping_add(key[(sum >> 11) & 3]))
+  }
+  (a, b)
+}
+
+/// Speck 64/128 round keys from `key = [k0, l0, l1, l2]` (NSA word order).
+const fn speck64_128_schedule(key: [u32; 4]) -> [u32; 27] {
+  let mut rk: [u32; 27] = [0; 27]
+  let mut k = key[0]
+  let mut l: [u32; 3] = [key[1], key[2], key[3]]
+  for i in 0..27 {
+    rk[i] = k
+    let nl = l[i % 3].rotate_right(8).wrapping_add(k) ^ i
+    l[i % 3] = nl
+    k = k.rotate_left(3) ^ nl
+  }
+  rk
+}
+
+/// Reference Speck 64/128 encryption of `(x, y)` with round keys `rk`.
+const fn speck64_128_block(x: u32, y: u32, rk: [u32; 27]) -> (u32, u32) {
+  let mut a = x
+  let mut b = y
+  for i in 0..27 {
+    a = a.rotate_right(8).wrapping_add(b) ^ rk[i]
+    b = b.rotate_left(3) ^ a
+  }
+  (a, b)
+}
+
+/// Simon 64/128 round keys from `key = [k0, k1, k2, k3]` (NSA word order).
+const fn simon64_128_schedule(key: [u32; 4]) -> [u32; 44] {
+  let mut rk: [u32; 44] = [0; 44]
+  for i in 0..4 {
+    rk[i] = key[i]
+  }
+  for i in 4..44 {
+    let mut t = rk[i - 1].rotate_right(3) ^ rk[i - 3]
+    t ^= t.rotate_right(1)
+    let z = ((SIMON_Z3 >> (65 - i)) & 1) as u32
+    rk[i] = (rk[i - 4] ^ 0xFFFFFFFF) ^ t ^ z ^ 3
+  }
+  rk
+}
+
+/// Reference Simon 64/128 encryption of `(x, y)` with round keys `rk`.
+const fn simon64_128_block(x: u32, y: u32, rk: [u32; 44]) -> (u32, u32) {
+  let mut a = x
+  let mut b = y
+  for i in 0..44 {
+    let f = (a.rotate_left(1) & a.rotate_left(8)) ^ a.rotate_left(2)
+    let t = b ^ f ^ rk[i]
+    b = a
+    a = t
+  }
+  (a, b)
+}
+
+/// LEA-128 round keys, six per round, from little-endian key words.
+const fn lea128_schedule(key: [u32; 4]) -> [u32; 144] {
+  let mut rk: [u32; 144] = [0; 144]
+  let mut t: [u32; 4] = key
+  for i in 0..24 {
+    let d = LEA_DELTA[i % 4]
+    t[0] = t[0].wrapping_add(d.rotate_left(i % 32)).rotate_left(1)
+    t[1] = t[1].wrapping_add(d.rotate_left((i + 1) % 32)).rotate_left(3)
+    t[2] = t[2].wrapping_add(d.rotate_left((i + 2) % 32)).rotate_left(6)
+    t[3] = t[3].wrapping_add(d.rotate_left((i + 3) % 32)).rotate_left(11)
+    rk[6 * i] = t[0]
+    rk[6 * i + 1] = t[1]
+    rk[6 * i + 2] = t[2]
+    rk[6 * i + 3] = t[1]
+    rk[6 * i + 4] = t[3]
+    rk[6 * i + 5] = t[1]
+  }
+  rk
+}
+
+/// Reference LEA-128 encryption of little-endian words `x` with `rk`.
+const fn lea128_block(x: [u32; 4], rk: [u32; 144]) -> [u32; 4] {
+  let mut s: [u32; 4] = x
+  for i in 0..24 {
+    let n3 = ((s[2] ^ rk[6 * i + 4]).wrapping_add(s[3] ^ rk[6 * i + 5])).rotate_right(3)
+    let n2 = ((s[1] ^ rk[6 * i + 2]).wrapping_add(s[2] ^ rk[6 * i + 3])).rotate_right(5)
+    let n1 = ((s[0] ^ rk[6 * i]).wrapping_add(s[1] ^ rk[6 * i + 1])).rotate_left(9)
+    s = [n1, n2, n3, s[0]]
+  }
+  s
+}
+
+/// NSA Speck and Simon 64/128 test key.
+const NSA_KEY: [u32; 4] = [0x03020100, 0x0B0A0908, 0x13121110, 0x1B1A1918]
+
+const assert xtea_block(0, 0, [0, 0, 0, 0]) == (0xDEE9D4D8, 0xF7131ED9)
+const assert xtea_block(0x41424344, 0x45464748, [0x00010203, 0x04050607, 0x08090A0B, 0x0C0D0E0F]) == (0x497DF3D0, 0x72612CB5)
+const assert speck64_128_block(0x3B726574, 0x7475432D, speck64_128_schedule(NSA_KEY)) == (0x8C6FA548, 0x454E028B)
+const assert simon64_128_block(0x656B696C, 0x20646E75, simon64_128_schedule(NSA_KEY)) == (0x44C8FC20, 0xB9DFA07A)
+const assert lea128_block([0x13121110, 0x17161514, 0x1B1A1918, 0x1F1E1D1C], lea128_schedule([0x3C2D1E0F, 0x78695A4B, 0xB4A59687, 0xF0E1D2C3])) == [0x354EC89F, 0x18C6C628, 0xA7C73255, 0xFD8B6404]
+
+/// XTEA with `ROUNDS` cycles (two Feistel rounds each) on `(v0, v1)`.
+/// Cycle `r` uses the public sums `r * DELTA` and `(r + 1) * DELTA`.
+#[budget(erased_bits <= 0)]
+fn xtea_encrypt_rounds<const ROUNDS: u32>(v0: &mut u32, v1: &mut u32, key: &[u32; 4]) {
+  for r in 0..ROUNDS {
+    v0 += (((v1 << 4) ^ (v1 >> 5)) + v1) ^ (((r * XTEA_DELTA) as u32) + key[(r * XTEA_DELTA) & 3])
+    v1 += (((v0 << 4) ^ (v0 >> 5)) + v0) ^ ((((r + 1) * XTEA_DELTA) as u32) + key[(((r + 1) * XTEA_DELTA) >> 11) & 3])
+  }
+}
+
+/// Standard 32-cycle XTEA encryption of `(v0, v1)` under `key`.
+#[budget(erased_bits <= 0)]
+fn xtea_encrypt(v0: &mut u32, v1: &mut u32, key: &[u32; 4]) {
+  cant xtea_encrypt_rounds::<32>(v0, v1, key)
+}
+
+/// One Speck 64 round: `x = (x rotr 8) + y ^ rk`, then `y = (y rotl 3) ^ x`.
+#[budget(erased_bits <= 0)]
+fn speck64_round(x: &mut u32, y: &mut u32, rk: &u32) {
+  x rotr= 8
+  x += y
+  x ^= rk
+  y rotl= 3
+  y ^= x
+}
+
+/// Speck 64/128 encryption of `(x, y)`, `x` the high word, with `rk` from
+/// `speck64_128_schedule`.
+#[budget(erased_bits <= 0)]
+fn speck64_128_encrypt_rk(x: &mut u32, y: &mut u32, rk: &[u32; 27]) {
+  for i in 0..27 {
+    x rotr= 8
+    x += y
+    x ^= rk[i]
+    y rotl= 3
+    y ^= x
+  }
+}
+
+/// One Simon 64 round: `(x, y)` becomes `(y ^ f(x) ^ rk, x)` with
+/// `f(x) = (x rotl 1 & x rotl 8) ^ x rotl 2`.
+#[budget(erased_bits <= 0)]
+fn simon64_round(x: &mut u32, y: &mut u32, rk: &u32) {
+  y ^= (((x << 1) | (x >> 31)) & ((x << 8) | (x >> 24))) ^ ((x << 2) | (x >> 30))
+  y ^= rk
+  x <=> y
+}
+
+/// Simon 64/128 encryption of `(x, y)`, `x` the high word, with `rk` from
+/// `simon64_128_schedule`.
+#[budget(erased_bits <= 0)]
+fn simon64_128_encrypt_rk(x: &mut u32, y: &mut u32, rk: &[u32; 44]) {
+  for i in 0..44 {
+    y ^= (((x << 1) | (x >> 31)) & ((x << 8) | (x >> 24))) ^ ((x << 2) | (x >> 30))
+    y ^= rk[i]
+    x <=> y
+  }
+}
+
+/// LEA-128 encryption of little-endian words `state` with `rk` from
+/// `lea128_schedule`. Each round updates words 3, 2, 1 in place, then
+/// rotates the words left by one.
+#[budget(erased_bits <= 0)]
+fn lea128_encrypt_rk(state: &mut [u32; 4], rk: &[u32; 144]) {
+  local a: u32 = 0 {
+    local b: u32 = 0 {
+      local c: u32 = 0 {
+        local d: u32 = 0 {
+          a <=> state[0]
+          b <=> state[1]
+          c <=> state[2]
+          d <=> state[3]
+          for i in 0..24 {
+            d ^= rk[6 * i + 5]
+            d += c ^ rk[6 * i + 4]
+            d rotr= 3
+            c ^= rk[6 * i + 3]
+            c += b ^ rk[6 * i + 2]
+            c rotr= 5
+            b ^= rk[6 * i + 1]
+            b += a ^ rk[6 * i]
+            b rotl= 9
+            a <=> b
+            b <=> c
+            c <=> d
+          }
+          d <=> state[3]
+          c <=> state[2]
+          b <=> state[1]
+          a <=> state[0]
+        } delocal d = 0
+      } delocal c = 0
+    } delocal b = 0
+  } delocal a = 0
+}

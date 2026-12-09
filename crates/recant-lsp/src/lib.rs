@@ -17,6 +17,7 @@ mod const_pattern_shape;
 mod const_pow_div_catalog;
 mod const_receiver;
 mod const_shift_catalog;
+mod const_value_types;
 mod const_values;
 mod document_links;
 mod energy;

@@ -49,3 +49,5 @@
 (const_let name: (identifier) @local.definition)
 (const_for variable: (identifier) @local.definition)
 (const_comprehension variable: (identifier) @local.definition)
+(const_receiver . (identifier) @local.reference)
+(const_field_receiver . (identifier) @local.reference)

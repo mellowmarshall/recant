@@ -366,7 +366,11 @@ fn const_tuple_declarations_hover_as_their_tuple_type() {
             "const PAIR: ([u8; 2], [u8; 2]) = (b\"ab\", b\"cd\")",
             Some("([u8; 2], [u8; 2])"),
         ),
-        ("const PAIR = (b\"ab\", b\"cd\")", None),
+        (
+            "const PAIR = (b\"ab\", b\"cd\")",
+            Some("([u8; 2], [u8; 2])"),
+        ),
+        ("const PAIR = (1, -2)", None),
     ] {
         let text = constant(decl);
         assert!(checks(&text), "{text}");

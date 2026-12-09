@@ -148,6 +148,8 @@ fn describe(doc: &Analysis, hit: &Resolved<'_>) -> String {
             " · {}",
             record.strip_prefix("type ").unwrap_or(record)
         ));
+    } else if let Some(ty) = crate::const_value_types::constant(doc, hit.file, symbol) {
+        detail.push_str(&format!(" · {ty}"));
     } else if crate::const_let_types::boolean(doc, hit.file, symbol) {
         detail.push_str(" · bool");
     } else if let Some(scalar) = doc.scalar_type(hit.file, symbol) {

@@ -433,7 +433,7 @@ fn scalar(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<Stri
     }
 }
 
-fn element(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<String> {
+pub(crate) fn element(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<String> {
     let ty = match expression(doc, start, end, depth) {
         Some(shape) => shape,
         None => scalar(doc, start, end, depth),

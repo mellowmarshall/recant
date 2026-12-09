@@ -426,6 +426,7 @@ fn expression(
     let mut nesting = 0usize;
     let mut angles = 0usize;
     let mut cast = None;
+    let mut negate = false;
     for index in start..end {
         let text = tokens[index].text.as_str();
         match text {
@@ -434,7 +435,11 @@ fn expression(
             "<" if index > 0 && tokens[index - 1].text == "::" => angles += 1,
             ">" if angles > 0 => angles -= 1,
             _ if nesting > 0 || angles > 0 => {}
-            "==" | "!=" | "<" | ">" | "<=" | ">=" | "&&" | "||" | "!" | "," | ";" => return None,
+            "==" | "!=" | "<" | ">" | "<=" | ">=" | "&&" | "||" => {
+                return Some("bool".into());
+            }
+            "!" => negate = true,
+            "," | ";" => return None,
             _ if tokens[index].matches_terminal("as") => cast = Some(index),
             _ => {}
         }
@@ -446,6 +451,9 @@ fn expression(
                 .map(|t| t.text.as_str())
                 .collect(),
         );
+    }
+    if negate {
+        return Some("bool".into());
     }
     at(
         doc,
@@ -466,6 +474,9 @@ fn written(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<S
     let symbol = hit.symbol;
     if !constant(doc, symbol, offset) {
         return None;
+    }
+    if let Some(shape) = crate::const_pattern_shape::shape(doc, hit.file, symbol, depth) {
+        return shape;
     }
     if let Some(ty) = fixed(doc, hit.file, symbol) {
         return Some(ty);

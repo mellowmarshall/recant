@@ -18,10 +18,7 @@ pub(crate) fn composite(doc: &Analysis, start: usize, end: usize) -> Shape {
     let ops = top_level(tokens, start, end)?;
     let shape = if ops.iter().any(|o| tokens[*o].matches_terminal("as")) {
         return None;
-    } else if ops
-        .iter()
-        .any(|o| PREDICATES.contains(&tokens[*o].text.as_str()))
-    {
+    } else if predicate(tokens, &ops) {
         Some("bool".into())
     } else if ops.is_empty() {
         expression(doc, start, end, 32)?
@@ -77,13 +74,20 @@ fn words(tokens: &[Token]) -> String {
     tokens.iter().map(|t| t.text.as_str()).collect()
 }
 
+fn predicate(tokens: &[Token], ops: &[usize]) -> bool {
+    ops.iter()
+        .any(|o| PREDICATES.contains(&tokens[*o].text.as_str()))
+}
+
 fn top_level(tokens: &[Token], start: usize, end: usize) -> Option<Vec<usize>> {
     let mut found = Vec::new();
     let mut nesting = 0usize;
     let mut angles = 0usize;
+    let mut signed = false;
     for index in start..end {
         let token = &tokens[index];
-        let unary = index == start || found.last() == Some(&(index - 1));
+        let unary = index == start || signed || found.last() == Some(&(index - 1));
+        signed = false;
         match token.text.as_str() {
             "(" | "[" | "{" => nesting += 1,
             ")" | "]" | "}" => nesting = nesting.checked_sub(1)?,
@@ -91,7 +95,7 @@ fn top_level(tokens: &[Token], start: usize, end: usize) -> Option<Vec<usize>> {
             ">" if angles > 0 => angles -= 1,
             "." | "::" => {}
             _ if nesting > 0 || angles > 0 => {}
-            "-" | "!" if unary => {}
+            "-" | "!" | "~" if unary => signed = true,
             _ if token.matches_terminal("as") => found.push(index),
             text if token.kind == Kind::Terminal
                 && !text.chars().all(|c| c.is_alphanumeric() || c == '_') =>
@@ -107,7 +111,7 @@ fn top_level(tokens: &[Token], start: usize, end: usize) -> Option<Vec<usize>> {
 fn arithmetic(token: &Token) -> bool {
     matches!(
         token.text.as_str(),
-        "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^"
+        "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
     )
 }
 
@@ -131,14 +135,18 @@ fn expression(doc: &Analysis, start: usize, end: usize, depth: usize) -> Shape {
         return None;
     }
     let sign = tokens[start].text.as_str();
-    if !matches!(sign, "-" | "!") {
+    if !matches!(sign, "-" | "!" | "~") {
         return tail(doc, start, end - 1, depth);
     }
+    if sign == "!" {
+        return Some(Some("bool".into()));
+    }
     let inner = element(doc, start + 1, end, depth)?;
-    Some(match sign {
-        "-" => (inner == UNTYPED || signed(&inner)).then_some(inner),
-        _ => Some("bool".into()),
-    })
+    let ok = match sign {
+        "~" => inner == UNTYPED || signed(&inner) || matches!(inner.as_str(), "u32" | "u64"),
+        _ => inner == UNTYPED || signed(&inner),
+    };
+    Some(ok.then_some(inner))
 }
 
 fn tail(doc: &Analysis, start: usize, last: usize, depth: usize) -> Shape {
@@ -181,12 +189,16 @@ fn tail(doc: &Analysis, start: usize, last: usize, depth: usize) -> Shape {
             named(doc, last, depth)
         }
         _ if last > start && tokens[last - 1].text == "." => {
-            let half = match token.kind {
-                Kind::Number(index) if last >= start + 2 => element(doc, start, last - 1, depth)
-                    .and_then(|pair| member(&pair, index as usize).map(str::to_owned)),
-                _ => None,
+            let Kind::Number(index) = token.kind else {
+                return Some(field_type(doc, last, depth));
             };
-            Some(half.or_else(|| field_type(doc, last, depth)))
+            let outer = element(
+                doc,
+                start,
+                last.checked_sub(1).filter(|_| last >= start + 2)?,
+                depth,
+            );
+            Some(outer.and_then(|pair| member(&pair, index as usize).map(str::to_owned)))
         }
         _ => None,
     }
@@ -210,6 +222,9 @@ fn field_type(doc: &Analysis, last: usize, depth: usize) -> Option<String> {
 fn named(doc: &Analysis, index: usize, depth: usize) -> Shape {
     let hit = doc.resolve(0, index)?;
     let symbol = hit.symbol;
+    if let Some(shape) = crate::const_pattern_shape::shape(doc, hit.file, symbol, depth) {
+        return Some(shape);
+    }
     if let Some(ty) = symbol.scalar.as_deref() {
         if matches!(ty.chars().next(), Some('[' | '(')) {
             return Some(Some(spaced(ty)));
@@ -249,10 +264,7 @@ fn constant(doc: &Analysis, file: usize, symbol: &Symbol, depth: usize) -> Optio
     }
     let tokens = tokens(doc);
     let ops = top_level(tokens, start, end)?;
-    if ops
-        .iter()
-        .any(|o| PREDICATES.contains(&tokens[*o].text.as_str()))
-    {
+    if predicate(tokens, &ops) {
         return Some("bool".into());
     }
     match expression(doc, start, end, depth) {
@@ -361,6 +373,9 @@ fn scalar(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<Stri
     let depth = depth.checked_sub(1)?;
     let tokens = tokens(doc);
     let ops = top_level(tokens, start, end)?;
+    if predicate(tokens, &ops) {
+        return Some("bool".into());
+    }
     if let Some(cast) = ops.last().filter(|c| tokens[**c].matches_terminal("as")) {
         return Some(words(&tokens[cast + 1..end]));
     }
@@ -425,6 +440,10 @@ fn unify(
     signless(doc, 0, start, end, 16).then(|| "u32".into())
 }
 
+pub(crate) fn field(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<String> {
+    unify(doc, start, end, [element(doc, start, end, depth)])
+}
+
 fn array(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<String> {
     let tokens = tokens(doc);
     let ops = top_level(tokens, start, end)?;
@@ -441,7 +460,7 @@ fn array(doc: &Analysis, start: usize, end: usize, depth: usize) -> Option<Strin
             .then(|| format!("[{ty}; {}]", words(length)));
     }
     let parts = split(start, end, &marks(","));
-    if parts.is_empty() {
+    if parts.is_empty() || tokens[start..end].iter().any(|t| t.matches_terminal("for")) {
         return None;
     }
     let types: Vec<_> = parts
@@ -472,7 +491,7 @@ fn tuple(
 ) -> Option<String> {
     let fields = split(start, end, commas)
         .into_iter()
-        .map(|(s, e)| unify(doc, s, e, [element(doc, s, e, depth)]))
+        .map(|(s, e)| field(doc, s, e, depth))
         .collect::<Option<Vec<_>>>()?;
     Some(format!("({})", fields.join(", ")))
 }

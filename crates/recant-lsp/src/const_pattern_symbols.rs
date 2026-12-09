@@ -65,6 +65,26 @@ fn element(ty: &str) -> &str {
 pub(crate) enum ValueType<'a> {
     Scalar(&'a str),
     Record(Resolved<'a>),
+    Rows(&'a str, usize),
+}
+
+impl<'a> ValueType<'a> {
+    fn listed(self) -> Self {
+        match self {
+            Self::Scalar(ty) => Self::Rows(ty, 1),
+            Self::Rows(ty, layers) => Self::Rows(ty, layers + 1),
+            record => record,
+        }
+    }
+
+    fn item(self) -> Self {
+        match self {
+            Self::Scalar(ty) => Self::Scalar(element(ty)),
+            Self::Rows(ty, 1) => Self::Scalar(ty),
+            Self::Rows(ty, layers) => Self::Rows(ty, layers - 1),
+            record => record,
+        }
+    }
 }
 
 impl Analysis {
@@ -94,13 +114,10 @@ impl Analysis {
         } else {
             self.pattern_source_type(file, child(node, Rule::Expression)?, depth)?
         };
-        let value = match value {
-            ValueType::Scalar(ty)
-                if matches!(node.rule, Rule::ConstFor | Rule::ConstComprehension) =>
-            {
-                ValueType::Scalar(element(ty))
-            }
-            value => value,
+        let value = if matches!(node.rule, Rule::ConstFor | Rule::ConstComprehension) {
+            value.item()
+        } else {
+            value
         };
         self.pattern_projection(file, pattern, symbol.selection, value, depth)
     }
@@ -192,8 +209,19 @@ impl Analysis {
             }
             Rule::ArrayElement | Rule::ConstArrayLiteral => {
                 let first = node.kids.iter().find(|n| n.rule.terminal().is_none())?;
-                self.pattern_source_type(file, first, depth)
+                let item = self.pattern_source_type(file, first, depth)?;
+                Some(if node.rule == Rule::ConstArrayLiteral {
+                    item.listed()
+                } else {
+                    item
+                })
             }
+            Rule::ScalarLimit => {
+                let owner = tokens[node.start].text.as_str();
+                let sized = matches!(tokens[node.end - 1].text.as_str(), "BITS" | "BYTES");
+                Some(ValueType::Scalar(if sized { "u32" } else { owner }))
+            }
+            Rule::Unary if tokens[node.start].text == "!" => Some(ValueType::Scalar("bool")),
             Rule::ScalarType => Some(ValueType::Scalar(&tokens[node.start].text)),
             Rule::ModernArrayType => self.graph.files[file]
                 .text
@@ -241,11 +269,7 @@ impl Analysis {
                         && tokens[part.start].span.start <= selection.start
                         && selection.end <= tokens[part.end - 1].span.end
                 })?;
-                let value = match value {
-                    ValueType::Scalar(ty) => ValueType::Scalar(element(ty)),
-                    record => record,
-                };
-                self.pattern_projection(file, part, selection, value, depth)
+                self.pattern_projection(file, part, selection, value.item(), depth)
             }
             Rule::ConstTuplePattern | Rule::ConstStructPattern => {
                 let ValueType::Record(owner) = value else {

@@ -370,6 +370,9 @@ impl Analysis {
         if let Some(scalar) = symbol.scalar.as_deref() {
             return Some(scalar);
         }
+        if let Some(shape) = crate::const_pattern_shape::shape(self, file, symbol, depth.min(32)) {
+            return shape.and_then(|ty| crate::const_pattern_shape::scalar(&ty));
+        }
         if let Some(crate::const_pattern_symbols::ValueType::Scalar(ty)) =
             self.const_pattern_type(file, symbol, depth)
         {

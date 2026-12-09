@@ -234,6 +234,7 @@ fn destructured_casts_keep_their_target_scalar_type() {
         ("f", ": u32"),
         ("g", ": u32"),
         ("h", ": u8"),
+        ("i", ": bool"),
         ("j", ": bool"),
         ("k", ": u8"),
         ("l", ": u8"),

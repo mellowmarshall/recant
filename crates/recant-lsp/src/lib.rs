@@ -12,6 +12,7 @@ mod const_builtins_catalog;
 mod const_int_catalog;
 mod const_let_methods;
 mod const_let_types;
+mod const_pattern_shape;
 mod const_receiver;
 mod const_shift_catalog;
 mod const_values;

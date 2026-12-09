@@ -163,6 +163,12 @@ impl Analysis {
                 .resolve_record(file, tokens[node.start].span.start, &ty, false)
                 .map(|(hit, _)| ValueType::Record(hit));
         }
+        if node.rule == Rule::VariantTag
+            && let Some(hit) = self.resolve(file, node.end - 1)
+            && hit.symbol.class == Class::Const
+        {
+            return self.pattern_symbol_type(hit, depth);
+        }
         match node.rule {
             Rule::ConstTupleLiteral => {
                 let key = crate::tuple_symbols::key(node);

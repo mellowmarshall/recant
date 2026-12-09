@@ -162,7 +162,15 @@ fn describe(doc: &Analysis, hit: &Resolved<'_>) -> String {
     } else if let Some(crate::const_pattern_symbols::ValueType::Record(owner)) =
         doc.const_pattern_type(hit.file, symbol, 64)
     {
-        detail.push_str(&format!(" · {}", doc.shown(owner.file, &owner.symbol.name)));
+        let name = owner.symbol.name.as_str();
+        let shown = if name.starts_with('$') {
+            crate::const_pattern_shape::shape(doc, hit.file, symbol, 32).flatten()
+        } else {
+            Some(doc.shown(owner.file, name))
+        };
+        if let Some(ty) = shown {
+            detail.push_str(&format!(" · {ty}"));
+        }
     }
     if hit.secret {
         detail.push_str(" · secret");

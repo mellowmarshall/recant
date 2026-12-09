@@ -200,6 +200,7 @@ mod stdlib_checksum;
 mod stdlib_cipher;
 mod stdlib_filter;
 mod stdlib_galois;
+mod stdlib_number;
 mod stdlib_permute;
 mod stdlib_prng_ecc_transform;
 mod stdlib_sort;

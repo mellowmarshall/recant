@@ -98,8 +98,33 @@ fn holds_bytes(expr: &ConstExpr) -> bool {
     }
 }
 
-pub(crate) fn byte_string_array(ty: &Alias, expr: &ConstExpr, layout: &StructLayout) -> bool {
-    matches!(resolve(&ty.kind, layout), Some(AliasKind::Array(..))) && holds_bytes(expr)
+fn depth(kind: &AliasKind, layout: &StructLayout) -> usize {
+    let mut current = resolve(kind, layout);
+    let mut depth = 0;
+    while let Some(AliasKind::Array(element, _)) = current {
+        depth += 1;
+        current = if depth < 128 {
+            resolve(&element, layout)
+        } else {
+            None
+        };
+    }
+    depth
+}
+
+fn holds_array_value(expr: &ConstExpr, depth: usize) -> bool {
+    match expr {
+        ConstExpr::Array(values, _, _) => {
+            depth > 1 && values.iter().any(|v| holds_array_value(v, depth - 1))
+        }
+        ConstExpr::Name(_) | ConstExpr::Variant(..) | ConstExpr::ByteIndex(..) => depth > 0,
+        _ => false,
+    }
+}
+
+pub(crate) fn structural_array(ty: &Alias, expr: &ConstExpr, layout: &StructLayout) -> bool {
+    let depth = depth(&ty.kind, layout);
+    depth > 0 && (holds_bytes(expr) || holds_array_value(expr, depth))
 }
 
 pub(crate) fn evaluate(

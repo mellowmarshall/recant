@@ -28,7 +28,8 @@ pub fn usage() -> String {
   recant mir FILE.rc [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
                  [--opt] [--consts] [--check]
-  recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
+  recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE] [--stats] [--json]
+                   [--zero-burn]
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                      [--engine mir|emu|both] [--fuel N] [--budget N] [--steps N] [--opt]
                      [--trace [--trace-limit N]] [--round-trip] [--json] [--named]
@@ -103,6 +104,11 @@ pub fn usage() -> String {
              top-level scalar, 1D array and byte string constants. --check compares
              the bindings with the --out FILE and writes nothing (exit 1 on drift).
   build      print the PISA-T assembly, or write it to OUT.s with -o
+             --stats: instruction, variable, register, spill and PISA-T family counts
+             (stderr when the assembly goes to stdout, else stdout); --json: one
+             recant.build.v1 object on stdout (src/build_stats.rs states it; asm is null
+             with -o); --zero-burn: refuse a program with a BURN instruction before any
+             output (exit 1)
   --budgets F build, cost, check: the entry-point budgets (default config/energy.budgets at the program's
              repository root, the nearest directory above it that holds one; programs are named
              by their path from that root; src/energy_budget.rs states the format); an entry point over
@@ -110,7 +116,7 @@ pub fn usage() -> String {
              check: F is required, and the verdict names each budgeted entry point
   --msize N  build: the data memory's size, words 0 .. N, below the frame and stack;
              with none, a program that uses the data memory takes the size of its declared
-             arrays, else must give it (recant-backend README, The data memory);
+             arrays (a smaller N is refused), else must give it (recant-backend README, The data memory);
              run --engine emu takes it from --store
   run        run main and print the result as a run line writes it: the final store
              [w0, w1, ...], or `stop REASON`; on the emulator also `trap TRAP`,

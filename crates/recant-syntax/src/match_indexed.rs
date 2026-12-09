@@ -62,16 +62,12 @@ impl Reader<'_> {
 
     pub(crate) fn indexed_match(&self, n: &Cst, el: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
         let span = self.span(n);
-        if !kids(el, Rule::Identifier).is_empty() {
-            return Err(crate::match_stmt::pattern(
-                span,
-                "match requires a whole array element",
-            ));
-        }
-        let place = kids(el, Rule::Place)[0];
-        let base = self.locals.borrow_mut().arg_place(self.place(place)?);
+        let source = self.array_path(el).map_err(|_| {
+            crate::match_stmt::pattern(span, "match requires a field of a record array")
+        })?;
+        let target = self.locals.borrow_mut().arg_place(source.clone());
         if matches!(
-            base.kind,
+            target.kind,
             VarKind::GlobalArray(..) | VarKind::ArrayParam(..)
         ) {
             for index in kids(el, Rule::Expression) {
@@ -84,6 +80,17 @@ impl Reader<'_> {
             let body = self.scalar_match(n, value)?;
             let slots = crate::record_array_ops::read_slots(&setup);
             return Ok(guarded(setup, body, slots, Guard::ArrayRead, span));
+        }
+        if !kids(el, Rule::Identifier).is_empty()
+            && !matches!(
+                target.kind,
+                VarKind::GlobalStruct(_) | VarKind::StructParam(_)
+            )
+        {
+            return Err(crate::match_stmt::pattern(
+                span,
+                "match requires an enum element",
+            ));
         }
         let (subject, swaps, slots) = self.indexed_argument(el, el, true)?;
         let VarKind::StructParam(ty) = &subject.kind else {
@@ -107,7 +114,7 @@ impl Reader<'_> {
             });
             let (tag, _) = locals.write_place(tag_path);
             if locals.is_secret(&tag.text) {
-                let mut source = vec![base.name.clone()];
+                let mut source = source;
                 source.push(Name {
                     text: "tag".into(),
                     span,
@@ -121,12 +128,6 @@ impl Reader<'_> {
             }
             (variants, tag)
         };
-        if !el.kids.iter().all(|k| k.rule != Rule::Identifier) {
-            return Err(crate::match_stmt::pattern(
-                span,
-                "match requires a whole enum element",
-            ));
-        }
         let body = self.match_place(n, path, ty.clone(), variants, tag)?;
         let guard = Guard::Indexed {
             subject,

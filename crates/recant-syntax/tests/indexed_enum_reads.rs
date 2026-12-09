@@ -251,13 +251,16 @@ fn secret_indexed_matches_name_the_source() {
             Code::SecretControl,
             "the tag of this match reads secret `smodes.tag`",
         ),
+        (
+            "match scfgs[i].tagged { Tagged::Off => {}, Tagged::On(v) => { sout += v } }",
+            Code::SecretControl,
+            "the tag of this match reads secret `scfgs.tagged.tag`",
+        ),
     ]);
-    for body in [
-        "match scfgs[i].tagged { Tagged::Off => {}, Tagged::On(v) => { sout += v } }",
+    parse_checked(&program(
         "match cfgs[i].tagged { Tagged::Off => {}, Tagged::On(v) => { x += v } }",
-    ] {
-        refused(body, Code::MatchPattern);
-    }
+    ))
+    .unwrap();
 }
 
 #[test]

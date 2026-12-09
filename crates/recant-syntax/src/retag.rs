@@ -13,11 +13,24 @@ impl Reader<'_> {
     pub(crate) fn retag(&self, node: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
         let span = self.span(node);
         if let Some(element) = kids(node, Rule::ArrayElement).first() {
-            if !kids(element, Rule::Identifier).is_empty() {
-                return Err(pattern(span, "retag requires a whole enum element"));
+            let mut source = self
+                .array_path(element)
+                .map_err(|_| pattern(span, "retag requires a field of a record array"))?;
+            let target = self.locals.borrow_mut().arg_place(source.clone());
+            if !kids(element, Rule::Identifier).is_empty()
+                && !matches!(
+                    target.kind,
+                    VarKind::GlobalStruct(_) | VarKind::StructParam(_)
+                )
+            {
+                return Err(pattern(span, "retag requires an enum element"));
             }
+            source.push(Name {
+                text: "tag".into(),
+                span,
+            });
             let (subject, swaps, slots) = self.indexed_argument(element, element, true)?;
-            let body = self.retag_place(node, vec![subject.name.clone()])?;
+            let body = self.retag_place(node, vec![subject.name.clone()], Some(source))?;
             let flag = self.locals.borrow_mut().fresh_temp("$retag_check", span);
             let checks = &body[..slots.len()];
             let mut out = crate::retag_indexed::preflight(&swaps, checks, &flag, span);
@@ -35,10 +48,15 @@ impl Reader<'_> {
         let [place] = kids(node, Rule::Place)[..] else {
             return Err(self.odd(node));
         };
-        self.retag_place(node, self.place(place)?)
+        self.retag_place(node, self.place(place)?, None)
     }
 
-    fn retag_place(&self, node: &Cst, mut path: Vec<Name>) -> Result<Vec<RawStmt>, Diagnostic> {
+    fn retag_place(
+        &self,
+        node: &Cst,
+        mut path: Vec<Name>,
+        source: Option<Vec<Name>>,
+    ) -> Result<Vec<RawStmt>, Diagnostic> {
         let span = self.span(node);
         let subject = self.locals.borrow_mut().arg_place(path.clone());
         let (VarKind::GlobalStruct(ty) | VarKind::StructParam(ty)) = subject.kind else {
@@ -73,7 +91,17 @@ impl Reader<'_> {
         });
         let (tag, _) = locals.write_place(path.clone());
         if locals.is_secret(&tag.text) {
-            locals.secret_control(&Some(tag.clone()), "the tag of this retag");
+            let shown = match source {
+                Some(source) => {
+                    let (array, _) = locals.array_place(source);
+                    Name {
+                        text: locals.shown(&array.text),
+                        span: tag.span,
+                    }
+                }
+                None => tag.clone(),
+            };
+            locals.secret_control(&Some(shown), "the tag of this retag");
         }
         let mut payload = Vec::new();
         for word in 0..words {

@@ -1,0 +1,78 @@
+//! Modular arithmetic and NTTs over the Kyber prime `3329` and the 30-bit
+//! prime `998244353`: one call of each scalar operation, an 8-point and a
+//! 4-point NTT, and `recant` inverse NTTs that restore each polynomial.
+edition "2027"
+
+import "std/number.rc" as num
+
+/// The Kyber prime.
+const KQ: u32 = 3329
+/// An 8-point polynomial modulo `KQ`.
+const POLY8: [u32; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+/// A 4-point polynomial modulo `998244353`.
+const POLY4: [u32; 4] = [998244352, 5, 123456789, 0]
+/// The NTT of `POLY8`.
+const NTT8: [u32; 8] = num::ntt_ref::<8, 3329, 749>(POLY8)
+/// The NTT of `POLY4`.
+const NTT4: [u32; 4] = num::ntt_ref::<4, 998244353, 911660635>(POLY4)
+
+/// `3000 + 1000 mod KQ`.
+sum: u32
+/// `-1234 mod KQ`.
+neg: u32
+/// `2 * 2000 mod KQ`.
+dbl: u32
+/// `17 * 1000 mod KQ`.
+mac: u32
+/// `17 * 1000 mod KQ`, in place.
+prod: u32
+/// The butterfly input `u = 100`.
+bu: u32
+/// The butterfly input `v = 200`.
+bv: u32
+/// `POLY8`, transformed.
+k8: [u32; 8]
+/// `NTT8`, inverted, then cleared by `POLY8`.
+r8: [u32; 8]
+/// `POLY4`, transformed.
+p4: [u32; 4]
+/// `NTT4`, inverted, then cleared by `POLY4`.
+r4: [u32; 4]
+
+/// Load the inputs and run each operation; the round trips end at zero.
+#[budget(erased_bits <= 0)]
+fn main() {
+  sum ^= 3000
+  neg ^= 1234
+  dbl ^= 2000
+  prod ^= 1000
+  bu ^= 100
+  bv ^= 200
+  k8 ^= POLY8
+  r8 ^= NTT8
+  p4 ^= POLY4
+  r4 ^= NTT4
+  with {
+    let q: u32 = KQ
+    let b: u32 = 1000
+    let c: u32 = 17
+    let ci: u32 = 1175
+    let w: u32 = 749
+    let wi: u32 = 3289
+  } do {
+    cant num::mod_add(&mut sum, &b, &q)
+    cant num::mod_neg(&mut neg, &q)
+    cant num::mod_dbl(&mut dbl, &q)
+    cant num::mod_mul_add(&mut mac, &c, &b, &q)
+    cant num::mod_mul_inplace(&mut prod, &c, &ci, &q)
+    cant num::ntt_butterfly(&mut bu, &mut bv, &w, &wi, &q)
+  }
+  cant num::ntt_kyber8(&mut k8)
+  recant num::ntt_radix2::<8, 3329, 749>(&mut r8)
+  r8 ^= POLY8
+  cant num::ntt_radix2::<4, 998244353, 911660635>(&mut p4)
+  recant num::ntt_radix2::<4, 998244353, 911660635>(&mut r4)
+  r4 ^= POLY4
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [671, 2095, 671, 355, 355, 95, 105, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 3240, 3067, 427, 3325, 2894, 254, 81, 0, 0, 0, 0, 0, 0, 0, 0, 123456793, 441868973, 123456783, 309461800, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 10000000 with budget 10000000

@@ -1,0 +1,266 @@
+//! Modular arithmetic and the radix-2 NTT with zero erasure: compile-time
+//! GCD, power and inverse, reversible modular add, negate, double and
+//! multiply, a zero-ancilla butterfly and an in-place NTT whose `recant` is
+//! the exact inverse NTT.
+edition "2027"
+
+/// Greatest common divisor of `a` and `b` (Euclid).
+const fn gcd(a: u32, b: u32) -> u32 {
+  let mut x = a
+  let mut y = b
+  while y != 0 {
+    let r = x % y
+    x = y
+    y = r
+  }
+  x
+}
+
+/// Exact `(a * b) mod q` through a 64-bit product. Requires `q > 0`.
+const fn mod_mul(a: u32, b: u32, q: u32) -> u32 {
+  ((a as u64) * (b as u64) % (q as u64)) as u32
+}
+
+/// `base^exp mod q` by binary exponentiation. Requires `q > 0`.
+const fn mod_pow(base: u32, exp: u32, q: u32) -> u32 {
+  let mut r: u32 = 1 % q
+  let mut b: u32 = base % q
+  let mut e = exp
+  while e != 0 {
+    if (e & 1) == 1 {
+      r = mod_mul(r, b, q)
+    }
+    b = mod_mul(b, b, q)
+    e = e >> 1
+  }
+  r
+}
+
+/// `x < q` with `(a * x) mod q == 1` (extended Euclid on `i64`). Requires
+/// `q >= 2` and `gcd(a, q) == 1`.
+const fn mod_inv(a: u32, q: u32) -> u32 {
+  let mut r0: i64 = q as i64
+  let mut r1: i64 = (a % q) as i64
+  let mut t0: i64 = 0
+  let mut t1: i64 = 1
+  while r1 != 0 {
+    let d = r0 /$ r1
+    let r2 = r0 - d * r1
+    let t2 = t0 - d * t1
+    r0 = r1
+    r1 = r2
+    t0 = t1
+    t1 = t2
+  }
+  assert r0 == 1
+  if t0 <$ 0 {
+    t0 += q as i64
+  }
+  t0 as u32
+}
+
+/// Reference `O(N^2)` DFT over `Z_Q`: `out[k] = sum arr[j] * ROOT^(j*k)`.
+const fn ntt_ref<const N: u32, const Q: u32, const ROOT: u32>(arr: [u32; N]) -> [u32; N] {
+  let mut out: [u32; N] = [0; N]
+  for k in 0..N {
+    for j in 0..N {
+      out[k] = (out[k] + mod_mul(arr[j], mod_pow(ROOT, (j * k) % N, Q), Q)) % Q
+    }
+  }
+  out
+}
+
+const assert gcd(48, 18) == 6 && gcd(17, 0) == 17 && gcd(0, 0) == 0
+const assert mod_mul(0xFFFFFFFF, 0xFFFFFFFF, 0x7FFFFFFF) == 1 && mod_mul(5, 7, 1) == 0
+const assert mod_pow(9, 0, 1) == 0 && mod_pow(9, 0, 7) == 1 && mod_pow(3, 200, 1000) == 1
+const assert mod_pow(749, 4, 3329) == 3328 && mod_pow(749, 8, 3329) == 1
+const assert mod_pow(911660635, 2, 998244353) == 998244352
+const assert mod_inv(3, 7) == 5 && mod_inv(17, 3329) == 1175 && mod_inv(2, 0x7FFFFFFF) == 0x40000000
+const assert mod_inv(0x7FFFFFFE, 0x7FFFFFFF) == 0x7FFFFFFE
+const assert ntt_ref::<8, 3329, 749>([1, 0, 0, 0, 0, 0, 0, 0]) == [1; 8]
+const assert ntt_ref::<8, 3329, 749>([0, 1, 0, 0, 0, 0, 0, 0]) == [1, 749, 1729, 40, 3328, 2580, 1600, 3289]
+const assert ntt_ref::<4, 65537, 256>([1, 2, 3, 4]) == [10, 65023, 65535, 510]
+const assert ntt_ref::<4, 998244353, 911660635>([1, 1, 1, 1]) == [4, 0, 0, 0]
+
+/// `a = (a + b) mod q` in place. Requires `q > 0`, `a < q` and `b < q`;
+/// both directions stop with SAssert otherwise. `recant` is `mod_sub`.
+#[budget(erased_bits <= 0)]
+fn mod_add(a: &mut u32, b: &u32, q: &u32) {
+  assert q > 0 && a < q && b < q
+  if a >= q - b {
+    a -= q - b
+  } else {
+    a += b
+  } fi a < b
+  assert q > 0 && a < q && b < q
+}
+
+/// `a = (-a) mod q` in place. Requires `q > 0` and `a < q`; both
+/// directions stop with SAssert otherwise. An involution.
+#[budget(erased_bits <= 0)]
+fn mod_neg(a: &mut u32, q: &u32) {
+  assert q > 0 && a < q
+  if a != 0 {
+    a -= q
+    a ^= 0xFFFFFFFF
+    a += 1
+  } fi a != 0
+  assert q > 0 && a < q
+}
+
+/// `a = (2 * a) mod q` in place. Requires an odd `3 <= q <= 0x7FFFFFFF` and
+/// `a < q`; both directions stop with SAssert otherwise. `recant` halves.
+#[budget(erased_bits <= 0)]
+fn mod_dbl(a: &mut u32, q: &u32) {
+  assert q >= 3 && q <= 0x7FFFFFFF && (q & 1) == 1 && a < q
+  a rotl= 1
+  if a >= q {
+    a -= q
+  } fi (a & 1) == 1
+  assert q >= 3 && q <= 0x7FFFFFFF && (q & 1) == 1 && a < q
+}
+
+/// `dst = (dst + c * x) mod q` in place by double-and-add. Requires an odd
+/// `3 <= q <= 0x7FFFFFFF` and `dst, c, x < q`; both directions stop with
+/// SAssert otherwise. `recant` subtracts.
+#[budget(erased_bits <= 0)]
+fn mod_mul_add(dst: &mut u32, c: &u32, x: &u32, q: &u32) {
+  assert q >= 3 && q <= 0x7FFFFFFF && (q & 1) == 1 && dst < q && c < q && x < q
+  with {
+    let p: u32 = 0
+    let bit: u32 = 0x40000000
+    for i in 0..31 {
+      if bit <= q {
+        p rotl= 1
+        if p >= q {
+          p -= q
+        } fi (p & 1) == 1
+        if (c & bit) != 0 {
+          if p >= q - x {
+            p -= q - x
+          } else {
+            p += x
+          } fi p < x
+        }
+      }
+      bit rotr= 1
+    }
+  } do {
+    if dst >= q - p {
+      dst -= q - p
+    } else {
+      dst += p
+    } fi dst < p
+  }
+  assert q >= 3 && q <= 0x7FFFFFFF && (q & 1) == 1 && dst < q && c < q && x < q
+}
+
+/// `x = (c * x) mod q` in place. Requires an odd `3 <= q <= 0x7FFFFFFF`,
+/// `x < q`, `0 < c, c_inv < q` and `(c * c_inv) mod q == 1`; both directions
+/// stop with SAssert otherwise. `recant` multiplies by `c_inv`.
+#[budget(erased_bits <= 0)]
+fn mod_mul_inplace(x: &mut u32, c: &u32, c_inv: &u32, q: &u32) {
+  with {
+    let chk: u32 = 0
+    cant mod_mul_add(&mut chk, c, c_inv, q)
+  } do {
+    assert chk == 1
+  }
+  local tmp: u32 = 0 {
+    cant mod_mul_add(&mut tmp, c, x, q)
+    x <=> tmp
+    recant mod_mul_add(&mut tmp, c_inv, x, q)
+  } delocal tmp = 0
+}
+
+/// Zero-ancilla Cooley-Tukey butterfly `(u, v) -> (u + w*v, u - w*v) mod q`.
+/// Requires `mod_mul_inplace` operands `(v, w, w_inv, q)` and `u < q`.
+/// `recant` gives `((a + b) / 2, (a - b) / 2w) mod q`.
+#[budget(erased_bits <= 0)]
+fn ntt_butterfly(u: &mut u32, v: &mut u32, w: &u32, w_inv: &u32, q: &u32) {
+  assert u < q && v < q
+  if w != 1 || w_inv != 1 {
+    cant mod_mul_inplace(v, w, w_inv, q)
+  }
+  cant mod_add(u, v, q)
+  cant mod_dbl(v, q)
+  cant mod_neg(v, q)
+  cant mod_add(v, u, q)
+  assert u < q && v < q
+}
+
+/// In-place radix-2 NTT: `arr[k] = sum arr[j] * ROOT^(j*k) mod Q`. Requires a
+/// power-of-two `N >= 2`, an odd `3 <= Q <= 0x7FFFFFFF`, a primitive `N`-th
+/// root `ROOT < Q` and every `arr[i] < Q`; both directions stop with SAssert
+/// otherwise. `recant` is the exact inverse NTT, scaling included.
+#[budget(erased_bits <= 0)]
+fn ntt_radix2<const N: u32, const Q: u32, const ROOT: u32>(arr: &mut [u32; N]) {
+  assert N >= 2 && (N & (N - 1)) == 0 && ROOT < Q && Q <= 0x7FFFFFFF
+  assert mod_pow(ROOT, N, Q) == 1 && mod_pow(ROOT, N >> 1, Q) == Q - 1
+  for i in 0..N {
+    with {
+      let t: u32 = 0
+      let lb: u32 = 1
+      let hb: u32 = N >> 1
+      for b in 0..31 {
+        if ((i as u32) & lb) != 0 {
+          t += hb
+        }
+        lb rotl= 1
+        hb rotr= 1
+      }
+    } do {
+      if (i as u32) < t {
+        arr[i] <=> arr[t]
+      }
+    }
+  }
+  local u: u32 = 0 {
+    local v: u32 = 0 {
+      with {
+        let r: u32 = ROOT
+        let ri: u32 = mod_pow(ROOT, N - 1, Q)
+        let q: u32 = Q
+        let tw: [u32; N];
+        let w: u32 = 1
+        for k in 0..(N >> 1) {
+          tw[k] ^= w
+          if (k as u32) + 1 < (N >> 1) {
+            cant mod_mul_inplace(&mut w, &r, &ri, &q)
+          }
+        }
+      } do {
+        for s in 0..31 {
+          if (1 << s) < N {
+            for p in 0..(N >> 1) {
+              with {
+                let j: u32 = (p as u32) & ((1 << s) - 1)
+                let lo: u32 = (p as u32) + (p as u32) - j
+                let hi: u32 = lo + (1 << s)
+                let e: u32 = j * (N >> (s + 1))
+                let c: u32 = tw[e]
+                let ci: u32 = 1
+                if e != 0 {
+                  ci += Q - 1 - tw[(N >> 1) - e]
+                }
+              } do {
+                u <=> arr[lo]
+                v <=> arr[hi]
+                cant ntt_butterfly(&mut u, &mut v, &c, &ci, &q)
+                v <=> arr[hi]
+                u <=> arr[lo]
+              }
+            }
+          }
+        }
+      }
+    } delocal v = 0
+  } delocal u = 0
+}
+
+/// 8-point NTT over the Kyber prime `Q = 3329` with `ROOT = 749`. Requires
+/// every `arr[i] < 3329`. `recant` is the exact inverse.
+#[budget(erased_bits <= 0)]
+fn ntt_kyber8(arr: &mut [u32; 8]) {
+  cant ntt_radix2::<8, 3329, 749>(arr)
+}

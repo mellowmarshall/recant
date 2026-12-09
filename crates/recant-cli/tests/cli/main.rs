@@ -112,6 +112,7 @@ mod profile;
 mod record_arrays;
 mod repl;
 mod repl_v2;
+mod repl_v3;
 mod retag;
 mod runtime_for_loops;
 mod scalar_casts;

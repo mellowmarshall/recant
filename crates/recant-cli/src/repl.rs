@@ -11,6 +11,7 @@ mod json;
 mod render;
 mod session;
 mod tools;
+mod trace;
 
 use crate::exit::Exit;
 use crate::stages::{self, fail};
@@ -181,16 +182,28 @@ impl Repl {
             "store" | "vars" => none("store", &mut || reply(render::store(&self.now.store))),
             "run" => ("run", self.run(arg(rest), Dir::Forward)),
             "back" => ("back", self.back(arg(rest))),
-            "mir" => none("mir", &mut || {
-                self.module()
-                    .map(|m| recant_mir::print::print(&m))
-                    .and_then(reply)
-            }),
+            "mir" => ("mir", inspect::mir(&self.now.defs, self.limits, rest)),
             "cost" => none("cost", &mut || {
                 self.module().and_then(|m| render::cost(&m)).and_then(reply)
             }),
             "type" | "t" => ("type", inspect::type_of(&self.now.defs, rest)),
-            "asm" => none("asm", &mut || inspect::asm(&self.now.defs, self.limits)),
+            "asm" => ("asm", inspect::asm(&self.now.defs, self.limits, rest)),
+            "trace" | "rtrace" => {
+                let dir = match verb {
+                    "trace" => Dir::Forward,
+                    _ => Dir::Backward,
+                };
+                let (defs, store) = (&self.now.defs, &self.now.store);
+                let kind = if dir == Dir::Forward {
+                    "trace"
+                } else {
+                    "rtrace"
+                };
+                (
+                    kind,
+                    trace::run(defs, store, arg(rest).as_deref(), dir, self.limits),
+                )
+            }
             "engine" => ("engine", inspect::engine(&mut self.limits, rest)),
             "roundtrip" | "rt" => (
                 "roundtrip",
@@ -321,11 +334,7 @@ impl Repl {
     }
 
     fn module(&self) -> Result<recant_mir::ir::Module, String> {
-        let m = check::defs(&self.now.defs)?.module;
-        Ok(match self.limits.opt {
-            true => crate::certify::optimized(&m),
-            false => m,
-        })
+        inspect::session(&self.now.defs, self.limits.opt).map(|(_, m)| m)
     }
 
     fn load(&mut self, file: &str) -> Result<Reply, String> {

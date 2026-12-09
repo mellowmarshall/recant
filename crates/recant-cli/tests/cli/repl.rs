@@ -209,7 +209,7 @@ fn repl_prints_mir_and_cost_and_manages_items() {
             "1",
             "error: no `fn main` is defined; give a statement: :run STMT",
             "error: no :run to reverse",
-            "error: :mir takes no argument",
+            "error: :mir expects invert, stats or callgraph",
             "bye",
         ],
         "{out}"

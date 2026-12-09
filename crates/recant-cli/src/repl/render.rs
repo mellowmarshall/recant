@@ -16,13 +16,19 @@ Recant REPL (edition \"2027\")
   :roundtrip [STMT]    run STMT (or fn main) forward then backward and check the start store
   | :rt [STMT]         comes back; the live store is not changed
   :engine [mir|emu]    print or set the engine of :run, :back and :roundtrip
-  :asm                 print the session's PISA-T assembly (optimized with :opt on)
-  :mir                 print the session's R-MIR (optimized with --opt)
+  :trace [STMT]        trace STMT (or fn main) forward on R-MIR, step by step, whatever
+                       the engine; at most 1000 steps are shown; the store is not changed
+  :rtrace [STMT]       trace STMT (or fn main) backward on R-MIR, as :trace does
+  :asm [stats]         print the session's PISA-T assembly, or with stats its counts
+                       (optimized with :opt on)
+  :mir [invert|stats|callgraph]
+                       print the session's R-MIR, its inverse, its per-procedure
+                       instruction counts or its call graph (optimized with :opt on)
   :cost                print the session's static event, erasure and energy bounds
   :load FILE.rc        replace the session with an edition \"2027\" file
   :save FILE.rc        write the session as a formatted edition \"2027\" file
   :fmt                 print the session's formatted source
-  :opt [on|off]        print or set R-MIR optimization for :mir, :run and :back
+  :opt [on|off]        print or set R-MIR optimization for :mir, :asm, :run, :back and :trace
   :lint                run recant lint on the session
   :items | :list       list the session's imports and definitions
   :undo                undo the last definition, :set, :run, :back, :load, :zero or :reset

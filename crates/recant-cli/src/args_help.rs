@@ -27,7 +27,7 @@ pub fn usage() -> String {
   recant doctor [--json] [--project DIR] [--strict]
   recant mir FILE.rc [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
-                 [--opt] [--consts] [--check]
+                 [--opt] [--consts] [--check [--diff]] [--json] [--zero-burn]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE] [--stats] [--json]
                    [--zero-burn]
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]

@@ -13,6 +13,9 @@ pub struct Args {
     pub(super) opt: bool,
     pub(super) consts: bool,
     pub(super) check: bool,
+    pub(super) json: bool,
+    pub(super) zero_burn: bool,
+    pub(super) diff: bool,
 }
 
 #[doc = "Parse bindgen's file and flags, rejecting duplicates and unknown options."]
@@ -25,7 +28,12 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     while let Some(a) = it.next() {
         if a == "--" && !files_only {
             files_only = true;
-        } else if !files_only && matches!(a.as_str(), "--opt" | "--consts" | "--check") {
+        } else if !files_only
+            && matches!(
+                a.as_str(),
+                "--opt" | "--consts" | "--check" | "--json" | "--zero-burn" | "--diff"
+            )
+        {
             if !switches.insert(a.as_str()) {
                 return Err(format!("duplicate option {a}"));
             }
@@ -77,6 +85,10 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     if check && out.is_none() {
         return Err("--check requires --out FILE".into());
     }
+    let diff = switches.contains("--diff");
+    if diff && !check {
+        return Err("--diff requires --check".into());
+    }
     if out
         .as_ref()
         .is_some_and(|p| crate::args::same_file(p, &file))
@@ -91,5 +103,8 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         opt: switches.contains("--opt"),
         consts: switches.contains("--consts"),
         check,
+        json: switches.contains("--json"),
+        zero_burn: switches.contains("--zero-burn"),
+        diff,
     })
 }

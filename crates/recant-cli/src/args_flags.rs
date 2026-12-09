@@ -107,7 +107,15 @@ pub const COMMANDS: &[CommandSpec] = &[
         summary: "Generate C99, C++20, Go, safe Rust or Python 3 host bindings for a Recant kernel",
         choices: &[],
         flags: &[
-            "--lang=", "--out=", "--name=", "--opt", "--consts", "--check",
+            "--lang=",
+            "--out=",
+            "--name=",
+            "--opt",
+            "--consts",
+            "--check",
+            "--json",
+            "--zero-burn",
+            "--diff",
         ],
     },
     CommandSpec {
@@ -345,7 +353,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
             "Check formatting (fmt) or binding drift against --out (bindgen) without writing"
         }
         "--write" => "Write canonical source formatting in place",
-        "--diff" => "Print a unified diff to canonical source formatting",
+        "--diff" => {
+            "Print a unified diff to canonical source formatting (fmt) or of binding drift (bindgen --check)"
+        }
         "--stdin-filepath" => "Name stdin (-) in fmt diagnostics, diffs and JSON",
         "--name" => "Override project or binding name prefix",
         "--lang" => {
@@ -430,7 +440,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--strict" => "Fail on optional tool checks too",
         "--summary" => "Leave out per-statement R-NRG-001 notes (cost)",
         "--zero-burn" => {
-            "Refuse each selected procedure that erases bits or is unbounded (cost) or any BURN (build)"
+            "Refuse each selected procedure that erases bits or is unbounded (cost) or any BURN (build, bindgen)"
         }
         _ => "Command option",
     }

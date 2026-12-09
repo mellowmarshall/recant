@@ -18,6 +18,7 @@ mod bank_burst;
 mod bank_call_site_keys;
 mod bank_card_key;
 mod bank_corner_g_586;
+mod bank_corner_real_trap_586;
 mod bank_cosim;
 mod bank_drift;
 mod bank_drift_live;

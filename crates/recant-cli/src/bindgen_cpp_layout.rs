@@ -6,17 +6,16 @@ pub(super) fn guard(prefix: &str) -> String {
     format!("{prefix}_RECANT_BINDINGS_HPP")
 }
 
-pub(super) fn validate_guard(layout: &Layout, prefix: &str) -> Result<(), String> {
-    let guard = guard(prefix);
+pub(super) fn validate_guard(layout: &Layout, guard: &str) -> Result<(), String> {
     let names = layout.globals.iter().map(|f| &f.name).chain(
         layout
             .records
             .iter()
             .flat_map(|r| std::iter::once(&r.name).chain(r.fields.iter().map(|f| &f.name))),
     );
-    if names.into_iter().any(|name| *name == guard) {
+    if names.into_iter().any(|name| name == guard) {
         Err(format!(
-            "host identifier conflicts with the C++ include guard {guard}"
+            "host identifier conflicts with the include guard {guard}"
         ))
     } else {
         Ok(())

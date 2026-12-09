@@ -1,4 +1,34 @@
 use super::{cpp_layout, go_layout, js, js_layout, python_layout};
+use recant_syntax::host_layout::{Field, Kind, Layout};
+
+pub(super) fn rename_state_record(layout: &mut Layout) {
+    if !layout.records.iter().any(|r| r.name == "State") {
+        return;
+    }
+    let mut suffix = 1;
+    while layout
+        .records
+        .iter()
+        .any(|r| r.name == format!("State_{suffix}"))
+    {
+        suffix += 1;
+    }
+    let to = format!("State_{suffix}");
+    let rename = |f: &mut Field| {
+        if let Kind::Record(t) | Kind::RecordArray(_, t) = &mut f.kind
+            && t == "State"
+        {
+            t.clone_from(&to);
+        }
+    };
+    for r in &mut layout.records {
+        if r.name == "State" {
+            r.name.clone_from(&to);
+        }
+        r.fields.iter_mut().for_each(rename);
+    }
+    layout.globals.iter_mut().for_each(rename);
+}
 
 pub(super) fn is_c_std_macro(name: &str) -> bool {
     const EXACT: &str = "NULL offsetof SIZE_MAX PTRDIFF_MIN PTRDIFF_MAX SIG_ATOMIC_MIN SIG_ATOMIC_MAX WCHAR_MIN WCHAR_MAX WINT_MIN WINT_MAX INTPTR_MIN INTPTR_MAX UINTPTR_MAX INTMAX_MIN INTMAX_MAX UINTMAX_MAX INTMAX_C UINTMAX_C";

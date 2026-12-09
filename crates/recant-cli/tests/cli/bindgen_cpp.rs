@@ -382,7 +382,7 @@ fn bindgen_cpp_showcases_and_imported_records() {
 }
 
 #[path = "bindgen_cpp_vectors.rs"]
-mod vectors;
+pub(crate) mod vectors;
 
 #[test]
 fn bindgen_cpp_keeps_wide_division_frontend_diagnostic() {

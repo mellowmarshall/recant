@@ -284,14 +284,11 @@ fn qualified_alias_modules_execute_on_both_engines_and_document_exports() {
         assert!(doc.out.contains("enum AliasEnum"), "{doc:?}");
     }
     for lang in ["c", "rust"] {
-        let rejected = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(rejected.code, Exit::Diagnostics, "{rejected:?}");
-        assert!(
-            rejected
-                .err
-                .contains("bindgen does not support tagged enums"),
-            "{rejected:?}"
-        );
+        let bindings = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
+        assert_eq!(bindings.code, Exit::Ok, "{bindings:?}");
+        let mut body = case(lang, &[], &[], &Outcome::Ok(vec![]), false);
+        body += &case(lang, &[], &[], &Outcome::Ok(vec![]), true);
+        compile_with_c_flags(lang, &bindings.out, &body, &[]);
     }
     let borrowed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../spec/lang/ed2027/qualified_types.rc");

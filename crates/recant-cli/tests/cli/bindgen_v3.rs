@@ -222,7 +222,7 @@ fn bindgen_unit_enum_consts_compile_and_run_in_rust() {
 }
 
 #[test]
-fn bindgen_still_refuses_payload_enums_and_enum_state_in_c_and_rust() {
+fn bindgen_accepts_payload_enums_and_enum_state_in_c_and_rust() {
     let dir = Dir::new("bindgen-v3-enum-reject");
     let base = "edition \"2027\"\nenum Mode { Idle, Active, Done }\nstruct Cfg { mode: Mode, limit: u16 }\nx: u32\n";
     for extra in [
@@ -237,13 +237,19 @@ fn bindgen_still_refuses_payload_enums_and_enum_state_in_c_and_rust() {
         );
         let src = src.to_str().unwrap();
         assert_eq!(recant(&["check", src]).code, Exit::Ok, "{extra}");
-        for lang in ["c", "rust"] {
-            let r = recant(&["bindgen", src, "--lang", lang]);
-            assert_eq!(r.code, Exit::Diagnostics, "{extra} {lang}: {r:?}");
-            assert!(
-                r.err.contains("bindgen does not support tagged enums"),
-                "{extra} {lang}: {r:?}"
-            );
+        for (lang, body) in [
+            (
+                "c",
+                "KernelState s = {0}; assert(kernel_forward(&s) == 0 && s.x == 5); assert(kernel_backward(&s) == 0 && s.x == 0);",
+            ),
+            (
+                "rust",
+                "let mut s = KernelState::default(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.x, 5); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, KernelState::default());",
+            ),
+        ] {
+            let r = recant(&["bindgen", src, "--lang", lang, "--name", "kernel"]);
+            assert_eq!(r.code, Exit::Ok, "{extra} {lang}: {r:?}");
+            crate::bindgen_native::compile(lang, &r.out, body);
         }
     }
 }

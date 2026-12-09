@@ -131,7 +131,7 @@ fn series(ty: &str) -> bool {
     ty == BYTES || ty.starts_with('[')
 }
 
-fn constant(doc: &Analysis, symbol: &Symbol, offset: usize) -> bool {
+pub(crate) fn constant(doc: &Analysis, symbol: &Symbol, offset: usize) -> bool {
     symbol.class == Class::Const
         || doc.indexes[0]
             .iter()

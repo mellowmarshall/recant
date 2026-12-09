@@ -9,6 +9,7 @@ mod const_array_shape;
 mod const_ascii_catalog;
 mod const_builtins;
 mod const_builtins_catalog;
+mod const_byte_splits;
 mod const_int_catalog;
 mod const_let_methods;
 mod const_let_types;

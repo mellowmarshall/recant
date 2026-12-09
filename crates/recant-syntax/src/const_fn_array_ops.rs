@@ -64,16 +64,61 @@ pub(crate) fn checked_array(values: Vec<ConstValue>, span: Span) -> Result<Const
             "constant array requires 1..=1024 scalar leaves",
         ));
     }
-    if let ConstValue::Bytes(first) = &values[0]
-        && (values.iter()).any(|v| matches!(v, ConstValue::Bytes(b) if b.len() != first.len()))
-    {
-        return Err(invalid(span, "constant array length mismatch"));
-    }
     let ty = crate::const_fn_check::value_type(&values[0]);
     for value in &values[1..] {
         crate::const_fn_records::expect(&ty, &crate::const_fn_check::value_type(value), span)?;
     }
     Ok(ConstValue::RecordArray(values.into()))
+}
+
+fn byte_row(value: &ConstValue) -> Option<usize> {
+    match value {
+        ConstValue::Bytes(bytes) => Some(bytes.len()),
+        other => crate::const_fn_records::byte_items(other).map(|items| items.len()),
+    }
+}
+
+pub(crate) fn byte_rows(values: &[ConstValue], span: Span) -> Result<(), Diagnostic> {
+    if !values.iter().any(|v| matches!(v, ConstValue::Bytes(_))) {
+        return Ok(());
+    }
+    let mut lengths = values.iter().filter_map(byte_row);
+    let first = lengths.next();
+    if lengths.any(|length| Some(length) != first) {
+        return Err(invalid(span, "constant array length mismatch"));
+    }
+    Ok(())
+}
+
+fn keeps_byte_rows(old: &ConstValue, new: &ConstValue, span: Span) -> Result<(), Diagnostic> {
+    match (old, new) {
+        (ConstValue::Record(_, fields), ConstValue::Record(_, values)) => {
+            for (name, old) in fields.iter() {
+                if let Some((_, new)) = values.iter().find(|(n, _)| n == name) {
+                    keeps_byte_rows(old, new, span)?;
+                }
+            }
+            Ok(())
+        }
+        (ConstValue::RecordArray(rows), ConstValue::RecordArray(_) | ConstValue::Array(..)) => {
+            let values = crate::const_record_reads::elements(new, span)?;
+            for (old, new) in rows.iter().zip(&values) {
+                let ConstValue::Bytes(bytes) = old else {
+                    keeps_byte_rows(old, new, span)?;
+                    continue;
+                };
+                match byte_row(new) {
+                    None => return Err(invalid(span, "constant structural type mismatch")),
+                    Some(length) if length != bytes.len() => {
+                        return Err(invalid(span, "constant array length mismatch"));
+                    }
+                    Some(_) => {}
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 impl Evaluator<'_> {
@@ -104,6 +149,7 @@ impl Evaluator<'_> {
                 out.push(self.expr(value)?);
             }
         }
+        byte_rows(&out, span)?;
         checked_array(out, span)
     }
 
@@ -125,6 +171,7 @@ impl Evaluator<'_> {
                 "cannot assign to an immutable local or parameter",
             ));
         }
+        let before = root.clone();
         let mut resolved = Vec::new();
         let mut old = root.clone();
         for access in path {
@@ -152,6 +199,7 @@ impl Evaluator<'_> {
         };
         let value = crate::const_fn_records::assign_value(&old, value, name.span)?;
         replace(&mut root, &resolved, value, name.span)?;
+        keeps_byte_rows(&before, &root, name.span)?;
         self.locals.insert(name.text.clone(), (root, true));
         Ok(())
     }

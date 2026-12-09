@@ -262,21 +262,37 @@ fn groups(
     pack(rows, &outer, method, span)
 }
 
-fn flatten(receiver: &ConstValue, span: Span) -> Result<ConstValue, Diagnostic> {
-    let nested =
-        |row: &ConstValue| matches!(row, ConstValue::Array(..) | ConstValue::RecordArray(_));
+pub(crate) fn grid(
+    method: &str,
+    receiver: &ConstValue,
+    span: Span,
+) -> Result<(Vec<Vec<ConstValue>>, Cell), Diagnostic> {
+    let nested = |row: &ConstValue| {
+        matches!(
+            row,
+            ConstValue::Array(..) | ConstValue::RecordArray(_) | ConstValue::Bytes(_)
+        )
+    };
     let rows = match receiver {
         ConstValue::Array(_, _, dims) if dims.len() >= 2 => elements(receiver, span)?,
         ConstValue::RecordArray(rows) if !rows.is_empty() && rows.iter().all(nested) => {
             rows.to_vec()
         }
-        _ => return Err(grid_error("flatten", span)),
+        _ => return Err(grid_error(method, span)),
     };
-    let mut items = Vec::new();
+    let mut item = None;
+    let mut grid = Vec::new();
     for row in &rows {
-        items.extend(elements(row, span)?);
+        let (items, cell) = sequence(row, method, "receiver", span)?;
+        item = item.or(cell);
+        grid.push(items);
     }
-    pack(items, &cell(&rows[0]), "flatten", span)
+    Ok((grid, item))
+}
+
+fn flatten(receiver: &ConstValue, span: Span) -> Result<ConstValue, Diagnostic> {
+    let (grid, item) = grid("flatten", receiver, span)?;
+    pack(grid.into_iter().flatten().collect(), &item, "flatten", span)
 }
 
 fn repeat(receiver: &ConstValue, k: u32, span: Span) -> Result<ConstValue, Diagnostic> {

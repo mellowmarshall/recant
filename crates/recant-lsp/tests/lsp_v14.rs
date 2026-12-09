@@ -561,7 +561,7 @@ fn new_methods_hint_sound_types() {
             ),
             ("let half = front.1", ": [u32; 2]"),
             ("let item = back.1", ": u32"),
-            ("let bytes = TEXT.split_first()", ""),
+            ("let bytes = TEXT.split_first()", ": (u8, [u8; 2])"),
         ],
     );
     for statement in [

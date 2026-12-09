@@ -16,10 +16,10 @@ const PREDICATES: [&str; 8] = ["==", "!=", "<", ">", "<=", ">=", "&&", "||"];
 pub(crate) fn composite(doc: &Analysis, start: usize, end: usize) -> Shape {
     let tokens = tokens(doc);
     let ops = top_level(tokens, start, end)?;
-    let shape = if ops.iter().any(|o| tokens[*o].matches_terminal("as")) {
-        return None;
-    } else if predicate(tokens, &ops) {
+    let shape = if predicate(tokens, &ops) {
         Some("bool".into())
+    } else if ops.iter().any(|o| tokens[*o].matches_terminal("as")) {
+        return None;
     } else if ops.is_empty() {
         expression(doc, start, end, 32)?
     } else if ops.iter().all(|o| arithmetic(&tokens[*o])) {
@@ -247,8 +247,26 @@ fn named(doc: &Analysis, index: usize, depth: usize) -> Shape {
         let ty = ty.strip_prefix("type ").unwrap_or(ty);
         return Some(Some(ty.strip_prefix("enum ").unwrap_or(ty).to_owned()));
     }
-    value?;
-    inferred.or_else(|| symbol.struct_type.is_some().then_some(None))
+    let value = value?;
+    inferred
+        .or_else(|| symbol.struct_type.is_some().then_some(None))
+        .or_else(|| truth(doc, value.start, value.end, depth).then(|| Some("bool".into())))
+}
+
+fn truth(doc: &Analysis, start: usize, end: usize, depth: usize) -> bool {
+    scalar(doc, start, end, depth).as_deref() == Some("bool")
+}
+
+pub(crate) fn boolean(doc: &Analysis, file: usize, symbol: &Symbol) -> bool {
+    let local = file == 0 && symbol.class == Class::Variable && symbol.scalar.is_none();
+    let value = symbol
+        .initializer
+        .as_ref()
+        .filter(|n| local && n.rule == Rule::Expression);
+    value.is_some_and(|n| {
+        crate::const_receiver::constant(doc, symbol, symbol.selection.start)
+            && element(doc, n.start, n.end, 32).as_deref() == Some("bool")
+    })
 }
 
 fn constant(doc: &Analysis, file: usize, symbol: &Symbol, depth: usize) -> Option<String> {
@@ -317,7 +335,8 @@ fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {
     }
     let method = tokens[callee].text.as_str();
     let receiver = element(doc, start, callee - 1, depth)
-        .filter(|_| !(ascii(method) && byte_read(doc, start, callee - 2, depth)));
+        .filter(|_| !(ascii(method) && byte_read(doc, start, callee - 2, depth)))
+        .map(|shape| crate::const_byte_splits::sized(doc, start, callee - 1, method, shape));
     if matches!(method, "repeat" | "skip" | "split_at") {
         return Some(
             receiver.and_then(|shape| resized(method, &turbofish(tokens, callee)?.text, &shape)),

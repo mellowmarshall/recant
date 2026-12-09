@@ -128,6 +128,11 @@ mod aes_encrypt;
 mod aes_round_expand;
 mod arrays;
 mod beachhead_12;
+mod conv_qcnn;
+#[path = "../support/conv_qcnn_ir.rs"]
+mod conv_qcnn_ir;
+#[path = "../support/conv_qcnn_near.rs"]
+mod conv_qcnn_near;
 mod cordic;
 mod default_target;
 mod deflate_dist;

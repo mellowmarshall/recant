@@ -54,6 +54,11 @@ mod checker;
 mod clauses;
 mod constant;
 mod consume;
+mod conv_qcnn;
+#[path = "../../../recant-lift/tests/support/conv_qcnn_ir.rs"]
+mod conv_qcnn_ir;
+#[path = "../../../recant-lift/tests/support/conv_qcnn_near.rs"]
+mod conv_qcnn_near;
 mod cordic;
 mod costing;
 mod crc32_rv32;

@@ -67,14 +67,12 @@ pub(crate) fn shown(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<Opti
     let source = &doc.graph.files[file];
     let tokens = &source.tokens;
     let inferred = |start: usize, end: usize| {
-        (file == 0)
-            .then(|| {
-                Some(symbol)
-                    .filter(|symbol| symbol.class == Class::Const)
-                    .and_then(|_| crate::const_value_types::shape(doc, start, end))
-                    .or_else(|| crate::const_let_types::composite(doc, start, end).flatten())
-            })
-            .flatten()
+        let local =
+            || (file == 0).then(|| crate::const_let_types::composite(doc, start, end).flatten());
+        Some(symbol)
+            .filter(|symbol| symbol.class == Class::Const)
+            .and_then(|_| crate::const_value_types::shape(doc, file, start, end))
+            .or_else(|| local().flatten())
     };
     if let Some(key) = symbol.struct_type.as_deref().filter(|k| k.starts_with('$')) {
         let Some(owner) = doc.indexes[file]

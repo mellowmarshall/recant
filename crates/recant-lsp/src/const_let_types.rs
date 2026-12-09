@@ -11,7 +11,7 @@ use recant_syntax::lexer::{Kind, Token};
 
 type Shape = Option<Option<String>>;
 
-const PREDICATES: [&str; 8] = ["==", "!=", "<", ">", "<=", ">=", "&&", "||"];
+pub(crate) const PREDICATES: [&str; 8] = ["==", "!=", "<", ">", "<=", ">=", "&&", "||"];
 
 pub(crate) fn composite(doc: &Analysis, start: usize, end: usize) -> Shape {
     let tokens = tokens(doc);

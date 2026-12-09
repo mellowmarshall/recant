@@ -139,7 +139,9 @@ fn describe(doc: &Analysis, hit: &Resolved<'_>) -> String {
     let symbol = hit.symbol;
     let signature = signature(doc, hit.file, symbol);
     let mut detail = symbol.class.label().to_owned();
-    if let Some(tuple) = crate::tuple_symbols::shown(doc, hit.file, symbol) {
+    if let Some(ty) = crate::const_pattern_shape::hinted(doc, hit.file, symbol) {
+        detail.push_str(&format!(" · {ty}"));
+    } else if let Some(tuple) = crate::tuple_symbols::shown(doc, hit.file, symbol) {
         if let Some(shape) = tuple {
             detail.push_str(&format!(" · {shape}"));
         }
@@ -152,7 +154,10 @@ fn describe(doc: &Analysis, hit: &Resolved<'_>) -> String {
         detail.push_str(&format!(" · {ty}"));
     } else if crate::const_let_types::boolean(doc, hit.file, symbol) {
         detail.push_str(" · bool");
-    } else if let Some(scalar) = doc.scalar_type(hit.file, symbol) {
+    } else if let Some(scalar) = doc
+        .scalar_type(hit.file, symbol)
+        .filter(|ty| *ty != "word" || !crate::const_pattern_shape::opaque(doc, hit.file, symbol))
+    {
         detail.push_str(&format!(" · {scalar}"));
     } else if let Some(shape) = crate::const_pattern_shape::compound(doc, hit.file, symbol) {
         detail.push_str(&format!(" · {shape}"));

@@ -149,6 +149,7 @@ module.exports = {
   const_postfix: $ => prec.dynamic(-1, prec.left(seq(
     field('receiver', choice(
       $.number,
+      $.scalar_limit,
       $.byte_string_literal,
       $.byte_string_index,
       $.const_array_literal,

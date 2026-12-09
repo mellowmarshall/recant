@@ -1,0 +1,524 @@
+================================================================================
+Ed2027 scalar limits BITS BYTES MIN MAX as values, patterns, and postfix receivers
+================================================================================
+
+edition "2027"
+
+const W: u32 = u64::BITS
+const NB: u32 = u64::BYTES
+
+const fn bits_class(x: u32) -> u32 {
+  match x {
+    u8::BITS => 1,
+    u64::BYTES => 2,
+    i8::MIN..=i8::MAX => 3,
+    _ => 0,
+  }
+}
+
+const TZ: u32 = u64::BITS.trailing_zeros()
+const ONES: u32 = u64::BYTES.count_ones()
+const NEG: (i8, bool) = i8::MIN.overflowing_neg()
+const CARRY: u8 = u8::MAX.carrying_add(1, true).0
+
+--------------------------------------------------------------------------------
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (scalar_limit
+      (scalar_type)
+      (identifier)))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (scalar_limit
+      (scalar_type)
+      (identifier)))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (modern_type
+      (scalar_type))
+    (const_block
+      (const_match_expression
+        (place
+          (identifier))
+        (const_match_expr_arm
+          (modern_match_pattern
+            (scalar_limit
+              (scalar_type)
+              (identifier)))
+          (number))
+        (const_match_expr_arm
+          (modern_match_pattern
+            (scalar_limit
+              (scalar_type)
+              (identifier)))
+          (number))
+        (const_match_expr_arm
+          (modern_match_pattern
+            (scalar_pattern_range
+              (scalar_pattern_atom
+                (scalar_limit
+                  (scalar_type)
+                  (identifier)))
+              (scalar_pattern_atom
+                (scalar_limit
+                  (scalar_type)
+                  (identifier)))))
+          (number))
+        (const_match_expr_arm
+          (modern_match_pattern
+            (identifier))
+          (number)))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_postfix
+      (scalar_limit
+        (scalar_type)
+        (identifier))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_postfix
+      (scalar_limit
+        (scalar_type)
+        (identifier))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (tuple_type
+        (modern_type
+          (scalar_type))
+        (modern_type
+          (scalar_type))))
+    (const_postfix
+      (scalar_limit
+        (scalar_type)
+        (identifier))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_postfix
+      (const_postfix
+        (scalar_limit
+          (scalar_type)
+          (identifier))
+        (const_method_suffix
+          (identifier)
+          (number)
+          (place
+            (identifier))))
+      (tuple_index))))
+
+================================================================================
+Ed2027 contextual skip, split_at, and ASCII predicate method calls
+================================================================================
+
+edition "2027"
+
+const fn tail(a: [u8; 3]) -> [u8; 2] {
+  a.skip::<1>()
+}
+const HELLO: [u8; 3] = b"hello".skip::<2>()
+const PX: u32 = ps.skip::<1>().first().x
+const HEAD: [u8; 2] = b"abcd".split_at::<2>().0
+const REST: u32 = b"abcd".split_at::<2>().1.len()
+const DIG: bool = TAG.is_ascii_alphanumeric() && b"hi"[0].is_ascii_digit() && (65 as u8).is_ascii_uppercase()
+
+fn main() {
+  skip
+}
+
+--------------------------------------------------------------------------------
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)
+        (const_word
+          (number))))
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
+    (const_block
+      (const_call
+        (method_target
+          (identifier)
+          (identifier))
+        (const_arguments
+          (const_word
+            (number))))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
+    (const_postfix
+      (byte_string_literal)
+      (const_method_suffix
+        (identifier)
+        (const_arguments
+          (const_word
+            (number))))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (method_target
+        (identifier)
+        (identifier))
+      (const_arguments
+        (const_word
+          (number)))
+      (const_method_suffix
+        (identifier))
+      (identifier)))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (number)))
+    (const_postfix
+      (const_postfix
+        (byte_string_literal)
+        (const_method_suffix
+          (identifier)
+          (const_arguments
+            (const_word
+              (number)))))
+      (tuple_index)))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_postfix
+      (const_postfix
+        (const_postfix
+          (byte_string_literal)
+          (const_method_suffix
+            (identifier)
+            (const_arguments
+              (const_word
+                (number)))))
+        (tuple_index))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (binary_expression
+      (binary_expression
+        (const_call
+          (method_target
+            (identifier)
+            (identifier)))
+        (const_postfix
+          (byte_string_index
+            (byte_string_literal)
+            (number))
+          (const_method_suffix
+            (identifier))))
+      (const_postfix
+        (parenthesized_expression
+          (cast_expression
+            (number)
+            (scalar_type)))
+        (const_method_suffix
+          (identifier)))))
+  (modern_procedure
+    (identifier)
+    (parameter_list)
+    (block
+      (skip_statement))))
+
+================================================================================
+Ed2027 overflowing, carrying, and borrowing tuple results
+================================================================================
+
+edition "2027"
+
+const fn wrap(a: u8, b: u8) -> u8 {
+  let (s, o) = a.overflowing_add(b)
+  let (d, _) = a.overflowing_sub(b)
+  let q = a.overflowing_mul(b).0
+  let (c, carry) = a.carrying_add(b, o)
+  let (w, borrow) = a.borrowing_sub(b, carry)
+  if borrow { d } else { s ^ q ^ c ^ w }
+}
+const LOW: (u64, bool) = a[0].borrowing_sub(b[0], false)
+
+--------------------------------------------------------------------------------
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_function
+    (identifier)
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (const_function_parameter
+      (identifier)
+      (modern_type
+        (scalar_type)))
+    (modern_type
+      (scalar_type))
+    (const_block
+      (const_let
+        (const_tuple_pattern
+          (identifier)
+          (identifier))
+        (const_call
+          (method_target
+            (identifier)
+            (identifier))
+          (place
+            (identifier))))
+      (const_let
+        (const_tuple_pattern
+          (identifier)
+          (identifier))
+        (const_call
+          (method_target
+            (identifier)
+            (identifier))
+          (place
+            (identifier))))
+      (const_let
+        (identifier)
+        (const_call
+          (method_target
+            (identifier)
+            (identifier))
+          (place
+            (identifier))
+          (tuple_index)))
+      (const_let
+        (const_tuple_pattern
+          (identifier)
+          (identifier))
+        (const_call
+          (method_target
+            (identifier)
+            (identifier))
+          (place
+            (identifier))
+          (place
+            (identifier))))
+      (const_let
+        (const_tuple_pattern
+          (identifier)
+          (identifier))
+        (const_call
+          (method_target
+            (identifier)
+            (identifier))
+          (place
+            (identifier))
+          (place
+            (identifier))))
+      (const_if
+        (place
+          (identifier))
+        (const_block
+          (place
+            (identifier)))
+        (const_block
+          (binary_expression
+            (binary_expression
+              (binary_expression
+                (place
+                  (identifier))
+                (place
+                  (identifier)))
+              (place
+                (identifier)))
+            (place
+              (identifier)))))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (tuple_type
+        (modern_type
+          (scalar_type))
+        (modern_type
+          (scalar_type))))
+    (const_call
+      (method_target
+        (place
+          (identifier))
+        (number)
+        (identifier))
+      (array_element
+        (place
+          (identifier))
+        (number))
+      (place
+        (identifier)))))
+
+================================================================================
+Ed2027 multi-index and tuple-index const method receivers
+================================================================================
+
+edition "2027"
+
+const G1: u32 = grid[0][1].count_ones()
+const G2: u32 = gg[0][1].first()
+const G3: u32 = pair.0.len()
+const G4: u32 = pair.1.count_ones()
+const G5: u32 = rows[0].0.len()
+const G6: u32 = rows[0].0[1].count_ones()
+const G7: u32 = p.items[0].count_ones()
+const G8: i32 = p.items[0][1].abs()
+const G9: u32 = alias::GRID[0][1].count_ones()
+const G10: u32 = alias::PAIR.0.len()
+
+--------------------------------------------------------------------------------
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (const_receiver
+        (identifier)
+        (number)
+        (number))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (const_receiver
+        (identifier)
+        (number)
+        (number))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (const_receiver
+        (identifier)
+        (tuple_index))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (const_receiver
+        (identifier)
+        (tuple_index))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (const_receiver
+        (identifier)
+        (number)
+        (tuple_index))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (const_receiver
+        (identifier)
+        (number)
+        (tuple_index)
+        (number))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (method_target
+        (place
+          (identifier)
+          (identifier))
+        (number)
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (const_receiver
+        (identifier)
+        (identifier)
+        (number)
+        (number))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (const_receiver
+        (qualified_name
+          (identifier)
+          (identifier))
+        (number)
+        (number))
+      (const_method_suffix
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type))
+    (const_call
+      (const_receiver
+        (qualified_name
+          (identifier)
+          (identifier))
+        (tuple_index))
+      (const_method_suffix
+        (identifier)))))

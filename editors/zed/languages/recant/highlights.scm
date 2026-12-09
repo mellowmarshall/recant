@@ -182,3 +182,9 @@
   "."
   ":"
 ] @punctuation.delimiter
+
+(scalar_limit (identifier) @constant)
+(const_method_suffix (identifier) @function)
+(const_receiver . (identifier) @variable)
+(const_receiver "." . (identifier) @property)
+(tuple_index) @property

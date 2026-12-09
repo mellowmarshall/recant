@@ -9,8 +9,9 @@
     { "include": "#numbers" },
     { "include": "#procedures" },
     { "include": "#structs" },
-    { "include": "#keywords" },
+    { "include": "#methods" },
     { "include": "#types" },
+    { "include": "#keywords" },
     { "include": "#memory" },
     { "include": "#operators" },
     { "include": "#punctuation" }
@@ -148,9 +149,27 @@
         }
       ]
     },
+    "methods": {
+      "match": "(?<=\\.)([A-Za-z_][A-Za-z0-9_]*)(?=\\s*(?:::\\s*<|\\())",
+      "captures": {
+        "1": { "name": "entity.name.function.method.recant" }
+      }
+    },
     "types": {
-      "name": "storage.type.primitive.recant",
-      "match": "\\b(?:bool|i8|u8|i16|u16|i32|u32)\\b"
+      "patterns": [
+        {
+          "match": "\\b(bool|i8|u8|i16|u16|i32|u32|i64|u64)(::)(MIN|MAX|BITS|BYTES)\\b",
+          "captures": {
+            "1": { "name": "storage.type.primitive.recant" },
+            "2": { "name": "punctuation.separator.recant" },
+            "3": { "name": "constant.language.scalar-limit.recant" }
+          }
+        },
+        {
+          "name": "storage.type.primitive.recant",
+          "match": "\\b(?:bool|i8|u8|i16|u16|i32|u32|i64|u64)\\b"
+        }
+      ]
     },
     "memory": {
       "match": "\\b(m)(?=\\[)",

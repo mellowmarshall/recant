@@ -154,6 +154,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--fuel=",
             "--budget=",
             "--steps=",
+            "--zero-burn",
         ],
     },
     CommandSpec {
@@ -244,6 +245,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--no-shrink",
             "--max-attempts=",
             "--json",
+            "--zero-burn",
         ],
     },
     CommandSpec {
@@ -341,7 +343,7 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
         ],
         ("init", "--edition") => &["2026", "2027"],
         ("init", "--template") => &crate::init_templates::Template::NAMES,
-        ("run" | "test" | "fuzz" | "bench", "--engine") => &["mir", "emu", "both"],
+        ("run" | "test" | "fuzz" | "bench" | "doc", "--engine") => &["mir", "emu", "both"],
         _ => &[],
     }
 }
@@ -446,7 +448,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--strict" => "Fail on optional tool checks too",
         "--summary" => "Leave out per-statement R-NRG-001 notes (cost)",
         "--zero-burn" => {
-            "Refuse each selected procedure that erases bits or is unbounded (cost), any BURN (build, bindgen), any R-MIR burn or unburn in the module or the selected procedure body (mir), fail each file or doc-test whose R-MIR burns or unburns (test), or report each burn or unburn as R-NRG-003 (check)"
+            "Refuse each selected procedure that erases bits or is unbounded (cost), any BURN (build, bindgen), any R-MIR burn or unburn in the module or the selected procedure body (mir), or in the module before it runs (run, fuzz), fail each file or doc-test whose R-MIR burns or unburns (test), or each such doc-test (doc --test), or report each burn or unburn as R-NRG-003 (check)"
         }
         _ => "Command option",
     }

@@ -40,6 +40,7 @@ pub struct Args {
     corpus: Option<String>,
     no_shrink: bool,
     max_attempts: Option<u64>,
+    zero_burn: bool,
 }
 
 pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
@@ -58,6 +59,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
         corpus: None,
         no_shrink: false,
         max_attempts: None,
+        zero_burn: false,
     };
     let mut sets = Vec::new();
     let mut file = None;
@@ -83,8 +85,12 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
             return Err(format!("{a} is given twice"));
         }
         seen.push(a.clone());
-        if matches!(a.as_str(), "--json" | "--opt" | "--named" | "--no-shrink") {
+        if matches!(
+            a.as_str(),
+            "--json" | "--opt" | "--named" | "--no-shrink" | "--zero-burn"
+        ) {
             out.json |= a == "--json";
+            out.zero_burn |= a == "--zero-burn";
             out.opt |= a == "--opt";
             out.named |= a == "--named";
             out.no_shrink |= a == "--no-shrink";
@@ -282,6 +288,15 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
         .opt
         .then(|| stages::module(&a.file, &src, true))
         .transpose()?;
+    let cap = (a.max_attempts).unwrap_or(u64::from(a.iterations) * 128 + 1024);
+    if let Some(f) = opt::zero_burn(a, optimized.as_ref().unwrap_or(&module)) {
+        let tally = report::Tally {
+            cap,
+            ..report::Tally::default()
+        };
+        stages::say(&report::text(a, &tally, Some(f)))?;
+        return Ok(Exit::Diagnostics);
+    }
     stages::checked(&module, |c| {
         stages::checked(optimized.as_ref().unwrap_or(&module), |oc| {
             let compiled = if a.engine == Engines::Mir {
@@ -345,7 +360,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
                 })
             };
             let mut tally = report::Tally {
-                cap: (a.max_attempts).unwrap_or(u64::from(a.iterations) * 128 + 1024),
+                cap,
                 ..report::Tally::default()
             };
             let mut failure = None;

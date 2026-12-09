@@ -138,6 +138,7 @@ mod tiers;
 mod tuples;
 mod usage;
 mod with_uncompute;
+mod zero_burn_parity;
 
 mod wide_language;
 

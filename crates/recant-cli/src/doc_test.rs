@@ -162,14 +162,9 @@ pub(crate) fn run_one(t: &DocTest, o: Options) -> Outcome {
     reason.map_or(Outcome::Passed, Outcome::Failed)
 }
 
-/// Run every doc-test of `set` on R-MIR. A block is checked as the text of
-/// its module's own path, so relative imports resolve beside the module.
-pub(crate) fn run(set: &DocSet) -> Report {
-    let o = Options {
-        engine: Engines::Mir,
-        opt: false,
-        zero_burn: false,
-    };
+/// Run every doc-test of `set` with the options `o`. A block is checked as the
+/// text of its module's own path, so relative imports resolve beside the module.
+pub(crate) fn run(set: &DocSet, o: Options) -> Report {
     let mut report = Report::default();
     for m in &set.modules {
         let item = |line, inner| owner(m, line, inner);

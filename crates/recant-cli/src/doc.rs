@@ -22,6 +22,9 @@ pub(crate) const FLAGS: &[&str] = &[
     "--check",
     "--test",
     "--deny-missing-docs",
+    "--engine=",
+    "--opt",
+    "--zero-burn",
 ];
 
 pub(crate) const USAGE: &str =
@@ -29,12 +32,14 @@ pub(crate) const USAGE: &str =
              Generate Markdown, HTML or JSON documentation from .rc files (default .),
              including //! and /// comments, contracts, secrecy, attributes and energy bounds.
              Intra-doc links [`Name`], [`Type::Item`] and [`alias::Item`] link to their items.
-  recant doc [PATH...] [--check] [--deny-missing-docs] [--test] [--params PARAMS] [--json]
+  recant doc [PATH...] [--check] [--deny-missing-docs] [--params PARAMS] [--json]
+             [--test [--engine mir|emu|both] [--opt] [--zero-burn]]
              --check reports broken intra-doc links and doc coverage of modules and items.
              --deny-missing-docs implies --check and fails when a module or item has no docs.
              --test runs fenced recant or rc code blocks in docs: each must check and pass
              its // run: lines; `ignore` skips a block, `no_run` only checks it and
              `compile_fail` requires its check to fail. Backtick and tilde fences work.
+             --engine (default mir), --opt and --zero-burn run doc-tests as recant test does.
 ";
 
 /// Output format for `recant doc`.
@@ -59,6 +64,9 @@ pub struct Args {
     pub(crate) check: bool,
     pub(crate) test: bool,
     pub(crate) deny_missing: bool,
+    pub(crate) engine: crate::args_test::Engines,
+    pub(crate) opt: bool,
+    pub(crate) zero_burn: bool,
 }
 
 pub(crate) fn parse_args<'a>(
@@ -73,6 +81,19 @@ pub(crate) fn parse_args<'a>(
         get("--test").is_some(),
         get("--deny-missing-docs").is_some(),
     );
+    if !test
+        && let Some(flag) = ["--engine", "--opt", "--zero-burn"]
+            .into_iter()
+            .find(|f| get(f).is_some())
+    {
+        return Err(format!("`{flag}` requires --test"));
+    }
+    let engine = match val("--engine") {
+        None | Some("mir") => crate::args_test::Engines::Mir,
+        Some("emu") => crate::args_test::Engines::Emu,
+        Some("both") => crate::args_test::Engines::Both,
+        Some(e) => return Err(format!("unknown engine `{e}`: mir, emu or both")),
+    };
     if check || test || deny_missing {
         for flag in ["--out", "--format"] {
             if get(flag).is_some() {
@@ -105,6 +126,9 @@ pub(crate) fn parse_args<'a>(
         check: check || deny_missing,
         test,
         deny_missing,
+        engine,
+        opt: get("--opt").is_some(),
+        zero_burn: get("--zero-burn").is_some(),
     })
 }
 

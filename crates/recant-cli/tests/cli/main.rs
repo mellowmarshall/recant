@@ -204,6 +204,7 @@ mod stdlib_number;
 mod stdlib_permute;
 mod stdlib_prng_ecc_transform;
 mod stdlib_sort;
+mod stdlib_sponge;
 
 mod strided_loops;
 

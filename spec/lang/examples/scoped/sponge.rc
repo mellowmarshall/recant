@@ -1,0 +1,241 @@
+//! Reversible sponge permutations with zero erasure: NIST SP 800-232 Ascon-p
+//! on 320 bits, Gimli on 384 bits and the Sparkle Alzette ARX-box on 64 bits.
+//! `recant` applies the exact inverse. No hash, AEAD or mode is included.
+edition "2027"
+
+/// Ascon round constants; `R` rounds use the last `R` of them.
+const ASCON_RC: [u64; 12] = [0xF0, 0xE1, 0xD2, 0xC3, 0xB4, 0xA5, 0x96, 0x87, 0x78, 0x69, 0x5A, 0x4B]
+/// Ascon linear-layer rotation pairs for words `x0` to `x4`.
+const ASCON_ROT: [(u32, u32); 5] = [(19, 28), (61, 39), (1, 6), (10, 17), (7, 41)]
+
+/// Mask (bit `k`: rotate by `k`) of the inverse of the 64-bit circulant
+/// `q = 1 + R^a + R^b`: `q^63`, the product of `q^(2^k)` for `k < 6`.
+const fn circulant_inv(a: u32, b: u32) -> u64 {
+  let mut acc: u64 = 1
+  for k in 0..6 {
+    acc ^= acc.rotate_left((a << k) % 64) ^ acc.rotate_left((b << k) % 64)
+  }
+  acc
+}
+
+/// Reference Ascon-p with the last `R` round constants.
+const fn ascon_p_ref<const R: u32>(state: [u64; 5]) -> [u64; 5] {
+  let mut x = state
+  for i in 0..R {
+    x[2] ^= ASCON_RC[12 - R + i]
+    x[0] ^= x[4]
+    x[4] ^= x[3]
+    x[2] ^= x[1]
+    let t = x
+    for j in 0..5 {
+      x[j] ^= (t[(j + 1) % 5] ^ 0xFFFFFFFFFFFFFFFF) & t[(j + 2) % 5]
+    }
+    x[1] ^= x[0]
+    x[0] ^= x[4]
+    x[3] ^= x[2]
+    x[2] ^= 0xFFFFFFFFFFFFFFFF
+    let u = x
+    for j in 0..5 {
+      x[j] ^= u[j].rotate_right(ASCON_ROT[j].0) ^ u[j].rotate_right(ASCON_ROT[j].1)
+    }
+  }
+  x
+}
+
+/// Reference Gimli: 24 rounds of column SP-boxes, swaps and constants.
+const fn gimli_ref(state: [u32; 12]) -> [u32; 12] {
+  let mut s = state
+  for k in 0..24 {
+    let r = 24 - k
+    for c in 0..4 {
+      let x = s[c].rotate_left(24)
+      let y = s[4 + c].rotate_left(9)
+      let z = s[8 + c]
+      s[8 + c] = x ^ (z << 1) ^ ((y & z) << 2)
+      s[4 + c] = y ^ x ^ ((x | z) << 1)
+      s[c] = z ^ y ^ ((x & y) << 3)
+    }
+    let q = s
+    for i in 0..4 {
+      s[i] = q[i ^ ((r & 3) == 0) as u32 ^ (((r & 3) == 2) as u32 << 1)]
+    }
+    if (r & 3) == 0 {
+      s[0] ^= 0x9E377900 ^ r
+    }
+  }
+  s
+}
+
+/// Reference Alzette on `(x, y)` with round constant `c`.
+const fn alzette_ref(x: u32, y: u32, c: u32) -> (u32, u32) {
+  let mut a = x
+  let mut b = y
+  let rot: [(u32, u32); 4] = [(31, 24), (17, 17), (0, 31), (24, 16)]
+  for i in 0..4 {
+    a = a.wrapping_add(b.rotate_right(rot[i].0))
+    b ^= a.rotate_right(rot[i].1)
+    a ^= c
+  }
+  (a, b)
+}
+
+const assert ascon_p_ref::<12>([0x0000080100CC0002, 0, 0, 0, 0]) == [0x9B1E5494E934D681, 0x4BC3A01E333751D2, 0xAE65396C6B34B81A, 0x3C7FD4A4D56A4DB3, 0x1A5C464906C5976D]
+const assert circulant_inv(19, 28) == 0x9224B6D24B6EDA49 && circulant_inv(7, 41) == 0xB0A5F318F3712E3F
+const assert gimli_ref([0, 0x9E3779BA, 0x3C6EF37A, 0xDAA66D46, 0x78DDE724, 0x1715611A, 0xB54CDB2E, 0x53845566, 0xF1BBCFC8, 0x8FF34A5A, 0x2E2AC522, 0xCC624026]) == [0xBA11C85A, 0x91BAD119, 0x380CE880, 0xD24C2C68, 0x3ECEFFEA, 0x277A921C, 0x4F73A0BD, 0xDA5A9CD8, 0x84B673F0, 0x34E52FF7, 0x9E2BEF49, 0xF41BB8D6]
+const assert alzette_ref(0, 0, 0xB7E15162) == (0x44DD4DE9, 0xE5581F2D)
+
+/// Ascon linear layer `x ^= (x rotr A) ^ (x rotr B)`, undone by `circulant_inv`.
+#[budget(erased_bits <= 0)]
+fn ascon_lin<const A: u32, const B: u32>(x: &mut u64) {
+  local t: (u64, u64) = (0, circulant_inv(A, B)) {
+    t.0 ^= x ^ ((x >> A) | (x << (64 - A))) ^ ((x >> B) | (x << (64 - B)))
+    t.0 <=> x
+    for i in 0..64 {
+      t.0 ^= x & (0 - (t.1 & 1))
+      x rotr= 1
+      t.1 rotr= 1
+    }
+  } delocal t = (0, circulant_inv(A, B))
+}
+
+/// One Ascon-p round with round constant `rc` on `state = [x0, ..., x4]`:
+/// the 5-bit S-box layer, then the linear layer.
+#[budget(erased_bits <= 0)]
+fn ascon_round(state: &mut [u64; 5], rc: &u64) {
+  local x: (u64, u64, u64, u64, u64) {
+    x.0 <=> state[0]
+    x.1 <=> state[1]
+    x.2 <=> state[2]
+    x.3 <=> state[3]
+    x.4 <=> state[4]
+    x.2 ^= rc
+    x.0 ^= x.4
+    x.4 ^= x.3
+    x.2 ^= x.1
+    local t: (u64, u64) {
+      t.0 ^= x.0
+      t.1 ^= x.1
+      x.0 ^= ~x.1 & x.2
+      x.1 ^= ~x.2 & x.3
+      x.2 ^= ~x.3 & x.4
+      x.3 ^= ~x.4 & t.0
+      x.4 ^= ~t.0 & t.1
+      t.0 ^= x.0 ^ (~x.1 & (x.2 ^ (~x.3 & x.4)))
+      t.1 ^= x.1 ^ (~x.2 & (x.3 ^ (~x.4 & x.0)))
+    } delocal t
+    x.1 ^= x.0
+    x.0 ^= x.4
+    x.3 ^= x.2
+    x.2 ^= 0xFFFFFFFFFFFFFFFF
+    cant ascon_lin::<19, 28>(&mut x.0)
+    cant ascon_lin::<61, 39>(&mut x.1)
+    cant ascon_lin::<1, 6>(&mut x.2)
+    cant ascon_lin::<10, 17>(&mut x.3)
+    cant ascon_lin::<7, 41>(&mut x.4)
+    x.4 <=> state[4]
+    x.3 <=> state[3]
+    x.2 <=> state[2]
+    x.1 <=> state[1]
+    x.0 <=> state[0]
+  } delocal x
+}
+
+/// Ascon-p with `R` rounds, `1 <= R <= 12`, using the last `R` constants.
+#[budget(erased_bits <= 0)]
+fn ascon_p<const R: u32>(state: &mut [u64; 5]) {
+  assert R >= 1 && R <= 12
+  for i in 0..R {
+    with {
+      let rc: u64 = ASCON_RC[12 - R + i]
+    } do {
+      cant ascon_round(state, &rc)
+    }
+  }
+}
+
+/// Ascon-p12, the initialization and finalization permutation.
+#[budget(erased_bits <= 0)]
+fn ascon_p12(state: &mut [u64; 5]) {
+  cant ascon_p::<12>(state)
+}
+
+/// Ascon-p8, the Ascon-AEAD128 data permutation.
+#[budget(erased_bits <= 0)]
+fn ascon_p8(state: &mut [u64; 5]) {
+  cant ascon_p::<8>(state)
+}
+
+/// Ascon-p6, the Ascon-128 v1.2 data permutation.
+#[budget(erased_bits <= 0)]
+fn ascon_p6(state: &mut [u64; 5]) {
+  cant ascon_p::<6>(state)
+}
+
+/// Gimli SP-box on a column `(x, y, z)`. Output bit `j` needs input bits
+/// `j` and below, so the old words are cleared bit by bit from the top.
+#[budget(erased_bits <= 0)]
+fn gimli_spbox(x: &mut u32, y: &mut u32, z: &mut u32) {
+  x rotl= 24
+  y rotl= 9
+  local n: (u32, u32, u32, u32) = (0, 0, 0, 0x80000000) {
+    n.0 ^= z ^ y ^ ((x & y) << 3)
+    n.1 ^= y ^ x ^ ((x | z) << 1)
+    n.2 ^= x ^ (z << 1) ^ ((y & z) << 2)
+    for i in 0..32 {
+      z ^= n.3 & (n.0 ^ y ^ ((x & y) << 3))
+      y ^= n.3 & (n.1 ^ x ^ ((x | z) << 1))
+      x ^= n.3 & (n.2 ^ (z << 1) ^ ((y & z) << 2))
+      n.3 rotr= 1
+    }
+    x <=> n.0
+    y <=> n.1
+    z <=> n.2
+  } delocal n = (0, 0, 0, 0x80000000)
+}
+
+/// Gimli permutation on `state`, rounds 24 down to 1.
+#[budget(erased_bits <= 0)]
+fn gimli_permute(state: &mut [u32; 12]) {
+  for k in 0..24 {
+    for c in 0..4 {
+      local v: (u32, u32, u32) {
+        v.0 <=> state[c]
+        v.1 <=> state[4 + c]
+        v.2 <=> state[8 + c]
+        cant gimli_spbox(&mut v.0, &mut v.1, &mut v.2)
+        v.2 <=> state[8 + c]
+        v.1 <=> state[4 + c]
+        v.0 <=> state[c]
+      } delocal v
+    }
+    if (k & 3) == 0 {
+      state[0] <=> state[1]
+      state[2] <=> state[3]
+      state[0] ^= ((0x9E377900 ^ (24 - k)) as u32)
+    } else if (k & 3) == 2 {
+      state[0] <=> state[2]
+      state[1] <=> state[3]
+    }
+  }
+}
+
+/// One Alzette round: `x += y rotr A`, `y ^= x rotr B`, `x ^= c`.
+#[budget(erased_bits <= 0)]
+fn alzette_round<const A: u32, const B: u32>(x: &mut u32, y: &mut u32, c: &u32) {
+  y rotr= A
+  x += y
+  y rotl= A
+  x rotr= B
+  y ^= x
+  x rotl= B
+  x ^= c
+}
+
+/// Alzette ARX-box on `(x, y)` with round constant `c`, four rounds.
+#[budget(erased_bits <= 0)]
+fn alzette(x: &mut u32, y: &mut u32, c: &u32) {
+  cant alzette_round::<31, 24>(x, y, c)
+  cant alzette_round::<17, 17>(x, y, c)
+  cant alzette_round::<0, 31>(x, y, c)
+  cant alzette_round::<24, 16>(x, y, c)
+}

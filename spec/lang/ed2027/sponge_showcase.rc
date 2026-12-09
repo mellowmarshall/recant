@@ -1,0 +1,35 @@
+//! Reversible sponge permutations on their published inputs: Ascon-p12 on
+//! the NIST SP 800-232 Ascon-Hash256 IV, Gimli on the CHES 2017 test state
+//! and Alzette with the first Sparkle constant. `recant main` restores them.
+edition "2027"
+
+import "std/sponge.rc" as sponge
+
+/// The Ascon-Hash256 initial state before `p12`.
+const ASCON_IV: [u64; 5] = [0x0000080100CC0002, 0, 0, 0, 0]
+/// The Gimli test state, word `i` equal to `i^3 + i * 0x9E3779B9`.
+const GIMLI_IN: [u32; 12] = [0, 0x9E3779BA, 0x3C6EF37A, 0xDAA66D46, 0x78DDE724, 0x1715611A, 0xB54CDB2E, 0x53845566, 0xF1BBCFC8, 0x8FF34A5A, 0x2E2AC522, 0xCC624026]
+
+/// The Alzette left word.
+ax: u32
+/// The Alzette right word.
+ay: u32
+/// The Sparkle constant `c0`.
+ac: u32
+/// The Ascon state.
+ascon: [u64; 5]
+/// The Gimli state.
+gimli: [u32; 12]
+
+/// Load the inputs, then apply each permutation once.
+#[budget(erased_bits <= 0)]
+fn main() {
+  ascon ^= ASCON_IV
+  gimli ^= GIMLI_IN
+  ac ^= 0xB7E15162
+  cant sponge::ascon_p12(&mut ascon)
+  cant sponge::gimli_permute(&mut gimli)
+  cant sponge::alzette(&mut ax, &mut ay, &ac)
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [1155354089, 3847757613, 3084996962, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3912554113, 2602456212, 859263442, 1271111710, 1798617114, 2925869420, 3580513715, 1015010468, 113612653, 442254921, 3121727578, 2444939545, 940370048, 3528207464, 1053753322, 662344220, 1332977853, 3663371480, 2226549744, 887435255, 2653679433, 4095457494] with fuel 10000000 with budget 10000000

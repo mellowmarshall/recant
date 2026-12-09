@@ -127,6 +127,7 @@ pub mod stages;
 pub mod test_runner;
 mod test_runner_json;
 mod zero_burn;
+mod zero_burn_gate;
 
 use args::{Cmd, HINT};
 use exit::Exit;
@@ -193,7 +194,11 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             sets,
             named,
             check,
+            zero_burn,
         } => {
+            if zero_burn {
+                zero_burn_gate::refuse(&file, &stages::module(&file, &stages::read(&file)?, opt)?)?;
+            }
             if check.round_trip || check.both {
                 let flags = run_trace::Flags { trace, json, named };
                 run_check::command(&file, &opts, &input, (opt, &sets), check, flags)

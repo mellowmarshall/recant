@@ -61,11 +61,12 @@ pub(super) fn text(a: &Args, t: &Tally, failure: Option<Failure>) -> String {
     if a.json {
         let failure = failure.map_or_else(|| "null".into(), |f| json_failure(a, &f));
         return format!(
-            "{{\"passed\":{passed},\"seed\":{},\"iterations\":{},\"checked\":{checked},\"skipped_requires\":{skipped},\"engine\":\"{engine}\",\"max_steps\":{},\"opt\":{},\"replay\":{},\"max_attempts\":{},\"corpus_replayed\":{},\"corpus_saved\":{},\"failure\":{failure}}}\n",
+            "{{\"passed\":{passed},\"seed\":{},\"iterations\":{},\"checked\":{checked},\"skipped_requires\":{skipped},\"engine\":\"{engine}\",\"max_steps\":{},\"opt\":{},\"zero_burn\":{},\"replay\":{},\"max_attempts\":{},\"corpus_replayed\":{},\"corpus_saved\":{},\"failure\":{failure}}}\n",
             a.seed,
             a.iterations,
             a.max_steps,
             a.opt,
+            a.zero_burn,
             a.replay
                 .as_ref()
                 .map_or_else(|| "null".into(), |ws| format!("{ws:?}")),

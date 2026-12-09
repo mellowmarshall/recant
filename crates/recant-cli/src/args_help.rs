@@ -33,7 +33,7 @@ pub fn usage() -> String {
                    [--zero-burn]
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                      [--engine mir|emu|both] [--fuel N] [--budget N] [--steps N] [--opt]
-                     [--trace [--trace-limit N]] [--round-trip] [--json] [--named]
+                     [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                        [--fuel N] [--budget N] [--opt] [--max-events N]
                        [--commands CMDS] [--json] [--named]
@@ -53,7 +53,7 @@ pub fn usage() -> String {
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt]
                      [--set PATH=VALUE ... | --replay W,W,... | --replay '{{ PATH = VALUE, ... }}']
-                     [--corpus DIR] [--no-shrink] [--max-attempts N] [--named] [--json]
+                     [--corpus DIR] [--no-shrink] [--max-attempts N] [--named] [--json] [--zero-burn]
 {BENCH_USAGE}{REPL_USAGE}{COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
 
   After `--` every argument is a path; `fmt` reads stdin for `-`.
@@ -129,12 +129,15 @@ pub fn usage() -> String {
              prints `roundtrip: ok` or `roundtrip: failed (REASON)`; --engine both runs mir and
              emu and prints `engines: match` or `engines: diverge (REASON)`. Either exits 1 on a
              failure; with --json, one recant.run.v1 object. Neither takes --trace;
-             --round-trip does not take --backward.
+             --round-trip does not take --backward. --zero-burn refuses a lowered (after --opt)
+             module with a burn or unburn before it runs.
   fuzz       test deterministic inputs (default 256, seed 0x524543414E540001, engine both).
              Keep scope slots zero; filter requires, then check ensures and reverse execution.
              --max-steps is a hard bound per engine run (default 100000); raw memory size
              comes from the first // run: line. Rejected inputs stop at 128*iterations+1024 attempts.
              --opt compares original and optimized execution on each selected engine.
+             --zero-burn fails (property zero_burn) before any input runs when the lowered
+             (after --opt) module has a burn or unburn.
              --replay checks exactly one store (variables then memory), without shrinking;
              invalid requires or nonzero scope slots fail. JSON includes opt and replay.
              --replay '{{ PATH = VALUE, ... }}' names the store; unnamed words are 0.

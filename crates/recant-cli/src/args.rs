@@ -116,6 +116,8 @@ pub enum Cmd {
         named: bool,
         #[doc = "Round-trip and cross-engine checks."]
         check: crate::run_check::Mode,
+        #[doc = "Refuse a lowered module with a burn or unburn before running it."]
+        zero_burn: bool,
     },
     /// `profile FILE ...` (both engines, forward: `opts.engine` and
     /// `opts.backward` are not used).
@@ -406,6 +408,7 @@ fn run_cmd<'a>(
         sets,
         named: get("--named").is_some(),
         check,
+        zero_burn: get("--zero-burn").is_some(),
     })
 }
 

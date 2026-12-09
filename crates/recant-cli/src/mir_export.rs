@@ -110,20 +110,7 @@ fn zero_burn(a: &Args, m: &Module, only: Option<usize>) -> Result<(), Exit> {
         Some(k) => vec![procs[k]],
         None => procs,
     };
-    let burns = scope
-        .iter()
-        .flat_map(|p| &p.blocks)
-        .flat_map(|b| &b.body)
-        .filter(|i| {
-            matches!(
-                i,
-                Instr::Flag {
-                    op: FlagOp::Burn | FlagOp::Unburn,
-                    ..
-                }
-            )
-        })
-        .count();
+    let burns = crate::zero_burn_gate::burns(scope);
     if burns == 0 {
         return Ok(());
     }
@@ -131,10 +118,7 @@ fn zero_burn(a: &Args, m: &Module, only: Option<usize>) -> Result<(), Exit> {
         Some(k) => format!("procedure `{}` of {}", all(m)[k].name, a.file),
         None => a.file.clone(),
     };
-    Err(stages::fail(
-        Exit::Diagnostics,
-        format!("error: --zero-burn failed: {place} contains {burns} burn/unburn instruction(s)"),
-    ))
+    Err(crate::zero_burn_gate::refusal(&place, burns))
 }
 
 pub(crate) fn all(m: &Module) -> Vec<&Proc> {

@@ -1,6 +1,8 @@
 use super::engine::{Execution, Fault, Runner};
+use super::report::Failure;
 use super::{Args, requires};
 use recant_mir::interp::State;
+use recant_mir::ir::Module;
 
 pub(super) fn replay_command(a: &Args, input: Option<&[u32]>) -> String {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\"'\"'"));
@@ -15,6 +17,9 @@ pub(super) fn replay_command(a: &Args, input: Option<&[u32]>) -> String {
     );
     if a.named {
         command += " --named";
+    }
+    if a.zero_burn {
+        command += " --zero-burn";
     }
     let input = input.filter(|input| !input.is_empty());
     if input.is_none() {
@@ -103,4 +108,25 @@ fn compare(
         }
     }
     None
+}
+
+pub(super) fn zero_burn(a: &Args, m: &Module) -> Option<Failure> {
+    let burns = crate::zero_burn_gate::module_burns(m);
+    let replay_command = replay_command(a, a.replay.as_deref());
+    (a.zero_burn && burns > 0).then(|| Failure {
+        fault: Fault {
+            property: "zero_burn",
+            detail: crate::zero_burn_gate::detail(&a.file, burns),
+            result: String::new(),
+            horizon: false,
+            replay_only: true,
+        },
+        input: Vec::new(),
+        run_line: replay_command.clone(),
+        replay_command,
+        named: None,
+        kind: "shrunk",
+        shrunk: false,
+        corpus_file: None,
+    })
 }

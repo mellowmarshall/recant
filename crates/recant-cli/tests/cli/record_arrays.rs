@@ -115,17 +115,21 @@ fn ed2027_record_arrays_document_qualified_types_and_borrowed_enums() {
             .replace("values: &[Mode; N]", "values: [Mode; N]")
             .replace("cant inspect(&modes", "cant inspect(modes"),
     );
-    let result = recant(&[
-        "bindgen",
-        unborrowed.path().to_str().unwrap(),
-        "--lang",
-        "c",
-    ]);
-    assert_ne!(result.code, Exit::Ok);
-    assert!(
-        result.err.contains("bindgen does not support tagged enums"),
-        "{result:?}"
-    );
+    for (lang, body) in [
+        (
+            "c",
+            "KernelState s = {0}; assert(kernel_forward(&s) == 0); assert(kernel_backward(&s) == 0);",
+        ),
+        (
+            "rust",
+            "let mut s = KernelState::default(); let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);",
+        ),
+    ] {
+        let path = unborrowed.path().to_str().unwrap();
+        let result = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
+        assert_eq!(result.code, Exit::Ok, "{result:?}");
+        crate::bindgen_native::compile(lang, &result.out, body);
+    }
 }
 
 #[test]

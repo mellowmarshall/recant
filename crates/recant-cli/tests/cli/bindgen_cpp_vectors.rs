@@ -5,13 +5,13 @@ use recant_syntax::host_layout::Layout;
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
-struct Lane {
-    path: String,
-    high: Option<bool>,
-    low: bool,
+pub(crate) struct Lane {
+    pub(crate) path: String,
+    pub(crate) high: Option<bool>,
+    pub(crate) low: bool,
 }
 
-fn lanes(layout: &Layout, vars: &[recant_ast::ast::Name]) -> Vec<Option<Lane>> {
+pub(crate) fn lanes(layout: &Layout, vars: &[recant_ast::ast::Name]) -> Vec<Option<Lane>> {
     let mut scalar = BTreeMap::new();
     for (key, path) in &layout.scalar_leaves {
         scalar.insert(

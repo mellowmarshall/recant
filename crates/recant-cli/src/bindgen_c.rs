@@ -1,17 +1,25 @@
 use super::c_expr::expr;
 use super::{Kernel, block_transfers, capacity, entry, landing, read_values, target};
 use recant_mir::ir::{FlagOp, Instr, Link, Proc, UpdateOp, Value};
-use recant_syntax::host_layout::{Field, Kind};
+use recant_syntax::host_layout::{Field, Kind, Record};
+
+pub(super) fn guard(prefix: &str) -> String {
+    format!("{prefix}_RECANT_BINDINGS_H")
+}
 
 pub(super) fn generate(k: &Kernel) -> String {
-    let guard = format!("{}_RECANT_BINDINGS_H", k.prefix);
+    let guard = guard(&k.prefix);
     let mut out =
         format!("#ifndef {guard}\n#define {guard}\n#include <stdint.h>\n#include <stddef.h>\n");
     out += &format!(
         "enum {{ {}_OK = 0, {}_SAssert = 1, {}_SMem = 2, {}_SHorizon = 3, {}_SParked = 4, {}_SNull = 5, {}_SCheck = 6 }};\n",
         k.prefix, k.prefix, k.prefix, k.prefix, k.prefix, k.prefix, k.prefix
     );
+    let mut ordered = Vec::new();
     for r in &k.layout.records {
+        dependencies_first(r, k, &mut ordered);
+    }
+    for r in ordered {
         out += &record(&format!("{}{}", k.ty, r.name), &r.fields, k, "");
     }
     let extras = format!(
@@ -68,6 +76,20 @@ pub(super) fn generate(k: &Kernel) -> String {
     }
     out += "#endif\n";
     out
+}
+
+fn dependencies_first<'a>(r: &'a Record, k: &'a Kernel, out: &mut Vec<&'a Record>) {
+    if out.iter().any(|done| done.name == r.name) {
+        return;
+    }
+    for f in &r.fields {
+        if let Kind::Record(t) | Kind::RecordArray(_, t) = &f.kind
+            && let Some(inner) = k.layout.records.iter().find(|inner| &inner.name == t)
+        {
+            dependencies_first(inner, k, out);
+        }
+    }
+    out.push(r);
 }
 
 fn record(name: &str, fields: &[Field], k: &Kernel, extras: &str) -> String {

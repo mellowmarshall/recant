@@ -68,21 +68,11 @@ pub fn command(args: &args::Args) -> Result<Exit, Exit> {
     let src = stages::read(&args.file)?;
     let module = stages::module(&args.file, &src, args.opt)?;
     let path = std::path::Path::new(&args.file);
-    let layout = if matches!(
-        args.lang.as_str(),
-        "python" | "py" | "cpp" | "c++" | "go" | "ts" | "typescript" | "js" | "javascript"
-    ) {
-        recant_syntax::host_layout::read_file_tagged(
-            path,
-            &src,
-            matches!(
-                args.lang.as_str(),
-                "cpp" | "c++" | "go" | "ts" | "typescript" | "js" | "javascript"
-            ),
-        )
-    } else {
-        recant_syntax::host_layout::read_file(path, &src)
-    }
+    let layout = recant_syntax::host_layout::read_file_tagged(
+        path,
+        &src,
+        !matches!(args.lang.as_str(), "python" | "py"),
+    )
     .map_err(|ds| {
         stages::report(&args.file, &ds, &src);
         Exit::Diagnostics
@@ -179,7 +169,10 @@ struct Kernel {
 }
 
 impl Kernel {
-    fn new(m: &Module, layout: Layout, prefix: &str, lang: &str) -> Result<Self, String> {
+    fn new(m: &Module, mut layout: Layout, prefix: &str, lang: &str) -> Result<Self, String> {
+        if matches!(lang, "c" | "rust") {
+            ident::rename_state_record(&mut layout);
+        }
         if lang == "go" {
             go_layout::validate(&layout)?;
         }
@@ -218,7 +211,9 @@ impl Kernel {
             ident::host_identifier(&f.name, lang)?;
         }
         if matches!(lang, "cpp" | "c++") {
-            cpp_layout::validate_guard(&layout, prefix)?;
+            cpp_layout::validate_guard(&layout, &cpp_layout::guard(prefix))?;
+        } else if lang == "c" {
+            cpp_layout::validate_guard(&layout, &c::guard(prefix))?;
         }
         let mut scalar = BTreeMap::new();
         for (core, path) in &layout.scalar_leaves {

@@ -154,13 +154,11 @@ fn match_runs_distinct_variants_and_preserves_transitions_in_a_with_setup() {
         doc.out.contains("\"variants\":[\"Idle\",\"Value(u64)\""),
         "{doc:?}"
     );
-    let bindgen = recant(&["bindgen", path, "--lang", "c"]);
-    assert_eq!(bindgen.code, Exit::Diagnostics, "{bindgen:?}");
-    assert!(
-        bindgen
-            .err
-            .contains("bindgen does not support tagged enums")
-    );
+    for lang in ["c", "rust"] {
+        let bindgen = recant(&["bindgen", path, "--lang", lang]);
+        assert_eq!(bindgen.code, Exit::Ok, "{bindgen:?}");
+        assert!(bindgen.out.contains("State"), "{bindgen:?}");
+    }
 
     let transition = Temp::with(
         "transition.rc",

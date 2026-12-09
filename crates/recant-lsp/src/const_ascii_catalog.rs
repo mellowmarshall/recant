@@ -1,6 +1,6 @@
 use crate::const_builtins_catalog::{Kind, Method};
 
-pub(crate) const ASCII: [Method; 11] = [
+pub(crate) const ASCII: [Method; 14] = [
     (
         "is_ascii",
         "fn is_ascii(self) -> bool",
@@ -65,6 +65,24 @@ pub(crate) const ASCII: [Method; 11] = [
         "is_ascii_whitespace",
         "fn is_ascii_whitespace(self) -> bool",
         "True when a `u8`, or every byte of a `[u8; N]` or byte string, is a space, tab, line feed, form feed or carriage return; the vertical tab `0x0B` is not whitespace.",
+        Kind::Ascii,
+    ),
+    (
+        "is_ascii_control",
+        "fn is_ascii_control(self) -> bool",
+        "True when a `u8`, or every byte of a `[u8; N]` or byte string, is a control character `0x00..=0x1F` or `0x7F`.",
+        Kind::Ascii,
+    ),
+    (
+        "is_ascii_graphic",
+        "fn is_ascii_graphic(self) -> bool",
+        "True when a `u8`, or every byte of a `[u8; N]` or byte string, is a visible character `0x21..=0x7E`; the space is not graphic.",
+        Kind::Ascii,
+    ),
+    (
+        "is_ascii_punctuation",
+        "fn is_ascii_punctuation(self) -> bool",
+        "True when a `u8`, or every byte of a `[u8; N]` or byte string, is a graphic character that is not a letter or a digit.",
         Kind::Ascii,
     ),
 ];

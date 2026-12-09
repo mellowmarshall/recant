@@ -130,6 +130,14 @@ pub(crate) fn check(
                     ConstValue::Bytes(Vec::new().into()),
                     ConstValue::Bytes(Vec::new().into()),
                 ))),
+                "split_first" | "split_last" => {
+                    let item = ConstValue::Scalar(ScalarType::U8, 0);
+                    let rest = ConstValue::Bytes(Vec::new().into());
+                    Ok(ExprType::Aggregate(match method {
+                        "split_first" => tuple(item, rest),
+                        _ => tuple(rest, item),
+                    }))
+                }
                 "flatten" => Err(flatten_error(span)),
                 _ => Ok(ExprType::Unknown),
             };

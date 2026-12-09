@@ -336,6 +336,10 @@ fn returns(name: &str, inner: &str) -> Option<String> {
             same()
         }
         "split_at" if sequence => Some(format!("({inner}, {inner})")),
+        "split_first" if sequence => Some(format!("({}, {inner})", element(inner)?)),
+        "split_last" if sequence => Some(format!("({inner}, {})", element(inner)?)),
+        "unsigned_abs" if kind == Receiver::Signed => Some(inner.trim().replacen('i', "u", 1)),
+        "saturating_abs" | "saturating_neg" if kind == Receiver::Signed => same(),
         "carrying_add" | "borrowing_sub" if kind == Receiver::Signed => None,
         "overflowing_add" | "overflowing_sub" | "overflowing_mul" | "overflowing_neg"
         | "carrying_add" | "borrowing_sub"
@@ -357,7 +361,7 @@ fn returns(name: &str, inner: &str) -> Option<String> {
         "clamp" | "pow" | "abs" | "signum" | "reverse_bits" | "swap_bytes"
         | "next_power_of_two" | "wrapping_add" | "wrapping_sub" | "wrapping_mul"
         | "wrapping_neg" | "saturating_add" | "saturating_sub" | "saturating_mul" | "div_ceil"
-        | "next_multiple_of" | "midpoint" | "isqrt"
+        | "next_multiple_of" | "midpoint" | "isqrt" | "div_euclid" | "rem_euclid"
             if !sequence =>
         {
             same()

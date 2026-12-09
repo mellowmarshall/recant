@@ -21,6 +21,8 @@ pub(crate) fn is_combinator(method: &str) -> bool {
             | "repeat"
             | "skip"
             | "split_at"
+            | "split_first"
+            | "split_last"
     )
 }
 
@@ -337,6 +339,38 @@ fn split(
     })
 }
 
+fn ends(span: Span, method: &str, receiver: &ConstValue) -> Result<ConstValue, Diagnostic> {
+    let first = method == "split_first";
+    let order = |item: ConstValue, rest: ConstValue| match first {
+        true => tuple(item, rest),
+        false => tuple(rest, item),
+    };
+    if let ConstValue::Bytes(bytes) = receiver {
+        let (item, rest) = match first {
+            true => bytes.split_first(),
+            false => bytes.split_last(),
+        }
+        .ok_or_else(|| {
+            invalid(
+                span,
+                format!("`.{method}()` cannot take an empty byte string"),
+            )
+        })?;
+        let item = ConstValue::Scalar(ScalarType::U8, u64::from(*item));
+        return Ok(order(item, ConstValue::Bytes(rest.into())));
+    }
+    let (items, cell) = sequence(receiver, method, "receiver", span)?;
+    let (item, rest) = match first {
+        true => items.split_first(),
+        false => items.split_last(),
+    }
+    .ok_or_else(|| operand_error(method, "receiver", span))?;
+    Ok(order(
+        item.clone(),
+        pack(rest.to_vec(), &cell, method, span)?,
+    ))
+}
+
 pub(crate) fn eval(
     span: Span,
     method: &str,
@@ -350,6 +384,7 @@ pub(crate) fn eval(
         "flatten" => flatten(receiver, span),
         "repeat" => repeat(receiver, consts[0], span),
         "skip" | "split_at" => split(span, method, receiver, consts[0]),
+        "split_first" | "split_last" => ends(span, method, receiver),
         "slice" | "take" => {
             if let ConstValue::Bytes(bytes) = receiver {
                 let (start, count) = range(method, consts, bytes.len(), span)?;

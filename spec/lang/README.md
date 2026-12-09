@@ -819,6 +819,23 @@ receiver for `carrying_add` or `borrowing_sub`, a `carry` or `borrow` that is
 not `bool`, mismatched types, a const argument and an incorrect number of
 arguments are R-WF-017 errors.
 
+Edition "2027" also adds five methods for the signed types `i8`, `i16`, `i32`
+and `i64`, as in Rust. `is_positive()` and `is_negative()` return `bool`, and
+`0` is not positive and not negative. `saturating_abs()` and `saturating_neg()`
+return the receiver type and do not overflow: `i8::MIN.saturating_abs()` and
+`i8::MIN.saturating_neg()` are `i8::MAX`. `unsigned_abs()` returns the unsigned
+type of the same width (`i8` gives `u8`) and is exact for each value:
+`i8::MIN.unsigned_abs()` is `128`. As with `abs()` and `signum()`, an unsigned
+receiver, a word and an untyped integer are R-WF-017 errors, thus write a cast:
+`(-5 as i16).unsigned_abs()`. `div_euclid(rhs)` and `rem_euclid(rhs)` accept all
+signed and unsigned types, a word and an untyped integer, and return the
+receiver type. The remainder is not negative: `(-7 as i32).div_euclid(4)` is
+`-2` and `(-7 as i32).rem_euclid(4)` is `1`. Two untyped integers in
+`0..=u32::MAX` calculate as a word; other untyped values need a cast. A divisor
+of `0`, `T::MIN` with a divisor of `-1`, a `bool` or composite receiver,
+mismatched types, a const argument and an incorrect number of arguments are
+R-WF-017 errors.
+
 Edition "2027" also adds exact integer methods. `leading_ones()` and
 `trailing_ones()` count the one bits at the receiver width and return `u32`.
 `midpoint(rhs)` returns the exact average rounded toward zero, so
@@ -874,6 +891,11 @@ result is `true` when each byte is in the class, thus `b"".is_ascii_digit()` is
 `true`. The receiver rules and the R-WF-017 errors are those of `is_ascii()`:
 write `(65 as u8).is_ascii_uppercase()` for an untyped receiver.
 
+Edition "2027" also adds the three remaining ASCII predicates with the same
+receiver rules and errors: `is_ascii_control()` (`0x00..=0x1F` or `0x7F`),
+`is_ascii_graphic()` (`0x21..=0x7E`; the space is not graphic) and
+`is_ascii_punctuation()` (a graphic character that is not a letter or a digit).
+
 Edition "2027" also adds the bit width `T::BITS` for the integer types `u8`,
 `i8`, `u16`, `i16`, `u32`, `i32`, `u64` and `i64`. Its value is `8`, `16`, `32`
 or `64`, and its type is `u32` for each `T`, as in Rust: `u8::BITS == 8` and
@@ -925,6 +947,19 @@ parts of `split_at` work in destructuring and with a tuple index:
 `let (head, tail) = b"hello".split_at::<2>()` and `a.split_at::<1>().0`. When
 `K` or the length of the receiver is a const parameter, the compiler checks
 `skip` and `split_at` at each call of the generic function.
+
+Edition "2027" also adds `a.split_first()` and `a.split_last()` for constant
+arrays and byte strings. They take no arguments. `split_first()` returns the
+tuple `(T, [T; N - 1])` of the first element and the remaining elements.
+`split_last()` returns the tuple `([T; N - 1], T)` of the leading elements and
+the last element. A byte string gives a `u8` and a byte string, and the
+remaining byte string can be empty: `b"x".split_first().1` is `b""`. An array
+of one element and an empty byte string are R-WF-017 errors, because an array
+cannot have a length of zero. The parts work in destructuring, with a tuple
+index and in method chains: `let (head, tail) = a.split_first()`,
+`ps.split_first().0.x` and `ps.split_last().0.first().x`. When the length of
+the receiver is a const parameter, the compiler checks the length at each call
+of the generic function.
 
 Edition "2027" also adds byte serialization, array ordering and array
 rotation. `x.to_le_bytes()` and `x.to_be_bytes()` accept only an integer

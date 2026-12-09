@@ -28,6 +28,9 @@ fn class(method: &str, b: u8) -> Option<bool> {
         "is_ascii_uppercase" => b.is_ascii_uppercase(),
         "is_ascii_lowercase" => b.is_ascii_lowercase(),
         "is_ascii_whitespace" => b.is_ascii_whitespace(),
+        "is_ascii_control" => b.is_ascii_control(),
+        "is_ascii_graphic" => b.is_ascii_graphic(),
+        "is_ascii_punctuation" => b.is_ascii_punctuation(),
         _ => return None,
     })
 }

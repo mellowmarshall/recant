@@ -45,7 +45,11 @@ pub(crate) fn check(
     Ok(ty.map_or(ExprType::UntypedInt, ExprType::Scalar))
 }
 
-fn integer_value(value: &ConstValue, method: &str, span: Span) -> Result<(), Diagnostic> {
+pub(crate) fn integer_value(
+    value: &ConstValue,
+    method: &str,
+    span: Span,
+) -> Result<(), Diagnostic> {
     match value {
         ConstValue::Scalar(ScalarType::Bool, _) => Err(bool_receiver(span, method)),
         ConstValue::Scalar(..)

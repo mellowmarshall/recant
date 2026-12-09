@@ -5,7 +5,7 @@ mod json;
 mod support;
 use support::*;
 
-const ARRAY_METHODS: [&str; 30] = [
+const ARRAY_METHODS: [&str; 32] = [
     "len",
     "first",
     "last",
@@ -36,6 +36,8 @@ const ARRAY_METHODS: [&str; 30] = [
     "fill",
     "skip",
     "split_at",
+    "split_first",
+    "split_last",
 ];
 
 fn array_methods() -> Vec<String> {
@@ -58,6 +60,9 @@ fn byte_methods() -> Vec<String> {
             "is_ascii_uppercase",
             "is_ascii_lowercase",
             "is_ascii_whitespace",
+            "is_ascii_control",
+            "is_ascii_graphic",
+            "is_ascii_punctuation",
         ]
         .map(str::to_owned),
     );

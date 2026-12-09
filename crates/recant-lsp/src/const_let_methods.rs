@@ -118,7 +118,21 @@ pub(crate) fn resized(method: &str, count: &str, shape: &str) -> Option<String> 
     }
 }
 
-const ASCII_TESTS: [&str; 9] = [
+fn ends(method: &str, shape: &str) -> Option<String> {
+    let (element, length) = shape
+        .strip_prefix('[')?
+        .strip_suffix(']')?
+        .rsplit_once(';')?;
+    let element = element.trim();
+    let rest = length.trim().parse::<u32>().ok()?.checked_sub(1)?;
+    let rest = (rest > 0).then(|| format!("[{element}; {rest}]"))?;
+    Some(match method {
+        "split_first" => format!("({element}, {rest})"),
+        _ => format!("({rest}, {element})"),
+    })
+}
+
+const ASCII_TESTS: [&str; 12] = [
     "is_ascii",
     "eq_ignore_ascii_case",
     "is_ascii_digit",
@@ -128,6 +142,9 @@ const ASCII_TESTS: [&str; 9] = [
     "is_ascii_uppercase",
     "is_ascii_lowercase",
     "is_ascii_whitespace",
+    "is_ascii_control",
+    "is_ascii_graphic",
+    "is_ascii_punctuation",
 ];
 const ASCII_FOLDS: [&str; 2] = ["to_ascii_uppercase", "to_ascii_lowercase"];
 
@@ -164,6 +181,7 @@ pub(crate) fn returns(method: &str, receiver: &str, args: &[Option<String>]) -> 
             Some(receiver.to_owned())
         }
         "first" | "last" => Some(element.to_owned()),
+        "split_first" | "split_last" => ends(method, receiver),
         "min" | "max" | "sum" | "product" if width(element).is_some() => Some(element.to_owned()),
         _ => None,
     }
@@ -183,7 +201,10 @@ fn scalar(method: &str, receiver: &str, args: &[Option<String>]) -> Option<Strin
         | "signum" | "next_power_of_two" | "wrapping_neg" | "isqrt" => Some(receiver.to_owned()),
         "min" | "max" | "clamp" | "wrapping_add" | "wrapping_sub" | "wrapping_mul"
         | "saturating_add" | "saturating_sub" | "saturating_mul" | "div_ceil"
-        | "next_multiple_of" | "midpoint" => unified(),
+        | "next_multiple_of" | "midpoint" | "div_euclid" | "rem_euclid" => unified(),
+        "is_positive" | "is_negative" => signed(receiver).then(|| "bool".into()),
+        "saturating_abs" | "saturating_neg" => signed(receiver).then(|| receiver.to_owned()),
+        "unsigned_abs" => signed(receiver).then(|| unsigned(receiver).to_owned()),
         "abs_diff" => unified().map(|ty| unsigned(&ty).to_owned()),
         "overflowing_neg" => Some(format!("({receiver}, bool)")),
         "overflowing_add" | "overflowing_sub" | "overflowing_mul" => {

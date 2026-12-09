@@ -1,5 +1,6 @@
 use crate::args::{HINT, RunOpts};
 use crate::exit::Exit;
+use crate::named_enum::{self, Value};
 use crate::stages::{self, fail};
 use recant_mir::ir::Module;
 use recant_syntax::host_layout::{Field, Kind, Layout};
@@ -101,19 +102,20 @@ fn build(layout: &Layout, vars: &[String], sets: &[Set]) -> Result<Vec<u32>, Str
     let mut store = blank(layout, vars);
     for (path, value) in sets {
         let (ty, slots) = slots(layout, vars, path).map_err(|e| format!("`{path}`: {e}"))?;
-        let words = parse_value(ty, value).map_err(|e| format!("`{path}={value}`: {e}"))?;
+        let words =
+            named_enum::parse(ty, path, value).map_err(|e| format!("`{path}={value}`: {e}"))?;
         write(&mut store, &slots, &words)?;
     }
     Ok(store)
 }
 
-pub(crate) fn slots(
-    layout: &Layout,
-    vars: &[String],
+pub(crate) fn slots<'a>(
+    layout: &'a Layout,
+    vars: &'a [String],
     path: &str,
-) -> Result<(&'static str, Vec<usize>), String> {
+) -> Result<(Value<'a>, Vec<usize>), String> {
     let tree = Tree { layout, vars };
-    parse_path(path).and_then(|segments| tree.locate(&segments))
+    parse_path(path).and_then(|segments| tree.locate(&segments, path))
 }
 
 pub(crate) fn write(store: &mut [u32], slots: &[usize], words: &[u32]) -> Result<(), String> {
@@ -188,8 +190,8 @@ pub(crate) struct Tree<'a> {
     pub(crate) vars: &'a [String],
 }
 
-impl Tree<'_> {
-    pub(crate) fn fields(&self, record: &str) -> Result<&[Field], String> {
+impl<'a> Tree<'a> {
+    pub(crate) fn fields(&self, record: &str) -> Result<&'a [Field], String> {
         self.layout
             .records
             .iter()
@@ -243,9 +245,10 @@ impl Tree<'_> {
         Ok((start..start + width as usize).collect())
     }
 
-    fn locate(&self, segments: &[Segment]) -> Result<(&'static str, Vec<usize>), String> {
+    fn locate(&self, segments: &[Segment], path: &str) -> Result<(Value<'a>, Vec<usize>), String> {
         let mut fields = self.layout.globals.as_slice();
         let mut at = At::default();
+        let mut parent = None;
         for (i, seg) in segments.iter().enumerate() {
             let last = i + 1 == segments.len();
             let field = find(fields, &seg.name).ok_or_else(|| match i {
@@ -263,7 +266,11 @@ impl Tree<'_> {
                     if !last {
                         return Err(format!("`{}` is a {ty} scalar with no fields", seg.name));
                     }
-                    return Ok((ty, self.scalar(&at)?));
+                    let value = match parent {
+                        Some(info) if field.name == "tag" => Value::EnumTag(info),
+                        _ => Value::Scalar(ty),
+                    };
+                    return Ok((value, self.scalar(&at)?));
                 }
                 Kind::Array(n, ty) => return self.array(&at, &[*n], ty, seg, last),
                 Kind::MultiArray(dims, ty) => return self.array(&at, dims, ty, seg, last),
@@ -271,6 +278,7 @@ impl Tree<'_> {
                     indexed("a record")?;
                     at = at.into_record(None);
                     fields = self.fields(record)?;
+                    parent = named_enum::info(self.layout, record);
                 }
                 Kind::RecordArray(n, record) => {
                     let row = match seg.index[..] {
@@ -286,7 +294,11 @@ impl Tree<'_> {
                     };
                     at = at.into_record(Some(row));
                     fields = self.fields(record)?;
+                    parent = named_enum::info(self.layout, record);
                 }
+            }
+            if let (true, Some(info)) = (last, parent) {
+                return named_enum::whole(self, info, at, path);
             }
             if last {
                 return Err(format!(
@@ -305,7 +317,7 @@ impl Tree<'_> {
         ty: &'static str,
         seg: &Segment,
         last: bool,
-    ) -> Result<(&'static str, Vec<usize>), String> {
+    ) -> Result<(Value<'a>, Vec<usize>), String> {
         if !last {
             return Err(format!("`{}` is an array of {ty} with no fields", seg.name));
         }
@@ -326,7 +338,7 @@ impl Tree<'_> {
             }
             flat = flat * n + i;
         }
-        Ok((ty, self.element(&at.path, flat)?))
+        Ok((Value::Scalar(ty), self.element(&at.path, flat)?))
     }
 }
 

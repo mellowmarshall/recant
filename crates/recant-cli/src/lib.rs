@@ -82,6 +82,7 @@ mod lint;
 pub mod man;
 pub mod mir_export;
 mod mir_stats;
+mod named_enum;
 mod named_runs;
 mod named_store;
 mod named_store_render;

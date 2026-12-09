@@ -1,5 +1,6 @@
+use crate::named_enum;
 use crate::named_runs::Names;
-use crate::named_store::{At, Set, Tree, parse_value, slots};
+use crate::named_store::{At, Set, Tree, slots};
 use recant_ast::contracts::Subject;
 use recant_syntax::host_layout::{Field, Kind as Shape, Layout};
 
@@ -119,10 +120,18 @@ impl Types {
         pins: Vec<(usize, u32)>,
     ) -> Self {
         let mut kinds = vec![Kind::Raw; width];
+        let mut tags = tags.to_vec();
         if let Some(layout) = layout {
             let tree = Tree { layout, vars };
             for field in &layout.globals {
-                leaves(&tree, field, &At::default(), &mut |ty, at| {
+                leaves(&tree, field, &At::default(), &mut |ty, at, count| {
+                    if let (Some(n @ 1..), &[slot]) = (count, &at[..])
+                        && slot < width
+                        && !zero.contains(&slot)
+                        && !tags.iter().any(|&(t, _)| t == slot)
+                    {
+                        tags.push((slot, n));
+                    }
                     assign(&mut kinds, ty, at)
                 });
             }
@@ -130,7 +139,7 @@ impl Types {
         Self {
             kinds,
             zero: zero.to_vec(),
-            tags: tags.to_vec(),
+            tags,
             pins,
         }
     }
@@ -212,37 +221,39 @@ fn assign(kinds: &mut [Kind], ty: &str, at: Vec<usize>) {
     kinds[at[0]] = kind;
 }
 
-fn leaves(tree: &Tree<'_>, field: &Field, parent: &At, out: &mut dyn FnMut(&str, Vec<usize>)) {
+type Leaf<'f> = dyn FnMut(&str, Vec<usize>, Option<u32>) + 'f;
+
+fn leaves(tree: &Tree<'_>, field: &Field, parent: &At, out: &mut Leaf<'_>) {
     let at = parent.child(&field.name);
     let mut elements = |n: u32, ty: &str| {
         for flat in 0..n {
             if let Ok(s) = tree.element(&at.path, flat) {
-                out(ty, s);
+                out(ty, s, None);
             }
         }
     };
     match &field.kind {
         Shape::Word(ty) => {
             if let Ok(s) = tree.scalar(&at) {
-                out(ty, s);
+                out(ty, s, None);
             }
         }
         Shape::Array(n, ty) => elements(*n, ty),
         Shape::MultiArray(dims, ty) => elements(dims.iter().product(), ty),
-        Shape::Record(record) => {
-            let at = at.into_record(None);
-            for f in tree.fields(record).unwrap_or_default() {
-                leaves(tree, f, &at, out);
-            }
-        }
+        Shape::Record(record) => fields(tree, record, &at.into_record(None), out),
         Shape::RecordArray(n, record) => {
             for row in 0..*n {
-                let at = at.clone().into_record(Some(row));
-                for f in tree.fields(record).unwrap_or_default() {
-                    leaves(tree, f, &at, out);
-                }
+                fields(tree, record, &at.clone().into_record(Some(row)), out);
             }
         }
+    }
+}
+
+fn fields(tree: &Tree<'_>, record: &str, at: &At, out: &mut Leaf<'_>) {
+    let count = named_enum::info(tree.layout, record).map(|e| e.variants.len() as u32);
+    for f in tree.fields(record).unwrap_or_default() {
+        let tag = count.filter(|_| f.name == "tag");
+        leaves(tree, f, at, &mut |ty, s, c| out(ty, s, c.or(tag)));
     }
 }
 
@@ -264,7 +275,8 @@ pub(super) fn pins(
         if at.iter().any(|&s| s >= width) {
             return Err(format!("`{path}`: a slot outside the store"));
         }
-        let words = parse_value(ty, value).map_err(|e| format!("`{path}={value}`: {e}"))?;
+        let words =
+            named_enum::parse(ty, path, value).map_err(|e| format!("`{path}={value}`: {e}"))?;
         for (&s, &w) in at.iter().zip(&words) {
             pins.retain(|&(p, _)| p != s);
             pins.push((s, w));

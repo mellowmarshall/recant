@@ -1,5 +1,6 @@
 use super::{
     cmd::index,
+    cond_enum::{self, Rhs},
     engine::Session,
     path::{self, Host},
 };
@@ -54,6 +55,18 @@ pub(super) fn parse(text: &str, s: &Session, host: &Host) -> Result<Condition, S
         .any(|t| t.is_empty() || t.contains(char::is_whitespace) || t.contains(OP_CHARS))
     {
         return Err(malformed());
+    }
+    if let Some(found) = cond_enum::parse(lhs, rhs, sym, s, host) {
+        let (slots, other) = found?;
+        return Ok(Condition {
+            lhs: Operand::Word("u32", slots),
+            op,
+            rhs: match other {
+                Rhs::Slots(slots) => Operand::Word("u32", slots),
+                Rhs::Tag(n) => Operand::Int(n.into()),
+            },
+            text: format!("{lhs} {sym} {rhs}"),
+        });
     }
     let (lty, lslots) = word(lhs, s, host)?;
     let bool_lhs = lty == "bool";

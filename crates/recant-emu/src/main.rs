@@ -7,88 +7,18 @@ use std::process::ExitCode;
 use recant_emu::asm::{Program, assemble};
 use recant_emu::check::check;
 use recant_emu::debug::{Session, run_commands};
-use recant_emu::disasm::disassemble;
+use recant_emu::disasm::{disassemble, word_text};
 use recant_emu::machine::Dir;
-use recant_emu::step::{DEFAULT_STEPS, step};
-use recant_emu::trace;
 
-fn usage() -> String {
-    format!(
-        "usage: recant-emu [--trace] [--backward] [--steps N] [--check | --disasm] FILE.s
-       recant-emu --debug [--script FILE] [--steps N] FILE.s
+mod cli_args;
+mod cli_json;
+mod cli_run;
+mod overrides;
+mod round_trip;
+mod stats;
 
-  --trace      print one line per step
-  --backward   start in the backward direction (overrides .dir)
-  --steps N    stop after at most N steps (default {DEFAULT_STEPS})
-  --check      run, back-run, and check the file's .expect directives
-  --disasm     print the assembled program and exit
-  --debug      read debugger commands from stdin
-  --script     read debugger commands from FILE (implies --debug)
-
-In debug mode, --steps sets the limit per execution command."
-    )
-}
-
-/// Command-line options.
-struct Opts {
-    trace: bool,
-    backward: bool,
-    steps: u64,
-    check: bool,
-    disasm: bool,
-    debug: bool,
-    script: Option<String>,
-    file: String,
-}
-
-fn parse(args: &[String]) -> Result<Opts, String> {
-    let mut o = Opts {
-        trace: false,
-        backward: false,
-        steps: DEFAULT_STEPS,
-        check: false,
-        disasm: false,
-        debug: false,
-        script: None,
-        file: String::new(),
-    };
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--trace" => o.trace = true,
-            "--backward" => o.backward = true,
-            "--check" => o.check = true,
-            "--disasm" => o.disasm = true,
-            "--debug" => o.debug = true,
-            "--script" => {
-                if o.script.is_some() {
-                    return Err("--script can only be given once".into());
-                }
-                o.script = Some(
-                    it.next()
-                        .filter(|path| !path.starts_with('-'))
-                        .ok_or("--script needs a file")?
-                        .clone(),
-                );
-                o.debug = true;
-            }
-            "--steps" => {
-                let n = it.next().ok_or("--steps needs a number")?;
-                o.steps = n.parse().map_err(|_| format!("bad step count `{n}`"))?;
-            }
-            "-h" | "--help" => return Err(String::new()),
-            f if !f.starts_with('-') && o.file.is_empty() => o.file = f.to_string(),
-            f => return Err(format!("unexpected argument `{f}`")),
-        }
-    }
-    if o.debug && (o.check || o.disasm || o.trace || o.backward) {
-        return Err("--debug conflicts with --check, --disasm, --trace, and --backward".into());
-    }
-    if o.file.is_empty() {
-        return Err("no input file".into());
-    }
-    Ok(o)
-}
+use cli_args::{Opts, parse, usage};
+use cli_json::Obj;
 
 fn debug(o: &Opts, p: Program) -> Result<(), String> {
     let mut session = Session::from_program(p, o.steps);
@@ -110,49 +40,79 @@ fn debug(o: &Opts, p: Program) -> Result<(), String> {
     output.flush().map_err(|error| error.to_string())
 }
 
-fn main_inner(o: &Opts) -> Result<(), String> {
+/// `--check`: print the report, or the failure as JSON. True on success.
+fn check_mode(o: &Opts, p: &Program) -> Result<bool, String> {
+    let r = match check(p, o.steps) {
+        Ok(r) => r,
+        Err(e) if o.json => {
+            let error = format!("{}: {e}", o.file);
+            let obj = Obj::default().str("mode", "check").raw("ok", false);
+            println!("{}", obj.str("error", &error).end());
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{}: {e}", o.file)),
+    };
+    if o.json {
+        let obj = Obj::default()
+            .str("mode", "check")
+            .raw("ok", true)
+            .raw("run", cli_json::stop(Some(r.run.0), r.run.1))
+            .raw("back", cli_json::stop(Some(r.back.0), r.back.1));
+        println!("{}", obj.end());
+    } else {
+        println!(
+            "ok: run stops with {} after {} steps; back run stops with {} after {} steps",
+            r.run.0, r.run.1, r.back.0, r.back.1
+        );
+    }
+    Ok(true)
+}
+
+/// `--disasm`: the listing, as text or JSON.
+fn disasm_mode(o: &Opts, prog: &[u32]) {
+    if !o.json {
+        print!("{}", disassemble(prog));
+        return;
+    }
+    let instructions = prog.iter().enumerate().map(|(pc, &w)| {
+        Obj::default()
+            .raw("pc", pc)
+            .raw("word", w)
+            .str("hex", &format!("{w:#010x}"))
+            .str("text", &word_text(w))
+            .end()
+    });
+    let obj = Obj::default().str("mode", "disasm");
+    println!(
+        "{}",
+        obj.raw("instructions", cli_json::array(instructions)).end()
+    );
+}
+
+/// Run the mode the options name. True on success; false when a check or
+/// round trip failed after printing its result.
+fn main_inner(o: &Opts) -> Result<bool, String> {
     let src = std::fs::read_to_string(&o.file).map_err(|e| format!("{}: {e}", o.file))?;
     let mut p = assemble(&src).map_err(|e| format!("{}: {e}", o.file))?;
+    o.overrides.apply(&mut p.machine)?;
     if o.debug {
-        return debug(o, p);
+        return debug(o, p).map(|()| true);
     }
     if o.disasm {
-        print!("{}", disassemble(&p.machine.prog));
-        return Ok(());
+        disasm_mode(o, &p.machine.prog);
+        return Ok(true);
     }
     if o.backward {
         p.machine.dir = Dir::Backward;
     }
     if o.check {
-        let r = check(&p, o.steps).map_err(|e| format!("{}: {e}", o.file))?;
-        println!(
-            "ok: run stops with {} after {} steps; back run stops with {} after {} steps",
-            r.run.0, r.run.1, r.back.0, r.back.1
-        );
-        return Ok(());
+        return check_mode(o, &p);
     }
-    let mut m = p.machine;
-    let mut n = 0;
-    let stop = loop {
-        if n == o.steps {
-            break None;
-        }
-        let before = o.trace.then(|| m.clone());
-        let r = step(&mut m);
-        n += 1;
-        if let Some(b) = &before {
-            println!("{}", trace::line(n, b, r.map(|()| &m)));
-        }
-        if let Err(t) = r {
-            break Some(t);
-        }
-    };
-    match stop {
-        Some(t) => println!("stopped: {t} at step {n} ({} steps ran)", n - 1),
-        None => println!("running: step limit {n} reached"),
+    if o.round_trip {
+        return Ok(round_trip::round_trip(o, p.machine));
     }
-    print!("{}", trace::state(&m));
-    Ok(())
+    cli_run::run_mode(o, p.machine);
+    Ok(true)
 }
 
 fn main() -> ExitCode {
@@ -173,7 +133,8 @@ fn main() -> ExitCode {
         }
     };
     match main_inner(&o) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
         Err(e) => {
             eprintln!("recant-emu: {e}");
             ExitCode::FAILURE

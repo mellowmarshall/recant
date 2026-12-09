@@ -1,0 +1,170 @@
+//! The `recant-emu` command line: options, their values and conflicts.
+
+use recant_emu::step::DEFAULT_STEPS;
+
+use crate::overrides::Overrides;
+
+/// The usage text.
+pub fn usage() -> String {
+    format!(
+        "usage: recant-emu [--trace [--trace-limit N]] [--backward] [--steps N] [--stats] [--json]
+                  [--reg rN=V]... [--mem A=V]... [--input W,W,...]
+                  [--check | --disasm | --round-trip] [--] FILE.s
+       recant-emu --debug [--script FILE] [--steps N] [--reg rN=V]... [--mem A=V]...
+                  [--input W,W,...] [--] FILE.s
+
+  --trace          print one line per step
+  --trace-limit N  print only the first N trace lines; the run goes on (needs --trace)
+  --backward       start in the backward direction (overrides .dir)
+  --steps N        stop after at most N steps (default {DEFAULT_STEPS})
+  --stats          print execution statistics
+  --json           print one JSON object instead of text
+  --reg rN=V       set register N to V before the run (r0 takes only 0)
+  --mem A=V        set data word A to V before the run
+  --input W,W,...  replace the input stream (an empty argument empties it)
+  --check          run, back-run, and check the file's .expect directives
+  --disasm         print the assembled program and exit
+  --round-trip     run, back-run, and check that the initial machine comes back
+  --debug          read debugger commands from stdin
+  --script         read debugger commands from FILE (implies --debug)
+  --               end of options: the next argument is FILE.s
+
+Values are decimal, -N (two's complement) or 0x hex, with optional _ separators.
+In debug mode, --steps sets the limit per execution command."
+    )
+}
+
+/// Command-line options.
+#[derive(Default)]
+pub struct Opts {
+    pub trace: bool,
+    pub trace_limit: Option<u64>,
+    pub backward: bool,
+    pub steps: u64,
+    pub stats: bool,
+    pub json: bool,
+    pub check: bool,
+    pub disasm: bool,
+    pub round_trip: bool,
+    pub debug: bool,
+    pub script: Option<String>,
+    pub overrides: Overrides,
+    pub file: String,
+}
+
+/// The value after `flag`.
+fn value<'a>(it: &mut impl Iterator<Item = &'a String>, flag: &str) -> Result<&'a str, String> {
+    it.next()
+        .map(String::as_str)
+        .ok_or_else(|| format!("{flag} needs a value"))
+}
+
+/// The flags in `flags` that are set, joined for a message.
+fn set(flags: &[(bool, &str)]) -> Vec<String> {
+    flags
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, f)| f.to_string())
+        .collect()
+}
+
+/// Parse the arguments after the program name. `Err("")` asks for help.
+pub fn parse(args: &[String]) -> Result<Opts, String> {
+    let mut o = Opts {
+        steps: DEFAULT_STEPS,
+        ..Opts::default()
+    };
+    let mut file: Option<String> = None;
+    let mut positional = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if positional || !a.starts_with('-') {
+            if file.is_some() {
+                return Err(format!("unexpected argument `{a}`"));
+            }
+            file = Some(a.clone());
+            continue;
+        }
+        match a.as_str() {
+            "--" => positional = true,
+            "--trace" => o.trace = true,
+            "--backward" => o.backward = true,
+            "--stats" => o.stats = true,
+            "--json" => o.json = true,
+            "--check" => o.check = true,
+            "--disasm" => o.disasm = true,
+            "--round-trip" => o.round_trip = true,
+            "--debug" => o.debug = true,
+            "--script" => {
+                if o.script.is_some() {
+                    return Err("--script can only be given once".into());
+                }
+                let path = it.next().filter(|p| !p.starts_with('-'));
+                o.script = Some(path.ok_or("--script needs a file")?.clone());
+                o.debug = true;
+            }
+            "--steps" => {
+                let n = value(&mut it, a)?;
+                o.steps = n.parse().map_err(|_| format!("bad step count `{n}`"))?;
+            }
+            "--trace-limit" => {
+                if o.trace_limit.is_some() {
+                    return Err("--trace-limit can only be given once".into());
+                }
+                let n = value(&mut it, a)?;
+                let limit = n.parse::<u64>().ok().filter(|&n| n >= 1);
+                o.trace_limit = Some(limit.ok_or_else(|| {
+                    format!("bad trace limit `{n}`: expected a positive integer")
+                })?);
+            }
+            "--reg" => o.overrides.reg(value(&mut it, a)?)?,
+            "--mem" => o.overrides.mem(value(&mut it, a)?)?,
+            "--input" => o.overrides.input(value(&mut it, a)?)?,
+            "-h" | "--help" => return Err(String::new()),
+            f => return Err(format!("unexpected argument `{f}`")),
+        }
+    }
+    validate(&o)?;
+    o.file = file.ok_or("no input file")?;
+    Ok(o)
+}
+
+/// Reject flags that conflict.
+fn validate(o: &Opts) -> Result<(), String> {
+    if o.debug {
+        let bad = set(&[
+            (o.check, "--check"),
+            (o.disasm, "--disasm"),
+            (o.round_trip, "--round-trip"),
+            (o.trace, "--trace"),
+            (o.trace_limit.is_some(), "--trace-limit"),
+            (o.backward, "--backward"),
+            (o.stats, "--stats"),
+            (o.json, "--json"),
+        ]);
+        if !bad.is_empty() {
+            return Err(format!("--debug conflicts with {}", bad.join(", ")));
+        }
+    }
+    let modes = set(&[
+        (o.check, "--check"),
+        (o.disasm, "--disasm"),
+        (o.round_trip, "--round-trip"),
+    ]);
+    if modes.len() > 1 {
+        return Err(format!(
+            "{} conflict: give at most one",
+            modes.join(" and ")
+        ));
+    }
+    if o.trace_limit.is_some() && !o.trace {
+        return Err("--trace-limit needs --trace".into());
+    }
+    if o.check || o.disasm {
+        let extra = set(&[(o.trace, "--trace"), (o.stats, "--stats")]);
+        if !extra.is_empty() {
+            return Err(format!("{} conflicts with {}", modes[0], extra.join(", ")));
+        }
+    }
+    Ok(())
+}

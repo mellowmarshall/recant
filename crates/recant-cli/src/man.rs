@@ -234,11 +234,23 @@ fn render_emu() -> String {
     );
     out += ".SH SYNOPSIS\n\
             .B recant\\-emu\n\
-            .RB [ \\-\\-trace ]\n\
+            .RB [ \\-\\-trace\n\
+            .RB [ \\-\\-trace\\-limit\n\
+            .IR N ]]\n\
             .RB [ \\-\\-backward ]\n\
             .RB [ \\-\\-steps\n\
             .IR N ]\n\
-            .RB [ \\-\\-check \" | \" \\-\\-disasm ]\n\
+            .RB [ \\-\\-stats ]\n\
+            .RB [ \\-\\-json ]\n\
+            .RB [ \\-\\-reg\n\
+            .IR rN=V\n\
+            .RB ...]\n\
+            .RB [ \\-\\-mem\n\
+            .IR A=V\n\
+            .RB ...]\n\
+            .RB [ \\-\\-input\n\
+            .IR W,W,... ]\n\
+            .RB [ \\-\\-check \" | \" \\-\\-disasm \" | \" \\-\\-round\\-trip ]\n\
             .I FILE.s\n\
             .br\n\
             .B recant\\-emu\n\
@@ -247,27 +259,44 @@ fn render_emu() -> String {
             .IR FILE ]\n\
             .RB [ \\-\\-steps\n\
             .IR N ]\n\
+            .RB [ \\-\\-reg\n\
+            .IR rN=V\n\
+            .RB ...]\n\
+            .RB [ \\-\\-mem\n\
+            .IR A=V\n\
+            .RB ...]\n\
+            .RB [ \\-\\-input\n\
+            .IR W,W,... ]\n\
             .I FILE.s\n\
             .SH DESCRIPTION\n\
             .B recant\\-emu\n\
             assembles PISA\\-T reversible assembly files and executes them forward or\n\
-            backward, verifies .expect directives, disassembles encoded words, or runs\n\
-            an interactive reversible debugger.\n\
+            backward, verifies reversibility and .expect directives, disassembles\n\
+            encoded words, reports execution statistics or JSON, or runs an\n\
+            interactive reversible debugger.\n\
             .SH OPTIONS\n\
             .TP\n.B \\-\\-trace\nPrint one execution line per step.\n\
+            .TP\n.BI \\-\\-trace\\-limit \" N\"\nKeep at most N trace events (positive integer; requires \\-\\-trace).\n\
             .TP\n.B \\-\\-backward\nStart execution in the backward direction (overrides .dir).\n";
     out += &format!(
         ".TP\n.BI \\-\\-steps \" N\"\nStop after at most N steps (default {}).\n",
         recant_emu::step::DEFAULT_STEPS
     );
-    out += ".TP\n.B \\-\\-check\nRun forward, back\\-run, and verify .expect directives.\n\
+    out += ".TP\n.B \\-\\-stats\nPrint executed instruction counts by ISA family, peak parked registers, memory writes, and output words.\n\
+            .TP\n.B \\-\\-json\nEmit structured JSON output for run, \\-\\-check, \\-\\-disasm, or \\-\\-round\\-trip.\n\
+            .TP\n.BI \\-\\-reg \" rN=V\"\nOverride initial register rN with decimal, signed, or 0x hex value V (repeatable; r0 must be 0).\n\
+            .TP\n.BI \\-\\-mem \" A=V\"\nOverride initial data memory word at address A with value V (repeatable).\n\
+            .TP\n.BI \\-\\-input \" W,W,...\"\nReplace the input word stream with comma\\-separated values.\n\
+            .TP\n.B \\-\\-check\nRun forward, back\\-run, and verify .expect directives.\n\
             .TP\n.B \\-\\-disasm\nPrint the assembled program and exit.\n\
+            .TP\n.B \\-\\-round\\-trip\nRun to stop, reverse direction, and verify exact restoration of initial state.\n\
             .TP\n.B \\-\\-debug\nRead reversible debugger commands from standard input.\n\
             .TP\n.BI \\-\\-script \" FILE\"\nRead debugger commands from FILE (implies \\-\\-debug).\n\
+            .TP\n.B \\-\\-\nTreat all following arguments as paths.\n\
             .TP\n.BR \\-h \", \" \\-\\-help\nShow usage summary and exit.\n\
             .SH EXIT STATUS\n\
-            .TP\n.B 0\nExecution, disassembly, debug session, or check succeeded.\n\
-            .TP\n.B 1\nUsage error, assembly failure, IO error, or failed .expect check.\n\
+            .TP\n.B 0\nExecution, disassembly, debug session, round\\-trip, or check succeeded.\n\
+            .TP\n.B 1\nUsage error, assembly failure, IO error, or failed check or round\\-trip.\n\
             .SH SEE ALSO\n\
             .BR recant (1),\n\
             .BR recant\\-fmt (1),\n\

@@ -18,6 +18,7 @@ i: u32
 mv: Mode
 smv: secret Mode
 tv: Tagged
+stv: secret Tagged
 pt: Point
 spt: secret Point
 pair: (u32, bool)
@@ -39,7 +40,7 @@ fn refused(body: &str, code: Code) -> Vec<String> {
     assert!(errors.iter().any(|d| d.code == code), "{body}: {errors:?}");
     for error in &errors {
         assert!(error.span.start <= error.span.end && error.span.end <= source.len());
-        assert!(!error.message.contains("$local"), "{body}: {errors:?}");
+        assert!(!error.message.contains('$'), "{body}: {errors:?}");
         assert!(!error.message.contains("__"), "{body}: {errors:?}");
     }
     errors.into_iter().map(|d| d.message).collect()
@@ -219,8 +220,37 @@ fn body_writes_to_a_copied_source_or_local_are_refused() {
             "with { let q: Cell = cells[i] } do { i += 1 }",
             "writes `i`, which its setup reads",
         ),
+        (
+            "with { let p: Point = pt } do { p.inner.w += 1 }",
+            "writes local `p.inner.w`, which its setup writes",
+        ),
+        (
+            "with { let p: Point = pt } do { pt.inner.w += 1 }",
+            "writes `pt.inner.w`, which its setup reads",
+        ),
     ] {
         let messages = refused(body, Code::WithUncompute);
+        assert_eq!(messages.len(), 1, "{body}: {messages:?}");
+        assert!(
+            messages.iter().any(|m| m.contains(text)),
+            "{body}: {messages:?}"
+        );
+    }
+    for (body, text) in [
+        (
+            "with { let t: secret Tagged = stv } do { match t { Tagged::Off => {}, Tagged::On(v) => { sout += v } } }",
+            "secret `t.tag`",
+        ),
+        (
+            "with { let t: secret Tagged = stv } do { if let Tagged::On(v) = t { sout += v } }",
+            "secret `t.tag`",
+        ),
+        (
+            "match stv { Tagged::Off => {}, Tagged::On(v) => { sout += v } }",
+            "secret `stv.tag`",
+        ),
+    ] {
+        let messages = refused(body, Code::SecretControl);
         assert!(
             messages.iter().any(|m| m.contains(text)),
             "{body}: {messages:?}"

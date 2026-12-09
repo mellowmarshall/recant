@@ -586,6 +586,31 @@ of `0`, `T::MIN` with a divisor of `-1`, a `bool` or composite receiver,
 mismatched types, a const argument and an incorrect number of arguments are
 R-WF-017 errors.
 
+Edition "2027" also adds widening multiplication, two more absolute values and
+six shifts, as in Rust. `widening_mul(rhs)` and `carrying_mul(rhs, carry)`
+accept the unsigned types `u8`, `u16`, `u32` and `u64`. They return the tuple
+`(Self, Self)` of the low half and the high half of the full product, and
+`carrying_mul` adds `carry` (type `Self`) to the product. The result cannot
+overflow: `(200 as u8).widening_mul(200)` is `(64, 156)` and
+`u64::MAX.carrying_mul(u64::MAX, u64::MAX)` is `(0, u64::MAX)`. Untyped
+integers in `0..=u32::MAX` calculate as a word, as for `carrying_add`.
+`wrapping_abs()` and `overflowing_abs()` accept only the signed types, as
+`abs()` does. `T::MIN.wrapping_abs()` is `T::MIN`, and `overflowing_abs()`
+returns `(Self, bool)` with a flag that is `true` only for `T::MIN`.
+`wrapping_shl(n)`, `wrapping_shr(n)`, `overflowing_shl(n)`,
+`overflowing_shr(n)`, `unbounded_shl(n)` and `unbounded_shr(n)` accept all
+signed and unsigned types and an untyped integer in `0..=u32::MAX`. The shift
+count `n` is a `u32`, as for `rotate_left`. A right shift keeps the sign of a
+signed receiver. The wrapping shifts use `n % T::BITS`, thus
+`(1 as u8).wrapping_shl(9)` is `2`. The overflowing shifts return
+`(Self, bool)` with a flag that is `true` when `n >= T::BITS`. The unbounded
+shifts do not wrap the count: when `n >= T::BITS`, `unbounded_shl` gives `0`
+and `unbounded_shr` gives `0`, or `-1` for a negative signed receiver. A signed
+receiver for the multiplications, an unsigned or untyped receiver for the
+absolute values, a `bool` or composite receiver, a shift count that is negative,
+larger than `u32::MAX` or not a `u32`, mismatched types, a const argument and
+an incorrect number of arguments are R-WF-017 errors.
+
 Edition "2027" also adds exact integer methods. `leading_ones()` and
 `trailing_ones()` count the one bits at the receiver width and return `u32`.
 `midpoint(rhs)` returns the exact average rounded toward zero, so
@@ -710,6 +735,17 @@ index and in method chains: `let (head, tail) = a.split_first()`,
 `ps.split_first().0.x` and `ps.split_last().0.first().x`. When the length of
 the receiver is a const parameter, the compiler checks the length at each call
 of the generic function.
+
+Edition "2027" also adds `a.transpose()` for constant arrays of two or more
+dimensions. It takes no arguments and exchanges the two outer dimensions:
+`[[T; C]; R]` becomes `[[T; R]; C]`, and element `[i][j]` moves to `[j][i]`.
+The element type `T` can be a scalar, a struct, an enum, a tuple or an array,
+thus `[[[u16; 2]; 3]; 4]` becomes `[[[u16; 2]; 4]; 3]`. For `G` of type
+`[[u32; 3]; 2]`, `G.transpose()` has type `[[u32; 2]; 3]` and
+`G.transpose().transpose() == G`. A one-dimensional array, a byte string, a
+scalar, a value argument and a const argument are R-WF-017 errors, as for
+`flatten()`. The dimensions can be const parameters:
+`const fn flip<const R: u32, const C: u32>(a: [[u32; C]; R]) -> [[u32; R]; C] { a.transpose() }`.
 
 Edition "2027" also adds byte serialization, array ordering and array
 rotation. `x.to_le_bytes()` and `x.to_be_bytes()` accept only an integer

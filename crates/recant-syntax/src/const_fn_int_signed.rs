@@ -1,5 +1,6 @@
 use crate::const_expr::ConstValue;
 use crate::const_fn::invalid;
+use crate::const_fn_array_combinators::tuple;
 use crate::const_fn_builtins::{
     bool_receiver, extend, mask, not_signed, scalar_receiver, unify, unsigned, value,
 };
@@ -13,7 +14,8 @@ use recant_ast::span::Span;
 
 pub(crate) fn arity(method: &str) -> Option<usize> {
     Some(match method {
-        "is_positive" | "is_negative" | "saturating_abs" | "saturating_neg" | "unsigned_abs" => 0,
+        "is_positive" | "is_negative" | "saturating_abs" | "saturating_neg" | "unsigned_abs"
+        | "wrapping_abs" | "overflowing_abs" => 0,
         "div_euclid" | "rem_euclid" => 1,
         _ => return None,
     })
@@ -51,6 +53,12 @@ pub(crate) fn check(
     let ty = ty
         .filter(|t| t.is_signed())
         .ok_or_else(|| not_signed(span, method))?;
+    if method == "overflowing_abs" {
+        return Ok(ExprType::Aggregate(tuple(
+            ConstValue::Scalar(ty, 0),
+            ConstValue::Scalar(ScalarType::Bool, 0),
+        )));
+    }
     Ok(ExprType::Scalar(match method {
         "unsigned_abs" => unsigned(ty),
         _ if predicate(method) => ScalarType::Bool,
@@ -77,12 +85,18 @@ pub(crate) fn eval(
     let w = ty.width().unwrap_or(32);
     let s = extend(bits & mask(w), w) as i64;
     let lowest = i64::MIN >> (64 - w);
+    let magnitude = value(Some(ty), w, s.unsigned_abs() & mask(w));
     Ok(match method {
+        "wrapping_abs" => magnitude,
+        "overflowing_abs" => tuple(
+            magnitude,
+            ConstValue::Scalar(ScalarType::Bool, u64::from(s == lowest)),
+        ),
         "is_positive" => ConstValue::Scalar(ScalarType::Bool, u64::from(s > 0)),
         "is_negative" => ConstValue::Scalar(ScalarType::Bool, u64::from(s < 0)),
         "unsigned_abs" => value(Some(unsigned(ty)), w, s.unsigned_abs() & mask(w)),
         _ if s == lowest => value(Some(ty), w, !lowest as u64 & mask(w)),
-        "saturating_abs" => value(Some(ty), w, s.unsigned_abs() & mask(w)),
+        "saturating_abs" => magnitude,
         _ => value(Some(ty), w, s.wrapping_neg() as u64 & mask(w)),
     })
 }

@@ -182,6 +182,9 @@ pub(crate) fn returns(method: &str, receiver: &str, args: &[Option<String>]) -> 
         }
         "first" | "last" => Some(element.to_owned()),
         "split_first" | "split_last" => ends(method, receiver),
+        "transpose" if args.is_empty() => {
+            crate::const_array_shape::transposed(receiver).filter(|ty| !ty.contains("; _]"))
+        }
         "min" | "max" | "sum" | "product" if width(element).is_some() => Some(element.to_owned()),
         _ => None,
     }
@@ -192,7 +195,23 @@ fn scalar(method: &str, receiver: &str, args: &[Option<String>]) -> Option<Strin
         let peers = args.iter().cloned();
         merge(std::iter::once(Some(receiver.to_owned())).chain(peers)).filter(|ty| integer(ty))
     };
+    let count = || matches!(args, [Some(n)] if n == "u32" || n == UNTYPED);
     match method {
+        "wrapping_shl" | "wrapping_shr" | "unbounded_shl" | "unbounded_shr" => {
+            count().then(|| receiver.to_owned())
+        }
+        "overflowing_shl" | "overflowing_shr" => count().then(|| format!("({receiver}, bool)")),
+        "wrapping_abs" | "overflowing_abs" if !args.is_empty() || !signed(receiver) => None,
+        "wrapping_abs" => Some(receiver.to_owned()),
+        "overflowing_abs" => Some(format!("({receiver}, bool)")),
+        "widening_mul" | "carrying_mul"
+            if args.len() != 1 + usize::from(method == "carrying_mul") =>
+        {
+            None
+        }
+        "widening_mul" | "carrying_mul" => unified()
+            .filter(|ty| !signed(ty))
+            .map(|ty| format!("({ty}, {ty})")),
         "count_ones" | "count_zeros" | "leading_zeros" | "trailing_zeros" | "leading_ones"
         | "trailing_ones" | "ilog2" | "ilog10" | "ilog" => Some("u32".into()),
         "is_power_of_two" | "is_multiple_of" => Some("bool".into()),

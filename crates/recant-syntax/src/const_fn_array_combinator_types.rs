@@ -1,7 +1,7 @@
 use crate::const_expr::ConstValue;
 use crate::const_fn::invalid;
 use crate::const_fn_array_combinators::{
-    compatible, eval, flatten_error, mixed_error, operand_error, pack, tuple,
+    compatible, eval, grid_error, mixed_error, operand_error, pack, tuple,
 };
 use crate::const_fn_check::{ExprType, value_type};
 use crate::const_fn_generic_types::Length;
@@ -24,7 +24,7 @@ fn operand(
             | ConstValue::SymbolicArray(..)),
         ) => Ok(Some(value.clone())),
         ExprType::Bytes => Ok(None),
-        _ if method == "flatten" => Err(flatten_error(span)),
+        _ if matches!(method, "flatten" | "transpose") => Err(grid_error(method, span)),
         _ => Err(operand_error(method, role, span)),
     }
 }
@@ -66,6 +66,7 @@ fn symbolic(
 ) -> Result<ExprType, Diagnostic> {
     let first = element(receiver, method, span)?;
     match (method, receiver, arg) {
+        ("transpose", ..) => crate::const_fn_array_transpose::symbolic(receiver, span),
         ("take", ..) => sized(first, &consts[0], method, span),
         ("slice", ..) => sized(first, &consts[1], method, span),
         ("repeat", ..) if consts[0] == Length::Known(0) => Err(invalid(
@@ -138,7 +139,7 @@ pub(crate) fn check(
                         _ => tuple(rest, item),
                     }))
                 }
-                "flatten" => Err(flatten_error(span)),
+                "flatten" | "transpose" => Err(grid_error(method, span)),
                 _ => Ok(ExprType::Unknown),
             };
         }
@@ -152,7 +153,7 @@ pub(crate) fn check(
         .collect::<Option<Vec<_>>>();
     let open = |value: &ConstValue| match value {
         ConstValue::SymbolicArray(..) => true,
-        ConstValue::RecordArray(rows) if method == "flatten" => {
+        ConstValue::RecordArray(rows) if matches!(method, "flatten" | "transpose") => {
             matches!(rows.first(), Some(ConstValue::SymbolicArray(..)))
         }
         _ => false,

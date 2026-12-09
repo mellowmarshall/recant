@@ -41,6 +41,22 @@ pub(crate) fn element(ty: &str) -> Option<&str> {
     None
 }
 
+pub(crate) fn transposed(ty: &str) -> Option<String> {
+    let length = |ty: &str| {
+        Some(
+            ty.trim()
+                .strip_suffix(']')?
+                .rsplit_once(';')?
+                .1
+                .trim()
+                .to_owned(),
+        )
+    };
+    let row = element(ty).filter(|row| row.starts_with('['))?;
+    let item = element(row)?;
+    Some(format!("[[{item}; {}]; {}]", length(ty)?, length(row)?))
+}
+
 pub(crate) fn member(ty: &str, index: usize) -> Option<&str> {
     let inner = ty.trim().strip_prefix('(')?.strip_suffix(')')?;
     let mut depth = 0usize;
@@ -310,7 +326,7 @@ impl Analysis {
                 if (half == "0") == (name == ENDS[0]) {
                     layers -= 1;
                 }
-            } else if !WHOLE.contains(&name) {
+            } else if !WHOLE.contains(&name) && (name != "transpose" || layers < 2) {
                 return None;
             }
         }

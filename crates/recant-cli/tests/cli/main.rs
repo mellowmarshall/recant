@@ -167,6 +167,7 @@ mod composite_locals;
 mod const_assert;
 mod const_builtins;
 mod const_builtins_v10;
+mod const_builtins_v11;
 mod const_builtins_v2;
 mod const_builtins_v4;
 mod const_builtins_v6;

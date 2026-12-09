@@ -166,7 +166,7 @@ fn decrypt_block_lifts_whole_on_sbox_and_inv_sbox_procedures() {
     assert_eq!(named, [("key", 16, 32), ("ciphertext", 16, 8)]);
     assert_eq!(l.outputs.len(), 16, "16 result bytes");
     for m in [&l.module, &w.module] {
-        assert!(!format!("{m:?}").contains("Burn"), "zero Burn");
+        assert!(!crate::support::has_burn(m), "zero Burn");
     }
 
     // Standalone debuginfo=2 lifts to the exact same instruction count and shape.

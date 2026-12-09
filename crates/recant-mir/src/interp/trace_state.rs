@@ -72,7 +72,7 @@ impl<'a> TraceCollector<'a> {
     fn cells(&self, act: &Act<'_, '_>) -> Vec<Cell> {
         let mut cells = self.state.vars.clone();
         let map = &self.maps[act.proc.map_or(0, |p| p + 1)];
-        act.env.for_each(|v, cell| {
+        act.for_each_live(|v, cell| {
             if let Some(k) = map.get(&v)
                 && let Some(slot) = cells.get_mut(*k)
             {

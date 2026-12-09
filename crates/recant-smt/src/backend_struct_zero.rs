@@ -36,7 +36,7 @@ use crate::backend_terms::T;
 use recant_backend::regs::Home;
 use recant_backend::{Compiled, Target};
 use recant_mir::ir::{Instr, Label, Link, Module, Proc, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The positions `i` writes, by the check's own rule (module doc), with
 /// `slots` the value at each position before it; `None` for a call.
@@ -59,42 +59,69 @@ pub(super) fn drop_written(zero: &mut Vec<usize>, i: &Instr, slots: &[Value]) {
     }
 }
 
-/// The values at each position after `i`.
-fn next_slots(i: &Instr, slots: &mut Vec<Value>) {
-    let pos = |s: &[Value], v: &Value| s.iter().position(|w| w == v);
-    match i {
-        Instr::Update { dst, src, .. }
-        | Instr::Mem { dst, src, .. }
-        | Instr::Flag { dst, src, .. } => {
-            if let Some(k) = pos(slots, src) {
-                slots[k] = *dst;
-            }
-        }
-        Instr::Swap { dst, src } => {
-            if let (Some(a), Some(b)) = (pos(slots, &src.0), pos(slots, &src.1)) {
-                slots[a] = dst.0;
-                slots[b] = dst.1;
-            }
-        }
-        Instr::Call { results, .. } => slots.clone_from(results),
-    }
-}
-
 /// Block `k`'s end set of `p`, from `zero_in` at its start.
 pub(super) fn post_block(p: &Proc, k: usize, zero_in: &[usize]) -> Vec<usize> {
     let b = &p.blocks[k];
-    let mut zero = zero_in.to_vec();
-    let mut slots = b.head.values().to_vec();
-    for i in &b.body {
-        drop_written(&mut zero, i, &slots);
-        next_slots(i, &mut slots);
+    let slots = b.head.values();
+    let mut pos_of: HashMap<Value, usize> =
+        slots.iter().enumerate().map(|(i, &v)| (v, i)).collect();
+    let mut is_zero = vec![false; slots.len()];
+    for &i in zero_in {
+        if i < is_zero.len() {
+            is_zero[i] = true;
+        }
     }
-    zero
+    let mut cleared = false;
+    for i in &b.body {
+        match i {
+            Instr::Update { dst, src, .. }
+            | Instr::Mem { dst, src, .. }
+            | Instr::Flag { dst, src, .. } => {
+                if let Some(pos) = pos_of.remove(src) {
+                    is_zero[pos] = false;
+                    pos_of.insert(*dst, pos);
+                }
+            }
+            Instr::Swap { dst, src } => {
+                let a = pos_of.get(&src.0).copied();
+                let b = pos_of.get(&src.1).copied();
+                if let Some(pos) = a {
+                    is_zero[pos] = false;
+                }
+                if let Some(pos) = b {
+                    is_zero[pos] = false;
+                }
+                if let (Some(a), Some(b)) = (a, b) {
+                    pos_of.remove(&src.0);
+                    pos_of.remove(&src.1);
+                    pos_of.insert(dst.0, a);
+                    pos_of.insert(dst.1, b);
+                }
+            }
+            Instr::Call { results, .. } => {
+                cleared = true;
+                is_zero.fill(false);
+                pos_of.clear();
+                for (pos, &v) in results.iter().enumerate() {
+                    pos_of.insert(v, pos);
+                }
+            }
+        }
+    }
+    if cleared {
+        return Vec::new();
+    }
+    zero_in
+        .iter()
+        .copied()
+        .filter(|&i| is_zero.get(i).copied().unwrap_or(true))
+        .collect()
 }
 
 /// Is `a` a subset of `b`?
 fn subset(a: &[usize], b: &[usize]) -> bool {
-    a.iter().all(|x| b.contains(x))
+    let set: HashSet<usize> = b.iter().copied().collect();
+    a.iter().all(|x| set.contains(x))
 }
 
 /// Verify `p`'s zero sets against `m` (module doc, The sets).
@@ -227,8 +254,14 @@ impl Check<'_> {
             mem: BTreeMap::new(),
         };
         let first = l.first_temp();
-        for i in 0..l.vars() {
-            let v = match zero_in.contains(&i) {
+        let mut is_zero = vec![false; l.vars()];
+        for &i in zero_in {
+            if i < is_zero.len() {
+                is_zero[i] = true;
+            }
+        }
+        for (i, &zero) in is_zero.iter().enumerate() {
+            let v = match zero {
                 true => T::Const(0),
                 false => T::Atom(i as u32),
             };
@@ -255,10 +288,11 @@ impl Check<'_> {
 /// Each variable's word at a step's start: 0 for one of `zero_in`, else
 /// its own atom.
 pub(super) fn start_vals(vars: usize, zero_in: &[usize]) -> Vec<T> {
-    (0..vars)
-        .map(|i| match zero_in.contains(&i) {
-            true => T::Const(0),
-            false => T::Atom(i as u32),
-        })
-        .collect()
+    let mut out: Vec<T> = (0..vars).map(|i| T::Atom(i as u32)).collect();
+    for &i in zero_in {
+        if i < vars {
+            out[i] = T::Const(0);
+        }
+    }
+    out
 }

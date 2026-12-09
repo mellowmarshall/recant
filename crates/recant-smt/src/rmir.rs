@@ -33,7 +33,7 @@
 //! [`Checked`] modules.
 
 use crate::machine::{self, Code, Event, Mem};
-use crate::rmir_block::{Join, Site, Snap, advance, snap};
+use crate::rmir_block::{Join, Site, Slots, Snap, snap};
 use crate::rmir_state::Side;
 use crate::rmir_word::{Known, Words, truth};
 use crate::smtlib::{Script, Sort, and, app, ite, not};
@@ -423,24 +423,24 @@ impl<'p> Body<'p> {
             visited += 1;
             let block = &self.p.blocks[b];
             let (guard, mut env, mut side) = self.enter(e, &block.head, args)?;
-            let mut slots = block.head.values().to_vec();
-            let mut chains = crate::rmir_div::Block::new(e.div, &slots, &block.body);
-            let calls = crate::rmir_scall::Block::new(e.calls, &slots, &block.body);
+            let mut slots = Slots::new(block.head.values());
+            let mut chains = crate::rmir_div::Block::new(e.div, &slots.vals, &block.body);
+            let calls = crate::rmir_scall::Block::new(e.calls, &slots.vals, &block.body);
             for (j, i) in block.body.iter().enumerate() {
                 if calls.starts(j) {
-                    let before = snap(&env, &side, &slots);
+                    let before = snap(&env, &side, &slots.vals);
                     let ev = calls.run(e, (&mut env, &mut side), (j, &block.body))?;
                     self.stop(e, &guard, ev, (Some(&before), None));
                 }
                 if calls.taken(j) {
-                    advance(&mut slots, i);
+                    slots.advance(i);
                     continue;
                 }
-                chains.before(e, (&self.p.name, &env, &slots), (j, i))?;
-                let before = snap(&env, &side, &slots);
-                self.instr(e, &guard, (&mut env, &mut side), (i, before))?;
-                advance(&mut slots, i);
-                chains.after(e, j, (&env, &slots));
+                chains.before(e, (&self.p.name, &env, &slots.vals), (j, i))?;
+                let before = side.needs_snap(i).then(|| snap(&env, &side, &slots.vals));
+                self.instr(e, &guard, (&mut env, &mut side), (i, before.as_ref()))?;
+                slots.advance(i);
+                chains.after(e, j, (&env, &slots.vals));
             }
             let vals = block.tail.values();
             let words = vals
@@ -448,9 +448,9 @@ impl<'p> Body<'p> {
                 .map(|v| self.read(&env, *v))
                 .collect::<Result<Vec<_>, _>>()?;
             if let Link::Fork(f) = &block.tail {
-                let before = snap(&env, &side, &slots);
+                let before = (!side.parks.is_empty()).then(|| snap(&env, &side, &slots.vals));
                 let ev = side.check(&f.cond);
-                self.stop(e, &guard, ev, (Some(&before), None));
+                self.stop(e, &guard, ev, (before.as_ref(), None));
             }
             let parks = side.take(vals);
             let at = |guard: String| Arrival {
@@ -616,7 +616,7 @@ impl<'p> Body<'p> {
         e: &mut Enc,
         guard: &str,
         (env, side): (&mut HashMap<Value, String>, &mut Side),
-        (i, before): (&Instr, Snap),
+        (i, before): (&Instr, Option<&Snap>),
     ) -> Result<(), EncodeError> {
         match i {
             Instr::Call {
@@ -627,7 +627,7 @@ impl<'p> Body<'p> {
             } => self.call(e, guard, (env, side), (*dir, *proc), (args, results))?,
             _ => {
                 for ev in side.instr(e.s, &mut e.known, &self.p.name, env, i)? {
-                    self.stop(e, guard, ev, (Some(&before), None));
+                    self.stop(e, guard, ev, (before, None));
                 }
             }
         }

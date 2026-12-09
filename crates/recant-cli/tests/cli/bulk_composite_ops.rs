@@ -1,4 +1,4 @@
-use crate::bindgen_native::compile_with_c_flags;
+use crate::bindgen_native::{NativeBatch, compile_with_c_flags};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
@@ -195,6 +195,7 @@ fn bulk_composite_ops_ed2027_showcase_and_bindgen() {
 
 #[test]
 fn bulk_composite_ops_ed2027_bindgen_leaf_results_and_inverse() {
+    let mut batch = NativeBatch::default();
     for op in ["+=", "-=", "^=", "<=>"] {
         let source = format!(
             "edition \"2027\"\nstruct P {{ x: u32, w: u64 }}\nstruct Grid {{ p: P, mat: [[u64; 2]; 2], points: [P; 2] }}\na: Grid\nb: Grid\nfn main() {{ a {op} b }}"
@@ -206,81 +207,61 @@ fn bulk_composite_ops_ed2027_bindgen_leaf_results_and_inverse() {
             "^=" => a ^ b,
             _ => b,
         };
-        for lang in ["c", "rust"] {
-            let binding = recant(&[
-                "bindgen",
-                file.path().to_str().unwrap(),
-                "--lang",
-                lang,
-                "--name",
-                "kernel",
-            ]);
-            assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-            let mut body = if lang == "c" {
-                "KernelState s = {0};\n".to_owned()
-            } else {
-                "let mut s = KernelState::default();\n".to_owned()
-            };
-            let values = [
-                ("p.x", 25, 3, false),
-                ("p.w", u64::MAX, 2, true),
-                ("mat[0][0]", 0, 1, true),
-                ("mat[1][1]", 0xffffffff, 1, true),
-                ("points[0].x", 41, 7, false),
-                ("points[1].w", 0x8000000000000000, 3, true),
-            ];
-            let literal = |n: u64, wide: bool| {
-                format!(
-                    "{n}{}",
-                    if lang == "c" {
-                        if wide { "ULL" } else { "u" }
-                    } else if wide {
-                        "u64"
-                    } else {
-                        "u32"
-                    }
-                )
-            };
-            for (path, a, b, wide) in values {
-                body += &format!(
-                    "s.a.{path} = {}; s.b.{path} = {};\n",
-                    literal(a, wide),
-                    literal(b, wide)
-                );
-            }
-            body += if lang == "c" {
-                "KernelState before = s; assert(kernel_forward(&s) == 0);\n"
-            } else {
-                "let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(()));\n"
-            };
-            for (path, a, b, wide) in values {
-                for (side, value) in [
-                    ("a", calculate(a, b)),
-                    ("b", if op == "<=>" { a } else { b }),
-                ] {
-                    body += &if lang == "c" {
-                        format!("assert(s.{side}.{path} == {});\n", literal(value, wide))
-                    } else {
-                        format!("assert_eq!(s.{side}.{path}, {});\n", literal(value, wide))
-                    };
-                }
-            }
-            body += if lang == "c" {
-                "assert(kernel_backward(&s) == 0); assert(memcmp(&s, &before, sizeof s) == 0);\n"
-            } else {
-                "assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);\n"
-            };
-            let code = if lang == "c" {
-                format!("#include <string.h>\n{}", binding.out)
-            } else {
-                binding.out
-            };
-            compile_with_c_flags(
-                lang,
-                &code,
-                &body,
-                &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-            );
+        let id = batch.next_id();
+        let c_prefix = format!("k{id}");
+        let c_state = format!("K{id}State");
+        let c_bind = recant(&[
+            "bindgen",
+            file.path().to_str().unwrap(),
+            "--lang",
+            "c",
+            "--name",
+            &c_prefix,
+        ]);
+        assert_eq!(c_bind.code, Exit::Ok, "{c_bind:?}");
+        let rs_bind = recant(&[
+            "bindgen",
+            file.path().to_str().unwrap(),
+            "--lang",
+            "rust",
+            "--name",
+            "kernel",
+        ]);
+        assert_eq!(rs_bind.code, Exit::Ok, "{rs_bind:?}");
+        let values = [
+            ("p.x", 25, 3, false),
+            ("p.w", u64::MAX, 2, true),
+            ("mat[0][0]", 0, 1, true),
+            ("mat[1][1]", 0xffffffff, 1, true),
+            ("points[0].x", 41, 7, false),
+            ("points[1].w", 0x8000000000000000, 3, true),
+        ];
+        let mut c_body = format!("{{ {c_state} s = {{0}};\n");
+        let mut rs_body = "let mut s = KernelState::default();\n".to_owned();
+        for (path, a, b, wide) in values {
+            let c_lit = |n: u64| format!("{n}{}", if wide { "ULL" } else { "u" });
+            let rs_lit = |n: u64| format!("{n}{}", if wide { "u64" } else { "u32" });
+            c_body += &format!("s.a.{path} = {}; s.b.{path} = {};\n", c_lit(a), c_lit(b));
+            rs_body += &format!("s.a.{path} = {}; s.b.{path} = {};\n", rs_lit(a), rs_lit(b));
         }
+        c_body += &format!("{c_state} before = s; assert({c_prefix}_forward(&s) == 0);\n");
+        rs_body += "let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(()));\n";
+        for (path, a, b, wide) in values {
+            let c_lit = |n: u64| format!("{n}{}", if wide { "ULL" } else { "u" });
+            let rs_lit = |n: u64| format!("{n}{}", if wide { "u64" } else { "u32" });
+            for (side, value) in [
+                ("a", calculate(a, b)),
+                ("b", if op == "<=>" { a } else { b }),
+            ] {
+                c_body += &format!("assert(s.{side}.{path} == {});\n", c_lit(value));
+                rs_body += &format!("assert_eq!(s.{side}.{path}, {});\n", rs_lit(value));
+            }
+        }
+        c_body += &format!(
+            "assert({c_prefix}_backward(&s) == 0); assert(memcmp(&s, &before, sizeof s) == 0); }}\n"
+        );
+        rs_body += "assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);\n";
+        batch.push(&c_prefix, &c_bind.out, &c_body, &rs_bind.out, &rs_body);
     }
+    batch.finish();
 }

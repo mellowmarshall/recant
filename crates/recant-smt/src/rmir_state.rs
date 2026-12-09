@@ -99,6 +99,12 @@ impl Side {
         (self.reads_parked(e), Code::Parked.lit())
     }
 
+    /// True when instruction `i` can emit a non-`"false"` stop event that
+    /// needs a pre-instruction snapshot in [`crate::rmir`].
+    pub(crate) fn needs_snap(&self, i: &Instr) -> bool {
+        !self.parks.is_empty() || matches!(i, Instr::Mem { .. } | Instr::Flag { .. })
+    }
+
     /// Run instruction `i` (not a call) of procedure `proc` on the live
     /// values `env`: its stop events, in order.
     pub(crate) fn instr(

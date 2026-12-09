@@ -167,7 +167,7 @@ fn sha256_compress_fixed_walk_lifts_and_runs_fips_180_4_on_both_engines() {
 
     let w = l.memory.as_ref().expect("wrapped data memory");
     for m in [&l.module, &w.module] {
-        assert!(!format!("{m:?}").contains("Burn"), "zero Burn");
+        assert!(!crate::support::has_burn(m), "zero Burn");
     }
     let checked = recant_mir::wf::check(&w.module).expect("checked");
     let compiled = recant_backend::compile_mem(&checked, w.msize()).expect("PISA-T compiles");

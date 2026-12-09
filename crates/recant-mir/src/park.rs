@@ -203,16 +203,26 @@ const EXTRA_ROUNDS: usize = 8;
 /// One round of the summaries' fixed point: each procedure walked forward
 /// (its `call` summary) and backward (its `uncall` summary) with `sums`.
 pub fn round(c: &Checked, sums: &Sums) -> Sums {
+    round_with_faults(c, sums).0
+}
+
+fn round_with_faults(c: &Checked, sums: &Sums) -> (Sums, Vec<Vec<Fault>>, Vec<Vec<Fault>>) {
     let np = c.module().procs.len();
-    let walk = |dir| -> Vec<Summary> {
-        (0..np)
-            .map(|p| walk::proc(c, Some(p), dir, sums).1)
-            .collect()
-    };
-    Sums {
-        call: walk(Dir::Forward),
-        uncall: walk(Dir::Backward),
+    let mut call = Vec::with_capacity(np);
+    let mut uncall = Vec::with_capacity(np);
+    let mut fwd_faults = Vec::with_capacity(np);
+    let mut bwd_faults = Vec::with_capacity(np);
+    for p in 0..np {
+        let (ff, fs) = walk::proc(c, Some(p), Dir::Forward, sums);
+        call.push(fs);
+        fwd_faults.push(ff);
     }
+    for p in 0..np {
+        let (bf, bs) = walk::proc(c, Some(p), Dir::Backward, sums);
+        uncall.push(bs);
+        bwd_faults.push(bf);
+    }
+    (Sums { call, uncall }, fwd_faults, bwd_faults)
 }
 
 /// The summaries of `c`'s procedure table: the fixed point from the
@@ -220,6 +230,13 @@ pub fn round(c: &Checked, sums: &Sums) -> Sums {
 /// still changed in the last round (none when it settled: then one more
 /// [`round`] gives the same summaries).
 pub fn summaries(c: &Checked) -> (Sums, Vec<usize>) {
+    let (sums, moved, _) = summaries_settled(c);
+    (sums, moved)
+}
+
+type SettledFaults = (Vec<Vec<Fault>>, Vec<Vec<Fault>>);
+
+fn summaries_settled(c: &Checked) -> (Sums, Vec<usize>, Option<SettledFaults>) {
     let m = c.module();
     let (n, np) = (m.vars.len(), m.procs.len());
     let mut sums = Sums {
@@ -227,17 +244,19 @@ pub fn summaries(c: &Checked) -> (Sums, Vec<usize>) {
         uncall: vec![Summary::identity(n); np],
     };
     let mut moved = Vec::new();
+    let mut settled = None;
     for _ in 0..np + EXTRA_ROUNDS {
-        let next = round(c, &sums);
+        let (next, fwd_faults, bwd_faults) = round_with_faults(c, &sums);
         moved = (0..np)
             .filter(|&p| next.call[p] != sums.call[p] || next.uncall[p] != sums.uncall[p])
             .collect();
         sums = next;
         if moved.is_empty() {
+            settled = Some((fwd_faults, bwd_faults));
             break;
         }
     }
-    (sums, moved)
+    (sums, moved, settled)
 }
 
 /// The faults of the backward walks (every procedure, then `main` from
@@ -261,34 +280,65 @@ fn backward(c: &Checked, sums: &Sums) -> Vec<Fault> {
         .collect()
 }
 
-fn check_with(c: &Checked, record_trace: bool) -> Result<Option<Trace>, Vec<Fault>> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MainMode {
+    Check,
+    Trace,
+    Barriers,
+}
+
+fn check_with(c: &Checked, mode: MainMode) -> Result<Option<Trace>, Vec<Fault>> {
     let m = c.module();
-    let (sums, moved) = summaries(c);
+    let (sums, moved, settled) = summaries_settled(c);
     let mut faults = Vec::new();
-    for p in 0..m.procs.len() {
-        faults.extend(walk::proc(c, Some(p), Dir::Forward, &sums).0);
-        if moved.contains(&p) {
-            faults.push(Fault {
-                code: Code::CallFlags,
-                proc: Some(p),
-                site: Site::Head(c.procs[p].begin),
-                name: m.procs[p].name.clone(),
-                message: "the park flags of this recursive procedure do not settle: its calls of \
-                          itself see other flags at each round of the summary"
-                    .to_string(),
-            });
+    let mut settled_bwd = None;
+    if let Some((fwd_faults, bwd_faults)) = settled {
+        for ff in fwd_faults {
+            faults.extend(ff);
+        }
+        settled_bwd = Some(bwd_faults);
+    } else {
+        for p in 0..m.procs.len() {
+            faults.extend(walk::proc(c, Some(p), Dir::Forward, &sums).0);
+            if moved.contains(&p) {
+                faults.push(Fault {
+                    code: Code::CallFlags,
+                    proc: Some(p),
+                    site: Site::Head(c.procs[p].begin),
+                    name: m.procs[p].name.clone(),
+                    message:
+                        "the park flags of this recursive procedure do not settle: its calls of \
+                              itself see other flags at each round of the summary"
+                            .to_string(),
+                });
+            }
         }
     }
-    let blocks = if record_trace {
-        let (main_faults, blocks) = walk::main_forward(c, &sums);
-        faults.extend(main_faults);
-        Some(blocks)
-    } else {
-        faults.extend(walk::proc(c, None, Dir::Forward, &sums).0);
-        None
+    let blocks = match mode {
+        MainMode::Trace => {
+            let (main_faults, blocks) = walk::main_forward(c, &sums);
+            faults.extend(main_faults);
+            Some(blocks)
+        }
+        MainMode::Barriers => {
+            let (main_faults, blocks) = walk::main_barriers(c, &sums);
+            faults.extend(main_faults);
+            Some(blocks)
+        }
+        MainMode::Check => {
+            faults.extend(walk::proc(c, None, Dir::Forward, &sums).0);
+            None
+        }
     };
     if faults.is_empty() {
-        faults = backward(c, &sums);
+        faults = match settled_bwd {
+            Some(bwd_faults) => bwd_faults
+                .into_iter()
+                .flatten()
+                .chain(walk::proc(c, None, Dir::Backward, &sums).0)
+                .collect(),
+            None => backward(c, &sums),
+        };
         for f in &mut faults {
             let run = match f.proc {
                 Some(_) => format!("the inverse of `{}`, which an `uncall` runs", f.name),
@@ -314,14 +364,58 @@ fn check_with(c: &Checked, record_trace: bool) -> Result<Option<Trace>, Vec<Faul
 /// faults are in the order the walks find them: the table's procedures,
 /// then `main`.
 pub fn check(c: &Checked) -> Result<(), Vec<Fault>> {
-    check_with(c, false).map(|_| ())
+    check_with(c, MainMode::Check).map(|_| ())
 }
 
 /// Check `c` (with the same rules and faults as [`check`]) and return the
 /// settled procedure summaries and forward per-instruction park flags of
 /// `main` ([`Trace`]).
 pub fn trace_main(c: &Checked) -> Result<Trace, Vec<Fault>> {
-    check_with(c, true).map(|t| t.expect("trace recorded"))
+    check_with(c, MainMode::Trace).map(|t| t.expect("trace recorded"))
+}
+
+/// Check `c` and return the settled procedure summaries together with `main`'s
+/// forward park flags at barriers only (block entry, after each flag/call, and
+/// block end).
+pub fn barriers_main(c: &Checked) -> Result<(Sums, Vec<Option<BlockFlags>>), Vec<Fault>> {
+    check_with(c, MainMode::Barriers)
+        .map(|t| t.expect("barriers recorded"))
+        .map(|t| (t.sums, t.blocks))
+}
+
+/// Walk table procedure `proc` forward and backward under settled `sums`,
+/// returning its `(call, uncall)` summaries when both walks find no fault.
+pub fn check_proc_with_sums(
+    c: &Checked,
+    proc: usize,
+    sums: &Sums,
+) -> Result<(Summary, Summary), Vec<Fault>> {
+    let (ff, call) = walk::proc(c, Some(proc), Dir::Forward, sums);
+    if !ff.is_empty() {
+        return Err(ff);
+    }
+    let (bf, uncall) = walk::proc(c, Some(proc), Dir::Backward, sums);
+    if !bf.is_empty() {
+        return Err(bf);
+    }
+    Ok((call, uncall))
+}
+
+/// Walk `main` forward (recording barriers) and backward under settled `sums`,
+/// returning `main`'s barriers when both walks find no fault.
+pub fn main_barriers_with_sums(
+    c: &Checked,
+    sums: &Sums,
+) -> Result<Vec<Option<BlockFlags>>, Vec<Fault>> {
+    let (ff, blocks) = walk::main_barriers(c, sums);
+    if !ff.is_empty() {
+        return Err(ff);
+    }
+    let (bf, _) = walk::proc(c, None, Dir::Backward, sums);
+    if !bf.is_empty() {
+        return Err(bf);
+    }
+    Ok(blocks)
 }
 
 /// [`check`] on a lowered program: the diagnostics, in source order.

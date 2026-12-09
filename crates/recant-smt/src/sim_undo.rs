@@ -65,7 +65,7 @@ use crate::pisa::Mach;
 use crate::pisa_hook::Replaced;
 use crate::pisa_word::{Cond, Words};
 use crate::sim_call::Segment;
-use crate::sim_effect::{NOWHERE, effect};
+use crate::sim_effect::{NOWHERE, effect_owned};
 use crate::sim_stops::UNREACHED;
 use crate::smtlib::{and, not, or};
 
@@ -74,41 +74,41 @@ impl Segment<'_> {
     /// next): the call code's transfer or link `EXCH`, or (outside calls)
     /// a branch pair's path, a stretch or a span undone as its lemma or
     /// effect says (module doc); `None` where the words run (counted).
-    pub(crate) fn undone(
+    pub(crate) fn undone_owned(
         &mut self,
         w: &mut Words,
         guard: &str,
-        m: &Mach,
+        m: Mach,
         pc: u32,
-    ) -> Option<Vec<(Cond, Replaced)>> {
+    ) -> (Option<Vec<(Cond, Replaced)>>, Option<Mach>) {
         use crate::sim_transfer::Taken;
-        match self.transfers.exch(m, true, self.mem) {
-            Taken::Ran(r) => return Some(self.taken(r)),
+        match self.transfers.exch(&m, true, self.mem) {
+            Taken::Ran(r) => return (Some(self.taken(r)), Some(m)),
             Taken::Words => self.exchs_run += 1,
             Taken::No => {}
         }
-        match self.transfers.undone(m, pc) {
-            Taken::Ran(r) => return Some(self.taken(r)),
+        match self.transfers.undone(&m, pc) {
+            Taken::Ran(r) => return (Some(self.taken(r)), Some(m)),
             Taken::Words => self.transfers_run += 1,
             Taken::No => {}
         }
         if !m.calls.is_empty() {
-            return None;
+            return (None, Some(m));
         }
         // a threaded pair's cases cover every machine (#791)
-        if let Some(r) = self.parks.pairs.undone(pc, m) {
-            return Some(self.taken(r));
+        if let Some(r) = self.parks.pairs.undone(pc, &m) {
+            return (Some(self.taken(r)), Some(m));
         }
         let park = self.parks.back.get(&(pc, m.br));
-        if let Some(r) = crate::sim_jumps::undone(self.landings, pc, m, park) {
+        if let Some(r) = crate::sim_jumps::undone(self.landings, pc, &m, park) {
             // cases that cover every machine need no words; else the case
             // no path ends with stops as its lemma says (#444)
-            if crate::sim_jumps::covers(self.landings, pc, m) {
-                return Some(self.taken(r));
+            if crate::sim_jumps::covers(self.landings, pc, &m) {
+                return (Some(self.taken(r)), Some(m));
             }
             let at = (pc, park.is_some());
-            let stop = crate::sim_jumps::stopped(self.back_stops, self.landings, at, m);
-            return Some(match stop {
+            let stop = crate::sim_jumps::stopped(self.back_stops, self.landings, at, &m);
+            let out = match stop {
                 Some(s) => {
                     self.stopped += 1;
                     let mut r: Vec<(Cond, Replaced)> =
@@ -118,42 +118,48 @@ impl Segment<'_> {
                     r
                 }
                 None => self.covered(r),
-            });
+            };
+            return (Some(out), Some(m));
         }
         if self.landings.contains_key(&(pc, m.br)) {
             self.paths_run += 1;
         }
         if let Some(st) = self.links.to.get(&pc) {
-            match crate::sim_links::undone(w, m, st) {
-                Some(r) => return Some(self.taken(r)),
+            match crate::sim_links::undone(w, &m, st) {
+                Some(r) => return (Some(self.taken(r)), Some(m)),
                 None if m.br == 0 => self.links_run += 1,
                 None => {}
             }
         }
         // a path in flight (BR not 0) is at no span's end
-        let span = self.ends.get(&pc).filter(|_| m.br == 0)?;
+        let Some(&span) = self.ends.get(&pc).filter(|_| m.br == 0) else {
+            return (None, Some(m));
+        };
         let place = crate::sim_effect::Place {
             homes: self.homes,
+            reg_mask: self.reg_mask,
+            word_vars: self.word_vars,
             frame: self.frame,
             cond: self.cond,
             flags: self.msize.is_some(),
             stops: true,
         };
-        let Some(r) = effect(
+        let (r, orig) = effect_owned(
             w,
             &mut self.known,
             place,
             m,
-            *span,
+            span,
             recant_mir::ir::Dir::Backward,
-        ) else {
+        );
+        let Some(r) = r else {
             self.fell_back += 1;
-            return None;
+            return (None, orig);
         };
         // no case is undone as the effect: the words run (counted)
         if let [(Cond::K(true), Replaced::Note(NOWHERE))] = r.as_slice() {
             self.fell_back += 1;
-            return None;
+            return (None, orig);
         }
         // the backward stops by lemma (#433): the case no machine takes is
         // the certificate's claim, and the cases cover every machine
@@ -176,7 +182,7 @@ impl Segment<'_> {
                 false if every => self.taken += 1,
                 false => self.stopped += 1,
             }
-            return Some(out);
+            return (Some(out), orig);
         }
         // what a forward run cannot reach, a related machine can: there
         // the words run
@@ -187,7 +193,7 @@ impl Segment<'_> {
                 x => (c, x),
             })
             .collect();
-        Some(self.covered(r))
+        (Some(self.covered(r)), orig)
     }
 
     /// `r`, with the words run where no case of it holds (a path end's

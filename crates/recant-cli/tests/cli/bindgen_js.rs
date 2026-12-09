@@ -11,6 +11,7 @@ struct Suite {
     root: Temp,
     next: usize,
     strip: bool,
+    runners: [Vec<String>; 2],
 }
 
 impl Suite {
@@ -38,6 +39,7 @@ impl Suite {
             root,
             next: 0,
             strip: (parts[0], parts[1]) < (23, 6),
+            runners: [Vec::new(), Vec::new()],
         }
     }
 
@@ -49,8 +51,26 @@ impl Suite {
         native(node.arg(path));
     }
 
+    fn finish(&self) {
+        for (idx, ext) in [(0, "mjs"), (1, "ts")] {
+            if self.runners[idx].is_empty() {
+                continue;
+            }
+            let entry = self.root.path().join(format!("all.{ext}"));
+            let script = self.runners[idx]
+                .iter()
+                .map(|r| format!("await import('./{r}');\n"))
+                .collect::<String>();
+            std::fs::write(&entry, script).unwrap();
+            self.run(&entry);
+        }
+    }
+
     fn add(&mut self, file: &Path, body: &str) {
-        for (lang, alias, ext) in [("js", "javascript", "mjs"), ("ts", "typescript", "ts")] {
+        for (idx, (lang, alias, ext)) in [("js", "javascript", "mjs"), ("ts", "typescript", "ts")]
+            .into_iter()
+            .enumerate()
+        {
             let generated = bindings(file, lang, "kernel");
             assert_eq!(generated, bindings(file, alias, "kernel"));
             assert!(
@@ -68,12 +88,13 @@ impl Suite {
             }
             let module = format!("kernel{}.{}", self.next, ext);
             std::fs::write(self.root.path().join(&module), &generated).unwrap();
-            let runner = self.root.path().join(format!("run{}.{}", self.next, ext));
+            let runner_name = format!("run{}.{}", self.next, ext);
+            let runner = self.root.path().join(&runner_name);
             let script = format!(
                 "import assert from 'node:assert/strict';\nimport {{ createKernelState, kernel_forward, kernel_backward, RecantStop, RecantError }} from './{module}';\nfunction stopped(run, state, code) {{\nconst before = structuredClone(state);\nassert.throws(() => run(state), e => e instanceof RecantError && e.name === 'RecantError' && e.stop === code && e.message.includes(Object.keys(RecantStop)[code]));\nassert.deepEqual(state, before);\n}}\n{body}"
             );
             std::fs::write(&runner, script).unwrap();
-            self.run(&runner);
+            self.runners[idx].push(runner_name);
         }
         self.next += 1;
     }
@@ -112,7 +133,8 @@ fn bindgen_js_real_node_and_engines() {
     native_types(&mut suite);
     stops(&mut suite);
     showcases(&mut suite);
-    modules(&suite);
+    modules(&mut suite);
+    suite.finish();
 }
 
 fn native_types(suite: &mut Suite) {
@@ -262,9 +284,9 @@ fn showcases(suite: &mut Suite) {
     suite.source(&format!("edition \"2027\"\nimport \"{}\" as lib\np: lib::Packet\nfn main() {{ cant lib::bump(&mut p) }}", library.path().file_name().unwrap().to_str().unwrap()), "const s = createKernelState(); s.p.value = 9223372036854775807n; const before = structuredClone(s); kernel_forward(s); assert.equal(s.p.value, -9223372036854775808n); kernel_backward(s); assert.deepEqual(s, before);");
 }
 
-fn modules(suite: &Suite) {
+fn modules(suite: &mut Suite) {
     let file = Temp::with("js-output.rc", "x\nprocedure main\nx += 1");
-    for (lang, ext) in [("js", "mjs"), ("ts", "ts")] {
+    for (idx, (lang, ext)) in [("js", "mjs"), ("ts", "ts")].into_iter().enumerate() {
         for prefix in ["alpha", "beta"] {
             let output = suite.root.path().join(format!("{prefix}.{ext}"));
             let result = recant(&[
@@ -284,9 +306,10 @@ fn modules(suite: &Suite) {
                 bindings(file.path(), lang, prefix)
             );
         }
-        let runner = suite.root.path().join(format!("modules.{ext}"));
+        let runner_name = format!("modules.{ext}");
+        let runner = suite.root.path().join(&runner_name);
         std::fs::write(&runner, format!("import assert from 'node:assert/strict';\nimport * as alpha from './alpha.{ext}';\nimport * as beta from './beta.{ext}';\nconst a = alpha.createAlphaState(), b = beta.createBetaState();\nalpha.alpha_forward(a); assert.equal(a.x, 1); assert.equal(b.x, 0);\nbeta.beta_forward(b); assert.equal(b.x, 1);\nalpha.alpha_backward(a); beta.beta_backward(b); assert.equal(a.x, 0); assert.equal(b.x, 0);")).unwrap();
-        suite.run(&runner);
+        suite.runners[idx].push(runner_name);
     }
 }
 

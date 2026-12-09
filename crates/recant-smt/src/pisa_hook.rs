@@ -41,6 +41,19 @@ pub trait Hook {
     /// What to do with the path under `guard` at `m` (the PC at its next
     /// instruction); `fresh` when the path has not stepped yet.
     fn at(&mut self, w: &mut Words, guard: &str, m: &Mach, fresh: bool) -> Result<At, PisaError>;
+
+    /// Like [`Self::at`], taking ownership of `m` so a replacement without
+    /// [`Replaced::Words`] can mutate `m` in place without cloning its memory.
+    fn at_owned(
+        &mut self,
+        w: &mut Words,
+        guard: &str,
+        m: Mach,
+        fresh: bool,
+    ) -> Result<(At, Option<Mach>), PisaError> {
+        let a = self.at(w, guard, &m, fresh)?;
+        Ok((a, Some(m)))
+    }
 }
 
 /// The hook of a whole run: every step runs.

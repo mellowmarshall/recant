@@ -140,7 +140,7 @@ fn cordic_vector_and_atan2_lift_and_run_bit_exact_on_both_engines() {
     );
     assert!(lv.memory.is_none());
     assert_eq!(lv_dbg.stats.llvm_instructions, lv.stats.llvm_instructions);
-    assert!(!format!("{:?}", lv.module).contains("Burn"), "zero Burn");
+    assert!(!crate::support::has_burn(&lv.module), "zero Burn");
 
     let la = lift_atan2(ir);
     let la_dbg = lift_atan2(ir_dbg);
@@ -148,7 +148,7 @@ fn cordic_vector_and_atan2_lift_and_run_bit_exact_on_both_engines() {
     assert_eq!(la.outputs.len(), 1, "i32 angle");
     assert!(la.memory.is_none());
     assert_eq!(la_dbg.stats.llvm_instructions, la.stats.llvm_instructions);
-    assert!(!format!("{:?}", la.module).contains("Burn"), "zero Burn");
+    assert!(!crate::support::has_burn(&la.module), "zero Burn");
 
     let cv = lv.checked().expect("vector checked");
     let pv = recant_backend::compile(&cv).expect("vector compiles to PISA-T");

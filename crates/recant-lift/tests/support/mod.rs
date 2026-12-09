@@ -5,7 +5,25 @@ pub mod ir;
 
 use recant_lift::{FUEL, Lifted};
 use recant_mir::interp::{Stop, run};
-use recant_mir::ir::Dir;
+use recant_mir::ir::{Dir, FlagOp, Instr, Module};
+
+/// True if any procedure (including `main`) contains a `Burn` or `Unburn` flag instruction.
+#[allow(dead_code)]
+pub fn has_burn(m: &Module) -> bool {
+    m.procs.iter().chain([&m.main]).any(|p| {
+        p.blocks.iter().any(|b| {
+            b.body.iter().any(|i| {
+                matches!(
+                    i,
+                    Instr::Flag {
+                        op: FlagOp::Burn | FlagOp::Unburn,
+                        ..
+                    }
+                )
+            })
+        })
+    })
+}
 
 /// Lift `name` from the fixture's IR.
 pub fn lifted(name: &str) -> Lifted {

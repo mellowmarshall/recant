@@ -329,9 +329,20 @@ fn run(
         return (m.clone(), Vec::new());
     }
     let flagged = pipeline::tracks_charge(m);
-    if recant_mir::wf::check(m).is_err() || flagged && !(parked && pipeline::parks_safe(m)) {
-        return (m.clone(), Vec::new());
-    }
+    let guard = if flagged {
+        if !parked {
+            return (m.clone(), Vec::new());
+        }
+        let Some(g) = pipeline::FlagGuard::new(m) else {
+            return (m.clone(), Vec::new());
+        };
+        Some(g)
+    } else {
+        if recant_mir::wf::check(m).is_err() {
+            return (m.clone(), Vec::new());
+        }
+        None
+    };
     let mut log = Vec::new();
     let Some(mut base) = cost::costed(m) else {
         return (m.clone(), log);
@@ -356,7 +367,11 @@ fn run(
                 &before,
                 &mut |(_, c)| sample::agrees_under(i, o, old, &c.code, &c.ends, &r.zero),
                 &mut |(_, c)| {
-                    (!flagged || pipeline::flags_kept(&cur, &c.module)) && accept(&cur, c)
+                    guard.as_ref().is_none_or(|g| {
+                        base.check(&c.module, place)
+                            .0
+                            .is_ok_and(|chk| g.allows(&chk, place))
+                    }) && accept(&cur, c)
                 },
             );
             log.push(Rewrite {

@@ -1,4 +1,4 @@
-use crate::bindgen_native::compile_with_c_flags;
+use crate::bindgen_native::{NativeBatch, compile_with_c_flags};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
@@ -21,7 +21,12 @@ fn bad(before: &[u32]) -> Vector {
     }
 }
 
-fn suite(fields: &[(&str, &str, usize, usize)], call: &str, cases: &[Vector]) {
+fn suite(
+    batch: &mut NativeBatch,
+    fields: &[(&str, &str, usize, usize)],
+    call: &str,
+    cases: &[Vector],
+) {
     let mut source = String::from("edition \"2027\"\nimport \"std/matrix.rc\" as lib\n");
     let mut paths = Vec::new();
     let mut scalars = 0;
@@ -59,6 +64,9 @@ fn suite(fields: &[(&str, &str, usize, usize)], call: &str, cases: &[Vector]) {
         memory.resize(words, 0);
         format!("{store:?} m {memory:?}")
     };
+    let id = batch.next_id();
+    let c_prefix = format!("k{id}");
+    let c_state = format!("K{id}State");
     let mut bodies = [String::new(), String::new()];
     for case in cases {
         let expected = case
@@ -71,24 +79,24 @@ fn suite(fields: &[(&str, &str, usize, usize)], call: &str, cases: &[Vector]) {
         );
         for (j, rust) in [false, true].into_iter().enumerate() {
             let body = &mut bodies[j];
-            *body += if rust {
-                "{ let mut s=KernelState::default();"
+            *body += &if rust {
+                "{ let mut s=KernelState::default();".to_owned()
             } else {
-                "{ KernelState s={0};"
+                format!("{{ {c_state} s={{0}};")
             };
             for (path, value) in paths.iter().zip(&case.before) {
                 *body += &format!("s.{path}={value}{};", if rust { "u32" } else { "u" });
             }
-            *body += if rust {
-                "let before=s.clone();"
+            *body += &if rust {
+                "let before=s.clone();".to_owned()
             } else {
-                "KernelState before=s;"
+                format!("{c_state} before=s;")
             };
             if let Some(after) = &case.after {
-                *body += if rust {
-                    "assert_eq!(kernel_forward(&mut s),Ok(()));"
+                *body += &if rust {
+                    "assert_eq!(kernel_forward(&mut s),Ok(()));".to_owned()
                 } else {
-                    "assert(kernel_forward(&s)==0);"
+                    format!("assert({c_prefix}_forward(&s)==0);")
                 };
                 for (path, value) in paths.iter().zip(after) {
                     *body += &if rust {
@@ -97,16 +105,20 @@ fn suite(fields: &[(&str, &str, usize, usize)], call: &str, cases: &[Vector]) {
                         format!("assert(s.{path}=={value}u);")
                     };
                 }
-                *body += if rust {
-                    "assert_eq!(kernel_backward(&mut s),Ok(()));assert_eq!(s,before);"
+                *body += &if rust {
+                    "assert_eq!(kernel_backward(&mut s),Ok(()));assert_eq!(s,before);".to_owned()
                 } else {
-                    "assert(kernel_backward(&s)==0);assert(memcmp(&s,&before,sizeof(s))==0);"
+                    format!(
+                        "assert({c_prefix}_backward(&s)==0);assert(memcmp(&s,&before,sizeof(s))==0);"
+                    )
                 };
             } else {
-                *body += if rust {
-                    "assert_eq!(kernel_forward(&mut s),Err(RecantStop::SAssert));assert_eq!(s,before);"
+                *body += &if rust {
+                    "assert_eq!(kernel_forward(&mut s),Err(RecantStop::SAssert));assert_eq!(s,before);".to_owned()
                 } else {
-                    "assert(kernel_forward(&s)==1);assert(memcmp(&s,&before,sizeof(s))==0);"
+                    format!(
+                        "assert({c_prefix}_forward(&s)==1);assert(memcmp(&s,&before,sizeof(s))==0);"
+                    )
                 };
             }
             *body += "}\n";
@@ -133,28 +145,25 @@ fn suite(fields: &[(&str, &str, usize, usize)], call: &str, cases: &[Vector]) {
         "both",
     ]);
     assert_eq!(result.code, Exit::Ok, "recant {call}: {result:?}");
-    for (j, lang) in ["c", "rust"].into_iter().enumerate() {
-        let binding = recant(&[
-            "bindgen",
-            file.path().to_str().unwrap(),
-            "--lang",
-            lang,
-            "--name",
-            "kernel",
-        ]);
-        assert_eq!(binding.code, Exit::Ok, "{call}: {binding:?}");
-        let text = if lang == "c" {
-            format!("#include <string.h>\n{}", binding.out)
-        } else {
-            binding.out
-        };
-        compile_with_c_flags(
-            lang,
-            &text,
-            &bodies[j],
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
+    let c_bind = recant(&[
+        "bindgen",
+        file.path().to_str().unwrap(),
+        "--lang",
+        "c",
+        "--name",
+        &c_prefix,
+    ]);
+    assert_eq!(c_bind.code, Exit::Ok, "{call}: {c_bind:?}");
+    let rs_bind = recant(&[
+        "bindgen",
+        file.path().to_str().unwrap(),
+        "--lang",
+        "rust",
+        "--name",
+        "kernel",
+    ]);
+    assert_eq!(rs_bind.code, Exit::Ok, "{call}: {rs_bind:?}");
+    batch.push(&c_prefix, &c_bind.out, &bodies[0], &rs_bind.out, &bodies[1]);
 }
 
 fn words(values: &[i32]) -> Vec<u32> {
@@ -215,19 +224,23 @@ fn stdlib_matrix_showcase_all_targets() {
 
 #[test]
 fn stdlib_matrix_transposes_and_accumulates() {
+    let mut batch = NativeBatch::default();
     for (ty, call) in [("u32", "transpose"), ("i32", "transpose_i32")] {
         suite(
+            &mut batch,
             &[("mat", ty, 2, 2)],
             &format!("{call}(&mut mat)"),
             &[good(&words(&[1, -2, 3, -4]), &words(&[1, 3, -2, -4]))],
         );
         suite(
+            &mut batch,
             &[("mat", ty, 1, 1)],
             &format!("{call}(&mut mat)"),
             &[good(&[u32::MAX], &[u32::MAX])],
         );
     }
     suite(
+        &mut batch,
         &[("src", "i32", 2, 3), ("dst", "i32", 3, 2)],
         "transpose_into(&src, &mut dst)",
         &[good(
@@ -236,6 +249,7 @@ fn stdlib_matrix_transposes_and_accumulates() {
         )],
     );
     suite(
+        &mut batch,
         &[("dst", "i32", 2, 3), ("src", "i32", 2, 3)],
         "add_assign(&mut dst, &src)",
         &[good(
@@ -244,15 +258,19 @@ fn stdlib_matrix_transposes_and_accumulates() {
         )],
     );
     suite(
+        &mut batch,
         &[("out", "i32", 0, 0), ("mat", "i32", 2, 2)],
         "trace_acc(&mat, &mut out)",
         &[good(&words(&[7, 1, -2, 3, -4]), &words(&[4, 1, -2, 3, -4]))],
     );
+    batch.finish();
 }
 
 #[test]
 fn stdlib_matrix_rectangular_products_preserve_inputs() {
+    let mut batch = NativeBatch::default();
     suite(
+        &mut batch,
         &[
             ("mat", "i32", 2, 3),
             ("v", "i32", 3, 0),
@@ -265,6 +283,7 @@ fn stdlib_matrix_rectangular_products_preserve_inputs() {
         )],
     );
     suite(
+        &mut batch,
         &[("a", "i32", 2, 3), ("b", "i32", 3, 2), ("out", "i32", 2, 2)],
         "matmul_acc(&a, &b, &mut out)",
         &[good(
@@ -274,10 +293,12 @@ fn stdlib_matrix_rectangular_products_preserve_inputs() {
             ]),
         )],
     );
+    batch.finish();
 }
 
 #[test]
 fn stdlib_matrix_swaps_equal_indices_and_bounds() {
+    let mut batch = NativeBatch::default();
     for (call, bound, swapped) in [
         ("swap_rows", 2, [-4, 5, -6, 1, -2, 3]),
         ("swap_cols", 3, [-2, 1, 3, 5, -4, -6]),
@@ -295,6 +316,7 @@ fn stdlib_matrix_swaps_equal_indices_and_bounds() {
             cases.push(bad(&[indices.to_vec(), memory.clone()].concat()));
         }
         suite(
+            &mut batch,
             &[
                 ("first", "u32", 0, 0),
                 ("second", "u32", 0, 0),
@@ -304,10 +326,12 @@ fn stdlib_matrix_swaps_equal_indices_and_bounds() {
             &cases,
         );
     }
+    batch.finish();
 }
 
 #[test]
 fn stdlib_matrix_shear_rejects_alias_and_bounds() {
+    let mut batch = NativeBatch::default();
     let memory = words(&[1, -2, 3, -4, 5, -6]);
     let mut cases = vec![good(
         &[words(&[0, 1, -2]), memory.clone()].concat(),
@@ -317,6 +341,7 @@ fn stdlib_matrix_shear_rejects_alias_and_bounds() {
         cases.push(bad(&[indices.to_vec(), vec![2], memory.clone()].concat()));
     }
     suite(
+        &mut batch,
         &[
             ("dst", "u32", 0, 0),
             ("src", "u32", 0, 0),
@@ -326,4 +351,5 @@ fn stdlib_matrix_shear_rejects_alias_and_bounds() {
         "row_shear_add(&mut mat, &dst, &src, &scale)",
         &cases,
     );
+    batch.finish();
 }

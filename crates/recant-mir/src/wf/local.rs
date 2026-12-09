@@ -362,6 +362,19 @@ impl Kept {
                 .max()
         };
         let value_cap = super::dense_cap(values, max_id);
+        let active_slots = super::active_slots(new, m.vars.len(), proc.is_none());
+        let block_touched = if active_slots == info.active_slots {
+            let mut bt = info.block_touched.clone();
+            for &k in changed {
+                bt[k] = super::block_touched_for(&new.blocks[k], m.vars.len(), &active_slots);
+            }
+            bt
+        } else {
+            new.blocks
+                .iter()
+                .map(|b| super::block_touched_for(b, m.vars.len(), &active_slots))
+                .collect()
+        };
         let mut infos = self.infos.clone();
         infos[i] = Arc::new(ProcInfo {
             heads: info.heads.clone(),
@@ -371,7 +384,8 @@ impl Kept {
             values,
             lifetimes,
             value_cap,
-            active_slots: super::active_slots(new, m.vars.len(), proc.is_none()),
+            active_slots,
+            block_touched,
         });
         let main = infos.pop().expect("main");
         Ok(Checked {

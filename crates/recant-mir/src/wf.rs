@@ -54,6 +54,10 @@ impl fmt::Display for WfError {
     }
 }
 
+/// Per-block `(store_idx, link_slot)` pairs touched by a block (sorted by
+/// `store_idx`); `None` falls back to moving all slots through `Env`.
+pub(crate) type BlockTouched = Option<Arc<Vec<(usize, usize)>>>;
+
 /// What the check found out about a well-formed procedure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcInfo {
@@ -72,6 +76,7 @@ pub struct ProcInfo {
     pub lifetimes: Vec<Arc<HashMap<Value, Lifetime>>>,
     pub(crate) value_cap: Option<usize>,
     pub(crate) active_slots: Option<(Vec<usize>, Vec<bool>)>,
+    pub(crate) block_touched: Vec<BlockTouched>,
 }
 
 /// A well-formed module, with what the check found out. Only [`check`]
@@ -181,6 +186,13 @@ impl<'a> Walk<'a> {
             if self.errs.is_empty() {
                 let values = self.defined.len();
                 let max_id = self.defined.iter().map(|v| v.0 as usize).max();
+                let active = active_slots(self.p, self.width, self.is_main);
+                let block_touched = self
+                    .p
+                    .blocks
+                    .iter()
+                    .map(|b| block_touched_for(b, self.width, &active))
+                    .collect();
                 return Ok(ProcInfo {
                     heads,
                     tails,
@@ -189,7 +201,8 @@ impl<'a> Walk<'a> {
                     values,
                     lifetimes: self.lifetimes.into_iter().map(Arc::new).collect(),
                     value_cap: dense_cap(values, max_id),
-                    active_slots: active_slots(self.p, self.width, self.is_main),
+                    active_slots: active,
+                    block_touched,
                 });
             }
         }
@@ -380,11 +393,84 @@ impl<'a> Walk<'a> {
     }
 }
 
+/// Maximum slot table size for `Env::Dense` (32 KiB at 8 bytes/slot); larger
+/// procedures use a compact `IdMap` over only the current block's active values
+/// so each run avoids multi-megabyte zeroed allocations.
+const MAX_DENSE_CAP: usize = 4096;
+
 pub(super) fn dense_cap(values: usize, max_id: Option<usize>) -> Option<usize> {
     match max_id {
         None => Some(0),
-        Some(m) => (m < values.saturating_mul(4).saturating_add(64)).then_some(m + 1),
+        Some(m) => {
+            let cap = m + 1;
+            (cap <= MAX_DENSE_CAP && m < values.saturating_mul(4).saturating_add(64)).then_some(cap)
+        }
     }
+}
+
+pub(super) fn block_touched_for(
+    b: &crate::ir::Block,
+    width: usize,
+    active: &Option<(Vec<usize>, Vec<bool>)>,
+) -> Option<Arc<Vec<(usize, usize)>>> {
+    let store_len = active.as_ref().map_or(width, |(slots, _)| slots.len());
+    if store_len <= 16 || b.head.values().len() != width || b.tail.values().len() != width {
+        return None;
+    }
+    if b.body.iter().any(|i| matches!(i, Instr::Call { .. })) {
+        return None;
+    }
+    let head = b.head.values();
+    let tail = b.tail.values();
+    let mut touched = vec![false; store_len];
+    let mut head_slot: IdMap<Value, usize> = IdMap::default();
+    for st_idx in 0..store_len {
+        let s = active.as_ref().map_or(st_idx, |(slots, _)| slots[st_idx]);
+        if head[s] != tail[s] {
+            touched[st_idx] = true;
+        } else {
+            head_slot.insert(head[s], st_idx);
+        }
+    }
+    let mut mark = |v: Value| {
+        if let Some(&st_idx) = head_slot.get(&v) {
+            touched[st_idx] = true;
+        }
+    };
+    if let Link::Fork(f) = &b.head {
+        f.cond.each_value(&mut mark);
+    }
+    for ins in &b.body {
+        match ins {
+            Instr::Update { src, e, .. } => {
+                mark(*src);
+                e.each_value(&mut mark);
+            }
+            Instr::Mem { src, addr, .. } => {
+                mark(*src);
+                addr.each_value(&mut mark);
+            }
+            Instr::Swap { src, .. } => {
+                mark(src.0);
+                mark(src.1);
+            }
+            Instr::Flag { src, .. } => mark(*src),
+            Instr::Call { .. } => {}
+        }
+    }
+    if let Link::Fork(f) = &b.tail {
+        f.cond.each_value(&mut mark);
+    }
+    let pairs: Vec<(usize, usize)> = (0..store_len)
+        .filter(|&st_idx| touched[st_idx])
+        .map(|st_idx| {
+            (
+                st_idx,
+                active.as_ref().map_or(st_idx, |(slots, _)| slots[st_idx]),
+            )
+        })
+        .collect();
+    (pairs.len() * 2 < store_len).then(|| Arc::new(pairs))
 }
 
 pub(super) fn active_slots(

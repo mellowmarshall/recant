@@ -102,7 +102,44 @@ impl<'c, 'm> Act<'c, 'm> {
         self.env.put(v, w)
     }
 
+    pub(super) fn for_each_live(&self, mut f: impl FnMut(Value, Cell)) {
+        if let Some(pairs) = &self.info.block_touched[self.block] {
+            let head = self.p.blocks[self.block].head.values();
+            let mut pi = 0;
+            for (st_idx, &cell) in self.scratch.iter().enumerate() {
+                if pi < pairs.len() && pairs[pi].0 == st_idx {
+                    pi += 1;
+                    continue;
+                }
+                let link_slot = match &self.info.active_slots {
+                    Some((slots, _)) => slots[st_idx],
+                    None => st_idx,
+                };
+                f(head[link_slot], cell);
+            }
+        }
+        self.env.for_each(f);
+    }
+
     pub(super) fn take_link(&mut self, vs: &[Value]) -> Result<(), Stop> {
+        if let Some(pairs) = &self.info.block_touched[self.block] {
+            let expected = match &self.info.active_slots {
+                Some((slots, is_active)) => {
+                    if vs.len() != is_active.len() {
+                        return Err(Stop::Check);
+                    }
+                    slots.len()
+                }
+                None => vs.len(),
+            };
+            if self.scratch.len() != expected {
+                return Err(Stop::Check);
+            }
+            for &(st_idx, link_slot) in pairs.iter() {
+                self.scratch[st_idx] = self.env.take(vs[link_slot])?;
+            }
+            return Ok(());
+        }
         self.scratch.clear();
         match &self.info.active_slots {
             Some((slots, is_active)) => {
@@ -125,6 +162,24 @@ impl<'c, 'm> Act<'c, 'm> {
     }
 
     pub(super) fn put_link(&mut self, vs: &[Value]) -> Result<(), Stop> {
+        if let Some(pairs) = &self.info.block_touched[self.block] {
+            let expected = match &self.info.active_slots {
+                Some((slots, is_active)) => {
+                    if vs.len() != is_active.len() {
+                        return Err(Stop::Check);
+                    }
+                    slots.len()
+                }
+                None => vs.len(),
+            };
+            if self.scratch.len() != expected {
+                return Err(Stop::Check);
+            }
+            for &(st_idx, link_slot) in pairs.iter() {
+                self.env.put(vs[link_slot], self.scratch[st_idx])?;
+            }
+            return Ok(());
+        }
         match &self.info.active_slots {
             Some((slots, is_active)) => {
                 if vs.len() != is_active.len() || slots.len() != self.scratch.len() {

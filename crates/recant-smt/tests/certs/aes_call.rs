@@ -53,6 +53,16 @@ fn ir() -> &'static str {
     aes::ir(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"))
 }
 
+fn gated_checker() -> &'static llvm_ir::Gated<'static> {
+    static G: recant_meter::Once<llvm_ir::Gated<'static>> = recant_meter::Once::new();
+    G.get_or_init(|| llvm_ir::gate(ir()).expect("gate checker"))
+}
+
+fn gated_lifter() -> &'static recant_lift::Gated<'static> {
+    static G: recant_meter::Once<recant_lift::Gated<'static>> = recant_meter::Once::new();
+    G.get_or_init(|| recant_lift::gate(ir()).expect("gate lifter"))
+}
+
 /// The symbol of `func`: `aes128::sbox`, or a function of `calls`.
 fn sym(ir: &str, func: &str) -> String {
     match func {
@@ -63,6 +73,13 @@ fn sym(ir: &str, func: &str) -> String {
 
 /// The checker's reading and the lifted program of `sym` in `ir`.
 fn both(ir: &str, sym: &str) -> (Func, Lifted) {
+    if std::ptr::eq(ir, self::ir()) {
+        let f = llvm_ir::read_gated(gated_checker(), sym)
+            .unwrap_or_else(|e| panic!("checker: {sym}: {e}"));
+        let l = recant_lift::lift_gated(gated_lifter(), sym)
+            .unwrap_or_else(|e| panic!("lifter: {sym}: {e}"));
+        return (f, l);
+    }
     let f = llvm_ir::read(ir, sym).unwrap_or_else(|e| panic!("checker: {sym}: {e}"));
     let l = recant_lift::lift(ir, sym).unwrap_or_else(|e| panic!("lifter: {sym}: {e}"));
     (f, l)

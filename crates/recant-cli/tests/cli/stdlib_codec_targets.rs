@@ -1,7 +1,6 @@
-use crate::bindgen_native::native;
+use crate::bindgen_native::NativeBatch;
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
-use std::process::Command;
 
 pub(super) struct Vector {
     before: Vec<u64>,
@@ -22,7 +21,12 @@ pub(super) fn bad(before: &[u64]) -> Vector {
     }
 }
 
-pub(super) fn suite(fields: &[(&str, &str, usize)], call: &str, cases: &[Vector]) {
+pub(super) fn suite(
+    batch: &mut NativeBatch,
+    fields: &[(&str, &str, usize)],
+    call: &str,
+    cases: &[Vector],
+) {
     let mut source = String::from("edition \"2027\"\nimport \"std/codec.rc\" as lib\n");
     let mut paths = Vec::new();
     let mut scalars = 0;
@@ -154,32 +158,42 @@ pub(super) fn suite(fields: &[(&str, &str, usize)], call: &str, cases: &[Vector]
         "both",
     ]);
     assert_eq!(result.code, Exit::Ok, "recant {call}: {result:?}");
-    for (j, lang) in ["c", "rust"].into_iter().enumerate() {
-        for (path, reverse) in [(file.path(), false), (inverse_file.path(), true)] {
-            let binding = recant(&[
-                "bindgen",
-                path.to_str().unwrap(),
-                "--lang",
-                lang,
-                "--name",
-                "kernel",
-            ]);
-            assert_eq!(binding.code, Exit::Ok, "{call}: {binding:?}");
-            let text = if lang == "c" {
-                format!("#include <string.h>\n{}", binding.out)
-            } else {
-                binding.out
-            };
-            let body = if reverse {
-                bodies[j]
-                    .replace("kernel_forward", "kernel_reverse_call")
+    for (path, reverse) in [(file.path(), false), (inverse_file.path(), true)] {
+        let id = batch.next_id();
+        let c_prefix = format!("k{id}");
+        let c_state = format!("K{id}State");
+        let c_bind = recant(&[
+            "bindgen",
+            path.to_str().unwrap(),
+            "--lang",
+            "c",
+            "--name",
+            &c_prefix,
+        ]);
+        assert_eq!(c_bind.code, Exit::Ok, "{call}: {c_bind:?}");
+        let rs_bind = recant(&[
+            "bindgen",
+            path.to_str().unwrap(),
+            "--lang",
+            "rust",
+            "--name",
+            "kernel",
+        ]);
+        assert_eq!(rs_bind.code, Exit::Ok, "{call}: {rs_bind:?}");
+        let swap_dir = |body: &str| {
+            if reverse {
+                body.replace("kernel_forward", "kernel_reverse_call")
                     .replace("kernel_backward", "kernel_forward")
                     .replace("kernel_reverse_call", "kernel_backward")
             } else {
-                bodies[j].clone()
-            };
-            compile(lang, &text, &body);
-        }
+                body.to_owned()
+            }
+        };
+        let c_body = swap_dir(&bodies[0])
+            .replace("KernelState", &c_state)
+            .replace("kernel_", &format!("{c_prefix}_"));
+        let rs_body = swap_dir(&bodies[1]);
+        batch.push(&c_prefix, &c_bind.out, &c_body, &rs_bind.out, &rs_body);
     }
 }
 
@@ -190,52 +204,4 @@ fn literal(value: u64, rust: bool, wide: bool) -> String {
         (false, true) => format!("UINT64_C({value})"),
         (false, false) => format!("UINT32_C({value})"),
     }
-}
-
-pub(super) fn compile(lang: &str, bindings: &str, body: &str) {
-    let binary = Temp::new("codec-native");
-    if lang == "c" {
-        let header = Temp::with("codec.h", bindings);
-        let source = Temp::with(
-            "codec.c",
-            &format!(
-                "#include <assert.h>\n#include \"{}\"\nint main(void) {{{body}return 0;}}",
-                header.path().display()
-            ),
-        );
-        native(
-            Command::new("cc")
-                .args([
-                    "-std=c99",
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    "-fsanitize=undefined",
-                    "-fno-sanitize-recover=all",
-                ])
-                .arg(source.path())
-                .arg("-o")
-                .arg(binary.path()),
-        );
-    } else {
-        let source = Temp::with(
-            "codec.rs",
-            &format!("#![forbid(unsafe_code)]\n{bindings}\nfn main() {{{body}}}"),
-        );
-        native(
-            Command::new("rustc")
-                .args([
-                    "--edition",
-                    "2021",
-                    "-D",
-                    "warnings",
-                    "--crate-name",
-                    "codec_host",
-                ])
-                .arg(source.path())
-                .arg("-o")
-                .arg(binary.path()),
-        );
-    }
-    native(&mut Command::new(binary.path()));
 }

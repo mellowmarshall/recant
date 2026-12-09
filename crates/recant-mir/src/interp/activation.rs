@@ -21,9 +21,14 @@ impl<'c, 'm> Act<'c, 'm> {
             Dir::Forward => info.begin,
             Dir::Backward => info.end,
         };
+        let hint = if info.block_touched.iter().all(Option::is_some) {
+            32
+        } else {
+            args.len()
+        };
         let env = reused
             .filter(Env::is_empty)
-            .unwrap_or_else(|| Env::new(info.value_cap, args.len()));
+            .unwrap_or_else(|| Env::new(info.value_cap, hint));
         let mut a = Act {
             p,
             info,
@@ -120,7 +125,7 @@ impl<'c, 'm> Act<'c, 'm> {
                 };
                 let i = Oriented::of(&block.body[k], self.dir);
                 if let Some(b) = snap.as_deref_mut() {
-                    b.keep(&self.env, &effects.mem, Some(i));
+                    b.keep(self, &effects.mem, Some(i));
                 }
                 observer.before(self, Ran::Instr(i), Site::Instr(self.block, k), steps.0);
                 seen(Seen {
@@ -141,7 +146,7 @@ impl<'c, 'm> Act<'c, 'm> {
             }
             let (_, tail) = invert::oriented(block, self.dir);
             if let Some(b) = snap.as_deref_mut() {
-                b.keep(&self.env, &effects.mem, None);
+                b.keep(self, &effects.mem, None);
             }
             let site = match self.dir {
                 Dir::Forward => Site::Tail(self.block),

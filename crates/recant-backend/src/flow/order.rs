@@ -6,7 +6,7 @@
 //! or the loop's exit falls through.
 
 use recant_mir::ir::{BinOp, Block, Expr, Label, Link, Proc, Region};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// Whether `e` is cheaper to evaluate negated (`!e` cancels an outer `!` or
@@ -20,6 +20,47 @@ pub(crate) fn prefers_negate(e: &Expr) -> bool {
         Expr::Bin(BinOp::Eq, ..) => true,
         Expr::Not(inner) => !matches!(inner.as_ref(), Expr::Not(_) | Expr::Bin(BinOp::Eq, ..)),
         _ => false,
+    }
+}
+
+struct Index {
+    jump_head: HashMap<Label, usize>,
+    if_fork_l0: HashMap<Label, usize>,
+    if_fork_l1: HashMap<Label, usize>,
+    loop_tops: HashMap<Label, usize>,
+}
+
+impl Index {
+    fn of(blocks: &[Arc<Block>], base: &[usize]) -> Self {
+        let mut jump_head = HashMap::new();
+        let mut if_fork_l0 = HashMap::new();
+        let mut if_fork_l1 = HashMap::new();
+        for (pos, &k) in base.iter().enumerate() {
+            match &blocks[k].head {
+                Link::Jump(l, _) => {
+                    jump_head.entry(*l).or_insert(pos);
+                }
+                Link::Fork(g) if g.region == Region::If => {
+                    if_fork_l0.entry(g.labels[0]).or_insert(pos);
+                    if_fork_l1.entry(g.labels[1]).or_insert(pos);
+                }
+                _ => {}
+            }
+        }
+        Self {
+            jump_head,
+            if_fork_l0,
+            if_fork_l1,
+            loop_tops: HashMap::new(),
+        }
+    }
+
+    fn record_emitted(&mut self, blocks: &[Arc<Block>], b_idx: usize) {
+        if let Link::Fork(g) = &blocks[b_idx].head
+            && g.region == Region::Loop
+        {
+            self.loop_tops.entry(g.labels[1]).or_insert(b_idx);
+        }
     }
 }
 
@@ -42,102 +83,105 @@ pub fn emission_order(p: &Proc, stops: bool) -> Vec<usize> {
     let mut base = Vec::with_capacity(p.blocks.len());
     base.push(begin);
     base.extend((0..p.blocks.len()).filter(|k| *k != begin));
+    let mut idx = Index::of(&p.blocks, &base);
     let mut out = Vec::with_capacity(p.blocks.len());
-    let mut deferred: VecDeque<&[usize]> = VecDeque::new();
-    order_slice(&p.blocks, &base, &mut out, &mut deferred, stops);
-    while let Some(arm) = deferred.pop_front() {
-        order_slice(&p.blocks, arm, &mut out, &mut deferred, stops);
+    let mut deferred: VecDeque<(usize, usize)> = VecDeque::new();
+    order_slice(
+        &p.blocks,
+        &base,
+        (0, base.len()),
+        &mut idx,
+        &mut out,
+        &mut deferred,
+        stops,
+    );
+    while let Some(range) = deferred.pop_front() {
+        order_slice(
+            &p.blocks,
+            &base,
+            range,
+            &mut idx,
+            &mut out,
+            &mut deferred,
+            stops,
+        );
     }
     out
 }
 
-/// Lay out `slice` of block indices into `out`, deferring one arm of each
+/// Lay out `base[lo..hi]` of block indices into `out`, deferring one arm of each
 /// canonical `if` diamond to `deferred` (`then` when `!prefers_negate`,
 /// `else` when `prefers_negate`, preserving `slice[0]` first and
 /// `slice[len - 1]` last in `out`); `stops` as [`emission_order`].
-fn order_slice<'a>(
+fn order_slice(
     blocks: &[Arc<Block>],
-    slice: &'a [usize],
+    base: &[usize],
+    (lo, hi): (usize, usize),
+    idx: &mut Index,
     out: &mut Vec<usize>,
-    deferred: &mut VecDeque<&'a [usize]>,
+    deferred: &mut VecDeque<(usize, usize)>,
     stops: bool,
 ) {
-    let is_jump =
-        |idx: usize, want: Label| matches!(blocks[idx].head, Link::Jump(l, _) if l == want);
-    let tail_jump =
-        |idx: usize, want: Label| matches!(blocks[idx].tail, Link::Jump(l, _) if l == want);
-    let mut i = 0;
-    while i < slice.len() {
-        let b_idx = slice[i];
+    let is_jump = |k: usize, want: Label| matches!(blocks[k].head, Link::Jump(l, _) if l == want);
+    let tail_jump = |k: usize, want: Label| matches!(blocks[k].tail, Link::Jump(l, _) if l == want);
+    let mut i = lo;
+    while i < hi {
+        let b_idx = base[i];
         out.push(b_idx);
-        if let Some(r_end) = defer_return(blocks, slice, i, out, stops) {
-            deferred.push_back(&slice[i + 1..=r_end]);
-            i = r_end + 1;
+        idx.record_emitted(blocks, b_idx);
+        if let Some(r_end) = defer_return(blocks, &base[lo..hi], i - lo, &idx.loop_tops, stops) {
+            let abs_end = lo + r_end;
+            deferred.push_back((i + 1, abs_end + 1));
+            i = abs_end + 1;
             continue;
         }
         if let Link::Fork(f) = &blocks[b_idx].tail
             && f.region == Region::If
-            && i + 1 < slice.len()
+            && i + 1 < hi
         {
             // Forward lowered `if`: [b, then..., else..., join].
-            if is_jump(slice[i + 1], f.labels[0])
-                && let Some(e_off) = slice[i + 2..].iter().position(|&k| is_jump(k, f.labels[1]))
+            if is_jump(base[i + 1], f.labels[0])
+                && let Some(&e_pos) = idx.jump_head.get(&f.labels[1])
+                && e_pos >= i + 2
+                && e_pos < hi
+                && let Link::Jump(tl, _) = blocks[base[e_pos - 1]].tail
+                && let Some(&j_pos) = idx.if_fork_l0.get(&tl)
+                && j_pos > e_pos
+                && j_pos < hi
+                && let Link::Fork(g) = &blocks[base[j_pos]].head
+                && tail_jump(base[j_pos - 1], g.labels[1])
             {
-                let e_pos = i + 2 + e_off;
-                let join = slice[e_pos + 1..].iter().position(|&k| {
-                    matches!(
-                        &blocks[k].head,
-                        Link::Fork(g)
-                            if g.region == Region::If
-                                && tail_jump(slice[e_pos - 1], g.labels[0])
-                    )
-                });
-                if let Some(j_off) = join {
-                    let j_pos = e_pos + 1 + j_off;
-                    if let Link::Fork(g) = &blocks[slice[j_pos]].head
-                        && tail_jump(slice[j_pos - 1], g.labels[1])
-                    {
-                        if prefers_negate(&f.cond) {
-                            order_slice(blocks, &slice[i + 1..e_pos], out, deferred, stops);
-                            deferred.push_back(&slice[e_pos..j_pos]);
-                            i = j_pos;
-                        } else {
-                            deferred.push_back(&slice[i + 1..e_pos]);
-                            i = e_pos;
-                        }
-                        continue;
-                    }
+                if prefers_negate(&f.cond) {
+                    order_slice(blocks, base, (i + 1, e_pos), idx, out, deferred, stops);
+                    deferred.push_back((e_pos, j_pos));
+                    i = j_pos;
+                } else {
+                    deferred.push_back((i + 1, e_pos));
+                    i = e_pos;
                 }
+                continue;
             }
             // Inverted lowered `if`: [inv(after), inv(else)..., inv(then)..., inv(before)].
-            if is_jump(slice[i + 1], f.labels[1])
-                && let Some(t_off) = slice[i + 2..].iter().position(|&k| is_jump(k, f.labels[0]))
+            if is_jump(base[i + 1], f.labels[1])
+                && let Some(&t_pos) = idx.jump_head.get(&f.labels[0])
+                && t_pos >= i + 2
+                && t_pos < hi
+                && let Link::Jump(tl, _) = blocks[base[t_pos - 1]].tail
+                && let Some(&j_pos) = idx.if_fork_l1.get(&tl)
+                && j_pos > t_pos
+                && j_pos < hi
+                && let Link::Fork(g) = &blocks[base[j_pos]].head
+                && tail_jump(base[j_pos - 1], g.labels[0])
             {
-                let t_pos = i + 2 + t_off;
-                let join = slice[t_pos + 1..].iter().position(|&k| {
-                    matches!(
-                        &blocks[k].head,
-                        Link::Fork(g)
-                            if g.region == Region::If
-                                && tail_jump(slice[t_pos - 1], g.labels[1])
-                    )
-                });
-                if let Some(j_off) = join {
-                    let j_pos = t_pos + 1 + j_off;
-                    if let Link::Fork(g) = &blocks[slice[j_pos]].head
-                        && tail_jump(slice[j_pos - 1], g.labels[0])
-                    {
-                        if prefers_negate(&g.cond) {
-                            deferred.push_back(&slice[i + 1..t_pos]);
-                            i = t_pos;
-                        } else {
-                            order_slice(blocks, &slice[i + 1..t_pos], out, deferred, stops);
-                            deferred.push_back(&slice[t_pos..j_pos]);
-                            i = j_pos;
-                        }
-                        continue;
-                    }
+                if prefers_negate(&g.cond) {
+                    deferred.push_back((i + 1, t_pos));
+                    i = t_pos;
+                } else {
+                    order_slice(blocks, base, (i + 1, t_pos), idx, out, deferred, stops);
+                    deferred.push_back((t_pos, j_pos));
+                    i = j_pos;
                 }
+                continue;
             }
         }
         i += 1;
@@ -166,7 +210,7 @@ pub(super) fn defer_return(
     blocks: &[Arc<Block>],
     slice: &[usize],
     i: usize,
-    out: &[usize],
+    loop_tops: &HashMap<Label, usize>,
     stops: bool,
 ) -> Option<usize> {
     let Link::Fork(f) = &blocks[slice[i]].tail else {
@@ -177,14 +221,11 @@ pub(super) fn defer_return(
     {
         return None;
     }
-    let top = |back: Label| {
-        out.iter().find_map(|&k| match &blocks[k].head {
-            Link::Fork(g) if g.region == Region::Loop && g.labels[1] == back => Some(g),
-            _ => None,
-        })
-    };
     let (r_end, g) = (i + 1..slice.len()).find_map(|k| match blocks[slice[k]].tail {
-        Link::Jump(back, _) => top(back).map(|g| (k, g)),
+        Link::Jump(back, _) => loop_tops.get(&back).and_then(|&tb| match &blocks[tb].head {
+            Link::Fork(g) => Some((k, g)),
+            _ => None,
+        }),
         _ => None,
     })?;
     let exit_next = || {

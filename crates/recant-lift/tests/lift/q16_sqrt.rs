@@ -160,10 +160,7 @@ fn q16_sqrt_round_and_sqrt_lift_and_run_bit_exact_on_both_engines() {
         assert_eq!(l.inputs.len(), ins, "{name} input words");
         assert_eq!(l.outputs.len(), outs, "{name} result words");
         assert!(l.memory.is_none(), "{name} pure scalar");
-        assert!(
-            !format!("{:?}", l.module).contains("Burn"),
-            "{name} zero Burn"
-        );
+        assert!(!crate::support::has_burn(&l.module), "{name} zero Burn");
         let times: Vec<usize> = l.unrolled.iter().map(|u| u.times).collect();
         assert_eq!(
             times,
@@ -182,11 +179,7 @@ fn q16_sqrt_round_and_sqrt_lift_and_run_bit_exact_on_both_engines() {
                 "{name} alone"
             );
             assert_eq!(o.unrolled, l.unrolled, "{name} alone: the same unrolling");
-            assert_eq!(
-                format!("{:?}", o.module),
-                format!("{:?}", l.module),
-                "{name} alone"
-            );
+            assert_eq!(o.module, l.module, "{name} alone");
         }
     }
     let (cr, cs) = (

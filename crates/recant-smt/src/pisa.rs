@@ -494,9 +494,11 @@ pub(crate) fn run_hooked_ranked(
         let mut here = p.m;
         here.pc = at;
         let back = |m: Mach| Mach { pc: before, ..m };
-        let guard = match hook.at(w, &guard, &here, fresh)? {
+        let (action, here) = hook.at_owned(w, &guard, here, fresh)?;
+        let guard = match action {
             At::Step => guard,
             At::Cut => {
+                let here = here.expect("At::Cut must return machine");
                 ends.cuts.push(Stop {
                     guard,
                     why: Why::TPc,
@@ -542,6 +544,7 @@ pub(crate) fn run_hooked_ranked(
                 }
             }
         };
+        let here = here.expect("step must return machine");
         let stops = &mut ends.stops;
         let Some(word) = img.prog.get(at as usize) else {
             stops.push(Stop {

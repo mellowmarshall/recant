@@ -119,7 +119,7 @@ fn round_sat_lifts_and_matches_native_across_dbg0_and_dbg2() {
                 "{tag} {func}: 0 Burn / park check"
             );
             assert!(
-                !format!("{:?}", l.module).contains("Burn"),
+                !crate::support::has_burn(&l.module),
                 "{tag} {func}: zero Burn"
             );
             let p = recant_backend::compile(&c).expect("compiles");

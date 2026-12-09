@@ -164,6 +164,8 @@ impl Query<'_> {
             sites: sides.sites,
             calls: &cut.calls,
             homes: &self.rel.homes,
+            reg_mask: self.rel.reg_mask,
+            word_vars: &self.rel.word_vars,
             frame: self.frame,
             start: self.start,
             mem: self.img.mem,

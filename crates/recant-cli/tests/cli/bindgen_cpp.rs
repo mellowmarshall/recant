@@ -58,9 +58,41 @@ fn compile(headers: &[String], body: &str) {
     }
 }
 
-fn source(src: &str, body: &str) {
-    let file = Temp::with("cpp.rc", src);
-    compile(&[bindings(file.path(), "cpp", "kernel")], body);
+#[derive(Default)]
+pub(super) struct CppBatch {
+    count: usize,
+    headers: Vec<String>,
+    body: String,
+}
+
+impl CppBatch {
+    pub(super) fn next_ns(&mut self) -> String {
+        let ns = format!("k{}", self.count);
+        self.count += 1;
+        ns
+    }
+
+    pub(super) fn push(&mut self, header: String, body: &str) {
+        self.headers.push(header);
+        self.body += "{\n";
+        self.body += body;
+        self.body += "\n}\n";
+    }
+
+    pub(super) fn source(&mut self, src: &str, body: &str) {
+        let ns = self.next_ns();
+        let file = Temp::with("cpp.rc", src);
+        self.push(
+            bindings(file.path(), "cpp", &ns),
+            &body.replace("kernel::", &format!("{ns}::")),
+        );
+    }
+
+    pub(super) fn finish(self) {
+        if !self.headers.is_empty() {
+            compile(&self.headers, &self.body);
+        }
+    }
 }
 
 #[test]
@@ -282,8 +314,9 @@ fn bindgen_cpp_native_scalar_types_arrays_and_tuples() {
         body += &format!("assert(s.dst_{ty} == s.src_{ty} && s.a_{ty}[1] == s.src_{ty});\n");
     }
     body += "assert(kernel::ok(kernel::backward(s)) && s == before);\n";
-    source(&src, &body);
-    source(
+    let mut batch = CppBatch::default();
+    batch.source(&src, &body);
+    batch.source(
         "edition \"2027\"\nstruct Tuple287533322C69363429 { x: u32 }\nuser: Tuple287533322C69363429\npair: (u32, i64)\nenum Mode { Idle, Add(u32) }\nmode: Mode\nout: u32\ngrid: [[i64; 2]; 2]\nfn main() { user.x += 3; pair.0 += 7; pair.1 -= 1; grid[1][1] -= 1; match mode { Mode::Idle => {}, Mode::Add(x) => { out += x } } }",
         r#"
 kernel::State s;
@@ -295,10 +328,12 @@ assert(s.grid[0][0] == INT64_MIN && s.grid[1][1] == -1);
 assert(kernel::ok(kernel::backward(s)) && s == before);
 "#,
     );
+    batch.finish();
 }
 
 #[test]
 fn bindgen_cpp_atomic_stops_in_both_directions() {
+    let mut batch = CppBatch::default();
     for (src, init, stop) in [
         (
             "edition \"2027\"\nstruct Box { data: [u32; 2] }\nrecord: Box\nx: u32\ngate: u32\nfn main() { x += 1; record.data[0] += 3; assert gate == 0; record.data[1] += 4; x += 2 }",
@@ -311,14 +346,14 @@ fn bindgen_cpp_atomic_stops_in_both_directions() {
             "SAssert",
         ),
     ] {
-        source(
+        batch.source(
             src,
             &format!(
                 "for (auto run : {{kernel::forward, kernel::backward}}) {{ kernel::State s; {init} const auto before = s; assert(run(s) == kernel::Stop::{stop}); assert(s == before); }}"
             ),
         );
     }
-    source(
+    batch.source(
         "x\nprocedure main\nx += 1",
         r#"
 for (auto run : {kernel::forward, kernel::backward}) {
@@ -328,14 +363,16 @@ for (auto run : {kernel::forward, kernel::backward}) {
 }
 "#,
     );
-    source(
+    batch.source(
         "procedure main\nskip",
         "kernel::State s; s.recant_flags[0] = 3; const auto before = s; assert(kernel::forward(s) == kernel::Stop::SCheck && s == before);",
     );
+    batch.finish();
 }
 
 #[test]
 fn bindgen_cpp_showcases_and_imported_records() {
+    let mut batch = CppBatch::default();
     for (name, expected, forbidden) in [
         (
             "const_fn_arrays_match",
@@ -356,14 +393,15 @@ fn bindgen_cpp_showcases_and_imported_records() {
         let path = examples_dir().join(format!("../ed2027/{name}.rc"));
         let test = recant(&["test", path.to_str().unwrap()]);
         assert_eq!(test.code, Exit::Ok, "{test:?}");
-        let header = bindings(&path, "cpp", "kernel");
+        let ns = batch.next_ns();
+        let header = bindings(&path, "cpp", &ns);
         for name in forbidden {
             assert!(!header.contains(name), "leaked {name}");
         }
-        compile(
-            &[header],
+        batch.push(
+            header,
             &format!(
-                "kernel::State s; const auto before = s; assert(kernel::ok(kernel::forward(s))); assert(s.out == {expected}); assert(kernel::ok(kernel::backward(s)) && s == before);"
+                "{ns}::State s; const auto before = s; assert({ns}::ok({ns}::forward(s))); assert(s.out == {expected}); assert({ns}::ok({ns}::backward(s)) && s == before);"
             ),
         );
     }
@@ -375,10 +413,11 @@ fn bindgen_cpp_showcases_and_imported_records() {
         "edition \"2027\"\nimport \"{}\" as lib\np: lib::Packet\nfn main() {{ cant lib::bump(&mut p) }}",
         library.path().file_name().unwrap().to_str().unwrap()
     );
-    source(
+    batch.source(
         &src,
         "kernel::State s; s.p.value = INT64_MAX; const auto before = s; assert(kernel::ok(kernel::forward(s)) && s.p.value == INT64_MIN); assert(kernel::ok(kernel::backward(s)) && s == before);",
     );
+    batch.finish();
 }
 
 #[path = "bindgen_cpp_vectors.rs"]

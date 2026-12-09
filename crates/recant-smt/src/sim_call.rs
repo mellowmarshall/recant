@@ -30,12 +30,11 @@ use crate::rmir::EncodeError;
 use crate::rmir_block::{Called, Calls};
 use crate::rmir_state::Side;
 use crate::rmir_word::Known;
-use crate::sim_effect::{Place, effect};
+use crate::sim_effect::{Place, effect_owned};
 use crate::sim_jumps::{Jumps, jumped};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
 use recant_backend::Target;
 use recant_backend::regs::{Home, LINK_WORDS, link, stack};
-use recant_emu::isa::Reg;
 use recant_mir::ir::Dir;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -95,6 +94,10 @@ pub(crate) struct Segment<'a> {
     pub(crate) calls: &'a [Call],
     /// The variables' homes.
     pub(crate) homes: &'a [Home],
+    /// Bitmask of home registers (`Relation::reg_mask`).
+    pub(crate) reg_mask: u32,
+    /// Map from frame word address to variable index (`Relation::word_vars`).
+    pub(crate) word_vars: &'a [Option<usize>],
     /// The frame's last data word: the stack lies above it.
     pub(crate) frame: u32,
     /// `main`'s stack pointer at its calls: the first call's base.
@@ -199,6 +202,16 @@ pub(crate) struct Summary {
 
 impl Hook for Segment<'_> {
     fn at(&mut self, w: &mut Words, guard: &str, m: &Mach, fresh: bool) -> Result<At, PisaError> {
+        self.at_owned(w, guard, m.clone(), fresh).map(|(a, _)| a)
+    }
+
+    fn at_owned(
+        &mut self,
+        w: &mut Words,
+        guard: &str,
+        m: Mach,
+        fresh: bool,
+    ) -> Result<(At, Option<Mach>), PisaError> {
         // backward, `m` is at the next index to undo: the path's own PC is
         // past it
         let pc = match self.dir {
@@ -207,52 +220,57 @@ impl Hook for Segment<'_> {
         };
         if m.calls.is_empty() {
             if !fresh && m.br == 0 && self.cuts.contains(&pc) {
-                return Ok(At::Cut);
+                return Ok((At::Cut, Some(m)));
             }
             if self.dir == Dir::Backward {
                 // the end block's empty segment ([`crate::sim_inverse`]): it
                 // starts at the code's start
                 if m.br == 0 && Some(pc) == self.end {
-                    return Ok(At::Cut);
+                    return Ok((At::Cut, Some(m)));
                 }
-                return Ok(self.undone(w, guard, m, pc).map_or(At::Step, At::Replace));
+                let (r, m) = self.undone_owned(w, guard, m, pc);
+                return Ok((r.map_or(At::Step, At::Replace), m));
             }
-            if let Some(r) = self.transfer(m) {
-                return Ok(At::Replace(r));
+            if let Some(r) = self.transfer(&m) {
+                return Ok((At::Replace(r), Some(m)));
             }
-            if let Some(r) = self.parks.pairs.ran(m) {
-                return Ok(At::Replace(r));
+            if let Some(r) = self.parks.pairs.ran(&m) {
+                return Ok((At::Replace(r), Some(m)));
             }
             if let Some(j) = self.jumps.get(&m.pc) {
-                match jumped(m, j, self.parks.fwd.get(&m.pc)) {
-                    Some(r) => return Ok(At::Replace(r)),
+                match jumped(&m, j, self.parks.fwd.get(&m.pc)) {
+                    Some(r) => return Ok((At::Replace(r), Some(m))),
                     None if m.br == 0 => self.paths_run += 1,
                     None => {}
                 }
             }
             if let Some(st) = self.links.from.get(&m.pc) {
-                match crate::sim_links::ran(w, m, st) {
-                    Some(r) => return Ok(At::Replace(r)),
+                match crate::sim_links::ran(w, &m, st) {
+                    Some(r) => return Ok((At::Replace(r), Some(m))),
                     None if m.br == 0 => self.links_run += 1,
                     None => {}
                 }
             }
             let place = Place {
                 homes: self.homes,
+                reg_mask: self.reg_mask,
+                word_vars: self.word_vars,
                 frame: self.frame,
                 cond: self.cond,
                 flags: self.msize.is_some(),
                 stops: false,
             };
-            let run = match self.spans.get(&m.pc) {
+            let m_pc = m.pc;
+            let (run, orig) = match self.spans.get(&m_pc) {
                 Some(sp) => {
-                    let run = effect(w, &mut self.known, place, m, (m.pc, sp), Dir::Forward);
-                    let needs = crate::sim_zero::span_needs(m, sp, (self.homes, self.first));
+                    let needs = crate::sim_zero::span_needs(&m, sp, (self.homes, self.first));
+                    let below = crate::sim_range::span_below(&m, sp, (self.homes, self.first));
+                    let (run, orig) =
+                        effect_owned(w, &mut self.known, place, m, (m_pc, sp), Dir::Forward);
                     if run.is_some() && !needs.is_empty() {
                         self.made.zero.push(app("=>", &[guard, &and(&needs)]));
                     }
                     // an unmasked access reads below its bound (#793)
-                    let below = crate::sim_range::span_below(m, sp, (self.homes, self.first));
                     self.made
                         .zero
                         .extend(below.map(|b| app("=>", &[guard, &b])));
@@ -260,41 +278,48 @@ impl Hook for Segment<'_> {
                     let at = (self.homes, self.first);
                     let leaves = crate::sim_zero::leaves(guard, sp, run_, at);
                     self.made.zero.extend(leaves);
-                    run
+                    (run, orig)
                 }
-                None => None,
+                None => (None, Some(m)),
             };
-            if run.is_none() && self.spans.contains_key(&m.pc) {
+            if run.is_none() && self.spans.contains_key(&m_pc) {
                 self.fell_back += 1;
             }
             if let Some(r) = &run {
                 for (_, x) in r {
                     if let Replaced::Stop(_, here) = x
-                        && here.pc != m.pc
+                        && here.pc != m_pc
+                        && let Some(orig_m) = &orig
                     {
-                        self.made.inside.push((here.clone(), m.clone()));
+                        self.made.inside.push((here.clone(), orig_m.clone()));
                     }
                 }
             }
             return Ok(match run {
-                Some(r) => At::Replace(r),
-                None => At::Step,
+                Some(r) => (At::Replace(r), orig),
+                None => (At::Step, orig),
             });
         }
         if fresh || (self.dir == Dir::Backward && m.br != 0) {
-            return Ok(At::Step);
+            return Ok((At::Step, Some(m)));
         }
-        if let Some(r) = self.transfer(m) {
-            return Ok(At::Replace(r));
+        if let Some(r) = self.transfer(&m) {
+            return Ok((At::Replace(r), Some(m)));
         }
-        if self.dir == Dir::Backward
-            && let Some(r) = self.undone(w, guard, m, pc)
-        {
-            return Ok(At::Replace(r));
+        if self.dir == Dir::Backward {
+            let (r, m) = self.undone_owned(w, guard, m, pc);
+            if let Some(r) = r {
+                return Ok((At::Replace(r), m));
+            }
+            let m = m.expect("undone fallback preserves machine");
+            return match self.callees.get(&pc) {
+                Some(c) => self.summary(w, guard, &m, *c).map(|a| (a, Some(m))),
+                None => Ok((At::Step, Some(m))),
+            };
         }
         match self.callees.get(&pc) {
-            Some(c) => self.summary(w, guard, m, *c),
-            None => Ok(At::Step),
+            Some(c) => self.summary(w, guard, &m, *c).map(|a| (a, Some(m))),
+            None => Ok((At::Step, Some(m))),
         }
     }
 }
@@ -368,11 +393,11 @@ impl Segment<'_> {
                 .zip(&call.args)
                 .map(|(h, a)| eq(&at_home(h).term(), a)),
         );
-        let home_reg = |r: u32| self.homes.contains(&Home::Reg(Reg::from_bits(r)));
+        let home_reg = |r: u32| r < 32 && (self.reg_mask & (1u32 << r)) != 0;
         for r in (1..32).filter(|r| !home_reg(*r) && *r != sp && *r != lk) {
             pre.push(eq(&m.reg(r).term(), &zero));
         }
-        let home_word = |a: u32| self.homes.contains(&Home::Word(a));
+        let home_word = |a: u32| self.word_vars.get(a as usize).copied().flatten().is_some();
         for (_, v) in m.mem.iter().filter(|(a, _)| !home_word(**a)) {
             pre.push(eq(&v.term(), &zero));
         }

@@ -1,7 +1,7 @@
 #![doc = "Deterministic native host bindings for checked Recant kernels."]
 
 use crate::{exit::Exit, stages};
-use recant_mir::ir::{Dir, Expr, Instr, Link, Module, Proc, Value};
+use recant_mir::ir::{Dir, Expr, Instr, Module, Proc, Value};
 use recant_syntax::host_layout::Layout;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,6 +13,8 @@ mod c;
 mod c_expr;
 #[path = "bindgen_cells.rs"]
 mod cells;
+#[path = "bindgen_compact.rs"]
+mod compact;
 #[path = "bindgen_consts.rs"]
 mod consts;
 #[path = "bindgen_consts_c.rs"]
@@ -37,8 +39,6 @@ mod go_expr;
 mod go_layout;
 #[path = "bindgen_go_proc.rs"]
 mod go_proc;
-#[path = "bindgen_go_values.rs"]
-mod go_values;
 #[path = "bindgen_ident.rs"]
 mod ident;
 #[path = "bindgen_js.rs"]
@@ -51,6 +51,8 @@ mod js_layout;
 mod js_proc;
 #[path = "bindgen_js_values.rs"]
 mod js_values;
+#[path = "bindgen_plan.rs"]
+mod plan;
 #[path = "bindgen_python.rs"]
 mod python;
 #[path = "bindgen_python_expr.rs"]
@@ -381,103 +383,6 @@ fn read_values(e: &Expr) -> BTreeSet<Value> {
     values
 }
 type Transfer = (usize, Value);
-
-fn block_transfers(block: &recant_mir::ir::Block) -> (Vec<Transfer>, Vec<Transfer>) {
-    let head = block.head.values();
-    let tail = block.tail.values();
-    if block.body.iter().any(|i| matches!(i, Instr::Call { .. })) {
-        return (
-            head.iter().copied().enumerate().collect(),
-            tail.iter().copied().enumerate().collect(),
-        );
-    }
-    let mut used = BTreeSet::new();
-    if let Link::Fork(f) = &block.head {
-        f.cond.each_value(&mut |v| {
-            used.insert(v);
-        });
-    }
-    for i in &block.body {
-        match i {
-            Instr::Update { src, e, .. } => {
-                used.insert(*src);
-                e.each_value(&mut |v| {
-                    used.insert(v);
-                });
-            }
-            Instr::Swap { src, .. } => {
-                used.insert(src.0);
-                used.insert(src.1);
-            }
-            Instr::Mem { src, addr, .. } => {
-                used.insert(*src);
-                addr.each_value(&mut |v| {
-                    used.insert(v);
-                });
-            }
-            Instr::Flag { src, .. } => {
-                used.insert(*src);
-            }
-            Instr::Call { .. } => unreachable!(),
-        }
-    }
-    if let Link::Fork(f) = &block.tail {
-        f.cond.each_value(&mut |v| {
-            used.insert(v);
-        });
-    }
-    let stores: Vec<(usize, Value)> = tail
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|&(i, v)| head.get(i) != Some(&v))
-        .collect();
-    for &(_, v) in &stores {
-        used.insert(v);
-    }
-    let loads: Vec<(usize, Value)> = head
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|&(_, v)| used.contains(&v))
-        .collect();
-    (loads, stores)
-}
-fn capacity(p: &Proc) -> usize {
-    p.blocks
-        .iter()
-        .flat_map(|b| {
-            b.head
-                .values()
-                .iter()
-                .chain(b.tail.values())
-                .copied()
-                .chain(b.body.iter().flat_map(|i| match i {
-                    Instr::Update { dst, src, .. }
-                    | Instr::Mem { dst, src, .. }
-                    | Instr::Flag { dst, src, .. } => vec![*dst, *src],
-                    Instr::Swap { dst, src } => vec![dst.0, dst.1, src.0, src.1],
-                    Instr::Call { args, results, .. } => {
-                        args.iter().chain(results).copied().collect()
-                    }
-                }))
-        })
-        .map(|v| v.0 as usize + 1)
-        .max()
-        .unwrap_or(1)
-}
-fn landing(p: &Proc, label: recant_mir::ir::Label) -> usize {
-    p.blocks
-        .iter()
-        .position(|b| b.head.labels().contains(&label))
-        .expect("checked link")
-}
-fn entry(p: &Proc) -> usize {
-    p.blocks
-        .iter()
-        .position(|b| matches!(b.head, Link::Ends(_)))
-        .expect("checked entry")
-}
 
 fn array_path(path: &str, index: u32) -> String {
     if path.contains("[]") {

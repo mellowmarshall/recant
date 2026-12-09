@@ -291,3 +291,5 @@
 (const_method_suffix (identifier) @function.method)
 (const_receiver . (identifier) @variable)
 (const_receiver "." . (identifier) @property)
+(const_field_receiver . (identifier) @variable)
+(const_field_receiver "." . (identifier) @property)

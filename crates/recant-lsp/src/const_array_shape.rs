@@ -170,6 +170,11 @@ fn flat(doc: &Analysis, file: usize, offset: usize, name: &str, depth: usize) ->
     let Some(depth) = depth.checked_sub(1) else {
         return false;
     };
+    if let Some((file, offset, target)) = doc.alias(file, offset, name) {
+        return target == "bool"
+            || crate::const_let_methods::typed(target)
+            || target.chars().all(word) && flat(doc, file, offset, target, depth);
+    }
     let Some(hit) = doc.named(file, offset, name, Some(Class::Struct)) else {
         return false;
     };

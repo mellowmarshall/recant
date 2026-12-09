@@ -5,7 +5,7 @@ use crate::const_let_methods::{
 };
 use crate::const_receiver::{opener, operand};
 use crate::let_annotation::spaced;
-use crate::symbols::Class;
+use crate::symbols::{Class, Symbol};
 use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::{Kind, Token};
 
@@ -211,7 +211,10 @@ fn named(doc: &Analysis, index: usize, depth: usize) -> Shape {
     let hit = doc.resolve(0, index)?;
     let symbol = hit.symbol;
     if let Some(ty) = symbol.scalar.as_deref() {
-        return matches!(ty.chars().next(), Some('[' | '(')).then(|| Some(spaced(ty)));
+        if matches!(ty.chars().next(), Some('[' | '(')) {
+            return Some(Some(spaced(ty)));
+        }
+        return (symbol.class == Class::Const).then(|| constant(doc, hit.file, symbol, depth));
     }
     let value = symbol
         .initializer
@@ -231,6 +234,31 @@ fn named(doc: &Analysis, index: usize, depth: usize) -> Shape {
     }
     value?;
     inferred.or_else(|| symbol.struct_type.is_some().then_some(None))
+}
+
+fn constant(doc: &Analysis, file: usize, symbol: &Symbol, depth: usize) -> Option<String> {
+    let ty = symbol.scalar.as_deref()?;
+    if ty != "word" {
+        return (ty == "bool" || typed(ty)).then(|| ty.to_owned());
+    }
+    let value = symbol.initializer.as_ref()?;
+    let (start, end) = (value.start, value.end);
+    if file != 0 {
+        let literal = &doc.graph.files[file].tokens[start..end];
+        return matches!(literal, [n] if matches!(n.kind, Kind::Number(_))).then(|| UNTYPED.into());
+    }
+    let tokens = tokens(doc);
+    let ops = top_level(tokens, start, end)?;
+    if ops
+        .iter()
+        .any(|o| PREDICATES.contains(&tokens[*o].text.as_str()))
+    {
+        return Some("bool".into());
+    }
+    match expression(doc, start, end, depth) {
+        Some(shape) => shape,
+        None => scalar(doc, start, end, depth),
+    }
 }
 
 fn call(doc: &Analysis, start: usize, close: usize, depth: usize) -> Shape {

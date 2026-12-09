@@ -6,6 +6,8 @@
 ; Literals
 (number) @number
 (string_literal) @string
+(character_literal) @string
+(byte_string_literal) @string
 
 ; Types
 (scalar_type) @type.builtin
@@ -13,6 +15,15 @@
   name: (identifier) @type)
 (struct_declaration
   type: (identifier) @type)
+(enum_definition
+  name: (identifier) @type)
+(enum_declaration
+  type: (identifier) @type)
+(enum_variant
+  name: (identifier) @variant)
+(variant_tag
+  type: (identifier) @type
+  variant: (identifier) @variant)
 
 ; Procedures and calls
 (procedure
@@ -20,6 +31,12 @@
 (call_statement
   callee: (identifier) @function)
 (uncall_statement
+  callee: (identifier) @function)
+(modern_procedure
+  name: (identifier) @function)
+(cant_statement
+  callee: (identifier) @function)
+(recant_statement
   callee: (identifier) @function)
 
 ; Attributes
@@ -32,6 +49,8 @@
   class: (identifier) @property)
 
 ; Constants
+(const_parameter
+  name: (identifier) @constant)
 (const_declaration
   name: (identifier) @constant)
 (const_word
@@ -48,6 +67,8 @@
   (struct_declaration
     name: (identifier) @variable))
 
+(mutable_qualifier) @keyword
+
 ; Parameters
 (parameter
   (variable_declaration
@@ -58,6 +79,12 @@
 (parameter
   (struct_declaration
     name: (identifier) @variable.parameter))
+(parameter
+  name: (identifier) @variable.parameter)
+(modern_type
+  (identifier) @type)
+(typed_declaration
+  name: (identifier) @variable)
 
 ; Struct fields and field access
 (field_declaration
@@ -81,6 +108,11 @@
   delocal_name: (identifier) @variable)
 (for_statement
   variable: (identifier) @variable)
+(range_for_statement
+  variable: (identifier) @variable)
+(modern_local
+  name: (identifier) @variable
+  delocal_name: (identifier) @variable)
 (let_statement
   name: (identifier) @variable)
 
@@ -95,9 +127,13 @@
   "import"
   "const"
   "struct"
+  "enum"
   "array"
   "procedure"
+  "fn"
+  "impl"
   "if"
+  "match"
   "then"
   "else"
   "fi"
@@ -106,6 +142,7 @@
   "loop"
   "until"
   "for"
+  "in"
   "to"
   "rof"
   "local"
@@ -115,11 +152,16 @@
   "end"
   "call"
   "uncall"
+  "cant"
+  "recant"
   "park"
   "parkz"
   "wake"
   "wakez"
   "burn"
+  "in_exch"
+  "out_commit"
+  "return"
   "assert"
   "requires"
   "ensures"
@@ -131,6 +173,7 @@
 
 (secret_qualifier) @keyword
 (skip_statement) @keyword
+(byte_string_length "len" @function)
 
 ; Operators
 [
@@ -141,6 +184,9 @@
   "rotr="
   "<=>"
   "="
+  "=>"
+  ".."
+  "..="
   "||"
   "&&"
   "=="
@@ -162,6 +208,10 @@
   "+"
   "-"
   "*"
+  "/"
+  "%"
+  "/$"
+  "%$"
   "!"
   "~"
 ] @operator
@@ -181,11 +231,51 @@
   ";"
   "."
   ":"
+  "::"
 ] @punctuation.delimiter
 
+(type_alias name: (identifier) @type)
+(type_alias "type" @keyword)
+(import_declaration "as" @keyword alias: (identifier) @variable.special)
+(qualified_name (identifier) @type)
+
+(const_binary_expression operator: _ @operator)
+(const_unary_expression operator: _ @operator)
+
+"self" @variable.special
+(impl_block type: (identifier) @type)
 (scalar_limit (identifier) @constant)
 (method_target (identifier) @function .)
+(impl_block (modern_procedure name: (identifier) @function))
+(modern_local type: (modern_type (identifier) @type))
+(let_statement type: (modern_type (identifier) @type))
+
+(type_const_arguments (const_word (identifier) @constant))
+(associated_target (identifier) @function)
+
+(associated_target (identifier) @constant)
+
+(retag_statement "retag" @keyword)
+(retag_statement "->" @operator)
+
+(cast_expression "as" @keyword)
+(cast_expression type: (qualified_name) @type)
+(cast_expression type: (identifier) @type)
+(const_cast_expression "as" @keyword)
+(const_cast_expression type: (identifier) @type)
+(const_cast_expression type: (qualified_name) @type)
+
+(scalar_pattern_atom (identifier) @constant)
+(scalar_pattern_range [".." "..="] @operator)
+
+(const_function name: (identifier) @function)
+(const_call callee: (identifier) @function)
+(const_while "while" @keyword)
+(const_break) @keyword
+(const_continue) @keyword
 (const_method_suffix (identifier) @function)
 (const_receiver . (identifier) @variable)
 (const_receiver "." . (identifier) @property)
+(const_field_receiver . (identifier) @variable)
+(const_field_receiver "." . (identifier) @property)
 (tuple_index) @property

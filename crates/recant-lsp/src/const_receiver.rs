@@ -168,8 +168,24 @@ fn value(
         .initializer
         .as_ref()
         .filter(|n| matches!(n.rule, Rule::Expression | Rule::ConstArrayValue))
-        .filter(|n| file == 0 && n.end <= before)?;
+        .filter(|n| file == 0 && (n.end <= before || symbol.class == Class::Const))?;
     expression(doc, value.start, value.end, offset, depth)
+}
+
+fn compound(symbol: &Symbol) -> bool {
+    let mut node = symbol.initializer.as_ref();
+    while let Some(current) = node {
+        if matches!(
+            current.rule,
+            Rule::ConstTupleLiteral | Rule::ConstArrayLiteral | Rule::ConstRecordLiteral
+        ) {
+            return true;
+        }
+        let mut kids = current.kids.iter().filter(|n| n.rule.terminal().is_none());
+        let only = kids.next();
+        node = only.filter(|_| kids.next().is_none());
+    }
+    false
 }
 
 fn plain(kind: Receiver) -> String {
@@ -460,12 +476,12 @@ fn written(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<S
     {
         let tuple = (ty == "word")
             .then(|| value(doc, hit.file, symbol, base, offset, depth))
-            .flatten();
-        return Some(
-            tuple
-                .filter(|ty| ty.starts_with('('))
-                .unwrap_or_else(|| ty.to_owned()),
-        );
+            .flatten()
+            .filter(|ty| ty.starts_with('('));
+        return match tuple {
+            None if ty == "word" && compound(symbol) => None,
+            tuple => Some(tuple.unwrap_or_else(|| ty.to_owned())),
+        };
     }
     let record = fallback.is_none() && symbol.struct_type.is_some();
     if let Some(kind) =

@@ -121,7 +121,11 @@ impl Analysis {
                 .map(|(r, _)| ValueType::Record(r));
         }
         if let Some(ty) = hit.symbol.scalar.as_deref() {
-            return Some(ValueType::Scalar(ty));
+            let value = hit.symbol.initializer.as_ref();
+            return match value.filter(|_| ty == "word" && hit.symbol.class == Class::Const) {
+                Some(value) => self.pattern_source_type(hit.file, value, depth),
+                None => Some(ValueType::Scalar(ty)),
+            };
         }
         if let Some(ty) = self.const_pattern_type(hit.file, hit.symbol, depth) {
             return Some(ty);
@@ -196,6 +200,9 @@ impl Analysis {
                 .get(tokens[node.start].span.start..tokens[node.end - 1].span.end)
                 .map(ValueType::Scalar),
             _ if node.end == node.start + 1 && tokens[node.start].kind == Kind::ByteString => None,
+            Rule::Expression | Rule::Conjunction | Rule::Comparison if node.kids.len() > 1 => {
+                Some(ValueType::Scalar("bool"))
+            }
             _ => {
                 let children: Vec<_> = node
                     .kids

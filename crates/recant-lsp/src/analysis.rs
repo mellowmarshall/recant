@@ -410,13 +410,27 @@ impl Analysis {
             Rule::Place => {
                 let hit = self.resolve(file, expr.end.checked_sub(1)?)?;
                 if hit.symbol.class == Class::Const {
-                    Some(None)
+                    let declared = hit.symbol.scalar.as_deref();
+                    let value = hit.symbol.initializer.as_ref();
+                    match declared.filter(|ty| crate::symbols::scalar(ty)) {
+                        Some(ty) => Some(Some(ty)),
+                        None => Some(
+                            value
+                                .and_then(|value| self.expression_type(hit.file, value, depth))
+                                .flatten(),
+                        ),
+                    }
                 } else {
                     self.binding_type(hit.file, hit.symbol, depth).map(Some)
                 }
             }
             Rule::ArrayElement | Rule::Shift => {
                 self.expression_type(file, expr.kids.first()?, depth)
+            }
+            Rule::Cast if expr.kids.len() > 1 => {
+                let target = expr.kids.iter().rfind(|n| n.rule == Rule::CastType)?;
+                let ty = tokens.get(target.start)?.text.as_str();
+                (target.end == target.start + 1 && crate::symbols::scalar(ty)).then_some(Some(ty))
             }
             Rule::Comparison | Rule::Expression | Rule::Conjunction if expr.kids.len() > 1 => {
                 Some(None)

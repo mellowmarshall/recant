@@ -50,7 +50,7 @@ impl Analysis {
             target
         };
         let symbol = self.indexes[target.file].iter().find(|s| {
-            s.class == Class::Field
+            matches!(s.class, Class::Field | Class::Array)
                 && s.owner.as_deref() == Some(&target.symbol.name)
                 && s.name == source.tokens[index].text
         })?;

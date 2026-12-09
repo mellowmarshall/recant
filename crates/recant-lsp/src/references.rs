@@ -46,7 +46,7 @@ pub(crate) fn collect(
                         .filter(|(_, shorthand)| *shorthand)
                         .map(|(hit, _)| (hit, token.span, false))
                 });
-                let hit = if target.symbol.class == crate::symbols::Class::Field {
+                let hit = if target.symbol.record_field() {
                     shorthand
                         .as_ref()
                         .map(|(hit, _, _)| Resolved {

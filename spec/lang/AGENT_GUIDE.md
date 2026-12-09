@@ -505,7 +505,10 @@ not return a value. See [const_assert_showcase.rc](ed2027/const_assert_showcase.
 Declare a pure compile-time function with `const fn name(arg: u32) -> u32 { ... }`.
 Mutable constant-function places support `=`, `+=`, `-=`, `^=`, `*=`, `/=`,
 `%=`, `&=`, `|=`, `<<=`, `>>=`, `rotl=`, and `rotr=`. Places include mutable
-locals, receiver fields, tuple fields, and indexed array elements. Each operator
+locals, receiver fields, tuple fields, and indexed array elements. A place can
+chain index and field steps in any order, such as `rows[0].0[1] += 2` or
+`ps[0].arr[1][2] = 4`. In a chained place, a `[` on a new line starts a new
+statement. Each operator
 uses the corresponding constant scalar operation. As with `/` and `%`, `/=`
 and `%=` require unsigned scalars or words. Division by zero and invalid shift
 counts are errors. Rotations use the target's 32-bit or 64-bit width. Typed

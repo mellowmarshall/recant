@@ -82,6 +82,10 @@ pub(crate) struct Symbol {
 }
 
 impl Symbol {
+    pub(crate) fn record_field(&self) -> bool {
+        self.class == Class::Field || (self.class == Class::Array && self.owner.is_some())
+    }
+
     pub(crate) fn top_level(&self) -> bool {
         self.scope.is_none() && self.owner.is_none()
     }

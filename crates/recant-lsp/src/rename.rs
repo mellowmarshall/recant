@@ -146,7 +146,7 @@ pub(crate) fn edits(
     for occurrence in references::collect(doc, &hit, analyses, true) {
         let replacement = if let Some((old, mutable)) = occurrence.shorthand {
             let qualifier = if mutable { "mut " } else { "" };
-            if hit.symbol.class == Class::Field {
+            if hit.symbol.record_field() {
                 format!("{name}: {qualifier}{old}")
             } else {
                 format!("{old}: {qualifier}{name}")

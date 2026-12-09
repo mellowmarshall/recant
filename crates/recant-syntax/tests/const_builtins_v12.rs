@@ -690,12 +690,8 @@ fn chained_reads_keep_statement_places_calls_and_line_boundaries() {
         Code::Syntax,
         "found `[`",
     );
-    rejected_with(
-        &source(
-            "const fn f() -> u32 {\n  let mut rows = ROWS\n  rows[0].0[1] = 9\n  rows[0].0[1]\n}",
-        ),
-        Code::Syntax,
-        "found `=`",
+    accepted(
+        "const fn f() -> u32 {\n  let mut rows = ROWS\n  rows[0].0[1] = 9\n  rows[0].0[1]\n}\nconst assert f() == 9",
     );
     accepted(
         "const fn tail() -> [u32; 1] {\n  let rows = ROWS\n  let head = rows[0].0[1]\n  [head]\n}\nconst fn first() -> u32 {\n  let rows = ROWS\n  let row = rows[0].0\n  [row[1], 7][0]\n}\nconst K = ROWS[0]\n  .0[1]\nconst assert tail() == [2] && first() == 2 && K == 2",

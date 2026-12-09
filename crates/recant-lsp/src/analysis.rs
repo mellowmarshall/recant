@@ -358,6 +358,9 @@ impl Analysis {
     }
 
     pub(crate) fn scalar_type<'a>(&'a self, file: usize, symbol: &'a Symbol) -> Option<&'a str> {
+        if crate::runtime_bool::binding(self, file, symbol) {
+            return Some("bool");
+        }
         self.binding_type(file, symbol, 64)
     }
 

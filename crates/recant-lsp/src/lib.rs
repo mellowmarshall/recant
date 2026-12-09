@@ -79,6 +79,7 @@ mod type_definition;
 
 mod organize_imports;
 mod range_format;
+mod runtime_bool;
 
 mod const_type_annotation;
 mod extract_proc;

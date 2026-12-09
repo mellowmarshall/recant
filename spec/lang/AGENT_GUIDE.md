@@ -1280,7 +1280,8 @@ breakpoints and restore recorded state, including memory and park flags.
 backward until the condition holds (`hit` is `until COND` or `runtil COND`), a
 breakpoint or watch stops them, or the trace ends.
 Rewind does not repeat input or output. Empty stdin lines repeat the last
-navigation command, `until` and `runtil` included, except finish/rfinish. Scripts split on semicolons/newlines.
+navigation command, `until` and `runtil` included, except finish/rfinish.
+Scripts split on semicolons/newlines.
 
 `break LINE|PROC [if LHS OP RHS]`, `breaks`, and `delete ID` manage numbered
 breakpoints. A condition compares a scalar path (`p.x`, `pts[0].y`), lowered
@@ -1289,7 +1290,8 @@ fits its type, `true`/`false`, or another scalar; it is checked after each
 event in either direction. Line
 breaks match executed events after their changes in either direction. Procedure
 breaks match forward entry; reverse traversal stops at either boundary of that
-frame. `watch VAR|STRUCT|m[ADDR]|PATH [if LHS OP RHS]`, `watches`, and `unwatch TARGET` manage watches;
+frame. `watch VAR|STRUCT|m[ADDR]|PATH [if LHS OP RHS]`, `watches`, and
+`unwatch TARGET` manage watches;
 a conditional watch stops only when its target changes and the condition holds
 on the resulting state, and watching a target again replaces its condition;
 struct prefixes match flattened fields, paths match every word under them

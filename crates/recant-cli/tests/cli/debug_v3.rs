@@ -181,6 +181,28 @@ fn debug_until_repeats_on_empty_input_and_prints_human_output() {
             && named.contains("t = { tag: 1, p0: 0 }\n"),
         "{named}"
     );
+    let mut kept_child = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .args(["debug", file.path().to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    kept_child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"UNTIL x >= 3\n\nuntil bogus\n\nquit\n")
+        .unwrap();
+    let kept_out = kept_child.wait_with_output().unwrap();
+    let kept = String::from_utf8(kept_out.stdout).unwrap();
+    assert!(kept_out.status.success(), "{kept}");
+    assert_eq!(
+        kept.matches("error: malformed condition `bogus`").count(),
+        1,
+        "{kept}"
+    );
+    assert_eq!(kept.matches("hit until x >= 3").count(), 3, "{kept}");
 }
 
 #[test]
@@ -256,11 +278,11 @@ fn debug_malformed_conditions_report_clear_errors_and_keep_state() {
     script(
         SRC,
         &[],
-        "step 3; until; runtil; watch x if; watch; until x; runtil x ==; until nope == 1; watch x if nope == 1; watch nope if x == 1; watch x if x; break 1 if m[0] == Mode::B; break 1 if Mode::B == m[0]; until Mode::A == 3; until Mode::A < 3; runtil 0x3 != Mode::A; until mv == 1; until mv < Mode::B; watch mv if mv == Tagged::On; until x == 300000000000; watches; breaks; until m[2] == 5; runtil x == 3",
+        "step 3; until; runtil; watch x if; watch; until x; runtil x ==; until nope == 1; watch x if nope == 1; watch nope if x == 1; watch x if x; break 1 if m[0] == Mode::B; break 1 if Mode::B == m[0]; until Mode::A == 3; until Mode::A < 3; runtil 0x3 != Mode::A; until true == Mode::B; until Mode::B == false; until mv == 1; until mv < Mode::B; watch mv if mv == Tagged::On; until x == 300000000000; watches; breaks; until m[2] == 5; runtil x == 3",
         r#"
-assert r[1]['ok'] and all(j['ok'] for j in r[21:])
+assert r[1]['ok'] and all(j['ok'] for j in r[23:])
 e=[j.get('error') for j in r]
-for j in r[2:21]:
+for j in r[2:23]:
  assert not j['ok'], j
  assert (j['vars'],j['memory'],j['step'],j['hit'])==(r[1]['vars'],r[1]['memory'],r[1]['step'],r[1]['hit'])
 assert e[2]=='expected until LHS OP RHS' and e[3]=='expected runtil LHS OP RHS'
@@ -271,14 +293,16 @@ assert e[11]=='malformed condition `x`: expected LHS OP RHS'
 assert e[12]==e[13]=='`m[0]` is not a unit enum value: `Mode::B` compares only with a unit enum'
 assert e[14]==e[15]=='`3` is not a unit enum value: `Mode::A` compares only with a unit enum'
 assert e[16]=='`0x3` is not a unit enum value: `Mode::A` compares only with a unit enum'
-assert 'unknown variable' not in ''.join(e[12:17])
-assert e[17].startswith('type mismatch: `mv` is enum `Mode`')
-assert e[18]=='`<` does not apply to enum `mv`: compare enums with == or !='
-assert '`Tagged::On` names enum `Tagged`, not `Mode`' in e[19]
-assert 'out of range for u32' in e[20]
-assert r[21]['output']=='watches:\n' and r[22]['output']=='breakpoints:\n'
-assert r[23]['hit']=='until m[2] == 5' and r[23]['memory'][2]==5
-assert r[24]['hit']=='runtil x == 3' and r[24]['vars']['x']==3
+assert e[17]=='`true` is not a unit enum value: `Mode::B` compares only with a unit enum'
+assert e[18]=='`false` is not a unit enum value: `Mode::B` compares only with a unit enum'
+assert 'unknown variable' not in ''.join(e[12:19])
+assert e[19].startswith('type mismatch: `mv` is enum `Mode`')
+assert e[20]=='`<` does not apply to enum `mv`: compare enums with == or !='
+assert '`Tagged::On` names enum `Tagged`, not `Mode`' in e[21]
+assert 'out of range for u32' in e[22]
+assert r[23]['output']=='watches:\n' and r[24]['output']=='breakpoints:\n'
+assert r[25]['hit']=='until m[2] == 5' and r[25]['memory'][2]==5
+assert r[26]['hit']=='runtil x == 3' and r[26]['vars']['x']==3
 "#,
     );
 }

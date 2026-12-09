@@ -22,7 +22,10 @@ fn arg<'a>(text: &str, s: &'a Session, host: &'a Host) -> Arg<'a> {
     if text.contains("::") {
         return Arg::Lit;
     }
-    if text.starts_with("m[") || named_store::integer(text).is_some() {
+    if text.starts_with("m[")
+        || matches!(text, "true" | "false")
+        || named_store::integer(text).is_some()
+    {
         return Arg::Other(None);
     }
     let Ok(layout) = path::layout(host) else {

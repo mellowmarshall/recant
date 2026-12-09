@@ -140,11 +140,13 @@ fn execute(
     }
     let mut quit = false;
     let result = cmd::parse(text).and_then(|command| {
-        if cmd::repeats(&command) {
+        let repeat = cmd::repeats(&command);
+        quit = matches!(command, Command::Quit);
+        let reply = dispatch(command, s, view)?;
+        if repeat {
             *last = Some(text.into());
         }
-        quit = matches!(command, Command::Quit);
-        dispatch(command, s, view)
+        Ok(reply)
     });
     let output = if json {
         json::response(text, &result, s, view)

@@ -205,6 +205,7 @@ pub(crate) struct StructLayout {
     /// Static [`ScalarType`] for every declared scalar variable and lowered
     /// struct scalar field slot (`"x"`, `"f__hdr__id"`).
     pub(crate) scalar_types: HashMap<String, ScalarType>,
+    pub(crate) payloads: HashSet<String>,
 }
 
 impl StructLayout {

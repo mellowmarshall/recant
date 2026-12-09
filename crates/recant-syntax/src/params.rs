@@ -468,6 +468,7 @@ impl<'a> ProcTable<'a> {
                 param,
                 &self.procs[caller].params,
                 &callee.name.text,
+                self.structs,
                 errors,
             );
             secret::check_arg(

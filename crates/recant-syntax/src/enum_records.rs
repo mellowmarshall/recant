@@ -32,9 +32,14 @@ pub(crate) fn expand_types(
             })?;
         if let AliasKind::Named(name, _) = alias.kind {
             let span = Reader::new(tokens).span(child);
+            let secret = alias.secret || !kids(child, SecretQualifier).is_empty();
             let id = crate::impl_methods::token(tokens, Identifier, &name, span);
             child.rule = ModernNamedType;
             child.kids = vec![id];
+            if secret {
+                let qualifier = crate::impl_methods::token(tokens, SecretQualifier, "secret", span);
+                child.kids.insert(0, qualifier);
+            }
         }
     }
     Ok(())
@@ -89,14 +94,7 @@ pub(crate) fn bind(
     let members = leaves(&locals.structs, ty, "", false).ok_or_else(|| {
         Diagnostic::new(Code::MatchPattern, binding.span, "invalid record payload")
     })?;
-    let mut instance = StructInstance {
-        type_name: ty.to_owned(),
-        scalars: HashMap::new(),
-        arrays: HashMap::new(),
-        sub_structs: HashMap::new(),
-        ordered_slots: Vec::new(),
-        ordered_arrays: Vec::new(),
-    };
+    let mut payload = Payload::default();
     let mut offset = field.offset;
     let mut secret = Vec::new();
     let mut param = false;
@@ -113,11 +111,11 @@ pub(crate) fn bind(
             ));
         };
         param |= matches!(kind, crate::params::VarKind::ParamField(_));
-        if declared_secret || locals.is_secret(&name.text) {
+        let hidden = declared_secret || locals.is_secret(&name.text);
+        if hidden {
             secret.push(member.clone());
         }
-        instance.scalars.insert(member.clone(), name.text.clone());
-        instance.ordered_slots.push(name.text.clone());
+        payload.word(&member, &name.text, hidden);
         if scalar.is_wide() {
             member_path.last_mut().unwrap().text = format!("p{}", offset + 1);
             let crate::resolve_path::PathTarget::Scalar { name: high, .. } =
@@ -133,11 +131,8 @@ pub(crate) fn bind(
                 .into_iter()
                 .zip(crate::wide_places::PARAM_LANES)
             {
-                instance
-                    .scalars
-                    .insert(format!("{member}{lane}"), word.text.clone());
+                payload.word(&format!("{member}{lane}"), &word.text, hidden);
             }
-            instance.ordered_slots.push(high.text.clone());
             locals.arm_word_pairs.push([name, high]);
         }
         offset += scalar.words() as usize;
@@ -150,7 +145,13 @@ pub(crate) fn bind(
             .join("_"),
         binding.span.start
     );
-    locals.structs.instances.insert(key.clone(), instance);
+    let instance = payload.nest(&locals.structs, ty, &key, "");
+    payload.made.push((key.clone(), instance));
+    for (sub_key, sub) in payload.made {
+        locals.structs.payloads.insert(sub_key.clone());
+        locals.structs.instances.insert(sub_key, sub);
+    }
+    locals.secret_params.extend(payload.marks);
     locals.structs.vars.insert(key.clone());
     let arg = crate::params::Arg {
         indexed: None,
@@ -172,4 +173,95 @@ pub(crate) fn bind(
         .arm_bindings
         .push((binding.text, arg, ScalarType::Word));
     Ok(())
+}
+
+#[derive(Default)]
+struct Payload {
+    words: HashMap<String, String>,
+    secret: std::collections::HashSet<String>,
+    made: Vec<(String, StructInstance)>,
+    marks: Vec<String>,
+}
+
+impl Payload {
+    fn word(&mut self, rel: &str, word: &str, secret: bool) {
+        self.words.insert(rel.to_owned(), word.to_owned());
+        if secret {
+            self.secret.insert(rel.to_owned());
+        }
+    }
+
+    fn nest(&mut self, layout: &StructLayout, ty: &str, key: &str, prefix: &str) -> StructInstance {
+        let mut instance = StructInstance {
+            type_name: ty.to_owned(),
+            scalars: HashMap::new(),
+            arrays: HashMap::new(),
+            sub_structs: HashMap::new(),
+            ordered_slots: Vec::new(),
+            ordered_arrays: Vec::new(),
+        };
+        let fields = layout
+            .types
+            .get(ty)
+            .map(|d| d.fields.clone())
+            .unwrap_or_default();
+        for field in fields {
+            let path = match prefix {
+                "" => field.name.clone(),
+                _ => format!("{prefix}.{}", field.name),
+            };
+            match &field.kind {
+                FieldKind::Scalar(scalar) => {
+                    let lanes: &[&str] = if scalar.is_wide() {
+                        &[
+                            "",
+                            crate::wide_places::PARAM_LANES[0],
+                            crate::wide_places::PARAM_LANES[1],
+                        ]
+                    } else {
+                        &[""]
+                    };
+                    for lane in lanes {
+                        let Some(word) = self.words.get(&format!("{path}{lane}")).cloned() else {
+                            continue;
+                        };
+                        let rel = format!("{}{lane}", field.name);
+                        if self.secret.contains(&format!("{path}{lane}")) {
+                            self.marks.push(format!("{key}.{rel}"));
+                        }
+                        if !scalar.is_wide() || !lane.is_empty() {
+                            instance.ordered_slots.push(word.clone());
+                        }
+                        instance.scalars.insert(rel, word);
+                    }
+                }
+                FieldKind::Struct { type_name } => {
+                    let sub_key = format!("{key}__{}", field.name);
+                    let child = self.nest(layout, type_name, &sub_key, &path);
+                    for (rel, word) in &child.scalars {
+                        if self.secret.contains(&format!("{path}.{rel}")) {
+                            self.marks.push(format!("{key}.{}.{rel}", field.name));
+                        }
+                        instance
+                            .scalars
+                            .insert(format!("{}.{rel}", field.name), word.clone());
+                    }
+                    for (rel, k) in &child.sub_structs {
+                        instance
+                            .sub_structs
+                            .insert(format!("{}.{rel}", field.name), k.clone());
+                    }
+                    instance
+                        .sub_structs
+                        .insert(field.name.clone(), sub_key.clone());
+                    instance
+                        .ordered_slots
+                        .extend(child.ordered_slots.iter().cloned());
+                    self.made.push((sub_key, child));
+                }
+                FieldKind::Array { .. } | FieldKind::Invalid => {}
+            }
+        }
+        instance
+    }
 }

@@ -104,9 +104,12 @@ pub(crate) fn check_mode(
     param: &Param,
     caller_params: &[Param],
     callee: &str,
+    structs: &StructLayout,
     errors: &mut Vec<Diagnostic>,
 ) {
-    let message = if !param.borrow.shared() && is_shared(caller_params, &arg.name.text) {
+    let shared = is_shared(caller_params, &arg.name.text)
+        || (structs.arg_footprint(arg).iter()).any(|key| is_shared(caller_params, key));
+    let message = if !param.borrow.shared() && shared {
         format!(
             "cannot pass shared borrow `{}` to exclusive parameter `{}` of `{callee}`",
             arg.source,

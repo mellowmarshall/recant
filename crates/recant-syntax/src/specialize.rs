@@ -275,6 +275,7 @@ impl Specializer<'_> {
         &mut self,
         callee_idx: usize,
         args: Vec<String>,
+        words: &HashMap<String, String>,
         call_span: Span,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<String> {
@@ -295,6 +296,7 @@ impl Specializer<'_> {
         self.cache.insert(key.clone(), spec_name.clone());
         let mut env: HashMap<String, String> = HashMap::new();
         let mut borrowed = Vec::new();
+        let word = |w: &String| words.get(w).unwrap_or(w).clone();
         for (p, a) in callee.params.iter().zip(&key.1) {
             env.insert(p.name.text.clone(), a.clone());
             if p.borrow.shared() {
@@ -302,7 +304,7 @@ impl Specializer<'_> {
                     ParamKind::Scalar(_) => borrowed.push(a.clone()),
                     ParamKind::Struct { .. } => {
                         if let Some(inst) = self.structs.instances.get(a) {
-                            borrowed.extend(inst.ordered_slots.iter().cloned());
+                            borrowed.extend(inst.ordered_slots.iter().map(&word));
                         }
                     }
                     ParamKind::Array { .. } => {}
@@ -312,7 +314,7 @@ impl Specializer<'_> {
                 && let Some(inst) = self.structs.instances.get(a)
             {
                 for (rel, slot) in &inst.scalars {
-                    env.insert(format!("{}.{rel}", p.name.text), slot.clone());
+                    env.insert(format!("{}.{rel}", p.name.text), word(slot));
                 }
                 for (rel, (arr_key, _, _)) in &inst.arrays {
                     env.insert(format!("{}.{rel}", p.name.text), arr_key.clone());
@@ -410,15 +412,8 @@ impl Specializer<'_> {
                     proc.clone()
                 } else {
                     let callee_idx = *self.by_name.get(proc.text.as_str())?;
-                    let mapped: Vec<String> = args
-                        .iter()
-                        .map(|a| {
-                            env.get(a.name.text.as_str())
-                                .cloned()
-                                .unwrap_or_else(|| a.name.text.clone())
-                        })
-                        .collect();
-                    let spec = self.specialize(callee_idx, mapped, *span, errors)?;
+                    let (mapped, words) = self.call_args(args, env);
+                    let spec = self.specialize(callee_idx, mapped, &words, *span, errors)?;
                     Name {
                         text: spec,
                         span: proc.span,

@@ -29,11 +29,22 @@ impl StructLayout {
                         .collect()
                 })
                 .unwrap_or_default(),
-            VarKind::StructParam(ty) => self
-                .leaf_paths(ty)
-                .into_iter()
-                .map(|rel| format!("{}.{rel}", arg.name.text))
-                .collect(),
+            VarKind::StructParam(ty) => {
+                if arg.name.text != arg.source
+                    && let Some(inst) = self.instances.get(&arg.name.text)
+                {
+                    inst.ordered_slots
+                        .iter()
+                        .chain(&inst.ordered_arrays)
+                        .cloned()
+                        .collect()
+                } else {
+                    self.leaf_paths(ty)
+                        .into_iter()
+                        .map(|rel| format!("{}.{rel}", arg.name.text))
+                        .collect()
+                }
+            }
             VarKind::Free | VarKind::Invalid => Vec::new(),
         }
     }

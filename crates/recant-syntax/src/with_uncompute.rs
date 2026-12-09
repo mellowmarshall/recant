@@ -80,18 +80,27 @@ struct Summary {
 #[derive(Default)]
 struct Ordered {
     order: Vec<String>,
-    seen: HashSet<String>,
+    last: HashMap<String, usize>,
+    clock: usize,
 }
 
 impl Ordered {
     fn insert(&mut self, name: &str) {
-        if self.seen.insert(name.to_string()) {
+        self.clock += 1;
+        if let Some(at) = self.last.get_mut(name) {
+            *at = self.clock;
+        } else {
+            self.last.insert(name.to_string(), self.clock);
             self.order.push(name.to_string());
         }
     }
 
     fn contains(&self, name: &str) -> bool {
-        self.seen.contains(name)
+        self.last.contains_key(name)
+    }
+
+    fn since(&self, name: &str, clock: usize) -> bool {
+        self.last.get(name).is_some_and(|at| *at > clock)
     }
 }
 
@@ -101,6 +110,7 @@ struct Effects {
     accesses: Ordered,
     reads: Ordered,
     writes: Ordered,
+    exchanges: Vec<match_guard::Exchange>,
     /// The first irreversible statement: its span, its keyword, and the
     /// procedure called that runs it (`None` when it is the statement).
     irreversible: Option<(Span, &'static str, Option<String>)>,
@@ -278,6 +288,9 @@ impl<'a> Table<'a> {
                     e.expr(index);
                     match kind {
                         ArrayAccessKind::Mem { op, x, .. } => {
+                            if e.exchange(*op, x, array, index) {
+                                continue;
+                            }
                             e.read_write(&x.text);
                             match op {
                                 MemOp::Exch => e.read_write(&array.text),
@@ -394,12 +407,19 @@ impl<'a> Table<'a> {
         };
         let arg = &args[k];
         let whole = || self.structs.arg_footprint(arg);
+        let instance = matches!(arg.kind, VarKind::GlobalStruct(_))
+            .then(|| self.structs.instances.get(&arg.name.text))
+            .flatten()
+            .or_else(|| {
+                (matches!(arg.kind, VarKind::StructParam(_)) && arg.name.text != arg.source)
+                    .then(|| self.structs.instances.get(&arg.name.text))
+                    .flatten()
+            });
         match (rel, &arg.kind) {
-            (Some(rel), VarKind::StructParam(_)) => vec![format!("{}.{rel}", arg.name.text)],
-            (Some(rel), VarKind::GlobalStruct(_)) => {
-                let Some(inst) = self.structs.instances.get(&arg.name.text) else {
-                    return whole();
-                };
+            (Some(rel), VarKind::GlobalStruct(_) | VarKind::StructParam(_))
+                if instance.is_some() =>
+            {
+                let inst = instance.expect("checked instance");
                 if let Some(slot) = inst.scalars.get(rel) {
                     vec![slot.clone()]
                 } else if let Some((key, _, _)) = inst.arrays.get(rel) {
@@ -408,14 +428,15 @@ impl<'a> Table<'a> {
                     whole()
                 }
             }
+            (Some(rel), VarKind::StructParam(_)) => vec![format!("{}.{rel}", arg.name.text)],
             _ => whole(),
         }
     }
 
     /// The innermost statement of `body` that writes `name`.
     fn writer(&self, body: &[RawStmt], name: &str) -> Option<Span> {
+        let mut e = Effects::default();
         for s in body {
-            let mut e = Effects::default();
             self.walk(std::slice::from_ref(s), &mut e);
             if !e.writes.contains(name) {
                 continue;

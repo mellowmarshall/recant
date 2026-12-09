@@ -37,6 +37,8 @@ fn op(n: &Cst) -> Option<Op> {
 
 type Word = (Option<(Term, ExprType)>, Option<EnumType>);
 
+type Elem = (String, Term, Option<ScalarType>, Option<EnumType>, usize);
+
 fn err(code: Code, span: Span, message: String) -> Diagnostic {
     Diagnostic::new(code, span, message)
 }
@@ -189,11 +191,11 @@ impl Reader<'_> {
                     };
                     return Ok((Term::Lit(value), ty, None, 1));
                 }
-                let (a, i, elem_ty, d) = self.elem(el, side, errors)?;
+                let (a, i, elem_ty, enum_ty, d) = self.elem(el, side, errors)?;
                 return Ok((
                     Term::Elem(a, Box::new(i)),
                     elem_ty.map_or(ExprType::Error, ExprType::Known),
-                    None,
+                    enum_ty,
                     d + 1,
                 ));
             }
@@ -373,16 +375,11 @@ impl Reader<'_> {
     /// An array element `a[e]` or `s.data[e]` in a clause: the array key, its
     /// index, element type, and the index's depth (an array in the contract's
     /// scope, diagnosed if not).
-    fn elem(
-        &self,
-        n: &Cst,
-        side: Side,
-        errors: &mut Vec<Diagnostic>,
-    ) -> Result<(String, Term, Option<ScalarType>, usize), Diagnostic> {
+    fn elem(&self, n: &Cst, side: Side, errors: &mut Vec<Diagnostic>) -> Result<Elem, Diagnostic> {
         let ([_], [e]) = (&kids(n, Rule::Place)[..], &kids(n, Rule::Expression)[..]) else {
             return Err(self.odd(n));
         };
-        let path = self.array_path(n)?;
+        let (path, enum_ty) = self.enum_elem_path(n)?;
         let (key, elem_ty) = if self.in_scope(&path[0], errors) {
             let (name, et) = self.locals.borrow_mut().array_place(path);
             (name.text, et)
@@ -391,7 +388,7 @@ impl Reader<'_> {
         };
         let (i, idx_ty, d) = self.term(e, side, errors)?;
         typecheck_stmt::check_array_index(idx_ty, self.span(e), errors);
-        Ok((key, i, elem_ty, d))
+        Ok((key, i, elem_ty, enum_ty, d))
     }
 
     /// `old(x)`, `old(a[e])`: only in an `ensures` clause or a loop clause
@@ -413,11 +410,11 @@ impl Reader<'_> {
             return Ok((Term::Lit(0), ExprType::Error, None));
         }
         if let [el] = kids(n, Rule::ArrayElement)[..] {
-            let (a, i, elem_ty, _) = self.elem(el, side, errors)?;
+            let (a, i, elem_ty, enum_ty, _) = self.elem(el, side, errors)?;
             return Ok((
                 Term::OldElem(a, Box::new(i)),
                 elem_ty.map_or(ExprType::Error, ExprType::Known),
-                None,
+                enum_ty,
             ));
         }
         let [place] = kids(n, Rule::Place)[..] else {

@@ -114,7 +114,15 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "build",
         summary: "Compile a Recant program to PISA-T assembly",
         choices: &[],
-        flags: &["-o=", "--opt", "--msize=", "--budgets="],
+        flags: &[
+            "-o=",
+            "--opt",
+            "--msize=",
+            "--budgets=",
+            "--stats",
+            "--json",
+            "--zero-burn",
+        ],
     },
     CommandSpec {
         name: "run",
@@ -350,7 +358,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--markdown" => "Emit Markdown tables",
         "--dot" => "Emit Graphviz R-MIR control flow with procedure clusters",
         "--proc" => "Show only the named procedure (main or a procedure)",
-        "--stats" => "Count blocks, instructions and instruction kinds per procedure",
+        "--stats" => {
+            "Count instructions and kinds (mir: per procedure; build: PISA-T families and registers)"
+        }
         "--callgraph" => "Show procedure call and uncall edges with counts",
         "--replay" => {
             "Check one comma-separated fuzz store or named { PATH = VALUE, ... } store, without shrinking"
@@ -419,7 +429,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--project" => "Also check a project's recant.toml, .rc sources and energy files",
         "--strict" => "Fail on optional tool checks too",
         "--summary" => "Leave out per-statement R-NRG-001 notes (cost)",
-        "--zero-burn" => "Refuse each selected procedure that erases bits or is unbounded (cost)",
+        "--zero-burn" => {
+            "Refuse each selected procedure that erases bits or is unbounded (cost) or any BURN (build)"
+        }
         _ => "Command option",
     }
 }

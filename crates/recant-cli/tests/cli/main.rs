@@ -27,6 +27,7 @@ mod bindgen_tagged_c_rust;
 mod bindgen_v3;
 mod borrows;
 mod budgets;
+mod build_v2;
 mod bulk_composite_ops;
 mod cert_trust;
 mod chacha_reg;

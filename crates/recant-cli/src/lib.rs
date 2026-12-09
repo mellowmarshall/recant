@@ -34,6 +34,8 @@ pub mod args_onnx;
 pub mod args_test;
 pub mod bench;
 pub mod bindgen;
+pub mod build_cmd;
+pub mod build_stats;
 pub mod certify;
 mod check_batch;
 mod check_explain;
@@ -179,28 +181,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             Ok(Exit::Ok)
         }
         Cmd::Mir(a) => mir_export::command(&a),
-        Cmd::Build {
-            file,
-            out,
-            opt,
-            msize,
-            budgets,
-        } => {
-            let m = stages::module(&file, &stages::read(&file)?, opt)?;
-            cost::gate(&file, budgets.as_deref())?;
-            let declared = || {
-                Some(named_store::declared_memory(&file))
-                    .filter(|&n| n > 0 && stages::uses_memory(&m))
-            };
-            let msize = stages::msize(&m, msize.or_else(declared))?;
-            let asm = stages::checked(&m, |c| stages::build_mem(c, msize))?.asm;
-            match out {
-                None => stages::say(&asm)?,
-                Some(o) => std::fs::write(&o, asm)
-                    .map_err(|e| stages::fail(Exit::Io, format!("{o}: {e}")))?,
-            }
-            Ok(Exit::Ok)
-        }
+        Cmd::Build(a) => build_cmd::command(&a),
         Cmd::Run {
             file,
             opts,

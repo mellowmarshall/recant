@@ -94,19 +94,8 @@ pub enum Cmd {
     },
     #[doc = "`mir FILE [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]`."]
     Mir(crate::mir_export::Args),
-    /// `build FILE [-o OUT] [--opt] [--msize N]`.
-    Build {
-        /// The file.
-        file: String,
-        /// The output file; `None` is stdout.
-        out: Option<String>,
-        /// Rewrite the linear regions first.
-        opt: bool,
-        /// The data memory's size (required when the program uses it).
-        msize: Option<u32>,
-        /// The budget file (`crate::energy_budget`).
-        budgets: Option<String>,
-    },
+    #[doc = "`build FILE ...` (`crate::build_cmd`)."]
+    Build(crate::build_cmd::BuildArgs),
     /// `run FILE ...`.
     Run {
         /// The file.
@@ -333,15 +322,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     }
     Ok(Some(match cmd {
         "mir" => Cmd::Mir(crate::mir_export::parse(file, &get)?),
-        "build" => Cmd::Build {
-            file,
-            out: val("-o").map(String::from),
-            opt: get("--opt").is_some(),
-            msize: val("--msize")
-                .map(|v| word(v).map_err(|e| format!("--msize: {e}")))
-                .transpose()?,
-            budgets: val("--budgets").map(String::from),
-        },
+        "build" => Cmd::Build(crate::build_cmd::parse(file, &get)?),
         "bench" => Cmd::Bench(crate::bench::args::parse(file, sets, &get)?),
         "onnx" => Cmd::Onnx(args_onnx::onnx(file, get("--json").is_some(), &val)?),
         "harness" => Cmd::Harness(args_harness::harness(

@@ -543,7 +543,7 @@ fn new_methods_hint_sound_types() {
             ("let others = ps.split_last()", ""),
             ("let flats = FS.split_first()", ": (Flat, [Flat; 2])"),
             ("let plain = FS.split_last()", ": ([Flat; 2], Flat)"),
-            ("let modes = MS.split_first()", ""),
+            ("let modes = MS.split_first()", ": (Mode, [Mode; 1])"),
             ("let mode = MS.split_first().0", ": Mode"),
             ("let layers = GS.split_last()", ""),
             ("let layer = GS.split_last().0", ": [[Flat; 1]; 1]"),

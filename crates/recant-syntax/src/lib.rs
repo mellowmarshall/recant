@@ -69,6 +69,7 @@ mod ed2027_lower;
 mod ed2027_parse;
 pub mod edition;
 pub mod engine;
+mod enum_operands;
 mod enums;
 mod if_reads;
 mod record_array_host;

@@ -252,7 +252,7 @@ fn field(text: &str, name: Name, layout: &StructLayout) -> Result<FieldDecl, Dia
     }
     if !dimensions.is_empty() {
         let mut errors = Vec::new();
-        let mut record = text.to_owned();
+        let mut record = layout.record_key(text, true).into_owned();
         for size in dimensions.iter().rev() {
             let len = crate::structs::resolve_const(size, layout, &mut errors);
             if let Some(error) = errors.into_iter().next() {

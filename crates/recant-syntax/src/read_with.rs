@@ -229,7 +229,11 @@ impl Reader<'_> {
                 .collect();
             return Ok((words.into(), updates));
         }
-        let (e, init_ty, taint) = self.expr_typed(e_cst)?;
+        let value = self.read_operand(e_cst, None, &|_| None)?;
+        if let Some(bound) = self.enum_let(l, &x, &value)? {
+            return Ok(bound);
+        }
+        let (e, init_ty, taint) = self.narrow(e_cst, crate::enum_operands::scalar(value)?)?;
         let mut locals = self.locals.borrow_mut();
         let ty = typecheck_stmt::check_local_init(
             explicit,

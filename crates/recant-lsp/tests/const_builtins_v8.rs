@@ -522,6 +522,7 @@ fn inlay_hints_in_a_called_const_fn_compile_when_inserted() {
             ("upper", ": bool"),
             ("lower", ": bool"),
             ("space", ": bool"),
+            ("parts", ": ([u8; 2], [u8; 3])"),
             ("chain", ": [u8; 3]"),
             ("seed", ": [u32; 2]"),
         ]

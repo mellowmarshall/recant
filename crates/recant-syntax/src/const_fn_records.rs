@@ -110,7 +110,11 @@ pub(crate) fn expect(target: &ExprType, actual: &ExprType, span: Span) -> Result
             Err(crate::const_enum_check::mismatch(key, actual, span))
         }
         (ExprType::Aggregate(a), ExprType::Aggregate(b)) => expect_value(a, b, span),
-        (ExprType::Aggregate(a), ExprType::Bytes) if byte_items(a).is_some() => Ok(()),
+        (ExprType::Aggregate(a), ExprType::Bytes) | (ExprType::Bytes, ExprType::Aggregate(a))
+            if byte_items(a).is_some() =>
+        {
+            Ok(())
+        }
         _ if target == actual => Ok(()),
         _ => Err(invalid(span, "constant structural type mismatch")),
     }

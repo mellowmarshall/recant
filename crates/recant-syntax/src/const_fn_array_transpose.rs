@@ -1,5 +1,5 @@
 use crate::const_expr::ConstValue;
-use crate::const_fn_array_combinators::{cell, grid_error, pack};
+use crate::const_fn_array_combinators::{grid, grid_error, pack};
 use crate::const_fn_check::ExprType;
 use crate::const_record_reads::elements;
 use recant_ast::diag::Diagnostic;
@@ -12,23 +12,16 @@ fn nested(row: &ConstValue) -> bool {
     matches!(row, ConstValue::Array(..) | ConstValue::RecordArray(_))
 }
 
+pub(crate) fn byte_string(row: &ConstValue) -> bool {
+    matches!(row, ConstValue::Bytes(_))
+}
+
 pub(crate) fn eval(receiver: &ConstValue, span: Span) -> Result<ConstValue, Diagnostic> {
-    let rows = match receiver {
-        ConstValue::Array(_, _, dims) if dims.len() >= 2 => elements(receiver, span)?,
-        ConstValue::RecordArray(rows) if !rows.is_empty() && rows.iter().all(nested) => {
-            rows.to_vec()
-        }
-        _ => return Err(grid_error(METHOD, span)),
-    };
-    let grid = rows
-        .iter()
-        .map(|row| elements(row, span))
-        .collect::<Result<Vec<_>, _>>()?;
+    let (grid, item) = grid(METHOD, receiver, span)?;
     let width = grid[0].len();
     if grid.iter().any(|row| row.len() != width) {
         return Err(grid_error(METHOD, span));
     }
-    let item = cell(&rows[0]);
     let columns = (0..width)
         .map(|at| {
             let column = grid.iter().map(|row| row[at].clone()).collect();
@@ -58,6 +51,9 @@ pub(crate) fn symbolic(receiver: &ConstValue, span: Span) -> Result<ExprType, Di
             }
             _ => return Err(grid_error(METHOD, span)),
         },
+        ConstValue::RecordArray(rows) if rows.iter().any(byte_string) => {
+            return Ok(ExprType::Unknown);
+        }
         ConstValue::RecordArray(rows) => match rows.first() {
             Some(ConstValue::SymbolicArray(item, columns)) => {
                 let column = pack(vec![(**item).clone(); rows.len()], &None, METHOD, span)?;

@@ -155,6 +155,9 @@ pub(crate) fn check(
         ConstValue::SymbolicArray(..) => true,
         ConstValue::RecordArray(rows) if matches!(method, "flatten" | "transpose") => {
             matches!(rows.first(), Some(ConstValue::SymbolicArray(..)))
+                || rows
+                    .iter()
+                    .any(crate::const_fn_array_transpose::byte_string)
         }
         _ => false,
     };

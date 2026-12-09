@@ -399,6 +399,7 @@ impl Evaluator<'_> {
             }
             out.push(item);
         }
+        crate::const_fn_array_ops::byte_rows(&out, span)?;
         checked_array(out, span)
     }
 }

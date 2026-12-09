@@ -426,6 +426,7 @@ fn expression(
     let mut nesting = 0usize;
     let mut angles = 0usize;
     let mut cast = None;
+    let mut negate = false;
     for index in start..end {
         let text = tokens[index].text.as_str();
         match text {
@@ -434,9 +435,10 @@ fn expression(
             "<" if index > 0 && tokens[index - 1].text == "::" => angles += 1,
             ">" if angles > 0 => angles -= 1,
             _ if nesting > 0 || angles > 0 => {}
-            "==" | "!=" | "<" | ">" | "<=" | ">=" | "&&" | "||" | "!" => {
+            "==" | "!=" | "<" | ">" | "<=" | ">=" | "&&" | "||" => {
                 return Some("bool".into());
             }
+            "!" => negate = true,
             "," | ";" => return None,
             _ if tokens[index].matches_terminal("as") => cast = Some(index),
             _ => {}
@@ -449,6 +451,9 @@ fn expression(
                 .map(|t| t.text.as_str())
                 .collect(),
         );
+    }
+    if negate {
+        return Some("bool".into());
     }
     at(
         doc,

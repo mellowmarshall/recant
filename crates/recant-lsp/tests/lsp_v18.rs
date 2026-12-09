@@ -437,11 +437,41 @@ fn logical_negation_is_bool_and_complement_keeps_its_integer() {
             ("let t = (1 < 2, !flag)", &["t: (bool, bool)"]),
             ("let arr = [!flag, flag]", &["arr: [bool; 2]"]),
             ("let b7 = ~one", &["b7: u32"]),
-            ("let (r, s) = (~one, !flag)", &["s: bool"]),
+            ("let (r, s) = (~one, !flag)", &["r: u32", "s: bool"]),
+            (
+                "let (tt, tu) = (~one, ~(1 as i16))",
+                &["tt: u32", "tu: i16"],
+            ),
+            (
+                "let (tw, tz) = (~~one, ~(1 as u64))",
+                &["tw: u32", "tz: u64"],
+            ),
             ("let (r, s) = (-1, !(flag))", &["s: bool"]),
             ("let (r, s) = (1 << 2, small << 1)", &["r: u32", "s: u8"]),
         ],
     );
+    let cast_lets = concat!(
+        "  let c1 = !flag as u8\n",
+        "  let c2 = !flag as u8 as u16\n",
+        "  let c3 = !(one == one) as u32\n",
+        "  let (tt, tu) = (~one, ~(1 as i16))\n",
+    );
+    for name in ["c1", "c2", "c3", "tt"] {
+        let got = labels(&mut c, cast_lets, name);
+        assert!(
+            got.iter().any(|l| l == "count_ones") && got.iter().any(|l| l == "wrapping_add"),
+            "{name}: {got:?}"
+        );
+        assert!(sound(&format!(
+            "{cast_lets}  let chk = {name}.count_ones()\n"
+        )));
+    }
+    let tu_got = labels(&mut c, cast_lets, "tu");
+    assert!(tu_got.iter().any(|l| l == "unsigned_abs"), "tu: {tu_got:?}");
+    assert!(hover(&mut c, cast_lets, "tu").contains("· i16"));
+    assert!(sound(&format!(
+        "{cast_lets}  let chk = tu.unsigned_abs()\n"
+    )));
     for (name, value) in [("nx", "NOTX"), ("nw", "NOTW")] {
         let text = probed(&format!("  let {name} = {value}\n"));
         c.open(URI, &text);

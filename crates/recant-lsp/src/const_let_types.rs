@@ -95,7 +95,7 @@ fn top_level(tokens: &[Token], start: usize, end: usize) -> Option<Vec<usize>> {
             ">" if angles > 0 => angles -= 1,
             "." | "::" => {}
             _ if nesting > 0 || angles > 0 => {}
-            "-" | "!" if unary => signed = true,
+            "-" | "!" | "~" if unary => signed = true,
             _ if token.matches_terminal("as") => found.push(index),
             text if token.kind == Kind::Terminal
                 && !text.chars().all(|c| c.is_alphanumeric() || c == '_') =>
@@ -135,14 +135,18 @@ fn expression(doc: &Analysis, start: usize, end: usize, depth: usize) -> Shape {
         return None;
     }
     let sign = tokens[start].text.as_str();
-    if !matches!(sign, "-" | "!") {
+    if !matches!(sign, "-" | "!" | "~") {
         return tail(doc, start, end - 1, depth);
     }
     if sign == "!" {
         return Some(Some("bool".into()));
     }
     let inner = element(doc, start + 1, end, depth)?;
-    Some((inner == UNTYPED || signed(&inner)).then_some(inner))
+    let ok = match sign {
+        "~" => inner == UNTYPED || signed(&inner) || matches!(inner.as_str(), "u32" | "u64"),
+        _ => inner == UNTYPED || signed(&inner),
+    };
+    Some(ok.then_some(inner))
 }
 
 fn tail(doc: &Analysis, start: usize, last: usize, depth: usize) -> Shape {

@@ -22,6 +22,7 @@ pub(crate) struct Value {
     pub(crate) adaptable: bool,
     pub(crate) narrow_literal: Option<u64>,
     pub(crate) depth: usize,
+    pub(crate) enum_type: Option<crate::enum_operands::EnumType>,
 }
 
 impl Value {
@@ -37,6 +38,7 @@ impl Value {
                 _ => None,
             },
             depth: 1,
+            enum_type: None,
         }
     }
 
@@ -49,6 +51,7 @@ impl Value {
             adaptable,
             narrow_literal: None,
             depth: 1,
+            enum_type: None,
         }
     }
 
@@ -82,7 +85,14 @@ fn operator(n: &Cst) -> Option<Rule> {
 
 impl Reader<'_> {
     pub(crate) fn expr_typed(&self, n: &Cst) -> Result<(Expr, ExprType, Taint), Diagnostic> {
-        let value = self.read_value(n, None)?;
+        self.narrow(n, self.read_value(n, None)?)
+    }
+
+    pub(crate) fn narrow(
+        &self,
+        n: &Cst,
+        value: Value,
+    ) -> Result<(Expr, ExprType, Taint), Diagnostic> {
         if value.hi.is_some() {
             return Err(Diagnostic::new(
                 Code::TypeMismatch,
@@ -107,6 +117,15 @@ impl Reader<'_> {
         wide: Option<ScalarType>,
         atoms: &impl Fn(&Cst) -> Option<Value>,
     ) -> Result<Value, Diagnostic> {
+        crate::enum_operands::scalar(self.read_operand(n, wide, atoms)?)
+    }
+
+    pub(crate) fn read_operand(
+        &self,
+        n: &Cst,
+        wide: Option<ScalarType>,
+        atoms: &impl Fn(&Cst) -> Option<Value>,
+    ) -> Result<Value, Diagnostic> {
         let span = self.span(n);
         if matches!(n.rule, Rule::ConstIfExpression | Rule::ConstMatchExpression) {
             return Err(crate::const_fn::invalid(
@@ -122,7 +141,11 @@ impl Reader<'_> {
             && expr.is_closed(&self.locals.borrow().structs)
         {
             let mut errors = Vec::new();
-            match expr.eval(&self.locals.borrow().structs, &mut errors) {
+            let layout = &self.locals.borrow().structs;
+            match expr.eval(layout, &mut errors) {
+                Some(value)
+                    if crate::enum_operands::tags(layout, std::slice::from_ref(&value))
+                        .is_some() => {}
                 Some(ConstValue::Scalar(ty, bits)) => {
                     return Ok(crate::const_array_lut::scalar(ty, bits, span));
                 }
@@ -179,7 +202,7 @@ impl Reader<'_> {
             let a = self.read_value_atoms(operand, wide, atoms)?;
             return self.prefix(op, a, wide, span);
         }
-        let mut acc = self.read_value_atoms(first, wide, atoms)?;
+        let mut acc = self.read_operand(first, wide, atoms)?;
         for pair in rest.chunks(2) {
             let [op, rhs] = pair else {
                 return Err(self.odd(n));
@@ -190,8 +213,9 @@ impl Reader<'_> {
             } else {
                 acc.wide_type().filter(|_| !acc.adaptable).or(wide)
             };
-            let rhs = self.read_value_atoms(rhs, hint, atoms)?;
+            let rhs = self.read_operand(rhs, hint, atoms)?;
             let span = acc.lo.span.to(rhs.lo.span);
+            crate::enum_operands::compare(rule, &acc, &rhs, span)?;
             let at = At {
                 op: self.span(op),
                 whole: span,
@@ -206,6 +230,9 @@ impl Reader<'_> {
         let literal = |v| Value::word(wide64::lit(v, span), ExprType::Literal(v), None);
         let wide_literal = |v| Value::wide(wide64::literal(v, span), ScalarType::U64, None, true);
         if let Some(value) = self.const_record_scalar(n)? {
+            return Ok(Some(value));
+        }
+        if let Some(value) = self.enum_operand(n)? {
             return Ok(Some(value));
         }
         Ok(Some(match n.rule {

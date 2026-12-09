@@ -88,7 +88,12 @@ pub(crate) fn expand_type(
         while let AliasKind::Array(inner, _) = leaf {
             leaf = inner;
         }
-        if let AliasKind::Named(name, _) = leaf {
+        if let AliasKind::Named(name, is_enum) = leaf {
+            let name = if *is_enum {
+                crate::enums::type_key(name)
+            } else {
+                name.clone()
+            };
             if matches!(element.as_ref(), AliasKind::Array(..)) {
                 return Err(Diagnostic::new(
                     Code::ArrayKind,
@@ -220,6 +225,15 @@ impl Reader<'_> {
         }
         let name = self.name(kids(n, Identifier)[0])?;
         let ty = self.name(kids(kids(n, ModernNamedType)[0], Identifier)[0])?;
+        self.record_local(name, &ty.text, self.secret(n))
+    }
+
+    pub(crate) fn record_local(
+        &self,
+        name: Name,
+        ty: &str,
+        secret: bool,
+    ) -> Result<Vec<Name>, Diagnostic> {
         let mut locals = self.locals.borrow_mut();
         if let Some(kind) = locals.declared_shadow_kind(&name.text) {
             return Err(Diagnostic::new(
@@ -237,8 +251,7 @@ impl Reader<'_> {
                 "local record shadows a parameter or match binding",
             ));
         }
-        let (slot, slots) =
-            locals.allocate_record("$local_record", &ty.text, name.span, self.secret(n))?;
+        let (slot, slots) = locals.allocate_record("$local_record", ty, name.span, secret)?;
         locals.open.push(Open {
             record: Some(slot.text.clone()),
             source: name.text,

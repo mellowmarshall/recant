@@ -161,6 +161,14 @@ impl Reader<'_> {
             return Ok(None);
         };
         let span = self.span(node);
+        let enum_tags =
+            crate::enum_operands::tags(&self.locals.borrow().structs, &selection.values);
+        if let Some((key, tags)) = enum_tags {
+            let mut value =
+                self.const_lookup(crate::types::ScalarType::U32, &tags, selection.index, span)?;
+            value.enum_type = Some(crate::enum_operands::EnumType::strict(key));
+            return Ok(Some(value));
+        }
         let ConstValue::Scalar(ty, _) = &selection.values[0] else {
             return Err(invalid(span, "expected a scalar constant field"));
         };

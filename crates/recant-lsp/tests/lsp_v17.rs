@@ -389,6 +389,9 @@ fn structs_with_aliased_fields_hint_their_split_tuples() {
             ("aliased", ": (Al, [Al; 2])"),
             ("whole", ": ([Al; 2], Al)"),
             ("r", ": ([Al; 2], Al)"),
+            ("enums", ": (Bad, [Bad; 2])"),
+            ("deeper", ": ([Worse; 2], Worse)"),
+            ("renamed", ": (Bad, [Bad; 2])"),
         ],
     );
     for (ty, value) in [

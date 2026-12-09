@@ -278,8 +278,8 @@ fn arrays_of_nested_scalar_only_structs_hint_their_split_tuples() {
             ("let parts = TAGGED.split_at::<1>()", ""),
             ("let holders = HOLDERS.split_first()", ""),
             ("let held = HOLDERS.split_at::<2>()", ""),
-            ("let moded = MODED.split_first()", ""),
-            ("let modes = mg[0].split_first()", ""),
+            ("let moded = MODED.split_first()", ": (Moded, [Moded; 2])"),
+            ("let modes = mg[0].split_first()", ": (Mode, [Mode; 2])"),
             ("let arrays = PS.split_first()", ""),
             ("let grids = pg.split_first()", ""),
             ("let cells = pg.split_at::<1>()", ""),
@@ -289,7 +289,6 @@ fn arrays_of_nested_scalar_only_structs_hint_their_split_tuples() {
         ("(Tagged, [Tagged; 2])", "TAGGED.split_first()"),
         ("(Holder, [Holder; 2])", "HOLDERS.split_first()"),
         ("(Arr, [Arr; 1])", "PS.split_first()"),
-        ("(Mode, [Mode; 2])", "mg[0].split_first()"),
         ("([Point; 2], [[Point; 2]; 1])", "pg.split_first()"),
     ] {
         let text = probed(&format!("  let probe: {ty} = {value}\n"));

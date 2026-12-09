@@ -175,12 +175,18 @@ fn flat(doc: &Analysis, file: usize, offset: usize, name: &str, depth: usize) ->
             || crate::const_let_methods::typed(target)
             || target.chars().all(word) && flat(doc, file, offset, target, depth);
     }
-    let Some(hit) = doc.named(file, offset, name, Some(Class::Struct)) else {
-        return false;
+    let nominal = |class| match name.split_once("::") {
+        Some((module, member)) => doc
+            .module(file, module)
+            .and_then(|target| doc.exported_in(target, member, &[class])),
+        None => doc.named(file, offset, name, Some(class)),
+    };
+    let Some(hit) = nominal(Class::Struct) else {
+        return nominal(Class::Enum).is_some();
     };
     doc.indexes[hit.file]
         .iter()
-        .filter(|field| field.owner.as_deref() == Some(name))
+        .filter(|field| field.owner.as_deref() == Some(hit.symbol.name.as_str()))
         .all(|field| match (field.class, field.struct_type.as_deref()) {
             (Class::Field, None) => true,
             (Class::Field, Some(ty)) => {

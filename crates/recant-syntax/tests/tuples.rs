@@ -185,3 +185,32 @@ fn tuples_limits_and_leaf_secrecy() {
     }
     parse_checked(&program("p: (secret u32, u32)\nout: u32", "out += p.1")).unwrap();
 }
+
+#[test]
+fn constant_tuple_aliases_export_the_expanded_shape() {
+    use recant_syntax::const_typed::{ConstShape, ConstType};
+    let source = "edition \"2027\"\nstruct Point { x: u8, y: u8 }\nenum Mode { A, B }\ntype Byte = u8\ntype Pair = (Point, bool)\ntype Row = [Byte; 2]\ntype Kind = Mode\nconst P: (Pair, Byte) = ((Point { x: 1, y: 2 }, true), 5)\nconst Q: ((Point, bool), u8) = P\nconst R: (Row, Kind) = ([1, 2], Mode::B)\nconst S: ([u8; 2], Mode) = R\nx: u8\nfn main() { x += P.1 + Q.1 }\n";
+    let typed = recant_syntax::parse::with_concrete(source, |_, _| {
+        recant_syntax::const_values::typed(None, source, &|path| std::fs::read_to_string(path))
+    })
+    .unwrap()
+    .unwrap();
+    let shape = |name: &str| &typed.iter().find(|c| c.name == name).unwrap().shape;
+    let data = |name: &str| &typed.iter().find(|c| c.name == name).unwrap().data;
+    let byte = || ConstShape::Scalar(ConstType::U8);
+    let point = ConstShape::Struct(
+        "Point".into(),
+        vec![("x".into(), byte()), ("y".into(), byte())],
+    );
+    let pair = ConstShape::Tuple(vec![point, ConstShape::Scalar(ConstType::Bool)]);
+    assert_eq!(shape("P"), &ConstShape::Tuple(vec![pair, byte()]));
+    assert_eq!(shape("P"), shape("Q"));
+    assert_eq!(data("P"), data("Q"));
+    let row = ConstShape::Array(Box::new(byte()), 2);
+    assert_eq!(
+        shape("R"),
+        &ConstShape::Tuple(vec![row, ConstShape::Enum("Mode".into())])
+    );
+    assert_eq!(shape("R"), shape("S"));
+    assert_eq!(data("R"), data("S"));
+}

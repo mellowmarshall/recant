@@ -443,10 +443,9 @@ pub(crate) fn element(doc: &Analysis, start: usize, end: usize, depth: usize) ->
         None => scalar(doc, start, end, depth),
     }?;
     let offset = tokens(doc).get(start)?.span.start;
-    match doc.expanded(0, offset, &ty) {
+    match doc.localized(offset, &ty) {
         Some(full) if full != ty => Some(spaced(&full.replace("; ", ";").replace(", ", ","))),
-        Some(_) => Some(ty),
-        None => None,
+        _ => Some(ty),
     }
 }
 

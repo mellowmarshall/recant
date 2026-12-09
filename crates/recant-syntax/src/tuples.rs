@@ -196,28 +196,43 @@ pub(crate) fn ensure(layout: &mut StructLayout, name: &Name, errors: &mut Vec<Di
     }
 }
 
-fn field(text: &str, name: Name, layout: &StructLayout) -> Result<FieldDecl, Diagnostic> {
-    let secret = text.starts_with("secret ");
-    let mut text = text.strip_prefix("secret ").unwrap_or(text);
-    let mut dimensions = Vec::new();
-    while let Some((element, size)) = crate::record_arrays::parts(text) {
-        let mut lexed = crate::lexer::lex(&format!("edition \"2027\" {size}"));
-        for token in &mut lexed.tokens {
-            token.span = name.span;
-        }
-        let stream = crate::parse::Tokens {
-            toks: &lexed.tokens,
-            source: None,
-        };
-        let tree = crate::engine::run(&stream, Rule::ConstWord, 2).map_err(|_| {
-            Diagnostic::new(Code::InvalidConst, name.span, "invalid tuple array length")
-        })?;
-        let tree = crate::ed2027_lower::normalize(tree, &lexed.tokens);
-        let reader = Reader::new(&lexed.tokens);
-        reader.locals.borrow_mut().structs = layout.clone();
-        dimensions.push(reader.const_word(&tree)?);
-        text = element;
+fn dimension(size: &str, name: &Name, layout: &StructLayout) -> Result<ConstWord, Diagnostic> {
+    let mut lexed = crate::lexer::lex(&format!("edition \"2027\" {size}"));
+    for token in &mut lexed.tokens {
+        token.span = name.span;
     }
+    let stream = crate::parse::Tokens {
+        toks: &lexed.tokens,
+        source: None,
+    };
+    let tree = crate::engine::run(&stream, Rule::ConstWord, 2).map_err(|_| {
+        Diagnostic::new(Code::InvalidConst, name.span, "invalid tuple array length")
+    })?;
+    let tree = crate::ed2027_lower::normalize(tree, &lexed.tokens);
+    let reader = Reader::new(&lexed.tokens);
+    reader.locals.borrow_mut().structs = layout.clone();
+    reader.const_word(&tree)
+}
+
+fn field(text: &str, name: Name, layout: &StructLayout) -> Result<FieldDecl, Diagnostic> {
+    let mut secret = text.starts_with("secret ");
+    let mut text = text.strip_prefix("secret ").unwrap_or(text).to_owned();
+    let mut dimensions = Vec::new();
+    for _ in 0..=32 {
+        while let Some((element, size)) = crate::record_arrays::parts(&text) {
+            dimensions.push(dimension(size, &name, layout)?);
+            text = element.to_owned();
+        }
+        let Some(alias) = layout.aliases.get(&text) else {
+            break;
+        };
+        secret |= alias.secret;
+        text = spelling(&Alias {
+            kind: alias.kind.clone(),
+            secret: false,
+        });
+    }
+    let text = text.as_str();
     let scalar = Rule::ALL
         .iter()
         .filter_map(|r| ScalarType::from_rule(*r))

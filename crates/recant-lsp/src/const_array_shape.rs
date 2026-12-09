@@ -241,10 +241,24 @@ impl Analysis {
         if ty.contains('{') {
             return Some(ty.to_owned());
         }
-        self.unfolded(file, offset, ty, &mut 64)
+        self.unfolded(file, offset, ty, &mut 64, false)
     }
 
-    fn unfolded(&self, file: usize, offset: usize, ty: &str, budget: &mut usize) -> Option<String> {
+    pub(crate) fn localized(&self, offset: usize, ty: &str) -> Option<String> {
+        if ty.contains('{') {
+            return Some(ty.to_owned());
+        }
+        self.unfolded(0, offset, ty, &mut 64, true)
+    }
+
+    fn unfolded(
+        &self,
+        file: usize,
+        offset: usize,
+        ty: &str,
+        budget: &mut usize,
+        local: bool,
+    ) -> Option<String> {
         let mut out = String::new();
         let mut rest = ty;
         while let Some(first) = rest.chars().next() {
@@ -259,8 +273,9 @@ impl Analysis {
             match self.alias(file, offset, name) {
                 Some((file, offset, target)) => {
                     *budget = budget.checked_sub(1)?;
-                    out.push_str(&self.unfolded(file, offset, target, budget)?);
+                    out.push_str(&self.unfolded(file, offset, target, budget, local)?);
                 }
+                None if local => out.push_str(&self.spelled(file, name)?),
                 None => out.push_str(name),
             }
         }

@@ -17,10 +17,11 @@ pub(super) enum Nav {
 pub(super) enum Command {
     Move(Nav, u64),
     Goto(usize),
+    Until(bool, String),
     Break(String, Option<String>),
     Breaks,
     Delete(u64),
-    Watch(String),
+    Watch(String, Option<String>),
     Watches,
     Unwatch(String),
     Print(Option<String>),
@@ -127,7 +128,19 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             _ => return Err("expected break LINE|PROC [if LHS OP RHS]".into()),
         },
         "delete" => Command::Delete(number(one()?)?),
-        "watch" => Command::Watch(one()?.into()),
+        "until" | "runtil" => {
+            if rest.is_empty() {
+                return Err(format!("expected {verb} LHS OP RHS"));
+            }
+            Command::Until(verb == "until", rest.join(" "))
+        }
+        "watch" => match rest {
+            [target] => Command::Watch((*target).into(), None),
+            [target, "if", cond @ ..] if !cond.is_empty() => {
+                Command::Watch((*target).into(), Some(cond.join(" ")))
+            }
+            _ => return Err("expected watch TARGET [if LHS OP RHS]".into()),
+        },
         "unwatch" => Command::Unwatch(one()?.into()),
         "print" | "p" => Command::Print(match rest {
             [] => None,
@@ -181,18 +194,19 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
 pub(super) fn repeats(c: &Command) -> bool {
     matches!(
         c,
-        Command::Move(
-            Nav::Step
-                | Nav::Back
-                | Nav::Next
-                | Nav::Rnext
-                | Nav::Continue
-                | Nav::Rcontinue
-                | Nav::Burn
-                | Nav::Rburn
-                | Nav::Park
-                | Nav::Rpark,
-            _
-        )
+        Command::Until(..)
+            | Command::Move(
+                Nav::Step
+                    | Nav::Back
+                    | Nav::Next
+                    | Nav::Rnext
+                    | Nav::Continue
+                    | Nav::Rcontinue
+                    | Nav::Burn
+                    | Nav::Rburn
+                    | Nav::Park
+                    | Nav::Rpark,
+                _
+            )
     )
 }

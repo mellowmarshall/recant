@@ -54,6 +54,7 @@ mod cost_recur_tight;
 mod cost_v2;
 mod debug;
 mod debug_v2;
+mod debug_v3;
 mod declared_memory;
 mod deny;
 mod derived_ops;

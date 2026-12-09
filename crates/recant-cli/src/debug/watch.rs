@@ -1,11 +1,24 @@
 use super::{
     cmd::index,
+    cond::Condition,
     engine::{Session, matches},
     path::{self, Host},
 };
 use std::collections::BTreeSet;
 
 pub(super) type Targets = BTreeSet<String>;
+
+pub(super) struct Watch {
+    pub targets: Targets,
+    pub cond: Option<Condition>,
+}
+
+pub(super) fn describe(name: &str, cond: Option<&Condition>) -> String {
+    match cond {
+        Some(c) => format!("{name} if {}", c.text),
+        None => name.into(),
+    }
+}
 
 pub(super) fn target(s: &Session, host: &Host, value: &str) -> Result<(String, Targets), String> {
     if let Some(addr) = value.strip_prefix("m[").and_then(|r| r.strip_suffix(']')) {

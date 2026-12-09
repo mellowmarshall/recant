@@ -1575,6 +1575,10 @@ ends. `next [N]` (`n`) and `rnext [N]` (`rn`) step over calls in either directio
 these reach the end or step 0. `continue` (`c`) and `rcontinue` (`rc`) move at
 least one step, then stop on a breakpoint, a watch change, or a trace boundary.
 All these commands honor breakpoints and watches. Counts must be positive.
+`until COND` runs forward and `runtil COND` runs backward, at least one step,
+until COND holds on the resulting state; the status then shows `hit until COND`
+or `hit runtil COND`. A breakpoint or a watch stops them first, and a trace
+boundary stops them with no hit. COND has the breakpoint condition form below.
 `goto STEP` and `restart` ignore breakpoints and watches. Rewind applies the
 recorded changes in reverse order, including memory and park flags. It does
 not execute the program again or repeat input/output effects.
@@ -1595,7 +1599,10 @@ they stop when crossing either the return or the entry boundary of that frame.
 `watch TARGET` accepts a variable, a struct prefix (matching `s__*`),
 `m[ADDR]`, or a source path. A path watches every word under it: a field,
 an element (its memory word), a record element, an array slice (`grid[1]`), or
-both halves of a 64-bit value. Word and park changes trigger watches in both directions. Use
+both halves of a 64-bit value. Word and park changes trigger watches in both directions.
+`watch TARGET if COND` stops only when TARGET changes and COND holds on the
+resulting state (in reverse, the rewound state). A second `watch` on the same
+target replaces its condition. Use
 `watches` and `unwatch TARGET` to inspect or remove them.
 
 `print [VAR]` (`p`) shows decimal and hexadecimal words and park status; for a

@@ -1,5 +1,6 @@
 use super::engine::{Session, matches};
 use super::path::{self, Host};
+use super::watch;
 use crate::run_trace::{Locations, direction};
 use recant_mir::interp::TraceSite;
 
@@ -131,18 +132,30 @@ pub(super) fn breaks(s: &Session) -> String {
     out
 }
 
+pub(super) fn watches(s: &Session) -> String {
+    let mut out = String::from("watches:\n");
+    for (name, w) in &s.watches {
+        out += &format!("  {}\n", watch::describe(name, w.cond.as_ref()));
+    }
+    out
+}
+
 pub(super) const HELP: &str = "step/s [N], back/b [N], next/n [N], rnext/rn [N]
 finish, rfinish, continue/c, rcontinue/rc, goto STEP, restart
 burn, rburn, park, rpark: run to the next or previous burn, or park/wake
+until LHS OP RHS, runtil LHS OP RHS: run forward or backward until it holds
 burns, parks, history/hist [TARGET], diff STEP_A [STEP_B], stats
 break LINE|PROC [if LHS OP RHS], breaks, delete ID
-watch PATH|VAR|STRUCT|m[ADDR], watches, unwatch TARGET
+watch PATH|VAR|STRUCT|m[ADDR] [if LHS OP RHS], watches, unwatch TARGET
 print/p [VAR|PATH], state [PATH], mem [ADDR [LEN]], bt/backtrace, list/l [RADIUS]
 where, status/info
 help/?, quit/q
 Empty input repeats the last step, back, next, rnext, continue, rcontinue,
-burn, rburn, park, or rpark. diff compares recorded states (STEP_B defaults to
-the cursor) and does not move the cursor.
+burn, rburn, park, rpark, until, or runtil. diff compares recorded states
+(STEP_B defaults to the cursor) and does not move the cursor.
+until and runtil move at least one step and test the condition after each one;
+a breakpoint or watch stops them first. A conditional watch stops only when its
+target changes and the condition holds; watching a target again replaces it.
 Line breaks match the executed step in either direction, after its deltas.
 Procedure breaks: forward enters PROC; reverse crosses either boundary of PROC.
 Conditions compare one scalar path, lowered word, or m[ADDR] with ==, !=, <, <=,

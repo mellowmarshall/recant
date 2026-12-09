@@ -472,6 +472,8 @@ pub enum Rule {
     ConstAssertStatement,
     /// `const call`
     ConstCall,
+    /// `const receiver`
+    ConstReceiver,
     /// `const method suffix`
     ConstMethodSuffix,
     /// `const postfix suffix`
@@ -640,7 +642,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 314] = [
+    pub const ALL: [Rule; 315] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -873,6 +875,7 @@ impl Rule {
         Rule::ConstAssert,
         Rule::ConstAssertStatement,
         Rule::ConstCall,
+        Rule::ConstReceiver,
         Rule::ConstMethodSuffix,
         Rule::ConstPostfixSuffix,
         Rule::ConstComprehension,
@@ -1192,6 +1195,7 @@ impl Rule {
             Rule::ConstAssert => "const assert",
             Rule::ConstAssertStatement => "const assert statement",
             Rule::ConstCall => "const call",
+            Rule::ConstReceiver => "const receiver",
             Rule::ConstMethodSuffix => "const method suffix",
             Rule::ConstPostfixSuffix => "const postfix suffix",
             Rule::ConstComprehension => "const comprehension",
@@ -1512,6 +1516,7 @@ impl Rule {
             Rule::ConstAssert => &BODY_CONST_ASSERT,
             Rule::ConstAssertStatement => &BODY_CONST_ASSERT_STATEMENT,
             Rule::ConstCall => &BODY_CONST_CALL,
+            Rule::ConstReceiver => &BODY_CONST_RECEIVER,
             Rule::ConstMethodSuffix => &BODY_CONST_METHOD_SUFFIX,
             Rule::ConstPostfixSuffix => &BODY_CONST_POSTFIX_SUFFIX,
             Rule::ConstComprehension => &BODY_CONST_COMPREHENSION,
@@ -1915,7 +1920,8 @@ static BODY_CONST_CONTINUE: Node = Node::Term("continue");
 static BODY_CONST_RETURN: Node = Node::Seq(&[Node::Term("return"), Node::Ref(Rule::Expression)]);
 static BODY_CONST_ASSERT: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Term("const"), Node::Term("assert"), Node::Ref(Rule::Expression), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::StringLiteral)]))]);
 static BODY_CONST_ASSERT_STATEMENT: Node = Node::Seq(&[Node::Term("assert"), Node::Ref(Rule::Expression), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::StringLiteral)]))]);
-static BODY_CONST_CALL: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Alt(&[Node::Ref(Rule::MethodTarget), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::ScalarLimit), Node::Ref(Rule::QualifiedName)]), Node::Opt(&Node::Ref(Rule::ConstArguments)), Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Expression), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Expression)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis), Node::Rep(&Node::Alt(&[Node::Ref(Rule::ConstMethodSuffix), Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]), Node::Seq(&[Node::Ref(Rule::Dot), Node::Alt(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::TupleIndex)])])]))]);
+static BODY_CONST_CALL: Node = Node::Alt(&[Node::Seq(&[Node::Special(Special::ModernEdition), Node::Alt(&[Node::Ref(Rule::MethodTarget), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::ScalarLimit), Node::Ref(Rule::QualifiedName)]), Node::Opt(&Node::Ref(Rule::ConstArguments)), Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Expression), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Expression)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis), Node::Rep(&Node::Alt(&[Node::Ref(Rule::ConstMethodSuffix), Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]), Node::Seq(&[Node::Ref(Rule::Dot), Node::Alt(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::TupleIndex)])])]))]), Node::Seq(&[Node::Ref(Rule::ConstReceiver), Node::Ref(Rule::ConstPostfixSuffix), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))])]);
+static BODY_CONST_RECEIVER: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::QualifiedName), Node::Rep(&Node::Alt(&[Node::Seq(&[Node::Except(&Node::Opt(&Node::Special(Special::LineBoundary)), &Node::Special(Special::LineBoundary)), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]), Node::Seq(&[Node::Ref(Rule::Dot), Node::Alt(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::TupleIndex)]), Node::Except(&Node::Opt(&Node::Alt(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::NamespaceSeparator)])), &Node::Alt(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::NamespaceSeparator)]))])]))]);
 static BODY_CONST_METHOD_SUFFIX: Node = Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ConstArguments)), Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Expression), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Expression)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_CONST_POSTFIX_SUFFIX: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Alt(&[Node::Ref(Rule::ConstMethodSuffix), Node::Seq(&[Node::Except(&Node::Opt(&Node::Special(Special::LineBoundary)), &Node::Special(Special::LineBoundary)), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]), Node::Seq(&[Node::Ref(Rule::Dot), Node::Alt(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::TupleIndex)])])])]);
 static BODY_CONST_COMPREHENSION: Node = Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Term("for"), Node::Ref(Rule::ConstBindingPattern), Node::Term("in"), Node::Ref(Rule::ConstIterable)]);

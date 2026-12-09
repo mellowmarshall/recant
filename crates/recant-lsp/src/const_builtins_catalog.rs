@@ -1,6 +1,6 @@
 pub(crate) type Method = (&'static str, &'static str, &'static str, Kind);
 
-pub(crate) const METHODS: [Method; 66] = [
+pub(crate) const METHODS: [Method; 72] = [
     (
         "count_ones",
         "fn count_ones(self) -> u32",
@@ -150,6 +150,42 @@ pub(crate) const METHODS: [Method; 66] = [
         "fn saturating_mul(self, rhs: Self) -> Self",
         "Exact product clamped to the receiver type range.",
         Kind::Int,
+    ),
+    (
+        "overflowing_add",
+        "fn overflowing_add(self, rhs: Self) -> (Self, bool)",
+        "Sum wrapped at the receiver width, with `true` when the exact sum is out of range.",
+        Kind::Int,
+    ),
+    (
+        "overflowing_sub",
+        "fn overflowing_sub(self, rhs: Self) -> (Self, bool)",
+        "Difference wrapped at the receiver width, with `true` when the exact difference is out of range.",
+        Kind::Int,
+    ),
+    (
+        "overflowing_mul",
+        "fn overflowing_mul(self, rhs: Self) -> (Self, bool)",
+        "Product wrapped at the receiver width, with `true` when the exact product is out of range.",
+        Kind::Int,
+    ),
+    (
+        "overflowing_neg",
+        "fn overflowing_neg(self) -> (Self, bool)",
+        "Two's-complement negation with its overflow flag: `true` for a signed `MIN` or a non-zero unsigned value.",
+        Kind::Int,
+    ),
+    (
+        "carrying_add",
+        "fn carrying_add(self, rhs: Self, carry: bool) -> (Self, bool)",
+        "Unsigned `self + rhs + carry` wrapped at the receiver width, with the carry out.",
+        Kind::UnsignedOrWord,
+    ),
+    (
+        "borrowing_sub",
+        "fn borrowing_sub(self, rhs: Self, borrow: bool) -> (Self, bool)",
+        "Unsigned `self - rhs - borrow` wrapped at the receiver width, with the borrow out.",
+        Kind::UnsignedOrWord,
     ),
     (
         "div_ceil",

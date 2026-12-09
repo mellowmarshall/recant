@@ -615,7 +615,11 @@ const continue = "continue" ;
 const return = "return", expression ;
 const assert = ? modern edition ?, "const", "assert", expression, [ comma, string literal ] ;
 const assert statement = "assert", expression, [ comma, string literal ] ;
-const call = ? modern edition ?, ( method target | associated target | scalar limit | qualified name ), [ const arguments ], left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis, { const method suffix | left bracket, expression, right bracket | dot, ( identifier | tuple index ) } ;
+const call = ? modern edition ?, ( method target | associated target | scalar limit | qualified name ), [ const arguments ], left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis, { const method suffix | left bracket, expression, right bracket | dot, ( identifier | tuple index ) }
+           | const receiver, const postfix suffix, { const postfix suffix } ;
+const receiver = ? modern edition ?, qualified name,
+                 { ( [ ? line boundary ? ] - ? line boundary ? ), left bracket, expression, right bracket
+                 | dot, ( identifier | tuple index ), ( [ left parenthesis | namespace separator ] - ( left parenthesis | namespace separator ) ) } ;
 const method suffix = dot, identifier, [ const arguments ], left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis ;
 const postfix suffix = ? modern edition ?, ( const method suffix
                      | ( [ ? line boundary ? ] - ? line boundary ? ), left bracket, expression, right bracket

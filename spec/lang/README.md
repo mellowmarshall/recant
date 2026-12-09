@@ -798,6 +798,24 @@ divisor, `next_multiple_of` past the type maximum, a signed receiver for
 `div_ceil` or `next_multiple_of`, a `bool` or composite receiver, mismatched
 types and an incorrect number of arguments are R-WF-017 errors.
 
+Edition "2027" also adds overflow-reporting integer methods that return the
+tuple `(Self, bool)`, as in Rust. `overflowing_add(rhs)`, `overflowing_sub(rhs)`,
+`overflowing_mul(rhs)` and `overflowing_neg()` return the result wrapped at the
+receiver width and `true` when the exact result is not in the range of the type:
+`(250 as u8).overflowing_add(10)` is `(4, true)` and `i8::MIN.overflowing_neg()`
+is `(i8::MIN, true)`. An unsigned `overflowing_neg()` reports `true` for each
+value that is not `0`. `carrying_add(rhs, carry)` returns `self + rhs + carry`
+and the carry out, and `borrowing_sub(rhs, borrow)` returns
+`self - rhs - borrow` and the borrow out; these two accept only `u8`, `u16`,
+`u32`, `u64`, a word or an untyped integer, and `carry` and `borrow` must be
+`bool`. Two untyped integers in `0..=u32::MAX` calculate as a word; other
+untyped values need a cast. Read the parts with a pattern or a tuple index:
+`let (sum, carry) = a.overflowing_add(b)`, `a.overflowing_add(b).0.count_ones()`
+and `a.carrying_add(b, true).1`. A `bool` or composite receiver, a signed
+receiver for `carrying_add` or `borrowing_sub`, a `carry` or `borrow` that is
+not `bool`, mismatched types, a const argument and an incorrect number of
+arguments are R-WF-017 errors.
+
 Edition "2027" also adds exact integer methods. `leading_ones()` and
 `trailing_ones()` count the one bits at the receiver width and return `u32`.
 `midpoint(rhs)` returns the exact average rounded toward zero, so
@@ -860,8 +878,10 @@ or `64`, and its type is `u32` for each `T`, as in Rust: `u8::BITS == 8` and
 `const fn` is a type mismatch. `T::BITS`, `T::MIN` and `T::MAX` work in `const`,
 `const assert`, `const fn`, match patterns, array lengths
 (`[u8; u8::BITS]`), runtime expressions (`out += u64::BITS`) and as the
-receiver of a method (`u64::BITS.trailing_zeros()`). `bool::BITS`, `bool::MIN`,
-`bool::MAX` and a different name after `T::` are R-WF-017 errors.
+receiver of a method (`u64::BITS.trailing_zeros()`). `T::BYTES` is the byte
+width (`1`, `2`, `4` or `8`), also a `u32`, and works in the same positions:
+`u64::BYTES == 8` and `u64::BYTES.count_ones()`. `bool::BITS`, `bool::BYTES`,
+`bool::MIN`, `bool::MAX` and a different name after `T::` are R-WF-017 errors.
 
 Edition "2027" also gives constant arrays and byte strings eleven combinators.
 Some of them take const arguments in a turbofish, and the compiler checks every
@@ -979,6 +999,13 @@ negative or cast value: `(-3 as i8).pow(3)`. An index `[i]` must start on the
 line of its receiver. The receiver must be a constant: a receiver that reads a
 run-time variable is an R-WF-017 error. An array length or a const argument
 accepts the number and parenthesized forms, for example `[u32; 2.pow(3)]`.
+
+A method call can also follow a constant with more than one index, a tuple
+index, or a mix of indexes and fields, without parentheses:
+`grid[0][1].count_ones()`, `pair.0.len()`, `rows[0].0.len()`,
+`p.items[0][1].abs()` and `rows[0].0[1].count_ones()`. Each index `[i]` must
+start on the line of its receiver. A reversible `cant` or `recant` method call
+keeps its receiver forms: a struct place or one index, then fields.
 
 Edition "2027" also permits `const fn` in a local struct's `impl` block.
 `Point::new(3, 4)` calls an associated function. A first parameter `self` or

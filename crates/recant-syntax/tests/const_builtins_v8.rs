@@ -172,7 +172,7 @@ fn bits_rejects_bool_and_unknown_associated_names() {
         "const K = i64::WIDTH",
         "const fn f() -> u32 {\n  bool::BITS\n}\nconst K: u32 = f()",
     ] {
-        rejected(declaration, "expected MIN, MAX, or BITS");
+        rejected(declaration, "expected MIN, MAX, BITS, or BYTES");
     }
 }
 

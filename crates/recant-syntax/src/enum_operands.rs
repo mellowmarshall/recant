@@ -143,6 +143,11 @@ fn instance(locals: &Locals, path: &[Name], indexed: bool) -> Option<String> {
     let layout = &locals.structs;
     let mut ty = match locals.struct_params.get(base) {
         Some(ty) => ty.clone(),
+        None if locals.scalar_params.contains_key(base)
+            || locals.array_params.contains_key(base) =>
+        {
+            return None;
+        }
         None if layout.vars.contains(base) => layout.instances.get(base)?.type_name.clone(),
         None => return None,
     };
@@ -177,6 +182,24 @@ impl Reader<'_> {
         path.push(Name {
             text: "tag".into(),
             span: self.span(n),
+        });
+        Ok((path, Some(EnumType::strict(key))))
+    }
+
+    pub(crate) fn enum_elem_path(
+        &self,
+        el: &Cst,
+    ) -> Result<(Vec<Name>, Option<EnumType>), Diagnostic> {
+        let mut path = self.array_path(el)?;
+        if !kids(el, Rule::TupleIndex).is_empty() {
+            return Ok((path, None));
+        }
+        let Some(key) = instance(&self.locals.borrow(), &path, true) else {
+            return Ok((path, None));
+        };
+        path.push(Name {
+            text: "tag".into(),
+            span: self.span(el),
         });
         Ok((path, Some(EnumType::strict(key))))
     }

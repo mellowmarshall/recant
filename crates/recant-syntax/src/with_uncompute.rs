@@ -80,18 +80,27 @@ struct Summary {
 #[derive(Default)]
 struct Ordered {
     order: Vec<String>,
-    seen: HashSet<String>,
+    last: HashMap<String, usize>,
+    clock: usize,
 }
 
 impl Ordered {
     fn insert(&mut self, name: &str) {
-        if self.seen.insert(name.to_string()) {
+        self.clock += 1;
+        if let Some(at) = self.last.get_mut(name) {
+            *at = self.clock;
+        } else {
+            self.last.insert(name.to_string(), self.clock);
             self.order.push(name.to_string());
         }
     }
 
     fn contains(&self, name: &str) -> bool {
-        self.seen.contains(name)
+        self.last.contains_key(name)
+    }
+
+    fn since(&self, name: &str, clock: usize) -> bool {
+        self.last.get(name).is_some_and(|at| *at > clock)
     }
 }
 
@@ -101,6 +110,7 @@ struct Effects {
     accesses: Ordered,
     reads: Ordered,
     writes: Ordered,
+    exchanges: Vec<match_guard::Exchange>,
     /// The first irreversible statement: its span, its keyword, and the
     /// procedure called that runs it (`None` when it is the statement).
     irreversible: Option<(Span, &'static str, Option<String>)>,
@@ -278,6 +288,9 @@ impl<'a> Table<'a> {
                     e.expr(index);
                     match kind {
                         ArrayAccessKind::Mem { op, x, .. } => {
+                            if e.exchange(*op, x, array, index) {
+                                continue;
+                            }
                             e.read_write(&x.text);
                             match op {
                                 MemOp::Exch => e.read_write(&array.text),
@@ -298,7 +311,10 @@ impl<'a> Table<'a> {
     fn core(&self, st: &Stmt, e: &mut Effects) {
         match &st.kind {
             StmtKind::Skip => {}
-            StmtKind::Update { x, e: ex, .. } => {
+            StmtKind::Update { op, x, e: ex } => {
+                if match_guard::scope_mark(*op, x, ex) {
+                    return;
+                }
                 e.read_write(&x.text);
                 e.expr(ex);
             }

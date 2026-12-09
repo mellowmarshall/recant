@@ -166,6 +166,21 @@ fn instance(locals: &Locals, path: &[Name], indexed: bool) -> Option<String> {
 }
 
 impl Reader<'_> {
+    pub(crate) fn enum_tag_path(
+        &self,
+        n: &Cst,
+    ) -> Result<(Vec<Name>, Option<EnumType>), Diagnostic> {
+        let mut path = self.place(n)?;
+        let Some(key) = instance(&self.locals.borrow(), &path, false) else {
+            return Ok((path, None));
+        };
+        path.push(Name {
+            text: "tag".into(),
+            span: self.span(n),
+        });
+        Ok((path, Some(EnumType::strict(key))))
+    }
+
     pub(crate) fn enum_operand(&self, n: &Cst) -> Result<Option<Value>, Diagnostic> {
         match n.rule {
             Rule::VariantTag => {

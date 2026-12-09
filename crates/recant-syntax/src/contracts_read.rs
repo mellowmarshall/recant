@@ -7,6 +7,7 @@ use recant_ast::ast::{BinOp, Expr, ExprKind, Name, ShiftOp};
 
 use crate::derived_ops::{self, Derived};
 use crate::engine::{Cst, MAX_DEPTH};
+use crate::enum_operands::EnumType;
 use crate::grammar::Rule;
 use crate::read::{Reader, kids, leaf, too_deep};
 use crate::signed::{self, At};
@@ -33,6 +34,8 @@ fn op(n: &Cst) -> Option<Op> {
         .or((r == Rule::Not).then_some(Op::Not))
         .or((r == Rule::Complement).then_some(Op::Complement))
 }
+
+type Word = (Option<(Term, ExprType)>, Option<EnumType>);
 
 fn err(code: Code, span: Span, message: String) -> Diagnostic {
     Diagnostic::new(code, span, message)
@@ -112,20 +115,12 @@ impl Reader<'_> {
         Ok((term, ty, depth))
     }
 
-    fn term_operand(
+    pub(crate) fn term_operand(
         &self,
         n: &Cst,
         side: Side,
         errors: &mut Vec<Diagnostic>,
-    ) -> Result<
-        (
-            Term,
-            ExprType,
-            Option<crate::enum_operands::EnumType>,
-            usize,
-        ),
-        Diagnostic,
-    > {
+    ) -> Result<(Term, ExprType, Option<EnumType>, usize), Diagnostic> {
         let span = self.span(n);
         if let Some((t, ty, enum_ty)) = self.contract_const_term(n)? {
             return Ok((t, ty, enum_ty, 1));
@@ -151,14 +146,13 @@ impl Reader<'_> {
                 return Ok((Term::Lit(value), ty, enum_ty, 1));
             }
             Rule::Place => {
-                let (t, ty) = self
-                    .word(n, errors)?
-                    .unwrap_or((Term::Lit(0), ExprType::Error));
-                return Ok((t, ty, None, 1));
+                let (word, enum_ty) = self.word(n, errors)?;
+                let (t, ty) = word.unwrap_or((Term::Lit(0), ExprType::Error));
+                return Ok((t, ty, enum_ty, 1));
             }
             Rule::OldValue => {
-                let (t, ty) = self.old(n, side, errors)?;
-                return Ok((t, ty, None, 1));
+                let (t, ty, enum_ty) = self.old(n, side, errors)?;
+                return Ok((t, ty, enum_ty, 1));
             }
             // a contract reads secrets freely: declassify(e) is e
             Rule::DeclassifyValue => {
@@ -331,7 +325,7 @@ impl Reader<'_> {
                 || l.arm_bindings.iter().any(|(name, _, _)| name == x);
             let parameterized = !l.scalar_params.is_empty()
                 || !l.array_params.is_empty()
-                || !l.struct_params.is_empty()
+                || l.struct_params.keys().any(|k| !k.starts_with('$'))
                 || !l.bad_struct_params.is_empty();
             let param = l.is_param(x);
             (
@@ -363,19 +357,15 @@ impl Reader<'_> {
 
     /// A place in a clause: a parameter, declared word or `const`, or
     /// `None` (diagnosed) for any other name.
-    fn word(
-        &self,
-        n: &Cst,
-        errors: &mut Vec<Diagnostic>,
-    ) -> Result<Option<(Term, ExprType)>, Diagnostic> {
-        let path = self.place(n)?;
+    fn word(&self, n: &Cst, errors: &mut Vec<Diagnostic>) -> Result<Word, Diagnostic> {
+        let (path, enum_ty) = self.enum_tag_path(n)?;
         if !self.in_scope(&path[0], errors) {
-            return Ok(None);
+            return Ok((None, enum_ty));
         }
         let (e, ty): (Expr, ExprType) = self.locals.borrow_mut().read_place(path);
         match e.kind {
-            ExprKind::Lit(w) => Ok(Some((Term::Lit(w), ty))),
-            ExprKind::Var(x) => Ok(Some((Term::Var(x.text), ty))),
+            ExprKind::Lit(w) => Ok((Some((Term::Lit(w), ty)), enum_ty)),
+            ExprKind::Var(x) => Ok((Some((Term::Var(x.text), ty)), enum_ty)),
             _ => Err(self.odd(n)),
         }
     }
@@ -411,7 +401,7 @@ impl Reader<'_> {
         n: &Cst,
         side: Side,
         errors: &mut Vec<Diagnostic>,
-    ) -> Result<(Term, ExprType), Diagnostic> {
+    ) -> Result<(Term, ExprType, Option<EnumType>), Diagnostic> {
         let span = self.span(n);
         if side == Side::Requires {
             let m = "`old` in a `requires` clause: the clause is read on the entry state already; `old` belongs in an `ensures` clause".to_string();
@@ -420,20 +410,21 @@ impl Reader<'_> {
         if n.kids.iter().any(|k| self.is_contract_const_place(k)) {
             let m = "`old` of a `const`: a `const` has no entry state".to_string();
             errors.push(err(Code::MisplacedOld, span, m));
-            return Ok((Term::Lit(0), ExprType::Error));
+            return Ok((Term::Lit(0), ExprType::Error, None));
         }
         if let [el] = kids(n, Rule::ArrayElement)[..] {
             let (a, i, elem_ty, _) = self.elem(el, side, errors)?;
             return Ok((
                 Term::OldElem(a, Box::new(i)),
                 elem_ty.map_or(ExprType::Error, ExprType::Known),
+                None,
             ));
         }
         let [place] = kids(n, Rule::Place)[..] else {
             return Err(self.odd(n));
         };
-        let word = self.word(place, errors)?;
-        Ok(match word {
+        let (word, enum_ty) = self.word(place, errors)?;
+        let (t, ty) = match word {
             Some((Term::Var(x), ty)) if side == Side::Ensures => (Term::Old(x), ty),
             Some((Term::Lit(w), _)) => {
                 let m = "`old` of a `const`: a `const` has no entry state".to_string();
@@ -441,7 +432,8 @@ impl Reader<'_> {
                 (Term::Lit(w), ExprType::Error)
             }
             other => other.unwrap_or((Term::Lit(0), ExprType::Error)),
-        })
+        };
+        Ok((t, ty, enum_ty))
     }
 
     /// Diagnose `old(x)`, `m[e]` and `a[e]` read as a value in a procedure

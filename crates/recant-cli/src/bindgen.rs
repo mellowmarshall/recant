@@ -73,12 +73,7 @@ pub fn command(args: &args::Args) -> Result<Exit, Exit> {
     let src = stages::read(&args.file)?;
     let module = stages::module(&args.file, &src, args.opt)?;
     let path = std::path::Path::new(&args.file);
-    let layout = recant_syntax::host_layout::read_file_tagged(
-        path,
-        &src,
-        !matches!(args.lang.as_str(), "python" | "py"),
-    )
-    .map_err(|ds| {
+    let layout = recant_syntax::host_layout::read_file_tagged(path, &src, true).map_err(|ds| {
         stages::report(&args.file, &ds, &src);
         Exit::Diagnostics
     })?;

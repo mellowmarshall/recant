@@ -168,7 +168,7 @@ fn bindgen_python_committed_vectors_match_all_words_and_reverse() {
         let file = examples_dir().join(relative);
         let src = std::fs::read_to_string(&file).unwrap();
         let parsed = recant_syntax::contracts::parse_file(&file, &src).unwrap();
-        let layout = recant_syntax::host_layout::read_file_tagged(&file, &src, false).unwrap();
+        let layout = recant_syntax::host_layout::read_file_tagged(&file, &src, true).unwrap();
         let paths = lanes(&layout, &parsed.program.vars);
         let mut body = String::new();
         for run in runs(&src).unwrap() {

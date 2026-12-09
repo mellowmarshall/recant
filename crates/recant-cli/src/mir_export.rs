@@ -23,6 +23,12 @@ pub struct Args {
     pub stats: bool,
     #[doc = "Show the procedure-level call graph."]
     pub callgraph: bool,
+    #[doc = "Show the inverse: `main` as `run --backward` runs it, or the selected procedure as `uncall` runs it."]
+    pub invert: bool,
+    #[doc = "Refuse a selected scope that holds a `burn` or `unburn`."]
+    pub zero_burn: bool,
+    #[doc = "Write the output to this file instead of stdout."]
+    pub out: Option<String>,
 }
 
 pub(crate) fn parse<'a>(
@@ -43,6 +49,10 @@ pub(crate) fn parse<'a>(
     if proc.as_deref() == Some("") {
         return Err("--proc needs a procedure name".into());
     }
+    let out = get("-o").flatten().map(String::from);
+    if out.as_deref() == Some("") {
+        return Err("-o needs a file path".into());
+    }
     Ok(Args {
         file,
         opt: on("--opt"),
@@ -51,14 +61,27 @@ pub(crate) fn parse<'a>(
         proc,
         stats: on("--stats"),
         callgraph: on("--callgraph"),
+        invert: on("--invert"),
+        zero_burn: on("--zero-burn"),
+        out,
     })
 }
 
 pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let src = stages::read(&a.file)?;
-    let module = stages::lowered(&a.file, &src, a.opt)?;
+    let mut module = stages::lowered(&a.file, &src, a.opt)?;
     stages::checked(&module, |_| Ok(()))?;
     let only = a.proc.as_deref().map(|n| select(&module, n)).transpose()?;
+    if a.invert {
+        match only {
+            None | Some(0) => module = recant_mir::invert::module(&module),
+            Some(k) => module.procs[k - 1] = recant_mir::invert::proc(&module.procs[k - 1]),
+        }
+        stages::checked(&module, |_| Ok(()))?;
+    }
+    if a.zero_burn {
+        zero_burn(a, &module, only)?;
+    }
     let output = if a.callgraph {
         crate::mir_stats::callgraph(&module, only, a.opt, a.dot, a.json)
     } else if a.stats {
@@ -73,8 +96,45 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     } else {
         print(&module)
     };
-    stages::say(&output)?;
+    match &a.out {
+        Some(path) => std::fs::write(path, &output)
+            .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?,
+        None => stages::say(&output)?,
+    }
     Ok(Exit::Ok)
+}
+
+fn zero_burn(a: &Args, m: &Module, only: Option<usize>) -> Result<(), Exit> {
+    let procs = all(m);
+    let scope = match only {
+        Some(k) => vec![procs[k]],
+        None => procs,
+    };
+    let burns = scope
+        .iter()
+        .flat_map(|p| &p.blocks)
+        .flat_map(|b| &b.body)
+        .filter(|i| {
+            matches!(
+                i,
+                Instr::Flag {
+                    op: FlagOp::Burn | FlagOp::Unburn,
+                    ..
+                }
+            )
+        })
+        .count();
+    if burns == 0 {
+        return Ok(());
+    }
+    let place = match only {
+        Some(k) => format!("procedure `{}` of {}", all(m)[k].name, a.file),
+        None => a.file.clone(),
+    };
+    Err(stages::fail(
+        Exit::Diagnostics,
+        format!("error: --zero-burn failed: {place} contains {burns} burn/unburn instruction(s)"),
+    ))
 }
 
 pub(crate) fn all(m: &Module) -> Vec<&Proc> {

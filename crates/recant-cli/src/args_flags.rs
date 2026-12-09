@@ -100,6 +100,9 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--proc=",
             "--stats",
             "--callgraph",
+            "--invert",
+            "--zero-burn",
+            "-o=",
         ],
     },
     CommandSpec {
@@ -409,7 +412,10 @@ pub fn flag_summary(flag: &str) -> &'static str {
             "Optimize R-MIR before lowering or execution; fuzz and test compare both versions"
         }
         "--consts" => "Export evaluated top-level scalar and 1D array constants in bindings",
-        "-o" => "Write compiled PISA-T assembly to a file",
+        "-o" => "Write the output to a file (build: PISA-T assembly; mir: the selected R-MIR form)",
+        "--invert" => {
+            "Show the inverse R-MIR: main as run --backward runs it, or the --proc procedure as uncall runs it"
+        }
         "--msize" => "Data memory size in 32-bit words",
         "--store" => "Initial store words (comma-separated)",
         "--set" => {
@@ -440,7 +446,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--strict" => "Fail on optional tool checks too",
         "--summary" => "Leave out per-statement R-NRG-001 notes (cost)",
         "--zero-burn" => {
-            "Refuse each selected procedure that erases bits or is unbounded (cost) or any BURN (build, bindgen)"
+            "Refuse each selected procedure that erases bits or is unbounded (cost), any BURN (build, bindgen) or any R-MIR burn or unburn in scope (mir)"
         }
         _ => "Command option",
     }

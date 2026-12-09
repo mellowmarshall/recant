@@ -24,6 +24,10 @@ impl EnumType {
         Self { key, strict: true }
     }
 
+    pub(crate) fn non_strict(key: String) -> Self {
+        Self { key, strict: false }
+    }
+
     fn shown(&self) -> &str {
         crate::const_enum_types::bare(&self.key)
     }
@@ -65,21 +69,35 @@ pub(crate) fn tags(layout: &StructLayout, values: &[ConstValue]) -> Option<(Stri
     Some((key.clone(), tags))
 }
 
-pub(crate) fn scalar(value: Value) -> Result<Value, Diagnostic> {
-    match &value.enum_type {
+pub(crate) fn require_scalar(enum_type: Option<&EnumType>, span: Span) -> Result<(), Diagnostic> {
+    match enum_type {
         Some(ty) if ty.strict => Err(mismatch(
-            value.lo.span,
+            span,
             format!(
                 "expected a scalar value, found enum `{0}`; an enum value compares only to another `{0}` with `==` or `!=`",
                 ty.shown()
             ),
         )),
-        _ => Ok(value),
+        _ => Ok(()),
     }
 }
 
+pub(crate) fn scalar(value: Value) -> Result<Value, Diagnostic> {
+    require_scalar(value.enum_type.as_ref(), value.lo.span)?;
+    Ok(value)
+}
+
 pub(crate) fn compare(rule: Rule, a: &Value, b: &Value, span: Span) -> Result<(), Diagnostic> {
-    let (subject, other) = match (&a.enum_type, &b.enum_type) {
+    compare_types(rule, a.enum_type.as_ref(), b.enum_type.as_ref(), span)
+}
+
+pub(crate) fn compare_types(
+    rule: Rule,
+    a: Option<&EnumType>,
+    b: Option<&EnumType>,
+    span: Span,
+) -> Result<(), Diagnostic> {
+    let (subject, other) = match (a, b) {
         (Some(x), y) if x.strict => (x, y),
         (x, Some(y)) if y.strict => (y, x),
         _ => return Ok(()),

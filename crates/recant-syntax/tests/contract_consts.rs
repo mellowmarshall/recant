@@ -9,6 +9,8 @@ struct Inner { limit: u32 }
 struct Config { limit: u32, small: u8, big: u64, inner: Inner, weights: [u32; 3] }
 struct Row { val: u32 }
 enum Mode { A, B }
+enum Other { X, Y }
+enum Tagged { Off, On(u32) }
 const CFG: Config = Config { limit: 100, small: 7, big: 5000000000, inner: Inner { limit: 9 }, weights: [1, 2, 3] }
 const BOUNDS: (u32, u32) = (1, 100)
 const PAIR: (Inner, u32) = (Inner { limit: 4 }, 2)
@@ -160,9 +162,48 @@ fn contract_consts_fold_booleans_and_unit_enum_fields() {
     assert_eq!(clause("fn f(v: &u32) requires ON {}"), Term::Lit(1));
     let term = clause("fn f(v: &u32) requires M.0 == Mode::B && M.1 == 1 {}");
     assert!(!format!("{term:?}").contains("Var"), "{term:?}");
-    let tag = clause("fn f(v: &u32) requires v == M.0 {}");
+    let rev = clause("fn f(v: &u32) requires Mode::B == M.0 && M.0 != Mode::A {}");
+    assert!(!format!("{rev:?}").contains("Var"), "{rev:?}");
+    let grouped = clause("fn f(v: &u32) requires (M.0) == Mode::B {}");
+    assert!(!format!("{grouped:?}").contains("Var"), "{grouped:?}");
     let variant = clause("fn f(v: &u32) requires v == Mode::B {}");
-    assert_eq!(tag, variant);
+    assert!(format!("{variant:?}").contains("Var"), "{variant:?}");
+    for (body, text) in [
+        (
+            "fn f(v: &u32) requires v == M.0 {}",
+            "cannot compare enum `Mode`",
+        ),
+        (
+            "fn f(v: &u32) requires M.0 == Other::X {}",
+            "cannot compare enum `Mode` with enum `Other`",
+        ),
+        (
+            "fn f(v: &u32) requires M.0 == Tagged::Off {}",
+            "cannot compare enum `Mode` with enum `Tagged`",
+        ),
+        (
+            "fn f(v: &u32) requires M.0 == 1 {}",
+            "cannot compare enum `Mode`",
+        ),
+        (
+            "fn f(v: &u32) requires M.0 < 5 {}",
+            "support only `==` and `!=`",
+        ),
+        (
+            "fn f(v: &u32) requires M.0 + 1 == 2 {}",
+            "support only `==` and `!=`",
+        ),
+        (
+            "fn f(v: &u32) requires !M.0 {}",
+            "expected a scalar value, found enum `Mode`",
+        ),
+        (
+            "fn f(v: &u64) requires v == M.0 {}",
+            "cannot compare enum `Mode`",
+        ),
+    ] {
+        rejects(body, Code::TypeMismatch, text);
+    }
 }
 
 #[test]
@@ -279,7 +320,7 @@ fn contract_consts_fold_imported_constants() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.rc"),
-        "edition \"2027\"\nstruct Config { limit: u32, big: u64 }\nconst CFG: Config = Config { limit: 100, big: 5000000000 }\nconst BOUNDS: (u32, u32) = (1, 100)\nconst TABLE: [u32; 4] = [10, 20, 30, 40]\nconst fn limit(n: u32) -> u32 { n * 10 }\n",
+        "edition \"2027\"\nenum Mode { A, B }\nstruct Config { limit: u32, big: u64 }\nconst CFG: Config = Config { limit: 100, big: 5000000000 }\nconst BOUNDS: (u32, u32) = (1, 100)\nconst TABLE: [u32; 4] = [10, 20, 30, 40]\nconst M: (Mode, u8) = (Mode::B, 1)\nconst SMALL: u8 = 9\nconst fn limit(n: u32) -> u32 { n * 10 }\n",
     )
     .unwrap();
     let main = dir.join("main.rc");
@@ -306,7 +347,41 @@ fn contract_consts_fold_imported_constants() {
             errors.iter().any(|e| e.code == Code::ArraySize),
             "{errors:?}"
         );
+        let ok = format!(
+            "edition \"2027\"\nimport \"lib.rc\"{alias}\nfn f(v: &u8) requires v == {prefix}SMALL && {prefix}M.0 == {prefix}Mode::B {{}}\nfn main() {{}}\n"
+        );
+        parse_file(&main, &ok).unwrap_or_else(|e| panic!("{ok}\n{e:?}"));
+        for (body, text) in [
+            (
+                format!(
+                    "edition \"2027\"\nimport \"lib.rc\"{alias}\nfn f(v: &u32) requires v == {prefix}M.0 {{}}\nfn main() {{}}\n"
+                ),
+                "cannot compare enum",
+            ),
+            (
+                format!(
+                    "edition \"2027\"\nimport \"lib.rc\"{alias}\nfn f(v: &u32) requires v == {prefix}SMALL {{}}\nfn main() {{}}\n"
+                ),
+                "cannot compare",
+            ),
+        ] {
+            let errors = parse_file(&main, &body).expect_err(&body);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.code == Code::TypeMismatch && e.message.contains(text)),
+                "{body}\n{errors:?}"
+            );
+        }
     }
+    let cross = "edition \"2027\"\nimport \"lib.rc\" as lib\nenum Mode { A, B }\nfn f(v: &u32) requires lib::M.0 == Mode::B {}\nfn main() {}\n";
+    let errors = parse_file(&main, cross).expect_err(cross);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.code == Code::TypeMismatch && e.message.contains("cannot compare enum")),
+        "{errors:?}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -107,31 +107,58 @@ impl Reader<'_> {
         side: Side,
         errors: &mut Vec<Diagnostic>,
     ) -> Result<(Term, ExprType, usize), Diagnostic> {
+        let (term, ty, enum_ty, depth) = self.term_operand(n, side, errors)?;
+        crate::enum_operands::require_scalar(enum_ty.as_ref(), self.span(n))?;
+        Ok((term, ty, depth))
+    }
+
+    fn term_operand(
+        &self,
+        n: &Cst,
+        side: Side,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Result<
+        (
+            Term,
+            ExprType,
+            Option<crate::enum_operands::EnumType>,
+            usize,
+        ),
+        Diagnostic,
+    > {
         let span = self.span(n);
-        if let Some((t, ty)) = self.contract_const_term(n)? {
-            return Ok((t, ty, 1));
+        if let Some((t, ty, enum_ty)) = self.contract_const_term(n)? {
+            return Ok((t, ty, enum_ty, 1));
         }
         match n.rule {
             Rule::Number | Rule::CharacterLiteral => {
                 let v = self.number(n)?;
-                return Ok((Term::Lit(v), ExprType::Literal(v), 1));
+                return Ok((Term::Lit(v), ExprType::Literal(v), None, 1));
             }
             Rule::ByteLiteralRead | Rule::ByteLength | Rule::VariantTag => {
+                let enum_ty = if n.rule == Rule::VariantTag {
+                    self.variant_tag(n).ok().and_then(|(owner, variant)| {
+                        crate::enums::tag(&self.locals.borrow().structs, &owner, &variant)
+                            .map(|_| crate::enum_operands::EnumType::non_strict(owner.text))
+                    })
+                } else {
+                    None
+                };
                 let (word, ty) = self.fold_word(n, self.const_expr(n)?)?;
                 let recant_ast::ast::ExprKind::Lit(value) = word.kind else {
                     return Err(self.odd(n));
                 };
-                return Ok((Term::Lit(value), ty, 1));
+                return Ok((Term::Lit(value), ty, enum_ty, 1));
             }
             Rule::Place => {
                 let (t, ty) = self
                     .word(n, errors)?
                     .unwrap_or((Term::Lit(0), ExprType::Error));
-                return Ok((t, ty, 1));
+                return Ok((t, ty, None, 1));
             }
             Rule::OldValue => {
                 let (t, ty) = self.old(n, side, errors)?;
-                return Ok((t, ty, 1));
+                return Ok((t, ty, None, 1));
             }
             // a contract reads secrets freely: declassify(e) is e
             Rule::DeclassifyValue => {
@@ -139,7 +166,7 @@ impl Reader<'_> {
                     return Err(self.odd(n));
                 };
                 let (t, ty, d) = self.term(e, side, errors)?;
-                return Ok((t, ty, d + 1));
+                return Ok((t, ty, None, d + 1));
             }
             Rule::MemoryRead => {
                 let e = n.kids.iter().flat_map(|w| kids(w, Rule::Expression)).next();
@@ -153,6 +180,7 @@ impl Reader<'_> {
                 return Ok((
                     Term::Mem(Box::new(a)),
                     ExprType::Known(ScalarType::Word),
+                    None,
                     d + 1,
                 ));
             }
@@ -165,12 +193,13 @@ impl Reader<'_> {
                     let recant_ast::ast::ExprKind::Lit(value) = word.kind else {
                         return Err(self.odd(n));
                     };
-                    return Ok((Term::Lit(value), ty, 1));
+                    return Ok((Term::Lit(value), ty, None, 1));
                 }
                 let (a, i, elem_ty, d) = self.elem(el, side, errors)?;
                 return Ok((
                     Term::Elem(a, Box::new(i)),
                     elem_ty.map_or(ExprType::Error, ExprType::Known),
+                    None,
                     d + 1,
                 ));
             }
@@ -186,7 +215,7 @@ impl Reader<'_> {
             (Some(Op::Not), [a]) => {
                 let (a, ty, d) = self.term(a, side, errors)?;
                 let out_ty = typecheck::check_not(ty, span, errors);
-                return Ok((Term::Not(Box::new(a)), out_ty, d + 1));
+                return Ok((Term::Not(Box::new(a)), out_ty, None, d + 1));
             }
             // -a: 0 - a, as in a statement
             (Some(Op::Bin(BinOp::Sub)), [a]) => {
@@ -196,17 +225,18 @@ impl Reader<'_> {
                     op: span,
                     whole: span,
                 };
-                return Ok((derived_ops::negate(a, at), out_ty, d + 1));
+                return Ok((derived_ops::negate(a, at), out_ty, None, d + 1));
             }
             (Some(Op::Complement), [a]) => {
                 let (a, ty, d) = self.term(a, side, errors)?;
                 let out_ty = typecheck::check_complement(ty, span, errors);
                 let t = Term::Bin(BinOp::Xor, Box::new(a), Box::new(Term::Lit(u32::MAX)));
-                return Ok((t, out_ty, d + 1));
+                return Ok((t, out_ty, None, d + 1));
             }
             _ => {}
         }
-        let (mut acc, mut acc_ty, mut depth) = self.term(first, side, errors)?;
+        let (mut acc, mut acc_ty, mut acc_enum, mut depth) =
+            self.term_operand(first, side, errors)?;
         let mut acc_span = self.span(first);
         for pair in rest.chunks(2) {
             let [o, rhs] = pair else {
@@ -215,7 +245,14 @@ impl Reader<'_> {
             let op_span = acc_span.to(self.span(rhs));
             acc = match op(o) {
                 Some(Op::Bin(b)) => {
-                    let (r, r_ty, d) = self.term(rhs, side, errors)?;
+                    let (r, r_ty, r_enum, d) = self.term_operand(rhs, side, errors)?;
+                    crate::enum_operands::compare_types(
+                        leaf(o).rule,
+                        acc_enum.as_ref(),
+                        r_enum.as_ref(),
+                        op_span,
+                    )?;
+                    acc_enum = None;
                     depth = depth.max(d);
                     acc_ty = typecheck::check_bin(b, acc_ty, r_ty, op_span, errors);
                     match (b, r_ty) {
@@ -250,7 +287,14 @@ impl Reader<'_> {
                     depth += d.depth() - 1;
                     match d {
                         Derived::Binary(b) => {
-                            let (r, r_ty, rd) = self.term(rhs, side, errors)?;
+                            let (r, r_ty, r_enum, rd) = self.term_operand(rhs, side, errors)?;
+                            crate::enum_operands::compare_types(
+                                leaf(o).rule,
+                                acc_enum.as_ref(),
+                                r_enum.as_ref(),
+                                op_span,
+                            )?;
+                            acc_enum = None;
                             depth = depth.max(rd + d.depth() - 1);
                             acc_ty =
                                 typecheck_cmp::check_derived_bin(b, acc_ty, r_ty, op_span, errors);
@@ -266,7 +310,7 @@ impl Reader<'_> {
                 return Err(too_deep(self.span(o), false));
             }
         }
-        Ok((acc, acc_ty, depth))
+        Ok((acc, acc_ty, acc_enum, depth))
     }
 
     /// Whether a clause may read the name `base`; `false` (diagnosed) for

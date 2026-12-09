@@ -54,6 +54,27 @@ impl Reader<'_> {
                             | ConstValue::Scalar(ScalarType::Word, _)
                     )
             }),
+            Rule::VariantTag => self.variant_tag(n).ok().is_some_and(|(owner, member)| {
+                let key = format!(
+                    "{}::{}",
+                    owner.text.trim_start_matches("enum "),
+                    member.text
+                );
+                self.locals
+                    .borrow()
+                    .structs
+                    .consts
+                    .get(&key)
+                    .is_some_and(|value| {
+                        !matches!(
+                            value,
+                            ConstValue::Word(_)
+                                | ConstValue::Wide(_)
+                                | ConstValue::Tag(..)
+                                | ConstValue::Scalar(ScalarType::Word, _)
+                        )
+                    })
+            }),
             Rule::ArrayRead => kids(n, Rule::ArrayElement)
                 .first()
                 .and_then(|el| kids(el, Rule::Place).first().copied())
@@ -106,7 +127,11 @@ impl Reader<'_> {
             ConstValue::Integer(bits) if u32::try_from(bits).is_ok() => word(bits as u32),
             ConstValue::Integer(bits) if u64::try_from(bits).is_ok() => wide(bits as u64),
             other => match crate::enum_operands::tags(layout, std::slice::from_ref(&other)) {
-                Some((_, tags)) => crate::const_array_lut::scalar(ScalarType::U32, tags[0], span),
+                Some((key, tags)) => {
+                    let mut value = crate::const_array_lut::scalar(ScalarType::U32, tags[0], span);
+                    value.enum_type = Some(crate::enum_operands::EnumType::strict(key));
+                    value
+                }
                 None => {
                     return Err(invalid(
                         span,
@@ -123,12 +148,12 @@ impl Reader<'_> {
     pub(crate) fn contract_const_term(
         &self,
         n: &Cst,
-    ) -> Result<Option<(Term, ExprType)>, Diagnostic> {
+    ) -> Result<Option<(Term, ExprType, Option<crate::enum_operands::EnumType>)>, Diagnostic> {
         let Some(value) = self.contract_const(n)? else {
             return Ok(None);
         };
         match (&value.lo.kind, &value.hi) {
-            (ExprKind::Lit(bits), None) => Ok(Some((Term::Lit(*bits), value.ty))),
+            (ExprKind::Lit(bits), None) => Ok(Some((Term::Lit(*bits), value.ty, value.enum_type))),
             _ => Err(crate::wide_expr::mismatch(
                 self.span(n),
                 "a 64-bit constant requires a 64-bit contract comparison",

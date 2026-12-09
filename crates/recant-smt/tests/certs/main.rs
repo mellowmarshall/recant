@@ -132,6 +132,7 @@ mod proofs;
 mod pure_fold_bitwise;
 mod q16_div;
 mod q16_hypot;
+mod q16_round_shift;
 mod q16_sqrt;
 mod qconv_at;
 #[path = "../../../recant-lift/tests/support/qconv_at_ir.rs"]

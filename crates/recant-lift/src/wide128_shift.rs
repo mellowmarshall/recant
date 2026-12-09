@@ -69,3 +69,74 @@ pub(crate) fn ashr(v: &str, a: &str, k: u32) -> Vec<String> {
     }
     out
 }
+
+fn var_shift(v: &str, a: &str, b: &str, arith: bool) -> Vec<String> {
+    let sw = word(b, 0);
+    let mut out = Vec::new();
+    let mut cur: [String; 4] = std::array::from_fn(|j| word(a, j as u32));
+    if arith {
+        out.push(format!("  %{v}.sign = ashr i32 %{}, 31", cur[3]));
+    }
+    let sign = format!("{v}.sign");
+    for k in [64u32, 32, 16, 8, 4, 2, 1] {
+        let p = format!("{v}.s{k}");
+        let mask = format!("{p}.m");
+        out.push(format!("  %{p}.b = and i32 %{sw}, {k}"));
+        out.push(format!("  %{p}.c = icmp ne i32 %{p}.b, 0"));
+        out.push(format!("  %{mask} = sext i1 %{p}.c to i32"));
+        let shifted: [Option<String>; 4] = match k {
+            64 => [
+                Some(cur[2].clone()),
+                Some(cur[3].clone()),
+                arith.then(|| sign.clone()),
+                arith.then(|| sign.clone()),
+            ],
+            32 => [
+                Some(cur[1].clone()),
+                Some(cur[2].clone()),
+                Some(cur[3].clone()),
+                arith.then(|| sign.clone()),
+            ],
+            _ => {
+                for j in 0..3 {
+                    out.push(format!("  %{p}.l{j} = lshr i32 %{}, {k}", cur[j]));
+                    out.push(format!("  %{p}.h{j} = shl i32 %{}, {}", cur[j + 1], 32 - k));
+                    out.push(format!("  %{p}.r{j} = or i32 %{p}.l{j}, %{p}.h{j}"));
+                }
+                let top = if arith { "ashr" } else { "lshr" };
+                out.push(format!("  %{p}.r3 = {top} i32 %{}, {k}", cur[3]));
+                std::array::from_fn(|j| Some(format!("{p}.r{j}")))
+            }
+        };
+        let next: [String; 4] = std::array::from_fn(|j| {
+            if k == 1 {
+                word(v, j as u32)
+            } else {
+                format!("{p}.w{j}")
+            }
+        });
+        for j in 0..4 {
+            match &shifted[j] {
+                Some(s) => {
+                    out.push(format!("  %{p}.d{j} = xor i32 %{}, %{s}", cur[j]));
+                    out.push(format!("  %{p}.a{j} = and i32 %{p}.d{j}, %{mask}"));
+                    out.push(format!("  %{} = xor i32 %{}, %{p}.a{j}", next[j], cur[j]));
+                }
+                None => {
+                    out.push(format!("  %{p}.a{j} = and i32 %{}, %{mask}", cur[j]));
+                    out.push(format!("  %{} = xor i32 %{}, %{p}.a{j}", next[j], cur[j]));
+                }
+            }
+        }
+        cur = next;
+    }
+    out
+}
+
+pub(crate) fn lshr_var(v: &str, a: &str, b: &str) -> Vec<String> {
+    var_shift(v, a, b, false)
+}
+
+pub(crate) fn ashr_var(v: &str, a: &str, b: &str) -> Vec<String> {
+    var_shift(v, a, b, true)
+}

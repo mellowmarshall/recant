@@ -134,6 +134,8 @@ fn mac_lowers_alike_and_reads_in_both_readers() {
             Op::And(_) => "and",
             Op::Lshr(_) => "lshr",
             Op::Ashr(_) => "ashr",
+            Op::LshrVar(_) => "lshr_var",
+            Op::AshrVar(_) => "ashr_var",
             Op::Trunc => "trunc",
             Op::Trunc32 => "trunc32",
             Op::Sext32 => "sext32",

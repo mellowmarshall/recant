@@ -210,6 +210,8 @@ fn rule(g: &Group) -> &'static str {
         Op::Store => "store",
         Op::Lshr(_) => "lshr",
         Op::Ashr(_) => "ashr",
+        Op::LshrVar(_) => "lshr_var",
+        Op::AshrVar(_) => "ashr_var",
         Op::Trunc => "trunc",
         Op::Trunc32 => "trunc32",
         Op::Param => "param",
@@ -252,6 +254,9 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
     if matches!(g.op, Op::Sdiv(_)) {
         return crate::lift_wide128_div::lemma(g);
     }
+    if matches!(g.op, Op::LshrVar(_) | Op::AshrVar(_)) {
+        return crate::lift_wide128_shift::var_cert(g);
+    }
     let mut s = Script::new();
     s.comment(&format!(
         "recant-smt lift-wide128 lemma: {}\nclaim: the group's four 32-bit lines do what its 128-bit line does",
@@ -263,6 +268,7 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
         Op::Store => store_lemma(&mut s, g)?,
         Op::Lshr(k) => crate::lift_wide128_shift::lemma(&mut s, g, k)?,
         Op::Ashr(k) => crate::lift_wide128_shift::ashr_lemma(&mut s, g, k)?,
+        Op::LshrVar(_) | Op::AshrVar(_) => unreachable!("handled above"),
         Op::Trunc => crate::lift_wide128_two::trunc(&mut s, g)?,
         Op::Trunc32 => crate::lift_wide128_two::trunc32(&mut s, g)?,
         Op::Param => crate::lift_wide128_two::param(&mut s, g)?,

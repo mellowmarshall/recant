@@ -226,6 +226,19 @@ fn expand(text: &str, sets: &mut Sets) -> Result<Option<Vec<String>>, String> {
             Ok(k) if k < 128 => shl(&v, local(a)?, k),
             _ => return Err(format!("an `i128` shift by `{k}`")),
         },
+        [op @ ("lshr" | "ashr"), "i128", a, b] if b.starts_with('%') => {
+            let (a, b) = (local(a)?, local(b)?);
+            if !zext32.contains(b) {
+                return Err(format!(
+                    "a `{op} i128` by `%{b}`, no `zext i32` value (one word, below 2^32)"
+                ));
+            }
+            if op == "ashr" {
+                crate::wide128_shift::ashr_var(&v, a, b)
+            } else {
+                crate::wide128_shift::lshr_var(&v, a, b)
+            }
+        }
         ["or", "i128", a, b] => {
             let (a, b) = (local(a)?, local(b)?);
             (0..4)

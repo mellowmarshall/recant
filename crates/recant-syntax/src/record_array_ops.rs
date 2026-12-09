@@ -52,7 +52,14 @@ impl Reader<'_> {
         &self,
         n: &Cst,
     ) -> Result<(Name, Option<ScalarType>, Expr), Diagnostic> {
-        let path = self.array_path(n)?;
+        self.element_at(n, self.array_path(n)?)
+    }
+
+    fn element_at(
+        &self,
+        n: &Cst,
+        path: Vec<Name>,
+    ) -> Result<(Name, Option<ScalarType>, Expr), Diagnostic> {
         let (array, ty) = self.locals.borrow_mut().array_place(path);
         let dims = self.locals.borrow().shape(&array.text, u32::MAX);
         Ok((array, ty, self.axis_index(n, &dims)?))
@@ -148,8 +155,18 @@ impl Reader<'_> {
     }
 
     pub(crate) fn record_array_value(&self, el: &Cst) -> Result<Value, Diagnostic> {
+        let field = !kids(el, Rule::Identifier).is_empty();
+        self.record_array_leaf(el, self.array_path(el)?, field)
+    }
+
+    pub(crate) fn record_array_leaf(
+        &self,
+        el: &Cst,
+        path: Vec<Name>,
+        field: bool,
+    ) -> Result<Value, Diagnostic> {
         let span = self.span(el);
-        let (array, ty, index) = self.array_element(el)?;
+        let (array, ty, index) = self.element_at(el, path)?;
         let mut locals = self.locals.borrow_mut();
         let Some(ty) = ty else {
             return Err(Diagnostic::new(
@@ -167,10 +184,10 @@ impl Reader<'_> {
         for lane in 0..ty.words() {
             let prefix = if kids(el, Rule::Expression).len() > 1 {
                 "$multi_read"
-            } else if kids(el, Rule::Identifier).is_empty() {
-                "$array_read"
-            } else {
+            } else if field {
                 "$record_read"
+            } else {
+                "$array_read"
             };
             let x = locals.fresh_temp(prefix, span);
             if secret {

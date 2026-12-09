@@ -3,7 +3,7 @@ use crate::engine::Cst;
 use crate::enums::VariantFields;
 use crate::grammar::Rule;
 use crate::params::RawStmt;
-use crate::read::Reader;
+use crate::read::{Reader, kids};
 use crate::read_expr::Value;
 use crate::scoped::Locals;
 use crate::structs::{FieldKind, StructLayout};
@@ -133,7 +133,7 @@ pub(crate) fn compare_types(
     }
 }
 
-fn instance(locals: &Locals, path: &[Name]) -> Option<String> {
+fn instance(locals: &Locals, path: &[Name], indexed: bool) -> Option<String> {
     let source = path.first()?.text.as_str();
     let base = match locals.record_slot(source) {
         Some(slot) => slot,
@@ -146,6 +146,11 @@ fn instance(locals: &Locals, path: &[Name]) -> Option<String> {
         None if layout.vars.contains(base) => layout.instances.get(base)?.type_name.clone(),
         None => return None,
     };
+    if indexed {
+        ty = crate::record_arrays::parts(&ty)?.0.to_owned();
+    } else if crate::record_arrays::parts(&ty).is_some() {
+        return None;
+    }
     for segment in &path[1..] {
         let def = layout.types.get(&ty)?;
         if def.variants.is_some() {
@@ -190,7 +195,7 @@ impl Reader<'_> {
             Rule::Place => {
                 let mut path = self.place(n)?;
                 let mut locals = self.locals.borrow_mut();
-                let Some(key) = instance(&locals, &path) else {
+                let Some(key) = instance(&locals, &path, false) else {
                     return Ok(None);
                 };
                 let span = self.span(n);
@@ -207,6 +212,36 @@ impl Reader<'_> {
                     _ => None,
                 };
                 let mut value = Value::word(expr, ty, taint);
+                value.enum_type = Some(EnumType::strict(key));
+                Ok(Some(value))
+            }
+            Rule::ArrayRead => {
+                let [el] = kids(n, Rule::ArrayElement)[..] else {
+                    return Ok(None);
+                };
+                let [place] = kids(el, Rule::Place)[..] else {
+                    return Ok(None);
+                };
+                if !kids(el, Rule::TupleIndex).is_empty() {
+                    return Ok(None);
+                }
+                let mut path = self.place(place)?;
+                for field in kids(el, Rule::Identifier) {
+                    path.push(self.name(field)?);
+                }
+                let Some(key) = instance(&self.locals.borrow(), &path, true) else {
+                    return Ok(None);
+                };
+                path.push(Name {
+                    text: "tag".into(),
+                    span: self.span(el),
+                });
+                let mut value = self.record_array_leaf(el, path, true)?;
+                if let Some(taint) = &mut value.taint
+                    && let Some(shown) = taint.text.strip_suffix(".tag")
+                {
+                    taint.text = shown.to_owned();
+                }
                 value.enum_type = Some(EnumType::strict(key));
                 Ok(Some(value))
             }

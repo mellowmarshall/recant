@@ -83,6 +83,7 @@ mod fuzz_local_arrays;
 mod fuzz_opt_mir_dot;
 mod fuzz_v2;
 mod harness;
+mod if_exit_payloads;
 mod impl_methods;
 mod init_manifest;
 mod init_v2;

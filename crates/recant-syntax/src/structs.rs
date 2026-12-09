@@ -200,6 +200,7 @@ pub(crate) struct StructLayout {
     pub(crate) array_field_slots: HashSet<String>,
     /// Lowered scalar or array field key -> surface spelling (`"f.hdr.len"`).
     pub(crate) field_display: HashMap<String, String>,
+    pub(crate) slot_display: HashMap<String, String>,
     /// User-declared scalar variable names (excluding lowered struct fields).
     pub(crate) scalar_vars: HashSet<String>,
     /// Static [`ScalarType`] for every declared scalar variable and lowered

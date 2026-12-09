@@ -137,7 +137,7 @@ pub(crate) fn bind(
         }
         offset += scalar.words() as usize;
     }
-    let key = format!(
+    let stem = format!(
         "{}__payload_{}",
         path.iter()
             .map(|n| n.text.as_str())
@@ -145,9 +145,11 @@ pub(crate) fn bind(
             .join("_"),
         binding.span.start
     );
+    let key = fresh_key(locals, stem);
     let instance = payload.nest(&locals.structs, ty, &key, "");
     payload.made.push((key.clone(), instance));
     for (sub_key, sub) in payload.made {
+        locals.taken.insert(sub_key.clone());
         locals.structs.payloads.insert(sub_key.clone());
         locals.structs.instances.insert(sub_key, sub);
     }
@@ -173,6 +175,24 @@ pub(crate) fn bind(
         .arm_bindings
         .push((binding.text, arg, ScalarType::Word));
     Ok(())
+}
+
+fn fresh_key(locals: &crate::scoped::Locals, stem: String) -> String {
+    let free = |key: &str| {
+        let nested = format!("{key}__");
+        locals
+            .taken
+            .iter()
+            .chain(locals.structs.instances.keys())
+            .all(|k| k != key && !k.starts_with(&nested))
+    };
+    let mut key = stem.clone();
+    let mut n = 1;
+    while !free(&key) {
+        n += 1;
+        key = format!("{stem}_{n}");
+    }
+    key
 }
 
 #[derive(Default)]

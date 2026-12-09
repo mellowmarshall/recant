@@ -125,6 +125,10 @@ impl Reader<'_> {
                     .clone(),
                 _ => format!("{}.{rel}", array.name.text),
             };
+            locals
+                .structs
+                .slot_display
+                .insert(slot.text.clone(), format!("{}.{rel}", array.source));
             if locals.is_secret(&key) {
                 locals.secret.insert(slot.text.clone());
                 locals.secret_params.insert(slot.text.clone());

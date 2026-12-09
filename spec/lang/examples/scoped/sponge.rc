@@ -88,7 +88,13 @@ const assert alzette_ref(0, 0, 0xB7E15162) == (0x44DD4DE9, 0xE5581F2D)
 #[budget(erased_bits <= 0)]
 fn ascon_lin<const A: u32, const B: u32>(x: &mut u64) {
   local t: (u64, u64) = (0, circulant_inv(A, B)) {
-    t.0 ^= x ^ ((x >> A) | (x << (64 - A))) ^ ((x >> B) | (x << (64 - B)))
+    t.0 ^= x
+    x rotr= A
+    t.0 ^= x
+    x rotl= A
+    x rotr= B
+    t.0 ^= x
+    x rotl= B
     t.0 <=> x
     for i in 0..64 {
       t.0 ^= x & (0 - (t.1 & 1))

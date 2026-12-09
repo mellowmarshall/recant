@@ -25,6 +25,10 @@ pub(super) struct Ran {
     pub(super) output: Vec<u32>,
 }
 
+pub(super) fn hidden(name: &str) -> bool {
+    name.starts_with('$')
+}
+
 impl Store {
     pub(super) fn var(&self, name: &str) -> Option<u32> {
         self.vars.iter().find(|(n, _)| n == name).map(|(_, v)| *v)
@@ -44,11 +48,23 @@ impl Store {
             arrays: b
                 .arrays
                 .iter()
+                .filter(|r| !hidden(&r.name))
                 .map(|r| {
                     let mut words = self.array(&r.name).cloned().unwrap_or_default();
                     words.resize(r.len as usize, 0);
                     (r.name.clone(), words)
                 })
+                .collect(),
+        }
+    }
+
+    pub(super) fn zeroed(&self) -> Store {
+        Store {
+            vars: self.vars.iter().map(|(n, _)| (n.clone(), 0)).collect(),
+            arrays: self
+                .arrays
+                .iter()
+                .map(|(n, ws)| (n.clone(), vec![0; ws.len()]))
                 .collect(),
         }
     }
@@ -66,6 +82,11 @@ impl Store {
 
     pub(super) fn set(&mut self, target: &str, value: u32, b: &Built) -> Result<String, String> {
         let target = target.trim();
+        if hidden(target) {
+            return Err(format!(
+                "`{target}` is internal compiler scratch and cannot be set"
+            ));
+        }
         if let Some((name, index)) = target.strip_suffix(']').and_then(|t| t.split_once('[')) {
             let i: usize =
                 recant_ast::runs::word(index).map_err(|e| format!("index: {e}"))? as usize;
@@ -86,6 +107,9 @@ impl Store {
                         .ok_or_else(|| {
                             format!("m[{i}] is outside the data memory ({} words)", b.msize())
                         })?;
+                    if hidden(&r.name) {
+                        return Err(format!("m[{i}] is internal compiler scratch"));
+                    }
                     (r.name.clone(), i - r.base as usize)
                 }
                 None => return Err(format!("no array `{name}`")),
@@ -188,6 +212,7 @@ impl Prepared {
                 .built
                 .arrays
                 .iter()
+                .filter(|r| !hidden(&r.name))
                 .map(|r| {
                     let (base, len) = (r.base as usize, r.len as usize);
                     let words = mem

@@ -1,6 +1,6 @@
 use super::Reply;
 use super::check::{self, Built};
-use super::exec::{Limits, Store};
+use super::exec::{Limits, Store, hidden};
 use super::session::Defs;
 use crate::{named_store, named_store_render};
 use recant_syntax::host_layout::{self, Layout};
@@ -20,7 +20,7 @@ struct Live {
 
 fn live(defs: &Defs, store: &Store) -> Result<Live, String> {
     let built = check::defs(defs)?;
-    let layout = host_layout::read_file(&defs.path(), &defs.source(None, None))
+    let layout = host_layout::read_file_tagged(&defs.path(), &defs.source(None, None), false)
         .map_err(|ds| check::diagnostics(&ds))?;
     let mut words: Vec<u32> = built
         .module
@@ -48,6 +48,7 @@ fn sync(store: &Store, built: &Built, flat: &[u32]) -> Store {
         arrays: built
             .arrays
             .iter()
+            .filter(|r| !hidden(&r.name))
             .map(|r| {
                 let (base, len) = (r.base as usize, r.len as usize);
                 (r.name.clone(), mem[base..base + len].to_vec())
@@ -57,6 +58,11 @@ fn sync(store: &Store, built: &Built, flat: &[u32]) -> Store {
 }
 
 pub(super) fn set(defs: &Defs, store: &Store, target: &str, value: &str) -> Result<Typed, String> {
+    if hidden(target) {
+        return Err(format!(
+            "`{target}` is internal compiler scratch and cannot be set"
+        ));
+    }
     if target.starts_with("m[") {
         return Ok(Typed::Raw(None));
     }

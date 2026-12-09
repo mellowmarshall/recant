@@ -553,3 +553,205 @@ assert r[11]['store']=={'vars':{'x':4},'arrays':{'a':[0,0]}}
         assert!(help.contains(cmd), "{help}");
     }
 }
+
+fn spec(rel: &str) -> String {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+        .unwrap();
+    root.join(rel).to_str().unwrap().to_owned()
+}
+
+const MODE: &str = "enum Mode { Idle, Add(u32), Pair { x: u32, y: u32 } }; \
+    struct Holder { mode: Mode, n: u32 }; mode: Mode; h: Holder; hs: [Holder; 2]; x: u32; \
+    fn main() { if let Mode::Add(v) = mode { x += v } }";
+
+#[test]
+fn repl_v2_tagged_enums_state_set_run_and_back() {
+    let out = repl(
+        &[],
+        &format!(
+            "{MODE}; :set mode.tag 1; :set mode.p0 7; :set h.mode.tag 2; :set h.mode.p1 4; \
+             :set hs[1].mode.tag 1; :set hs[1].n 3; :state; :run; :back; :roundtrip"
+        ),
+    );
+    assert!(!out.contains("error:"), "{out}");
+    assert!(
+        out.contains(
+            "mode = { tag: 1, p0: 7, p1: 0 }\n\
+             h = { mode: { tag: 2, p0: 0, p1: 4 }, n: 0 }\n\
+             hs = [{ mode: { tag: 0, p0: 0, p1: 0 }, n: 0 }, { mode: { tag: 1, p0: 0, p1: 0 }, n: 3 }]\n\
+             x = 0\n\
+             x: 0 -> 7 (0x00000007)\n\
+             x: 7 -> 0 (0x00000000)\n\
+             roundtrip PASS"
+        ),
+        "{out}"
+    );
+
+    let fsm = spec("spec/lang/ed2027/retag_fsm.rc");
+    let out = repl(
+        &[],
+        &format!(
+            ":load {fsm}; :state; :set states[1].tag 1; :set states[1].p0 5; :run; :state; \
+             :back; :roundtrip"
+        ),
+    );
+    assert!(!out.contains("error:"), "{out}");
+    for want in [
+        "state = { tag: 0, p0: 0 }\nstates = [{ tag: 0, p0: 0 }, { tag: 0, p0: 0 }]\n",
+        "state = { tag: 2, p0: 0 }\nstates = [{ tag: 1, p0: 0 }, { tag: 1, p0: 5 }]\n\
+         session = { tag: 1, p0: 0, p1: 0 }\ni = 0\nout = 3\n",
+        "out: 3 -> 0 (0x00000000)\nstates__tag[0]: 1 -> 0 (0x00000000)\nroundtrip PASS",
+    ] {
+        assert!(out.contains(want), "{want}\n{out}");
+    }
+
+    let legacy = repl(
+        &[],
+        &format!(
+            ":load {}; :state",
+            spec("spec/lang/examples/scoped/tagged_state.rc")
+        ),
+    );
+    assert!(
+        legacy.contains("cannot read item `procedure main`"),
+        "{legacy}"
+    );
+    assert!(legacy.ends_with("the store is empty\n"), "{legacy}");
+
+    let wide = "enum State { Idle, Value(u64), Pair { a: u32, b: i64 } }; state: State; \
+        total: u64; fn main() { match state { State::Idle => { total += 1 }, \
+        State::Value(value) => { value += 1; total += value }, \
+        State::Pair { a, b } => { a += 1; b ^= 2 } } }";
+    let out = repl(
+        &[],
+        &format!(
+            "{wide}; :set state.tag 1; :set state.p0 0xffffffff; :run; :state; :back; :roundtrip; \
+             :set state.tag 2; :set state.p1 0xfffffffb; :set state.p2 0xffffffff; :run; :state"
+        ),
+    );
+    assert!(!out.contains("error:"), "{out}");
+    for want in [
+        "state = { tag: 1, p0: 0, p1: 1, p2: 0 }\ntotal = 4294967296\n",
+        "roundtrip PASS",
+        "state = { tag: 2, p0: 0, p1: 4294967289, p2: 4294967295 }\ntotal = 0\n",
+    ] {
+        assert!(out.contains(want), "{want}\n{out}");
+    }
+
+    let out = repl(
+        &["--json"],
+        &format!("{MODE}; :set mode.tag 1; :set mode.p0 7; :set hs[1].mode.tag 2; :state; :run"),
+    );
+    json(
+        &out,
+        r#"
+s=[j for j in r if j.get('kind')=='state'][0]
+assert s['ok'] and s['named']['mode']=={'tag':1,'p0':7,'p1':0}
+assert s['named']['hs'][1]['mode']['tag']==2
+run=r[-1]
+assert run['kind']=='run' and run['ok'] and run['store']['vars']['x']==7
+assert all(j['ok'] for j in r[1:])
+"#,
+    );
+}
+
+const LOCAL: &str = "import \"std/filter.rc\" as filter; x: u32; row: [u8; 4]; prev: [u8; 4]; \
+    fn f() { local tmp: [u8; 4] { tmp[0] += 3; x += tmp[0] as u32; tmp[0] -= 3 } delocal tmp }; \
+    fn main() { cant f(); cant filter::png_sub(&mut row); cant filter::png_paeth(&mut row, &prev) }";
+
+#[test]
+fn repl_v2_local_array_scratch_stays_hidden_and_zero() {
+    let out = repl(
+        &[],
+        &format!(
+            "{LOCAL}; :set row[1] 3; :store; :set $local_array[0] 5; :set m[8] 5; :run; :store; \
+             :back; :roundtrip; :state"
+        ),
+    );
+    assert_eq!(out.matches("$local").count(), 1, "{out}");
+    let errors: Vec<&str> = out.lines().filter(|l| l.starts_with("error:")).collect();
+    assert_eq!(
+        errors,
+        [
+            "error: `$local_array[0]` is internal compiler scratch and cannot be set",
+            "error: m[8] is internal compiler scratch",
+        ],
+        "{out}"
+    );
+    assert!(out.contains("x: 0 -> 3 (0x00000003)\n"), "{out}");
+    assert!(out.contains("x: 3 -> 0 (0x00000000)\n"), "{out}");
+    assert!(out.contains("roundtrip PASS"), "{out}");
+    assert!(
+        out.ends_with("x = 0\nrow = [0, 3, 0, 0]\nprev = [0, 0, 0, 0]\n"),
+        "{out}"
+    );
+
+    let out = repl(
+        &["--json"],
+        &format!("{LOCAL}; :set row[1] 3; :run; :back; :store"),
+    );
+    assert!(!out.contains("$local"), "{out}");
+    json(
+        &out,
+        r#"
+assert all(j['ok'] for j in r[1:])
+assert set(r[-1]['store']['arrays'])=={'row','prev'}
+assert r[-1]['store']['arrays']['row']==[0,3,0,0]
+"#,
+    );
+}
+
+#[test]
+fn repl_v2_zero_clears_the_store_and_keeps_definitions() {
+    let session = "const K: u32 = 4; x: u32; wide: u64; a: [u32; 3]; fn bump() { x += K }; \
+        fn main() { cant bump(); a[2] += x }";
+    let out = repl(
+        &[],
+        &format!(
+            "{session}; :set x 2; :set wide 0x100000001; :set a[1] 9; :run; :zero; :store; :state; \
+             K + 1; :run; :undo; :undo; :state; :zero extra; :help"
+        ),
+    );
+    for want in [
+        "zeroed store\nx = 0 (0x00000000)\nwide.lo = 0 (0x00000000)\nwide.hi = 0 (0x00000000)\n\
+         a = [0, 0, 0]\nx = 0\nwide = 0\na = [0, 0, 0]\n5\nx: 0 -> 4 (0x00000004)\n\
+         a[2]: 0 -> 4 (0x00000004)\nundone\nundone\nx = 6\nwide = 4294967297\na = [0, 9, 6]\n\
+         error: :zero takes no argument\n",
+        ":zero                set every store word to 0",
+    ] {
+        assert!(out.contains(want), "{want}\n{out}");
+    }
+
+    let out = repl(
+        &["--json"],
+        &format!("{session}; :set a[0] 7; :zero; :zero 1"),
+    );
+    json(
+        &out,
+        r#"
+z=r[-2]
+assert z['kind']=='zero' and z['ok'] and z['text']=='zeroed store\n'
+assert z['store']=={'vars':{'x':0,'wide.lo':0,'wide.hi':0},'arrays':{'a':[0,0,0]}}
+assert r[-1]['kind']=='zero' and not r[-1]['ok'] and r[-1]['error']==':zero takes no argument'
+assert r[-1]['store']==z['store']
+"#,
+    );
+}
+
+#[test]
+fn repl_v2_eval_and_type_recent_const_built_ins() {
+    let out = repl(
+        &[],
+        "u64::BYTES; :type u64::BYTES; i8::MIN.unsigned_abs(); :type i8::MIN.unsigned_abs(); \
+         (-7 as i32).div_euclid(4); :type (-7 as i32).div_euclid(4); [10, 20, 30].split_first(); \
+         :t [10, 20, 30].split_first(); (1 as u8).carrying_add(255, true); \
+         :type (1 as u8).carrying_add(255, true)",
+    );
+    assert_eq!(
+        out,
+        "8\nu32 = 8\n128\nu8 = 128\n-2\ni32 = -2\n(10, [20, 30])\n\
+         (u32, [u32; 2]) = (10, [20, 30])\n(1, true)\n(u8, bool) = (1, true)\n"
+    );
+}

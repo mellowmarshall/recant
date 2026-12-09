@@ -213,6 +213,12 @@ impl Repl {
             "opt" => ("opt", tools::opt(&mut self.limits, rest)),
             "items" | "list" => none("items", &mut || reply(render::items(&self.now.defs))),
             "undo" => none("undo", &mut || self.undo()),
+            "zero" => none("zero", &mut || {
+                let mut next = self.now.clone();
+                next.store = self.now.store.zeroed();
+                self.commit(next);
+                reply("zeroed store\n")
+            }),
             "reset" => none("reset", &mut || {
                 self.commit(State::empty());
                 reply("reset\n")

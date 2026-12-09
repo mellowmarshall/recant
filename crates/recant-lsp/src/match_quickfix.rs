@@ -44,7 +44,9 @@ pub(crate) fn missing(doc: &Analysis, report: &Report) -> Option<(String, Span, 
         .iter()
         .find(|n| n.rule == Rule::Place)
         .unwrap_or(place);
-    let hit = doc.resolve(0, base.end - 1)?;
+    let projected = place.rule == Rule::ArrayElement
+        && tokens.get(place.end - 1).is_some_and(|t| t.text != "]");
+    let hit = doc.resolve(0, if projected { place.end } else { base.end } - 1)?;
     let ty = hit.symbol.struct_type.as_deref()?;
     let (definition, _) = doc.resolve_record(hit.file, hit.symbol.selection.start, ty, false)?;
     let owner = &definition.symbol.name;

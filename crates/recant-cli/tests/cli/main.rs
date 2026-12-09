@@ -213,6 +213,7 @@ mod contract_indexed_enums;
 mod enum_payload_substructs;
 mod enum_tuple_reads;
 mod indexed_enum_reads;
+mod indexed_field_match_retag;
 mod runtime_match_guards;
 mod with_composite_locals;
 

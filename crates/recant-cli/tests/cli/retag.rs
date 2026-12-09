@@ -7,7 +7,7 @@ use recant_emu::machine::Dir as EmuDir;
 use recant_mir::interp::{State, Stop, run_before_stop, run_state};
 use recant_mir::ir::Dir;
 
-fn raw_engines(source: &str, words: &[u32], backward: bool, expected: &Outcome) {
+pub(super) fn raw_engines(source: &str, words: &[u32], backward: bool, expected: &Outcome) {
     let parsed = recant_syntax::contracts::parse(source).unwrap();
     let (module, _) = recant_mir::lower::lower_contracted(&parsed).unwrap();
     let checked = recant_mir::wf::check(&module).unwrap();

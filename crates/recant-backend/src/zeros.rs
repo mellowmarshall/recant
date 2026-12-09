@@ -18,7 +18,7 @@
 //! Procedures have no zero sets: their code never skips a move.
 
 use recant_mir::ir::{Instr, Label, Link, Proc, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 /// The sorted positions `< vars` whose contract mask is a full word.
 pub fn normalize(zero: &[u32], vars: usize) -> Vec<usize> {
@@ -126,30 +126,46 @@ pub fn must_zero(p: &Proc, zero: &[usize]) -> Vec<Vec<usize>> {
     let Some(b0) = begin(p) else {
         return vec![Vec::new(); n];
     };
-    let edges = edges(p);
+    let mut preds = vec![Vec::new(); n];
+    let mut succs = vec![Vec::new(); n];
+    for (pr, s) in edges(p) {
+        preds[s].push(pr);
+        succs[pr].push(s);
+    }
     // `None`: not reached yet (the top of the lattice)
     let mut zin: Vec<Option<Vec<usize>>> = vec![None; n];
+    let mut zout: Vec<Option<BTreeSet<usize>>> = vec![None; n];
     zin[b0] = Some(zero.to_vec());
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for k in 0..n {
-            if k == b0 {
-                continue;
-            }
-            let mut acc: Option<BTreeSet<usize>> = None;
-            for &(pr, _) in edges.iter().filter(|(_, s)| *s == k) {
-                let Some(z) = &zin[pr] else { continue };
-                let post: BTreeSet<usize> = post_block(p, pr, z).into_iter().collect();
-                acc = Some(match acc {
-                    None => post,
-                    Some(a) => a.intersection(&post).copied().collect(),
-                });
-            }
-            let new = acc.map(|a| a.into_iter().collect::<Vec<_>>());
-            if new.is_some() && new != zin[k] {
-                zin[k] = new;
-                changed = true;
+    zout[b0] = Some(post_block(p, b0, zero).into_iter().collect());
+    let mut todo = VecDeque::new();
+    let mut queued = vec![false; n];
+    for &s in &succs[b0] {
+        if s != b0 && !queued[s] {
+            queued[s] = true;
+            todo.push_back(s);
+        }
+    }
+    while let Some(k) = todo.pop_front() {
+        queued[k] = false;
+        let mut acc: Option<BTreeSet<usize>> = None;
+        for &pr in &preds[k] {
+            let Some(post) = &zout[pr] else { continue };
+            acc = Some(match acc {
+                None => post.clone(),
+                Some(a) => a.intersection(post).copied().collect(),
+            });
+        }
+        let new = acc.map(|a| a.into_iter().collect::<Vec<_>>());
+        if let Some(ref zs) = new
+            && new != zin[k]
+        {
+            zout[k] = Some(post_block(p, k, zs).into_iter().collect());
+            zin[k] = new;
+            for &s in &succs[k] {
+                if s != b0 && !queued[s] {
+                    queued[s] = true;
+                    todo.push_back(s);
+                }
             }
         }
     }

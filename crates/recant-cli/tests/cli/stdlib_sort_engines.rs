@@ -1,11 +1,16 @@
-use crate::bindgen_native::{compile_with_c_flags, native};
+use crate::bindgen_native::{NativeBatch, native};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 use std::process::Command;
 
 pub(super) type Case = (Vec<u32>, Option<Vec<u32>>);
 
-pub(super) fn suite(fields: &[(&str, &str, usize)], body: &str, cases: &[Case]) {
+pub(super) fn suite(
+    batch: &mut NativeBatch,
+    fields: &[(&str, &str, usize)],
+    body: &str,
+    cases: &[Case],
+) {
     let mut source =
         String::from("edition \"2027\"\nimport \"std/sort.rc\" as sort\ninverse: u32\n");
     let mut paths = vec![("inverse".to_owned(), "u32")];
@@ -97,19 +102,50 @@ pub(super) fn suite(fields: &[(&str, &str, usize)], body: &str, cases: &[Case]) 
             }
         }
     }
+    let id = batch.next_id();
+    let c_prefix = format!("k{id}");
+    let c_state = format!("K{id}State");
+    let mut c_bind = String::new();
+    let mut rs_bind = String::new();
     for lang in ["c", "rust", "python"] {
-        let binding = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
+        let name = if lang == "c" {
+            c_prefix.as_str()
+        } else {
+            "kernel"
+        };
+        let binding = recant(&["bindgen", path, "--lang", lang, "--name", name]);
         assert_eq!(binding.code, Exit::Ok, "{binding:?}");
         assert!(
             binding.out.len() < 800_000,
             "{lang}: {} bytes",
             binding.out.len()
         );
-        host(lang, &binding.out, &paths, &directed);
+        if lang == "c" {
+            c_bind = binding.out;
+        } else if lang == "rust" {
+            rs_bind = binding.out;
+        } else {
+            let py_body = host_body("python", &paths, &directed, "kernel", "KernelState");
+            let file = Temp::with("sort.py", &format!("{}\n{py_body}", binding.out));
+            native(
+                Command::new("python3")
+                    .args(["-I", "-S", "-B"])
+                    .arg(file.path()),
+            );
+        }
     }
+    let c_body = host_body("c", &paths, &directed, &c_prefix, &c_state);
+    let rs_body = host_body("rust", &paths, &directed, "kernel", "KernelState");
+    batch.push(&c_prefix, &c_bind, &c_body, &rs_bind, &rs_body);
 }
 
-fn host(lang: &str, bindings: &str, paths: &[(String, &str)], cases: &[Case]) {
+fn host_body(
+    lang: &str,
+    paths: &[(String, &str)],
+    cases: &[Case],
+    prefix: &str,
+    state_ty: &str,
+) -> String {
     let rust = lang == "rust";
     let python = lang == "python";
     let rows = cases
@@ -136,7 +172,7 @@ fn host(lang: &str, bindings: &str, paths: &[(String, &str)], cases: &[Case]) {
         format!("for row in [{rows}] {{ let mut s=KernelState::default();")
     } else {
         format!(
-            "const uint32_t rows[{}][{}]={{{rows}}}; for (unsigned i=0;i<{};i++) {{ const uint32_t *row=rows[i]; KernelState s={{0}};",
+            "{{ const uint32_t rows[{}][{}]={{{rows}}}; for (unsigned i=0;i<{};i++) {{ const uint32_t *row=rows[i]; {state_ty} s={{0}};",
             cases.len(),
             paths.len() * 2 + 1,
             cases.len()
@@ -164,7 +200,7 @@ fn host(lang: &str, bindings: &str, paths: &[(String, &str)], cases: &[Case]) {
             "let before=s.clone(); if row[{flag}]==0 {{ assert_eq!(kernel_forward(&mut s),Ok(()));"
         )
     } else {
-        format!("KernelState before=s; if(row[{flag}]==0) {{ assert(kernel_forward(&s)==0);")
+        format!("{state_ty} before=s; if(row[{flag}]==0) {{ assert({prefix}_forward(&s)==0);")
     };
     for (i, (path, _)) in paths.iter().enumerate() {
         let j = i + paths.len();
@@ -176,31 +212,14 @@ fn host(lang: &str, bindings: &str, paths: &[(String, &str)], cases: &[Case]) {
             format!("assert((uint32_t)s.{path}==row[{j}]);")
         };
     }
-    body += if python {
-        "        assert kernel_backward(s) is None\n        assert s == before\n    else:\n        for fn in (kernel_forward, kernel_backward):\n            try:\n                fn(s)\n                assert False\n            except RecantError as e:\n                assert e.stop == RecantStop.SAssert\n            assert s == before\n"
+    body += &if python {
+        "        assert kernel_backward(s) is None\n        assert s == before\n    else:\n        for fn in (kernel_forward, kernel_backward):\n            try:\n                fn(s)\n                assert False\n            except RecantError as e:\n                assert e.stop == RecantStop.SAssert\n            assert s == before\n".to_owned()
     } else if rust {
-        "assert_eq!(kernel_backward(&mut s),Ok(()));assert_eq!(s,before); } else { assert_eq!(kernel_forward(&mut s),Err(RecantStop::SAssert));assert_eq!(s,before);assert_eq!(kernel_backward(&mut s),Err(RecantStop::SAssert));assert_eq!(s,before); }}"
+        "assert_eq!(kernel_backward(&mut s),Ok(()));assert_eq!(s,before); } else { assert_eq!(kernel_forward(&mut s),Err(RecantStop::SAssert));assert_eq!(s,before);assert_eq!(kernel_backward(&mut s),Err(RecantStop::SAssert));assert_eq!(s,before); }}".to_owned()
     } else {
-        "assert(kernel_backward(&s)==0);assert(memcmp(&s,&before,sizeof(s))==0); } else { assert(kernel_forward(&s)==1);assert(memcmp(&s,&before,sizeof(s))==0);assert(kernel_backward(&s)==1);assert(memcmp(&s,&before,sizeof(s))==0); }}"
+        format!(
+            "assert({prefix}_backward(&s)==0);assert(memcmp(&s,&before,sizeof(s))==0); }} else {{ assert({prefix}_forward(&s)==1);assert(memcmp(&s,&before,sizeof(s))==0);assert({prefix}_backward(&s)==1);assert(memcmp(&s,&before,sizeof(s))==0); }}}} }}\n"
+        )
     };
-    if python {
-        let file = Temp::with("sort.py", &format!("{bindings}\n{body}"));
-        native(
-            Command::new("python3")
-                .args(["-I", "-S", "-B"])
-                .arg(file.path()),
-        );
-    } else {
-        let bindings = if rust {
-            bindings.to_owned()
-        } else {
-            format!("#include <string.h>\n{bindings}")
-        };
-        compile_with_c_flags(
-            lang,
-            &bindings,
-            &body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
+    body
 }

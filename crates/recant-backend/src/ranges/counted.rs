@@ -60,7 +60,14 @@ fn post(p: &Proc, k: usize, x: usize, mut r: Interval) -> Interval {
 }
 
 fn intervals(p: &Proc, es: &[Edge], x: usize, cuts: &BTreeSet<u32>) -> Vec<Option<Interval>> {
-    let mut heads = vec![None; p.blocks.len()];
+    let n = p.blocks.len();
+    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (ei, e) in es.iter().enumerate() {
+        if !dead(p, e) {
+            succs[e.0].push(ei);
+        }
+    }
+    let mut heads = vec![None; n];
     let mut todo = VecDeque::new();
     for (k, b) in p.blocks.iter().enumerate() {
         if matches!(b.head, Link::Ends(_)) {
@@ -70,10 +77,8 @@ fn intervals(p: &Proc, es: &[Edge], x: usize, cuts: &BTreeSet<u32>) -> Vec<Optio
     }
     while let Some(k) = todo.pop_front() {
         let end = post(p, k, x, heads[k].unwrap());
-        for e @ &(_, t, s, h) in es.iter().filter(|e| e.0 == k) {
-            if dead(p, e) {
-                continue;
-            }
+        for &ei in &succs[k] {
+            let (_, t, s, h) = es[ei];
             let r = refine(end, &p.blocks[k].tail, t, x)
                 .and_then(|r| refine(r, &p.blocks[s].head, h, x));
             if let Some((mut lo, mut hi)) = r {

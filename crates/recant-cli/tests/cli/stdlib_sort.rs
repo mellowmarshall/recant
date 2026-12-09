@@ -1,3 +1,4 @@
+use crate::bindgen_native::NativeBatch;
 use crate::support::{Temp, examples_dir, recant};
 use recant_cli::exit::Exit;
 
@@ -96,11 +97,14 @@ fn stdlib_sort4_all_24_permutations_five_engines() {
         false,
         0x8000_0000,
     ));
+    let mut batch = NativeBatch::default();
     suite(
+        &mut batch,
         &[("trace", "u32", 0), ("arr", "u32", 4)],
         "cant sort::sort4_u32(&mut arr,&mut trace)",
         &cases,
     );
+    batch.finish();
 }
 
 #[test]
@@ -126,15 +130,19 @@ fn stdlib_sort8_zero_one_and_words_five_engines() {
         false,
         0x8000_0000,
     ));
+    let mut batch = NativeBatch::default();
     suite(
+        &mut batch,
         &[("trace", "u32", 0), ("arr", "u32", 8)],
         "cant sort::sort8_u32(&mut arr,&mut trace)",
         &cases,
     );
+    batch.finish();
 }
 
 #[test]
 fn stdlib_sort8_signed_and_pairs_five_engines() {
+    let mut batch = NativeBatch::default();
     let signed = [
         [i32::MIN, -1, 0, i32::MAX, -7, 3, -1, 0],
         [i32::MAX, 9, 2, 0, -1, -4, -8, i32::MIN],
@@ -145,6 +153,7 @@ fn stdlib_sort8_signed_and_pairs_five_engines() {
         .map(|v| network(&v.map(|x| x as u32), true, false, 0))
         .collect::<Vec<_>>();
     suite(
+        &mut batch,
         &[("trace", "u32", 0), ("arr", "i32", 8)],
         "cant sort::sort8_i32(&mut arr,&mut trace)",
         &cases,
@@ -159,14 +168,17 @@ fn stdlib_sort8_signed_and_pairs_five_engines() {
     .map(|v| network(v, false, true, 0))
     .collect::<Vec<_>>();
     suite(
+        &mut batch,
         &[("trace", "u32", 0), ("keys", "u32", 8), ("vals", "u32", 8)],
         "cant sort::sort8_key_val_u32(&mut keys,&mut vals,&mut trace)",
         &cases,
     );
+    batch.finish();
 }
 
 #[test]
 fn stdlib_sort_queries_five_engines() {
+    let mut batch = NativeBatch::default();
     for n in [1, 4, 8] {
         let vectors = [
             vec![5; n],
@@ -189,6 +201,7 @@ fn stdlib_sort_queries_five_engines() {
             }
         }
         suite(
+            &mut batch,
             &[("out", "bool", 0), ("count", "u32", 0), ("arr", "u32", n)],
             &format!(
                 "cant sort::is_sorted_u32::<{n}>(&arr,&mut out)\ncant sort::count_inversions_u32::<{n}>(&arr,&mut count)"
@@ -196,10 +209,12 @@ fn stdlib_sort_queries_five_engines() {
             &cases,
         );
     }
+    batch.finish();
 }
 
 #[test]
 fn stdlib_sort_median_five_engines() {
+    let mut batch = NativeBatch::default();
     let mut cases = Vec::new();
     for arr in [
         [1, 2, 3],
@@ -225,6 +240,7 @@ fn stdlib_sort_median_five_engines() {
         }
     }
     suite(
+        &mut batch,
         &[
             ("dst", "u32", 0),
             ("a", "u32", 0),
@@ -234,10 +250,12 @@ fn stdlib_sort_median_five_engines() {
         "cant sort::median3_acc_u32(&mut dst,&a,&b,&c)",
         &cases,
     );
+    batch.finish();
 }
 
 #[test]
 fn stdlib_sort_comparators_and_assertions_five_engines() {
+    let mut batch = NativeBatch::default();
     for ty in ["u32", "i32", "key_val_u32"] {
         let signed = ty == "i32";
         let paired = ty == "key_val_u32";
@@ -292,8 +310,14 @@ fn stdlib_sort_comparators_and_assertions_five_engines() {
         } else {
             "&mut a,&mut b,&mut trace,bit"
         };
-        suite(&fields, &format!("cant sort::cswap_{ty}({args})"), &cases);
+        suite(
+            &mut batch,
+            &fields,
+            &format!("cant sort::cswap_{ty}({args})"),
+            &cases,
+        );
     }
+    batch.finish();
 }
 
 #[test]

@@ -217,7 +217,7 @@ impl NativeBatch {
             Command::new("rustc")
                 .args([
                     "--edition",
-                    "2021",
+                    "2024",
                     "-D",
                     "warnings",
                     "--crate-name",
@@ -228,6 +228,81 @@ impl NativeBatch {
                 .arg(rs_bin.path()),
         );
         native(&mut Command::new(rs_bin.path()));
+    }
+}
+
+fn format_u32_list(vals: &[u32], rust: bool) -> String {
+    let mut out = String::new();
+    for (i, v) in vals.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        if rust {
+            if i == 0 {
+                out += &format!("{v}u32");
+            } else {
+                out += &format!("{v}");
+            }
+        } else {
+            out += &format!("{v}u");
+        }
+    }
+    out
+}
+
+pub(super) fn emit_field_init(
+    body: &mut String,
+    fields: &[(&str, usize)],
+    values: &[u32],
+    rust: bool,
+) {
+    let mut off = 0;
+    for &(name, len) in fields {
+        if len == 0 {
+            let v = values[off];
+            *body += &format!("s.{name}={v}{};", if rust { "u32" } else { "u" });
+            off += 1;
+        } else {
+            let list = format_u32_list(&values[off..off + len], rust);
+            if rust {
+                *body += &format!("s.{name}=[{list}];");
+            } else {
+                *body += &format!(
+                    "{{static const uint32_t v[]={{{list}}};memcpy(s.{name},v,sizeof(s.{name}));}}"
+                );
+            }
+            off += len;
+        }
+    }
+}
+
+pub(super) fn emit_field_check(
+    body: &mut String,
+    fields: &[(&str, usize)],
+    values: &[u32],
+    rust: bool,
+) {
+    let mut off = 0;
+    for &(name, len) in fields {
+        if len == 0 {
+            let v = values[off];
+            *body += &if rust {
+                format!("assert_eq!(s.{name},{v}u32);")
+            } else {
+                format!("assert(s.{name}=={v}u);")
+            };
+            off += 1;
+        } else {
+            let list = format_u32_list(&values[off..off + len], rust);
+            if rust {
+                *body += &format!("assert_eq!(&s.{name}[..],&[{list}][..]);");
+            } else {
+                *body += &format!(
+                    "{{static const uint32_t v[]={{{list}}};assert(memcmp(s.{name},v,sizeof(s.{name}))==0);}}"
+                );
+            }
+            off += len;
+        }
     }
 }
 

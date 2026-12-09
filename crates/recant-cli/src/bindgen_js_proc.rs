@@ -1,6 +1,7 @@
 use super::js_expr::expr;
-use super::{Kernel, block_transfers, entry, landing, read_values, target};
-use recant_mir::ir::{FlagOp, Instr, Link, Proc, UpdateOp, Value};
+use super::plan::{ProcPlan, StepPlan, TailPlan};
+use super::{Kernel, Transfer, read_values};
+use recant_mir::ir::{FlagOp, Instr, Proc, UpdateOp, Value};
 
 fn live(values: impl IntoIterator<Item = Value>) -> String {
     let terms: Vec<_> = values
@@ -14,9 +15,9 @@ fn live(values: impl IntoIterator<Item = Value>) -> String {
     }
 }
 
-fn transfer(values: &[Value], load: bool) -> String {
+fn transfer(values: &[Transfer], load: bool) -> String {
     let mut out = String::new();
-    for (i, v) in values.iter().enumerate() {
+    for &(i, v) in values {
         let v = v.0;
         out += &if load {
             format!("v[{v}] = w[{i}]; f[{v}] = g[{i}];\n")
@@ -25,6 +26,41 @@ fn transfer(values: &[Value], load: bool) -> String {
         };
     }
     out
+}
+
+fn step(s: &StepPlan, k: &Kernel) -> String {
+    match s {
+        StepPlan::Loads(loads) => transfer(loads, true),
+        StepPlan::Stores(stores) => transfer(stores, false),
+        StepPlan::HeadFork { cond, true_edge } => {
+            let mut out = live(read_values(cond));
+            out += "{\n";
+            let c = expr(&mut out, cond);
+            out + &format!("if (({c} !== 0) !== (edge === {true_edge})) {{ return 1; }}\n}}\n")
+        }
+        StepPlan::Assert {
+            cond,
+            expect_nonzero,
+        } => {
+            let mut out = live(read_values(cond));
+            out += "{\n";
+            let c = expr(&mut out, cond);
+            let op = if *expect_nonzero { "===" } else { "!==" };
+            out + &format!("if ({c} {op} 0) {{ return 1; }}\n}}\n")
+        }
+        StepPlan::Call {
+            pre_stores,
+            target,
+            post_loads,
+        } => {
+            transfer(pre_stores, false)
+                + &format!(
+                    "{{ const status = recant_p{target}(w, g, m); if (status !== 0) {{ return status; }} }}\n"
+                )
+                + &transfer(post_loads, true)
+        }
+        StepPlan::Instr(i) => instruction(i, k),
+    }
 }
 
 fn instruction(i: &Instr, k: &Kernel) -> String {
@@ -52,19 +88,7 @@ fn instruction(i: &Instr, k: &Kernel) -> String {
             );
             out
         }
-        Instr::Call {
-            dir,
-            proc,
-            args,
-            results,
-        } => {
-            transfer(args, false)
-                + &format!(
-                    "{{ const status = {}(w, g, m); if (status !== 0) {{ return status; }} }}\n",
-                    format_args!("recant_p{}", target(*proc, *dir))
-                )
-                + &transfer(results, true)
-        }
+        Instr::Call { .. } => unreachable!("calls are lowered via StepPlan::Call"),
         Instr::Mem { op, dst, src, addr } => {
             let mut out = live(read_values(addr).into_iter().chain([*src]));
             out += "{\n";
@@ -106,74 +130,48 @@ fn instruction(i: &Instr, k: &Kernel) -> String {
 }
 
 pub(super) fn procedure(id: usize, p: &Proc, k: &Kernel, ts: bool) -> String {
-    let blocks: Vec<_> = p
-        .blocks
-        .iter()
-        .map(|b| super::go_values::compact(b))
-        .collect();
-    let n = blocks.iter().map(|(_, n)| *n).max().unwrap_or(1);
+    let plan = ProcPlan::of(p);
+    let n = plan.slots;
     let mut out = format!(
         "function recant_p{id}(w{bank}, g{bank}, m{bank}){stop} {{\nconst v = new Uint32Array({n}), f = new Uint32Array({n});\nlet pc = {}, edge = 0;\nfor (;;) {{ switch (pc) {{\n",
-        entry(p),
+        plan.entry,
         bank = super::js::annotation(ts, "globalThis.Uint32Array"),
         stop = super::js::annotation(ts, "RecantStopCode")
     );
-    for (b, (block, _)) in blocks.iter().enumerate() {
-        let (loads, stores) = block_transfers(block);
+    for (b, block) in plan.blocks.iter().enumerate() {
         out += &format!("case {b}: {{\n");
-        for (i, v) in loads {
-            out += &format!("v[{}] = w[{i}]; f[{}] = g[{i}];\n", v.0, v.0);
-        }
-        if let Link::Fork(f) = &block.head {
-            out += &live(read_values(&f.cond));
-            out += "{\n";
-            let cond = expr(&mut out, &f.cond);
-            out += &format!(
-                "if (({cond} !== 0) !== (edge === {})) {{ return 1; }}\n}}\n",
-                f.labels[0].0
-            );
-        }
-        for i in &block.body {
-            out += &instruction(i, k);
+        let mut unburned = false;
+        for s in &block.steps {
+            out += &step(s, k);
             if matches!(
-                i,
-                Instr::Flag {
+                s,
+                StepPlan::Instr(Instr::Flag {
                     op: FlagOp::Unburn,
                     ..
-                }
+                })
             ) {
+                unburned = true;
                 break;
             }
         }
-        if block.body.iter().any(|i| {
-            matches!(
-                i,
-                Instr::Flag {
-                    op: FlagOp::Unburn,
-                    ..
-                }
-            )
-        }) {
+        if unburned {
             out += "}\n";
             continue;
         }
-        for (i, v) in stores {
-            out += &format!("w[{i}] = v[{}]; g[{i}] = f[{}];\n", v.0, v.0);
-        }
         match &block.tail {
-            Link::Ends(_) => out += "return 0;\n",
-            Link::Jump(l, _) => {
-                out += &format!("edge = {}; pc = {}; break;\n", l.0, landing(p, *l))
-            }
-            Link::Fork(f) => {
-                out += &live(read_values(&f.cond));
-                let cond = expr(&mut out, &f.cond);
+            TailPlan::Return => out += "return 0;\n",
+            TailPlan::Jump { edge, pc } => out += &format!("edge = {edge}; pc = {pc}; break;\n"),
+            TailPlan::Fork {
+                cond,
+                then_edge,
+                then_pc,
+                else_edge,
+                else_pc,
+            } => {
+                out += &live(read_values(cond));
+                let cond = expr(&mut out, cond);
                 out += &format!(
-                    "if ({cond} !== 0) {{ edge = {}; pc = {}; }} else {{ edge = {}; pc = {}; }}\nbreak;\n",
-                    f.labels[0].0,
-                    landing(p, f.labels[0]),
-                    f.labels[1].0,
-                    landing(p, f.labels[1])
+                    "if ({cond} !== 0) {{ edge = {then_edge}; pc = {then_pc}; }} else {{ edge = {else_edge}; pc = {else_pc}; }}\nbreak;\n"
                 );
             }
         }

@@ -20,7 +20,7 @@ use super::{BlockFlags, Fault, Flag, Gives, Need, Summary, Sums};
 use crate::ids::IdMap;
 use crate::interp::Site;
 use crate::invert::{self, Oriented};
-use crate::ir::{Dir, Expr, Link, Proc, Region, Value};
+use crate::ir::{Dir, Expr, Instr, Link, Proc, Region, Value};
 use crate::wf::{Checked, ProcInfo};
 use recant_ast::diag::Code;
 
@@ -42,6 +42,13 @@ enum F {
 /// Per-block forward flag trace across all blocks of a procedure.
 type ProcBlocks = Vec<Option<BlockFlags>>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Record {
+    None,
+    Full,
+    Barriers,
+}
+
 /// The state of one walk.
 struct Walk<'c> {
     c: &'c Checked<'c>,
@@ -59,8 +66,9 @@ struct Walk<'c> {
     entered: Vec<Option<Vec<F>>>,
     /// The flags at the procedure's end, once it was reached.
     end: Option<Vec<F>>,
-    /// Optional per-block forward flag trace: `trace[b][0]` on entry and
-    /// `trace[b][k + 1]` immediately after `block.body[k]`.
+    /// How forward flag states are recorded for each block.
+    record: Record,
+    /// Optional per-block forward flag trace (`Full` or `Barriers`).
     trace: Option<ProcBlocks>,
     faults: Vec<Fault>,
 }
@@ -73,15 +81,22 @@ pub(super) fn proc(
     dir: Dir,
     sums: &Sums,
 ) -> (Vec<Fault>, Summary) {
-    let (faults, summary, _) = run(c, proc, dir, sums, false);
+    let (faults, summary, _) = run(c, proc, dir, sums, Record::None);
     (faults, summary)
 }
 
 /// Walk `main` forward with `sums`, recording concrete park flags at entry and
 /// after every instruction of each reachable block.
 pub(super) fn main_forward(c: &Checked, sums: &Sums) -> (Vec<Fault>, ProcBlocks) {
-    let (faults, _, trace) = run(c, None, Dir::Forward, sums, true);
+    let (faults, _, trace) = run(c, None, Dir::Forward, sums, Record::Full);
     (faults, trace.expect("trace recorded"))
+}
+
+/// Walk `main` forward with `sums`, recording concrete park flags only at
+/// barriers: block entry, after each flag/call instruction, and block end.
+pub(super) fn main_barriers(c: &Checked, sums: &Sums) -> (Vec<Fault>, ProcBlocks) {
+    let (faults, _, trace) = run(c, None, Dir::Forward, sums, Record::Barriers);
+    (faults, trace.expect("barriers recorded"))
 }
 
 fn run(
@@ -89,7 +104,7 @@ fn run(
     proc: Option<usize>,
     dir: Dir,
     sums: &Sums,
-    record: bool,
+    record: Record,
 ) -> (Vec<Fault>, Summary, Option<ProcBlocks>) {
     let n = c.module().vars.len();
     let info = match proc {
@@ -108,7 +123,8 @@ fn run(
         env: IdMap::default(),
         entered: vec![None; n_blocks],
         end: None,
-        trace: record.then(|| vec![None; n_blocks]),
+        record,
+        trace: (record != Record::None).then(|| vec![None; n_blocks]),
         faults: Vec::new(),
     };
     let mut start = match proc {
@@ -339,23 +355,58 @@ impl Walk<'_> {
             self.reads(&f.cond, what, site);
         }
         let n_vars = self.needs.len();
-        let mut states = self.trace.is_some().then(|| {
-            let mut v = Vec::with_capacity(block.body.len() + 1);
-            v.push(self.current_flags(n_vars));
-            v
-        });
+        let mut cur_flags = (self.record != Record::None).then(|| self.current_flags(n_vars));
+        let mut states = match self.record {
+            Record::None => None,
+            Record::Full => {
+                let mut v = Vec::with_capacity(block.body.len() + 1);
+                v.push(cur_flags.as_ref().unwrap().clone());
+                Some(v)
+            }
+            Record::Barriers => Some(vec![cur_flags.as_ref().unwrap().clone()]),
+        };
         let n = block.body.len();
         for i in 0..n {
             let k = match self.dir {
                 Dir::Forward => i,
                 Dir::Backward => n - 1 - i,
             };
-            self.instr(Oriented::of(&block.body[k], self.dir), Site::Instr(b, k));
-            if let Some(st) = &mut states {
-                st.push(self.current_flags(n_vars));
+            let ins = &block.body[k];
+            self.instr(Oriented::of(ins, self.dir), Site::Instr(b, k));
+            if let Some(cf) = &mut cur_flags {
+                match ins {
+                    Instr::Flag { dst, .. } => {
+                        if let Some(&(f, slot)) = self.env.get(dst) {
+                            cf[slot] = match self.known(f) {
+                                F::Is(g) => g.flag(),
+                                _ => None,
+                            };
+                        }
+                    }
+                    Instr::Call { results, .. } => {
+                        for (slot, v) in results.iter().enumerate() {
+                            cf[slot] = self.env.get(v).and_then(|&(f, _)| match self.known(f) {
+                                F::Is(g) => g.flag(),
+                                _ => None,
+                            });
+                        }
+                    }
+                    Instr::Update { .. } | Instr::Swap { .. } | Instr::Mem { .. } => {}
+                }
+                if let Some(st) = &mut states
+                    && (self.record == Record::Full
+                        || matches!(ins, Instr::Flag { .. } | Instr::Call { .. }))
+                {
+                    st.push(cf.clone());
+                }
             }
         }
-        if let (Some(trace), Some(st)) = (&mut self.trace, states) {
+        if let (Some(trace), Some(mut st)) = (&mut self.trace, states) {
+            if self.record == Record::Barriers
+                && let Some(cf) = cur_flags
+            {
+                st.push(cf);
+            }
             trace[b] = Some(st);
         }
         let site = self.site(b, false);

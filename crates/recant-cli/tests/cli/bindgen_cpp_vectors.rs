@@ -103,9 +103,9 @@ pub(crate) fn lanes(layout: &Layout, vars: &[recant_ast::ast::Name]) -> Vec<Opti
     out
 }
 
-fn assign(paths: &[Option<Lane>], words: &[u32]) -> String {
+fn assign(ns: &str, paths: &[Option<Lane>], words: &[u32]) -> String {
     assert_eq!(paths.len(), words.len());
-    let mut body = "{ kernel::State s;\n".to_string();
+    let mut body = format!("{{ {ns}::State s;\n");
     for (i, lane) in paths.iter().enumerate() {
         let Some(lane) = lane else { continue };
         if lane.low {
@@ -141,38 +141,44 @@ fn compare(paths: &[Option<Lane>], words: &[u32]) -> String {
     body
 }
 
-fn case(file: &std::path::Path, start: &[u32], fuel: u32, budget: u32) -> String {
-    let src = std::fs::read_to_string(file).unwrap();
-    let parsed = recant_syntax::contracts::parse_file(file, &src).unwrap();
-    let layout = recant_syntax::host_layout::read_file_tagged(file, &src, true).unwrap();
-    let paths = lanes(&layout, &parsed.program.vars);
+fn case(
+    ns: &str,
+    file: &std::path::Path,
+    paths: &[Option<Lane>],
+    start: &[u32],
+    fuel: u32,
+    budget: u32,
+    want: Option<&Outcome>,
+) -> String {
     let expected = golden(file.to_str().unwrap(), start, false, fuel, budget);
-    let mut body = assign(&paths, start);
+    if let Some(w) = want {
+        assert_eq!(&expected, w);
+    }
+    let mut body = assign(ns, paths, start);
     match expected {
         Outcome::Ok(end) => {
-            body += "assert(kernel::ok(kernel::forward(s)));\n";
-            body += &compare(&paths, &end);
+            body += &format!("assert({ns}::ok({ns}::forward(s)));\n");
+            body += &compare(paths, &end);
             match golden(file.to_str().unwrap(), &end, true, fuel, budget) {
                 Outcome::Ok(restored) => {
                     assert_eq!(restored, start);
-                    body += "assert(kernel::ok(kernel::backward(s))); assert(s == before);\n";
-                    body += &compare(&paths, start);
+                    body += &format!("assert({ns}::ok({ns}::backward(s))); assert(s == before);\n");
+                    body += &compare(paths, start);
                 }
                 Outcome::Stop(stop) => {
                     body += &format!(
-                        "before = s; assert(kernel::backward(s) == kernel::Stop::{stop}); assert(s == before);\n"
+                        "before = s; assert({ns}::backward(s) == {ns}::Stop::{stop}); assert(s == before);\n"
                     );
                 }
             }
         }
         Outcome::Stop(stop) => {
-            body += &format!(
-                "assert(kernel::forward(s) == kernel::Stop::{stop}); assert(s == before);\n"
-            );
+            body +=
+                &format!("assert({ns}::forward(s) == {ns}::Stop::{stop}); assert(s == before);\n");
             let reverse = golden(file.to_str().unwrap(), start, true, fuel, budget);
             if let Outcome::Stop(stop) = reverse {
                 body += &format!(
-                    "assert(kernel::backward(s) == kernel::Stop::{stop}); assert(s == before);\n"
+                    "assert({ns}::backward(s) == {ns}::Stop::{stop}); assert(s == before);\n"
                 );
             }
         }
@@ -180,8 +186,15 @@ fn case(file: &std::path::Path, start: &[u32], fuel: u32, budget: u32) -> String
     body + "}\n"
 }
 
+fn file_paths(file: &std::path::Path, src: &str) -> Vec<Option<Lane>> {
+    let parsed = recant_syntax::contracts::parse_file(file, src).unwrap();
+    let layout = recant_syntax::host_layout::read_file_tagged(file, src, true).unwrap();
+    lanes(&layout, &parsed.program.vars)
+}
+
 #[test]
 fn bindgen_cpp_committed_vectors_match_all_words_and_reverse() {
+    let mut batch = super::CppBatch::default();
     for relative in [
         "../ed2027/const_records.rc",
         "../ed2027/tuples.rc",
@@ -199,26 +212,28 @@ fn bindgen_cpp_committed_vectors_match_all_words_and_reverse() {
     ] {
         let file = examples_dir().join(relative);
         let src = std::fs::read_to_string(&file).unwrap();
+        let paths = file_paths(&file, &src);
+        let ns = batch.next_ns();
         let mut body = String::new();
         for run in runs(&src).unwrap() {
-            assert_eq!(
-                golden(
-                    file.to_str().unwrap(),
-                    &run.start,
-                    false,
-                    run.fuel,
-                    run.budget
-                ),
-                run.want
+            body += &case(
+                &ns,
+                &file,
+                &paths,
+                &run.start,
+                run.fuel,
+                run.budget,
+                Some(&run.want),
             );
-            body += &case(&file, &run.start, run.fuel, run.budget);
         }
-        super::compile(&[super::bindings(&file, "cpp", "kernel")], &body);
+        batch.push(super::bindings(&file, "cpp", &ns), &body);
     }
+    batch.finish();
 }
 
 #[test]
 fn bindgen_cpp_signed_division_and_shift_boundaries_match_both_engines() {
+    let mut batch = super::CppBatch::default();
     for ty in ["i32", "i64"] {
         let unsigned = if ty == "i64" { "u64" } else { "u32" };
         let division = if ty == "i32" {
@@ -231,6 +246,8 @@ fn bindgen_cpp_signed_division_and_shift_boundaries_match_both_engines() {
         );
         let file = crate::support::Temp::with("cpp-arithmetic.rc", &src);
         let parsed = recant_syntax::contracts::parse_file(file.path(), &src).unwrap();
+        let paths = file_paths(file.path(), &src);
+        let ns = batch.next_ns();
         let min = if ty == "i64" {
             i64::MIN
         } else {
@@ -262,10 +279,11 @@ fn bindgen_cpp_signed_division_and_shift_boundaries_match_both_engines() {
                 })
                 .collect();
             start.resize(parsed.program.vars.len(), 0);
-            body += &case(file.path(), &start, 200000, 200000);
+            body += &case(&ns, file.path(), &paths, &start, 200000, 200000, None);
         }
-        super::compile(&[super::bindings(file.path(), "cpp", "kernel")], &body);
+        batch.push(super::bindings(file.path(), "cpp", &ns), &body);
     }
+    batch.finish();
 }
 
 #[test]
@@ -273,6 +291,7 @@ fn bindgen_cpp_unsigned_wide_wrap_matches_both_engines() {
     let src = "edition \"2027\"\na: u64\nb: u64\ncount: u64\nsum: u64\ndifference: u64\nproduct: u64\nleft: u64\nright: u64\nfn main() { sum += a + b; difference -= a - b; product ^= a * b; left ^= a << count; right ^= a >> count }";
     let file = crate::support::Temp::with("cpp-wide-wrap.rc", src);
     let parsed = recant_syntax::contracts::parse_file(file.path(), src).unwrap();
+    let paths = file_paths(file.path(), src);
     let mut body = String::new();
     for count in [0, 1, 31, 32, 63, 64, 65, 0x1_0000_0001] {
         let mut start: Vec<u32> = [u64::MAX, 2, count, 0, 0, 0, 0, 0]
@@ -280,7 +299,7 @@ fn bindgen_cpp_unsigned_wide_wrap_matches_both_engines() {
             .flat_map(|v| [v as u32, (v >> 32) as u32])
             .collect();
         start.resize(parsed.program.vars.len(), 0);
-        body += &case(file.path(), &start, 200000, 200000);
+        body += &case("kernel", file.path(), &paths, &start, 200000, 200000, None);
     }
     super::compile(&[super::bindings(file.path(), "cpp", "kernel")], &body);
 }

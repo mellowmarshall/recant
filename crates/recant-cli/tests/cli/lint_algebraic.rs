@@ -2,7 +2,6 @@ use crate::support::{Ran, Temp, recant};
 use recant_cli::exit::Exit;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 fn command(cmd: &str, path: &Path, flags: &[&str]) -> Ran {
     let mut args = vec![cmd, path.to_str().unwrap()];
@@ -10,22 +9,158 @@ fn command(cmd: &str, path: &Path, flags: &[&str]) -> Ran {
     recant(&args)
 }
 
-fn json(result: &Ran, assertions: &str) {
-    let file = Temp::with("algebraic.json", &result.out);
-    let parsed = Command::new("python3")
-        .args([
-            "-I",
-            "-c",
-            &format!("import json,sys\ns=json.load(sys.stdin)\n{assertions}"),
-        ])
-        .stdin(fs::File::open(file.path()).unwrap())
-        .output()
-        .unwrap();
-    assert!(
-        parsed.status.success(),
-        "{result:?}\n{}",
-        String::from_utf8_lossy(&parsed.stderr)
-    );
+#[derive(Debug)]
+enum JVal {
+    Null,
+    Bool(bool),
+    Num(i64),
+    Str,
+    Arr(Vec<JVal>),
+    Obj(Vec<(String, JVal)>),
+}
+
+impl JVal {
+    fn get(&self, key: &str) -> Option<&JVal> {
+        match self {
+            JVal::Obj(fs) => fs.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+    fn as_bool(&self) -> bool {
+        match *self {
+            JVal::Bool(b) => b,
+            _ => panic!("expected bool, got {self:?}"),
+        }
+    }
+    fn as_i64(&self) -> i64 {
+        match *self {
+            JVal::Num(n) => n,
+            _ => panic!("expected int, got {self:?}"),
+        }
+    }
+    fn as_arr(&self) -> &[JVal] {
+        match self {
+            JVal::Arr(xs) => xs,
+            _ => panic!("expected array, got {self:?}"),
+        }
+    }
+}
+
+fn parse_json(text: &str) -> JVal {
+    let b = text.as_bytes();
+    let mut i = 0usize;
+    fn ws(b: &[u8], i: &mut usize) {
+        while *i < b.len() && b[*i].is_ascii_whitespace() {
+            *i += 1;
+        }
+    }
+    fn str_lit(b: &[u8], i: &mut usize) -> String {
+        assert_eq!(b[*i], b'"');
+        *i += 1;
+        let mut s = String::new();
+        while *i < b.len() && b[*i] != b'"' {
+            if b[*i] == b'\\' {
+                *i += 1;
+                s.push(b[*i] as char);
+            } else {
+                s.push(b[*i] as char);
+            }
+            *i += 1;
+        }
+        assert_eq!(b[*i], b'"');
+        *i += 1;
+        s
+    }
+    fn val(b: &[u8], i: &mut usize) -> JVal {
+        ws(b, i);
+        match b[*i] {
+            b'{' => {
+                *i += 1;
+                let mut fs = Vec::new();
+                ws(b, i);
+                if b[*i] == b'}' {
+                    *i += 1;
+                    return JVal::Obj(fs);
+                }
+                loop {
+                    ws(b, i);
+                    let k = str_lit(b, i);
+                    ws(b, i);
+                    assert_eq!(b[*i], b':');
+                    *i += 1;
+                    let v = val(b, i);
+                    fs.push((k, v));
+                    ws(b, i);
+                    if b[*i] == b',' {
+                        *i += 1;
+                    } else {
+                        assert_eq!(b[*i], b'}');
+                        *i += 1;
+                        return JVal::Obj(fs);
+                    }
+                }
+            }
+            b'[' => {
+                *i += 1;
+                let mut xs = Vec::new();
+                ws(b, i);
+                if b[*i] == b']' {
+                    *i += 1;
+                    return JVal::Arr(xs);
+                }
+                loop {
+                    xs.push(val(b, i));
+                    ws(b, i);
+                    if b[*i] == b',' {
+                        *i += 1;
+                    } else {
+                        assert_eq!(b[*i], b']');
+                        *i += 1;
+                        return JVal::Arr(xs);
+                    }
+                }
+            }
+            b'"' => {
+                let _ = str_lit(b, i);
+                JVal::Str
+            }
+            b't' => {
+                assert!(b[*i..].starts_with(b"true"));
+                *i += 4;
+                JVal::Bool(true)
+            }
+            b'f' => {
+                assert!(b[*i..].starts_with(b"false"));
+                *i += 5;
+                JVal::Bool(false)
+            }
+            b'n' => {
+                assert!(b[*i..].starts_with(b"null"));
+                *i += 4;
+                JVal::Null
+            }
+            _ => {
+                let start = *i;
+                if b[*i] == b'-' {
+                    *i += 1;
+                }
+                while *i < b.len() && b[*i].is_ascii_digit() {
+                    *i += 1;
+                }
+                let n: i64 = std::str::from_utf8(&b[start..*i]).unwrap().parse().unwrap();
+                JVal::Num(n)
+            }
+        }
+    }
+    let out = val(b, &mut i);
+    ws(b, &mut i);
+    assert_eq!(i, b.len(), "trailing json: {text}");
+    out
+}
+
+fn check_lint_json(result: &Ran, check: impl FnOnce(&JVal)) {
+    let parsed = parse_json(&result.out);
+    check(&parsed);
 }
 
 fn program(modern: bool, body: &str) -> String {
@@ -44,16 +179,27 @@ fn fixed(source: &str, rules: &str) -> String {
     assert_eq!(detected.code, Exit::Diagnostics, "{source}\n{detected:?}");
     let result = command("lint", file.path(), &["--rule", rules, "--fix", "--json"]);
     assert_eq!(result.code, Exit::Ok, "{source}\n{result:?}");
-    json(
-        &result,
-        "assert s['ok'] and s['fixed_count'] > 0 and all(i['fixed'] for i in s['lints'])",
-    );
+    check_lint_json(&result, |s| {
+        assert!(s.get("ok").unwrap().as_bool(), "{result:?}");
+        assert!(s.get("fixed_count").unwrap().as_i64() > 0, "{result:?}");
+        assert!(
+            s.get("lints")
+                .unwrap()
+                .as_arr()
+                .iter()
+                .all(|i| i.get("fixed").unwrap().as_bool()),
+            "{result:?}"
+        );
+    });
     let after = command("test", file.path(), &["--engine", "both"]);
     assert_eq!(after.code, Exit::Ok, "{source}\n{after:?}");
     let text = fs::read_to_string(file.path()).unwrap();
     let again = command("lint", file.path(), &["--rule", rules, "--fix", "--json"]);
     assert_eq!(again.code, Exit::Ok, "{again:?}");
-    json(&again, "assert s['lints'] == [] and s['fixed_count'] == 0");
+    check_lint_json(&again, |s| {
+        assert!(s.get("lints").unwrap().as_arr().is_empty(), "{again:?}");
+        assert_eq!(s.get("fixed_count").unwrap().as_i64(), 0, "{again:?}");
+    });
     assert_eq!(fs::read_to_string(file.path()).unwrap(), text);
     text
 }
@@ -213,7 +359,10 @@ fn unchanged(source: &str) {
         &["--fix", "--json", "--rule", "zero-update,inverse-pair"],
     );
     assert_eq!(result.code, Exit::Ok, "{source}\n{result:?}");
-    json(&result, "assert not s['lints'] and s['fixed_count'] == 0");
+    check_lint_json(&result, |s| {
+        assert!(s.get("lints").unwrap().as_arr().is_empty(), "{result:?}");
+        assert_eq!(s.get("fixed_count").unwrap().as_i64(), 0, "{result:?}");
+    });
     assert_eq!(fs::read_to_string(file.path()).unwrap(), source);
     assert_eq!(command("test", file.path(), &["--engine", "both"]), before);
 }
@@ -243,10 +392,12 @@ fn lint_algebraic_gate_rejects_bad_vectors() {
             &["--rule", "zero-update", "--fix", "--json"],
         );
         assert_eq!(result.code, Exit::Diagnostics, "{result:?}");
-        json(
-            &result,
-            "assert s['fixed_count'] == 0 and len(s['lints']) == 1 and not s['lints'][0]['fixed']",
-        );
+        check_lint_json(&result, |s| {
+            assert_eq!(s.get("fixed_count").unwrap().as_i64(), 0, "{result:?}");
+            let lints = s.get("lints").unwrap().as_arr();
+            assert_eq!(lints.len(), 1, "{result:?}");
+            assert!(!lints[0].get("fixed").unwrap().as_bool(), "{result:?}");
+        });
         assert_eq!(fs::read_to_string(file.path()).unwrap(), source);
     }
     let source = program(true, "x += 0");

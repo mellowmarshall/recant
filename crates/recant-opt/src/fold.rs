@@ -235,9 +235,14 @@ pub(crate) fn optimize_parked(
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, usize) {
     let flagged = pipeline::tracks_charge(m);
-    if flagged && !pipeline::parks_safe(m) {
-        return (m.clone(), 0);
-    }
+    let guard = if flagged {
+        let Some(g) = pipeline::FlagGuard::new(m) else {
+            return (m.clone(), 0);
+        };
+        Some(g)
+    } else {
+        None
+    };
     let Some(mut base) = cost::costed(m) else {
         return (m.clone(), 0);
     };
@@ -258,7 +263,11 @@ pub(crate) fn optimize_parked(
                         continue;
                     };
                     if after.cost.improves(&base.cost)
-                        && (!flagged || pipeline::flags_kept(&cur, &cand))
+                        && guard.as_ref().is_none_or(|g| {
+                            base.check(&cand, place)
+                                .0
+                                .is_ok_and(|chk| g.allows(&chk, place))
+                        })
                         && accept(&cur, &cand)
                     {
                         cur = cand;

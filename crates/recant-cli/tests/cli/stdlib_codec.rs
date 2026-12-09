@@ -1,9 +1,11 @@
-use crate::stdlib_codec_targets::{bad, compile, good, suite};
+use crate::bindgen_native::NativeBatch;
+use crate::stdlib_codec_targets::{bad, good, suite};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
 #[test]
 fn stdlib_codec_zigzag_and_gray_all_targets() {
+    let mut batch = NativeBatch::default();
     for (ty, bits) in [("u32", 32), ("u64", 64)] {
         let mask = if bits == 32 {
             u32::MAX as u64
@@ -29,12 +31,14 @@ fn stdlib_codec_zigzag_and_gray_all_targets() {
                 })
                 .collect::<Vec<_>>();
             suite(
+                &mut batch,
                 &[("src", ty, 0), ("dst", ty, 0)],
                 &format!("zigzag_{operation}_{ty}(&src, &mut dst)"),
                 &cases,
             );
         }
         suite(
+            &mut batch,
             &[("src", ty, 0), ("encoded", ty, 0), ("decoded", ty, 0)],
             &format!(
                 "zigzag_encode_{ty}(&src, &mut encoded)\ncant lib::zigzag_decode_{ty}(&encoded, &mut decoded)"
@@ -56,6 +60,7 @@ fn stdlib_codec_zigzag_and_gray_all_targets() {
         ("decode", encoded.into_iter().zip(values).collect()),
     ] {
         suite(
+            &mut batch,
             &[("src", "u32", 0), ("dst", "u32", 0)],
             &format!("gray_{operation}_u32(&src, &mut dst)"),
             &pairs
@@ -70,6 +75,7 @@ fn stdlib_codec_zigzag_and_gray_all_targets() {
         );
     }
     suite(
+        &mut batch,
         &[
             ("src", "u32", 0),
             ("encoded", "u32", 0),
@@ -82,10 +88,12 @@ fn stdlib_codec_zigzag_and_gray_all_targets() {
             .map(|(x, g)| good(&[x, 0, 0], &[x, g, x]))
             .collect::<Vec<_>>(),
     );
+    batch.finish();
 }
 
 #[test]
 fn stdlib_codec_morton_all_targets() {
+    let mut batch = NativeBatch::default();
     let triples = [
         [0, 0, 0],
         [1, 0, 1],
@@ -108,9 +116,20 @@ fn stdlib_codec_morton_all_targets() {
         encoded.push(bad(&[x, y, 7]));
     }
     let fields = [("x", "u32", 0), ("y", "u32", 0), ("z", "u32", 0)];
-    suite(&fields, "morton2d_encode(&x, &y, &mut z)", &encoded);
-    suite(&fields, "morton2d_decode(&z, &mut x, &mut y)", &decoded);
     suite(
+        &mut batch,
+        &fields,
+        "morton2d_encode(&x, &y, &mut z)",
+        &encoded,
+    );
+    suite(
+        &mut batch,
+        &fields,
+        "morton2d_decode(&z, &mut x, &mut y)",
+        &decoded,
+    );
+    suite(
+        &mut batch,
         &[
             ("x", "u32", 0),
             ("y", "u32", 0),
@@ -124,10 +143,12 @@ fn stdlib_codec_morton_all_targets() {
             .map(|[x, y, z]| good(&[x, y, 0, 0, 0], &[x, y, z, x, y]))
             .collect::<Vec<_>>(),
     );
+    batch.finish();
 }
 
 #[test]
 fn stdlib_codec_bytes_all_targets() {
+    let mut batch = NativeBatch::default();
     for (order, word) in [("le", 0x80ff0100), ("be", 0x0001ff80)] {
         let mut packed = vec![
             good(&[0, 0, 1, 255, 128], &[word, 0, 1, 255, 128]),
@@ -147,6 +168,7 @@ fn stdlib_codec_bytes_all_targets() {
         }
         let fields = [("word", "u32", 0), ("bytes", "u32", 4)];
         suite(
+            &mut batch,
             &fields,
             &format!("pack_bytes4_{order}(&bytes, &mut word)"),
             &packed,
@@ -168,22 +190,27 @@ fn stdlib_codec_bytes_all_targets() {
             })
             .collect::<Vec<_>>();
         suite(
+            &mut batch,
             &fields,
             &format!("unpack_bytes4_{order}(&word, &mut bytes)"),
             &cases,
         );
     }
+    batch.finish();
 }
 
 #[test]
 fn stdlib_codec_delta_and_whitening_all_targets() {
+    let mut batch = NativeBatch::default();
     for (ty, name) in [("u32", "delta_encode"), ("i32", "delta_encode_i32")] {
         suite(
+            &mut batch,
             &[("buf", ty, 1)],
             &format!("{name}(&mut buf)"),
             &[good(&[0xffffffff], &[0xffffffff])],
         );
         suite(
+            &mut batch,
             &[("buf", ty, 6)],
             &format!("{name}(&mut buf)"),
             &[
@@ -224,11 +251,13 @@ fn stdlib_codec_delta_and_whitening_all_targets() {
             })
             .collect::<Vec<_>>();
         suite(
+            &mut batch,
             &[("key", "u32", 0), ("buf", "u32", len)],
             "feistel_whiten(&mut buf, &key)",
             &cases,
         );
     }
+    batch.finish();
 }
 
 #[test]
@@ -255,26 +284,32 @@ fn stdlib_codec_showcase_and_multimodule_bindgen() {
     assert_eq!(checked.code, Exit::Ok, "{checked:?}");
     let result = recant(&["test", file.path().to_str().unwrap(), "--engine", "both"]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");
-    for lang in ["c", "rust"] {
-        let binding = recant(&[
-            "bindgen",
-            file.path().to_str().unwrap(),
-            "--lang",
-            lang,
-            "--name",
-            "kernel",
-        ]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s={0}; s.value=1; s.crc=UINT32_MAX; KernelState before=s; assert(kernel_forward(&s)==0); assert(s.value==1 && s.encoded==2 && s.crc==UINT32_C(2121149407)); assert(kernel_backward(&s)==0); assert(memcmp(&s,&before,sizeof(s))==0);"
-        } else {
-            "let mut s=KernelState::default(); s.value=1; s.crc=u32::MAX; let before=s.clone(); assert_eq!(kernel_forward(&mut s),Ok(())); assert_eq!((s.value,s.encoded,s.crc),(1,2,2121149407)); assert_eq!(kernel_backward(&mut s),Ok(())); assert_eq!(s,before);"
-        };
-        let text = if lang == "c" {
-            format!("#include <string.h>\n{}", binding.out)
-        } else {
-            binding.out
-        };
-        compile(lang, &text, body);
-    }
+    let mut batch = NativeBatch::default();
+    let c_bind = recant(&[
+        "bindgen",
+        file.path().to_str().unwrap(),
+        "--lang",
+        "c",
+        "--name",
+        "k0",
+    ]);
+    assert_eq!(c_bind.code, Exit::Ok, "{c_bind:?}");
+    let rs_bind = recant(&[
+        "bindgen",
+        file.path().to_str().unwrap(),
+        "--lang",
+        "rust",
+        "--name",
+        "kernel",
+    ]);
+    assert_eq!(rs_bind.code, Exit::Ok, "{rs_bind:?}");
+    let _ = batch.next_id();
+    batch.push(
+        "k0",
+        &c_bind.out,
+        "{ K0State s={0}; s.value=1; s.crc=UINT32_MAX; K0State before=s; assert(k0_forward(&s)==0); assert(s.value==1 && s.encoded==2 && s.crc==UINT32_C(2121149407)); assert(k0_backward(&s)==0); assert(memcmp(&s,&before,sizeof(s))==0); }",
+        &rs_bind.out,
+        "let mut s=KernelState::default(); s.value=1; s.crc=u32::MAX; let before=s.clone(); assert_eq!(kernel_forward(&mut s),Ok(())); assert_eq!((s.value,s.encoded,s.crc),(1,2,2121149407)); assert_eq!(kernel_backward(&mut s),Ok(())); assert_eq!(s,before);",
+    );
+    batch.finish();
 }

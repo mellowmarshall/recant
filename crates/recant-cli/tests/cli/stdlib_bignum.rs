@@ -1,4 +1,4 @@
-use crate::bindgen_native::NativeBatch;
+use crate::bindgen_native::{NativeBatch, emit_field_check, emit_field_init};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
@@ -40,16 +40,16 @@ fn run_suite(
     cases: &[Vector],
 ) {
     let mut source = String::from("edition \"2027\"\nimport \"std/bignum.rc\" as lib\n");
-    let mut paths = Vec::new();
+    let mut total_values = 0;
     let mut scalars = 0;
     for &(name, count) in fields {
         if count == 0 {
             source += &format!("{name}: u32\n");
-            paths.push(name.to_owned());
+            total_values += 1;
             scalars += 1;
         } else {
             source += &format!("{name}: [u32; {count}]\n");
-            paths.extend((0..count).map(|i| format!("{name}[{i}]")));
+            total_values += count;
         }
     }
     source += &format!("#[budget(erased_bits <= 0)]\nfn main() {{ {direction} lib::{call} }}\n");
@@ -63,7 +63,7 @@ fn run_suite(
         .max()
         .unwrap_or(0) as usize;
     let state = |values: &[u32]| {
-        assert_eq!(values.len(), paths.len());
+        assert_eq!(values.len(), total_values);
         let mut store = values[..scalars].to_vec();
         store.resize(parsed.program.vars.len(), 0);
         let mut memory = values[scalars..].to_vec();
@@ -90,9 +90,7 @@ fn run_suite(
             } else {
                 format!("{{ {c_state} s={{0}};")
             };
-            for (path, value) in paths.iter().zip(&case.before) {
-                *body += &format!("s.{path}={value}{};", if rust { "u32" } else { "u" });
-            }
+            emit_field_init(body, fields, &case.before, rust);
             *body += &if rust {
                 "let before=s.clone();".to_owned()
             } else {
@@ -104,13 +102,7 @@ fn run_suite(
                 } else {
                     format!("assert({c_prefix}_forward(&s)==0);")
                 };
-                for (path, value) in paths.iter().zip(after) {
-                    *body += &if rust {
-                        format!("assert_eq!(s.{path},{value}u32);")
-                    } else {
-                        format!("assert(s.{path}=={value}u);")
-                    };
-                }
+                emit_field_check(body, fields, after, rust);
                 *body += &if rust {
                     "assert_eq!(kernel_backward(&mut s),Ok(()));assert_eq!(s,before);".to_owned()
                 } else {
@@ -139,11 +131,7 @@ fn run_suite(
     let result = recant(&["test", file.path().to_str().unwrap(), "--engine", engine]);
     assert_eq!(result.code, Exit::Ok, "{call}: {result:?}");
     if engine == "mir" {
-        pisa_product(
-            file.path().to_str().unwrap(),
-            &source,
-            parsed.program.vars.len(),
-        );
+        pisa_product(&parsed, &source, words as u32);
     }
     let c_bind = recant(&[
         "bindgen",
@@ -167,36 +155,34 @@ fn run_suite(
     batch.push(&c_prefix, &c_bind.out, &bodies[0], &rs_bind.out, &bodies[1]);
 }
 
-fn pisa_product(file: &str, source: &str, vars: usize) {
-    use recant_ast::runs::{Outcome, outcome, runs};
+fn pisa_product(parsed: &recant_ast::contracts::Contracted, source: &str, words: u32) {
+    use recant_ast::runs::{Outcome as RunOutcome, runs};
+    use recant_backend::exec::Outcome;
+    use recant_emu::machine::Dir;
+    let module = recant_mir::lower::lower_contracted(parsed).unwrap().0;
+    let checked = recant_mir::wf::check(&module).unwrap();
+    let pisa = recant_backend::compile_mem(&checked, words).unwrap();
     for run in runs(source).unwrap() {
-        let mut checks = vec![(run.start.clone(), run.want.clone(), false)];
-        if let Outcome::Ok(end) = &run.want {
-            checks.push((end.clone(), Outcome::Ok(run.start), true));
-        }
-        for (start, expected, backward) in checks {
-            let store = format!(
-                "{} m {}",
-                crate::support::csv(&start[..vars]),
-                crate::support::csv(&start[vars..])
-            );
-            let mut args = vec![
-                "run", file, "--engine", "emu", "--steps", "20000000", "--store", &store,
-            ];
-            if backward {
-                args.push("--backward");
+        match run.want {
+            RunOutcome::Ok(after) => {
+                for (before, want, dir) in [
+                    (&run.start, &after, Dir::Forward),
+                    (&after, &run.start, Dir::Backward),
+                ] {
+                    assert_eq!(
+                        pisa.run(pisa.load(before, dir), 20_000_000),
+                        Outcome::Done(want.clone())
+                    );
+                }
             }
-            let result = recant(&args);
-            assert_eq!(
-                result.code,
-                if matches!(expected, Outcome::Ok(_)) {
-                    Exit::Ok
-                } else {
-                    Exit::Stop
-                },
-                "{result:?}"
-            );
-            assert_eq!(outcome(result.out.trim()).unwrap(), expected, "{result:?}");
+            RunOutcome::Stop(_) => {
+                let Outcome::Assert(machine) =
+                    pisa.run(pisa.load(&run.start, Dir::Forward), 20_000_000)
+                else {
+                    panic!("expected SAssert");
+                };
+                assert_eq!(pisa.store(&machine), run.start);
+            }
         }
     }
 }
@@ -204,8 +190,7 @@ fn pair(flag: u32, a: &[u32], b: &[u32]) -> Vec<u32> {
     [vec![flag], a.to_vec(), b.to_vec()].concat()
 }
 
-fn check_add_sub_wrap_and_predicates(n: usize) {
-    let mut batch = NativeBatch::default();
+fn check_add_sub_wrap_and_predicates(batch: &mut NativeBatch, n: usize) {
     let zero = vec![0; n];
     let max = vec![u32::MAX; n];
     let mut one = zero.clone();
@@ -219,7 +204,7 @@ fn check_add_sub_wrap_and_predicates(n: usize) {
         good(&pair(9, &one, &max), &pair(8, &zero, &max)),
     ];
     suite(
-        &mut batch,
+        batch,
         &fields,
         &format!("add_limbs::<{n}>(&mut a, &b, &mut flag)"),
         &addition,
@@ -230,13 +215,13 @@ fn check_add_sub_wrap_and_predicates(n: usize) {
         .chain([good(&pair(0, &zero, &one), &pair(1, &max, &one))])
         .collect();
     suite(
-        &mut batch,
+        batch,
         &fields,
         &format!("sub_limbs::<{n}>(&mut a, &b, &mut flag)"),
         &subtraction,
     );
     suite(
-        &mut batch,
+        batch,
         &[("a", n), ("b", n)],
         &format!("add_limbs_wrap::<{n}>(&mut a, &b)"),
         &[
@@ -272,7 +257,7 @@ fn check_add_sub_wrap_and_predicates(n: usize) {
             })
             .collect();
         suite(
-            &mut batch,
+            batch,
             &fields,
             &format!("{method}::<{n}>(&a, &b, &mut flag)"),
             &cases,
@@ -288,23 +273,26 @@ fn check_add_sub_wrap_and_predicates(n: usize) {
         })
         .collect();
     suite(
-        &mut batch,
+        batch,
         &[("flag", 0), ("a", n)],
         &format!("is_zero_limbs::<{n}>(&a, &mut flag)"),
         &cases,
     );
-    batch.finish();
 }
 
 #[test]
 fn stdlib_bignum_add_sub_wrap_and_predicates_1_4() {
-    check_add_sub_wrap_and_predicates(1);
-    check_add_sub_wrap_and_predicates(4);
+    let mut batch = NativeBatch::default();
+    check_add_sub_wrap_and_predicates(&mut batch, 1);
+    check_add_sub_wrap_and_predicates(&mut batch, 4);
+    batch.finish();
 }
 
 #[test]
 fn stdlib_bignum_add_sub_wrap_and_predicates_8() {
-    check_add_sub_wrap_and_predicates(8);
+    let mut batch = NativeBatch::default();
+    check_add_sub_wrap_and_predicates(&mut batch, 8);
+    batch.finish();
 }
 
 #[test]
@@ -379,8 +367,7 @@ fn stdlib_bignum_widening_product_accumulates() {
     batch.finish();
 }
 
-fn check_modular_add_and_inverse(n: usize) {
-    let mut batch = NativeBatch::default();
+fn check_modular_add_and_inverse(batch: &mut NativeBatch, n: usize) {
     let mut modulus = vec![u32::MAX; n];
     modulus[n - 1] >>= 1;
     modulus[0] -= 18;
@@ -405,7 +392,7 @@ fn check_modular_add_and_inverse(n: usize) {
     let mut max_pm2 = max_modulus.clone();
     max_pm2[0] -= 2;
     suite(
-        &mut batch,
+        batch,
         &[("a", n), ("b", n), ("modulus", n)],
         &format!("mod_add_limbs::<{n}>(&mut a, &b, &modulus)"),
         &[
@@ -429,18 +416,21 @@ fn check_modular_add_and_inverse(n: usize) {
             bad(&[zero.clone(), zero.clone(), zero].concat()),
         ],
     );
-    batch.finish();
 }
 
 #[test]
 fn stdlib_bignum_modular_add_and_inverse_1_4() {
-    check_modular_add_and_inverse(1);
-    check_modular_add_and_inverse(4);
+    let mut batch = NativeBatch::default();
+    check_modular_add_and_inverse(&mut batch, 1);
+    check_modular_add_and_inverse(&mut batch, 4);
+    batch.finish();
 }
 
 #[test]
 fn stdlib_bignum_modular_add_and_inverse_8() {
-    check_modular_add_and_inverse(8);
+    let mut batch = NativeBatch::default();
+    check_modular_add_and_inverse(&mut batch, 8);
+    batch.finish();
 }
 
 #[test]

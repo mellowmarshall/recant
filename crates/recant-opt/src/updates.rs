@@ -282,9 +282,17 @@ fn run(
     // it is (#319), but by the pipeline's entry, which rewrites it while
     // the park-flag check finds no fault (`crate::pipeline`, #26)
     let flagged = pipeline::tracks_charge(m);
-    if flagged && !(parked && pipeline::parks_safe(m)) {
-        return (m.clone(), log);
-    }
+    let guard = if flagged {
+        if !parked {
+            return (m.clone(), log);
+        }
+        let Some(g) = pipeline::FlagGuard::new(m) else {
+            return (m.clone(), log);
+        };
+        Some(g)
+    } else {
+        None
+    };
     let Some(mut before) = cost::costed(m) else {
         return (m.clone(), log);
     };
@@ -330,7 +338,12 @@ fn run(
                     let verdict = verdict(&before, agrees, Some(&after));
                     entry.after = Some(after.cost);
                     entry.accepted = verdict.is_ok()
-                        && (!flagged || pipeline::flags_kept(&cur, &c.module))
+                        && guard.as_ref().is_none_or(|g| {
+                            before
+                                .check(&c.module, place)
+                                .0
+                                .is_ok_and(|chk| g.allows(&chk, place))
+                        })
                         && accept(&cur, &c.module);
                     if entry.accepted {
                         cur = c.module;

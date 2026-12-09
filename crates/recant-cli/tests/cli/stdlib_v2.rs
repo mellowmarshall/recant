@@ -1,156 +1,10 @@
-use crate::bindgen_native::compile_with_c_flags;
-use crate::support::{Temp, recant};
+use crate::bindgen_native::NativeBatch;
+use crate::support::recant;
 use recant_cli::exit::Exit;
 
-struct Vector {
-    before: Vec<u32>,
-    after: Option<Vec<u32>>,
-}
-
-fn good(before: &[u32], after: &[u32]) -> Vector {
-    Vector {
-        before: before.to_vec(),
-        after: Some(after.to_vec()),
-    }
-}
-
-fn bad(before: &[u32]) -> Vector {
-    Vector {
-        before: before.to_vec(),
-        after: None,
-    }
-}
-
-fn suite(module: &str, fields: &[(&str, &str, usize)], call: &str, cases: &[Vector]) {
-    let mut source = format!("edition \"2027\"\nimport \"std/{module}.rc\" as lib\n");
-    let mut paths = Vec::new();
-    let mut scalars = 0;
-    for &(name, ty, len) in fields {
-        if len == 0 {
-            source += &format!("{name}: {ty}\n");
-            paths.push(name.to_owned());
-            scalars += 1;
-        } else {
-            source += &format!("{name}: [{ty}; {len}]\n");
-            paths.extend((0..len).map(|i| format!("{name}[{i}]")));
-        }
-    }
-    source += &format!("#[budget(erased_bits <= 0)]\nfn main() {{ cant lib::{call} }}\n");
-    let inverse_source = source.replace("cant lib::", "recant lib::");
-    let file = Temp::with("stdlib-v2.rc", &source);
-    let parsed = recant_syntax::contracts::parse_file(file.path(), &source)
-        .unwrap_or_else(|d| panic!("{source}\n{d:?}"));
-    let words = parsed
-        .arrays
-        .iter()
-        .map(|a| a.base + a.len)
-        .max()
-        .unwrap_or(0) as usize;
-    let state = |values: &[u32]| {
-        assert_eq!(values.len(), paths.len());
-        let mut store = values[..scalars].to_vec();
-        store.resize(parsed.program.vars.len(), 0);
-        let mut memory = values[scalars..].to_vec();
-        memory.resize(words, 0);
-        format!("{store:?} m {memory:?}")
-    };
-    let mut bodies = [String::new(), String::new()];
-    for case in cases {
-        let expected = case
-            .after
-            .as_ref()
-            .map_or_else(|| "stop SAssert".to_owned(), |v| state(v));
-        source += &format!(
-            "// run: {} -> {expected} with fuel 65536 with budget 65536\n",
-            state(&case.before)
-        );
-        for (j, rust) in [false, true].into_iter().enumerate() {
-            let body = &mut bodies[j];
-            *body += if rust {
-                "{ let mut s=KernelState::default();"
-            } else {
-                "{ KernelState s={0};"
-            };
-            for (path, value) in paths.iter().zip(&case.before) {
-                *body += &format!("s.{path}={value}{};", if rust { "u32" } else { "u" });
-            }
-            *body += if rust {
-                "let before=s.clone();"
-            } else {
-                "KernelState before=s;"
-            };
-            if let Some(after) = &case.after {
-                *body += if rust {
-                    "assert_eq!(kernel_forward(&mut s),Ok(()));"
-                } else {
-                    "assert(kernel_forward(&s)==0);"
-                };
-                for (path, value) in paths.iter().zip(after) {
-                    *body += &if rust {
-                        format!("assert_eq!(s.{path},{value}u32);")
-                    } else {
-                        format!("assert(s.{path}=={value}u);")
-                    };
-                }
-                *body += if rust {
-                    "assert_eq!(kernel_backward(&mut s),Ok(()));assert_eq!(s,before);"
-                } else {
-                    "assert(kernel_backward(&s)==0);assert(memcmp(&s,&before,sizeof(s))==0);"
-                };
-            } else {
-                *body += if rust {
-                    "assert_eq!(kernel_forward(&mut s),Err(RecantStop::SAssert));assert_eq!(s,before);"
-                } else {
-                    "assert(kernel_forward(&s)==1);(void)before;"
-                };
-            }
-            *body += "}\n";
-        }
-    }
-    std::fs::write(file.path(), source).unwrap();
-    let result = recant(&["test", file.path().to_str().unwrap(), "--engine", "both"]);
-    assert_eq!(result.code, Exit::Ok, "{call}: {result:?}");
-    let mut inverse = inverse_source;
-    for case in cases {
-        if let Some(after) = &case.after {
-            inverse += &format!(
-                "// run: {} -> {} with fuel 65536 with budget 65536\n",
-                state(after),
-                state(&case.before)
-            );
-        }
-    }
-    let inverse_file = Temp::with("stdlib-v2-inverse.rc", &inverse);
-    let result = recant(&[
-        "test",
-        inverse_file.path().to_str().unwrap(),
-        "--engine",
-        "both",
-    ]);
-    assert_eq!(result.code, Exit::Ok, "recant {call}: {result:?}");
-    for (j, lang) in ["c", "rust"].into_iter().enumerate() {
-        let binding = recant(&[
-            "bindgen",
-            file.path().to_str().unwrap(),
-            "--lang",
-            lang,
-            "--name",
-            "kernel",
-        ]);
-        assert_eq!(binding.code, Exit::Ok, "{call}: {binding:?}");
-        let text = if lang == "c" {
-            format!("#include <string.h>\n{}", binding.out)
-        } else {
-            binding.out
-        };
-        compile_with_c_flags(
-            lang,
-            &text,
-            &bodies[j],
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
-}
+#[path = "stdlib_v2_harness.rs"]
+mod harness;
+use harness::{bad, good, suite};
 
 #[test]
 fn stdlib_v2_chacha_rfc8439_block() {
@@ -176,7 +30,9 @@ fn stdlib_v2_chacha_rfc8439_block() {
         .concat();
         cases.push(good(&before, &after));
     }
+    let mut batch = NativeBatch::default();
     suite(
+        &mut batch,
         "hash",
         &[
             ("counter", "u32", 0),
@@ -187,11 +43,14 @@ fn stdlib_v2_chacha_rfc8439_block() {
         "chacha20_block(&key, &counter, &nonce, &mut out)",
         &cases,
     );
+    batch.finish();
 }
 
 #[test]
 fn stdlib_v2_crc_ieee_and_present() {
+    let mut batch = NativeBatch::default();
     suite(
+        &mut batch,
         "hash",
         &[("crc", "u32", 0), ("byte", "u32", 0)],
         "crc32_byte(&mut crc, &byte)",
@@ -207,6 +66,7 @@ fn stdlib_v2_crc_ieee_and_present() {
     let empty = [vec![0x12345678, 0], data.clone()].concat();
     let invalid = [vec![0xffffffff, 10], data].concat();
     suite(
+        &mut batch,
         "hash",
         &[("crc", "u32", 0), ("n", "u32", 0), ("data", "u32", 9)],
         "crc32_block(&mut crc, &data, &n)",
@@ -221,6 +81,7 @@ fn stdlib_v2_crc_ieee_and_present() {
     let oob = [vec![17], input.clone()].concat();
     let empty = [vec![0], input].concat();
     suite(
+        &mut batch,
         "hash",
         &[("n", "u32", 0), ("buf", "u8", 16)],
         "present_sbox_apply(&mut buf, &n)",
@@ -231,10 +92,12 @@ fn stdlib_v2_crc_ieee_and_present() {
             bad(&oob),
         ],
     );
+    batch.finish();
 }
 
 #[test]
 fn stdlib_v2_wavelets_and_fir() {
+    let mut batch = NativeBatch::default();
     let input = [5i32, -2, -7, 8, 11, -6, -3, 4];
     for name in ["haar_forward", "cdf53_forward"] {
         let mut cases = Vec::new();
@@ -265,6 +128,7 @@ fn stdlib_v2_wavelets_and_fir() {
             cases.push(good(&before, &after));
         }
         suite(
+            &mut batch,
             "dsp",
             &[("n", "u32", 0), ("a", "i32", 8)],
             &format!("{name}(&mut a, &n)"),
@@ -272,6 +136,7 @@ fn stdlib_v2_wavelets_and_fir() {
         );
     }
     suite(
+        &mut batch,
         "dsp",
         &[("out", "i32", 0), ("samples", "i32", 4), ("taps", "i32", 4)],
         "fir_acc(&samples, &taps, &mut out)",
@@ -300,6 +165,7 @@ fn stdlib_v2_wavelets_and_fir() {
             ],
         )],
     );
+    batch.finish();
 }
 
 #[test]
@@ -328,12 +194,15 @@ fn stdlib_v2_rotation_angles_and_exact_inverse() {
     }
     cases.push(bad(&[1, 2, 8]));
     cases.push(bad(&[1, 2, u32::MAX]));
+    let mut batch = NativeBatch::default();
     suite(
+        &mut batch,
         "dsp",
         &[("x", "i32", 0), ("y", "i32", 0), ("step", "u32", 0)],
         "rotate_q16(&mut x, &mut y, &step)",
         &cases,
     );
+    batch.finish();
 }
 
 #[test]
@@ -375,13 +244,16 @@ fn stdlib_v2_prefix_queries() {
             }
         }
     }
+    let mut batch = NativeBatch::default();
     suite(
+        &mut batch,
         "search",
         &[("n", "u32", 0), ("out", "bool", 0), ("a", "u32", 4)],
         "is_sorted_acc(&a, &n, &mut out)",
         &sorted,
     );
     suite(
+        &mut batch,
         "search",
         &[
             ("n", "u32", 0),
@@ -393,6 +265,7 @@ fn stdlib_v2_prefix_queries() {
         &counts,
     );
     suite(
+        &mut batch,
         "search",
         &[
             ("n", "u32", 0),
@@ -403,10 +276,12 @@ fn stdlib_v2_prefix_queries() {
         "min_max_index_acc(&a, &n, &mut min_idx, &mut max_idx)",
         &extrema,
     );
+    batch.finish();
 }
 
 #[test]
 fn stdlib_v2_binary_search_boundaries() {
+    let mut batch = NativeBatch::default();
     for capacity in [1usize, 8, 1024] {
         let a: Vec<u32> = (0..capacity).map(|i| 2 + (i / 2) as u32 * 4).collect();
         let mut cases = Vec::new();
@@ -426,6 +301,7 @@ fn stdlib_v2_binary_search_boundaries() {
             }
         }
         suite(
+            &mut batch,
             "search",
             &[
                 ("n", "u32", 0),
@@ -439,6 +315,7 @@ fn stdlib_v2_binary_search_boundaries() {
         );
     }
     suite(
+        &mut batch,
         "search",
         &[
             ("n", "u32", 0),
@@ -453,11 +330,14 @@ fn stdlib_v2_binary_search_boundaries() {
             good(&[4, 5, 0, 0, 1, 3, 7, 9], &[4, 5, 0, 0, 1, 3, 7, 9]),
         ],
     );
+    batch.finish();
 }
 
 #[test]
 fn stdlib_v2_comparators_all_permutations() {
+    let mut batch = NativeBatch::default();
     suite(
+        &mut batch,
         "search",
         &[("a", "u32", 0), ("b", "u32", 0), ("swapped", "bool", 0)],
         "cswap_u32(&mut a, &mut b, &mut swapped)",
@@ -507,11 +387,13 @@ fn stdlib_v2_comparators_all_permutations() {
     }
     cases.push(bad(&[1, 4, 3, 2, 1]));
     suite(
+        &mut batch,
         "search",
         &[("hist", "u32", 0), ("a", "u32", 4)],
         "bitonic_sort4(&mut a, &mut hist)",
         &cases,
     );
+    batch.finish();
 }
 
 #[test]

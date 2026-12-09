@@ -1,6 +1,7 @@
+use super::plan::{ProcPlan, StepPlan, TailPlan};
 use super::python_expr::expr;
-use super::{Kernel, block_transfers, capacity, entry, landing, read_values, target};
-use recant_mir::ir::{FlagOp, Instr, Link, Proc, UpdateOp, Value};
+use super::{Kernel, Transfer, read_values};
+use recant_mir::ir::{FlagOp, Instr, Proc, UpdateOp, Value};
 
 fn live(values: impl IntoIterator<Item = Value>) -> String {
     let terms: Vec<_> = values
@@ -14,9 +15,9 @@ fn live(values: impl IntoIterator<Item = Value>) -> String {
     }
 }
 
-fn transfer(values: &[Value], load: bool) -> String {
+fn transfer(values: &[Transfer], load: bool) -> String {
     let mut out = String::new();
-    for (i, v) in values.iter().enumerate() {
+    for &(i, v) in values {
         let v = v.0;
         out += &if load {
             format!("v[{v}] = w[{i}]\nf[{v}] = g[{i}]\n")
@@ -27,7 +28,41 @@ fn transfer(values: &[Value], load: bool) -> String {
     out
 }
 
-fn instruction(i: &Instr, k: &Kernel) -> String {
+fn step(s: &StepPlan, k: &Kernel) -> String {
+    match s {
+        StepPlan::Loads(loads) => transfer(loads, true),
+        StepPlan::Stores(stores) => transfer(stores, false),
+        StepPlan::HeadFork { cond, true_edge } => {
+            live(read_values(cond))
+                + &format!(
+                    "if ({} != 0) != (edge == {true_edge}): return 1\n",
+                    expr(cond)
+                )
+        }
+        StepPlan::Assert {
+            cond,
+            expect_nonzero,
+        } => {
+            let op = if *expect_nonzero { "==" } else { "!=" };
+            live(read_values(cond)) + &format!("if {} {op} 0: return 1\n", expr(cond))
+        }
+        StepPlan::Call {
+            pre_stores,
+            target,
+            post_loads,
+        } => {
+            transfer(pre_stores, false)
+                + &format!(
+                    "rc = {}(w, g, m)\nif rc != 0: return rc\n",
+                    k.function(*target)
+                )
+                + &transfer(post_loads, true)
+        }
+        StepPlan::Instr(i) => instruction(i),
+    }
+}
+
+fn instruction(i: &Instr) -> String {
     match i {
         Instr::Update { op, dst, src, e } => {
             let out = live(read_values(e).into_iter().chain([*src]));
@@ -48,19 +83,7 @@ fn instruction(i: &Instr, k: &Kernel) -> String {
                     dst.0.0, dst.1.0, src.1.0, src.0.0, dst.0.0, dst.1.0
                 )
         }
-        Instr::Call {
-            dir,
-            proc,
-            args,
-            results,
-        } => {
-            transfer(args, false)
-                + &format!(
-                    "rc = {}(w, g, m)\nif rc != 0: return rc\n",
-                    k.function(target(*proc, *dir))
-                )
-                + &transfer(results, true)
-        }
+        Instr::Call { .. } => unreachable!("calls are lowered via StepPlan::Call"),
         Instr::Mem { op, dst, src, addr } => {
             let mut out = live(read_values(addr).into_iter().chain([*src]));
             let (d, s) = (dst.0, src.0);
@@ -103,48 +126,36 @@ pub(super) fn indent(text: &str, depth: usize) -> String {
 }
 
 pub(super) fn procedure(id: usize, p: &Proc, k: &Kernel) -> String {
-    let n = capacity(p);
+    let plan = ProcPlan::of(p);
+    let n = plan.slots;
     let mut out = format!(
         "\ndef {}(w, g, m):\n    v = [0] * {n}\n    f = [0] * {n}\n    pc = {}\n    edge = 0\n    while True:\n",
         k.function(id),
-        entry(p)
+        plan.entry
     );
-    for (b, block) in p.blocks.iter().enumerate() {
-        let (loads, stores) = block_transfers(block);
+    for (b, block) in plan.blocks.iter().enumerate() {
         out += &format!(
             "        {} pc == {b}:\n",
             if b == 0 { "if" } else { "elif" }
         );
         let mut body = String::new();
-        for (i, v) in loads {
-            body += &format!("v[{}] = w[{i}]\nf[{}] = g[{i}]\n", v.0, v.0);
-        }
-        if let Link::Fork(f) = &block.head {
-            body += &live(read_values(&f.cond));
-            body += &format!(
-                "if ({} != 0) != (edge == {}): return 1\n",
-                expr(&f.cond),
-                f.labels[0].0
-            );
-        }
-        for i in &block.body {
-            body += &instruction(i, k);
-        }
-        for (i, v) in stores {
-            body += &format!("w[{i}] = v[{}]\ng[{i}] = f[{}]\n", v.0, v.0);
+        for s in &block.steps {
+            body += &step(s, k);
         }
         match &block.tail {
-            Link::Ends(_) => body += "return 0\n",
-            Link::Jump(l, _) => body += &format!("edge = {}\npc = {}\n", l.0, landing(p, *l)),
-            Link::Fork(f) => {
-                body += &live(read_values(&f.cond));
+            TailPlan::Return => body += "return 0\n",
+            TailPlan::Jump { edge, pc } => body += &format!("edge = {edge}\npc = {pc}\n"),
+            TailPlan::Fork {
+                cond,
+                then_edge,
+                then_pc,
+                else_edge,
+                else_pc,
+            } => {
+                body += &live(read_values(cond));
                 body += &format!(
-                    "if {} != 0:\n    edge = {}\n    pc = {}\nelse:\n    edge = {}\n    pc = {}\n",
-                    expr(&f.cond),
-                    f.labels[0].0,
-                    landing(p, f.labels[0]),
-                    f.labels[1].0,
-                    landing(p, f.labels[1])
+                    "if {} != 0:\n    edge = {then_edge}\n    pc = {then_pc}\nelse:\n    edge = {else_edge}\n    pc = {else_pc}\n",
+                    expr(cond)
                 );
             }
         }

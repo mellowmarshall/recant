@@ -458,6 +458,10 @@ impl Analysis {
                 Some(None)
             }
             Rule::Unary if tokens.get(expr.start)?.text == "!" => Some(None),
+            Rule::ConstRecordLiteral
+            | Rule::ConstArrayLiteral
+            | Rule::ConstTupleLiteral
+            | Rule::ByteStringLiteral => Some(None),
             _ => {
                 if let Some(ty) = self.call_result(file, expr) {
                     return Some(Some(ty));

@@ -438,6 +438,8 @@ pub enum Rule {
     ConstFieldPattern,
     /// `const assignment`
     ConstAssignment,
+    /// `const assignment operator`
+    ConstAssignmentOperator,
     /// `multiply assign`
     MultiplyAssign,
     /// `divide assign`
@@ -648,7 +650,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 318] = [
+    pub const ALL: [Rule; 319] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -864,6 +866,7 @@ impl Rule {
         Rule::ConstStructPattern,
         Rule::ConstFieldPattern,
         Rule::ConstAssignment,
+        Rule::ConstAssignmentOperator,
         Rule::MultiplyAssign,
         Rule::DivideAssign,
         Rule::RemainderAssign,
@@ -1187,6 +1190,7 @@ impl Rule {
             Rule::ConstStructPattern => "const struct pattern",
             Rule::ConstFieldPattern => "const field pattern",
             Rule::ConstAssignment => "const assignment",
+            Rule::ConstAssignmentOperator => "const assignment operator",
             Rule::MultiplyAssign => "multiply assign",
             Rule::DivideAssign => "divide assign",
             Rule::RemainderAssign => "remainder assign",
@@ -1511,6 +1515,7 @@ impl Rule {
             Rule::ConstStructPattern => &BODY_CONST_STRUCT_PATTERN,
             Rule::ConstFieldPattern => &BODY_CONST_FIELD_PATTERN,
             Rule::ConstAssignment => &BODY_CONST_ASSIGNMENT,
+            Rule::ConstAssignmentOperator => &BODY_CONST_ASSIGNMENT_OPERATOR,
             Rule::MultiplyAssign => &BODY_MULTIPLY_ASSIGN,
             Rule::DivideAssign => &BODY_DIVIDE_ASSIGN,
             Rule::RemainderAssign => &BODY_REMAINDER_ASSIGN,
@@ -1918,7 +1923,8 @@ static BODY_CONST_TUPLE_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthe
 static BODY_CONST_ARRAY_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Ref(Rule::ConstBindingPattern), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstBindingPattern)])), Node::Opt(&Node::Ref(Rule::Comma)), Node::Ref(Rule::RightBracket)]);
 static BODY_CONST_STRUCT_PATTERN: Node = Node::Seq(&[Node::Ref(Rule::QualifiedName), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Alt(&[Node::Ref(Rule::ExclusiveRange), Node::Seq(&[Node::Ref(Rule::ConstFieldPattern), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ConstFieldPattern)])), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ExclusiveRange)]))])])), Node::Opt(&Node::Ref(Rule::Comma)), Node::Ref(Rule::RightBrace)]);
 static BODY_CONST_FIELD_PATTERN: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ConstBindingPattern)]), Node::Ref(Rule::ConstNamePattern)]);
-static BODY_CONST_ASSIGNMENT: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Alt(&[Node::Ref(Rule::Assign), Node::Ref(Rule::AddAssign), Node::Ref(Rule::SubtractAssign), Node::Ref(Rule::XorAssign), Node::Ref(Rule::MultiplyAssign), Node::Ref(Rule::DivideAssign), Node::Ref(Rule::RemainderAssign), Node::Ref(Rule::AndAssign), Node::Ref(Rule::OrAssign), Node::Ref(Rule::ShiftLeftAssign), Node::Ref(Rule::ShiftRightAssign), Node::Ref(Rule::RotateLeftAssign), Node::Ref(Rule::RotateRightAssign)]), Node::Ref(Rule::Expression)]);
+static BODY_CONST_ASSIGNMENT: Node = Node::Alt(&[Node::Seq(&[Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::ConstAssignmentOperator), Node::Ref(Rule::Expression)]), Node::Seq(&[Node::Ref(Rule::ConstReceiver), Node::Ref(Rule::ConstAssignmentOperator), Node::Ref(Rule::Expression)])]);
+static BODY_CONST_ASSIGNMENT_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Assign), Node::Ref(Rule::AddAssign), Node::Ref(Rule::SubtractAssign), Node::Ref(Rule::XorAssign), Node::Ref(Rule::MultiplyAssign), Node::Ref(Rule::DivideAssign), Node::Ref(Rule::RemainderAssign), Node::Ref(Rule::AndAssign), Node::Ref(Rule::OrAssign), Node::Ref(Rule::ShiftLeftAssign), Node::Ref(Rule::ShiftRightAssign), Node::Ref(Rule::RotateLeftAssign), Node::Ref(Rule::RotateRightAssign)]);
 static BODY_MULTIPLY_ASSIGN: Node = Node::Term("*=");
 static BODY_DIVIDE_ASSIGN: Node = Node::Term("/=");
 static BODY_REMAINDER_ASSIGN: Node = Node::Term("%=");

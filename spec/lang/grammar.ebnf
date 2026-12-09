@@ -598,7 +598,9 @@ const tuple pattern = left parenthesis, const binding pattern, comma, const bind
 const array pattern = left bracket, const binding pattern, { comma, const binding pattern }, [ comma ], right bracket ;
 const struct pattern = qualified name, left brace, [ exclusive range | const field pattern, { comma, const field pattern }, [ comma, exclusive range ] ], [ comma ], right brace ;
 const field pattern = identifier, colon, const binding pattern | const name pattern ;
-const assignment = ( array element | place ), ( assign | add assign | subtract assign | xor assign | multiply assign | divide assign | remainder assign | and assign | or assign | shift left assign | shift right assign | rotate left assign | rotate right assign ), expression ;
+const assignment = ( array element | place ), const assignment operator, expression
+                 | const receiver, const assignment operator, expression ;
+const assignment operator = assign | add assign | subtract assign | xor assign | multiply assign | divide assign | remainder assign | and assign | or assign | shift left assign | shift right assign | rotate left assign | rotate right assign ;
 multiply assign = "*=" ;
 divide assign = "/=" ;
 remainder assign = "%=" ;

@@ -1,0 +1,205 @@
+==================
+Chained index-after-field constant writes
+==================
+edition "2027"
+
+struct P { arr: [[u32; 3]; 2] }
+struct In { vals: [u32; 2] }
+struct Bx { inner: In }
+const fn table(v: u32) -> u32 {
+  let mut rows = [(1, 2), (3, 4)]
+  let mut cells = [([1, 2], 3), ([4, 5], 6)]
+  let mut ps = [P { arr: [[1, 2, 3], [4, 5, 6]] }]
+  let mut boxes = [Bx { inner: In { vals: [1, 2] } }]
+  rows[0].0 = 5
+  cells[0].0[1] += 2
+  ps[0].arr[1][2] = 4
+  boxes[0].inner.vals[1] ^= 1
+  cells[1].0[0] rotl= v
+  rows[0].0 + cells[0].0[1] + ps[0].arr[1][2] + boxes[0].inner.vals[1]
+}
+const T: u32 = table(1)
+out: u32
+fn main() {
+  out += T
+}
+
+---
+
+(program
+  (edition_declaration
+    version: (string_literal))
+  (struct_definition
+    name: (identifier)
+    (field_declaration
+      (typed_declaration
+        name: (identifier)
+        type: (modern_type
+          (scalar_type)
+          length: (const_word
+            (number))
+          length: (const_word
+            (number))))))
+  (struct_definition
+    name: (identifier)
+    (field_declaration
+      (typed_declaration
+        name: (identifier)
+        type: (modern_type
+          (scalar_type)
+          length: (const_word
+            (number))))))
+  (struct_definition
+    name: (identifier)
+    (field_declaration
+      (typed_declaration
+        name: (identifier)
+        type: (modern_type
+          (identifier)))))
+  (const_function
+    name: (identifier)
+    (const_function_parameter
+      name: (identifier)
+      type: (modern_type
+        (scalar_type)))
+    type: (modern_type
+      (scalar_type))
+    (const_block
+      (const_let
+        name: (identifier)
+        (const_array_literal
+          (const_tuple_literal
+            (number)
+            (number))
+          (const_tuple_literal
+            (number)
+            (number))))
+      (const_let
+        name: (identifier)
+        (const_array_literal
+          (const_tuple_literal
+            (const_array_literal
+              (number)
+              (number))
+            (number))
+          (const_tuple_literal
+            (const_array_literal
+              (number)
+              (number))
+            (number))))
+      (const_let
+        name: (identifier)
+        (const_array_literal
+          (const_record_literal
+            type: (identifier)
+            (const_record_field
+              name: (identifier)
+              (const_array_literal
+                (const_array_literal
+                  (number)
+                  (number)
+                  (number))
+                (const_array_literal
+                  (number)
+                  (number)
+                  (number)))))))
+      (const_let
+        name: (identifier)
+        (const_array_literal
+          (const_record_literal
+            type: (identifier)
+            (const_record_field
+              name: (identifier)
+              (const_record_literal
+                type: (identifier)
+                (const_record_field
+                  name: (identifier)
+                  (const_array_literal
+                    (number)
+                    (number))))))))
+      (const_assignment
+        name: (array_element
+          array: (place
+            base: (identifier))
+          index: (number)
+          field: (tuple_index))
+        (number))
+      (const_assignment
+        name: (const_receiver
+          (identifier)
+          (number)
+          (tuple_index)
+          (number))
+        (number))
+      (const_assignment
+        name: (const_receiver
+          (identifier)
+          (number)
+          (identifier)
+          (number)
+          (number))
+        (number))
+      (const_assignment
+        name: (const_receiver
+          (identifier)
+          (number)
+          (identifier)
+          (identifier)
+          (number))
+        (number))
+      (const_assignment
+        name: (const_receiver
+          (identifier)
+          (number)
+          (tuple_index)
+          (number))
+        (place
+          base: (identifier)))
+      (binary_expression
+        left: (binary_expression
+          left: (binary_expression
+            left: (array_element
+              array: (place
+                base: (identifier))
+              index: (number)
+              field: (tuple_index))
+            right: (const_call
+              receiver: (const_field_receiver
+                (identifier)
+                (number)
+                (tuple_index))
+              (number)))
+          right: (const_call
+            receiver: (const_field_receiver
+              (identifier)
+              (number)
+              (identifier))
+            (number)
+            (number)))
+        right: (const_call
+          receiver: (const_field_receiver
+            (identifier)
+            (number)
+            (identifier)
+            (identifier))
+          (number)))))
+  (const_declaration
+    name: (identifier)
+    (modern_type
+      (scalar_type))
+    value: (const_call
+      callee: (identifier)
+      (number)))
+  (typed_declaration
+    name: (identifier)
+    type: (modern_type
+      (scalar_type)))
+  (modern_procedure
+    name: (identifier)
+    (parameter_list)
+    body: (block
+      (update_statement
+        target: (place
+          base: (identifier))
+        value: (place
+          base: (identifier))))))

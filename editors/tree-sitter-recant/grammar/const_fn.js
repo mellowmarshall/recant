@@ -13,7 +13,7 @@ module.exports = {
   const_array_pattern: $ => seq('[', $._const_binding_pattern, repeat(seq(',', $._const_binding_pattern)), optional(','), ']'),
   const_struct_pattern: $ => seq($._qualified_identifier, '{', optional(choice('..', seq($.const_field_pattern, repeat(seq(',', $.const_field_pattern)), optional(seq(',', '..'))))), optional(','), '}'),
   const_field_pattern: $ => choice(seq($.identifier, ':', $._const_binding_pattern), seq(optional('mut'), $.identifier)),
-  const_assignment: $ => seq(field('name', choice($.array_element, $.place)), choice('=', '+=', '-=', '^=', '*=', '/=', '%=', '&=', '|=', '<<=', '>>=', 'rotl=', 'rotr='), $._expression),
+  const_assignment: $ => seq(field('name', choice($.array_element, $.place, prec.dynamic(-1, $.const_receiver))), choice('=', '+=', '-=', '^=', '*=', '/=', '%=', '&=', '|=', '<<=', '>>=', 'rotl=', 'rotr='), $._expression),
   const_if_expression: $ => prec.right(seq('if', $._const_condition, $.const_block, 'else', choice($.const_if_expression, $.const_block))),
   const_match_expression: $ => seq('match', $._expression, '{', optional(seq($.const_match_expr_arm, repeat(seq(',', $.const_match_expr_arm)), optional(','))), '}'),
   const_match_expr_arm: $ => seq($.modern_match_pattern, optional($.const_match_guard), '=>', choice($.const_block, $._expression)),

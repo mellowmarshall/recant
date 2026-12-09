@@ -177,6 +177,7 @@ mod const_builtins_v6;
 mod const_builtins_v7;
 mod const_builtins_v8;
 mod const_builtins_v9;
+mod const_chained_writes;
 mod const_eq;
 mod const_fn;
 mod const_fn_arrays_match;

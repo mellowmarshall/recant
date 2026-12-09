@@ -13,6 +13,14 @@ impl Reader<'_> {
         &self,
         node: &Cst,
     ) -> Result<(Name, Vec<Access>), Diagnostic> {
+        if node.rule == Rule::ConstReceiver {
+            let (head, steps) = node.kids.split_first().ok_or_else(|| self.odd(node))?;
+            let mut path = Vec::new();
+            for step in steps {
+                self.const_assignment_step(step, &mut path)?;
+            }
+            return Ok((self.name(head)?, path));
+        }
         let place = if node.rule == Rule::ArrayElement {
             kids(node, Rule::Place)[0]
         } else {
@@ -23,16 +31,23 @@ impl Reader<'_> {
         let mut path: Vec<_> = names.map(Access::Field).collect();
         if node.rule == Rule::ArrayElement {
             for child in &node.kids {
-                match child.rule {
-                    Rule::Expression => {
-                        path.push(Access::Index(self.const_expr(child)?, self.span(child)))
-                    }
-                    Rule::Identifier => path.push(Access::Field(self.name(child)?)),
-                    _ => {}
-                }
+                self.const_assignment_step(child, &mut path)?;
             }
         }
         Ok((root, path))
+    }
+
+    fn const_assignment_step(&self, step: &Cst, path: &mut Vec<Access>) -> Result<(), Diagnostic> {
+        match step.rule {
+            Rule::Expression => path.push(Access::Index(self.const_expr(step)?, self.span(step))),
+            Rule::Identifier => path.push(Access::Field(self.name(step)?)),
+            Rule::TupleIndex => path.push(Access::Field(Name {
+                text: self.toks[step.start].text.clone(),
+                span: self.span(step),
+            })),
+            _ => {}
+        }
+        Ok(())
     }
 }
 

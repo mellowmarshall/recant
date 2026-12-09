@@ -108,6 +108,9 @@ impl Reader<'_> {
         errors: &mut Vec<Diagnostic>,
     ) -> Result<(Term, ExprType, usize), Diagnostic> {
         let span = self.span(n);
+        if let Some((t, ty)) = self.contract_const_term(n)? {
+            return Ok((t, ty, 1));
+        }
         match n.rule {
             Rule::Number | Rule::CharacterLiteral => {
                 let v = self.number(n)?;
@@ -369,6 +372,11 @@ impl Reader<'_> {
         if side == Side::Requires {
             let m = "`old` in a `requires` clause: the clause is read on the entry state already; `old` belongs in an `ensures` clause".to_string();
             errors.push(err(Code::MisplacedOld, span, m));
+        }
+        if n.kids.iter().any(|k| self.is_contract_const_place(k)) {
+            let m = "`old` of a `const`: a `const` has no entry state".to_string();
+            errors.push(err(Code::MisplacedOld, span, m));
+            return Ok((Term::Lit(0), ExprType::Error));
         }
         if let [el] = kids(n, Rule::ArrayElement)[..] {
             let (a, i, elem_ty, _) = self.elem(el, side, errors)?;

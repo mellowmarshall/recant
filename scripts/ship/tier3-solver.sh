@@ -220,6 +220,7 @@ run_tier3 -p recant-cli --test cli -- --ignored --exact \
   check_explain::induction_names_failed_obligations_and_reports_model_states \
   check_gate::with_the_solver_check_prove_proves_the_stdlib_and_refutes_a_broken_contract \
   check_prove_loops::annotated_loops_are_proved_with_no_fuel_and_no_run_line \
+  contract_consts::contract_consts_prove_holds_and_refutes_a_broken_constant_bound \
   derived_ops::with_the_solver_check_prove_proves_the_frame_codec_and_refutes_a_broken_one \
   diff::diff_live_z3_proved_refuted_unknown_and_no_contracts \
   analyze_diff_parity::diff_set_with_live_prove_keeps_verdicts \

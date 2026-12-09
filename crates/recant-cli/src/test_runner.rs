@@ -19,7 +19,6 @@ mod doc_report;
 mod junit;
 mod list;
 mod vectors;
-mod zero_burn;
 
 #[derive(Default)]
 pub(crate) struct FileResult {
@@ -335,12 +334,27 @@ pub(crate) fn test_source(
     if c.zero_burn {
         let target = optimized.as_ref().unwrap_or(&checked).module();
         let map = optimized.is_none().then_some(&map);
-        let out = zero_burn::Sink {
-            path,
-            errors: &mut file.errors,
-            sarif: &mut file.sarif_results,
-        };
-        zero_burn::check(c, out, target, map, &src, &origins);
+        let report = crate::zero_burn::scan(target, map, &src, &origins);
+        if report.burns > 0 {
+            let message = format!(
+                "--zero-burn failed: {} burn/unburn instruction(s) in {}",
+                report.burns,
+                report.names.join(", ")
+            );
+            if c.format == TestFormat::Sarif {
+                let lines = recant_ast::span::Lines::new(&src);
+                let line = (report.sites.iter())
+                    .find_map(|s| s.span.filter(|s| s.start <= src.len()))
+                    .map(|s| lines.pos(s.start).line);
+                (file.sarif_results).push(sarif::test_failure(
+                    Some(path),
+                    line,
+                    None,
+                    message.clone(),
+                ));
+            }
+            file.errors.push(message);
+        }
     }
     let mut targets = vec![vectors::Target::new(&checked, false)];
     targets.extend(optimized.as_ref().map(|o| vectors::Target::new(o, true)));

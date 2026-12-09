@@ -495,3 +495,67 @@ assert tc.find('failure') is not None and tc.find('skipped') is None",
     );
     fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn zero_burn_reports_concrete_siblings_and_source_names() {
+    let siblings = r#"edition "2027"
+struct S<const N: u32> {
+    x: u32,
+}
+b: S<2>
+impl S<2> {
+    fn step(&mut self) {
+        burn self.x
+    }
+}
+impl S<4> {
+    fn step(&mut self) {
+        burn self.x;
+        burn self.x
+    }
+}
+fn main() {
+    cant b.step()
+}
+"#;
+    let called = r#"edition "2027"
+struct S<const N: u32> {
+    x: u32,
+}
+struct T<const N: u32> {
+    x: u32,
+}
+b: S<4>
+t: T<1>
+y: u32
+impl S<4> {
+    fn step(&mut self) {
+        burn self.x
+    }
+}
+impl<const M: u32> T<M> {
+    fn drop<const K: u32>(&mut self) {
+        burn self.x
+    }
+}
+fn wipe<const N: u32>(x: &mut u32) {
+    burn x
+}
+fn main() {
+    cant b.step();
+    cant t.drop::<3>();
+    cant wipe::<2>(y)
+}
+"#;
+    let dir = suite(&[("01_siblings.rc", siblings), ("02_called.rc", called)]);
+    let d = dir.path();
+    let r = run(d, &["test", "--zero-burn", "--json"], Exit::Diagnostics);
+    python(
+        &r,
+        "s = json.loads(out)
+by = {f['path']: f for f in s['files']}
+assert by['./01_siblings.rc']['errors'] == ['--zero-burn failed: 3 burn/unburn instruction(s) in `S::step`']
+assert by['./02_called.rc']['errors'] == ['--zero-burn failed: 3 burn/unburn instruction(s) in `S::step`, `T::drop`, `wipe`']",
+    );
+    fs::remove_dir_all(d).unwrap();
+}

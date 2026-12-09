@@ -194,6 +194,8 @@ pub struct CheckCmd {
     pub library: bool,
     /// Stop at the first file that fails.
     pub fail_fast: bool,
+    /// Refuse each burn or unburn (`crate::zero_burn`).
+    pub zero_burn: bool,
 }
 
 /// The options of `profile --energy`.

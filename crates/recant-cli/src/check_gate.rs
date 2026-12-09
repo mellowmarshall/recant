@@ -216,6 +216,9 @@ pub(crate) fn diagnose(c: &CheckCmd, file: &str, src: &str) -> Result<Diagnosed,
         false => (Vec::new(), false),
     };
     ds.extend(own.into_iter().filter(|d| d.span.end <= src.len()));
+    if clean && c.zero_burn {
+        ds.extend(crate::zero_burn::diagnostics(file, src, &effective)?);
+    }
     Ok(Diagnosed {
         ds,
         library,

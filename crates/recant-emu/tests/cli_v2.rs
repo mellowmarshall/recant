@@ -399,7 +399,7 @@ fn round_trip_restores_a_reversible_program() {
     let text = ok(&program("ex_loop.s", &["--round-trip"]));
     assert_eq!(
         text,
-        "round-trip: forward run stops with THalt after 21 steps; backward run stops with TPc after 21 steps\n\
+        "round-trip: forward run stops with THalt after 21 steps; backward run completes 21 steps\n\
          ok: initial machine restored\n"
     );
     let out = program("ex_loop.s", &["--round-trip", "--json", "--stats"]);
@@ -409,7 +409,9 @@ fn round_trip_restores_a_reversible_program() {
     assert!(j.bool("ok") && j.bool("restored"));
     assert_eq!(j.str("forward.trap"), "THalt");
     assert_eq!(j.num("forward.steps"), 21);
-    assert_eq!(j.str("backward.trap"), "TPc");
+    assert_eq!(j.str("forward.dir"), "F");
+    assert_eq!(j.at("backward.trap"), &Json::Null);
+    assert_eq!(j.str("backward.dir"), "B");
     assert_eq!(j.num("backward.steps"), 21);
     assert_eq!(j.get("mismatch"), &Json::Null);
     assert_eq!(j.num("stats.forward.steps"), 21);
@@ -455,6 +457,109 @@ fn round_trip_fails_at_the_step_limit() {
     );
     let (text, _) = failed(&program("ex_loop.s", &["--round-trip", "--steps", "5"]));
     assert!(text.contains("backward run not run"), "{text}");
+}
+
+const MID: &str = ".mem 4\n.pc 2\n  ADDI r1, 1\n  ADDI r2, 2\n  ADDI r3, 3\n  XORI r4, 5\n  HALT\n";
+
+fn run_dirs(j: &Json) -> (&str, &str) {
+    (j.str("forward.dir"), j.str("backward.dir"))
+}
+
+#[test]
+fn round_trip_from_mid_program_returns_to_the_start_pc() {
+    let src = Source::new("mid", MID);
+    assert_eq!(
+        ok(&emu(&["--round-trip"], &src.0)),
+        "round-trip: forward run stops with THalt after 2 steps; backward run completes 2 steps\n\
+         ok: initial machine restored\n"
+    );
+    let out = emu(&["--round-trip", "--json"], &src.0);
+    ok(&out);
+    let j = json(&out);
+    assert!(j.bool("ok") && j.bool("restored"));
+    assert_eq!(run_dirs(&j), ("F", "B"));
+    assert_eq!(j.str("forward.trap"), "THalt");
+    assert_eq!(j.num("forward.steps"), 2);
+    assert_eq!(j.at("backward.trap"), &Json::Null);
+    assert_eq!(j.num("backward.steps"), 2);
+
+    let halt = Source::new("at-halt", &MID.replace(".pc 2", ".pc 4"));
+    let j = json(&emu(&["--round-trip", "--json"], &halt.0));
+    assert!(j.bool("restored"));
+    assert_eq!(j.num("forward.steps"), 0);
+    assert_eq!(j.num("backward.steps"), 0);
+}
+
+#[test]
+fn round_trip_started_backward_labels_each_run_by_its_direction() {
+    let src = Source::new("bwd", &MID.replace(".pc 2", ".pc 2\n.dir bwd"));
+    let text = ok(&emu(&["--round-trip", "--stats"], &src.0));
+    assert!(
+        text.starts_with(
+            "round-trip: backward run stops with TPc after 2 steps; forward run completes 2 steps\n\
+             ok: initial machine restored\n"
+        ),
+        "{text}"
+    );
+    let (b, f) = (
+        text.find("stats (backward):"),
+        text.find("stats (forward):"),
+    );
+    assert!(b.is_some() && f.is_some() && b < f, "{text}");
+    let out = emu(&["--round-trip", "--json"], &src.0);
+    ok(&out);
+    let j = json(&out);
+    assert_eq!(run_dirs(&j), ("B", "F"));
+    assert_eq!(j.str("forward.trap"), "TPc");
+    assert_eq!(j.num("forward.steps"), 2);
+    assert_eq!(j.at("backward.trap"), &Json::Null);
+    assert_eq!(j.num("backward.steps"), 2);
+
+    let out = program("ex_loop.s", &["--round-trip", "--json", "--backward"]);
+    ok(&out);
+    let j = json(&out);
+    assert_eq!(run_dirs(&j), ("B", "F"));
+    assert_eq!(j.num("forward.steps"), 0);
+    assert_eq!(j.num("backward.steps"), 0);
+    let text = ok(&program("ex_loop.s", &["--round-trip", "--backward"]));
+    assert!(
+        text.starts_with(
+            "round-trip: backward run stops with TPc after 0 steps; forward run completes 0 steps\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn round_trip_horizons_step_limits_and_overrides_still_hold() {
+    let (text, _) = failed(&program("op_burn.s", &["--round-trip"]));
+    assert!(
+        text.contains("failed: backward run stopped with THorizon after 1 of 3 steps"),
+        "{text}"
+    );
+    let out = program("ex_loop.s", &["--round-trip", "--json", "--steps", "0"]);
+    assert_eq!(out.status.code(), Some(1));
+    let j = json(&out);
+    assert_eq!(j.num("forward.steps"), 0);
+    assert_eq!(j.get("backward"), &Json::Null);
+    assert_eq!(
+        j.str("mismatch"),
+        "forward run reaches the step limit after 0 steps"
+    );
+    let src = Source::new("mid-overrides", MID);
+    let args = [
+        "--round-trip",
+        "--json",
+        "--reg",
+        "r5=7",
+        "--mem",
+        "1=9",
+        "--input",
+        "3",
+    ];
+    let out = emu(&args, &src.0);
+    ok(&out);
+    assert!(json(&out).bool("restored"));
 }
 
 #[test]

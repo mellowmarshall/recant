@@ -103,6 +103,7 @@ module.exports = grammar({
     const_word: $ => choice(
       $.const_call,
       $.const_postfix,
+      $.scalar_limit,
       $.byte_string_length, $.associated_target,
       $.number,
       $.character_literal,

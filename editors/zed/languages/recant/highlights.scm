@@ -184,6 +184,7 @@
 ] @punctuation.delimiter
 
 (scalar_limit (identifier) @constant)
+(method_target (identifier) @function .)
 (const_method_suffix (identifier) @function)
 (const_receiver . (identifier) @variable)
 (const_receiver "." . (identifier) @property)

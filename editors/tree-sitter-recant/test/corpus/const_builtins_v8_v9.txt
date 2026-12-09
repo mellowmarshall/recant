@@ -522,3 +522,91 @@ const G10: u32 = alias::PAIR.0.len()
         (tuple_index))
       (const_method_suffix
         (identifier)))))
+
+================================================================================
+Ed2027 scalar limits BITS and BYTES in array type and repeat lengths
+================================================================================
+
+edition "2027"
+
+const BITS_BUF: [u8; u8::BITS] = [0; 8]
+const BYTES_BUF: [u8; u64::BYTES] = [0xA5; u64::BYTES]
+const SUM_BUF: [u8; 2 + u8::BYTES] = [0; 3]
+
+struct Header {
+  tag: [u8; u16::BYTES],
+}
+
+fn inspect(buf: &[u8; u16::BYTES]) {
+  skip
+}
+
+--------------------------------------------------------------------------------
+
+(program
+  (edition_declaration
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (scalar_limit
+          (scalar_type)
+          (identifier))))
+    (const_array_literal
+      (number)
+      (number)))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (scalar_limit
+          (scalar_type)
+          (identifier))))
+    (const_array_literal
+      (number)
+      (scalar_limit
+        (scalar_type)
+        (identifier))))
+  (const_declaration
+    (identifier)
+    (modern_type
+      (scalar_type)
+      (const_word
+        (const_binary_expression
+          (const_word
+            (number))
+          (const_word
+            (scalar_limit
+              (scalar_type)
+              (identifier))))))
+    (const_array_literal
+      (number)
+      (number)))
+  (struct_definition
+    (identifier)
+    (field_declaration
+      (typed_declaration
+        (identifier)
+        (modern_type
+          (scalar_type)
+          (const_word
+            (scalar_limit
+              (scalar_type)
+              (identifier)))))))
+  (modern_procedure
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (borrow_qualifier)
+        (modern_type
+          (scalar_type)
+          (const_word
+            (scalar_limit
+              (scalar_type)
+              (identifier))))))
+    (block
+      (skip_statement))))

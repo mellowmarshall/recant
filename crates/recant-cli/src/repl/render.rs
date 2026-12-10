@@ -36,6 +36,7 @@ Recant REPL (edition \"2027\")
   :lint                run recant lint on the session
   :items | :list       list the session's imports and definitions
   :drop NAME           remove one definition; the store keeps the other values
+  :show NAME           print one definition's source as the session holds it
   :undo                undo the last definition, :drop, :set, :run, :back, :load, :zero
                        or :reset
   :zero                set every store word to 0 and keep the session's definitions

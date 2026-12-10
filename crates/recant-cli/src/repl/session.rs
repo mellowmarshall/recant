@@ -76,6 +76,23 @@ fn bare_decl(h: &str) -> Option<String> {
     None
 }
 
+fn legacy_var(rest: &str) -> Option<&str> {
+    let mut rest = rest;
+    loop {
+        let name = ident(rest);
+        if name.is_empty() {
+            return None;
+        }
+        rest = &rest[name.len()..];
+        match rest.strip_prefix("::") {
+            Some(next) => rest = next,
+            None => break,
+        }
+    }
+    let var = ident(rest.trim_start());
+    (rest.starts_with(char::is_whitespace) && !var.is_empty()).then_some(var)
+}
+
 pub(super) fn classify(text: &str) -> Option<(Section, Option<String>)> {
     let h = head(text);
     let h = h.trim();
@@ -93,6 +110,19 @@ pub(super) fn classify(text: &str) -> Option<(Section, Option<String>)> {
             "assert" => (Section::Decl, None),
             n => (Section::Decl, named(Some(n))),
         });
+    }
+    let decl = h
+        .strip_prefix("secret")
+        .filter(|r| r.starts_with(char::is_whitespace))
+        .map_or(h, str::trim_start);
+    for kw in ["struct", "enum"] {
+        if let Some(var) = decl
+            .strip_prefix(kw)
+            .filter(|r| r.starts_with(char::is_whitespace))
+            .and_then(|r| legacy_var(r.trim_start()))
+        {
+            return Some((Section::Decl, Some(var.to_owned())));
+        }
     }
     for kw in ["type", "struct", "enum", "secret"] {
         if let Some(n) = word_after(h, kw) {
@@ -148,6 +178,13 @@ impl Defs {
             .position(|e| e.key.as_deref() == Some(name))?;
         next.entries.remove(at);
         Some(next)
+    }
+
+    pub(super) fn get(&self, name: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|e| e.key.as_deref() == Some(name))
+            .map(|e| e.text.as_str())
     }
 
     pub(super) fn with(&self, text: &str) -> Result<Defs, String> {

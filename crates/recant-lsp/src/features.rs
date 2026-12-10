@@ -57,6 +57,11 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
     } else if let Some(mut hit) = resolved {
         hit.secret = doc.tainted(&hit);
         notes.push(describe(doc, &hit));
+        if let Some(comment) =
+            crate::doc_comments::for_symbol(&doc.graph.files[hit.file], hit.symbol)
+        {
+            notes.push(comment);
+        }
         if let Some(value) = crate::const_values::value(doc, &hit) {
             notes.push(format!("Value: `{value}`"));
         }

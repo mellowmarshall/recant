@@ -1,4 +1,4 @@
-use crate::analysis::Analysis;
+use crate::analysis::{Analysis, Resolved};
 use crate::json::{Json, number, object, string};
 use crate::symbols::Class;
 
@@ -24,10 +24,107 @@ fn turbofish(doc: &Analysis, open: usize, active: usize) -> Option<Json> {
         .iter()
         .position(|token| token.span.start == open && token.text == "<")?;
     let callee = open.checked_sub(2)?;
-    if tokens[open - 1].text != "::" || doc.resolve(0, callee).is_some() {
+    if tokens[open - 1].text != "::" {
         return None;
     }
-    crate::const_builtins::turbofish(doc, callee, active)
+    let Some(hit) = doc.resolve(0, callee).or_else(|| generic_type(doc, callee)) else {
+        return crate::const_builtins::turbofish(doc, callee, active);
+    };
+    if !matches!(
+        hit.symbol.class,
+        Class::Procedure | Class::ConstFunction | Class::Struct | Class::Enum
+    ) || (hit.file == 0 && hit.symbol.selection == tokens[callee].span)
+    {
+        return None;
+    }
+    let declaration = &doc.graph.files[hit.file];
+    let span = hit.symbol.signature;
+    let label = declaration.text.get(span.start..span.end)?.trim();
+    let (label, params) = generics(label)?;
+    let active = active.min(params.len().saturating_sub(1));
+    let comment = crate::doc_comments::for_symbol(declaration, hit.symbol);
+    Some(help(label.to_owned(), params, comment, active))
+}
+
+fn generic_type(doc: &Analysis, callee: usize) -> Option<Resolved<'_>> {
+    let tokens = &doc.graph.files[0].tokens;
+    let token = &tokens[callee];
+    if callee > 0 && matches!(tokens[callee - 1].text.as_str(), "." | "::") {
+        return None;
+    }
+    [Class::Struct, Class::Enum]
+        .into_iter()
+        .find_map(|class| doc.named(0, token.span.start, &token.text, Some(class)))
+}
+
+fn generics(label: &str) -> Option<(&str, Vec<&str>)> {
+    let tokens = recant_syntax::lexer::lex(label).tokens;
+    let header = tokens
+        .iter()
+        .position(|t| matches!(t.text.as_str(), "(" | "{" | "="))
+        .unwrap_or(tokens.len());
+    let open = tokens[..header].iter().position(|t| t.text == "<")?;
+    let label = if tokens.get(header).is_some_and(|t| t.text == "{") {
+        label[..tokens[header].span.start].trim_end()
+    } else {
+        label
+    };
+    let mut previous = tokens[open].span.end;
+    let mut depth = 0usize;
+    let mut params = Vec::new();
+    for token in &tokens[open + 1..] {
+        match token.text.as_str() {
+            ">" if depth == 0 => {
+                let last = label.get(previous..token.span.start)?.trim();
+                if !last.is_empty() {
+                    params.push(last);
+                }
+                return (!params.is_empty()).then_some((label, params));
+            }
+            "," if depth == 0 => {
+                params.push(label.get(previous..token.span.start)?.trim());
+                previous = token.span.end;
+            }
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn help(label: String, params: Vec<&str>, comment: Option<String>, active: usize) -> Json {
+    let mut signature = vec![
+        ("label", string(label)),
+        (
+            "parameters",
+            Json::Array(
+                params
+                    .into_iter()
+                    .map(|p| object([("label", string(p))]))
+                    .collect(),
+            ),
+        ),
+    ];
+    if let Some(comment) = comment {
+        signature.push((
+            "documentation",
+            object([("kind", string("markdown")), ("value", string(comment))]),
+        ));
+    }
+    object([
+        (
+            "signatures",
+            Json::Array(vec![Json::Object(
+                signature
+                    .into_iter()
+                    .map(|(key, value)| (key.into(), value))
+                    .collect(),
+            )]),
+        ),
+        ("activeSignature", number(0)),
+        ("activeParameter", number(active)),
+    ])
 }
 
 fn call(doc: &Analysis, open: usize, active: usize) -> Option<Json> {
@@ -61,25 +158,8 @@ fn call(doc: &Analysis, open: usize, active: usize) -> Option<Json> {
     } else {
         label.to_owned()
     };
-    Some(object([
-        (
-            "signatures",
-            Json::Array(vec![object([
-                ("label", string(label)),
-                (
-                    "parameters",
-                    Json::Array(
-                        params
-                            .into_iter()
-                            .map(|p| object([("label", string(p))]))
-                            .collect(),
-                    ),
-                ),
-            ])]),
-        ),
-        ("activeSignature", number(0)),
-        ("activeParameter", number(active)),
-    ]))
+    let comment = crate::doc_comments::for_symbol(declaration, hit.symbol);
+    Some(help(label, params, comment, active))
 }
 
 fn arguments(text: &str, offset: usize) -> Option<Vec<(usize, usize, bool)>> {

@@ -1,7 +1,7 @@
 use super::Rule;
 
 impl Rule {
-    pub(crate) fn fields(self) -> (&'static str, &'static str, &'static str) {
+    pub(crate) const fn fields(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::ManualUncompute => ("LINT-001", "manual-uncompute", "L6"),
             Self::AvoidableBurn => ("LINT-002", "avoidable-burn", "L2/L4"),
@@ -72,3 +72,16 @@ impl Rule {
         })
     }
 }
+
+#[doc = "Every lint rule name, then every rule code, in catalog order."]
+pub(crate) const RULE_VALUES: [&str; 2 * Rule::ALL.len()] = {
+    let mut out = [""; 2 * Rule::ALL.len()];
+    let mut i = 0;
+    while i < Rule::ALL.len() {
+        let (code, name, _) = Rule::ALL[i].fields();
+        out[i] = name;
+        out[Rule::ALL.len() + i] = code;
+        i += 1;
+    }
+    out
+};

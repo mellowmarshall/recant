@@ -39,6 +39,7 @@ mod check_gate;
 mod check_prove_loops;
 mod check_v2;
 mod check_zero_burn;
+mod completions_parity;
 mod completions_sarif;
 mod const_array_combinators;
 mod const_array_param_patterns;

@@ -172,9 +172,17 @@ impl Analysis {
             ("flatten", []) if receiver.is_nested_array() => {
                 Some(ValueType::Array(Box::new(receiver.item().item())))
             }
-            ("transpose", []) if receiver.is_nested_array() => Some(receiver),
-            ("reverse" | "take" | "skip" | "slice" | "repeat", [])
-            | ("rotate_left" | "rotate_right" | "concat", [_]) => Some(receiver),
+            ("transpose", []) if receiver.is_nested_array() => Some(ValueType::Array(Box::new(
+                ValueType::Array(Box::new(receiver.item().item())),
+            ))),
+            ("reverse", []) | ("rotate_left" | "rotate_right", [_]) => Some(receiver),
+            ("take" | "skip" | "slice" | "repeat", []) => {
+                Some(ValueType::Array(Box::new(receiver.item())))
+            }
+            ("concat", [other]) => self
+                .pattern_source_type(file, operand(other), depth)
+                .filter(ValueType::is_array)
+                .map(|_| ValueType::Array(Box::new(receiver.item()))),
             _ => None,
         }
     }

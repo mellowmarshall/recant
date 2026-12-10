@@ -303,6 +303,7 @@ fn non_arrays_byte_strings_and_wrong_arity_emit_no_hints() {
             "for (i, j) in XS.enumerate(1) {\nacc += i\n}\n",
             "for (k, l) in XS.zip(N) {\nacc += k\n}\n",
             "for (o, p) in XS.flatten().enumerate() {\nacc += o\n}\n",
+            "for (q, r) in XS.concat(N).enumerate() {\nacc += q\n}\n",
             "acc\n}\n",
             "fn main() {}\n",
         )
@@ -314,5 +315,68 @@ fn non_arrays_byte_strings_and_wrong_arity_emit_no_hints() {
     let used = source.find("acc += a").unwrap() + "acc += ".len();
     let hover = client.result("textDocument/hover", at(uri, &source, used));
     assert!(!hover.encode().contains("Point"), "{hover:?}");
+    client.close();
+}
+
+#[test]
+fn rectangular_transpose_and_resizing_combinators_omit_stale_lengths() {
+    let uri = "file:///const-combinator-patterns/transpose-lengths.rc";
+    let body = concat!(
+        "const G: [[u32; 3]; 2] = [[1, 2, 3], [4, 5, 6]]\n",
+        "const C: [[[u16; 2]; 3]; 4] = [\n",
+        "  [[1, 2], [3, 4], [5, 6]],\n",
+        "  [[7, 8], [9, 10], [11, 12]],\n",
+        "  [[13, 14], [15, 16], [17, 18]],\n",
+        "  [[19, 20], [21, 22], [23, 24]],\n",
+        "]\n",
+        "const fn shapes() -> u32 {\n",
+        "let mut acc: u32 = 0\n",
+        "for (i⟦: u32⟧, row) in G.transpose().enumerate() {\n",
+        "  let ok_row: [u32; 2] = row\n",
+        "  acc += i + ok_row[0] + ok_row[1]\n",
+        "}\n",
+        "for (j⟦: u32⟧, [a⟦: u32⟧, b⟦: u32⟧]) in G.transpose().enumerate() {\n",
+        "  let ok_a: u32 = a\n",
+        "  let ok_b: u32 = b\n",
+        "  acc += j + ok_a + ok_b\n",
+        "}\n",
+        "for (k⟦: u32⟧, slab) in C.transpose().enumerate() {\n",
+        "  let ok_slab: [[u16; 2]; 4] = slab\n",
+        "  acc += k + ok_slab[0][0] as u32\n",
+        "}\n",
+        "for (n⟦: u32⟧, [p⟦: [u16;2]⟧, q⟦: [u16;2]⟧, r⟦: [u16;2]⟧, t⟦: [u16;2]⟧]) in C.transpose().enumerate() {\n",
+        "  let ok_p: [u16; 2] = p\n",
+        "  acc += n + ok_p[0] as u32 + q[0] as u32 + r[0] as u32 + t[0] as u32\n",
+        "}\n",
+        "for (u⟦: u32⟧, sub) in [XS.take::<2>()].enumerate() {\n",
+        "  let ok_sub: [u32; 2] = sub\n",
+        "  acc += u + ok_sub[0] + ok_sub[1]\n",
+        "}\n",
+        "acc\n}\n",
+        "const RESULT = shapes()\n",
+        "fn main() {}\n",
+    );
+    let (source, expected) = unmark(&format!("{HEADER}{body}"));
+    recant_syntax::parse_checked(&source).unwrap();
+    let mut client = Client::start();
+    client.initialize();
+    client.open(uri, &source);
+    let found = hints(&mut client, uri, &source);
+    assert_eq!(client.diagnostics[uri], Json::Array(vec![]));
+    assert_eq!(found, expected);
+    for (needle, forbidden) in [
+        ("ok_row: [u32; 2] = row", "[u32; 3]"),
+        ("ok_slab: [[u16; 2]; 4] = slab", "[[u16; 2]; 3]"),
+        ("ok_sub: [u32; 2] = sub", "[u32; 4]"),
+    ] {
+        let offset = source.find(needle).unwrap() + needle.len() - 1;
+        let hover = client.result("textDocument/hover", at(uri, &source, offset));
+        let encoded = hover.encode();
+        assert!(!encoded.contains(forbidden), "{needle}: {encoded}");
+        assert!(
+            !encoded.contains(&forbidden.replace("; ", ";")),
+            "{needle}: {encoded}"
+        );
+    }
     client.close();
 }

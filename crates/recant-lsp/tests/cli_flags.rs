@@ -6,7 +6,7 @@ mod json;
 use std::io::Write;
 use std::process::{Child, Command, Output, Stdio};
 
-fn spawn(args: &[&str]) -> Child {
+fn start(args: &[&str]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_recant-lsp"))
         .args(args)
         .stdin(Stdio::piped())
@@ -18,7 +18,7 @@ fn spawn(args: &[&str]) -> Child {
 
 #[doc = "Runs the binary while its stdin pipe stays open, so a read of stdin cannot end."]
 fn run_with_open_stdin(args: &[&str]) -> (Output, String, String) {
-    let mut child = spawn(args);
+    let mut child = start(args);
     let held_stdin = child.stdin.take().unwrap();
     let out = child.wait_with_output().unwrap();
     drop(held_stdin);
@@ -54,7 +54,7 @@ fn help_prints_usage_without_reading_stdin() {
 
 #[test]
 fn stdio_serves_an_initialize_shutdown_exit_handshake() {
-    let mut child = spawn(&["--stdio"]);
+    let mut child = start(&["--stdio"]);
     let mut input = child.stdin.take().unwrap();
     for message in [
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
@@ -90,9 +90,13 @@ fn stdio_serves_an_initialize_shutdown_exit_handshake() {
 fn bad_invocations_fail_with_usage_on_stderr_without_reading_stdin() {
     for (args, problem) in [
         (&["--bogus"][..], "unexpected argument `--bogus`"),
+        (&["-x"], "unexpected argument `-x`"),
+        (&["--"], "unexpected argument `--`"),
+        (&[""], "unexpected argument ``"),
         (&["file.rc"], "unexpected argument `file.rc`"),
         (&["--stdio", "--stdio"], "expected at most one argument"),
         (&["--stdio", "--version"], "expected at most one argument"),
+        (&["--stdio", "--help"], "expected at most one argument"),
         (&["--help", "--version"], "expected at most one argument"),
     ] {
         let (out, stdout, stderr) = run_with_open_stdin(args);

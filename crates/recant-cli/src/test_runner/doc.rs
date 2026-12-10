@@ -2,9 +2,17 @@
 
 use super::doc_report;
 use crate::args_test::TestCmd;
+use crate::doc_extract::{cst_span, header_kids, kid, kids, tok_text};
+use crate::doc_param::decl_name_ty;
 use crate::doc_test::{self, DocTest, Options, Outcome};
 use crate::exit::Exit;
 use crate::stages;
+use recant_ast::span::Lines;
+use recant_syntax::engine::Cst;
+use recant_syntax::grammar::Rule;
+use recant_syntax::lexer::Token;
+use recant_syntax::parse::with_concrete;
+use std::collections::HashSet;
 use std::fs;
 
 /// One doc-test and what it gave.
@@ -13,27 +21,175 @@ pub(super) struct Ran {
     pub(super) outcome: Outcome,
 }
 
-/// The declaration a `///` comment at `line` documents, read from the next
-/// source line that is not a comment, attribute or blank line.
-fn item(src: &str, line: u32, inner: bool) -> String {
+/// The items of one file as `(line, rank, label)`, ranked like
+/// `doc_check::owner` so that two items on one line pick the same owner.
+type Owners = Vec<(u32, u8, String)>;
+
+fn proc_line(tokens: &[Token], lines: &Lines<'_>, p: &Cst) -> u32 {
+    let keyword = kids(p, Rule::Attribute).last().map_or(p.start, |a| a.end);
+    let byte = tokens
+        .get(keyword)
+        .map_or_else(|| cst_span(tokens, p).start, |t| t.span.start);
+    lines.pos(byte).line
+}
+
+fn name(tokens: &[Token], n: &Cst) -> Option<String> {
+    kid(n, Rule::Identifier).map(|id| tok_text(tokens, id))
+}
+
+fn const_fn(
+    tokens: &[Token],
+    lines: &Lines<'_>,
+    f: &Cst,
+    owner: &str,
+) -> Option<(u32, u8, String)> {
+    let n = name(tokens, f)?;
+    kid(f, Rule::ConstBlock)?;
+    let line = lines.pos(tokens.get(f.start)?.span.start).line;
+    Some((line, 6, format!("const fn {owner}{n}")))
+}
+
+fn declaration(tokens: &[Token], lines: &Lines<'_>, d: &Cst) -> Option<(u32, u8, String)> {
+    let child = d.kids.first()?;
+    let line = lines.pos(cst_span(tokens, d).start).line;
+    let has = |r| kid(child, r).is_some();
+    Some(match child.rule {
+        Rule::ConstDeclaration if has(Rule::ConstArrayValue) || has(Rule::Expression) => {
+            (line, 3, format!("const {}", name(tokens, child)?))
+        }
+        Rule::ConstAssert if has(Rule::Expression) => (line, 8, "const assert".into()),
+        Rule::TypeAlias if has(Rule::ModernType) => {
+            let at = lines.pos(cst_span(tokens, child).start).line;
+            (at, 2, format!("type {}", name(tokens, child)?))
+        }
+        Rule::StructDefinition if has(Rule::FieldList) => {
+            (line, 0, format!("struct {}", name(tokens, child)?))
+        }
+        Rule::EnumDefinition => (line, 1, format!("enum {}", name(tokens, child)?)),
+        Rule::ArrayDeclaration if has(Rule::ConstWord) => {
+            (line, 4, format!("array {}", name(tokens, child)?))
+        }
+        Rule::StructDeclaration | Rule::EnumDeclaration | Rule::VariableDeclaration => {
+            let (n, _) = decl_name_ty(tokens, child, &HashSet::new())?;
+            (line, 5, format!("global {n}"))
+        }
+        Rule::ConstFunction => const_fn(tokens, lines, child, "")?,
+        _ => return None,
+    })
+}
+
+fn impl_items(tokens: &[Token], lines: &Lines<'_>, block: &Cst, out: &mut Owners) {
+    let owner = name(tokens, block);
+    let prefix = owner
+        .as_ref()
+        .map_or_else(String::new, |o| format!("{o}::"));
+    for p in kids(block, Rule::Procedure) {
+        let n = name(tokens, p).unwrap_or_default();
+        out.push((proc_line(tokens, lines, p), 7, format!("fn {prefix}{n}")));
+    }
+    if owner.is_none() {
+        return;
+    }
+    for c in kids(block, Rule::ConstDeclaration) {
+        let value = kid(c, Rule::ConstArrayValue).or_else(|| kid(c, Rule::Expression));
+        if let (Some(n), Some(_), Some(t)) = (name(tokens, c), value, tokens.get(c.start)) {
+            out.push((
+                lines.pos(t.span.start).line,
+                3,
+                format!("const {prefix}{n}"),
+            ));
+        }
+    }
+    out.extend(
+        kids(block, Rule::ConstFunction)
+            .into_iter()
+            .filter_map(|f| const_fn(tokens, lines, f, &prefix)),
+    );
+}
+
+/// Every item `recant doc` lists for `src`, read from its CST, or `None`
+/// when the file does not parse.
+fn owners(src: &str) -> Option<Owners> {
+    with_concrete(src, move |tokens, tree| {
+        let lines = Lines::new(src);
+        let mut out: Owners = header_kids(&tree, Rule::Declaration)
+            .into_iter()
+            .filter_map(|d| declaration(&tokens, &lines, d))
+            .collect();
+        out.extend(
+            header_kids(&tree, Rule::ConstFunction)
+                .into_iter()
+                .filter_map(|f| const_fn(&tokens, &lines, f, "")),
+        );
+        for node in &tree.kids {
+            match node.rule {
+                Rule::Procedure => {
+                    let n = name(&tokens, node).unwrap_or_default();
+                    out.push((proc_line(&tokens, &lines, node), 7, format!("fn {n}")));
+                }
+                Rule::ImplBlock => impl_items(&tokens, &lines, node, &mut out),
+                _ => {}
+            }
+        }
+        out.sort_by_key(|(line, rank, _)| (*line, *rank));
+        out
+    })
+    .ok()
+}
+
+/// The item a `///` comment at `line` documents, as `doc_check::owner` names it.
+fn item(owners: Option<&Owners>, src: &str, line: u32, inner: bool) -> String {
     if inner {
         return "module".into();
     }
+    let Some(owners) = owners else {
+        return guess(src, line);
+    };
+    owners
+        .iter()
+        .find(|(at, _, _)| *at > line)
+        .map_or_else(|| "module".into(), |(_, _, label)| label.clone())
+}
+
+/// The item keywords a one-word prefix can be, so that any other word is a
+/// legacy scalar type such as `u32` in `u32 x`.
+const KEYWORDS: [&str; 7] = ["fn", "const", "type", "struct", "enum", "impl", "procedure"];
+
+/// The declaration on the next source line that is not a comment,
+/// attribute or blank line, for a file that does not parse.
+fn guess(src: &str, line: u32) -> String {
+    let mut attribute = false;
     let decl = src
         .lines()
         .skip(usize::try_from(line).unwrap_or(usize::MAX))
         .map(str::trim)
-        .find(|l| !(l.is_empty() || l.starts_with("//") || l.starts_with("#[")));
+        .find(|l| {
+            let inside = attribute || l.starts_with("#[");
+            attribute = inside && !l.ends_with(']');
+            !(inside || l.is_empty() || l.starts_with("//"))
+        });
     let Some(decl) = decl else {
         return "module".into();
     };
+    let decl = decl.strip_prefix("secret ").unwrap_or(decl).trim_start();
+    if decl.starts_with("const assert") {
+        return "const assert".into();
+    }
     let end = decl
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == ' '))
         .unwrap_or(decl.len());
     let words: Vec<&str> = decl[..end].split_whitespace().collect();
+    let array = decl[end..]
+        .strip_prefix(':')
+        .is_some_and(|rest| rest.trim_start().starts_with('['));
     match words.split_last() {
         None => "module".into(),
+        Some((name, [])) if array => format!("array {name}"),
         Some((name, [])) => format!("global {name}"),
+        Some((name, ["procedure"])) => format!("fn {name}"),
+        Some((name, ["array", ..])) => format!("array {name}"),
+        Some((name, ["struct" | "enum", _])) => format!("global {name}"),
+        Some((name, [ty])) if !KEYWORDS.contains(ty) => format!("global {name}"),
         Some((name, kind)) => format!("{} {name}", kind.join(" ")),
     }
 }
@@ -46,7 +202,11 @@ pub(super) fn command(
     let mut tests = Vec::new();
     for path in paths {
         match fs::read_to_string(path) {
-            Ok(src) => tests.extend(doc_test::discover(path, &src, &|l, i| item(&src, l, i))),
+            Ok(src) => {
+                let owners = owners(&src);
+                let item = |l, i| item(owners.as_ref(), &src, l, i);
+                tests.extend(doc_test::discover(path, &src, &item));
+            }
             Err(e) => errors.push(format!("{path}: {e}")),
         }
     }

@@ -224,9 +224,9 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "`add i128`".into(),
         ),
         nm_vec(
-            "freeze i128 (unsupported width)",
-            edit_fn(ir, &vec_sym, freeze_line, ("freeze i64 ", "freeze i128 ")),
-            "`freeze i128`".into(),
+            "freeze i256 (unsupported width; #1730: freeze i128 lifts)",
+            edit_fn(ir, &vec_sym, freeze_line, ("freeze i64 ", "freeze i256 ")),
+            "`freeze i256`".into(),
         ),
         nm_vec(
             "freeze i64 poison (non-local operand)",

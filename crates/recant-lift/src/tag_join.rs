@@ -55,8 +55,8 @@ use std::collections::BTreeMap;
 /// Numbered lines.
 type Lines = Vec<(usize, String)>;
 
-/// A payload write of an arm: its byte offset, width and value text.
-type Field = (u32, u32, String);
+/// A payload write of an arm: byte offset, width, value text, and store alignment.
+type Field = (u32, u32, String, u32);
 
 /// The slot parameter of `head`: name (no `%`), bytes, alignment and
 /// whether it is `initializes((0, 1))` (#1224), when it is a `writeonly
@@ -322,7 +322,7 @@ pub(crate) fn rewrite(
             let w = st[1]
                 .strip_prefix('i')
                 .and_then(|w| w.parse::<u32>().ok())
-                .filter(|w| [8, 16, 32, 64].contains(w))
+                .filter(|w| [8, 16, 32, 64, 128].contains(w))
                 .ok_or((at(u), format!("a payload of `%{s}` of type `{}`", st[1])))?;
             let size = w / 8;
             if off.checked_add(size).is_none_or(|end| end > bytes) {
@@ -331,25 +331,30 @@ pub(crate) fn rewrite(
                 );
                 return named(u, &why);
             }
-            if off % size != 0 {
+            if off % size.min(8) != 0 {
                 return named(u, &format!("a misaligned payload at byte {off} of `%{s}`"));
             }
+            let store_align = st
+                .get(5)
+                .filter(|&&k| k == "align")
+                .and_then(|_| st.get(6)?.parse::<u32>().ok())
+                .unwrap_or(1);
             gone[k] = true;
             gone[u] = true;
             let fs = fields.entry(label.clone()).or_default();
             if fs
                 .iter()
-                .any(|(o, ww, _)| off < o + ww / 8 && *o < off + size)
+                .any(|(o, ww, _, _)| off < o + ww / 8 && *o < off + size)
             {
                 return named(u, &no_payload);
             }
-            fs.push((off, w, st[2].to_string()));
+            fs.push((off, w, st[2].to_string(), store_align));
         }
     }
     // the tag-to-payload rule
     let layout = |l: &str| {
         let mut f: Vec<(u32, u32)> = fields.get(l).map_or(Vec::new(), |fs| {
-            fs.iter().map(|(o, w, _)| (*o, *w)).collect()
+            fs.iter().map(|(o, w, _, _)| (*o, *w)).collect()
         });
         f.sort_unstable();
         f
@@ -389,7 +394,7 @@ pub(crate) fn rewrite(
                     .iter()
                     .map(|(_, l)| {
                         let v = fields.get(l).and_then(|fs| {
-                            fs.iter().find(|(o, _, _)| o == off).map(|f| f.2.clone())
+                            fs.iter().find(|(o, _, _, _)| o == off).map(|f| f.2.clone())
                         });
                         format!("[ {}, %{l} ]", v.unwrap_or_else(|| "0".into()))
                     })
@@ -399,7 +404,14 @@ pub(crate) fn rewrite(
         }
         if k == k_store {
             for (off, w) in &union {
-                let a = (w / 8).min(align.parse().unwrap_or(1));
+                let sa = fields
+                    .values()
+                    .flatten()
+                    .filter(|(o, _, _, _)| o == off)
+                    .map(|(_, _, _, a)| *a)
+                    .min()
+                    .unwrap_or(1);
+                let a = (w / 8).min(align.parse().unwrap_or(1)).min(sa);
                 out.push((*n, format!("  %tj.{off}.at = {gep}{off}")));
                 out.push((
                     *n,

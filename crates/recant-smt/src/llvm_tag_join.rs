@@ -42,7 +42,7 @@ use std::collections::BTreeSet;
 type Lines = Vec<(usize, String)>;
 
 /// An arm's payload writes: byte offset, width, value.
-type Fields = Vec<(u32, u32, String)>;
+type Fields = Vec<(u32, u32, String, u32)>;
 
 /// The lines of the function after its `define` line `head`, the arms'
 /// slot writes joined; `Ok(None)` when not taken.
@@ -205,6 +205,7 @@ pub(crate) fn rewrite(
                 "i16" => 16,
                 "i32" => 32,
                 "i64" => 64,
+                "i128" => 128,
                 t => {
                     return Err(format!(
                         "line {}: a payload of `%{s}` of type `{t}`",
@@ -219,17 +220,22 @@ pub(crate) fn rewrite(
                     line(u)
                 ));
             }
-            if !off.is_multiple_of(n) {
+            if !off.is_multiple_of(n.min(8)) {
                 return Err(format!(
                     "line {}: a misaligned payload at byte {off} of `%{s}`",
                     line(u)
                 ));
             }
-            let overlaps = |&(o, x, _): &(u32, u32, String)| off < o + x / 8 && o < off + n;
+            let sa: u32 = st
+                .get(5)
+                .filter(|k| *k == "align")
+                .and_then(|_| st.get(6)?.parse::<u32>().ok())
+                .unwrap_or(1);
+            let overlaps = |&(o, x, _, _): &(u32, u32, String, u32)| off < o + x / 8 && o < off + n;
             if mine.iter().any(overlaps) {
                 return Err(no_payload(u));
             }
-            mine.push((off, w, st[2].clone()));
+            mine.push((off, w, st[2].clone(), sa));
             dropped.extend([k, u]);
         }
         if !mine.is_empty() {
@@ -240,7 +246,7 @@ pub(crate) fn rewrite(
         let mut v: Vec<(u32, u32)> = fields
             .iter()
             .filter(|(f, _)| f == l)
-            .flat_map(|(_, fs)| fs.iter().map(|(o, w, _)| (*o, *w)))
+            .flat_map(|(_, fs)| fs.iter().map(|(o, w, _, _)| (*o, *w)))
             .collect();
         v.sort_unstable();
         v
@@ -273,8 +279,8 @@ pub(crate) fn rewrite(
             .iter()
             .filter(|(f, _)| f == l)
             .flat_map(|(_, fs)| fs.iter())
-            .find(|(o, _, _)| *o == off)
-            .map_or("0".to_string(), |(_, _, v)| v.clone())
+            .find(|(o, _, _, _)| *o == off)
+            .map_or("0".to_string(), |(_, _, v, _)| v.clone())
     };
     let mut out = Vec::new();
     for (k, (n, raw)) in lines.iter().enumerate() {
@@ -293,7 +299,14 @@ pub(crate) fn rewrite(
         }
         if k == ks {
             for (off, w) in &all {
-                let m = (w / 8).min(align);
+                let sa = fields
+                    .iter()
+                    .flat_map(|(_, fs)| fs.iter())
+                    .filter(|(o, _, _, _)| o == off)
+                    .map(|(_, _, _, a)| *a)
+                    .min()
+                    .unwrap_or(1);
+                let m = (w / 8).min(align).min(sa);
                 out.push((*n, format!("  %tj.{off}.at = {gep}{off}")));
                 out.push((
                     *n,

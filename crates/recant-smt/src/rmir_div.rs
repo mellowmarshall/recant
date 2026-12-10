@@ -83,7 +83,7 @@ use crate::cert::Certificate;
 use crate::lift_struct::check;
 use crate::llvm_ir::{Func, Kind};
 use crate::rmir::{Enc, EncodeError, Run, Start, Target};
-use crate::rmir_block::advance;
+use crate::rmir_block::{Slots, advance};
 use crate::rmir_state::Side;
 use crate::rmir_word::Words;
 use crate::smtlib::{Script, Sort, and, app, eq, extract, lit, not, zext};
@@ -569,6 +569,7 @@ pub(crate) struct Block<'d> {
     code: Vec<Option<Instr>>,
     effect: Option<Effect>,
     wrapped: bool,
+    skip_until: usize,
 }
 
 impl<'d> Block<'d> {
@@ -592,44 +593,74 @@ impl<'d> Block<'d> {
             code,
             effect: None,
             wrapped: false,
+            skip_until: 0,
         }
     }
 
-    /// Before instruction `j`, `i`, of procedure `proc` with the live words
-    /// `env` and each variable's value `slots`: a chain's effect starts at
-    /// its load, and the word `i` defines is wrapped where it is the last
-    /// carry's or the last take's.
+    /// Before instruction `j` of `body`: starts a chain or word-group effect
+    /// (returning `Ok(true)` when a pure-scalar word group was summarized
+    /// directly without emitting its internal instructions).
     pub(crate) fn before(
         &mut self,
         e: &mut Enc,
-        (proc, env, slots): (&str, &HashMap<Value, String>, &[Value]),
-        (j, i): (usize, &Instr),
-    ) -> Result<(), EncodeError> {
+        (proc, env, slots, side): (&str, &mut HashMap<Value, String>, &mut Slots, &Side),
+        (j, body): (usize, &[Instr]),
+    ) -> Result<bool, EncodeError> {
+        if j < self.skip_until {
+            return Ok(true);
+        }
         let Some(d) = self.div else {
-            return Ok(());
+            return Ok(false);
         };
+        let i = &body[j];
         if self.effect.is_none() {
-            let flags = &e.known.flags;
-            let words = Words { proc, env, flags };
+            let pure_scalar = side.parks.is_empty();
             // a group walk's inverse after the walk is its undoing, first
             let undo = (d.wide.as_ref())
                 .and_then(|w| Some((w, w.undo_at(&self.code, j)?)))
-                .and_then(|(w, k)| Some((w, k, e.known.walks.get(&k)?)));
+                .and_then(|(w, k)| Some((w, k, e.known.walks.get(&k)?.clone())));
             if let Some(k) = d.at(&self.code, j) {
-                self.effect = Some(d.start(k, e.s, &words, slots, (j, i))?);
+                let words = Words {
+                    proc,
+                    env,
+                    flags: &e.known.flags,
+                };
+                self.effect = Some(d.start(k, e.s, &words, &slots.vals, (j, i))?);
             } else if let Some((w, k, ends)) = undo {
-                self.effect = Some(w.undo(k, e.s, &words, slots, (j, ends))?);
+                if pure_scalar && w.is_fast(k) {
+                    self.skip_until =
+                        w.try_undo_fast(k, e.s, &e.known, (proc, env, slots), (j, body, &ends))?;
+                    return Ok(true);
+                }
+                let words = Words {
+                    proc,
+                    env,
+                    flags: &e.known.flags,
+                };
+                self.effect = Some(w.undo(k, e.s, &words, &slots.vals, (j, &ends))?);
             } else if let Some(w) = &d.wide
                 && let Some(k) = w.at(&self.code, j)
             {
-                let (x, start) = w.start(k, e.s, &words, slots, j)?;
+                if pure_scalar
+                    && let Some(end) =
+                        w.try_run_fast(k, e.s, &mut e.known, (proc, env, slots), (j, body))?
+                {
+                    self.skip_until = end;
+                    return Ok(true);
+                }
+                let words = Words {
+                    proc,
+                    env,
+                    flags: &e.known.flags,
+                };
+                let (x, start) = w.start(k, e.s, &words, &slots.vals, j)?;
                 self.effect = Some(x);
                 e.known.walks.insert(k, (start.clone(), start));
             }
         }
         e.known.wrap = self.effect.as_ref().and_then(|x| x.wrap(j));
         self.wrapped = e.known.wrap.is_some();
-        Ok(())
+        Ok(false)
     }
 
     /// After instruction `j`, with the live words `env` and each store

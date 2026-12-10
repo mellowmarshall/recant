@@ -141,7 +141,13 @@ mod pisa;
 mod proofs;
 mod pure_fold_bitwise;
 mod q16_div;
+pub(crate) use q16_div::q16_div_ir;
 mod q16_hypot;
+mod q16_round_div;
+#[path = "../../../recant-lift/tests/support/q16_round_div_ir.rs"]
+mod q16_round_div_ir;
+#[path = "../../../recant-lift/tests/support/q16_round_div_near.rs"]
+mod q16_round_div_near;
 mod q16_round_shift;
 mod q16_sqrt;
 mod qconv_at;

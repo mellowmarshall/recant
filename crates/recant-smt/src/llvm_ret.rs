@@ -109,7 +109,7 @@ pub fn shape_with(head: &str, first: Option<&str>, allow_64: bool) -> Result<Sha
 pub(crate) struct Writes {
     aggs: HashMap<String, Vec<Option<Arg>>>,
     geps: HashMap<String, u64>,
-    stores: Vec<(u64, u32, Arg)>,
+    stores: Vec<(u64, u32, u64, Arg)>,
 }
 
 impl Writes {
@@ -209,7 +209,7 @@ impl Writes {
                 self.geps.insert(n.to_string(), at);
                 Ok(true)
             }
-            (Shape::Slot(slot, _, _, _), None, "store") => {
+            (Shape::Slot(slot, _, slot_align, tagged), None, "store") => {
                 let ps = split_top(tail);
                 let [v, p, ..] = ps.as_slice() else {
                     return Err("store form".to_string());
@@ -217,7 +217,21 @@ impl Writes {
                 let (ty, v) = v.trim().split_once(' ').ok_or("store operand")?;
                 let at = self.at(p, slot)?;
                 let w = width_with(ty, two)?;
-                self.stores.push((at, w, arg(v, w)?));
+                let store_align = ps
+                    .get(2)
+                    .and_then(|a| a.trim().strip_prefix("align "))
+                    .and_then(|n| n.trim().parse::<u64>().ok());
+                let field_align = if *tagged
+                    && w == 32
+                    && store_align == Some(8)
+                    && at.is_multiple_of(8)
+                    && slot_align.is_some_and(|a| a >= 8)
+                {
+                    8
+                } else {
+                    u64::from(w / 8)
+                };
+                self.stores.push((at, w, field_align, arg(v, w)?));
                 Ok(true)
             }
             _ => Ok(false),
@@ -281,12 +295,12 @@ impl Writes {
                     return Err("expected `ret void`".to_string());
                 }
                 let mut st = self.stores.clone();
-                st.sort_by_key(|(at, _, _)| *at);
+                st.sort_by_key(|(at, _, _, _)| *at);
                 let tag_local = st
                     .first()
-                    .is_some_and(|(at, w, v)| *at == 0 && *w == 8 && matches!(v, Arg::Local(_)));
+                    .is_some_and(|(at, w, _, v)| *at == 0 && *w == 8 && matches!(v, Arg::Local(_)));
                 let mut next = 0u64;
-                for (at, w, _) in &st {
+                for (at, w, align, _) in &st {
                     let size = u64::from(*w / 8);
                     if *at < next {
                         return Err(format!("the return slot's words overlap at byte {at}"));
@@ -294,8 +308,8 @@ impl Writes {
                     let aligned_pad = *tagged
                         && tag_local
                         && next > 1
-                        && size > 1
-                        && *at == next.next_multiple_of(size);
+                        && *align > 1
+                        && *at == next.next_multiple_of(*align);
                     if *at > next && !aligned_pad {
                         return Err(format!("the return slot has a gap at bytes {next}..{at}"));
                     }
@@ -304,11 +318,7 @@ impl Writes {
                     }
                     next = at + size;
                 }
-                let max_align = st
-                    .iter()
-                    .map(|(_, w, _)| u64::from(*w / 8))
-                    .max()
-                    .unwrap_or(0);
+                let max_align = st.iter().map(|(_, _, align, _)| *align).max().unwrap_or(0);
                 let tail_pad = max_align >= 4
                     && slot_align.is_some_and(|a| u64::from(a) >= max_align)
                     && next > 0
@@ -318,8 +328,11 @@ impl Writes {
                         "the return slot is not covered: {bytes} bytes, {next} written"
                     ));
                 }
-                let ws = st.iter().map(|(_, w, _)| *w).collect();
-                Ok((Term::Ret(st.into_iter().map(|(_, _, v)| v).collect()), ws))
+                let ws = st.iter().map(|(_, w, _, _)| *w).collect();
+                Ok((
+                    Term::Ret(st.into_iter().map(|(_, _, _, v)| v).collect()),
+                    ws,
+                ))
             }
         }
     }

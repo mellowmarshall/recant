@@ -153,10 +153,33 @@ pub(crate) fn sub(c: &mut Cur) -> bool {
         && c.local()
 }
 
-/// `%v = sdiv i128 %a, %b` of two values (#1224); the four-word reading
-/// takes `%b` only as a `zext i32` value (`crate::wide128_div`).
+/// `%v = sdiv i128 %a, %b` of two distinct locals (#1224, #1730:
+/// self-division `%b == %a` is refused).
 pub(crate) fn sdiv(c: &mut Cur) -> bool {
-    c.def() && c.w("sdiv i128") && c.local() && c.p(',') && c.local()
+    if !(c.def() && c.w("sdiv i128")) {
+        return false;
+    }
+    let a = c.t.get(c.i).cloned();
+    c.local() && c.p(',') && c.t.get(c.i) != a.as_ref() && c.local()
+}
+
+/// `%v = freeze i128 %a` (#1730: `q16::round_div`'s division operands).
+pub(crate) fn freeze(c: &mut Cur) -> bool {
+    c.def() && c.w("freeze i128") && c.local()
+}
+
+/// `%v = tail call i128 @llvm.abs.i128(i128 %a, i1 false)` (#1730:
+/// `q16::round_div`'s `rem_euclid` divisor magnitude; `i1 true` refused).
+pub(crate) fn abs(c: &mut Cur) -> bool {
+    c.def()
+        && c.w("tail call i128")
+        && c.global_is("llvm.abs.i128")
+        && c.p('(')
+        && c.w("i128")
+        && c.local()
+        && c.p(',')
+        && c.w("i1 false")
+        && c.p(')')
 }
 
 /// An `i128` operand: a local or a constant.
@@ -164,17 +187,16 @@ fn operand(c: &mut Cur) -> bool {
     c.local() || int128(c)
 }
 
-/// `%v = select i1 %c, i128 A, i128 B` (#1211).
+/// `%v = select i1 %c, i128 A, i128 B` (#1211), or `select i1 %c, i128
+/// undef, i128 %b` (#1730: `q16::round_div`'s checked-negation guard).
 pub(crate) fn select(c: &mut Cur) -> bool {
-    c.def()
-        && c.w("select i1")
-        && c.local()
-        && c.p(',')
-        && c.w("i128")
-        && operand(c)
-        && c.p(',')
-        && c.w("i128")
-        && operand(c)
+    if !(c.def() && c.w("select i1") && c.local() && c.p(',') && c.w("i128")) {
+        return false;
+    }
+    if c.attempt(|c| c.w("undef") && c.p(',') && c.w("i128") && c.local()) {
+        return true;
+    }
+    operand(c) && c.p(',') && c.w("i128") && operand(c)
 }
 
 /// `%v = phi i128 [ v, %l ] (, [ v, %l ])*`, each `v` a local or a

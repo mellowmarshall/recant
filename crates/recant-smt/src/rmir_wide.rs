@@ -102,30 +102,33 @@ pub const MARK: &str =
 
 /// One walk of a group lowered and read by store variable.
 #[derive(Debug)]
-struct Lowered {
-    group: usize,
-    code: Vec<Instr>,
+pub(crate) struct Lowered {
+    pub(crate) group: usize,
+    pub(crate) code: Vec<Instr>,
     /// Each input's read, by store variable, and its width.
-    ins: Vec<(IExpr, u32)>,
+    pub(crate) ins: Vec<(IExpr, u32)>,
     /// The store variables that must be 0 where the code starts.
-    zero: Vec<usize>,
+    pub(crate) zero: Vec<usize>,
     /// Each kept output: the code's instruction that defines its word,
     /// and the output, by index.
-    wraps: Vec<(usize, usize)>,
+    pub(crate) wraps: Vec<(usize, usize)>,
     /// The code's inverse ([`crate::lift_cfg::inv`]), read the same way.
-    inverse: Vec<Instr>,
+    pub(crate) inverse: Vec<Instr>,
     /// The store variables the code writes.
-    written: Vec<usize>,
+    pub(crate) written: Vec<usize>,
     /// The store variables it reads or writes.
-    touched: Vec<usize>,
+    pub(crate) touched: Vec<usize>,
+    /// True when every external value is in `wraps`, every internal written
+    /// variable is private to the walk/inverse, and the walk has >= 32 ops.
+    pub(crate) fast: bool,
 }
 
 /// The groups of one lifted function an encoder may run as their effect,
 /// and which it ran.
 #[derive(Debug)]
 pub struct Groups {
-    parts: Vec<Option<Part>>,
-    list: Vec<Lowered>,
+    pub(crate) parts: Vec<Option<Part>>,
+    pub(crate) list: Vec<Lowered>,
     lemmas: Vec<Certificate>,
     used: RefCell<BTreeSet<usize>>,
     runs: Cell<usize>,
@@ -273,9 +276,17 @@ impl Groups {
                 continue;
             };
             let mut part = parts[group].clone()?;
+            let closed = part.closed && outs.len() == n;
             part.outs = outs.iter().map(|o| part.outs[*o].clone()).collect();
             kept[group] = Some(part);
             for (w, wraps) in mine {
+                let fast = closed
+                    && w.code.len() >= 32
+                    && crate::rmir_wide_fast::output_vars(&w.code, &wraps).is_some_and(|ov| {
+                        crate::rmir_wide_fast::is_private(
+                            &l.module, &l.outputs, &w.code, &w.inverse, &w.written, &w.zero, &ov,
+                        )
+                    });
                 list.push(Lowered {
                     group,
                     code: w.code,
@@ -285,6 +296,7 @@ impl Groups {
                     inverse: w.inverse,
                     written: w.written,
                     touched: w.touched,
+                    fast,
                 });
             }
         }
@@ -478,7 +490,7 @@ impl Groups {
 }
 
 /// Does `want` start at instruction `j` of `code`?
-fn starts(code: &[Option<Instr>], j: usize, want: &[Instr]) -> bool {
+pub(crate) fn starts(code: &[Option<Instr>], j: usize, want: &[Instr]) -> bool {
     !want.is_empty()
         && code
             .get(j..j + want.len())

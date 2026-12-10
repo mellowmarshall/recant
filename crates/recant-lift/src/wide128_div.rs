@@ -38,12 +38,12 @@
 use crate::wide128::word;
 
 /// The four lines of a carry chain `z = x + carry`, words 0 to 3 named
-/// `%{v}.{out}j`, from words `x(j)` and the carry in `%{v}.n`.
-fn carry(v: &str, out: &str, x: impl Fn(u32) -> String) -> Vec<String> {
-    let mut ls = vec![format!("  %{v}.{out}0 = add i32 {}, %{v}.n", x(0))];
+/// `%{v}.{out}j`, from words `x(j)` and the carry in `%{v}.{cin}`.
+fn carry_in(v: &str, out: &str, cin0: &str, x: impl Fn(u32) -> String) -> Vec<String> {
+    let mut ls = vec![format!("  %{v}.{out}0 = add i32 {}, %{v}.{cin0}", x(0))];
     for j in 0..3 {
         let cin = match j {
-            0 => format!("%{v}.n"),
+            0 => format!("%{v}.{cin0}"),
             _ => format!("%{v}.{out}{}.z", j - 1),
         };
         ls.push(format!(
@@ -59,6 +59,12 @@ fn carry(v: &str, out: &str, x: impl Fn(u32) -> String) -> Vec<String> {
         ));
     }
     ls
+}
+
+/// The four lines of a carry chain `z = x + carry`, words 0 to 3 named
+/// `%{v}.{out}j`, from words `x(j)` and the carry in `%{v}.n`.
+fn carry(v: &str, out: &str, x: impl Fn(u32) -> String) -> Vec<String> {
+    carry_in(v, out, "n", x)
 }
 
 /// The 32-bit lines of `%v = sdiv i128 %n, %d`, `%d` a `zext i32` value
@@ -105,5 +111,110 @@ pub(crate) fn sdiv(v: &str, n: &str, d: &str) -> Vec<String> {
     }
     out.extend((0..4).map(|j| format!("  %{v}.f{j} = xor i32 %{v}.q{}, %{v}.s", 127 - 32 * j)));
     out.extend(carry(v, "w", |j| format!("%{v}.f{j}")));
+    out
+}
+
+/// The 16 total 32-bit lines of `abs(a)` (`(a ^ mask) + sign`, zero `select`),
+/// used for `llvm.abs.i128(_, i1 false)` and the magnitude steps of [`sdiv4`].
+pub(crate) fn abs_lines(
+    v: &str,
+    a: &str,
+    (s_name, n_name, x_pref, out_pref): (&str, &str, &str, &str),
+) -> Vec<String> {
+    let mut out = vec![
+        format!("  %{v}.{s_name} = ashr i32 %{}, 31", word(a, 3)),
+        format!("  %{v}.{n_name} = lshr i32 %{}, 31", word(a, 3)),
+    ];
+    out.extend((0..4).map(|j| {
+        format!(
+            "  %{v}.{x_pref}{j} = xor i32 %{}, %{v}.{s_name}",
+            word(a, j)
+        )
+    }));
+    out.extend(carry_in(v, out_pref, n_name, |j| {
+        format!("%{v}.{x_pref}{j}")
+    }));
+    out
+}
+
+/// The 32-bit lines of general four-word restoring `%v = sdiv i128 %n, %d`
+/// (#1730): 100% total (zero `select`).
+pub(crate) fn sdiv4(v: &str, n: &str, d: &str) -> Vec<String> {
+    let mut out = abs_lines(v, n, ("sn", "nn", "xn", "u"));
+    out.extend(abs_lines(v, d, ("sd", "nd", "xd", "b")));
+    out.extend((0..4).map(|j| format!("  %{v}.r0.{j} = and i32 %{v}.u3, 0")));
+    for k in 0..128u32 {
+        let i = 127 - k;
+        let (big, b) = (i / 32, i % 32);
+        let e = match b {
+            31 => format!("%{v}.u{big}"),
+            _ => {
+                out.push(format!("  %{v}.e{k} = shl i32 %{v}.u{big}, {}", 31 - b));
+                format!("%{v}.e{k}")
+            }
+        };
+        out.push(format!(
+            "  %{v}.y{k}.0 = call i32 @llvm.fshl.i32(i32 %{v}.r{k}.0, i32 {e}, i32 1)"
+        ));
+        for j in 1..4u32 {
+            out.push(format!(
+                "  %{v}.y{k}.{j} = call i32 @llvm.fshl.i32(i32 %{v}.r{k}.{j}, i32 %{v}.r{k}.{}, i32 1)",
+                j - 1
+            ));
+        }
+        out.push(format!("  %{v}.h{k} = icmp slt i32 %{v}.r{k}.3, 0"));
+        out.push(format!("  %{v}.d{k}.0 = sub i32 %{v}.y{k}.0, %{v}.b0"));
+        out.push(format!("  %{v}.c{k}.0 = icmp ult i32 %{v}.y{k}.0, %{v}.b0"));
+        out.push(format!("  %{v}.z{k}.0 = zext i1 %{v}.c{k}.0 to i32"));
+        for j in 1..4u32 {
+            let prev = j - 1;
+            out.push(format!(
+                "  %{v}.p{k}.{j} = sub i32 %{v}.y{k}.{j}, %{v}.b{j}"
+            ));
+            out.push(format!(
+                "  %{v}.d{k}.{j} = sub i32 %{v}.p{k}.{j}, %{v}.z{k}.{prev}"
+            ));
+            out.push(format!(
+                "  %{v}.c{k}.{j}a = icmp ult i32 %{v}.y{k}.{j}, %{v}.b{j}"
+            ));
+            out.push(format!(
+                "  %{v}.c{k}.{j}b = icmp ult i32 %{v}.p{k}.{j}, %{v}.z{k}.{prev}"
+            ));
+            if j < 3 {
+                out.push(format!(
+                    "  %{v}.c{k}.{j} = or i1 %{v}.c{k}.{j}a, %{v}.c{k}.{j}b"
+                ));
+                out.push(format!("  %{v}.z{k}.{j} = zext i1 %{v}.c{k}.{j} to i32"));
+            } else {
+                out.push(format!("  %{v}.bo{k} = or i1 %{v}.c{k}.3a, %{v}.c{k}.3b"));
+            }
+        }
+        out.push(format!("  %{v}.nb{k} = xor i1 %{v}.bo{k}, true"));
+        out.push(format!("  %{v}.g{k} = or i1 %{v}.h{k}, %{v}.nb{k}"));
+        out.push(format!("  %{v}.m{k} = sext i1 %{v}.g{k} to i32"));
+        for j in 0..4u32 {
+            out.push(format!(
+                "  %{v}.k{k}.{j} = xor i32 %{v}.y{k}.{j}, %{v}.d{k}.{j}"
+            ));
+            out.push(format!(
+                "  %{v}.a{k}.{j} = and i32 %{v}.k{k}.{j}, %{v}.m{k}"
+            ));
+            out.push(format!(
+                "  %{v}.r{}.{j} = xor i32 %{v}.y{k}.{j}, %{v}.a{k}.{j}",
+                k + 1
+            ));
+        }
+        out.push(match b {
+            31 => format!("  %{v}.q{k} = lshr i32 %{v}.m{k}, 31"),
+            _ => format!(
+                "  %{v}.q{k} = call i32 @llvm.fshl.i32(i32 %{v}.q{}, i32 %{v}.m{k}, i32 1)",
+                k - 1
+            ),
+        });
+    }
+    out.push(format!("  %{v}.sq = xor i32 %{v}.sn, %{v}.sd"));
+    out.push(format!("  %{v}.nq = xor i32 %{v}.nn, %{v}.nd"));
+    out.extend((0..4).map(|j| format!("  %{v}.f{j} = xor i32 %{v}.q{}, %{v}.sq", 127 - 32 * j)));
+    out.extend(carry_in(v, "w", "nq", |j| format!("%{v}.f{j}")));
     out
 }

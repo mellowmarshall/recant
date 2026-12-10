@@ -338,3 +338,67 @@ pub(crate) fn sub_from(
     }
     Ok((app("=>", &[&not(&a.p), &and(&gives)]), a.inputs))
 }
+
+/// The claim and inputs of the lemma of `freeze i128 %a` group `g` (#1730):
+/// when `%a` is not poison, each word `r.wJ` is bits `32J..32J+31` of `x`.
+pub(crate) fn freeze_lemma(s: &mut Script, g: &Group) -> Result<(String, Vec<String>), String> {
+    let a = operand(s);
+    let mut gives = Vec::new();
+    for (j, w) in by_place(&g.words, &g.value)?.into_iter().enumerate() {
+        if w.off != 0 || w.c != 0 {
+            return Err(format!("`%{}`: fields {} and {}", w.name, w.off, w.c));
+        }
+        let from = place(&w.from, &g.operand)? as usize;
+        gives.push(eq(&a.xs[from], &bits(j as u32, &a.x)));
+    }
+    Ok((app("=>", &[&not(&a.p), &and(&gives)]), a.inputs))
+}
+
+/// The claim and inputs of the lemma of `tail call i128 @llvm.abs.i128(i128 %a,
+/// i1 false)` group `g` (#1730): `(x ^ mask) + sign` with carries equals
+/// `ite(bvslt(x, 0), bvneg(x), x)` across all 2^128 inputs (including INT_MIN).
+pub(crate) fn abs_lemma(s: &mut Script, g: &Group) -> Result<(String, Vec<String>), String> {
+    let a = operand(s);
+    let ws = by_place(&g.words, &g.value)?;
+    let top = place(&ws[3].from, &g.operand)? as usize;
+    let s_mask = s.define(
+        "s_mask",
+        Sort::Bv(32),
+        &app("bvashr", &[&a.xs[top], &lit(32, 31)]),
+    );
+    let n_bit = s.define(
+        "n_bit",
+        Sort::Bv(32),
+        &app("bvlshr", &[&a.xs[top], &lit(32, 31)]),
+    );
+    let want = ite(
+        &app("bvslt", &[&a.x, &lit(128, 0)]),
+        &app("bvneg", &[&a.x]),
+        &a.x,
+    );
+    let mut gives = vec![not(&a.qs[top])];
+    let mut carry: Option<String> = None;
+    for (j, w) in ws.into_iter().enumerate() {
+        let from = place(&w.from, &g.operand)? as usize;
+        gives.push(not(&a.qs[from]));
+        let xj = app("bvxor", &[&a.xs[from], &s_mask]);
+        let cin = match (j, w.off, &carry) {
+            (0, 0, _) => n_bit.clone(),
+            (1.., 1, Some(cy)) => ite(cy, &lit(32, 1), &lit(32, 0)),
+            (1.., 0, _) => lit(32, 0),
+            _ => return Err(format!("`%{}`: carry in {}", w.name, w.off)),
+        };
+        let sum = s.define(
+            &format!("abs_w{j}"),
+            Sort::Bv(32),
+            &app("bvadd", &[&xj, &cin]),
+        );
+        carry = Some(s.define(
+            &format!("abs_c{j}"),
+            Sort::Bool,
+            &app("bvult", &[&sum, &cin]),
+        ));
+        gives.push(eq(&sum, &bits(j as u32, &want)));
+    }
+    Ok((app("=>", &[&not(&a.p), &and(&gives)]), a.inputs))
+}

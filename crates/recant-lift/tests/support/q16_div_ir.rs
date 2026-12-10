@@ -212,10 +212,6 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
         names,
         lowered: false,
     };
-    let low = |what, ir: String, names: &str| NearMiss {
-        lowered: true,
-        ..nm(what, ir, names.to_string())
-    };
     vec![
         nm(
             "missing Err(DivisionByZero) payload (its pointer and store gone)",
@@ -270,10 +266,10 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             ),
             "a branch that joins at an outer branch's join".to_string(),
         ),
-        low(
-            "sdiv i128 by a value that is no zext i32 (the dividend)",
+        nm(
+            "sdiv i128 by the dividend itself (self-division)",
             edit(ir, &s, q.sdiv, (&format!(", {d}"), &format!(", {n}"))),
-            "no `zext i32` value",
+            "`sdiv i128`".to_string(),
         ),
         nm(
             "sdiv i128 by the constant 0",

@@ -104,16 +104,26 @@ pub enum Op {
     /// `%v = sdiv i128 %n, %d` by a `zext i32` value `%d` (#1224,
     /// `crate::llvm_wide128_div`).
     Sdiv(String),
+    /// `%v = sdiv i128 %n, %d` by any local `%d` (#1730,
+    /// `crate::llvm_wide128_div`).
+    SdivGen(String),
+    /// `%v = freeze i128 %a` (#1730, `crate::llvm_wide128_arith`).
+    Freeze,
+    /// `%v = tail call i128 @llvm.abs.i128(i128 %a, i1 false)` (#1730,
+    /// `crate::llvm_wide128_arith`).
+    Abs,
 }
 
 /// An `i128` operand of a compare or a select (#1211): a local's name, or
-/// a constant.
+/// a constant, or `undef` (#1730: true arm of `select` only).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wide {
     /// `%b`.
     Local(String),
     /// A constant.
     Const(u128),
+    /// `undef`.
+    Undef,
 }
 
 /// One of a group's 32-bit lines.
@@ -228,7 +238,10 @@ fn lines(g: &Group, align: u64, target: Target) -> Vec<String> {
         | Op::Zext1
         | Op::MulGen(_)
         | Op::SubFrom(_)
-        | Op::Sdiv(_) => {
+        | Op::Sdiv(_)
+        | Op::SdivGen(_)
+        | Op::Freeze
+        | Op::Abs => {
             return crate::llvm_wide128_arith::lines(g);
         }
         Op::Mul(c) => return crate::llvm_wide128_mul::lines(g, *c),
@@ -248,8 +261,22 @@ fn lines(g: &Group, align: u64, target: Target) -> Vec<String> {
             ));
         }
         out.push(match g.op {
-            Op::Load => format!("  %{} = load i32, ptr %{}, align {align}", w.name, w.from),
-            Op::Store => format!("  store i32 %{}, ptr %{}, align {align}", w.name, w.from),
+            Op::Load => format!(
+                "  %{} = load i32, ptr %{}, align {}",
+                w.name,
+                w.from,
+                align.min(4)
+            ),
+            Op::Store => format!(
+                "  store i32 %{}, ptr %{}, align {}",
+                w.name,
+                w.from,
+                if w.off == 0 {
+                    align.min(8)
+                } else {
+                    align.min(4)
+                }
+            ),
             _ => format!("  %{} = and i32 %{}, {}", w.name, w.from, w.c as i32),
         });
     }
@@ -283,7 +310,7 @@ pub(crate) fn lanes(
             .ok()
             .and_then(|(p, toks)| {
                 let t: Vec<&str> = toks.iter().map(|x| x.0.as_str()).collect();
-                let align = t.last()?.parse::<u64>().ok().map_or(1, |a| a.min(4));
+                let align = t.last()?.parse::<u64>().ok().unwrap_or(1);
                 group(p, &t).map(|g| (g, align))
             });
         match read {

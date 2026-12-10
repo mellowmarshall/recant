@@ -74,9 +74,10 @@ fn lifter_reads(ir: &str, sym: &str) -> (Vec<String>, bool) {
 }
 
 /// Both readers take the same functions of the RV32IM fixture, each read
-/// in a module of its own (each slice at capacity 8): 125 of the 162 (including
+/// in a module of its own (each slice at capacity 8): 126 of the 162 (including
 /// `kernels::q16::{add,sub,mul,narrow}` #1193,
-/// `kernels::q16::{sqrt_round,sqrt}` #1211 and `kernels::q16::div` #1224);
+/// `kernels::q16::{sqrt_round,sqrt}` #1211, `kernels::q16::div` #1224 and
+/// `kernels::q16::round_div` #1730);
 /// the checker alone reads
 /// `refused_load`, as on the host (its run-time index the lifter does not
 /// bound, which the checker leaves to the certificates).
@@ -98,7 +99,7 @@ fn both_readers_take_the_same_rv32im_functions() {
     }
     assert_eq!(
         (both, checker_only),
-        (125, vec!["kernels::refused_load".to_string()])
+        (126, vec!["kernels::refused_load".to_string()])
     );
 }
 
@@ -284,7 +285,7 @@ fn the_rv32im_lifts_are_certified() {
     println!("rv32 certificates: {proved} proved, {not_built} not built, failed {failed:?}");
     assert!(failed.is_empty(), "{failed:#?}");
     if only.is_empty() {
-        assert_eq!((proved, not_built), (317, 25));
+        assert_eq!((proved, not_built), (320, 25));
     }
 }
 

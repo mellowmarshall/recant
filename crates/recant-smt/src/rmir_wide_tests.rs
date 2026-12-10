@@ -60,6 +60,7 @@ fn a_code_names_one_group_with_one_set_of_wraps() {
         inverse: w.inverse,
         written: w.written,
         touched: w.touched,
+        fast: false,
     };
     assert!(!fresh(&[other], &once), "another group's code");
     assert!(fresh(&[], &once));

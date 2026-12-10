@@ -82,6 +82,13 @@ impl Script {
         name.to_string()
     }
 
+    /// Declare a fresh constant `<prefix><n>` of sort `sort`; gives its name.
+    pub(crate) fn fresh(&mut self, prefix: &str, sort: Sort) -> String {
+        let name = format!("{prefix}{}", self.next);
+        self.next += 1;
+        self.declare(&name, sort)
+    }
+
     /// Define a fresh constant `<prefix><n>` equal to `term`; gives its
     /// name.
     pub fn define(&mut self, prefix: &str, sort: Sort, term: &str) -> String {

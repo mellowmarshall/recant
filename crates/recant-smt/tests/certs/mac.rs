@@ -152,6 +152,9 @@ fn mac_lowers_alike_and_reads_in_both_readers() {
             Op::MulGen(_) => "mul_gen",
             Op::SubFrom(_) => "sub_from",
             Op::Sdiv(_) => "sdiv",
+            Op::SdivGen(_) => "sdiv4",
+            Op::Freeze => "freeze",
+            Op::Abs => "abs",
         })
         .collect();
     let new: Vec<&str> = ops

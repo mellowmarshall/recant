@@ -231,12 +231,40 @@ fn read(text: &str, defined: &mut Defined) -> Result<Option<Group>, String> {
         }
         ["sdiv", "i128", n, d] => {
             let (n, d) = (value(n)?, value(d)?);
-            if !zext32.contains(&d) {
-                return Err(format!(
-                    "an `sdiv i128` by `%{d}`, no `zext i32` value (one word, below 2^32)"
-                ));
+            if zext32.contains(&d) {
+                crate::llvm_wide128_div::group(&v, &n, &d)
+            } else {
+                crate::llvm_wide128_div::group_gen(&v, &n, &d)
             }
-            crate::llvm_wide128_div::group(&v, &n, &d)
+        }
+        ["freeze", "i128", a] => {
+            let a = value(a)?;
+            let ws = (0..4u32)
+                .map(|j| word(format!("{v}.w{j}"), format!("{a}.w{j}"), 0, 0))
+                .collect();
+            group(Op::Freeze, &v, &a, ws)
+        }
+        [
+            "tail",
+            "call",
+            "i128",
+            "@llvm.abs.i128(i128",
+            a,
+            "i1",
+            "false)",
+        ] => {
+            let a = value(a)?;
+            let ws = (0..4u32)
+                .map(|j| {
+                    word(
+                        format!("{v}.w{j}"),
+                        format!("{a}.w{j}"),
+                        u32::from(j > 0),
+                        0,
+                    )
+                })
+                .collect();
+            group(Op::Abs, &v, &a, ws)
         }
         ["sub", "i128", a, b] => {
             let (a, b) = (value(a)?, value(b)?);
@@ -257,6 +285,15 @@ fn read(text: &str, defined: &mut Defined) -> Result<Option<Group>, String> {
                 zext32.insert(v.clone());
             }
             crate::llvm_wide128_cmp::zext(&v, &value(a)?, *w == "i1")
+        }
+        ["select", "i1", c, "i128", "undef", "i128", b] => {
+            let (c, b) = (value(c)?, value(b)?);
+            crate::llvm_wide128_cmp::select(
+                &v,
+                &c,
+                crate::llvm_wide128::Wide::Undef,
+                crate::llvm_wide128::Wide::Local(b),
+            )
         }
         ["select", "i1", c, "i128", a, "i128", b] => {
             let c = value(c)?;
@@ -293,6 +330,8 @@ pub(crate) fn lines(g: &Group) -> Vec<String> {
         Op::Sub(b) => return sub_lines(g, b),
         Op::SubFrom(_) => return sub_from_lines(g),
         Op::Sdiv(_) => return crate::llvm_wide128_div::lines(g),
+        Op::SdivGen(_) => return crate::llvm_wide128_div::lines_gen(g),
+        Op::Abs => return crate::llvm_wide128_div::abs_lines(g),
         Op::LshrVar(_) | Op::AshrVar(_) => return crate::llvm_wide128_shift::var_lines(g),
         _ => {}
     }
@@ -300,6 +339,7 @@ pub(crate) fn lines(g: &Group) -> Vec<String> {
     for (j, w) in g.words.iter().enumerate() {
         let (n, from) = (&w.name, &w.from);
         match &g.op {
+            Op::Freeze => out.push(format!("  %{n} = freeze i32 %{from}")),
             Op::Sext | Op::Sext32 => match (w.off, w.c) {
                 (0, 0) => out.push(format!("  %{n} = freeze i32 %{from}")),
                 (31, 0) => out.push(format!("  %{n} = ashr i32 %{from}, 31")),

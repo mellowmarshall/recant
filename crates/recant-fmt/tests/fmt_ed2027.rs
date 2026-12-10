@@ -427,7 +427,9 @@ fn mode_flags_exclude_each_other() {
         let error = String::from_utf8(output.stderr).unwrap();
         has(
             &error,
-            &["Usage: recant-fmt [--check | --diff | --stdout] [--stdin-filepath PATH] [PATH...]"],
+            &[
+                "Usage: recant-fmt [--check | --diff | --stdout] [--json] [--stdin-filepath PATH] [PATH...]",
+            ],
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), SESSIONS);
     }

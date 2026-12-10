@@ -229,4 +229,11 @@ format at 32 bits (MEM/X also works).
 procs/procedures: list the procedure names that break PROC accepts, main first.
 state/FMT, mem/FMT, and procs do not move the cursor and do not repeat on empty
 input.
+io, rio: run to the next or previous input or output step (hit in or hit out).
+They repeat on empty input, and a breakpoint or watch stops them first.
+ios: list every input and output step of the trace.
+flags [TARGET]: show the park flag (live, peak, or NullZero) of each variable, or
+of the variables under TARGET (a variable, struct prefix, or PATH).
+ios and flags are read-only: they do not move the cursor, change prev, or repeat
+on empty input.
 ";

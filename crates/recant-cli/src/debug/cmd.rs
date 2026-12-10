@@ -12,6 +12,8 @@ pub(super) enum Nav {
     Rburn,
     Park,
     Rpark,
+    Io,
+    Rio,
 }
 
 #[derive(Clone, Copy)]
@@ -79,6 +81,8 @@ pub(super) enum Command {
     Procs,
     Burns,
     Parks,
+    Ios,
+    Flags(Option<String>),
     History(Option<String>),
     Diff(StepRef, Option<StepRef>),
     Stats,
@@ -181,13 +185,15 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             none()?;
             Some(Nav::Rfinish)
         }
-        "burn" | "rburn" | "park" | "rpark" => {
+        "burn" | "rburn" | "park" | "rpark" | "io" | "rio" => {
             none()?;
             Some(match verb.as_str() {
                 "burn" => Nav::Burn,
                 "rburn" => Nav::Rburn,
                 "park" => Nav::Park,
-                _ => Nav::Rpark,
+                "rpark" => Nav::Rpark,
+                "io" => Nav::Io,
+                _ => Nav::Rio,
             })
         }
         _ => None,
@@ -308,6 +314,11 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             [arg] => Some((*arg).into()),
             _ => return Err("expected at most one target".into()),
         }),
+        "flags" => Command::Flags(match rest {
+            [] => None,
+            [arg] => Some((*arg).into()),
+            _ => return Err("expected at most one target".into()),
+        }),
         "diff" => match rest {
             [a] => Command::Diff(step_ref(a)?, None),
             [a, b] => Command::Diff(step_ref(a)?, Some(step_ref(b)?)),
@@ -328,6 +339,7 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
                 "procs" | "procedures" => Command::Procs,
                 "burns" => Command::Burns,
                 "parks" => Command::Parks,
+                "ios" => Command::Ios,
                 "stats" => Command::Stats,
                 "bt" | "backtrace" => Command::Backtrace,
                 "status" | "info" => Command::Status,
@@ -353,7 +365,9 @@ pub(super) fn repeats(c: &Command) -> bool {
                     | Nav::Burn
                     | Nav::Rburn
                     | Nav::Park
-                    | Nav::Rpark,
+                    | Nav::Rpark
+                    | Nav::Io
+                    | Nav::Rio,
                 _
             )
     )

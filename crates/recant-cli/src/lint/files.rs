@@ -59,6 +59,13 @@ fn replace_file(path: &Path, original: &str, edited: &str) -> io::Result<()> {
     if !metadata.is_file() || fs::read_to_string(path)? != original {
         return Err(io::Error::other("the input changed during lint"));
     }
+    if metadata.permissions().readonly() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "file is read-only",
+        ));
+    }
+    fs::OpenOptions::new().write(true).open(path)?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let (temp, mut file) = (0..100)
         .find_map(|i| {

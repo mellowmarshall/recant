@@ -190,6 +190,13 @@ fn render_recant() -> String {
             escape_roff(spec.name),
             escape_roff(spec.summary)
         );
+        if spec.name == "lint" {
+            out += "Passing \\- instead of a path reads one source from standard input\n\
+                    (once, not with \\-\\-fix); after \\-\\- it is a file named \\-.\n\
+                    .BI \\-\\-stdin\\-filepath \" PATH\"\n\
+                    names standard input in the output and resolves its imports from the\n\
+                    directory of PATH.\n";
+        }
     }
     out += ".SH OPTIONS\n\
             .TP\n\

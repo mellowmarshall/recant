@@ -220,6 +220,18 @@ fn partial_block(stream: &Tokens<'_>, tokens: &[Token], open: usize, end: usize)
             });
             continue;
         }
+        if token.matches_terminal("match")
+            && let Some(stmt) = partial_match(stream, tokens, cursor, end)
+        {
+            cursor = stmt.end;
+            stmts.push(Cst {
+                rule: Rule::Statement,
+                start: stmt.start,
+                end: stmt.end,
+                kids: vec![stmt],
+            });
+            continue;
+        }
         if token.matches_terminal("for")
             && let Some(stmt) = partial_for(stream, tokens, cursor, end)
         {
@@ -376,6 +388,64 @@ fn partial_if_let(
         start,
         end,
         kids: vec![pattern, subject, body],
+    })
+}
+
+fn partial_match(stream: &Tokens<'_>, tokens: &[Token], start: usize, limit: usize) -> Option<Cst> {
+    if let Ok(stmt) = engine::run(stream, Rule::ModernMatch, start) {
+        return Some(stmt);
+    }
+    let subject = engine::run(stream, Rule::Expression, start + 1).ok()?;
+    if tokens.get(subject.end)?.text != "{" {
+        return None;
+    }
+    let end = block_end(tokens, subject.end).min(limit);
+    let mut cursor = subject.end + 1;
+    let mut kids = vec![subject];
+    while cursor < end {
+        if let Ok(arm) = engine::run(stream, Rule::ModernMatchArm, cursor) {
+            cursor = arm.end;
+            kids.push(arm);
+            continue;
+        }
+        let Ok(pattern) = engine::run(stream, Rule::ModernMatchPattern, cursor) else {
+            cursor += 1;
+            continue;
+        };
+        let arrow = (pattern.end..end)
+            .take_while(|&at| !matches!(tokens[at].text.as_str(), "{" | "}" | ","))
+            .find(|&at| tokens[at].text == "=>");
+        let Some(open) = arrow
+            .map(|at| at + 1)
+            .filter(|&at| at < end && tokens[at].text == "{")
+        else {
+            cursor += 1;
+            continue;
+        };
+        let arm_end = block_end(tokens, open).min(end);
+        let mut arm = vec![pattern];
+        if open - 1 > arm[0].end {
+            arm.push(Cst {
+                rule: Rule::MatchGuard,
+                start: arm[0].end,
+                end: open - 1,
+                kids: Vec::new(),
+            });
+        }
+        arm.push(partial_block(stream, tokens, open, arm_end));
+        kids.push(Cst {
+            rule: Rule::ModernMatchArm,
+            start: cursor,
+            end: arm_end,
+            kids: arm,
+        });
+        cursor = arm_end;
+    }
+    Some(Cst {
+        rule: Rule::ModernMatch,
+        start,
+        end,
+        kids,
     })
 }
 

@@ -96,7 +96,10 @@ impl Analysis {
     ) -> Option<ValueType<'a>> {
         let depth = depth.checked_sub(1)?;
         let node = symbol.initializer.as_ref()?;
-        if node.rule == Rule::ModernPatternAlternative {
+        if matches!(
+            node.rule,
+            Rule::ModernPatternAlternative | Rule::MatchPattern
+        ) {
             return self.enum_payload_type(file, symbol, node);
         }
         if !matches!(
@@ -212,6 +215,9 @@ impl Analysis {
                     Some(self.chain(file, node.end - 1, start)?.0)
                 })?;
                 self.pattern_symbol_type(hit, depth)
+            }
+            Rule::ArrayElement if tokens[node.end - 1].text != "]" => {
+                self.pattern_symbol_type(self.resolve(file, node.end - 1)?, depth)
             }
             Rule::ArrayElement | Rule::ConstArrayLiteral => {
                 let first = node.kids.iter().find(|n| n.rule.terminal().is_none())?;

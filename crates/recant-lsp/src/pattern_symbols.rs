@@ -34,6 +34,7 @@ impl Index<'_> {
                         continue;
                     }
                     symbol.scope = Some(scope);
+                    symbol.initializer = Some(pattern.clone());
                     self.symbols.push(symbol);
                 }
             }

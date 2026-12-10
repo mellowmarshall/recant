@@ -38,6 +38,7 @@ impl Analysis {
                 | Rule::ConstFor
                 | Rule::ConstComprehension
                 | Rule::ModernPatternAlternative
+                | Rule::MatchPattern
         ) {
             return None;
         }

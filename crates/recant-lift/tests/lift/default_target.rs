@@ -51,7 +51,7 @@ const HOST_LIFTS: [(&str, usize); 12] = [
     ("suite", 61),
     ("gaps", 14),
     ("outputs", 4),
-    ("arrays", 17),
+    ("arrays", 18),
     ("adler32", 2),
     ("q16", 1),
     ("quant", 2),

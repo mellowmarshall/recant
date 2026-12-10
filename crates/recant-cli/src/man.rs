@@ -204,6 +204,13 @@ fn render_recant() -> String {
                     names that source in the report and resolves its imports and its\n\
                     project from the directory of PATH.\n";
         }
+        if spec.name == "mir" {
+            out += "Passing \\- instead of a file reads one source from standard input;\n\
+                    after \\-\\- it is a file named \\-.\n\
+                    .BI \\-\\-stdin\\-filepath \" PATH\"\n\
+                    names that source in diagnostics and refusals and resolves its\n\
+                    imports from the directory of PATH.\n";
+        }
         if spec.name == "check" {
             out += "Passing \\- instead of a path checks one source from standard input\n\
                     (once, after the files); after \\-\\- it is a file named \\-.\n\

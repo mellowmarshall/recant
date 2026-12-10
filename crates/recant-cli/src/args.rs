@@ -2,7 +2,7 @@
 //! recant-emu's CLI): one command, one file, and the command's flags. A flag
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
-//! Before `--`, `lint`, `check` and `cost` read `-` as standard input.
+//! Before `--`, `lint`, `check`, `cost` and `mir` read `-` as standard input.
 
 use crate::args_check;
 use crate::args_cost::{self, CostCmd};
@@ -93,7 +93,7 @@ pub enum Cmd {
         #[doc = "Write JSON output."]
         json: bool,
     },
-    #[doc = "`mir FILE [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]`."]
+    #[doc = "`mir FILE|- [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]`."]
     Mir(crate::mir_export::Args),
     #[doc = "`build FILE ...` (`crate::build_cmd`)."]
     Build(crate::build_cmd::BuildArgs),
@@ -275,7 +275,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             continue;
         }
         if files_only || !a.starts_with('-') || a == "-" {
-            if matches!(cmd, "lint" | "check" | "cost") && !files_only && a == "-" {
+            if matches!(cmd, "lint" | "check" | "cost" | "mir") && !files_only && a == "-" {
                 stdin_count += 1;
                 continue;
             }
@@ -326,6 +326,20 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     if cmd == "cost" {
         return args_cost::parse(files, stdin_count, &get).map(|c| Some(Cmd::Cost(c)));
     }
+    if cmd == "mir" {
+        let args = crate::mir_export::parse(files, stdin_count, &get)?;
+        let input = if args.stdin {
+            args.stdin_filepath.as_deref()
+        } else {
+            Some(args.file.as_str())
+        };
+        if let (Some(out), Some(input)) = (&args.out, input)
+            && same_file(out, input)
+        {
+            return Err(format!("`-o {out}` would overwrite the input"));
+        }
+        return Ok(Some(Cmd::Mir(args)));
+    }
     let file = files.pop().ok_or("no input file")?;
     let sets = crate::named_store::sets(
         seen.iter()
@@ -342,7 +356,6 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         return Err(format!("`-o {out}` would overwrite the input"));
     }
     Ok(Some(match cmd {
-        "mir" => Cmd::Mir(crate::mir_export::parse(file, &get)?),
         "build" => Cmd::Build(crate::build_cmd::parse(file, &get)?),
         "bench" => Cmd::Bench(crate::bench::args::parse(file, sets, &get)?),
         "onnx" => Cmd::Onnx(args_onnx::onnx(file, get("--json").is_some(), &val)?),

@@ -9,7 +9,7 @@ use std::path::Path;
 #[doc = "The `mir` command's file, optimizer switch, output form and procedure filter."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
-    #[doc = "The file."]
+    #[doc = "The file; empty when the input is standard input."]
     pub file: String,
     #[doc = "Rewrite the linear regions first."]
     pub opt: bool,
@@ -29,13 +29,53 @@ pub struct Args {
     pub zero_burn: bool,
     #[doc = "Write the output to this file instead of stdout."]
     pub out: Option<String>,
+    #[doc = "Read the one source from standard input (`-`)."]
+    pub stdin: bool,
+    #[doc = "The name of standard input in the output; its directory resolves imports."]
+    pub stdin_filepath: Option<String>,
+}
+
+impl Args {
+    #[doc = "The input's name: the file, or the name of standard input."]
+    pub fn path(&self) -> &str {
+        if self.stdin {
+            self.stdin_filepath.as_deref().unwrap_or("-")
+        } else {
+            &self.file
+        }
+    }
 }
 
 pub(crate) fn parse<'a>(
-    file: String,
+    mut files: Vec<String>,
+    stdin_count: usize,
     get: &impl Fn(&str) -> Option<Option<&'a str>>,
 ) -> Result<Args, String> {
     let on = |f: &str| get(f).is_some();
+    if stdin_count > 1 {
+        return Err("stdin `-` cannot be given twice".into());
+    }
+    let stdin = stdin_count == 1;
+    if let Some(second) = files.get(1) {
+        return Err(format!("a second file `{second}`"));
+    }
+    if let (true, Some(file)) = (stdin, files.first()) {
+        return Err(format!(
+            "stdin `-` and the file `{file}` together: `mir` takes one input"
+        ));
+    }
+    if !stdin && files.is_empty() {
+        return Err("no input file".into());
+    }
+    let stdin_filepath = get("--stdin-filepath").flatten();
+    if on("--stdin-filepath") {
+        if stdin_filepath.is_none_or(str::is_empty) {
+            return Err("--stdin-filepath needs a non-empty PATH".into());
+        }
+        if !stdin {
+            return Err("--stdin-filepath requires stdin `-`".into());
+        }
+    }
     for (a, b) in [
         ("--dot", "--json"),
         ("--stats", "--dot"),
@@ -54,7 +94,7 @@ pub(crate) fn parse<'a>(
         return Err("-o needs a file path".into());
     }
     Ok(Args {
-        file,
+        file: files.pop().unwrap_or_default(),
         opt: on("--opt"),
         dot: on("--dot"),
         json: on("--json"),
@@ -64,12 +104,19 @@ pub(crate) fn parse<'a>(
         invert: on("--invert"),
         zero_burn: on("--zero-burn"),
         out,
+        stdin,
+        stdin_filepath: stdin_filepath.map(str::to_owned),
     })
 }
 
 pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
-    let src = stages::read(&a.file)?;
-    let mut module = stages::lowered(&a.file, &src, a.opt)?;
+    let name = a.path();
+    let src = if a.stdin {
+        crate::check_gate::read_stdin()?
+    } else {
+        stages::read(&a.file)?
+    };
+    let mut module = stages::lowered(name, &src, a.opt)?;
     stages::checked(&module, |_| Ok(()))?;
     let only = a.proc.as_deref().map(|n| select(&module, n)).transpose()?;
     if a.invert {
@@ -85,12 +132,12 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let output = if a.callgraph {
         crate::mir_stats::callgraph(&module, only, a.opt, a.dot, a.json)
     } else if a.stats {
-        let memory = memory(&a.file, &src, &module)?;
+        let memory = memory(name, &src, &module)?;
         crate::mir_stats::stats(&module, only, a.opt, memory, a.json)
     } else if a.dot {
         graph(&module, only)
     } else if a.json {
-        structured(&module, memory(&a.file, &src, &module)?, only)
+        structured(&module, memory(name, &src, &module)?, only)
     } else if let Some(k) = only {
         listing(&module, all(&module)[k])
     } else {
@@ -115,8 +162,8 @@ fn zero_burn(a: &Args, m: &Module, only: Option<usize>) -> Result<(), Exit> {
         return Ok(());
     }
     let place = match only {
-        Some(k) => format!("procedure `{}` of {}", all(m)[k].name, a.file),
-        None => a.file.clone(),
+        Some(k) => format!("procedure `{}` of {}", all(m)[k].name, a.path()),
+        None => a.path().to_owned(),
     };
     Err(crate::zero_burn_gate::refusal(&place, burns))
 }

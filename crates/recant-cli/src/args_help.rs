@@ -27,6 +27,7 @@ pub fn usage() -> String {
   recant doctor [--json] [--project DIR] [--strict]
   recant mir FILE.rc [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]
                  [--invert] [--zero-burn] [-o OUT]
+                 [--stdin-filepath PATH] (input: FILE.rc|-)
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
                  [--opt] [--consts] [--check [--diff]] [--json] [--zero-burn]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE] [--stats] [--json]
@@ -103,6 +104,9 @@ pub fn usage() -> String {
              --invert shows the inverse (after --opt): main as run --backward runs it, or the
              --proc procedure as uncall runs it; --zero-burn refuses a burn or unburn in the
              selected scope before any output (exit 1); -o OUT writes the output to OUT.
+             - reads the one source from stdin, after -- it is a file named -;
+             --stdin-filepath PATH names stdin in diagnostics and refusals and resolves
+             its imports from PATH's directory
   bindgen    generate C99, C++20, Go, Rust, Python, TypeScript or JavaScript host bindings
              in source order. State also holds recant_slots and recant_flags (0 live,
              1 parked, 2 NullZero). Stops leave state unchanged. Calls and loops run

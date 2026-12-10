@@ -102,16 +102,15 @@ impl Session {
                 .map_or(Json::Null, |(doc, offset)| {
                     crate::linked_editing::find(doc, offset)
                 })),
+            "textDocument/semanticTokens/range" => {
+                let (start, end) = read_range(params)?;
+                Ok(self.document(params)?.map_or_else(
+                    || object([("data", empty())]),
+                    |doc| semantic_tokens::range(doc, start, end),
+                ))
+            }
             "textDocument/inlayHint" => {
-                let range = params.get("range").ok_or(INVALID_PARAMS)?;
-                let start = range
-                    .get("start")
-                    .and_then(Position::read)
-                    .ok_or(INVALID_PARAMS)?;
-                let end = range
-                    .get("end")
-                    .and_then(Position::read)
-                    .ok_or(INVALID_PARAMS)?;
+                let (start, end) = read_range(params)?;
                 Ok(self
                     .document(params)?
                     .map_or_else(empty, |doc| inlay_hints::find(doc, start, end)))
@@ -436,6 +435,17 @@ fn capabilities() -> Json {
 
 fn text_document(params: &Json) -> Option<&Json> {
     params.get("textDocument")
+}
+
+fn read_range(params: &Json) -> Result<(Position, Position), Fault> {
+    let range = params.get("range").ok_or(INVALID_PARAMS)?;
+    let read = |name| {
+        range
+            .get(name)
+            .and_then(Position::read)
+            .ok_or(INVALID_PARAMS)
+    };
+    Ok((read("start")?, read("end")?))
 }
 
 fn uri(document: &Json) -> Option<&str> {

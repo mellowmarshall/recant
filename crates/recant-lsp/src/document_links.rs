@@ -34,10 +34,13 @@ pub(crate) fn find(doc: &Analysis) -> Json {
             .iter()
             .filter_map(|import| {
                 let target = &doc.graph.files[import.target?];
-                let path = file_path(&target.uri)?.canonicalize().ok()?;
+                let uri = file_path(&target.uri)
+                    .and_then(|path| path.canonicalize().ok())
+                    .map(|path| file_uri(&path))
+                    .or_else(|| valid_uri(&target.uri).then(|| target.uri.clone()))?;
                 Some(object([
                     ("range", doc.lines[0].range(&source.text, import.span)),
-                    ("target", string(file_uri(&path))),
+                    ("target", string(uri)),
                 ]))
             })
             .collect(),

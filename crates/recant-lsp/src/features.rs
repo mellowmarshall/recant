@@ -234,17 +234,32 @@ pub(crate) fn outline(doc: &Analysis) -> Json {
                     ("range", range(doc, 0, symbol.span)),
                     ("selectionRange", range(doc, 0, symbol.selection)),
                 ];
-                let children = doc.indexes[0]
+                let member = |child: &&Symbol| {
+                    child.owner.as_deref() == Some(symbol.name.as_str())
+                        && child.span.start >= symbol.span.start
+                        && child.span.end <= symbol.span.end
+                        && match symbol.class {
+                            Class::Struct => child.record_field() && !child.name.starts_with('$'),
+                            Class::Enum => child.class == Class::Variant,
+                            _ => false,
+                        }
+                };
+                let mut members = doc.indexes[0]
                     .iter()
                     .filter(|child| {
-                        (child.class == Class::Const
+                        ((child.class == Class::Const
                             || (symbol.class == Class::Impl
                                 && matches!(
                                     child.class,
                                     Class::Procedure | Class::ConstFunction | Class::Const
                                 )))
-                            && child.scope == Some(symbol.span)
+                            && child.scope == Some(symbol.span))
+                            || member(child)
                     })
+                    .collect::<Vec<_>>();
+                members.sort_by_key(|child| child.selection.start);
+                let children = members
+                    .into_iter()
                     .map(|child| {
                         object([
                             ("name", string(&child.name)),

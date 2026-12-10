@@ -14,12 +14,17 @@ pub(crate) fn find(analyses: &BTreeMap<String, Analysis>, query: &str) -> Json {
                 let member = symbol.owner.is_some()
                     && matches!(
                         symbol.class,
-                        Class::Procedure | Class::ConstFunction | Class::Const
+                        Class::Procedure | Class::ConstFunction | Class::Const | Class::Variant
                     );
                 if !(symbol.top_level() || member)
                     || symbol.class == Class::Impl
                     || symbol.name.starts_with('$')
-                    || !symbol.name.to_lowercase().contains(&query)
+                    || !(symbol.name.to_lowercase().contains(&query)
+                        || symbol.owner.as_ref().is_some_and(|owner| {
+                            format!("{owner}::{}", symbol.name)
+                                .to_lowercase()
+                                .contains(&query)
+                        }))
                     || !seen.insert((
                         source.uri.clone(),
                         symbol.selection.start,

@@ -2,16 +2,15 @@
 
 use crate::args_test::Engines;
 use crate::exit::Exit;
-use crate::named_runs::Names;
 use crate::named_store::Set;
-use crate::named_store_render::decode;
 use crate::stages;
-use recant_ast::contracts::{Side, Subject, Term, Words};
 use recant_syntax::contracts;
 use std::path::Path;
 
 #[path = "fuzz_corpus.rs"]
 mod corpus;
+#[path = "fuzz_drive.rs"]
+mod drive;
 #[path = "fuzz_engine.rs"]
 mod engine;
 #[path = "fuzz_enums.rs"]
@@ -181,264 +180,70 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
     Ok(out)
 }
 
-fn words<'a>(sub: &'a Subject, input: &'a [u32]) -> Words<'a> {
-    let n = sub.program.vars.len();
-    Words {
-        names: &sub.program.vars,
-        words: &input[..n],
-        mem: &input[n..],
-        arrays: &sub.arrays,
-    }
-}
-
-fn requires(sub: &Subject, input: &[u32]) -> bool {
-    let entry = words(sub, input);
-    sub.clauses
-        .iter()
-        .filter(|c| c.side == Side::Requires)
-        .all(|c| c.holds(&entry, &entry) == Some(true))
-}
-
-fn reads_memory(t: &Term) -> bool {
-    match t {
-        Term::Mem(_) | Term::Elem(..) | Term::OldElem(..) => true,
-        Term::Bin(_, a, b) => reads_memory(a) || reads_memory(b),
-        Term::Not(a) | Term::Shift(_, a, _) => reads_memory(a),
-        _ => false,
-    }
-}
-
-fn memory(sub: &Subject, (file, src): (&str, &str), used: bool) -> Result<u32, String> {
-    let declared = sub
-        .arrays
-        .iter()
-        .map(|r| r.base.saturating_add(r.len))
-        .max();
-    if let Some(n) = declared {
-        return Ok(n);
-    }
-    let used = used || sub.clauses.iter().any(|c| reads_memory(&c.term));
-    if !used {
-        return Ok(0);
-    }
-    let lines = crate::named_runs::runs(file, src)?;
-    lines
-        .iter()
-        .find_map(|r| {
-            r.start
-                .len()
-                .checked_sub(sub.program.vars.len())
-                .filter(|n| *n > 0)
-        })
-        .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| "the program uses raw memory: state its size with a // run: line".into())
-}
-
 pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let src = stages::read(&a.file)?;
     let contracted = contracts::parse_file(Path::new(&a.file), &src).map_err(|ds| {
         stages::report(&a.file, &ds, &src);
         Exit::Diagnostics
     })?;
-    let mut sub = contracted.main_subject();
     let module = stages::module(&a.file, &src, false)?;
-    let uses_memory = stages::uses_memory(&module);
-    let has_memory = uses_memory || sub.clauses.iter().any(|c| reads_memory(&c.term));
-    let msize =
-        memory(&sub, (&a.file, &src), uses_memory).map_err(|e| stages::fail(Exit::Usage, e))?;
-    let width = module.vars.len() + msize as usize;
-    let needs_names = a.named || !a.sets.is_empty() || a.named_replay.is_some();
-    let names = match Names::new(&a.file, &src, &module) {
-        Ok(names) => Some(names.with_memory(has_memory)),
-        Err(e) if needs_names => return Err(stages::fail(Exit::Diagnostics, e)),
-        Err(_) => None,
-    };
-    let layout = names.as_ref().map(|n| &n.layout);
-    sub.zero = types::hidden_zero(&sub, layout, width);
-    let usage = |e: String| stages::fail(Exit::Usage, e);
-    let mut resolved = a.clone();
-    if let (Some(spec), Some(names)) = (&a.named_replay, &names) {
-        resolved.replay = Some(types::named_replay(names, spec, width).map_err(usage)?);
-    }
-    let a = &resolved;
-    let pins = match layout {
-        Some(l) => types::pins(l, &module.vars, &a.sets, has_memory, width)
-            .map_err(|e| usage(format!("--set {e}")))?,
-        None => Vec::new(),
-    };
-    let types = types::Types::new(
-        width,
-        layout,
-        &module.vars,
-        &sub.zero,
-        contracted.enum_tags(),
-        pins,
-    );
-    if let Some(input) = &a.replay
-        && input.len() != width
-    {
-        return Err(stages::fail(
-            Exit::Usage,
-            format!("--replay has {} words; expected {width}", input.len()),
-        ));
-    }
-    let seeds = match &a.corpus {
-        Some(dir) => corpus::load(dir, width).map_err(usage)?,
-        None => Vec::new(),
-    };
     let optimized = a
         .opt
         .then(|| stages::module(&a.file, &src, true))
         .transpose()?;
-    let cap = (a.max_attempts).unwrap_or(u64::from(a.iterations) * 128 + 1024);
-    if let Some(f) = opt::zero_burn(a, optimized.as_ref().unwrap_or(&module)) {
-        let tally = report::Tally {
-            cap,
-            ..report::Tally::default()
-        };
-        stages::say(&report::text(a, &tally, Some(f)))?;
-        return Ok(Exit::Diagnostics);
-    }
-    stages::checked(&module, |c| {
-        stages::checked(optimized.as_ref().unwrap_or(&module), |oc| {
-            let compiled = if a.engine == Engines::Mir {
-                None
-            } else {
-                Some(stages::build_mem(c, msize)?)
-            };
-            let runner = engine::Runner::new(c, compiled.as_ref(), &sub, a, uses_memory);
-            let optimized_build = if a.opt && a.engine != Engines::Mir {
-                Some(stages::build_mem(oc, msize)?)
-            } else {
-                None
-            };
-            let optimized_runner = a
-                .opt
-                .then(|| engine::Runner::new(oc, optimized_build.as_ref(), &sub, a, uses_memory));
-            let check = |input: &[u32]| opt::check(&runner, optimized_runner.as_ref(), input);
-            let found = |input: Vec<u32>,
-                         kind: &'static str,
-                         corpus_file|
-             -> Result<report::Failure, Exit> {
-                let fault = check(&input).expect("the failure reproduces");
-                let replay_command = opt::replay_command(a, Some(&input));
-                let start_slice = if uses_memory {
-                    &input[..]
-                } else {
-                    &input[..module.vars.len()]
-                };
-                let run_line = if fault.replay_only {
-                    replay_command.clone()
-                } else {
-                    format!(
-                        "// run: {} -> {} with fuel {} with budget {}{}",
-                        report::store(start_slice, module.vars.len()),
-                        fault.result,
-                        a.max_steps,
-                        a.max_steps,
-                        if fault.horizon && !fault.result.starts_with("stop ") {
-                            " with horizon"
-                        } else {
-                            ""
-                        }
-                    )
-                };
-                let named = match (a.named, layout) {
-                    (true, Some(l)) => Some(
-                        decode(l, &module.vars, &input)
-                            .map_err(|e| stages::fail(Exit::Internal, format!("--named: {e}")))?,
-                    ),
-                    _ => None,
-                };
-                Ok(report::Failure {
-                    replay_command,
-                    fault,
-                    input,
-                    run_line,
-                    named,
-                    kind,
-                    shrunk: kind == "shrunk",
-                    corpus_file,
-                })
-            };
-            let mut tally = report::Tally {
-                cap,
-                ..report::Tally::default()
-            };
-            let mut failure = None;
-            for (path, words) in &seeds {
-                if !types.admits(words) {
-                    continue;
-                }
-                if !requires(&sub, words) {
-                    tally.skipped += 1;
-                    continue;
-                }
-                tally.replayed += 1;
-                if check(words).is_some() {
-                    failure = Some(found(words.clone(), "corpus", Some(path.clone()))?);
-                    break;
-                }
-            }
-            let mut generator = types::Generator(a.seed);
-            for attempt in 0..tally.cap {
-                if failure.is_some() || tally.checked == a.iterations {
-                    break;
-                }
-                let input =
-                    (a.replay.clone()).unwrap_or_else(|| types.input(&mut generator, attempt));
-                if a.replay.is_none() && !requires(&sub, &input) {
-                    tally.skipped += 1;
-                    continue;
-                }
-                tally.checked += 1;
-                let Some(fault) = check(&input) else {
-                    continue;
-                };
-                let kind = match (a.replay.is_some(), a.no_shrink) {
-                    (true, _) => "replay",
-                    (false, true) => "raw",
-                    (false, false) => "shrunk",
-                };
-                let input = match kind {
-                    "shrunk" => shrink::shrink(input, &types, |candidate| {
-                        requires(&sub, candidate)
-                            && check(candidate).is_some_and(|f| f.property == fault.property)
-                    }),
-                    _ => input,
-                };
-                let f = found(input, kind, None)?;
-                if let Some(dir) = &a.corpus {
-                    let saved = corpus::save(dir, f.fault.property, a.seed, &f.input)
-                        .map_err(|e| stages::fail(Exit::Io, format!("--corpus {dir}: {e}")))?;
-                    tally.saved = Some(saved);
-                }
-                failure = Some(f);
-            }
-            if failure.is_none() && tally.checked < a.iterations {
-                failure = Some(report::Failure {
-                    named: None,
-                    fault: engine::Fault {
-                        property: "requires_exhausted",
-                        detail: format!(
-                            "attempt cap {} reached; requires admitted {}/{} inputs",
-                            tally.cap, tally.checked, a.iterations
-                        ),
-                        result: String::new(),
-                        horizon: false,
-                        replay_only: true,
-                    },
-                    input: Vec::new(),
-                    run_line: String::new(),
-                    replay_command: opt::replay_command(a, None),
-                    kind: "shrunk",
-                    shrunk: false,
-                    corpus_file: None,
-                });
-            }
-            let passed = failure.is_none();
-            stages::say(&report::text(a, &tally, failure))?;
-            Ok(if passed { Exit::Ok } else { Exit::Diagnostics })
-        })
+    let found = drive::run(a, &src, &contracted, &module, optimized.as_ref())
+        .map_err(|drive::Stop(exit, e)| stages::fail(exit, e))?;
+    stages::say(&report::text(
+        &found.args,
+        &found.tally,
+        found.failure.as_ref(),
+    ))?;
+    Ok(match found.failure {
+        None => Exit::Ok,
+        Some(_) => Exit::Diagnostics,
+    })
+}
+
+#[doc = "The bounds of an in-process fuzz run over a session's source."]
+pub(crate) struct Session {
+    pub(crate) iterations: u32,
+    pub(crate) seed: u64,
+    pub(crate) engine: Engines,
+    pub(crate) max_steps: u32,
+    pub(crate) opt: bool,
+}
+
+#[doc = "A finished in-process fuzz run: its verdict and its human and JSON reports."]
+pub(crate) struct SessionFuzz {
+    pub(crate) passed: bool,
+    pub(crate) text: String,
+    pub(crate) json: String,
+}
+
+pub(crate) fn session(file: &Path, src: &str, s: &Session) -> Result<SessionFuzz, String> {
+    let shown = |ds: Vec<recant_ast::diag::Diagnostic>| {
+        recant_syntax::render::human_all(&ds, src)
+            .trim_end()
+            .to_owned()
+    };
+    let contracted = contracts::parse_file(file, src).map_err(shown)?;
+    let (module, _) = recant_mir::lower::lower_contracted(&contracted).map_err(shown)?;
+    let optimized = s.opt.then(|| crate::certify::optimized(&module));
+    let mut a = parse(&["--".into(), file.to_string_lossy().into_owned()])?;
+    a.iterations = s.iterations;
+    a.seed = s.seed;
+    a.engine = s.engine;
+    a.max_steps = s.max_steps;
+    a.opt = s.opt;
+    a.named = true;
+    let found = drive::run(&a, src, &contracted, &module, optimized.as_ref())
+        .map_err(|drive::Stop(_, e)| e)?;
+    let mut a = found.args;
+    let text = report::text(&a, &found.tally, found.failure.as_ref());
+    a.json = true;
+    Ok(SessionFuzz {
+        passed: found.failure.is_none(),
+        text,
+        json: report::text(&a, &found.tally, found.failure.as_ref()),
     })
 }

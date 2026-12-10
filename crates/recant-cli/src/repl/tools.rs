@@ -2,6 +2,8 @@ use super::Reply;
 use super::check::{self, Built};
 use super::exec::{Limits, Store, hidden};
 use super::session::Defs;
+use crate::args::Engine;
+use crate::args_test::Engines;
 use crate::named_enum::{self, Value};
 use crate::{named_store, named_store_render};
 use recant_syntax::host_layout::{self, Layout};
@@ -110,13 +112,85 @@ fn with(text: String, fields: String) -> Result<Reply, String> {
     })
 }
 
-pub(super) fn state(defs: &Defs, store: &Store) -> Result<Reply, String> {
-    if store.vars.is_empty() && store.arrays.is_empty() {
-        return with("the store is empty\n".into(), ",\"named\":{}".into());
+pub(super) fn state(defs: &Defs, store: &Store, path: &str) -> Result<Reply, String> {
+    let empty = store.vars.is_empty() && store.arrays.is_empty();
+    if path.is_empty() {
+        if empty {
+            return with("the store is empty\n".into(), ",\"named\":{}".into());
+        }
+        let live = live(defs, store)?;
+        let named = named_store_render::decode(&live.layout, &live.built.module.vars, &live.words)?;
+        return with(named.human(), format!(",\"named\":{}", named.json()));
+    }
+    if path.split_whitespace().count() > 1 {
+        return Err(":state takes one path".into());
+    }
+    if hidden(path) {
+        return Err(format!(
+            "`{path}` is internal compiler scratch and cannot be inspected"
+        ));
+    }
+    if empty {
+        return Err(format!("`{path}`: the store is empty"));
     }
     let live = live(defs, store)?;
-    let named = named_store_render::decode(&live.layout, &live.built.module.vars, &live.words)?;
-    with(named.human(), format!(",\"named\":{}", named.json()))
+    let (canonical, value) =
+        super::path::show(&live.layout, &live.built.module.vars, &live.words, path)
+            .map_err(|e| format!("`{path}`: {e}"))?;
+    with(
+        format!("{canonical} = {value}\n"),
+        format!(
+            ",\"path\":{},\"value\":{}",
+            string(&canonical),
+            string(&value)
+        ),
+    )
+}
+
+fn number(text: &str) -> Option<u64> {
+    match text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+        Some(hex) => u64::from_str_radix(hex, 16).ok(),
+        None => text.parse().ok(),
+    }
+}
+
+pub(super) fn fuzz(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    let args: Vec<&str> = rest.split_whitespace().collect();
+    if args.len() > 2 {
+        return Err(":fuzz takes at most iterations and seed".into());
+    }
+    let iterations = match args.first() {
+        None => 64,
+        Some(n) => number(n)
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .ok_or_else(|| format!(":fuzz iterations must be in 1..=4294967295, not `{n}`"))?,
+    };
+    let seed = match args.get(1) {
+        None => 0x5245_4341_4e54_0001,
+        Some(s) => number(s)
+            .ok_or_else(|| format!(":fuzz seed must be an unsigned 64-bit integer, not `{s}`"))?,
+    };
+    check::defs(defs)?;
+    let session = crate::fuzz::Session {
+        iterations,
+        seed,
+        engine: match limits.engine {
+            Engine::Mir => Engines::Mir,
+            Engine::Emu => Engines::Emu,
+        },
+        max_steps: u32::try_from(limits.steps).unwrap_or(u32::MAX).max(1),
+        opt: limits.opt,
+    };
+    let out = crate::fuzz::session(&defs.path(), &defs.source(None, None), &session)?;
+    with(
+        out.text,
+        format!(
+            ",\"passed\":{},\"fuzz\":{}",
+            out.passed,
+            out.json.trim_end()
+        ),
+    )
 }
 
 fn formatted(defs: &Defs) -> Result<String, String> {

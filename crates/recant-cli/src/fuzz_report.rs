@@ -54,12 +54,12 @@ fn json_failure(a: &Args, f: &Failure) -> String {
     )
 }
 
-pub(super) fn text(a: &Args, t: &Tally, failure: Option<Failure>) -> String {
+pub(super) fn text(a: &Args, t: &Tally, failure: Option<&Failure>) -> String {
     let (checked, skipped) = (t.checked, t.skipped);
     let passed = failure.is_none() && checked == a.iterations;
     let engine = a.engine.name();
     if a.json {
-        let failure = failure.map_or_else(|| "null".into(), |f| json_failure(a, &f));
+        let failure = failure.map_or_else(|| "null".into(), |f| json_failure(a, f));
         return format!(
             "{{\"passed\":{passed},\"seed\":{},\"iterations\":{},\"checked\":{checked},\"skipped_requires\":{skipped},\"engine\":\"{engine}\",\"max_steps\":{},\"opt\":{},\"zero_burn\":{},\"replay\":{},\"max_attempts\":{},\"corpus_replayed\":{},\"corpus_saved\":{},\"failure\":{failure}}}\n",
             a.seed,

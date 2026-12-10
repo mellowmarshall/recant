@@ -57,8 +57,13 @@ fn scan(text: &str) -> Scan {
     Scan { chars, depth }
 }
 
+fn dangling(text: &str) -> bool {
+    let c = code(text);
+    !c.trim().is_empty() && attributes(&c).is_empty()
+}
+
 pub(super) fn complete(text: &str) -> bool {
-    scan(text).depth <= 0
+    scan(text).depth <= 0 && !dangling(text)
 }
 
 pub(super) fn split_top(text: &str, at: char) -> Vec<String> {
@@ -79,11 +84,33 @@ fn split_at(text: &str, cut: impl Fn(char) -> bool) -> Vec<String> {
 }
 
 pub(super) fn commands(text: &str) -> Vec<String> {
-    split_at(text, |c| c == ';' || c == '\n')
+    let cuts = scan(text)
+        .chars
         .into_iter()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .collect()
+        .filter(|c| c.kind == Kind::Code && c.depth == 0 && matches!(c.ch, ';' | '\n'))
+        .map(|c| (c.at, c.ch));
+    let (mut out, mut held, mut start) = (Vec::new(), String::new(), 0);
+    for (end, cut) in cuts.chain([(text.len(), ';')]) {
+        let chunk = text[start..end].trim();
+        start = end + 1;
+        if !chunk.is_empty()
+            && (dangling(chunk) || !held.is_empty() && code(chunk).trim().is_empty())
+        {
+            held += chunk;
+            held.push('\n');
+        } else if !chunk.is_empty() {
+            if !held.is_empty() && chunk.starts_with(':') {
+                out.push(std::mem::take(&mut held).trim_end().to_owned());
+                out.push(chunk.to_owned());
+            } else {
+                out.push(std::mem::take(&mut held) + chunk);
+            }
+        }
+        if cut == ';' && !held.is_empty() {
+            out.push(std::mem::take(&mut held).trim_end().to_owned());
+        }
+    }
+    out
 }
 
 pub(super) fn code(text: &str) -> String {

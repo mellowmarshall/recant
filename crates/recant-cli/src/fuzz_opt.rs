@@ -1,6 +1,7 @@
+use super::Args;
+use super::drive::requires;
 use super::engine::{Execution, Fault, Runner};
 use super::report::Failure;
-use super::{Args, requires};
 use recant_mir::interp::State;
 use recant_mir::ir::Module;
 

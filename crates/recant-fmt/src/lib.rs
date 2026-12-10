@@ -2,9 +2,11 @@
 
 mod diff;
 mod format;
+mod json;
 mod layout;
 mod rewrite;
 
+pub use json::{JsonEntry, format_json};
 use recant_ast::diag::Diagnostic;
 use recant_syntax::parse::with_concrete;
 use std::io;
@@ -34,7 +36,7 @@ pub fn unified_diff(path: &str, old: &str, new: &str) -> String {
 #[doc = "The text goes to a temporary file beside the resolved target, takes the target's permissions and then renames over it. A symlink stays a symlink: its target gets the new text."]
 #[doc = ""]
 #[doc = "# Errors"]
-#[doc = "Returns the I/O error if `path` does not resolve, or the temporary file cannot be written, take the permissions or be renamed. No temporary file stays after an error."]
+#[doc = "Returns the I/O error if `path` does not resolve, or the temporary file cannot be written, take the permissions or be renamed. A target that is read-only or that the process cannot open for writing returns `PermissionDenied`: the target keeps its text and no temporary file is made. No temporary file stays after an error."]
 pub fn replace_file(path: &Path, formatted: &str) -> io::Result<()> {
     rewrite::replace(path, formatted)
 }

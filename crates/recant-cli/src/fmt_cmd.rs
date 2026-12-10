@@ -1,6 +1,6 @@
 use crate::{args::Cmd, exit::Exit, stages, test_runner};
+use recant_fmt::JsonEntry;
 use recant_syntax::manifest::Manifest;
-use recant_syntax::render::string;
 use std::io::Read;
 use std::path::Path;
 
@@ -228,23 +228,13 @@ pub(crate) fn command(c: &Args) -> Result<Exit, Exit> {
 }
 
 fn json(mode: Mode, files: &[(String, bool, String)]) -> String {
-    let changed = files.iter().filter(|f| f.1).count();
-    let entries: Vec<String> = files
+    let entries: Vec<JsonEntry<'_>> = files
         .iter()
-        .map(|(path, changed, diff)| {
-            let diff = if mode == Mode::Diff && *changed {
-                format!(",\"diff\":{}", string(diff))
-            } else {
-                String::new()
-            };
-            format!("{{\"path\":{},\"changed\":{changed}{diff}}}", string(path))
+        .map(|(path, changed, diff)| JsonEntry {
+            path,
+            changed: *changed,
+            diff: (mode == Mode::Diff).then_some(diff.as_str()),
         })
         .collect();
-    format!(
-        "{{\"schema\":\"recant.fmt.v1\",\"mode\":{},\"clean\":{},\"checked\":{},\"changed\":{changed},\"files\":[{}]}}\n",
-        string(mode.name()),
-        changed == 0,
-        files.len(),
-        entries.join(",")
-    )
+    recant_fmt::format_json(mode.name(), &entries)
 }

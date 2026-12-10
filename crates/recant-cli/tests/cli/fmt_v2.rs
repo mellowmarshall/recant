@@ -81,6 +81,15 @@ fn json(out: &str) -> String {
     text(&result.stdout).trim_end().to_owned()
 }
 
+#[cfg(unix)]
+fn leftovers(root: &Path) -> usize {
+    let entries = fs::read_dir(root).unwrap();
+    let names = entries.map(|e| e.unwrap().file_name());
+    names
+        .filter(|name| name.to_string_lossy().starts_with(".recant-fmt-"))
+        .count()
+}
+
 fn header(path: &str) -> String {
     format!("--- a/{path}\n+++ b/{path}\n")
 }
@@ -356,14 +365,50 @@ fn fmt_write_replaces_atomically_and_keeps_mode_and_symlinks() {
             .is_symlink()
     );
     assert_eq!(dir.read("target.rc"), FORMATTED);
-    let leftovers = fs::read_dir(root)
-        .unwrap()
-        .filter(|e| {
-            let name = e.as_ref().unwrap().file_name();
-            name.to_string_lossy().starts_with(".recant-fmt-")
-        })
-        .count();
-    assert_eq!(leftovers, 0);
+    assert_eq!(leftovers(root), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn fmt_write_refuses_read_only_files_and_passes_clean_ones() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = Directory::new();
+    let root = dir.root();
+    dir.write("a.rc", RAW);
+    dir.write("clean.rc", FORMATTED);
+    symlink(root.join("a.rc"), root.join("link.rc")).unwrap();
+    let chmod = |bits| {
+        for name in ["a.rc", "clean.rc"] {
+            fs::set_permissions(root.join(name), fs::Permissions::from_mode(bits)).unwrap();
+        }
+    };
+    chmod(0o444);
+    for args in [
+        &["fmt", "--write", "a.rc"][..],
+        &["fmt", "--write", "--json", "a.rc"][..],
+        &["fmt", "--write", "link.rc"][..],
+        &["fmt", "--write", "--json", "link.rc"][..],
+    ] {
+        let result = recant_in(root, args);
+        assert_eq!(result.code, Exit::Io, "{args:?} {result:?}");
+        assert!(result.out.is_empty(), "{args:?} {result:?}");
+        assert!(result.err.contains(": permission denied"), "{result:?}");
+        assert_eq!(dir.read("a.rc"), RAW, "{args:?}");
+        assert_eq!(leftovers(root), 0, "{args:?}");
+    }
+    let link = fs::symlink_metadata(root.join("link.rc")).unwrap();
+    assert!(link.is_symlink());
+    let result = recant_in(root, &["fmt", "--write", "clean.rc"]);
+    assert_eq!(result.code, Exit::Ok, "{result:?}");
+    assert!(result.out.is_empty(), "{result:?}");
+    let result = recant_in(root, &["fmt", "--write", "--json", "clean.rc"]);
+    assert_eq!(result.code, Exit::Ok, "{result:?}");
+    assert_eq!(
+        json(&result.out),
+        r#"{"changed":0,"checked":1,"clean":true,"files":[{"changed":false,"path":"clean.rc"}],"mode":"write","schema":"recant.fmt.v1"}"#
+    );
+    assert_eq!(dir.read("clean.rc"), FORMATTED);
+    chmod(0o644);
 }
 
 #[test]

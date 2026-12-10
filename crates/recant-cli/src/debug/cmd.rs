@@ -49,6 +49,7 @@ pub(super) enum StepRef {
     Step(usize),
     Mark(String),
     Prev,
+    Now,
 }
 
 pub(super) enum Command {
@@ -101,6 +102,12 @@ pub(super) fn index(s: &str) -> Result<usize, String> {
 fn step_ref(s: &str) -> Result<StepRef, String> {
     if s.eq_ignore_ascii_case("prev") {
         return Ok(StepRef::Prev);
+    }
+    if s.eq_ignore_ascii_case("init") {
+        return Ok(StepRef::Step(0));
+    }
+    if s.eq_ignore_ascii_case("now") {
+        return Ok(StepRef::Now);
     }
     match s.strip_prefix('@') {
         Some("") => Err("empty mark name after '@'".into()),

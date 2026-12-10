@@ -1,8 +1,10 @@
 //! Stable item anchors and the offline search index of `recant doc` HTML.
 
 use crate::doc::{DocSet, ModuleDoc};
+use crate::doc_links::variant_names;
 use crate::doc_render::{mod_file, summary_line};
 use recant_syntax::render::string;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 const SCRIPT: &str = r#"(function () {
@@ -78,7 +80,7 @@ pub(crate) fn assert_names(m: &ModuleDoc) -> Vec<String> {
 
 struct Entry<'a> {
     kind: &'static str,
-    name: &'a str,
+    name: Cow<'a, str>,
     anchor: Option<String>,
     summary: &'a str,
 }
@@ -87,60 +89,86 @@ fn named<'a>(name: &'a str, doc: &'a Option<String>) -> (&'a str, Option<&'a str
     (name, doc.as_deref())
 }
 
+#[doc = "Adds the `items` of one `kind`, with anchors of one `prefix`, to `out`."]
+fn add<'a>(
+    out: &mut Vec<Entry<'a>>,
+    kind: &'static str,
+    prefix: &str,
+    items: Vec<(&'a str, Option<&'a str>)>,
+) {
+    let ids = anchors(prefix, items.iter().map(|(n, _)| *n));
+    for ((name, doc), anchor) in items.into_iter().zip(ids) {
+        out.push(Entry {
+            kind,
+            name: Cow::Borrowed(name),
+            anchor: Some(anchor),
+            summary: summary_line(doc),
+        });
+    }
+}
+
 fn entries<'a>(m: &'a ModuleDoc) -> Vec<Entry<'a>> {
     let mut out = vec![Entry {
         kind: "module",
-        name: &m.path,
+        name: Cow::Borrowed(&m.path),
         anchor: None,
         summary: summary_line(m.doc.as_deref()),
     }];
-    let mut add = |kind: &'static str, prefix: &str, items: Vec<(&'a str, Option<&'a str>)>| {
-        let ids = anchors(prefix, items.iter().map(|(n, _)| *n));
-        for ((name, doc), anchor) in items.into_iter().zip(ids) {
-            out.push(Entry {
-                kind,
-                name,
-                anchor: Some(anchor),
-                summary: summary_line(doc),
-            });
-        }
-    };
     add(
+        &mut out,
         "const",
         "const",
         m.consts.iter().map(|c| named(&c.name, &c.doc)).collect(),
     );
     add(
+        &mut out,
         "type",
         "type",
         m.aliases.iter().map(|a| named(&a.name, &a.doc)).collect(),
     );
     add(
+        &mut out,
         "struct",
         "struct",
         m.structs.iter().map(|s| named(&s.name, &s.doc)).collect(),
     );
     add(
+        &mut out,
         "enum",
         "enum",
         m.enums.iter().map(|e| named(&e.name, &e.doc)).collect(),
     );
+    let names: Vec<String> = m.enums.iter().flat_map(variant_names).collect();
+    let ids = anchors("variant", &names);
+    let sigs = m.enums.iter().flat_map(|e| e.variants.iter());
+    for ((name, sig), anchor) in names.into_iter().zip(sigs).zip(ids) {
+        out.push(Entry {
+            kind: "variant",
+            name: Cow::Owned(name),
+            anchor: Some(anchor),
+            summary: sig,
+        });
+    }
     add(
+        &mut out,
         "array",
         "array",
         m.arrays.iter().map(|a| named(&a.name, &a.doc)).collect(),
     );
     add(
+        &mut out,
         "global",
         "global",
         m.globals.iter().map(|g| named(&g.name, &g.doc)).collect(),
     );
     add(
+        &mut out,
         "const fn",
         "constfn",
         m.const_fns.iter().map(|f| named(&f.name, &f.doc)).collect(),
     );
     add(
+        &mut out,
         "fn",
         "fn",
         m.procs.iter().map(|p| named(&p.name, &p.doc)).collect(),
@@ -149,7 +177,7 @@ fn entries<'a>(m: &'a ModuleDoc) -> Vec<Entry<'a>> {
     for (a, anchor) in m.const_asserts.iter().zip(ids) {
         out.push(Entry {
             kind: "const assert",
-            name: &a.expr,
+            name: Cow::Borrowed(&a.expr),
             anchor: Some(anchor),
             summary: a
                 .message
@@ -171,7 +199,7 @@ fn script_json(set: &DocSet) -> String {
             rows.push(format!(
                 "{{\"kind\":{},\"name\":{},\"module\":{},\"href\":{},\"summary\":{}}}",
                 string(e.kind),
-                string(e.name),
+                string(&e.name),
                 string(&m.path),
                 string(&href),
                 string(e.summary)

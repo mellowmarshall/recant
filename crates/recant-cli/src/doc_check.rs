@@ -105,14 +105,14 @@ fn check(set: &DocSet) -> Check {
             .iter()
             .filter(|d| d.kind == Kind::Text)
         {
-            for (_, _, target) in links(d.text) {
+            for link in links(d.text) {
                 c.links += 1;
-                if lk.resolve(target).is_none() {
+                if lk.resolve(link.target).is_none() {
                     c.broken.push(Problem {
                         file: m.file.clone(),
                         line: d.line,
                         item: owner(m, d.line, d.inner),
-                        detail: target.to_owned(),
+                        detail: link.target.to_owned(),
                     });
                 }
             }

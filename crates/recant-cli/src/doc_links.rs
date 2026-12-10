@@ -7,7 +7,7 @@ use crate::doc::{DocSet, EnumDoc, ModuleDoc};
 use crate::doc_html::html_escape;
 use crate::doc_render::{mod_file, rel_href};
 use crate::doc_search::anchors;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// What one doc line is to Markdown: prose, or a part of a code block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,24 +141,59 @@ fn span_end(b: &[u8], at: usize) -> usize {
     at + n
 }
 
-/// The intra-doc links of one prose line, as `(start, end, target)`
-/// byte ranges; inline code spans and `` [`x`](url) `` links are skipped.
-pub(crate) fn links(line: &str) -> Vec<(usize, usize, &str)> {
+#[doc = "One intra-doc link of a prose line: its byte range, its custom label, and its target."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct IntraLink<'a> {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) label: Option<&'a str>,
+    pub(crate) target: &'a str,
+}
+
+#[doc = "The target of the `` [`Target`] `` that starts at `at`, and the end of the link."]
+fn bare(line: &str, at: usize) -> Option<(usize, &str)> {
+    let b = line.as_bytes();
+    if b.get(at) != Some(&b'[') || b.get(at + 1) != Some(&b'`') {
+        return None;
+    }
+    let close = at + 2 + line[at + 2..].find('`')?;
+    let target = &line[at + 2..close];
+    let ok = b.get(close + 1) == Some(&b']') && b.get(close + 2) != Some(&b'(') && valid(target);
+    ok.then_some((close + 2, target))
+}
+
+#[doc = "The `[label][`Target`]` link that starts at `at`: its end, label and target."]
+fn labeled(line: &str, at: usize) -> Option<(usize, &str, &str)> {
+    let mid = at + 1 + line[at + 1..].find(']')?;
+    let label = &line[at + 1..mid];
+    if label.is_empty() || label.contains('[') {
+        return None;
+    }
+    let (end, target) = bare(line, mid + 1)?;
+    Some((end, label, target))
+}
+
+#[doc = "The intra-doc links of one prose line, bare `` [`Target`] `` and labeled `[label][`Target`]`; inline code spans and `[x](url)` links are skipped."]
+pub(crate) fn links(line: &str) -> Vec<IntraLink<'_>> {
     let b = line.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'[' && b.get(i + 1) == Some(&b'`') {
-            if let Some(close) = line[i + 2..].find('`') {
-                let target = &line[i + 2..i + 2 + close];
-                let after = i + 3 + close;
-                if b.get(after) == Some(&b']') && b.get(after + 1) != Some(&b'(') && valid(target) {
-                    out.push((i, after + 1, target));
-                    i = after + 1;
-                    continue;
-                }
+        if b[i] == b'[' {
+            let found = labeled(line, i)
+                .map(|(end, label, target)| (end, Some(label), target))
+                .or_else(|| bare(line, i).map(|(end, target)| (end, None, target)));
+            if let Some((end, label, target)) = found {
+                out.push(IntraLink {
+                    start: i,
+                    end,
+                    label,
+                    target,
+                });
+                i = end;
+            } else {
+                i += 1;
             }
-            i += 1;
         } else if b[i] == b'`' {
             i = span_end(b, i);
         } else {
@@ -239,12 +274,31 @@ impl<'a> Linker<'a> {
         if let Some(id) = self.tables[self.from].get(target) {
             return Some((self.from, id));
         }
-        here.imports
+        let mut visited = HashSet::from([self.from]);
+        let mut queue = VecDeque::from([self.from]);
+        while let Some(at) = queue.pop_front() {
+            for idx in self.unqualified(at) {
+                if !visited.insert(idx) {
+                    continue;
+                }
+                if let Some(id) = self.tables[idx].get(target) {
+                    return Some((idx, id));
+                }
+                queue.push_back(idx);
+            }
+        }
+        None
+    }
+
+    #[doc = "The modules that module `at` imports without an alias, in source order."]
+    fn unqualified(&self, at: usize) -> Vec<usize> {
+        self.set.modules[at]
+            .imports
             .iter()
             .filter(|imp| imp.alias.is_none())
             .filter_map(|imp| imp.target.as_deref())
             .filter_map(|path| self.set.modules.iter().position(|x| x.path == path))
-            .find_map(|idx| self.tables[idx].get(target).map(|id| (idx, id.as_str())))
+            .collect()
     }
 
     fn href(&self, target: &str, ext: &str) -> Option<String> {
@@ -261,7 +315,7 @@ impl<'a> Linker<'a> {
         &self,
         doc: &str,
         text: impl Fn(&str) -> String,
-        link: impl Fn(&str) -> Option<String>,
+        link: impl Fn(&IntraLink<'_>) -> Option<String>,
     ) -> String {
         let mut fences = Fences::default();
         let mut out = Vec::new();
@@ -272,10 +326,10 @@ impl<'a> Linker<'a> {
             }
             let mut o = String::new();
             let mut at = 0;
-            for (start, end, target) in links(line) {
-                o.push_str(&text(&line[at..start]));
-                o.push_str(&link(target).unwrap_or_else(|| text(&line[start..end])));
-                at = end;
+            for l in links(line) {
+                o.push_str(&text(&line[at..l.start]));
+                o.push_str(&link(&l).unwrap_or_else(|| text(&line[l.start..l.end])));
+                at = l.end;
             }
             o.push_str(&text(&line[at..]));
             out.push(o);
@@ -283,25 +337,37 @@ impl<'a> Linker<'a> {
         out.join("\n")
     }
 
-    /// `doc` with each resolved link as `` [`Target`](href) ``.
+    #[doc = "`doc` with each resolved link as `` [`Target`](href) ``, or `[label](href)` when it has a label."]
     pub(crate) fn md(&self, doc: &str) -> String {
-        self.rewrite(doc, str::to_owned, |t| {
-            self.href(t, "md").map(|h| format!("[`{t}`]({h})"))
-        })
-    }
-
-    /// `doc` escaped for HTML, with each resolved link as an anchor.
-    pub(crate) fn html(&self, doc: &str) -> String {
-        self.rewrite(doc, html_escape, |t| {
-            self.href(t, "html").map(|h| {
-                format!(
-                    "<a href=\"{}\"><code>{}</code></a>",
-                    html_escape(&h),
-                    html_escape(t)
-                )
+        self.rewrite(doc, str::to_owned, |l| {
+            let h = self.href(l.target, "md")?;
+            Some(match l.label {
+                Some(label) => format!("[{label}]({h})"),
+                None => format!("[`{}`]({h})", l.target),
             })
         })
     }
+
+    #[doc = "`doc` escaped for HTML, with each resolved link as an anchor."]
+    pub(crate) fn html(&self, doc: &str) -> String {
+        self.rewrite(doc, html_escape, |l| {
+            let h = html_escape(&self.href(l.target, "html")?);
+            let code = l.label.map_or(Some(l.target), code_label);
+            Some(match (code, l.label) {
+                (Some(c), _) => format!("<a href=\"{h}\"><code>{}</code></a>", html_escape(c)),
+                (None, label) => format!(
+                    "<a href=\"{h}\">{}</a>",
+                    html_escape(label.unwrap_or_default())
+                ),
+            })
+        })
+    }
+}
+
+#[doc = "The code inside a label that is one whole code span, `` `code` ``."]
+fn code_label(label: &str) -> Option<&str> {
+    let inner = label.strip_prefix('`')?.strip_suffix('`')?;
+    (!inner.is_empty() && !inner.contains('`')).then_some(inner)
 }
 
 /// Markdown anchor lines for `names` of one `kind`, then a blank line.

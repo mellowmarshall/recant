@@ -127,6 +127,11 @@ impl Session {
                         references::find(doc, offset, &self.analyses, declaration)
                     }))
             }
+            "textDocument/implementation" => Ok(self
+                .positioned(params)?
+                .map_or_else(empty, |(doc, offset)| {
+                    crate::implementation::find(doc, offset, &self.analyses)
+                })),
             "textDocument/typeDefinition" => Ok(self
                 .strict_positioned(params)
                 .map_or(Json::Null, |(doc, offset)| {
@@ -388,6 +393,7 @@ fn capabilities() -> Json {
                 ),
                 ("definitionProvider", supported.clone()),
                 ("typeDefinitionProvider", supported.clone()),
+                ("implementationProvider", supported.clone()),
                 ("callHierarchyProvider", supported.clone()),
                 (
                     "codeLensProvider",

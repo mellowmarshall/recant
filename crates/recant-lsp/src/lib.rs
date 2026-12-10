@@ -48,6 +48,7 @@ mod record_array_symbols;
 
 mod formatting;
 mod impl_symbols;
+mod implementation;
 mod references;
 mod rename;
 mod semantic_tokens;

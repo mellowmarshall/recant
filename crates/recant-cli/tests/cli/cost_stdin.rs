@@ -5,7 +5,7 @@
 use crate::support::{Temp, recant_in};
 use recant_cli::exit::Exit;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const CLEAN: &str = "x\nprocedure main\n  x += 1\n";
@@ -25,23 +25,25 @@ const HEAD: &str = "-: worst case per procedure (event counts; aJ ";
 const MD_ROW: &str = "| `main` | 1 | 0 | 0 | 0 | 0 | 1 | ";
 const ROW: &str = "  main  data=1 erased_bits=0 fanouts=0 parks=0 memory=0 control=1  aJ ";
 
-#[doc = "A scratch directory, removed with all that is in it when dropped."]
-struct Tree(Temp);
+#[doc = "A scratch directory outside any checkout, removed with all that is in it when dropped."]
+struct Tree(PathBuf);
 
 impl Tree {
     fn new(tag: &str, files: &[(&str, &str)]) -> Self {
-        let tree = Tree(Temp::new(tag));
-        fs::create_dir(tree.path()).expect("scratch directory");
+        let path = std::env::temp_dir().join(format!("recant-cli-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("scratch directory");
+        let tree = Tree(path);
         for (name, src) in files {
-            let path = tree.path().join(name);
-            fs::create_dir_all(path.parent().expect("a parent")).expect("parent directory");
-            fs::write(path, src).expect("scratch file");
+            let file = tree.path().join(name);
+            fs::create_dir_all(file.parent().expect("a parent")).expect("parent directory");
+            fs::write(file, src).expect("scratch file");
         }
         tree
     }
 
     fn path(&self) -> &Path {
-        self.0.path()
+        &self.0
     }
 
     fn names(&self) -> Vec<String> {
@@ -56,7 +58,7 @@ impl Tree {
 
 impl Drop for Tree {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(self.path());
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -335,6 +337,24 @@ fn cost_stdin_is_checked_against_budgets_params_and_the_project() {
     json(
         &unnamed_in_sub.out,
         "assert s['program'] == '-' and 'stage2-1MHz' in s['label']",
+    );
+    let repo_sub = tree.path().join("repo/sub");
+    fs::create_dir_all(tree.path().join("repo/config")).expect("repo config");
+    fs::create_dir_all(&repo_sub).expect("repo subdir");
+    fs::write(
+        tree.path().join("repo/config/energy.budgets"),
+        "sub/dir/virtual.rc main data<=0\n",
+    )
+    .expect("repo budget");
+    let repo_named = cost_at(
+        &repo_sub,
+        &["-", "--stdin-filepath", "dir/virtual.rc", "--json"],
+        CLEAN.as_bytes(),
+    );
+    repo_named.prints(Exit::Diagnostics, &[]);
+    json(
+        &repo_named.out,
+        "assert s['program'] == 'sub/dir/virtual.rc' and [(d['code'], d['line']) for d in s['diagnostics'] if d['severity'] == 'error'] == [('R-NRG-003', 3)]",
     );
     assert!(!tree.path().join("proj/src").exists());
 }

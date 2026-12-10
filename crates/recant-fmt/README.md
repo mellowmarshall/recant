@@ -1,6 +1,6 @@
 # Recant source formatter
 
-`recant-fmt [--check | --diff | --stdout] [--stdin-filepath PATH] [PATH...]`
+`recant-fmt [--check | --diff | --stdout] [--json] [--stdin-filepath PATH] [PATH...]`
 formats `.rc` files. Pass files, recursive directories, or `-` for standard
 input. With no paths, the command scans the current directory. Directory scans
 skip symbolic links and child directories that are named `target` or that start
@@ -18,8 +18,20 @@ lists changed paths on standard error. `--diff` writes a unified diff with three
 context lines for each changed file to standard output and does not rewrite
 files. Use only one of `--check`, `--diff`, and `--stdout`, and use it once.
 `--stdin-filepath PATH` (or `--stdin-filepath=PATH`) names standard input in
-`--check` lines, diff headers, and error messages. It needs `-` among the paths,
-and the formatter does not read or write `PATH`. Exit status is 0 for
+`--check` lines, diff headers, `--json` paths, and error messages. It needs `-`
+among the paths, and the formatter does not read or write `PATH`. Give `-` only
+once.
+
+`--json` writes one `recant.fmt.v1` JSON object to standard output, the same
+schema as `recant fmt --json`: `schema`, `mode` (`write`, `check`, or `diff`),
+`clean`, `checked`, `changed`, and `files`. Each entry in `files` has `path` and
+`changed`. In diff mode, each changed entry also has `diff`, which holds the
+unified diff. With `--json`, the formatter does not write paths to standard
+error or raw diffs to standard output. Without `--check` or `--diff`, it
+rewrites changed files and then writes the report. If a read, syntax, or write
+error occurs, the formatter writes no JSON. You cannot use `--json` with
+`--stdout`, and you cannot use `--json` with `-` unless you also use `--check`
+or `--diff`. Exit status is 0 for
 success, 1 for differences in check or diff mode, and 2 for usage, input,
 output, or syntax errors.
 

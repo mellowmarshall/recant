@@ -254,6 +254,7 @@ fn render_emu() -> String {
             .RB [ \\-\\-input\n\
             .IR W,W,... ]\n\
             .RB [ \\-\\-check \" | \" \\-\\-disasm \" | \" \\-\\-round\\-trip ]\n\
+            .RB [ \\-\\- ]\n\
             .IR FILE.s \" | \" \\-\n\
             .br\n\
             .B recant\\-emu\n\
@@ -272,6 +273,7 @@ fn render_emu() -> String {
             .RB ...]\n\
             .RB [ \\-\\-input\n\
             .IR W,W,... ]\n\
+            .RB [ \\-\\- ]\n\
             .IR FILE.s \" | \" \\-\n\
             .SH DESCRIPTION\n\
             .B recant\\-emu\n\
@@ -325,6 +327,7 @@ fn render_fmt() -> String {
     out += ".SH SYNOPSIS\n\
             .B recant\\-fmt\n\
             .RB [ \\-\\-check | \\-\\-diff | \\-\\-stdout ]\n\
+            .RB [ \\-\\-json ]\n\
             .RB [ \\-\\-stdin\\-filepath\n\
             .IR PATH ]\n\
             .RI [ PATH ...]\n\
@@ -338,7 +341,8 @@ fn render_fmt() -> String {
             .TP\n.B \\-\\-check\nVerify formatting without modifying files; print unformatted paths to stderr.\n\
             .TP\n.B \\-\\-diff\nPrint a unified diff with three context lines for each changed input to stdout without rewriting files.\n\
             .TP\n.B \\-\\-stdout\nWrite formatted source to standard output instead of rewriting files.\n\
-            .TP\n.BI \\-\\-stdin\\-filepath \" PATH\"\nName standard input (\\-) in \\-\\-check lines, \\-\\-diff headers, and error messages; requires \\-.\n\
+            .TP\n.B \\-\\-json\nWrite one recant.fmt.v1 JSON report to stdout with schema, mode (write, check, or diff), clean, checked, changed, and files; each file has path and changed, and a diff when it changed under \\-\\-diff. Changed paths and raw diffs are not printed. Without \\-\\-check or \\-\\-diff, changed files are rewritten first. Cannot be combined with \\-\\-stdout, or with \\- unless \\-\\-check or \\-\\-diff is given.\n\
+            .TP\n.BI \\-\\-stdin\\-filepath \" PATH\"\nName standard input (\\-) in \\-\\-check lines, \\-\\-diff headers, \\-\\-json paths, and error messages; requires \\-, which may appear once.\n\
             .TP\n.B \\-\\-\nTreat all following arguments as paths.\n\
             .TP\n.B \\-\\-version\nPrint the version and exit (only as the sole argument).\n\
             .TP\n.BR \\-h \", \" \\-\\-help\nShow usage summary and exit.\n\

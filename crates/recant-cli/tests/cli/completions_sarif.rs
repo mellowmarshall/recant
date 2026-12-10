@@ -175,6 +175,8 @@ fn man_pages_render_valid_roff_for_all_four_tools_and_out_dir() {
         "runtil PC|LABEL",
         "stats",
         ".IR FILE.s \" | \" \\-\n.br\n",
+        ".RB [ \\-\\-check \" | \" \\-\\-disasm \" | \" \\-\\-round\\-trip ]\n.RB [ \\-\\- ]\n.IR FILE.s",
+        ".IR W,W,... ]\n.RB [ \\-\\- ]\n.IR FILE.s \" | \" \\-\n.SH DESCRIPTION",
         ".IR FILE.s \" | \" \\-\n.SH DESCRIPTION",
         "Passing \\- instead of FILE.s reads the assembly from standard input.",
         "When FILE is \\-, read debugger commands from standard input in non\\-interactive script mode.",
@@ -191,6 +193,9 @@ fn man_pages_render_valid_roff_for_all_four_tools_and_out_dir() {
         "\\-\\-diff",
         "\\-\\-stdin\\-filepath",
         "under \\-\\-check or \\-\\-diff",
+        ".RB [ \\-\\-json ]\n",
+        ".TP\n.B \\-\\-json\n",
+        "recant.fmt.v1",
         ".TP\n.B \\-\\-version\n",
     ] {
         assert!(

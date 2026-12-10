@@ -233,7 +233,7 @@ fn usage_errors_exit_two_without_output() {
         assert!(error.contains(message), "{args:?} {error}");
         assert!(
             error.ends_with(
-                "Usage: recant-fmt [--check | --diff | --stdout] [--stdin-filepath PATH] [PATH...]\n"
+                "Usage: recant-fmt [--check | --diff | --stdout] [--json] [--stdin-filepath PATH] [PATH...]\n"
             ),
             "{args:?} {error}"
         );

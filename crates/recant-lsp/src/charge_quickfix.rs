@@ -21,6 +21,8 @@ pub(crate) fn fix(doc: &Analysis, report: &Report, code: Code) -> Option<Vec<Fix
         Code::SelfSwap => Some(self_swap(source, report)),
         Code::ContractEffect => Some(contract_eq(source, report).into_iter().collect()),
         Code::MisplacedOld => Some(unwrap_old(source, report).into_iter().collect()),
+        Code::JoinFlags => Some(crate::control_charge_quickfix::joins(source, report)),
+        Code::LoopFlags => Some(crate::control_charge_quickfix::loops(source, report)),
         _ => None,
     }
 }
@@ -54,7 +56,7 @@ fn wake_op(state: &str) -> Option<&'static str> {
 }
 
 #[doc = "The source place of the lowered variable `name`, without a lane suffix, or none for an empty or compiler-made name."]
-fn place(name: &str) -> Option<String> {
+pub(crate) fn place(name: &str) -> Option<String> {
     if name.is_empty() || name.starts_with('$') {
         return None;
     }
@@ -129,7 +131,7 @@ fn main_range(source: &Source) -> Option<(usize, usize)> {
     })
 }
 
-fn line_start(text: &str, offset: usize) -> usize {
+pub(crate) fn line_start(text: &str, offset: usize) -> usize {
     text[..offset].rfind('\n').map_or(0, |at| at + 1)
 }
 
@@ -139,7 +141,7 @@ fn line_end(text: &str, offset: usize) -> usize {
         .map_or(text.len(), |at| offset + at)
 }
 
-fn indent(text: &str, offset: usize) -> &str {
+pub(crate) fn indent(text: &str, offset: usize) -> &str {
     let rest = &text[line_start(text, offset)..];
     &rest[..rest.len() - rest.trim_start_matches([' ', '\t']).len()]
 }
@@ -155,21 +157,45 @@ fn end_parked(source: &Source, report: &Report) -> Option<Fix> {
         .map(|(op, var)| format!("{op} {var}"))
         .collect();
     let (start, end) = main_range(source)?;
+    let (span, text) = if recant_syntax::edition::is_modern(&source.tokens) {
+        close_block(source, start, end, &statements)?
+    } else {
+        let last = source.tokens.get(end.checked_sub(1)?)?;
+        let pad = indent(&source.text, last.span.start);
+        let pad = if pad.is_empty() { "  " } else { pad };
+        legacy_lines(source, end - 1, pad, &statements)
+    };
+    Some((title, span, text))
+}
+
+#[doc = "The edit that puts `statements` on new lines at `pad` after legacy token `last`, keeping any comment on its line."]
+pub(crate) fn legacy_lines(
+    source: &Source,
+    last: usize,
+    pad: &str,
+    statements: &[String],
+) -> (Span, String) {
+    let text = &source.text;
+    let last = &source.tokens[last];
+    let body: Vec<String> = statements.iter().map(|s| format!("{pad}{s}")).collect();
+    let eol = line_end(text, last.span.end);
+    let tail = &text[last.span.end..eol];
+    (
+        Span::new(last.span.end, eol),
+        format!(";{tail}\n{}", body.join(";\n")),
+    )
+}
+
+#[doc = "The edit that puts `statements` at the end of the modern block whose tokens are `[start, end)`."]
+pub(crate) fn close_block(
+    source: &Source,
+    start: usize,
+    end: usize,
+    statements: &[String],
+) -> Option<(Span, String)> {
     let text = &source.text;
     let tokens = &source.tokens;
     let last = tokens.get(end.checked_sub(1)?)?;
-    if !recant_syntax::edition::is_modern(tokens) {
-        let pad = indent(text, last.span.start);
-        let pad = if pad.is_empty() { "  " } else { pad };
-        let body: Vec<String> = statements.iter().map(|s| format!("{pad}{s}")).collect();
-        let eol = line_end(text, last.span.end);
-        let tail = &text[last.span.end..eol];
-        return Some((
-            title,
-            Span::new(last.span.end, eol),
-            format!(";{tail}\n{}", body.join(";\n")),
-        ));
-    }
     if last.text != "}" || end < start + 2 {
         return None;
     }
@@ -182,17 +208,13 @@ fn end_parked(source: &Source, report: &Report) -> Option<Fix> {
             indent(text, prev.span.start).to_owned()
         };
         let body: String = statements.iter().map(|s| format!("{pad}{s}\n")).collect();
-        return Some((title, Span::point(line_start(text, close)), body));
+        return Some((Span::point(line_start(text, close)), body));
     }
     let joined = statements.join("; ");
     match prev.text.as_str() {
-        "{" => Some((
-            title,
-            Span::new(prev.span.end, close),
-            format!(" {joined} "),
-        )),
-        ";" => Some((title, Span::point(prev.span.end), format!(" {joined}"))),
-        _ => Some((title, Span::point(prev.span.end), format!("; {joined}"))),
+        "{" => Some((Span::new(prev.span.end, close), format!(" {joined} "))),
+        ";" => Some((Span::point(prev.span.end), format!(" {joined}"))),
+        _ => Some((Span::point(prev.span.end), format!("; {joined}"))),
     }
 }
 

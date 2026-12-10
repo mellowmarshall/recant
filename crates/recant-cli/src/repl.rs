@@ -282,6 +282,11 @@ impl Repl {
             ),
             "parks" => none("parks", &mut || inspect::parks(&self.now.defs, self.limits)),
             "ios" => none("ios", &mut || inspect::ios(&self.now.defs, self.limits)),
+            "calls" => ("calls", inspect::calls(&self.now.defs, self.limits, rest)),
+            "branches" => (
+                "branches",
+                inspect::branches(&self.now.defs, self.limits, rest),
+            ),
             _ if format::verb(verb) => (
                 "print",
                 format::print(&self.now.defs, &self.now.store, verb, rest),

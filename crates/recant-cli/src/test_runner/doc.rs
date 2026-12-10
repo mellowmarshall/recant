@@ -155,33 +155,76 @@ fn item(owners: Option<&Owners>, src: &str, line: u32, inner: bool) -> String {
 /// legacy scalar type such as `u32` in `u32 x`.
 const KEYWORDS: [&str; 7] = ["fn", "const", "type", "struct", "enum", "impl", "procedure"];
 
+fn strip_line_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let (mut i, mut quoted) = (0, false);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if quoted => i += 2,
+            b'"' => {
+                quoted = !quoted;
+                i += 1;
+            }
+            b'/' if !quoted && bytes.get(i + 1) == Some(&b'/') => return line[..i].trim(),
+            _ => i += 1,
+        }
+    }
+    line.trim()
+}
+
 /// The declaration on the next source line that is not a comment,
 /// attribute or blank line, for a file that does not parse.
 fn guess(src: &str, line: u32) -> String {
-    let mut attribute = false;
-    let decl = src
+    let mut depth = 0usize;
+    let mut decl = None;
+    for raw in src
         .lines()
         .skip(usize::try_from(line).unwrap_or(usize::MAX))
-        .map(str::trim)
-        .find(|l| {
-            let inside = attribute || l.starts_with("#[");
-            attribute = inside && !l.ends_with(']');
-            !(inside || l.is_empty() || l.starts_with("//"))
-        });
+    {
+        let mut s = strip_line_comment(raw);
+        loop {
+            if depth > 0 {
+                let Some(at) = s.find(['[', ']']) else {
+                    s = "";
+                    break;
+                };
+                if s.as_bytes()[at] == b'[' {
+                    depth += 1;
+                } else {
+                    depth -= 1;
+                }
+                s = s[at + 1..].trim_start();
+            } else if let Some(rest) = s.strip_prefix("#[") {
+                depth = 1;
+                s = rest;
+            } else {
+                break;
+            }
+        }
+        if !s.is_empty() {
+            decl = Some(s);
+            break;
+        }
+    }
     let Some(decl) = decl else {
         return "module".into();
     };
     let decl = decl.strip_prefix("secret ").unwrap_or(decl).trim_start();
-    if decl.starts_with("const assert") {
+    if decl
+        .strip_prefix("const assert")
+        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+    {
         return "const assert".into();
     }
     let end = decl
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == ' '))
         .unwrap_or(decl.len());
     let words: Vec<&str> = decl[..end].split_whitespace().collect();
-    let array = decl[end..]
-        .strip_prefix(':')
-        .is_some_and(|rest| rest.trim_start().starts_with('['));
+    let array = decl[end..].strip_prefix(':').is_some_and(|rest| {
+        let ty = rest.trim_start();
+        let ty = ty.strip_prefix("secret ").map_or(ty, str::trim_start);
+        ty.starts_with('[')
+    });
     match words.split_last() {
         None => "module".into(),
         Some((name, [])) if array => format!("array {name}"),

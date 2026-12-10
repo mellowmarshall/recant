@@ -186,4 +186,31 @@ fn test_doc_lists_items_of_unparseable_files() {
             r.out
         );
     }
+    let edge = [
+        "edition \"2027\"\n$$ $$\n",
+        "const assert_ok: u32 = 1\n",
+        "const assert 1 == 1\n",
+        "#[budget(erased_bits <= 0)] // note\nfn b2() {}\n",
+        "#[budget(erased_bits <= 0)] fn b1() {}\n",
+        "sa: secret [u32; 4]\n",
+        "#[doc = \"https://example.com\"]\nfn b3() {}\n",
+    ]
+    .join(FENCE);
+    let edge_dir = dir("doc1676-broken-edge", &edge);
+    let r = run(&edge_dir, &["test", "--doc", "--list", "--json"]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    let got: Vec<String> = pairs(&r.out).into_iter().map(|(_, i)| i).collect();
+    assert_eq!(
+        got,
+        vec![
+            "const assert_ok",
+            "const assert",
+            "fn b2",
+            "fn b1",
+            "array sa",
+            "fn b3",
+        ],
+        "{}",
+        r.out
+    );
 }

@@ -25,18 +25,25 @@ pub(crate) fn action(doc: &Analysis, params: &Json) -> Option<Json> {
     let mut spans = Vec::new();
     for import in imports {
         let literal = source.tokens.iter().position(|t| t.span == import.span)?;
+        let start = literal.checked_sub(1)?;
+        if !source.tokens.get(start).is_some_and(|t| t.text == "import") {
+            return None;
+        }
         let mut end = literal + 1;
-        if source.tokens.get(end).is_some_and(|t| t.text == "as") {
+        if import.alias.is_some()
+            && source.tokens.get(end).is_some_and(|t| t.text == "as")
+            && end + 2 <= source.tokens.len()
+        {
             end += 2;
         }
         if source.tokens.get(end).is_some_and(|t| t.text == ";") {
             end += 1;
         }
-        spans.push((literal - 1, end));
+        spans.push((start, end));
     }
     let span = Span::new(
-        source.tokens[spans.first()?.0].span.start,
-        source.tokens[spans.last()?.1 - 1].span.end,
+        source.tokens.get(spans.first()?.0)?.span.start,
+        source.tokens.get(spans.last()?.1.checked_sub(1)?)?.span.end,
     );
     let line_end = source.text[span.end..]
         .find('\n')
@@ -50,7 +57,7 @@ pub(crate) fn action(doc: &Analysis, params: &Json) -> Option<Json> {
     let mut previous = span.start;
     let mut entries = Vec::new();
     for (import, (start, end)) in imports.iter().zip(spans) {
-        let tokens = &source.tokens[start..end];
+        let tokens = source.tokens.get(start..end)?;
         let start = tokens.first()?.span.start;
         let end = tokens.last()?.span.end;
         if !source.text[previous..start]
@@ -67,18 +74,20 @@ pub(crate) fn action(doc: &Analysis, params: &Json) -> Option<Json> {
                 return None;
             }
         }
-        entries.push((
-            !import.path.starts_with("std/"),
-            &import.path,
-            &source.text[start..end],
-        ));
+        entries.push((import, &source.text[start..end]));
         previous = end;
     }
-    entries.sort();
-    entries.dedup();
+    entries.sort_by_key(|(import, _)| {
+        (
+            !import.path.starts_with("std/"),
+            import.path.as_str(),
+            import.alias.as_deref(),
+        )
+    });
+    entries.dedup_by_key(|(import, _)| (import.path.as_str(), import.alias.as_deref()));
     let replacement = entries
         .into_iter()
-        .map(|(_, _, text)| text)
+        .map(|(_, text)| text)
         .collect::<Vec<_>>()
         .join("\n");
     if source.text[span.start..span.end] == replacement {

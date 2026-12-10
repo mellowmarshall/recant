@@ -36,7 +36,7 @@ pub fn usage() -> String {
                      [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                        [--fuel N] [--budget N] [--opt] [--max-events N]
-                       [--script FILE | --commands CMDS] [--json] [--named]
+                       [--script FILE | --commands CMDS] [--json] [--named] [--zero-burn]
   recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
                       [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]

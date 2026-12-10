@@ -77,7 +77,7 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Po
         }
         if let Some((title, span, replacement)) = fix(doc, report)
             .into_iter()
-            .find(|(_, span, replacement)| valid(doc, *span, replacement))
+            .find(|(_, span, replacement)| valid(doc, report, *span, replacement))
         {
             let action = object([
                 ("title", string(title)),
@@ -164,7 +164,7 @@ fn single(doc: &Analysis, report: &Report, code: Code) -> Option<(String, Span, 
     }
 }
 
-fn valid(doc: &Analysis, span: Span, replacement: &str) -> bool {
+fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool {
     let root = &doc.graph.files[0];
     let mut text = root.text.clone();
     text.replace_range(span.start..span.end, replacement);
@@ -183,7 +183,47 @@ fn valid(doc: &Analysis, span: Span, replacement: &str) -> bool {
         })
         .collect();
     buffers.insert(root.uri.clone(), Buffer { text, version: 0 });
-    Graph::load(&root.uri, &buffers).parse().is_ok()
+    let Err(after) = Graph::load(&root.uri, &buffers).parse() else {
+        return true;
+    };
+    if report.code == Some(Code::Syntax) {
+        return !after
+            .iter()
+            .any(|d| matches!(d.code, Code::Syntax | Code::UnknownEdition));
+    }
+    if after.len() >= doc.diagnostics.len() {
+        return false;
+    }
+    let mut used: Vec<bool> = doc
+        .diagnostics
+        .iter()
+        .map(|b| std::ptr::eq(b, report))
+        .collect();
+    after.iter().all(|d| {
+        let found = doc.diagnostics.iter().enumerate().position(|(i, b)| {
+            !used[i]
+                && b.code == Some(d.code)
+                && b.message == d.message
+                && shift_span(b.span, span, replacement.len()) == Some(d.span)
+        });
+        found.map(|i| used[i] = true).is_some()
+    })
+}
+
+fn shift_span(target: Span, edit: Span, rep_len: usize) -> Option<Span> {
+    let del = edit.end - edit.start;
+    if target.end <= edit.start {
+        Some(target)
+    } else if target.start >= edit.end {
+        Some(Span::new(
+            target.start - del + rep_len,
+            target.end - del + rep_len,
+        ))
+    } else if target.start <= edit.start && edit.end <= target.end {
+        Some(Span::new(target.start, target.end - del + rep_len))
+    } else {
+        None
+    }
 }
 
 fn borrow(doc: &Analysis, report: &Report) -> Option<(String, Span, String)> {

@@ -169,7 +169,7 @@ fn debug_disable_and_enable_report_clear_errors_and_keep_state() {
 e=[j.get('error') for j in r]
 for j in r[4:15]:
  assert not j['ok'] and (j['step'],j['vars'],j['memory'])==(1,r[3]['vars'],r[3]['memory']), j
-shape=lambda v: 'expected '+v+' break|b ID | watch|w TARGET'
+shape=lambda v: 'expected '+v+' break|b ID | watch|w TARGET | display|d ID'
 assert e[4]==e[5]==e[6]==e[11]==e[13]==shape('disable') and e[12]==shape('enable')
 assert e[7]=='unknown breakpoint 9' and e[8]=='expected an unsigned integer, got `x`'
 assert e[9]=='unknown watch target `nope`' and e[10]=='unknown watch s'
@@ -265,7 +265,7 @@ for j in r[2:22]:
 assert e[2]=='format requires a target: p/x TARGET' and e[3]=='format requires a target: print/d TARGET'
 assert e[4]=='expected one target'
 for i,v in ((5,'p/z'),(6,'p/'),(7,'print/foo'),(8,'p/xx')):
- assert e[i]=='unknown print format in `'+v+'`: use /x, /u, or /d', e[i]
+ assert e[i]=='unknown print format in `'+v+'`: use /x, /u, /d, or /b', e[i]
 refused=lambda f,t: 'format `/'+f+'` applies to integer targets, not `'+t+'`'
 assert e[9]==refused('x','flag') and e[10]==refused('u','mode') and e[11]==refused('d','p')
 assert [e[i] for i in range(12,17)]==[refused('x',t) for t in ('arr','t','pts','cfgs[0]','cfgs[0].ok')]

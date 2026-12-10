@@ -179,15 +179,27 @@ pub(super) fn show(s: &Session, host: &Host, path: Option<&str>) -> Result<Strin
     }
 }
 
-fn formatted(format: Format, name: &str, bits: u64, width: u32) -> String {
+fn park(s: &Session, slots: &[usize]) -> &'static str {
+    let mark = slots
+        .iter()
+        .find_map(|slot| s.state.vars.get(*slot).and_then(|cell| cell.park));
+    match mark {
+        None => "",
+        Some(false) => " park=peak",
+        Some(true) => " park=NullZero",
+    }
+}
+
+fn formatted(format: Format, name: &str, bits: u64, width: u32, park: &str) -> String {
     match format {
-        Format::Hex if width == 64 => format!("{name} = 0x{bits:016x}\n"),
-        Format::Hex => format!("{name} = 0x{bits:08x}\n"),
-        Format::Unsigned => format!("{name} = {bits}\n"),
+        Format::Hex if width == 64 => format!("{name} = 0x{bits:016x}{park}\n"),
+        Format::Hex => format!("{name} = 0x{bits:08x}{park}\n"),
+        Format::Unsigned => format!("{name} = {bits}{park}\n"),
         Format::Signed => {
             let shift = 64 - width;
-            format!("{name} = {}\n", ((bits << shift) as i64) >> shift)
+            format!("{name} = {}{park}\n", ((bits << shift) as i64) >> shift)
         }
+        Format::Binary => format!("{name} = 0b{bits:0width$b}{park}\n", width = width as usize),
     }
 }
 
@@ -204,16 +216,15 @@ pub(super) fn show_as(
             .mem
             .get(addr)
             .ok_or_else(|| format!("memory address `{target}` is out of range"))?;
-        return Ok(formatted(format, &format!("m[{addr}]"), (*word).into(), 32));
+        let name = format!("m[{addr}]");
+        return Ok(formatted(format, &name, (*word).into(), 32, ""));
     }
     let typed = layout(host).and_then(|l| resolve(l, &s.names, target));
     let refused = || {
-        let spec = match format {
-            Format::Hex => 'x',
-            Format::Unsigned => 'u',
-            Format::Signed => 'd',
-        };
-        format!("format `/{spec}` applies to integer targets, not `{target}`")
+        format!(
+            "format `/{}` applies to integer targets, not `{target}`",
+            format.spec()
+        )
     };
     match typed {
         Ok(t) => {
@@ -224,16 +235,24 @@ pub(super) fn show_as(
                 Some("u64" | "i64") => 64,
                 Some(_) => 32,
             };
-            let words = render::reader(&s.words())(t.slots()?);
+            let slots = t.slots()?;
+            let park = park(s, &slots);
+            let words = render::reader(&s.words())(slots);
             let wide = words
                 .iter()
                 .rev()
                 .fold(0u64, |acc, w| (acc << 32) | u64::from(*w));
             let bits = wide & (u64::MAX >> (64 - width));
-            Ok(formatted(format, t.canonical(), bits, width))
+            Ok(formatted(format, t.canonical(), bits, width, park))
         }
         Err(e) => match s.names.iter().position(|n| n == target) {
-            Some(i) => Ok(formatted(format, target, s.state.vars[i].w.into(), 32)),
+            Some(i) => Ok(formatted(
+                format,
+                target,
+                s.state.vars[i].w.into(),
+                32,
+                park(s, &[i]),
+            )),
             None if structured(target) => Err(e),
             None => Err("unknown variable or struct prefix".into()),
         },

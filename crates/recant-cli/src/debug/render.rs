@@ -1,3 +1,4 @@
+use super::display;
 use super::engine::{Session, matches};
 use super::path::{self, Host};
 use super::watch;
@@ -66,6 +67,7 @@ impl View<'_> {
         if self.named {
             out += &path::show(s, self.host, None).unwrap_or_else(|e| format!("named: {e}\n"));
         }
+        out += &display::active(s, self.host);
         out
     }
 
@@ -190,4 +192,14 @@ m[ADDR] as hex, unsigned, or signed at its declared width (8 hex digits up to
 32 bits, 16 for u64 and i64).
 goto and restart ignore breakpoints and watches. Rewind restores recorded state;
 it does not repeat input or output. Source locations are unavailable with --opt.
+print/b TARGET (p/b TARGET): binary with a 0b prefix at the declared width (8, 16,
+32, or 64 digits). Formatted prints mark a parked variable (park=peak or
+park=NullZero), as print does.
+display TARGET, display/x|u|d|b TARGET: show TARGET after each navigation command
+and in status, under displays:. Without a format, TARGET resolves as print does,
+and m[ADDR] shows one memory word. displays, undisplay ID: list or remove them.
+disable display|d ID, enable display|d ID: a disabled display stays listed as
+[disabled] and is not shown. Display IDs count from 1 and are not used again.
+Sub-keywords ignore case: IF in break and watch; BREAK, B, WATCH, W, DISPLAY, and
+D in disable and enable.
 ";

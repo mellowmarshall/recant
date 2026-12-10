@@ -1,4 +1,4 @@
-use super::{audit::Reply, engine::Session, path, render::View};
+use super::{audit::Reply, display, engine::Session, path, render::View};
 use crate::named_store_render::decode;
 use crate::{run_trace::direction, run_trace_json::store};
 use recant_syntax::render::string;
@@ -65,6 +65,7 @@ pub(super) fn snapshot(s: &Session, view: &View<'_>) -> String {
         pos.map_or("null".into(), |p| p.col.to_string()),
         store(&s.names, &s.state)
     ) + &named(s, view)
+        + &display::json(s, view.host)
 }
 
 fn named(s: &Session, view: &View<'_>) -> String {

@@ -247,4 +247,8 @@ call, rcall: run to the next or previous call or uncall step (hit call or hit
 uncall). They repeat on empty input, and a breakpoint or watch stops them first.
 branches [PROC]: list every branch step of the trace, or only those in PROC.
 branches does not move the cursor, change prev, or repeat on empty input.
+disable breaks|watches|displays|all, enable breaks|watches|displays|all:
+disable or enable every breakpoint, watch, or display, or all three (case-
+insensitive), keeping IDs and conditions without moving the cursor, changing
+prev, or repeating on empty input.
 ";

@@ -83,8 +83,29 @@ impl ClearTarget {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ToggleTarget {
+    Breaks,
+    Watches,
+    Displays,
+    All,
+}
+
+impl ToggleTarget {
+    fn parse(arg: &str) -> Option<Self> {
+        Some(match arg.to_ascii_lowercase().as_str() {
+            "breaks" => Self::Breaks,
+            "watches" => Self::Watches,
+            "displays" => Self::Displays,
+            "all" => Self::All,
+            _ => return None,
+        })
+    }
+}
+
 pub(super) enum Command {
     Clear(ClearTarget),
+    ToggleAll(ToggleTarget, bool),
     Calls(Option<String>),
     Branches(Option<String>),
     Eval(String),
@@ -282,6 +303,11 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
         }
         "disable" | "enable" => {
             let on = verb == "enable";
+            if let [target] = rest
+                && let Some(target) = ToggleTarget::parse(target)
+            {
+                return Ok(Command::ToggleAll(target, on));
+            }
             let kind = match rest {
                 [kind, _] => kind.to_ascii_lowercase(),
                 _ => String::new(),

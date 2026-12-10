@@ -63,6 +63,18 @@ pub(crate) fn index(node: &Cst, tokens: &[Token], symbols: &mut Vec<Symbol>) {
     }
 }
 
+pub(crate) fn written(doc: &Analysis, file: usize, owner: &Symbol) -> Option<String> {
+    let literal = doc.indexes[file]
+        .iter()
+        .any(|f| f.owner.as_deref() == Some(&owner.name) && f.initializer.is_some());
+    let text = &doc.graph.files[file].text;
+    let written = text
+        .get(owner.span.start..owner.span.end)
+        .filter(|_| !literal)?;
+    let words: Vec<_> = written.split_whitespace().collect();
+    Some(doc.shown(file, &words.join(" ")))
+}
+
 pub(crate) fn shown(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<Option<String>> {
     let source = &doc.graph.files[file];
     let tokens = &source.tokens;
@@ -85,9 +97,7 @@ pub(crate) fn shown(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<Opti
             .iter()
             .any(|f| f.owner.as_deref() == Some(key) && f.initializer.is_some());
         if !literal {
-            let written = source.text.get(owner.span.start..owner.span.end)?;
-            let words: Vec<_> = written.split_whitespace().collect();
-            return Some(Some(doc.shown(file, &words.join(" "))));
+            return Some(written(doc, file, owner));
         }
         let start = tokens.partition_point(|t| t.span.start < owner.span.start);
         let end = tokens.partition_point(|t| t.span.end <= owner.span.end);

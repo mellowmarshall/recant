@@ -236,16 +236,27 @@ fn named_default(
 }
 
 pub(crate) fn spelling(doc: &Analysis, hit: &Resolved<'_>, offset: usize) -> Option<String> {
+    spellings(doc, hit, offset).into_iter().next()
+}
+
+pub(crate) fn spellings(doc: &Analysis, hit: &Resolved<'_>, offset: usize) -> Vec<String> {
     let name = &hit.symbol.name;
     let class = hit.symbol.class;
     let same = |found: Option<Resolved<'_>>| {
         found.is_some_and(|f| f.file == hit.file && f.symbol.selection == hit.symbol.selection)
     };
+    let mut found = Vec::new();
     if same(doc.named(0, offset, name, Some(class))) {
-        return Some(name.clone());
+        found.push(name.clone());
     }
-    doc.graph.files[0].imports.iter().find_map(|import| {
-        let alias = import.alias.as_deref()?;
-        same(doc.exported_in(import.target?, name, &[class])).then(|| format!("{alias}::{name}"))
-    })
+    for import in &doc.graph.files[0].imports {
+        let Some((alias, target)) = import.alias.as_deref().zip(import.target) else {
+            continue;
+        };
+        let spelled = format!("{alias}::{name}");
+        if same(doc.exported_in(target, name, &[class])) && !found.contains(&spelled) {
+            found.push(spelled);
+        }
+    }
+    found
 }

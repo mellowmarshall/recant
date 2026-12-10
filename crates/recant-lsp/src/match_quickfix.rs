@@ -104,9 +104,16 @@ fn scrutinee<'a>(
         let ty = ty.strip_prefix("type ").unwrap_or(ty);
         spellings.push(ty.strip_prefix("enum ").unwrap_or(ty).to_owned());
     }
-    spellings.extend(crate::struct_quickfix::spelling(doc, &definition, offset));
+    spellings.extend(crate::struct_quickfix::spellings(doc, &definition, offset));
     spellings.extend(written(doc, node, &definition));
-    spellings.dedup();
+    let mut seen = Vec::new();
+    spellings.retain(|spelling| {
+        let fresh = !seen.contains(spelling);
+        if fresh {
+            seen.push(spelling.clone());
+        }
+        fresh
+    });
     Some((definition, spellings))
 }
 

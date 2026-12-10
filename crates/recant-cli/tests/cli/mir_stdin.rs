@@ -329,10 +329,27 @@ fn mir_stdin_conflicts_are_usage_errors() {
             vec!["b.rc", "-o", "b.rc"],
             "`-o b.rc` would overwrite the input",
         ),
+        (
+            vec!["-o", "-", "--", "-"],
+            "`-o -` would overwrite the input",
+        ),
+        (
+            vec!["-", "--stdin-filepath", "b.rc", "-o", "b.rc"],
+            "`-o b.rc` would overwrite the input",
+        ),
+        (
+            vec!["-", "--stdin-filepath", "b.rc", "-o", "./b.rc"],
+            "`-o ./b.rc` would overwrite the input",
+        ),
+        (
+            vec!["-", "--stdin-filepath", "virtual.rc", "-o", "virtual.rc"],
+            "`-o virtual.rc` would overwrite the input",
+        ),
     ] {
         let r = mir_at(tree.path(), &args, INVALID_UTF8);
         r.says(Exit::Usage, &format!("recant: {want} ("));
     }
+    assert_eq!(fs::read_to_string(tree.path().join("b.rc")).unwrap(), CLEAN);
     assert_eq!(tree.names(), ["b.rc", "c.rc"]);
 }
 

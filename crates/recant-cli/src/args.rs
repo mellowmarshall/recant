@@ -328,9 +328,13 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     }
     if cmd == "mir" {
         let args = crate::mir_export::parse(files, stdin_count, &get)?;
-        if !args.stdin
-            && let Some(out) = &args.out
-            && same_file(out, &args.file)
+        let input = if args.stdin {
+            args.stdin_filepath.as_deref()
+        } else {
+            Some(args.file.as_str())
+        };
+        if let (Some(out), Some(input)) = (&args.out, input)
+            && same_file(out, input)
         {
             return Err(format!("`-o {out}` would overwrite the input"));
         }

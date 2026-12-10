@@ -298,12 +298,22 @@ impl Locals {
             );
             return (a, None);
         }
-        let non_array = if self.open.iter().any(|o| o.source == a.text)
+        let binding = self
+            .arm_bindings
+            .iter()
+            .rev()
+            .find(|(n, _, _)| n == &a.text)
+            .map(|(_, arg, _)| {
+                matches!(arg.kind, VarKind::GlobalStruct(_) | VarKind::StructParam(_))
+            });
+        let non_array = if binding == Some(false)
+            || self.open.iter().any(|o| o.source == a.text)
             || self.scalar_params.contains_key(&a.text)
             || self.structs.scalar_vars.contains(&a.text)
         {
             Some("a scalar variable")
-        } else if self.struct_type_of(&a.text).is_some()
+        } else if binding == Some(true)
+            || self.struct_type_of(&a.text).is_some()
             || self.bad_struct_params.contains(&a.text)
             || self.structs.bad_vars.contains(&a.text)
         {

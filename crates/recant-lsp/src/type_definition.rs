@@ -1,6 +1,8 @@
 use crate::analysis::{Analysis, Resolved};
+use crate::const_pattern_symbols::ValueType;
 use crate::json::{Json, object, string};
 use crate::symbols::{self, Class};
+use recant_syntax::grammar::Rule;
 
 pub(crate) fn find(doc: &Analysis, offset: usize) -> Json {
     target(doc, offset).map_or(Json::Null, |hit| {
@@ -33,7 +35,9 @@ fn target(doc: &Analysis, offset: usize) -> Option<Resolved<'_>> {
     ) {
         return None;
     }
-    let ty = hit.symbol.struct_type.as_deref()?;
+    let Some(ty) = hit.symbol.struct_type.as_deref() else {
+        return payload(doc, &hit);
+    };
     let mut name = ty
         .strip_prefix("type ")
         .or_else(|| ty.strip_prefix("enum "))
@@ -53,5 +57,18 @@ fn target(doc: &Analysis, offset: usize) -> Option<Resolved<'_>> {
         classes
             .into_iter()
             .find_map(|class| doc.named(hit.file, offset, name, Some(class)))
+    }
+}
+
+fn payload<'a>(doc: &'a Analysis, hit: &Resolved<'a>) -> Option<Resolved<'a>> {
+    let node = hit.symbol.initializer.as_ref().filter(|node| {
+        matches!(
+            node.rule,
+            Rule::ModernPatternAlternative | Rule::MatchPattern
+        )
+    })?;
+    match doc.enum_payload_type(hit.file, hit.symbol, node)? {
+        ValueType::Record(record) if !record.symbol.name.starts_with("$tuple") => Some(record),
+        _ => None,
     }
 }

@@ -166,9 +166,13 @@ impl Reader<'_> {
         field: bool,
     ) -> Result<Value, Diagnostic> {
         let span = self.span(el);
+        let before = self.locals.borrow().errors.len();
         let (array, ty, index) = self.element_at(el, path)?;
         let mut locals = self.locals.borrow_mut();
         let Some(ty) = ty else {
+            if locals.errors.len() > before {
+                return Err(locals.errors.remove(before));
+            }
             return Err(Diagnostic::new(
                 Code::ArrayKind,
                 span,

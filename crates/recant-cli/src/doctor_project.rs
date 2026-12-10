@@ -2,7 +2,7 @@
 //! parent's), its `.rc` sources, and the energy files the manifest names.
 
 use super::{Check, Status};
-use crate::{energy_budget, energy_lock, profile_energy};
+use crate::{energy_budget, energy_lock, profile_energy, project, test_runner};
 use recant_syntax::edition::DEFAULT_EDITION;
 use recant_syntax::manifest::{FILE, Manifest};
 use std::ffi::OsStr;
@@ -157,26 +157,36 @@ fn test_roots(root: &Path, roots: &[PathBuf]) -> Check {
         let hint = format!("test.roots is empty. {TEST_ROOTS}");
         return check("test_roots", Status::Mismatch, None, None, hint);
     }
-    let (mut missing, mut bad, mut total) = (Vec::new(), Vec::new(), 0);
+    let (mut missing, mut bad, mut valid) = (Vec::new(), Vec::new(), Vec::new());
     for rel in roots {
         let path = root.join(rel);
         let Ok(meta) = fs::metadata(&path) else {
             missing.push(rel.display().to_string());
             continue;
         };
-        if meta.is_file() && path.extension() == Some(OsStr::new("rc")) {
-            total += 1;
+        if (meta.is_file() && path.extension() == Some(OsStr::new("rc"))) || meta.is_dir() {
+            match project::path_text(path) {
+                Ok(text) => valid.push(text),
+                Err(e) => bad.push(e),
+            }
         } else if meta.is_file() {
             bad.push(format!("{} is not a .rc file", rel.display()));
-        } else if meta.is_dir() {
-            match sources(&path) {
-                0 => bad.push(format!("{} contains no .rc files", rel.display())),
-                n => total += n,
-            }
         } else {
             bad.push(format!("{} is not a file or directory", rel.display()));
         }
     }
+    let total = if missing.is_empty() && bad.is_empty() {
+        let mut errors = Vec::new();
+        let found = test_runner::discover(&valid, None, &mut errors);
+        if found.is_empty() {
+            let hint = format!("test.roots contains no .rc files. {TEST_ROOTS}");
+            return check("test_roots", Status::Mismatch, None, None, hint);
+        }
+        bad.extend(errors);
+        found.len()
+    } else {
+        0
+    };
     let version = format!(
         "{}, {}",
         count(roots.len(), "root", "roots"),

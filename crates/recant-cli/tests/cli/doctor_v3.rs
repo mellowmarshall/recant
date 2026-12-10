@@ -2,10 +2,11 @@
 #![doc = "`energy.lock`, `test.roots` and `[dependencies]` are required checks, in a"]
 #![doc = "fixed order after `budgets` and `params`."]
 
-use crate::doctor::Dir;
+use crate::doctor::{Dir, RECANT};
 use crate::doctor_v2::{run, verify, write};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const PARAMS: &str = include_str!("../../../recant-energy/params/stage2_1mhz.params");
 const PACKAGE: &str = "[package]\nname = 'app'\nversion = '1'\n";
@@ -146,14 +147,37 @@ assert c["status"] == "ok" and c["version"] == "1 root, 1 .rc file", c
 "#,
     );
     fs::create_dir(dir.join("hollow")).expect("create empty root");
+    write(
+        &dir,
+        "recant.toml",
+        &format!("{PACKAGE}[test]\nroots = ['src', 'hollow']\n"),
+    );
+    passing(
+        &scratch,
+        &dir,
+        r#"
+c = checks["test_roots"]
+assert c["status"] == "ok" and c["version"] == "2 roots, 1 .rc file", c
+"#,
+    );
+    write(
+        &dir,
+        "recant.toml",
+        &format!("{PACKAGE}[test]\nroots = ['src', 'src']\n"),
+    );
+    passing(
+        &scratch,
+        &dir,
+        r#"
+c = checks["test_roots"]
+assert c["status"] == "ok" and c["version"] == "2 roots, 1 .rc file", c
+"#,
+    );
+    write(&dir, "hollow/.hid/hidden.rc", SOURCE);
     for (roots, status, expected) in [
         ("'src', 'gone', 'also/gone'", "missing", "gone, also/gone"),
         ("'gone', 'hollow'", "missing", "missing test roots: gone."),
-        (
-            "'src', 'hollow'",
-            "mismatch",
-            "hollow contains no .rc files",
-        ),
+        ("'hollow'", "mismatch", "test.roots contains no .rc files."),
         (
             "'tests/notes.txt', 'src'",
             "mismatch",
@@ -162,7 +186,7 @@ assert c["status"] == "ok" and c["version"] == "1 root, 1 .rc file", c
         (
             "'hollow', 'tests/notes.txt'",
             "mismatch",
-            "hollow contains no .rc files; tests/notes.txt is not a .rc file",
+            "tests/notes.txt is not a .rc file",
         ),
     ] {
         write(
@@ -204,6 +228,47 @@ assert c["hint"] == "test.roots is empty. Fix test.roots in recant.toml.", c
 assert doc["status"] == "mismatch", doc
 "#,
     );
+    #[cfg(unix)]
+    {
+        fs::create_dir(dir.join("links")).expect("create symlink root");
+        std::os::unix::fs::symlink(dir.join("src/main.rc"), dir.join("links/linked.rc"))
+            .expect("symlink .rc");
+        write(
+            &dir,
+            "recant.toml",
+            &format!("{PACKAGE}[test]\nroots = ['links']\n"),
+        );
+        passing(
+            &scratch,
+            &dir,
+            r#"
+c = checks["test_roots"]
+assert c["status"] == "ok" and c["version"] == "1 root, 1 .rc file", c
+"#,
+        );
+    }
+    for template in ["minimal", "crypto", "dsp", "ecc"] {
+        let proj = scratch.path().join(format!("init_{template}"));
+        let init = Command::new(RECANT)
+            .args([
+                "init",
+                proj.to_str().expect("UTF-8 path"),
+                "--template",
+                template,
+            ])
+            .output()
+            .expect("run recant init");
+        assert!(init.status.success(), "{template}: {init:?}");
+        passing(
+            &scratch,
+            &proj,
+            r#"
+c = checks["test_roots"]
+assert c["required"] and c["status"] == "ok", c
+assert c["version"].startswith("2 roots, "), c
+"#,
+        );
+    }
 }
 
 #[test]

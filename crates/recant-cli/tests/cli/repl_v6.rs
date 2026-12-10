@@ -152,7 +152,7 @@ fn repl_v6_limits_prints_sets_and_validates() {
          fuel = 16\nbudget = 7\nsteps = 64\n\
          fuel = 16\nbudget = 7\nsteps = 64\nengine = emu\nopt = on\n\
          error: :limits fuel must be in 1..=4294967295, not `0`\n\
-         error: :limits budget must be in 1..=4294967295, not `-1`\n\
+         error: :limits budget must be in 0..=4294967295, not `-1`\n\
          error: :limits steps must be in 1..=18446744073709551615, not `x`\n\
          error: :limits fuel must be in 1..=4294967295, not `4294967296`\n\
          error: :limits steps must be in 1..=18446744073709551615, not `18446744073709551616`\n\

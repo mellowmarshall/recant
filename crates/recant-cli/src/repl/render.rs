@@ -11,6 +11,11 @@ Recant REPL (edition \"2027\")
   :store | :vars       print the live store
   :state [PATH]        print the store decoded by the declared types, or one typed
                        path (x, s.inner.y, t.0, grid[1][2], pts[1].x, cfgs[0].mode)
+  :p/FMT TARGET        print one integer target at its declared width as hex (/x),
+  | :print/FMT TARGET  unsigned (/u), signed (/d) or binary (/b); TARGET is a typed
+  | :state/FMT TARGET  path, p__x or m[addr]; the store is not changed
+  :diff [zero]         print the store words that differ from the previous state (the
+                       one :undo returns to), or with zero from the all-zero store
   :type EXPR | :t EXPR print a constant expression's type and value, or a store variable's type
   :run [STMT]          run STMT forward, or fn main with no STMT, on the active engine
   :back [STMT]         run STMT backward, or undo the last :run with no STMT
@@ -36,8 +41,11 @@ Recant REPL (edition \"2027\")
   :lint                run recant lint on the session
   :limits [fuel|budget|steps N]
                        print fuel, budget, steps, engine and opt, or set one limit
-                       (N is decimal or 0x hex, at least 1) for :run, :back,
-                       :roundtrip, :trace and :rtrace (steps also applies to :fuzz)
+                       (N is decimal or 0x hex; fuel and steps are at least 1,
+                       budget can be 0) for :run, :back, :roundtrip, :trace and
+                       :rtrace (steps also applies to :fuzz)
+  :limits reset        restore fuel, budget, steps, engine and opt to the values
+                       the session started with
   :zero-burn           check that the session (optimized with :opt on) has no burn
                        or unburn, uncalled procedures included; the store is not changed
   :items | :list       list the session's imports and definitions

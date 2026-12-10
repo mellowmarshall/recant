@@ -107,13 +107,17 @@ fn is_quit_line(line: &str) -> bool {
     matches!(line.trim(), ":quit" | ":q")
 }
 
+#[doc = "The first standalone `:quit` or `:q` line that an unclosed delimiter holds. A line starts outside any string or comment, so the depth `scan` records on the newline before it is the depth the line starts at: one scan serves every line."]
 fn held_quit(text: &str) -> Option<(usize, usize)> {
-    let mut at = 0;
+    let scanned = scan(text);
+    let mut ends = scanned.chars.iter().filter(|c| c.ch == '\n');
+    let (mut at, mut depth) = (0, 0);
     for line in text.split_inclusive('\n') {
-        if is_quit_line(line) && scan(&text[..at]).depth > 0 {
+        if depth > 0 && is_quit_line(line) {
             return Some((at, at + line.len()));
         }
         at += line.len();
+        depth = ends.next().map_or(depth, |c| c.depth);
     }
     None
 }

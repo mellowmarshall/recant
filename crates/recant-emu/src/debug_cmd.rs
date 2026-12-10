@@ -47,6 +47,9 @@ diff [FROM [TO]]               show what changed from FROM (default init) to TO 
 regs[/x|u|d|b]                 show registers as signed (default), hex, unsigned or binary
 mem[/x|u|d|b] [START [LEN]]    show data words in that format (default first 16)
 flags                          show park flags
+burns                          list every BURN in the program by PC with its labels
+parks                          list every PARK, WAKE, PARKZ and WAKEZ in the program by PC with its labels
+io[/x|u|d|b]                   show the remaining input and the output as signed (default), hex, unsigned or binary
 state                          show machine state
 disasm [WINDOW]                show words within WINDOW of the PC (default 4)
 stats                          show executed step counts by direction and family
@@ -69,6 +72,8 @@ from it when a horizon such as BURN blocks a backward step.
 A mark NAME starts with a letter or _ and continues with letters, digits, _ or -.
 goto init travels to step 0 like goto 0, and goto now stays at the current step.
 labels, status, regs and mem only inspect: they are not stops and do not change the previous state.
+burns, parks and io only inspect in the same way. burns and parks list every program word that
+decodes to one, reached or not. io shows the input words not yet read and the output words written.
 diff prev compares with the machine state before the last step, continue, burn, park,
 until, goto or reset command, and goto prev travels to its step. A command that fails,
 or a goto refused by the step limit, does not change that state.

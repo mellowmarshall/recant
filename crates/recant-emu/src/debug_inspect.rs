@@ -4,14 +4,19 @@ use std::io::{self, Write};
 use crate::debug::Session;
 use crate::debug_cmd::{address, decimal};
 use crate::debug_fmt;
+use crate::encoding::decode;
+use crate::isa::Instr;
 
-#[doc = "Whether `command` is `labels`, `status`, `regs` or `mem`, with or without a `/FORMAT` suffix."]
+#[doc = "Whether `command` is `labels`, `status`, `regs`, `mem`, `burns`, `parks` or `io`, with or without a `/FORMAT` suffix."]
 pub(crate) fn handles(command: &str) -> bool {
     let name = command.split('/').next().unwrap_or_default();
-    matches!(name, "labels" | "status" | "regs" | "mem")
+    matches!(
+        name,
+        "labels" | "status" | "regs" | "mem" | "burns" | "parks" | "io"
+    )
 }
 
-#[doc = "Run `labels`, `status`, `regs[/x|u|d|b]` or `mem[/x|u|d|b] [START [LEN]]`. None of them executes steps, changes the previous state or shows displays."]
+#[doc = "Run `labels`, `status`, `regs[/x|u|d|b]`, `mem[/x|u|d|b] [START [LEN]]`, `burns`, `parks` or `io[/x|u|d|b]`. None of them executes steps, changes the previous state or shows displays."]
 pub(crate) fn command(
     session: &Session,
     out: &mut impl Write,
@@ -22,7 +27,7 @@ pub(crate) fn command(
         Some((name, spec)) => (name, Some(spec)),
         None => (command, None),
     };
-    let formatted = matches!(name, "regs" | "mem");
+    let formatted = matches!(name, "regs" | "mem" | "io");
     if let Some(spec) = spec.filter(|spec| formatted && !matches!(*spec, "x" | "u" | "d" | "b")) {
         return Err(format!("invalid {name} format '/{spec}': expected /x, /u, /d or /b").into());
     }
@@ -32,6 +37,16 @@ pub(crate) fn command(
         ("status", _, []) => status(out, session)?,
         (_, "regs", []) => debug_fmt::regs(out, session, spec)?,
         (_, "mem", _) if args.len() <= 2 => mem(out, session, spec, args)?,
+        ("burns", _, []) => sites(out, session, "no burns", |instr| {
+            matches!(instr, Instr::Burn { .. })
+        })?,
+        ("parks", _, []) => sites(out, session, "no parks", |instr| {
+            matches!(
+                instr,
+                Instr::Park { .. } | Instr::Wake { .. } | Instr::Parkz { .. } | Instr::Wakez { .. }
+            )
+        })?,
+        (_, "io", []) => io(out, session, spec)?,
         _ => {
             return Err(format!("invalid command or arguments for '{command}' (see help)").into());
         }
@@ -121,4 +136,41 @@ fn mem(
     }
     debug_fmt::mem(out, start, &words[start..start + len], spec)?;
     Ok(())
+}
+
+#[doc = "List every program word that decodes to an instruction `wanted` accepts, in ascending PC order, or `empty` when there is none."]
+fn sites(
+    out: &mut impl Write,
+    session: &Session,
+    empty: &str,
+    wanted: fn(Instr) -> bool,
+) -> io::Result<()> {
+    let mut found = false;
+    for (pc, &word) in session.machine().prog.iter().enumerate() {
+        if wanted(decode(word)) {
+            found = true;
+            let at = debug_fmt::location(session, pc as u32);
+            let instruction = debug_fmt::instruction_at(session, pc as u32);
+            writeln!(out, "{at} | {instruction}")?;
+        }
+    }
+    if !found {
+        writeln!(out, "{empty}")?;
+    }
+    Ok(())
+}
+
+#[doc = "Show the remaining input stream and the committed output stream, each word in the `spec` format."]
+fn io(out: &mut impl Write, session: &Session, spec: &str) -> io::Result<()> {
+    let machine = session.machine();
+    let line = |words: &mut dyn Iterator<Item = &u32>| {
+        let words: Vec<_> = words.map(|&w| debug_fmt::word_as(w, spec)).collect();
+        if words.is_empty() {
+            "(0): (empty)".to_string()
+        } else {
+            format!("({}): {}", words.len(), words.join(", "))
+        }
+    };
+    writeln!(out, "input {}", line(&mut machine.input.iter()))?;
+    writeln!(out, "output {}", line(&mut machine.output.iter()))
 }

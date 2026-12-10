@@ -14,8 +14,9 @@ Recant REPL (edition \"2027\")
   :p/FMT TARGET        print one integer target at its declared width as hex (/x),
   | :print/FMT TARGET  unsigned (/u), signed (/d) or binary (/b); TARGET is a typed
   | :state/FMT TARGET  path, p__x or m[addr]; the store is not changed
-  :diff [zero]         print the store words that differ from the previous state (the
-                       one :undo returns to), or with zero from the all-zero store
+  :diff [zero|@NAME]   print the store words that differ from the previous state (the
+                       one :undo returns to), with zero from the all-zero store, or
+                       with @NAME from the state a mark holds
   :type EXPR | :t EXPR print a constant expression's type and value, or a store variable's type
   :run [STMT]          run STMT forward, or fn main with no STMT, on the active engine
   :back [STMT]         run STMT backward, or undo the last :run with no STMT
@@ -52,9 +53,15 @@ Recant REPL (edition \"2027\")
   :drop NAME           remove one definition; the store keeps the other values
   :show NAME           print one definition's source as the session holds it
   :undo                undo the last definition, :drop, :set, :run, :back, :load, :zero
-                       or :reset
+                       or :reset, or the last :restore
   :redo                redo the last :undo; a new change to the session or the store
                        clears what :redo holds
+  :mark NAME           save the session, the store and the :run history as NAME,
+                       replacing a mark of that name; :undo and :redo are not changed
+  :marks               list the marks by name
+  :unmark NAME         forget one mark
+  :restore @NAME       return to the state a mark holds; the mark stays, and :undo
+                       returns to the state before the :restore
   :zero                set every store word to 0 and keep the session's definitions
   :reset               clear the session and the store
   :help | :h           print this help

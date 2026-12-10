@@ -1,6 +1,7 @@
 use super::Reply;
 use super::check;
 use super::exec::{Store, hidden};
+use super::marks::{self, Marks};
 use super::render::label;
 use super::session::Defs;
 use super::tools::{live, number, with};
@@ -113,11 +114,12 @@ pub(super) fn print(defs: &Defs, store: &Store, verb: &str, rest: &str) -> Resul
     )
 }
 
-#[doc = "Every store word that differs between `prev` (or the all-zero store) and the live store: variables by name, live order first, then data memory by address."]
+#[doc = "Every store word that differs between `prev` (or the all-zero store, or the mark `@NAME`) and the live store: variables by name, live order first, then data memory by address."]
 pub(super) fn diff(
     defs: &Defs,
     store: &Store,
     prev: Option<(&Defs, &Store)>,
+    marks: &Marks,
     rest: &str,
 ) -> Result<Reply, String> {
     let zero = store.zeroed();
@@ -131,7 +133,15 @@ pub(super) fn diff(
             );
         }
         (["zero"], _) => (defs, &zero),
-        _ => return Err(format!(":diff takes no argument or `zero`, not `{rest}`")),
+        ([target], _) if target.starts_with('@') => {
+            let saved = marks::lookup(marks, &target[1..])?;
+            (&saved.defs, &saved.store)
+        }
+        _ => {
+            return Err(format!(
+                ":diff takes no argument, `zero`, or `@NAME`, not `{rest}`"
+            ));
+        }
     };
     let gone = old.vars.iter().filter(|(n, _)| store.var(n).is_none());
     let mut changes: Vec<(String, u32, u32)> = (store.vars.iter().chain(gone))

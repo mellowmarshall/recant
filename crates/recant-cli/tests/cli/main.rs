@@ -134,6 +134,7 @@ mod repl_v4;
 mod repl_v5;
 mod repl_v6;
 mod repl_v7;
+mod repl_v8;
 mod retag;
 mod runtime_for_loops;
 mod scalar_casts;

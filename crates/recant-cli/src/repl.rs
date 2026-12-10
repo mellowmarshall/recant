@@ -9,6 +9,7 @@ mod format;
 mod input;
 mod inspect;
 mod json;
+mod marks;
 mod path;
 mod render;
 mod session;
@@ -40,7 +41,7 @@ fn reply(text: impl Into<String>) -> Result<Reply, String> {
 }
 
 #[derive(Clone)]
-struct State {
+pub(super) struct State {
     defs: Defs,
     store: Store,
     runs: Vec<Option<String>>,
@@ -70,6 +71,7 @@ struct Repl {
     now: State,
     history: Vec<State>,
     redo: Vec<State>,
+    marks: marks::Marks,
     limits: Limits,
     initial_limits: Limits,
     json: bool,
@@ -93,6 +95,7 @@ pub fn command(a: &args::Args) -> Result<Exit, Exit> {
         now,
         history: Vec::new(),
         redo: Vec::new(),
+        marks: marks::Marks::new(),
         limits,
         initial_limits: limits,
         json: a.json,
@@ -247,9 +250,13 @@ impl Repl {
                 let prev = self.history.last().map(|s| (&s.defs, &s.store));
                 (
                     "diff",
-                    format::diff(&self.now.defs, &self.now.store, prev, rest),
+                    format::diff(&self.now.defs, &self.now.store, prev, &self.marks, rest),
                 )
             }
+            "mark" => ("mark", marks::mark(&mut self.marks, &self.now, rest)),
+            "marks" => none("marks", &mut || marks::list(&self.marks)),
+            "unmark" => ("unmark", marks::unmark(&mut self.marks, rest)),
+            "restore" => ("restore", self.restore(rest)),
             _ if format::verb(verb) => (
                 "print",
                 format::print(&self.now.defs, &self.now.store, verb, rest),
@@ -400,6 +407,13 @@ impl Repl {
         let n = next.defs.entries.len();
         self.commit(next);
         reply(format!("loaded {file} ({n} items)\n"))
+    }
+
+    fn restore(&mut self, rest: &str) -> Result<Reply, String> {
+        let (name, saved) = marks::restore(&self.marks, rest)?;
+        let items = saved.defs.entries.len();
+        self.commit(saved);
+        marks::restored(&name, items)
     }
 
     fn undo(&mut self) -> Result<Reply, String> {

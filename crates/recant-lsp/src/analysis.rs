@@ -219,13 +219,7 @@ impl Analysis {
         if token.matches_terminal(KW_LEN) && tokens.get(index + 1).is_some_and(|t| t.text == "(") {
             return None;
         }
-        if token.matches_terminal("impl")
-            && recant_syntax::edition::is_modern(tokens)
-            && tokens
-                .get(index + 1)
-                .is_some_and(|next| next.kind == Kind::Identifier)
-            && tokens.get(index + 2).is_some_and(|next| next.text == "{")
-        {
+        if crate::keyword_docs::impl_header(tokens, index) {
             return None;
         }
         if let Some((field, _, _)) = self.const_pattern_field(file, index, false) {

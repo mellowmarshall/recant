@@ -86,16 +86,13 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
     } else if (token.kind == Kind::Terminal
         || token.matches_terminal("as")
         || crate::keyword_docs::retag(&root.tokens, index)
-        || (token.matches_terminal("impl")
-            && recant_syntax::edition::is_modern(&root.tokens)
-            && root
-                .tokens
-                .get(index + 1)
-                .is_some_and(|next| next.kind == Kind::Identifier)
-            && root
-                .tokens
-                .get(index + 2)
-                .is_some_and(|next| next.text == "{"))
+        || crate::keyword_docs::impl_header(&root.tokens, index)
+        || (recant_syntax::edition::is_modern(&root.tokens)
+            && matches!(
+                token.text.as_str(),
+                "mut" | "while" | "break" | "continue" | "true" | "false"
+            )
+            && (index == 0 || !matches!(root.tokens[index - 1].text.as_str(), "." | "::")))
         || (token.matches_terminal(KW_LEN)
             && root
                 .tokens

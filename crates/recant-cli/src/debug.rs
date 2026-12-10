@@ -191,6 +191,8 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply,
     match command {
         Command::Burns => return Ok(audit::burns(s, view)),
         Command::Parks => return Ok(audit::parks(s, view)),
+        Command::Ios => return Ok(audit::ios(s, view)),
+        Command::Flags(target) => return audit::flags(s, view, target.as_deref()),
         Command::History(target) => return audit::history(s, view, target.as_deref()),
         Command::Diff(from, to) => {
             let from = s.resolve_step(&from)?;

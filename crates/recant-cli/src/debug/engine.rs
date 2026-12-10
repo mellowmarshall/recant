@@ -267,7 +267,7 @@ impl Session {
         self.hit = None;
         let forward = matches!(
             nav,
-            Nav::Step | Nav::Next | Nav::Finish | Nav::Continue | Nav::Burn | Nav::Park
+            Nav::Step | Nav::Next | Nav::Finish | Nav::Continue | Nav::Burn | Nav::Park | Nav::Io
         );
         for _ in 0..count {
             let depth = self.depth();
@@ -298,7 +298,9 @@ impl Session {
                     | Nav::Burn
                     | Nav::Rburn
                     | Nav::Park
-                    | Nav::Rpark => false,
+                    | Nav::Rpark
+                    | Nav::Io
+                    | Nav::Rio => false,
                 };
                 if done {
                     break;

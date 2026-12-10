@@ -39,17 +39,23 @@ fn is_park(op: &str) -> bool {
     park_kind(op).is_some()
 }
 
+fn io_kind(op: &str) -> Option<&'static str> {
+    match op {
+        "flag InExch" | "flag UnInExch" => Some("in"),
+        "flag OutCommit" | "flag UnOutCommit" => Some("out"),
+        _ => None,
+    }
+}
+
 fn is_io(op: &str) -> bool {
-    matches!(
-        op,
-        "flag InExch" | "flag OutCommit" | "flag UnInExch" | "flag UnOutCommit"
-    )
+    io_kind(op).is_some()
 }
 
 pub(super) fn mark(nav: Nav, op: &str) -> Option<&'static str> {
     match nav {
         Nav::Burn | Nav::Rburn => is_burn(op).then_some("burn"),
         Nav::Park | Nav::Rpark => park_kind(op),
+        Nav::Io | Nav::Rio => io_kind(op),
         _ => None,
     }
 }
@@ -104,7 +110,8 @@ fn events(s: &Session, view: &View<'_>, command: &str, keep: fn(&str) -> bool) -
     }
     let text = match json.len() {
         0 if command == "burns" => "no burns\n".into(),
-        0 => "no park/wake events\n".into(),
+        0 if command == "parks" => "no park/wake events\n".into(),
+        0 => "no I/O events\n".into(),
         n => format!("{command} ({n}):\n{text}"),
     };
     let fields = format!("\"count\":{},\"events\":[{}]", json.len(), json.join(","));
@@ -117,6 +124,41 @@ pub(super) fn burns(s: &Session, view: &View<'_>) -> Reply {
 
 pub(super) fn parks(s: &Session, view: &View<'_>) -> Reply {
     events(s, view, "parks", is_park)
+}
+
+pub(super) fn ios(s: &Session, view: &View<'_>) -> Reply {
+    events(s, view, "ios", is_io)
+}
+
+pub(super) fn flags(s: &Session, view: &View<'_>, target: Option<&str>) -> Result<Reply, String> {
+    let resolved = target.map(|t| watch::target(s, view.host, t)).transpose()?;
+    let mut text = String::from("flags:\n");
+    let mut json = Vec::new();
+    for (name, cell) in s.names.iter().zip(&s.state.vars) {
+        if resolved.as_ref().is_some_and(|(_, t)| !t.contains(name)) {
+            continue;
+        }
+        let flag = park_name(park_flag(cell));
+        text += &format!("  {name}: {flag}\n");
+        json.push(format!(
+            "{{\"name\":{},\"flag\":{}}}",
+            string(name),
+            string(flag)
+        ));
+    }
+    let canonical = resolved.as_ref().map(|(n, _)| n.as_str());
+    if json.is_empty() {
+        match canonical {
+            Some(n) => return Err(format!("target `{n}` has no park flags")),
+            None => text = "no variables\n".into(),
+        }
+    }
+    let fields = format!(
+        "\"target\":{},\"vars\":[{}]",
+        canonical.map_or("null".into(), string),
+        json.join(",")
+    );
+    Ok(reply(text, "flags", fields))
 }
 
 pub(super) fn history(s: &Session, view: &View<'_>, target: Option<&str>) -> Result<Reply, String> {

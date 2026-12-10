@@ -317,13 +317,6 @@ fn inversion_refuses_irreversible_noop_and_partial_selections_over_stdio() {
         None,
         INVERT,
     );
-    let bound = MODERN.replacen(
-        "  g ^= 1\n",
-        "  g ^= 1\n  if let Mode::Idle = md { g += 1 }\n",
-        1,
-    );
-    open(&mut c, &bound);
-    refused(&mut c, &bound, cursor(&bound, "if let"), None, INVERT);
     open(&mut c, LEGACY);
     let counted = "for i = 0 to 3 do a[i] += 1 rof";
     refused(&mut c, LEGACY, selection(LEGACY, counted), None, INVERT);

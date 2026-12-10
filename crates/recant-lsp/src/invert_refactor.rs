@@ -170,6 +170,7 @@ fn statement(surface: &Surface<'_>, node: &Cst) -> Option<String> {
             }
             blocks(surface, &bodies, &mut patches)?;
         }
+        Rule::ModernIfLet => blocks(surface, &bodies, &mut patches)?,
         Rule::LoopStatement => {
             if !kids(node, Rule::LoopClause).is_empty() {
                 return None;

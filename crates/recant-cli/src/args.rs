@@ -337,6 +337,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             file,
             get("--prove").is_some(),
             get("--json").is_some(),
+            get("--zero-burn").is_some(),
             &val,
         )?),
         "cost" => Cmd::Cost(args_cost::parse(file, &get)?),

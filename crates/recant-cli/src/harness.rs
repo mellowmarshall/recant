@@ -22,8 +22,11 @@
 //!    candidate's own `#[budget(...)]` attributes (`crate::source_budget`:
 //!    they add entries, never replace the task's). The aJ figures carry the parameter set's label
 //!    (CALIBRATED where #23's gate is closed at its pick, else UNCALIBRATED).
+//! 5. **Zero burn** (with `--zero-burn`): `crate::zero_burn`'s scan of the
+//!    candidate; a burn or unburn in its R-MIR, or in a procedure of its
+//!    source that is not lowered, refuses the candidate.
 //!
-//! Gates 2 to 4 all run on a clean candidate, so one verdict names every
+//! Gates 2 to 5 all run on a clean candidate, so one verdict names every
 //! refusal. The exit is 0 when the candidate is accepted, 1 when a gate
 //! refuses it, 2 on a usage error or a vector or budget file that does
 //! not read, and 7 when a file cannot be read.
@@ -41,6 +44,26 @@ use recant_syntax::render::json_all;
 
 /// The pass of the golden-vector gate's PISA-T runs, in spec/lang/laws.json.
 const BY_EMU: &str = "recant_emu";
+
+/// The zero-burn gate's verdict.
+pub(crate) struct ZeroBurn {
+    /// How many burn and unburn instructions the candidate holds.
+    pub(crate) burns: usize,
+    /// Each burning procedure once, as the source names it, in scan order.
+    pub(crate) procedures: Vec<String>,
+}
+
+impl ZeroBurn {
+    /// The count and the procedures, as the row and the refusal say them.
+    pub(crate) fn words(&self) -> String {
+        let procs: Vec<String> = (self.procedures.iter()).map(|p| format!("`{p}`")).collect();
+        format!(
+            "{} burn/unburn instruction(s) in {}",
+            self.burns,
+            procs.join(", ")
+        )
+    }
+}
 
 /// The verdict of one candidate.
 pub(crate) struct Verdict {
@@ -60,6 +83,10 @@ pub(crate) struct Verdict {
     pub(crate) proofs: Option<Proofs>,
     /// The budget gate's verdict; `None` when it did not run.
     pub(crate) budgets: Option<Budgets>,
+    /// Was the zero-burn gate asked for (`--zero-burn`)?
+    pub(crate) zero_burn_asked: bool,
+    /// The zero-burn gate's verdict; `None` when it did not run.
+    pub(crate) zero_burn: Option<ZeroBurn>,
     /// Each refusing gate and why, in gate order.
     pub(crate) rejections: Vec<(&'static str, String)>,
 }
@@ -91,6 +118,8 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
         vectors: None,
         proofs: None,
         budgets: None,
+        zero_burn_asked: c.zero_burn,
+        zero_burn: None,
         rejections: Vec::new(),
     };
     let mut passes = vec![BY_CHECK, BY_PARK, BY_EDITION];
@@ -112,6 +141,19 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
             true,
         )?);
         passes.extend([BY_COST, BY_BUDGET]);
+        if c.zero_burn {
+            let report = crate::zero_burn::scan_file(&c.candidate, &src)?;
+            let mut procedures: Vec<String> = Vec::new();
+            for site in report.sites {
+                if !procedures.contains(&site.proc_display) {
+                    procedures.push(site.proc_display);
+                }
+            }
+            v.zero_burn = Some(ZeroBurn {
+                burns: report.burns,
+                procedures,
+            });
+        }
     }
     v.laws = checked_by(&passes);
     v.rejections = rejections(&v);
@@ -161,6 +203,9 @@ fn rejections(v: &Verdict) -> Vec<(&'static str, String)> {
             let why = format!("over its budget or unbounded: {}", over.join(", "));
             out.push(("budgets", why));
         }
+    }
+    if let Some(z) = v.zero_burn.as_ref().filter(|z| z.burns > 0) {
+        out.push(("zero_burn", z.words()));
     }
     out
 }

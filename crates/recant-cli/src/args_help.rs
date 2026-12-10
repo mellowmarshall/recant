@@ -21,7 +21,7 @@ pub fn usage() -> String {
   recant fmt --check|--write|--diff [--json] [--stdin-filepath PATH] [PATH...]
   recant init [DIR] [--name NAME] [--edition 2026|2027] [--template minimal|crypto|dsp|ecc|lib] [--json]
 {CHECK_USAGE}{TEST_USAGE}{LINT_USAGE}{DOC_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
-                 [--prove] [--json]
+                 [--prove] [--json] [--zero-burn]
   recant laws [--json]
   recant editions [--json]
   recant doctor [--json] [--project DIR] [--strict]

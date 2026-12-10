@@ -11,7 +11,12 @@
 //! objects of `recant check --json` (src/check_gate.rs). `vectors` and
 //! `budgets` are null only when the candidate has diagnostics, `proofs`
 //! also without `--prove`. `gate` is `static`, `vectors`, `contracts` or
-//! `budgets`; `ok` is true exactly when `rejections` is empty. Nothing in
+//! `budgets`; `ok` is true exactly when `rejections` is empty. With
+//! `--zero-burn`, and only then, `"zero_burn": null | {"ok", "burns",
+//! "procedures": [NAME, ...]}` comes between `budgets` and `rejections`
+//! (null when the candidate has diagnostics; `ok` exactly when `burns` is
+//! 0; each burning procedure once, as the source names it), and `gate`
+//! may be `zero_burn`. Nothing in
 //! it depends on time, so two runs on one input give the same bytes.
 
 use crate::check_gate::budgets_json;
@@ -27,8 +32,21 @@ pub(crate) fn json(v: &Verdict) -> String {
     let rejections: Vec<String> = (v.rejections.iter())
         .map(|(g, why)| format!("{{\"gate\":{},\"reason\":{}}}", string(g), string(why)))
         .collect();
+    let zero_burn = match (v.zero_burn_asked, &v.zero_burn) {
+        (false, _) => String::new(),
+        (true, None) => ",\"zero_burn\":null".to_string(),
+        (true, Some(z)) => {
+            let procs: Vec<String> = z.procedures.iter().map(|p| string(p)).collect();
+            format!(
+                ",\"zero_burn\":{{\"ok\":{},\"burns\":{},\"procedures\":[{}]}}",
+                z.burns == 0,
+                z.burns,
+                procs.join(",")
+            )
+        }
+    };
     format!(
-        "{{\"ok\":{},\"candidate\":{},\"laws_checked\":{},\"diagnostics\":{},\"vectors\":{},\"proofs\":{},\"budgets\":{},\"rejections\":[{}]}}\n",
+        "{{\"ok\":{},\"candidate\":{},\"laws_checked\":{},\"diagnostics\":{},\"vectors\":{},\"proofs\":{},\"budgets\":{}{zero_burn},\"rejections\":[{}]}}\n",
         v.ok,
         string(&v.candidate),
         strings(&v.laws),
@@ -97,6 +115,16 @@ pub(crate) fn human(v: &Verdict) -> String {
         d
     });
     row("budgets", v.budgets.is_some(), budgets);
+    if v.zero_burn_asked {
+        let detail = v.zero_burn.as_ref().map_or("not run".into(), |z| {
+            if z.burns == 0 {
+                "0 burn/unburn instructions".to_string()
+            } else {
+                z.words()
+            }
+        });
+        row("zero_burn", v.zero_burn.is_some(), detail);
+    }
     for (g, why) in &v.rejections {
         o += &format!("  rejected by {g}: {why}\n");
     }

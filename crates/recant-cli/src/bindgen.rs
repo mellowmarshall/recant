@@ -134,7 +134,7 @@ fn check(path: &str, text: &str, diff: bool) -> Result<Status, Exit> {
         .take_while(|(a, b)| a == b)
         .count()
         + 1;
-    let diff = diff.then(|| crate::fmt_diff::unified(path, &String::from_utf8_lossy(&old), text));
+    let diff = diff.then(|| recant_fmt::unified_diff(path, &String::from_utf8_lossy(&old), text));
     Ok(Status::OutOfDate { line, diff })
 }
 

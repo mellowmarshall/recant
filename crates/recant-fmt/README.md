@@ -1,15 +1,19 @@
 # Recant source formatter
 
-`recant-fmt [--check | --diff | --stdout] [PATH...]` formats `.rc` files. Pass files,
-recursive directories, or `-` for standard input. With no paths, the command
-scans the current directory. Directory scans skip `.git`, `target`, and symbolic
-links. The formatter processes files in path order, then standard input.
+`recant-fmt [--check | --diff | --stdout] [--stdin-filepath PATH] [PATH...]`
+formats `.rc` files. Pass files, recursive directories, or `-` for standard
+input. With no paths, the command scans the current directory. Directory scans
+skip `.git`, `target`, and symbolic links. The formatter processes files in
+path order, then standard input.
 
 By default, the formatter rewrites changed files and writes standard input to
 standard output. `--stdout` writes all results to standard output. `--check`
 lists changed paths on standard error. `--diff` writes a unified diff with three
 context lines for each changed file to standard output and does not rewrite
-files. Use only one of `--check`, `--diff`, and `--stdout`. Exit status is 0 for
+files. Use only one of `--check`, `--diff`, and `--stdout`, and use it once.
+`--stdin-filepath PATH` (or `--stdin-filepath=PATH`) names standard input in
+`--check` lines, diff headers, and error messages. It needs `-` among the paths,
+and the formatter does not read or write `PATH`. Exit status is 0 for
 success, 1 for differences in check or diff mode, and 2 for usage, input,
 output, or syntax errors.
 

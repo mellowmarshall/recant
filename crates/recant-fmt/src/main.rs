@@ -6,12 +6,14 @@ mod walk;
 use recant_syntax::render::human_all;
 use std::collections::BTreeSet;
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage: recant-fmt [--check | --diff | --stdout] [PATH...]";
+const USAGE: &str =
+    "Usage: recant-fmt [--check | --diff | --stdout] [--stdin-filepath PATH] [PATH...]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -23,14 +25,17 @@ enum Mode {
 
 struct Options {
     mode: Mode,
+    stdin_label: String,
     paths: Vec<PathBuf>,
 }
 
 fn options() -> Result<Option<Options>, String> {
     let mut mode = None;
     let mut paths = Vec::new();
+    let mut stdin_label = None;
     let mut flags = true;
-    for arg in env::args_os().skip(1) {
+    let mut args = env::args_os().skip(1);
+    while let Some(arg) = args.next() {
         match (flags, arg.to_str()) {
             (true, Some("--")) => flags = false,
             (true, Some(flag @ ("--check" | "--diff" | "--stdout"))) => {
@@ -39,8 +44,25 @@ fn options() -> Result<Option<Options>, String> {
                     "--diff" => Mode::Diff,
                     _ => Mode::Stdout,
                 };
-                if mode.replace(next).is_some_and(|last| last != next) {
-                    return Err("use one of --check, --diff, and --stdout".into());
+                if mode.replace(next).is_some() {
+                    return Err("use one of --check, --diff, and --stdout, once".into());
+                }
+            }
+            (true, _) if is_stdin_filepath(&arg) => {
+                let text = arg.to_string_lossy();
+                let value = match text.strip_prefix("--stdin-filepath=") {
+                    Some(value) => value.to_owned(),
+                    None => args
+                        .next()
+                        .ok_or("--stdin-filepath requires a PATH")?
+                        .to_string_lossy()
+                        .into_owned(),
+                };
+                if value.is_empty() {
+                    return Err("--stdin-filepath requires a non-empty PATH".into());
+                }
+                if stdin_label.replace(value).is_some() {
+                    return Err("use --stdin-filepath once".into());
                 }
             }
             (true, Some("--help" | "-h")) => return Ok(None),
@@ -50,13 +72,21 @@ fn options() -> Result<Option<Options>, String> {
             _ => paths.push(arg.into()),
         }
     }
+    if stdin_label.is_some() && !paths.iter().any(|path| path == Path::new("-")) {
+        return Err("--stdin-filepath requires -".into());
+    }
     if paths.is_empty() {
         paths.push(PathBuf::from("."));
     }
     Ok(Some(Options {
         mode: mode.unwrap_or(Mode::Rewrite),
+        stdin_label: stdin_label.unwrap_or_else(|| "-".into()),
         paths,
     }))
+}
+
+fn is_stdin_filepath(arg: &OsStr) -> bool {
+    arg == "--stdin-filepath" || arg.as_encoded_bytes().starts_with(b"--stdin-filepath=")
 }
 
 fn run(options: Options) -> u8 {
@@ -76,10 +106,15 @@ fn run(options: Options) -> u8 {
     }
     let mut output = io::stdout().lock();
     for path in &files {
-        status = status.max(process(Some(path), options.mode, &mut output));
+        status = status.max(process(Some(path), "-", options.mode, &mut output));
     }
     if stdin {
-        status = status.max(process(None, options.mode, &mut output));
+        status = status.max(process(
+            None,
+            &options.stdin_label,
+            options.mode,
+            &mut output,
+        ));
     }
     if let Err(error) = output.flush() {
         eprintln!("stdout: {error}");
@@ -88,8 +123,8 @@ fn run(options: Options) -> u8 {
     status
 }
 
-fn process(path: Option<&Path>, mode: Mode, output: &mut impl Write) -> u8 {
-    let label = path.unwrap_or_else(|| Path::new("-")).display();
+fn process(path: Option<&Path>, stdin_label: &str, mode: Mode, output: &mut impl Write) -> u8 {
+    let label = path.map_or_else(|| stdin_label.to_owned(), |path| path.display().to_string());
     let source = match path.map_or_else(
         || io::read_to_string(io::stdin().lock()),
         fs::read_to_string,
@@ -113,7 +148,7 @@ fn process(path: Option<&Path>, mode: Mode, output: &mut impl Write) -> u8 {
             return 1;
         }
         (Mode::Diff, _) if formatted != source => {
-            let diff = recant_fmt::unified_diff(&label.to_string(), &source, &formatted);
+            let diff = recant_fmt::unified_diff(&label, &source, &formatted);
             return match output.write_all(diff.as_bytes()) {
                 Ok(()) => 1,
                 Err(error) => {

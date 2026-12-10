@@ -180,6 +180,20 @@ fn man_pages_render_valid_roff_for_all_four_tools_and_out_dir() {
             "recant-emu.1 missing `{needle}`"
         );
     }
+    for needle in [
+        "\\-\\-diff",
+        "\\-\\-stdin\\-filepath",
+        "under \\-\\-check or \\-\\-diff",
+    ] {
+        assert!(
+            rendered[2].1.contains(needle),
+            "recant-fmt.1 missing `{needle}`"
+        );
+    }
+    assert!(
+        !rendered[2].1.contains("\n.rc"),
+        "recant-fmt.1 must not start a roff line with `.rc`"
+    );
 
     let dir = Temp::new("man-out");
     let out_arg = dir.path().to_str().expect("UTF-8");

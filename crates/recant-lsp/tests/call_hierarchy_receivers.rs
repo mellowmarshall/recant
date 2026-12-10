@@ -191,14 +191,29 @@ fn nested_field_arrays_reach_the_method_of_the_last_member() {
     c.close();
 }
 
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("recant-lsp-1756-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn bare_paths_and_turbofish_resolve_across_files() {
-    let temp = std::env::temp_dir()
-        .join("recant-1756")
-        .join(format!("receivers-{}", std::process::id()));
-    std::fs::create_dir_all(&temp).unwrap();
-    std::fs::write(temp.join("t.rc"), LIBRARY).unwrap();
-    let uri = |name: &str| format!("file://{}", temp.join(name).display());
+    let temp = TempDir::new("receivers");
+    std::fs::write(temp.0.join("t.rc"), LIBRARY).unwrap();
+    let uri = |name: &str| format!("file://{}", temp.0.join(name).display());
     let (main, lib) = (uri("main.rc"), uri("t.rc"));
     let mut c = Client::start();
     c.initialize();
@@ -245,7 +260,6 @@ fn bare_paths_and_turbofish_resolve_across_files() {
         ["1 callers", "1 callers", "1 callers"]
     );
     c.close();
-    std::fs::remove_dir_all(temp).unwrap();
 }
 
 #[test]

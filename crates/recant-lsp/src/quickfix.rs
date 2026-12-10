@@ -154,6 +154,9 @@ fn fix(doc: &Analysis, report: &Report) -> Vec<(String, Span, String)> {
     if let Some(fixes) = crate::charge_quickfix::fix(doc, report, code) {
         return fixes;
     }
+    if let Some(fixes) = crate::borrow_loop_quickfix::fix(doc, report, code) {
+        return fixes;
+    }
     if let Some(fixes) = crate::typo_quickfix::fix(doc, report, code) {
         return fixes;
     }

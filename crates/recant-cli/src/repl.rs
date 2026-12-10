@@ -270,6 +270,11 @@ impl Repl {
                 "print",
                 format::print(&self.now.defs, &self.now.store, verb, rest),
             ),
+            _ if format::is_mem(verb) => (
+                "mem",
+                format::mem(&self.now.defs, &self.now.store, verb, rest),
+            ),
+            "history" | "runs" => none("history", &mut || format::history(&self.now.runs)),
             "zero-burn" => none("zero-burn", &mut || {
                 tools::zero_burn(&self.now.defs, self.limits)
             }),

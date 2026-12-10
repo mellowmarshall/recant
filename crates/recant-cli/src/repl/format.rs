@@ -207,3 +207,77 @@ pub(super) fn diff(
         format!(",\"changes\":[{}]", json.join(",")),
     )
 }
+
+#[doc = "Whether `verb` is `mem`, bare or with a `/FORMAT` suffix."]
+pub(super) fn is_mem(verb: &str) -> bool {
+    verb == "mem" || verb.starts_with("mem/")
+}
+
+fn parse_index(text: &str, what: &str) -> Result<usize, String> {
+    number(text)
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| format!("memory {what} `{text}` is not a decimal or 0x hex number"))
+}
+
+#[doc = "The data memory words of `:mem[/FORMAT] [ADDR [LEN]]`: `LEN` words from `ADDR`, by default at most 16 from address 0; nothing is changed."]
+pub(super) fn mem(defs: &Defs, store: &Store, verb: &str, rest: &str) -> Result<Reply, String> {
+    let spec = match verb {
+        "mem" => None,
+        _ => Some(spec(verb)?),
+    };
+    let args: Vec<&str> = rest.split_whitespace().collect();
+    let (addr, len) = match args[..] {
+        [] => (0, None),
+        [a] => (parse_index(a, "address")?, None),
+        [a, n] => (parse_index(a, "address")?, Some(parse_index(n, "length")?)),
+        _ => return Err(format!(":{verb} takes [ADDR [LEN]]")),
+    };
+    let mem = memory(defs, store)?;
+    let total = mem.len();
+    if addr > total || (addr == total && total > 0) {
+        return Err("memory address out of range".into());
+    }
+    let len = len.unwrap_or((total - addr).min(16));
+    let end = addr
+        .checked_add(len)
+        .filter(|e| *e <= total)
+        .ok_or("memory range out of bounds")?;
+    let slice = &mem[addr..end];
+    let line = |(i, word): (usize, &u32)| match spec {
+        None => format!("m[{i}] = {word} (0x{word:08x})\n"),
+        Some(s) => formatted(s, &format!("m[{i}]"), u64::from(*word), 32),
+    };
+    let text: String = match slice.is_empty() {
+        true => "no memory words\n".into(),
+        false => (addr..end).zip(slice).map(line).collect(),
+    };
+    let words: Vec<String> = slice.iter().map(u32::to_string).collect();
+    let format = spec.map_or(String::new(), |s| format!(",\"format\":{}", string(s)));
+    with(
+        text,
+        format!(
+            ",\"start\":{addr},\"count\":{},\"total\":{total},\"words\":[{}]{format}",
+            slice.len(),
+            words.join(",")
+        ),
+    )
+}
+
+#[doc = "The `:run` history of `:history`, oldest first, as `:back` unwinds it from the end; nothing is changed."]
+pub(super) fn history(runs: &[Option<String>]) -> Result<Reply, String> {
+    let entries: Vec<&str> = runs
+        .iter()
+        .map(|run| run.as_deref().unwrap_or("fn main"))
+        .collect();
+    let text: String = match entries.is_empty() {
+        true => "no run history\n".into(),
+        false => (entries.iter().enumerate())
+            .map(|(i, entry)| format!("  {}: {entry}\n", i + 1))
+            .collect(),
+    };
+    let json: Vec<String> = entries.iter().map(|entry| string(entry)).collect();
+    with(
+        text,
+        format!(",\"count\":{},\"runs\":[{}]", runs.len(), json.join(",")),
+    )
+}

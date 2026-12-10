@@ -330,3 +330,37 @@ fn member_names_and_legacy_variables_do_not_show_keyword_docs() {
     }
     s.client.close();
 }
+
+#[test]
+fn impl_variable_compared_with_less_than_is_not_treated_as_impl_header() {
+    let mut s = Session::start();
+    let compared = "edition \"2027\"\nimpl: u32\na: u32\nb: u32\nc: u32\nfn main() {\n  if impl < a { c += 1 }\n  if a > b { c += 1 }\n}\n";
+    let hover = s.hover(compared, "if impl < a", 4);
+    assert!(
+        hover.contains("variable") && hover.contains("u32"),
+        "{hover}"
+    );
+    assert!(!hover.contains(IMPL_DOC), "{hover}");
+    let use_offset = compared.find("if impl < a").unwrap() + 4;
+    let def = s
+        .client
+        .result("textDocument/definition", at(URI, compared, use_offset));
+    assert_ne!(def, Json::Null, "{def:?}");
+    let decl_offset = compared.find("impl: u32").unwrap() + 1;
+    let mut refs_params = at(URI, compared, decl_offset);
+    put(
+        &mut refs_params,
+        "context",
+        json::object([("includeDeclaration", Json::Bool(true))]),
+    );
+    let refs = s.client.result("textDocument/references", refs_params);
+    assert_eq!(refs.array().unwrap().len(), 2, "{refs:?}");
+    for bad in [
+        "edition \"2027\"\nimpl <x> y {}\n",
+        "edition \"2027\"\nconst fn f() -> u32 { while impl < x > y { break }; 0 }\n",
+    ] {
+        let hover = s.hover(bad, "impl <", 1);
+        assert!(!hover.contains(IMPL_DOC), "{bad}: {hover}");
+    }
+    s.client.close();
+}

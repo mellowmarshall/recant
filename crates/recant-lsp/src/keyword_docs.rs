@@ -108,6 +108,9 @@ pub(crate) fn impl_header(tokens: &[Token], index: usize) -> bool {
     let name = |at: usize| tokens.get(at).is_some_and(|t| t.kind == Kind::Identifier);
     let mut at = index + 1;
     if text(at) == Some("<") {
+        if text(at + 1) != Some("const") {
+            return false;
+        }
         let Some(after) = skip_angles(tokens, at) else {
             return false;
         };
@@ -134,8 +137,10 @@ fn skip_angles(tokens: &[Token], open: usize) -> Option<usize> {
     let mut nested = 0usize;
     for (at, token) in tokens.iter().enumerate().skip(open) {
         match token.text.as_str() {
-            "(" | "[" | "{" => nested += 1,
-            ")" | "]" | "}" => nested = nested.checked_sub(1)?,
+            "{" | "}" => return None,
+            ";" if nested == 0 => return None,
+            "(" | "[" => nested += 1,
+            ")" | "]" => nested = nested.checked_sub(1)?,
             "<" if nested == 0 => angles += 1,
             ">" if nested == 0 => angles = angles.checked_sub(1)?,
             ">>" if nested == 0 => angles = angles.checked_sub(2)?,

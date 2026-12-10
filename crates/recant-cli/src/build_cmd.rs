@@ -8,10 +8,10 @@ use crate::stages;
 use recant_ast::runs::word;
 use std::path::Path;
 
-/// `build FILE [-o OUT] [--opt] [--msize N] [--budgets FILE] [--stats] [--json] [--zero-burn]`.
+/// `build FILE|- [-o OUT] [--opt] [--msize N] [--budgets FILE] [--stats] [--json] [--zero-burn] [--stdin-filepath PATH]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildArgs {
-    /// The file.
+    /// The file; empty when the input is standard input.
     pub file: String,
     /// The output file; `None` is stdout.
     pub out: Option<String>,
@@ -27,16 +27,61 @@ pub struct BuildArgs {
     pub json: bool,
     /// Refuse a program that holds a `BURN`.
     pub zero_burn: bool,
+    /// Read the one source from standard input (`-`).
+    pub stdin: bool,
+    /// The name of standard input in the output; its directory resolves
+    /// imports and finds its project.
+    pub stdin_filepath: Option<String>,
 }
 
-/// The [`BuildArgs`] of `file` and the flags `get` finds.
+impl BuildArgs {
+    /// The input's name: the file, or the name of standard input.
+    pub fn path(&self) -> &str {
+        if self.stdin {
+            self.stdin_filepath.as_deref().unwrap_or("-")
+        } else {
+            &self.file
+        }
+    }
+}
+
+/// The [`BuildArgs`] of the one input (`files`, or standard input when
+/// `stdin_count` is 1) and the flags `get` finds.
 pub(crate) fn parse<'a>(
-    file: String,
+    mut files: Vec<String>,
+    stdin_count: usize,
     get: &impl Fn(&str) -> Option<Option<&'a str>>,
 ) -> Result<BuildArgs, String> {
     let val = |f: &str| get(f).flatten();
+    if stdin_count > 1 {
+        return Err("stdin `-` cannot be given twice".into());
+    }
+    let stdin = stdin_count == 1;
+    if let Some(second) = files.get(1) {
+        return Err(format!("a second file `{second}`"));
+    }
+    if let (true, Some(file)) = (stdin, files.first()) {
+        return Err(format!(
+            "stdin `-` and the file `{file}` together: `build` takes one input"
+        ));
+    }
+    if !stdin && files.is_empty() {
+        return Err("no input file".into());
+    }
+    let stdin_filepath = val("--stdin-filepath");
+    if get("--stdin-filepath").is_some() {
+        if stdin_filepath.is_none_or(str::is_empty) {
+            return Err("--stdin-filepath needs a non-empty PATH".into());
+        }
+        if !stdin {
+            return Err("--stdin-filepath requires stdin `-`".into());
+        }
+    }
+    if val("-o") == Some("") {
+        return Err("-o needs a file path".into());
+    }
     Ok(BuildArgs {
-        file,
+        file: files.pop().unwrap_or_default(),
         out: val("-o").map(String::from),
         opt: get("--opt").is_some(),
         msize: val("--msize")
@@ -46,6 +91,8 @@ pub(crate) fn parse<'a>(
         stats: get("--stats").is_some(),
         json: get("--json").is_some(),
         zero_burn: get("--zero-burn").is_some(),
+        stdin,
+        stdin_filepath: stdin_filepath.map(str::to_owned),
     })
 }
 
@@ -80,10 +127,20 @@ fn msize(m: &recant_mir::ir::Module, given: Option<u32>, need: Option<u32>) -> R
 
 /// `recant build`.
 pub fn command(a: &BuildArgs) -> Result<Exit, Exit> {
-    let src = stages::read(&a.file)?;
-    let m = stages::module(&a.file, &src, a.opt)?;
-    crate::cost::gate(&a.file, a.budgets.as_deref())?;
-    let msize = msize(&m, a.msize, declared(&a.file, &src))?;
+    let name = a.path();
+    let src = if a.stdin {
+        crate::check_gate::read_stdin()?
+    } else {
+        stages::read(&a.file)?
+    };
+    let m = stages::module(name, &src, a.opt)?;
+    if a.stdin {
+        let named = a.stdin_filepath.is_some();
+        crate::cost::gate_src(name, src.clone(), named, a.budgets.as_deref())?;
+    } else {
+        crate::cost::gate(&a.file, a.budgets.as_deref())?;
+    }
+    let msize = msize(&m, a.msize, declared(name, &src))?;
     let compiled = stages::checked(&m, |c| stages::build_mem(c, msize))?;
     let stats = Stats::of(&compiled);
     let refused = a.zero_burn && stats.burns() > 0;
@@ -95,7 +152,7 @@ pub fn command(a: &BuildArgs) -> Result<Exit, Exit> {
         let asm = (!refused && a.out.is_none()).then_some(compiled.asm.as_str());
         let report = Report {
             ok: !refused,
-            file: &a.file,
+            file: name,
             out: a.out.as_deref(),
             opt: a.opt,
             msize,
@@ -112,7 +169,7 @@ pub fn command(a: &BuildArgs) -> Result<Exit, Exit> {
             stages::say(&compiled.asm)?;
         }
         if a.stats {
-            let text = stats.human(&a.file, msize);
+            let text = stats.human(name, msize);
             match a.out {
                 None => warn!("{}", text.trim_end()),
                 Some(_) => stages::say(&text)?,

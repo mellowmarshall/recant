@@ -31,6 +31,7 @@ mod bindgen_v2;
 mod bindgen_v3;
 mod borrows;
 mod budgets;
+mod build_stdin;
 mod build_v2;
 mod bulk_composite_ops;
 mod cert_trust;

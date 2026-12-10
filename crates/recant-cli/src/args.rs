@@ -2,7 +2,8 @@
 //! recant-emu's CLI): one command, one file, and the command's flags. A flag
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
-//! Before `--`, `lint`, `check`, `cost` and `mir` read `-` as standard input.
+//! Before `--`, `lint`, `check`, `cost`, `mir` and `build` read `-` as standard
+//! input.
 
 use crate::args_check;
 use crate::args_cost::{self, CostCmd};
@@ -95,7 +96,7 @@ pub enum Cmd {
     },
     #[doc = "`mir FILE|- [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]`."]
     Mir(crate::mir_export::Args),
-    #[doc = "`build FILE ...` (`crate::build_cmd`)."]
+    #[doc = "`build FILE|- ...` (`crate::build_cmd`)."]
     Build(crate::build_cmd::BuildArgs),
     /// `run FILE ...`.
     Run {
@@ -275,7 +276,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             continue;
         }
         if files_only || !a.starts_with('-') || a == "-" {
-            if matches!(cmd, "lint" | "check" | "cost" | "mir") && !files_only && a == "-" {
+            if matches!(cmd, "lint" | "check" | "cost" | "mir" | "build") && !files_only && a == "-"
+            {
                 stdin_count += 1;
                 continue;
             }
@@ -328,17 +330,15 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     }
     if cmd == "mir" {
         let args = crate::mir_export::parse(files, stdin_count, &get)?;
-        let input = if args.stdin {
-            args.stdin_filepath.as_deref()
-        } else {
-            Some(args.file.as_str())
-        };
-        if let (Some(out), Some(input)) = (&args.out, input)
-            && same_file(out, input)
-        {
-            return Err(format!("`-o {out}` would overwrite the input"));
-        }
+        let named = args.stdin_filepath.as_deref();
+        guard_output(args.out.as_deref(), args.stdin, &args.file, named)?;
         return Ok(Some(Cmd::Mir(args)));
+    }
+    if cmd == "build" {
+        let args = crate::build_cmd::parse(files, stdin_count, &get)?;
+        let named = args.stdin_filepath.as_deref();
+        guard_output(args.out.as_deref(), args.stdin, &args.file, named)?;
+        return Ok(Some(Cmd::Build(args)));
     }
     let file = files.pop().ok_or("no input file")?;
     let sets = crate::named_store::sets(
@@ -350,13 +350,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     if !sets.is_empty() && get("--lift").is_some() {
         return Err("--set requires a Recant source file, not --lift".into());
     }
-    if let Some(out) = val("-o")
-        && same_file(out, &file)
-    {
-        return Err(format!("`-o {out}` would overwrite the input"));
-    }
+    guard_output(val("-o"), false, &file, None)?;
     Ok(Some(match cmd {
-        "build" => Cmd::Build(crate::build_cmd::parse(file, &get)?),
         "bench" => Cmd::Bench(crate::bench::args::parse(file, sets, &get)?),
         "onnx" => Cmd::Onnx(args_onnx::onnx(file, get("--json").is_some(), &val)?),
         "harness" => Cmd::Harness(args_harness::harness(
@@ -442,6 +437,23 @@ fn run_cmd<'a>(
         check,
         zero_burn: get("--zero-burn").is_some(),
     })
+}
+
+/// Refuse `-o OUT` when it names the input: `file`, or with `stdin` the
+/// name `--stdin-filepath` gives it (unnamed standard input is no file).
+fn guard_output(
+    out: Option<&str>,
+    stdin: bool,
+    file: &str,
+    stdin_filepath: Option<&str>,
+) -> Result<(), String> {
+    let input = if stdin { stdin_filepath } else { Some(file) };
+    match (out, input) {
+        (Some(out), Some(input)) if same_file(out, input) => {
+            Err(format!("`-o {out}` would overwrite the input"))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Whether the paths `a` and `b` name one file (spelled alike, or the

@@ -14,14 +14,25 @@ pub(crate) struct Mark {
 }
 
 impl Session {
-    #[doc = "Save the current machine as the state `diff prev` compares against."]
+    #[doc = "Save the current step and machine as the state `diff prev` and `goto prev` use."]
     pub(crate) fn record_previous(&mut self) {
-        self.previous = Some(self.machine().clone());
+        let (step, machine) = (self.position(), self.machine().clone());
+        self.previous = Some(Mark { step, machine });
+    }
+
+    #[doc = "Replace the previous state with `mark`."]
+    pub(crate) fn set_previous(&mut self, mark: Mark) {
+        self.previous = Some(mark);
     }
 
     #[doc = "The machine before the last execution command, if one ran."]
     pub(crate) fn previous(&self) -> Option<&Machine> {
-        self.previous.as_ref()
+        self.previous.as_ref().map(|mark| &mark.machine)
+    }
+
+    #[doc = "The step position before the last execution command, if one ran."]
+    pub(crate) fn previous_step(&self) -> Option<i128> {
+        self.previous.as_ref().map(|mark| mark.step)
     }
 }
 
@@ -46,18 +57,25 @@ fn lookup<'a>(session: &'a Session, name: &str) -> Result<&'a Mark, String> {
     mark.ok_or_else(|| format!("no mark named '{name}'"))
 }
 
-#[doc = "Run `goto STEP` or `goto @NAME`. The previous state is recorded only when the target is valid."]
+#[doc = "Run `goto STEP`, `goto @NAME` or `goto prev`. The previous state changes only when the target is valid and the travel is not refused for its step limit."]
 pub(crate) fn goto(
     session: &mut Session,
     out: &mut impl Write,
     target: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let step = match target.strip_prefix('@') {
-        Some(name) => lookup(session, name)?.step,
-        None => i128::from(decimal::<u64>(target, "step number")?),
+    let step = match (target, target.strip_prefix('@')) {
+        ("prev", _) => session.previous_step().ok_or("no previous state")?,
+        (_, Some(name)) => lookup(session, name)?.step,
+        (_, None) => i128::from(decimal::<u64>(target, "step number")?),
     };
-    session.record_previous();
+    let before = Mark {
+        step: session.position(),
+        machine: session.machine().clone(),
+    };
     let report = session.goto_position(step);
+    if report.steps > 0 || report.stop == Stop::Completed {
+        session.set_previous(before);
+    }
     if report.stop == Stop::Completed {
         let at = debug_fmt::location(session, session.machine().pc);
         writeln!(out, "at step {} | {at}", session.position())?;
@@ -108,29 +126,10 @@ pub(crate) fn command(
             }
             writeln!(out, "step limit: {}", session.max_steps)?;
         }
-        ("diff", []) => {
-            let (before, after) = (session.initial(), session.machine());
-            debug_fmt::diff_machines(out, before, after, "no changes from initial state")?;
-        }
-        ("diff", ["prev"]) => match session.previous() {
-            None => writeln!(out, "no previous state to diff")?,
-            Some(before) => {
-                let empty = "no changes from previous state";
-                debug_fmt::diff_machines(out, before, session.machine(), empty)?;
-            }
-        },
-        ("diff", [mark]) if mark.starts_with('@') => {
-            let mark = &mark[1..];
-            let before = &lookup(session, mark)?.machine;
-            let empty = format!("no changes from mark @{mark}");
-            debug_fmt::diff_machines(out, before, session.machine(), &empty)?;
-        }
-        ("diff", _) => {
-            let usage = "expected diff, diff prev or diff @NAME";
-            return Err(
-                format!("invalid command or arguments for 'diff' (see help): {usage}").into(),
-            );
-        }
+        ("diff", []) => diff_one(session, out, "init")?,
+        ("diff", [target]) => diff_one(session, out, target)?,
+        ("diff", [from, to]) => diff_two(session, out, from, to)?,
+        ("diff", _) => return Err(DIFF_USAGE.into()),
         _ => {
             let usage = match name {
                 "mark" => "mark NAME",
@@ -141,5 +140,53 @@ pub(crate) fn command(
             return Err(format!("usage: {usage}").into());
         }
     }
+    Ok(())
+}
+
+const DIFF_USAGE: &str = "invalid command or arguments for 'diff' (see help): \
+                          expected diff [TARGET [TARGET]] where TARGET is init, prev, now or @NAME";
+
+fn endpoint<'a>(session: &'a Session, target: &str) -> Result<Option<&'a Machine>, String> {
+    match (target, target.strip_prefix('@')) {
+        ("init", _) => Ok(Some(session.initial())),
+        ("prev", _) => Ok(session.previous()),
+        ("now", _) => Ok(Some(session.machine())),
+        (_, Some(name)) => lookup(session, name).map(|mark| Some(&mark.machine)),
+        _ => Err(DIFF_USAGE.into()),
+    }
+}
+
+fn diff_one(session: &Session, out: &mut impl Write, target: &str) -> Result<(), Box<dyn Error>> {
+    let Some(before) = endpoint(session, target)? else {
+        writeln!(out, "no previous state to diff")?;
+        return Ok(());
+    };
+    let empty = match target {
+        "init" => "no changes from initial state".into(),
+        "prev" => "no changes from previous state".into(),
+        "now" => "no changes from current state".into(),
+        mark => format!("no changes from mark {mark}"),
+    };
+    debug_fmt::diff_machines(out, before, session.machine(), &empty)?;
+    Ok(())
+}
+
+fn diff_two(
+    session: &Session,
+    out: &mut impl Write,
+    from: &str,
+    to: &str,
+) -> Result<(), Box<dyn Error>> {
+    for target in [from, to] {
+        if !matches!(target, "init" | "prev" | "now") && !target.starts_with('@') {
+            return Err(DIFF_USAGE.into());
+        }
+    }
+    let (before, after) = (endpoint(session, from)?, endpoint(session, to)?);
+    let (Some(before), Some(after)) = (before, after) else {
+        return Err("no previous state".into());
+    };
+    let empty = format!("no changes between {from} and {to}");
+    debug_fmt::diff_machines(out, before, after, &empty)?;
     Ok(())
 }

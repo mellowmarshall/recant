@@ -364,19 +364,19 @@ fn mark_errors_are_clear_and_leave_the_session_unchanged() {
         ("diff @nope", "no mark named 'nope'"),
         (
             "diff here",
-            "invalid command or arguments for 'diff' (see help): expected diff, diff prev",
+            "invalid command or arguments for 'diff' (see help): expected diff [TARGET [TARGET]] where TARGET is init, prev, now or @NAME",
         ),
         (
             "diff foo",
-            "invalid command or arguments for 'diff' (see help): expected diff, diff prev",
+            "invalid command or arguments for 'diff' (see help): expected diff [TARGET [TARGET]] where TARGET is init, prev, now or @NAME",
         ),
         (
             "diff prev extra",
-            "invalid command or arguments for 'diff' (see help): expected diff, diff prev or diff @NAME",
+            "invalid command or arguments for 'diff' (see help): expected diff [TARGET [TARGET]] where TARGET is init, prev, now or @NAME",
         ),
         (
             "diff @here extra",
-            "invalid command or arguments for 'diff' (see help): expected diff, diff prev or diff @NAME",
+            "invalid command or arguments for 'diff' (see help): expected diff [TARGET [TARGET]] where TARGET is init, prev, now or @NAME",
         ),
     ] {
         let error = err(&mut s, command);

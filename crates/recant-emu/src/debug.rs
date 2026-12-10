@@ -174,7 +174,7 @@ pub struct Session {
     pub(crate) displays: BTreeMap<u64, DisplayEntry>,
     pub(crate) next_display: u64,
     pub(crate) marks: BTreeMap<String, Mark>,
-    pub(crate) previous: Option<Machine>,
+    pub(crate) previous: Option<Mark>,
     position: i128,
     pub(crate) max_steps: u64,
     pub(crate) initial_max_steps: u64,

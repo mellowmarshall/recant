@@ -87,6 +87,7 @@ mod if_exit;
 mod imports;
 mod imports_load;
 mod imports_path;
+mod imports_payloads;
 mod imports_span;
 mod indexed_borrows;
 mod indexed_calls;

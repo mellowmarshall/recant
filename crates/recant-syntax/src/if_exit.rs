@@ -90,18 +90,20 @@ pub(crate) fn check_from(
 
 /// Check omitted `fi` assertions in unanchored imported procedures before
 /// span re-anchoring, returning `(proc_idx, diagnostic)` pairs.
-pub(crate) fn check_imported(procs: &[RawProc]) -> Vec<(usize, Diagnostic)> {
-    let empty_structs = StructLayout::default();
+pub(crate) fn check_imported(
+    procs: &[RawProc],
+    structs: &StructLayout,
+) -> Vec<(usize, Diagnostic)> {
     let by_name = index_procs(procs);
     let param_maps = build_param_maps(procs);
-    let writes = compute_writes(procs, &param_maps, &by_name, &empty_structs);
+    let writes = compute_writes(procs, &param_maps, &by_name, structs);
     let mut out = Vec::new();
     for (i, (p, pmap)) in procs.iter().zip(&param_maps).enumerate() {
         let mut proc_errs = Vec::new();
         check_body(
             &p.body,
             pmap,
-            &empty_structs,
+            structs,
             &by_name,
             procs,
             &writes,
@@ -268,7 +270,10 @@ fn check_omitted_fi(
     let mut modified_f = false;
     let mut hits = Vec::new();
     for var in reads {
-        let is_param = pmap.contains_key(var.as_str());
+        let is_param = pmap.contains_key(var.as_str())
+            || var
+                .split_once('.')
+                .is_some_and(|(base, _)| pmap.contains_key(base));
         let in_t = direct_t.contains(&var) || (!is_param && callee_t.contains(&var));
         let in_f = direct_f.contains(&var) || (!is_param && callee_f.contains(&var));
         if in_t || in_f {
@@ -277,8 +282,17 @@ fn check_omitted_fi(
             let disp = structs
                 .field_display
                 .get(&var)
+                .or_else(|| structs.slot_display.get(&var))
                 .map_or(var.as_str(), String::as_str);
-            hits.push(format!("`{disp}`"));
+            let disp = crate::wide_places::PARAM_LANES
+                .into_iter()
+                .chain(crate::wide_places::CORE_LANES)
+                .find_map(|lane| disp.strip_suffix(lane))
+                .unwrap_or(disp);
+            let hit = format!("`{disp}`");
+            if !hits.contains(&hit) {
+                hits.push(hit);
+            }
         }
     }
     if hits.is_empty() {
@@ -386,6 +400,17 @@ fn collect_body_writes(
                             direct.insert(arg.name.text.clone());
                         }
                         (Some(field), VarKind::GlobalStruct(_)) => {
+                            if let Some(slot) = structs
+                                .instances
+                                .get(&arg.name.text)
+                                .and_then(|inst| inst.scalars.get(field))
+                            {
+                                direct.insert(slot.clone());
+                            }
+                        }
+                        (Some(field), VarKind::StructParam(_))
+                            if structs.payloads.contains(&arg.name.text) =>
+                        {
                             if let Some(slot) = structs
                                 .instances
                                 .get(&arg.name.text)

@@ -132,7 +132,7 @@ fn build_loaded(
         .map(|d| root.top_decl(d))
         .collect::<Result<_, _>>()
         .map_err(|d| vec![d])?;
-    let (vars, mut layout, struct_layout) =
+    let (vars, mut layout, mut struct_layout) =
         structs::build_decls(&root_decls, &reserved, initial_layout, &mut errors);
     crate::const_word::validate_aliases(&struct_layout, &mut errors);
     let program_has_arrays = !layout.arrays.is_empty()
@@ -151,6 +151,7 @@ fn build_loaded(
     shared_taken.extend(struct_layout.instances.keys().cloned());
 
     let mut imported_slots: Vec<Name> = Vec::new();
+    let mut imported_structs = StructLayout::default();
     let mut unanchored_imported: Vec<(usize, RawProc)> = Vec::new();
     let mut imported_suppressed: HashSet<String> = HashSet::new();
     let mut had_import_errors = !errors.is_empty();
@@ -188,6 +189,7 @@ fn build_loaded(
             &root_proc_names,
             &mut shared_taken,
             &mut imported_slots,
+            &mut imported_structs,
             &mut unanchored_imported,
             &mut imported_suppressed,
             &mut errors,
@@ -198,16 +200,13 @@ fn build_loaded(
     // Check imported procedure calls (arity, kind, size, L2 aliasing, index
     // writes, parameter recursion) before re-anchoring spans so diagnostics
     // carry the imported file's exact path and line:column.
-    let imported_types_only = StructLayout {
-        types: struct_layout.types.clone(),
-        ..StructLayout::default()
-    };
+    let imported_layout = crate::imports_payloads::checked(&struct_layout, &imported_structs);
     let mut check_raw: Vec<RawProc> = unanchored_imported.iter().map(|(_, p)| p.clone()).collect();
     let anchor_slot = |idx: usize| modules[unanchored_imported[idx].0].root_span;
     crate::if_exit::resolve_withs(
         &mut check_raw,
         0,
-        &imported_types_only,
+        &imported_layout,
         &mut imported_slots,
         Some(&anchor_slot),
         &mut |idx, d| {
@@ -218,7 +217,7 @@ fn build_loaded(
     );
     for (idx, d) in params::check_imported(
         &imported_slots,
-        &imported_types_only,
+        &imported_layout,
         &imported_suppressed,
         &check_raw,
     ) {
@@ -228,16 +227,14 @@ fn build_loaded(
     }
     let imported_slot_names: HashSet<&str> =
         imported_slots.iter().map(|s| s.text.as_str()).collect();
-    for (idx, d) in crate::if_exit::check_imported(&check_raw) {
+    for (idx, d) in crate::if_exit::check_imported(&check_raw, &imported_layout) {
         had_import_errors = true;
         let m = &modules[unanchored_imported[idx].0];
         errors.push(anchor(d, &m.display, &m.src, m.root_span));
     }
-    for (idx, d) in crate::with_uncompute::check_imported(
-        &check_raw,
-        &imported_types_only,
-        &imported_slot_names,
-    ) {
+    for (idx, d) in
+        crate::with_uncompute::check_imported(&check_raw, &imported_layout, &imported_slot_names)
+    {
         had_import_errors = true;
         let m = &modules[unanchored_imported[idx].0];
         errors.push(anchor(d, &m.display, &m.src, m.root_span));
@@ -249,6 +246,7 @@ fn build_loaded(
     }
 
     let secret = crate::secret::globals(&root_decls, &struct_layout);
+    crate::imports_payloads::merge(&mut struct_layout, &imported_structs);
     let mut root_locals = Locals::new(&layout.arrays, struct_layout);
     root_locals.secret = secret;
     root_locals.reserve_taken(shared_taken);
@@ -432,6 +430,7 @@ fn read_one_imported(
     root_proc_names: &HashSet<String>,
     shared_taken: &mut HashSet<String>,
     imported_slots: &mut Vec<Name>,
+    imported_structs: &mut StructLayout,
     unanchored_imported: &mut Vec<(usize, RawProc)>,
     imported_suppressed: &mut HashSet<String>,
     errors: &mut Vec<Diagnostic>,
@@ -460,7 +459,8 @@ fn read_one_imported(
             .map(|(n, _, _)| n.text.clone()),
     );
     let free_globals = locals_done.free_globals();
-    let (mut slots, _, sup, mut loc_errs) = locals_done.finish();
+    let (mut slots, made, sup, mut loc_errs) = locals_done.finish();
+    crate::imports_payloads::absorb(imported_structs, made, shared_taken);
     mod_errors.append(&mut loc_errs);
     let mut sup_check = sup.clone();
     for x in free_globals {

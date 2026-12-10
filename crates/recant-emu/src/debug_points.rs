@@ -3,6 +3,7 @@ use std::io::Write;
 
 use crate::debug::{Session, Watch};
 use crate::debug_cond::Cond;
+use crate::debug_display;
 
 impl Session {
     #[doc = "Set an unconditional breakpoint at a program word, clearing any condition. Return whether it was newly inserted."]
@@ -101,6 +102,32 @@ impl Session {
         self.watches_on.get(index).copied().unwrap_or(false)
     }
 
+    #[doc = "Enable or disable every breakpoint. Every breakpoint and its condition stay. Return how many breakpoints exist."]
+    pub fn set_all_breaks_enabled(&mut self, enabled: bool) -> usize {
+        if enabled {
+            self.breaks_off.clear();
+        } else {
+            self.breaks_off.clone_from(&self.breaks);
+        }
+        self.breaks.len()
+    }
+
+    #[doc = "Enable or disable every watchpoint. Every watch index and condition stay. Return how many watchpoints exist."]
+    pub fn set_all_watches_enabled(&mut self, enabled: bool) -> usize {
+        self.watches_on.fill(enabled);
+        self.watches.len()
+    }
+
+    #[doc = "Enable or disable every display. Every display ID stays. Return how many displays exist."]
+    pub fn set_all_displays_enabled(&mut self, enabled: bool) -> usize {
+        let command = if enabled { "enable" } else { "disable" };
+        let ids: Vec<u64> = self.displays.keys().copied().collect();
+        for id in &ids {
+            let _ = debug_display::toggle(self, &mut std::io::sink(), command, &id.to_string());
+        }
+        ids.len()
+    }
+
     #[doc = "Remove every breakpoint with its condition and enabled state. Return how many breakpoints were removed."]
     pub fn clear_breaks(&mut self) -> usize {
         let removed = self.breaks.len();
@@ -177,5 +204,40 @@ impl Session {
             }
         }
         Ok(())
+    }
+    #[doc = "Run `disable TARGET` or `enable TARGET` when TARGET is `breaks`, `watches`, `displays` or `all`, and return whether TARGET was one of them. It executes no steps, keeps the previous state and shows no displays."]
+    pub(crate) fn toggle_all_command(
+        &mut self,
+        out: &mut impl Write,
+        command: &str,
+        target: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        let enabled = command == "enable";
+        let breaks = |n| count_word(n, "breakpoint", "breakpoints");
+        let watches = |n| count_word(n, "watchpoint", "watchpoints");
+        let displays = |n| count_word(n, "display", "displays");
+        match target {
+            "breaks" => {
+                let n = self.set_all_breaks_enabled(enabled);
+                writeln!(out, "{command}d {}", breaks(n))?;
+            }
+            "watches" => {
+                let n = self.set_all_watches_enabled(enabled);
+                writeln!(out, "{command}d {}", watches(n))?;
+            }
+            "displays" => {
+                let n = self.set_all_displays_enabled(enabled);
+                writeln!(out, "{command}d {}", displays(n))?;
+            }
+            "all" => writeln!(
+                out,
+                "{command}d {}, {}, {}",
+                breaks(self.set_all_breaks_enabled(enabled)),
+                watches(self.set_all_watches_enabled(enabled)),
+                displays(self.set_all_displays_enabled(enabled))
+            )?,
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 }

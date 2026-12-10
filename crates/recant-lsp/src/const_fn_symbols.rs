@@ -13,6 +13,18 @@ pub(crate) fn ranged(node: &Cst) -> bool {
         .any(|n| matches!(n.rule, Rule::ExclusiveRange | Rule::InclusiveRange))
 }
 
+pub(crate) fn range_bounds(node: &Cst) -> Vec<&Cst> {
+    if !matches!(node.rule, Rule::ConstFor | Rule::ConstComprehension) || !ranged(node) {
+        return Vec::new();
+    }
+    let after = child(node, Rule::ConstBindingPattern).map_or(0, |pattern| pattern.end);
+    node.kids
+        .iter()
+        .filter(|n| n.rule == Rule::Expression && n.start >= after)
+        .take(2)
+        .collect()
+}
+
 impl Index<'_> {
     pub(crate) fn const_function(&mut self, node: &Cst) {
         let Some(name) = child(node, Rule::Identifier) else {
@@ -162,7 +174,17 @@ impl Index<'_> {
                 .map(|t| t.text.as_str())
                 .collect()
         });
-        symbol.initializer = child(node, Rule::Expression).cloned();
+        let bounds = range_bounds(node);
+        symbol.initializer = if bounds.len() == 2 {
+            Some(Cst {
+                rule: Rule::ModernForRange,
+                start: name.end,
+                end: node.end,
+                kids: bounds.into_iter().cloned().collect(),
+            })
+        } else {
+            child(node, Rule::Expression).cloned()
+        };
         if symbol.struct_type.is_none() {
             symbol.struct_type = symbol
                 .initializer

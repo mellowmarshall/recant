@@ -68,7 +68,6 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
                         .zip(params)
                     {
                         if let Some(name) = param
-                            && name != "_"
                             && tokens[arg.start..arg.end]
                                 .iter()
                                 .map(|t| t.text.as_str())
@@ -180,8 +179,12 @@ fn binding<'a>(
     use Rule::*;
     if !matches!(
         node.rule,
-        ConstLet | ConstFor | LocalStatement | LetStatement | ForStatement
+        ConstLet | ConstFor | ConstComprehension | LocalStatement | LetStatement | ForStatement
     ) {
+        return None;
+    }
+    let ranged = crate::const_fn_symbols::ranged(node);
+    if node.rule == ConstComprehension && !ranged {
         return None;
     }
     let tokens = &doc.graph.files[0].tokens;
@@ -192,16 +195,25 @@ fn binding<'a>(
     if tokens[name.start].text == "_" {
         return None;
     }
-    if node.rule == ConstFor && !crate::const_fn_symbols::ranged(node) {
+    if node.rule == ConstFor && !ranged {
         let pattern = node.kids.iter().find(|n| n.rule == ConstBindingPattern)?;
         pattern.kids.iter().find(|n| n.rule == ConstNamePattern)?;
         let hit = doc.resolve(0, name.start)?;
         let ty = doc.scalar_type(hit.file, hit.symbol)?;
         return Some((tokens[name.end - 1].span.end, ty.into()));
     }
-    let expressions: Vec<_> = node.kids.iter().filter(|n| n.rule == Expression).collect();
+    let looped = matches!(node.rule, ForStatement | ConstFor | ConstComprehension);
+    let expressions: Vec<_> = if matches!(node.rule, ConstFor | ConstComprehension) {
+        crate::const_fn_symbols::range_bounds(node)
+    } else {
+        node.kids
+            .iter()
+            .filter(|n| n.rule == Expression)
+            .take(2)
+            .collect()
+    };
     let first = *expressions.first()?;
-    if node.rule != ForStatement
+    if !looped
         && tokens[node.start..first.start]
             .iter()
             .any(|t| t.text == ":" || crate::symbols::scalar(&t.text))
@@ -239,7 +251,7 @@ fn binding<'a>(
     if node.rule == ConstLet && crate::const_value_types::compound(doc, first.start, first.end) {
         return None;
     }
-    let count = if node.rule == ForStatement { 2 } else { 1 };
+    let count = if looped { 2 } else { 1 };
     let mut known = None;
     for expr in expressions.into_iter().take(count) {
         let mut cast = false;

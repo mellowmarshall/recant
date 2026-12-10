@@ -14,6 +14,8 @@ memory                         continue forward until an EXCH or MXOR completes
 rmemory                        continue backward until an EXCH or MXOR is undone
 swap                           continue forward until a SWAP or CSWAP completes
 rswap                          continue backward until a SWAP or CSWAP is undone
+shift                          continue forward until a SLLX, SRLX, ROTL or ROTR completes
+rshift                         continue backward until a SLLX, SRLX, ROTL or ROTR is undone
 until PC|LABEL | if COND       continue forward to PC, or until COND holds
 runtil PC|LABEL | if COND      continue backward to PC, or until COND holds
 goto STEP|init|prev|now|@NAME  travel to step STEP from the start, to the start, the previous stop, the current step or mark NAME, ignoring breaks and watches
@@ -56,6 +58,7 @@ branches                       list every BNZ, CBNZ, BGTZ, CBGTZ, BRA, CBRA and 
 halts                          list every HALT in the program by PC with its labels
 mems                           list every EXCH and MXOR in the program by PC with its labels
 swaps                          list every SWAP and CSWAP in the program by PC with its labels
+shifts                         list every SLLX, SRLX, ROTL and ROTR in the program by PC with its labels
 find MNEMONIC|rN               list every program word with that mnemonic, or ILLEGAL, or with register rN as an operand
 stats                          show executed step counts by direction and family
 steps [N|reset]                show the step limit per command, set it to N, or restore the startup limit
@@ -104,6 +107,10 @@ swap and rswap stop after a SWAP or CSWAP word, taken or not. Each is a stop, re
 line in a terminal and sets the state that diff prev and goto prev use. A watchpoint or breakpoint
 hit wins over a swap stop on the same step.
 swaps lists every SWAP and CSWAP in the program by PC, reached or not, and only inspects.
+shift and rshift stop after a SLLX, SRLX, ROTL or ROTR word. Each is a stop, repeats on an empty
+line in a terminal and sets the state that diff prev and goto prev use. A watchpoint or breakpoint
+hit wins over a shift stop on the same step.
+shifts lists every SLLX, SRLX, ROTL and ROTR in the program by PC, reached or not, and only inspects.
 
 Execution skips the breakpoint at the starting PC and checks where each step lands.
 A watchpoint or breakpoint hit wins over a burn, park or until stop on the same step.

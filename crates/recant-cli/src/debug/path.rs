@@ -1,3 +1,4 @@
+use super::cmd::{Format, index};
 use super::engine::Session;
 use crate::named_store::{self, At, Segment, Tree};
 use crate::named_store_render::{self as render, Part};
@@ -175,5 +176,66 @@ pub(super) fn show(s: &Session, host: &Host, path: Option<&str>) -> Result<Strin
             let typed = resolve(layout, &s.names, path)?;
             Ok(format!("{} = {}\n", typed.canonical(), typed.text(&words)?))
         }
+    }
+}
+
+fn formatted(format: Format, name: &str, bits: u64, width: u32) -> String {
+    match format {
+        Format::Hex if width == 64 => format!("{name} = 0x{bits:016x}\n"),
+        Format::Hex => format!("{name} = 0x{bits:08x}\n"),
+        Format::Unsigned => format!("{name} = {bits}\n"),
+        Format::Signed => {
+            let shift = 64 - width;
+            format!("{name} = {}\n", ((bits << shift) as i64) >> shift)
+        }
+    }
+}
+
+pub(super) fn show_as(
+    s: &Session,
+    host: &Host,
+    format: Format,
+    target: &str,
+) -> Result<String, String> {
+    if let Some(addr) = target.strip_prefix("m[").and_then(|r| r.strip_suffix(']')) {
+        let addr = index(addr)?;
+        let word = s
+            .state
+            .mem
+            .get(addr)
+            .ok_or_else(|| format!("memory address `{target}` is out of range"))?;
+        return Ok(formatted(format, &format!("m[{addr}]"), (*word).into(), 32));
+    }
+    let typed = layout(host).and_then(|l| resolve(l, &s.names, target));
+    let refused = || {
+        let spec = match format {
+            Format::Hex => 'x',
+            Format::Unsigned => 'u',
+            Format::Signed => 'd',
+        };
+        format!("format `/{spec}` applies to integer targets, not `{target}`")
+    };
+    match typed {
+        Ok(t) => {
+            let width = match t.scalar() {
+                None | Some("bool") => return Err(refused()),
+                Some("u8" | "i8") => 8,
+                Some("u16" | "i16") => 16,
+                Some("u64" | "i64") => 64,
+                Some(_) => 32,
+            };
+            let words = render::reader(&s.words())(t.slots()?);
+            let wide = words
+                .iter()
+                .rev()
+                .fold(0u64, |acc, w| (acc << 32) | u64::from(*w));
+            let bits = wide & (u64::MAX >> (64 - width));
+            Ok(formatted(format, t.canonical(), bits, width))
+        }
+        Err(e) => match s.names.iter().position(|n| n == target) {
+            Some(i) => Ok(formatted(format, target, s.state.vars[i].w.into(), 32)),
+            None if structured(target) => Err(e),
+            None => Err("unknown variable or struct prefix".into()),
+        },
     }
 }

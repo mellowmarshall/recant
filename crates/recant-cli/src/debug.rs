@@ -161,6 +161,13 @@ fn execute(
     Ok(quit)
 }
 
+fn toggled(on: bool) -> &'static str {
+    match on {
+        true => "enabled",
+        false => "disabled",
+    }
+}
+
 fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply, String> {
     match command {
         Command::Burns => return Ok(audit::burns(s, view)),
@@ -194,7 +201,14 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply,
             let (value, targets) = watch::target(s, view.host, &value)?;
             let cond = cond.map(|c| cond::parse(&c, s, view.host)).transpose()?;
             let shown = watch::describe(&value, cond.as_ref());
-            s.watches.insert(value, watch::Watch { targets, cond });
+            s.watches.insert(
+                value,
+                watch::Watch {
+                    targets,
+                    cond,
+                    enabled: true,
+                },
+            );
             return Ok(format!("watch {shown}\n").into());
         }
         Command::Watches => return Ok(render::watches(s).into()),
@@ -204,6 +218,28 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply,
                 return Err(format!("unknown watch {value}"));
             }
             return Ok(format!("removed watch {value}\n").into());
+        }
+        Command::Eval(text) => {
+            let cond = cond::parse(&text, s, view.host)?;
+            return Ok(format!("{} = {}\n", cond.text, cond.holds(&s.state)).into());
+        }
+        Command::ToggleBreak(id, on) => {
+            s.breaks
+                .get_mut(&id)
+                .ok_or_else(|| format!("unknown breakpoint {id}"))?
+                .enabled = on;
+            return Ok(format!("{} breakpoint {id}\n", toggled(on)).into());
+        }
+        Command::ToggleWatch(value, on) => {
+            let (value, _) = watch::target(s, view.host, &value)?;
+            s.watches
+                .get_mut(&value)
+                .ok_or_else(|| format!("unknown watch {value}"))?
+                .enabled = on;
+            return Ok(format!("{} watch {value}\n", toggled(on)).into());
+        }
+        Command::PrintAs(format, target) => {
+            return path::show_as(s, view.host, format, &target).map(Into::into);
         }
         Command::Print(target) => {
             return render::variables(s, target.as_deref())

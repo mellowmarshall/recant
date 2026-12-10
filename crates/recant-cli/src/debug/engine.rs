@@ -12,6 +12,7 @@ pub(super) enum Place {
 pub(super) struct Breakpoint {
     pub place: Place,
     pub cond: Option<Condition>,
+    pub enabled: bool,
 }
 
 impl Breakpoint {
@@ -195,16 +196,17 @@ impl Session {
                         }
                 }
             };
-            at && b.cond.as_ref().is_none_or(|c| c.holds(&self.state))
+            b.enabled && at && b.cond.as_ref().is_none_or(|c| c.holds(&self.state))
         });
         let mut hits = Vec::new();
         if let Some((id, _)) = hit {
             hits.push(format!("breakpoint {id}"));
         }
         for (name, w) in &self.watches {
-            if e.deltas
-                .iter()
-                .any(|d| watch::touched(&w.targets, &d.target))
+            if w.enabled
+                && e.deltas
+                    .iter()
+                    .any(|d| watch::touched(&w.targets, &d.target))
                 && w.cond.as_ref().is_none_or(|c| c.holds(&self.state))
             {
                 hits.push(format!("watch {}", watch::describe(name, w.cond.as_ref())));
@@ -311,7 +313,14 @@ impl Session {
         };
         let id = self.next_id;
         self.next_id = id.checked_add(1).ok_or("breakpoint IDs exhausted")?;
-        self.breaks.insert(id, Breakpoint { place: b, cond });
+        self.breaks.insert(
+            id,
+            Breakpoint {
+                place: b,
+                cond,
+                enabled: true,
+            },
+        );
         Ok(id)
     }
 }

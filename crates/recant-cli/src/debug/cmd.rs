@@ -14,7 +14,18 @@ pub(super) enum Nav {
     Rpark,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Format {
+    Hex,
+    Unsigned,
+    Signed,
+}
+
 pub(super) enum Command {
+    Eval(String),
+    ToggleBreak(u64, bool),
+    ToggleWatch(String, bool),
+    PrintAs(Format, String),
     Move(Nav, u64),
     Goto(usize),
     Until(bool, String),
@@ -142,6 +153,30 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             _ => return Err("expected watch TARGET [if LHS OP RHS]".into()),
         },
         "unwatch" => Command::Unwatch(one()?.into()),
+        "eval" => {
+            if rest.is_empty() {
+                return Err("expected eval COND".into());
+            }
+            Command::Eval(rest.join(" "))
+        }
+        "disable" | "enable" => match rest {
+            ["break" | "b", id] => Command::ToggleBreak(number(id)?, verb == "enable"),
+            ["watch" | "w", target] => Command::ToggleWatch((*target).into(), verb == "enable"),
+            _ => return Err(format!("expected {verb} break|b ID | watch|w TARGET")),
+        },
+        v if v.starts_with("p/") || v.starts_with("print/") => {
+            let format = match v.split_once('/') {
+                Some((_, "x")) => Format::Hex,
+                Some((_, "u")) => Format::Unsigned,
+                Some((_, "d")) => Format::Signed,
+                _ => return Err(format!("unknown print format in `{v}`: use /x, /u, or /d")),
+            };
+            match rest {
+                [] => return Err(format!("format requires a target: {v} TARGET")),
+                [target] => Command::PrintAs(format, (*target).into()),
+                _ => return Err("expected one target".into()),
+            }
+        }
         "print" | "p" => Command::Print(match rest {
             [] => None,
             [arg] => Some((*arg).into()),

@@ -42,6 +42,22 @@ pub(crate) fn find(doc: &Analysis) -> Json {
                     | ConstFor
                     | ConstWhile
                     | ConstComprehension
+                    | ConstLet
+                    | ConstAssert
+                    | ConstAssertStatement
+                    | ModernProcedure
+                    | ModernStructDefinition
+                    | ModernEnumDefinition
+                    | ModernConstDeclaration
+                    | ModernIf
+                    | ModernIfLet
+                    | ModernConditional
+                    | ModernFor
+                    | ModernLoop
+                    | ModernMatch
+                    | ModernMatchArm
+                    | ModernWith
+                    | ModernBlock
             ) && let Some(span) = syntax_ranges::node_span(&source.tokens, node)
             {
                 push(span);

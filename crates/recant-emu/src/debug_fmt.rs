@@ -94,6 +94,19 @@ pub(crate) fn print(out: &mut impl Write, session: &Session, operand: Operand) -
     }
 }
 
+pub(crate) fn print_as(
+    out: &mut impl Write,
+    operand: Operand,
+    value: u32,
+    spec: &str,
+) -> io::Result<()> {
+    match spec {
+        "x" => writeln!(out, "{operand} = 0x{value:08x}"),
+        "u" => writeln!(out, "{operand} = {value}"),
+        _ => writeln!(out, "{operand} = {}", value as i32),
+    }
+}
+
 pub(crate) fn position(out: &mut impl Write, session: &Session) -> io::Result<()> {
     let machine = session.machine();
     let direction = match machine.dir {

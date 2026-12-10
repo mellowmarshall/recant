@@ -15,6 +15,8 @@ pub use crate::debug_cmd::{HELP, run_command_string, run_commands};
 
 #[path = "debug_nav.rs"]
 mod nav;
+#[path = "debug_points.rs"]
+mod points;
 
 #[doc = "An addressable machine value that can trigger a watchpoint."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,8 +165,10 @@ pub struct Session {
     labels: Labels,
     breaks: BTreeSet<u32>,
     break_conds: BTreeMap<u32, Cond>,
+    breaks_off: BTreeSet<u32>,
     watches: Vec<Watch>,
     watch_conds: Vec<Option<Cond>>,
+    watches_on: Vec<bool>,
     position: i128,
     max_steps: u64,
     totals: Totals,
@@ -180,8 +184,10 @@ impl Session {
             labels,
             breaks: BTreeSet::new(),
             break_conds: BTreeMap::new(),
+            breaks_off: BTreeSet::new(),
             watches: Vec::new(),
             watch_conds: Vec::new(),
+            watches_on: Vec::new(),
             position: 0,
             max_steps,
             totals: Totals::default(),
@@ -228,71 +234,11 @@ impl Session {
         &self.totals
     }
 
-    #[doc = "Restore the initial machine and step position, and clear the step totals. Keep breakpoints and watchpoints."]
+    #[doc = "Restore the initial machine and step position, and clear the step totals. Keep breakpoints and watchpoints and whether each is enabled."]
     pub fn reset(&mut self) {
         self.machine.clone_from(&self.initial);
         self.position = 0;
         self.totals = Totals::default();
-    }
-
-    #[doc = "Set an unconditional breakpoint at a program word, clearing any condition. Return whether it was newly inserted."]
-    pub fn add_break(&mut self, pc: u32) -> Result<bool, String> {
-        self.add_break_if(pc, None)
-    }
-
-    #[doc = "Set a breakpoint at a program word that stops only when `cond` holds, or always when `cond` is `None`. Return whether it was newly inserted."]
-    pub fn add_break_if(&mut self, pc: u32, cond: Option<Cond>) -> Result<bool, String> {
-        if self.machine.prog.get(pc as usize).is_none() {
-            return Err(format!("PC {pc} is outside program memory"));
-        }
-        match cond {
-            Some(cond) => self.break_conds.insert(pc, cond),
-            None => self.break_conds.remove(&pc),
-        };
-        Ok(self.breaks.insert(pc))
-    }
-
-    #[doc = "The condition of the breakpoint at `pc`, if it has one."]
-    pub fn break_cond(&self, pc: u32) -> Option<&Cond> {
-        self.break_conds.get(&pc)
-    }
-
-    #[doc = "Remove a breakpoint and its condition. Return whether it existed."]
-    pub fn delete_break(&mut self, pc: u32) -> bool {
-        self.break_conds.remove(&pc);
-        self.breaks.remove(&pc)
-    }
-
-    #[doc = "Add an unconditional watchpoint and return its zero-based index. Reuse the index of an existing watch and clear its condition."]
-    pub fn add_watch(&mut self, watch: Watch) -> Result<usize, String> {
-        self.add_watch_if(watch, None)
-    }
-
-    #[doc = "Add a watchpoint that stops only when its value changes and `cond` holds after the step. Reuse the index of an existing watch and replace its condition."]
-    pub fn add_watch_if(&mut self, watch: Watch, cond: Option<Cond>) -> Result<usize, String> {
-        if watch.read(&self.machine).is_none() {
-            return Err(format!("{watch} is outside the machine's state"));
-        }
-        if let Some(index) = self.watches.iter().position(|&w| w == watch) {
-            self.watch_conds[index] = cond;
-            return Ok(index);
-        }
-        self.watches.push(watch);
-        self.watch_conds.push(cond);
-        Ok(self.watches.len() - 1)
-    }
-
-    #[doc = "The condition of the watchpoint at `index`, if it has one."]
-    pub fn watch_cond(&self, index: usize) -> Option<&Cond> {
-        self.watch_conds.get(index)?.as_ref()
-    }
-
-    #[doc = "Remove a watchpoint and its condition by zero-based index. Later indices shift down by one."]
-    pub fn unwatch(&mut self, index: usize) -> Option<Watch> {
-        (index < self.watches.len()).then(|| {
-            self.watch_conds.remove(index);
-            self.watches.remove(index)
-        })
     }
 
     #[doc = "Step forward up to the requested count and report each attempt, including traps. Stop early on a breakpoint, watchpoint, trap, limit or observer error."]
@@ -408,9 +354,10 @@ impl Session {
                     .zip(&watched)
                     .enumerate()
                     .filter(|&(index, _)| {
-                        self.watch_conds[index]
-                            .as_ref()
-                            .is_none_or(|c| c.holds(&self.machine))
+                        self.watches_on[index]
+                            && self.watch_conds[index]
+                                .as_ref()
+                                .is_none_or(|c| c.holds(&self.machine))
                     })
                     .filter_map(|(index, (&watch, &before))| {
                         let change = Change::new(watch, before?, watch.read(&self.machine)?)?;
@@ -422,6 +369,7 @@ impl Session {
             let stop = if !hits.is_empty() {
                 Stop::Watchpoint(hits)
             } else if self.breaks.contains(&at)
+                && !self.breaks_off.contains(&at)
                 && self.break_cond(at).is_none_or(|c| c.holds(&self.machine))
             {
                 Stop::Breakpoint(at)

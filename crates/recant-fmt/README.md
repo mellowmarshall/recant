@@ -1,15 +1,17 @@
 # Recant source formatter
 
-`recant-fmt [--check] [--stdout] [PATH...]` formats `.rc` files. Pass files,
+`recant-fmt [--check | --diff | --stdout] [PATH...]` formats `.rc` files. Pass files,
 recursive directories, or `-` for standard input. With no paths, the command
 scans the current directory. Directory scans skip `.git`, `target`, and symbolic
 links. The formatter processes files in path order, then standard input.
 
 By default, the formatter rewrites changed files and writes standard input to
 standard output. `--stdout` writes all results to standard output. `--check`
-takes precedence over `--stdout` and lists changed paths on standard error.
-Exit status is 0 for success, 1 for differences in check mode, and 2 for usage,
-input, output, or syntax errors.
+lists changed paths on standard error. `--diff` writes a unified diff with three
+context lines for each changed file to standard output and does not rewrite
+files. Use only one of `--check`, `--diff`, and `--stdout`. Exit status is 0 for
+success, 1 for differences in check or diff mode, and 2 for usage, input,
+output, or syntax errors.
 
 The `recant_fmt::format_str` library function and the command use the Recant
 lexer and grammar. They accept programs and declaration-only modules. Formatting

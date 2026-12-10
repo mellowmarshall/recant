@@ -60,16 +60,21 @@ the synopsis, the flags with their defaults and the exit codes
   is one verdict object (`src/harness_json.rs`); the exit is 0 only when
   the candidate is accepted.
 - `recant doc [PATH...] [--check] [--deny-missing-docs] [--test] [--json]`
-  (#1426): intra-doc links `` [`Name`] ``, `` [`Type::Item`] `` and
-  `` [`alias::Item`] `` in `//!` and `///` comments link to the item's
-  anchor in the Markdown and HTML pages (`src/doc_links.rs`). `--check`
+  (#1426): intra-doc links `` [`Name`] ``, `` [`Type::Item`] ``,
+  `` [`alias::Item`] `` and labeled `` [label][`Target`] `` in `//!` and
+  `///` comments link to the item's anchor in the Markdown and HTML pages,
+  through transitive unqualified imports too (`src/doc_links.rs`). Without
+  `--params`, the `[energy].params` file of the nearest `recant.toml`
+  prices the energy bounds; `--params` overrides it. `--check`
   reports each link that names no item (file, line, item, target) and
   the doc coverage of modules and items; `--deny-missing-docs` implies
   `--check` and fails on each module or item with no docs
   (`src/doc_check.rs`). `--test` checks each fenced `recant` or `rc`
   block of the docs as a program beside its module and runs its
-  `// run:` lines on R-MIR; `ignore` skips a block and `compile_fail`
-  requires it to fail (`src/doc_test.rs`). These flags cannot be combined
+  `// run:` lines on R-MIR; `ignore` skips a block, `no_run` only checks
+  it, `compile_fail` requires its check to fail and `compile_fail(CODE)`
+  or `compile_fail(CODE, ...)` requires the check to report every listed
+  diagnostic code (`src/doc_test.rs`). These flags cannot be combined
   with `--out` or `--format`; the exit is 0 only when all requested
   checks pass.
 - `recant fmt FILE.rc|-` and `recant fmt --check|--write|--diff [--json]

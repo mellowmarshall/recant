@@ -282,9 +282,13 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
     }
     if after_stage > doc.stage {
         let edited = Span::new(span.start, span.start + replacement.len());
-        return !after
-            .iter()
-            .any(|d| overlap(d.span, edited) || leaves_parked(d, replacement));
+        let place = edited_place(&root.text, span, replacement);
+        return !after.iter().any(|d| {
+            overlap(d.span, edited)
+                || place
+                    .as_deref()
+                    .is_some_and(|place| leaves_parked(d, place))
+        });
     }
     if after_stage < doc.stage || after.len() >= doc.diagnostics.len() {
         return false;
@@ -305,14 +309,53 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
     })
 }
 
-#[doc = "Whether `report` says `main` ends with the identifier `name` parked."]
-fn leaves_parked(report: &Report, name: &str) -> bool {
-    let ident = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    ident
-        && report.code == Some(Code::EndParked)
-        && (report.message.contains(&format!("`{name}`"))
-            || report.message.contains(&format!("`{name}__")))
+#[doc = "The lowered place name formed by putting identifier `replacement` at `span`, including any dotted owner prefix."]
+fn edited_place(text: &str, span: Span, replacement: &str) -> Option<String> {
+    let ident = replacement.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && replacement
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !ident {
+        return None;
+    }
+    let mut head = text[..span.start].trim_end();
+    let mut parts = vec![replacement];
+    while let Some(before) = head.strip_suffix('.') {
+        let before = before.trim_end();
+        let start = before
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .map_or(0, |i| i + 1);
+        let seg = &before[start..];
+        if seg.is_empty() {
+            break;
+        }
+        parts.push(seg);
+        head = before[..start].trim_end();
+    }
+    parts.reverse();
+    Some(parts.join("__"))
+}
+
+#[doc = "Whether `report` says `main` ends with `place` (or one of its fields/lanes) parked."]
+fn leaves_parked(report: &Report, place: &str) -> bool {
+    if report.code != Some(Code::EndParked) {
+        return false;
+    }
+    let Some((_, rest)) = report.message.split_once("`main` ends with ") else {
+        return false;
+    };
+    let list = rest.split_once(" parked;").map_or(rest, |(l, _)| l);
+    list.split(", ").any(|entry| {
+        entry
+            .strip_prefix('`')
+            .and_then(|s| s.split_once('`'))
+            .is_some_and(|(var, _)| {
+                var == place
+                    || var
+                        .strip_prefix(place)
+                        .is_some_and(|tail| tail.starts_with("__"))
+            })
+    })
 }
 
 fn shift_span(target: Span, edit: Span, rep_len: usize) -> Option<Span> {

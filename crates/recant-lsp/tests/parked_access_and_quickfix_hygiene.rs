@@ -156,6 +156,35 @@ fn stage_crossing_fixes_that_leave_the_edit_parked_are_withheld() {
     let fixed = take(&mut c, &other, "Replace `z` with `y`");
     assert_eq!(fixed, other.replace("z += 1", "y += 1"));
     assert_eq!(codes(&mut c, &fixed), ["R-CHG-008"]);
+    let field_typo = format!(
+        "{MODERN}struct P {{ x: u32, y: u32 }}\np: P\nfn main() {{ park p.x; wake p.x; park p.z }}\n"
+    );
+    assert_eq!(codes(&mut c, &field_typo), ["R-WF-019"]);
+    assert_eq!(offered(&mut c, &field_typo), Vec::new());
+    let other_field = format!(
+        "{MODERN}struct P {{ x: u32, y: u32 }}\np: P\nq: P\nfn main() {{ park q.y; p.z += 1 }}\n"
+    );
+    assert_eq!(codes(&mut c, &other_field), ["R-WF-019"]);
+    let fixed = take(&mut c, &other_field, "Replace `z` with `y`");
+    assert_eq!(fixed, other_field.replace("p.z += 1", "p.y += 1"));
+    assert_eq!(codes(&mut c, &fixed), ["R-CHG-008"]);
+    let main_var = format!("{MODERN}main: u32\nx: u32\nfn main() {{ park x; mian += 1 }}\n");
+    assert_eq!(codes(&mut c, &main_var), ["R-WF-003"]);
+    let fixed = take(&mut c, &main_var, "Replace `mian` with `main`");
+    assert_eq!(fixed, main_var.replace("mian += 1", "main += 1"));
+    assert_eq!(codes(&mut c, &fixed), ["R-CHG-008"]);
+    let main_field = format!(
+        "{MODERN}struct S {{ main: u32, b: u32 }}\ns: S\nx: u32\nfn main() {{ park x; s.mian += 1 }}\n"
+    );
+    assert_eq!(codes(&mut c, &main_field), ["R-WF-019"]);
+    let fixed = take(&mut c, &main_field, "Replace `mian` with `main`");
+    assert_eq!(fixed, main_field.replace("s.mian += 1", "s.main += 1"));
+    assert_eq!(codes(&mut c, &fixed), ["R-CHG-008"]);
+    let parked_main_field = format!(
+        "{MODERN}struct S {{ main: u32, b: u32 }}\ns: S\nfn main() {{ park s.b; wake s.b; park s.mian }}\n"
+    );
+    assert_eq!(codes(&mut c, &parked_main_field), ["R-WF-019"]);
+    assert_eq!(offered(&mut c, &parked_main_field), Vec::new());
     c.close();
 }
 

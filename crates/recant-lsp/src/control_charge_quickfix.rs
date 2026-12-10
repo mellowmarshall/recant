@@ -1,7 +1,7 @@
-#![doc = "Control-flow charge quick fixes: make the two arms of an `if` leave the same park flags, and make a loop's top see the same park flags on return as on entry."]
+#![doc = "Control-flow charge quick fixes: make the two arms of an `if` leave the same park flags, make a loop's top see the same park flags on return as on entry, and give a call the park flags its callee needs."]
 
 use crate::analysis::Report;
-use crate::charge_quickfix::{close_block, indent, legacy_lines, line_start, place};
+use crate::charge_quickfix::{close_block, indent, legacy_lines, line_start, place, statement_at};
 use crate::imports::Source;
 use crate::syntax_nodes;
 use recant_ast::span::Span;
@@ -261,4 +261,65 @@ pub(crate) fn loops(source: &Source, report: &Report) -> Vec<Fix> {
             Some((format!("Insert `{joined}` at end of {name}"), span, text))
         })
         .collect()
+}
+
+#[doc = "The statements that give every variable of a call-flags report the charge state its callee needs, without repeats, or none when any entry cannot be moved."]
+fn call_steps(message: &str) -> Option<Vec<String>> {
+    if !message.starts_with("call ") && !message.starts_with("uncall ") {
+        return None;
+    }
+    let (_, list) = message.split_once(": ")?;
+    let mut statements: Vec<String> = Vec::new();
+    for entry in list.split("; ") {
+        let (name, rest) = entry.split_once(" is ")?;
+        let (have, want) = rest.split_once(", it needs ")?;
+        let var = place(name)?;
+        let ops: &[&str] = match (flag(have)?, flag(want)?) {
+            (Flag::Parked(false), Flag::Live) => &["wake"],
+            (Flag::Parked(true), Flag::Live) => &["wakez"],
+            (Flag::Live, Flag::Parked(false)) => &["park"],
+            (Flag::Live, Flag::Parked(true)) => &["parkz"],
+            (Flag::Parked(false), Flag::Parked(true)) => &["wake", "parkz"],
+            (Flag::Parked(true), Flag::Parked(false)) => &["wakez", "park"],
+            _ => return None,
+        };
+        for op in ops {
+            let statement = format!("{op} {var}");
+            if !statements.contains(&statement) {
+                statements.push(statement);
+            }
+        }
+    }
+    (!statements.is_empty()).then_some(statements)
+}
+
+#[doc = "The edit that puts the wakes and parks a call needs just before the call statement at the report."]
+pub(crate) fn call_flags(source: &Source, report: &Report) -> Vec<Fix> {
+    let Some(statements) = call_steps(&report.message) else {
+        return Vec::new();
+    };
+    let Some((first, _)) =
+        syntax_nodes::tree(source).and_then(|tree| statement_at(&tree, source, report.span))
+    else {
+        return Vec::new();
+    };
+    let how = source.tokens[first].text.as_str();
+    if !matches!(how, "call" | "uncall" | "cant" | "recant") {
+        return Vec::new();
+    }
+    let joined = statements.join("; ");
+    let title = format!("Insert `{joined}` before `{how}`");
+    let text = &source.text;
+    let start = source.tokens[first].span.start;
+    let head = line_start(text, start);
+    if !text[head..start].trim().is_empty() {
+        return vec![(title, Span::point(start), format!("{joined}; "))];
+    }
+    let pad = &text[head..start];
+    let end = if modern(source) { "" } else { ";" };
+    let lines: String = statements
+        .iter()
+        .map(|s| format!("{pad}{s}{end}\n"))
+        .collect();
+    vec![(title, Span::point(head), lines)]
 }

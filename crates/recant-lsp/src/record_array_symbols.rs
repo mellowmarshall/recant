@@ -44,7 +44,7 @@ pub(crate) fn call_start(tokens: &[Token], mut at: usize) -> Option<usize> {
         if tokens.get(at)?.text == ">" {
             at = crate::const_generics::callee(tokens, at + 1)?;
         }
-        if tokens.get(at)?.text == "]" {
+        while tokens.get(at)?.text == "]" {
             let mut depth = 1;
             while depth > 0 {
                 at = at.checked_sub(1)?;

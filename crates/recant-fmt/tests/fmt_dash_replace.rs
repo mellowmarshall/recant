@@ -228,3 +228,20 @@ fn the_binary_refuses_dirty_read_only_files_and_passes_clean_ones() {
     chmod(&dirty, 0o644);
     chmod(&clean, 0o644);
 }
+
+#[cfg(unix)]
+#[test]
+fn replace_file_refuses_directories_and_fifos_without_hanging() {
+    use std::os::unix::fs::FileTypeExt;
+    let temp = Temp::new("non-regular");
+    let dir_err = replace_file(&temp.0, "new\n").unwrap_err();
+    assert_eq!(dir_err.kind(), ErrorKind::IsADirectory);
+    assert!(temp.no_temp_files());
+    let fifo = temp.0.join("pipe.rc");
+    let made = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(made.success());
+    let fifo_err = replace_file(&fifo, "new\n").unwrap_err();
+    assert_eq!(fifo_err.kind(), ErrorKind::InvalidInput);
+    assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+    assert!(temp.no_temp_files());
+}

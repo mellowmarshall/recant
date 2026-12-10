@@ -28,37 +28,41 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Po
     let text = &doc.graph.files[0].text;
     let start = doc.lines[0].clamp(text, start);
     let end = doc.lines[0].clamp(text, end);
-    let mut actions: Vec<_> = doc
-        .diagnostics
-        .iter()
-        .filter_map(|report| {
-            let hint = report.code?.hint();
-            if hint.is_empty() || !overlap(report.span, Span::new(start, end)) {
-                return None;
-            }
-            let item = diagnostic(doc, report);
-            if !reported.is_empty()
-                && !reported.iter().any(|d| {
-                    d.get("code") == item.get("code") && d.get("range") == item.get("range")
-                })
-            {
-                return None;
-            }
-            Some(object([
-                ("title", string(hint)),
-                ("kind", string("quickfix")),
-                ("diagnostics", Json::Array(vec![item])),
-                (
-                    "command",
-                    object([
-                        ("title", string(hint)),
-                        ("command", string(SHOW_HINT)),
-                        ("arguments", Json::Array(vec![string(hint)])),
-                    ]),
-                ),
-            ]))
-        })
-        .collect();
+    let mut actions: Vec<Json> = Vec::new();
+    let mut hinted: Vec<(&str, Span)> = Vec::new();
+    for report in &doc.diagnostics {
+        let Some(hint) = report.code.map(Code::hint) else {
+            continue;
+        };
+        if hint.is_empty()
+            || !overlap(report.span, Span::new(start, end))
+            || hinted.contains(&(hint, report.span))
+        {
+            continue;
+        }
+        let item = diagnostic(doc, report);
+        if !reported.is_empty()
+            && !reported
+                .iter()
+                .any(|d| d.get("code") == item.get("code") && d.get("range") == item.get("range"))
+        {
+            continue;
+        }
+        hinted.push((hint, report.span));
+        actions.push(object([
+            ("title", string(hint)),
+            ("kind", string("quickfix")),
+            ("diagnostics", Json::Array(vec![item])),
+            (
+                "command",
+                object([
+                    ("title", string(hint)),
+                    ("command", string(SHOW_HINT)),
+                    ("arguments", Json::Array(vec![string(hint)])),
+                ]),
+            ),
+        ]));
+    }
     for report in &doc.diagnostics {
         if !overlap(report.span, Span::new(start, end)) {
             continue;
@@ -278,7 +282,13 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
     }
     if after_stage > doc.stage {
         let edited = Span::new(span.start, span.start + replacement.len());
-        return !after.iter().any(|d| overlap(d.span, edited));
+        let place = edited_place(&root.text, span, replacement);
+        return !after.iter().any(|d| {
+            overlap(d.span, edited)
+                || place
+                    .as_deref()
+                    .is_some_and(|place| leaves_parked(d, place))
+        });
     }
     if after_stage < doc.stage || after.len() >= doc.diagnostics.len() {
         return false;
@@ -296,6 +306,55 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
                 && shift_span(b.span, span, replacement.len()) == Some(d.span)
         });
         found.map(|i| used[i] = true).is_some()
+    })
+}
+
+#[doc = "The lowered place name formed by putting identifier `replacement` at `span`, including any dotted owner prefix."]
+fn edited_place(text: &str, span: Span, replacement: &str) -> Option<String> {
+    let ident = replacement.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && replacement
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !ident {
+        return None;
+    }
+    let mut head = text[..span.start].trim_end();
+    let mut parts = vec![replacement];
+    while let Some(before) = head.strip_suffix('.') {
+        let before = before.trim_end();
+        let start = before
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .map_or(0, |i| i + 1);
+        let seg = &before[start..];
+        if seg.is_empty() {
+            break;
+        }
+        parts.push(seg);
+        head = before[..start].trim_end();
+    }
+    parts.reverse();
+    Some(parts.join("__"))
+}
+
+#[doc = "Whether `report` says `main` ends with `place` (or one of its fields/lanes) parked."]
+fn leaves_parked(report: &Report, place: &str) -> bool {
+    if report.code != Some(Code::EndParked) {
+        return false;
+    }
+    let Some((_, rest)) = report.message.split_once("`main` ends with ") else {
+        return false;
+    };
+    let list = rest.split_once(" parked;").map_or(rest, |(l, _)| l);
+    list.split(", ").any(|entry| {
+        entry
+            .strip_prefix('`')
+            .and_then(|s| s.split_once('`'))
+            .is_some_and(|(var, _)| {
+                var == place
+                    || var
+                        .strip_prefix(place)
+                        .is_some_and(|tail| tail.starts_with("__"))
+            })
     })
 }
 

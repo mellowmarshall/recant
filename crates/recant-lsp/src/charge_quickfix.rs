@@ -1,10 +1,11 @@
-#![doc = "Charge and entry-point quick fixes: wake what `main` leaves parked, remove a redundant `wake` or `park`, and add a missing `main`."]
+#![doc = "Charge and entry-point quick fixes: wake a parked variable before a statement uses it, wake what `main` leaves parked, remove a redundant `wake` or `park`, and add a missing `main`."]
 
 use crate::analysis::{Analysis, Report};
 use crate::imports::Source;
 use crate::syntax_nodes;
 use recant_ast::diag::Code;
 use recant_ast::span::Span;
+use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
 
 type Fix = (String, Span, String);
@@ -12,6 +13,7 @@ type Fix = (String, Span, String);
 pub(crate) fn fix(doc: &Analysis, report: &Report, code: Code) -> Option<Vec<Fix>> {
     let source = &doc.graph.files[0];
     match code {
+        Code::ParkedAccess => Some(parked_access(source, report).into_iter().collect()),
         Code::EndParked => Some(end_parked(source, report).into_iter().collect()),
         Code::WakeLive => Some(redundant(source, report, &["wake", "wakez"])),
         Code::ParkParked => Some(redundant(source, report, &["park", "parkz"])),
@@ -33,24 +35,81 @@ fn wakes(message: &str) -> Option<Vec<(&'static str, String)>> {
     let mut out: Vec<(&'static str, String)> = Vec::new();
     for entry in list.split(", ") {
         let (name, state) = entry.strip_prefix('`')?.split_once("` (")?;
-        let op = match state.strip_suffix(')')? {
-            "parked" => "wake",
-            "parked NullZero" => "wakez",
-            _ => return None,
-        };
-        if name.is_empty() || name.starts_with('$') {
-            return None;
-        }
-        let base = name
-            .strip_suffix("__lo")
-            .or_else(|| name.strip_suffix("__hi"))
-            .unwrap_or(name);
-        let var = base.replace("__", ".");
+        let op = wake_op(state.strip_suffix(')')?)?;
+        let var = place(name)?;
         if !out.iter().any(|(o, v)| *o == op && *v == var) {
             out.push((op, var));
         }
     }
     (!out.is_empty()).then_some(out)
+}
+
+#[doc = "The statement that wakes a variable in charge state `state`, or none when `state` is not a parked state."]
+fn wake_op(state: &str) -> Option<&'static str> {
+    match state {
+        "parked" => Some("wake"),
+        "parked NullZero" => Some("wakez"),
+        _ => None,
+    }
+}
+
+#[doc = "The source place of the lowered variable `name`, without a lane suffix, or none for an empty or compiler-made name."]
+fn place(name: &str) -> Option<String> {
+    if name.is_empty() || name.starts_with('$') {
+        return None;
+    }
+    let base = name
+        .strip_suffix("__lo")
+        .or_else(|| name.strip_suffix("__hi"))
+        .unwrap_or(name);
+    Some(base.replace("__", "."))
+}
+
+#[doc = "The variable and its charge state named by a parked-access report."]
+fn parked_name(message: &str) -> Option<(&str, &str)> {
+    if let Some(rest) = message.strip_prefix("cannot borrow ") {
+        let (name, rest) = rest.split_once(" in ")?;
+        return Some((name, rest.rsplit_once(": it is ")?.1));
+    }
+    let (name, rest) = message.split_once(" is ")?;
+    Some((name, rest.split_once(" here, and ")?.0))
+}
+
+#[doc = "The innermost statement of a statement block that holds `at`, as a token range."]
+fn statement_at(node: &Cst, source: &Source, at: Span) -> Option<(usize, usize)> {
+    let holds = |n: &Cst| {
+        n.start < n.end
+            && source.tokens[n.start].span.start <= at.start
+            && at.end <= source.tokens[n.end - 1].span.end
+    };
+    node.kids.iter().filter(|n| holds(n)).find_map(|kid| {
+        statement_at(kid, source, at).or_else(|| {
+            (node.rule == Rule::Statements && kid.rule == Rule::Statement)
+                .then_some((kid.start, kid.end))
+        })
+    })
+}
+
+fn parked_access(source: &Source, report: &Report) -> Option<Fix> {
+    let (name, state) = parked_name(&report.message)?;
+    let op = wake_op(state)?;
+    let var = place(name)?;
+    let tree = syntax_nodes::tree(source)?;
+    let (first, _) = statement_at(&tree, source, report.span)?;
+    let text = &source.text;
+    let start = source.tokens[first].span.start;
+    let title = format!("Wake `{var}` before statement");
+    let head = line_start(text, start);
+    if !text[head..start].trim().is_empty() {
+        return Some((title, Span::point(start), format!("{op} {var}; ")));
+    }
+    let pad = &text[head..start];
+    let end = if recant_syntax::edition::is_modern(&source.tokens) {
+        ""
+    } else {
+        ";"
+    };
+    Some((title, Span::point(head), format!("{pad}{op} {var}{end}\n")))
 }
 
 #[doc = "The token range `[start, end)` of the top-level procedure named `main`."]

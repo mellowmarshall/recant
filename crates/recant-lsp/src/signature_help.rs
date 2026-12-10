@@ -49,6 +49,13 @@ fn turbofish(doc: &Analysis, open: usize, active: usize) -> Option<Json> {
 fn generic_type(doc: &Analysis, callee: usize) -> Option<Resolved<'_>> {
     let tokens = &doc.graph.files[0].tokens;
     let token = &tokens[callee];
+    if callee >= 2
+        && tokens[callee - 1].text == "::"
+        && (callee < 3 || !matches!(tokens[callee - 3].text.as_str(), "." | "::"))
+    {
+        let module = doc.module(0, &tokens[callee - 2].text)?;
+        return doc.exported_in(module, &token.text, &[Class::Struct, Class::Enum]);
+    }
     if callee > 0 && matches!(tokens[callee - 1].text.as_str(), "." | "::") {
         return None;
     }
@@ -150,16 +157,27 @@ fn call(doc: &Analysis, open: usize, active: usize) -> Option<Json> {
     let label = declaration.text.get(span.start..span.end)?.trim();
     let (head, mut params, tail) = parameters(label)?;
     let dotted = callee > 0 && tokens[callee - 1].text == ".";
-    if dotted && !params.is_empty() {
+    let method = dotted && params.first().is_some_and(|param| is_self(param));
+    if method {
         params.remove(0);
     }
-    let label = if dotted {
+    let label = if method {
         format!("{head}({}{tail}", params.join(", "))
     } else {
         label.to_owned()
     };
     let comment = crate::doc_comments::for_symbol(declaration, hit.symbol);
     Some(help(label, params, comment, active))
+}
+
+fn is_self(param: &str) -> bool {
+    let rest = param.trim();
+    let rest = rest.strip_prefix('&').map_or(rest, str::trim_start);
+    let rest = rest
+        .strip_prefix("mut")
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+        .map_or(rest, str::trim_start);
+    rest == "self"
 }
 
 fn arguments(text: &str, offset: usize) -> Option<Vec<(usize, usize, bool)>> {
@@ -200,7 +218,7 @@ fn punctuation(text: &str, offset: usize) -> Option<Vec<(usize, char)>> {
     let mut chars = text[..offset].char_indices().peekable();
     let mut quote = None;
     let mut comment = false;
-    let mut generic = 0usize;
+    let mut stack = Vec::new();
     let mut code = Vec::new();
     while let Some((at, ch)) = chars.next() {
         if comment {
@@ -218,13 +236,28 @@ fn punctuation(text: &str, offset: usize) -> Option<Vec<(usize, char)>> {
             comment = true;
         } else {
             match ch {
-                '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' => code.push((at, ch)),
-                '<' if text[..at].ends_with("::") => {
-                    generic += 1;
+                '(' | '[' | '{' => {
+                    stack.push(ch);
                     code.push((at, ch));
                 }
-                '>' if generic > 0 => {
-                    generic -= 1;
+                ')' | ']' | '}' => {
+                    let opener = match ch {
+                        ')' => '(',
+                        ']' => '[',
+                        _ => '{',
+                    };
+                    if stack.last() == Some(&opener) {
+                        stack.pop();
+                    }
+                    code.push((at, ch));
+                }
+                ',' | ';' => code.push((at, ch)),
+                '<' if text[..at].trim_end().ends_with("::") => {
+                    stack.push(ch);
+                    code.push((at, ch));
+                }
+                '>' if stack.last() == Some(&'<') => {
+                    stack.pop();
                     code.push((at, ch));
                 }
                 _ => {}

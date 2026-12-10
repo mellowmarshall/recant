@@ -35,6 +35,15 @@ impl Locals {
             .rev()
             .find(|(name, _, _)| name == &x.text)
         {
+            if let VarKind::GlobalStruct(ty) | VarKind::StructParam(ty) = &arg.kind {
+                let message = format!(
+                    "`{}` is a struct of type `{ty}` and cannot be used as a scalar variable; access a field with `{}.<field>`",
+                    x.text, x.text
+                );
+                self.suppressed.insert(x.text.clone());
+                self.refuse(Code::StructKind, x.span, message);
+                return (x, false, None);
+            }
             return (
                 Name {
                     text: arg.name.text.clone(),

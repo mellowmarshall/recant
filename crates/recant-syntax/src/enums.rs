@@ -171,6 +171,18 @@ pub(crate) fn define(
         return;
     }
 
+    for declaration in declarations {
+        let types: Vec<_> = match &declaration.payload {
+            Payload::Unit => Vec::new(),
+            Payload::Tuple(types) => types.iter().collect(),
+            Payload::Record(types) => types.iter().map(|(_, ty)| ty).collect(),
+        };
+        for (ty, _) in types {
+            if let crate::enum_records::PayloadType::Record(payload) = ty {
+                crate::tuples::ensure(layout, payload, errors);
+            }
+        }
+    }
     let mut variants = Vec::new();
     let mut names = HashSet::new();
     let mut max_words = 0;
@@ -196,9 +208,11 @@ pub(crate) fn define(
                     }
                     (*ty, None)
                 }
-                crate::enum_records::PayloadType::Record(name) => {
-                    if let Some(leaves) =
-                        crate::enum_records::leaves(layout, &name.text, "", *secret)
+                crate::enum_records::PayloadType::Record(payload) => {
+                    let resolved = layout.record_key(&payload.text, true).into_owned();
+                    if let Some(leaves) = (resolved != name.text)
+                        .then(|| crate::enum_records::leaves(layout, &resolved, "", *secret))
+                        .flatten()
                     {
                         for (_, ty, secret) in leaves {
                             let begin = offset;
@@ -210,11 +224,11 @@ pub(crate) fn define(
                     } else {
                         payload_errors.push(Diagnostic::new(
                             Code::UnknownStruct,
-                            name.span,
+                            payload.span,
                             "enum record payload must be a known record without arrays",
                         ));
                     }
-                    (ScalarType::Word, Some(name.text.clone()))
+                    (ScalarType::Word, Some(resolved))
                 }
             };
             Field {

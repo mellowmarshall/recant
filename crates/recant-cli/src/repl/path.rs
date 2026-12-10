@@ -1,6 +1,9 @@
 use crate::named_store::{self, At, Segment, Tree};
 use crate::named_store_render::{self as render, Part};
 use recant_syntax::host_layout::{Field, Kind, Layout};
+use std::cell::RefCell;
+
+pub(super) type Scalar = Option<(&'static str, Vec<usize>)>;
 
 fn canonical(segments: &[Segment]) -> String {
     let parts: Vec<String> = segments
@@ -113,4 +116,33 @@ pub(super) fn show(
     let tree = Tree { layout, vars };
     let value = render::part_text(&tree, &render::reader(words), &found)?;
     Ok((canonical(&segments), value))
+}
+
+#[doc = "The canonical name of `path` and, when it names one scalar, its declared type and store slots."]
+pub(super) fn scalar(
+    layout: &Layout,
+    vars: &[String],
+    path: &str,
+) -> Result<(String, Scalar), String> {
+    let segments = named_store::parse_path(path)?;
+    let found = part(layout, &segments)?;
+    let ty = match &found {
+        Part::Field(field, _) => match field.kind {
+            Kind::Word(ty) => Some(ty),
+            _ => None,
+        },
+        Part::Array(_, [], ty, _) => Some(*ty),
+        _ => None,
+    };
+    let Some(ty) = ty else {
+        return Ok((canonical(&segments), None));
+    };
+    let seen = RefCell::new(Vec::new());
+    let read = |slots: Vec<usize>| {
+        let words = vec![0; slots.len()];
+        seen.borrow_mut().extend(slots);
+        words
+    };
+    render::part_text(&Tree { layout, vars }, &read, &found)?;
+    Ok((canonical(&segments), Some((ty, seen.into_inner()))))
 }

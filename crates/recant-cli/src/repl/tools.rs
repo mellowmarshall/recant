@@ -15,13 +15,13 @@ pub(super) enum Typed {
     Raw(Option<String>),
 }
 
-struct Live {
-    layout: Layout,
-    built: Built,
-    words: Vec<u32>,
+pub(super) struct Live {
+    pub(super) layout: Layout,
+    pub(super) built: Built,
+    pub(super) words: Vec<u32>,
 }
 
-fn live(defs: &Defs, store: &Store) -> Result<Live, String> {
+pub(super) fn live(defs: &Defs, store: &Store) -> Result<Live, String> {
     let built = check::defs(defs)?;
     let layout = host_layout::read_file_tagged(&defs.path(), &defs.source(None, None), false)
         .map_err(|ds| check::diagnostics(&ds))?;
@@ -104,7 +104,7 @@ pub(super) fn set(defs: &Defs, store: &Store, target: &str, value: &str) -> Resu
     Ok(Typed::Set(sync(store, &live.built, &flat), text))
 }
 
-fn with(text: String, fields: String) -> Result<Reply, String> {
+pub(super) fn with(text: String, fields: String) -> Result<Reply, String> {
     Ok(Reply {
         text,
         value: None,
@@ -147,7 +147,7 @@ pub(super) fn state(defs: &Defs, store: &Store, path: &str) -> Result<Reply, Str
     )
 }
 
-fn number(text: &str) -> Option<u64> {
+pub(super) fn number(text: &str) -> Option<u64> {
     match text.strip_prefix("0x").or(text.strip_prefix("0X")) {
         Some(hex) => u64::from_str_radix(hex, 16).ok(),
         None => text.parse().ok(),
@@ -295,22 +295,36 @@ fn limit_fields(limits: &Limits) -> String {
     )
 }
 
-pub(super) fn limits(limits: &mut Limits, rest: &str) -> Result<Reply, String> {
+fn limit_text(limits: &Limits) -> String {
+    format!(
+        "fuel = {}\nbudget = {}\nsteps = {}\nengine = {}\nopt = {}\n",
+        limits.fuel,
+        limits.budget,
+        limits.steps,
+        super::engine::name(limits.engine),
+        if limits.opt { "on" } else { "off" }
+    )
+}
+
+pub(super) fn limits(limits: &mut Limits, initial: Limits, rest: &str) -> Result<Reply, String> {
     let args: Vec<&str> = rest.split_whitespace().collect();
     let text = match args[..] {
-        [] => format!(
-            "fuel = {}\nbudget = {}\nsteps = {}\nengine = {}\nopt = {}\n",
-            limits.fuel,
-            limits.budget,
-            limits.steps,
-            super::engine::name(limits.engine),
-            if limits.opt { "on" } else { "off" }
-        ),
+        [] => limit_text(limits),
+        ["reset"] => {
+            *limits = initial;
+            limit_text(limits)
+        }
         [key @ ("fuel" | "budget"), raw] => {
+            let least = u32::from(key == "fuel");
             let value = number(raw)
                 .and_then(|n| u32::try_from(n).ok())
-                .filter(|n| *n > 0)
-                .ok_or_else(|| format!(":limits {key} must be in 1..={}, not `{raw}`", u32::MAX))?;
+                .filter(|n| *n >= least)
+                .ok_or_else(|| {
+                    format!(
+                        ":limits {key} must be in {least}..={}, not `{raw}`",
+                        u32::MAX
+                    )
+                })?;
             match key {
                 "fuel" => limits.fuel = value,
                 _ => limits.budget = value,
@@ -324,6 +338,7 @@ pub(super) fn limits(limits: &mut Limits, rest: &str) -> Result<Reply, String> {
             limits.steps = value;
             format!("steps = {value}\n")
         }
+        ["reset", _] => return Err(":limits reset takes no argument".into()),
         [key, _] => {
             return Err(format!(
                 "unknown limit `{key}`: expected fuel, budget, or steps"

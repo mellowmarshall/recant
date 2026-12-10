@@ -5,6 +5,7 @@ pub mod args;
 mod check;
 mod engine;
 mod exec;
+mod format;
 mod input;
 mod inspect;
 mod json;
@@ -70,6 +71,7 @@ struct Repl {
     history: Vec<State>,
     redo: Vec<State>,
     limits: Limits,
+    initial_limits: Limits,
     json: bool,
 }
 
@@ -92,6 +94,7 @@ pub fn command(a: &args::Args) -> Result<Exit, Exit> {
         history: Vec::new(),
         redo: Vec::new(),
         limits,
+        initial_limits: limits,
         json: a.json,
     };
     match a.json {
@@ -236,7 +239,21 @@ impl Repl {
             "items" | "list" => none("items", &mut || reply(render::items(&self.now.defs))),
             "undo" => none("undo", &mut || self.undo()),
             "redo" => none("redo", &mut || self.redo()),
-            "limits" => ("limits", tools::limits(&mut self.limits, rest)),
+            "limits" => (
+                "limits",
+                tools::limits(&mut self.limits, self.initial_limits, rest),
+            ),
+            "diff" => {
+                let prev = self.history.last().map(|s| (&s.defs, &s.store));
+                (
+                    "diff",
+                    format::diff(&self.now.defs, &self.now.store, prev, rest),
+                )
+            }
+            _ if format::verb(verb) => (
+                "print",
+                format::print(&self.now.defs, &self.now.store, verb, rest),
+            ),
             "zero-burn" => none("zero-burn", &mut || {
                 tools::zero_burn(&self.now.defs, self.limits)
             }),

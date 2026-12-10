@@ -1,6 +1,7 @@
 use crate::analysis::Analysis;
 use crate::json::{Json, number, object, string};
 use crate::symbols::{self, Class};
+use crate::utf16::Position;
 use recant_ast::span::Span;
 use recant_syntax::lexer::Kind;
 
@@ -37,6 +38,7 @@ pub(crate) fn capability() -> Json {
             ]),
         ),
         ("full", Json::Bool(true)),
+        ("range", Json::Bool(true)),
     ])
 }
 
@@ -160,8 +162,30 @@ fn quoted_and_comments(text: &str) -> Vec<(Span, usize, usize)> {
 }
 
 pub(crate) fn full(doc: &Analysis) -> Json {
+    encode(doc, None)
+}
+
+pub(crate) fn range(doc: &Analysis, start: Position, end: Position) -> Json {
+    encode(doc, Some((start, end)))
+}
+
+fn encode(doc: &Analysis, bounds: Option<(Position, Position)>) -> Json {
     let source = &doc.graph.files[0];
     let text = &source.text;
+    if bounds.is_some_and(|(start, end)| start >= end) {
+        return object([("data", Json::Array(Vec::new()))]);
+    }
+    let window = bounds.map(|(start, end)| {
+        let after = Position {
+            line: end.line,
+            character: end.character.saturating_add(1),
+        };
+        Span::new(
+            doc.lines[0].clamp(text, start),
+            doc.lines[0].clamp(text, after),
+        )
+    });
+    let outside = |span: Span| window.is_some_and(|w| span.end <= w.start || span.start >= w.end);
     let mut spans = quoted_and_comments(text);
     let mut covered = 0;
     let mut tokens = Vec::new();
@@ -172,10 +196,14 @@ pub(crate) fn full(doc: &Analysis) -> Json {
         if covered < spans.len() && spans[covered].0.start < token.span.end {
             continue;
         }
+        if outside(token.span) {
+            continue;
+        }
         if let Some((kind, modifiers)) = classify(doc, index) {
             tokens.push((token.span, kind, modifiers));
         }
     }
+    spans.retain(|(span, _, _)| !outside(*span));
     spans.extend(tokens);
     spans.sort_by_key(|(span, _, _)| span.start);
     let mut data = Vec::new();
@@ -184,24 +212,23 @@ pub(crate) fn full(doc: &Analysis) -> Json {
         let mut start = span.start;
         for segment in text[span.start..span.end].split_inclusive(['\r', '\n']) {
             let content = segment.trim_end_matches(['\r', '\n']);
-            if !content.is_empty() {
-                let position = doc.lines[0].position(text, start);
+            let position = doc.lines[0].position(text, start);
+            let length = content.encode_utf16().count();
+            let visible = bounds.is_none_or(|(from, to)| {
+                let finish = Position {
+                    line: position.line,
+                    character: position.character + length,
+                };
+                finish > from && position < to
+            });
+            if !content.is_empty() && visible {
                 let delta_line = position.line - last_line;
                 let delta_character = if delta_line == 0 {
                     position.character - last_character
                 } else {
                     position.character
                 };
-                data.extend(
-                    [
-                        delta_line,
-                        delta_character,
-                        content.encode_utf16().count(),
-                        kind,
-                        modifiers,
-                    ]
-                    .map(number),
-                );
+                data.extend([delta_line, delta_character, length, kind, modifiers].map(number));
                 last_line = position.line;
                 last_character = position.character;
             }

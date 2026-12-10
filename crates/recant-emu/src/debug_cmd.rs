@@ -304,6 +304,11 @@ fn toggle(
     args: &[&str],
 ) -> Result<(), Box<dyn Error>> {
     let enabled = command == "enable";
+    if let [target] = args
+        && session.toggle_all_command(out, command, target)?
+    {
+        return Ok(());
+    }
     match args {
         ["b" | "break", at] => {
             let pc = breakpoint_pc(session, at)?;

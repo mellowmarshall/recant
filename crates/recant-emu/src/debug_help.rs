@@ -86,6 +86,10 @@ empty line in a terminal and sets the state that diff prev and goto prev use. A 
 breakpoint hit wins over a branch stop on the same step.
 flags rN shows the park flag of one register. flags only inspects: it is not a stop, does not
 repeat and does not change the previous state.
+disable breaks|watches|displays|all disables every breakpoint, watch or display, or all of them,
+and enable breaks|watches|displays|all enables them again. Each keeps every condition, watch index
+and display ID. Neither is a stop, repeats or changes the previous state.
+flags rN fails for a register outside the register file that .regs sets.
 
 Execution skips the breakpoint at the starting PC and checks where each step lands.
 A watchpoint or breakpoint hit wins over a burn, park or until stop on the same step.

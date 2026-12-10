@@ -54,6 +54,12 @@ pub(crate) fn command(
         ("flags", _, [target]) => {
             let reg =
                 reg(target).map_err(|_| format!("invalid flags target '{target}': expected rN"))?;
+            let count = session.machine().park.len().min(32);
+            if reg.index() >= count {
+                let index = reg.index();
+                let file = format!("the register file (0..{count})");
+                return Err(format!("register r{index} is outside {file}").into());
+            }
             debug_fmt::flag(out, session, reg)?;
         }
         ("burns", _, []) => sites(out, session, "no burns", |instr| {

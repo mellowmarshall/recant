@@ -181,3 +181,94 @@ fn enum_arrays_and_struct_fields_name_the_payload_enum_record() {
     assert!(matches!(&cfg.fields[0].kind, Kind::Record(r) if r == "Tri"));
     assert_eq!(info(&layout, "Tri").variant_payloads[1].len(), 9);
 }
+
+const DIRECT: &str = "edition \"2027\"
+enum Mode { A, B }
+enum Inner { Zero, Val(u32), Big(u64) }
+enum Outer { Idle, Wrap(Mode), Hold(Inner) }
+type P = (u32, Mode)
+enum U { Off, Pair(P) }
+enum Top { Off, Nest(Outer) }
+o: Outer
+u: U
+top: Top
+out: u32
+fn main() { out += 1 }
+";
+
+const DIRECT_LIB: &str = "edition \"2027\"
+enum Mode { A, B }
+enum Inner { Zero, Val(u32) }
+";
+
+const DIRECT_IMPORTER: &str = "edition \"2027\"
+import \"lib.rc\" as lib
+type LP = (u32, lib::Mode)
+enum Outer { Idle, Wrap(lib::Mode), Hold(lib::Inner), Pair(LP) }
+o: Outer
+out: u32
+fn main() { out += 1 }
+";
+
+#[test]
+fn direct_enum_payloads_record_the_inner_tag_and_payload_span() {
+    let layout = read(&[("main.rc", DIRECT)]);
+    let outer = info(&layout, "Outer");
+    assert!(!outer.unit_only);
+    assert_eq!(outer.variants, ["Idle", "Wrap", "Hold"]);
+    assert_eq!(
+        outer.variant_payloads,
+        vec![
+            vec![Unused; 3],
+            vec![tag("Mode", 2, 0), Unused, Unused],
+            vec![tag("Inner", 3, 2), Raw, Raw],
+        ]
+    );
+    assert_eq!(
+        info(&layout, "Inner").variant_payloads,
+        vec![
+            vec![Unused, Unused],
+            vec![Raw, Unused],
+            vec![low(false), WideHigh]
+        ]
+    );
+    assert!(info(&layout, "Mode").unit_only);
+}
+
+#[test]
+fn tuple_alias_payloads_flatten_the_scalar_and_the_enum_tag() {
+    let layout = read(&[("main.rc", DIRECT)]);
+    assert_eq!(
+        info(&layout, "U").variant_payloads,
+        vec![vec![Unused, Unused], vec![Raw, tag("Mode", 2, 0)]]
+    );
+}
+
+#[test]
+fn doubly_nested_direct_enum_payloads_keep_variant_dependent_words_raw() {
+    let layout = read(&[("main.rc", DIRECT)]);
+    assert_eq!(
+        info(&layout, "Top").variant_payloads,
+        vec![vec![Unused; 4], vec![tag("Outer", 3, 3), Raw, Raw, Raw],]
+    );
+}
+
+#[test]
+fn imported_direct_enum_payloads_name_the_imported_records() {
+    let layout = read(&[("lib.rc", DIRECT_LIB), ("main.rc", DIRECT_IMPORTER)]);
+    assert_eq!(
+        info(&layout, "Outer").variant_payloads,
+        vec![
+            vec![Unused, Unused],
+            vec![tag("lib__Mode", 2, 0), Unused],
+            vec![tag("lib__Inner", 2, 1), Raw],
+            vec![Raw, tag("lib__Mode", 2, 0)],
+        ]
+    );
+    let mode = info(&layout, "lib::Mode");
+    assert_eq!(mode.record, "lib__Mode");
+    assert!(mode.unit_only);
+    let inner = info(&layout, "lib::Inner");
+    assert_eq!(inner.record, "lib__Inner");
+    assert_eq!(inner.variant_payloads, vec![vec![Unused], vec![Raw]]);
+}

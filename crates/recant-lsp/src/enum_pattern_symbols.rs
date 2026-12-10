@@ -97,6 +97,11 @@ impl Analysis {
         let secret = qualified || self.alias_secret(variant.file, at, &name);
         match ty {
             [scalar] => Some((ValueType::Scalar(&scalar.text), secret)),
+            [alias, sep, member] if sep.text == "::" => {
+                let written = &self.graph.files[variant.file].text;
+                let path = written.get(alias.span.start..member.span.end)?;
+                Some((ValueType::Scalar(path), secret))
+            }
             _ => None,
         }
     }

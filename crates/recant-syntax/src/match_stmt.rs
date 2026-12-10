@@ -64,10 +64,11 @@ impl Reader<'_> {
                 .get(&ty)
                 .and_then(|d| d.variants.clone())
                 .ok_or_else(|| pattern(self.span(place), "match requires an enum variable"))?;
+            let source = crate::resolve_path::path_text(&path_with_tag);
             let (tag, _) = locals.write_place(path_with_tag);
             if locals.is_secret(&tag.text) {
                 let shown = Name {
-                    text: locals.shown(&tag.text),
+                    text: source,
                     span: tag.span,
                 };
                 locals.secret_control(&Some(shown), "the tag of this match");

@@ -13,6 +13,80 @@ const DIR_FLAGS: [(&str, &str); 4] = [
     ("doc", "--out"),
     ("man", "--out"),
 ];
+const FILE_FLAGS: [&str; 13] = [
+    "-o",
+    "--out",
+    "--budgets",
+    "--params",
+    "--vectors",
+    "--load",
+    "--stdin-filepath",
+    "--cmos-ops",
+    "--cmos-rv32",
+    "--baseline",
+    "--save-baseline",
+    "--emit-rc",
+    "--verify-ort",
+];
+const FREE_FLAGS: [&str; 22] = [
+    "--commands",
+    "--fuel",
+    "--budget",
+    "--steps",
+    "--msize",
+    "--trace-limit",
+    "--iterations",
+    "--warmup",
+    "--seed",
+    "--max-steps",
+    "--max-attempts",
+    "--max-events",
+    "--max-regression-pct",
+    "--row",
+    "--name",
+    "--proc",
+    "--lift",
+    "--filter",
+    "--set",
+    "--store",
+    "--input",
+    "--replay",
+];
+
+#[doc = "What the value of a value-taking flag must complete to."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Choices,
+    Dir,
+    File,
+    Free,
+}
+
+#[doc = "The kind the tables above give `cmd flag`; a flag in no table fails the test."]
+fn kind(cmd: &str, flag: &str) -> Kind {
+    if !flag_values(cmd, flag).is_empty() {
+        Kind::Choices
+    } else if DIR_FLAGS.contains(&(cmd, flag)) {
+        Kind::Dir
+    } else if FILE_FLAGS.contains(&flag) {
+        Kind::File
+    } else if FREE_FLAGS.contains(&flag) {
+        Kind::Free
+    } else {
+        panic!("`{cmd} {flag}` takes a value: add it to DIR_FLAGS, FILE_FLAGS or FREE_FLAGS")
+    }
+}
+
+#[doc = "Every value-taking flag of every command, with its kind."]
+fn value_flags() -> Vec<(&'static str, &'static str, Kind)> {
+    let mut out = Vec::new();
+    for spec in COMMANDS {
+        for flag in spec.flags.iter().filter_map(|raw| raw.strip_suffix('=')) {
+            out.push((spec.name, flag, kind(spec.name, flag)));
+        }
+    }
+    out
+}
 
 fn script(shell: &str) -> String {
     let r = recant(&["completions", shell]);
@@ -61,7 +135,10 @@ fn fish_lines<'a>(text: &'a str, cmd: &str) -> Vec<&'a str> {
 }
 
 fn fish_flag<'a>(text: &'a str, cmd: &str, flag: &str) -> &'a str {
-    let opt = format!(" -l {} ", flag.trim_start_matches('-'));
+    let opt = match flag.strip_prefix("--") {
+        Some(long) => format!(" -l {long} "),
+        None => format!(" -s {} ", flag.trim_start_matches('-')),
+    };
     fish_lines(text, cmd)
         .into_iter()
         .find(|line| line.contains(&opt))
@@ -146,6 +223,32 @@ fn lint_rule_values_cover_every_rule_the_parser_accepts() {
 }
 
 #[test]
+fn every_value_flag_has_an_explicit_kind() {
+    let flags = value_flags();
+    for table in [&FILE_FLAGS[..], &FREE_FLAGS[..]] {
+        for name in table {
+            assert!(
+                flags.iter().any(|(_, flag, _)| flag == name),
+                "`{name}` is classified but no command takes it"
+            );
+        }
+    }
+    for (cmd, flag) in DIR_FLAGS {
+        assert!(
+            flags.contains(&(cmd, flag, Kind::Dir)),
+            "`{cmd} {flag}` is not a directory flag"
+        );
+    }
+    for kind in [Kind::Dir, Kind::File, Kind::Free] {
+        assert!(flags.iter().any(|(_, _, k)| *k == kind), "no {kind:?} flag");
+    }
+    assert_eq!(kind("repl", "--load"), Kind::File);
+    assert_eq!(kind("bindgen", "--out"), Kind::File);
+    assert_eq!(kind("mir", "-o"), Kind::File);
+    assert_eq!(kind("repl", "--commands"), Kind::Free);
+}
+
+#[test]
 fn bash_completions_match_the_parsers() {
     let bash = script("bash");
     let file = Temp::with("completions-parity.bash", &bash);
@@ -159,130 +262,195 @@ fn bash_completions_match_the_parsers() {
         "bash -n failed:\n{}",
         String::from_utf8_lossy(&checked.stderr)
     );
-
-    let engine = bash_value(&bash, "repl", "--engine");
     assert!(
-        engine.contains("compgen -W \"mir emu\" --"),
-        "bash repl --engine:\n{engine}"
+        bash.ends_with("\ncomplete -F _recant_completions recant\n")
+            && !bash.contains("-o default"),
+        "bash must register without the -o default file name fallback"
     );
-    assert!(
-        bash_value(&bash, "run", "--engine").contains("compgen -W \"mir emu both\" --"),
-        "bash run --engine"
-    );
-    for (cmd, flag) in DIR_FLAGS {
+    let lines: Vec<&str> = bash.lines().collect();
+    let paths = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.contains("compgen -f") || line.contains("compgen -d"));
+    for (at, line) in paths {
+        assert_eq!(
+            lines[at - 1].trim_start(),
+            "compopt -o filenames 2>/dev/null || true",
+            "no compopt before `{line}`"
+        );
+    }
+    for (cmd, flag, kind) in value_flags() {
         let value = bash_value(&bash, cmd, flag);
+        let want = match kind {
+            Kind::Choices => format!("compgen -W \"{}\" --", flag_values(cmd, flag).join(" ")),
+            Kind::Dir => "compgen -d --".into(),
+            Kind::File => "compgen -f --".into(),
+            Kind::Free => "COMPREPLY=()".into(),
+        };
         assert!(
-            value.contains("compgen -d --") && !value.contains("compgen -f"),
+            value.contains(&want) && (kind != Kind::Free || !value.contains("compgen")),
             "bash {cmd} {flag}:\n{value}"
         );
     }
-    assert!(
-        bash_value(&bash, "bindgen", "--out").contains("compgen -f --"),
-        "bash bindgen --out takes a file"
-    );
+    for spec in COMMANDS {
+        let files = bash_block(&bash, spec.name).ends_with("COMPREPLY=($(compgen -f -- \"$cur\"))");
+        let want = spec.choices.is_empty() && !NO_FILES.contains(&spec.name);
+        assert_eq!(files, want, "bash {} positional files", spec.name);
+    }
+}
+
+#[test]
+fn bash_completions_answer_live_probes() {
+    let file = Temp::with("completions-live.bash", &script("bash"));
+    let dir = Temp::new("completions-live");
+    std::fs::create_dir_all(dir.path().join("sub")).expect("probe directory");
+    std::fs::write(dir.path().join("a.rc"), "").expect("probe file");
+    let flags = value_flags();
+    let mut probes: Vec<(String, Vec<&str>)> = Vec::new();
     for cmd in NO_FILES {
-        let body = bash_block(&bash, cmd);
+        probes.push((cmd.to_string(), Vec::new()));
+    }
+    for cmd in ["completions", "man"] {
+        let spec = COMMANDS.iter().find(|s| s.name == cmd).expect("registered");
+        probes.push((cmd.to_string(), spec.choices.to_vec()));
+    }
+    probes.push(("check".into(), vec!["a.rc", "sub"]));
+    for (cmd, flag, kind) in &flags {
+        let want = match kind {
+            Kind::Choices => flag_values(cmd, flag).to_vec(),
+            Kind::Dir => vec!["sub"],
+            Kind::File => vec!["a.rc", "sub"],
+            Kind::Free => Vec::new(),
+        };
+        probes.push((format!("{cmd} {flag}"), want));
+    }
+    let mut body = String::from(
+        "source \"$1\" || exit 1\ncd \"$2\" || exit 1\ncomplete -p recant\n\
+         probe() {\n  COMP_WORDS=(recant \"$@\" \"\")\n  COMP_CWORD=$((${#COMP_WORDS[@]} - 1))\n\
+         \x20 COMPREPLY=()\n  _recant_completions\n  printf '%s|%s\\n' \"$*\" \"${COMPREPLY[*]}\"\n}\n",
+    );
+    for (words, _) in &probes {
+        body += &format!("probe {words}\n");
+    }
+    let ran = Command::new("bash")
+        .args(["--noprofile", "--norc", "-c", &body, "probe"])
+        .arg(file.path())
+        .arg(dir.path())
+        .output()
+        .expect("bash runs");
+    std::fs::remove_dir_all(dir.path()).expect("probe directory is removed");
+    let out = String::from_utf8(ran.stdout).expect("UTF-8");
+    assert!(
+        ran.status.success() && ran.stderr.is_empty(),
+        "bash probes failed:\n{out}\n{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let mut got = out.lines();
+    assert_eq!(got.next(), Some("complete -F _recant_completions recant"));
+    for (words, want) in &probes {
+        let line = got
+            .next()
+            .unwrap_or_else(|| panic!("no answer for `{words}`"));
+        let (asked, reply) = line.split_once('|').expect("probe line");
+        assert_eq!(asked, words, "probe order");
+        let mut reply: Vec<&str> = reply.split_whitespace().collect();
+        let mut want = want.clone();
+        reply.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(reply, want, "bash `recant {words} <TAB>`");
+    }
+    assert_eq!(got.next(), None, "one answer per probe");
+    for free in [
+        ("repl", "--commands"),
+        ("run", "--fuel"),
+        ("test", "--filter"),
+        ("fuzz", "--seed"),
+        ("fuzz", "--replay"),
+        ("bench", "--iterations"),
+    ] {
         assert!(
-            !body.ends_with("COMPREPLY=($(compgen -f -- \"$cur\"))"),
-            "bash {cmd} must not complete positional files:\n{body}"
+            flags.contains(&(free.0, free.1, Kind::Free)),
+            "{free:?} must stay a free value"
         );
     }
-    assert!(
-        bash_block(&bash, "run").ends_with("COMPREPLY=($(compgen -f -- \"$cur\"))"),
-        "bash run completes positional files"
-    );
-    assert!(
-        bash_value(&bash, "repl", "--load").contains("compgen -f --"),
-        "bash repl --load takes a file"
-    );
 }
 
 #[test]
 fn zsh_completions_match_the_parsers() {
     let zsh = script("zsh");
-    let engine = zsh_flag(&zsh, "repl", "--engine");
-    assert!(
-        engine.contains(":value:(mir emu)'"),
-        "zsh repl --engine: {engine}"
-    );
-    assert!(
-        zsh_flag(&zsh, "run", "--engine").contains(":value:(mir emu both)'"),
-        "zsh run --engine"
-    );
-    for (cmd, flag) in DIR_FLAGS {
+    for (cmd, flag, kind) in value_flags() {
         let line = zsh_flag(&zsh, cmd, flag);
-        assert!(
-            line.contains(":dir:_directories'") && !line.contains("_files"),
-            "zsh {cmd} {flag}: {line}"
+        let want = match kind {
+            Kind::Choices => format!(":value:({})'", flag_values(cmd, flag).join(" ")),
+            Kind::Dir => ":dir:_directories'".into(),
+            Kind::File => ":value:_files'".into(),
+            Kind::Free if flag == "--commands" => "]:commands:'".into(),
+            Kind::Free => "]:value:'".into(),
+        };
+        let line = line.trim_end_matches(" \\");
+        assert!(line.ends_with(&want), "zsh {cmd} {flag}: {line}");
+        assert_eq!(
+            line.contains("_files"),
+            kind == Kind::File,
+            "zsh {cmd} {flag}"
+        );
+        assert_eq!(
+            line.contains("_directories"),
+            kind == Kind::Dir,
+            "zsh {cmd} {flag}"
         );
     }
-    assert!(
-        zsh_flag(&zsh, "bindgen", "--out").contains(":value:_files'"),
-        "zsh bindgen --out takes a file"
-    );
-    for cmd in NO_FILES {
-        let body = zsh_block(&zsh, cmd);
-        assert!(
-            !body.contains("'*:file:_files'"),
-            "zsh {cmd} must not complete positional files:\n{body}"
+    for spec in COMMANDS {
+        let body = zsh_block(&zsh, spec.name);
+        let want = spec.choices.is_empty() && !NO_FILES.contains(&spec.name);
+        assert_eq!(
+            body.ends_with("'*:file:_files'"),
+            want,
+            "zsh {} positional files:\n{body}",
+            spec.name
         );
         assert!(
             !body.ends_with('\\'),
-            "zsh {cmd} ends on a continuation:\n{body}"
+            "zsh {} ends on a continuation:\n{body}",
+            spec.name
         );
     }
-    assert!(
-        zsh_block(&zsh, "run").ends_with("'*:file:_files'"),
-        "zsh run completes positional files"
-    );
-    assert!(
-        zsh_flag(&zsh, "repl", "--load").contains(":value:_files'"),
-        "zsh repl --load takes a file"
-    );
 }
 
 #[test]
 fn fish_completions_match_the_parsers() {
     let fish = script("fish");
-    let engine = fish_flag(&fish, "repl", "--engine");
-    assert!(
-        engine.contains(" -x -a 'mir emu' "),
-        "fish repl --engine: {engine}"
-    );
-    assert!(
-        fish_flag(&fish, "run", "--engine").contains(" -x -a 'mir emu both' "),
-        "fish run --engine"
-    );
-    for (cmd, flag) in DIR_FLAGS {
-        let line = fish_flag(&fish, cmd, flag);
-        assert!(
-            line.contains(" -x -a '(__fish_complete_directories)' "),
-            "fish {cmd} {flag}: {line}"
-        );
-    }
-    assert!(
-        !fish_flag(&fish, "bindgen", "--out").contains("__fish_complete_directories"),
-        "fish bindgen --out takes a file"
-    );
-    for cmd in NO_FILES {
-        let bare = format!("complete -c recant -f -n '__fish_seen_subcommand_from {cmd}'");
-        assert!(
-            fish.lines().any(|line| line == bare),
-            "fish {cmd} must turn off positional file completion"
-        );
-    }
     for spec in COMMANDS {
         let bare = format!(
             "complete -c recant -f -n '__fish_seen_subcommand_from {}'",
             spec.name
         );
         let off = fish.lines().any(|line| line == bare);
-        let choices_only = !spec.choices.is_empty();
         assert_eq!(
-            off || choices_only,
-            NO_FILES.contains(&spec.name) || choices_only,
+            off,
+            NO_FILES.contains(&spec.name),
             "fish {} positional files",
             spec.name
+        );
+    }
+    for (cmd, flag, kind) in value_flags() {
+        let line = fish_flag(&fish, cmd, flag);
+        let files = if NO_FILES.contains(&cmd) {
+            " -r -F -d '"
+        } else {
+            " -r -d '"
+        };
+        let want = match kind {
+            Kind::Choices => format!(" -x -a '{}' -d '", flag_values(cmd, flag).join(" ")),
+            Kind::Dir => " -x -a '(__fish_complete_directories)' -d '".into(),
+            Kind::File => files.into(),
+            Kind::Free => " -r -f -d '".into(),
+        };
+        assert!(line.contains(&want), "fish {cmd} {flag}: {line}");
+        assert_eq!(
+            line.contains(" -x ") || line.contains(" -f "),
+            kind != Kind::File,
+            "fish {cmd} {flag}"
         );
     }
     let load = fish_flag(&fish, "repl", "--load");

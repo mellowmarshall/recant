@@ -88,12 +88,11 @@ fn fixes(c: &mut Client, text: &str) -> Vec<(String, String)> {
 
 fn fixed(c: &mut Client, text: &str, title: &str, written: &str) -> String {
     let found = fixes(c, text);
-    assert!(!found.is_empty(), "{text}");
-    for (offered, edited) in &found {
-        assert_eq!(offered, title, "{text}");
-        assert!(edited.contains(written), "{written}: {edited}");
-    }
-    found[0].1.clone()
+    assert_eq!(found.len(), 1, "{text}: {found:?}");
+    let (offered, edited) = &found[0];
+    assert_eq!(offered, title, "{text}");
+    assert!(edited.contains(written), "{written}: {edited}");
+    edited.clone()
 }
 
 fn unfixed(c: &mut Client, text: &str) {
@@ -105,6 +104,31 @@ fn modern_declarations_are_marked_secret() {
     let mut c = start();
     for (decls, body, name, written) in [
         ("y: u32\n", "y ^= sx", "y", "\ny: secret u32\n"),
+        ("y: u32\n", "y ^= sx\n  y ^= sout", "y", "\ny: secret u32\n"),
+        (
+            "sx64: secret u64\ny: u64\n",
+            "y ^= sx64",
+            "y",
+            "\ny: secret u64\n",
+        ),
+        (
+            "si64: secret i64\ny: i64\n",
+            "y ^= si64",
+            "y",
+            "\ny: secret i64\n",
+        ),
+        (
+            "p: Point\nimpl Point { fn foo(&mut self, o: &u32) { sout ^= o } }\n",
+            "cant p.foo(sx)",
+            "o",
+            "o: &secret u32",
+        ),
+        (
+            "impl Point { fn bar(o: &u32) { sout ^= o } }\n",
+            "cant Point::bar(sx)",
+            "o",
+            "o: &secret u32",
+        ),
         ("y: u32\n", "y <=> sx", "y", "\ny: secret u32\n"),
         ("a: [u32; 4]\n", "a[0] ^= sx", "a", "\na: secret [u32; 4]\n"),
         ("p: Point\n", "p.x ^= sx", "p", "\np: secret Point\n"),

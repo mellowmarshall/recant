@@ -97,7 +97,11 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Po
                     )]),
                 ),
             ]);
-            if !actions.contains(&action) {
+            let duplicate = actions.iter().any(|existing| {
+                existing.get("title") == action.get("title")
+                    && existing.get("edit") == action.get("edit")
+            });
+            if !duplicate {
                 actions.push(action);
             }
         }

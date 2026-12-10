@@ -14,14 +14,28 @@ pub(crate) fn fix(doc: &Analysis, report: &Report) -> Vec<(String, Span, String)
     let mut path = target
         .split('.')
         .map(|part| part.split('[').next().unwrap_or(part));
-    let Some(root) = path.next().filter(|root| !root.is_empty()) else {
+    let Some(raw_root) = path.next().filter(|root| !root.is_empty()) else {
         return Vec::new();
     };
-    let Some(hit) = (match callee {
-        Some(callee) => parameter(doc, report.span.start, callee, root),
-        None => variable(doc, report.span.start, root),
-    }) else {
-        return Vec::new();
+    let (root, hit) = match callee {
+        Some(callee) => {
+            let Some(hit) = parameter(doc, report.span.start, callee, raw_root) else {
+                return Vec::new();
+            };
+            (raw_root, hit)
+        }
+        None => {
+            let stripped = strip_lane(raw_root);
+            if let Some(hit) = variable(doc, report.span.start, raw_root) {
+                (raw_root, hit)
+            } else if stripped != raw_root
+                && let Some(hit) = variable(doc, report.span.start, stripped)
+            {
+                (stripped, hit)
+            } else {
+                return Vec::new();
+            }
+        }
     };
     let mut fixes = Vec::new();
     if hit.file == 0 {
@@ -35,8 +49,12 @@ pub(crate) fn fix(doc: &Analysis, report: &Report) -> Vec<(String, Span, String)
     let mut fields = Vec::new();
     let mut owner = hit;
     for name in path {
+        let stripped = strip_lane(name);
         let Some(field) = doc.members(&owner).and_then(|mut members| {
-            members.find(|field| field.symbol.name == name && field.symbol.record_field())
+            members.find(|field| {
+                field.symbol.record_field()
+                    && (field.symbol.name == name || field.symbol.name == stripped)
+            })
         }) else {
             break;
         };
@@ -76,16 +94,30 @@ fn target(message: &str) -> Option<(&str, Option<&str>)> {
     Some((rest.split('`').next()?, None))
 }
 
+fn strip_lane(name: &str) -> &str {
+    name.strip_suffix("__lo")
+        .or_else(|| name.strip_suffix("__hi"))
+        .unwrap_or(name)
+}
+
 fn parameter<'a>(
     doc: &'a Analysis,
     offset: usize,
     callee: &str,
     name: &str,
 ) -> Option<Resolved<'a>> {
-    let procedure = doc
-        .named(0, offset, callee, Some(Class::Procedure))
-        .filter(|hit| hit.file == 0)?
-        .symbol;
+    let procedure = match callee.split_once("::") {
+        Some((owner, method)) => doc.indexes[0].iter().find(|symbol| {
+            symbol.class == Class::Procedure
+                && symbol.name == method
+                && symbol.owner.as_deref() == Some(owner)
+        })?,
+        None => {
+            doc.named(0, offset, callee, Some(Class::Procedure))
+                .filter(|hit| hit.file == 0)?
+                .symbol
+        }
+    };
     doc.indexes[0]
         .iter()
         .find(|symbol| {

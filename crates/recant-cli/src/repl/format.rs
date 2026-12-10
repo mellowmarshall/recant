@@ -46,6 +46,22 @@ fn memory(defs: &Defs, store: &Store) -> Result<Vec<u32>, String> {
     Ok(store.memory(&check::defs(defs)?))
 }
 
+#[doc = "The address and the data memory word of an `m[ADDR]` target, or `None` when `target` is not one."]
+fn word_at(defs: &Defs, store: &Store, target: &str) -> Option<Result<(usize, u32), String>> {
+    let addr = target.strip_prefix("m[")?.strip_suffix(']')?;
+    let found = || {
+        let at = number(addr)
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| format!("`{target}` is not a memory address"))?;
+        let mem = memory(defs, store)?;
+        let word = mem
+            .get(at)
+            .ok_or_else(|| format!("m[{at}] is outside the data memory ({} words)", mem.len()))?;
+        Ok((at, *word))
+    };
+    Some(found())
+}
+
 #[doc = "The canonical name, the bits and the declared width of the integer `target` names."]
 fn integer(
     defs: &Defs,
@@ -58,15 +74,9 @@ fn integer(
             "`{target}` is internal compiler scratch and cannot be inspected"
         ));
     }
-    if let Some(addr) = target.strip_prefix("m[").and_then(|r| r.strip_suffix(']')) {
-        let at = number(addr)
-            .and_then(|n| usize::try_from(n).ok())
-            .ok_or_else(|| format!("`{target}` is not a memory address"))?;
-        let mem = memory(defs, store)?;
-        let word = mem
-            .get(at)
-            .ok_or_else(|| format!("m[{at}] is outside the data memory ({} words)", mem.len()))?;
-        return Ok((format!("m[{at}]"), u64::from(*word), 32));
+    if let Some(found) = word_at(defs, store, target) {
+        let (at, word) = found?;
+        return Ok((format!("m[{at}]"), u64::from(word), 32));
     }
     if store.vars.is_empty() && store.arrays.is_empty() {
         return Err(format!("`{target}`: the store is empty"));
@@ -112,6 +122,44 @@ pub(super) fn print(defs: &Defs, store: &Store, verb: &str, rest: &str) -> Resul
         formatted(spec, &name, bits, width),
         format!(",\"target\":{},\"format\":{}", string(&name), string(spec)),
     )
+}
+
+#[doc = "The value of `:p TARGET` (`:print TARGET`): a typed path as `:state PATH` decodes it, or a lowered variable or `m[ADDR]` word as decimal and hex; nothing is changed."]
+pub(super) fn show(defs: &Defs, store: &Store, verb: &str, rest: &str) -> Result<Reply, String> {
+    let args: Vec<&str> = rest.split_whitespace().collect();
+    let target = match args[..] {
+        [] => return Err(format!(":{verb} requires a target")),
+        [target] => target,
+        _ => return Err(format!(":{verb} takes one target")),
+    };
+    if hidden(target) {
+        return Err(format!(
+            "`{target}` is internal compiler scratch and cannot be inspected"
+        ));
+    }
+    let raw = |name: &str, word: u32| {
+        with(
+            format!("{name} = {word} (0x{word:08x})\n"),
+            format!(",\"target\":{},\"value\":{word}", string(name)),
+        )
+    };
+    if let Some(found) = word_at(defs, store, target) {
+        let (at, word) = found?;
+        return raw(&format!("m[{at}]"), word);
+    }
+    if store.vars.is_empty() && store.arrays.is_empty() {
+        return Err(format!("`{target}`: the store is empty"));
+    }
+    match super::tools::state(defs, store, target) {
+        Ok(mut reply) => {
+            reply.fields += &format!(",\"target\":{}", string(target));
+            Ok(reply)
+        }
+        Err(typed) => match store.var(target) {
+            Some(word) => raw(target, word),
+            None => Err(typed),
+        },
+    }
 }
 
 #[doc = "Every store word that differs between the endpoints of `:diff [FROM [TO]]`, each `prev`, `zero`, `now` or `@NAME` (`prev` and `now` by default): variables by name, the order of `TO` first, then data memory by address. `zero` is the all-zero store of the other endpoint."]

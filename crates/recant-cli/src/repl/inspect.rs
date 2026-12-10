@@ -88,6 +88,60 @@ pub(super) fn session(defs: &Defs, opt: bool) -> Result<(Built, Module), String>
     Ok((built, module))
 }
 
+fn procedures(defs: &Defs, module: &Module) -> Vec<String> {
+    let main = defs.has_main().then(|| module.main.name.clone());
+    main.into_iter()
+        .chain(module.procs.iter().map(|p| p.name.clone()))
+        .collect()
+}
+
+#[doc = "The compiled procedures of `:procs`: `fn main` first when the session defines it (the stub an empty session compiles with is not one), then every other lowered procedure under its R-MIR name; nothing is changed."]
+pub(super) fn procs(defs: &Defs, opt: bool) -> Result<Reply, String> {
+    let (_, module) = session(defs, opt)?;
+    let names = procedures(defs, &module);
+    let text = match names.is_empty() {
+        true => "no procedures\n".into(),
+        false => {
+            let lines: String = names.iter().map(|n| format!("  {n}\n")).collect();
+            format!("procedures ({}):\n{lines}", names.len())
+        }
+    };
+    let json: Vec<String> = names.iter().map(|n| string(n)).collect();
+    with(
+        text,
+        None,
+        format!(
+            ",\"count\":{},\"procedures\":[{}]",
+            names.len(),
+            json.join(",")
+        ),
+    )
+}
+
+#[doc = "The summary of `:check`: the session checks, and its counts of procedures (as `:procs` lists them), store variables (compiler scratch left out) and data memory words, and its burns and unburns as `:zero-burn` counts them; nothing is changed."]
+pub(super) fn check_session(defs: &Defs, limits: Limits) -> Result<Reply, String> {
+    let (built, module) = session(defs, limits.opt)?;
+    let report = crate::zero_burn::scan(&module, None, &defs.source(None, None), &built.origins);
+    let procs = procedures(defs, &module).len();
+    let vars = module.vars.iter().filter(|n| !exec::hidden(n)).count();
+    let (memory_words, burns) = (built.msize(), report.burns);
+    let zero_burn = burns == 0;
+    let zb = if zero_burn { "yes" } else { "no" };
+    let burn_noun = if burns == 1 { "burn" } else { "burns" };
+    with(
+        format!(
+            "check ok: {procs} procedures, {vars} vars, {memory_words} memory words, \
+             zero-burn {zb} ({burns} {burn_noun})\n"
+        ),
+        None,
+        format!(
+            ",\"procedures\":{procs},\"vars\":{vars},\"memory_words\":{memory_words},\
+             \"burns\":{burns},\"zero_burn\":{zero_burn},\"opt\":{}",
+            limits.opt
+        ),
+    )
+}
+
 fn well_formed(m: &Module) -> Result<wf::Checked<'_>, String> {
     wf::check(m).map_err(|_| "the lowered R-MIR is not well formed (a compiler bug)".to_string())
 }

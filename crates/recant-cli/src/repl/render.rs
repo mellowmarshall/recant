@@ -14,6 +14,8 @@ Recant REPL (edition \"2027\")
   :p/FMT TARGET        print one integer target at its declared width as hex (/x),
   | :print/FMT TARGET  unsigned (/u), signed (/d) or binary (/b); TARGET is a typed
   | :state/FMT TARGET  path, p__x or m[addr]; the store is not changed
+  :p TARGET            print one target: a typed path as :state PATH decodes it, or
+  | :print TARGET      p__x or m[addr] as decimal and hex; the store is not changed
   :mem[/FMT] [ADDR [LEN]]
                        print LEN data memory words from ADDR (decimal or 0x hex), by
                        default at most 16 from address 0, as decimal and hex or as
@@ -54,6 +56,11 @@ Recant REPL (edition \"2027\")
                        the session started with
   :zero-burn           check that the session (optimized with :opt on) has no burn
                        or unburn, uncalled procedures included; the store is not changed
+  :check               check the session and print its counts of procedures, store
+                       variables and data memory words and whether it is zero-burn
+                       (optimized with :opt on); nothing is changed
+  :procs               list the procedures the session compiles to, as :mir names them,
+                       fn main first when the session defines it; nothing is changed
   :items | :list       list the session's imports and definitions
   :drop NAME           remove one definition; the store keeps the other values
   :show NAME           print one definition's source as the session holds it

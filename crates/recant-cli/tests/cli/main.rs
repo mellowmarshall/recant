@@ -139,6 +139,7 @@ mod profile_analyze_zero_burn;
 mod record_arrays;
 mod repl;
 mod repl_v10;
+mod repl_v11;
 mod repl_v2;
 mod repl_v3;
 mod repl_v4;

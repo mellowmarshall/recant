@@ -111,7 +111,7 @@ fn repl_v7_format_refuses_what_is_not_one_integer() {
          error: `m[-1]` is not a memory address\n\
          error: `m[18446744073709551616]` is not a memory address\n\
          error: `$t` is internal compiler scratch and cannot be inspected\n\
-         error: unknown command `:p`; :help lists the commands\n\
+         x = 3735928559\n\
          error: unknown command `:foo/x`; :help lists the commands\n\
          error: unknown command `:diff/x`; :help lists the commands\n\
          x = 0xdeadbeef\n"

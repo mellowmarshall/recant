@@ -86,11 +86,10 @@ fn value_kind(cmd: &str, flag: &str) -> ValueKind {
         return ValueKind::Choices(vals);
     }
     match flag {
-        "--project" | "--corpus" => ValueKind::Dir,
+        "--project" | "--corpus" | "--cmos-rv32" => ValueKind::Dir,
         "--out" if matches!(cmd, "doc" | "man") => ValueKind::Dir,
         "-o" | "--out" | "--budgets" | "--params" | "--vectors" | "--load" | "--stdin-filepath"
-        | "--cmos-ops" | "--cmos-rv32" | "--baseline" | "--save-baseline" | "--emit-rc"
-        | "--verify-ort" => ValueKind::File,
+        | "--baseline" | "--save-baseline" | "--emit-rc" | "--verify-ort" => ValueKind::File,
         _ => ValueKind::Free,
     }
 }

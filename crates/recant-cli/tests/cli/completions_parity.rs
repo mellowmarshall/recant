@@ -7,13 +7,15 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const NO_FILES: [&str; 4] = ["laws", "editions", "doctor", "repl"];
-const DIR_FLAGS: [(&str, &str); 4] = [
+const DIR_FLAGS: [(&str, &str); 6] = [
     ("fuzz", "--corpus"),
     ("doctor", "--project"),
     ("doc", "--out"),
     ("man", "--out"),
+    ("profile", "--cmos-rv32"),
+    ("analyze", "--cmos-rv32"),
 ];
-const FILE_FLAGS: [&str; 13] = [
+const FILE_FLAGS: [&str; 11] = [
     "-o",
     "--out",
     "--budgets",
@@ -21,15 +23,14 @@ const FILE_FLAGS: [&str; 13] = [
     "--vectors",
     "--load",
     "--stdin-filepath",
-    "--cmos-ops",
-    "--cmos-rv32",
     "--baseline",
     "--save-baseline",
     "--emit-rc",
     "--verify-ort",
 ];
-const FREE_FLAGS: [&str; 22] = [
+const FREE_FLAGS: [&str; 23] = [
     "--commands",
+    "--cmos-ops",
     "--fuel",
     "--budget",
     "--steps",
@@ -190,16 +191,8 @@ fn lint_rule_values_cover_every_rule_the_parser_accepts() {
     let path = file.to_str().expect("UTF-8");
     for flag in ["--rule", "--exclude"] {
         let values = flag_values("lint", flag);
-        let codes: Vec<&str> = values
-            .iter()
-            .copied()
-            .filter(|v| v.starts_with("LINT-"))
-            .collect();
-        let names: Vec<&str> = values
-            .iter()
-            .copied()
-            .filter(|v| !v.starts_with("LINT-"))
-            .collect();
+        let (codes, names): (Vec<&str>, Vec<&str>) =
+            values.iter().copied().partition(|v| v.starts_with("LINT-"));
         assert_eq!(codes.len(), names.len(), "{flag}: one name per code");
         let want: Vec<String> = (1..=codes.len()).map(|n| format!("LINT-{n:03}")).collect();
         assert_eq!(codes, want, "{flag}: codes are contiguous from LINT-001");
@@ -246,6 +239,8 @@ fn every_value_flag_has_an_explicit_kind() {
     assert_eq!(kind("bindgen", "--out"), Kind::File);
     assert_eq!(kind("mir", "-o"), Kind::File);
     assert_eq!(kind("repl", "--commands"), Kind::Free);
+    assert_eq!(kind("profile", "--cmos-ops"), Kind::Free);
+    assert_eq!(kind("profile", "--cmos-rv32"), Kind::Dir);
 }
 
 #[test]

@@ -338,18 +338,23 @@ impl Analysis {
         )
     }
 
+    pub(crate) fn inferred_record<'a>(&'a self, hit: &Resolved<'a>) -> Option<Resolved<'a>> {
+        match self.nested(|| {
+            self.const_pattern_type(hit.file, hit.symbol, 64)
+                .or_else(|| self.initializer_type(hit.file, hit.symbol, 64))
+        })? {
+            crate::const_pattern_symbols::ValueType::Record(owner) => Some(owner),
+            _ => None,
+        }
+    }
+
     pub(crate) fn members<'a>(
         &'a self,
         hit: &Resolved<'a>,
     ) -> Option<impl Iterator<Item = Resolved<'a>> + use<'a>> {
         let (definition, secret) = if let Some(ty) = hit.symbol.struct_type.as_deref() {
             self.resolve_record(hit.file, hit.symbol.selection.start, ty, hit.secret)?
-        } else if let Some(crate::const_pattern_symbols::ValueType::Record(owner)) =
-            self.nested(|| {
-                self.const_pattern_type(hit.file, hit.symbol, 64)
-                    .or_else(|| self.initializer_type(hit.file, hit.symbol, 64))
-            })
-        {
+        } else if let Some(owner) = self.inferred_record(hit) {
             (owner, hit.secret)
         } else {
             (self.unit_variant_owner(hit)?, false)

@@ -126,18 +126,15 @@ fn fix(doc: &Analysis, report: &Report) -> Vec<(String, Span, String)> {
                 .collect()
         };
     }
+    if code == Code::MatchPattern {
+        return crate::match_quickfix::missing(doc, report);
+    }
     single(doc, report, code).into_iter().collect()
 }
 
 fn single(doc: &Analysis, report: &Report, code: Code) -> Option<(String, Span, String)> {
     let source = &doc.graph.files[0];
     match code {
-        Code::MatchPattern
-            if report.message.starts_with("match is missing variants ")
-                || report.message == "scalar match is not exhaustive; add a wildcard" =>
-        {
-            crate::match_quickfix::missing(doc, report)
-        }
         Code::BorrowMutation => borrow(doc, report),
         Code::UnmatchedDelocal => delocal(doc, report),
         Code::Syntax

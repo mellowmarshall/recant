@@ -58,11 +58,11 @@ fn guard_payload_bindings_hover_define_reference_and_rename() {
     client.initialize();
     client.open(URI, SOURCE);
     for (needle, line, count, ty) in [
-        ("v > limit", 12, 3, "**variable**"),
-        ("small > 0", 15, 2, "**variable**"),
-        ("w == h", 18, 3, "**variable**"),
-        ("h =>", 18, 2, "**variable**"),
-        ("item] > 0", 25, 3, "**variable**"),
+        ("v > limit", 12, 3, "**variable · u32**"),
+        ("small > 0", 15, 2, "**variable · u32**"),
+        ("w == h", 18, 3, "**variable · u32**"),
+        ("h =>", 18, 2, "**variable · u32**"),
+        ("item] > 0", 25, 3, "**variable · u32**"),
         ("flag => {},", 7, 3, "bool"),
         ("limit => {", 8, 3, "u32"),
     ] {
@@ -74,7 +74,7 @@ fn guard_payload_bindings_hover_define_reference_and_rename() {
         if needle == "v > limit" {
             let body = SOURCE.find("v\n    },").unwrap();
             let inside = client.result("textDocument/hover", at(URI, SOURCE, body));
-            assert!(inside.encode().contains("**variable**"), "{inside:?}");
+            assert!(inside.encode().contains("**variable · u32**"), "{inside:?}");
         }
         let definition = client
             .result("textDocument/definition", at(URI, SOURCE, offset))

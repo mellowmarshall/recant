@@ -26,12 +26,8 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Po
         .and_then(Json::array)
         .unwrap_or_default();
     let text = &doc.graph.files[0].text;
-    let Some(start) = doc.lines[0].offset(text, start) else {
-        return Json::Array(Vec::new());
-    };
-    let Some(end) = doc.lines[0].offset(text, end) else {
-        return Json::Array(Vec::new());
-    };
+    let start = doc.lines[0].clamp(text, start);
+    let end = doc.lines[0].clamp(text, end);
     let mut actions: Vec<_> = doc
         .diagnostics
         .iter()

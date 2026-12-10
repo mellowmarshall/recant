@@ -161,20 +161,24 @@ impl Lines {
             line: value.get("line").and_then(Json::integer).unwrap_or(0),
             character: value.get("character").and_then(Json::integer).unwrap_or(0),
         };
-        if let Some(offset) = self.offset(text, position) {
+        self.clamp(text, position)
+    }
+
+    #[doc = "The byte offset of `pos`, clamped into the text: a line past the end gives the end of the text, a character inside a surrogate pair steps back one unit, and a character past the line end gives the line end."]
+    pub(crate) fn clamp(&self, text: &str, pos: Position) -> usize {
+        if let Some(offset) = self.offset(text, pos) {
             return offset;
         }
-        let last = self.position(text, text.len());
-        if position.line > last.line {
+        let Some(span) = self.0.get(pos.line) else {
             return text.len();
-        }
+        };
         self.offset(
             text,
             Position {
-                line: position.line,
-                character: position.character.saturating_sub(1),
+                line: pos.line,
+                character: pos.character.saturating_sub(1),
             },
         )
-        .unwrap_or(text.len())
+        .unwrap_or(span.end)
     }
 }

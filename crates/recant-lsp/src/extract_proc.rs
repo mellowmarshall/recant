@@ -32,8 +32,8 @@ pub(crate) fn action(doc: &Analysis, params: &Json, range: (Position, Position))
     {
         return None;
     }
-    let start = doc.lines[0].offset(&source.text, range.0)?;
-    let end = doc.lines[0].offset(&source.text, range.1)?;
+    let start = doc.lines[0].clamp(&source.text, range.0);
+    let end = doc.lines[0].clamp(&source.text, range.1);
     if start >= end {
         return None;
     }

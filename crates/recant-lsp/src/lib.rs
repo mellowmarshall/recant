@@ -67,6 +67,7 @@ mod secret_quickfix;
 mod struct_quickfix;
 mod typo_quickfix;
 
+mod const_combinator_types;
 mod const_fn_symbols;
 mod const_pattern_fields;
 mod const_pattern_symbols;

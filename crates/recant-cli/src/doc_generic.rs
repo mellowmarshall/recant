@@ -1,4 +1,4 @@
-use crate::doc::ProcDoc;
+use crate::doc::{ConstFnDoc, ProcDoc};
 use crate::doc_extract::{kid, kids, tok_text};
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
@@ -42,22 +42,46 @@ pub(crate) fn type_signature(node: &Cst, tokens: &[Token]) -> String {
     format!("{kind} {name}{}", parameters(node, tokens))
 }
 
+fn generic_blocks<'t>(tree: &'t Cst, tokens: &[Token]) -> Vec<(&'t Cst, String, String)> {
+    kids(tree, Rule::ImplBlock)
+        .into_iter()
+        .filter(|block| {
+            kid(block, Rule::ConstParameters).is_some()
+                || kid(block, Rule::TypeConstArguments).is_some()
+        })
+        .filter_map(|block| {
+            let owner = tok_text(tokens, kid(block, Rule::Identifier)?);
+            let args = kid(block, Rule::TypeConstArguments)
+                .map(|a| arguments(a, tokens))
+                .unwrap_or_default();
+            let head = format!("impl{} {owner}{args}", parameters(block, tokens));
+            Some((block, owner, head))
+        })
+        .collect()
+}
+
+pub(crate) fn const_methods(tree: &Cst, tokens: &[Token], source: &str, docs: &mut [ConstFnDoc]) {
+    let lines = recant_ast::span::Lines::new(source);
+    for (block, owner, head) in generic_blocks(tree, tokens) {
+        for function in kids(block, Rule::ConstFunction) {
+            let Some(id) = kid(function, Rule::Identifier) else {
+                continue;
+            };
+            let name = format!("{owner}::{}", tok_text(tokens, id));
+            let line = lines.pos(tokens[function.start].span.start).line;
+            if let Some(doc) = docs
+                .iter_mut()
+                .find(|d| d.name == name && d.line == line && !d.signature.starts_with("impl"))
+            {
+                doc.signature = format!("{head}\n{}", doc.signature);
+            }
+        }
+    }
+}
+
 pub(crate) fn methods(tree: &Cst, tokens: &[Token], source: &str, docs: &mut [ProcDoc]) {
     let lines = recant_ast::span::Lines::new(source);
-    for block in kids(tree, Rule::ImplBlock) {
-        if kid(block, Rule::ConstParameters).is_none()
-            && kid(block, Rule::TypeConstArguments).is_none()
-        {
-            continue;
-        }
-        let Some(id) = kid(block, Rule::Identifier) else {
-            continue;
-        };
-        let owner = tok_text(tokens, id);
-        let args = kid(block, Rule::TypeConstArguments)
-            .map(|a| arguments(a, tokens))
-            .unwrap_or_default();
-        let head = format!("impl{} {owner}{args}", parameters(block, tokens));
+    for (block, owner, head) in generic_blocks(tree, tokens) {
         for method in kids(block, Rule::Procedure) {
             let attributes = kids(method, Rule::Attribute);
             let keyword = attributes.last().map_or(method.start, |a| a.end);

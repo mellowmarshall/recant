@@ -151,7 +151,7 @@ fn doc_v2_json_const_fns_asserts_and_values() {
     assert!(!out.contains("inner body assert"), "{out}");
     let generic = dir.path().join("generic.rc");
     let generic = doc(&["doc", generic.to_str().unwrap(), "--json"]);
-    let want = r#""const_fns":[{"name":"Buf::cap","signature":"const fn cap(self) -> u32","doc":"Capacity.","line":8}]"#;
+    let want = r#""const_fns":[{"name":"Buf::cap","signature":"impl<const K: u32> Buf<K>\nconst fn cap(self) -> u32","doc":"Capacity.","line":8}]"#;
     assert!(generic.contains(want), "{generic}");
     assert!(out.contains(r#""procedures":[{"name":"main""#), "{out}");
     fs::remove_dir_all(dir.path()).unwrap();
@@ -277,7 +277,7 @@ fn doc_v2_generic_impl_const_fn_beside_record_enum() {
     }
     let out = doc(&["doc", path, "--json"]);
     for want in [
-        r#"{"name":"Buf::cap","signature":"const fn cap() -> u32","doc":"Capacity.","line":11}"#,
+        r#"{"name":"Buf::cap","signature":"impl<const N: u32> Buf<N>\nconst fn cap() -> u32","doc":"Capacity.","line":11}"#,
         r#"{"name":"Op::eval","signature":"const fn eval(self) -> u32","doc":null,"line":15}"#,
         r#""variants":["Nop","Add { a: u32, b: u32 }"]"#,
         r#"{"name":"SUM","expr":"Op::eval(Op::Add { a: 3, b: 4 }) + Buf::<4>::cap()","value":"11""#,

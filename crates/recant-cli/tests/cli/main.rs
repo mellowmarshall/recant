@@ -68,6 +68,7 @@ mod doc;
 mod doc_gate;
 mod doc_test_v2;
 mod doc_v2;
+mod doc_v3;
 #[cfg(unix)]
 mod doctor;
 #[cfg(unix)]

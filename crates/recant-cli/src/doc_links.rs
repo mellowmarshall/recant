@@ -236,9 +236,15 @@ impl<'a> Linker<'a> {
         {
             return Some((idx, id));
         }
-        self.tables[self.from]
-            .get(target)
-            .map(|id| (self.from, id.as_str()))
+        if let Some(id) = self.tables[self.from].get(target) {
+            return Some((self.from, id));
+        }
+        here.imports
+            .iter()
+            .filter(|imp| imp.alias.is_none())
+            .filter_map(|imp| imp.target.as_deref())
+            .filter_map(|path| self.set.modules.iter().position(|x| x.path == path))
+            .find_map(|idx| self.tables[idx].get(target).map(|id| (idx, id.as_str())))
     }
 
     fn href(&self, target: &str, ext: &str) -> Option<String> {

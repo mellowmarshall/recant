@@ -14,14 +14,16 @@
 //! steps per cycle and its temperature: [`key`], #465): a stopped run
 //! resumes from there, and a longer run reuses a shorter one.
 
-use crate::bank::{Cx, Design, ORDER};
+use crate::bank::{Cx, Design, Load, ORDER};
 use crate::bank_cosim::{self as bc, Drive, theta};
 use crate::bank_cosim_deck::{self as deck, Rail};
 use crate::bank_cosim_wire as wire;
+use crate::bank_even::EVENS;
 use crate::bank_slow::STROBES;
 use crate::bank_slow_run::{Case, Cycle, Plant, split, strobe_time};
 use crate::energy;
 use crate::s2lal_tran::{Run, col, steered};
+use std::fmt::Write as _;
 use std::path::Path;
 
 /// Cycles per ngspice run (divides every `M`).
@@ -55,14 +57,48 @@ pub fn key(name: &str, text: &str, steps: usize, temp: f64) -> String {
 
 /// The deck of one segment of case `c` with drive `j`, starting from
 /// `state` (none: the plant's steady state on the target).
+#[cfg(test)]
 fn segment_deck(p: &Plant, c: &Case, j: &Drive, state: Option<&[(String, f64)]>) -> String {
+    segment_deck_with_even(p, c, j, state, None)
+}
+
+/// [`segment_deck`] with optional steady even-harmonic current injection
+/// `I_even(k) = V_even(k) * Y_plant(kω)` (`k = 2, 4, 6`) and matching
+/// [`Rail::even`] steady `.ic`. When `even` is `None`, the deck is
+/// byte-for-byte identical to [`segment_deck`].
+pub fn segment_deck_with_even(
+    p: &Plant,
+    c: &Case,
+    j: &Drive,
+    state: Option<&[(String, f64)]>,
+    even: Option<[Cx; 3]>,
+) -> String {
     let plant = p.design.shifted(c.drift_ppm);
     let s = split(p.tau, c.offset);
+    let mut drive = deck::sines(&plant, p.timing, p.ph, j);
+    if let Some(ev) = even {
+        let none = Load { c: 0.0, tau: 0.0 };
+        let tp = p.timing.peak(p.ph);
+        for (&k, &vk) in EVENS.iter().zip(&ev) {
+            let ik = vk * plant.node_y(plant.w(k), (s.rest, none));
+            let jj = ik * Cx::polar(1.0, -plant.w(k) * tp);
+            let (a, b) = (jj.re, -jj.im);
+            let deg = a.atan2(b).to_degrees();
+            let f = plant.pick.f * k as f64;
+            let _ = writeln!(
+                drive,
+                "I{}_{k} 0 dr{} SIN(0 {:e} {f:e} 0 0 {deg:e})",
+                p.ph,
+                p.ph,
+                a.hypot(b)
+            );
+        }
+    }
     let rail = Rail {
         ph: p.ph,
         split: &s,
-        drive: deck::sines(&plant, p.timing, p.ph, j),
-        even: None,
+        drive,
+        even,
     };
     let body = format!("Vph{0} ph{0} 0 0\n", p.ph);
     let text = deck::deck(&body, &plant, p.timing, &[rail]).expect("its own source");
@@ -124,10 +160,24 @@ pub(crate) fn segment(
     p: &Plant,
     c: &Case,
     j: &Drive,
+    first_state: (usize, Option<&[(String, f64)]>),
+    card_dir: (&str, &Path),
+) -> Result<Segment, String> {
+    segment_with_even(p, c, j, first_state, card_dir, None)
+}
+
+/// [`segment`] with optional steady even-harmonic voltage ripple injection
+/// `even = Some([V_2, V_4, V_6])` (`I_even(k) = V_even(k) * Y_plant(kω)` +
+/// [`Rail::even`] steady `.ic`).
+pub(crate) fn segment_with_even(
+    p: &Plant,
+    c: &Case,
+    j: &Drive,
     (first, state): (usize, Option<&[(String, f64)]>),
     (card, dir): (&str, &Path),
+    even: Option<[Cx; 3]>,
 ) -> Result<Segment, String> {
-    let text = segment_deck(p, c, j, state);
+    let text = segment_deck_with_even(p, c, j, state, even);
     // the TT card when it is not a kept card (issue #494), and the binary
     // when it is not the kept one (#502)
     let path = card_stored(p, c, &text, card, dir);
@@ -368,6 +418,82 @@ mod tests {
         assert_eq!(
             stored(&cold, &CASES[2], "deck\n", dir),
             dir.join(format!("{old}.txt"))
+        );
+    }
+
+    #[test]
+    fn segment_with_even_none_is_byte_identical_and_some_injects_even_sources() {
+        let (d, t) = (design(), timing(&px::PICKS[0]));
+        let tools = Tools {
+            ngspice: "ngspice".into(),
+            lib_dir: "".into(),
+            osdi: "".into(),
+            models: "".into(),
+        };
+        let p = Plant {
+            tools: &tools,
+            temp: 25.0,
+            design: &d,
+            timing: &t,
+            ph: 3,
+            tau: 1e-11,
+        };
+        let c = CASES[2];
+        let j = nominal(&d, p.tau);
+        let base = segment_deck(&p, &c, &j, None);
+        assert_eq!(segment_deck_with_even(&p, &c, &j, None, None), base);
+        let ev = [
+            Cx::polar(1.5e-3, -0.25),
+            Cx::polar(0.9e-3, 1.10),
+            Cx::polar(0.35e-3, -2.0),
+        ];
+        let with = segment_deck_with_even(&p, &c, &j, None, Some(ev));
+        assert_ne!(with, base);
+        for k in EVENS {
+            let line = with
+                .lines()
+                .find(|l| l.starts_with(&format!("I3_{k} 0 dr3 SIN(")))
+                .unwrap_or_else(|| panic!("missing even source I3_{k}"));
+            let amp: f64 = line
+                .split_once("SIN(0 ")
+                .unwrap()
+                .1
+                .split(' ')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let plant = d.shifted(c.drift_ppm);
+            let s = split(p.tau, c.offset);
+            let want = (ev[(k - 2) / 2]
+                * plant.node_y(plant.w(k), (s.rest, Load { c: 0.0, tau: 0.0 })))
+            .abs();
+            assert!((amp / want - 1.0).abs() < 1e-5, "k={k}: {amp} vs {want}");
+        }
+        // steady `.ic` shifts v(bk3) by Re{Σ V_k e^{j k θ₀}}
+        let ic = |txt: &str, node: &str| -> f64 {
+            let key = format!("v({node})=");
+            let at = txt.find(&key).unwrap() + key.len();
+            let end = txt[at..].find([' ', '\n']).unwrap();
+            txt[at..at + end].parse().unwrap()
+        };
+        let th0 = crate::bank_cosim::theta(&t, 3, 0.0);
+        let want_dv: f64 = EVENS
+            .iter()
+            .zip(ev)
+            .map(|(&k, v)| (v * Cx::polar(1.0, k as f64 * th0)).re)
+            .sum();
+        let dv = ic(&with, "bk3") - ic(&base, "bk3");
+        assert!((dv - want_dv).abs() < 1e-12, "{dv} vs {want_dv}");
+        // restarting from a state retains even SIN sources while replacing `.ic`
+        let names = states(&d, 3);
+        let st: Vec<(String, f64)> = names.iter().map(|n| (n.clone(), 0.25)).collect();
+        let next = segment_deck_with_even(&p, &c, &j, Some(&st), Some(ev));
+        assert!(next.contains("I3_2 0 dr3 SIN(") && next.contains("I3_6 0 dr3 SIN("));
+        assert!(next.contains("v(bk3)=2.5e-1"));
+        assert_ne!(
+            key(c.name, &with, STEPS, p.temp),
+            key(c.name, &base, STEPS, p.temp)
         );
     }
 }

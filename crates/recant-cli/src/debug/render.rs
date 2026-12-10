@@ -207,4 +207,7 @@ D in disable and enable.
 A mark NAME starts with a letter or _, then uses letters, digits, _, or -.
 @NAME is the step marked NAME; restart keeps marks. prev is the cursor before
 the last navigation command (PREV also works); goto prev goes back and forth.
+A navigation command that does not move the cursor keeps prev.
+init is step 0 and now is the cursor step (INIT and NOW also work) in goto and
+diff; a mark named init or now is @init or @now.
 ";

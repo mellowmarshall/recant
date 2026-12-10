@@ -60,6 +60,7 @@ mod debug_v4;
 mod debug_v5;
 mod debug_v6;
 mod debug_v7;
+mod debug_v8;
 mod declared_memory;
 mod deny;
 mod derived_ops;

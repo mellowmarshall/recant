@@ -22,7 +22,8 @@ impl DisplayEntry {
         match self.format {
             Some(format) => path::show_as(s, host, format, &self.target),
             None => match memory_word(&self.target) {
-                Some(addr) => render::memory(s, index(addr)?, Some(1)),
+                Some(addr) => render::memory(s, index(addr)?, Some(1))
+                    .map_err(|_| "memory address out of range".into()),
                 None => print(s, host, &self.target),
             },
         }

@@ -229,12 +229,19 @@ impl Session {
         if dest > self.report.events.len() {
             return Err("step is outside the retained trace".into());
         }
-        self.prev_cursor = Some(self.cursor);
+        let start = self.cursor;
         self.hit = None;
         while self.cursor != dest {
             self.advance(self.cursor < dest, locations, false);
         }
+        self.moved_from(start);
         Ok(())
+    }
+
+    fn moved_from(&mut self, start: usize) {
+        if self.cursor != start {
+            self.prev_cursor = Some(start);
+        }
     }
 
     pub fn resolve_step(&self, target: &StepRef) -> Result<usize, String> {
@@ -246,11 +253,17 @@ impl Session {
                 .copied()
                 .ok_or_else(|| format!("no mark `{name}`")),
             StepRef::Prev => self.prev_cursor.ok_or_else(|| "no previous step".into()),
+            StepRef::Now => Ok(self.cursor),
         }
     }
 
     pub fn navigate(&mut self, nav: Nav, count: u64, locations: &Locations<'_>) {
-        self.prev_cursor = Some(self.cursor);
+        let start = self.cursor;
+        self.walk(nav, count, locations);
+        self.moved_from(start);
+    }
+
+    fn walk(&mut self, nav: Nav, count: u64, locations: &Locations<'_>) {
         self.hit = None;
         let forward = matches!(
             nav,
@@ -295,10 +308,11 @@ impl Session {
     }
 
     pub fn run_until(&mut self, forward: bool, cond: &Condition, locations: &Locations<'_>) {
-        self.prev_cursor = Some(self.cursor);
+        let start = self.cursor;
         self.hit = None;
         let verb = if forward { "until" } else { "runtil" };
         while self.advance(forward, locations, true) {
+            self.moved_from(start);
             if cond.holds(&self.state) {
                 let mark = format!("{verb} {}", cond.text);
                 self.hit = Some(match self.hit.take() {

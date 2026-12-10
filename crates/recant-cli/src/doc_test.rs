@@ -86,11 +86,21 @@ fn modifiers(info: &str) -> Option<Vec<String>> {
 }
 
 /// The diagnostic codes a `compile_fail` doc-test requires: `None` without
-/// `compile_fail`, an empty list for bare `compile_fail` (any failure).
+/// `compile_fail`, an empty list for bare `compile_fail` (any failure). The
+/// modifiers are checked in source order; the first unknown or malformed one
+/// is the error.
 fn expected_codes(t: &DocTest) -> Result<Option<Vec<String>>, String> {
     let mut found = false;
     let mut codes: Vec<String> = Vec::new();
-    for m in t.modifiers.iter().filter(|m| m.starts_with("compile_fail")) {
+    for m in &t.modifiers {
+        if matches!(m.as_str(), "ignore" | "no_run" | "zero_burn") {
+            continue;
+        }
+        if !m.starts_with("compile_fail") {
+            return Err(format!(
+                "unknown doc-test modifier `{m}`: expected `ignore`, `no_run`, `zero_burn`, `compile_fail`, or `compile_fail(CODE, ...)`"
+            ));
+        }
         found = true;
         if m == "compile_fail" {
             continue;
@@ -206,8 +216,11 @@ fn command(o: Options) -> TestCmd {
 }
 
 /// Check and run one doc-test. `ignore` skips it; `no_run` checks it and
-/// runs no `// run:` line; `compile_fail` requires the check to fail and
-/// `compile_fail(CODE, ...)` requires it to report every listed code.
+/// runs no `// run:` line; `zero_burn` requires its R-MIR to hold no `burn`
+/// or `unburn` instruction, as `--zero-burn` does for every block;
+/// `compile_fail` requires the check to fail and `compile_fail(CODE, ...)`
+/// requires it to report every listed code. A block that is not ignored fails
+/// on an unknown modifier, and on `compile_fail` combined with `zero_burn`.
 pub(crate) fn run_one(t: &DocTest, o: Options) -> Outcome {
     if t.unclosed {
         return Outcome::Failed(UNCLOSED.into());
@@ -218,6 +231,16 @@ pub(crate) fn run_one(t: &DocTest, o: Options) -> Outcome {
     let expected = match expected_codes(t) {
         Ok(expected) => expected,
         Err(reason) => return Outcome::Failed(reason),
+    };
+    if expected.is_some() && t.has("zero_burn") {
+        return Outcome::Failed(
+            "conflicting doc-test modifiers: `compile_fail` cannot be combined with `zero_burn`"
+                .into(),
+        );
+    }
+    let o = Options {
+        zero_burn: o.zero_burn || t.has("zero_burn"),
+        ..o
     };
     let body = if t.has("no_run") || expected.is_some() {
         t.body

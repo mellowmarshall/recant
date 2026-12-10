@@ -39,9 +39,11 @@ pub(crate) const USAGE: &str =
              --check reports broken intra-doc links and doc coverage of modules and items.
              --deny-missing-docs implies --check and fails when a module or item has no docs.
              --test runs fenced recant or rc code blocks in docs: each must check and pass
-             its // run: lines; `ignore` skips a block, `no_run` only checks it and
-             `compile_fail` requires its check to fail and `compile_fail(CODE)` requires
-             it to report each listed diagnostic code. Backtick and tilde fences work.
+             its // run: lines; `ignore` skips a block, `no_run` only checks it, `zero_burn`
+             requires zero burn/unburn instructions in that block, `compile_fail` requires
+             its check to fail and `compile_fail(CODE)` requires it to report each listed
+             diagnostic code (unknown modifiers and `compile_fail` + `zero_burn` fail).
+             Backtick and tilde fences work.
              --engine (default mir), --opt and --zero-burn run doc-tests as recant test does.
 ";
 

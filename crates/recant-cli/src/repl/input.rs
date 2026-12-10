@@ -57,13 +57,60 @@ fn scan(text: &str) -> Scan {
     Scan { chars, depth }
 }
 
-fn dangling(text: &str) -> bool {
+fn word<'a>(h: &'a str, kw: &str) -> Option<&'a str> {
+    h.strip_prefix(kw)
+        .filter(|r| r.starts_with(char::is_whitespace))
+        .map(str::trim_start)
+}
+
+fn type_header(rest: &str) -> bool {
+    let end = rest
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(rest.len());
+    let after = rest[end..].trim();
+    end > 0
+        && (after.is_empty()
+            || after.starts_with('<') && (after.ends_with('>') || !after.contains('>')))
+}
+
+fn open(text: &str) -> bool {
     let c = code(text);
-    !c.trim().is_empty() && attributes(&c).is_empty()
+    if c.trim().is_empty() {
+        return false;
+    }
+    let h = attributes(&c).trim();
+    if h.is_empty() {
+        return true;
+    }
+    let closed = scan(h)
+        .chars
+        .iter()
+        .any(|c| c.kind == Kind::Code && c.depth == 0 && matches!(c.ch, '{' | ';'));
+    if closed {
+        return false;
+    }
+    let konst = word(h, "const");
+    if word(h, "fn").is_some()
+        || konst.and_then(|r| word(r, "fn")).is_some()
+        || word(h, "impl").is_some()
+        || h.starts_with("impl<")
+    {
+        return true;
+    }
+    if let Some(rest) = word(h, "struct").or_else(|| word(h, "enum")) {
+        return type_header(rest);
+    }
+    (konst.is_some() || word(h, "type").is_some()) && h.ends_with('=')
 }
 
 pub(super) fn complete(text: &str) -> bool {
-    scan(text).depth <= 0 && !dangling(text)
+    if scan(text).depth > 0 {
+        return false;
+    }
+    let c = code(text);
+    let last = c.lines().map(str::trim).rfind(|l| !l.is_empty());
+    last.is_some_and(|l| l.starts_with(':'))
+        || !split_top(text, ';').last().is_some_and(|t| open(t))
 }
 
 pub(super) fn split_top(text: &str, at: char) -> Vec<String> {
@@ -93,17 +140,20 @@ pub(super) fn commands(text: &str) -> Vec<String> {
     for (end, cut) in cuts.chain([(text.len(), ';')]) {
         let chunk = text[start..end].trim();
         start = end + 1;
-        if !chunk.is_empty()
-            && (dangling(chunk) || !held.is_empty() && code(chunk).trim().is_empty())
-        {
+        if chunk.starts_with(':') {
+            if !held.is_empty() {
+                out.push(std::mem::take(&mut held).trim_end().to_owned());
+            }
+            out.push(chunk.to_owned());
+        } else if held.is_empty() && code(chunk).trim().is_empty() {
+            if !chunk.is_empty() {
+                out.push(chunk.to_owned());
+            }
+        } else if !chunk.is_empty() {
             held += chunk;
             held.push('\n');
-        } else if !chunk.is_empty() {
-            if !held.is_empty() && chunk.starts_with(':') {
+            if !open(&held) && !code(&held).trim().is_empty() {
                 out.push(std::mem::take(&mut held).trim_end().to_owned());
-                out.push(chunk.to_owned());
-            } else {
-                out.push(std::mem::take(&mut held) + chunk);
             }
         }
         if cut == ';' && !held.is_empty() {
@@ -147,10 +197,12 @@ pub(super) fn items(text: &str) -> Vec<String> {
     for piece in split_at(text, |c| c == '\n') {
         pending.push_str(&piece);
         pending.push('\n');
-        let code = code(&pending);
-        if !code.trim().is_empty() && !attributes(&code).is_empty() {
+        if !code(&pending).trim().is_empty() && !open(&pending) {
             items.push(std::mem::take(&mut pending).trim().to_owned());
         }
+    }
+    if !code(&pending).trim().is_empty() {
+        items.push(pending.trim().to_owned());
     }
     items
 }

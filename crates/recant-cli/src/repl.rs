@@ -221,6 +221,7 @@ impl Repl {
             "save" => ("save", Err(":save needs a file".into())),
             "state" => ("state", tools::state(&self.now.defs, &self.now.store, rest)),
             "drop" => ("drop", self.drop_item(rest)),
+            "show" => ("show", tools::show(&self.now.defs, rest)),
             "fuzz" => ("fuzz", tools::fuzz(&self.now.defs, self.limits, rest)),
             "fmt" => none("fmt", &mut || tools::fmt(&self.now.defs)),
             "lint" => none("lint", &mut || tools::lint(&self.now.defs)),

@@ -171,6 +171,9 @@ pub(super) fn fuzz(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, Str
         Some(s) => number(s)
             .ok_or_else(|| format!(":fuzz seed must be an unsigned 64-bit integer, not `{s}`"))?,
     };
+    if !defs.has_main() {
+        return Err("no fn main in session: define fn main() before :fuzz".into());
+    }
     check::defs(defs)?;
     let session = crate::fuzz::Session {
         iterations,
@@ -195,6 +198,22 @@ pub(super) fn fuzz(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, Str
 
 fn formatted(defs: &Defs) -> Result<String, String> {
     recant_fmt::format_str(&defs.source(None, None)).map_err(|ds| check::diagnostics(&ds))
+}
+
+pub(super) fn show(defs: &Defs, name: &str) -> Result<Reply, String> {
+    if name.is_empty() {
+        return Err(":show needs a definition name".into());
+    }
+    if name.split_whitespace().count() > 1 {
+        return Err(":show takes one name".into());
+    }
+    let source = defs
+        .get(name)
+        .ok_or_else(|| format!("no definition `{name}`"))?;
+    with(
+        format!("{source}\n"),
+        format!(",\"name\":{},\"source\":{}", string(name), string(source)),
+    )
 }
 
 pub(super) fn fmt(defs: &Defs) -> Result<Reply, String> {

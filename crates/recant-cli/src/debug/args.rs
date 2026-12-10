@@ -9,6 +9,7 @@ pub(crate) const FLAGS: &[&str] = &[
     "--fuel=",
     "--budget=",
     "--opt",
+    "--zero-burn",
     "--max-events=",
     "--commands=",
     "--script=",
@@ -29,6 +30,7 @@ pub struct Args {
     pub(crate) script: Option<String>,
     pub(crate) json: bool,
     pub(crate) named: bool,
+    pub(crate) zero_burn: bool,
 }
 
 pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
@@ -97,5 +99,6 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
         script,
         json: values.contains_key("--json"),
         named: values.contains_key("--named"),
+        zero_burn: values.contains_key("--zero-burn"),
     })
 }

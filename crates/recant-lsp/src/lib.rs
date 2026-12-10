@@ -55,6 +55,7 @@ mod inlay_hints;
 mod quickfix;
 mod syntax_nodes;
 
+mod charge_quickfix;
 mod const_match_quickfix;
 mod const_mut_quickfix;
 mod match_quickfix;

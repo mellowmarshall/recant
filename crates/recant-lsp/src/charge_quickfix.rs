@@ -1,0 +1,216 @@
+#![doc = "Charge and entry-point quick fixes: wake what `main` leaves parked, remove a redundant `wake` or `park`, and add a missing `main`."]
+
+use crate::analysis::{Analysis, Report};
+use crate::imports::Source;
+use crate::syntax_nodes;
+use recant_ast::diag::Code;
+use recant_ast::span::Span;
+use recant_syntax::grammar::Rule;
+
+type Fix = (String, Span, String);
+
+pub(crate) fn fix(doc: &Analysis, report: &Report, code: Code) -> Option<Vec<Fix>> {
+    let source = &doc.graph.files[0];
+    match code {
+        Code::EndParked => Some(end_parked(source, report).into_iter().collect()),
+        Code::WakeLive => Some(redundant(source, report, &["wake", "wakez"])),
+        Code::ParkParked => Some(redundant(source, report, &["park", "parkz"])),
+        Code::NoMain => Some(vec![no_main(source)]),
+        _ => None,
+    }
+}
+
+#[doc = "The `wake`/`wakez` statement for each variable the report names, or none when any entry is not a plain parked variable."]
+fn wakes(message: &str) -> Option<Vec<(&'static str, String)>> {
+    let list = message
+        .split_once("`main` ends with ")?
+        .1
+        .split_once(" parked;")?
+        .0;
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    for entry in list.split(", ") {
+        let (name, state) = entry.strip_prefix('`')?.split_once("` (")?;
+        let op = match state.strip_suffix(')')? {
+            "parked" => "wake",
+            "parked NullZero" => "wakez",
+            _ => return None,
+        };
+        if name.is_empty() || name.starts_with('$') {
+            return None;
+        }
+        let base = name
+            .strip_suffix("__lo")
+            .or_else(|| name.strip_suffix("__hi"))
+            .unwrap_or(name);
+        let var = base.replace("__", ".");
+        if !out.iter().any(|(o, v)| *o == op && *v == var) {
+            out.push((op, var));
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+#[doc = "The token range `[start, end)` of the top-level procedure named `main`."]
+fn main_range(source: &Source) -> Option<(usize, usize)> {
+    let tree = syntax_nodes::tree(source)?;
+    tree.kids.iter().find_map(|node| {
+        if node.rule != Rule::Procedure {
+            return None;
+        }
+        let tokens = &source.tokens[node.start..node.end];
+        let named = tokens
+            .iter()
+            .position(|t| matches!(t.text.as_str(), "fn" | "procedure"))
+            .and_then(|at| tokens.get(at + 1))
+            .is_some_and(|t| t.text == "main");
+        named.then_some((node.start, node.end))
+    })
+}
+
+fn line_start(text: &str, offset: usize) -> usize {
+    text[..offset].rfind('\n').map_or(0, |at| at + 1)
+}
+
+fn line_end(text: &str, offset: usize) -> usize {
+    text[offset..]
+        .find('\n')
+        .map_or(text.len(), |at| offset + at)
+}
+
+fn indent(text: &str, offset: usize) -> &str {
+    let rest = &text[line_start(text, offset)..];
+    &rest[..rest.len() - rest.trim_start_matches([' ', '\t']).len()]
+}
+
+fn end_parked(source: &Source, report: &Report) -> Option<Fix> {
+    let wakes = wakes(&report.message)?;
+    let title = match wakes.as_slice() {
+        [(_, var)] => format!("Wake `{var}` at end of `main`"),
+        _ => "Wake parked variables at end of `main`".into(),
+    };
+    let statements: Vec<String> = wakes
+        .iter()
+        .map(|(op, var)| format!("{op} {var}"))
+        .collect();
+    let (start, end) = main_range(source)?;
+    let text = &source.text;
+    let tokens = &source.tokens;
+    let last = tokens.get(end.checked_sub(1)?)?;
+    if !recant_syntax::edition::is_modern(tokens) {
+        let pad = indent(text, last.span.start);
+        let pad = if pad.is_empty() { "  " } else { pad };
+        let body: Vec<String> = statements.iter().map(|s| format!("{pad}{s}")).collect();
+        let eol = line_end(text, last.span.end);
+        let tail = &text[last.span.end..eol];
+        return Some((
+            title,
+            Span::new(last.span.end, eol),
+            format!(";{tail}\n{}", body.join(";\n")),
+        ));
+    }
+    if last.text != "}" || end < start + 2 {
+        return None;
+    }
+    let prev = &tokens[end - 2];
+    let close = last.span.start;
+    if text[line_start(text, close)..close].trim().is_empty() {
+        let pad = if prev.text == "{" {
+            format!("{}  ", indent(text, close))
+        } else {
+            indent(text, prev.span.start).to_owned()
+        };
+        let body: String = statements.iter().map(|s| format!("{pad}{s}\n")).collect();
+        return Some((title, Span::point(line_start(text, close)), body));
+    }
+    let joined = statements.join("; ");
+    match prev.text.as_str() {
+        "{" => Some((
+            title,
+            Span::new(prev.span.end, close),
+            format!(" {joined} "),
+        )),
+        ";" => Some((title, Span::point(prev.span.end), format!(" {joined}"))),
+        _ => Some((title, Span::point(prev.span.end), format!("; {joined}"))),
+    }
+}
+
+#[doc = "Removal candidates for the redundant `wake` or `park` at the report, cleanest first."]
+fn redundant(source: &Source, report: &Report, keywords: &[&str]) -> Vec<Fix> {
+    let tokens = &source.tokens;
+    let text = &source.text;
+    let Some(at) = tokens.iter().position(|t| {
+        keywords.contains(&t.text.as_str())
+            && t.span.start <= report.span.start
+            && report.span.start < t.span.end
+    }) else {
+        return Vec::new();
+    };
+    let keyword = &tokens[at];
+    let mut stop = at + 1;
+    while let Some(t) = tokens.get(stop)
+        && !matches!(t.text.as_str(), ";" | "}")
+        && !text[keyword.span.start..t.span.start].contains('\n')
+    {
+        stop += 1;
+    }
+    if stop == at + 1 {
+        return Vec::new();
+    }
+    let statement = Span::new(keyword.span.start, tokens[stop - 1].span.end);
+    let title = format!("Remove redundant `{}`", keyword.text);
+    let first = line_start(text, statement.start);
+    let last = line_end(text, statement.end);
+    let before = &text[first..statement.start];
+    let after = &text[statement.end..last];
+    let own_line = before.trim().is_empty() && matches!(after.trim(), "" | ";");
+    let mut spans = Vec::new();
+    if own_line {
+        spans.push((Span::new(first, (last + 1).min(text.len())), String::new()));
+    }
+    let tail = after.trim_start();
+    if let Some(rest) = tail.strip_prefix(';') {
+        let gap = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        let end = statement.end + (after.len() - rest.len()) + gap;
+        spans.push((Span::new(statement.start, end), String::new()));
+    }
+    let head = text[..statement.start].trim_end();
+    if head.ends_with(';') && !after.contains("//") {
+        spans.push((Span::new(head.len() - 1, statement.end), String::new()));
+    }
+    if before.trim_end().ends_with('{') && tail.starts_with('}') {
+        let lead = before.len() - before.trim_end().len();
+        spans.push((
+            Span::new(statement.start - lead, statement.end),
+            String::new(),
+        ));
+    }
+    if own_line && !recant_syntax::edition::is_modern(tokens) {
+        spans.push((statement, "skip".into()));
+    }
+    spans
+        .into_iter()
+        .filter(|(span, _)| !text[span.start..span.end].contains("//"))
+        .map(|(span, replacement)| (title.clone(), span, replacement))
+        .collect()
+}
+
+fn no_main(source: &Source) -> Fix {
+    let text = &source.text;
+    let sep = if text.is_empty() {
+        ""
+    } else if text.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let (title, body) = if recant_syntax::edition::is_modern(&source.tokens) {
+        ("Add empty `fn main()`", "fn main() {}\n")
+    } else {
+        ("Add empty `procedure main`", "procedure main\n  skip\n")
+    };
+    (
+        title.into(),
+        Span::point(text.len()),
+        format!("{sep}{body}"),
+    )
+}

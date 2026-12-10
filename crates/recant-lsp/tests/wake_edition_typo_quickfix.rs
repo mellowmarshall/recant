@@ -126,13 +126,16 @@ fn wake_mode_flips_beside_other_charge_errors() {
         "{MODERN}x: u32\ny: u32\nfn main() {{ parkz x; wake x; park y; park y; wake y }}\n"
     );
     assert_eq!(codes(&mut c, &parked), ["R-CHG-003", "R-CHG-004"]);
-    assert_eq!(titles(&mut c, &parked), [TO_WAKEZ]);
+    assert_eq!(
+        titles(&mut c, &parked),
+        [TO_WAKEZ, "Remove redundant `park`"]
+    );
     let next = take(&mut c, &parked, TO_WAKEZ);
     assert_eq!(codes(&mut c, &next), ["R-CHG-004"]);
-    assert_eq!(titles(&mut c, &next), Vec::<String>::new());
+    assert_eq!(titles(&mut c, &next), ["Remove redundant `park`"]);
     let live = format!("{MODERN}x: u32\ny: u32\nfn main() {{ parkz x; wake x; wake y }}\n");
     assert_eq!(codes(&mut c, &live), ["R-CHG-003", "R-CHG-002"]);
-    assert_eq!(titles(&mut c, &live), [TO_WAKEZ]);
+    assert_eq!(titles(&mut c, &live), [TO_WAKEZ, "Remove redundant `wake`"]);
     c.close();
 }
 
@@ -142,10 +145,10 @@ fn wake_of_a_live_variable_offers_no_flip() {
     c.initialize();
     let modern = format!("{MODERN}x: u32\nfn main() {{ wake x }}\n");
     assert_eq!(codes(&mut c, &modern), ["R-CHG-002"]);
-    assert_eq!(titles(&mut c, &modern), Vec::<String>::new());
+    assert_eq!(titles(&mut c, &modern), ["Remove redundant `wake`"]);
     let first = "x\n\nprocedure main\n  wakez x\n";
     assert_eq!(codes(&mut c, first), ["R-CHG-002"]);
-    assert_eq!(titles(&mut c, first), Vec::<String>::new());
+    assert_eq!(titles(&mut c, first), ["Remove redundant `wakez`"]);
     c.close();
 }
 

@@ -76,7 +76,7 @@ fn classify(doc: &Analysis, index: usize) -> Option<(usize, usize)> {
                     Class::Variant => (4, false),
                     Class::TypeAlias => (1, false),
                     Class::Procedure => (if hit.symbol.owner.is_some() { 6 } else { 5 }, false),
-                    Class::ConstFunction => (5, true),
+                    Class::ConstFunction => (if hit.symbol.owner.is_some() { 6 } else { 5 }, true),
                     Class::Const => (7, true),
                     Class::Field => (8, false),
                     Class::Variable | Class::Array => (7, false),
@@ -89,6 +89,12 @@ fn classify(doc: &Analysis, index: usize) -> Option<(usize, usize)> {
                         | (usize::from(readonly) << 1)
                         | (usize::from(hit.secret) << 2),
                 ));
+            }
+            if recant_syntax::edition::is_modern(&source.tokens)
+                && matches!(token.text.as_str(), "true" | "false")
+                && (index == 0 || !matches!(source.tokens[index - 1].text.as_str(), "." | "::"))
+            {
+                return Some((0, 0));
             }
             matches!(
                 token.text.as_str(),

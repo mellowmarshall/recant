@@ -284,10 +284,12 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
     let mut push_symbol = |hit: Resolved<'_>| {
         let symbol = hit.symbol;
         if symbol.name.starts_with(prefix) && seen.insert(symbol.name.clone()) {
+            let comment = crate::doc_comments::for_symbol(&doc.graph.files[hit.file], symbol);
             items.push(completion_item(
                 &symbol.name,
                 symbol.class.completion(),
                 signature(doc, hit.file, symbol),
+                comment.as_deref(),
             ));
         }
     };
@@ -345,7 +347,15 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
                         symbol.class == Class::Impl && symbols::contains(symbol.span, offset)
                     })
                 {
-                    items.push(completion_item("Self", 22, &owner.name));
+                    let target = owner.name.strip_prefix("impl ").unwrap_or(&owner.name);
+                    let target = target.split('<').next().unwrap_or(target).trim();
+                    let comment = [Class::Struct, Class::Enum]
+                        .into_iter()
+                        .find_map(|c| doc.named(0, owner.span.start, target, Some(c)))
+                        .and_then(|hit| {
+                            crate::doc_comments::for_symbol(&doc.graph.files[hit.file], hit.symbol)
+                        });
+                    items.push(completion_item("Self", 22, &owner.name, comment.as_deref()));
                 }
                 for keyword in
                     crate::keyword_docs::keywords(modern).filter(|word| word.starts_with(prefix))
@@ -356,6 +366,7 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
                             keyword,
                             kind,
                             crate::keyword_docs::keyword_detail(keyword),
+                            None,
                         ));
                     }
                 }
@@ -365,12 +376,22 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
     Json::Array(items)
 }
 
-fn completion_item(label: &str, kind: u8, detail: &str) -> Json {
-    object([
+pub(crate) fn completion_item(label: &str, kind: u8, detail: &str, doc: Option<&str>) -> Json {
+    let item = object([
         ("label", string(label)),
         ("kind", number(kind)),
         ("detail", string(detail)),
-    ])
+    ]);
+    match (item, doc.filter(|doc| !doc.is_empty())) {
+        (Json::Object(mut fields), Some(doc)) => {
+            fields.insert(
+                "documentation".into(),
+                object([("kind", string("markdown")), ("value", string(doc))]),
+            );
+            Json::Object(fields)
+        }
+        (item, _) => item,
+    }
 }
 
 pub(crate) fn diagnostic(doc: &Analysis, report: &Report) -> Json {

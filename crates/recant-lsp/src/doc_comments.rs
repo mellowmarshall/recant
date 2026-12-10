@@ -14,6 +14,7 @@ pub(crate) fn for_symbol(source: &Source, symbol: &Symbol) -> Option<String> {
     }
     let line = head.rfind('\n').map_or(0, |at| at + 1);
     let lead = head[line..].trim();
+    let lead = lead.strip_suffix("const").map_or(lead, str::trim_end);
     if !lead.is_empty() && !attributes(lead) {
         return None;
     }
@@ -23,7 +24,7 @@ pub(crate) fn for_symbol(source: &Source, symbol: &Symbol) -> Option<String> {
     while at > 0 {
         let raw = lines[at - 1].trim_start();
         if let Some(rest) = raw.strip_prefix("///").filter(|r| !r.starts_with('/')) {
-            found.push(rest.strip_prefix(' ').unwrap_or(rest));
+            found.push(rest.strip_prefix(' ').unwrap_or(rest).trim_end());
             at -= 1;
         } else if found.is_empty()
             && let Some(first) = attribute_start(&lines[..at])

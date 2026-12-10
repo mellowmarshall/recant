@@ -271,7 +271,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         Cmd::Man(c) => man::command(&c),
         Cmd::Cost(c) => {
             let (params, _) = profile_energy::params(&args::EnergyOpts {
-                params: project::energy_params(&c.file, c.params.clone())?,
+                params: project::energy_params(c.path(), c.params.clone())?,
                 cmos_ops: None,
                 cmos_rv32: None,
             })?;

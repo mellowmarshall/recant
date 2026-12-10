@@ -52,6 +52,7 @@ pub fn usage() -> String {
                           [--fail-on-regression [--max-regression-pct PCT]] [--zero-burn]
   recant cost FILE [--lift FUNC] [--json | --markdown] [--budgets FILE] [--params PARAMS]
                    [--opt] [--proc NAME] [--summary] [--zero-burn]
+                   [--stdin-filepath PATH] (input: FILE|-)
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt]
                      [--set PATH=VALUE ... | --replay W,W,... | --replay '{{ PATH = VALUE, ... }}']
@@ -192,7 +193,9 @@ pub fn usage() -> String {
              GitHub-Flavored Markdown report; --opt: the R-MIR optimized first (recant-opt; sites
              are R-MIR places, not lines); --proc NAME: that procedure only (its budgets too);
              --summary: no R-NRG-001 notes; --zero-burn: each selected procedure must be
-             bounded and erase no bit (R-NRG-002, R-NRG-003, exit 1)
+             bounded and erase no bit (R-NRG-002, R-NRG-003, exit 1); - reads the one
+             source from stdin, after -- it is a file named -; --stdin-filepath PATH names
+             stdin in the report and resolves its imports and project from PATH's directory
   onnx       import a QDQ-quantized ONNX model (recant-onnx): its input and output quantization,
              its stages, ROM and store, and its R-MIR checked well formed; --json: one object
              (src/onnx_json.rs states the schema); exit 1 when a check against the record fails

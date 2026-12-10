@@ -90,8 +90,28 @@ pub fn costed(
     lift: Option<&str>,
     opt: bool,
 ) -> Result<(Costed, Option<PathBuf>), Exit> {
-    let src = stages::read(file)?;
-    let (id, root) = energy_budget::locate(file);
+    costed_src(file, stages::read(file)?, lift, opt)
+}
+
+/// [`costed`] for the text `src` named `file`, which need not be on disk
+/// (standard input): `file` names it in the output, and its directory
+/// resolves its imports and finds its repository root.
+pub fn costed_src(
+    file: &str,
+    src: String,
+    lift: Option<&str>,
+    opt: bool,
+) -> Result<(Costed, Option<PathBuf>), Exit> {
+    costed_with(file, src, lift, opt, located(file))
+}
+
+fn costed_with(
+    file: &str,
+    src: String,
+    lift: Option<&str>,
+    opt: bool,
+    (id, root): (String, Option<PathBuf>),
+) -> Result<(Costed, Option<PathBuf>), Exit> {
     let Some(func) = lift else {
         let m = stages::module(file, &src, opt)?;
         let map = match opt {
@@ -115,6 +135,24 @@ pub fn costed(
     }
     let m = l.memory.map_or(l.module, |w| w.module);
     Ok((Costed::new(id, crate::certify::optimized(&m), None), root))
+}
+
+/// The id and repository root of the program named `file`
+/// (`energy_budget::locate`). A name with no file (standard input's) is
+/// looked for under its nearest real directory, so that in a project its id
+/// is the one a file there has; outside a project it stays the name as given.
+fn located(file: &str) -> (String, Option<PathBuf>) {
+    let path = Path::new(".").join(file);
+    let real = |d: &Path| Some((std::fs::canonicalize(d).ok()?, path.strip_prefix(d).ok()?));
+    if !path.exists()
+        && let Some((dir, rest)) = path.ancestors().skip(1).find_map(real)
+    {
+        let anchored = energy_budget::locate(&dir.join(rest).to_string_lossy());
+        if anchored.1.is_some() {
+            return anchored;
+        }
+    }
+    energy_budget::locate(file)
 }
 
 /// The budgets: `--budgets FILE` (which must exist), else
@@ -192,7 +230,19 @@ fn zero_burn(c: &Costed, proc: &str) -> Budget {
 
 /// `recant cost`.
 pub fn command(a: &CostCmd, params: &Params) -> Result<Exit, Exit> {
-    let (c, root) = costed(&a.file, a.lift.as_deref(), a.opt)?;
+    let name = a.path();
+    let (src, where_at) = if a.stdin {
+        let src = crate::check_gate::read_stdin()?;
+        let where_at = if a.stdin_filepath.is_some() {
+            located(name)
+        } else {
+            ("-".to_owned(), None)
+        };
+        (src, where_at)
+    } else {
+        (stages::read(&a.file)?, energy_budget::locate(&a.file))
+    };
+    let (c, root) = costed_with(name, src, a.lift.as_deref(), a.opt, where_at)?;
     let names: Vec<&str> = c.procs().map(|(_, n)| n).collect();
     if let Some(p) = a.proc.as_deref()
         && !names.contains(&p)
@@ -205,7 +255,7 @@ pub fn command(a: &CostCmd, params: &Params) -> Result<Exit, Exit> {
         return Err(fail(Exit::Usage, msg));
     }
     let picked = |n: &str| a.proc.as_deref().is_none_or(|p| p == n);
-    let mut bs = with_source(&a.file, &c, a.budgets.as_deref(), root.as_deref())?;
+    let mut bs = with_source(name, &c, a.budgets.as_deref(), root.as_deref())?;
     if a.zero_burn {
         bs.extend(names.iter().filter(|n| picked(n)).map(|n| zero_burn(&c, n)));
     }

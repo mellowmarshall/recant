@@ -1308,6 +1308,27 @@ and `status/info` inspect state and source. `help/?` lists commands; `quit/q`
 ends the session. Verbs ignore case. See the language README for cursor and
 call-site rules.
 
+`print/x|u|d|b TARGET` (`p/x|u|d|b`) shows one integer path, lowered word, or
+`m[ADDR]` as hex, unsigned, signed, or binary. Binary uses a `0b` prefix and
+the declared width: 8, 16, 32, or 64 digits. A parked variable gets the same
+` park=peak` or ` park=NullZero` suffix that `print` gives; `m[ADDR]` has none.
+
+`display TARGET` and `display/x|u|d|b TARGET` add a numbered auto-display.
+Without a format, `TARGET` resolves as `print TARGET` does, and `m[ADDR]` shows
+one memory word. The target is evaluated one time first; an error adds nothing.
+Each status, and thus each navigation command, then ends with a `displays:`
+block that has one `  ID: VALUE` entry for each enabled display. `displays`
+lists them, `undisplay ID` removes one, and `disable display|d ID` and
+`enable display|d ID` turn one off or on (a disabled display stays listed as
+`[disabled]`). IDs count from 1 and are not used again. When a display exists,
+each JSON record has `displays`: a list of `id`, `target`, `format` (`null`,
+`"x"`, `"u"`, `"d"`, or `"b"`), `enabled`, and `value` (`null` when disabled).
+The key is absent when there are no displays. These commands do not move the
+cursor and do not repeat on an empty line.
+
+Sub-keywords ignore case too: `IF` in `break` and `watch`, and `BREAK`, `B`,
+`WATCH`, `W`, `DISPLAY`, and `D` in `disable` and `enable`.
+
 Associated `const fn` functions belong to a struct defined in the same module.
 Use `const fn new(x: u32) -> Self { Self { x: x } }` inside its `impl`.
 Use first parameter `self` for a value receiver or `mut self` for a mutable

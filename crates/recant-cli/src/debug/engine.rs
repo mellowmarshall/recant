@@ -1,5 +1,5 @@
 use super::cmd::{Nav, index};
-use super::{audit, cond::Condition, watch};
+use super::{audit, cond::Condition, display::DisplayEntry, watch};
 use crate::run_trace::Locations;
 use recant_mir::interp::{State, TraceDelta, TraceFrame, TraceReport, TraceSite};
 use std::collections::BTreeMap;
@@ -36,6 +36,8 @@ pub(super) struct Session {
     pub cursor: usize,
     pub breaks: BTreeMap<u64, Breakpoint>,
     pub watches: BTreeMap<String, watch::Watch>,
+    pub displays: BTreeMap<u64, DisplayEntry>,
+    pub next_display: u64,
     pub hit: Option<String>,
     next_id: u64,
 }
@@ -83,6 +85,8 @@ impl Session {
             cursor: 0,
             breaks: BTreeMap::new(),
             watches: BTreeMap::new(),
+            displays: BTreeMap::new(),
+            next_display: 1,
             hit: None,
             next_id: 1,
         }

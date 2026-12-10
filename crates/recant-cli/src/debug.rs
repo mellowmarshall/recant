@@ -5,6 +5,7 @@ mod cmd;
 mod cond;
 mod cond_enum;
 mod cond_lex;
+mod display;
 mod engine;
 mod json;
 mod path;
@@ -242,13 +243,28 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply,
             return path::show_as(s, view.host, format, &target).map(Into::into);
         }
         Command::Print(target) => {
-            return render::variables(s, target.as_deref())
-                .or_else(|e| match target {
-                    Some(t) => path::show(s, view.host, Some(&t))
-                        .map_err(|typed| if path::structured(&t) { typed } else { e }),
-                    None => Err(e),
-                })
-                .map(Into::into);
+            return match target {
+                Some(t) => display::print(s, view.host, &t),
+                None => render::variables(s, None),
+            }
+            .map(Into::into);
+        }
+        Command::Display(format, target) => {
+            return display::add(s, view.host, format, target).map(Into::into);
+        }
+        Command::Displays => return Ok(display::list(s).into()),
+        Command::Undisplay(id) => {
+            s.displays
+                .remove(&id)
+                .ok_or_else(|| format!("unknown display {id}"))?;
+            return Ok(format!("removed display {id}\n").into());
+        }
+        Command::ToggleDisplay(id, on) => {
+            s.displays
+                .get_mut(&id)
+                .ok_or_else(|| format!("unknown display {id}"))?
+                .enabled = on;
+            return Ok(format!("{} display {id}\n", toggled(on)).into());
         }
         Command::State(target) => {
             return path::show(s, view.host, target.as_deref()).map(Into::into);

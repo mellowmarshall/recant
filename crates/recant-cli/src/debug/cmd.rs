@@ -19,6 +19,30 @@ pub(super) enum Format {
     Hex,
     Unsigned,
     Signed,
+    Binary,
+}
+
+impl Format {
+    pub fn spec(self) -> char {
+        match self {
+            Format::Hex => 'x',
+            Format::Unsigned => 'u',
+            Format::Signed => 'd',
+            Format::Binary => 'b',
+        }
+    }
+
+    fn parse(kind: &str, verb: &str) -> Result<Self, String> {
+        match verb.split_once('/') {
+            Some((_, "x")) => Ok(Format::Hex),
+            Some((_, "u")) => Ok(Format::Unsigned),
+            Some((_, "d")) => Ok(Format::Signed),
+            Some((_, "b")) => Ok(Format::Binary),
+            _ => Err(format!(
+                "unknown {kind} format in `{verb}`: use /x, /u, /d, or /b"
+            )),
+        }
+    }
 }
 
 pub(super) enum Command {
@@ -26,6 +50,10 @@ pub(super) enum Command {
     ToggleBreak(u64, bool),
     ToggleWatch(String, bool),
     PrintAs(Format, String),
+    Display(Option<Format>, String),
+    Displays,
+    Undisplay(u64),
+    ToggleDisplay(u64, bool),
     Move(Nav, u64),
     Goto(usize),
     Until(bool, String),
@@ -133,7 +161,7 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
         }
         "break" => match rest {
             [target] => Command::Break((*target).into(), None),
-            [target, "if", cond @ ..] if !cond.is_empty() => {
+            [target, kw, cond @ ..] if kw.eq_ignore_ascii_case("if") && !cond.is_empty() => {
                 Command::Break((*target).into(), Some(cond.join(" ")))
             }
             _ => return Err("expected break LINE|PROC [if LHS OP RHS]".into()),
@@ -147,7 +175,7 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
         }
         "watch" => match rest {
             [target] => Command::Watch((*target).into(), None),
-            [target, "if", cond @ ..] if !cond.is_empty() => {
+            [target, kw, cond @ ..] if kw.eq_ignore_ascii_case("if") && !cond.is_empty() => {
                 Command::Watch((*target).into(), Some(cond.join(" ")))
             }
             _ => return Err("expected watch TARGET [if LHS OP RHS]".into()),
@@ -159,18 +187,39 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             }
             Command::Eval(rest.join(" "))
         }
-        "disable" | "enable" => match rest {
-            ["break" | "b", id] => Command::ToggleBreak(number(id)?, verb == "enable"),
-            ["watch" | "w", target] => Command::ToggleWatch((*target).into(), verb == "enable"),
-            _ => return Err(format!("expected {verb} break|b ID | watch|w TARGET")),
-        },
-        v if v.starts_with("p/") || v.starts_with("print/") => {
-            let format = match v.split_once('/') {
-                Some((_, "x")) => Format::Hex,
-                Some((_, "u")) => Format::Unsigned,
-                Some((_, "d")) => Format::Signed,
-                _ => return Err(format!("unknown print format in `{v}`: use /x, /u, or /d")),
+        "disable" | "enable" => {
+            let on = verb == "enable";
+            let kind = match rest {
+                [kind, _] => kind.to_ascii_lowercase(),
+                _ => String::new(),
             };
+            match (kind.as_str(), rest) {
+                ("break" | "b", [_, id]) => Command::ToggleBreak(number(id)?, on),
+                ("watch" | "w", [_, target]) => Command::ToggleWatch((*target).into(), on),
+                ("display" | "d", [_, id]) => Command::ToggleDisplay(number(id)?, on),
+                _ => {
+                    return Err(format!(
+                        "expected {verb} break|b ID | watch|w TARGET | display|d ID"
+                    ));
+                }
+            }
+        }
+        "display" => match rest {
+            [] => return Err("expected display TARGET".into()),
+            [target] => Command::Display(None, (*target).into()),
+            _ => return Err("expected one target".into()),
+        },
+        v if v.starts_with("display/") => {
+            let format = Format::parse("display", v)?;
+            match rest {
+                [] => return Err(format!("format requires a target: {v} TARGET")),
+                [target] => Command::Display(Some(format), (*target).into()),
+                _ => return Err("expected one target".into()),
+            }
+        }
+        "undisplay" => Command::Undisplay(number(one()?)?),
+        v if v.starts_with("p/") || v.starts_with("print/") => {
+            let format = Format::parse("print", v)?;
             match rest {
                 [] => return Err(format!("format requires a target: {v} TARGET")),
                 [target] => Command::PrintAs(format, (*target).into()),
@@ -213,6 +262,7 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             match other {
                 "breaks" => Command::Breaks,
                 "watches" => Command::Watches,
+                "displays" => Command::Displays,
                 "burns" => Command::Burns,
                 "parks" => Command::Parks,
                 "stats" => Command::Stats,

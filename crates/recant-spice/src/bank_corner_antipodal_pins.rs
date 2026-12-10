@@ -9,23 +9,30 @@
 //!   whereas the 8-point full-cycle mean `(1/8) Σ_{j=0..7} v(θ_j)` cancels
 //!   `k ∈ {1, 2, 3, 4, 5, 6, 7, 9}` to `<= 1.110e-16 V` (`< 1e-15 V`).
 //! - **`2×`-area DC comparator (`DC_COMP_AREA = 2`) and `bank_slow_cost` `Δη`:**
-//!   Replacing `SingleEnded`'s `8`-comparator DC sum (`σ/√8`) with a single
-//!   `1×` DC comparator (`9` shots) suffered a `1/150` `5.842 mV` underdamped
-//!   DC integrator ringing outlier on `1 MHz SS -40 °C` (`b1 = 299` at `1×`).
-//!   Sizing the dedicated 8-point-mean DC comparator at `2×` unit StrongARM
-//!   area (`offset/√2, noise/√2`, honestly charged as `STROBES + 2 = 10` unit
-//!   comparator equivalents in `Cost::per_cycle_mode`, `+25%` comparator energy)
-//!   cuts `300`-run max DC excursion to `1.289 mV` (`300/300 b1 = 0`) at a cost
-//!   of `Δη_mode = -0.000408..-0.001020` (`10 MHz`) / `-0.000556..-0.001389`
-//!   (`1 MHz`) at `σ = 1.0 mV`, and `-0.001633..-0.004082` (`10 MHz`) /
-//!   `-0.002222..-0.005556` (`1 MHz`) at `σ = 0.5 mV`.
-//! - **Deterministic `150`-run sweeps (`0×/1×/2×`) and `TT 25 °C` regression:**
+//!   Pinned in [`PINNED_DC_AREA_ABLATION`] (replayed in `run_part1`): a `1×`
+//!   DC comparator (`9` shots) suffers a `1/150` `5.842 mV` underdamped DC
+//!   integrator ringing outlier on `1 MHz SS -40 °C 1×` (`149/150, b1 = 299`;
+//!   `299/300, b1 = 299`), whereas `DC_COMP_AREA = 2` (`offset/√2, noise/√2`,
+//!   charged as `STROBES + 2 = 10` unit comparator equivalents in
+//!   `Cost::per_cycle_mode`, `+25%` comparator energy; unmodeled half-cycle
+//!   track/hold switches, hold-cap `kT/C`, and differential reference circuits
+//!   are disclosed) cuts `300`-run max DC excursion to `1.289 mV`
+//!   (`300/300 b1 = 0`) at `Δη_mode = -0.000408..-0.001020` (`10 MHz`) /
+//!   `-0.000556..-0.001389` (`1 MHz`) at `σ = 1.0 mV`, and `-0.001633..-0.004082`
+//!   (`10 MHz`, `Δη_vs_base = -0.006531..-0.016327`) / `-0.002222..-0.005556`
+//!   (`1 MHz`, `Δη_vs_base = -0.008889..-0.022222`) at `σ = 0.5 mV`.
+//! - **Deterministic `150`-run sweeps (`0×/1×/2×`), `0×` trade-offs & `TT 25 °C`:**
 //!   `Antipodal` achieves `0`-run hold drop and `b1 = 0` from `0×` to `1×` on
 //!   all `4` corners (`150/150`, `150/150`, `150/150`, `144/144` vs `#1625`'s
 //!   `SingleEnded` collapse to `7, 1, 45, 0 / 150`), and holds `150/150, l = 0,
 //!   b1 = 0` even at `2×` on `10M SS -40`, `10M FF 125`, and `1M SS -40`
 //!   (`1M FF 125 2×` keeps identical odd `ms = 0.1851` while the additive
 //!   `5.78 mV` `2×` peak reaches `87.6%` of `6.60 mV` `WAVE_MARGIN`).
+//!   *No-ripple (`0×`) trade-off vs `#1625` `SingleEnded`*: because `Antipodal`
+//!   accumulates `32` DC comparator decisions per `M = 32` update instead of
+//!   `SingleEnded`'s `256`, `0×` hold softens slightly on `1M FF 125 TT`
+//!   (`149 l=45 -> 144 l=131`), `1M SS -40 COR` (`130 -> 123`), `10M SS -40 COR`
+//!   (`l=175 -> 288`), and `TT 25 °C 1 MHz` (`147 l=44 -> 146 l=205`).
 //! - **Live `ngspice 45.2` (`6` runs) and `CORNER_EVEN_POLICY` `7/7`:**
 //!   All `4/4` `1×` runs hold `1024/1024, l = 0, rel = true, b1 = 0` on `TT`
 //!   margins (`3/4` also `1024/1024` on corner margins; `10M FF 125` holds
@@ -35,6 +42,7 @@
 //!   `admissible = true`.
 
 use crate::bank_corner_antipodal::{AntipodalEnergyRow, DcRectContrast};
+use crate::bank_corner_antipodal_dc::DcAreaAblationRow;
 use crate::bank_corner_even_policy::CornerEvenVerdict;
 use crate::bank_corner_even_signoff_pins::{LiveEvenSlowPin, RippleModelPin};
 use crate::bank_corner_even_slow_run::{EvenRippleModelRow, LiveEvenSlowResult};
@@ -146,6 +154,14 @@ pub const PINNED_ANTIPODAL_MODEL: [([RippleModelPin; 3], [RippleModelPin; 3]); 4
     ),
 ];
 
+/// Compact Part 1 `DC_COMP_AREA` (`1×` vs `2×`) ablation pin:
+/// `(area, hold_150, b1_150, hold_300, b1_300, max_dc_excursion_mv)`.
+pub type DcAreaPin = (usize, usize, usize, usize, usize, f64);
+
+/// Pinned Part 1 `DC_COMP_AREA ∈ {1, 2}` ablation on `1 MHz SS -40 °C 1×`.
+pub const PINNED_DC_AREA_ABLATION: [DcAreaPin; 2] =
+    [(1, 149, 299, 299, 299, 5.842), (2, 150, 0, 300, 0, 1.289)];
+
 /// Pinned Part 1 `TT 25 °C` (`0×`) regression (`[(SingleEnded, Antipodal); 2]`
 /// for `[10 MHz, 1 MHz]`).
 pub const PINNED_ANTIPODAL_TT_REG: [(RippleModelPin, RippleModelPin); 2] = [
@@ -250,6 +266,25 @@ fn assert_rm_pin(got: RelockSummary, want: RippleModelPin, tag: &str) {
         "{tag}"
     );
     assert!((got.max_share - want.2).abs() < 2e-4, "{tag} ms");
+}
+
+/// Assert `DC_COMP_AREA ∈ {1, 2}` ablation rows match [`PINNED_DC_AREA_ABLATION`].
+pub fn assert_part1_dc_area_ablation(rows: &[DcAreaAblationRow; 2]) {
+    for (g, w) in rows.iter().zip(&PINNED_DC_AREA_ABLATION) {
+        assert_eq!(
+            (g.area, g.hold_150, g.b1_150, g.hold_300, g.b1_300),
+            (w.0, w.1, w.2, w.3, w.4),
+            "r1-dc-area {}x",
+            w.0
+        );
+        assert!(
+            (g.max_dc_excursion_mv - w.5).abs() < 2e-3,
+            "r1-dc-area {}x max_dc {} != {}",
+            w.0,
+            g.max_dc_excursion_mv,
+            w.5
+        );
+    }
 }
 
 /// Assert `Antipodal` model sweeps and `TT 25 °C` regression match pins.

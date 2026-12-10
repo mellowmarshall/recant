@@ -51,8 +51,9 @@ pub const STROBE_SLOTS: usize = ROTATIONS * STROBES;
 
 /// Relative area (and energy) of the dedicated 8-point-mean DC comparator in
 /// [`StrobeMode::Antipodal`]: `2×` unit StrongARM area (`offset / √2`,
-/// `noise / √2`) prevents the `1/150` `5.84 mV` underdamped DC integrator
-/// ringing observed with a `1×` DC comparator at `1 MHz 0.60 V`.
+/// `noise / √2`), justified by [`crate::bank_corner_antipodal_pins::PINNED_DC_AREA_ABLATION`]
+/// (`1×` suffers a `5.842 mV` `b1 = 299` outlier at `1 MHz SS -40 °C`, vs
+/// `1.289 mV` and `300/300 b1 = 0` at `2×`).
 pub const DC_COMP_AREA: usize = 2;
 
 /// Comparator strobing topology per cycle.
@@ -233,18 +234,30 @@ impl Slow {
     }
 
     /// Dedicated DC comparator decision in cycle `n` on the 8-point full-cycle
-    /// mean `v_dc` against `target_dc` (`0.5 * V_dd`). Uses `j = STROBES` (`8`),
-    /// bit-disjoint from odd comparator indices `0..STROBES` in [`normal`],
-    /// chopped every [`ROTATIONS`] cycles, with Pelgrom-matched [`DC_COMP_AREA`]
-    /// (`2×` area -> `offset / √2`, `noise / √2`).
+    /// mean `v_dc` against `target_dc` (`0.5 * V_dd`), using [`DC_COMP_AREA`].
     #[inline]
     pub fn decide_dc(&self, target_dc: f64, seed: u64, n: usize, v_dc: f64) -> i64 {
+        self.decide_dc_area(target_dc, seed, n, v_dc, DC_COMP_AREA)
+    }
+
+    /// [`Slow::decide_dc`] with explicit DC comparator relative area `area`
+    /// (`offset / √area`, `noise / √area`). Uses `j = STROBES` (`8`),
+    /// bit-disjoint from odd comparator indices `0..STROBES` in [`normal`].
+    #[inline]
+    pub fn decide_dc_area(
+        &self,
+        target_dc: f64,
+        seed: u64,
+        n: usize,
+        v_dc: f64,
+        area: usize,
+    ) -> i64 {
         let chop = if self.chop && (n / ROTATIONS) % 2 == 1 {
             -1.0
         } else {
             1.0
         };
-        let inv_sqrt = (DC_COMP_AREA as f64).sqrt().recip();
+        let inv_sqrt = (area as f64).sqrt().recip();
         let off = (self.offset * chop + self.noise * normal(seed, n, STROBES)) * inv_sqrt;
         if target_dc - v_dc + off >= 0.0 { 1 } else { -1 }
     }

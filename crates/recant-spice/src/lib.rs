@@ -81,6 +81,7 @@ pub mod bank_burst_trace;
 pub mod bank_card_key;
 pub mod bank_clampgen_bench;
 pub mod bank_corner_antipodal;
+pub mod bank_corner_antipodal_dc;
 pub mod bank_corner_antipodal_pins;
 pub mod bank_corner_beol_lut;
 pub mod bank_corner_beol_lut_pins;

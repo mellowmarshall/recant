@@ -1,17 +1,18 @@
 //! Issue #1731 (Refs #586) Part 2: `1 MHz` derated `FixedBankCtrlTt` `d286p`
-//! `k3` post-hold creep closure across all `4` operating points
-//! (`SS/FF × {0.60 V 85 °C, 0.70 V 125 °C}`):
-//! - Stage A: pure schedule retune (`w_3`, `off`, `on`, `scale`) at fixed
+//! `k3` post-hold creep characterization and retune across all `4` operating
+//! points (`SS/FF × {0.60 V 85 °C, 0.70 V 125 °C}`):
+//! - Stage A: pure schedule retune (`w_3`, `off`, `on`, `scale`) at `#1625`'s
 //!   `LOOP_SIG05` (`V_os = 1.0 mV`, `σ = 0.5 mV`, where `V_os/σ = 2.0` causes
 //!   `4.48×` small-signal chopped-comparator gain collapse).
-//! - Stage B: Pelgrom-matched `LOOP_SIG05_PELGROM` (`V_os = 0.5 mV`, `σ = 0.5 mV`,
-//!   `0` extra energy vs `LOOP_SIG05` since `4×` StrongARM area cuts both thermal
-//!   noise `σ` and Pelgrom mismatch `V_os` by `2×`) across the same schedule grid.
+//! - Stage B: Pelgrom-matched `LOOP_SIG05_PELGROM` (`V_os = 0.5 mV`, `σ = 0.5 mV`),
+//!   correcting `#1625`'s `LOOP_SIG05` mismatch (which paired `4×`-area thermal
+//!   noise `σ = 0.5 mV` with `1×`-area `V_os = 1.0 mV`) at the same `σ = 0.5 mV`
+//!   comparator energy across the same schedule grid.
 //! - Pre-registered unified schedule [`SCHED_060_DERATED`] (`off = 1.0`,
 //!   `w_3 = 0.15`, keeping `GUARDED_060`'s `window = 16, on = 0.25, scale = 0.1875`)
 //!   paired with [`LOOP_SIG05_PELGROM`], verified on `MODEL_SETS_10` (`300`-run
-//!   holdout), `TT 25 °C` zero-regression, `StrobeMode::Antipodal`, and `14` live
-//!   `ngspice 45.2` `6,144`-cycle runs.
+//!   combined) and `MODEL_SETS_10[5..]` (`150`-run strictly unseen holdout),
+//!   `TT 25 °C`, `StrobeMode::Antipodal`, and `14` live `ngspice 45.2` runs.
 
 use std::f64::consts::PI;
 use std::path::Path;
@@ -43,8 +44,9 @@ use crate::s2lal_cache::Cache;
 use crate::vdd_flavor::{self as vf, Cond};
 
 /// Pelgrom-matched `4×`-area StrongARM comparator (`V_os = 0.5 mV, σ = 0.5 mV`):
-/// identical energy to [`LOOP_SIG05`] (`0` extra `Δη`), restoring `V_os/σ = 1.0`
-/// and `4.48×` small-signal chopped comparator gain.
+/// corrects `#1625`'s [`LOOP_SIG05`] (which paired `4×`-area `σ = 0.5 mV` with
+/// `1×`-area `V_os = 1.0 mV`), keeping identical `σ = 0.5 mV` comparator energy
+/// while restoring `V_os/σ = 1.0` and `4.48×` small-signal chopped gain.
 pub const LOOP_SIG05_PELGROM: Slow = Slow {
     offset: 0.5e-3,
     noise: 0.5e-3,
@@ -268,15 +270,18 @@ pub fn run_stage_ab_sweep(
 }
 
 /// Deterministic verification bundle for the pre-registered unified winner
-/// (`LOOP_SIG05_PELGROM`, [`SCHED_060_DERATED`]): `300`-run holdout, `TT 25 °C`
-/// (`150` & `300` runs), and `StrobeMode::Antipodal` compatibility.
+/// (`LOOP_SIG05_PELGROM`, [`SCHED_060_DERATED`]): `300`-run combined
+/// (`MODEL_SETS_10`), `150`-run strictly unseen holdout (`MODEL_SETS_10[5..]`),
+/// `TT 25 °C` (`150` & `300` runs), and `StrobeMode::Antipodal` compatibility.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DeratedWinnerChecks {
-    /// `MODEL_SETS_10` (`300`-run) holdout across all `4` derated corners (`SingleEnded`).
-    pub holdout_300: [HotSweepMetrics; 4],
-    /// `TT 25 °C` `150`-run zero-regression (`SingleEnded`).
+    /// `MODEL_SETS_10` (`300`-run combined: `5` tuning + `5` unseen sets) across `4` corners.
+    pub combined_300: [HotSweepMetrics; 4],
+    /// `MODEL_SETS_10[5..]` (`150`-run strictly unseen holdout) across `4` corners.
+    pub unseen_150: [HotSweepMetrics; 4],
+    /// `TT 25 °C` `150`-run (`SingleEnded`).
     pub tt_150: HotSweepMetrics,
-    /// `TT 25 °C` `300`-run zero-regression (`SingleEnded`).
+    /// `TT 25 °C` `300`-run (`SingleEnded`).
     pub tt_300: HotSweepMetrics,
     /// `MODEL_SETS` (`150`-run) across all `4` derated corners under `StrobeMode::Antipodal`.
     pub antipodal_150: [HotSweepMetrics; 4],
@@ -284,52 +289,27 @@ pub struct DeratedWinnerChecks {
     pub tt_antipodal_150: HotSweepMetrics,
 }
 
-/// Run all deterministic holdout, `TT` regression, and `Antipodal` compatibility
+/// Run all deterministic combined, strictly unseen holdout, `TT`, and `Antipodal`
 /// checks for (`LOOP_SIG05_PELGROM`, [`SCHED_060_DERATED`]).
 pub fn run_derated_winner_checks(tau_tt: f64, workers: usize) -> DeratedWinnerChecks {
     let sl = &LOOP_SIG05_PELGROM;
     let sc = &SCHED_060_DERATED;
+    let se = StrobeMode::SingleEnded;
+    let ap = StrobeMode::Antipodal;
+    let unseen_150 = eval_derated_4corners(tau_tt, sl, sc, se, &MODEL_SETS_10[5..], workers);
+    for (sp, r) in derated_corner_specs().iter().zip(&unseen_150) {
+        eprintln!(
+            "  R2-UNSEEN-150 {:<17} | COR=({}/150 l={} ms={:.4}) | k3_rms={:.4}%",
+            sp.label, r.cor.hold_ok, r.cor.longest_out, r.cor.max_share, r.k3_amp_rms_pct
+        );
+    }
     DeratedWinnerChecks {
-        holdout_300: eval_derated_4corners(
-            tau_tt,
-            sl,
-            sc,
-            StrobeMode::SingleEnded,
-            &MODEL_SETS_10,
-            workers,
-        ),
-        tt_150: eval_1m_tt_regression(
-            tau_tt,
-            sl,
-            sc,
-            StrobeMode::SingleEnded,
-            &MODEL_SETS,
-            workers,
-        ),
-        tt_300: eval_1m_tt_regression(
-            tau_tt,
-            sl,
-            sc,
-            StrobeMode::SingleEnded,
-            &MODEL_SETS_10,
-            workers,
-        ),
-        antipodal_150: eval_derated_4corners(
-            tau_tt,
-            sl,
-            sc,
-            StrobeMode::Antipodal,
-            &MODEL_SETS,
-            workers,
-        ),
-        tt_antipodal_150: eval_1m_tt_regression(
-            tau_tt,
-            sl,
-            sc,
-            StrobeMode::Antipodal,
-            &MODEL_SETS,
-            workers,
-        ),
+        combined_300: eval_derated_4corners(tau_tt, sl, sc, se, &MODEL_SETS_10, workers),
+        unseen_150,
+        tt_150: eval_1m_tt_regression(tau_tt, sl, sc, se, &MODEL_SETS, workers),
+        tt_300: eval_1m_tt_regression(tau_tt, sl, sc, se, &MODEL_SETS_10, workers),
+        antipodal_150: eval_derated_4corners(tau_tt, sl, sc, ap, &MODEL_SETS, workers),
+        tt_antipodal_150: eval_1m_tt_regression(tau_tt, sl, sc, ap, &MODEL_SETS, workers),
     }
 }
 

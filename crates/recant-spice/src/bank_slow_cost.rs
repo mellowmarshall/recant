@@ -55,7 +55,9 @@ impl Cost {
     /// [`StrobeMode::SingleEnded`] runs `STROBES` (`8`) comparator shots per
     /// strobed cycle; [`StrobeMode::Antipodal`] adds `1` dedicated DC comparator
     /// sized at [`DC_COMP_AREA`] (`2×` unit StrongARM area -> `STROBES + 2 = 10`
-    /// unit-shot equivalents, `+25%` comparator energy).
+    /// unit-shot equivalents, `+25%` comparator energy). Models StrongARM
+    /// comparator energy only; does not charge half-cycle track/hold switches,
+    /// hold-capacitor `kT/C` noise, or differential reference generation.
     pub fn per_cycle_mode(&self, s: &Slow, mode: StrobeMode) -> (f64, f64) {
         let shots = match mode {
             StrobeMode::SingleEnded => STROBES,

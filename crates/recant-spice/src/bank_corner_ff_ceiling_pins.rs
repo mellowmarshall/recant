@@ -5,31 +5,36 @@
 //!   On `FF 125 °C`, both picks only satisfy `longest <= 55` at `r = 1.00×`
 //!   (`149/150, l = 18` at `10 MHz`; `149/150, l = 45` at `1 MHz` in
 //!   `PINNED_CORNER_RATIOS`) before finite-sample seed tails lift `longest`
-//!   above `55` at `r >= 1.10×`, while keeping `>= 146/150` (`10 MHz`) through
-//!   `r = 2.00×` and `>= 142/150` (`1 MHz`) through `r = 3.00×`.
-//! - **Exact `b1 == 0` survival cliff and dimensionless `ω_9 τ_est` invariant:**
-//!   - `10 MHz FF 125 °C` (`τ_plant = 21.3152 ps`): last `b1 == 0` is
+//!   above `55` at `r >= 1.10×`. Across `[1.00×..2.00×]` (`10 MHz`), hold stays
+//!   `>= 143/150` (`143/150` at `1.50×` in `PINNED_CORNER_RATIOS`; `147/146` at
+//!   `1.60×/2.00×`); across `[1.00×..3.00×]` (`1 MHz`), hold stays `>= 139/150`
+//!   (`139/150` at `1.35×` in `PINNED_CORNER_RATIOS`; `142/145/144` at
+//!   `1.60×/2.00×/3.00×`).
+//! - **Grid-resolved `150`-run `b1 == 0` threshold and `ω_9 τ_est` scaling:**
+//!   - `10 MHz FF 125 °C` (`τ_plant = 21.3152 ps`): last `b1 == 0` grid point is
 //!     `r = 3.10×` (`τ_est = 66.08 ps`, `ω_9 τ_est = 0.03737`,
-//!     `Δ(ω_9 τ)² = 1.251e-3`, `114/150`); first `b1 > 0` is `r = 3.20×`
+//!     `Δ(ω_9 τ)² = 1.251e-3`, `114/150`); first `b1 > 0` grid point is `r = 3.20×`
 //!     (`b1 = 1`, `106/150`); first `0/150` collapse is `r = 5.00×`
 //!     (`ω_9 τ_est = 0.06027`, `Δ(ω_9 τ)² = 3.487e-3`, `b1 = 84,109`), hitting
 //!     total `b1 = 153,600` saturation at `r >= 6.00×` (`ω_9 τ_est >= 0.07232`).
-//!   - `1 MHz FF 125 °C` (`τ_plant = 43.1437 ps`): last `b1 == 0` is
+//!   - `1 MHz FF 125 °C` (`τ_plant = 43.1437 ps`): last `b1 == 0` grid point is
 //!     `r = 8.75×` (`τ_est = 377.51 ps`, `ω_9 τ_est = 0.02135`,
-//!     `Δ(ω_9 τ)² = 4.498e-4`, `100/150`); first `b1 > 0` is `r = 9.00×`
+//!     `Δ(ω_9 τ)² = 4.498e-4`, `100/150`); first `b1 > 0` grid point is `r = 9.00×`
 //!     (`b1 = 286`, `95/150`); first `0/150` collapse is `r = 15.00×`
 //!     (`ω_9 τ_est = 0.03660`, `Δ(ω_9 τ)² = 1.333e-3`, `b1 = 3,531`), hitting
 //!     total `b1 = 153,600` saturation at `r >= 25.00×` (`ω_9 τ_est >= 0.06099`).
-//!   - Both picks saturate `b1 = 153,600` at matching dimensionless
-//!     `ω_9 τ_est ≈ 0.061–0.072` (`Δ(ω_9 τ)² ≈ 3.71e-3–5.09e-3`), strictly below
-//!     the `SS -40 °C` ratio (`7.20× / 33.20×`), proving a single `SS -40 °C`-
-//!     fixed controller collapses `0/150, b1 = 153,600` on `FF 125 °C`.
+//!   - Both picks saturate `b1 = 153,600` at comparable `ω_9 τ_est ≈ 0.061–0.072`
+//!     (`Δ(ω_9 τ)² ≈ 3.71e-3–5.09e-3`), strictly below the `SS -40 °C` ratio
+//!     (`7.20× / 33.20×`), proving a single `SS -40 °C`-fixed controller
+//!     collapses `0/150, b1 = 153,600` on `FF 125 °C`.
 //! - **Live `ngspice 45.2` `6,144`-cycle boundary runs (`4` runs):**
 //!   Inside-cliff runs survive with `b1 = 0` (`10M 3.10×`: `922/1024, l = 90,
-//!   ms = 0.1683`; `1M 8.75×`: `1024/1024, l = 0, ms = 0.0950`), while
-//!   outside-cliff runs collapse (`10M 5.00×`: `0/1024, held = None,
+//!   ms = 0.1683`; `1M 8.75×`: `1024/1024, l = 0, rel = false, ms = 0.0950`),
+//!   while outside-cliff runs collapse (`10M 5.00×`: `0/1024, held = None,
 //!   ms = 7.0047, b1 = 923`; `1M 15.00×`: `102/1024, l = 505, ms = 0.7985` TT /
-//!   `0/1024, ms = 10.3801` COR).
+//!   `0/1024, ms = 10.3801` COR; note `rel = true` on both outside runs reflects
+//!   `tail(...).lock` checking `1.0×` full margin near the end of the `6,144`-cycle
+//!   record, e.g. `lock = Some((6043, 0, None))` on `10M 5.00×`, not joint-share lock).
 
 use crate::bank_corner_beol_lut::RatioPin;
 use crate::bank_corner_ff_ceiling::{FfCeilingPoint, LiveFfCeilingResult};
@@ -182,13 +187,17 @@ mod tests {
             (PINNED_FF_CEIL_1M[15].0, PINNED_FF_CEIL_1M[15].3),
             (0, 153600)
         );
-        // Matching dimensionless saturation scale ω_9 τ_est ≈ 0.060-0.072 across both picks.
+        // First full b1 = 153,600 saturation: 6.00x (10 MHz, idx 10) vs 25.00x (1 MHz, idx 14).
+        assert_eq!(
+            (PINNED_FF_CEIL_10M[10].3, PINNED_FF_CEIL_1M[14].3),
+            (153600, 153600)
+        );
         let tau10 = PINNED_CORNER_TAUS[0][4][4] * 1e-12;
         let tau1 = PINNED_CORNER_TAUS[1][4][4] * 1e-12;
-        let (w10, _, dw10) = omega9_tau_metrics(10e6, tau10, tau10 * 5.0);
+        let (w10, _, dw10) = omega9_tau_metrics(10e6, tau10, tau10 * 6.0);
         let (w1, _, dw1) = omega9_tau_metrics(1e6, tau1, tau1 * 25.0);
-        assert!((w10 - 0.06027).abs() < 1e-4 && (w1 - 0.06099).abs() < 1e-4);
-        assert!((dw10 / dw1 - 1.0).abs() < 0.07);
+        assert!((w10 - 0.07232).abs() < 1e-4 && (w1 - 0.06099).abs() < 1e-4);
+        assert!(dw10 > 5.0e-3 && dw1 > 3.7e-3 && w10 / w1 < 1.25);
         // Live boundary contrast: inside-cliff runs survive with b1 == 0; outside runs collapse.
         assert!(PINNED_LIVE_FF_CEIL[0].1.0 >= 900 && PINNED_LIVE_FF_CEIL[0].1.4 == 0);
         assert!(PINNED_LIVE_FF_CEIL[1].1.0 == 0 && PINNED_LIVE_FF_CEIL[1].1.4 > 500);

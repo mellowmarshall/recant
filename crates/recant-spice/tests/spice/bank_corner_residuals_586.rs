@@ -14,9 +14,10 @@ use recant_spice::{
         run_antipodal_even_model_sweeps, run_antipodal_tt_regression, run_live_even_slow_antipodal,
         worst_even_phasors_pinned,
     },
+    bank_corner_antipodal_dc::run_1m_ss40_dc_area_ablation,
     bank_corner_antipodal_pins::{
-        assert_part1_antipodal_model, assert_part1_dc_contrast, assert_part1_energy,
-        assert_part1_live_antipodal, assert_part1_policy_7of7,
+        assert_part1_antipodal_model, assert_part1_dc_area_ablation, assert_part1_dc_contrast,
+        assert_part1_energy, assert_part1_live_antipodal, assert_part1_policy_7of7,
     },
     bank_corner_derated_pins::{assert_part2_deterministic, assert_part2_live_derated},
     bank_corner_derated_tune::{
@@ -32,7 +33,7 @@ use recant_spice::{
         omega9_tau_metrics, run_live_ff_ceiling_cases, sweep_ff125_upper_ratios,
     },
     bank_corner_ff_ceiling_pins::{assert_part3_ff_ceiling_model, assert_part3_live_ff_ceiling},
-    bank_corner_hot::{LOOP_SIG05, design_at},
+    bank_corner_hot::{LOOP_SIG05, design_at, loop_energy_trade},
     bank_corner_hot_signoff::true_k3_corner_sets,
     bank_corner_margins_pins::PINNED_CORNER_SETS,
     bank_corner_real_trap::EXTREME_CORNERS,
@@ -63,6 +64,7 @@ fn run_part1(root: &Path) {
     let true_sets = true_k3_corner_sets();
     assert_part1_dc_contrast(&measure_dc_rectification_contrast(&taus, &worst_ev));
     assert_part1_energy(&antipodal_energy_trades(&taus));
+    assert_part1_dc_area_ablation(&run_1m_ss40_dc_area_ablation(&taus, &worst_ev, 12));
     let mod_rows = run_antipodal_even_model_sweeps(&taus, &true_sets, &worst_ev, 12);
     let tt_reg = run_antipodal_tt_regression(&taus, 12);
     assert_part1_antipodal_model(&mod_rows, &tt_reg);
@@ -124,13 +126,20 @@ fn bank_corner_residuals_586_unit_invariants() {
     );
     assert_eq!(WEIGHTS_060_DERATED, [1.5, 0.15, 0.4, 0.5, 0.5]);
     assert_eq!(DERATED_STAGE_AB_GRID[7].schedule(), SCHED_060_DERATED);
-    // Pelgrom-matched comparator restores exp(1.5) = 4.4817x small-signal gain at 0 extra energy.
+    // Pelgrom-matched comparator halves V_os (4x area) at identical sigma = 0.5 mV energy
+    // (checked via loop_energy_trade) and restores exp(1.5) = 4.4817x small-signal gain.
     let g_ratio = chopped_comp_gain_per_mv(LOOP_SIG05_PELGROM.offset, LOOP_SIG05_PELGROM.noise)
         / chopped_comp_gain_per_mv(LOOP_SIG05.offset, LOOP_SIG05.noise);
     assert!((g_ratio - 1.5f64.exp()).abs() < 1e-12);
+    assert_eq!(LOOP_SIG05_PELGROM.offset, 0.5 * LOOP_SIG05.offset);
     assert_eq!(
-        COST.per_cycle_mode(&LOOP_SIG05_PELGROM, StrobeMode::Antipodal),
-        COST.per_cycle_mode(&LOOP_SIG05, StrobeMode::Antipodal)
+        (LOOP_SIG05_PELGROM.noise, LOOP_SIG05_PELGROM.m),
+        (LOOP_SIG05.noise, LOOP_SIG05.m)
+    );
+    let d1 = design_for_tau(1, 192.8237e-12);
+    assert_eq!(
+        loop_energy_trade(&d1, LOOP_SIG05_PELGROM.noise, LOOP_SIG05_PELGROM.m),
+        loop_energy_trade(&d1, LOOP_SIG05.noise, LOOP_SIG05.m)
     );
     let (se_lo, se_hi) = COST.per_cycle_mode(&LOOP, StrobeMode::SingleEnded);
     let (ap_lo, ap_hi) = COST.per_cycle_mode(&LOOP, StrobeMode::Antipodal);

@@ -1,35 +1,47 @@
 //! Pinned deterministic and live `ngspice 45.2` BSIM-CMG OSDI tables for
 //! issue #1731 (Refs #586) Part 2 (`1 MHz` derated `FixedBankCtrlTt` `d286p`
-//! `k3` post-hold closure across `SS/FF × {0.60 V 85 °C, 0.70 V 125 °C}`):
+//! `k3` post-hold characterization & retune across `SS/FF × {0.60 V 85 °C, 0.70 V 125 °C}`):
 //! - **Stage A (`LOOP_SIG05`, `V_os = 1.0 mV, σ = 0.5 mV`) vs Stage B
-//!   (`LOOP_SIG05_PELGROM`, `V_os = 0.5 mV, σ = 0.5 mV`, `0` extra energy):**
+//!   (`LOOP_SIG05_PELGROM`, `V_os = 0.5 mV, σ = 0.5 mV`, correcting `#1625`'s
+//!   `4×`-noise / `1×`-offset mismatch at identical `σ = 0.5 mV` energy):**
 //!   Lowering `off` (`0.625 -> 0.50`) worsens `k3` (`335 -> 224/600` Stage A)
 //!   because spurious guard trips trigger `5×` floor-`1.0` step bursts.
 //!   Raising `off: 0.625 -> 1.00` with `w_3 = 0.15` (`SCHED_060_DERATED`,
 //!   keeping `GUARDED_060`'s `window = 16, on = 0.25, scale = 0.1875`) lifts
 //!   Stage A to `493/600` (`100, 135, 125, 133`), and pairing with Pelgrom-
 //!   matched `LOOP_SIG05_PELGROM` (`4.48×` higher small-signal chopped gain at
-//!   `0` extra `Δη`) lifts Stage B to `520/600` (`116, 141, 126, 137`; Stage B
-//!   beats Stage A on all `8/8` grid points).
-//! - **Holdout, `TT 25 °C` regression, and `Antipodal` compatibility:**
-//!   On `MODEL_SETS_10` (`300`-run holdout), (`LOOP_SIG05_PELGROM`,
-//!   `SCHED_060_DERATED`) holds `1045/1200` (`87.1%`: `244, 273, 255, 273 / 300`),
-//!   with zero `TT 25 °C` regression (`150/150, l = 0`; `299/300, l = 76`).
-//!   Under `StrobeMode::Antipodal` (which also rejects `v[0]` DC dither from
-//!   the odd comparators), derated hold climbs further to `551/600` (`91.8%`:
-//!   `130, 145, 138, 138 / 150`) with `TT_AP = 150/150, l = 0`.
+//!   the same `σ = 0.5 mV` `loop_energy_trade`) lifts Stage B to `520/600`
+//!   (`116, 141, 126, 137`; Stage B beats Stage A on all `8/8` grid points).
+//!   Row 6 (`w20-off100-s150`) scored `527/600` in Stage B (`+7` runs), but row 7
+//!   (`der-w15-off100`) was selected from Stage A (`493` vs `473/600`), tighter
+//!   `FF 85 °C` tail (`ms = 0.3662, l = 502` vs `0.5871, l = 910`), and keeping
+//!   `GUARDED_060`'s `scale = 0.1875` unchanged.
+//! - **Combined (`300`-run), strictly unseen holdout (`150`-run), `TT 25 °C`,
+//!   and `Antipodal` compatibility:**
+//!   On `MODEL_SETS_10` (`300`-run combined: `5` tuning + `5` unseen sets),
+//!   (`LOOP_SIG05_PELGROM`, `SCHED_060_DERATED`) holds `1045/1200` (`87.1%`:
+//!   `244, 273, 255, 273 / 300`); on the `5` strictly unseen sets
+//!   (`MODEL_SETS_10[5..]`, `150`-run holdout) it holds `525/600` (`87.5%`:
+//!   `128, 132, 129, 136 / 150`). On `TT 25 °C`, `150`-run hold rises from the
+//!   `GUARDED_060 + LOOP` baseline (`147/150, l = 44`, `PINNED_ANTIPODAL_TT_REG`)
+//!   to `150/150, l = 0`; the `300`-run `TT` check holds `299/300` with `l = 76`
+//!   (`1` run exceeds `#1580`'s `l <= 55` threshold). Under `StrobeMode::Antipodal`
+//!   (carrying `Δη_vs_base = -0.008889..-0.022222` at `1 MHz σ = 0.5 mV`), derated
+//!   hold climbs to `551/600` (`91.8%`: `130, 145, 138, 138 / 150`), `TT_AP = 150/150, l = 0`.
 //! - **Live `ngspice 45.2` `6,144`-cycle validation (`14` runs, `FixedBankCtrlTt`):**
 //!   All `14/14` runs hold `1024/1024, l = 0` on `TT` margins (`ms <= 0.0922`),
 //!   all `6/6` `0.70 V 125 °C` (`SS` + `FF`) runs hold `1024/1024` on corner
 //!   margins, `2/2` `TT 25 °C` controls hold `1024/1024, rel = true`, and `3/4`
 //!   previously failing `d286p` runs (`SS 85 °C`, `SS 125 °C`, `FF 125 °C`)
-//!   close cleanly to `1024/1024` (`k3_max <= 0.0621%`). Two honest residual
-//!   corner-margin `k3` slips remain at `0.60 V 85 °C`: `FF 85 °C d286p`
-//!   (`925/1024, l = 99, ms = 0.1577, k3_max = 0.1104%` vs `0.105%` limit,
-//!   improved from `#1625`'s `734/1024, l = 244, ms = 0.2629`) and `SS 85 °C
-//!   trim` (`731/1024, l = 293, ms = 0.2046, k3_max = 0.1023%` on the tightest
-//!   `0.075% = 0.095 mV` `k3` limit), yielding `10/12` derated (`12/14` overall)
-//!   `1024/1024` corner closure (`83.3%`, matching the `87.1%` holdout rate).
+//!   close to `1024/1024` (`k3_max <= 0.0621%`). All `10/10` derated `1024/1024`
+//!   corner closures have `rel = false` (extended post-first-lock out-of-margin
+//!   spans of `405–1,025` cycles, up to `864` continuous cycles on `SS 85 °C`,
+//!   before holding all `1,024` tail cycles). Two residual corner-margin `k3`
+//!   slips remain at `0.60 V 85 °C`: `FF 85 °C d286p` (`925/1024, l = 99, ms = 0.1577,
+//!   k3_max = 0.1104%` vs `0.105%` limit) and `SS 85 °C trim` (`731/1024, l = 293,
+//!   ms = 0.2046, k3_max = 0.1023%` on the `0.075% = 0.095 mV` `k3` limit), giving
+//!   `10/12` derated (`12/14` overall) `1024/1024` corner closure (`83.3%`,
+//!   matching the `87.5%` unseen holdout rate).
 
 use crate::bank_corner_derated_tune::DeratedWinnerChecks;
 use crate::bank_corner_hot::HotSweepMetrics;
@@ -140,12 +152,22 @@ pub const PINNED_DERATED_STAGE_B: [[HotModelPin; 4]; 8] = [
     ],
 ];
 
-/// Pinned `MODEL_SETS_10` (`300`-run) holdout for (`LOOP_SIG05_PELGROM`, `SCHED_060_DERATED`).
-pub const PINNED_DERATED_HOLDOUT_300: [HotModelPin; 4] = [
+/// Pinned `MODEL_SETS_10` (`300`-run combined: `5` tuning + `5` unseen sets)
+/// for (`LOOP_SIG05_PELGROM`, `SCHED_060_DERATED`).
+pub const PINNED_DERATED_COMBINED_300: [HotModelPin; 4] = [
     (244, 607, 0.6692, 0.0397),
     (273, 502, 0.3662, 0.0399),
     (255, 748, 0.7479, 0.0434),
     (273, 508, 0.4130, 0.0444),
+];
+
+/// Pinned `MODEL_SETS_10[5..]` (`150`-run strictly unseen holdout, `525/600 = 87.5%`)
+/// for (`LOOP_SIG05_PELGROM`, `SCHED_060_DERATED`).
+pub const PINNED_DERATED_UNSEEN_150: [HotModelPin; 4] = [
+    (128, 379, 0.6692, 0.0373),
+    (132, 387, 0.3239, 0.0393),
+    (129, 389, 0.5778, 0.0425),
+    (136, 422, 0.4130, 0.0436),
 ];
 
 /// Pinned `TT 25 °C` zero-regression pins `[TT 150 SE, TT 300 SE, TT 150 AP]`.
@@ -308,11 +330,16 @@ pub fn assert_part2_deterministic(
     }
     for k in 0..4 {
         assert_hot_n(
-            wc.holdout_300[k],
-            PINNED_DERATED_HOLDOUT_300[k],
+            wc.combined_300[k],
+            PINNED_DERATED_COMBINED_300[k],
             300,
             false,
-            &format!("r2-h300[{k}]"),
+            &format!("r2-c300[{k}]"),
+        );
+        assert_hot_model_pin(
+            wc.unseen_150[k],
+            PINNED_DERATED_UNSEEN_150[k],
+            &format!("r2-u150[{k}]"),
         );
         assert_hot_model_pin(
             wc.antipodal_150[k],
@@ -355,18 +382,26 @@ pub fn assert_part2_live_derated(res: &[LiveHotSignoffResult]) {
 mod tests {
     use super::*;
     use crate::bank_corner_derated_tune::{LOOP_SIG05_PELGROM, chopped_comp_gain_per_mv};
-    use crate::bank_corner_hot::LOOP_SIG05;
-    use crate::bank_slow_cost::COST;
+    use crate::bank_corner_hot::{LOOP_SIG05, loop_energy_trade};
+    use crate::bank_corner_relock::design_for_tau;
 
     #[test]
     fn part2_pelgrom_gain_zero_extra_energy_and_derated_invariants() {
-        // Pelgrom-matched LOOP_SIG05_PELGROM gives exp(1.5) = 4.4817x gain at 0 extra energy.
+        // Pelgrom-matched LOOP_SIG05_PELGROM halves offset (4x area) at identical sigma = 0.5 mV
+        // energy (checked via loop_energy_trade, which scales comparator energy by (1 mV / sigma)^2)
+        // and restores exp(1.5) = 4.4817x small-signal chopped gain.
         let ratio = chopped_comp_gain_per_mv(LOOP_SIG05_PELGROM.offset, LOOP_SIG05_PELGROM.noise)
             / chopped_comp_gain_per_mv(LOOP_SIG05.offset, LOOP_SIG05.noise);
         assert!((ratio - 1.5f64.exp()).abs() < 1e-12);
+        assert_eq!(LOOP_SIG05_PELGROM.offset, 0.5 * LOOP_SIG05.offset);
         assert_eq!(
-            COST.per_cycle(&LOOP_SIG05_PELGROM),
-            COST.per_cycle(&LOOP_SIG05)
+            (LOOP_SIG05_PELGROM.noise, LOOP_SIG05_PELGROM.m),
+            (LOOP_SIG05.noise, LOOP_SIG05.m)
+        );
+        let d1 = design_for_tau(1, 192.8237e-12);
+        assert_eq!(
+            loop_energy_trade(&d1, LOOP_SIG05_PELGROM.noise, LOOP_SIG05_PELGROM.m),
+            loop_energy_trade(&d1, LOOP_SIG05.noise, LOOP_SIG05.m)
         );
         // Stage B beats Stage A on every single grid point (8/8).
         for ci in 0..8 {
@@ -374,18 +409,28 @@ mod tests {
             let sb_tot: usize = PINNED_DERATED_STAGE_B[ci].iter().map(|r| r.0).sum();
             assert!(sb_tot > sa_tot, "cand {ci}: SB {sb_tot} <= SA {sa_tot}");
         }
-        // Winner holds 520/600 (150-run), 1045/1200 (300-run), 551/600 (Antipodal), 150/150 TT.
+        // Winner holds 520/600 (tuning), 525/600 (unseen), 1045/1200 (combined), 551/600 (AP), 150/150 TT.
         assert_eq!(
             PINNED_DERATED_STAGE_B[7].iter().map(|r| r.0).sum::<usize>(),
             520
         );
         assert_eq!(
-            PINNED_DERATED_HOLDOUT_300
+            PINNED_DERATED_UNSEEN_150.iter().map(|r| r.0).sum::<usize>(),
+            525
+        );
+        assert_eq!(
+            PINNED_DERATED_COMBINED_300
                 .iter()
                 .map(|r| r.0)
                 .sum::<usize>(),
             1045
         );
+        for k in 0..4 {
+            assert_eq!(
+                PINNED_DERATED_STAGE_B[7][k].0 + PINNED_DERATED_UNSEEN_150[k].0,
+                PINNED_DERATED_COMBINED_300[k].0
+            );
+        }
         assert_eq!(
             PINNED_DERATED_ANTIPODAL.iter().map(|r| r.0).sum::<usize>(),
             551

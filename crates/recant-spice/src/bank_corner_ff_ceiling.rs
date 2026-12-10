@@ -1,8 +1,9 @@
 //! Issue #1731 (Refs #586) Part 3: `FF 125 °C` upper `+Δτ/τ` ceiling resolution
 //! (`FixedBankCtrlTt`, `MODEL_SETS` = `150` runs/pt) on both picks, pinning the
-//! strict `#1580` pass ceiling (`>= 148/150, longest <= 55, b1 = 0`), the exact
-//! `b1 == 0` survival cliff, the critical dimensionless `ω_9 τ_est` / `Δ(ω_9 τ)²`
-//! invariant, and `4` live `ngspice 45.2` `6,144`-cycle boundary runs.
+//! strict `#1580` pass ceiling (`>= 148/150, longest <= 55, b1 = 0`), the
+//! grid-resolved `150`-run `b1 == 0` threshold, the dimensionless `ω_9 τ_est` /
+//! `Δ(ω_9 τ)²` scaling across both picks, and `4` live `ngspice 45.2`
+//! `6,144`-cycle boundary runs.
 
 use std::f64::consts::TAU;
 use std::path::Path;
@@ -160,6 +161,10 @@ pub struct LiveFfCeilingResult {
     /// First held cycle (`Looped::held`).
     pub held: Option<usize>,
     /// Frozen `TT` judgment `(within, longest, relock_ok, max_share, b1)`.
+    /// Note: `relock_ok` checks `tail(...).lock` on `1.0×` full margins (not
+    /// `0.15×` joint share), so a collapsed run whose final `32+` cycles wander
+    /// inside `1.0×` margins can still report `relock_ok == true` despite
+    /// `within == 0` and `b1 > 0` (e.g. `10M 5.00×`: `lock = Some((6043, 0, None))`).
     pub tt: (usize, usize, bool, f64, usize),
     /// Corner judgment `(within, longest, relock_ok, max_share, b1)`.
     pub corner: (usize, usize, bool, f64, usize),

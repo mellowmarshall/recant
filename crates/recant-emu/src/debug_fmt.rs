@@ -254,16 +254,23 @@ pub(crate) fn mem(out: &mut impl Write, start: usize, words: &[u32], spec: &str)
     Ok(())
 }
 
-pub(crate) fn disasm(out: &mut impl Write, session: &Session, window: usize) -> io::Result<()> {
+#[doc = "Show the words within `window` of `center`, or of the live PC when `center` is `None`. `>` marks only the live PC."]
+pub(crate) fn disasm_at(
+    out: &mut impl Write,
+    session: &Session,
+    center: Option<usize>,
+    window: usize,
+) -> io::Result<()> {
     let machine = session.machine();
-    let pc = machine.pc as usize;
-    let start = pc.saturating_sub(window);
-    let end = pc
+    let live_pc = machine.pc as usize;
+    let anchor = center.unwrap_or(live_pc);
+    let start = anchor.saturating_sub(window);
+    let end = anchor
         .saturating_add(window)
         .saturating_add(1)
         .min(machine.prog.len());
-    if pc >= machine.prog.len() {
-        writeln!(out, "pc={pc} is outside program memory")?;
+    if center.is_none() && live_pc >= machine.prog.len() {
+        writeln!(out, "pc={live_pc} is outside program memory")?;
     }
     let mut labels = BTreeMap::<usize, Vec<&str>>::new();
     for (label, &at) in session.labels() {
@@ -276,7 +283,7 @@ pub(crate) fn disasm(out: &mut impl Write, session: &Session, window: usize) -> 
         if let Some(names) = labels.get(&i) {
             writeln!(out, "  {}:", names.join(": "))?;
         }
-        let marker = if i == pc { '>' } else { ' ' };
+        let marker = if i == live_pc { '>' } else { ' ' };
         writeln!(out, "{marker} {i}: {}", word_text(word))?;
     }
     Ok(())

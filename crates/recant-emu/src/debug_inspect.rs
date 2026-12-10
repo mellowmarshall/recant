@@ -2,21 +2,31 @@ use std::error::Error;
 use std::io::{self, Write};
 
 use crate::debug::Session;
-use crate::debug_cmd::{address, decimal};
+use crate::debug_cmd::{address, decimal, program_pc};
 use crate::debug_fmt;
 use crate::encoding::decode;
 use crate::isa::Instr;
 
-#[doc = "Whether `command` is `labels`, `status`, `regs`, `mem`, `burns`, `parks` or `io`, with or without a `/FORMAT` suffix."]
+#[doc = "Whether `command` is `labels`, `status`, `regs`, `mem`, `burns`, `parks`, `io`, `ios`, `branches`, `halts` or `disasm`, with or without a `/FORMAT` suffix."]
 pub(crate) fn handles(command: &str) -> bool {
     let name = command.split('/').next().unwrap_or_default();
     matches!(
         name,
-        "labels" | "status" | "regs" | "mem" | "burns" | "parks" | "io"
+        "labels"
+            | "status"
+            | "regs"
+            | "mem"
+            | "burns"
+            | "parks"
+            | "io"
+            | "ios"
+            | "branches"
+            | "halts"
+            | "disasm"
     )
 }
 
-#[doc = "Run `labels`, `status`, `regs[/x|u|d|b]`, `mem[/x|u|d|b] [START [LEN]]`, `burns`, `parks` or `io[/x|u|d|b]`. None of them executes steps, changes the previous state or shows displays."]
+#[doc = "Run `labels`, `status`, `regs[/x|u|d|b]`, `mem[/x|u|d|b] [START [LEN]]`, `burns`, `parks`, `io[/x|u|d|b]`, `ios`, `branches`, `halts` or `disasm [[@]PC|LABEL] [WINDOW]`. None of them executes steps, changes the previous state or shows displays."]
 pub(crate) fn command(
     session: &Session,
     out: &mut impl Write,
@@ -47,6 +57,25 @@ pub(crate) fn command(
             )
         })?,
         (_, "io", []) => io(out, session, spec)?,
+        ("ios", _, []) => sites(out, session, "no io", |instr| {
+            matches!(instr, Instr::In { .. } | Instr::Out { .. })
+        })?,
+        ("branches", _, []) => sites(out, session, "no branches", |instr| {
+            matches!(
+                instr,
+                Instr::Bnz { .. }
+                    | Instr::Cbnz { .. }
+                    | Instr::Bgtz { .. }
+                    | Instr::Cbgtz { .. }
+                    | Instr::Bra { .. }
+                    | Instr::Cbra { .. }
+                    | Instr::Swapbr { .. }
+            )
+        })?,
+        ("halts", _, []) => sites(out, session, "no halts", |instr| {
+            matches!(instr, Instr::Halt)
+        })?,
+        ("disasm", _, _) if args.len() <= 2 => disasm(out, session, args)?,
         _ => {
             return Err(format!("invalid command or arguments for '{command}' (see help)").into());
         }
@@ -135,6 +164,25 @@ fn mem(
         return Err("memory range is out of bounds".into());
     }
     debug_fmt::mem(out, start, &words[start..start + len], spec)?;
+    Ok(())
+}
+
+#[doc = "Show words around the live PC (`[]` or `[WINDOW]`) or around a target (`[@PC|@LABEL|LABEL]` or `[PC|LABEL, WINDOW]`). A lone argument that is neither `@`-prefixed nor a label is a window."]
+fn disasm(out: &mut impl Write, session: &Session, args: &[&str]) -> Result<(), Box<dyn Error>> {
+    let target = |text: &str| -> Result<Option<usize>, String> {
+        let spec = text.strip_prefix('@').unwrap_or(text);
+        if spec.is_empty() {
+            return Err("expected PC or label after '@'".into());
+        }
+        Ok(Some(program_pc(session, spec)? as usize))
+    };
+    let (center, window) = match args {
+        [arg] if arg.starts_with('@') || session.labels().contains_key(*arg) => (target(arg)?, 4),
+        [arg] => (None, decimal(arg, "window")?),
+        [at, win, ..] => (target(at)?, decimal(win, "window")?),
+        [] => (None, 4),
+    };
+    debug_fmt::disasm_at(out, session, center, window)?;
     Ok(())
 }
 

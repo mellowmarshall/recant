@@ -14,21 +14,26 @@ pub(crate) fn for_symbol(source: &Source, symbol: &Symbol) -> Option<String> {
     }
     let line = head.rfind('\n').map_or(0, |at| at + 1);
     let lead = head[line..].trim();
+    let lead = lead
+        .strip_suffix("const")
+        .filter(|rest| {
+            rest.is_empty() || rest.ends_with(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+        })
+        .map_or(lead, str::trim_end);
     if !lead.is_empty() && !attributes(lead) {
         return None;
     }
-    let lines: Vec<&str> = head[..line].lines().collect();
-    let mut at = lines.len();
+    let mut prefix = &head[..line];
     let mut found = Vec::new();
-    while at > 0 {
-        let raw = lines[at - 1].trim_start();
-        if let Some(rest) = raw.strip_prefix("///").filter(|r| !r.starts_with('/')) {
-            found.push(rest.strip_prefix(' ').unwrap_or(rest));
-            at -= 1;
+    while let Some((rest, raw)) = prev_line(prefix) {
+        let trimmed = raw.trim_start();
+        if let Some(doc) = trimmed.strip_prefix("///").filter(|r| !r.starts_with('/')) {
+            found.push(doc.strip_prefix(' ').unwrap_or(doc).trim_end());
+            prefix = rest;
         } else if found.is_empty()
-            && let Some(first) = attribute_start(&lines[..at])
+            && let Some(before) = skip_attribute(prefix)
         {
-            at = first;
+            prefix = before;
         } else {
             break;
         }
@@ -39,19 +44,36 @@ pub(crate) fn for_symbol(source: &Source, symbol: &Symbol) -> Option<String> {
     Some(found[first..=last].join("\n"))
 }
 
-fn attribute_start(lines: &[&str]) -> Option<usize> {
-    if !lines.last()?.trim_end().ends_with(']') {
+fn prev_line(text: &str) -> Option<(&str, &str)> {
+    if text.is_empty() {
         return None;
     }
-    let floor = lines.len().saturating_sub(ATTRIBUTE_LINES);
-    for first in (floor..lines.len()).rev() {
-        let line = lines[first].trim_start();
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let (rest, line) = match body.rfind('\n') {
+        Some(at) => (&body[..at + 1], &body[at + 1..]),
+        None => ("", body),
+    };
+    Some((rest, line.strip_suffix('\r').unwrap_or(line)))
+}
+
+fn skip_attribute(prefix: &str) -> Option<&str> {
+    let (mut cur, last) = prev_line(prefix)?;
+    if !last.trim_end().ends_with(']') {
+        return None;
+    }
+    let mut chunk = vec![last];
+    for _ in 0..ATTRIBUTE_LINES {
+        let line = chunk.last().unwrap().trim_start();
         if line.starts_with("#[") {
-            return attributes(lines[first..].join("\n").trim()).then_some(first);
+            chunk.reverse();
+            return attributes(chunk.join("\n").trim()).then_some(cur);
         }
         if line.is_empty() || line.starts_with("//") {
             return None;
         }
+        let (rest, prev) = prev_line(cur)?;
+        chunk.push(prev);
+        cur = rest;
     }
     None
 }

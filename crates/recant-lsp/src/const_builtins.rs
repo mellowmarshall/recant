@@ -40,13 +40,9 @@ pub(crate) fn complete(
     let Some(receiver) = receiver(doc, base, offset) else {
         return;
     };
-    for (name, label, _, kind) in methods() {
+    for (name, label, doc, kind) in methods() {
         if applies(kind, receiver) && name.starts_with(prefix) {
-            items.push(object([
-                ("label", string(name)),
-                ("kind", number(2)),
-                ("detail", string(label)),
-            ]));
+            items.push(crate::features::completion_item(name, 2, label, Some(doc)));
         }
     }
 }

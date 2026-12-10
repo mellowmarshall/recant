@@ -59,12 +59,9 @@ fn piped(program: &str, dir: &Path, args: &[&str], input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    if let Err(err) = child.stdin.take().unwrap().write_all(input.as_bytes()) {
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe, "{err}");
+    }
     child.wait_with_output().unwrap()
 }
 
@@ -388,7 +385,10 @@ fn fmt_dash_after_separator_is_a_literal_file() {
     assert_ne!(result.status.code(), Some(0), "{result:?}");
     let error = text(&result.stderr);
     assert!(!error.contains("cannot be used with --write"), "{error}");
-    assert!(error.contains("-: "), "{error}");
+    assert!(
+        error.contains("-: expected a .rc file or directory"),
+        "{error}"
+    );
     assert_eq!(dir.read("-"), RAW);
     dir.write("-a.rc", RAW);
     let result = stdin(root, &["fmt", "--check", "-", "--", "-a.rc"], RAW);

@@ -1,3 +1,6 @@
+use std::error::Error;
+use std::io::Write;
+
 use crate::debug::{Session, Watch};
 use crate::debug_cond::Cond;
 
@@ -96,5 +99,83 @@ impl Session {
     #[doc = "Whether a watchpoint exists at `index` and is enabled."]
     pub fn watch_enabled(&self, index: usize) -> bool {
         self.watches_on.get(index).copied().unwrap_or(false)
+    }
+
+    #[doc = "Remove every breakpoint with its condition and enabled state. Return how many breakpoints were removed."]
+    pub fn clear_breaks(&mut self) -> usize {
+        let removed = self.breaks.len();
+        self.breaks.clear();
+        self.break_conds.clear();
+        self.breaks_off.clear();
+        removed
+    }
+
+    #[doc = "Remove every watchpoint with its condition and enabled state. Return how many watchpoints were removed."]
+    pub fn clear_watches(&mut self) -> usize {
+        let removed = self.watches.len();
+        self.watches.clear();
+        self.watch_conds.clear();
+        self.watches_on.clear();
+        removed
+    }
+
+    #[doc = "Remove every display. Return how many displays were removed. Later displays get new IDs: a removed ID is not used again."]
+    pub fn clear_displays(&mut self) -> usize {
+        let removed = self.displays.len();
+        self.displays.clear();
+        removed
+    }
+
+    #[doc = "Remove every mark. Return how many marks were removed. The previous state and the machine do not change."]
+    pub fn clear_marks(&mut self) -> usize {
+        let removed = self.marks.len();
+        self.marks.clear();
+        removed
+    }
+}
+
+fn count_word(n: usize, singular: &str, plural: &str) -> String {
+    if n == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{n} {plural}")
+    }
+}
+
+impl Session {
+    #[doc = "Run `clear breaks|b`, `clear watches|w`, `clear displays|d`, `clear marks|m` or `clear all`. It executes no steps, keeps the previous state and shows no displays."]
+    pub(crate) fn clear_command(
+        &mut self,
+        out: &mut impl Write,
+        args: &[&str],
+    ) -> Result<(), Box<dyn Error>> {
+        let breaks = |n| count_word(n, "breakpoint", "breakpoints");
+        let watches = |n| count_word(n, "watchpoint", "watchpoints");
+        let displays = |n| count_word(n, "display", "displays");
+        let marks = |n| count_word(n, "mark", "marks");
+        match args {
+            ["breaks" | "b"] => writeln!(out, "cleared {}", breaks(self.clear_breaks()))?,
+            ["watches" | "w"] => writeln!(out, "cleared {}", watches(self.clear_watches()))?,
+            ["displays" | "d"] => writeln!(out, "cleared {}", displays(self.clear_displays()))?,
+            ["marks" | "m"] => writeln!(out, "cleared {}", marks(self.clear_marks()))?,
+            ["all"] => writeln!(
+                out,
+                "cleared {}, {}, {}, {}",
+                breaks(self.clear_breaks()),
+                watches(self.clear_watches()),
+                displays(self.clear_displays()),
+                marks(self.clear_marks())
+            )?,
+            [kind] => {
+                let expected = "expected breaks, watches, displays, marks or all";
+                return Err(format!("invalid clear target '{kind}': {expected}").into());
+            }
+            _ => {
+                return Err(
+                    "usage: clear breaks|b | watches|w | displays|d | marks|m | all".into(),
+                );
+            }
+        }
+        Ok(())
     }
 }

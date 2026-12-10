@@ -22,6 +22,7 @@ goto STEP|init|prev|now|@NAME  travel to step STEP from the start, to the start,
 mark NAME                      save the step and machine state as mark NAME, replacing an old NAME
 unmark NAME                    remove mark NAME
 marks                          list marks by name
+clear KIND                     remove every breakpoint, watch, display or mark: KIND is breaks, watches, displays, marks or all
 b, break PC|LABEL [if COND]    set a breakpoint, stopping only when COND holds
 db, delete PC|LABEL            remove a breakpoint
 disable b|break PC|LABEL       disable a breakpoint, keeping it and its condition
@@ -55,6 +56,7 @@ disasm [[@]PC|LABEL] [WINDOW]  show words within WINDOW (default 4) of the PC, o
 ios                            list every IN_EXCH and OUT_COMMIT in the program by PC with its labels
 branches                       list every BNZ, CBNZ, BGTZ, CBGTZ, BRA, CBRA and SWAPBR in the program by PC with its labels
 halts                          list every HALT in the program by PC with its labels
+find MNEMONIC|rN               list every program word with that mnemonic, or ILLEGAL, or with register rN as an operand
 stats                          show executed step counts by direction and family
 steps [N|reset]                show the step limit per command, set it to N, or restore the startup limit
 reset                          restore initial state and stats, keep breaks, watches and displays, and marks and the step limit
@@ -79,6 +81,9 @@ burns, parks and io only inspect in the same way. burns and parks list every pro
 decodes to one, reached or not. io shows the input words not yet read and the output words written.
 ios, branches and halts list every matching program word by PC, reached or not, and only inspect.
 disasm N alone uses N as the WINDOW: write @N, or give a WINDOW, to center on PC N. disasm only inspects.
+find takes a mnemonic in any letter case, counts no shift amount as a register, and only inspects.
+clear accepts b, w, d and m as short kinds. It is not a stop, does not change the previous state,
+and display IDs it removes are not used again.
 diff prev compares with the machine state before the last step, continue, burn, park,
 until, goto or reset command, and goto prev travels to its step. A command that fails,
 or a goto refused by the step limit, does not change that state.
@@ -265,6 +270,7 @@ fn dispatch(
             print_as(session, out, command, args)?;
         }
         ["disable" | "enable", args @ ..] => toggle(session, out, tokens[0], args)?,
+        ["clear", args @ ..] => session.clear_command(out, args)?,
         ["displays"] => debug_display::list(out, session)?,
         ["undisplay", id] => debug_display::remove(session, out, id)?,
         [command, args @ ..] if *command == "display" || command.starts_with("display/") => {

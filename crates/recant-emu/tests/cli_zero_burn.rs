@@ -83,12 +83,32 @@ fn refused(args: &[String], stdin: &str, message: &str) {
     );
 }
 
-fn scratch(name: &str, src: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("recant-emu-zero-burn-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
-    fs::write(&path, src).unwrap();
-    path
+struct Scratch {
+    dir: PathBuf,
+    file: PathBuf,
+}
+
+impl Scratch {
+    fn new(name: &str, src: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "recant-emu-zero-burn-{}-{name}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(name);
+        fs::write(&file, src).unwrap();
+        Self { dir, file }
+    }
+
+    fn path(&self) -> &str {
+        self.file.to_str().unwrap()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
 }
 
 #[test]
@@ -112,8 +132,8 @@ fn clean_program_passes_every_mode() {
 
 #[test]
 fn one_unreachable_burn_is_refused_in_every_mode() {
-    let path = scratch("one.s", ONE_BURN);
-    let file = path.to_str().unwrap();
+    let scratch = Scratch::new("one.s", ONE_BURN);
+    let file = scratch.path();
     let tail = "contains 1 BURN instruction(s) (first at pc=2)";
     for mode in MODES {
         let message = format!("{file}: --zero-burn failed: program {tail}");
@@ -121,13 +141,12 @@ fn one_unreachable_burn_is_refused_in_every_mode() {
         let message = format!("stdin: --zero-burn failed: program {tail}");
         refused(&with(mode, &["--zero-burn", "-"]), ONE_BURN, &message);
     }
-    fs::remove_file(path).unwrap();
 }
 
 #[test]
 fn many_burns_name_the_count_and_the_first_pc() {
-    let path = scratch("two.s", TWO_BURNS);
-    let file = path.to_str().unwrap();
+    let scratch = Scratch::new("two.s", TWO_BURNS);
+    let file = scratch.path();
     let tail = "contains 2 BURN instruction(s) (first at pc=1)";
     for mode in MODES {
         let message = format!("{file}: --zero-burn failed: program {tail}");
@@ -135,7 +154,6 @@ fn many_burns_name_the_count_and_the_first_pc() {
         let message = format!("stdin: --zero-burn failed: program {tail}");
         refused(&with(mode, &["--zero-burn", "-"]), TWO_BURNS, &message);
     }
-    fs::remove_file(path).unwrap();
 }
 
 #[test]

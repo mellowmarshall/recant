@@ -105,12 +105,14 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
             format!("`--explain` needs `--prove` {HINT}"),
         ));
     }
-    let file = match c.files.as_slice() {
-        [one] if !std::fs::metadata(one).is_ok_and(|m| m.is_dir()) => one,
+    let (file, src) = match c.files.as_slice() {
+        [] if c.stdin => (c.stdin_filepath.as_deref().unwrap_or("-"), read_stdin()?),
+        [one] if !c.stdin && !std::fs::metadata(one).is_ok_and(|m| m.is_dir()) => {
+            (one.as_str(), stages::read(one)?)
+        }
         _ => return crate::check_batch::command(c),
     };
-    let src = stages::read(file)?;
-    let d = diagnose(c, file, &src)?;
+    let d = diagnose(c, file, &src, c.stdin)?;
     let ds = &d.ds;
     let gated = d.gated(c);
     match (c.format, gated) {
@@ -144,7 +146,19 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     Ok([Exit::Ok, Exit::Diagnostics][usize::from(!g.ok)])
 }
 
-pub(crate) fn diagnose(c: &CheckCmd, file: &str, src: &str) -> Result<Diagnosed, Exit> {
+#[doc = "The source on standard input."]
+pub(crate) fn read_stdin() -> Result<String, Exit> {
+    std::io::read_to_string(std::io::stdin().lock())
+        .map_err(|e| stages::fail(Exit::Io, format!("stdin: {e}")))
+}
+
+#[doc = "The diagnostics of `src`, named `file`; `stdin` is a source that is not `file` on disk."]
+pub(crate) fn diagnose(
+    c: &CheckCmd,
+    file: &str,
+    src: &str,
+    stdin: bool,
+) -> Result<Diagnosed, Exit> {
     let mut ds = stages::diagnose_file(file, src)?.err().unwrap_or_default();
     let mut library = false;
     let mut stub = None;
@@ -192,16 +206,22 @@ pub(crate) fn diagnose(c: &CheckCmd, file: &str, src: &str) -> Result<Diagnosed,
         return Err(stages::fail(Exit::Usage, why));
     }
     if !denied.names.is_empty() {
-        if library {
+        let unmeasured = match (library, stdin) {
+            (true, _) => Some(
+                "requires a `main` entry point to measure (not verifiable in `--library` mode)",
+            ),
+            (false, true) => Some(
+                "is measured from a file on disk (not verifiable from stdin; check it by path)",
+            ),
+            (false, false) => None,
+        };
+        if let Some(why) = unmeasured {
             for name in &denied.names {
                 if name.span.end <= src.len() {
                     ds.push(Diagnostic {
                         code: Code::ThermodynamicLoss,
                         span: name.span,
-                        message: format!(
-                            "{DENY_LOSS} on `{}` requires a `main` entry point to measure (not verifiable in `--library` mode)",
-                            name.text
-                        ),
+                        message: format!("{DENY_LOSS} on `{}` {why}", name.text),
                         expected: Vec::new(),
                     });
                 }
@@ -314,7 +334,7 @@ fn budgeted_source(
     params: Option<&str>,
     in_source: bool,
 ) -> Result<Budgets, Exit> {
-    let (id, root) = crate::energy_budget::locate(file);
+    let (id, root) = crate::energy_budget::locate(&anchored(file));
     let k = recant_syntax::contracts::parse_file(std::path::Path::new(file), src)
         .map_err(|_| Exit::Internal)?;
     let (m, map) = recant_mir::lower::lower_contracted(&k).map_err(|_| Exit::Internal)?;
@@ -328,6 +348,16 @@ fn budgeted_source(
         params,
         in_source,
     )
+}
+
+#[doc = "`file`, or for a name with no file (standard input's) that name under its real directory, so that its program id is the one a file there has."]
+fn anchored(file: &str) -> String {
+    let path = std::path::Path::new(file);
+    let dir = (path.parent().filter(|d| !d.as_os_str().is_empty())).unwrap_or(".".as_ref());
+    match (path.exists(), std::fs::canonicalize(dir), path.file_name()) {
+        (false, Ok(dir), Some(name)) => dir.join(name).to_string_lossy().into_owned(),
+        _ => file.to_owned(),
+    }
 }
 
 fn budgeted_costed(

@@ -341,7 +341,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
             "Print a unified diff to canonical source formatting (fmt), of binding drift (bindgen --check), or of verified lint rewrites (lint)"
         }
         "--stdin-filepath" => {
-            "Name stdin (-) in fmt diagnostics, diffs and JSON (also lint, where it resolves imports)"
+            "Name stdin (-) in fmt diagnostics, diffs and JSON (also lint and check, where it resolves imports)"
         }
         "--name" => "Override project or binding name prefix",
         "--lang" => {

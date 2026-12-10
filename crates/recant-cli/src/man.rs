@@ -197,6 +197,13 @@ fn render_recant() -> String {
                     names standard input in the output and resolves its imports from the\n\
                     directory of PATH.\n";
         }
+        if spec.name == "check" {
+            out += "Passing \\- instead of a path checks one source from standard input\n\
+                    (once, after the files); after \\-\\- it is a file named \\-.\n\
+                    .BI \\-\\-stdin\\-filepath \" PATH\"\n\
+                    names standard input in the output and resolves its imports from the\n\
+                    directory of PATH.\n";
+        }
     }
     out += ".SH OPTIONS\n\
             .TP\n\

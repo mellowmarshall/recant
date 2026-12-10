@@ -2,7 +2,7 @@
 //! recant-emu's CLI): one command, one file, and the command's flags. A flag
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
-//! Before `--`, `lint` reads `-` as standard input.
+//! Before `--`, `lint` and `check` read `-` as standard input.
 
 use crate::args_check;
 use crate::args_cost::{self, CostCmd};
@@ -203,6 +203,10 @@ pub struct CheckCmd {
     pub fail_fast: bool,
     /// Refuse each burn or unburn (`crate::zero_burn`).
     pub zero_burn: bool,
+    #[doc = "Check one source from standard input (`-`)."]
+    pub(crate) stdin: bool,
+    #[doc = "The name of standard input in the output; its directory resolves imports."]
+    pub(crate) stdin_filepath: Option<String>,
 }
 
 /// The options of `profile --energy`.
@@ -271,7 +275,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             continue;
         }
         if files_only || !a.starts_with('-') || a == "-" {
-            if cmd == "lint" && !files_only && a == "-" {
+            if matches!(cmd, "lint" | "check") && !files_only && a == "-" {
                 stdin_count += 1;
                 continue;
             }
@@ -311,7 +315,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         return args_test::test(files, &get).map(|c| Some(Cmd::Test(c)));
     }
     if cmd == "check" {
-        return args_check::check(files, &get).map(|c| Some(Cmd::Check(c)));
+        return args_check::check(files, stdin_count, &get).map(|c| Some(Cmd::Check(c)));
     }
     if cmd == "lint" {
         return args_lint::lint(files, stdin_count, &get, &seen).map(|c| Some(Cmd::Lint(c)));

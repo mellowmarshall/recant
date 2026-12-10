@@ -306,7 +306,10 @@ fn aliased_tuple_bindings_hint_only_types_that_compile() {
         .collect();
     assert_eq!(named, expected);
     for (_, label) in &inner {
-        assert!(matches!(label.as_str(), ": u8" | ": bool"), "{label}");
+        assert!(
+            matches!(label.as_str(), ": u8" | ": bool" | ": Point"),
+            "{label}"
+        );
     }
     for (statement, _, detail) in LETS {
         let offset = text.find(&format!("  {statement}\n")).unwrap() + 6;

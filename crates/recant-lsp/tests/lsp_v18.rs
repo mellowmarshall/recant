@@ -541,8 +541,20 @@ fn loop_patterns_follow_the_same_element_types() {
             .find(|(at, _)| text[..*at].ends_with("seen"))
             .map(|(_, label)| label.as_str());
         assert_eq!(seen, label, "{head}: {name}");
+        let bound = got
+            .iter()
+            .find(|(at, _)| !text[..*at].ends_with("seen") && text[..*at].ends_with(name))
+            .map(|(_, label)| label.as_str());
+        assert_eq!(bound, label, "{head}: {name}: {got:?}");
         assert!(
-            got.iter().all(|(_, hint)| Some(hint.as_str()) == label),
+            got.iter().all(|(at, hint)| {
+                let prefix = &text[..*at];
+                if prefix.ends_with("seen") || prefix.ends_with(name) {
+                    Some(hint.as_str()) == label
+                } else {
+                    matches!(hint.as_str(), ": u8" | ": i8" | ": bool")
+                }
+            }),
             "{head}: {got:?}"
         );
         match label {

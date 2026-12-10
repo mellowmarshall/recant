@@ -256,6 +256,10 @@ fn doc_v5_recant_toml_energy_params_and_override() {
     let r = on(&src, &["doc"]);
     assert_eq!(r.code, Exit::Io, "{r:?}");
     has(&r.err, &["energy/missing"]);
+    let r = on(&src, &["doc", "--check"]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    let r = on(&src, &["doc", "--test"]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
     let r = on(&src, &["doc", "--params", high.to_str().unwrap()]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     fs::write(dir.path().join("recant.toml"), format!("{toml}bad = [\n")).unwrap();

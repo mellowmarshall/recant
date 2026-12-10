@@ -316,7 +316,7 @@ pub(crate) fn command(args: &Args) -> Result<Exit, Exit> {
 }
 
 fn manifest_params(args: &Args, files: &[(PathBuf, PathBuf)]) -> Result<Option<String>, Exit> {
-    if args.params.is_some() {
+    if args.params.is_some() || args.check || args.test {
         return Ok(args.params.clone());
     }
     let manifest =

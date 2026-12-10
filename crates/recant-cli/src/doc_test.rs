@@ -123,16 +123,23 @@ fn expected_codes(t: &DocTest) -> Result<Option<Vec<String>>, String> {
 /// The codes of the `LINE:COL: R-XXX-NNN name: message` lines of `text`.
 fn emitted_codes(text: &str) -> Vec<&str> {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    text.lines()
-        .filter_map(|l| {
-            let (pos, rest) = l.split_once(": ")?;
-            let (line, col) = pos.split_once(':')?;
-            if !(digits(line) && digits(col)) {
-                return None;
-            }
-            rest.split(' ').next().filter(|c| c.starts_with("R-"))
-        })
-        .collect()
+    let mut out = Vec::new();
+    for l in text.lines() {
+        let Some((pos, rest)) = l.split_once(": ") else {
+            continue;
+        };
+        let Some((line, col)) = pos.split_once(':') else {
+            continue;
+        };
+        if digits(line)
+            && digits(col)
+            && let Some(code) = rest.split(' ').next().filter(|c| c.starts_with("R-"))
+            && !out.contains(&code)
+        {
+            out.push(code);
+        }
+    }
+    out
 }
 
 /// The doc-tests of `src` (the text of `file`), in source order, without

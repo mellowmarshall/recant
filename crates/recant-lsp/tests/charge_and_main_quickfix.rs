@@ -180,6 +180,35 @@ fn end_parked_wakes_in_multi_line_and_legacy_main() {
         done.ends_with("  park y;\n  wakez x;\n  wake y\n"),
         "{done}"
     );
+    let done = only(
+        &mut c,
+        "x\n\nprocedure main\n  park x // keep\n",
+        "R-CHG-008",
+        &wake("x"),
+    );
+    assert_eq!(done, "x\n\nprocedure main\n  park x; // keep\n  wake x\n");
+    let impl_called = format!(
+        "{MODERN}struct S {{ a: u32 }}\ns: S\nx: u32\n\
+         impl S {{ fn main(&mut self) {{ self.a += 1 }} }}\n\
+         fn main() {{ park x; cant s.main() }}\n"
+    );
+    let done = only(&mut c, &impl_called, "R-CHG-008", &wake("x"));
+    assert!(
+        done.contains("impl S { fn main(&mut self) { self.a += 1 } }\n")
+            && done.contains("fn main() { park x; cant s.main(); wake x }\n"),
+        "{done}"
+    );
+    let impl_unused = format!(
+        "{MODERN}struct S {{ a: u32 }}\nx: u32\n\
+         impl S {{ fn main(&mut self) {{ self.a += 1 }} }}\n\
+         fn main() {{ park x }}\n"
+    );
+    let done = only(&mut c, &impl_unused, "R-CHG-008", &wake("x"));
+    assert!(
+        done.contains("impl S { fn main(&mut self) { self.a += 1 } }\n")
+            && done.contains("fn main() { park x; wake x }\n"),
+        "{done}"
+    );
     c.close();
 }
 
@@ -283,9 +312,14 @@ fn redundant_wake_in_legacy_blocks_is_removed() {
 fn removal_that_would_drop_a_comment_is_withheld() {
     let mut c = Client::start();
     c.initialize();
-    let text = format!("{MODERN}x: u32\nfn main() {{\n  x += 1\n  wake x // keep\n}}\n");
-    assert_eq!(codes(&mut c, &text), ["R-CHG-002"]);
-    assert_eq!(titles(&mut c, &text), Vec::<String>::new());
+    for text in [
+        format!("{MODERN}x: u32\nfn main() {{\n  x += 1\n  wake x // keep\n}}\n"),
+        format!("{MODERN}x: u32\nfn main() {{ x += 1; wake x // keep\n}}\n"),
+        "x\n\nprocedure main\n  x += 1;\n  wake x // keep\n".into(),
+    ] {
+        assert_eq!(codes(&mut c, &text), ["R-CHG-002"], "{text}");
+        assert_eq!(titles(&mut c, &text), Vec::<String>::new(), "{text}");
+    }
     c.close();
 }
 

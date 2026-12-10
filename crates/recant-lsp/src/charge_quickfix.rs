@@ -50,13 +50,12 @@ fn wakes(message: &str) -> Option<Vec<(&'static str, String)>> {
     (!out.is_empty()).then_some(out)
 }
 
-#[doc = "The token range `[start, end)` of the procedure named `main`."]
+#[doc = "The token range `[start, end)` of the top-level procedure named `main`."]
 fn main_range(source: &Source) -> Option<(usize, usize)> {
     let tree = syntax_nodes::tree(source)?;
-    let mut found = None;
-    syntax_nodes::walk(&tree, &mut |node| {
-        if node.rule != Rule::Procedure || found.is_some() {
-            return;
+    tree.kids.iter().find_map(|node| {
+        if node.rule != Rule::Procedure {
+            return None;
         }
         let tokens = &source.tokens[node.start..node.end];
         let named = tokens
@@ -64,11 +63,8 @@ fn main_range(source: &Source) -> Option<(usize, usize)> {
             .position(|t| matches!(t.text.as_str(), "fn" | "procedure"))
             .and_then(|at| tokens.get(at + 1))
             .is_some_and(|t| t.text == "main");
-        if named {
-            found = Some((node.start, node.end));
-        }
-    });
-    found
+        named.then_some((node.start, node.end))
+    })
 }
 
 fn line_start(text: &str, offset: usize) -> usize {
@@ -104,10 +100,12 @@ fn end_parked(source: &Source, report: &Report) -> Option<Fix> {
         let pad = indent(text, last.span.start);
         let pad = if pad.is_empty() { "  " } else { pad };
         let body: Vec<String> = statements.iter().map(|s| format!("{pad}{s}")).collect();
+        let eol = line_end(text, last.span.end);
+        let tail = &text[last.span.end..eol];
         return Some((
             title,
-            Span::point(last.span.end),
-            format!(";\n{}", body.join(";\n")),
+            Span::new(last.span.end, eol),
+            format!(";{tail}\n{}", body.join(";\n")),
         ));
     }
     if last.text != "}" || end < start + 2 {
@@ -176,7 +174,7 @@ fn redundant(source: &Source, report: &Report, keywords: &[&str]) -> Vec<Fix> {
         spans.push((Span::new(statement.start, end), String::new()));
     }
     let head = text[..statement.start].trim_end();
-    if head.ends_with(';') {
+    if head.ends_with(';') && !after.contains("//") {
         spans.push((Span::new(head.len() - 1, statement.end), String::new()));
     }
     if before.trim_end().ends_with('{') && tail.starts_with('}') {

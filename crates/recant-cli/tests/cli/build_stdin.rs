@@ -498,7 +498,7 @@ fn build_help_man_and_completions_list_stdin() {
     let text = man.out.replace("\\-", "-");
     for want in [
         ".B build\nCompile a Recant program to PISA-T assembly\nPassing - instead of a file builds one source from standard input;\nafter -- it is a file named -.\n.BI --stdin-filepath \" PATH\"\nnames that source in diagnostics, statistics and JSON and resolves\nits imports and its project from the directory of PATH.\n",
-        "or in mir, where it resolves imports, or in build, where it resolves imports and the project\n",
+        "or in mir, where it resolves imports, or in build, where it resolves imports and the project",
     ] {
         assert!(text.contains(want), "{want}: {text}");
     }
@@ -513,7 +513,7 @@ fn build_help_man_and_completions_list_stdin() {
         ),
         (
             "zsh",
-            "or in build, where it resolves imports and the project]:value:_files' \\\n            '*:file:_files'\n          ;;\n        run)\n",
+            "or in build, where it resolves imports and the project",
         ),
         (
             "fish",

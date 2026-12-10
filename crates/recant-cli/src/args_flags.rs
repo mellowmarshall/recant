@@ -120,6 +120,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--json",
             "--zero-burn",
             "--diff",
+            "--stdin-filepath=",
         ],
     },
     CommandSpec {
@@ -343,7 +344,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
             "Print a unified diff to canonical source formatting (fmt), of binding drift (bindgen --check), or of verified lint rewrites (lint)"
         }
         "--stdin-filepath" => {
-            "Name stdin (-) in fmt diagnostics, diffs and JSON (also lint and check, where it resolves imports), or in the cost report, where it resolves imports and the project, or in mir, where it resolves imports, or in build, where it resolves imports and the project"
+            "Name stdin (-) in fmt diagnostics, diffs and JSON (also lint and check, where it resolves imports), or in the cost report, where it resolves imports and the project, or in mir, where it resolves imports, or in build, where it resolves imports and the project, or in bindgen, where it resolves imports"
         }
         "--name" => "Override project or binding name prefix",
         "--lang" => {

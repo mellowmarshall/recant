@@ -211,6 +211,13 @@ fn render_recant() -> String {
                     names that source in diagnostics and refusals and resolves its\n\
                     imports from the directory of PATH.\n";
         }
+        if spec.name == "bindgen" {
+            out += "Passing \\- instead of a file binds one source from standard input;\n\
+                    after \\-\\- it is a file named \\-.\n\
+                    .BI \\-\\-stdin\\-filepath \" PATH\"\n\
+                    names that source in diagnostics, refusals and JSON and resolves\n\
+                    its imports from the directory of PATH.\n";
+        }
         if spec.name == "build" {
             out += "Passing \\- instead of a file builds one source from standard input;\n\
                     after \\-\\- it is a file named \\-.\n\

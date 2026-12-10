@@ -21,6 +21,7 @@ mod bank_corner_closure_586;
 mod bank_corner_g_586;
 mod bank_corner_real_trap_586;
 mod bank_corner_relock_586;
+mod bank_corner_residuals_586;
 mod bank_corner_signoff_586;
 mod bank_cosim;
 mod bank_drift;

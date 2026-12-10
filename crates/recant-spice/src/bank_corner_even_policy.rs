@@ -14,7 +14,7 @@ use crate::bank_anchor::{EVEN_BLOCK_G_DROP_MAX, FROZEN_EVEN_BUDGET};
 use crate::bank_even::EVENS;
 use crate::bank_relock::Law;
 use crate::bank_settle::{Schedule, Stepper};
-use crate::bank_slow::{Acc, Slow, State, strobe};
+use crate::bank_slow::{Acc, Slow, State, StrobeMode};
 use crate::bank_slow_run::{Case, Cycle, Looped, Plant};
 use crate::bank_slow_segment::{SEGMENT, segment_with_even, stored_card};
 use crate::clocks::TICKS;
@@ -158,14 +158,40 @@ pub fn antipodal_odd_sample(v_theta: f64, v_theta_plus_pi: f64) -> f64 {
 }
 
 /// Live `ngspice 45.2` slow-loop runner with optional steady even-harmonic voltage
-/// ripple injection via [`crate::bank_slow_segment::segment_with_even`].
+/// ripple injection via [`crate::bank_slow_segment::segment_with_even`] under
+/// [`StrobeMode::SingleEnded`].
 pub fn run_held_with_even(
+    ctrl: (&Design, f64),
+    p: &Plant,
+    c: &Case,
+    loop_cfg: (&Slow, &Law, &Schedule),
+    run_cfg: (usize, u64),
+    even: Option<[Cx; 3]>,
+    dir: &Path,
+) -> Result<Looped, String> {
+    run_held_with_even_mode(
+        ctrl,
+        p,
+        c,
+        loop_cfg,
+        run_cfg,
+        even,
+        StrobeMode::SingleEnded,
+        dir,
+    )
+}
+
+/// Live `ngspice 45.2` slow-loop runner with optional steady even-harmonic voltage
+/// ripple injection and explicit [`StrobeMode`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_held_with_even_mode(
     (d_ctrl, tau_ctrl): (&Design, f64),
     p: &Plant,
     c: &Case,
     (s, law, hold): (&Slow, &Law, &Schedule),
     (cycles, seed): (usize, u64),
     even: Option<[Cx; 3]>,
+    mode: StrobeMode,
     dir: &Path,
 ) -> Result<Looped, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -187,11 +213,7 @@ pub fn run_held_with_even(
             segment_with_even(p, c, &drive, (first, state.as_deref()), (&card, dir), even)?;
         for (i, y) in got.iter().enumerate() {
             let n = first + i;
-            for (j, v) in y.strobed.iter().enumerate() {
-                let target = d_ctrl.target_at(strobe(n, j));
-                let dec = s.decide_at(target, seed, n, j, *v);
-                s.count(d_ctrl, &mut acc, n, j, dec);
-            }
+            s.sample_cycle(d_ctrl, mode, &mut acc, (seed, n), &y.strobed);
             if (n + 1) % s.m == 0 {
                 drive = s.update_by(&mut st, &acc, &sched.at(n, &acc, &deltas));
                 drives.push(drive.clone());

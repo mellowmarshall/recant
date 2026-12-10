@@ -19,7 +19,7 @@ use crate::bank_margins::{self as ms, Device};
 use crate::bank_relock::{Law, tail};
 use crate::bank_relock_model as model;
 use crate::bank_settle::{Schedule, Stepper};
-use crate::bank_slow::{Acc, ROTATIONS, STROBES, Slow, State, StrobeTable};
+use crate::bank_slow::{Acc, ROTATIONS, STROBES, Slow, State, StrobeMode, StrobeTable};
 use crate::bank_slow_run::{Case, Cycle};
 
 /// Precomputed strobe and `64`-point wave-band tables for bit-identical replay.
@@ -52,7 +52,7 @@ impl FastTables {
 }
 
 /// Fast envelope-model run with optional steady unchopped `k = 2, 4, 6` even
-/// voltage ripple `even`. Bit-identical to
+/// voltage ripple `even` under [`StrobeMode::SingleEnded`]. Bit-identical to
 /// [`crate::bank_corner_relock::model_run_mismatched`] when `even` is `None`.
 pub fn fast_model_run_even(
     tab: &FastTables,
@@ -63,7 +63,31 @@ pub fn fast_model_run_even(
     run_cfg: (usize, u64),
     even: Option<[Cx; 3]>,
 ) -> Vec<Cycle> {
-    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, true)
+    fast_model_run_even_mode(
+        tab,
+        ctrl,
+        plant,
+        c,
+        loop_cfg,
+        run_cfg,
+        even,
+        StrobeMode::SingleEnded,
+    )
+}
+
+/// [`fast_model_run_even`] with explicit [`StrobeMode`].
+#[allow(clippy::too_many_arguments)]
+pub fn fast_model_run_even_mode(
+    tab: &FastTables,
+    ctrl: (&Design, f64),
+    plant: (&Design, f64),
+    c: &Case,
+    loop_cfg: (&Slow, &Law, &Schedule),
+    run_cfg: (usize, u64),
+    even: Option<[Cx; 3]>,
+    mode: StrobeMode,
+) -> Vec<Cycle> {
+    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, mode, true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -75,6 +99,7 @@ fn fast_model_run_inner(
     (s, law, hold): (&Slow, &Law, &Schedule),
     (cycles, seed): (usize, u64),
     even: Option<[Cx; 3]>,
+    mode: StrobeMode,
     keep_strobed: bool,
 ) -> Vec<Cycle> {
     let m = model::modes(d_plant, tau_plant, c);
@@ -151,12 +176,8 @@ fn fast_model_run_inner(
         }
         band /= d_plant.pick.vdd;
         let base_slot = (n % ROTATIONS) * STROBES;
-        let mut strobed = if keep_strobed {
-            Vec::with_capacity(STROBES)
-        } else {
-            Vec::new()
-        };
-        for j in 0..STROBES {
+        let mut st_arr = [0.0f64; STROBES];
+        for (j, st_slot) in st_arr.iter_mut().enumerate() {
             let slot = base_slot + j;
             let pp = &tab.plant.polar[slot];
             let mut y = 0.0;
@@ -169,13 +190,21 @@ fn fast_model_run_inner(
                 Some(e) => e[slot],
                 None => 0.0,
             };
-            let x = v[0].re + y + ev_s;
-            if keep_strobed {
-                strobed.push(x);
-            }
-            let dec = s.decide_at(tab.ctrl.target[slot], seed, n, j, x);
-            s.count_with(&tab.ctrl, &mut acc, n, j, dec);
+            *st_slot = v[0].re + y + ev_s;
         }
+        s.sample_cycle_with(
+            &tab.ctrl,
+            0.5 * d_ctrl.pick.vdd,
+            mode,
+            &mut acc,
+            (seed, n),
+            &st_arr,
+        );
+        let strobed = if keep_strobed {
+            st_arr.to_vec()
+        } else {
+            Vec::new()
+        };
         if (n + 1) % s.m == 0 {
             drive = s.update_by(&mut st, &acc, &sched.at(n, &acc, &steps));
             acc.dc = 0;
@@ -221,84 +250,23 @@ fn aggregate(rows: &[JudgeTuple]) -> RelockSummary {
     s
 }
 
-/// Evaluate deterministic envelope-model sweeps across `sets` (`5` sets = `150`,
-/// `10` sets = `300`) with optional unchopped even voltage ripple `even`.
-pub fn sweep_model_sets_even(
-    (d_ctrl, tau_ctrl): (&Design, f64),
-    (d_plant, tau_plant): (&Design, f64),
-    (slow, sched): (&Slow, &Schedule),
-    (tt_dev, cor_dev): (&Device, &Device),
-    even: Option<[Cx; 3]>,
-    sets: &[&str],
-    workers: usize,
-) -> (RelockSummary, RelockSummary) {
-    let tab = FastTables::new(d_ctrl, d_plant);
-    let jobs: Vec<(Case, f64, u64)> = sets
-        .iter()
-        .flat_map(|&ms_name| {
-            model_cases()
-                .into_iter()
-                .flat_map(move |(c, e)| (0..6).map(move |k| (c, e, model_seed(ms_name, c.name, k))))
-        })
-        .collect();
-    let next = AtomicUsize::new(0);
-    let rows: Mutex<Vec<(JudgeTuple, JudgeTuple)>> = Mutex::new(Vec::with_capacity(jobs.len()));
-    std::thread::scope(|sc| {
-        for _ in 0..workers.max(1) {
-            sc.spawn(recant_meter::carry(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(&(c, e, sd)) = jobs.get(i) else {
-                        break;
-                    };
-                    let l = turned_law(e);
-                    let cy = fast_model_run_inner(
-                        &tab,
-                        (d_ctrl, tau_ctrl),
-                        (d_plant, tau_plant),
-                        &c,
-                        (slow, &l, sched),
-                        (RELOCK_CYCLES, sd),
-                        even,
-                        false,
-                    );
-                    rows.lock().unwrap().push((
-                        judge_dev(d_plant, &cy, slow.m, tt_dev),
-                        judge_dev(d_plant, &cy, slow.m, cor_dev),
-                    ));
-                }
-            }));
-        }
-    });
-    let all = rows.into_inner().unwrap();
-    let tt_v: Vec<_> = all.iter().map(|x| x.0).collect();
-    let cor_v: Vec<_> = all.iter().map(|x| x.1).collect();
-    (aggregate(&tt_v), aggregate(&cor_v))
-}
-
-/// Fast `150`-run (or arbitrary `sets`) [`HotSweepMetrics`] evaluator at explicit `ff_err`.
-pub fn sweep_hot_fast(
-    (d_ctrl, tau_ctrl): (&Design, f64),
-    (d_plant, tau_plant): (&Design, f64),
-    (slow, sched, ff_err): (&Slow, &Schedule, f64),
-    (tt_dev, cor_dev): (&Device, &Device),
-    sets: &[&str],
-    workers: usize,
-) -> HotSweepMetrics {
-    let tab = FastTables::new(d_ctrl, d_plant);
-    let cases = model_cases_err(ff_err);
-    let jobs: Vec<(Case, f64, u64)> = sets
-        .iter()
+fn build_jobs(sets: &[&str], cases: [(Case, f64); 5]) -> Vec<(Case, f64, u64)> {
+    sets.iter()
         .flat_map(|&ms_name| {
             cases
                 .into_iter()
                 .flat_map(move |(c, e)| (0..6).map(move |k| (c, e, model_seed(ms_name, c.name, k))))
         })
-        .collect();
+        .collect()
+}
+
+fn run_jobs<T: Send>(
+    jobs: &[(Case, f64, u64)],
+    workers: usize,
+    f: impl Fn(Case, f64, u64) -> T + Sync,
+) -> Vec<T> {
     let next = AtomicUsize::new(0);
-    type Row = (JudgeTuple, JudgeTuple, (f64, f64, f64, usize, f64));
-    let rows: Mutex<Vec<Row>> = Mutex::new(Vec::with_capacity(jobs.len()));
-    let (a3_lim, p3_lim) = ms::margin_in(&cor_dev.set, 3);
+    let rows: Mutex<Vec<T>> = Mutex::new(Vec::with_capacity(jobs.len()));
     std::thread::scope(|sc| {
         for _ in 0..workers.max(1) {
             sc.spawn(recant_meter::carry(|| {
@@ -307,38 +275,140 @@ pub fn sweep_hot_fast(
                     let Some(&(c, e, sd)) = jobs.get(i) else {
                         break;
                     };
-                    let l = turned_law(e);
-                    let cy = fast_model_run_inner(
-                        &tab,
-                        (d_ctrl, tau_ctrl),
-                        (d_plant, tau_plant),
-                        &c,
-                        (slow, &l, sched),
-                        (RELOCK_CYCLES, sd),
-                        None,
-                        false,
-                    );
-                    let t_cor = tail(d_plant, &cy, slow.m, cor_dev);
-                    let end = &cy[cy.len().saturating_sub(TAIL_CYCLES)..];
-                    let (mut a3_sq, mut a3_max, mut p3_sq, mut s3_max) = (0.0, 0.0f64, 0.0, 0.0f64);
-                    for y in end {
-                        let (_, a3, p3) = bc::errors(d_plant, &y.v)[1];
-                        a3_sq += a3 * a3;
-                        a3_max = a3_max.max(a3.abs());
-                        p3_sq += p3 * p3;
-                        s3_max = s3_max.max((a3.abs() / a3_lim).max(p3.abs() / p3_lim));
-                    }
-                    let n = end.len().max(1) as f64;
-                    rows.lock().unwrap().push((
-                        judge_dev(d_plant, &cy, slow.m, tt_dev),
-                        judge_dev(d_plant, &cy, slow.m, cor_dev),
-                        (a3_sq / n, a3_max, p3_sq / n, t_cor.by_harmonic[1], s3_max),
-                    ));
+                    rows.lock().unwrap().push(f(c, e, sd));
                 }
             }));
         }
     });
-    let all = rows.into_inner().unwrap();
+    rows.into_inner().unwrap()
+}
+
+/// Evaluate deterministic envelope-model sweeps across `sets` (`5` sets = `150`,
+/// `10` sets = `300`) with optional unchopped even voltage ripple `even` under
+/// [`StrobeMode::SingleEnded`].
+pub fn sweep_model_sets_even(
+    ctrl: (&Design, f64),
+    plant: (&Design, f64),
+    loop_cfg: (&Slow, &Schedule),
+    devs: (&Device, &Device),
+    even: Option<[Cx; 3]>,
+    sets: &[&str],
+    workers: usize,
+) -> (RelockSummary, RelockSummary) {
+    sweep_model_sets_even_mode(
+        ctrl,
+        plant,
+        loop_cfg,
+        devs,
+        even,
+        StrobeMode::SingleEnded,
+        sets,
+        workers,
+    )
+}
+
+/// [`sweep_model_sets_even`] with explicit [`StrobeMode`].
+#[allow(clippy::too_many_arguments)]
+pub fn sweep_model_sets_even_mode(
+    ctrl: (&Design, f64),
+    plant: (&Design, f64),
+    (slow, sched): (&Slow, &Schedule),
+    (tt_dev, cor_dev): (&Device, &Device),
+    even: Option<[Cx; 3]>,
+    mode: StrobeMode,
+    sets: &[&str],
+    workers: usize,
+) -> (RelockSummary, RelockSummary) {
+    let tab = FastTables::new(ctrl.0, plant.0);
+    let jobs = build_jobs(sets, model_cases());
+    let all = run_jobs(&jobs, workers, |c, e, sd| {
+        let l = turned_law(e);
+        let cy = fast_model_run_inner(
+            &tab,
+            ctrl,
+            plant,
+            &c,
+            (slow, &l, sched),
+            (RELOCK_CYCLES, sd),
+            even,
+            mode,
+            false,
+        );
+        (
+            judge_dev(plant.0, &cy, slow.m, tt_dev),
+            judge_dev(plant.0, &cy, slow.m, cor_dev),
+        )
+    });
+    let tt_v: Vec<_> = all.iter().map(|x| x.0).collect();
+    let cor_v: Vec<_> = all.iter().map(|x| x.1).collect();
+    (aggregate(&tt_v), aggregate(&cor_v))
+}
+
+/// Fast `150`-run (or arbitrary `sets`) [`HotSweepMetrics`] evaluator at explicit
+/// `ff_err` under [`StrobeMode::SingleEnded`].
+pub fn sweep_hot_fast(
+    ctrl: (&Design, f64),
+    plant: (&Design, f64),
+    loop_cfg: (&Slow, &Schedule, f64),
+    devs: (&Device, &Device),
+    sets: &[&str],
+    workers: usize,
+) -> HotSweepMetrics {
+    sweep_hot_fast_mode(
+        ctrl,
+        plant,
+        loop_cfg,
+        devs,
+        StrobeMode::SingleEnded,
+        sets,
+        workers,
+    )
+}
+
+/// [`sweep_hot_fast`] with explicit [`StrobeMode`].
+#[allow(clippy::too_many_arguments)]
+pub fn sweep_hot_fast_mode(
+    ctrl: (&Design, f64),
+    plant: (&Design, f64),
+    (slow, sched, ff_err): (&Slow, &Schedule, f64),
+    (tt_dev, cor_dev): (&Device, &Device),
+    mode: StrobeMode,
+    sets: &[&str],
+    workers: usize,
+) -> HotSweepMetrics {
+    let tab = FastTables::new(ctrl.0, plant.0);
+    let jobs = build_jobs(sets, model_cases_err(ff_err));
+    let (a3_lim, p3_lim) = ms::margin_in(&cor_dev.set, 3);
+    let all = run_jobs(&jobs, workers, |c, e, sd| {
+        let l = turned_law(e);
+        let cy = fast_model_run_inner(
+            &tab,
+            ctrl,
+            plant,
+            &c,
+            (slow, &l, sched),
+            (RELOCK_CYCLES, sd),
+            None,
+            mode,
+            false,
+        );
+        let t_cor = tail(plant.0, &cy, slow.m, cor_dev);
+        let end = &cy[cy.len().saturating_sub(TAIL_CYCLES)..];
+        let (mut a3_sq, mut a3_max, mut p3_sq, mut s3_max) = (0.0, 0.0f64, 0.0, 0.0f64);
+        for y in end {
+            let (_, a3, p3) = bc::errors(plant.0, &y.v)[1];
+            a3_sq += a3 * a3;
+            a3_max = a3_max.max(a3.abs());
+            p3_sq += p3 * p3;
+            s3_max = s3_max.max((a3.abs() / a3_lim).max(p3.abs() / p3_lim));
+        }
+        let n = end.len().max(1) as f64;
+        (
+            judge_dev(plant.0, &cy, slow.m, tt_dev),
+            judge_dev(plant.0, &cy, slow.m, cor_dev),
+            (a3_sq / n, a3_max, p3_sq / n, t_cor.by_harmonic[1], s3_max),
+        )
+    });
     let tt_v: Vec<_> = all.iter().map(|x| x.0).collect();
     let cor_v: Vec<_> = all.iter().map(|x| x.1).collect();
     let n = all.len().max(1) as f64;
@@ -420,5 +490,32 @@ mod tests {
         );
         assert_eq!([with[0].v[2], with[0].v[4], with[0].v[6]], ev);
         assert_ne!(base[0].strobed, with[0].strobed);
+        // Antipodal mode leaves DC + all odd harmonics invariant under arbitrary k=2,4,6 ripple.
+        let ap_clean = fast_model_run_even_mode(
+            &tab,
+            (&d, 130.0e-12),
+            (&d, 153.41e-12),
+            &CASES[2],
+            (&LOOP, &l, &SCHED_070_ON25),
+            (512, sd),
+            None,
+            StrobeMode::Antipodal,
+        );
+        let ap_even = fast_model_run_even_mode(
+            &tab,
+            (&d, 130.0e-12),
+            (&d, 153.41e-12),
+            &CASES[2],
+            (&LOOP, &l, &SCHED_070_ON25),
+            (512, sd),
+            Some(ev),
+            StrobeMode::Antipodal,
+        );
+        for (a, b) in ap_clean.iter().zip(&ap_even) {
+            assert_eq!(a.v[0], b.v[0]);
+            for k in [1usize, 3, 5, 7, 9] {
+                assert_eq!(a.v[k], b.v[k]);
+            }
+        }
     }
 }

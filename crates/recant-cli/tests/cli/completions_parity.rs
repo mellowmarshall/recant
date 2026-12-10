@@ -7,15 +7,13 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const NO_FILES: [&str; 4] = ["laws", "editions", "doctor", "repl"];
-const DIR_FLAGS: [(&str, &str); 6] = [
+const DIR_FLAGS: [(&str, &str); 4] = [
     ("fuzz", "--corpus"),
     ("doctor", "--project"),
     ("doc", "--out"),
     ("man", "--out"),
-    ("profile", "--cmos-rv32"),
-    ("analyze", "--cmos-rv32"),
 ];
-const FILE_FLAGS: [&str; 11] = [
+const FILE_FLAGS: [&str; 12] = [
     "-o",
     "--out",
     "--budgets",
@@ -23,6 +21,7 @@ const FILE_FLAGS: [&str; 11] = [
     "--vectors",
     "--load",
     "--stdin-filepath",
+    "--cmos-rv32",
     "--baseline",
     "--save-baseline",
     "--emit-rc",
@@ -240,7 +239,7 @@ fn every_value_flag_has_an_explicit_kind() {
     assert_eq!(kind("mir", "-o"), Kind::File);
     assert_eq!(kind("repl", "--commands"), Kind::Free);
     assert_eq!(kind("profile", "--cmos-ops"), Kind::Free);
-    assert_eq!(kind("profile", "--cmos-rv32"), Kind::Dir);
+    assert_eq!(kind("profile", "--cmos-rv32"), Kind::File);
 }
 
 #[test]

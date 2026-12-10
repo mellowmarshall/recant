@@ -198,10 +198,10 @@ fn repl_v7_diff_zero_lists_every_nonzero_word_and_rejects_arguments() {
          p.1.hi: 0 -> 4294967295 (0xffffffff)\nm[2]: 0 -> 7 (0x00000007)\n\
          m[5]: 0 -> 9 (0x00000009)\n\
          m[5]: 0 -> 9 (0x00000009)\n\
-         error: :diff takes no argument, `zero`, or `@NAME`, not `foo`\n\
-         error: :diff takes no argument, `zero`, or `@NAME`, not `zero extra`\n\
-         error: :diff takes no argument, `zero`, or `@NAME`, not `0`\n\
-         error: :diff takes no argument, `zero`, or `@NAME`, not `ZERO`\n\
+         error: :diff takes 0 to 2 targets (`prev`, `zero`, `now`, or `@NAME`), not `foo`\n\
+         error: :diff takes 0 to 2 targets (`prev`, `zero`, `now`, or `@NAME`), not `zero extra`\n\
+         error: :diff takes 0 to 2 targets (`prev`, `zero`, `now`, or `@NAME`), not `0`\n\
+         error: :diff takes 0 to 2 targets (`prev`, `zero`, `now`, or `@NAME`), not `ZERO`\n\
          zeroed store\nno changes\n\
          y: 16 -> 0 (0x00000000)\np.1.lo: 4294967295 -> 0 (0x00000000)\n\
          p.1.hi: 4294967295 -> 0 (0x00000000)\nm[2]: 7 -> 0 (0x00000000)\n\
@@ -227,7 +227,7 @@ fn repl_v7_diff_json_and_redo_preservation() {
          assert d[3]['changes']==[{'target':'x','before':0,'after':5}]\n\
          assert d[4]['changes']==[{'target':'x','before':0,'after':5}]\n\
          assert d[5]['ok'] is False and 'changes' not in d[5]\n\
-         assert d[5]['error']==':diff takes no argument, `zero`, or `@NAME`, not `nope`'\n\
+         assert d[5]['error']==':diff takes 0 to 2 targets (`prev`, `zero`, `now`, or `@NAME`), not `nope`'\n\
          assert all(j['store']=={'vars':{'x':5},'arrays':{'a':[0,0]}} for j in d[3:6])\n\
          assert r[-3]['kind']=='redo' and r[-3]['ok'] is True and r[-3]['text']=='redone\\n'\n\
          assert d[6]['changes']==d[1]['changes'] and r[-1]['store']['arrays']['a']==[0,7]",
@@ -387,7 +387,7 @@ fn repl_v7_help_lists_the_new_commands() {
         "  :p/FMT TARGET        print one integer target at its declared width as hex (/x),\n",
         "  | :print/FMT TARGET  unsigned (/u), signed (/d) or binary (/b)",
         "  | :state/FMT TARGET  path, p__x or m[addr]; the store is not changed\n",
-        "  :diff [zero|@NAME]   print the store words that differ from the previous state",
+        "  :diff [FROM [TO]]    print the store words that differ from FROM to TO, each prev",
         "  :limits [fuel|budget|steps N]\n",
         "budget can be 0) for :run, :back, :roundtrip, :trace and\n",
         "  :limits reset        restore fuel, budget, steps, engine and opt to the values\n",

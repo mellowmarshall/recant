@@ -253,6 +253,7 @@ impl Repl {
                     format::diff(&self.now.defs, &self.now.store, prev, &self.marks, rest),
                 )
             }
+            "status" => none("status", &mut || self.status()),
             "mark" => ("mark", marks::mark(&mut self.marks, &self.now, rest)),
             "marks" => none("marks", &mut || marks::list(&self.marks)),
             "unmark" => ("unmark", marks::unmark(&mut self.marks, rest)),
@@ -414,6 +415,34 @@ impl Repl {
         let items = saved.defs.entries.len();
         self.commit(saved);
         marks::restored(&name, items)
+    }
+
+    fn status(&self) -> Result<Reply, String> {
+        let (items, vars) = (self.now.defs.entries.len(), self.now.store.vars.len());
+        let (arrays, runs) = (self.now.store.arrays.len(), self.now.runs.len());
+        let (undo, redo, marks) = (self.history.len(), self.redo.len(), self.marks.len());
+        let Limits {
+            fuel,
+            budget,
+            opt,
+            engine,
+            steps,
+        } = self.limits;
+        let (engine, switch) = (engine::name(engine), if opt { "on" } else { "off" });
+        Ok(Reply {
+            text: format!(
+                "items: {items}, vars: {vars}, arrays: {arrays}, runs: {runs}, undo: {undo}, \
+                 redo: {redo}, marks: {marks}\nlimits: engine={engine} opt={switch} \
+                 fuel={fuel} budget={budget} steps={steps}\n"
+            ),
+            value: None,
+            fields: format!(
+                ",\"items\":{items},\"vars\":{vars},\"arrays\":{arrays},\"runs\":{runs},\
+                 \"undo\":{undo},\"redo\":{redo},\"marks\":{marks},\"engine\":{},\
+                 \"opt\":{opt},\"fuel\":{fuel},\"budget\":{budget},\"steps\":{steps}",
+                recant_syntax::render::string(engine)
+            ),
+        })
     }
 
     fn undo(&mut self) -> Result<Reply, String> {

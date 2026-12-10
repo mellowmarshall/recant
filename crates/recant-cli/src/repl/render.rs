@@ -14,9 +14,10 @@ Recant REPL (edition \"2027\")
   :p/FMT TARGET        print one integer target at its declared width as hex (/x),
   | :print/FMT TARGET  unsigned (/u), signed (/d) or binary (/b); TARGET is a typed
   | :state/FMT TARGET  path, p__x or m[addr]; the store is not changed
-  :diff [zero|@NAME]   print the store words that differ from the previous state (the
-                       one :undo returns to), with zero from the all-zero store, or
-                       with @NAME from the state a mark holds
+  :diff [FROM [TO]]    print the store words that differ from FROM to TO, each prev (the
+                       state :undo returns to), zero (the all-zero store of the other
+                       one), now or @NAME (the state a mark holds); FROM is prev and
+                       TO is now by default; nothing is changed
   :type EXPR | :t EXPR print a constant expression's type and value, or a store variable's type
   :run [STMT]          run STMT forward, or fn main with no STMT, on the active engine
   :back [STMT]         run STMT backward, or undo the last :run with no STMT
@@ -62,6 +63,9 @@ Recant REPL (edition \"2027\")
   :unmark NAME         forget one mark
   :restore @NAME       return to the state a mark holds; the mark stays, and :undo
                        returns to the state before the :restore
+  :status              print the counts of definitions, store variables and arrays,
+                       :run history, :undo and :redo states and marks, and the
+                       limits; nothing is changed
   :zero                set every store word to 0 and keep the session's definitions
   :reset               clear the session and the store
   :help | :h           print this help

@@ -42,8 +42,8 @@ fn repl_v8_rejects_bad_arguments_and_names() {
              error: :restore expects `@NAME`, not `a`\nerror: empty mark name after '@'\n\
              error: no mark `nope`\nerror: :restore takes one mark: :restore @NAME\n\
              error: empty mark name after '@'\nerror: no mark `nope`\n\
-             error: :diff takes no argument, `zero`, or `@NAME`, not `@a b`\n\
-             error: :diff takes no argument, `zero`, or `@NAME`, not `a`\n\
+             error: :diff takes 0 to 2 targets (`prev`, `zero`, `now`, or `@NAME`), not `@a b`\n\
+             error: :diff takes 0 to 2 targets (`prev`, `zero`, `now`, or `@NAME`), not `a`\n\
              no marks\nerror: nothing to undo\nerror: nothing to redo\n"
         )
     );
@@ -157,8 +157,8 @@ fn repl_v8_json_fields() {
 fn repl_v8_help_lists_the_mark_commands() {
     let help = repl(&[], ":help");
     for line in [
-        "  :diff [zero|@NAME]   print the store words that differ from the previous state (the\n",
-        "                       with @NAME from the state a mark holds\n",
+        "  :diff [FROM [TO]]    print the store words that differ from FROM to TO, each prev (the\n",
+        "                       one), now or @NAME (the state a mark holds); FROM is prev and\n",
         "  :mark NAME           save the session, the store and the :run history as NAME,\n",
         "  :marks               list the marks by name\n",
         "  :unmark NAME         forget one mark\n",

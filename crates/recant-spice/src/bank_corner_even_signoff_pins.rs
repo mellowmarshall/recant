@@ -4,15 +4,19 @@
 //! - **8-phase signed single-cell cancellation (`10` vectors, `ph = 0..8`):**
 //!   Every positive worst-phase single-cell rise (`+0.2645×..+1.7962×` own `2°`
 //!   cost) is paired with a nearly equal-and-opposite negative best-phase drop
-//!   (`-0.2370×..-1.9800×` confirmed at `tick/3200`), driving the 8-phase signed
-//!   mean `(1/8) Σ_a r_a` down to `-0.3179×..+0.0413×` (`-0.0661..+0.0006 pt`)
-//!   and matching 8-phase block `Δkept/del0` (`-0.1365..+0.0136 pt`).
-//! - **Multi-seed (`Seeded(1..=3)`) 8-phase block admissibility (`6` vectors):**
-//!   All `18/18` runs pass `functional() == true` (`used = 0.3846..0.4191`)
-//!   with worst-seed `#142 G_rel >= 0.998184` (`<= 0.182%` drop, strictly
-//!   inside `>= 0.99`); `1 MHz 125 °C Code(0)` stays `> 1.0001` across all
-//!   `3` seeds (`Δkept = -0.052 / -0.138 pt`), confirming negative 8-phase
-//!   leakage perturbation rather than single-seed noise.
+//!   (`-0.2370×..-1.9800×`, both confirmed at `tick/3200`), driving the 8-phase
+//!   `tick/400` signed mean `(1/8) Σ_a r_a` down to `-0.3179×..+0.0413×`
+//!   (`-0.0661..+0.0006 pt`), qualitatively consistent in magnitude with
+//!   8-phase block `Pattern::Random` `Δkept/del0` (`-0.1365..+0.0136 pt`; note
+//!   the sign flip on `1M SS 125 °C Code(169)`: `-0.0073` vs `+0.0136 pt`, and
+//!   `~2.3×` ratio on `1M FF 125 °C Code(0)`: `-0.0597` vs `-0.1365 pt`).
+//! - **Multi-seed (`Seeded(1..=3)`) 8-phase block admissibility (all `7`
+//!   breaching vectors):** All `21/21` runs pass `functional() == true`
+//!   (`used = 0.3846..0.4286`) with worst-seed `#142 G_rel >= 0.998184`
+//!   (`<= 0.182%` drop, strictly inside `>= 0.99`); `1 MHz 125 °C Code(0)`
+//!   stays `> 1.0001` across all `3` seeds (`Δkept = -0.052 / -0.138 pt`),
+//!   confirming negative 8-phase leakage perturbation rather than single-seed
+//!   noise.
 //! - **Slow-loop even-ripple breach on current single-ended 1-bit comparators
 //!   (disclosed honestly):** Live `segment_with_even` tracks `k = 2, 4, 6`
 //!   target ripple within `0.064%–0.524%` (`< 1%`) across the `1,024`-cycle
@@ -21,10 +25,13 @@
 //!   worst-rail corner even ripple (`1.23–1.57 mV` `k=2`, larger than `σ_comp`
 //!   and odd-harmonic hold errors) rectifies through single-ended `Slow::decide_at`,
 //!   collapsing `150`-run `TT` hold from `148–150/150` to `7/150` (`10M SS -40`),
-//!   `1/150` (`10M FF 125`), `45/150` (`1M SS -40`), and `0/150` (`1M FF 125`)
-//!   (confirmed live: `963/1024`, `761/1024`, `1024/1024` at `ms=0.1478`,
-//!   `370/1024` TT). Thus `CORNER_EVEN_POLICY` (`FROZEN_EVEN_BUDGET = [0.50, 0.45]×`
-//!   untouched) passes `block_g_ok` and `ripple_fidelity_ok` on `6/6` vectors
+//!   `1/150` (`10M FF 125`), `45/150` (`1M SS -40`), and `0/150` (`1M FF 125`).
+//!   Live `ngspice 45.2` confirms TT collapse on `3/4` `1×` corners (`963/1024`,
+//!   `761/1024`, `370/1024`), while `1M SS -40 1×` holds `1024/1024` TT
+//!   (`ms = 0.1478`, vs `45/150` in model) yet collapses to `36/1024` on corner
+//!   margins (`ms = 0.3150`); both `2×` runs collapse to `0/1024, b1 = 1024`.
+//!   Thus `CORNER_EVEN_POLICY` (`FROZEN_EVEN_BUDGET = [0.50, 0.45]×` untouched)
+//!   passes `block_g_ok` and `ripple_fidelity_ok` on all `7/7` breaching vectors
 //!   yet honestly flags `slow_loop_immune = false` (`admissible = false`) until
 //!   antipodal differential odd-harmonic strobing `(v(θ) − v(θ + π))/2` or
 //!   `[0, 2, 4, 6]` phase-rotated copies eliminate even ripple before the
@@ -128,8 +135,8 @@ pub fn pinned_worst_even_cx() -> [[[Cx; 3]; 2]; 2] {
 /// `(pick, ci, leaky, used, dkept_pt[3], worst_g_rel, g_rel_each_lo[3], g_rel_shared_lo[3])`.
 pub type MultiSeedPin = (usize, usize, bool, f64, [f64; 3], f64, [f64; 3], [f64; 3]);
 
-/// Pinned Part 1.3 multi-seed (`Seeded(1..=3)`) table (`6` binding/breaching vectors).
-pub const PINNED_MULTISEED_EVENS: [MultiSeedPin; 6] = [
+/// Pinned Part 1.3 multi-seed (`Seeded(1..=3)`) table (all `7` breaching vectors).
+pub const PINNED_MULTISEED_EVENS: [MultiSeedPin; 7] = [
     (
         1,
         0,
@@ -179,6 +186,16 @@ pub const PINNED_MULTISEED_EVENS: [MultiSeedPin; 6] = [
         0.999117,
         [0.999153, 0.999117, 0.999136],
         [0.999503, 0.999465, 0.999482],
+    ),
+    (
+        1,
+        3,
+        false,
+        0.4286,
+        [-0.07186, -0.07111, -0.07222],
+        0.998339,
+        [0.998378, 0.998339, 0.998415],
+        [0.998378, 0.998339, 0.998415],
     ),
     (
         1,
@@ -346,7 +363,7 @@ pub fn assert_part1_cancel(rows: &[EvenCancelRow]) {
     }
 }
 
-/// Assert all `6` Part 1.3 [`MultiSeedEvenRow`] measurements match [`PINNED_MULTISEED_EVENS`].
+/// Assert all `7` Part 1.3 [`MultiSeedEvenRow`] measurements match [`PINNED_MULTISEED_EVENS`].
 pub fn assert_part1_multiseed(rows: &[MultiSeedEvenRow]) {
     assert_eq!(rows.len(), PINNED_MULTISEED_EVENS.len());
     for (i, (g, w)) in rows.iter().zip(&PINNED_MULTISEED_EVENS).enumerate() {
@@ -438,7 +455,7 @@ mod tests {
             assert!(r.6 > 0.2 && r.7 < -0.2);
             assert!(r.8.abs() < 0.5 * r.6);
         }
-        // All 6 multi-seed vectors pass >= 0.99 across Seeded(1..=3); leaky Code(0) stays > 1.0.
+        // All 7 breaching multi-seed vectors pass >= 0.99 across Seeded(1..=3); leaky Code(0) stays > 1.0.
         for r in &PINNED_MULTISEED_EVENS {
             assert!(r.5 >= 1.0 - EVEN_BLOCK_G_DROP_MAX);
             if r.2 {

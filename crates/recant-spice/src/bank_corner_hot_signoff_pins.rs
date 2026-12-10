@@ -8,23 +8,29 @@
 //!   live `ngspice 45.2` to **`6/6` `1024/1024`** (`3/3 SS + 3/3 FF` parity,
 //!   including `#1580`'s `SS trim` `960 -> 1024` and new `SS d286m` `1024/1024`).
 //! - **Part 3.2 (`1 MHz 0.60 V 125 °C` `offset = 0` deadband ablation):**
-//!   Zeroing comparator offset removes `#1580`'s frozen deadband (`0/1024`,
-//!   `k3 = 0.1192%` -> `934/1024` TRUE / `728/1024` LIN2, `k3 = 0.0263%/0.0601%`
-//!   at `offset = 0, σ = 0, ff = 0`), yet exposes the irreducible sign-LMS
-//!   limit-cycle dither floor (`0/150` model at `offset = 0, σ = 0`; `0–3/150`
-//!   across all noisy `(offset, σ > 0)` and `0–30/150` at `σ = 0` for `ff = ±0.25`;
-//!   live `757/1024` at `σ=0.5, ff=0` and `748/1024` at `σ=0.25, ff=+0.25`
-//!   costing `Δη = -0.033..-0.083`),
+//!   In the `ff = 0.0` model grid (`PINNED_1M_DEADBAND_FF0`), nonzero offsets
+//!   (`0.1–1.0 mV`) actually hold `120–121/150` at low/zero noise because
+//!   `ff = 0` starts locked on the `4` drift cases and a deadband freezes them
+//!   there, whereas `offset = 0, σ = 0` drops to `0/150` as sign-LMS dithers;
+//!   at `ff = ±0.25`, hold is `0–3/150` across all noisy `(offset, σ > 0)` and
+//!   `0–30/150` at `σ = 0`. Live `ngspice 45.2` on `CASES[2]` (`trim`, whose
+//!   trim offset is uncancelled by `ff = 0`) shows zeroing comparator offset
+//!   unlocks `#1580`'s frozen deadband (`0/1024`, `k3 = 0.1192%` -> `934/1024`
+//!   TRUE / `728/1024` LIN2, `k3 = 0.0263%/0.0601%` at `offset = 0, σ = 0,
+//!   ff = 0`), yet still hits the irreducible sign-LMS limit-cycle floor
+//!   (`757/1024` at `σ=0.5 mV, ff=0` and `748/1024` at `σ=0.25 mV, ff=+0.25`,
+//!   with pinned `bank_slow_cost` `Δη` in [`PINNED_1M_SIGMA_DELTA_ETA`]),
 //!   proving `1 MHz 0.60 V 125 °C` requires operating-point derating.
-//! - **Part 3.3 (Full `SS/FF` `1 MHz` derated operating-point closure):**
+//! - **Part 3.3 (`SS/FF` `1 MHz` derated operating-point characterization):**
 //!   `SS 0.60 V 85 °C` (`τ = 113.133 ps`, `k3 = 0.5%`, `kept0 = 17.9439 pt`,
-//!   block `G_rel >= 0.9790`) and `SS 0.70 V 125 °C` (`τ = 37.600 ps`,
-//!   `k3 = 0.6%`, `kept0 = 46.6376 pt`, block `G_rel >= 0.9867`) complete full
-//!   `SS/FF` parity alongside `#1580`'s `FF` points. All `6/6` live
-//!   `FixedBankCtrlTt` runs hold `1024/1024` on `TT` margins (`SS 85 °C trim`
-//!   and `FF 85 °C d286m` hold `1024/1024` on corner margins too), while all
-//!   `4` `d286p` runs exit purely on `k3` (`by_h = [0, 162..459, 0, 0, 0]`,
-//!   `565–862/1024`), diagnosing `#1580`'s `FF 85 °C d286p` slip as `k3`
+//!   block `G_rel >= 0.9790`, `FixedBankCtrlTt` model `6 -> 49/150`) and
+//!   `SS 0.70 V 125 °C` (`τ = 37.600 ps`, `k3 = 0.6%`, `kept0 = 46.6376 pt`,
+//!   block `G_rel >= 0.9867`, model `28 -> 80/150`) complete `SS/FF`
+//!   characterization alongside `FF` (`38 -> 103/150`, `56 -> 103/150`). All
+//!   `6/6` live `FixedBankCtrlTt` runs hold `1024/1024` on `TT` margins
+//!   (`SS 85 °C trim` and `FF 85 °C d286m` hold `1024/1024` on corner margins
+//!   too), while all `4/4` `d286p` runs remain open on corner margins, exiting
+//!   purely on `k3` (`by_h = [0, 162..459, 0, 0, 0]`, `565–862/1024`) from `k3`
 //!   post-hold creep after global hold latches (`cycle ~2,687–2,911`) under
 //!   `SCHED_060_HOT`'s throttled `w_3 = 0.20` (`0.05×` step).
 
@@ -174,6 +180,15 @@ pub const PINNED_1M_DEADBAND_FF25: [[HotModelPin; 4]; 5] = [
         (3, 792, 0.909, 0.0450),
         (0, 257, 0.395, 0.0441),
     ],
+];
+
+/// Pinned Part 3.2 `bank_slow_cost` `Δη` `(lo, hi)` vs baseline `σ = 1 mV, M = 32`
+/// on `1 MHz FF 125 °C` (`τ = 43.1437 ps`) for finite `SIGMA_ABL_V[0..3]`
+/// (`[0.50, 0.25, 0.10] mV`; `σ = 0.0` is `-inf`).
+pub const PINNED_1M_SIGMA_DELTA_ETA: [(f64, f64); 3] = [
+    (-0.00667, -0.01667),
+    (-0.03333, -0.08333),
+    (-0.22000, -0.55000),
 ];
 
 /// Pinned Part 3.3 `FF` derated `FixedBankCtrlTt` `[FF 85 °C 0.60 V, FF 125 °C 0.70 V]`: `(base, ret)`.
@@ -401,6 +416,16 @@ pub fn verify_part3_deterministic(
                 PINNED_1M_DEADBAND_FF25[oi][si],
                 &format!("s3-db25 o={oi} s={si}"),
             );
+            let de = abl0[oi][si].energy.delta_eta_vs_base;
+            if si < 3 {
+                let want = PINNED_1M_SIGMA_DELTA_ETA[si];
+                assert!(
+                    (de.0 - want.0).abs() < 1e-5 && (de.1 - want.1).abs() < 1e-5,
+                    "s3-db-eta s={si} got={de:?} want={want:?}"
+                );
+            } else {
+                assert!(de.0.is_infinite() && de.0.is_sign_negative());
+            }
         }
     }
     let ff_der = sweep_ff_derated_fixed_tt(taus, workers);
@@ -468,6 +493,9 @@ pub fn assert_part3_live_hot(res: &[LiveHotSignoffResult]) {
 mod tests {
     use super::*;
     use crate::bank_anchor::JOINT_BLOCK_G_REL_MIN;
+    use crate::bank_corner_hot::loop_energy_trade;
+    use crate::bank_corner_hot_signoff::SIGMA_ABL_V;
+    use crate::bank_corner_relock::{LOOP, design_for_tau};
 
     #[test]
     fn part3_pinned_rejudge_deadband_and_ss_ff_derating_invariants() {
@@ -481,6 +509,21 @@ mod tests {
         assert_eq!(PINNED_1M_DEADBAND_FF0[4][3].0, 0);
         assert_eq!(PINNED_1M_DEADBAND_FF25[4][3].0, 0);
         assert!(PINNED_LIVE_HOT_SIGNOFF[6].3.0 > 900 && PINNED_LIVE_HOT_SIGNOFF[6].3.0 < 1024);
+        // Verify pinned 1 MHz FF 125 C loop_energy_trade Δη against bank_slow_cost.
+        let d_ff = design_for_tau(1, 43.1437e-12);
+        for (si, &want) in PINNED_1M_SIGMA_DELTA_ETA.iter().enumerate() {
+            let de = loop_energy_trade(&d_ff, SIGMA_ABL_V[si], LOOP.m).delta_eta_vs_base;
+            assert!(
+                (de.0 - want.0).abs() < 1e-5 && (de.1 - want.1).abs() < 1e-5,
+                "sig[{si}] got={de:?} want={want:?}"
+            );
+        }
+        assert!(
+            loop_energy_trade(&d_ff, SIGMA_ABL_V[3], LOOP.m)
+                .delta_eta_vs_base
+                .0
+                .is_infinite()
+        );
         // SS derated blocks stay functional with G_rel >= 0.95; all 6 live derated runs hold 1024/1024 TT.
         for r in &PINNED_SS_DERATED_1MHZ {
             for gr in r.7 {

@@ -1,11 +1,14 @@
 //! Pinned deterministic and live `ngspice 45.2` tables for issue #1601
 //! (Refs #586) Part 2 (real-`C_stage(cond)` + `±15%` BEOL `τ` LUT closure):
-//! - **Corner-wide `±Δτ/τ` pass windows (`FixedBankCtrlTt`):** Across all `4`
-//!   extreme corners (`SS/FF × {-40, 125 °C}`), ONLY `SS −40 °C` exhibits a
-//!   hard `±Δτ/τ` cliff (`[-40%, +35%]` at `10 MHz`, `[-30%, +40%]` at `1 MHz`)
+//! - **Corner-wide `±Δτ/τ` pass windows (`FixedBankCtrlTt`, `#1580` rule:
+//!   `>= 148/150`, `longest <= 55`, `b1 = 0`):** Across all `4` extreme corners
+//!   (`SS/FF × {-40, 125 °C}`), ONLY `SS −40 °C` exhibits a hard `±Δτ/τ` cliff
+//!   (`[-40%, +35%]` at `10 MHz`, `[-30%, +40%]` at `1 MHz`; note `1 MHz SS -40 °C`
+//!   still holds `148/150, b1 = 0` at `0.60×` (`-40%`) with `longest = 173 > 55`)
 //!   because its `(ωτ)²` reaches `6.57e-3–7.53e-3`. At `FF 125 °C` (`τ = 21.3`
-//!   / `43.1 ps`), `(ωτ)²` is tiny and `b1 = 0` holds across the entire
-//!   `[0.45×, 1.60×]` span (`143–149/150` at `10 MHz`, `139–149/150` at `1 MHz`).
+//!   / `43.1 ps`), `(ωτ)²` is tiny and `b1 = 0` holds across the entire swept
+//!   `[0.45×, 1.60×]` span (`143–149/150` at `10 MHz`, `139–149/150` at `1 MHz`),
+//!   so its upper `+Δτ/τ` ceiling is `> +60%` (unresolved above `RATIO_GRID`).
 //! - **300-run (`10`-set) seed-variance control (`#1580` NIT 2):** On `#1580`'s
 //!   `1 MHz FF 125 °C` `C_1550` plant, `exact = 296/300`, `1550-3b = 294/300`
 //!   (`l=249`), `1550-4b = 283/300` (`l=164`, `rel=242/300` vs `237/300`); on
@@ -14,12 +17,15 @@
 //!   (`866/900`, `l = 121–222`) and `#1550`-3b (`873/900`, `l = 87–256`).
 //! - **Live `ngspice 45.2` BEOL-extreme validation (`9` runs) & final on-chip
 //!   LUT recommendation:** All `9/9` live runs hold `1024/1024` (`l = 0, b1 = 0`)
-//!   on frozen `TT` margins. At `10 MHz`, `C_nom`-3b stays within `[-19.7%, +25.7%]`
-//!   across all `±15%` BEOL states (`>= 9%` cliff headroom, `1,788/1,800` model,
-//!   `2/2` live `1024/1024` TT) and is sufficient. At `1 MHz`, `C_nom`-3b pushes
-//!   to `-27.03%` at `SS -40 °C` BEOL-high (`2.97%` headroom to the `-30%` cliff,
-//!   live `COR max_share = 0.1451` on `s16`) and `+38.34%` at `FF 125 °C` BEOL-low;
-//!   **`C_nom`-4b (`16` entries)** restores `[-18.61%, +24.03%]` (`> 11%` cliff
+//!   on frozen `TT` margins (`4/4` `SS -40 °C` BEOL-high hold `1024/1024` on
+//!   corner margins too; `4/4` `1 MHz FF 125 °C` BEOL-low fail corner margins
+//!   at `53–434/1024` due to the `1 MHz 0.60 V 125 °C` `k3` floor). At `10 MHz`,
+//!   `C_nom`-3b stays within `[-19.7%, +25.7%]` across all `±15%` BEOL states
+//!   (`>= 9%` `#1580`-window headroom, `1,788/1,800` model, `2/2` live `1024/1024`
+//!   TT) and is sufficient. At `1 MHz`, `C_nom`-3b pushes to `-27.03%` at
+//!   `SS -40 °C` BEOL-high (`2.97%` `#1580`-window headroom to `-30%`, live
+//!   `COR max_share = 0.1451` on `s16`) and `+38.34%` at `FF 125 °C` BEOL-low;
+//!   **`C_nom`-4b (`16` entries)** restores `[-18.61%, +24.03%]` (`> 11%`
 //!   headroom, live `SS -40 °C` BEOL-high `TT/COR max_share = 0.0561 / 0.1125`)
 //!   and is recommended for `1 MHz` (or as the unified `±15%`-BEOL-robust LUT).
 

@@ -4,7 +4,7 @@
 //!   true corner-derived `CORNER_SAFE_BANK` even-trap vectors, paired with
 //!   8-phase block `Δkept/del0`.
 //! - Multi-seed (`Seeded(1..=3)`, `after_waves = 1`, `ramp/40`) 8-phase block
-//!   `G_rel` verification on the `6` binding/breaching corner even vectors.
+//!   `G_rel` verification on all `7` breaching corner even vectors.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -33,14 +33,15 @@ use crate::ngspice_budget::{Ledger, recording};
 use crate::steady_margins as sm;
 use crate::vdd_flavor::Cond;
 
-/// The `6` binding/breaching true corner even vectors verified across `Seeded(1..=3)`:
+/// All `7` corner even vectors that breach `FROZEN_EVEN_BUDGET`, verified across `Seeded(1..=3)`:
 /// `(pick, extreme_corner_idx, leaky_code0)`.
-pub const MULTI_SEED_EVEN_SPECS: [(usize, usize, bool); 6] = [
+pub const MULTI_SEED_EVEN_SPECS: [(usize, usize, bool); 7] = [
     (0, 1, false),
     (1, 0, false),
     (1, 2, false),
     (1, 1, false),
     (1, 1, true),
+    (1, 3, false),
     (1, 3, true),
 ];
 
@@ -256,7 +257,7 @@ fn eval_multi_seed(
 
 /// Run or replay Part 1.2 (all `10` vectors, 8-phase signed single-cell cancellation
 /// with `tick/3200` confirmation of BOTH `worst_ph` and `best_ph`) and Part 1.3
-/// (`Seeded(1..=3)` 8-phase block verification on the `6` binding/breaching vectors).
+/// (`Seeded(1..=3)` 8-phase block verification on all `7` breaching vectors).
 pub fn run_even_cancellation_and_multiseed(
     root: &Path,
     ledger: &Ledger,
@@ -369,7 +370,7 @@ pub fn run_even_cancellation_and_multiseed(
             }));
         }
     });
-    let (mut cancels, mut mseeds) = (Vec::with_capacity(10), Vec::with_capacity(6));
+    let (mut cancels, mut mseeds) = (Vec::with_capacity(10), Vec::with_capacity(7));
     for item in slots.into_inner().unwrap() {
         let (cs, ms) = item.unwrap()?;
         cancels.extend(cs);

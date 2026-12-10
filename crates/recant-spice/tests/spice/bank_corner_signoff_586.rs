@@ -79,8 +79,10 @@ fn run_part1(root: &Path, ledger: &Ledger) {
     for m in &mseeds {
         let seeds: Vec<(bool, [[f64; 2]; 2])> =
             m.seeds.iter().map(|s| (s.functional, s.g_rel)).collect();
-        // Pair cold vectors (SS/FF -40 C) with bounding cold SS -40 C and hot
-        // vectors (SS/FF 125 C) with bounding hot FF 125 C slow-loop sweeps.
+        // Conservative bounding-corner proxy: pair cold vectors (SS/FF -40 C)
+        // with bounding cold SS -40 C trimmed Code(169) slow-loop ripple and hot
+        // vectors (SS/FF 125 C, including leaky Code(0)) with bounding hot
+        // FF 125 C trimmed Code(169) ripple, plus pick-max 1x steady-tail error.
         let bound_ci = if m.corner_idx.is_multiple_of(2) { 0 } else { 3 };
         let mr = mod_rows
             .iter()
@@ -134,7 +136,7 @@ fn run_part3(root: &Path, ledger: &Ledger) {
 
 #[test]
 fn bank_corner_signoff_586_unit_invariants() {
-    assert_eq!(MULTI_SEED_EVEN_SPECS.len(), 6);
+    assert_eq!(MULTI_SEED_EVEN_SPECS.len(), 7);
     assert_eq!(live_even_slow_matrix().len(), 6);
     assert_eq!(live_beol_matrix().len(), 9);
     assert_eq!(live_hot_signoff_matrix().len(), 15);

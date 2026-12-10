@@ -384,6 +384,26 @@ mod tests {
             None,
         );
         assert_eq!(base, fast);
+        // Also verify bit-identity when controller and plant designs differ (`d_ctrl != d_plant`).
+        let d_plant = design_for_tau(0, 46.0051e-12);
+        let tab_diff = FastTables::new(&d, &d_plant);
+        let base_diff = model_run_mismatched(
+            (&d, 130.0e-12),
+            (&d_plant, 146.89e-12),
+            &CASES[2],
+            (&LOOP, &l, &SCHED_070_ON25),
+            (512, sd),
+        );
+        let fast_diff = fast_model_run_even(
+            &tab_diff,
+            (&d, 130.0e-12),
+            (&d_plant, 146.89e-12),
+            &CASES[2],
+            (&LOOP, &l, &SCHED_070_ON25),
+            (512, sd),
+            None,
+        );
+        assert_eq!(base_diff, fast_diff);
         let ev = [
             Cx::polar(1.5e-3, -0.3),
             Cx::polar(0.9e-3, 1.2),

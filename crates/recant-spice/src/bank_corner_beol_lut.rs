@@ -132,9 +132,11 @@ impl LutSpec {
     }
 }
 
-/// Sweep `RATIO_GRID` across ALL `4` extreme corners (`FixedBankCtrlTt`,
-/// `SCHED_070_ON25` / `GUARDED_060`) returning `[pick][extreme_corner][RATIO_GRID]`
-/// frozen-`TT` margin summaries.
+/// Sweep `RATIO_GRID` (`[0.45×, 1.60×]`) across ALL `4` extreme corners
+/// (`FixedBankCtrlTt`, `SCHED_070_ON25` / `GUARDED_060`) returning
+/// `[pick][extreme_corner][RATIO_GRID]` frozen-`TT` margin summaries.
+/// On `FF 125 °C`, `b1 = 0` holds across the full swept grid so its upper
+/// `+Δτ/τ` ceiling is `> +60%` (unresolved above `RATIO_GRID`).
 pub fn sweep_corner_wide_ratios(
     taus: &[[CornerTau; 5]; 2],
     corner_sets: &[[Set; 4]; 2],

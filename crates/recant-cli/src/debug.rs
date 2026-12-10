@@ -305,7 +305,10 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply,
         Command::State(target) => {
             return path::show(s, view.host, target.as_deref()).map(Into::into);
         }
-        Command::Mem(addr, len) => return render::memory(s, addr, len).map(Into::into),
+        Command::Mem(format, addr, len) => {
+            return render::memory_as(s, format, addr, len).map(Into::into);
+        }
+        Command::Procs => return Ok(audit::procs(s)),
         Command::Backtrace => return Ok(view.backtrace(s).into()),
         Command::List(radius) => return view.list(s, radius).map(Into::into),
         Command::Status => {}

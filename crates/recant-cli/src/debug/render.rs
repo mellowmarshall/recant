@@ -1,3 +1,4 @@
+use super::cmd::Format;
 use super::display;
 use super::engine::{Session, matches};
 use super::path::{self, Host};
@@ -107,6 +108,15 @@ pub(super) fn variables(s: &Session, target: Option<&str>) -> Result<String, Str
 }
 
 pub(super) fn memory(s: &Session, addr: usize, len: Option<usize>) -> Result<String, String> {
+    memory_as(s, None, addr, len)
+}
+
+pub(super) fn memory_as(
+    s: &Session,
+    format: Option<Format>,
+    addr: usize,
+    len: Option<usize>,
+) -> Result<String, String> {
     let total = s.state.mem.len();
     if addr > total || (addr == total && total > 0) {
         return Err("memory address out of range".into());
@@ -118,7 +128,10 @@ pub(super) fn memory(s: &Session, addr: usize, len: Option<usize>) -> Result<Str
         .ok_or("memory range out of bounds")?;
     let mut out = String::new();
     for (i, word) in s.state.mem.iter().enumerate().take(end).skip(addr) {
-        out += &format!("m[{i}] = {word} (0x{word:08x})\n");
+        out += &match format {
+            None => format!("m[{i}] = {word} (0x{word:08x})\n"),
+            Some(f) => path::formatted(f, &format!("m[{i}]"), u64::from(*word), 32, ""),
+        };
     }
     if out.is_empty() {
         out += "no memory words\n";
@@ -210,4 +223,10 @@ the last navigation command (PREV also works); goto prev goes back and forth.
 A navigation command that does not move the cursor keeps prev.
 init is step 0 and now is the cursor step (INIT and NOW also work) in goto and
 diff; a mark named init or now is @init or @now.
+state/x|u|d|b TARGET: show one integer target as print/x|u|d|b does (STATE/X also
+works). mem/x|u|d|b [ADDR [LEN]]: show each memory word of the mem window in one
+format at 32 bits (MEM/X also works).
+procs/procedures: list the procedure names that break PROC accepts, main first.
+state/FMT, mem/FMT, and procs do not move the cursor and do not repeat on empty
+input.
 ";

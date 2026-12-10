@@ -75,7 +75,8 @@ pub(super) enum Command {
     Unwatch(String),
     Print(Option<String>),
     State(Option<String>),
-    Mem(usize, Option<usize>),
+    Mem(Option<Format>, usize, Option<usize>),
+    Procs,
     Burns,
     Parks,
     History(Option<String>),
@@ -267,8 +268,13 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             }
         }
         "undisplay" => Command::Undisplay(number(one()?)?),
-        v if v.starts_with("p/") || v.starts_with("print/") => {
-            let format = Format::parse("print", v)?;
+        v if v.starts_with("p/") || v.starts_with("print/") || v.starts_with("state/") => {
+            let kind = if v.starts_with("state/") {
+                "state"
+            } else {
+                "print"
+            };
+            let format = Format::parse(kind, v)?;
             match rest {
                 [] => return Err(format!("format requires a target: {v} TARGET")),
                 [target] => Command::PrintAs(format, (*target).into()),
@@ -285,12 +291,18 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             [arg] => Some((*arg).into()),
             _ => return Err("expected at most one path".into()),
         }),
-        "mem" => match rest {
-            [] => Command::Mem(0, None),
-            [a] => Command::Mem(index(a)?, None),
-            [a, n] => Command::Mem(index(a)?, Some(index(n)?)),
-            _ => return Err("expected mem [ADDR [LEN]]".into()),
-        },
+        v if v == "mem" || v.starts_with("mem/") => {
+            let format = match v {
+                "mem" => None,
+                _ => Some(Format::parse("mem", v)?),
+            };
+            match rest {
+                [] => Command::Mem(format, 0, None),
+                [a] => Command::Mem(format, index(a)?, None),
+                [a, n] => Command::Mem(format, index(a)?, Some(index(n)?)),
+                _ => return Err(format!("expected {v} [ADDR [LEN]]")),
+            }
+        }
         "history" | "hist" => Command::History(match rest {
             [] => None,
             [arg] => Some((*arg).into()),
@@ -313,6 +325,7 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
                 "watches" => Command::Watches,
                 "displays" => Command::Displays,
                 "marks" => Command::Marks,
+                "procs" | "procedures" => Command::Procs,
                 "burns" => Command::Burns,
                 "parks" => Command::Parks,
                 "stats" => Command::Stats,

@@ -255,3 +255,22 @@ pub(super) fn stats(s: &Session) -> Reply {
         .join(",");
     reply(text, "stats", fields)
 }
+
+pub(super) fn procs(s: &Session) -> Reply {
+    let text = match s.procedures.len() {
+        0 => "no procedures\n".into(),
+        n => s
+            .procedures
+            .iter()
+            .fold(format!("procedures ({n}):\n"), |out, p| {
+                out + "  " + p + "\n"
+            }),
+    };
+    let names: Vec<_> = s.procedures.iter().map(|p| string(p)).collect();
+    let fields = format!(
+        "\"count\":{},\"procedures\":[{}]",
+        names.len(),
+        names.join(",")
+    );
+    reply(text, "procs", fields)
+}

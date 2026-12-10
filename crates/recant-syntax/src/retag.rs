@@ -85,6 +85,7 @@ impl Reader<'_> {
         if from == to {
             return Err(pattern(span, "retag requires two different variants"));
         }
+        let place = crate::resolve_path::path_text(&path);
         path.push(Name {
             text: "tag".into(),
             span,
@@ -99,7 +100,10 @@ impl Reader<'_> {
                         span: tag.span,
                     }
                 }
-                None => tag.clone(),
+                None => Name {
+                    text: place,
+                    span: tag.span,
+                },
             };
             locals.secret_control(&Some(shown), "the tag of this retag");
         }

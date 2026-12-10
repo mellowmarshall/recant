@@ -135,12 +135,29 @@ pub(crate) fn compare_types(
 
 fn instance(locals: &Locals, path: &[Name], indexed: bool) -> Option<String> {
     let source = path.first()?.text.as_str();
+    let layout = &locals.structs;
+    let bound = locals
+        .arm_bindings
+        .iter()
+        .rev()
+        .find(|(name, _, _)| name == source)
+        .map(|(_, arg, _)| &arg.kind);
+    if let Some(kind) = bound {
+        let (crate::params::VarKind::GlobalStruct(ty) | crate::params::VarKind::StructParam(ty)) =
+            kind
+        else {
+            return None;
+        };
+        if indexed {
+            return None;
+        }
+        return field_type(layout, ty.clone(), &path[1..]);
+    }
     let base = match locals.record_slot(source) {
         Some(slot) => slot,
         None if locals.open.iter().any(|o| o.source == source) => return None,
         None => source,
     };
-    let layout = &locals.structs;
     let mut ty = match locals.struct_params.get(base) {
         Some(ty) => ty.clone(),
         None if locals.scalar_params.contains_key(base)
@@ -156,7 +173,11 @@ fn instance(locals: &Locals, path: &[Name], indexed: bool) -> Option<String> {
     } else if crate::record_arrays::parts(&ty).is_some() {
         return None;
     }
-    for segment in &path[1..] {
+    field_type(layout, ty, &path[1..])
+}
+
+fn field_type(layout: &StructLayout, mut ty: String, path: &[Name]) -> Option<String> {
+    for segment in path {
         let def = layout.types.get(&ty)?;
         if def.variants.is_some() {
             return None;

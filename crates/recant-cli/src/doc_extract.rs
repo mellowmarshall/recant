@@ -45,7 +45,9 @@ pub(crate) fn extract_module(
         .filter_map(|imp| {
             let lit = kid(imp, Rule::StringLiteral)?;
             let raw_imp = strip_quotes(&toks.get(lit.start)?.text)?;
-            let target = fs::canonicalize(parent.join(&raw_imp))
+            let path = recant_syntax::resolve_import(canon, &raw_imp)
+                .unwrap_or_else(|_| parent.join(&raw_imp));
+            let target = fs::canonicalize(path)
                 .ok()
                 .and_then(|p| canon_map.get(&p).cloned());
             Some(ImportDoc {
@@ -92,6 +94,8 @@ pub(crate) fn extract_module(
         })
         .collect::<Result<Vec<_>, _>>()?;
     crate::doc_generic::methods(&tree, &toks, &src, &mut procs);
+    let mut const_fns = crate::doc_const_fn::functions(&tree, &toks, &src);
+    crate::doc_generic::const_methods(&tree, &toks, &src, &mut const_fns);
     Ok(ModuleDoc {
         path: rel.to_string(),
         file: label.to_string(),
@@ -106,7 +110,7 @@ pub(crate) fn extract_module(
         enums,
         arrays,
         globals,
-        const_fns: crate::doc_const_fn::functions(&tree, &toks, &src),
+        const_fns,
         const_asserts: crate::doc_const_fn::asserts(&tree, &toks, &src),
         procs,
     })

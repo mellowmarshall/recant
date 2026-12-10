@@ -139,7 +139,16 @@ pub(crate) fn run_one(t: &DocTest, o: Options) -> Outcome {
     let body = if t.has("no_run") || t.has("compile_fail") {
         t.body
             .lines()
-            .flat_map(|l| [if l.starts_with("// run:") { "" } else { l }, "\n"])
+            .flat_map(|l| {
+                [
+                    if l.trim_start().starts_with("// run:") {
+                        ""
+                    } else {
+                        l
+                    },
+                    "\n",
+                ]
+            })
             .collect::<String>()
     } else {
         t.body.clone()

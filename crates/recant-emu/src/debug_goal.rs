@@ -2,6 +2,7 @@ use std::convert::Infallible;
 
 use crate::debug::{RunReport, Session, Stop};
 use crate::debug_cond::Cond;
+use crate::family::Family;
 use crate::isa::Instr;
 use crate::machine::{Dir, Machine};
 
@@ -15,6 +16,7 @@ pub(super) enum Goal<'a> {
     Memory,
     Swap,
     Shift,
+    Alu,
     Until(u32),
     Cond(&'a Cond),
 }
@@ -45,6 +47,7 @@ impl Goal<'_> {
                 Self::Shift,
                 Instr::Sllx { .. } | Instr::Srlx { .. } | Instr::Rotl { .. } | Instr::Rotr { .. },
             ) => Some(Stop::Shift(pc)),
+            (Self::Alu, instr) if Family::of(instr) == Family::Alu => Some(Stop::Alu(pc)),
             (Self::Until(target), _) if at == target => Some(Stop::Until(target)),
             (Self::Cond(cond), _) if cond.holds(machine) => Some(Stop::UntilCond(cond.to_string())),
             _ => None,
@@ -111,6 +114,16 @@ impl Session {
     #[doc = "Continue backward until a `SLLX`, `SRLX`, `ROTL` or `ROTR` is undone. Stop earlier like `rcont`."]
     pub fn run_to_rshift(&mut self) -> RunReport {
         self.go(Dir::Backward, Goal::Shift)
+    }
+
+    #[doc = "Continue forward until an ALU word (`ADD`, `SUB`, `XOR`, `NEG`, `ADDI`, `XORI`, `ANDX`, `ORX`, `MAC` or `SLTUX`) completes. A watchpoint or breakpoint hit by the same step wins."]
+    pub fn run_to_alu(&mut self) -> RunReport {
+        self.go(Dir::Forward, Goal::Alu)
+    }
+
+    #[doc = "Continue backward until an ALU word (`ADD`, `SUB`, `XOR`, `NEG`, `ADDI`, `XORI`, `ANDX`, `ORX`, `MAC` or `SLTUX`) is undone. Stop earlier like `rcont`."]
+    pub fn run_to_ralu(&mut self) -> RunReport {
+        self.go(Dir::Backward, Goal::Alu)
     }
 
     #[doc = "Continue forward until a step lands at `target`, without a permanent breakpoint. The starting PC does not match."]

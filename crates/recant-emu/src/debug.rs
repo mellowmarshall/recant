@@ -117,6 +117,8 @@ pub enum Stop {
     Swap(u32),
     #[doc = "A `SLLX`, `SRLX`, `ROTL` or `ROTR` at this PC completed in the command's direction."]
     Shift(u32),
+    #[doc = "An ALU instruction (`ADD`, `SUB`, `XOR`, `NEG`, `ADDI`, `XORI`, `ANDX`, `ORX`, `MAC` or `SLTUX`) at this PC completed in the command's direction."]
+    Alu(u32),
     #[doc = "A step landed at this one-shot `until` or `runtil` target PC."]
     Until(u32),
     #[doc = "A step made this one-shot `until` or `runtil` condition hold. The text is the condition's canonical form."]

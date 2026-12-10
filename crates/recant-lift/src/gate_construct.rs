@@ -87,7 +87,9 @@ fn show(t: &[Tok], counts: bool) -> String {
     let mut out = String::new();
     for (k, x) in t.iter().enumerate() {
         let tight_after = k > 0 && matches!(t[k - 1], Tok::Punct('(' | '['));
-        if k > 0 && !tight_after && !matches!(x, Tok::Punct(')' | ']' | ',' | '(')) {
+        let tight_before = matches!(x, Tok::Punct(')' | ']' | ','))
+            || (*x == Tok::Punct('(') && k > 0 && t[k - 1] != Tok::Punct(','));
+        if k > 0 && !tight_after && !tight_before {
             out.push(' ');
         }
         match x {
@@ -205,7 +207,18 @@ fn define(target: Target, t: &[Tok]) -> String {
         _ => result.len().saturating_sub(1),
     };
     let ty = show(&result[open..], false);
-    if !["void", "i8", "i16", "i32", "{ i32, i32 }"].contains(&ty.as_str()) {
+    if ![
+        "void",
+        "i8",
+        "i16",
+        "i32",
+        "i64",
+        "{ i8, i8 }",
+        "{ i16, i16 }",
+        "{ i32, i32 }",
+    ]
+    .contains(&ty.as_str())
+    {
         return format!("a `{ty}` result");
     }
     // before the result: `internal fastcc`, then the result's `noundef`
@@ -225,7 +238,9 @@ fn define(target: Target, t: &[Tok]) -> String {
     while k < head.len() {
         match head[k].show().as_str() {
             "noundef" => k += 1,
-            "range" => k += 1 + group(head, k + 1).len(),
+            "range" if matches!(ty.as_str(), "i8" | "i16" | "i32") => {
+                k += 1 + group(head, k + 1).len()
+            }
             w => return format!("a `define` line with `{w}`"),
         }
     }
@@ -293,15 +308,30 @@ fn parameter(p: &[Tok], target: Target) -> Option<String> {
                 "captures(none)",
                 "captures(address)",
                 "dereferenceable(N)",
-                "initializes((N, N))",
             ];
+            let shown = operand.then(|| show(&words[k..k + len], true));
+            let init_ok = shown.as_deref().is_some_and(|s| {
+                s.strip_prefix("initializes(")
+                    .and_then(|r| r.strip_suffix(')'))
+                    .is_some_and(|inner| {
+                        let items: Vec<&str> = inner.split(", (").collect();
+                        !items.is_empty()
+                            && items.iter().enumerate().all(|(idx, seg)| {
+                                if idx == 0 {
+                                    *seg == "(N, N)"
+                                } else {
+                                    *seg == "N, N)"
+                                }
+                            })
+                    })
+            });
             match w.as_str() {
                 // `align N`: the count is the next token
                 "align" if !operand => k += 1,
                 _ if !PTR_ATTRIBUTES.contains(&w.as_str()) => {
                     return Some(format!("a `ptr` parameter with `{w}`"));
                 }
-                _ if operand && !taken.contains(&show(&words[k..k + len], true).as_str()) => {
+                _ if operand && !init_ok && !taken.contains(&shown.as_deref().unwrap_or("")) => {
                     return Some(format!("a `ptr` parameter with `{whole}`"));
                 }
                 _ => {}

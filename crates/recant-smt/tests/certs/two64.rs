@@ -134,9 +134,9 @@ fn a_changed_group_statement_is_refused_by_the_structural_check() {
 
 /// The near misses on the checker's reading: each refused by the two-word
 /// reading by name, and `read` keeps the first readings' refusal (the
-/// two-word reading adds nothing to it). The 64-bit return word is refused
-/// by the gate, as the 64-bit reading reads the signature (the form takes
-/// a 64-bit result word only from a return slot's `store i64`, #998).
+/// two-word reading adds nothing to it). A 64-bit return word with a
+/// `range` attribute is still refused by the gate (#1603: unranged local
+/// `ret i64` returns are read by the two-word form).
 #[test]
 fn near_misses_of_the_two_word_form_are_refused_by_the_checker() {
     let s = sym(PATHS[0]);

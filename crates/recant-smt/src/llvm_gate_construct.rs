@@ -96,7 +96,8 @@ fn joined(w: &[&str], counts: bool) -> String {
     let mut s = String::new();
     for (k, x) in w.iter().enumerate() {
         let after_open = k > 0 && matches!(w[k - 1], "(" | "[");
-        if k > 0 && !after_open && !matches!(*x, ")" | "]" | "," | "(") {
+        let tight_before = matches!(*x, ")" | "]" | ",") || (*x == "(" && k > 0 && w[k - 1] != ",");
+        if k > 0 && !after_open && !tight_before {
             s.push(' ');
         }
         let int = x.trim_start_matches('-');
@@ -207,7 +208,7 @@ fn define(target: Target, w: &[&str]) -> String {
     let result = joined(&head[open..], false);
     if !matches!(
         result.as_str(),
-        "void" | "i8" | "i16" | "i32" | "{ i32, i32 }"
+        "void" | "i8" | "i16" | "i32" | "i64" | "{ i8, i8 }" | "{ i16, i16 }" | "{ i32, i32 }"
     ) {
         return format!("a `{result}` result");
     }
@@ -223,7 +224,7 @@ fn define(target: Target, w: &[&str]) -> String {
     while let Some((&first, rest)) = words.split_first() {
         words = match first {
             "noundef" => rest,
-            "range" => &rest[span(rest)..],
+            "range" if matches!(result.as_str(), "i8" | "i16" | "i32") => &rest[span(rest)..],
             other => return format!("a `define` line with `{other}`"),
         };
     }
@@ -282,7 +283,24 @@ fn param(p: &[&str], target: Target) -> Option<String> {
             let Some((_, operands)) = POINTER.iter().find(|(a, _)| *a == word) else {
                 return Some(format!("a `ptr` parameter with `{word}`"));
             };
+            let ok_init = word == "initializes" && len > 1 && {
+                let s = joined(&attrs[k + 1..k + len], true);
+                s.strip_prefix('(')
+                    .and_then(|r| r.strip_suffix(')'))
+                    .is_some_and(|inner| {
+                        let items: Vec<&str> = inner.split(", (").collect();
+                        !items.is_empty()
+                            && items.iter().enumerate().all(|(idx, seg)| {
+                                if idx == 0 {
+                                    *seg == "(N, N)"
+                                } else {
+                                    *seg == "N, N)"
+                                }
+                            })
+                    })
+            };
             if len > 1
+                && !ok_init
                 && !operands
                     .split('|')
                     .any(|o| joined(&attrs[k + 1..k + len], true) == o)

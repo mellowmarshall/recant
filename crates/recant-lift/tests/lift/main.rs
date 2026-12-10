@@ -75,6 +75,10 @@ mod phi_order_ir;
 mod pid_fft_ir;
 #[path = "../support/pid_new_ir.rs"]
 mod pid_new_ir;
+#[path = "../support/pid_quant_ret_ir.rs"]
+mod pid_quant_ret_ir;
+#[path = "../support/pid_quant_ret_near.rs"]
+mod pid_quant_ret_near;
 #[path = "../support/pid_step_ir.rs"]
 mod pid_step_ir;
 #[path = "../support/q16_div_ir.rs"]
@@ -162,6 +166,7 @@ mod output_quant_ir;
 mod output_quant_near;
 mod pid_fft;
 mod pid_new;
+mod pid_quant_ret;
 mod pid_step;
 mod pure_fold;
 mod pure_fold_bitwise;

@@ -5,7 +5,8 @@
 //! [`unnamed_addr`] [`#N`] [`personality ptr @rust_eh_personality`]
 //! [`!dbg !N`] [`!guid !N`] `{`. LINKAGE: [`internal fastcc`] on x86-64;
 //! `internal fastcc` or `dso_local` on RV32IM (#511). RESULT: `void`,
-//! `{ i32, i32 }`, [`noundef`] `zeroext i1` (#1229: a `bool`), or [`noundef`]
+//! `{ i8, i8 }`, `{ i16, i16 }`, `{ i32, i32 }`, [`noundef`] `zeroext i1`
+//! (#1229: a `bool`), [`noundef`] `i64` (no `range`), or [`noundef`]
 //! [`range(iK lo, hi)`] `iK`, `K` 8, 16 or 32, the range's type the
 //! result's. P: `iK` [`noundef`] [`zeroext` for `i1`, `signext` for
 //! `i8` and `i16`, or `zeroext` for those widths on RV32IM]
@@ -33,12 +34,20 @@ const POINTER: [&str; 14] = [
     "captures ( none|address )",
     "dead_on_return",
     "dereferenceable ( N )",
-    "initializes ( ( N , N ) )",
+    "initializes",
 ];
 
 /// `t` after the pattern `p`: its words literal, `N` a count, `A` an
-/// alignment, `a|b` either word.
+/// alignment, `a|b` either word, `"initializes"` one or more `(N, N)` pairs.
 fn pattern<'a, 'b>(t: &'a [&'b str], p: &str) -> Option<&'a [&'b str]> {
+    if p == "initializes" {
+        let pair = |t: &'a [&'b str]| lit(one(lit(one(lit(t, "(")?, nat)?, ",")?, nat)?, ")");
+        let mut t = pair(lit(t, "initializes (")?)?;
+        while let Some(rest) = lit(t, ",") {
+            t = pair(rest)?;
+        }
+        return lit(t, ")");
+    }
     p.split(' ').try_fold(t, |t, w| match w {
         "N" => one(t, nat),
         "A" => one(t, pow2),
@@ -85,6 +94,7 @@ fn result<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
     if let Some(t) = lit(t, "void")
         .or_else(|| lit(t, "{ i32 , i32 }"))
         .or_else(|| lit(t, "{ i16 , i16 }"))
+        .or_else(|| lit(t, "{ i8 , i8 }"))
     {
         return Some(t);
     }
@@ -97,7 +107,8 @@ fn result<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
         None => (None, t),
     };
     let (w, t) = width(t)?;
-    (matches!(w, 8 | 16 | 32) && k.is_none_or(|k| k == w)).then_some(t)
+    ((matches!(w, 8 | 16 | 32) && k.is_none_or(|k| k == w)) || (w == 64 && k.is_none()))
+        .then_some(t)
 }
 
 /// A metadata number as LLVM prints it: `!N`.

@@ -8,9 +8,10 @@
 //! - LINKAGE is [`internal fastcc`] on x86-64, and `internal fastcc` or
 //!   `dso_local` on RV32IM (#511: rustc's static relocation model there
 //!   marks every other function `dso_local`);
-//! - RESULT is `void`, `{ i32, i32 }`, [`noundef`] `zeroext i1` (#1229:
-//!   a `bool`), or [`noundef`] [`range(iK lo, hi)`] `iK` with `K` 8, 16
-//!   or 32 (the range's type the result's);
+//! - RESULT is `void`, `{ i8, i8 }`, `{ i16, i16 }`, `{ i32, i32 }`,
+//!   [`noundef`] `zeroext i1` (#1229: a `bool`), [`noundef`] `i64`
+//!   (two-word `i64` return, no `range`), or [`noundef`] [`range(iK lo, hi)`]
+//!   `iK` with `K` 8, 16 or 32 (the range's type the result's);
 //! - P is an integer parameter `iK` [`noundef`] [`zeroext` for `i1`,
 //!   `signext` for `i8` and `i16`, or `zeroext` for those widths on
 //!   RV32IM] [`range(iK lo, hi)`] `%v`, `K`
@@ -54,7 +55,12 @@ fn ptr_attribute(c: &mut Cur, a: &str) -> bool {
                 "captures" => c.p('(') && (c.w("none") || c.w("address")) && c.p(')'),
                 "dereferenceable" => c.p('(') && c.nat() && c.p(')'),
                 "initializes" => {
-                    c.p('(') && c.p('(') && c.nat() && c.p(',') && c.nat() && c.p(')') && c.p(')')
+                    let pair = |c: &mut Cur| c.p('(') && c.nat() && c.p(',') && c.nat() && c.p(')');
+                    let mut ok = c.p('(') && pair(c);
+                    while ok && c.p(',') {
+                        ok = pair(c);
+                    }
+                    ok && c.p(')')
                 }
                 _ => true,
             }
@@ -98,7 +104,7 @@ fn result(c: &mut Cur) -> bool {
             if !c.p('{') {
                 return false;
             }
-            let Some(w @ (16 | 32)) = c.ty_int() else {
+            let Some(w @ (8 | 16 | 32)) = c.ty_int() else {
                 return false;
             };
             c.p(',') && c.ty_int() == Some(w) && c.p('}')
@@ -112,7 +118,8 @@ fn result(c: &mut Cur) -> bool {
     }
     let k = c.range();
     let w = c.ty_int();
-    k.is_none_or(|k| Some(k) == w) && matches!(w, Some(8 | 16 | 32))
+    (k.is_none_or(|k| Some(k) == w) && matches!(w, Some(8 | 16 | 32)))
+        || (w == Some(64) && k.is_none())
 }
 
 /// The function's LINKAGE (module doc).

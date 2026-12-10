@@ -65,12 +65,13 @@ pub(crate) fn alloca(c: &mut Cur) -> bool {
         && c.pow2()
 }
 
-/// `%v = insertvalue { iW, iW } %a|poison, iW %b, 0|1` (`W` 16 or 32).
+/// `%v = insertvalue { iW, iW } %a|poison, iW v, 0|1`
+/// (`W` 8, 16 or 32; `v` a local or in-range integer constant).
 pub(crate) fn insertvalue(c: &mut Cur) -> bool {
     if !(c.def() && c.w("insertvalue") && c.p('{')) {
         return false;
     }
-    let Some(w @ (16 | 32)) = c.ty_int() else {
+    let Some(w @ (8 | 16 | 32)) = c.ty_int() else {
         return false;
     };
     c.p(',')
@@ -79,7 +80,7 @@ pub(crate) fn insertvalue(c: &mut Cur) -> bool {
         && (c.local() || c.w("poison"))
         && c.p(',')
         && c.ty_int() == Some(w)
-        && c.local()
+        && c.val(w)
         && c.p(',')
         && c.next(|t| matches!(t, crate::lex::Tok::Int(n) if n == "0" || n == "1"))
 }

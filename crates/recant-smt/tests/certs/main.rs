@@ -131,6 +131,11 @@ mod pebble;
 mod pebble_calibrated;
 mod pid_fft;
 mod pid_new;
+mod pid_quant_ret;
+#[path = "../../../recant-lift/tests/support/pid_quant_ret_ir.rs"]
+mod pid_quant_ret_ir;
+#[path = "../../../recant-lift/tests/support/pid_quant_ret_near.rs"]
+mod pid_quant_ret_near;
 mod pid_step;
 mod pisa;
 mod proofs;

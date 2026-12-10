@@ -282,14 +282,9 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
         let m1 = f.edit(&f.trunc, (" to i16", " to i8"));
         edit(&m1, &f.sym, &f.ret, ("ret i16 ", "ret i8 "))
     };
-    let ret_i64 = {
+    let ret_i64_const = {
         let m1 = i.edit(&i.def, ("noundef i16 @", "noundef i64 @"));
-        edit(
-            &m1,
-            &i.sym,
-            &i.ret,
-            (&i.ret, &format!("  ret i64 %{}", i.smin_v)),
-        )
+        edit(&m1, &i.sym, &i.ret, (&i.ret, "  ret i64 0"))
     };
     let umax_ir = {
         let m1 = edit_module_line(
@@ -416,7 +411,11 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             format!("64-bit parameter `i64 %{}` other than `i64 noundef %name`", f.param),
             format!("64-bit parameter `%{}` other than `i64 noundef %{}`", f.param, f.param),
         ),
-        i.whole("iir: direct i64 return signature", ret_i64, "(a `i64` result)".into()),
+        i.whole(
+            "iir: constant i64 return operand",
+            ret_i64_const,
+            "(`ret i64`)".into(),
+        ),
         f.whole(
             "fir: out-of-range i64 literal 2^63 in add",
             f.edit(&f.add, (", 16384", ", 9223372036854775808")),

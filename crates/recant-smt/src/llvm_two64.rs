@@ -21,7 +21,7 @@
 //! a lemma proved against the 64-bit reading (`crate::lift_two64`): when
 //! the 64-bit instruction is not poison, its words are the group's words,
 //! not poison. A 64-bit result word, a `store i64` into the return slot
-//! (#998, `crate::llvm_ret`; the reading takes no `ret i64`), is its two
+//! (#998) or a local `ret i64` (#1603, `crate::llvm_ret`), is its two
 //! words. Refused: any other 64-bit instruction, a 64-bit `phi`, a 64-bit
 //! parameter other than `i64 noundef %v`, an array,
 //! a read of a value no instruction defines (a 64-bit value is read only

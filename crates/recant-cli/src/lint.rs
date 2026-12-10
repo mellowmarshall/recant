@@ -47,6 +47,10 @@ pub(crate) enum Rule {
     RedundantAssert,
     DoubleNegation,
     ZeroShift,
+    EmptyWith,
+    IdentityOp,
+    RedundantBoolCmp,
+    SelfComparison,
 }
 
 struct Edit {

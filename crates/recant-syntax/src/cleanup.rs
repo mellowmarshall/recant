@@ -1,10 +1,12 @@
-//! Source rewrites that remove redundant code: an unused `mut` or `let` in an
-//! edition 2027 `const fn`, a rotation by a whole multiple of the word width, a
-//! `local` block whose variable the body never names, a self-swap, a pair of
-//! cancelling swaps, an empty `else` block, a literal match guard, an
-//! `assert true`, a double negation and a shift by zero. The detection is syntactic and
-//! conservative; `recant lint` and the language server check every rewrite
-//! again before they offer or apply it.
+#![doc = "Source rewrites that remove redundant code: an unused `mut` or `let` in an"]
+#![doc = "edition 2027 `const fn`, a rotation by a whole multiple of the word width, a"]
+#![doc = "`local` block whose variable the body never names, a self-swap, a pair of"]
+#![doc = "cancelling swaps, an empty `else` block, a literal match guard, an"]
+#![doc = "`assert true`, a double negation, a shift by zero, a `with` block with an"]
+#![doc = "empty setup, an algebraic identity term, a comparison against `true` or"]
+#![doc = "`false` and a comparison of a place with itself. The detection is syntactic and"]
+#![doc = "conservative; `recant lint` and the language server check every rewrite"]
+#![doc = "again before they offer or apply it."]
 
 use crate::engine::Cst;
 use crate::grammar::Rule;
@@ -36,6 +38,14 @@ pub enum Cleanup {
     DoubleNegation,
     #[doc = "A shift by the integer literal zero."]
     ZeroShift,
+    #[doc = "An edition 2027 `with` block whose setup is empty."]
+    EmptyWith,
+    #[doc = "`e + 0`, `e - 0`, `e | 0`, `e ^ 0`, `e * 1`, `e / 1` or a commuted form."]
+    IdentityOp,
+    #[doc = "A constant `==` or `!=` comparison against `true` or `false`."]
+    RedundantBoolCmp,
+    #[doc = "A comparison of a place with itself, always true (`true`) or always false (`false`)."]
+    SelfComparison(bool),
 }
 
 #[doc = "One redundant construct and the source edit that removes it."]
@@ -63,6 +73,7 @@ pub fn scan(src: &str, tokens: &[Token], tree: &Cst) -> Vec<Rewrite> {
         crate::cleanup_else::scan(&source, tree, &mut out);
     }
     crate::cleanup_v4::scan(&source, tree, &mut out);
+    crate::cleanup_v5::scan(&source, tree, &mut out);
     let mut widths = crate::cleanup_widths::Widths::new(&source, tree);
     scan_node(&source, &mut widths, tree, &mut out);
     out.sort_by_key(|r| (r.span, r.cleanup));

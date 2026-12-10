@@ -256,7 +256,7 @@ fn lint_v4_zero_shift_removes_shift_by_zero_literals() {
         "x += y << 1",
         "x += y << y",
         "x += 0 << y",
-        "x += y << (0 + 1)",
+        "x += y << (1 + 1)",
     ] {
         unchanged(
             &program(true, body, "[0, 0] -> [0, 0]"),
@@ -331,7 +331,7 @@ fn lint_v4_rules_select_exclude_and_report() {
         let result = recant(&args);
         assert_eq!(result.code, Exit::Ok, "{result:?}");
         assert!(
-            result.out.replace("\\-", "-").contains("LINT-019"),
+            result.out.replace("\\-", "-").contains("LINT-023"),
             "{args:?}"
         );
     }
@@ -350,6 +350,6 @@ fn lint_v4_rules_select_exclude_and_report() {
         }
     }
     for flag in ["--rule", "--exclude"] {
-        assert_eq!(lint(file.path(), &[flag, "LINT-020"]).code, Exit::Usage);
+        assert_eq!(lint(file.path(), &[flag, "LINT-024"]).code, Exit::Usage);
     }
 }

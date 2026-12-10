@@ -81,6 +81,31 @@ pub(super) fn scan(
                 "Shifting by zero preserves the value".into(),
                 "Remove the shift by zero",
             ),
+            Cleanup::EmptyWith => (
+                Rule::EmptyWith,
+                "The with block has an empty setup".into(),
+                "Replace the with block with its body",
+            ),
+            Cleanup::IdentityOp => (
+                Rule::IdentityOp,
+                "The identity operand preserves the value".into(),
+                "Remove the identity operation",
+            ),
+            Cleanup::RedundantBoolCmp => (
+                Rule::RedundantBoolCmp,
+                "Comparing with a boolean literal is redundant".into(),
+                "Use the boolean value or its negation",
+            ),
+            Cleanup::SelfComparison(true) => (
+                Rule::SelfComparison,
+                "Comparing a value with itself is always true".into(),
+                "Compare two different values or remove the comparison",
+            ),
+            Cleanup::SelfComparison(false) => (
+                Rule::SelfComparison,
+                "Comparing a value with itself is always false".into(),
+                "Compare two different values or remove the comparison",
+            ),
         };
         let edit = rewrite
             .edit

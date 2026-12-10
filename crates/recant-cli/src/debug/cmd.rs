@@ -45,6 +45,12 @@ impl Format {
     }
 }
 
+pub(super) enum StepRef {
+    Step(usize),
+    Mark(String),
+    Prev,
+}
+
 pub(super) enum Command {
     Eval(String),
     ToggleBreak(u64, bool),
@@ -55,7 +61,10 @@ pub(super) enum Command {
     Undisplay(u64),
     ToggleDisplay(u64, bool),
     Move(Nav, u64),
-    Goto(usize),
+    Goto(StepRef),
+    Mark(String),
+    Marks,
+    Unmark(String),
     Until(bool, String),
     Break(String, Option<String>),
     Breaks,
@@ -69,7 +78,7 @@ pub(super) enum Command {
     Burns,
     Parks,
     History(Option<String>),
-    Diff(usize, Option<usize>),
+    Diff(StepRef, Option<StepRef>),
     Stats,
     Backtrace,
     List(usize),
@@ -87,6 +96,31 @@ fn number(s: &str) -> Result<u64, String> {
 
 pub(super) fn index(s: &str) -> Result<usize, String> {
     usize::try_from(number(s)?).map_err(|_| "integer out of range".into())
+}
+
+fn step_ref(s: &str) -> Result<StepRef, String> {
+    if s.eq_ignore_ascii_case("prev") {
+        return Ok(StepRef::Prev);
+    }
+    match s.strip_prefix('@') {
+        Some("") => Err("empty mark name after '@'".into()),
+        Some(name) => Ok(StepRef::Mark(name.into())),
+        None => index(s).map(StepRef::Step),
+    }
+}
+
+fn mark_name(s: &str) -> Result<String, String> {
+    let mut chars = s.chars();
+    let head = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    if head && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        Ok(s.into())
+    } else {
+        Err(format!(
+            "invalid mark name `{s}`: start with a letter or _, then use letters, digits, _, or -"
+        ))
+    }
 }
 
 pub(super) fn parse(text: &str) -> Result<Command, String> {
@@ -154,11 +188,19 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
         return Ok(Command::Move(nav, count()?));
     }
     Ok(match verb.as_str() {
-        "goto" => Command::Goto(index(one()?)?),
+        "goto" => Command::Goto(step_ref(one()?)?),
         "restart" => {
             none()?;
-            Command::Goto(0)
+            Command::Goto(StepRef::Step(0))
         }
+        "mark" => match rest {
+            [name] => Command::Mark(mark_name(name)?),
+            _ => return Err("expected mark NAME".into()),
+        },
+        "unmark" => match rest {
+            [name] => Command::Unmark((*name).into()),
+            _ => return Err("expected unmark NAME".into()),
+        },
         "break" => match rest {
             [target] => Command::Break((*target).into(), None),
             [target, kw, cond @ ..] if kw.eq_ignore_ascii_case("if") && !cond.is_empty() => {
@@ -248,8 +290,8 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             _ => return Err("expected at most one target".into()),
         }),
         "diff" => match rest {
-            [a] => Command::Diff(index(a)?, None),
-            [a, b] => Command::Diff(index(a)?, Some(index(b)?)),
+            [a] => Command::Diff(step_ref(a)?, None),
+            [a, b] => Command::Diff(step_ref(a)?, Some(step_ref(b)?)),
             _ => return Err("expected diff STEP_A [STEP_B]".into()),
         },
         "list" | "l" | "where" => Command::List(match rest {
@@ -263,6 +305,7 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
                 "breaks" => Command::Breaks,
                 "watches" => Command::Watches,
                 "displays" => Command::Displays,
+                "marks" => Command::Marks,
                 "burns" => Command::Burns,
                 "parks" => Command::Parks,
                 "stats" => Command::Stats,

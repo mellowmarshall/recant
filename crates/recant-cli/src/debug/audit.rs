@@ -206,11 +206,25 @@ pub(super) fn diff(s: &Session, from: usize, to: Option<usize>) -> Result<Reply,
         text += "no differences\n";
     }
     let fields = format!(
-        "\"from\":{from},\"to\":{to},\"vars\":[{}],\"memory\":[{}]",
+        "\"kind\":\"diff\",\"from\":{from},\"to\":{to},\"vars\":[{}],\"memory\":[{}]",
         vars.join(","),
         memory.join(",")
     );
     Ok(reply(text, "diff", fields))
+}
+
+pub(super) fn marks(s: &Session) -> Reply {
+    let mut text = String::from("marks:\n");
+    let mut json = Vec::new();
+    for (name, step) in &s.marks {
+        text += &format!("  {name}: step {step}\n");
+        json.push(format!("{{\"name\":{},\"step\":{step}}}", string(name)));
+    }
+    reply(
+        text,
+        "marks",
+        format!("\"kind\":\"marks\",\"marks\":[{}]", json.join(",")),
+    )
 }
 
 pub(super) fn stats(s: &Session) -> Reply {

@@ -154,10 +154,12 @@ pub(super) fn watches(s: &Session) -> String {
 }
 
 pub(super) const HELP: &str = "step/s [N], back/b [N], next/n [N], rnext/rn [N]
-finish, rfinish, continue/c, rcontinue/rc, goto STEP, restart
+finish, rfinish, continue/c, rcontinue/rc, goto STEP|@NAME|prev, restart
 burn, rburn, park, rpark: run to the next or previous burn, or park/wake
 until LHS OP RHS, runtil LHS OP RHS: run forward or backward until it holds
-burns, parks, history/hist [TARGET], diff STEP_A [STEP_B], stats
+burns, parks, history/hist [TARGET], stats
+diff STEP_A|@NAME|prev [STEP_B|@NAME|prev]
+mark NAME, marks, unmark NAME: name the cursor step, list names, or remove one
 break LINE|PROC [if LHS OP RHS], breaks, delete ID
 watch PATH|VAR|STRUCT|m[ADDR] [if LHS OP RHS], watches, unwatch TARGET
 print/p [VAR|PATH], state [PATH], mem [ADDR [LEN]], bt/backtrace, list/l [RADIUS]
@@ -202,4 +204,7 @@ disable display|d ID, enable display|d ID: a disabled display stays listed as
 [disabled] and is not shown. Display IDs count from 1 and are not used again.
 Sub-keywords ignore case: IF in break and watch; BREAK, B, WATCH, W, DISPLAY, and
 D in disable and enable.
+A mark NAME starts with a letter or _, then uses letters, digits, _, or -.
+@NAME is the step marked NAME; restart keeps marks. prev is the cursor before
+the last navigation command (PREV also works); goto prev goes back and forth.
 ";

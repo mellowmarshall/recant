@@ -287,62 +287,7 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
     match (cmd, flag) {
         ("check" | "lint", "--format") => &["human", "json", "sarif"],
         ("test", "--format") => &["human", "json", "sarif", "junit"],
-        ("lint", "--rule" | "--exclude") => &[
-            "manual-uncompute",
-            "avoidable-burn",
-            "idle-park",
-            "redundant-fi",
-            "redundant-skip",
-            "identity-cast",
-            "zero-update",
-            "inverse-pair",
-            "unused-const-mut",
-            "redundant-rotate",
-            "unused-local",
-            "self-swap",
-            "double-swap",
-            "unused-const-let",
-            "empty-else",
-            "redundant-match-guard",
-            "redundant-assert",
-            "double-negation",
-            "zero-shift",
-            "empty-with",
-            "identity-op",
-            "redundant-bool-cmp",
-            "self-comparison",
-            "idempotent-op",
-            "self-cancel",
-            "redundant-bool-logic",
-            "noop-const-assign",
-            "LINT-001",
-            "LINT-002",
-            "LINT-003",
-            "LINT-004",
-            "LINT-005",
-            "LINT-006",
-            "LINT-007",
-            "LINT-008",
-            "LINT-009",
-            "LINT-010",
-            "LINT-011",
-            "LINT-012",
-            "LINT-013",
-            "LINT-014",
-            "LINT-015",
-            "LINT-016",
-            "LINT-017",
-            "LINT-018",
-            "LINT-019",
-            "LINT-020",
-            "LINT-021",
-            "LINT-022",
-            "LINT-023",
-            "LINT-024",
-            "LINT-025",
-            "LINT-026",
-            "LINT-027",
-        ],
+        ("lint", "--rule" | "--exclude") => &crate::lint::RULE_VALUES,
         ("doc", "--format") => &["md", "html", "both"],
         ("bindgen", "--lang") => &[
             "c",
@@ -360,6 +305,7 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
         ("init", "--edition") => &["2026", "2027"],
         ("init", "--template") => &crate::init_templates::Template::NAMES,
         ("run" | "test" | "fuzz" | "bench" | "doc", "--engine") => &["mir", "emu", "both"],
+        ("repl", "--engine") => &["mir", "emu"],
         _ => &[],
     }
 }
@@ -371,7 +317,20 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--commands" => "Run debugger or REPL commands separated by semicolons or newlines",
         "--load" => "Load an edition 2027 source file into the REPL session",
         "--check" => {
-            "Check formatting (fmt) or binding drift against --out (bindgen) without writing"
+            "Check formatting (fmt), binding drift against --out (bindgen), or doc links and coverage (doc --check) without writing"
+        }
+        "--doc" => {
+            "Run fenced recant or rc doc-tests in comments instead of // run: vectors (test)"
+        }
+        "--test" => {
+            "Check and execute fenced recant or rc doc-tests in documentation comments (doc)"
+        }
+        "--deny-missing-docs" => {
+            "Imply --check and fail when any module or item lacks doc comments (doc)"
+        }
+        "--save-baseline" => "Write a recant.bench.v1 benchmark baseline JSON snapshot to FILE",
+        "--baseline" => {
+            "Compare benchmark counts against a saved recant.bench.v1 baseline JSON file"
         }
         "--write" => "Write canonical source formatting in place",
         "--diff" => {
@@ -410,7 +369,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--max-attempts" => "Cap fuzz attempts, rejected inputs included (default 128*N+1024)",
         "--max-steps" => "Maximum forward or backward execution steps",
         "--json" => "Emit machine-readable JSON output",
-        "--format" => "Select output format (human, json, sarif; test also junit)",
+        "--format" => {
+            "Select output format (human, json, sarif; test also junit; doc: md, html, both)"
+        }
         "--list" => "List the selected test files and vector counts without running them",
         "--fail-fast" | "-x" => "Stop after the first failing file (check or test)",
         "--library" => "Check modules with no main entry point",
@@ -460,7 +421,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--verify-ort" => "Verify model outputs against ONNX Runtime TSV",
         "--row" => "Select ONNX Runtime TSV row index",
         "--out" => "Write generated output to file or directory",
-        "--project" => "Also check a project's recant.toml, .rc sources and energy files",
+        "--project" => {
+            "Also check a project's recant.toml, .rc sources, energy files (budgets, params, energy.lock), test.roots and [dependencies]"
+        }
         "--strict" => "Fail on optional tool checks too",
         "--summary" => "Leave out per-statement R-NRG-001 notes (cost)",
         "--zero-burn" => {

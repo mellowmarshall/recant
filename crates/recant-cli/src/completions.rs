@@ -62,6 +62,14 @@ fn flag_name(raw: &str) -> (&str, bool) {
     }
 }
 
+fn takes_files(cmd: &str) -> bool {
+    !matches!(cmd, "laws" | "editions" | "doctor" | "repl")
+}
+
+fn takes_dir(cmd: &str, flag: &str) -> bool {
+    flag == "--out" && matches!(cmd, "doc" | "man") || flag == "--project" || flag == "--corpus"
+}
+
 fn bash() -> String {
     let subcommands: Vec<&str> = COMMANDS.iter().map(|c| c.name).collect();
     let mut out = String::from(
@@ -119,7 +127,7 @@ fn bash_command(out: &mut String, spec: &CommandSpec) {
                     "          COMPREPLY=($(compgen -W \"{}\" -- \"$cur\"))\n",
                     vals.join(" ")
                 );
-            } else if flag == "--out" && matches!(spec.name, "doc" | "man") || flag == "--project" {
+            } else if takes_dir(spec.name, flag) {
                 *out += "          COMPREPLY=($(compgen -d -- \"$cur\"))\n";
             } else {
                 *out += "          COMPREPLY=($(compgen -f -- \"$cur\"))\n";
@@ -143,7 +151,7 @@ fn bash_command(out: &mut String, spec: &CommandSpec) {
             "      COMPREPLY=($(compgen -W \"{}\" -- \"$cur\"))\n",
             spec.choices.join(" ")
         );
-    } else if !matches!(spec.name, "laws" | "editions" | "doctor") {
+    } else if takes_files(spec.name) {
         *out += "      COMPREPLY=($(compgen -f -- \"$cur\"))\n";
     }
     *out += "      ;;\n";
@@ -205,7 +213,7 @@ fn zsh_command(out: &mut String, spec: &CommandSpec) {
                 ":commands:".into()
             } else if !vals.is_empty() {
                 format!(":value:({})", vals.join(" "))
-            } else if flag == "--out" && matches!(spec.name, "doc" | "man") || flag == "--project" {
+            } else if takes_dir(spec.name, flag) {
                 ":dir:_directories".into()
             } else {
                 ":value:_files".into()
@@ -217,7 +225,7 @@ fn zsh_command(out: &mut String, spec: &CommandSpec) {
     }
     if !spec.choices.is_empty() {
         *out += &format!(" \\\n            '1:target:({})'", spec.choices.join(" "));
-    } else if !matches!(spec.name, "laws" | "editions" | "doctor") {
+    } else if takes_files(spec.name) {
         *out += " \\\n            '*:file:_files'";
     }
     *out += "\n          ;;\n";
@@ -241,6 +249,11 @@ fn fish() -> String {
         for choice in spec.choices {
             out += &format!("complete -c recant -f -n '{cond}' -a '{choice}'\n");
         }
+        let no_files = spec.choices.is_empty() && !takes_files(spec.name);
+        if no_files {
+            out += &format!("complete -c recant -f -n '{cond}'\n");
+        }
+        let file_value = if no_files { "-r -F" } else { "-r" };
         for raw in spec.flags {
             let (flag, takes_val) = flag_name(raw);
             let opt = if let Some(long) = flag.strip_prefix("--") {
@@ -260,14 +273,13 @@ fn fish() -> String {
                         "complete -c recant -n '{cond}' {opt} -x -a '{}' -d '{desc}'\n",
                         vals.join(" ")
                     );
-                } else if flag == "--out" && matches!(spec.name, "doc" | "man")
-                    || flag == "--project"
-                {
+                } else if takes_dir(spec.name, flag) {
                     out += &format!(
                         "complete -c recant -n '{cond}' {opt} -x -a '(__fish_complete_directories)' -d '{desc}'\n"
                     );
                 } else {
-                    out += &format!("complete -c recant -n '{cond}' {opt} -r -d '{desc}'\n");
+                    out +=
+                        &format!("complete -c recant -n '{cond}' {opt} {file_value} -d '{desc}'\n");
                 }
             } else {
                 out += &format!("complete -c recant -n '{cond}' {opt} -d '{desc}'\n");

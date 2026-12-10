@@ -2,6 +2,7 @@ mod algebraic;
 mod burn;
 mod cast_types;
 mod catalog;
+pub(crate) use catalog::RULE_VALUES;
 mod cleanup;
 pub(crate) mod files;
 mod fix;

@@ -214,9 +214,12 @@ fn render_recant() -> String {
             out += &format!(".TP\n{label}\n{}\n", escape_roff(flag_summary(flag)));
         }
     }
-    out += ".SH DEBUGGER\n";
+    out += ".SH DEBUGGER\n.nf\n";
     out += &escape_roff(crate::debug::help());
-    out += "\n.SH EXIT STATUS\n";
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out += ".fi\n.SH EXIT STATUS\n";
     for (exit, desc) in EXITS {
         out += &format!(".TP\n.B {}\n{}\n", exit as u8, escape_roff(desc));
     }

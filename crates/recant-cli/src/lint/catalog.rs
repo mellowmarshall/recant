@@ -26,12 +26,16 @@ impl Rule {
             Self::IdentityOp => ("LINT-021", "identity-op", "L1"),
             Self::RedundantBoolCmp => ("LINT-022", "redundant-bool-cmp", "L1"),
             Self::SelfComparison => ("LINT-023", "self-comparison", "L1"),
+            Self::IdempotentOp => ("LINT-024", "idempotent-op", "L1"),
+            Self::SelfCancel => ("LINT-025", "self-cancel", "L1"),
+            Self::RedundantBoolLogic => ("LINT-026", "redundant-bool-logic", "L1"),
+            Self::NoopConstAssign => ("LINT-027", "noop-const-assign", "L1"),
         }
     }
 }
 
 impl Rule {
-    pub(crate) const ALL: [Self; 23] = [
+    pub(crate) const ALL: [Self; 27] = [
         Self::ManualUncompute,
         Self::AvoidableBurn,
         Self::IdlePark,
@@ -55,6 +59,10 @@ impl Rule {
         Self::IdentityOp,
         Self::RedundantBoolCmp,
         Self::SelfComparison,
+        Self::IdempotentOp,
+        Self::SelfCancel,
+        Self::RedundantBoolLogic,
+        Self::NoopConstAssign,
     ];
 
     pub(crate) fn parse(text: &str) -> Option<Self> {

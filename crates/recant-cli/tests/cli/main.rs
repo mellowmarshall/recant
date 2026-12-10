@@ -104,6 +104,7 @@ mod lint_v2;
 mod lint_v3;
 mod lint_v4;
 mod lint_v5;
+mod lint_v6;
 mod local_arrays;
 mod local_records;
 mod onnx;

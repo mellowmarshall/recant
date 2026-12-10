@@ -471,7 +471,7 @@ fn lint_v2_rules_appear_in_help_man_and_completions() {
         let result = recant(&args);
         assert_eq!(result.code, Exit::Ok, "{result:?}");
         assert!(
-            result.out.replace("\\-", "-").contains("LINT-023"),
+            result.out.replace("\\-", "-").contains("LINT-027"),
             "{args:?}"
         );
     }
@@ -491,6 +491,6 @@ fn lint_v2_rules_appear_in_help_man_and_completions() {
     }
     let file = Temp::with("lint-v2.rc", &mixed());
     for flag in ["--rule", "--exclude"] {
-        assert_eq!(lint(file.path(), &[flag, "LINT-024"]).code, Exit::Usage);
+        assert_eq!(lint(file.path(), &[flag, "LINT-028"]).code, Exit::Usage);
     }
 }

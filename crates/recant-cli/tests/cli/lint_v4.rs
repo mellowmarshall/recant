@@ -194,10 +194,10 @@ fn lint_v4_double_negation_keeps_precedence_and_truthiness() {
         let text = fixed(&source, "double-negation", count);
         assert!(text.contains(kept), "{body}: {text}");
     }
-    let source = "edition \"2027\"\nconst fn f(n: u32) -> u32 { let ok = !!true && !!(n > 1); if ok { ~~n } else { 0 } }\nx: u32\nfn main() { x += f(2) }\n// run: [0] -> [2]\n";
+    let source = "edition \"2027\"\nconst fn f(n: u32) -> u32 { let ok = !!true || !!(n > 1); if ok { ~~n } else { 0 } }\nx: u32\nfn main() { x += f(2) }\n// run: [0] -> [2]\n";
     let text = fixed(source, "LINT-018", 3);
     assert!(
-        text.contains("let ok = true && (n > 1); if ok { n }"),
+        text.contains("let ok = true || (n > 1); if ok { n }"),
         "{text}"
     );
     for (body, run) in [
@@ -331,7 +331,7 @@ fn lint_v4_rules_select_exclude_and_report() {
         let result = recant(&args);
         assert_eq!(result.code, Exit::Ok, "{result:?}");
         assert!(
-            result.out.replace("\\-", "-").contains("LINT-023"),
+            result.out.replace("\\-", "-").contains("LINT-027"),
             "{args:?}"
         );
     }
@@ -350,6 +350,6 @@ fn lint_v4_rules_select_exclude_and_report() {
         }
     }
     for flag in ["--rule", "--exclude"] {
-        assert_eq!(lint(file.path(), &[flag, "LINT-024"]).code, Exit::Usage);
+        assert_eq!(lint(file.path(), &[flag, "LINT-028"]).code, Exit::Usage);
     }
 }

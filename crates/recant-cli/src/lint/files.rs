@@ -33,7 +33,7 @@ fn walk(path: &Path, explicit: bool, paths: &mut BTreeSet<PathBuf>) -> io::Resul
         if explicit
             || !path
                 .file_name()
-                .is_some_and(|n| n == ".git" || n == "target")
+                .is_some_and(|n| n == "target" || n.as_encoded_bytes().starts_with(b"."))
         {
             let mut entries = fs::read_dir(path)?.collect::<Result<Vec<_>, _>>()?;
             entries.sort_by_key(fs::DirEntry::file_name);

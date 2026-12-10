@@ -134,6 +134,7 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
     let params = idle::params(c.params.as_deref())?;
     let mut report = render::Report::default();
     let mut errors = false;
+    let mut diffs = String::new();
     for path in &paths {
         let filename = path.to_string_lossy();
         let original = std::fs::read_to_string(path)
@@ -154,9 +155,21 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
             }
         };
         let fixed = fix::lint(path, &original, checked, params.as_ref(), c, &mut report);
-        if let Some(src) = fixed {
-            files::replace(path, &original, &src)?;
+        match fixed {
+            Some(src) if c.diff && src != original => {
+                diffs.push_str(&recant_fmt::unified_diff(&filename, &original, &src));
+            }
+            Some(src) if !c.diff => files::replace(path, &original, &src)?,
+            _ => {}
         }
+    }
+    if c.diff {
+        stages::say(&diffs)?;
+        let ok = !errors && diffs.is_empty() && report.remaining() == 0;
+        if report.remaining() > 0 {
+            eprint!("{}", report.unfixed_human());
+        }
+        return Ok(if ok { Exit::Ok } else { Exit::Diagnostics });
     }
     let ok = !errors && report.remaining() == 0;
     stages::say(&report.output(paths.len(), ok, c.format))?;
@@ -175,6 +188,7 @@ pub(crate) fn session(path: &Path, src: &str) -> Result<(String, String), String
     let options = LintCmd {
         paths: Vec::new(),
         fix: false,
+        diff: false,
         format: crate::sarif::OutputFormat::Json,
         rules: Rule::ALL.to_vec(),
         params: None,

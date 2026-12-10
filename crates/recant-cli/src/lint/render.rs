@@ -62,6 +62,15 @@ impl Report {
         (human, json)
     }
 
+    pub(super) fn unfixed_human(mut self) -> String {
+        self.sort();
+        let mut out = String::new();
+        for item in self.items.iter().filter(|item| !item.fixed) {
+            item.human(&mut out);
+        }
+        out
+    }
+
     pub(super) fn output(mut self, files: usize, ok: bool, format: OutputFormat) -> String {
         self.sort();
         if format == OutputFormat::Sarif {

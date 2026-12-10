@@ -40,7 +40,7 @@ pub(super) fn lint(
         candidates
             .findings
             .retain(|f| f.rule != Rule::ManualUncompute || !unused.contains(&f.span));
-        if options.fix {
+        if options.fix || options.diff {
             for (i, finding) in candidates.findings.iter().enumerate() {
                 let Some(edit) = &finding.edit else { continue };
                 let next_src = edit.apply(&src);

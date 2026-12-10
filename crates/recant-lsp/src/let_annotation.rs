@@ -16,6 +16,10 @@ pub(crate) fn edits(
     out: &mut Vec<Edit>,
 ) {
     crate::syntax_nodes::walk(tree, &mut |node| {
+        if matches!(node.rule, Rule::LetStatement | Rule::LocalStatement) {
+            out.extend(runtime(doc, surface, node, start, end));
+            return;
+        }
         if node.rule != Rule::ConstLet || node.kids.iter().any(|n| n.rule == Rule::ModernType) {
             return;
         }
@@ -31,12 +35,7 @@ pub(crate) fn edits(
         };
         let token = &surface.tokens[name.start];
         let span = token.span;
-        let touched = if start == end {
-            span.start <= start && start <= span.end
-        } else {
-            span.start < end && start < span.end
-        };
-        if token.text == "_" || !touched {
+        if token.text == "_" || !touched(span, start, end) {
             return;
         }
         let Some(value) = node.kids.iter().find(|n| n.rule == Rule::Expression) else {
@@ -63,6 +62,73 @@ pub(crate) fn edits(
             .find(|edit| valid(doc, edit));
         out.extend(edit);
     });
+}
+
+fn touched(span: recant_ast::span::Span, start: usize, end: usize) -> bool {
+    if start == end {
+        span.start <= start && start <= span.end
+    } else {
+        span.start < end && start < span.end
+    }
+}
+
+fn runtime(
+    doc: &Analysis,
+    surface: &Surface<'_>,
+    node: &Cst,
+    start: usize,
+    end: usize,
+) -> Option<Edit> {
+    let tokens = surface.tokens;
+    if node.rule == Rule::LocalStatement && !recant_syntax::edition::is_modern(tokens) {
+        return None;
+    }
+    let value = node.kids.iter().find(|n| n.rule == Rule::Expression)?;
+    if tokens[node.start..value.start]
+        .iter()
+        .any(|t| t.text == ":" || symbols::scalar(&t.text))
+    {
+        return None;
+    }
+    let name = crate::const_pattern_symbols::name(node)?;
+    let token = &tokens[name.start];
+    if token.text == "_" || !touched(token.span, start, end) {
+        return None;
+    }
+    let hit = doc.resolve(0, name.start)?;
+    let mut bases: Vec<String> = crate::features::inferred(doc, &hit).into_iter().collect();
+    if crate::runtime_bool::expression(doc, 0, value, 64) {
+        bases.push("bool".into());
+    }
+    let declared = doc.scalar_type(hit.file, hit.symbol);
+    let inferred = doc.expression_type(0, value, 64).flatten();
+    for ty in declared
+        .into_iter()
+        .chain(inferred)
+        .filter(|ty| symbols::scalar(ty))
+        .chain(SCALARS)
+    {
+        if !bases.iter().any(|known| known == ty) {
+            bases.push(ty.to_owned());
+        }
+    }
+    let marked = tokens[node.start..name.start]
+        .iter()
+        .any(|t| t.text == "secret");
+    let secret = !marked && doc.tainted(&hit);
+    bases
+        .into_iter()
+        .filter(|ty| !ty.contains('$'))
+        .flat_map(|ty| {
+            let hidden = secret.then(|| format!("secret {ty}"));
+            hidden.into_iter().chain([ty])
+        })
+        .map(|ty| Edit {
+            span: token.span,
+            replacement: format!("{}: {ty}", token.text),
+            title: TITLE,
+        })
+        .find(|edit| valid(doc, edit))
 }
 
 fn variant_enum(doc: &Analysis, mut node: &Cst) -> Option<String> {

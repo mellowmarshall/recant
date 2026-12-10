@@ -140,28 +140,8 @@ fn describe(doc: &Analysis, hit: &Resolved<'_>) -> String {
     let symbol = hit.symbol;
     let signature = signature(doc, hit.file, symbol);
     let mut detail = symbol.class.label().to_owned();
-    if let Some(ty) = crate::const_pattern_shape::hinted(doc, hit.file, symbol) {
+    if let Some(ty) = shown_type(doc, hit) {
         detail.push_str(&format!(" · {ty}"));
-    } else if let Some(tuple) = crate::tuple_symbols::shown(doc, hit.file, symbol) {
-        if let Some(shape) = tuple {
-            detail.push_str(&format!(" · {shape}"));
-        }
-    } else if let Some(record) = symbol.struct_type.as_deref() {
-        let record = record.strip_prefix("type ").unwrap_or(record);
-        detail.push_str(&format!(" · {}", doc.shown(hit.file, record)));
-    } else if let Some(ty) = crate::const_value_types::constant(doc, hit.file, symbol) {
-        detail.push_str(&format!(" · {ty}"));
-    } else if crate::const_let_types::boolean(doc, hit.file, symbol) {
-        detail.push_str(" · bool");
-    } else if let Some(scalar) = doc
-        .scalar_type(hit.file, symbol)
-        .filter(|ty| *ty != "word" || !crate::const_pattern_shape::opaque(doc, hit.file, symbol))
-    {
-        detail.push_str(&format!(" · {scalar}"));
-    } else if let Some(shape) = crate::const_pattern_shape::compound(doc, hit.file, symbol) {
-        detail.push_str(&format!(" · {shape}"));
-    } else if let Some(shown) = inferred(doc, hit) {
-        detail.push_str(&format!(" · {shown}"));
     }
     if hit.secret {
         detail.push_str(" · secret");
@@ -176,7 +156,37 @@ fn describe(doc: &Analysis, hit: &Resolved<'_>) -> String {
     format!("**{detail}**\n\n{fence}recant\n{signature}\n{fence}")
 }
 
-fn inferred(doc: &Analysis, hit: &Resolved<'_>) -> Option<String> {
+pub(crate) fn shown_type(doc: &Analysis, hit: &Resolved<'_>) -> Option<String> {
+    let symbol = hit.symbol;
+    if let Some(ty) = crate::const_pattern_shape::hinted(doc, hit.file, symbol) {
+        return Some(ty);
+    }
+    if let Some(tuple) = crate::tuple_symbols::shown(doc, hit.file, symbol) {
+        return tuple;
+    }
+    if let Some(record) = symbol.struct_type.as_deref() {
+        let record = record.strip_prefix("type ").unwrap_or(record);
+        return Some(doc.shown(hit.file, record));
+    }
+    if let Some(ty) = crate::const_value_types::constant(doc, hit.file, symbol) {
+        return Some(ty);
+    }
+    if crate::const_let_types::boolean(doc, hit.file, symbol) {
+        return Some("bool".into());
+    }
+    if let Some(scalar) = doc
+        .scalar_type(hit.file, symbol)
+        .filter(|ty| *ty != "word" || !crate::const_pattern_shape::opaque(doc, hit.file, symbol))
+    {
+        return Some(scalar.into());
+    }
+    if let Some(shape) = crate::const_pattern_shape::compound(doc, hit.file, symbol) {
+        return Some(shape);
+    }
+    inferred(doc, hit)
+}
+
+pub(crate) fn inferred(doc: &Analysis, hit: &Resolved<'_>) -> Option<String> {
     use crate::const_pattern_symbols::ValueType;
     let symbol = hit.symbol;
     let runtime = hit.file == 0

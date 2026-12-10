@@ -49,6 +49,9 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
             if let Some((offset, ty)) = binding(doc, node) {
                 push(offset, format!(": {ty}"), 1);
             }
+            for (offset, ty) in payload(doc, node) {
+                push(offset, format!(": {ty}"), 1);
+            }
             if matches!(node.rule, Rule::ConstCall | Rule::ConstMethodSuffix) {
                 if let Some(open) = node.kids.iter().find(|n| n.rule == Rule::LeftParenthesis)
                     && let Some(callee) = const_generics::callee(tokens, open.start)
@@ -186,9 +189,8 @@ fn binding<'a>(
     {
         return Some((tokens[name.end - 1].span.end, shape?.into()));
     }
-    if let Some(hit) = doc.resolve(0, name.start)
-        && let Some(ty) = hit.symbol.struct_type.as_deref()
-    {
+    let hit = doc.resolve(0, name.start);
+    if let Some(ty) = hit.as_ref().and_then(|h| h.symbol.struct_type.as_deref()) {
         if ty.starts_with('$') {
             return None;
         }
@@ -196,6 +198,11 @@ fn binding<'a>(
             tokens[name.end - 1].span.end,
             ty.strip_prefix("type ").unwrap_or(ty).into(),
         ));
+    }
+    if matches!(node.rule, LocalStatement | LetStatement)
+        && let Some(ty) = hit.and_then(|h| crate::features::inferred(doc, &h))
+    {
+        return (!ty.contains('$')).then(|| (tokens[name.end - 1].span.end, ty.into()));
     }
     if matches!(node.rule, LocalStatement | LetStatement) {
         if crate::runtime_bool::expression(doc, 0, first, 64) {
@@ -244,4 +251,33 @@ fn binding<'a>(
         tokens[name.end - 1].span.end,
         if ty == "word" { "u32" } else { ty }.into(),
     ))
+}
+
+fn payload(doc: &Analysis, node: &recant_syntax::engine::Cst) -> Vec<(usize, String)> {
+    if !matches!(
+        node.rule,
+        Rule::TuplePattern | Rule::RecordPattern | Rule::ModernRecordPattern
+    ) {
+        return Vec::new();
+    }
+    let tokens = &doc.graph.files[0].tokens;
+    node.kids
+        .iter()
+        .filter(|n| n.rule == Rule::Identifier && tokens[n.start].text != "_")
+        .filter_map(|name| {
+            let span = tokens[name.start].span;
+            let hit = doc.resolve(0, name.start)?;
+            let symbol = hit.symbol;
+            if hit.file != 0
+                || symbol.class != Class::Variable
+                || symbol.selection != span
+                || crate::const_receiver::constant(doc, symbol, span.start)
+            {
+                return None;
+            }
+            crate::features::shown_type(doc, &hit)
+                .filter(|ty| ty != "word" && !ty.contains('$'))
+                .map(|ty| (span.end, ty))
+        })
+        .collect()
 }

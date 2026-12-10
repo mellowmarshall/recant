@@ -48,7 +48,8 @@ fn sources(dir: &Path) -> usize {
         .flatten()
         .map(|entry| match entry.file_type() {
             Ok(kind) if kind.is_dir() => {
-                let skip = matches!(entry.file_name().to_str(), Some(".git" | "target"));
+                let name = entry.file_name();
+                let skip = name == "target" || name.as_encoded_bytes().starts_with(b".");
                 if skip { 0 } else { sources(&entry.path()) }
             }
             Ok(kind) if kind.is_file() => {

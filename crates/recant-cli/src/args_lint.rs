@@ -3,6 +3,7 @@ use crate::sarif::OutputFormat;
 
 pub(crate) const FLAGS: &[&str] = &[
     "--fix",
+    "--diff",
     "--json",
     "--format=",
     "--rule=",
@@ -10,7 +11,7 @@ pub(crate) const FLAGS: &[&str] = &[
     "--params=",
 ];
 pub(crate) const USAGE: &str =
-    "  recant lint [--fix] [--format human|json|sarif] [--json] [--params SET]
+    "  recant lint [--fix | --diff] [--format human|json|sarif] [--json] [--params SET]
               [--rule RULE[,RULE...]] [--exclude RULE[,RULE...]] PATH...
              Check .rc files and directories for thermodynamic lints.
              Rules accept names or LINT-001 through LINT-027; flags can repeat.
@@ -23,7 +24,9 @@ pub(crate) const USAGE: &str =
              redundant-bool-logic (both editions), empty-else,
              redundant-match-guard, empty-with, redundant-bool-cmp,
              noop-const-assign (2027).
-             --fix applies verified rewrites. Exit 1 if any lint remains.
+             --fix applies verified rewrites. --diff previews them as a unified
+             diff on stdout without editing files (unfixed lints on stderr).
+             Exit 1 if any lint or diff remains.
 ";
 
 #[doc = "The input paths, parameter set and output options for lint."]
@@ -31,6 +34,7 @@ pub(crate) const USAGE: &str =
 pub struct LintCmd {
     pub(crate) paths: Vec<String>,
     pub(crate) fix: bool,
+    pub(crate) diff: bool,
     pub(crate) format: OutputFormat,
     pub(crate) rules: Vec<Rule>,
     pub(crate) params: Option<String>,
@@ -48,9 +52,18 @@ pub(crate) fn lint<'a>(
     if params.is_some_and(|p| p.is_empty() || p.starts_with("--")) {
         return Err("--params needs a parameter set".into());
     }
+    let fix = get("--fix").is_some();
+    let diff = get("--diff").is_some();
+    if fix && diff {
+        return Err("--diff and --fix cannot be combined".into());
+    }
+    if diff && (get("--json").is_some() || get("--format").is_some()) {
+        return Err("--diff cannot be combined with --json or --format".into());
+    }
     Ok(LintCmd {
         paths,
-        fix: get("--fix").is_some(),
+        fix,
+        diff,
         format: OutputFormat::parse(
             get("--json").is_some() && get("--format").flatten() != Some("json"),
             get("--format").flatten(),

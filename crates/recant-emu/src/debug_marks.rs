@@ -57,14 +57,16 @@ fn lookup<'a>(session: &'a Session, name: &str) -> Result<&'a Mark, String> {
     mark.ok_or_else(|| format!("no mark named '{name}'"))
 }
 
-#[doc = "Run `goto STEP`, `goto @NAME` or `goto prev`. The previous state changes only when the target is valid and the travel is not refused for its step limit."]
+#[doc = "Run `goto STEP`, `goto init`, `goto prev`, `goto now` or `goto @NAME`. `init` is step 0 and `now` is the current step. The state before the travel becomes the previous state when the travel executes at least one step or completes, which includes a completed travel of zero steps. An invalid target, or a travel that stops after zero steps such as one refused for its step limit, keeps the previous state."]
 pub(crate) fn goto(
     session: &mut Session,
     out: &mut impl Write,
     target: &str,
 ) -> Result<(), Box<dyn Error>> {
     let step = match (target, target.strip_prefix('@')) {
+        ("init", _) => 0,
         ("prev", _) => session.previous_step().ok_or("no previous state")?,
+        ("now", _) => session.position(),
         (_, Some(name)) => lookup(session, name)?.step,
         (_, None) => i128::from(decimal::<u64>(target, "step number")?),
     };

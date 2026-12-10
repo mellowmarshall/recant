@@ -4,54 +4,56 @@ use std::io::{self, BufRead, Write};
 use crate::asm_operand::{Labels, eval, reg};
 use crate::debug::{Session, Watch};
 use crate::debug_cond::{Cond, Operand};
-use crate::{debug_display, debug_fmt, debug_marks, trace};
+use crate::{debug_display, debug_fmt, debug_inspect, debug_marks, trace};
 
 #[doc = "The debugger command summary printed by `help`."]
 pub const HELP: &str = "\
-s, step [N]                  step forward (default 1)
-sb, step-back [N]            step backward (default 1)
-c, cont                      continue forward
-rc, rcont                    continue backward, stopping on return to the start
-burn                         continue forward until a BURN completes
-rburn                        continue backward to the BURN horizon
-park                         continue forward until a PARK, WAKE, PARKZ or WAKEZ completes
-rpark                        continue backward until one of those is undone
-until PC|LABEL | if COND     continue forward to PC, or until COND holds
-runtil PC|LABEL | if COND    continue backward to PC, or until COND holds
-goto STEP|@NAME|prev         travel to step STEP from the start, to mark NAME or to the previous stop, ignoring breaks and watches
-mark NAME                    save the step and machine state as mark NAME, replacing an old NAME
-unmark NAME                  remove mark NAME
-marks                        list marks by name
-b, break PC|LABEL [if COND]  set a breakpoint, stopping only when COND holds
-db, delete PC|LABEL          remove a breakpoint
-disable b|break PC|LABEL     disable a breakpoint, keeping it and its condition
-enable b|break PC|LABEL      enable a disabled breakpoint
-bl, breaks                   list breakpoints
-w, watch TARGET [if COND]    watch rN, mem[ADDR], or park[rN], stopping only when COND holds
-dw, unwatch INDEX            remove a watch by its zero-based index
-disable w|watch INDEX        disable a watch, keeping its index and condition
-enable w|watch INDEX         enable a disabled watch
-wl, watches                  list watches
-p, print TARGET|COND         show rN, mem[ADDR], park[rN], pc or br, or whether COND holds
-p/x|u|d|b TARGET             show rN, mem[ADDR], pc or br as hex, unsigned, signed or binary
-display TARGET|COND          show a value, or whether COND holds, after every stop
-display/x|u|d|b TARGET       show rN, mem[ADDR], pc or br in that format after every stop
-undisplay ID                 remove a display by its ID
-disable d|display ID         disable a display, keeping its ID
-enable d|display ID          enable a disabled display
-displays                     list displays
-where                        show the step, direction, PC and instruction
-diff [FROM [TO]]             show what changed from FROM (default init) to TO (default now): init, prev, now or @NAME
-regs                         show registers
-mem [START [LEN]]            show data words (default first 16)
-flags                        show park flags
-state                        show machine state
-disasm [WINDOW]              show words within WINDOW of the PC (default 4)
-stats                        show executed step counts by direction and family
-steps [N|reset]              show the step limit per command, set it to N, or restore the startup limit
-reset                        restore initial state and stats, keep breaks, watches and displays, and marks and the step limit
-help                         show commands
-q, quit                      exit debugger
+s, step [N]                    step forward (default 1)
+sb, step-back [N]              step backward (default 1)
+c, cont                        continue forward
+rc, rcont                      continue backward, stopping on return to the start
+burn                           continue forward until a BURN completes
+rburn                          continue backward to the BURN horizon
+park                           continue forward until a PARK, WAKE, PARKZ or WAKEZ completes
+rpark                          continue backward until one of those is undone
+until PC|LABEL | if COND       continue forward to PC, or until COND holds
+runtil PC|LABEL | if COND      continue backward to PC, or until COND holds
+goto STEP|init|prev|now|@NAME  travel to step STEP from the start, to the start, the previous stop, the current step or mark NAME, ignoring breaks and watches
+mark NAME                      save the step and machine state as mark NAME, replacing an old NAME
+unmark NAME                    remove mark NAME
+marks                          list marks by name
+b, break PC|LABEL [if COND]    set a breakpoint, stopping only when COND holds
+db, delete PC|LABEL            remove a breakpoint
+disable b|break PC|LABEL       disable a breakpoint, keeping it and its condition
+enable b|break PC|LABEL        enable a disabled breakpoint
+bl, breaks                     list breakpoints
+w, watch TARGET [if COND]      watch rN, mem[ADDR], or park[rN], stopping only when COND holds
+dw, unwatch INDEX              remove a watch by its zero-based index
+disable w|watch INDEX          disable a watch, keeping its index and condition
+enable w|watch INDEX           enable a disabled watch
+wl, watches                    list watches
+p, print TARGET|COND           show rN, mem[ADDR], park[rN], pc or br, or whether COND holds
+p/x|u|d|b TARGET               show rN, mem[ADDR], pc or br as hex, unsigned, signed or binary
+display TARGET|COND            show a value, or whether COND holds, after every stop
+display/x|u|d|b TARGET         show rN, mem[ADDR], pc or br in that format after every stop
+undisplay ID                   remove a display by its ID
+disable d|display ID           disable a display, keeping its ID
+enable d|display ID            enable a disabled display
+displays                       list displays
+where                          show the step, direction, PC and instruction
+status                         show the position, step limit, previous stop and counts of breaks, watches, displays, marks and steps
+labels                         list labels by PC with the instruction at each
+diff [FROM [TO]]               show what changed from FROM (default init) to TO (default now): init, prev, now or @NAME
+regs[/x|u|d|b]                 show registers as signed (default), hex, unsigned or binary
+mem[/x|u|d|b] [START [LEN]]    show data words in that format (default first 16)
+flags                          show park flags
+state                          show machine state
+disasm [WINDOW]                show words within WINDOW of the PC (default 4)
+stats                          show executed step counts by direction and family
+steps [N|reset]                show the step limit per command, set it to N, or restore the startup limit
+reset                          restore initial state and stats, keep breaks, watches and displays, and marks and the step limit
+help                           show commands
+q, quit                        exit debugger
 
 COND compares rN, mem[ADDR], park[rN], pc, br and literals with == != < <= > >=.
 Words compare as signed 32-bit values; literals are decimal or 0x hex.
@@ -65,6 +67,8 @@ An empty line in a terminal repeats the last step, continue, burn, park or until
 A comment or ; alone does not repeat. goto counts steps from the start and replays
 from it when a horizon such as BURN blocks a backward step.
 A mark NAME starts with a letter or _ and continues with letters, digits, _ or -.
+goto init travels to step 0 like goto 0, and goto now stays at the current step.
+labels, status, regs and mem only inspect: they are not stops and do not change the previous state.
 diff prev compares with the machine state before the last step, continue, burn, park,
 until, goto or reset command, and goto prev travels to its step. A command that fails,
 or a goto refused by the step limit, does not change that state.
@@ -334,25 +338,10 @@ fn dispatch(
                 writeln!(out, "{}", disabled(session.watch_enabled(index)))?;
             }
         }
-        ["regs"] => debug_fmt::regs(out, session)?,
-        ["flags"] => debug_fmt::flags(out, session)?,
-        ["mem", args @ ..] if args.len() <= 2 => {
-            let words = &session.machine().mem;
-            let start = args.first().map(|n| address(n)).transpose()?.unwrap_or(0) as usize;
-            let remaining = words
-                .len()
-                .checked_sub(start)
-                .ok_or("memory start is out of bounds")?;
-            let len = args
-                .get(1)
-                .map(|n| decimal::<usize>(n, "memory length"))
-                .transpose()?
-                .unwrap_or(remaining.min(16));
-            if len > remaining {
-                return Err("memory range is out of bounds".into());
-            }
-            debug_fmt::mem(out, start, &words[start..start + len])?;
+        [command, args @ ..] if debug_inspect::handles(command) => {
+            debug_inspect::command(session, out, command, args)?;
         }
+        ["flags"] => debug_fmt::flags(out, session)?,
         ["state"] => write!(out, "{}", trace::state(session.machine()))?,
         ["disasm", window @ ..] if window.len() <= 1 => {
             let window = window
@@ -467,7 +456,7 @@ fn program_pc(session: &Session, text: &str) -> Result<u32, String> {
     Ok(pc)
 }
 
-fn address(text: &str) -> Result<u32, String> {
+pub(crate) fn address(text: &str) -> Result<u32, String> {
     let addr = eval(text, &Labels::new())?;
     u32::try_from(addr).map_err(|_| format!("invalid memory address '{text}'"))
 }

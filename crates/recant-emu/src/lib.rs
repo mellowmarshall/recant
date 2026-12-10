@@ -24,6 +24,7 @@ mod debug_cond_lex;
 mod debug_diff;
 mod debug_display;
 mod debug_fmt;
+mod debug_inspect;
 mod debug_marks;
 pub mod disasm;
 pub mod encoding;

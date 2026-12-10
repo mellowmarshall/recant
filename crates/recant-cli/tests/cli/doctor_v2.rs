@@ -14,20 +14,20 @@ const PARAMS: &str = include_str!("../../../recant-energy/params/stage2_1mhz.par
 const MANIFEST: &str = "[package]\nname = 'app'\nversion = '1'\n";
 const ENERGY: &str = "[energy]\nparams = 'energy/params'\nbudgets = 'energy/budgets'\n";
 
-fn run(dir: &Dir, flags: &[&str]) -> Output {
+pub(crate) fn run(dir: &Dir, flags: &[&str]) -> Output {
     let p = dir.path();
     let empty = p.join("empty");
     fs::create_dir_all(&empty).expect("create empty PATH dir");
     doctor(Path::new(RECANT), p, &empty, &empty, flags)
 }
 
-fn write(dir: &Path, file: &str, text: &str) {
+pub(crate) fn write(dir: &Path, file: &str, text: &str) {
     let path = dir.join(file);
     fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
     fs::write(path, text).expect("write file");
 }
 
-fn verify(out: &Output, code: i32, script: &str, args: &[&str]) {
+pub(crate) fn verify(out: &Output, code: i32, script: &str, args: &[&str]) {
     assert_eq!(out.status.code(), Some(code), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
     let program = format!(
@@ -77,8 +77,11 @@ fn doctor_project_checks_an_init_lib_project() {
         out.status.code().unwrap_or(-1),
         r#"
 dir = sys.argv[1]
-assert doc["required"] == 8 and doc["strict"] is False, doc
-assert names[6:8] == ["manifest", "sources"] and "budgets" not in checks, names
+assert doc["required"] == 9 and doc["strict"] is False, doc
+assert names[6:9] == ["manifest", "sources", "test_roots"] and "budgets" not in checks, names
+t = checks["test_roots"]
+assert t["required"] and t["status"] == "ok" and t["version"] == "2 roots, 3 .rc files", t
+assert t["path"] == dir, t
 m, s = checks["manifest"], checks["sources"]
 assert m["required"] and m["status"] == "ok" and m["version"] == "edition 2027", m
 assert m["path"] == dir + "/recant.toml", m
@@ -88,9 +91,9 @@ assert s["required"] and s["status"] == "ok" and s["version"] == "3 .rc files" a
     );
     let human = run(&scratch, &["--project", dir]);
     let text = String::from_utf8(human.stdout).expect("UTF-8");
-    assert!(text.contains("(8 required, 5 optional)"), "{text}");
+    assert!(text.contains("(9 required, 5 optional)"), "{text}");
     assert!(
-        text.contains("edition 2027") && text.contains("3 .rc files"),
+        text.contains("edition 2027") && text.contains("2 roots, 3 .rc files"),
         "{text}"
     );
 }

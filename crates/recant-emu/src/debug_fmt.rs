@@ -98,13 +98,18 @@ pub(crate) fn print(out: &mut impl Write, session: &Session, operand: Operand) -
     writeln!(out, "{}", value(session, operand))
 }
 
-pub(crate) fn value_as(operand: Operand, value: u32, spec: &str) -> String {
+#[doc = "One word as hex (`x`), unsigned (`u`), binary (`b`) or signed decimal (any other `spec`)."]
+pub(crate) fn word_as(value: u32, spec: &str) -> String {
     match spec {
-        "x" => format!("{operand} = 0x{value:08x}"),
-        "u" => format!("{operand} = {value}"),
-        "b" => format!("{operand} = 0b{value:032b}"),
-        _ => format!("{operand} = {}", value as i32),
+        "x" => format!("0x{value:08x}"),
+        "u" => value.to_string(),
+        "b" => format!("0b{value:032b}"),
+        _ => (value as i32).to_string(),
     }
+}
+
+pub(crate) fn value_as(operand: Operand, value: u32, spec: &str) -> String {
+    format!("{operand} = {}", word_as(value, spec))
 }
 
 pub(crate) fn print_as(
@@ -116,19 +121,29 @@ pub(crate) fn print_as(
     writeln!(out, "{}", value_as(operand, value, spec))
 }
 
-pub(crate) fn position(out: &mut impl Write, session: &Session) -> io::Result<()> {
+#[doc = "The step, direction, PC and instruction that `where` and `status` show."]
+pub(crate) fn position_text(session: &Session) -> String {
     let machine = session.machine();
     let direction = match machine.dir {
         Dir::Forward => 'F',
         Dir::Backward => 'B',
     };
-    let instruction = machine
-        .prog
-        .get(machine.pc as usize)
-        .map_or_else(|| "<outside program>".into(), |&word| word_text(word));
     let at = location(session, machine.pc);
-    let step = session.position();
-    writeln!(out, "step {step} | {direction} {at} | {instruction}")
+    let instruction = instruction_at(session, machine.pc);
+    format!(
+        "step {} | {direction} {at} | {instruction}",
+        session.position()
+    )
+}
+
+#[doc = "Disassembly of the program word at `pc`, or a marker when `pc` is outside the program."]
+pub(crate) fn instruction_at(session: &Session, pc: u32) -> String {
+    let word = session.machine().prog.get(pc as usize);
+    word.map_or_else(|| "<outside program>".into(), |&word| word_text(word))
+}
+
+pub(crate) fn position(out: &mut impl Write, session: &Session) -> io::Result<()> {
+    writeln!(out, "{}", position_text(session))
 }
 
 pub(crate) fn diff_machines(
@@ -214,10 +229,10 @@ pub(crate) fn stop(out: &mut impl Write, session: &Session, report: RunReport) -
     }
 }
 
-pub(crate) fn regs(out: &mut impl Write, session: &Session) -> io::Result<()> {
+pub(crate) fn regs(out: &mut impl Write, session: &Session, spec: &str) -> io::Result<()> {
     for (i, &word) in session.machine().regs.iter().take(32).enumerate() {
-        let value = if i == 0 { 0 } else { word as i32 };
-        writeln!(out, "r{i}={value}")?;
+        let word = if i == 0 { 0 } else { word };
+        writeln!(out, "r{i}={}", word_as(word, spec))?;
     }
     Ok(())
 }
@@ -229,12 +244,12 @@ pub(crate) fn flags(out: &mut impl Write, session: &Session) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn mem(out: &mut impl Write, start: usize, words: &[u32]) -> io::Result<()> {
+pub(crate) fn mem(out: &mut impl Write, start: usize, words: &[u32], spec: &str) -> io::Result<()> {
     if words.is_empty() {
         writeln!(out, "no data words")?;
     }
     for (i, &word) in words.iter().enumerate() {
-        writeln!(out, "mem[{}]={}", start + i, word as i32)?;
+        writeln!(out, "mem[{}]={}", start + i, word_as(word, spec))?;
     }
     Ok(())
 }

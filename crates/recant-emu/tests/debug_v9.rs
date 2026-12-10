@@ -237,7 +237,7 @@ fn diff_checks_syntax_then_marks_then_the_previous_state() {
 fn help_documents_goto_prev_and_two_endpoint_diff() {
     let help = recant_emu::debug::HELP;
     for needle in [
-        "goto STEP|@NAME|prev ",
+        "goto STEP|init|prev|now|@NAME ",
         "diff [FROM [TO]] ",
         "init, prev, now or @NAME",
         "goto prev travels to its step",

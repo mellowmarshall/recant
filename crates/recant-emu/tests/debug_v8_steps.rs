@@ -322,7 +322,7 @@ fn help_documents_v8_commands_in_aligned_columns() {
         "mark NAME ",
         "marks ",
         "unmark NAME ",
-        "goto STEP|@NAME|prev ",
+        "goto STEP|init|prev|now|@NAME ",
         "diff [FROM [TO]] ",
         "steps [N|reset] ",
         "and marks and the step limit",

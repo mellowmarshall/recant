@@ -19,6 +19,11 @@ pub(crate) struct DisplayEntry {
 }
 
 impl DisplayEntry {
+    #[doc = "Whether this display is shown after a navigation stop."]
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
     fn spec(&self) -> String {
         match &self.shown {
             Shown::Target(operand) => operand.to_string(),

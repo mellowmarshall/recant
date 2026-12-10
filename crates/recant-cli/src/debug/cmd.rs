@@ -54,7 +54,34 @@ pub(super) enum StepRef {
     Now,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ClearTarget {
+    Breaks,
+    Watches,
+    Displays,
+    Marks,
+    All,
+}
+
+impl ClearTarget {
+    fn parse(rest: &[&str]) -> Option<Self> {
+        let [target] = rest else {
+            return None;
+        };
+        Some(match target.to_ascii_lowercase().as_str() {
+            "breaks" | "b" => Self::Breaks,
+            "watches" | "w" => Self::Watches,
+            "displays" | "d" => Self::Displays,
+            "marks" | "m" => Self::Marks,
+            "all" => Self::All,
+            _ => return None,
+        })
+    }
+}
+
 pub(super) enum Command {
+    Clear(ClearTarget),
+    Calls(Option<String>),
     Eval(String),
     ToggleBreak(u64, bool),
     ToggleWatch(String, bool),
@@ -318,6 +345,15 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             [] => None,
             [arg] => Some((*arg).into()),
             _ => return Err("expected at most one target".into()),
+        }),
+        "clear" => Command::Clear(
+            ClearTarget::parse(rest)
+                .ok_or("expected clear breaks|b | watches|w | displays|d | marks|m | all")?,
+        ),
+        "calls" => Command::Calls(match rest {
+            [] => None,
+            [arg] => Some((*arg).into()),
+            _ => return Err("expected at most one procedure".into()),
         }),
         "diff" => match rest {
             [a] => Command::Diff(step_ref(a)?, None),

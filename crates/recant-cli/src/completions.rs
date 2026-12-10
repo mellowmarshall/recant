@@ -66,8 +66,43 @@ fn takes_files(cmd: &str) -> bool {
     !matches!(cmd, "laws" | "editions" | "doctor" | "repl")
 }
 
-fn takes_dir(cmd: &str, flag: &str) -> bool {
-    flag == "--out" && matches!(cmd, "doc" | "man") || flag == "--project" || flag == "--corpus"
+/// What a value-taking flag completes to, in every shell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ValueKind {
+    /// One of a fixed set of words.
+    Choices(&'static [&'static str]),
+    /// A directory path.
+    Dir,
+    /// A file path.
+    File,
+    /// Free text or a number: nothing is offered, and never a file name.
+    Free,
+}
+
+/// Classify the value of `flag` on `cmd`.
+fn value_kind(cmd: &str, flag: &str) -> ValueKind {
+    let vals = flag_values(cmd, flag);
+    if !vals.is_empty() {
+        return ValueKind::Choices(vals);
+    }
+    match flag {
+        "--project" | "--corpus" => ValueKind::Dir,
+        "--out" if matches!(cmd, "doc" | "man") => ValueKind::Dir,
+        "-o" | "--out" | "--budgets" | "--params" | "--vectors" | "--load" | "--stdin-filepath"
+        | "--cmos-rv32" | "--baseline" | "--save-baseline" | "--emit-rc" | "--verify-ort" => {
+            ValueKind::File
+        }
+        _ => ValueKind::Free,
+    }
+}
+
+/// Bash lines that complete a path with `compgen -<action>`, with file name
+/// quoting and directory slashes turned on where bash allows it.
+fn bash_paths(indent: &str, action: char) -> String {
+    format!(
+        "{indent}compopt -o filenames 2>/dev/null || true\n\
+         {indent}COMPREPLY=($(compgen -{action} -- \"$cur\"))\n"
+    )
 }
 
 fn bash() -> String {
@@ -104,7 +139,7 @@ fn bash() -> String {
     }
     out += "  esac\n\
             }\n\
-            complete -o default -F _recant_completions recant\n";
+            complete -F _recant_completions recant\n";
     out
 }
 
@@ -118,20 +153,16 @@ fn bash_command(out: &mut String, spec: &CommandSpec) {
     if !value_flags.is_empty() {
         *out += "      case \"$prev\" in\n";
         for flag in value_flags {
-            let vals = flag_values(spec.name, flag);
             *out += &format!("        {flag})\n");
-            if flag == "--commands" {
-                *out += "          COMPREPLY=()\n";
-            } else if !vals.is_empty() {
-                *out += &format!(
+            *out += &match value_kind(spec.name, flag) {
+                ValueKind::Choices(vals) => format!(
                     "          COMPREPLY=($(compgen -W \"{}\" -- \"$cur\"))\n",
                     vals.join(" ")
-                );
-            } else if takes_dir(spec.name, flag) {
-                *out += "          COMPREPLY=($(compgen -d -- \"$cur\"))\n";
-            } else {
-                *out += "          COMPREPLY=($(compgen -f -- \"$cur\"))\n";
-            }
+                ),
+                ValueKind::Dir => bash_paths("          ", 'd'),
+                ValueKind::File => bash_paths("          ", 'f'),
+                ValueKind::Free => "          COMPREPLY=()\n".into(),
+            };
             *out += "          return 0\n          ;;\n";
         }
         *out += "      esac\n";
@@ -152,7 +183,7 @@ fn bash_command(out: &mut String, spec: &CommandSpec) {
             spec.choices.join(" ")
         );
     } else if takes_files(spec.name) {
-        *out += "      COMPREPLY=($(compgen -f -- \"$cur\"))\n";
+        *out += &bash_paths("      ", 'f');
     }
     *out += "      ;;\n";
 }
@@ -208,15 +239,12 @@ fn zsh_command(out: &mut String, spec: &CommandSpec) {
         let (flag, takes_val) = flag_name(raw);
         let desc = escape_zsh_desc(flag_summary(flag));
         if takes_val {
-            let vals = flag_values(spec.name, flag);
-            let action = if flag == "--commands" {
-                ":commands:".into()
-            } else if !vals.is_empty() {
-                format!(":value:({})", vals.join(" "))
-            } else if takes_dir(spec.name, flag) {
-                ":dir:_directories".into()
-            } else {
-                ":value:_files".into()
+            let action = match value_kind(spec.name, flag) {
+                ValueKind::Choices(vals) => format!(":value:({})", vals.join(" ")),
+                ValueKind::Dir => ":dir:_directories".into(),
+                ValueKind::File => ":value:_files".into(),
+                ValueKind::Free if flag == "--commands" => ":commands:".into(),
+                ValueKind::Free => ":value:".into(),
             };
             *out += &format!(" \\\n            '{flag}[{desc}]{action}'");
         } else {
@@ -265,22 +293,13 @@ fn fish() -> String {
             };
             let desc = escape_single(flag_summary(flag));
             if takes_val {
-                let vals = flag_values(spec.name, flag);
-                if flag == "--commands" {
-                    out += &format!("complete -c recant -n '{cond}' {opt} -x -d '{desc}'\n");
-                } else if !vals.is_empty() {
-                    out += &format!(
-                        "complete -c recant -n '{cond}' {opt} -x -a '{}' -d '{desc}'\n",
-                        vals.join(" ")
-                    );
-                } else if takes_dir(spec.name, flag) {
-                    out += &format!(
-                        "complete -c recant -n '{cond}' {opt} -x -a '(__fish_complete_directories)' -d '{desc}'\n"
-                    );
-                } else {
-                    out +=
-                        &format!("complete -c recant -n '{cond}' {opt} {file_value} -d '{desc}'\n");
-                }
+                let value = match value_kind(spec.name, flag) {
+                    ValueKind::Choices(vals) => format!("-x -a '{}'", vals.join(" ")),
+                    ValueKind::Dir => "-x -a '(__fish_complete_directories)'".into(),
+                    ValueKind::File => file_value.into(),
+                    ValueKind::Free => "-r -f".into(),
+                };
+                out += &format!("complete -c recant -n '{cond}' {opt} {value} -d '{desc}'\n");
             } else {
                 out += &format!("complete -c recant -n '{cond}' {opt} -d '{desc}'\n");
             }

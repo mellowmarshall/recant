@@ -18,7 +18,7 @@ park                         continue forward until a PARK, WAKE, PARKZ or WAKEZ
 rpark                        continue backward until one of those is undone
 until PC|LABEL | if COND     continue forward to PC, or until COND holds
 runtil PC|LABEL | if COND    continue backward to PC, or until COND holds
-goto STEP|@NAME              travel to step STEP from the start or to mark NAME, ignoring breaks and watches
+goto STEP|@NAME|prev         travel to step STEP from the start, to mark NAME or to the previous stop, ignoring breaks and watches
 mark NAME                    save the step and machine state as mark NAME, replacing an old NAME
 unmark NAME                  remove mark NAME
 marks                        list marks by name
@@ -41,7 +41,7 @@ disable d|display ID         disable a display, keeping its ID
 enable d|display ID          enable a disabled display
 displays                     list displays
 where                        show the step, direction, PC and instruction
-diff [prev|@NAME]            show what changed from the initial state, the previous stop or mark NAME
+diff [FROM [TO]]             show what changed from FROM (default init) to TO (default now): init, prev, now or @NAME
 regs                         show registers
 mem [START [LEN]]            show data words (default first 16)
 flags                        show park flags
@@ -66,7 +66,8 @@ A comment or ; alone does not repeat. goto counts steps from the start and repla
 from it when a horizon such as BURN blocks a backward step.
 A mark NAME starts with a letter or _ and continues with letters, digits, _ or -.
 diff prev compares with the machine state before the last step, continue, burn, park,
-until, goto or reset command. A command that fails does not change that state.
+until, goto or reset command, and goto prev travels to its step. A command that fails,
+or a goto refused by the step limit, does not change that state.
 
 Execution skips the breakpoint at the starting PC and checks where each step lands.
 A watchpoint or breakpoint hit wins over a burn, park or until stop on the same step.

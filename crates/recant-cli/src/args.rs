@@ -2,7 +2,7 @@
 //! recant-emu's CLI): one command, one file, and the command's flags. A flag
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
-//! Before `--`, `lint` and `check` read `-` as standard input.
+//! Before `--`, `lint`, `check` and `cost` read `-` as standard input.
 
 use crate::args_check;
 use crate::args_cost::{self, CostCmd};
@@ -166,7 +166,7 @@ pub enum Cmd {
         #[doc = "Refuse a burn or unburn before the runs (`--zero-burn`)."]
         zero_burn: bool,
     },
-    /// `cost FILE ...`.
+    /// `cost FILE|- ...`.
     Cost(CostCmd),
     /// `onnx FILE.onnx ...` (`crate::onnx`).
     Onnx(OnnxCmd),
@@ -275,7 +275,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             continue;
         }
         if files_only || !a.starts_with('-') || a == "-" {
-            if matches!(cmd, "lint" | "check") && !files_only && a == "-" {
+            if matches!(cmd, "lint" | "check" | "cost") && !files_only && a == "-" {
                 stdin_count += 1;
                 continue;
             }
@@ -323,6 +323,9 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     if cmd == "doc" {
         return doc::parse_args(files, &get).map(|c| Some(Cmd::Doc(c)));
     }
+    if cmd == "cost" {
+        return args_cost::parse(files, stdin_count, &get).map(|c| Some(Cmd::Cost(c)));
+    }
     let file = files.pop().ok_or("no input file")?;
     let sets = crate::named_store::sets(
         seen.iter()
@@ -350,7 +353,6 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             get("--zero-burn").is_some(),
             &val,
         )?),
-        "cost" => Cmd::Cost(args_cost::parse(file, &get)?),
         "profile"
             if get("--energy").is_some()
                 && get("--lift").is_some()

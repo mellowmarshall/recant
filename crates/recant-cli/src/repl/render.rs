@@ -14,6 +14,10 @@ Recant REPL (edition \"2027\")
   :p/FMT TARGET        print one integer target at its declared width as hex (/x),
   | :print/FMT TARGET  unsigned (/u), signed (/d) or binary (/b); TARGET is a typed
   | :state/FMT TARGET  path, p__x or m[addr]; the store is not changed
+  :mem[/FMT] [ADDR [LEN]]
+                       print LEN data memory words from ADDR (decimal or 0x hex), by
+                       default at most 16 from address 0, as decimal and hex or as
+                       /x, /u, /d or /b; nothing is changed
   :diff [FROM [TO]]    print the store words that differ from FROM to TO, each prev (the
                        state :undo returns to), zero (the all-zero store of the other
                        one), now or @NAME (the state a mark holds); FROM is prev and
@@ -66,6 +70,8 @@ Recant REPL (edition \"2027\")
   :status              print the counts of definitions, store variables and arrays,
                        :run history, :undo and :redo states and marks, and the
                        limits; nothing is changed
+  :history | :runs     list the :run history, oldest first, as :back with no STMT
+                       unwinds it from the end; nothing is changed
   :zero                set every store word to 0 and keep the session's definitions
   :reset               clear the session and the store
   :help | :h           print this help

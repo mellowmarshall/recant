@@ -17,7 +17,18 @@ pub(crate) fn identifier(name: &str) -> bool {
         && !symbols::scalar(name)
         && !matches!(
             name,
-            "edition" | "impl" | "len" | "retag" | "self" | "Self" | "m" | "as" | "pub" | "use"
+            "edition"
+                | "impl"
+                | "len"
+                | "retag"
+                | "self"
+                | "Self"
+                | "m"
+                | "as"
+                | "pub"
+                | "use"
+                | "true"
+                | "false"
         )
 }
 

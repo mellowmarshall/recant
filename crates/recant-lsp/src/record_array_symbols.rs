@@ -41,7 +41,7 @@ pub(crate) fn field_path(tokens: &[Token], end: usize) -> Option<Vec<&str>> {
 
 pub(crate) fn call_start(tokens: &[Token], mut at: usize) -> Option<usize> {
     loop {
-        if tokens.get(at)?.text == ">" {
+        if matches!(tokens.get(at)?.text.as_str(), ">" | ">>") {
             at = crate::const_generics::callee(tokens, at + 1)?;
         }
         while tokens.get(at)?.text == "]" {
@@ -76,7 +76,8 @@ fn receiver_chain(tokens: &[Token], end: usize, depth: usize) -> Option<(usize, 
             let open = crate::const_receiver::opener(tokens, end)?;
             let call = open > 0
                 && (crate::const_receiver::operand(&tokens[open - 1])
-                    || tokens[open - 1].text == ">");
+                    || (matches!(tokens[open - 1].text.as_str(), ">" | ">>")
+                        && crate::const_generics::callee(tokens, open).is_some()));
             if call {
                 let callee = crate::const_generics::callee(tokens, open)?;
                 receiver_chain(tokens, callee, depth)

@@ -35,20 +35,22 @@ pub(crate) fn index(proc: &Cst, tokens: &[Token], scope: Span, symbols: &mut Vec
 
 pub(crate) fn callee(tokens: &[Token], open: usize) -> Option<usize> {
     let end = open.checked_sub(1)?;
-    if tokens[end].text != ">" {
-        return Some(end);
-    }
-    let mut parens = 0usize;
-    let mut angles = 1usize;
+    let mut angles = match tokens[end].text.as_str() {
+        ">" => 1usize,
+        ">>" => 2usize,
+        _ => return Some(end),
+    };
+    let mut nest = 0usize;
     for start in (0..end).rev() {
         match tokens[start].text.as_str() {
-            ")" => parens += 1,
-            "(" => parens = parens.checked_sub(1)?,
-            ">" if parens == 0 => angles += 1,
-            "<" if parens == 0 => {
+            ")" | "]" | "}" => nest += 1,
+            "(" | "[" | "{" => nest = nest.checked_sub(1)?,
+            ">" if nest == 0 => angles += 1,
+            ">>" if nest == 0 => angles += 2,
+            "<" if nest == 0 && start >= 1 && tokens[start - 1].text == "::" => {
                 angles -= 1;
                 if angles == 0 {
-                    return (start >= 2 && tokens[start - 1].text == "::").then(|| start - 2);
+                    return (start >= 2).then(|| start - 2);
                 }
             }
             _ => {}

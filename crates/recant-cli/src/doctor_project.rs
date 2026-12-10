@@ -2,7 +2,7 @@
 //! parent's), its `.rc` sources, and the energy files the manifest names.
 
 use super::{Check, Status};
-use crate::{energy_budget, profile_energy};
+use crate::{energy_budget, energy_lock, profile_energy};
 use recant_syntax::edition::DEFAULT_EDITION;
 use recant_syntax::manifest::{FILE, Manifest};
 use std::ffi::OsStr;
@@ -14,6 +14,9 @@ const MANIFEST: &str = "Run recant init to create recant.toml.";
 const SOURCES: &str = "Add at least one .rc source file under this project.";
 const BUDGETS: &str = "Fix the budget file that energy.budgets names in recant.toml.";
 const PARAMS: &str = "Fix the parameter file that energy.params names in recant.toml.";
+const LOCK: &str = "Fix the energy lockfile that energy.lock names in recant.toml.";
+const TEST_ROOTS: &str = "Fix test.roots in recant.toml.";
+const DEPS: &str = "Fix [dependencies] in recant.toml.";
 
 fn check(
     name: &'static str,
@@ -102,6 +105,120 @@ fn params(path: &Path) -> Result<String, String> {
     Ok(profile_energy::word(&p).to_owned())
 }
 
+fn lock(path: &Path) -> Result<String, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let entries = energy_lock::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(count(entries.len(), "entry", "entries"))
+}
+
+fn lockfile(root: &Path, rel: &Path) -> Check {
+    let mut out = energy("energy_lock", root, rel, LOCK, lock);
+    if matches!(out.status, Status::Mismatch) {
+        out.path = None;
+    }
+    out
+}
+
+fn listed(
+    name: &'static str,
+    what: &str,
+    root: &Path,
+    missing: &[String],
+    bad: &[String],
+    version: String,
+    hint: &str,
+) -> Check {
+    if !missing.is_empty() {
+        let reason = format!("missing {what}: {}", missing.join(", "));
+        return check(
+            name,
+            Status::Missing,
+            None,
+            None,
+            format!("{reason}. {hint}"),
+        );
+    }
+    if !bad.is_empty() {
+        let reason = format!("bad {what}: {}", bad.join("; "));
+        return check(
+            name,
+            Status::Mismatch,
+            None,
+            None,
+            format!("{reason}. {hint}"),
+        );
+    }
+    let path = Some(root.to_owned());
+    check(name, Status::Ok, path, Some(version), hint.into())
+}
+
+fn test_roots(root: &Path, roots: &[PathBuf]) -> Check {
+    if roots.is_empty() {
+        let hint = format!("test.roots is empty. {TEST_ROOTS}");
+        return check("test_roots", Status::Mismatch, None, None, hint);
+    }
+    let (mut missing, mut bad, mut total) = (Vec::new(), Vec::new(), 0);
+    for rel in roots {
+        let path = root.join(rel);
+        let Ok(meta) = fs::metadata(&path) else {
+            missing.push(rel.display().to_string());
+            continue;
+        };
+        if meta.is_file() && path.extension() == Some(OsStr::new("rc")) {
+            total += 1;
+        } else if meta.is_file() {
+            bad.push(format!("{} is not a .rc file", rel.display()));
+        } else if meta.is_dir() {
+            match sources(&path) {
+                0 => bad.push(format!("{} contains no .rc files", rel.display())),
+                n => total += n,
+            }
+        } else {
+            bad.push(format!("{} is not a file or directory", rel.display()));
+        }
+    }
+    let version = format!(
+        "{}, {}",
+        count(roots.len(), "root", "roots"),
+        count(total, ".rc file", ".rc files")
+    );
+    listed(
+        "test_roots",
+        "test roots",
+        root,
+        &missing,
+        &bad,
+        version,
+        TEST_ROOTS,
+    )
+}
+
+fn dependencies(m: &Manifest) -> Check {
+    let (mut missing, mut bad) = (Vec::new(), Vec::new());
+    for (name, rel) in &m.dependencies {
+        let path = m.root().join(rel);
+        let Ok(meta) = fs::metadata(&path) else {
+            missing.push(format!("{name} ({})", rel.display()));
+            continue;
+        };
+        if !meta.is_dir() {
+            bad.push(format!("{name} ({}) is not a directory", rel.display()));
+        } else if sources(&path) == 0 {
+            bad.push(format!("{name} ({}) contains no .rc files", rel.display()));
+        }
+    }
+    let version = count(m.dependencies.len(), "dependency", "dependencies");
+    listed(
+        "dependencies",
+        "dependencies",
+        m.root(),
+        &missing,
+        &bad,
+        version,
+        DEPS,
+    )
+}
+
 pub(super) fn checks(dir: &Path) -> Vec<Check> {
     let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
     let path = dir.join(FILE);
@@ -149,6 +266,15 @@ pub(super) fn checks(dir: &Path) -> Vec<Check> {
         }
         if let Some(rel) = &m.energy.params {
             out.push(energy("params", m.root(), rel, PARAMS, params));
+        }
+        if let Some(rel) = &m.energy.lock {
+            out.push(lockfile(m.root(), rel));
+        }
+        if let Some(roots) = &m.test_roots {
+            out.push(test_roots(m.root(), roots));
+        }
+        if !m.dependencies.is_empty() {
+            out.push(dependencies(&m));
         }
     }
     out

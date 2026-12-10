@@ -75,6 +75,8 @@ mod doc_v4;
 mod doctor;
 #[cfg(unix)]
 mod doctor_v2;
+#[cfg(unix)]
+mod doctor_v3;
 mod ed2027;
 mod editions;
 mod energy;

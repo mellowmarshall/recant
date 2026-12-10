@@ -211,6 +211,10 @@ pub(crate) fn stop(out: &mut impl Write, session: &Session, report: RunReport) -
             let branch = location(session, pc);
             writeln!(out, "branch at {branch} after {steps} steps | machine {at}")
         }
+        Stop::Memory(pc) => {
+            let memory = location(session, pc);
+            writeln!(out, "memory at {memory} after {steps} steps | machine {at}")
+        }
         Stop::Until(_) => writeln!(out, "until reached {at} after {steps} steps"),
         Stop::UntilCond(cond) => {
             writeln!(out, "until {cond} reached at {at} after {steps} steps")

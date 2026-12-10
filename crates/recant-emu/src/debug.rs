@@ -108,6 +108,8 @@ pub enum Stop {
     Park(u32),
     #[doc = "A branch or jump (`BNZ`, `CBNZ`, `BGTZ`, `CBGTZ`, `BRA`, `CBRA` or `SWAPBR`) at this PC completed in the command's direction."]
     Branch(u32),
+    #[doc = "An `EXCH` or `MXOR` at this PC completed in the command's direction."]
+    Memory(u32),
     #[doc = "A step landed at this one-shot `until` or `runtil` target PC."]
     Until(u32),
     #[doc = "A step made this one-shot `until` or `runtil` condition hold. The text is the condition's canonical form."]
@@ -158,6 +160,7 @@ enum Goal<'a> {
     Burn,
     Park,
     Branch,
+    Memory,
     Until(u32),
     Cond(&'a Cond),
 }
@@ -314,6 +317,16 @@ impl Session {
         self.go(Dir::Backward, Goal::Branch)
     }
 
+    #[doc = "Continue forward until an `EXCH` or `MXOR` completes. A watchpoint or breakpoint hit by the same step wins."]
+    pub fn run_to_memory(&mut self) -> RunReport {
+        self.go(Dir::Forward, Goal::Memory)
+    }
+
+    #[doc = "Continue backward until an `EXCH` or `MXOR` is undone. Stop earlier like `rcont`."]
+    pub fn run_to_rmemory(&mut self) -> RunReport {
+        self.go(Dir::Backward, Goal::Memory)
+    }
+
     #[doc = "Continue forward until a step lands at `target`, without a permanent breakpoint. The starting PC does not match."]
     pub fn run_until(&mut self, target: u32) -> RunReport {
         self.go(Dir::Forward, Goal::Until(target))
@@ -467,6 +480,7 @@ impl Goal<'_> {
                 | Instr::Cbra { .. }
                 | Instr::Swapbr { .. },
             ) => Some(Stop::Branch(pc)),
+            (Self::Memory, Instr::Exch { .. } | Instr::Mxor { .. }) => Some(Stop::Memory(pc)),
             (Self::Until(target), _) if at == target => Some(Stop::Until(target)),
             (Self::Cond(cond), _) if cond.holds(machine) => Some(Stop::UntilCond(cond.to_string())),
             _ => None,

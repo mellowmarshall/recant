@@ -10,6 +10,8 @@ park                           continue forward until a PARK, WAKE, PARKZ or WAK
 rpark                          continue backward until one of those is undone
 branch                         continue forward until a BNZ, CBNZ, BGTZ, CBGTZ, BRA, CBRA or SWAPBR completes
 rbranch                        continue backward until a BNZ, CBNZ, BGTZ, CBGTZ, BRA, CBRA or SWAPBR is undone
+memory                         continue forward until an EXCH or MXOR completes
+rmemory                        continue backward until an EXCH or MXOR is undone
 until PC|LABEL | if COND       continue forward to PC, or until COND holds
 runtil PC|LABEL | if COND      continue backward to PC, or until COND holds
 goto STEP|init|prev|now|@NAME  travel to step STEP from the start, to the start, the previous stop, the current step or mark NAME, ignoring breaks and watches
@@ -50,6 +52,7 @@ disasm [[@]PC|LABEL] [WINDOW]  show words within WINDOW (default 4) of the PC, o
 ios                            list every IN_EXCH and OUT_COMMIT in the program by PC with its labels
 branches                       list every BNZ, CBNZ, BGTZ, CBGTZ, BRA, CBRA and SWAPBR in the program by PC with its labels
 halts                          list every HALT in the program by PC with its labels
+mems                           list every EXCH and MXOR in the program by PC with its labels
 find MNEMONIC|rN               list every program word with that mnemonic, or ILLEGAL, or with register rN as an operand
 stats                          show executed step counts by direction and family
 steps [N|reset]                show the step limit per command, set it to N, or restore the startup limit
@@ -90,6 +93,10 @@ disable breaks|watches|displays|all disables every breakpoint, watch or display,
 and enable breaks|watches|displays|all enables them again. Each keeps every condition, watch index
 and display ID. Neither is a stop, repeats or changes the previous state.
 flags rN fails for a register outside the register file that .regs sets.
+memory and rmemory stop after an EXCH or MXOR word. Each is a stop, repeats on an empty line in a
+terminal and sets the state that diff prev and goto prev use. A watchpoint or breakpoint hit wins
+over a memory stop on the same step.
+mems lists every EXCH and MXOR in the program by PC, reached or not, and only inspects.
 
 Execution skips the breakpoint at the starting PC and checks where each step lands.
 A watchpoint or breakpoint hit wins over a burn, park or until stop on the same step.

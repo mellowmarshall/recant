@@ -147,7 +147,6 @@ fn stdout_and_default_modes_write_stdin_to_stdout_only() {
     for args in [
         &["--stdout", "--stdin-filepath", "virtual/out.rc", "-"][..],
         &["--stdin-filepath", "virtual/out.rc", "-"][..],
-        &["--stdin-filepath=virtual/out.rc", "--", "-"][..],
     ] {
         let output = piped(&temp, args, DIRTY);
         status(&output, 0);

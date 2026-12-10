@@ -1,6 +1,5 @@
 #![doc = "Command-line interface for the Recant source formatter."]
 
-mod rewrite;
 mod walk;
 
 use recant_syntax::render::human_all;
@@ -9,7 +8,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str =
@@ -23,15 +22,20 @@ enum Mode {
     Stdout,
 }
 
+enum Target {
+    Stdin,
+    File(PathBuf),
+}
+
 struct Options {
     mode: Mode,
     stdin_label: String,
-    paths: Vec<PathBuf>,
+    targets: Vec<Target>,
 }
 
 fn options() -> Result<Option<Options>, String> {
     let mut mode = None;
-    let mut paths = Vec::new();
+    let mut targets = Vec::new();
     let mut stdin_label = None;
     let mut flags = true;
     let mut args = env::args_os().skip(1);
@@ -66,22 +70,23 @@ fn options() -> Result<Option<Options>, String> {
                 }
             }
             (true, Some("--help" | "-h")) => return Ok(None),
-            (true, _) if arg.as_encoded_bytes().starts_with(b"-") && arg != "-" => {
+            (true, Some("-")) => targets.push(Target::Stdin),
+            (true, _) if arg.as_encoded_bytes().starts_with(b"-") => {
                 return Err(format!("unknown option {}", arg.to_string_lossy()));
             }
-            _ => paths.push(arg.into()),
+            _ => targets.push(Target::File(arg.into())),
         }
     }
-    if stdin_label.is_some() && !paths.iter().any(|path| path == Path::new("-")) {
+    if stdin_label.is_some() && !targets.iter().any(|t| matches!(t, Target::Stdin)) {
         return Err("--stdin-filepath requires -".into());
     }
-    if paths.is_empty() {
-        paths.push(PathBuf::from("."));
+    if targets.is_empty() {
+        targets.push(Target::File(PathBuf::from(".")));
     }
     Ok(Some(Options {
         mode: mode.unwrap_or(Mode::Rewrite),
         stdin_label: stdin_label.unwrap_or_else(|| "-".into()),
-        paths,
+        targets,
     }))
 }
 
@@ -100,12 +105,15 @@ fn run(options: Options) -> u8 {
     let mut files = BTreeSet::new();
     let mut stdin = false;
     let mut failed = false;
-    for path in options.paths {
-        if path == Path::new("-") {
-            stdin = true;
-        } else if let Err(error) = walk::collect(&path, &mut files) {
-            eprintln!("{}: {error}", path.display());
-            failed = true;
+    for target in options.targets {
+        match target {
+            Target::Stdin => stdin = true,
+            Target::File(path) => {
+                if let Err(error) = walk::collect(&path, &mut files) {
+                    eprintln!("{}: {error}", path.display());
+                    failed = true;
+                }
+            }
         }
     }
     if failed {
@@ -192,7 +200,9 @@ fn apply(input: &Prepared, mode: Mode, output: &mut impl Write) -> u8 {
         (Mode::Stdout, _) | (Mode::Rewrite, None) => {
             (output.write_all(formatted.as_bytes()), false)
         }
-        (Mode::Rewrite, Some(path)) if changed => (rewrite::replace(path, formatted), false),
+        (Mode::Rewrite, Some(path)) if changed => {
+            (recant_fmt::replace_file(path, formatted), false)
+        }
         (Mode::Rewrite, Some(_)) => (Ok(()), false),
     };
     if let Err(error) = result {

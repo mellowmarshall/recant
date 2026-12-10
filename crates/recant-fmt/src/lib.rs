@@ -3,9 +3,12 @@
 mod diff;
 mod format;
 mod layout;
+mod rewrite;
 
 use recant_ast::diag::Diagnostic;
 use recant_syntax::parse::with_concrete;
+use std::io;
+use std::path::Path;
 
 #[doc = "Format Recant source with the Recant grammar and preserve its tokens and comments."]
 #[doc = ""]
@@ -24,4 +27,14 @@ pub fn format_str(source: &str) -> Result<String, Vec<Diagnostic>> {
 #[must_use]
 pub fn unified_diff(path: &str, old: &str, new: &str) -> String {
     diff::unified(path, old, new)
+}
+
+#[doc = "Atomically replace the file at `path` with `formatted`."]
+#[doc = ""]
+#[doc = "The text goes to a temporary file beside the resolved target, takes the target's permissions and then renames over it. A symlink stays a symlink: its target gets the new text."]
+#[doc = ""]
+#[doc = "# Errors"]
+#[doc = "Returns the I/O error if `path` does not resolve, or the temporary file cannot be written, take the permissions or be renamed. No temporary file stays after an error."]
+pub fn replace_file(path: &Path, formatted: &str) -> io::Result<()> {
+    rewrite::replace(path, formatted)
 }

@@ -23,13 +23,19 @@ impl Mode {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    Stdin,
+    File(String),
+}
+
 #[doc = "Arguments for source formatting."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
     mode: Mode,
     json: bool,
     stdin_path: Option<String>,
-    paths: Vec<String>,
+    targets: Vec<Target>,
 }
 
 pub(crate) fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
@@ -39,7 +45,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     let mut mode = Mode::Stdout;
     let mut json = false;
     let mut stdin_path = None;
-    let mut paths = Vec::new();
+    let mut targets = Vec::new();
     let mut positional = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -76,13 +82,14 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                     return Err("fmt accepts --stdin-filepath once".into());
                 }
             }
-            flag if !positional && flag.starts_with('-') && flag != "-" => {
+            "-" if !positional => targets.push(Target::Stdin),
+            flag if !positional && flag.starts_with('-') => {
                 return Err(format!("fmt: unknown flag {flag}"));
             }
-            _ => paths.push(arg.clone()),
+            _ => targets.push(Target::File(arg.clone())),
         }
     }
-    if mode == Mode::Stdout && paths.len() != 1 {
+    if mode == Mode::Stdout && targets.len() != 1 {
         return Err(
             "fmt needs one file or -; use --check, --write or --diff for multiple paths".into(),
         );
@@ -90,7 +97,10 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     if json && mode == Mode::Stdout {
         return Err("fmt: --json needs --check, --write or --diff".into());
     }
-    let stdin = paths.iter().filter(|p| p.as_str() == "-").count();
+    let stdin = targets
+        .iter()
+        .filter(|t| matches!(t, Target::Stdin))
+        .count();
     if stdin > 1 || (stdin != 0 && mode == Mode::Write) {
         return Err("fmt: stdin is accepted once and cannot be used with --write".into());
     }
@@ -101,42 +111,45 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         mode,
         json,
         stdin_path,
-        paths,
+        targets,
     })))
 }
 
-fn paths(c: &Args) -> Result<Vec<String>, (Exit, String)> {
+fn paths(c: &Args) -> Result<Vec<Target>, (Exit, String)> {
     if c.mode == Mode::Stdout {
-        let path = &c.paths[0];
-        if path != "-" && Path::new(path).is_dir() {
+        if let Target::File(path) = &c.targets[0]
+            && Path::new(path).is_dir()
+        {
             return Err((
                 Exit::Usage,
                 format!("{path}: is a directory; use --check, --write or --diff for directories"),
             ));
         }
-        return Ok(c.paths.clone());
+        return Ok(c.targets.clone());
     }
-    if c.paths.is_empty() {
-        if let Some(manifest) =
-            Manifest::discover(Path::new(".")).map_err(|e| (Exit::Io, e.to_string()))?
-        {
-            return test_runner::project_sources(&manifest).map_err(|e| (Exit::Io, e));
+    let files: Vec<String> = if c.targets.is_empty() {
+        match Manifest::discover(Path::new(".")).map_err(|e| (Exit::Io, e.to_string()))? {
+            Some(manifest) => test_runner::project_sources(&manifest).map_err(|e| (Exit::Io, e))?,
+            None => discover(&[".".into()]).map_err(|e| (Exit::Io, e))?,
         }
-        return discover(&[".".into()]).map_err(|e| (Exit::Io, e));
-    }
-    let files: Vec<_> = c
-        .paths
-        .iter()
-        .filter(|p| p.as_str() != "-")
-        .cloned()
-        .collect();
-    let mut selected = if files.is_empty() {
-        Vec::new()
     } else {
-        discover(&files).map_err(|e| (Exit::Io, e))?
+        let named: Vec<String> = c
+            .targets
+            .iter()
+            .filter_map(|t| match t {
+                Target::File(path) => Some(path.clone()),
+                Target::Stdin => None,
+            })
+            .collect();
+        if named.is_empty() {
+            Vec::new()
+        } else {
+            discover(&named).map_err(|e| (Exit::Io, e))?
+        }
     };
-    if c.paths.iter().any(|p| p == "-") {
-        selected.push("-".into());
+    let mut selected: Vec<Target> = files.into_iter().map(Target::File).collect();
+    if c.targets.contains(&Target::Stdin) {
+        selected.push(Target::Stdin);
     }
     Ok(selected)
 }
@@ -154,17 +167,21 @@ fn discover(paths: &[String]) -> Result<Vec<String>, String> {
 pub(crate) fn command(c: &Args) -> Result<Exit, Exit> {
     let paths = paths(c).map_err(|(code, e)| stages::fail(code, e))?;
     let mut formatted = Vec::new();
-    for path in paths {
-        let (display, source) = if path == "-" {
-            let mut source = String::new();
-            std::io::stdin()
-                .read_to_string(&mut source)
-                .map_err(|e| stages::fail(Exit::Io, format!("stdin: {e}")))?;
-            (c.stdin_path.clone().unwrap_or(path.clone()), source)
-        } else {
-            let source = std::fs::read_to_string(&path)
-                .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?;
-            (path.clone(), source)
+    for target in paths {
+        let (path, display, source) = match target {
+            Target::Stdin => {
+                let mut source = String::new();
+                std::io::stdin()
+                    .read_to_string(&mut source)
+                    .map_err(|e| stages::fail(Exit::Io, format!("stdin: {e}")))?;
+                let display = c.stdin_path.clone().unwrap_or_else(|| "-".into());
+                (None, display, source)
+            }
+            Target::File(path) => {
+                let source = std::fs::read_to_string(&path)
+                    .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?;
+                (Some(path.clone()), path, source)
+            }
         };
         let canonical = recant_fmt::format_str(&source).map_err(|ds| {
             stages::fail(
@@ -184,8 +201,12 @@ pub(crate) fn command(c: &Args) -> Result<Exit, Exit> {
         match c.mode {
             Mode::Stdout => stages::say(&canonical)?,
             Mode::Check if changed && !c.json => stages::say(&format!("{display}\n"))?,
-            Mode::Write if changed => std::fs::write(&path, &canonical)
-                .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?,
+            Mode::Write if changed => {
+                if let Some(path) = &path {
+                    recant_fmt::replace_file(Path::new(path), &canonical)
+                        .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?;
+                }
+            }
             Mode::Diff => {
                 diff = recant_fmt::unified_diff(&display, &source, &canonical);
                 if !c.json {

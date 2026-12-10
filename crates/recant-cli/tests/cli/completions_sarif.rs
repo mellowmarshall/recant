@@ -174,6 +174,13 @@ fn man_pages_render_valid_roff_for_all_four_tools_and_out_dir() {
         "rpark",
         "runtil PC|LABEL",
         "stats",
+        ".IR FILE.s \" | \" \\-\n.br\n",
+        ".IR FILE.s \" | \" \\-\n.SH DESCRIPTION",
+        "Passing \\- instead of FILE.s reads the assembly from standard input.",
+        "When FILE is \\-, read debugger commands from standard input in non\\-interactive script mode.",
+        ".TP\n.B \\-\\-\nEnd of options: the next argument is the path of the assembly file, even when it is \\-.",
+        ".TP\n.B \\-\nRead the assembly from standard input. Standard input cannot also supply debugger commands",
+        ".TP\n.B \\-\\-version\n",
     ] {
         assert!(
             rendered[1].1.contains(needle),
@@ -184,6 +191,7 @@ fn man_pages_render_valid_roff_for_all_four_tools_and_out_dir() {
         "\\-\\-diff",
         "\\-\\-stdin\\-filepath",
         "under \\-\\-check or \\-\\-diff",
+        ".TP\n.B \\-\\-version\n",
     ] {
         assert!(
             rendered[2].1.contains(needle),
@@ -194,6 +202,37 @@ fn man_pages_render_valid_roff_for_all_four_tools_and_out_dir() {
         !rendered[2].1.contains("\n.rc"),
         "recant-fmt.1 must not start a roff line with `.rc`"
     );
+    for needle in [
+        ".B recant\\-lsp\n.RB [ \\-\\-stdio \" | \" \\-\\-version \" | \" \\-\\-help ]\n",
+        ".TP\n.B \\-\\-stdio\n",
+        ".TP\n.B \\-\\-version\n",
+        ".TP\n.BR \\-h \", \" \\-\\-help\n",
+        ".TP\n.B 0\n",
+        ".TP\n.B 1\n",
+        ".TP\n.B 2\nCommand\\-line usage error",
+    ] {
+        assert!(
+            rendered[3].1.contains(needle),
+            "recant-lsp.1 missing `{needle}`"
+        );
+    }
+    assert!(
+        !rendered[3].1.contains("takes no command"),
+        "recant-lsp.1 must not claim that the server takes no options"
+    );
+    for (tool, page) in &rendered {
+        for line in page.lines().filter(|line| line.starts_with('.')) {
+            let request = line[1..].split(' ').next().unwrap_or_default();
+            assert!(
+                [
+                    "TH", "SH", "B", "I", "BR", "BI", "IR", "RB", "RI", "TP", "PP", "br", "nf",
+                    "fi"
+                ]
+                .contains(&request),
+                "{tool}.1 starts a roff line with unintended `.{request}`: {line}"
+            );
+        }
+    }
 
     let dir = Temp::new("man-out");
     let out_arg = dir.path().to_str().expect("UTF-8");

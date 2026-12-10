@@ -254,7 +254,7 @@ fn render_emu() -> String {
             .RB [ \\-\\-input\n\
             .IR W,W,... ]\n\
             .RB [ \\-\\-check \" | \" \\-\\-disasm \" | \" \\-\\-round\\-trip ]\n\
-            .I FILE.s\n\
+            .IR FILE.s \" | \" \\-\n\
             .br\n\
             .B recant\\-emu\n\
             .B \\-\\-debug\n\
@@ -272,13 +272,14 @@ fn render_emu() -> String {
             .RB ...]\n\
             .RB [ \\-\\-input\n\
             .IR W,W,... ]\n\
-            .I FILE.s\n\
+            .IR FILE.s \" | \" \\-\n\
             .SH DESCRIPTION\n\
             .B recant\\-emu\n\
             assembles PISA\\-T reversible assembly files and executes them forward or\n\
             backward, verifies reversibility and .expect directives, disassembles\n\
             encoded words, reports execution statistics or JSON, or runs an\n\
             interactive reversible debugger.\n\
+            Passing \\- instead of FILE.s reads the assembly from standard input.\n\
             .SH OPTIONS\n\
             .TP\n.B \\-\\-trace\nPrint one execution line per step.\n\
             .TP\n.BI \\-\\-trace\\-limit \" N\"\nKeep at most N trace events (positive integer; requires \\-\\-trace).\n\
@@ -296,9 +297,11 @@ fn render_emu() -> String {
             .TP\n.B \\-\\-disasm\nPrint the assembled program and exit.\n\
             .TP\n.B \\-\\-round\\-trip\nRun to stop, reverse direction, and verify exact restoration of initial state.\n\
             .TP\n.B \\-\\-debug\nRead reversible debugger commands from standard input.\n\
-            .TP\n.BI \\-\\-script \" FILE\"\nRead debugger commands from FILE (implies \\-\\-debug).\n\
+            .TP\n.BI \\-\\-script \" FILE\"\nRead debugger commands from FILE (implies \\-\\-debug). When FILE is \\-, read debugger commands from standard input in non\\-interactive script mode.\n\
             .TP\n.BI \\-\\-commands \" STR\"\nRun debugger commands from STR, split on semicolons or newlines, with # comments (implies \\-\\-debug; conflicts with \\-\\-script).\n\
-            .TP\n.B \\-\\-\nTreat all following arguments as paths.\n\
+            .TP\n.B \\-\\-\nEnd of options: the next argument is the path of the assembly file, even when it is \\-.\n\
+            .TP\n.B \\-\nRead the assembly from standard input. Standard input cannot also supply debugger commands: \\- conflicts with \\-\\-debug and \\-\\-script \\- unless \\-\\-commands or \\-\\-script FILE supplies the commands.\n\
+            .TP\n.B \\-\\-version\nPrint the version and exit (only as the sole argument).\n\
             .TP\n.BR \\-h \", \" \\-\\-help\nShow usage summary and exit.\n\
             .SH DEBUGGER\n\
             .nf\n";
@@ -337,6 +340,7 @@ fn render_fmt() -> String {
             .TP\n.B \\-\\-stdout\nWrite formatted source to standard output instead of rewriting files.\n\
             .TP\n.BI \\-\\-stdin\\-filepath \" PATH\"\nName standard input (\\-) in \\-\\-check lines, \\-\\-diff headers, and error messages; requires \\-.\n\
             .TP\n.B \\-\\-\nTreat all following arguments as paths.\n\
+            .TP\n.B \\-\\-version\nPrint the version and exit (only as the sole argument).\n\
             .TP\n.BR \\-h \", \" \\-\\-help\nShow usage summary and exit.\n\
             .SH EXIT STATUS\n\
             .TP\n.B 0\nAll inputs were formatted or already conformant.\n\
@@ -353,6 +357,7 @@ fn render_lsp() -> String {
     let mut out = header(Tool::Lsp, "Language Server Protocol server for Recant");
     out += ".SH SYNOPSIS\n\
             .B recant\\-lsp\n\
+            .RB [ \\-\\-stdio \" | \" \\-\\-version \" | \" \\-\\-help ]\n\
             .SH DESCRIPTION\n\
             .B recant\\-lsp\n\
             serves Recant language intelligence over standard input and standard output\n\
@@ -360,11 +365,15 @@ fn render_lsp() -> String {
             well\\-formedness, secrecy, charge, and energy diagnostics, hover details,\n\
             and workspace navigation.\n\
             .SH OPTIONS\n\
-            .B recant\\-lsp\n\
-            takes no command\\-line options; all configuration is exchanged over LSP stdio.\n\
+            .TP\n.B \\-\\-stdio\nServe LSP over standard input and standard output. This is the default when no argument is given.\n\
+            .TP\n.B \\-\\-version\nPrint the version and exit.\n\
+            .TP\n.BR \\-h \", \" \\-\\-help\nShow usage summary and exit.\n\
+            .PP\n\
+            At most one argument is accepted; all other configuration is exchanged over LSP stdio.\n\
             .SH EXIT STATUS\n\
-            .TP\n.B 0\nClean LSP shutdown and exit notification received.\n\
+            .TP\n.B 0\nClean LSP shutdown and exit notification received, or \\-\\-version or \\-\\-help printed.\n\
             .TP\n.B 1\nProtocol framing error, IO failure, or unexpected exit before shutdown.\n\
+            .TP\n.B 2\nCommand\\-line usage error: unknown flag, positional argument, or more than one argument.\n\
             .SH SEE ALSO\n\
             .BR recant (1),\n\
             .BR recant\\-emu (1),\n\

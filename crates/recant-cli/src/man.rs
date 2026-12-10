@@ -318,22 +318,26 @@ fn render_fmt() -> String {
     );
     out += ".SH SYNOPSIS\n\
             .B recant\\-fmt\n\
-            .RB [ \\-\\-check ]\n\
-            .RB [ \\-\\-stdout ]\n\
+            .RB [ \\-\\-check | \\-\\-diff | \\-\\-stdout ]\n\
+            .RB [ \\-\\-stdin\\-filepath\n\
+            .IR PATH ]\n\
             .RI [ PATH ...]\n\
             .SH DESCRIPTION\n\
             .B recant\\-fmt\n\
-            formats Recant (.rc) source files in place, checks formatting in CI, or\n\
-            writes formatted output to standard output. Passing \\- reads source from\n\
-            standard input. Omitting PATH formats .rc files under the current directory.\n\
+            formats Recant (.rc) source files in place, checks formatting in CI,\n\
+            prints unified diffs, or writes formatted output to standard output.\n\
+            Passing \\- reads source from standard input. Omitting PATH formats\n\
+            \\&.rc files under the current directory.\n\
             .SH OPTIONS\n\
             .TP\n.B \\-\\-check\nVerify formatting without modifying files; print unformatted paths to stderr.\n\
+            .TP\n.B \\-\\-diff\nPrint a unified diff with three context lines for each changed input to stdout without rewriting files.\n\
             .TP\n.B \\-\\-stdout\nWrite formatted source to standard output instead of rewriting files.\n\
+            .TP\n.BI \\-\\-stdin\\-filepath \" PATH\"\nName standard input (\\-) in \\-\\-check lines, \\-\\-diff headers, and error messages; requires \\-.\n\
             .TP\n.B \\-\\-\nTreat all following arguments as paths.\n\
             .TP\n.BR \\-h \", \" \\-\\-help\nShow usage summary and exit.\n\
             .SH EXIT STATUS\n\
             .TP\n.B 0\nAll inputs were formatted or already conformant.\n\
-            .TP\n.B 1\nAt least one input requires formatting under \\-\\-check.\n\
+            .TP\n.B 1\nAt least one input requires formatting under \\-\\-check or \\-\\-diff.\n\
             .TP\n.B 2\nUsage error, IO failure, or syntax diagnostic in an input file.\n\
             .SH SEE ALSO\n\
             .BR recant (1),\n\

@@ -78,7 +78,7 @@ the synopsis, the flags with their defaults and the exit codes
   with no paths the project roots of `recant.toml` (or the current
   directory) are used; `-` reads stdin, but not with `--write`. `--diff`
   prints a unified diff (`--- a/PATH`, `+++ b/PATH`, three context lines,
-  `src/fmt_diff.rs`) for each file that differs. `--check` and `--diff`
+  `recant_fmt::unified_diff`) for each file that differs. `--check` and `--diff`
   exit 1 when a file differs; `--write` exits 0. `--stdin-filepath PATH`
   needs `-` among the paths and names stdin in diagnostics, `--check`
   lines, diff headers and JSON paths. `--json` (only with `--check`,

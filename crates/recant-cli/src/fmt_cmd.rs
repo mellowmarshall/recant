@@ -1,4 +1,4 @@
-use crate::{args::Cmd, exit::Exit, fmt_diff, stages, test_runner};
+use crate::{args::Cmd, exit::Exit, stages, test_runner};
 use recant_syntax::manifest::Manifest;
 use recant_syntax::render::string;
 use std::io::Read;
@@ -187,7 +187,7 @@ pub(crate) fn command(c: &Args) -> Result<Exit, Exit> {
             Mode::Write if changed => std::fs::write(&path, &canonical)
                 .map_err(|e| stages::fail(Exit::Io, format!("{path}: {e}")))?,
             Mode::Diff => {
-                diff = fmt_diff::unified(&display, &source, &canonical);
+                diff = recant_fmt::unified_diff(&display, &source, &canonical);
                 if !c.json {
                     stages::say(&diff)?;
                 }

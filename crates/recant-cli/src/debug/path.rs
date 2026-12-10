@@ -190,7 +190,7 @@ fn park(s: &Session, slots: &[usize]) -> &'static str {
     }
 }
 
-fn formatted(format: Format, name: &str, bits: u64, width: u32, park: &str) -> String {
+pub(super) fn formatted(format: Format, name: &str, bits: u64, width: u32, park: &str) -> String {
     match format {
         Format::Hex if width == 64 => format!("{name} = 0x{bits:016x}{park}\n"),
         Format::Hex => format!("{name} = 0x{bits:08x}{park}\n"),

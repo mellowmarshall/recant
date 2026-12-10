@@ -11,10 +11,19 @@ use std::cell::Cell;
 
 const NESTING: usize = 12;
 
+#[doc = "Which analysis stage produced a compilation's diagnostics."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Stage {
+    Parse,
+    Wf,
+    Park,
+}
+
 pub(crate) struct Analysis {
     pub(crate) graph: Graph,
     pub(crate) indexes: Vec<Vec<Symbol>>,
     pub(crate) lines: Vec<Lines>,
+    pub(crate) stage: Stage,
     pub(crate) diagnostics: Vec<Report>,
     pub(crate) energy: Option<Energy>,
     pub(crate) call_values: std::collections::BTreeMap<Span, String>,
@@ -39,43 +48,36 @@ impl From<Diagnostic> for Report {
     }
 }
 
-pub(crate) struct Resolved<'a> {
-    pub(crate) file: usize,
-    pub(crate) symbol: &'a Symbol,
-    pub(crate) secret: bool,
+#[doc = "Run on a thread with the parse stack, or here when no thread starts."]
+pub(crate) fn deep<T: Send>(run: impl Fn() -> T + Send + Copy) -> T {
+    std::thread::scope(|scope| {
+        match std::thread::Builder::new()
+            .stack_size(recant_syntax::parse::PARSE_STACK)
+            .spawn_scoped(scope, recant_meter::carry(run))
+        {
+            Ok(thread) => thread
+                .join()
+                .unwrap_or_else(|error| std::panic::resume_unwind(error)),
+            Err(_) => run(),
+        }
+    })
 }
 
-impl Analysis {
-    pub(crate) fn new(uri: &str, buffers: &Buffers) -> Self {
-        std::thread::scope(|scope| {
-            match std::thread::Builder::new()
-                .stack_size(recant_syntax::parse::PARSE_STACK)
-                .spawn_scoped(scope, recant_meter::carry(|| Self::compile(uri, buffers)))
-            {
-                Ok(thread) => thread
-                    .join()
-                    .unwrap_or_else(|error| std::panic::resume_unwind(error)),
-                Err(_) => Self::compile(uri, buffers),
-            }
-        })
-    }
-
-    fn compile(uri: &str, buffers: &Buffers) -> Self {
-        let graph = Graph::load(uri, buffers);
-        let lines = graph
-            .files
-            .iter()
-            .map(|file| Lines::new(&file.text))
-            .collect();
-        let indexes = graph.files.iter().map(symbols::index).collect();
-        let program = graph.parse();
-        let mut energy = None;
-        let diagnostics: Vec<Report> = match program.and_then(|program| {
-            lower::lower_contracted(&program).map(|(module, map)| (module, map, program.origins))
-        }) {
-            Err(diagnostics) => diagnostics.into_iter().map(Report::from).collect(),
-            Ok((module, map, origins)) => match wf::check(&module) {
-                Err(errors) => errors
+#[doc = "Every diagnostic of the parse, lowering, well-formedness and park checks, its stage, and the energy model of a clean program."]
+pub(crate) fn diagnose(graph: &Graph) -> (Stage, Vec<Report>, Option<Energy>) {
+    let program = graph.parse();
+    let mut energy = None;
+    let (stage, diagnostics) = match program.and_then(|program| {
+        lower::lower_contracted(&program).map(|(module, map)| (module, map, program.origins))
+    }) {
+        Err(diagnostics) => (
+            Stage::Parse,
+            diagnostics.into_iter().map(Report::from).collect(),
+        ),
+        Ok((module, map, origins)) => match wf::check(&module) {
+            Err(errors) => (
+                Stage::Wf,
+                errors
                     .into_iter()
                     .map(|error| {
                         let id = module.procs.iter().position(|proc| proc.name == error.proc);
@@ -89,15 +91,42 @@ impl Analysis {
                         }
                     })
                     .collect(),
-                Ok(checked) => {
-                    let diagnostics = park::diagnostics(&checked, &map);
-                    if diagnostics.is_empty() {
-                        energy = Some(Energy::new(module, map, origins));
-                    }
-                    diagnostics.into_iter().map(Report::from).collect()
+            ),
+            Ok(checked) => {
+                let diagnostics = park::diagnostics(&checked, &map);
+                if diagnostics.is_empty() {
+                    energy = Some(Energy::new(module, map, origins));
                 }
-            },
-        };
+                (
+                    Stage::Park,
+                    diagnostics.into_iter().map(Report::from).collect(),
+                )
+            }
+        },
+    };
+    (stage, diagnostics, energy)
+}
+
+pub(crate) struct Resolved<'a> {
+    pub(crate) file: usize,
+    pub(crate) symbol: &'a Symbol,
+    pub(crate) secret: bool,
+}
+
+impl Analysis {
+    pub(crate) fn new(uri: &str, buffers: &Buffers) -> Self {
+        deep(|| Self::compile(uri, buffers))
+    }
+
+    fn compile(uri: &str, buffers: &Buffers) -> Self {
+        let graph = Graph::load(uri, buffers);
+        let lines = graph
+            .files
+            .iter()
+            .map(|file| Lines::new(&file.text))
+            .collect();
+        let indexes = graph.files.iter().map(symbols::index).collect();
+        let (stage, diagnostics, energy) = diagnose(&graph);
         let (const_values, const_types) = if diagnostics.is_empty() {
             crate::const_values::collect(&graph)
         } else {
@@ -117,6 +146,7 @@ impl Analysis {
             graph,
             indexes,
             lines,
+            stage,
             diagnostics,
             energy,
             nesting: Cell::new(0),

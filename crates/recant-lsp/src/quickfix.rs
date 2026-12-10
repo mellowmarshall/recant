@@ -1,4 +1,4 @@
-use crate::analysis::{Analysis, Report};
+use crate::analysis::{Analysis, Report, deep, diagnose};
 use crate::features::{SHOW_HINT, diagnostic};
 use crate::imports::{Buffer, Buffers, Graph};
 use crate::json::{Json, object, string};
@@ -75,14 +75,25 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Po
         {
             continue;
         }
-        if let Some((title, span, replacement)) = fix(doc, report)
+        let limit = match report.code {
+            Some(
+                Code::UnknownEdition
+                | Code::Undeclared
+                | Code::UnknownProcedure
+                | Code::UnknownStruct
+                | Code::UnknownField,
+            ) => 3,
+            _ => 1,
+        };
+        for (title, span, replacement) in fix(doc, report)
             .into_iter()
-            .find(|(_, span, replacement)| valid(doc, report, *span, replacement))
+            .filter(|(_, span, replacement)| valid(doc, report, *span, replacement))
+            .take(limit)
         {
             let action = object([
                 ("title", string(title)),
                 ("kind", string("quickfix")),
-                ("diagnostics", Json::Array(vec![item])),
+                ("diagnostics", Json::Array(vec![item.clone()])),
                 (
                     "edit",
                     object([(
@@ -137,7 +148,60 @@ fn fix(doc: &Analysis, report: &Report) -> Vec<(String, Span, String)> {
     if code == Code::MatchPattern {
         return crate::match_quickfix::missing(doc, report);
     }
+    if code == Code::UnknownEdition {
+        return editions(doc, report);
+    }
+    if let Some(fixes) = crate::typo_quickfix::fix(doc, report, code) {
+        return fixes;
+    }
     single(doc, report, code).into_iter().collect()
+}
+
+fn editions(doc: &Analysis, report: &Report) -> Vec<(String, Span, String)> {
+    let literal = doc.graph.files[0]
+        .text
+        .get(report.span.start..report.span.end);
+    if !literal.is_some_and(|l| l.len() >= 2 && l.starts_with('"') && l.ends_with('"')) {
+        return Vec::new();
+    }
+    recant_syntax::edition::EDITIONS
+        .iter()
+        .rev()
+        .filter(|edition| recant_syntax::edition::is_supported(edition.name))
+        .map(|edition| {
+            let name = edition.name;
+            (
+                format!("Change edition to \"{name}\""),
+                report.span,
+                format!("\"{name}\""),
+            )
+        })
+        .collect()
+}
+
+fn wake(doc: &Analysis, report: &Report) -> Option<(String, Span, String)> {
+    let tokens = &doc.graph.files[0].tokens;
+    let keyword = |t: &&recant_syntax::lexer::Token| matches!(t.text.as_str(), "wake" | "wakez");
+    let token = tokens
+        .iter()
+        .filter(keyword)
+        .find(|t| t.span.start >= report.span.start && t.span.end <= report.span.end)
+        .or_else(|| {
+            tokens
+                .iter()
+                .filter(keyword)
+                .find(|t| t.span.start <= report.span.start && report.span.start < t.span.end)
+        })?;
+    let (from, to) = if token.text == "wake" {
+        ("wake", "wakez")
+    } else {
+        ("wakez", "wake")
+    };
+    Some((
+        format!("Replace `{from}` with `{to}`"),
+        token.span,
+        to.into(),
+    ))
 }
 
 fn single(doc: &Analysis, report: &Report, code: Code) -> Option<(String, Span, String)> {
@@ -145,6 +209,7 @@ fn single(doc: &Analysis, report: &Report, code: Code) -> Option<(String, Span, 
     match code {
         Code::BorrowMutation => borrow(doc, report),
         Code::UnmatchedDelocal => delocal(doc, report),
+        Code::WakeMode => wake(doc, report),
         Code::Syntax
             if !source.tokens.iter().any(|t| t.text == "edition")
                 && source.tokens.iter().any(|t| {
@@ -183,15 +248,21 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
         })
         .collect();
     buffers.insert(root.uri.clone(), Buffer { text, version: 0 });
-    let Err(after) = Graph::load(&root.uri, &buffers).parse() else {
+    let graph = Graph::load(&root.uri, &buffers);
+    let (after_stage, after, _) = deep(|| diagnose(&graph));
+    if after.is_empty() {
         return true;
-    };
-    if report.code == Some(Code::Syntax) {
+    }
+    if matches!(report.code, Some(Code::Syntax | Code::UnknownEdition)) {
         return !after
             .iter()
-            .any(|d| matches!(d.code, Code::Syntax | Code::UnknownEdition));
+            .any(|d| matches!(d.code, Some(Code::Syntax | Code::UnknownEdition)));
     }
-    if after.len() >= doc.diagnostics.len() {
+    if after_stage > doc.stage {
+        let edited = Span::new(span.start, span.start + replacement.len());
+        return !after.iter().any(|d| overlap(d.span, edited));
+    }
+    if after_stage < doc.stage || after.len() >= doc.diagnostics.len() {
         return false;
     }
     let mut used: Vec<bool> = doc
@@ -202,7 +273,7 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
     after.iter().all(|d| {
         let found = doc.diagnostics.iter().enumerate().position(|(i, b)| {
             !used[i]
-                && b.code == Some(d.code)
+                && b.code == d.code
                 && b.message == d.message
                 && shift_span(b.span, span, replacement.len()) == Some(d.span)
         });

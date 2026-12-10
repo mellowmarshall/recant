@@ -10,6 +10,7 @@ use crate::exit::Exit;
 use crate::profile_energy;
 use crate::stages::{self, fail};
 use recant_mir::cost::Events;
+use recant_syntax::manifest::Manifest;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -31,14 +32,16 @@ pub(crate) const USAGE: &str =
     "  recant doc [PATH...] [--out DIR] [--format md|html|both] [--params PARAMS] [--json]
              Generate Markdown, HTML or JSON documentation from .rc files (default .),
              including //! and /// comments, contracts, secrecy, attributes and energy bounds.
-             Intra-doc links [`Name`], [`Type::Item`] and [`alias::Item`] link to their items.
+             Intra-doc links [`Name`], [`Type::Item`], [`alias::Item`] and [label][`Target`]
+             link to their items. Without --params, recant.toml [energy].params applies.
   recant doc [PATH...] [--check] [--deny-missing-docs] [--params PARAMS] [--json]
              [--test [--engine mir|emu|both] [--opt] [--zero-burn]]
              --check reports broken intra-doc links and doc coverage of modules and items.
              --deny-missing-docs implies --check and fails when a module or item has no docs.
              --test runs fenced recant or rc code blocks in docs: each must check and pass
              its // run: lines; `ignore` skips a block, `no_run` only checks it and
-             `compile_fail` requires its check to fail. Backtick and tilde fences work.
+             `compile_fail` requires its check to fail and `compile_fail(CODE)` requires
+             it to report each listed diagnostic code. Backtick and tilde fences work.
              --engine (default mir), --opt and --zero-burn run doc-tests as recant test does.
 ";
 
@@ -272,7 +275,7 @@ pub(crate) struct ProcDoc {
 pub(crate) fn command(args: &Args) -> Result<Exit, Exit> {
     let files = discover(&args.paths)?;
     let (params, _) = profile_energy::params(&crate::args::EnergyOpts {
-        params: args.params.clone(),
+        params: manifest_params(args, &files)?,
         cmos_ops: None,
         cmos_rv32: None,
     })?;
@@ -310,6 +313,16 @@ pub(crate) fn command(args: &Args) -> Result<Exit, Exit> {
         stages::say(&text)?;
     }
     Ok(Exit::Ok)
+}
+
+fn manifest_params(args: &Args, files: &[(PathBuf, PathBuf)]) -> Result<Option<String>, Exit> {
+    if args.params.is_some() {
+        return Ok(args.params.clone());
+    }
+    let manifest =
+        Manifest::discover(&root(files)).map_err(|e| fail(Exit::Diagnostics, e.to_string()))?;
+    crate::project::defaults(manifest.as_ref(), None, |m| m.energy.params.as_ref())
+        .map_err(|e| fail(Exit::Usage, e))
 }
 
 fn write_tree(dir: &Path, format: Format, json: bool, set: &DocSet) -> Result<(), Exit> {
@@ -410,12 +423,16 @@ fn walk(path: &Path, explicit: bool, out: &mut BTreeSet<PathBuf>) -> Result<(), 
     Ok(())
 }
 
-fn assign_rel_paths(files: &[(PathBuf, PathBuf)]) -> Vec<String> {
+fn root(files: &[(PathBuf, PathBuf)]) -> PathBuf {
     let parents: Vec<&Path> = files
         .iter()
         .map(|(_, c)| c.parent().unwrap_or_else(|| Path::new("")))
         .collect();
-    let common = common_dir(&parents);
+    common_dir(&parents)
+}
+
+fn assign_rel_paths(files: &[(PathBuf, PathBuf)]) -> Vec<String> {
+    let common = root(files);
     files
         .iter()
         .map(|(_, canon)| {

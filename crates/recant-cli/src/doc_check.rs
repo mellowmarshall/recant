@@ -74,12 +74,22 @@ fn items(m: &ModuleDoc) -> Vec<Item<'_>> {
 }
 
 /// The item a doc comment at `line` documents: the module for `//!`, else
-/// the first item declared after it.
+/// the first item or `const assert` declared after it.
 pub(crate) fn owner(m: &ModuleDoc, line: u32, inner: bool) -> String {
+    if inner {
+        return "module".into();
+    }
     items(m)
         .into_iter()
-        .find(|i| !inner && i.line > line)
-        .map_or_else(|| "module".into(), |i| format!("{} {}", i.kind, i.name))
+        .map(|i| (i.line, format!("{} {}", i.kind, i.name)))
+        .chain(
+            m.const_asserts
+                .iter()
+                .map(|a| (a.line, "const assert".to_owned())),
+        )
+        .filter(|(at, _)| *at > line)
+        .min_by_key(|(at, _)| *at)
+        .map_or_else(|| "module".into(), |(_, name)| name)
 }
 
 struct Problem {

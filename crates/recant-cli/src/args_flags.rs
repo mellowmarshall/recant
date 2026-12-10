@@ -175,6 +175,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--params=",
             "--cmos-ops=",
             "--cmos-rv32=",
+            "--zero-burn",
         ],
     },
     CommandSpec {
@@ -195,6 +196,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--cmos-ops=",
             "--cmos-rv32=",
             "--deny-thermodynamic-loss",
+            "--zero-burn",
         ],
     },
     CommandSpec {
@@ -429,7 +431,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--strict" => "Fail on optional tool checks too",
         "--summary" => "Leave out per-statement R-NRG-001 notes (cost)",
         "--zero-burn" => {
-            "Refuse each selected procedure that erases bits or is unbounded (cost), any BURN (build, bindgen), any R-MIR burn or unburn in the module or the selected procedure body (mir), or in the module before it runs (run, fuzz, bench), or in TARGET before measuring (diff), fail each file or doc-test whose R-MIR burns or unburns (test), or each such doc-test (doc --test), or report each burn or unburn as R-NRG-003 (check)"
+            "Refuse each selected procedure that erases bits or is unbounded (cost), any BURN (build, bindgen), any R-MIR burn or unburn in the module or the selected procedure body (mir), or in the module before it runs (run, fuzz, bench) or is counted (profile, analyze), or in TARGET before measuring (diff), fail each file or doc-test whose R-MIR burns or unburns (test), or each such doc-test (doc --test), or report each burn or unburn as R-NRG-003 (check)"
         }
         _ => "Command option",
     }

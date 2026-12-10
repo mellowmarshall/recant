@@ -223,6 +223,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             json,
             energy,
             sets,
+            zero_burn,
         } => {
             let resolve = |mut e: args::EnergyOpts| {
                 e.params = project::energy_params(&file, e.params)?;
@@ -234,8 +235,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 lift.as_deref(),
                 &opts,
                 (&input, &sets),
-                opt,
-                json,
+                (opt, json, zero_burn),
                 energy.as_ref(),
             )
         }
@@ -249,6 +249,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             mut energy,
             deny,
             sets,
+            zero_burn,
         } => {
             energy.params = project::energy_params(&file, energy.params)?;
             let energy = profile_cmos::resolve(&file, lift.as_deref(), &opts, energy)?;
@@ -259,7 +260,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 (&opts, &input, &sets),
                 json,
                 &energy,
-                deny,
+                (deny, zero_burn),
             )
         }
         Cmd::Onnx(c) => onnx::command(&c),

@@ -41,10 +41,12 @@ pub fn usage() -> String {
                       [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
+                      [--zero-burn]
   recant analyze FILE [--lift FUNC [--opt]] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
                       [--fuel N] [--budget N]
                       [--steps N] [--json] [--params PARAMS]
                       [--cmos-ops N | --cmos-rv32 CRATE.rs] [--deny-thermodynamic-loss]
+                      [--zero-burn]
   recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove] [--opt]
                           [--store W,W,... | --set PATH=VALUE ...] [--fuel N] [--budget N] [--steps N]
                           [--fail-on-regression [--max-regression-pct PCT]] [--zero-burn]
@@ -165,13 +167,14 @@ pub fn usage() -> String {
   profile    run main forward on both engines and count each step by class at R-MIR
              and PISA-T level, with u, the burn fraction, the spills and ancillas
              (crates/recant-cli/src/profile.rs defines each; src/profile_json.rs
-             states the --json schema)
+             states the --json schema). --zero-burn refuses a lowered (after --opt) or
+             lifted program with a burn or unburn before either run (exit 1, no output)
   analyze    profile's runs, each step given to the procedure it runs in: per procedure,
              the energy figure of its steps with its callees', its tier (A: pays over the
              parameters' ranges, B: never, or depends on eta) and, for B and depends, the
              source lines that carry its cost; labelled by the parameter set (CALIBRATED where the
              gate is closed at its pick, else UNCALIBRATED; with its [I] inputs either way; src/analyze.rs states the rules,
-             src/analyze_json.rs the --json schema)
+             src/analyze_json.rs the --json schema). --zero-burn: as profile's
   diff       compare BASE and TARGET (files or git REV:PATH) on the // run: vectors (else all 0):
              --store gives one explicit vector for both sides; --opt optimizes both
              (recant-opt, as run --opt) before measuring; JSON schema recant.diff.v1

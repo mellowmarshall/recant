@@ -4,6 +4,7 @@ mod audit;
 mod cmd;
 mod cond;
 mod cond_enum;
+mod cond_lex;
 mod engine;
 mod json;
 mod path;

@@ -1,4 +1,5 @@
 use crate::analysis::Analysis;
+use crate::const_pattern_symbols::ValueType;
 use crate::json::{Json, number, object, string};
 use crate::symbols::Class;
 use crate::utf16::Position;
@@ -34,17 +35,8 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
             {
                 push(offset, format!("= {value}"), 0);
             }
-            if node.rule == Rule::ConstNamePattern
-                && let Some(name) = crate::const_pattern_symbols::name(node)
-                && let Some(hit) = doc.resolve(0, name.start)
-                && hit
-                    .symbol
-                    .initializer
-                    .as_ref()
-                    .is_some_and(|n| n.rule == Rule::ConstLet)
-                && let Some(ty) = doc.scalar_type(hit.file, hit.symbol)
-            {
-                push(tokens[name.start].span.end, format!(": {ty}"), 1);
+            if let Some((offset, ty)) = pattern(doc, node) {
+                push(offset, format!(": {ty}"), 1);
             }
             if let Some((offset, ty)) = binding(doc, node) {
                 push(offset, format!(": {ty}"), 1);
@@ -76,6 +68,7 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
                         .zip(params)
                     {
                         if let Some(name) = param
+                            && name != "_"
                             && tokens[arg.start..arg.end]
                                 .iter()
                                 .map(|t| t.text.as_str())
@@ -147,6 +140,37 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
     hints.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
     hints.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
     Json::Array(hints.into_iter().map(|(_, _, hint)| hint).collect())
+}
+
+fn pattern<'a>(
+    doc: &'a Analysis,
+    node: &recant_syntax::engine::Cst,
+) -> Option<(usize, Cow<'a, str>)> {
+    if node.rule != Rule::ConstNamePattern {
+        return None;
+    }
+    let name = crate::const_pattern_symbols::name(node)?;
+    let span = doc.graph.files[0].tokens[name.start].span;
+    let hit = doc.resolve(0, name.start)?;
+    if hit.file != 0
+        || hit.symbol.selection != span
+        || !hit.symbol.initializer.as_ref().is_some_and(|n| {
+            matches!(
+                n.rule,
+                Rule::ConstLet | Rule::ConstFor | Rule::ConstComprehension
+            )
+        })
+    {
+        return None;
+    }
+    let ty: Cow<'a, str> = match doc.scalar_type(hit.file, hit.symbol) {
+        Some(ty) => ty.into(),
+        None => match doc.const_pattern_type(hit.file, hit.symbol, 16)? {
+            ValueType::Record(record) => doc.spelled(record.file, &record.symbol.name)?.into(),
+            _ => return None,
+        },
+    };
+    (ty != "word" && !ty.contains('$')).then_some((span.end, ty))
 }
 
 fn binding<'a>(

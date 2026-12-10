@@ -384,7 +384,7 @@ fn borrow(doc: &Analysis, report: &Report) -> Option<(String, Span, String)> {
         .tokens
         .partition_point(|t| t.span.end <= report.span.start);
     let hit = doc.resolve(0, index)?;
-    if hit.file != 0 || hit.symbol.class != Class::Variable {
+    if hit.file != 0 || !matches!(hit.symbol.class, Class::Variable | Class::Array) {
         return None;
     }
     let procedure = doc.indexes[0].iter().find(|s| {

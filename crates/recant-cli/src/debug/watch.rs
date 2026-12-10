@@ -11,6 +11,7 @@ pub(super) type Targets = BTreeSet<String>;
 pub(super) struct Watch {
     pub targets: Targets,
     pub cond: Option<Condition>,
+    pub enabled: bool,
 }
 
 pub(super) fn describe(name: &str, cond: Option<&Condition>) -> String {

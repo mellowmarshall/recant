@@ -124,10 +124,17 @@ pub(super) fn memory(s: &Session, addr: usize, len: Option<usize>) -> Result<Str
     Ok(out)
 }
 
+fn disabled(enabled: bool) -> &'static str {
+    match enabled {
+        true => "",
+        false => " [disabled]",
+    }
+}
+
 pub(super) fn breaks(s: &Session) -> String {
     let mut out = String::from("breakpoints:\n");
     for (id, b) in &s.breaks {
-        out += &format!("  {id}: {}\n", b.describe());
+        out += &format!("  {id}: {}{}\n", b.describe(), disabled(b.enabled));
     }
     out
 }
@@ -135,7 +142,11 @@ pub(super) fn breaks(s: &Session) -> String {
 pub(super) fn watches(s: &Session) -> String {
     let mut out = String::from("watches:\n");
     for (name, w) in &s.watches {
-        out += &format!("  {}\n", watch::describe(name, w.cond.as_ref()));
+        out += &format!(
+            "  {}{}\n",
+            watch::describe(name, w.cond.as_ref()),
+            disabled(w.enabled)
+        );
     }
     out
 }
@@ -169,6 +180,14 @@ In reverse, conditions see the rewound state (before the reversed step ran).
 PATH is a declared global, field, tuple position, or element: p.x, t.1, pts[0].y,
 grid[1]. state decodes globals with their declared types; watch PATH tracks
 every word under PATH, including memory words and both halves of 64-bit values.
+eval COND: print whether COND holds at the cursor; it does not move the cursor.
+Comparisons bind tighter than !: !x == 0 is !(x == 0).
+disable break|b ID | watch|w TARGET, enable break|b ID | watch|w TARGET: a
+disabled breakpoint or watch stays listed as [disabled] and does not stop
+navigation; watching a target again enables it.
+print/x|u|d TARGET (p/x|u|d TARGET): show one integer path, lowered word, or
+m[ADDR] as hex, unsigned, or signed at its declared width (8 hex digits up to
+32 bits, 16 for u64 and i64).
 goto and restart ignore breakpoints and watches. Rewind restores recorded state;
 it does not repeat input or output. Source locations are unavailable with --opt.
 ";

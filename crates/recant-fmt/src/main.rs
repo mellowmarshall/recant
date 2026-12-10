@@ -89,32 +89,50 @@ fn is_stdin_filepath(arg: &OsStr) -> bool {
     arg == "--stdin-filepath" || arg.as_encoded_bytes().starts_with(b"--stdin-filepath=")
 }
 
+struct Prepared {
+    path: Option<PathBuf>,
+    label: String,
+    source: String,
+    formatted: String,
+}
+
 fn run(options: Options) -> u8 {
     let mut files = BTreeSet::new();
     let mut stdin = false;
-    let mut status = 0;
+    let mut failed = false;
     for path in options.paths {
         if path == Path::new("-") {
             stdin = true;
         } else if let Err(error) = walk::collect(&path, &mut files) {
             eprintln!("{}: {error}", path.display());
-            status = 2;
+            failed = true;
         }
     }
-    if status != 0 {
-        return status;
+    if failed {
+        return 2;
+    }
+    let files = match walk::deduplicate(files) {
+        Ok(files) => files,
+        Err((path, error)) => {
+            eprintln!("{}: {error}", path.display());
+            return 2;
+        }
+    };
+    let mut inputs: Vec<_> = files.into_iter().map(Some).collect();
+    if stdin {
+        inputs.push(None);
+    }
+    let prepared: Vec<_> = inputs
+        .into_iter()
+        .map(|path| prepare(path, &options.stdin_label))
+        .collect();
+    if prepared.iter().any(Option::is_none) {
+        return 2;
     }
     let mut output = io::stdout().lock();
-    for path in &files {
-        status = status.max(process(Some(path), "-", options.mode, &mut output));
-    }
-    if stdin {
-        status = status.max(process(
-            None,
-            &options.stdin_label,
-            options.mode,
-            &mut output,
-        ));
+    let mut status = 0;
+    for input in prepared.iter().flatten() {
+        status = status.max(apply(input, options.mode, &mut output));
     }
     if let Err(error) = output.flush() {
         eprintln!("stdout: {error}");
@@ -123,50 +141,65 @@ fn run(options: Options) -> u8 {
     status
 }
 
-fn process(path: Option<&Path>, stdin_label: &str, mode: Mode, output: &mut impl Write) -> u8 {
-    let label = path.map_or_else(|| stdin_label.to_owned(), |path| path.display().to_string());
-    let source = match path.map_or_else(
+fn prepare(path: Option<PathBuf>, stdin_label: &str) -> Option<Prepared> {
+    let label = path
+        .as_ref()
+        .map_or_else(|| stdin_label.to_owned(), |path| path.display().to_string());
+    let source = match path.as_ref().map_or_else(
         || io::read_to_string(io::stdin().lock()),
         fs::read_to_string,
     ) {
         Ok(source) => source,
         Err(error) => {
             eprintln!("{label}: {error}");
-            return 2;
+            return None;
         }
     };
-    let formatted = match recant_fmt::format_str(&source) {
-        Ok(formatted) => formatted,
+    match recant_fmt::format_str(&source) {
+        Ok(formatted) => Some(Prepared {
+            path,
+            label,
+            source,
+            formatted,
+        }),
         Err(diagnostics) => {
             eprint!("{label}:\n{}", human_all(&diagnostics, &source));
-            return 2;
+            None
         }
-    };
-    let result = match (mode, path) {
-        (Mode::Check, _) if formatted != source => {
-            eprintln!("{label}");
-            return 1;
+    }
+}
+
+fn apply(input: &Prepared, mode: Mode, output: &mut impl Write) -> u8 {
+    let Prepared {
+        path,
+        label,
+        source,
+        formatted,
+    } = input;
+    let changed = formatted != source;
+    let (result, differs) = match (mode, path) {
+        (Mode::Check, _) => {
+            if changed {
+                eprintln!("{label}");
+            }
+            (Ok(()), changed)
         }
-        (Mode::Diff, _) if formatted != source => {
-            let diff = recant_fmt::unified_diff(&label, &source, &formatted);
-            return match output.write_all(diff.as_bytes()) {
-                Ok(()) => 1,
-                Err(error) => {
-                    eprintln!("{label}: {error}");
-                    2
-                }
-            };
+        (Mode::Diff, _) if changed => {
+            let diff = recant_fmt::unified_diff(label, source, formatted);
+            (output.write_all(diff.as_bytes()), true)
         }
-        (Mode::Check | Mode::Diff, _) => Ok(()),
-        (Mode::Stdout, _) | (Mode::Rewrite, None) => output.write_all(formatted.as_bytes()),
-        (Mode::Rewrite, Some(path)) if formatted != source => rewrite::replace(path, &formatted),
-        (Mode::Rewrite, Some(_)) => Ok(()),
+        (Mode::Diff, _) => (Ok(()), false),
+        (Mode::Stdout, _) | (Mode::Rewrite, None) => {
+            (output.write_all(formatted.as_bytes()), false)
+        }
+        (Mode::Rewrite, Some(path)) if changed => (rewrite::replace(path, formatted), false),
+        (Mode::Rewrite, Some(_)) => (Ok(()), false),
     };
     if let Err(error) = result {
         eprintln!("{label}: {error}");
         return 2;
     }
-    0
+    u8::from(differs)
 }
 
 fn main() -> ExitCode {

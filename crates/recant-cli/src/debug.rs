@@ -213,6 +213,7 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply,
         Command::Stats => return Ok(audit::stats(s)),
         Command::Clear(target) => return Ok(audit::clear(s, target)),
         Command::Calls(proc) => return audit::calls(s, view, proc.as_deref()),
+        Command::Branches(proc) => return audit::branches(s, view, proc.as_deref()),
         Command::Move(nav, count) => s.navigate(nav, count, &view.locations),
         Command::Goto(target) => {
             let step = s.resolve_step(&target)?;

@@ -37,7 +37,7 @@ Recant REPL (edition \"2027\")
   :limits [fuel|budget|steps N]
                        print fuel, budget, steps, engine and opt, or set one limit
                        (N is decimal or 0x hex, at least 1) for :run, :back,
-                       :roundtrip, :trace, :rtrace and :fuzz
+                       :roundtrip, :trace and :rtrace (steps also applies to :fuzz)
   :zero-burn           check that the session (optimized with :opt on) has no burn
                        or unburn, uncalled procedures included; the store is not changed
   :items | :list       list the session's imports and definitions

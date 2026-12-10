@@ -318,6 +318,10 @@ fn repl_v6_quit_escapes_an_unclosed_delimiter_on_piped_stdin() {
     let eof = piped("x: u32\nfn f(x: u32\n:store\n");
     assert!(eof.starts_with("defined x\nerror: "), "{eof}");
     assert!(!eof.contains("bye"), "{eof}");
+    let deep = repl(&[], &"(\n:q\n".repeat(25_000));
+    assert_eq!(deep.lines().count(), 2, "{deep}");
+    assert!(deep.starts_with("error: "), "{deep}");
+    assert!(deep.ends_with("\nbye\n"), "{deep}");
 }
 
 #[test]

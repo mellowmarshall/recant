@@ -153,7 +153,6 @@ pub(super) fn commands(text: &str) -> Vec<String> {
     if let Some((from, to)) = held_quit(text) {
         let mut out = commands(&text[..from]);
         out.push(text[from..to].trim().to_owned());
-        out.extend(commands(&text[to..]));
         return out;
     }
     let cuts = scan(text)

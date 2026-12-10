@@ -17,7 +17,7 @@ mod overrides;
 mod round_trip;
 mod stats;
 
-use cli_args::{Opts, parse, usage};
+use cli_args::{Input, Opts, Script, parse, usage};
 use cli_json::Obj;
 
 fn debug(o: &Opts, p: Program) -> Result<(), String> {
@@ -25,9 +25,17 @@ fn debug(o: &Opts, p: Program) -> Result<(), String> {
     let mut output = io::stdout().lock();
     if let Some(text) = &o.commands {
         run_command_string(&mut session, text, &mut output)?;
-    } else if let Some(path) = &o.script {
+    } else if let Some(Script::File(path)) = &o.script {
         let file = File::open(path).map_err(|error| format!("{path}: {error}"))?;
         run_commands(&mut session, BufReader::new(file), &mut output, path, false)?;
+    } else if let Some(Script::Stdin) = &o.script {
+        run_commands(
+            &mut session,
+            io::stdin().lock(),
+            &mut output,
+            "stdin",
+            false,
+        )?;
     } else {
         let input = io::stdin();
         let interactive = input.is_terminal();
@@ -47,12 +55,12 @@ fn check_mode(o: &Opts, p: &Program) -> Result<bool, String> {
     let r = match check(p, o.steps) {
         Ok(r) => r,
         Err(e) if o.json => {
-            let error = format!("{}: {e}", o.file);
+            let error = format!("{}: {e}", o.source_name());
             let obj = Obj::default().str("mode", "check").raw("ok", false);
             println!("{}", obj.str("error", &error).end());
             return Ok(false);
         }
-        Err(e) => return Err(format!("{}: {e}", o.file)),
+        Err(e) => return Err(format!("{}: {e}", o.source_name())),
     };
     if o.json {
         let obj = Obj::default()
@@ -94,8 +102,12 @@ fn disasm_mode(o: &Opts, prog: &[u32]) {
 /// Run the mode the options name. True on success; false when a check or
 /// round trip failed after printing its result.
 fn main_inner(o: &Opts) -> Result<bool, String> {
-    let src = std::fs::read_to_string(&o.file).map_err(|e| format!("{}: {e}", o.file))?;
-    let mut p = assemble(&src).map_err(|e| format!("{}: {e}", o.file))?;
+    let src = match &o.input {
+        Input::File(path) => std::fs::read_to_string(path),
+        Input::Stdin => io::read_to_string(io::stdin().lock()),
+    }
+    .map_err(|e| format!("{}: {e}", o.source_name()))?;
+    let mut p = assemble(&src).map_err(|e| format!("{}: {e}", o.source_name()))?;
     o.overrides.apply(&mut p.machine)?;
     if o.debug {
         return debug(o, p).map(|()| true);

@@ -19,7 +19,7 @@ impl From<String> for Reply {
     }
 }
 
-fn reply(text: String, command: &str, fields: String) -> Reply {
+pub(super) fn reply(text: String, command: &str, fields: String) -> Reply {
     Reply {
         text,
         audit: Some(format!("{{\"command\":{},{fields}}}", string(command))),
@@ -336,7 +336,7 @@ pub(super) fn procs(s: &Session) -> Reply {
     reply(text, "procs", fields)
 }
 
-fn cleared(n: usize, noun: &str) -> String {
+pub(super) fn cleared(n: usize, noun: &str) -> String {
     match n {
         1 => format!("1 {noun}"),
         n => format!("{n} {noun}s"),

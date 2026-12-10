@@ -9,9 +9,9 @@ pub fn usage() -> String {
     format!(
         "usage: recant-emu [--trace [--trace-limit N]] [--backward] [--steps N] [--stats] [--json]
                   [--reg rN=V]... [--mem A=V]... [--input W,W,...]
-                  [--check | --disasm | --round-trip] [--] FILE.s | -
+                  [--zero-burn] [--check | --disasm | --round-trip] [--] FILE.s | -
        recant-emu --debug [--script FILE | --commands STR] [--steps N] [--reg rN=V]... [--mem A=V]...
-                  [--input W,W,...] [--] FILE.s | -
+                  [--input W,W,...] [--zero-burn] [--] FILE.s | -
 
   --trace          print one line per step
   --trace-limit N  print only the first N trace lines; the run goes on (needs --trace)
@@ -25,6 +25,7 @@ pub fn usage() -> String {
   --check          run, back-run, and check the file's .expect directives
   --disasm         print the assembled program and exit
   --round-trip     run, back-run, and check that the initial machine comes back
+  --zero-burn      refuse a program that contains any BURN instruction (works with every mode)
   --debug          read debugger commands from stdin
   --script FILE    read debugger commands from FILE, or stdin for - (implies --debug)
   --commands STR   run debugger commands split on ; or newlines (implies --debug)
@@ -63,6 +64,7 @@ pub struct Opts {
     pub disasm: bool,
     pub round_trip: bool,
     pub debug: bool,
+    pub zero_burn: bool,
     pub script: Option<Script>,
     pub commands: Option<String>,
     pub overrides: Overrides,
@@ -126,6 +128,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
             "--disasm" => o.disasm = true,
             "--round-trip" => o.round_trip = true,
             "--debug" => o.debug = true,
+            "--zero-burn" => o.zero_burn = true,
             "--script" => {
                 if o.script.is_some() {
                     return Err("--script can only be given once".into());

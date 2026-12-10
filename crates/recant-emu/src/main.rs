@@ -8,6 +8,8 @@ use recant_emu::asm::{Program, assemble};
 use recant_emu::check::check;
 use recant_emu::debug::{Session, run_command_string, run_commands};
 use recant_emu::disasm::{disassemble, word_text};
+use recant_emu::encoding::decode;
+use recant_emu::isa::Instr;
 use recant_emu::machine::Dir;
 
 mod cli_args;
@@ -99,6 +101,23 @@ fn disasm_mode(o: &Opts, prog: &[u32]) {
     );
 }
 
+/// `--zero-burn`: refuse a program that contains any BURN instruction.
+fn zero_burn(o: &Opts, prog: &[u32]) -> Result<(), String> {
+    let mut burns = prog
+        .iter()
+        .enumerate()
+        .filter(|&(_, &w)| matches!(decode(w), Instr::Burn { .. }))
+        .map(|(pc, _)| pc);
+    let Some(first) = burns.next() else {
+        return Ok(());
+    };
+    let count = 1 + burns.count();
+    Err(format!(
+        "{}: --zero-burn failed: program contains {count} BURN instruction(s) (first at pc={first})",
+        o.source_name()
+    ))
+}
+
 /// Run the mode the options name. True on success; false when a check or
 /// round trip failed after printing its result.
 fn main_inner(o: &Opts) -> Result<bool, String> {
@@ -109,6 +128,9 @@ fn main_inner(o: &Opts) -> Result<bool, String> {
     .map_err(|e| format!("{}: {e}", o.source_name()))?;
     let mut p = assemble(&src).map_err(|e| format!("{}: {e}", o.source_name()))?;
     o.overrides.apply(&mut p.machine)?;
+    if o.zero_burn {
+        zero_burn(o, &p.machine.prog)?;
+    }
     if o.debug {
         return debug(o, p).map(|()| true);
     }

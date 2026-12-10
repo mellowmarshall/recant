@@ -253,6 +253,7 @@ fn render_emu() -> String {
             .RB ...]\n\
             .RB [ \\-\\-input\n\
             .IR W,W,... ]\n\
+            .RB [ \\-\\-zero\\-burn ]\n\
             .RB [ \\-\\-check \" | \" \\-\\-disasm \" | \" \\-\\-round\\-trip ]\n\
             .RB [ \\-\\- ]\n\
             .IR FILE.s \" | \" \\-\n\
@@ -273,6 +274,7 @@ fn render_emu() -> String {
             .RB ...]\n\
             .RB [ \\-\\-input\n\
             .IR W,W,... ]\n\
+            .RB [ \\-\\-zero\\-burn ]\n\
             .RB [ \\-\\- ]\n\
             .IR FILE.s \" | \" \\-\n\
             .SH DESCRIPTION\n\
@@ -298,6 +300,7 @@ fn render_emu() -> String {
             .TP\n.B \\-\\-check\nRun forward, back\\-run, and verify .expect directives.\n\
             .TP\n.B \\-\\-disasm\nPrint the assembled program and exit.\n\
             .TP\n.B \\-\\-round\\-trip\nRun to stop, reverse direction, and verify exact restoration of initial state.\n\
+            .TP\n.B \\-\\-zero\\-burn\nRefuse any assembled program containing a BURN instruction before running, checking, round\\-tripping, disassembling, or debugging.\n\
             .TP\n.B \\-\\-debug\nRead reversible debugger commands from standard input.\n\
             .TP\n.BI \\-\\-script \" FILE\"\nRead debugger commands from FILE (implies \\-\\-debug). When FILE is \\-, read debugger commands from standard input in non\\-interactive script mode.\n\
             .TP\n.BI \\-\\-commands \" STR\"\nRun debugger commands from STR, split on semicolons or newlines, with # comments (implies \\-\\-debug; conflicts with \\-\\-script).\n\

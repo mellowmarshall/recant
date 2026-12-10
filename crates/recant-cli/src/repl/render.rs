@@ -61,6 +61,11 @@ Recant REPL (edition \"2027\")
                        (optimized with :opt on); nothing is changed
   :procs               list the procedures the session compiles to, as :mir names them,
                        fn main first when the session defines it; nothing is changed
+  :parks               list the park, parkz, wake and wakez sites of the session by
+                       procedure, in the order of :procs, each with its variable
+                       (optimized with :opt on); nothing is changed
+  :ios                 list the in_exch and out_commit sites of the session and their
+                       inverses, as :parks lists its sites; nothing is changed
   :items | :list       list the session's imports and definitions
   :drop NAME           remove one definition; the store keeps the other values
   :show NAME           print one definition's source as the session holds it
@@ -74,6 +79,10 @@ Recant REPL (edition \"2027\")
   :unmark NAME         forget one mark
   :restore @NAME       return to the state a mark holds; the mark stays, and :undo
                        returns to the state before the :restore
+  :clear marks|m | history|h | all
+                       forget every mark, the :run history (:back with no STMT then
+                       has no :run to reverse) or both; the definitions, the store,
+                       :undo and :redo are not changed
   :status              print the counts of definitions, store variables and arrays,
                        :run history, :undo and :redo states and marks, and the
                        limits; nothing is changed

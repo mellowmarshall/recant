@@ -17,7 +17,7 @@ impl fmt::Display for Watch {
     }
 }
 
-fn park_name(word: u32) -> String {
+pub(crate) fn park_name(word: u32) -> String {
     match word {
         LIVE => "Live".into(),
         PEAK => "Peak".into(),
@@ -97,6 +97,9 @@ pub(crate) fn stop(out: &mut impl Write, session: &Session, report: RunReport) -
             writeln!(out, "park at {park} after {steps} steps | machine {at}")
         }
         Stop::Until(_) => writeln!(out, "until reached {at} after {steps} steps"),
+        Stop::UntilCond(cond) => {
+            writeln!(out, "until {cond} reached at {at} after {steps} steps")
+        }
         Stop::Watchpoint(hits) => {
             for (index, change) in hits {
                 writeln!(

@@ -1,9 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
 use crate::asm::Program;
 use crate::asm_operand::Labels;
 use crate::code::Code;
+use crate::debug_cond::Cond;
 use crate::debug_diff::StepSnapshot;
 use crate::family::{FAMILIES, Family};
 use crate::isa::{Instr, Reg};
@@ -100,6 +101,8 @@ pub enum Stop {
     Park(u32),
     #[doc = "A step landed at this one-shot `until` or `runtil` target PC."]
     Until(u32),
+    #[doc = "A step made this one-shot `until` or `runtil` condition hold. The text is the condition's canonical form."]
+    UntilCond(String),
     #[doc = "The instruction PC and trap of an unsuccessful step."]
     Trap {
         #[doc = "The attempted instruction's PC."]
@@ -141,11 +144,12 @@ impl Totals {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Goal {
+enum Goal<'a> {
     Any,
     Burn,
     Park,
     Until(u32),
+    Cond(&'a Cond),
 }
 
 #[doc = "A reversible debugger over the native PISA-T machine, with an initial snapshot for reset."]
@@ -155,7 +159,9 @@ pub struct Session {
     code: Code,
     labels: Labels,
     breaks: BTreeSet<u32>,
+    break_conds: BTreeMap<u32, Cond>,
     watches: Vec<Watch>,
+    watch_conds: Vec<Option<Cond>>,
     position: i128,
     max_steps: u64,
     totals: Totals,
@@ -170,7 +176,9 @@ impl Session {
             machine,
             labels,
             breaks: BTreeSet::new(),
+            break_conds: BTreeMap::new(),
             watches: Vec::new(),
+            watch_conds: Vec::new(),
             position: 0,
             max_steps,
             totals: Totals::default(),
@@ -214,35 +222,64 @@ impl Session {
         self.totals = Totals::default();
     }
 
-    #[doc = "Set a breakpoint at a program word. Return whether it was newly inserted."]
+    #[doc = "Set an unconditional breakpoint at a program word, clearing any condition. Return whether it was newly inserted."]
     pub fn add_break(&mut self, pc: u32) -> Result<bool, String> {
+        self.add_break_if(pc, None)
+    }
+
+    #[doc = "Set a breakpoint at a program word that stops only when `cond` holds, or always when `cond` is `None`. Return whether it was newly inserted."]
+    pub fn add_break_if(&mut self, pc: u32, cond: Option<Cond>) -> Result<bool, String> {
         if self.machine.prog.get(pc as usize).is_none() {
             return Err(format!("PC {pc} is outside program memory"));
         }
+        match cond {
+            Some(cond) => self.break_conds.insert(pc, cond),
+            None => self.break_conds.remove(&pc),
+        };
         Ok(self.breaks.insert(pc))
     }
 
-    #[doc = "Remove a breakpoint. Return whether it existed."]
+    #[doc = "The condition of the breakpoint at `pc`, if it has one."]
+    pub fn break_cond(&self, pc: u32) -> Option<&Cond> {
+        self.break_conds.get(&pc)
+    }
+
+    #[doc = "Remove a breakpoint and its condition. Return whether it existed."]
     pub fn delete_break(&mut self, pc: u32) -> bool {
+        self.break_conds.remove(&pc);
         self.breaks.remove(&pc)
     }
 
-    #[doc = "Add a watchpoint and return its zero-based index. Reuse the index of an existing watch."]
+    #[doc = "Add an unconditional watchpoint and return its zero-based index. Reuse the index of an existing watch and clear its condition."]
     pub fn add_watch(&mut self, watch: Watch) -> Result<usize, String> {
+        self.add_watch_if(watch, None)
+    }
+
+    #[doc = "Add a watchpoint that stops only when its value changes and `cond` holds after the step. Reuse the index of an existing watch and replace its condition."]
+    pub fn add_watch_if(&mut self, watch: Watch, cond: Option<Cond>) -> Result<usize, String> {
         if watch.read(&self.machine).is_none() {
             return Err(format!("{watch} is outside the machine's state"));
         }
         if let Some(index) = self.watches.iter().position(|&w| w == watch) {
+            self.watch_conds[index] = cond;
             return Ok(index);
         }
-        let index = self.watches.len();
         self.watches.push(watch);
-        Ok(index)
+        self.watch_conds.push(cond);
+        Ok(self.watches.len() - 1)
     }
 
-    #[doc = "Remove a watchpoint by zero-based index. Later indices shift down by one."]
+    #[doc = "The condition of the watchpoint at `index`, if it has one."]
+    pub fn watch_cond(&self, index: usize) -> Option<&Cond> {
+        self.watch_conds.get(index)?.as_ref()
+    }
+
+    #[doc = "Remove a watchpoint and its condition by zero-based index. Later indices shift down by one."]
     pub fn unwatch(&mut self, index: usize) -> Option<Watch> {
-        (index < self.watches.len()).then(|| self.watches.remove(index))
+        (index < self.watches.len()).then(|| {
+            self.watch_conds.remove(index);
+            self.watches.remove(index)
+        })
     }
 
     #[doc = "Step forward up to the requested count and report each attempt, including traps. Stop early on a breakpoint, watchpoint, trap, limit or observer error."]
@@ -301,6 +338,16 @@ impl Session {
     #[doc = "Continue backward until a step lands at `target`. Stop earlier like `rcont`."]
     pub fn run_runtil(&mut self, target: u32) -> RunReport {
         self.go(Dir::Backward, Goal::Until(target))
+    }
+
+    #[doc = "Continue forward until a step makes `cond` hold. Other stops win on the same step, as in `run_until`."]
+    pub fn run_until_cond(&mut self, cond: &Cond) -> RunReport {
+        self.go(Dir::Forward, Goal::Cond(cond))
+    }
+
+    #[doc = "Continue backward until a step makes `cond` hold. Stop earlier like `rcont`."]
+    pub fn run_runtil_cond(&mut self, cond: &Cond) -> RunReport {
+        self.go(Dir::Backward, Goal::Cond(cond))
     }
 
     fn go(&mut self, direction: Dir, goal: Goal) -> RunReport {
@@ -367,6 +414,11 @@ impl Session {
                     .iter()
                     .zip(&watched)
                     .enumerate()
+                    .filter(|&(index, _)| {
+                        self.watch_conds[index]
+                            .as_ref()
+                            .is_none_or(|c| c.holds(&self.machine))
+                    })
                     .filter_map(|(index, (&watch, &before))| {
                         let change = Change::new(watch, before?, watch.read(&self.machine)?)?;
                         Some((index, change))
@@ -376,9 +428,11 @@ impl Session {
             let at = self.machine.pc;
             let stop = if !hits.is_empty() {
                 Stop::Watchpoint(hits)
-            } else if !self.breaks.is_empty() && self.breaks.contains(&at) {
+            } else if self.breaks.contains(&at)
+                && self.break_cond(at).is_none_or(|c| c.holds(&self.machine))
+            {
                 Stop::Breakpoint(at)
-            } else if let Some(stop) = goal.reached(instr, pc, at) {
+            } else if let Some(stop) = goal.reached(instr, pc, &self.machine) {
                 stop
             } else if undo_to_start && self.position == 0 {
                 Stop::Start
@@ -401,8 +455,9 @@ impl Session {
     }
 }
 
-impl Goal {
-    fn reached(self, instr: Instr, pc: u32, at: u32) -> Option<Stop> {
+impl Goal<'_> {
+    fn reached(self, instr: Instr, pc: u32, machine: &Machine) -> Option<Stop> {
+        let at = machine.pc;
         match (self, instr) {
             (Self::Burn, Instr::Burn { .. }) => Some(Stop::Burn(pc)),
             (
@@ -410,6 +465,7 @@ impl Goal {
                 Instr::Park { .. } | Instr::Wake { .. } | Instr::Parkz { .. } | Instr::Wakez { .. },
             ) => Some(Stop::Park(pc)),
             (Self::Until(target), _) if at == target => Some(Stop::Until(target)),
+            (Self::Cond(cond), _) if cond.holds(machine) => Some(Stop::UntilCond(cond.to_string())),
             _ => None,
         }
     }

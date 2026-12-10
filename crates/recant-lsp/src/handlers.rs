@@ -97,6 +97,11 @@ impl Session {
             "textDocument/documentHighlight" => Ok(self
                 .positioned(params)?
                 .map_or_else(empty, |(doc, offset)| highlight::find(doc, offset))),
+            "textDocument/linkedEditingRange" => Ok(self
+                .positioned(params)?
+                .map_or(Json::Null, |(doc, offset)| {
+                    crate::linked_editing::find(doc, offset)
+                })),
             "textDocument/inlayHint" => {
                 let range = params.get("range").ok_or(INVALID_PARAMS)?;
                 let start = range
@@ -376,6 +381,7 @@ fn capabilities() -> Json {
                 ("documentRangeFormattingProvider", supported.clone()),
                 ("referencesProvider", supported.clone()),
                 ("documentHighlightProvider", supported.clone()),
+                ("linkedEditingRangeProvider", supported.clone()),
                 ("inlayHintProvider", supported.clone()),
                 (
                     "renameProvider",

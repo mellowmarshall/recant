@@ -8,9 +8,9 @@ pub(super) fn shrink(
     loop {
         let mut changed = false;
         for i in 0..input.len() {
-            let how = types.shrink(i);
+            let how = types.shrink(&input, i);
             if !matches!(how, Shrink::Skip) {
-                changed |= toward_zero(&mut input, i, how, &fails);
+                changed |= toward_zero(&mut input, i, how, types, &fails);
             }
         }
         if !changed {
@@ -47,29 +47,37 @@ fn write(input: &mut [u32], i: usize, how: Shrink, magnitude: u128, negative: bo
     }
 }
 
-fn toward_zero(input: &mut [u32], i: usize, how: Shrink, fails: &impl Fn(&[u32]) -> bool) -> bool {
+fn toward_zero(
+    input: &mut [u32],
+    i: usize,
+    how: Shrink,
+    types: &Types,
+    fails: &impl Fn(&[u32]) -> bool,
+) -> bool {
     let (original, negative) = read(input, i, how);
     if original == 0 {
         return false;
     }
     let mut current = original;
-    let accept = |input: &mut [u32], candidate: u128, current: u128| {
-        write(input, i, how, candidate, negative);
-        let kept = fails(input);
-        if !kept {
-            write(input, i, how, current, negative);
+    let accept = |input: &mut [u32], candidate: u128| {
+        let mut next = input.to_vec();
+        write(&mut next, i, how, candidate, negative);
+        types.normalize(&mut next);
+        let kept = fails(&next);
+        if kept {
+            input.copy_from_slice(&next);
         }
         kept
     };
     for candidate in [0, 1] {
-        if candidate < current && accept(input, candidate, current) {
+        if candidate < current && accept(input, candidate) {
             current = candidate;
         }
     }
     let mut low = 1;
     while low + 1 < current {
         let candidate = low + (current - low) / 2;
-        if accept(input, candidate, current) {
+        if accept(input, candidate) {
             current = candidate;
         } else {
             low = candidate;

@@ -14,6 +14,8 @@ use std::path::Path;
 mod corpus;
 #[path = "fuzz_engine.rs"]
 mod engine;
+#[path = "fuzz_enums.rs"]
+mod enums;
 #[path = "fuzz_opt.rs"]
 mod opt;
 #[path = "fuzz_report.rs"]

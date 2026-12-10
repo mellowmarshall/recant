@@ -13,7 +13,7 @@
 use crate::bank::{C_REF, Design};
 use crate::bank_cosim_run::Eta;
 use crate::bank_lock::{AMP_MARGIN, SUSTAINER};
-use crate::bank_slow::{STROBES, Slow};
+use crate::bank_slow::{DC_COMP_AREA, STROBES, Slow, StrobeMode};
 
 /// Boltzmann's constant times 300 K, J.
 pub const KT: f64 = 1.380_649e-23 * 300.0;
@@ -45,10 +45,24 @@ pub const COST: Cost = Cost {
 };
 
 impl Cost {
-    /// The loop `s`'s energy per cycle of one phase, J (low, high).
+    /// The loop `s`'s energy per cycle of one phase under `SingleEnded` strobing, J (low, high).
     pub fn per_cycle(&self, s: &Slow) -> (f64, f64) {
+        self.per_cycle_mode(s, StrobeMode::SingleEnded)
+    }
+
+    /// The loop `s`'s energy per cycle of one phase under `mode`, J (low, high).
+    ///
+    /// [`StrobeMode::SingleEnded`] runs `STROBES` (`8`) comparator shots per
+    /// strobed cycle; [`StrobeMode::Antipodal`] adds `1` dedicated DC comparator
+    /// sized at [`DC_COMP_AREA`] (`2×` unit StrongARM area -> `STROBES + 2 = 10`
+    /// unit-shot equivalents, `+25%` comparator energy).
+    pub fn per_cycle_mode(&self, s: &Slow, mode: StrobeMode) -> (f64, f64) {
+        let shots = match mode {
+            StrobeMode::SingleEnded => STROBES,
+            StrobeMode::Antipodal => STROBES + DC_COMP_AREA,
+        };
         let f =
-            |c: f64, n: f64, st: f64| STROBES as f64 * c / self.every as f64 + n + st / s.m as f64;
+            |c: f64, n: f64, st: f64| shots as f64 * c / self.every as f64 + n + st / s.m as f64;
         (
             f(self.comparison.0, self.counters.0, self.step.0),
             f(self.comparison.1, self.counters.1, self.step.1),
@@ -144,5 +158,18 @@ mod tests {
         let old = SUSTAINER.controller_per_cycle(d.res.len());
         let e = eta(&d, &open, old + 0.01 * ct_v2);
         assert!((e[0] - 0.97).abs() < 1e-12 && (e[1] - 0.98).abs() < 1e-12);
+    }
+
+    #[test]
+    fn antipodal_mode_adds_dc_comparator_area_energy_per_strobed_cycle() {
+        let s = Slow { m: 32, ..SLOW };
+        assert_eq!(
+            COST.per_cycle(&s),
+            COST.per_cycle_mode(&s, StrobeMode::SingleEnded)
+        );
+        let (se_lo, se_hi) = COST.per_cycle_mode(&s, StrobeMode::SingleEnded);
+        let (ap_lo, ap_hi) = COST.per_cycle_mode(&s, StrobeMode::Antipodal);
+        assert!((ap_lo - se_lo - DC_COMP_AREA as f64 * COST.comparison.0).abs() < 1e-24);
+        assert!((ap_hi - se_hi - DC_COMP_AREA as f64 * COST.comparison.1).abs() < 1e-24);
     }
 }

@@ -49,6 +49,27 @@ pub const ROTATIONS: usize = 4;
 /// Distinct `(n % ROTATIONS, j)` strobe phases.
 pub const STROBE_SLOTS: usize = ROTATIONS * STROBES;
 
+/// Relative area (and energy) of the dedicated 8-point-mean DC comparator in
+/// [`StrobeMode::Antipodal`]: `2×` unit StrongARM area (`offset / √2`,
+/// `noise / √2`) prevents the `1/150` `5.84 mV` underdamped DC integrator
+/// ringing observed with a `1×` DC comparator at `1 MHz 0.60 V`.
+pub const DC_COMP_AREA: usize = 2;
+
+/// Comparator strobing topology per cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StrobeMode {
+    /// Legacy single-ended strobing (`8` comparators per cycle comparing
+    /// `v(θ_j)` directly against `target(θ_j)`).
+    #[default]
+    SingleEnded,
+    /// Antipodal differential odd-harmonic strobing (`8` comparators comparing
+    /// `0.5 * (v(θ_j) − v(θ_j + π))` against `0.5 * (target(θ_j) − target(θ_j + π))`,
+    /// plus `1` dedicated DC comparator comparing the 8-point full-cycle mean
+    /// `(1/8) Σ_j v(θ_j)` against `0.5 * V_dd`). Cancels DC and all even
+    /// harmonics (`k = 2, 4, 6`) identically before the 1-bit quantizers.
+    Antipodal,
+}
+
 /// Precomputed per-strobe target voltages, complex harmonic unit vectors, and
 /// sign-LMS weight tables for all [`STROBE_SLOTS`] phases of a [`Design`].
 /// Eliminates repeated `sin`/`cos`/`target_at` evaluations inside replay loops
@@ -211,11 +232,34 @@ impl Slow {
         if target - v + off >= 0.0 { 1 } else { -1 }
     }
 
+    /// Dedicated DC comparator decision in cycle `n` on the 8-point full-cycle
+    /// mean `v_dc` against `target_dc` (`0.5 * V_dd`). Uses `j = STROBES` (`8`),
+    /// bit-disjoint from odd comparator indices `0..STROBES` in [`normal`],
+    /// chopped every [`ROTATIONS`] cycles, with Pelgrom-matched [`DC_COMP_AREA`]
+    /// (`2×` area -> `offset / √2`, `noise / √2`).
+    #[inline]
+    pub fn decide_dc(&self, target_dc: f64, seed: u64, n: usize, v_dc: f64) -> i64 {
+        let chop = if self.chop && (n / ROTATIONS) % 2 == 1 {
+            -1.0
+        } else {
+            1.0
+        };
+        let inv_sqrt = (DC_COMP_AREA as f64).sqrt().recip();
+        let off = (self.offset * chop + self.noise * normal(seed, n, STROBES)) * inv_sqrt;
+        if target_dc - v_dc + off >= 0.0 { 1 } else { -1 }
+    }
+
     /// Count decision `s` of strobe `j` in cycle `n` into `acc`.
     pub fn count(&self, d: &Design, acc: &mut Acc, n: usize, j: usize, s: i64) {
+        acc.dc += s;
+        self.count_odd(d, acc, n, j, s);
+    }
+
+    /// Count odd-harmonic decision `s` of strobe `j` in cycle `n` into `acc.k`
+    /// without modifying `acc.dc`.
+    pub fn count_odd(&self, d: &Design, acc: &mut Acc, n: usize, j: usize, s: i64) {
         let th = strobe(n, j);
         acc.k.resize(d.bank.harmonics().count(), [0, 0]);
-        acc.dc += s;
         let sg = |x: f64| if x >= 0.0 { 1 } else { -1 };
         for (a, k) in acc.k.iter_mut().zip(d.bank.harmonics()) {
             let kt = k as f64 * th;
@@ -228,11 +272,104 @@ impl Slow {
     /// `acc.k.len() == table.n_harm`).
     #[inline]
     pub fn count_with(&self, table: &StrobeTable, acc: &mut Acc, n: usize, j: usize, s: i64) {
-        let slot = (n % ROTATIONS) * STROBES + j;
         acc.dc += s;
+        self.count_odd_with(table, acc, n, j, s);
+    }
+
+    /// [`Slow::count_odd`] using precomputed strobe signs from `table` (requires
+    /// `acc.k.len() == table.n_harm`).
+    #[inline]
+    pub fn count_odd_with(&self, table: &StrobeTable, acc: &mut Acc, n: usize, j: usize, s: i64) {
+        let slot = (n % ROTATIONS) * STROBES + j;
         for (a, sg) in acc.k.iter_mut().zip(&table.signs[slot]) {
             a[0] += s * sg[0];
             a[1] += s * sg[1];
+        }
+    }
+
+    /// Sample one cycle's `STROBES` voltages into `acc` under `mode`.
+    ///
+    /// [`StrobeMode::SingleEnded`] is bit-identical to looping [`Slow::decide`]
+    /// and [`Slow::count`] over `j = 0..STROBES`. [`StrobeMode::Antipodal`]
+    /// pairs same-cycle causal strobes `(strobed[j], strobed[(j + 4) % 8])`
+    /// via [`crate::bank_corner_even_policy::antipodal_odd_sample`] and feeds
+    /// the 8-point full-cycle mean `(1/8) Σ_j strobed[j]` to [`Slow::decide_dc`].
+    pub fn sample_cycle(
+        &self,
+        d: &Design,
+        mode: StrobeMode,
+        acc: &mut Acc,
+        (seed, n): (u64, usize),
+        strobed: &[f64],
+    ) {
+        debug_assert_eq!(strobed.len(), STROBES);
+        match mode {
+            StrobeMode::SingleEnded => {
+                for (j, &v) in strobed.iter().enumerate() {
+                    let dec = self.decide(d, seed, n, j, v);
+                    self.count(d, acc, n, j, dec);
+                }
+            }
+            StrobeMode::Antipodal => {
+                let half = STROBES / 2;
+                for j in 0..STROBES {
+                    let ja = (j + half) % STROBES;
+                    let t_odd = crate::bank_corner_even_policy::antipodal_odd_sample(
+                        d.target_at(strobe(n, j)),
+                        d.target_at(strobe(n, ja)),
+                    );
+                    let v_odd = crate::bank_corner_even_policy::antipodal_odd_sample(
+                        strobed[j],
+                        strobed[ja],
+                    );
+                    let dec = self.decide_at(t_odd, seed, n, j, v_odd);
+                    self.count_odd(d, acc, n, j, dec);
+                }
+                let v_dc = strobed.iter().sum::<f64>() / STROBES as f64;
+                acc.dc += self.decide_dc(0.5 * d.pick.vdd, seed, n, v_dc);
+            }
+        }
+    }
+
+    /// [`Slow::sample_cycle`] using precomputed [`StrobeTable`] targets/signs
+    /// and `target_dc = 0.5 * d_ctrl.pick.vdd` (`acc.k.len() == table.n_harm`).
+    #[inline]
+    pub fn sample_cycle_with(
+        &self,
+        table: &StrobeTable,
+        target_dc: f64,
+        mode: StrobeMode,
+        acc: &mut Acc,
+        (seed, n): (u64, usize),
+        strobed: &[f64],
+    ) {
+        debug_assert_eq!(strobed.len(), STROBES);
+        let base_slot = (n % ROTATIONS) * STROBES;
+        match mode {
+            StrobeMode::SingleEnded => {
+                for (j, &v) in strobed.iter().enumerate() {
+                    let dec = self.decide_at(table.target[base_slot + j], seed, n, j, v);
+                    self.count_with(table, acc, n, j, dec);
+                }
+            }
+            StrobeMode::Antipodal => {
+                let half = STROBES / 2;
+                for j in 0..STROBES {
+                    let ja = (j + half) % STROBES;
+                    let t_odd = crate::bank_corner_even_policy::antipodal_odd_sample(
+                        table.target[base_slot + j],
+                        table.target[base_slot + ja],
+                    );
+                    let v_odd = crate::bank_corner_even_policy::antipodal_odd_sample(
+                        strobed[j],
+                        strobed[ja],
+                    );
+                    let dec = self.decide_at(t_odd, seed, n, j, v_odd);
+                    self.count_odd_with(table, acc, n, j, dec);
+                }
+                let v_dc = strobed.iter().sum::<f64>() / STROBES as f64;
+                acc.dc += self.decide_dc(target_dc, seed, n, v_dc);
+            }
         }
     }
 
@@ -464,5 +601,58 @@ mod tests {
                 assert!((got / want - 1.0).abs() < 1e-12, "k={k}: {got} {want}");
             }
         }
+    }
+
+    #[test]
+    fn antipodal_matches_single_ended_odd_counters_and_cancels_even_ripple() {
+        let d = design();
+        let tab = StrobeTable::new(&d);
+        let ev = [
+            Cx::polar(2.5e-3, -2.7),
+            Cx::polar(1.3e-3, 0.8),
+            Cx::polar(0.6e-3, -1.9),
+        ];
+        let mut acc_se = Acc::default();
+        let mut acc_ap_clean = Acc::default();
+        let mut acc_ap_even = Acc::default();
+        let mut acc_ap_tab = Acc {
+            dc: 0,
+            k: vec![[0, 0]; tab.n_harm],
+        };
+        for c in 0..32 {
+            let mut clean = [0.0; STROBES];
+            let mut dirty = [0.0; STROBES];
+            for j in 0..STROBES {
+                let th = strobe(c, j);
+                let err_odd = 3e-3 * (3.0 * th + 0.4).cos() - 2e-3 * (5.0 * th - 0.7).sin();
+                let ev_v: f64 = [2usize, 4, 6]
+                    .into_iter()
+                    .zip(ev)
+                    .map(|(k, x)| (x * Cx::polar(1.0, k as f64 * th)).re)
+                    .sum();
+                clean[j] = d.target_at(th) - err_odd;
+                dirty[j] = clean[j] + ev_v;
+            }
+            SLOW.sample_cycle(&d, StrobeMode::SingleEnded, &mut acc_se, (42, c), &clean);
+            SLOW.sample_cycle(
+                &d,
+                StrobeMode::Antipodal,
+                &mut acc_ap_clean,
+                (42, c),
+                &clean,
+            );
+            SLOW.sample_cycle(&d, StrobeMode::Antipodal, &mut acc_ap_even, (42, c), &dirty);
+            SLOW.sample_cycle_with(
+                &tab,
+                0.5 * d.pick.vdd,
+                StrobeMode::Antipodal,
+                &mut acc_ap_tab,
+                (42, c),
+                &dirty,
+            );
+        }
+        assert_eq!(acc_ap_clean.k, acc_se.k);
+        assert_eq!(acc_ap_even, acc_ap_clean);
+        assert_eq!(acc_ap_tab, acc_ap_clean);
     }
 }

@@ -33,7 +33,7 @@ fn debug_marks_are_named_sorted_replaced_and_removed() {
         r#"
 o=[j.get('output') for j in r]
 e=[j.get('error') for j in r]
-assert o[1]=='marks:\n' and r[1]['audit']=={'command':'marks','kind':'marks','marks':[]}
+assert o[1]=='marks:\n' and r[1]['audit']=={'command':'marks','marks':[]}
 assert r[2]['step']==2 and o[3]=='marked b2 at step 2\n' and o[4]=='marked B2 at step 2\n'
 assert r[5]['step']==5 and o[6]=='marked b2 at step 5\n' and o[7]=='marked _x-1 at step 5\n'
 assert o[8]=='marks:\n  B2: step 2\n  _x-1: step 5\n  b2: step 5\n', o[8]
@@ -91,7 +91,7 @@ assert r[2]['hit']=='until b == 3' and r[5]['hit']=='runtil a == 0'
 assert not r[7]['ok'] and not r[8]['ok'] and r[9]['step']==0
 assert (r[10]['step'],r[12]['step'])==(3,4)
 assert r[13]['audit']==r[14]['audit'] and (r[13]['audit']['from'],r[13]['audit']['to'])==(3,4)
-assert r[13]['audit']['kind']=='diff' and 'source unavailable' in r[15]['output']
+assert r[13]['audit']['command']=='diff' and 'source unavailable' in r[15]['output']
 assert (r[15]['step'],r[16]['step'])==(3,4)
 "#,
     );
@@ -110,7 +110,7 @@ e=[j.get('error') for j in r]
 assert (r[1]['step'],r[3]['step'])==(2,4)
 parks='  x: 9 -> 9 (park live -> peak)\n  z: 0 -> 0 (park live -> NullZero)\n'
 assert o[5]=='diff step 2 -> step 4\n'+parks and o[6]==o[5] and o[9]==o[5], o[5]
-assert a[5]=={'command':'diff','kind':'diff','from':2,'to':4,'vars':[{'name':'x','before':9,'after':9,'park_before':0,'park_after':1},{'name':'z','before':0,'after':0,'park_before':0,'park_after':2}],'memory':[]}, a[5]
+assert a[5]=={'command':'diff','from':2,'to':4,'vars':[{'name':'x','before':9,'after':9,'park_before':0,'park_after':1},{'name':'z','before':0,'after':0,'park_before':0,'park_after':2}],'memory':[]}, a[5]
 assert o[7]=='diff step 0 -> step 4\n  x: 3 -> 9 (park live -> peak)\n  z: 0 -> 0 (park live -> NullZero)\n  m[0]: 9 -> 5\n', o[7]
 assert a[7]['memory']==[{'addr':0,'before':9,'after':5}] and (a[8]['from'],a[8]['to'])==(4,0)
 assert a[8]['memory']==[{'addr':0,'before':5,'after':9}]
@@ -132,7 +132,7 @@ assert (r[21]['step'],r[22]['step'])==(2,4)
         r#"
 assert all(j['ok'] for j in r[1:]), [j for j in r if not j['ok']]
 assert all('named' in j for j in r)
-assert r[4]['audit']['kind']=='diff' and (r[4]['audit']['from'],r[4]['audit']['to'])==(2,3)
+assert r[4]['audit']['command']=='diff' and (r[4]['audit']['from'],r[4]['audit']['to'])==(2,3)
 assert r[5]['audit']==r[4]['audit']
 assert {v['name']:(v['park_before'],v['park_after']) for v in r[4]['audit']['vars']}=={'x':(0,1)}
 assert (r[6]['step'],r[7]['step'])==(2,3) and r[6]['named']==r[2]['named']

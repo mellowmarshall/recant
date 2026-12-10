@@ -206,7 +206,7 @@ pub(super) fn diff(s: &Session, from: usize, to: Option<usize>) -> Result<Reply,
         text += "no differences\n";
     }
     let fields = format!(
-        "\"kind\":\"diff\",\"from\":{from},\"to\":{to},\"vars\":[{}],\"memory\":[{}]",
+        "\"from\":{from},\"to\":{to},\"vars\":[{}],\"memory\":[{}]",
         vars.join(","),
         memory.join(",")
     );
@@ -220,11 +220,7 @@ pub(super) fn marks(s: &Session) -> Reply {
         text += &format!("  {name}: step {step}\n");
         json.push(format!("{{\"name\":{},\"step\":{step}}}", string(name)));
     }
-    reply(
-        text,
-        "marks",
-        format!("\"kind\":\"marks\",\"marks\":[{}]", json.join(",")),
-    )
+    reply(text, "marks", format!("\"marks\":[{}]", json.join(",")))
 }
 
 pub(super) fn stats(s: &Session) -> Reply {

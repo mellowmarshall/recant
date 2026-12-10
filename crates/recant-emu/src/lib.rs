@@ -22,6 +22,7 @@ mod debug_cmd;
 pub mod debug_cond;
 mod debug_cond_lex;
 mod debug_diff;
+mod debug_display;
 mod debug_fmt;
 pub mod disasm;
 pub mod encoding;

@@ -85,12 +85,25 @@ pub(crate) fn location(session: &Session, pc: u32) -> String {
     format!("pc={pc}{}", labels_at(session, pc))
 }
 
-pub(crate) fn print(out: &mut impl Write, session: &Session, operand: Operand) -> io::Result<()> {
+pub(crate) fn value(session: &Session, operand: Operand) -> String {
     let value = operand.value(session.machine());
     match operand {
-        Operand::Park(_) => writeln!(out, "{operand} = {}", park_name(value)),
-        Operand::Pc => writeln!(out, "pc = {value}{}", labels_at(session, value)),
-        _ => writeln!(out, "{operand} = {} (0x{value:08x})", value as i32),
+        Operand::Park(_) => format!("{operand} = {}", park_name(value)),
+        Operand::Pc => format!("pc = {value}{}", labels_at(session, value)),
+        _ => format!("{operand} = {} (0x{value:08x})", value as i32),
+    }
+}
+
+pub(crate) fn print(out: &mut impl Write, session: &Session, operand: Operand) -> io::Result<()> {
+    writeln!(out, "{}", value(session, operand))
+}
+
+pub(crate) fn value_as(operand: Operand, value: u32, spec: &str) -> String {
+    match spec {
+        "x" => format!("{operand} = 0x{value:08x}"),
+        "u" => format!("{operand} = {value}"),
+        "b" => format!("{operand} = 0b{value:032b}"),
+        _ => format!("{operand} = {}", value as i32),
     }
 }
 
@@ -100,11 +113,7 @@ pub(crate) fn print_as(
     value: u32,
     spec: &str,
 ) -> io::Result<()> {
-    match spec {
-        "x" => writeln!(out, "{operand} = 0x{value:08x}"),
-        "u" => writeln!(out, "{operand} = {value}"),
-        _ => writeln!(out, "{operand} = {}", value as i32),
-    }
+    writeln!(out, "{}", value_as(operand, value, spec))
 }
 
 pub(crate) fn position(out: &mut impl Write, session: &Session) -> io::Result<()> {

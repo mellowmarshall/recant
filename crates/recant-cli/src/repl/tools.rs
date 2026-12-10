@@ -283,3 +283,85 @@ pub(super) fn opt(limits: &mut Limits, arg: &str) -> Result<Reply, String> {
         format!(",\"opt\":{}", limits.opt),
     )
 }
+
+fn limit_fields(limits: &Limits) -> String {
+    format!(
+        ",\"fuel\":{},\"budget\":{},\"steps\":{},\"engine\":{},\"opt\":{}",
+        limits.fuel,
+        limits.budget,
+        limits.steps,
+        string(super::engine::name(limits.engine)),
+        limits.opt
+    )
+}
+
+pub(super) fn limits(limits: &mut Limits, rest: &str) -> Result<Reply, String> {
+    let args: Vec<&str> = rest.split_whitespace().collect();
+    let text = match args[..] {
+        [] => format!(
+            "fuel = {}\nbudget = {}\nsteps = {}\nengine = {}\nopt = {}\n",
+            limits.fuel,
+            limits.budget,
+            limits.steps,
+            super::engine::name(limits.engine),
+            if limits.opt { "on" } else { "off" }
+        ),
+        [key @ ("fuel" | "budget"), raw] => {
+            let value = number(raw)
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n > 0)
+                .ok_or_else(|| format!(":limits {key} must be in 1..={}, not `{raw}`", u32::MAX))?;
+            match key {
+                "fuel" => limits.fuel = value,
+                _ => limits.budget = value,
+            }
+            format!("{key} = {value}\n")
+        }
+        ["steps", raw] => {
+            let value = number(raw)
+                .filter(|n| *n > 0)
+                .ok_or_else(|| format!(":limits steps must be in 1..={}, not `{raw}`", u64::MAX))?;
+            limits.steps = value;
+            format!("steps = {value}\n")
+        }
+        [key, _] => {
+            return Err(format!(
+                "unknown limit `{key}`: expected fuel, budget, or steps"
+            ));
+        }
+        _ => {
+            return Err(":limits takes no arguments, or KEY VALUE (fuel, budget, or steps)".into());
+        }
+    };
+    with(text, limit_fields(limits))
+}
+
+pub(super) fn zero_burn(defs: &Defs, limits: Limits) -> Result<Reply, String> {
+    let (built, module) = super::inspect::session(defs, limits.opt)?;
+    let report = crate::zero_burn::scan(&module, None, &defs.source(None, None), &built.origins);
+    if report.burns == 0 {
+        return with(
+            "zero-burn ok\n".into(),
+            ",\"passed\":true,\"burns\":0,\"procs\":[]".into(),
+        );
+    }
+    let procs: Vec<String> = (report.names.iter())
+        .map(|n| string(n.trim_matches('`')))
+        .collect();
+    let noun = match report.burns {
+        1 => "burn/unburn",
+        _ => "burns/unburns",
+    };
+    with(
+        format!(
+            "zero-burn failed: {} {noun} in {}\n",
+            report.burns,
+            report.names.join(", ")
+        ),
+        format!(
+            ",\"passed\":false,\"burns\":{},\"procs\":[{}]",
+            report.burns,
+            procs.join(",")
+        ),
+    )
+}

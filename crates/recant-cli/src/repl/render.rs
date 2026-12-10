@@ -34,11 +34,19 @@ Recant REPL (edition \"2027\")
   :fmt                 print the session's formatted source
   :opt [on|off]        print or set R-MIR optimization for :mir, :asm, :run, :back and :trace
   :lint                run recant lint on the session
+  :limits [fuel|budget|steps N]
+                       print fuel, budget, steps, engine and opt, or set one limit
+                       (N is decimal or 0x hex, at least 1) for :run, :back,
+                       :roundtrip, :trace, :rtrace and :fuzz
+  :zero-burn           check that the session (optimized with :opt on) has no burn
+                       or unburn, uncalled procedures included; the store is not changed
   :items | :list       list the session's imports and definitions
   :drop NAME           remove one definition; the store keeps the other values
   :show NAME           print one definition's source as the session holds it
   :undo                undo the last definition, :drop, :set, :run, :back, :load, :zero
                        or :reset
+  :redo                redo the last :undo; a new change to the session or the store
+                       clears what :redo holds
   :zero                set every store word to 0 and keep the session's definitions
   :reset               clear the session and the store
   :help | :h           print this help

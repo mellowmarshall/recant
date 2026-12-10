@@ -189,7 +189,21 @@ fn intrinsic_declare(c: &mut Cur) -> bool {
             && c.p(')')
             && group(c)
     };
-    c.attempt(void_intr) || c.attempt(scmp_intr) || c.attempt(overflow_intr) || c.attempt(val_intr)
+    let abs128_intr = |c: &mut Cur| {
+        c.w("i128")
+            && c.global_is("llvm.abs.i128")
+            && c.p('(')
+            && c.w("i128")
+            && c.p(',')
+            && c.w("i1 immarg")
+            && c.p(')')
+            && group(c)
+    };
+    c.attempt(void_intr)
+        || c.attempt(scmp_intr)
+        || c.attempt(overflow_intr)
+        || c.attempt(abs128_intr)
+        || c.attempt(val_intr)
 }
 
 /// `declare ...` for an `@llvm.*` intrinsic, `@rust_eh_personality` (x86-64

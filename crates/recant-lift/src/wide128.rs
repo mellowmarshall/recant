@@ -75,12 +75,14 @@ pub(crate) fn word(v: &str, j: u32) -> String {
 fn accesses(
     p: &str,
     align: &str,
+    first_cap: u64,
     target: Target,
     tag: impl Fn(u32) -> String,
     access: impl Fn(u32, &str, u64) -> String,
 ) -> Option<Vec<String>> {
-    let m = align.parse::<u64>().ok()?.min(4);
-    let mut out = vec![access(0, p, m)];
+    let raw = align.parse::<u64>().ok()?;
+    let (m0, m) = (raw.min(first_cap), raw.min(4));
+    let mut out = vec![access(0, p, m0)];
     for j in 1..4 {
         let at = tag(j);
         out.push(format!(
@@ -102,6 +104,7 @@ fn expand(p: &str, t: &[Tok], target: Target) -> Option<Vec<String>> {
         ("load", [Local(v), _, _, w, _, _, Local(ptr), _, _, Int(a)]) if i128(w) => accesses(
             ptr,
             a,
+            4,
             target,
             |j| format!("{}.at", word(v, j)),
             |j, at, m| format!("  %{} = load i32, ptr %{at}, align {m}", word(v, j)),
@@ -109,6 +112,7 @@ fn expand(p: &str, t: &[Tok], target: Target) -> Option<Vec<String>> {
         ("store", [_, w, Local(v), _, _, Local(ptr), _, _, Int(a)]) if i128(w) => accesses(
             ptr,
             a,
+            8,
             target,
             |j| format!("{}.to", word(v, j)),
             |j, at, m| format!("  store i32 %{}, ptr %{at}, align {m}", word(v, j)),

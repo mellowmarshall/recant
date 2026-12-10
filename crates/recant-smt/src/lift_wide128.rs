@@ -234,6 +234,9 @@ fn rule(g: &Group) -> &'static str {
         Op::MulGen(_) => "mul_gen",
         Op::SubFrom(_) => "sub_from",
         Op::Sdiv(_) => "sdiv",
+        Op::SdivGen(_) => "sdiv4",
+        Op::Freeze => "freeze",
+        Op::Abs => "abs",
     }
 }
 
@@ -253,6 +256,9 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
     }
     if matches!(g.op, Op::Sdiv(_)) {
         return crate::lift_wide128_div::lemma(g);
+    }
+    if matches!(g.op, Op::SdivGen(_)) {
+        return crate::lift_wide128_div4::lemma(g);
     }
     if matches!(g.op, Op::LshrVar(_) | Op::AshrVar(_)) {
         return crate::lift_wide128_shift::var_cert(g);
@@ -275,9 +281,16 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
         Op::Zext => crate::lift_wide128_arith::zext_lemma(&mut s, g)?,
         Op::Sext => crate::lift_wide128_arith::sext_lemma(&mut s, g)?,
         Op::Sext32 => crate::lift_wide128_arith::sext32_lemma(&mut s, g)?,
-        Op::Mul(_) | Op::MulPair(_) | Op::MulU64Pair(_) | Op::MulGen(_) | Op::Sdiv(_) => {
+        Op::Mul(_)
+        | Op::MulPair(_)
+        | Op::MulU64Pair(_)
+        | Op::MulGen(_)
+        | Op::Sdiv(_)
+        | Op::SdivGen(_) => {
             unreachable!("handled above")
         }
+        Op::Freeze => crate::lift_wide128_arith::freeze_lemma(&mut s, g)?,
+        Op::Abs => crate::lift_wide128_arith::abs_lemma(&mut s, g)?,
         Op::Shl(k) => crate::lift_wide128_arith::shl(&mut s, g, k)?,
         Op::Or(_) | Op::Add(_) => crate::lift_wide128_arith::pair(&mut s, g)?,
         Op::AddConst(c) => crate::lift_wide128_arith::add_const(&mut s, g, c)?,

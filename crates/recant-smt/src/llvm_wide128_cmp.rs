@@ -43,11 +43,11 @@ pub(crate) fn operand(t: &str) -> Option<Wide> {
     }
 }
 
-/// Word `j` of a constant operand (0 for a local).
+/// Word `j` of a constant operand (0 for a local or `undef`).
 fn word_of(x: &Wide, j: u32) -> u32 {
     match x {
         Wide::Const(c) => of(*c, j),
-        Wide::Local(_) => 0,
+        Wide::Local(_) | Wide::Undef => 0,
     }
 }
 
@@ -117,12 +117,13 @@ pub(crate) fn zext(v: &str, a: &str, one: bool) -> Group {
     }
 }
 
-/// The text of word `j` of an operand: `%b.wj`, or a constant's word `k`
-/// (its field).
+/// The text of word `j` of an operand: `%b.wj`, a constant's word `k`
+/// (its field), or `undef`.
 fn arm(b: &Wide, j: usize, k: u32) -> String {
     match b {
         Wide::Local(b) => format!("%{b}.w{j}"),
         Wide::Const(_) => (k as i32).to_string(),
+        Wide::Undef => "undef".to_string(),
     }
 }
 
@@ -230,6 +231,7 @@ pub(crate) fn phi(v: &str, rest: &str) -> Result<Vec<String>, String> {
                 .map(|(x, l)| match x {
                     Wide::Local(a) => format!("[ %{a}.w{j}, {l} ]"),
                     Wide::Const(c) => format!("[ {}, {l} ]", of(*c, j) as i32),
+                    Wide::Undef => unreachable!("operand rejects undef"),
                 })
                 .collect();
             format!("  %{v}.w{j} = phi i32 {}", es.join(", "))

@@ -85,6 +85,10 @@ mod pid_step_ir;
 mod q16_div_ir;
 #[path = "../support/q16_hypot_ir.rs"]
 mod q16_hypot_ir;
+#[path = "../support/q16_round_div_ir.rs"]
+mod q16_round_div_ir;
+#[path = "../support/q16_round_div_near.rs"]
+mod q16_round_div_near;
 #[path = "../support/q16_round_shift_ir.rs"]
 mod q16_round_shift_ir;
 #[path = "../support/q16_sqrt_ir.rs"]
@@ -172,6 +176,7 @@ mod pure_fold;
 mod pure_fold_bitwise;
 mod q16_div;
 mod q16_hypot;
+mod q16_round_div;
 mod q16_round_shift;
 mod q16_sqrt;
 mod qconv_at;

@@ -200,7 +200,7 @@ impl Reader {
             b.writes.aggs.insert(name, fields);
             return Ok(true);
         }
-        let Shape::Slot(slot, _, _, _) = &self.ret else {
+        let Shape::Slot(slot, _, slot_align, tagged) = &self.ret else {
             return Ok(false);
         };
         let ptr =
@@ -257,8 +257,22 @@ impl Reader {
             }
             let (w, v) = self.typed(line, v)?;
             let at = ptr(p)?;
-            b.writes.stores.push((at, w, w / 8, v));
-            b.writes.max_align = b.writes.max_align.max(w / 8);
+            let store_align = ps
+                .get(2)
+                .and_then(|a| after(a.trim(), "align"))
+                .and_then(|n| n.parse::<u32>().ok());
+            let field_align = if *tagged
+                && w == 32
+                && store_align == Some(8)
+                && at % 8 == 0
+                && slot_align.is_some_and(|a| a >= 8)
+            {
+                8
+            } else {
+                w / 8
+            };
+            b.writes.stores.push((at, w, field_align, v));
+            b.writes.max_align = b.writes.max_align.max(field_align);
             return Ok(true);
         }
         Ok(false)

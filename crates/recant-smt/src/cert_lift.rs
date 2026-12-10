@@ -297,6 +297,10 @@ fn lift_words(
     // with a run-time store, each goal is checked alone (#423): the
     // solver then meets one result word, or the memory, at a time; every
     // other query keeps its one check
+    if div.is_some_and(|d| d.wide_used()) {
+        let mut seen_goal = std::collections::HashSet::new();
+        goal.retain(|g| seen_goal.insert(g.clone()));
+    }
     let query = match f.memory.as_ref().is_some_and(|m| m.written()) {
         true => each_check(&premises, &s, &goal),
         false => {

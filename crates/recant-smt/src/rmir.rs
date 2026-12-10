@@ -45,8 +45,6 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// The word sort.
-const WORD: Sort = Sort::Bv(32);
-
 /// Which procedure of a module to encode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -270,10 +268,6 @@ impl Enc<'_> {
         b.run(self, args)
     }
 
-    fn word(&mut self, term: &str) -> String {
-        self.s.define("w", WORD, term)
-    }
-
     fn guard(&mut self, term: String) -> String {
         match term.as_str() {
             "true" | "false" => term,
@@ -436,17 +430,23 @@ impl<'p> Body<'p> {
                     slots.advance(i);
                     continue;
                 }
-                chains.before(e, (&self.p.name, &env, &slots.vals), (j, i))?;
+                if chains.before(
+                    e,
+                    (&self.p.name, &mut env, &mut slots, &side),
+                    (j, &block.body),
+                )? {
+                    continue;
+                }
                 let before = side.needs_snap(i).then(|| snap(&env, &side, &slots.vals));
                 self.instr(e, &guard, (&mut env, &mut side), (i, before.as_ref()))?;
                 slots.advance(i);
                 chains.after(e, j, (&env, &slots.vals));
             }
             let vals = block.tail.values();
-            let words = vals
+            let words: Vec<_> = vals
                 .iter()
                 .map(|v| self.read(&env, *v))
-                .collect::<Result<Vec<_>, _>>()?;
+                .collect::<Result<_, _>>()?;
             if let Link::Fork(f) = &block.tail {
                 let before = (!side.parks.is_empty()).then(|| snap(&env, &side, &slots.vals));
                 let ev = side.check(&f.cond);
@@ -525,24 +525,15 @@ impl<'p> Body<'p> {
                 let a0 = self.take(f.labels[0])?;
                 let a1 = self.take(f.labels[1])?;
                 let g0 = a0.guard.clone();
-                let words = a0
-                    .words
-                    .iter()
-                    .zip(&a1.words)
-                    .map(|(a, b)| match a == b {
-                        true => a.clone(),
-                        false => {
-                            let w = e.word(&ite(&g0, a, b));
-                            if let (Some(fa), Some(fb)) =
-                                (e.known.flags.get(a), e.known.flags.get(b))
-                            {
-                                let f = ite(&g0, fa, fb);
-                                e.known.flags.insert(w.clone(), f);
-                            }
-                            w
-                        }
-                    })
-                    .collect();
+                let dedup = e.div.is_some_and(|d| d.wide().is_some());
+                let words = crate::rmir_wide_fast::join_words(
+                    e.s,
+                    &mut e.known,
+                    &g0,
+                    &a0.words,
+                    &a1.words,
+                    dedup,
+                );
                 let join = |e: &mut Enc, sort, x: &String, y: &String| match x == y {
                     true => x.clone(),
                     false => e.s.define("w", sort, &ite(&g0, x, y)),

@@ -66,6 +66,9 @@ pub(crate) struct Part {
     pub(crate) ins: Vec<(String, u32)>,
     /// The outputs.
     pub(crate) outs: Vec<Out>,
+    /// True when every value defined inside `lines` and read outside is in `outs`
+    /// (no constant or frozen external outputs omitted).
+    pub(crate) closed: bool,
 }
 
 /// Is `i` total (the module documentation)?
@@ -239,14 +242,20 @@ fn part(f: &Func, (names, prefix): &Lines, taken: &HashSet<String>) -> Option<Pa
             line,
         })
         .collect();
+    let external = run
+        .iter()
+        .filter(|i| i.name.as_ref().is_some_and(|n| read.contains(n)))
+        .count();
     let fresh = outs
         .iter()
         .all(|o| !taken.contains(&crate::llvm_scall::uf(&o.uf)));
+    let closed = outs.len() == external;
     (fresh && !outs.is_empty()).then_some(Part {
         block,
         lines,
         ins,
         outs,
+        closed,
     })
 }
 

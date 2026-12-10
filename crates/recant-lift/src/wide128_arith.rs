@@ -43,7 +43,7 @@
 //! (`lift_wide128_arith`).
 
 use crate::wide128::word;
-use crate::wide128_cmp::{Words, icmp, phi, select, words};
+use crate::wide128_cmp::{Words, icmp, phi, select, select_undef, words};
 
 /// The `i128` locals defined by `sext i32`, `zext i64` and `zext i32`.
 #[derive(Default)]
@@ -275,13 +275,27 @@ fn expand(text: &str, sets: &mut Sets) -> Result<Option<Vec<String>>, String> {
         },
         ["sdiv", "i128", a, b] => {
             let (a, b) = (local(a)?, local(b)?);
-            if !zext32.contains(b) {
-                return Err(format!(
-                    "an `sdiv i128` by `%{b}`, no `zext i32` value (one word, below 2^32)"
-                ));
+            if zext32.contains(b) {
+                crate::wide128_div::sdiv(&v, a, b)
+            } else {
+                crate::wide128_div::sdiv4(&v, a, b)
             }
-            crate::wide128_div::sdiv(&v, a, b)
         }
+        ["freeze", "i128", a] => {
+            let a = local(a)?;
+            (0..4)
+                .map(|j| format!("  %{} = freeze i32 %{}", word(&v, j), word(a, j)))
+                .collect()
+        }
+        [
+            "tail",
+            "call",
+            "i128",
+            "@llvm.abs.i128(i128",
+            a,
+            "i1",
+            "false)",
+        ] => crate::wide128_div::abs_lines(&v, local(a)?, ("s", "n", "x", "w")),
         ["zext", "i32", a, "to", "i128"] => {
             let a = local(a)?;
             zext32.insert(v.clone());
@@ -295,6 +309,7 @@ fn expand(text: &str, sets: &mut Sets) -> Result<Option<Vec<String>>, String> {
             out.extend((1..4).map(|j| format!("  %{} = and i32 %{w0}, 0", word(&v, j))));
             out
         }
+        ["select", "i1", c, "i128", "undef", "i128", b] => select_undef(&v, c, local(b)?),
         ["select", "i1", c, "i128", a, "i128", b] => match (words(a), words(b)) {
             (Some(a), Some(b)) => select(&v, c, &a, &b),
             _ => return Err(format!("an `i128` select of `{a}` and `{b}`")),

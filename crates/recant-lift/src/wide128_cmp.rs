@@ -114,6 +114,19 @@ pub(crate) fn icmp(v: &str, pred: &str, a: &str, b: &Words) -> Vec<String> {
     out
 }
 
+/// The 32-bit lines of `%v = select i1 %c, i128 undef, i128 %b` (#1730).
+pub(crate) fn select_undef(v: &str, c: &str, b: &str) -> Vec<String> {
+    (0..4)
+        .map(|j| {
+            format!(
+                "  %{} = select i1 {c}, i32 undef, i32 %{}",
+                word(v, j),
+                word(b, j)
+            )
+        })
+        .collect()
+}
+
 /// The 32-bit lines of `%v = select i1 %c, i128 A, i128 B`.
 pub(crate) fn select(v: &str, c: &str, a: &Words, b: &Words) -> Vec<String> {
     (0..4)

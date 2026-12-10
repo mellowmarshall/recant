@@ -60,11 +60,21 @@ fn arm(s: &mut Script, w: &Wide, ks: &[u32], b: impl FnOnce(&mut Script) -> Oper
                 inputs: o.inputs,
             }
         }
+        Wide::Undef => Arm {
+            x: konst(0),
+            words: ks.iter().map(|k| lit(32, u64::from(*k))).collect(),
+            qs: Vec::new(),
+            ok: Vec::new(),
+            inputs: Vec::new(),
+        },
     }
 }
 
 /// The lemma of `icmp PRED i128 %a, B` group `g`.
 pub(crate) fn icmp(s: &mut Script, g: &Group, pred: &str, b: &Wide) -> Lemma {
+    if matches!(b, Wide::Undef) {
+        return Err("`icmp i128` does not take `undef`".into());
+    }
     let a = operand(s);
     let ws = by_place(&g.words, &g.value)?;
     let cs: Vec<u32> = ws.iter().map(|w| w.c).collect();
@@ -91,6 +101,7 @@ pub(crate) fn icmp(s: &mut Script, g: &Group, pred: &str, b: &Wide) -> Lemma {
         let yj = match b {
             Wide::Local(_) => &y.words[w.off as usize],
             Wide::Const(_) => &y.words[j],
+            Wide::Undef => return Err("`icmp i128` does not take `undef`".into()),
         };
         gives.push(not(&a.qs[from]));
         if let Some(q) = y.qs.get(w.off as usize) {
@@ -120,6 +131,9 @@ pub(crate) fn icmp(s: &mut Script, g: &Group, pred: &str, b: &Wide) -> Lemma {
 
 /// The lemma of `select i1 %c, i128 A, i128 B` group `g`.
 pub(crate) fn select(s: &mut Script, g: &Group, a: &Wide, b: &Wide) -> Lemma {
+    if matches!(b, Wide::Undef) || (matches!(a, Wide::Undef) && !matches!(b, Wide::Local(_))) {
+        return Err("`select i128` takes `undef` only as true arm with a local false arm".into());
+    }
     let c = s.declare("c", Sort::Bool);
     let pc = s.declare("pc", Sort::Bool);
     let ws = by_place(&g.words, &g.value)?;
@@ -127,6 +141,7 @@ pub(crate) fn select(s: &mut Script, g: &Group, a: &Wide, b: &Wide) -> Lemma {
     let xa = arm(s, a, &offs, operand);
     let xb = arm(s, b, &cs, second);
     let want = ite(&c, &xa.x, &xb.x);
+    let undef_true = matches!(a, Wide::Undef);
     let mut gives = Vec::new();
     for (j, w) in ws.iter().enumerate() {
         if w.from != g.operand {
@@ -135,10 +150,18 @@ pub(crate) fn select(s: &mut Script, g: &Group, a: &Wide, b: &Wide) -> Lemma {
         let r = ite(&c, &xa.words[j], &xb.words[j]);
         gives.push(eq(&r, &bits(j as u32, &want)));
     }
-    gives.extend(xa.qs.iter().chain(&xb.qs).map(|q| not(q)));
+    if undef_true {
+        gives.extend(xb.qs.iter().map(|q| app("=>", &[&not(&c), &not(q)])));
+    } else {
+        gives.extend(xa.qs.iter().chain(&xb.qs).map(|q| not(q)));
+    }
     let mut none = vec![not(&pc)];
     none.extend(xa.ok);
-    none.extend(xb.ok);
+    if undef_true {
+        none.extend(xb.ok.iter().map(|ok| app("=>", &[&not(&c), ok])));
+    } else {
+        none.extend(xb.ok);
+    }
     let mut inputs = vec![c];
     inputs.extend(xa.inputs);
     inputs.extend(xb.inputs);

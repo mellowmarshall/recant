@@ -157,10 +157,29 @@ pub(crate) fn sub(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// `%v = sdiv i128 %a, %b` of two locals (#1224); the four-word reading
-/// takes `%b` only as a `zext i32` value (`crate::llvm_wide128_div`).
+/// `%v = sdiv i128 %a, %b` of two distinct locals (#1224, #1730:
+/// self-division `%b == %a` is refused).
 pub(crate) fn sdiv(t: &[&str], _: Target) -> bool {
-    let read = || one(lit(one(lit(def(t)?, "sdiv i128")?, local)?, ",")?, local);
+    let read = || {
+        let t = lit(def(t)?, "sdiv i128")?;
+        let a = *t.first()?;
+        one(lit(one(t, local)?, ",")?, |b| local(b) && b != a)
+    };
+    whole(read())
+}
+
+/// `%v = freeze i128 %a` (#1730: `q16::round_div`'s division operands).
+pub(crate) fn freeze(t: &[&str], _: Target) -> bool {
+    whole(def(t).and_then(|t| one(lit(t, "freeze i128")?, local)))
+}
+
+/// `%v = tail call i128 @llvm.abs.i128(i128 %a, i1 false)` (#1730:
+/// `q16::round_div`'s `rem_euclid` divisor magnitude; `i1 true` refused).
+pub(crate) fn abs(t: &[&str], _: Target) -> bool {
+    let read = || {
+        let t = lit(def(t)?, "tail call i128 @llvm.abs.i128 ( i128")?;
+        lit(one(t, local)?, ", i1 false )")
+    };
     whole(read())
 }
 
@@ -169,10 +188,14 @@ fn operand(s: &str) -> bool {
     local(s) || int128(s)
 }
 
-/// `%v = select i1 %c, i128 A, i128 B` (#1211).
+/// `%v = select i1 %c, i128 A, i128 B` (#1211), or `select i1 %c, i128
+/// undef, i128 %b` (#1730: `q16::round_div`'s checked-negation guard).
 pub(crate) fn select(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = lit(one(lit(def(t)?, "select i1")?, local)?, ", i128")?;
+        if let Some(rest) = lit(t, "undef , i128") {
+            return one(rest, local);
+        }
         one(lit(one(t, operand)?, ", i128")?, operand)
     };
     whole(read())

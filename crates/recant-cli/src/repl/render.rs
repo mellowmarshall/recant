@@ -66,6 +66,12 @@ Recant REPL (edition \"2027\")
                        (optimized with :opt on); nothing is changed
   :ios                 list the in_exch and out_commit sites of the session and their
                        inverses, as :parks lists its sites; nothing is changed
+  :calls [PROC]        list the call and uncall sites of the session by calling
+                       procedure, in the order of :procs, or only those that call
+                       PROC (optimized with :opt on); nothing is changed
+  :branches [PROC]     list the if and loop branches of the session, or only those
+                       of PROC, each with the labels it goes to when its condition
+                       is true and false, as :mir names them; nothing is changed
   :items | :list       list the session's imports and definitions
   :drop NAME           remove one definition; the store keeps the other values
   :show NAME           print one definition's source as the session holds it

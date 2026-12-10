@@ -5,7 +5,7 @@ use super::input::head;
 use super::session::{Defs, Section};
 use super::{Reply, check, render};
 use crate::build_stats::{FAMILIES, Stats};
-use recant_mir::ir::{Dir, FlagOp, Instr, Module, Value};
+use recant_mir::ir::{Dir, FlagOp, Instr, Link, Module, Region, Value};
 use recant_mir::wf;
 use recant_syntax::const_typed::ConstShape;
 use recant_syntax::render::string;
@@ -233,6 +233,115 @@ pub(super) fn ios(defs: &Defs, limits: Limits) -> Result<Reply, String> {
         FlagOp::UnOutCommit => Some("un_out_commit"),
         _ => None,
     })
+}
+
+#[doc = "The session's module and the optional `[PROC]` of `:calls` and `:branches`: more than one argument is refused before the session compiles, and a name must be one `:procs` lists."]
+fn proc_target<'a>(
+    cmd: &str,
+    defs: &Defs,
+    limits: Limits,
+    rest: &'a str,
+) -> Result<(Module, Option<&'a str>), String> {
+    let args: Vec<&str> = rest.split_whitespace().collect();
+    if args.len() > 1 {
+        return Err(format!("expected :{cmd} [PROC]"));
+    }
+    let (_, module) = session(defs, limits.opt)?;
+    let target = args.first().copied();
+    match target.filter(|t| !procedures(defs, &module).iter().any(|p| p == t)) {
+        Some(name) => Err(format!("unknown procedure `{name}`")),
+        None => Ok((module, target)),
+    }
+}
+
+#[doc = "The reply of `:calls` and `:branches`: the sites as `(line, JSON)` pairs under a title that names the target, which `scope` (`calls to`, `branches in`) joins to the noun."]
+fn audit(
+    scope: &str,
+    target: Option<&str>,
+    opt: bool,
+    sites: &[(String, String)],
+) -> Result<Reply, String> {
+    let noun = scope.split(' ').next().unwrap_or(scope);
+    let lines: String = sites.iter().map(|(line, _)| line.as_str()).collect();
+    let json: Vec<&str> = sites.iter().map(|(_, json)| json.as_str()).collect();
+    let text = match (sites.len(), target) {
+        (0, Some(name)) => format!("no {scope} {name}\n"),
+        (0, None) => format!("no {noun}\n"),
+        (n, Some(name)) => format!("{scope} {name} ({n}):\n{lines}"),
+        (n, None) => format!("{noun} ({n}):\n{lines}"),
+    };
+    with(
+        text,
+        None,
+        format!(
+            ",\"target\":{},\"count\":{},\"opt\":{opt},\"sites\":[{}]",
+            target.map_or("null".into(), string),
+            sites.len(),
+            json.join(",")
+        ),
+    )
+}
+
+#[doc = "`:calls [PROC]`: every `call` and `uncall` of the session, by calling procedure in the order of `:procs` and then in block and instruction order, or only those whose callee is `PROC`; nothing is changed."]
+pub(super) fn calls(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    let (module, target) = proc_target("calls", defs, limits, rest)?;
+    let procs = defs.has_main().then_some(&module.main);
+    let mut sites: Vec<(String, String)> = Vec::new();
+    for p in procs.into_iter().chain(&module.procs) {
+        for instr in p.blocks.iter().flat_map(|b| &b.body) {
+            let Instr::Call { dir, proc, .. } = instr else {
+                continue;
+            };
+            let callee = module.procs.get(*proc).map_or("?", |c| c.name.as_str());
+            let op = match dir {
+                Dir::Forward => "call",
+                Dir::Backward => "uncall",
+            };
+            if target.is_none_or(|t| callee == t) {
+                sites.push((
+                    format!("  {}: {op} {callee}\n", p.name),
+                    format!(
+                        "{{\"proc\":{},\"op\":{},\"callee\":{}}}",
+                        string(&p.name),
+                        string(op),
+                        string(callee)
+                    ),
+                ));
+            }
+        }
+    }
+    audit("calls to", target, limits.opt, &sites)
+}
+
+#[doc = "`:branches [PROC]`: every block of the session that ends in a fork, by procedure in the order of `:procs` and then in block order, or only those of `PROC`, with its region and the labels a true and a false condition go to; nothing is changed."]
+pub(super) fn branches(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    let (module, target) = proc_target("branches", defs, limits, rest)?;
+    let procs = defs.has_main().then_some(&module.main);
+    let mut sites: Vec<(String, String)> = Vec::new();
+    let chosen = procs.into_iter().chain(&module.procs);
+    for p in chosen.filter(|p| target.is_none_or(|t| p.name == t)) {
+        for block in &p.blocks {
+            let Link::Fork(fork) = &block.tail else {
+                continue;
+            };
+            let kind = match fork.region {
+                Region::If => "if",
+                Region::Loop => "loop",
+            };
+            let [then_label, else_label] = fork.labels.map(|l| format!("L{}", l.0));
+            sites.push((
+                format!("  {}: {kind} -> {then_label}, {else_label}\n", p.name),
+                format!(
+                    "{{\"proc\":{},\"kind\":{},\"then\":{},\"else\":{}}}",
+                    string(&p.name),
+                    string(kind),
+                    string(&then_label),
+                    string(&else_label)
+                ),
+            ));
+        }
+    }
+    audit("branches in", target, limits.opt, &sites)
 }
 
 fn well_formed(m: &Module) -> Result<wf::Checked<'_>, String> {

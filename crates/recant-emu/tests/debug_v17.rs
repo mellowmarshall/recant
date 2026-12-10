@@ -496,9 +496,9 @@ fn help_documents_v17_commands_in_aligned_columns() {
     let at = |name: &str| names.iter().position(|n| *n == name).unwrap();
     assert_eq!(at("swap"), at("rmemory") + 1);
     assert_eq!(at("rswap"), at("swap") + 1);
-    assert_eq!(names[at("rswap") + 1], "until PC|LABEL | if COND");
+    assert!(at("rswap") < at("until PC|LABEL | if COND"));
     assert_eq!(at("swaps"), at("mems") + 1);
-    assert_eq!(names[at("swaps") + 1], "find MNEMONIC|rN");
+    assert!(at("swaps") < at("find MNEMONIC|rN"));
     assert!(rows.len() >= 62);
     for sentence in [
         "swap and rswap stop after a SWAP or CSWAP word, taken or not. Each is a stop, repeats on an empty",

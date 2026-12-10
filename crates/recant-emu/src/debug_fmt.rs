@@ -219,6 +219,10 @@ pub(crate) fn stop(out: &mut impl Write, session: &Session, report: RunReport) -
             let swap = location(session, pc);
             writeln!(out, "swap at {swap} after {steps} steps | machine {at}")
         }
+        Stop::Shift(pc) => {
+            let shift = location(session, pc);
+            writeln!(out, "shift at {shift} after {steps} steps | machine {at}")
+        }
         Stop::Until(_) => writeln!(out, "until reached {at} after {steps} steps"),
         Stop::UntilCond(cond) => {
             writeln!(out, "until {cond} reached at {at} after {steps} steps")

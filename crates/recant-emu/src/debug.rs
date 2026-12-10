@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
 
 use crate::asm::Program;
 use crate::asm_operand::Labels;
@@ -15,10 +14,14 @@ use crate::step::{bstep_by, delta, fstep_by};
 
 pub use crate::debug_cmd::{HELP, run_command_string, run_commands};
 
+#[path = "debug_goal.rs"]
+mod goal;
 #[path = "debug_nav.rs"]
 mod nav;
 #[path = "debug_points.rs"]
 mod points;
+
+use goal::Goal;
 
 #[doc = "An addressable machine value that can trigger a watchpoint."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +115,8 @@ pub enum Stop {
     Memory(u32),
     #[doc = "A `SWAP` or `CSWAP` at this PC completed in the command's direction, taken or not."]
     Swap(u32),
+    #[doc = "A `SLLX`, `SRLX`, `ROTL` or `ROTR` at this PC completed in the command's direction."]
+    Shift(u32),
     #[doc = "A step landed at this one-shot `until` or `runtil` target PC."]
     Until(u32),
     #[doc = "A step made this one-shot `until` or `runtil` condition hold. The text is the condition's canonical form."]
@@ -154,18 +159,6 @@ impl Totals {
     pub fn count(&self, family: Family) -> u64 {
         self.ops[family as usize]
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Goal<'a> {
-    Any,
-    Burn,
-    Park,
-    Branch,
-    Memory,
-    Swap,
-    Until(u32),
-    Cond(&'a Cond),
 }
 
 #[doc = "A reversible debugger over the native PISA-T machine, with an initial snapshot for reset."]
@@ -290,81 +283,6 @@ impl Session {
         self.go(Dir::Backward, Goal::Any)
     }
 
-    #[doc = "Continue forward until a `BURN` completes. A watchpoint or breakpoint hit by the same step wins, as in `cont`."]
-    pub fn run_to_burn(&mut self) -> RunReport {
-        self.go(Dir::Forward, Goal::Burn)
-    }
-
-    #[doc = "Continue backward until the `BURN` horizon, where PISA-T cannot invert the erasure. Stop earlier like `rcont`."]
-    pub fn run_to_rburn(&mut self) -> RunReport {
-        self.go(Dir::Backward, Goal::Burn)
-    }
-
-    #[doc = "Continue forward until a `PARK`, `WAKE`, `PARKZ` or `WAKEZ` completes. A watchpoint or breakpoint hit by the same step wins."]
-    pub fn run_to_park(&mut self) -> RunReport {
-        self.go(Dir::Forward, Goal::Park)
-    }
-
-    #[doc = "Continue backward until a `PARK`, `WAKE`, `PARKZ` or `WAKEZ` is undone. Stop earlier like `rcont`."]
-    pub fn run_to_rpark(&mut self) -> RunReport {
-        self.go(Dir::Backward, Goal::Park)
-    }
-
-    #[doc = "Continue forward until a `BNZ`, `CBNZ`, `BGTZ`, `CBGTZ`, `BRA`, `CBRA` or `SWAPBR` completes, taken or not. A watchpoint or breakpoint hit by the same step wins."]
-    pub fn run_to_branch(&mut self) -> RunReport {
-        self.go(Dir::Forward, Goal::Branch)
-    }
-
-    #[doc = "Continue backward until a `BNZ`, `CBNZ`, `BGTZ`, `CBGTZ`, `BRA`, `CBRA` or `SWAPBR` is undone. Stop earlier like `rcont`."]
-    pub fn run_to_rbranch(&mut self) -> RunReport {
-        self.go(Dir::Backward, Goal::Branch)
-    }
-
-    #[doc = "Continue forward until an `EXCH` or `MXOR` completes. A watchpoint or breakpoint hit by the same step wins."]
-    pub fn run_to_memory(&mut self) -> RunReport {
-        self.go(Dir::Forward, Goal::Memory)
-    }
-
-    #[doc = "Continue backward until an `EXCH` or `MXOR` is undone. Stop earlier like `rcont`."]
-    pub fn run_to_rmemory(&mut self) -> RunReport {
-        self.go(Dir::Backward, Goal::Memory)
-    }
-
-    #[doc = "Continue forward until a `SWAP` or `CSWAP` completes, taken or not. A watchpoint or breakpoint hit by the same step wins."]
-    pub fn run_to_swap(&mut self) -> RunReport {
-        self.go(Dir::Forward, Goal::Swap)
-    }
-
-    #[doc = "Continue backward until a `SWAP` or `CSWAP` is undone. Stop earlier like `rcont`."]
-    pub fn run_to_rswap(&mut self) -> RunReport {
-        self.go(Dir::Backward, Goal::Swap)
-    }
-
-    #[doc = "Continue forward until a step lands at `target`, without a permanent breakpoint. The starting PC does not match."]
-    pub fn run_until(&mut self, target: u32) -> RunReport {
-        self.go(Dir::Forward, Goal::Until(target))
-    }
-
-    #[doc = "Continue backward until a step lands at `target`. Stop earlier like `rcont`."]
-    pub fn run_runtil(&mut self, target: u32) -> RunReport {
-        self.go(Dir::Backward, Goal::Until(target))
-    }
-
-    #[doc = "Continue forward until a step makes `cond` hold. Other stops win on the same step, as in `run_until`."]
-    pub fn run_until_cond(&mut self, cond: &Cond) -> RunReport {
-        self.go(Dir::Forward, Goal::Cond(cond))
-    }
-
-    #[doc = "Continue backward until a step makes `cond` hold. Stop earlier like `rcont`."]
-    pub fn run_runtil_cond(&mut self, cond: &Cond) -> RunReport {
-        self.go(Dir::Backward, Goal::Cond(cond))
-    }
-
-    fn go(&mut self, direction: Dir, goal: Goal) -> RunReport {
-        self.run(direction, None, goal, |_| Ok::<_, Infallible>(()))
-            .unwrap()
-    }
-
     fn run<E>(
         &mut self,
         direction: Dir,
@@ -471,33 +389,5 @@ impl Session {
             self.totals.ops[Family::of(instr) as usize] += 1;
         }
         trap
-    }
-}
-
-impl Goal<'_> {
-    fn reached(self, instr: Instr, pc: u32, machine: &Machine) -> Option<Stop> {
-        let at = machine.pc;
-        match (self, instr) {
-            (Self::Burn, Instr::Burn { .. }) => Some(Stop::Burn(pc)),
-            (
-                Self::Park,
-                Instr::Park { .. } | Instr::Wake { .. } | Instr::Parkz { .. } | Instr::Wakez { .. },
-            ) => Some(Stop::Park(pc)),
-            (
-                Self::Branch,
-                Instr::Bnz { .. }
-                | Instr::Cbnz { .. }
-                | Instr::Bgtz { .. }
-                | Instr::Cbgtz { .. }
-                | Instr::Bra { .. }
-                | Instr::Cbra { .. }
-                | Instr::Swapbr { .. },
-            ) => Some(Stop::Branch(pc)),
-            (Self::Memory, Instr::Exch { .. } | Instr::Mxor { .. }) => Some(Stop::Memory(pc)),
-            (Self::Swap, Instr::Swap { .. } | Instr::Cswap { .. }) => Some(Stop::Swap(pc)),
-            (Self::Until(target), _) if at == target => Some(Stop::Until(target)),
-            (Self::Cond(cond), _) if cond.holds(machine) => Some(Stop::UntilCond(cond.to_string())),
-            _ => None,
-        }
     }
 }

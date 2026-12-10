@@ -68,6 +68,7 @@ impl State {
 struct Repl {
     now: State,
     history: Vec<State>,
+    redo: Vec<State>,
     limits: Limits,
     json: bool,
 }
@@ -89,6 +90,7 @@ pub fn command(a: &args::Args) -> Result<Exit, Exit> {
     let mut repl = Repl {
         now,
         history: Vec::new(),
+        redo: Vec::new(),
         limits,
         json: a.json,
     };
@@ -155,6 +157,11 @@ impl Repl {
 
     fn commit(&mut self, next: State) {
         let prev = std::mem::replace(&mut self.now, next);
+        self.redo.clear();
+        self.record(prev);
+    }
+
+    fn record(&mut self, prev: State) {
         self.history.push(prev);
         if self.history.len() > HISTORY {
             self.history.remove(0);
@@ -228,6 +235,11 @@ impl Repl {
             "opt" => ("opt", tools::opt(&mut self.limits, rest)),
             "items" | "list" => none("items", &mut || reply(render::items(&self.now.defs))),
             "undo" => none("undo", &mut || self.undo()),
+            "redo" => none("redo", &mut || self.redo()),
+            "limits" => ("limits", tools::limits(&mut self.limits, rest)),
+            "zero-burn" => none("zero-burn", &mut || {
+                tools::zero_burn(&self.now.defs, self.limits)
+            }),
             "zero" => none("zero", &mut || {
                 let mut next = self.now.clone();
                 next.store = self.now.store.zeroed();
@@ -374,7 +386,15 @@ impl Repl {
     }
 
     fn undo(&mut self) -> Result<Reply, String> {
-        self.now = self.history.pop().ok_or("nothing to undo")?;
+        let prev = self.history.pop().ok_or("nothing to undo")?;
+        self.redo.push(std::mem::replace(&mut self.now, prev));
         reply("undone\n")
+    }
+
+    fn redo(&mut self) -> Result<Reply, String> {
+        let next = self.redo.pop().ok_or("nothing to redo")?;
+        let prev = std::mem::replace(&mut self.now, next);
+        self.record(prev);
+        reply("redone\n")
     }
 }

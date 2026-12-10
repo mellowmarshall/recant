@@ -6,12 +6,14 @@ use recant_mir::ir::Module;
 use recant_mir::lower::lower_contracted;
 use recant_mir::{park, wf};
 use recant_syntax::const_typed::ConstShape;
+use std::collections::HashMap;
 use std::path::Path;
 
 pub(super) struct Built {
     pub(super) module: Module,
     pub(super) words: Vec<String>,
     pub(super) arrays: Vec<Region>,
+    pub(super) origins: HashMap<String, String>,
 }
 
 impl Built {
@@ -46,6 +48,7 @@ pub(super) fn build(path: &Path, src: &str) -> Result<Built, String> {
         module,
         words,
         arrays: parsed.arrays,
+        origins: parsed.origins,
     })
 }
 

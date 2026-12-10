@@ -103,7 +103,26 @@ fn open(text: &str) -> bool {
     (konst.is_some() || word(h, "type").is_some()) && h.ends_with('=')
 }
 
+fn is_quit_line(line: &str) -> bool {
+    matches!(line.trim(), ":quit" | ":q")
+}
+
+fn held_quit(text: &str) -> Option<(usize, usize)> {
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        if is_quit_line(line) && scan(&text[..at]).depth > 0 {
+            return Some((at, at + line.len()));
+        }
+        at += line.len();
+    }
+    None
+}
+
 pub(super) fn complete(text: &str) -> bool {
+    let last = text.lines().map(str::trim).rfind(|l| !l.is_empty());
+    if last.is_some_and(is_quit_line) {
+        return true;
+    }
     if scan(text).depth > 0 {
         return false;
     }
@@ -131,6 +150,11 @@ fn split_at(text: &str, cut: impl Fn(char) -> bool) -> Vec<String> {
 }
 
 pub(super) fn commands(text: &str) -> Vec<String> {
+    if let Some((from, to)) = held_quit(text) {
+        let mut out = commands(&text[..from]);
+        out.push(text[from..to].trim().to_owned());
+        return out;
+    }
     let cuts = scan(text)
         .chars
         .into_iter()

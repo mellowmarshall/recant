@@ -261,18 +261,16 @@ impl Analysis {
         let next = tokens.get(index + 1).map(|token| token.text.as_str());
         let qualified_member =
             next == Some("::") && tokens.get(index + 2).is_some_and(|t| t.text != "<");
-        let dotted_receiver = next == Some(".");
+        let receiver = matches!(next, Some("." | "["));
         match prev {
             Some(".") => self
                 .fields(file, index.checked_sub(2)?, token.span.start)?
                 .find(|field| field.symbol.name == token.text),
-            Some("call" | "uncall") if !qualified_member && !dotted_receiver => {
+            Some("call" | "uncall") if !qualified_member && !receiver => {
                 self.named(file, token.span.start, &token.text, Some(Class::Procedure))
             }
             Some("cant" | "recant")
-                if recant_syntax::edition::is_modern(tokens)
-                    && !qualified_member
-                    && !dotted_receiver =>
+                if recant_syntax::edition::is_modern(tokens) && !qualified_member && !receiver =>
             {
                 self.named(file, token.span.start, &token.text, Some(Class::Procedure))
             }
@@ -288,6 +286,10 @@ impl Analysis {
                 .or_else(|| {
                     self.named(file, token.span.start, &token.text, Some(Class::TypeAlias))
                 }),
+            _ if receiver => self.named_matching(file, token.span.start, &|symbol| {
+                symbol.name == token.text
+                    && matches!(symbol.class, Class::Variable | Class::Array | Class::Const)
+            }),
             _ => self.named(file, token.span.start, &token.text, None),
         }
     }
@@ -299,13 +301,22 @@ impl Analysis {
         name: &str,
         class: Option<Class>,
     ) -> Option<Resolved<'_>> {
-        let matches = |symbol: &&Symbol| {
+        self.named_matching(file, offset, &|symbol| {
             symbol.name == name && class.is_none_or(|class| symbol.class == class)
-        };
+        })
+    }
+
+    #[doc = "The innermost visible symbol the predicate accepts, else the first exported one of a reachable file."]
+    fn named_matching(
+        &self,
+        file: usize,
+        offset: usize,
+        matches: &dyn Fn(&Symbol) -> bool,
+    ) -> Option<Resolved<'_>> {
         if let Some(symbol) = self.indexes[file]
             .iter()
             .filter(|symbol| symbol.visible(offset))
-            .filter(matches)
+            .filter(|symbol| matches(symbol))
             .min_by_key(|symbol| {
                 symbol
                     .scope
@@ -322,7 +333,7 @@ impl Analysis {
             if let Some(symbol) = self.indexes[file]
                 .iter()
                 .filter(|symbol| symbol.exported())
-                .find(matches)
+                .find(|symbol| matches(symbol))
             {
                 return Some(Resolved {
                     file,

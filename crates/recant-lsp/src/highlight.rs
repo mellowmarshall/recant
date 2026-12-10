@@ -8,19 +8,14 @@ use std::collections::BTreeSet;
 
 pub(crate) fn find(doc: &Analysis, offset: usize) -> Json {
     let source = &doc.graph.files[0];
-    let (mut writes, mut bases) = (BTreeSet::new(), BTreeSet::new());
+    let mut writes = BTreeSet::new();
     if let Some(tree) = syntax_nodes::tree(source) {
         syntax_nodes::walk(&tree, &mut |node| {
             write_targets(node, &mut writes);
-            receiver_targets(doc, node, &mut writes, &mut bases);
+            receiver_targets(doc, node, &mut writes);
         });
     }
-    let resolve = |index: usize| {
-        doc.resolve(0, index).or_else(|| {
-            let token = bases.contains(&index).then(|| &source.tokens[index])?;
-            doc.named(0, token.span.start, &token.text, None)
-        })
-    };
+    let resolve = |index: usize| doc.resolve(0, index);
     let Some(target) = symbols::token_at(&source.tokens, offset).and_then(resolve) else {
         return Json::Array(Vec::new());
     };
@@ -78,13 +73,8 @@ fn write_targets(node: &Cst, writes: &mut BTreeSet<usize>) {
     }
 }
 
-#[doc = "Marks the receiver of a `cant`/`recant` method call as written when the method takes `&mut self`, and records the base token of an indexed receiver, which the resolver would otherwise look up as a procedure name."]
-fn receiver_targets(
-    doc: &Analysis,
-    node: &Cst,
-    writes: &mut BTreeSet<usize>,
-    bases: &mut BTreeSet<usize>,
-) {
+#[doc = "Marks the receiver of a `cant`/`recant` method call as written when the method takes `&mut self`."]
+fn receiver_targets(doc: &Analysis, node: &Cst, writes: &mut BTreeSet<usize>) {
     if !matches!(node.rule, Rule::CallStatement | Rule::UncallStatement) {
         return;
     }
@@ -97,13 +87,6 @@ fn receiver_targets(
     let Some(index) = target.kids[method].end.checked_sub(1) else {
         return;
     };
-    bases.extend(
-        target
-            .kids
-            .first()
-            .filter(|n| n.rule == Rule::Place)
-            .map(|n| n.start),
-    );
     if !doc
         .resolve(0, index)
         .is_some_and(|hit| mutable_receiver(doc, &hit))

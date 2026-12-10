@@ -1,4 +1,9 @@
-use super::{cmd::Nav, engine::Session, render::View, watch};
+use super::{
+    cmd::{ClearTarget, Nav},
+    engine::Session,
+    render::View,
+    watch,
+};
 use crate::run_trace::direction;
 use recant_mir::interp::{Cell, TraceDelta, TraceEvent};
 use recant_syntax::render::string;
@@ -315,4 +320,103 @@ pub(super) fn procs(s: &Session) -> Reply {
         names.join(",")
     );
     reply(text, "procs", fields)
+}
+
+fn cleared(n: usize, noun: &str) -> String {
+    match n {
+        1 => format!("1 {noun}"),
+        n => format!("{n} {noun}s"),
+    }
+}
+
+pub(super) fn clear(s: &mut Session, target: ClearTarget) -> Reply {
+    let all = matches!(target, ClearTarget::All);
+    let mut counts = [0; 4];
+    if all || matches!(target, ClearTarget::Breaks) {
+        counts[0] = std::mem::take(&mut s.breaks).len();
+    }
+    if all || matches!(target, ClearTarget::Watches) {
+        counts[1] = std::mem::take(&mut s.watches).len();
+    }
+    if all || matches!(target, ClearTarget::Displays) {
+        counts[2] = std::mem::take(&mut s.displays).len();
+    }
+    if all || matches!(target, ClearTarget::Marks) {
+        counts[3] = std::mem::take(&mut s.marks).len();
+    }
+    let [breaks, watches, displays, marks] = counts;
+    let (name, text) = match target {
+        ClearTarget::Breaks => ("breaks", cleared(breaks, "breakpoint")),
+        ClearTarget::Watches => ("watches", cleared(watches, "watchpoint")),
+        ClearTarget::Displays => ("displays", cleared(displays, "display")),
+        ClearTarget::Marks => ("marks", cleared(marks, "mark")),
+        ClearTarget::All => (
+            "all",
+            format!(
+                "{}, {}, {}, {}",
+                cleared(breaks, "breakpoint"),
+                cleared(watches, "watchpoint"),
+                cleared(displays, "display"),
+                cleared(marks, "mark")
+            ),
+        ),
+    };
+    let fields = format!(
+        "\"target\":\"{name}\",\"breaks\":{breaks},\"watches\":{watches},\"displays\":{displays},\"marks\":{marks}"
+    );
+    reply(format!("cleared {text}\n"), "clear", fields)
+}
+
+pub(super) fn calls(s: &Session, view: &View<'_>, proc: Option<&str>) -> Result<Reply, String> {
+    if let Some(name) = proc
+        && !s.procedures.iter().any(|p| p == name)
+    {
+        return Err(format!("unknown procedure `{name}`"));
+    }
+    let mut text = String::new();
+    let mut json = Vec::new();
+    for (i, e) in s.report.events.iter().enumerate() {
+        if !matches!(e.op.as_str(), "call" | "uncall") {
+            continue;
+        }
+        let from = &s.report.frames[i];
+        let to = &s.report.frames[i + 1];
+        let callee = (to.len() > from.len()).then(|| to.last()).flatten();
+        if proc.is_some_and(|name| !callee.is_some_and(|f| f.proc == name)) {
+            continue;
+        }
+        let head = format!("  step {}: {} {} {}", i + 1, e.proc, direction(e.dir), e.op);
+        let place = view.location(Some(e.site));
+        text += &match callee {
+            Some(f) => format!("{head} -> {} {} {place}\n", f.proc, direction(f.dir)),
+            None => format!("{head} {place}\n"),
+        };
+        let location = view
+            .locations
+            .at(e.site)
+            .map_or("null".into(), |p| string(&format!("{}:{p}", view.file)));
+        json.push(format!(
+            "{{\"step\":{},\"proc\":{},\"dir\":{},\"op\":{},\"callee\":{},\"callee_dir\":{},\"depth\":{},\"location\":{location}}}",
+            i + 1,
+            string(&e.proc),
+            string(direction(e.dir)),
+            string(&e.op),
+            callee.map_or("null".into(), |f| string(&f.proc)),
+            callee.map_or("null".into(), |f| string(direction(f.dir))),
+            callee.map_or(e.depth, |f| f.depth)
+        ));
+    }
+    let text = match (json.len(), proc) {
+        (0, Some(name)) => format!("no calls to {name}\n"),
+        (0, None) => "no calls\n".into(),
+        (n, Some(name)) => format!("calls to {name} ({n}):\n{text}"),
+        (n, None) => format!("calls ({n}):\n{text}"),
+    };
+    let fields = format!(
+        "\"target\":{},\"count\":{},\"events\":[{}]",
+        proc.map_or("null".into(), string),
+        json.len(),
+        json.join(",")
+    );
+    Ok(reply(text, "calls", fields))
 }

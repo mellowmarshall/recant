@@ -236,4 +236,10 @@ flags [TARGET]: show the park flag (live, peak, or NullZero) of each variable, o
 of the variables under TARGET (a variable, struct prefix, or PATH).
 ios and flags are read-only: they do not move the cursor, change prev, or repeat
 on empty input.
+clear breaks|b | watches|w | displays|d | marks|m | all: remove every breakpoint,
+watch, display, or mark, or all four (the target ignores case). Breakpoint and
+display IDs are not used again, and clear marks keeps prev.
+calls [PROC]: list every call and uncall step of the trace with the procedure it
+enters, or only the steps that enter PROC (a name that procs lists).
+clear and calls do not move the cursor, change prev, or repeat on empty input.
 ";

@@ -88,10 +88,9 @@ fn value_kind(cmd: &str, flag: &str) -> ValueKind {
     match flag {
         "--project" | "--corpus" => ValueKind::Dir,
         "--out" if matches!(cmd, "doc" | "man") => ValueKind::Dir,
-        "-o" | "--out" | "--budgets" | "--params" | "--vectors" | "--load" | "--stdin-filepath"
-        | "--cmos-rv32" | "--baseline" | "--save-baseline" | "--emit-rc" | "--verify-ort" => {
-            ValueKind::File
-        }
+        "-o" | "--out" | "--budgets" | "--params" | "--vectors" | "--load" | "--script"
+        | "--stdin-filepath" | "--cmos-rv32" | "--baseline" | "--save-baseline" | "--emit-rc"
+        | "--verify-ort" => ValueKind::File,
         _ => ValueKind::Free,
     }
 }

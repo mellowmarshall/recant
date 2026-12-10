@@ -143,6 +143,7 @@ mod runtime_for_loops;
 mod scalar_casts;
 mod scalar_match;
 mod scorecard;
+mod script_flag;
 mod secret;
 mod self_and_slices;
 mod ship_select;

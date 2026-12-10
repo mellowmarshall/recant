@@ -315,6 +315,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
     match flag {
         "--max-events" => "Maximum retained debugger events (default 100000)",
         "--commands" => "Run debugger or REPL commands separated by semicolons or newlines",
+        "--script" => "Read debugger or REPL commands from FILE, or - for stdin",
         "--load" => "Load an edition 2027 source file into the REPL session",
         "--check" => {
             "Check formatting (fmt), binding drift against --out (bindgen), or doc links and coverage (doc --check) without writing"

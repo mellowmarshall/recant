@@ -36,7 +36,7 @@ pub fn usage() -> String {
                      [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                        [--fuel N] [--budget N] [--opt] [--max-events N]
-                       [--commands CMDS] [--json] [--named]
+                       [--script FILE | --commands CMDS] [--json] [--named]
   recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
                       [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
@@ -58,7 +58,8 @@ pub fn usage() -> String {
 
   After `--` every argument is a path; `fmt` reads stdin for `-`.
   debug      reversible trace session; default max-events is 100000. Type help for commands.
-             --commands splits on semicolons or newlines; --json emits NDJSON.
+             --commands splits on semicolons or newlines; --script FILE reads one command
+             per line (`-` is stdin); --json emits NDJSON.
   Other commands treat `-` as a file named `-`.
   lint       --rule selects rules; --exclude removes them from reports and fixes.
              Both flags accept repeated lists of names or LINT-001 through LINT-027.
@@ -159,8 +160,8 @@ pub fn usage() -> String {
   repl       edition 2027 scratchpad: evaluate constant expressions, add definitions (kept
              only when the session still checks), :set typed paths in the live store,
              :state, :run and :back statements on R-MIR, :mir, :cost, :load, :save,
-             :fmt, :opt, :lint, :undo. Reads --commands (split at top-level `;` or
-             newline) or stdin; --json prints one JSON object per line.
+             :fmt, :opt, :lint, :undo. Reads --script FILE (`-` is stdin), --commands (split
+             at top-level `;` or newline) or stdin; --json prints one JSON object per line.
   profile    run main forward on both engines and count each step by class at R-MIR
              and PISA-T level, with u, the burn fraction, the spills and ancillas
              (crates/recant-cli/src/profile.rs defines each; src/profile_json.rs

@@ -11,6 +11,7 @@ pub(crate) const FLAGS: &[&str] = &[
     "--opt",
     "--max-events=",
     "--commands=",
+    "--script=",
     "--json",
     "--named",
 ];
@@ -25,6 +26,7 @@ pub struct Args {
     pub(crate) opt: bool,
     pub(crate) max_events: usize,
     pub(crate) commands: Option<String>,
+    pub(crate) script: Option<String>,
     pub(crate) json: bool,
     pub(crate) named: bool,
 }
@@ -70,6 +72,13 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
             .filter(|n| *n > 0)
             .ok_or_else(|| "--max-events must be a positive integer".to_string())
     })?;
+    let script = values.get("--script").map(|v| (*v).to_owned());
+    if script.as_deref() == Some("") {
+        return Err("--script needs a file".into());
+    }
+    if script.is_some() && values.contains_key("--commands") {
+        return Err("--script and --commands cannot be combined".into());
+    }
     Ok(Args {
         file: file.ok_or("no input file")?,
         run: RunOpts {
@@ -85,6 +94,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
         opt: values.contains_key("--opt"),
         max_events,
         commands: values.get("--commands").map(|v| (*v).to_owned()),
+        script,
         json: values.contains_key("--json"),
         named: values.contains_key("--named"),
     })

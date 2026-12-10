@@ -58,6 +58,7 @@ mod cost_v2;
 mod debug;
 mod debug_v10;
 mod debug_v11;
+mod debug_v12;
 mod debug_v2;
 mod debug_v3;
 mod debug_v4;

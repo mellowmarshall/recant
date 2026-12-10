@@ -56,11 +56,25 @@ fn is_io(op: &str) -> bool {
     io_kind(op).is_some()
 }
 
+fn is_branch(op: &str) -> bool {
+    op == "branch"
+}
+
+fn call_kind(op: &str) -> Option<&'static str> {
+    match op {
+        "call" => Some("call"),
+        "uncall" => Some("uncall"),
+        _ => None,
+    }
+}
+
 pub(super) fn mark(nav: Nav, op: &str) -> Option<&'static str> {
     match nav {
         Nav::Burn | Nav::Rburn => is_burn(op).then_some("burn"),
         Nav::Park | Nav::Rpark => park_kind(op),
         Nav::Io | Nav::Rio => io_kind(op),
+        Nav::Branch | Nav::Rbranch => is_branch(op).then_some("branch"),
+        Nav::Call | Nav::Rcall => call_kind(op),
         _ => None,
     }
 }
@@ -419,4 +433,50 @@ pub(super) fn calls(s: &Session, view: &View<'_>, proc: Option<&str>) -> Result<
         json.join(",")
     );
     Ok(reply(text, "calls", fields))
+}
+
+pub(super) fn branches(s: &Session, view: &View<'_>, proc: Option<&str>) -> Result<Reply, String> {
+    if let Some(name) = proc
+        && !s.procedures.iter().any(|p| p == name)
+    {
+        return Err(format!("unknown procedure `{name}`"));
+    }
+    let mut text = String::new();
+    let mut json = Vec::new();
+    for (i, e) in s.report.events.iter().enumerate() {
+        if !is_branch(&e.op) || proc.is_some_and(|name| e.proc != name) {
+            continue;
+        }
+        text += &format!(
+            "  step {}: {} {} branch {}\n",
+            i + 1,
+            e.proc,
+            direction(e.dir),
+            view.location(Some(e.site))
+        );
+        let location = view
+            .locations
+            .at(e.site)
+            .map_or("null".into(), |p| string(&format!("{}:{p}", view.file)));
+        json.push(format!(
+            "{{\"step\":{},\"proc\":{},\"dir\":{},\"op\":\"branch\",\"depth\":{},\"location\":{location}}}",
+            i + 1,
+            string(&e.proc),
+            string(direction(e.dir)),
+            e.depth
+        ));
+    }
+    let text = match (json.len(), proc) {
+        (0, Some(name)) => format!("no branches in {name}\n"),
+        (0, None) => "no branches\n".into(),
+        (n, Some(name)) => format!("branches in {name} ({n}):\n{text}"),
+        (n, None) => format!("branches ({n}):\n{text}"),
+    };
+    let fields = format!(
+        "\"target\":{},\"count\":{},\"events\":[{}]",
+        proc.map_or("null".into(), string),
+        json.len(),
+        json.join(",")
+    );
+    Ok(reply(text, "branches", fields))
 }

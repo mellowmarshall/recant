@@ -242,4 +242,9 @@ display IDs are not used again, and clear marks keeps prev.
 calls [PROC]: list every call and uncall step of the trace with the procedure it
 enters, or only the steps that enter PROC (a name that procs lists).
 clear and calls do not move the cursor, change prev, or repeat on empty input.
+branch, rbranch: run to the next or previous branch step (hit branch).
+call, rcall: run to the next or previous call or uncall step (hit call or hit
+uncall). They repeat on empty input, and a breakpoint or watch stops them first.
+branches [PROC]: list every branch step of the trace, or only those in PROC.
+branches does not move the cursor, change prev, or repeat on empty input.
 ";

@@ -14,6 +14,10 @@ pub(super) enum Nav {
     Rpark,
     Io,
     Rio,
+    Branch,
+    Rbranch,
+    Call,
+    Rcall,
 }
 
 #[derive(Clone, Copy)]
@@ -82,6 +86,7 @@ impl ClearTarget {
 pub(super) enum Command {
     Clear(ClearTarget),
     Calls(Option<String>),
+    Branches(Option<String>),
     Eval(String),
     ToggleBreak(u64, bool),
     ToggleWatch(String, bool),
@@ -212,7 +217,8 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             none()?;
             Some(Nav::Rfinish)
         }
-        "burn" | "rburn" | "park" | "rpark" | "io" | "rio" => {
+        "burn" | "rburn" | "park" | "rpark" | "io" | "rio" | "branch" | "rbranch" | "call"
+        | "rcall" => {
             none()?;
             Some(match verb.as_str() {
                 "burn" => Nav::Burn,
@@ -220,7 +226,11 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
                 "park" => Nav::Park,
                 "rpark" => Nav::Rpark,
                 "io" => Nav::Io,
-                _ => Nav::Rio,
+                "rio" => Nav::Rio,
+                "branch" => Nav::Branch,
+                "rbranch" => Nav::Rbranch,
+                "call" => Nav::Call,
+                _ => Nav::Rcall,
             })
         }
         _ => None,
@@ -355,6 +365,11 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             [arg] => Some((*arg).into()),
             _ => return Err("expected at most one procedure".into()),
         }),
+        "branches" => Command::Branches(match rest {
+            [] => None,
+            [arg] => Some((*arg).into()),
+            _ => return Err("expected at most one procedure".into()),
+        }),
         "diff" => match rest {
             [a] => Command::Diff(step_ref(a)?, None),
             [a, b] => Command::Diff(step_ref(a)?, Some(step_ref(b)?)),
@@ -403,7 +418,11 @@ pub(super) fn repeats(c: &Command) -> bool {
                     | Nav::Park
                     | Nav::Rpark
                     | Nav::Io
-                    | Nav::Rio,
+                    | Nav::Rio
+                    | Nav::Branch
+                    | Nav::Rbranch
+                    | Nav::Call
+                    | Nav::Rcall,
                 _
             )
     )

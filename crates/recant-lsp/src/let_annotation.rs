@@ -96,7 +96,22 @@ fn runtime(
         return None;
     }
     let hit = doc.resolve(0, name.start)?;
-    let mut bases: Vec<String> = crate::features::inferred(doc, &hit).into_iter().collect();
+    runtime_types(doc, &hit, value)
+        .into_iter()
+        .map(|ty| Edit {
+            span: token.span,
+            replacement: format!("{}: {ty}", token.text),
+            title: TITLE,
+        })
+        .find(|edit| valid(doc, edit))
+}
+
+pub(crate) fn runtime_types(
+    doc: &Analysis,
+    hit: &crate::analysis::Resolved<'_>,
+    value: &Cst,
+) -> Vec<String> {
+    let mut bases: Vec<String> = crate::features::inferred(doc, hit).into_iter().collect();
     if crate::runtime_bool::expression(doc, 0, value, 64) {
         bases.push("bool".into());
     }
@@ -112,23 +127,8 @@ fn runtime(
             bases.push(ty.to_owned());
         }
     }
-    let marked = tokens[node.start..name.start]
-        .iter()
-        .any(|t| t.text == "secret");
-    let secret = !marked && doc.tainted(&hit);
+    bases.retain(|ty| !ty.contains('$'));
     bases
-        .into_iter()
-        .filter(|ty| !ty.contains('$'))
-        .flat_map(|ty| {
-            let hidden = secret.then(|| format!("secret {ty}"));
-            hidden.into_iter().chain([ty])
-        })
-        .map(|ty| Edit {
-            span: token.span,
-            replacement: format!("{}: {ty}", token.text),
-            title: TITLE,
-        })
-        .find(|edit| valid(doc, edit))
 }
 
 fn variant_enum(doc: &Analysis, mut node: &Cst) -> Option<String> {

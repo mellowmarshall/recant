@@ -276,6 +276,12 @@ impl Repl {
             "marks" => none("marks", &mut || marks::list(&self.marks)),
             "unmark" => ("unmark", marks::unmark(&mut self.marks, rest)),
             "restore" => ("restore", self.restore(rest)),
+            "clear" => (
+                "clear",
+                marks::clear(&mut self.marks, &mut self.now.runs, rest),
+            ),
+            "parks" => none("parks", &mut || inspect::parks(&self.now.defs, self.limits)),
+            "ios" => none("ios", &mut || inspect::ios(&self.now.defs, self.limits)),
             _ if format::verb(verb) => (
                 "print",
                 format::print(&self.now.defs, &self.now.store, verb, rest),

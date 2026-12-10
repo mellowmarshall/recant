@@ -91,6 +91,40 @@ pub(super) fn unmark(marks: &mut Marks, rest: &str) -> Result<Reply, String> {
     )
 }
 
+#[doc = "`:clear marks|m | history|h | all`: forget every mark, the `:run` history, or both; the definitions, the store, `:undo` and `:redo` are not changed."]
+pub(super) fn clear(
+    marks: &mut Marks,
+    runs: &mut Vec<Option<String>>,
+    rest: &str,
+) -> Result<Reply, String> {
+    let (target, both) = match rest {
+        "marks" | "m" => ("marks", (true, false)),
+        "history" | "h" => ("history", (false, true)),
+        "all" => ("all", (true, true)),
+        _ => return Err(":clear expects marks|m, history|h or all".into()),
+    };
+    let m = if both.0 {
+        std::mem::take(marks).len()
+    } else {
+        0
+    };
+    let r = if both.1 {
+        std::mem::take(runs).len()
+    } else {
+        0
+    };
+    let count = |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
+    let cleared = match both {
+        (true, true) => format!("{}, {}", count(m, "mark"), count(r, "run")),
+        (true, false) => count(m, "mark"),
+        _ => count(r, "run"),
+    };
+    with(
+        format!("cleared {cleared}\n"),
+        format!(",\"target\":\"{target}\",\"marks\":{m},\"runs\":{r}"),
+    )
+}
+
 #[doc = "The name and a copy of the state that the `@NAME` argument of `:restore` names."]
 pub(super) fn restore(marks: &Marks, rest: &str) -> Result<(String, State), String> {
     let hint = ": :restore @NAME";

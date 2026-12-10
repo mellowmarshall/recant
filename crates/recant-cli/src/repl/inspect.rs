@@ -5,11 +5,11 @@ use super::input::head;
 use super::session::{Defs, Section};
 use super::{Reply, check, render};
 use crate::build_stats::{FAMILIES, Stats};
-use recant_mir::ir::Dir;
-use recant_mir::ir::Module;
+use recant_mir::ir::{Dir, FlagOp, Instr, Module, Value};
 use recant_mir::wf;
 use recant_syntax::const_typed::ConstShape;
 use recant_syntax::render::string;
+use std::collections::HashMap;
 
 pub(super) fn with(text: String, value: Option<String>, fields: String) -> Result<Reply, String> {
     Ok(Reply {
@@ -140,6 +140,99 @@ pub(super) fn check_session(defs: &Defs, limits: Limits) -> Result<Reply, String
             limits.opt
         ),
     )
+}
+
+#[doc = "The flag sites of `:parks` and `:ios`: every flag instruction `op_name` names, by procedure in the order of `:procs` and then in block and instruction order, with the store variable it acts on. An instruction names SSA values, so each block follows its values from its head, which passes one per store variable in store order; nothing is changed."]
+fn flag_sites(
+    defs: &Defs,
+    limits: Limits,
+    title: &str,
+    empty: &str,
+    op_name: fn(FlagOp) -> Option<&'static str>,
+) -> Result<Reply, String> {
+    let (_, module) = session(defs, limits.opt)?;
+    let procs = defs.has_main().then_some(&module.main);
+    let mut sites: Vec<(&str, &str, String)> = Vec::new();
+    for p in procs.into_iter().chain(&module.procs) {
+        for block in &p.blocks {
+            let head = block.head.values().iter().enumerate();
+            let mut slot: HashMap<Value, usize> = head.map(|(i, v)| (*v, i)).collect();
+            let carry = |slot: &mut HashMap<Value, usize>, dst: Value, src: Value| {
+                let at = slot.get(&src).copied();
+                slot.extend(at.map(|i| (dst, i)));
+                at
+            };
+            for instr in &block.body {
+                match instr {
+                    Instr::Update { dst, src, .. } | Instr::Mem { dst, src, .. } => {
+                        carry(&mut slot, *dst, *src);
+                    }
+                    Instr::Swap { dst, src } => {
+                        carry(&mut slot, dst.0, src.0);
+                        carry(&mut slot, dst.1, src.1);
+                    }
+                    Instr::Call { results, .. } => {
+                        slot = results.iter().enumerate().map(|(i, v)| (*v, i)).collect();
+                    }
+                    Instr::Flag { op, dst, src } => {
+                        let name = carry(&mut slot, *dst, *src).and_then(|i| module.vars.get(i));
+                        let var = name.map_or_else(|| format!("%{}", src.0), |n| render::label(n));
+                        sites.extend(op_name(*op).map(|op| (p.name.as_str(), op, var)));
+                    }
+                }
+            }
+        }
+    }
+    let lines: String = sites
+        .iter()
+        .map(|(proc, op, var)| format!("  {proc}: {op} {var}\n"))
+        .collect();
+    let json: Vec<String> = sites
+        .iter()
+        .map(|(proc, op, var)| {
+            format!(
+                "{{\"proc\":{},\"op\":{},\"var\":{}}}",
+                string(proc),
+                string(op),
+                string(var)
+            )
+        })
+        .collect();
+    with(
+        match sites.is_empty() {
+            true => format!("{empty}\n"),
+            false => format!("{title} ({}):\n{lines}", sites.len()),
+        },
+        None,
+        format!(
+            ",\"count\":{},\"opt\":{},\"sites\":[{}]",
+            sites.len(),
+            limits.opt,
+            json.join(",")
+        ),
+    )
+}
+
+#[doc = "`:parks`: every `park`, `parkz`, `wake` and `wakez` of the session."]
+pub(super) fn parks(defs: &Defs, limits: Limits) -> Result<Reply, String> {
+    flag_sites(defs, limits, "parks", "no park/wake sites", |op| match op {
+        FlagOp::Park { z: false } => Some("park"),
+        FlagOp::Park { z: true } => Some("parkz"),
+        FlagOp::Wake { z: false } => Some("wake"),
+        FlagOp::Wake { z: true } => Some("wakez"),
+        _ => None,
+    })
+}
+
+#[doc = "`:ios`: every I/O horizon of the session and every inverse of one."]
+pub(super) fn ios(defs: &Defs, limits: Limits) -> Result<Reply, String> {
+    flag_sites(defs, limits, "ios", "no I/O sites", |op| match op {
+        FlagOp::InExch => Some("in_exch"),
+        FlagOp::OutCommit => Some("out_commit"),
+        FlagOp::UnInExch => Some("un_in_exch"),
+        FlagOp::UnOutCommit => Some("un_out_commit"),
+        _ => None,
+    })
 }
 
 fn well_formed(m: &Module) -> Result<wf::Checked<'_>, String> {

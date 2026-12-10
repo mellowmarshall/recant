@@ -1,13 +1,14 @@
 use std::error::Error;
 use std::io::{self, Write};
 
+use crate::asm_operand::reg;
 use crate::debug::Session;
 use crate::debug_cmd::{address, decimal, program_pc};
 use crate::debug_fmt;
 use crate::encoding::decode;
-use crate::isa::Instr;
+use crate::isa::{Instr, MNEMONICS};
 
-#[doc = "Whether `command` is `labels`, `status`, `regs`, `mem`, `burns`, `parks`, `io`, `ios`, `branches`, `halts` or `disasm`, with or without a `/FORMAT` suffix."]
+#[doc = "Whether `command` is `labels`, `status`, `regs`, `mem`, `burns`, `parks`, `io`, `ios`, `branches`, `halts`, `disasm` or `find`, with or without a `/FORMAT` suffix."]
 pub(crate) fn handles(command: &str) -> bool {
     let name = command.split('/').next().unwrap_or_default();
     matches!(
@@ -23,10 +24,11 @@ pub(crate) fn handles(command: &str) -> bool {
             | "branches"
             | "halts"
             | "disasm"
+            | "find"
     )
 }
 
-#[doc = "Run `labels`, `status`, `regs[/x|u|d|b]`, `mem[/x|u|d|b] [START [LEN]]`, `burns`, `parks`, `io[/x|u|d|b]`, `ios`, `branches`, `halts` or `disasm [[@]PC|LABEL] [WINDOW]`. None of them executes steps, changes the previous state or shows displays."]
+#[doc = "Run `labels`, `status`, `regs[/x|u|d|b]`, `mem[/x|u|d|b] [START [LEN]]`, `burns`, `parks`, `io[/x|u|d|b]`, `ios`, `branches`, `halts`, `disasm [[@]PC|LABEL] [WINDOW]` or `find MNEMONIC|rN`. None of them executes steps, changes the previous state or shows displays."]
 pub(crate) fn command(
     session: &Session,
     out: &mut impl Write,
@@ -76,6 +78,7 @@ pub(crate) fn command(
             matches!(instr, Instr::Halt)
         })?,
         ("disasm", _, _) if args.len() <= 2 => disasm(out, session, args)?,
+        ("find", _, [query]) => find(out, session, query)?,
         _ => {
             return Err(format!("invalid command or arguments for '{command}' (see help)").into());
         }
@@ -191,7 +194,7 @@ fn sites(
     out: &mut impl Write,
     session: &Session,
     empty: &str,
-    wanted: fn(Instr) -> bool,
+    wanted: impl Fn(Instr) -> bool,
 ) -> io::Result<()> {
     let mut found = false;
     for (pc, &word) in session.machine().prog.iter().enumerate() {
@@ -204,6 +207,26 @@ fn sites(
     }
     if !found {
         writeln!(out, "{empty}")?;
+    }
+    Ok(())
+}
+
+#[doc = "Run `find MNEMONIC|rN`: list every program word that decodes to the mnemonic `query` names in any letter case (`ILLEGAL` included), or else every word that names the register `query` as an operand. A shift amount is not a register."]
+fn find(out: &mut impl Write, session: &Session, query: &str) -> Result<(), Box<dyn Error>> {
+    let mut mnemonics = MNEMONICS.iter().copied().chain(["ILLEGAL"]);
+    if let Some(canonical) = mnemonics.find(|m| m.eq_ignore_ascii_case(query)) {
+        let empty = format!("no matches for '{canonical}'");
+        sites(out, session, &empty, |instr| instr.mnemonic() == canonical)?;
+    } else if let Ok(target) = reg(query) {
+        let empty = format!("no matches for '{target}'");
+        sites(out, session, &empty, |instr| {
+            instr.operands().contains(&target)
+        })?;
+    } else {
+        return Err(format!(
+            "unknown find target '{query}': expected an instruction mnemonic, ILLEGAL or rN"
+        )
+        .into());
     }
     Ok(())
 }

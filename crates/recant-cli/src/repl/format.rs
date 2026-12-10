@@ -114,7 +114,7 @@ pub(super) fn print(defs: &Defs, store: &Store, verb: &str, rest: &str) -> Resul
     )
 }
 
-#[doc = "Every store word that differs between `prev` (or the all-zero store, or the mark `@NAME`) and the live store: variables by name, live order first, then data memory by address."]
+#[doc = "Every store word that differs between the endpoints of `:diff [FROM [TO]]`, each `prev`, `zero`, `now` or `@NAME` (`prev` and `now` by default): variables by name, the order of `TO` first, then data memory by address. `zero` is the all-zero store of the other endpoint."]
 pub(super) fn diff(
     defs: &Defs,
     store: &Store,
@@ -122,26 +122,55 @@ pub(super) fn diff(
     marks: &Marks,
     rest: &str,
 ) -> Result<Reply, String> {
-    let zero = store.zeroed();
     let args: Vec<&str> = rest.split_whitespace().collect();
-    let (old_defs, old) = match (&args[..], prev) {
-        ([], Some(prev)) => prev,
-        ([], None) => {
-            return with(
+    let (from, to) = match args[..] {
+        [] => ("prev", "now"),
+        [from] => (from, "now"),
+        [from, to] => (from, to),
+        _ => ("", ""),
+    };
+    let known = |end: &str| matches!(end, "prev" | "zero" | "now") || end.starts_with('@');
+    if !known(from) || !known(to) {
+        return Err(format!(
+            ":diff takes 0 to 2 targets (`prev`, `zero`, `now`, or `@NAME`), not `{rest}`"
+        ));
+    }
+    let saved = |end: &str| match end.strip_prefix('@') {
+        Some(name) => marks::lookup(marks, name).map(|s| Some((&s.defs, &s.store))),
+        None => Ok(None),
+    };
+    let (from_mark, to_mark) = (saved(from)?, saved(to)?);
+    let same = || with("no changes\n".into(), ",\"changes\":[]".into());
+    if prev.is_none() && (from == "prev" || to == "prev") {
+        return match args.len() < 2 {
+            true => with(
                 "no previous state to diff\n".into(),
                 ",\"changes\":[]".into(),
-            );
+            ),
+            false => Err("no previous state to diff".into()),
+        };
+    }
+    let live = |end: &str| match end {
+        "prev" => prev,
+        "now" => Some((defs, store)),
+        _ => None,
+    };
+    let ends = (
+        from_mark.or_else(|| live(from)),
+        to_mark.or_else(|| live(to)),
+    );
+    let zero;
+    let ((old_defs, old), (defs, store)) = match ends {
+        (None, None) => return same(),
+        (None, Some((defs, store))) => {
+            zero = store.zeroed();
+            ((defs, &zero), (defs, store))
         }
-        (["zero"], _) => (defs, &zero),
-        ([target], _) if target.starts_with('@') => {
-            let saved = marks::lookup(marks, &target[1..])?;
-            (&saved.defs, &saved.store)
+        (Some((defs, store)), None) => {
+            zero = store.zeroed();
+            ((defs, store), (defs, &zero))
         }
-        _ => {
-            return Err(format!(
-                ":diff takes no argument, `zero`, or `@NAME`, not `{rest}`"
-            ));
-        }
+        (Some(old), Some(new)) => (old, new),
     };
     let gone = old.vars.iter().filter(|(n, _)| store.var(n).is_none());
     let mut changes: Vec<(String, u32, u32)> = (store.vars.iter().chain(gone))

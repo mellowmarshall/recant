@@ -3,6 +3,7 @@ use crate::json::{Json, number, object, string};
 use crate::references::key;
 use crate::symbols::{self, Class, Symbol};
 use recant_ast::span::Span;
+use recant_syntax::lexer::Token;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,6 +100,79 @@ pub(crate) struct Edge {
     range: Json,
 }
 
+#[doc = "The index after the bracket that closes the one at `open`, when the group is balanced."]
+fn brackets(tokens: &[Token], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(open) {
+        match token.text.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(index + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+#[doc = "The index after the `>` that closes the turbofish `<` at `open`, when the arguments are balanced."]
+fn angles(tokens: &[Token], open: usize) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut cursor = open + 1;
+    while let Some(token) = tokens.get(cursor) {
+        match token.text.as_str() {
+            "(" | "[" | "{" => {
+                cursor = brackets(tokens, cursor)?;
+                continue;
+            }
+            ")" | "]" | "}" => return None,
+            "<" if tokens[cursor - 1].text == "::" => depth += 1,
+            ">" => depth -= 1,
+            ">>" => depth = depth.saturating_sub(2),
+            _ => {}
+        }
+        cursor += 1;
+        if depth == 0 {
+            return Some(cursor);
+        }
+    }
+    None
+}
+
+#[doc = "The callee token of a call keyword whose operand starts at `start`: the last path or member segment, past receiver indexes such as `pts[i]` and turbofish arguments such as `Boxed::<4>`."]
+fn call_target(tokens: &[Token], start: usize) -> Option<usize> {
+    tokens.get(start)?;
+    let text = |index: usize| tokens.get(index).map(|token| token.text.as_str());
+    let mut end = start;
+    let mut cursor = start + 1;
+    loop {
+        match (text(cursor), text(cursor + 1)) {
+            (Some("["), _) => cursor = brackets(tokens, cursor)?,
+            (Some("::"), Some("<")) => {
+                let Some(after) = angles(tokens, cursor + 1) else {
+                    break;
+                };
+                if !matches!(text(after), Some("::" | "."))
+                    || text(after + 1).is_none_or(|next| next == "<")
+                {
+                    break;
+                }
+                end = after + 1;
+                cursor = after + 2;
+            }
+            (Some("::" | "."), Some(next)) if next != "<" => {
+                end = cursor + 1;
+                cursor += 2;
+            }
+            _ => break,
+        }
+    }
+    Some(end)
+}
+
 pub(crate) fn edges(analyses: &BTreeMap<String, Analysis>) -> Vec<Edge> {
     let mut edges = BTreeMap::new();
     let mut visited = BTreeSet::new();
@@ -119,17 +193,7 @@ pub(crate) fn edges(analyses: &BTreeMap<String, Analysis>) -> Vec<Edge> {
                 calls.extend(crate::const_generics::callee(tokens, index));
             }
             if matches!(token.text.as_str(), "call" | "uncall" | "cant" | "recant") {
-                let mut end = index + 1;
-                while tokens
-                    .get(end + 1)
-                    .is_some_and(|t| matches!(t.text.as_str(), "::" | "."))
-                    && tokens.get(end + 2).is_some_and(|t| t.text != "<")
-                {
-                    end += 2;
-                }
-                if end < tokens.len() {
-                    calls.insert(end);
-                }
+                calls.extend(call_target(tokens, index + 1));
             }
         }
         for index in calls {

@@ -6,7 +6,7 @@ use recant_emu::step::DEFAULT_STEPS;
 pub const USAGE: &str =
     "  recant bench FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--engine mir|emu|both]
                       [--iterations N] [--warmup N] [--fuel N] [--budget N] [--steps N]
-                      [--opt | --compare-opt] [--round-trip] [--json | --markdown]
+                      [--opt | --compare-opt] [--round-trip] [--zero-burn] [--json | --markdown]
                       [--save-baseline FILE] [--baseline FILE [--fail-on-regression] [--max-regression-pct PCT]]
 ";
 
@@ -24,6 +24,7 @@ pub const FLAGS: &[&str] = &[
     "--opt",
     "--compare-opt",
     "--round-trip",
+    "--zero-burn",
     "--json",
     "--markdown",
     "--save-baseline=",
@@ -87,6 +88,8 @@ pub struct Args {
     pub variants: Variants,
     #[doc = "Run backward after forward and require the start store back."]
     pub round_trip: bool,
+    #[doc = "Refuse a module with a burn or unburn before any run."]
+    pub zero_burn: bool,
     #[doc = "The report format."]
     pub format: Format,
     #[doc = "Write the `recant.bench.v1` snapshot of this run here."]
@@ -180,6 +183,7 @@ pub(crate) fn parse<'a>(
             _ => Variants::Baseline,
         },
         round_trip: on("--round-trip"),
+        zero_burn: on("--zero-burn"),
         format: match (on("--json"), on("--markdown")) {
             (true, _) => Format::Json,
             (_, true) => Format::Markdown,

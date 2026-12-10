@@ -8,7 +8,7 @@ use crate::debug_fmt;
 use crate::encoding::decode;
 use crate::isa::{Instr, MNEMONICS};
 
-#[doc = "Whether `command` is `labels`, `status`, `regs`, `mem`, `burns`, `parks`, `io`, `ios`, `branches`, `halts`, `disasm` or `find`, with or without a `/FORMAT` suffix."]
+#[doc = "Whether `command` is `labels`, `status`, `regs`, `mem`, `flags`, `burns`, `parks`, `io`, `ios`, `branches`, `halts`, `disasm` or `find`, with or without a `/FORMAT` suffix."]
 pub(crate) fn handles(command: &str) -> bool {
     let name = command.split('/').next().unwrap_or_default();
     matches!(
@@ -17,6 +17,7 @@ pub(crate) fn handles(command: &str) -> bool {
             | "status"
             | "regs"
             | "mem"
+            | "flags"
             | "burns"
             | "parks"
             | "io"
@@ -28,7 +29,7 @@ pub(crate) fn handles(command: &str) -> bool {
     )
 }
 
-#[doc = "Run `labels`, `status`, `regs[/x|u|d|b]`, `mem[/x|u|d|b] [START [LEN]]`, `burns`, `parks`, `io[/x|u|d|b]`, `ios`, `branches`, `halts`, `disasm [[@]PC|LABEL] [WINDOW]` or `find MNEMONIC|rN`. None of them executes steps, changes the previous state or shows displays."]
+#[doc = "Run `labels`, `status`, `regs[/x|u|d|b]`, `mem[/x|u|d|b] [START [LEN]]`, `flags [rN]`, `burns`, `parks`, `io[/x|u|d|b]`, `ios`, `branches`, `halts`, `disasm [[@]PC|LABEL] [WINDOW]` or `find MNEMONIC|rN`. None of them executes steps, changes the previous state or shows displays."]
 pub(crate) fn command(
     session: &Session,
     out: &mut impl Write,
@@ -49,6 +50,12 @@ pub(crate) fn command(
         ("status", _, []) => status(out, session)?,
         (_, "regs", []) => debug_fmt::regs(out, session, spec)?,
         (_, "mem", _) if args.len() <= 2 => mem(out, session, spec, args)?,
+        ("flags", _, []) => debug_fmt::flags(out, session)?,
+        ("flags", _, [target]) => {
+            let reg =
+                reg(target).map_err(|_| format!("invalid flags target '{target}': expected rN"))?;
+            debug_fmt::flag(out, session, reg)?;
+        }
         ("burns", _, []) => sites(out, session, "no burns", |instr| {
             matches!(instr, Instr::Burn { .. })
         })?,

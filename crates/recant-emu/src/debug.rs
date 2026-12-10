@@ -106,6 +106,8 @@ pub enum Stop {
     Burn(u32),
     #[doc = "A `PARK`, `WAKE`, `PARKZ` or `WAKEZ` at this PC completed in the command's direction."]
     Park(u32),
+    #[doc = "A branch or jump (`BNZ`, `CBNZ`, `BGTZ`, `CBGTZ`, `BRA`, `CBRA` or `SWAPBR`) at this PC completed in the command's direction."]
+    Branch(u32),
     #[doc = "A step landed at this one-shot `until` or `runtil` target PC."]
     Until(u32),
     #[doc = "A step made this one-shot `until` or `runtil` condition hold. The text is the condition's canonical form."]
@@ -155,6 +157,7 @@ enum Goal<'a> {
     Any,
     Burn,
     Park,
+    Branch,
     Until(u32),
     Cond(&'a Cond),
 }
@@ -301,6 +304,16 @@ impl Session {
         self.go(Dir::Backward, Goal::Park)
     }
 
+    #[doc = "Continue forward until a `BNZ`, `CBNZ`, `BGTZ`, `CBGTZ`, `BRA`, `CBRA` or `SWAPBR` completes, taken or not. A watchpoint or breakpoint hit by the same step wins."]
+    pub fn run_to_branch(&mut self) -> RunReport {
+        self.go(Dir::Forward, Goal::Branch)
+    }
+
+    #[doc = "Continue backward until a `BNZ`, `CBNZ`, `BGTZ`, `CBGTZ`, `BRA`, `CBRA` or `SWAPBR` is undone. Stop earlier like `rcont`."]
+    pub fn run_to_rbranch(&mut self) -> RunReport {
+        self.go(Dir::Backward, Goal::Branch)
+    }
+
     #[doc = "Continue forward until a step lands at `target`, without a permanent breakpoint. The starting PC does not match."]
     pub fn run_until(&mut self, target: u32) -> RunReport {
         self.go(Dir::Forward, Goal::Until(target))
@@ -444,6 +457,16 @@ impl Goal<'_> {
                 Self::Park,
                 Instr::Park { .. } | Instr::Wake { .. } | Instr::Parkz { .. } | Instr::Wakez { .. },
             ) => Some(Stop::Park(pc)),
+            (
+                Self::Branch,
+                Instr::Bnz { .. }
+                | Instr::Cbnz { .. }
+                | Instr::Bgtz { .. }
+                | Instr::Cbgtz { .. }
+                | Instr::Bra { .. }
+                | Instr::Cbra { .. }
+                | Instr::Swapbr { .. },
+            ) => Some(Stop::Branch(pc)),
             (Self::Until(target), _) if at == target => Some(Stop::Until(target)),
             (Self::Cond(cond), _) if cond.holds(machine) => Some(Stop::UntilCond(cond.to_string())),
             _ => None,

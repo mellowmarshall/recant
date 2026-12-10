@@ -6,6 +6,7 @@ use crate::debug::{Change, RunReport, Session, StepDiff, Stop, Totals, Watch};
 use crate::debug_cond::Operand;
 use crate::disasm::word_text;
 use crate::family::FAMILIES;
+use crate::isa::Reg;
 use crate::machine::{Dir, LIVE, Machine, NULL_ZERO, PEAK};
 
 impl fmt::Display for Watch {
@@ -206,6 +207,10 @@ pub(crate) fn stop(out: &mut impl Write, session: &Session, report: RunReport) -
             let park = location(session, pc);
             writeln!(out, "park at {park} after {steps} steps | machine {at}")
         }
+        Stop::Branch(pc) => {
+            let branch = location(session, pc);
+            writeln!(out, "branch at {branch} after {steps} steps | machine {at}")
+        }
         Stop::Until(_) => writeln!(out, "until reached {at} after {steps} steps"),
         Stop::UntilCond(cond) => {
             writeln!(out, "until {cond} reached at {at} after {steps} steps")
@@ -242,6 +247,12 @@ pub(crate) fn flags(out: &mut impl Write, session: &Session) -> io::Result<()> {
         writeln!(out, "park[r{i}]={}", park_name(word))?;
     }
     Ok(())
+}
+
+#[doc = "Show the park flag of `reg` as the one line `flags` prints for it."]
+pub(crate) fn flag(out: &mut impl Write, session: &Session, reg: Reg) -> io::Result<()> {
+    let name = park_name(session.machine().park_flag(reg));
+    writeln!(out, "park[r{}]={name}", reg.index())
 }
 
 pub(crate) fn mem(out: &mut impl Write, start: usize, words: &[u32], spec: &str) -> io::Result<()> {

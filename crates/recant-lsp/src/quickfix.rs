@@ -123,8 +123,12 @@ fn fix(doc: &Analysis, report: &Report) -> Vec<(String, Span, String)> {
         } else {
             crate::struct_quickfix::missing(doc, report)
                 .into_iter()
+                .chain(crate::const_mut_quickfix::fix(doc, report))
                 .collect()
         };
+    }
+    if code == Code::SecretFlow {
+        return crate::secret_quickfix::fix(doc, report);
     }
     if code == Code::MatchPattern {
         return crate::match_quickfix::missing(doc, report);

@@ -151,6 +151,9 @@ fn fix(doc: &Analysis, report: &Report) -> Vec<(String, Span, String)> {
     if code == Code::UnknownEdition {
         return editions(doc, report);
     }
+    if let Some(fixes) = crate::charge_quickfix::fix(doc, report, code) {
+        return fixes;
+    }
     if let Some(fixes) = crate::typo_quickfix::fix(doc, report, code) {
         return fixes;
     }
@@ -224,6 +227,25 @@ fn single(doc: &Analysis, report: &Report, code: Code) -> Option<(String, Span, 
                 Span::new(0, 0),
                 "edition \"2027\"\n".into(),
             ))
+        }
+        Code::Syntax
+            if source.tokens.iter().any(|t| {
+                matches!(
+                    t.text.as_str(),
+                    "fn" | "cant" | "recant" | "impl" | "retag" | "let" | "for"
+                )
+            }) =>
+        {
+            let [t0, t1] = source.tokens.get(0..2)? else {
+                return None;
+            };
+            (t0.text == "edition" && t1.text == "\"2026\"").then(|| {
+                (
+                    "Change edition to \"2027\"".into(),
+                    t1.span,
+                    "\"2027\"".into(),
+                )
+            })
         }
         _ => None,
     }

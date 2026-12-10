@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod diff;
 mod format;
 mod layout;
 
@@ -15,4 +16,12 @@ pub fn format_str(source: &str) -> Result<String, Vec<Diagnostic>> {
         let layout = layout::Layout::new(source, &tokens, &tree);
         format::write(source, &tokens, &layout)
     })
+}
+
+#[doc = "Return the unified line diff from `old` to `new` with three context lines."]
+#[doc = ""]
+#[doc = "Both sides carry `path` in the `--- a/` and `+++ b/` headers. Equal texts give an empty string."]
+#[must_use]
+pub fn unified_diff(path: &str, old: &str, new: &str) -> String {
+    diff::unified(path, old, new)
 }

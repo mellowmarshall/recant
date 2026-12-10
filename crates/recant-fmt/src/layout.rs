@@ -161,19 +161,54 @@ impl<'a> Layout<'a> {
     }
 
     fn enum_definition(&mut self, node: &Cst, depth: usize) {
-        let open = self.tokens[node.start + 2].span.end;
-        let close = self.tokens[node.end - 1].span.start;
-        if self.source[open..close].contains(['\r', '\n']) {
+        let brace = (node.start..node.end)
+            .find(|&at| self.tokens[at].text == "{")
+            .expect("enum definition has a body");
+        if self.broken(brace, node.end - 1) {
             for variant in node
                 .kids
                 .iter()
                 .filter(|variant| variant.rule == Rule::EnumVariant)
             {
                 self.line(variant.start, depth + 1);
+                for record in variant
+                    .kids
+                    .iter()
+                    .filter(|kid| kid.rule == Rule::RecordVariant)
+                {
+                    self.record_variant(record, depth + 1);
+                }
             }
             self.boundary(node.end - 1, depth);
         }
         self.children(node, depth);
+    }
+
+    fn record_variant(&mut self, node: &Cst, depth: usize) {
+        if !self.broken(node.start, node.end - 1) {
+            return;
+        }
+        let mut pending: Vec<&Cst> = node.kids.iter().collect();
+        while let Some(kid) = pending.pop() {
+            match kid.rule {
+                Rule::FieldList => pending.extend(&kid.kids),
+                Rule::VariantField | Rule::FieldDeclaration => self.line(kid.start, depth + 1),
+                _ => {}
+            }
+        }
+        self.boundary(node.end - 1, depth);
+    }
+
+    fn broken(&self, open: usize, close: usize) -> bool {
+        let from = self.tokens[open].span.end;
+        let to = self.tokens[close].span.start;
+        self.source[from..to].contains(['\r', '\n'])
+    }
+
+    fn breaks_before(&self, at: usize) -> bool {
+        let from = self.tokens[at - 1].span.end;
+        let to = self.tokens[at].span.start;
+        self.source[from..to].contains(['\r', '\n'])
     }
 
     fn block(&mut self, node: &Cst, depth: usize) {

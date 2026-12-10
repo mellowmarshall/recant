@@ -11,12 +11,13 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage: recant-fmt [--check] [--stdout] [PATH...]";
+const USAGE: &str = "Usage: recant-fmt [--check | --diff | --stdout] [PATH...]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Rewrite,
     Check,
+    Diff,
     Stdout,
 }
 
@@ -26,16 +27,20 @@ struct Options {
 }
 
 fn options() -> Result<Option<Options>, String> {
-    let mut mode = Mode::Rewrite;
+    let mut mode = None;
     let mut paths = Vec::new();
     let mut flags = true;
     for arg in env::args_os().skip(1) {
         match (flags, arg.to_str()) {
             (true, Some("--")) => flags = false,
-            (true, Some("--check")) => mode = Mode::Check,
-            (true, Some("--stdout")) => {
-                if mode != Mode::Check {
-                    mode = Mode::Stdout;
+            (true, Some(flag @ ("--check" | "--diff" | "--stdout"))) => {
+                let next = match flag {
+                    "--check" => Mode::Check,
+                    "--diff" => Mode::Diff,
+                    _ => Mode::Stdout,
+                };
+                if mode.replace(next).is_some_and(|last| last != next) {
+                    return Err("use one of --check, --diff, and --stdout".into());
                 }
             }
             (true, Some("--help" | "-h")) => return Ok(None),
@@ -48,7 +53,10 @@ fn options() -> Result<Option<Options>, String> {
     if paths.is_empty() {
         paths.push(PathBuf::from("."));
     }
-    Ok(Some(Options { mode, paths }))
+    Ok(Some(Options {
+        mode: mode.unwrap_or(Mode::Rewrite),
+        paths,
+    }))
 }
 
 fn run(options: Options) -> u8 {
@@ -104,7 +112,17 @@ fn process(path: Option<&Path>, mode: Mode, output: &mut impl Write) -> u8 {
             eprintln!("{label}");
             return 1;
         }
-        (Mode::Check, _) => Ok(()),
+        (Mode::Diff, _) if formatted != source => {
+            let diff = recant_fmt::unified_diff(&label.to_string(), &source, &formatted);
+            return match output.write_all(diff.as_bytes()) {
+                Ok(()) => 1,
+                Err(error) => {
+                    eprintln!("{label}: {error}");
+                    2
+                }
+            };
+        }
+        (Mode::Check | Mode::Diff, _) => Ok(()),
         (Mode::Stdout, _) | (Mode::Rewrite, None) => output.write_all(formatted.as_bytes()),
         (Mode::Rewrite, Some(path)) if formatted != source => rewrite::replace(path, &formatted),
         (Mode::Rewrite, Some(_)) => Ok(()),

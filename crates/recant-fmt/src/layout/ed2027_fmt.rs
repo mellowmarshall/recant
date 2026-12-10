@@ -54,6 +54,7 @@ impl Layout<'_> {
                 if matches!(node.rule, Rule::Procedure | Rule::ConstFunction) {
                     self.line(node.start, depth);
                 }
+                let mut clauses = false;
                 for child in &node.kids {
                     if node.rule == Rule::ForStatement && child.rule == Rule::Dot {
                         self.at[child.start + 2].tight_left = true;
@@ -62,7 +63,16 @@ impl Layout<'_> {
                         self.line(child.start, depth);
                         self.line(child.end, depth);
                     }
+                    if matches!(child.rule, Rule::ContractClause | Rule::LoopClause)
+                        && self.breaks_before(child.start)
+                    {
+                        self.line(child.start, depth + 1);
+                        clauses = true;
+                    }
                     if matches!(child.rule, Rule::Statements | Rule::ConstBlock) {
+                        if std::mem::take(&mut clauses) && self.tokens[child.start].text == "{" {
+                            self.boundary(child.start, depth);
+                        }
                         self.modern_block(child, depth);
                     } else {
                         self.visit(child, depth);
@@ -86,30 +96,26 @@ impl Layout<'_> {
                 }
             }
             Rule::MatchStatement | Rule::ConstMatch | Rule::ConstMatchExpression => {
-                for expression in node.kids.iter().filter(|k| k.rule == Rule::Expression) {
-                    self.visit(expression, depth);
-                }
-                for arm in node.kids.iter().filter(|k| {
-                    matches!(
-                        k.rule,
+                let mut arms = false;
+                for kid in &node.kids {
+                    if matches!(
+                        kid.rule,
                         Rule::MatchArm | Rule::ConstMatchArm | Rule::ConstMatchExprArm
-                    )
-                }) {
-                    self.line(arm.start, depth + 1);
-                    self.visit(arm, depth + 1);
+                    ) {
+                        self.line(kid.start, depth + 1);
+                        self.visit(kid, depth + 1);
+                        arms = true;
+                    } else {
+                        self.visit(kid, depth);
+                    }
                 }
-                if node.kids.iter().any(|k| {
-                    matches!(
-                        k.rule,
-                        Rule::MatchArm | Rule::ConstMatchArm | Rule::ConstMatchExprArm
-                    )
-                }) {
+                if arms {
                     self.boundary(node.end - 1, depth);
                 } else {
                     self.at[node.end - 1].tight_left = true;
                 }
             }
-            Rule::RecordPattern | Rule::ConstStructPattern => {
+            Rule::RecordPattern | Rule::ModernRecordPattern | Rule::ConstStructPattern => {
                 for child in &node.kids {
                     if child.rule == Rule::ExclusiveRange {
                         self.at[child.start].space_left = true;

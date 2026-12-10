@@ -70,10 +70,17 @@ impl Source {
                 }
                 _ => (None, tail),
             };
+            let Some(path) = literal
+                .text
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+            else {
+                break;
+            };
             imports.push(Import {
                 alias,
                 span: literal.span,
-                path: literal.text[1..literal.text.len() - 1].into(),
+                path: path.into(),
                 target: None,
             });
             rest = tail;

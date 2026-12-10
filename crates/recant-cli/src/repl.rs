@@ -8,6 +8,7 @@ mod exec;
 mod input;
 mod inspect;
 mod json;
+mod path;
 mod render;
 mod session;
 mod tools;
@@ -218,9 +219,9 @@ impl Repl {
             "load" => ("load", Err(":load needs a file".into())),
             "save" if !rest.is_empty() => ("save", tools::save(&self.now.defs, rest)),
             "save" => ("save", Err(":save needs a file".into())),
-            "state" => none("state", &mut || {
-                tools::state(&self.now.defs, &self.now.store)
-            }),
+            "state" => ("state", tools::state(&self.now.defs, &self.now.store, rest)),
+            "drop" => ("drop", self.drop_item(rest)),
+            "fuzz" => ("fuzz", tools::fuzz(&self.now.defs, self.limits, rest)),
             "fmt" => none("fmt", &mut || tools::fmt(&self.now.defs)),
             "lint" => none("lint", &mut || tools::lint(&self.now.defs)),
             "opt" => ("opt", tools::opt(&mut self.limits, rest)),
@@ -277,6 +278,32 @@ impl Repl {
             "defined {}\n",
             key.unwrap_or_else(|| first.to_owned())
         ))
+    }
+
+    fn drop_item(&mut self, name: &str) -> Result<Reply, String> {
+        if name.is_empty() {
+            return Err(":drop needs a definition name".into());
+        }
+        if name.split_whitespace().count() > 1 {
+            return Err(":drop takes one name".into());
+        }
+        let defs = self
+            .now
+            .defs
+            .without(name)
+            .ok_or_else(|| format!("no definition `{name}`"))?;
+        let built = check::defs(&defs)?;
+        let next = State {
+            store: self.now.store.relayout(&built),
+            defs,
+            runs: self.now.runs.clone(),
+        };
+        self.commit(next);
+        Ok(Reply {
+            text: format!("dropped {name}\n"),
+            value: None,
+            fields: format!(",\"dropped\":{}", recant_syntax::render::string(name)),
+        })
     }
 
     fn set(&mut self, rest: &str) -> Result<Reply, String> {

@@ -9,7 +9,8 @@ Recant REPL (edition \"2027\")
   :set TARGET VALUE    set a typed path (x, w, flag, p.x, t.0, a[i], grid[i][j], pts[i].x),
                        p__x or m[addr]; VALUE is decimal, 0x hex, -N, true or false
   :store | :vars       print the live store
-  :state               print the store decoded by the declared types
+  :state [PATH]        print the store decoded by the declared types, or one typed
+                       path (x, s.inner.y, t.0, grid[1][2], pts[1].x, cfgs[0].mode)
   :type EXPR | :t EXPR print a constant expression's type and value, or a store variable's type
   :run [STMT]          run STMT forward, or fn main with no STMT, on the active engine
   :back [STMT]         run STMT backward, or undo the last :run with no STMT
@@ -25,13 +26,18 @@ Recant REPL (edition \"2027\")
                        print the session's R-MIR, its inverse, its per-procedure
                        instruction counts or its call graph (optimized with :opt on)
   :cost                print the session's static event, erasure and energy bounds
+  :fuzz [N [SEED]]     fuzz the session's fn main contracts and round trip on the
+                       active engine and :opt (N inputs, 64 by default); the store
+                       is not changed
   :load FILE.rc        replace the session with an edition \"2027\" file
   :save FILE.rc        write the session as a formatted edition \"2027\" file
   :fmt                 print the session's formatted source
   :opt [on|off]        print or set R-MIR optimization for :mir, :asm, :run, :back and :trace
   :lint                run recant lint on the session
   :items | :list       list the session's imports and definitions
-  :undo                undo the last definition, :set, :run, :back, :load, :zero or :reset
+  :drop NAME           remove one definition; the store keeps the other values
+  :undo                undo the last definition, :drop, :set, :run, :back, :load, :zero
+                       or :reset
   :zero                set every store word to 0 and keep the session's definitions
   :reset               clear the session and the store
   :help | :h           print this help
@@ -113,13 +119,9 @@ pub(super) fn items(d: &Defs) -> String {
         }
         out += &format!("{title}:\n");
         for e in entries {
-            let first = e
-                .text
-                .lines()
-                .map(str::trim)
-                .find(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with("#["))
-                .unwrap_or("");
-            out += &format!("  {first}\n");
+            let head = super::input::head(&e.text);
+            let first = head.lines().map(str::trim).find(|l| !l.is_empty());
+            out += &format!("  {}\n", first.unwrap_or(""));
         }
     }
     out

@@ -140,8 +140,21 @@ impl Defs {
         next
     }
 
+    pub(super) fn without(&self, name: &str) -> Option<Defs> {
+        let mut next = self.clone();
+        let at = next
+            .entries
+            .iter()
+            .position(|e| e.key.as_deref() == Some(name))?;
+        next.entries.remove(at);
+        Some(next)
+    }
+
     pub(super) fn with(&self, text: &str) -> Result<Defs, String> {
         let (section, key) = classify(text).ok_or("not a definition")?;
+        if head(text).trim().is_empty() {
+            return Err("an attribute needs an item after it".into());
+        }
         Ok(self.with_entry(section, key, text))
     }
 

@@ -4,7 +4,7 @@ use std::io::{self, BufRead, Write};
 use crate::asm_operand::{Labels, eval, reg};
 use crate::debug::{Session, Stop, Watch};
 use crate::debug_cond::{Cond, Operand};
-use crate::{debug_fmt, trace};
+use crate::{debug_display, debug_fmt, trace};
 
 #[doc = "The debugger command summary printed by `help`."]
 pub const HELP: &str = "\
@@ -30,7 +30,13 @@ disable w|watch INDEX        disable a watch, keeping its index and condition
 enable w|watch INDEX         enable a disabled watch
 wl, watches                  list watches
 p, print TARGET|COND         show rN, mem[ADDR], park[rN], pc or br, or whether COND holds
-p/x|u|d TARGET               show rN, mem[ADDR], pc or br as hex, unsigned or signed
+p/x|u|d|b TARGET             show rN, mem[ADDR], pc or br as hex, unsigned, signed or binary
+display TARGET|COND          show a value, or whether COND holds, after every stop
+display/x|u|d|b TARGET       show rN, mem[ADDR], pc or br in that format after every stop
+undisplay ID                 remove a display by its ID
+disable d|display ID         disable a display, keeping its ID
+enable d|display ID          enable a disabled display
+displays                     list displays
 where                        show the step, direction, PC and instruction
 diff                         show what changed from the initial state
 regs                         show registers
@@ -39,7 +45,7 @@ flags                        show park flags
 state                        show machine state
 disasm [WINDOW]              show words within WINDOW of the PC (default 4)
 stats                        show executed step counts by direction and family
-reset                        restore initial state and stats, keep breakpoints and watches
+reset                        restore initial state and stats, keep breaks, watches and displays
 help                         show commands
 q, quit                      exit debugger
 
@@ -47,8 +53,10 @@ COND compares rN, mem[ADDR], park[rN], pc, br and literals with == != < <= > >=.
 Words compare as signed 32-bit values; literals are decimal or 0x hex.
 Park flags compare with == or != against park[rN], Live, Peak or NullZero.
 Combine comparisons with !, &&, || and ( ). until COND works without if.
-bl and wl mark disabled breakpoints and watches with [disabled].
-print/x, print/u and print/d are long forms of p/x, p/u and p/d.
+bl, wl and displays mark disabled breakpoints, watches and displays with [disabled].
+print/x, print/u, print/d and print/b are long forms of p/x, p/u, p/d and p/b.
+A stop is the end of a step, continue, burn, park, until, goto or reset command.
+Display IDs start at 1 and are not used again after undisplay.
 An empty line in a terminal repeats the last step, continue, burn, park or until command.
 A comment or ; alone does not repeat. goto counts steps from the start and replays
 from it when a horizon such as BURN blocks a backward step.
@@ -142,6 +150,19 @@ fn execute(
     out: &mut impl Write,
     tokens: &[&str],
 ) -> Result<bool, Box<dyn Error>> {
+    let quit = dispatch(session, out, tokens)?;
+    let stopped = |name| REPEATABLE.contains(name) || matches!(*name, "goto" | "reset");
+    if tokens.first().is_some_and(stopped) {
+        debug_display::stops(out, session)?;
+    }
+    Ok(quit)
+}
+
+fn dispatch(
+    session: &mut Session,
+    out: &mut impl Write,
+    tokens: &[&str],
+) -> Result<bool, Box<dyn Error>> {
     match tokens {
         [] => {}
         ["q" | "quit"] => return Ok(true),
@@ -221,6 +242,11 @@ fn execute(
             print_as(session, out, command, args)?;
         }
         ["disable" | "enable", args @ ..] => toggle(session, out, tokens[0], args)?,
+        ["displays"] => debug_display::list(out, session)?,
+        ["undisplay", id] => debug_display::remove(session, out, id)?,
+        [command, args @ ..] if *command == "display" || command.starts_with("display/") => {
+            debug_display::add(session, out, command, args)?;
+        }
         ["p" | "print"] => return Err("print requires an operand or condition".into()),
         ["p" | "print", one] if !is_cond(one) => {
             let operand = Operand::parse_target(one, session.machine())?;
@@ -372,15 +398,18 @@ fn toggle(
             let target = session.watches()[index];
             writeln!(out, "{command}d watchpoint {index}: {target}")?;
         }
-        [kind, _] if !matches!(*kind, "b" | "break" | "w" | "watch") => {
-            return Err(
-                format!("invalid {command} kind '{kind}': expected b, break, w or watch").into(),
-            );
+        ["d" | "display", id] => debug_display::toggle(session, out, command, id)?,
+        [kind, _] => {
+            return Err(format!(
+                "invalid {command} kind '{kind}': expected b, break, w, watch, d or display"
+            )
+            .into());
         }
         _ => {
-            return Err(
-                format!("usage: {command} b|break PC|LABEL or {command} w|watch INDEX").into(),
-            );
+            return Err(format!(
+                "usage: {command} b|break PC|LABEL, {command} w|watch INDEX or {command} d|display ID"
+            )
+            .into());
         }
     }
     Ok(())
@@ -399,33 +428,16 @@ fn print_as(
     args: &[&str],
 ) -> Result<(), Box<dyn Error>> {
     let spec = format_spec(command).unwrap_or_default();
-    if !matches!(spec, "x" | "u" | "d") {
-        return Err(format!("invalid print format '/{spec}': expected /x, /u or /d").into());
-    }
-    if args.iter().any(|arg| is_cond(arg)) {
-        return Err(format!("{command} shows a value, not a condition: use p COND").into());
-    }
-    let [target] = args else {
-        return Err(format!("{command} requires one target: rN, mem[ADDR], pc or br").into());
-    };
-    let operand = Operand::parse(target, session.machine())?;
-    if operand.is_literal() {
-        return Err(format!("'{target}' is a literal: expected rN, mem[ADDR], pc or br").into());
-    }
-    if matches!(operand, Operand::Park(_)) {
-        return Err(
-            format!("{command} cannot format the park flag {operand}: use p {operand}").into(),
-        );
-    }
+    let operand = debug_display::format_target(session, command, ("print", "p"), spec, args)?;
     debug_fmt::print_as(out, operand, operand.value(session.machine()), spec)?;
     Ok(())
 }
 
-fn is_cond(token: &str) -> bool {
+pub(crate) fn is_cond(token: &str) -> bool {
     token.contains(['=', '<', '>', '!', '&', '|', '(', ')'])
 }
 
-fn decimal<T: std::str::FromStr>(text: &str, what: &str) -> Result<T, String> {
+pub(crate) fn decimal<T: std::str::FromStr>(text: &str, what: &str) -> Result<T, String> {
     text.parse().map_err(|_| format!("invalid {what} '{text}'"))
 }
 

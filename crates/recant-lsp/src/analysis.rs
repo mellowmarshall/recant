@@ -39,6 +39,56 @@ impl From<Diagnostic> for Report {
     }
 }
 
+#[doc = "Run on a thread with the parse stack, or here when no thread starts."]
+pub(crate) fn deep<T: Send>(run: impl Fn() -> T + Send + Copy) -> T {
+    std::thread::scope(|scope| {
+        match std::thread::Builder::new()
+            .stack_size(recant_syntax::parse::PARSE_STACK)
+            .spawn_scoped(scope, recant_meter::carry(run))
+        {
+            Ok(thread) => thread
+                .join()
+                .unwrap_or_else(|error| std::panic::resume_unwind(error)),
+            Err(_) => run(),
+        }
+    })
+}
+
+#[doc = "Every diagnostic of the parse, lowering, well-formedness and park checks, and the energy model of a clean program."]
+pub(crate) fn diagnose(graph: &Graph) -> (Vec<Report>, Option<Energy>) {
+    let program = graph.parse();
+    let mut energy = None;
+    let diagnostics = match program.and_then(|program| {
+        lower::lower_contracted(&program).map(|(module, map)| (module, map, program.origins))
+    }) {
+        Err(diagnostics) => diagnostics.into_iter().map(Report::from).collect(),
+        Ok((module, map, origins)) => match wf::check(&module) {
+            Err(errors) => errors
+                .into_iter()
+                .map(|error| {
+                    let id = module.procs.iter().position(|proc| proc.name == error.proc);
+                    let span = map
+                        .at(id, Site::Head(error.block.unwrap_or(0)))
+                        .map_or(Span::default(), |src| src.span);
+                    Report {
+                        code: None,
+                        span,
+                        message: error.to_string(),
+                    }
+                })
+                .collect(),
+            Ok(checked) => {
+                let diagnostics = park::diagnostics(&checked, &map);
+                if diagnostics.is_empty() {
+                    energy = Some(Energy::new(module, map, origins));
+                }
+                diagnostics.into_iter().map(Report::from).collect()
+            }
+        },
+    };
+    (diagnostics, energy)
+}
+
 pub(crate) struct Resolved<'a> {
     pub(crate) file: usize,
     pub(crate) symbol: &'a Symbol,
@@ -47,17 +97,7 @@ pub(crate) struct Resolved<'a> {
 
 impl Analysis {
     pub(crate) fn new(uri: &str, buffers: &Buffers) -> Self {
-        std::thread::scope(|scope| {
-            match std::thread::Builder::new()
-                .stack_size(recant_syntax::parse::PARSE_STACK)
-                .spawn_scoped(scope, recant_meter::carry(|| Self::compile(uri, buffers)))
-            {
-                Ok(thread) => thread
-                    .join()
-                    .unwrap_or_else(|error| std::panic::resume_unwind(error)),
-                Err(_) => Self::compile(uri, buffers),
-            }
-        })
+        deep(|| Self::compile(uri, buffers))
     }
 
     fn compile(uri: &str, buffers: &Buffers) -> Self {
@@ -68,36 +108,7 @@ impl Analysis {
             .map(|file| Lines::new(&file.text))
             .collect();
         let indexes = graph.files.iter().map(symbols::index).collect();
-        let program = graph.parse();
-        let mut energy = None;
-        let diagnostics: Vec<Report> = match program.and_then(|program| {
-            lower::lower_contracted(&program).map(|(module, map)| (module, map, program.origins))
-        }) {
-            Err(diagnostics) => diagnostics.into_iter().map(Report::from).collect(),
-            Ok((module, map, origins)) => match wf::check(&module) {
-                Err(errors) => errors
-                    .into_iter()
-                    .map(|error| {
-                        let id = module.procs.iter().position(|proc| proc.name == error.proc);
-                        let span = map
-                            .at(id, Site::Head(error.block.unwrap_or(0)))
-                            .map_or(Span::default(), |src| src.span);
-                        Report {
-                            code: None,
-                            span,
-                            message: error.to_string(),
-                        }
-                    })
-                    .collect(),
-                Ok(checked) => {
-                    let diagnostics = park::diagnostics(&checked, &map);
-                    if diagnostics.is_empty() {
-                        energy = Some(Energy::new(module, map, origins));
-                    }
-                    diagnostics.into_iter().map(Report::from).collect()
-                }
-            },
-        };
+        let (diagnostics, energy) = diagnose(&graph);
         let (const_values, const_types) = if diagnostics.is_empty() {
             crate::const_values::collect(&graph)
         } else {

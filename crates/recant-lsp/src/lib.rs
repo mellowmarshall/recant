@@ -60,6 +60,7 @@ mod const_mut_quickfix;
 mod match_quickfix;
 mod secret_quickfix;
 mod struct_quickfix;
+mod typo_quickfix;
 
 mod const_fn_symbols;
 mod const_pattern_fields;

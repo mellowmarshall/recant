@@ -6,6 +6,8 @@ use crate::debug_fmt::park_name;
 use crate::isa::Reg;
 use crate::machine::{LIVE, Machine, NULL_ZERO, PEAK};
 
+const MAX_DEPTH: usize = 64;
+
 #[doc = "A value a condition reads from the machine, or a literal."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operand {
@@ -60,11 +62,24 @@ impl Operand {
         matches!(self, Self::Park(_) | Self::Flag(_))
     }
 
-    fn is_literal(self) -> bool {
+    #[doc = "Whether the operand is a literal rather than a machine value."]
+    pub fn is_literal(self) -> bool {
         matches!(self, Self::Int(_) | Self::Flag(_))
     }
 
-    fn value(self, machine: &Machine) -> u32 {
+    #[doc = "Parse one machine value: `rN`, `mem[ADDR]`, `park[rN]`, `pc` or `br`. Reject literals."]
+    pub fn parse_target(text: &str, machine: &Machine) -> Result<Self, String> {
+        let operand = Self::parse(text, machine)?;
+        if operand.is_literal() {
+            return Err(format!(
+                "'{text}' is a literal: expected rN, mem[ADDR], park[rN], pc, br or a condition"
+            ));
+        }
+        Ok(operand)
+    }
+
+    #[doc = "The operand's current word. Out-of-range machine values read 0."]
+    pub fn value(self, machine: &Machine) -> u32 {
         match self {
             Self::Reg(r) => Reg::new(r.into()).map_or(0, |r| machine.reg(r)),
             Self::Mem(addr) => machine.mem.get(addr as usize).copied().unwrap_or(0),
@@ -167,6 +182,7 @@ impl Cond {
         let mut parser = Parser {
             tokens: &tokens,
             at: 0,
+            depth: 0,
             machine,
         };
         let cond = parser.or()?;
@@ -199,6 +215,7 @@ impl Cond {
 struct Parser<'a> {
     tokens: &'a [Token],
     at: usize,
+    depth: usize,
     machine: &'a Machine,
 }
 
@@ -230,17 +247,29 @@ impl Parser<'_> {
     }
 
     fn unary(&mut self) -> Result<Cond, String> {
+        let nested = matches!(self.peek(), Some(Token::Not | Token::Open));
+        if !nested {
+            return self.compare();
+        }
+        if self.depth >= MAX_DEPTH {
+            return Err("condition is nested too deeply".into());
+        }
+        self.depth += 1;
+        let cond = self.nested();
+        self.depth -= 1;
+        cond
+    }
+
+    fn nested(&mut self) -> Result<Cond, String> {
         if self.eat(&Token::Not) {
             return Ok(Cond::Not(Box::new(self.unary()?)));
         }
-        if self.eat(&Token::Open) {
-            let cond = self.or()?;
-            if !self.eat(&Token::Close) {
-                return Err("missing ')'".into());
-            }
-            return Ok(cond);
+        self.at += 1;
+        let cond = self.or()?;
+        if !self.eat(&Token::Close) {
+            return Err("missing ')'".into());
         }
-        self.compare()
+        Ok(cond)
     }
 
     fn operand(&mut self) -> Result<(Operand, String), String> {

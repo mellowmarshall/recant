@@ -13,6 +13,9 @@ use crate::step::{bstep_by, delta, fstep_by};
 
 pub use crate::debug_cmd::{HELP, run_command_string, run_commands};
 
+#[path = "debug_nav.rs"]
+mod nav;
+
 #[doc = "An addressable machine value that can trigger a watchpoint."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Watch {
@@ -195,6 +198,16 @@ impl Session {
         &self.machine
     }
 
+    #[doc = "The machine the session started from, restored by `reset`."]
+    pub fn initial(&self) -> &Machine {
+        &self.initial
+    }
+
+    #[doc = "The net completed steps from the initial state: forward steps add one and backward steps subtract one."]
+    pub fn position(&self) -> i128 {
+        self.position
+    }
+
     #[doc = "The assembly label map."]
     pub fn labels(&self) -> &Labels {
         &self.labels
@@ -364,35 +377,15 @@ impl Session {
     ) -> Result<RunReport, E> {
         let limit = count.unwrap_or(self.max_steps).min(self.max_steps);
         let undo_to_start = direction == Dir::Backward && count.is_none() && self.position > 0;
-        let offset = match direction {
-            Dir::Forward => 1,
-            Dir::Backward => -1,
-        };
         let mut watched = Vec::with_capacity(self.watches.len());
         for steps in 0..limit {
-            let pc = match direction {
-                Dir::Forward => self.machine.pc,
-                Dir::Backward => self.machine.pc.wrapping_sub(delta(self.machine.br)),
-            };
-            let instr = self.code.at(pc).map_or(Instr::Illegal, |(i, _)| i);
+            let (pc, instr) = self.fetch(direction);
             let snapshot = count.map(|_| StepSnapshot::new(&self.machine, pc, &self.code));
             if !self.watches.is_empty() {
                 watched.clear();
                 watched.extend(self.watches.iter().map(|w| w.read(&self.machine)));
             }
-            let trap = match direction {
-                Dir::Forward => fstep_by(&mut self.machine, &self.code),
-                Dir::Backward => bstep_by(&mut self.machine, &self.code),
-            }
-            .err();
-            if trap.is_none() {
-                self.position += offset;
-                match direction {
-                    Dir::Forward => self.totals.forward += 1,
-                    Dir::Backward => self.totals.backward += 1,
-                }
-                self.totals.ops[Family::of(instr) as usize] += 1;
-            }
+            let trap = self.exec(direction, instr);
             if let Some(snapshot) = snapshot {
                 each(snapshot.diff(&self.machine, pc, direction, trap))?;
             }
@@ -452,6 +445,33 @@ impl Session {
                 Stop::Limit
             },
         })
+    }
+
+    fn fetch(&self, direction: Dir) -> (u32, Instr) {
+        let pc = match direction {
+            Dir::Forward => self.machine.pc,
+            Dir::Backward => self.machine.pc.wrapping_sub(delta(self.machine.br)),
+        };
+        (pc, self.code.at(pc).map_or(Instr::Illegal, |(i, _)| i))
+    }
+
+    fn exec(&mut self, direction: Dir, instr: Instr) -> Option<Trap> {
+        let trap = match direction {
+            Dir::Forward => fstep_by(&mut self.machine, &self.code),
+            Dir::Backward => bstep_by(&mut self.machine, &self.code),
+        }
+        .err();
+        if trap.is_none() {
+            if direction == Dir::Forward {
+                self.position += 1;
+                self.totals.forward += 1;
+            } else {
+                self.position -= 1;
+                self.totals.backward += 1;
+            }
+            self.totals.ops[Family::of(instr) as usize] += 1;
+        }
+        trap
     }
 }
 

@@ -3,9 +3,10 @@ use std::fmt;
 use std::io::{self, Write};
 
 use crate::debug::{Change, RunReport, Session, StepDiff, Stop, Totals, Watch};
+use crate::debug_cond::Operand;
 use crate::disasm::word_text;
 use crate::family::FAMILIES;
-use crate::machine::{Dir, LIVE, NULL_ZERO, PEAK};
+use crate::machine::{Dir, LIVE, Machine, NULL_ZERO, PEAK};
 
 impl fmt::Display for Watch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -67,17 +68,85 @@ pub(crate) fn step(out: &mut impl Write, diff: StepDiff) -> io::Result<()> {
     writeln!(out)
 }
 
-pub(crate) fn location(session: &Session, pc: u32) -> String {
+fn labels_at(session: &Session, pc: u32) -> String {
     let labels = session
         .labels()
         .iter()
         .filter_map(|(label, &at)| (at == pc).then_some(label.as_str()))
         .collect::<Vec<_>>();
     if labels.is_empty() {
-        format!("pc={pc}")
+        String::new()
     } else {
-        format!("pc={pc} ({})", labels.join(", "))
+        format!(" ({})", labels.join(", "))
     }
+}
+
+pub(crate) fn location(session: &Session, pc: u32) -> String {
+    format!("pc={pc}{}", labels_at(session, pc))
+}
+
+pub(crate) fn print(out: &mut impl Write, session: &Session, operand: Operand) -> io::Result<()> {
+    let value = operand.value(session.machine());
+    match operand {
+        Operand::Park(_) => writeln!(out, "{operand} = {}", park_name(value)),
+        Operand::Pc => writeln!(out, "pc = {value}{}", labels_at(session, value)),
+        _ => writeln!(out, "{operand} = {} (0x{value:08x})", value as i32),
+    }
+}
+
+pub(crate) fn position(out: &mut impl Write, session: &Session) -> io::Result<()> {
+    let machine = session.machine();
+    let direction = match machine.dir {
+        Dir::Forward => 'F',
+        Dir::Backward => 'B',
+    };
+    let instruction = machine
+        .prog
+        .get(machine.pc as usize)
+        .map_or_else(|| "<outside program>".into(), |&word| word_text(word));
+    let at = location(session, machine.pc);
+    let step = session.position();
+    writeln!(out, "step {step} | {direction} {at} | {instruction}")
+}
+
+pub(crate) fn diff(out: &mut impl Write, session: &Session) -> io::Result<()> {
+    let (before, after) = (session.initial(), session.machine());
+    let mut lines = Vec::new();
+    if before.pc != after.pc {
+        lines.push(format!("pc: {} -> {}", before.pc, after.pc));
+    }
+    if before.br != after.br {
+        lines.push(format!("br: {} -> {}", before.br as i32, after.br as i32));
+    }
+    let changes = |field: fn(&Machine) -> &Vec<u32>, target: fn(usize) -> Watch| {
+        let pairs = field(before).iter().zip(field(after)).enumerate();
+        pairs
+            .filter_map(move |(i, (&old, &new))| Change::new(target(i), old, new))
+            .map(|change| change.to_string())
+    };
+    lines.extend(changes(|m| &m.regs, |i| Watch::Reg(i as u8)));
+    lines.extend(changes(|m| &m.mem, |i| Watch::Mem(i as u32)));
+    lines.extend(changes(|m| &m.park, |i| Watch::Park(i as u8)));
+    let words =
+        |words: &mut dyn Iterator<Item = &u32>| -> Vec<i32> { words.map(|&w| w as i32).collect() };
+    if before.input != after.input {
+        let (old, new) = (
+            words(&mut before.input.iter()),
+            words(&mut after.input.iter()),
+        );
+        lines.push(format!("input: {old:?} -> {new:?}"));
+    }
+    if before.output != after.output {
+        let (old, new) = (
+            words(&mut before.output.iter()),
+            words(&mut after.output.iter()),
+        );
+        lines.push(format!("output: {old:?} -> {new:?}"));
+    }
+    if lines.is_empty() {
+        return writeln!(out, "no changes from initial state");
+    }
+    lines.iter().try_for_each(|line| writeln!(out, "{line}"))
 }
 
 pub(crate) fn stop(out: &mut impl Write, session: &Session, report: RunReport) -> io::Result<()> {

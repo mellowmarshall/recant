@@ -31,7 +31,7 @@ pub fn usage() -> String {
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
                  [--opt] [--consts] [--check [--diff]] [--json] [--zero-burn]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE] [--stats] [--json]
-                   [--zero-burn]
+                   [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                      [--engine mir|emu|both] [--fuel N] [--budget N] [--steps N] [--opt]
                      [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]
@@ -120,7 +120,9 @@ pub fn usage() -> String {
              (stderr when the assembly goes to stdout, else stdout); --json: one
              recant.build.v1 object on stdout (src/build_stats.rs states it; asm is null
              with -o); --zero-burn: refuse a program with a BURN instruction before any
-             output (exit 1)
+             output (exit 1); - reads the one source from stdin, after -- it is a file
+             named -; --stdin-filepath PATH names stdin in diagnostics, --stats and --json
+             and resolves its imports and project from PATH's directory
   --budgets F build, cost, check: the entry-point budgets (default config/energy.budgets at the program's
              repository root, the nearest directory above it that holds one; programs are named
              by their path from that root; src/energy_budget.rs states the format); an entry point over

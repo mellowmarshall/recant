@@ -204,7 +204,35 @@ pub fn with_source(
 
 /// `recant build`'s budget gate for the native program `file`.
 pub fn gate(file: &str, budgets_file: Option<&str>) -> Result<(), Exit> {
-    let (c, root) = costed(file, None, false)?;
+    gated(file, costed(file, None, false)?, budgets_file)
+}
+
+/// [`gate`] for standard input's text `src`, named `file`, which is never
+/// opened: with `named_stdin` (`--stdin-filepath`) its directory finds its
+/// repository root, else its id is `-` and it has no root.
+pub fn gate_src(
+    file: &str,
+    src: String,
+    named_stdin: bool,
+    budgets_file: Option<&str>,
+) -> Result<(), Exit> {
+    let where_at = if named_stdin {
+        located(file)
+    } else {
+        ("-".to_owned(), None)
+    };
+    gated(
+        file,
+        costed_with(file, src, None, false, where_at)?,
+        budgets_file,
+    )
+}
+
+fn gated(
+    file: &str,
+    (c, root): (Costed, Option<PathBuf>),
+    budgets_file: Option<&str>,
+) -> Result<(), Exit> {
     let bs = with_source(file, &c, budgets_file, root.as_deref())?;
     let notes = refused(&c, &bs)?;
     for n in &notes {

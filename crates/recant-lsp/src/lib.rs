@@ -20,6 +20,7 @@ mod const_receiver;
 mod const_shift_catalog;
 mod const_value_types;
 mod const_values;
+mod doc_comments;
 mod document_links;
 mod energy;
 mod features;

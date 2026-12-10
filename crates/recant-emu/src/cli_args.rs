@@ -9,9 +9,9 @@ pub fn usage() -> String {
     format!(
         "usage: recant-emu [--trace [--trace-limit N]] [--backward] [--steps N] [--stats] [--json]
                   [--reg rN=V]... [--mem A=V]... [--input W,W,...]
-                  [--check | --disasm | --round-trip] [--] FILE.s
+                  [--check | --disasm | --round-trip] [--] FILE.s | -
        recant-emu --debug [--script FILE | --commands STR] [--steps N] [--reg rN=V]... [--mem A=V]...
-                  [--input W,W,...] [--] FILE.s
+                  [--input W,W,...] [--] FILE.s | -
 
   --trace          print one line per step
   --trace-limit N  print only the first N trace lines; the run goes on (needs --trace)
@@ -26,13 +26,28 @@ pub fn usage() -> String {
   --disasm         print the assembled program and exit
   --round-trip     run, back-run, and check that the initial machine comes back
   --debug          read debugger commands from stdin
-  --script         read debugger commands from FILE (implies --debug)
+  --script FILE    read debugger commands from FILE, or stdin for - (implies --debug)
   --commands STR   run debugger commands split on ; or newlines (implies --debug)
-  --               end of options: the next argument is FILE.s
+  --               end of options: the next argument is FILE.s, even when it is -
+  -                read the assembly from stdin (stdin cannot also supply debugger commands)
 
 Values are decimal, -N (two's complement) or 0x hex, with optional _ separators.
 In debug mode, --steps sets the limit per execution command."
     )
+}
+
+/// Where the program source comes from.
+#[derive(Default)]
+pub enum Input {
+    File(String),
+    #[default]
+    Stdin,
+}
+
+/// Where `--script` reads debugger commands from.
+pub enum Script {
+    File(String),
+    Stdin,
 }
 
 /// Command-line options.
@@ -48,10 +63,20 @@ pub struct Opts {
     pub disasm: bool,
     pub round_trip: bool,
     pub debug: bool,
-    pub script: Option<String>,
+    pub script: Option<Script>,
     pub commands: Option<String>,
     pub overrides: Overrides,
-    pub file: String,
+    pub input: Input,
+}
+
+impl Opts {
+    /// The name of the program source in messages.
+    pub fn source_name(&self) -> &str {
+        match &self.input {
+            Input::File(path) => path,
+            Input::Stdin => "stdin",
+        }
+    }
 }
 
 /// The value after `flag`.
@@ -76,15 +101,19 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
         steps: DEFAULT_STEPS,
         ..Opts::default()
     };
-    let mut file: Option<String> = None;
+    let mut input: Option<Input> = None;
     let mut positional = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        if positional || !a.starts_with('-') {
-            if file.is_some() {
+        if positional || a == "-" || !a.starts_with('-') {
+            if input.is_some() {
                 return Err(format!("unexpected argument `{a}`"));
             }
-            file = Some(a.clone());
+            input = Some(if !positional && a == "-" {
+                Input::Stdin
+            } else {
+                Input::File(a.clone())
+            });
             continue;
         }
         match a.as_str() {
@@ -101,8 +130,15 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
                 if o.script.is_some() {
                     return Err("--script can only be given once".into());
                 }
-                let path = it.next().filter(|p| !p.starts_with('-'));
-                o.script = Some(path.ok_or("--script needs a file")?.clone());
+                let path = it
+                    .next()
+                    .filter(|p| !p.is_empty() && (*p == "-" || !p.starts_with('-')));
+                let path = path.ok_or("--script needs a file")?;
+                o.script = Some(if path == "-" {
+                    Script::Stdin
+                } else {
+                    Script::File(path.clone())
+                });
                 o.debug = true;
             }
             "--commands" => {
@@ -134,13 +170,13 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
             f => return Err(format!("unexpected argument `{f}`")),
         }
     }
-    validate(&o)?;
-    o.file = file.ok_or("no input file")?;
+    validate(&o, matches!(input, Some(Input::Stdin)))?;
+    o.input = input.ok_or("no input file")?;
     Ok(o)
 }
 
-/// Reject flags that conflict.
-fn validate(o: &Opts) -> Result<(), String> {
+/// Reject flags that conflict. `stdin_program` is true when the program is read from stdin.
+fn validate(o: &Opts, stdin_program: bool) -> Result<(), String> {
     if o.script.is_some() && o.commands.is_some() {
         return Err("--script and --commands cannot be combined".into());
     }
@@ -172,6 +208,14 @@ fn validate(o: &Opts) -> Result<(), String> {
     }
     if o.trace_limit.is_some() && !o.trace {
         return Err("--trace-limit needs --trace".into());
+    }
+    let commands_from_stdin =
+        o.debug && o.commands.is_none() && !matches!(o.script, Some(Script::File(_)));
+    if stdin_program && commands_from_stdin {
+        return Err(
+            "stdin cannot supply both the program and debugger commands: pass --commands or --script FILE"
+                .into(),
+        );
     }
     if o.check || o.disasm {
         let extra = set(&[(o.trace, "--trace"), (o.stats, "--stats")]);

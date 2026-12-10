@@ -133,6 +133,7 @@ mod opt_park_bend;
 mod opt_park_z3;
 mod pattern_matching;
 mod profile;
+mod profile_analyze_zero_burn;
 mod record_arrays;
 mod repl;
 mod repl_v10;

@@ -364,18 +364,25 @@ pub fn watched(
     opt: bool,
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
-    watched_io(file, lift, o, (&[], &[]), opt, w)
+    watched_io(file, lift, o, (&[], &[]), (opt, false), w)
 }
 
+/// [`watched`] with input words and `--set` start values; with `zero_burn`
+/// (`--zero-burn`), a prepared module that holds a burn or unburn is refused
+/// before either run ([`crate::zero_burn_gate`]).
 pub(crate) fn watched_io(
     file: &str,
     lift: Option<&str>,
     o: &RunOpts,
     (input_words, sets): (&[u32], &[crate::named_store::Set]),
-    opt: bool,
+    (opt, zero_burn): (bool, bool),
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
     let (i, store) = input(file, lift, o, opt, sets)?;
+    if zero_burn {
+        let place = lift.map_or_else(|| file.to_owned(), |f| format!("{file}: {f}"));
+        crate::zero_burn_gate::refuse(&place, &i.module)?;
+    }
     watched_input(file, lift, &i, (&store, input_words), &[], o, w, &mut None)
 }
 
@@ -481,18 +488,18 @@ pub(crate) fn watched_input(
 }
 
 /// `recant profile`: print the profile as a table, or as JSON; with
-/// `energy`, its energy figure instead (`crate::profile_energy`).
+/// `energy`, its energy figure instead (`crate::profile_energy`); with
+/// `zero_burn`, nothing when the program burns or unburns (exit 1).
 pub fn command(
     file: &str,
     lift: Option<&str>,
     o: &RunOpts,
     start: (&[u32], &[(String, String)]),
-    opt: bool,
-    json: bool,
+    (opt, json, zero_burn): (bool, bool, bool),
     energy: Option<&EnergyOpts>,
 ) -> Result<Exit, Exit> {
     let params = energy.map(crate::profile_energy::params).transpose()?;
-    let (p, exit) = watched_io(file, lift, o, start, opt, &mut ())?;
+    let (p, exit) = watched_io(file, lift, o, start, (opt, zero_burn), &mut ())?;
     let text = match (energy.zip(params), json) {
         (Some((e, (ps, f))), true) => crate::profile_energy::json(&p, &ps, &f, e),
         (Some((e, (ps, f))), false) => crate::profile_energy::table(&p, &ps, &f, e),

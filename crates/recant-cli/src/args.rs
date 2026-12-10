@@ -138,6 +138,8 @@ pub enum Cmd {
         energy: Option<EnergyOpts>,
         #[doc = "Named `--set PATH=VALUE` start values."]
         sets: Vec<(String, String)>,
+        #[doc = "Refuse a burn or unburn before the runs (`--zero-burn`)."]
+        zero_burn: bool,
     },
     /// `analyze FILE ...` (`crate::analyze`).
     Analyze {
@@ -160,6 +162,8 @@ pub enum Cmd {
         deny: bool,
         #[doc = "Named `--set PATH=VALUE` start values."]
         sets: Vec<(String, String)>,
+        #[doc = "Refuse a burn or unburn before the runs (`--zero-burn`)."]
+        zero_burn: bool,
     },
     /// `cost FILE ...`.
     Cost(CostCmd),
@@ -353,6 +357,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             json: get("--json").is_some(),
             energy: energy_opts(&val, get("--energy").is_some())?,
             sets,
+            zero_burn: get("--zero-burn").is_some(),
         },
         "analyze"
             if get("--lift").is_some()
@@ -378,6 +383,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             }),
             deny: get("--deny-thermodynamic-loss").is_some(),
             sets,
+            zero_burn: get("--zero-burn").is_some(),
         },
         _ => {
             let check = crate::run_check::mode(&get)?;

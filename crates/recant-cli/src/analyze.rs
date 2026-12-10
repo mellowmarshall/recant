@@ -258,6 +258,18 @@ pub(crate) fn analyze_io(
     o: &RunOpts,
     start: (&[u32], &[crate::named_store::Set]),
 ) -> Result<(Analysis, Exit), Exit> {
+    analyze_gated(file, lift, (opt, false), o, start)
+}
+
+/// [`analyze_io`]; with `zero_burn` (`--zero-burn`), a program that holds a
+/// burn or unburn is refused before either run ([`crate::zero_burn_gate`]).
+fn analyze_gated(
+    file: &str,
+    lift: Option<&str>,
+    (opt, zero_burn): (bool, bool),
+    o: &RunOpts,
+    start: (&[u32], &[crate::named_store::Set]),
+) -> Result<(Analysis, Exit), Exit> {
     let src = stages::read(file)?;
     let lines = match lift {
         Some(_) => Lines::empty(),
@@ -270,7 +282,7 @@ pub(crate) fn analyze_io(
         None => "",
     };
     let mut a = Analyzer::new(lines, ll);
-    let (profile, exit) = watched_io(file, lift, o, start, opt, &mut a)?;
+    let (profile, exit) = watched_io(file, lift, o, start, (opt, zero_burn), &mut a)?;
     let debug = recant_lift::position::Debug::of(ll);
     finish_analysis(file, lift, &mut a, &debug, profile, exit)
 }
@@ -526,7 +538,8 @@ pub fn erasure_sites_of(a: &Analysis, p: ProcId) -> Vec<ErasureSite> {
 /// `deny` (`--deny-thermodynamic-loss`), or with a native program that puts
 /// a procedure under `#[deny(thermodynamic_loss)]`, also the gate
 /// ([`crate::analyze_deny`]): a Tier B procedure it governs is refused
-/// (exit 1) when the run itself ended cleanly.
+/// (exit 1) when the run itself ended cleanly. With `zero_burn`, a program
+/// that burns or unburns prints nothing (exit 1).
 pub fn command(
     file: &str,
     lift: Option<&str>,
@@ -534,7 +547,7 @@ pub fn command(
     (o, input, sets): (&RunOpts, &[u32], &[crate::named_store::Set]),
     json: bool,
     e: &EnergyOpts,
-    deny: bool,
+    (deny, zero_burn): (bool, bool),
 ) -> Result<Exit, Exit> {
     use crate::analyze_deny::{self as gate, Governed};
     let (ps, pfile) = crate::profile_energy::params(e)?;
@@ -542,7 +555,7 @@ pub fn command(
         Some(_) => gate::Denied::default(),
         None => gate::denied_file(file, &stages::read(file)?),
     };
-    let (a, exit) = analyze_io(file, lift, opt, o, (input, sets))?;
+    let (a, exit) = analyze_gated(file, lift, (opt, zero_burn), o, (input, sets))?;
     let g = Governed {
         flag: deny,
         attribute: denied.names.into_iter().map(|n| n.text).collect(),

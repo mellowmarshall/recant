@@ -28,7 +28,12 @@ pub(crate) fn edits(text: &str, tokens: &[Token], tree: &Cst, edits: &mut Vec<Ed
                 Cleanup::RedundantAssert => "Remove always-true assert (redundant-assert)",
                 Cleanup::DoubleNegation => "Remove double negation (double-negation)",
                 Cleanup::ZeroShift => "Remove shift by zero (zero-shift)",
-                Cleanup::UnusedConstLet => continue,
+                Cleanup::EmptyWith => "Remove empty with setup (empty-with)",
+                Cleanup::IdentityOp => "Remove identity operation (identity-op)",
+                Cleanup::RedundantBoolCmp => {
+                    "Remove boolean literal comparison (redundant-bool-cmp)"
+                }
+                Cleanup::UnusedConstLet | Cleanup::SelfComparison(_) => continue,
             },
         });
     }

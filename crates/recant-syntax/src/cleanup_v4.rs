@@ -88,7 +88,7 @@ fn asserts(source: &Source<'_>, node: &Cst, out: &mut Vec<Rewrite>) {
     }
 }
 
-fn tidy(source: &Source<'_>, (mut span, replacement): (Span, String)) -> (Span, String) {
+pub(crate) fn tidy(source: &Source<'_>, (mut span, replacement): (Span, String)) -> (Span, String) {
     let bytes = source.src.as_bytes();
     if replacement.is_empty()
         && span.start > 0
@@ -124,7 +124,7 @@ fn shifts(source: &Source<'_>, node: &Cst, out: &mut Vec<Rewrite>) {
     }
 }
 
-fn core(node: &Cst) -> &Cst {
+pub(crate) fn core(node: &Cst) -> &Cst {
     let mut node = node;
     loop {
         match (node.rule, node.kids.as_slice()) {
@@ -154,7 +154,7 @@ fn core(node: &Cst) -> &Cst {
     }
 }
 
-fn prefix(node: &Cst) -> Option<(Rule, &Cst)> {
+pub(crate) fn prefix(node: &Cst) -> Option<(Rule, &Cst)> {
     match (node.rule, node.kids.as_slice()) {
         (Rule::Unary, [op, operand]) if op.rule == Rule::PrefixOperator => {
             Some((op.kids.first()?.rule, operand))
@@ -202,12 +202,26 @@ fn negation<'a>(
     let inner = core(operand);
     let text = &source.src[source.span(inner).start..source.span(inner).end];
     let atom = matches!(inner.rule, Rule::Primary | Rule::Unary);
-    let mut replacement = if atom {
-        text.to_owned()
-    } else {
-        format!("({text})")
-    };
-    let before = source.src[..span.start].chars().next_back();
+    let replacement = spaced(
+        source,
+        span.start,
+        if atom {
+            text.to_owned()
+        } else {
+            format!("({text})")
+        },
+    );
+    let kept = source.comments(source.span(inner)) == source.comments(span);
+    out.push(Rewrite {
+        cleanup: Cleanup::DoubleNegation,
+        span,
+        edit: kept.then_some((span, replacement)),
+    });
+    Some(operand)
+}
+
+pub(crate) fn spaced(source: &Source<'_>, start: usize, mut replacement: String) -> String {
+    let before = source.src[..start].chars().next_back();
     let first = replacement.chars().next();
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     let punct = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace() && !word(Some(c)));
@@ -216,11 +230,5 @@ fn negation<'a>(
     {
         replacement.insert(0, ' ');
     }
-    let kept = source.comments(source.span(inner)) == source.comments(span);
-    out.push(Rewrite {
-        cleanup: Cleanup::DoubleNegation,
-        span,
-        edit: kept.then_some((span, replacement)),
-    });
-    Some(operand)
+    replacement
 }

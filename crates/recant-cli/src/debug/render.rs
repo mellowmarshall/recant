@@ -160,6 +160,9 @@ Line breaks match the executed step in either direction, after its deltas.
 Procedure breaks: forward enters PROC; reverse crosses either boundary of PROC.
 Conditions compare one scalar path, lowered word, or m[ADDR] with ==, !=, <, <=,
 >, >= against a literal (decimal, 0x hex, true, false) or another scalar.
+The literal can be on either side (3 < x), but not on both. A bool path alone
+is a condition (flag). Combine conditions with !, &&, ||, and ( ), in that
+precedence: !(x == 1 && !flag) || mode == Mode::B.
 A unit enum path compares with == or != against Enum::Variant or another value
 of the same enum; ENUM_PATH.tag also accepts Enum::Variant.
 In reverse, conditions see the rewound state (before the reversed step ran).

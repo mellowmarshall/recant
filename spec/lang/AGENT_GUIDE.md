@@ -1287,7 +1287,12 @@ Scripts split on semicolons/newlines.
 breakpoints. A condition compares a scalar path (`p.x`, `pts[0].y`), lowered
 word, or `m[ADDR]` with `==`, `!=`, `<`, `<=`, `>`, `>=` against a literal that
 fits its type, `true`/`false`, or another scalar; it is checked after each
-event in either direction. Line
+event in either direction. The literal can be on
+either side (`3 < x`), but not on both. A bool path alone is a condition
+(`flag`, `cfg.ok`). `!`, `&&`, `||`, and `( )` combine conditions in that
+precedence, in `break if`, `watch if`, `until`, and `runtil`:
+`until !(x == 1 && !flag) || mv == Mode::B`. `&&` and `||` stop at the first
+operand that decides the result. Line
 breaks match executed events after their changes in either direction. Procedure
 breaks match forward entry; reverse traversal stops at either boundary of that
 frame. `watch VAR|STRUCT|m[ADDR]|PATH [if LHS OP RHS]`, `watches`, and

@@ -1593,6 +1593,9 @@ decimal or `0x` literal, `true`, `false`, or another scalar. Values compare by
 declared type, signed and 64-bit included. The literal must fit the LHS type;
 bool takes only `==` and `!=` against bool. Composite paths, unknown names, bad
 indices and malformed conditions are refused, and no breakpoint is added.
+The literal can be on either side (`3 < x`), but not on both. A bool path
+alone is a condition (`flag`). `!`, `&&`, `||`, and `( )` combine conditions
+in that precedence: `!(x == 1 && !flag) || mv == Mode::B`.
 Line breakpoints match the executed event, after its changes in
 either direction. Procedure breakpoints stop after forward entry. In reverse,
 they stop when crossing either the return or the entry boundary of that frame.

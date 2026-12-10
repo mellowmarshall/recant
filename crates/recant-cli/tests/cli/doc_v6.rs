@@ -250,3 +250,16 @@ fn doc_v6_zero_burn_with_opt() {
         assert_eq!(r.code, Exit::Ok, "{args:?}: {r:?}");
     }
 }
+
+#[test]
+fn doc_v6_help_documents_zero_burn_and_modifier_errors() {
+    let r = recant(&["--help"]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    has(
+        &r.out,
+        &[
+            "`zero_burn`",
+            "unknown modifiers and `compile_fail` + `zero_burn` fail",
+        ],
+    );
+}

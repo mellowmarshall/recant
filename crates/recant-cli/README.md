@@ -72,9 +72,13 @@ the synopsis, the flags with their defaults and the exit codes
   (`src/doc_check.rs`). `--test` checks each fenced `recant` or `rc`
   block of the docs as a program beside its module and runs its
   `// run:` lines on R-MIR; `ignore` skips a block, `no_run` only checks
-  it, `compile_fail` requires its check to fail and `compile_fail(CODE)`
-  or `compile_fail(CODE, ...)` requires the check to report every listed
-  diagnostic code (`src/doc_test.rs`). These flags cannot be combined
+  it, `zero_burn` requires zero `burn`/`unburn` instructions in that
+  block's R-MIR (as `--zero-burn` does for every block), `compile_fail`
+  requires its check to fail and `compile_fail(CODE)` or
+  `compile_fail(CODE, ...)` requires the check to report every listed
+  diagnostic code. A block that is not ignored fails on an unknown
+  modifier and on `compile_fail` combined with `zero_burn`
+  (`src/doc_test.rs`). These flags cannot be combined
   with `--out` or `--format`; the exit is 0 only when all requested
   checks pass.
 - `recant fmt FILE.rc|-` and `recant fmt --check|--write|--diff [--json]

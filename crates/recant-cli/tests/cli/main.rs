@@ -76,6 +76,7 @@ mod doc_v2;
 mod doc_v3;
 mod doc_v4;
 mod doc_v5;
+mod doc_v6;
 #[cfg(unix)]
 mod doctor;
 #[cfg(unix)]

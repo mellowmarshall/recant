@@ -3,13 +3,14 @@ use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, word};
 use recant_emu::step::DEFAULT_STEPS;
 
 #[doc = "The usage line of `recant repl`."]
-pub const USAGE: &str = "  recant repl [--load FILE.rc] [--commands \"LINE; ...\"] [--opt] [--engine mir|emu] [--fuel N] [--budget N] [--steps N] [--json]
+pub const USAGE: &str = "  recant repl [--load FILE.rc] [--script FILE | --commands \"LINE; ...\"] [--opt] [--engine mir|emu] [--fuel N] [--budget N] [--steps N] [--json]
 ";
 
 #[doc = "The flags of `recant repl`; a trailing `=` takes a value."]
 pub const FLAGS: &[&str] = &[
     "--load=",
     "--commands=",
+    "--script=",
     "--opt",
     "--fuel=",
     "--budget=",
@@ -23,6 +24,7 @@ pub const FLAGS: &[&str] = &[
 pub struct Args {
     pub(crate) load: Option<String>,
     pub(crate) commands: Option<String>,
+    pub(crate) script: Option<String>,
     pub(crate) opt: bool,
     pub(crate) fuel: u32,
     pub(crate) budget: u32,
@@ -67,9 +69,17 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
         None => DEFAULT_STEPS,
         Some(v) => u64::from(word(v).map_err(|e| format!("--steps: {e}"))?),
     };
+    let script = values.get("--script").map(|v| (*v).to_owned());
+    if script.as_deref() == Some("") {
+        return Err("--script needs a file".into());
+    }
+    if script.is_some() && values.contains_key("--commands") {
+        return Err("--script and --commands cannot be combined".into());
+    }
     Ok(Args {
         load: values.get("--load").map(|v| (*v).to_owned()),
         commands: values.get("--commands").map(|v| (*v).to_owned()),
+        script,
         opt: values.contains_key("--opt"),
         fuel: num("--fuel", DEFAULT_FUEL)?,
         budget: num("--budget", DEFAULT_BUDGET)?,

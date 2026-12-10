@@ -80,6 +80,14 @@ pub(crate) fn command(args: &args::Args) -> Result<Exit, Exit> {
             lines: Lines::new(&src),
         },
     };
+    let script = match args.script.as_deref() {
+        Some("-") => Some(
+            std::io::read_to_string(std::io::stdin().lock())
+                .map_err(|e| stages::fail(Exit::Io, format!("stdin: {e}")))?,
+        ),
+        Some(path) => Some(stages::read(path)?),
+        None => None,
+    };
     if args.json {
         stages::say(&format!(
             "{{\"event\":\"start\",{}}}\n",
@@ -89,7 +97,17 @@ pub(crate) fn command(args: &args::Args) -> Result<Exit, Exit> {
         stages::say(&view.status(&session))?;
     }
     let mut last = None;
-    if let Some(commands) = &args.commands {
+    if let Some(text) = &script {
+        for line in text.lines() {
+            let cmd = line.trim();
+            if cmd.is_empty() {
+                continue;
+            }
+            if execute(cmd, &mut last, &mut session, &view, args.json)? {
+                break;
+            }
+        }
+    } else if let Some(commands) = &args.commands {
         for text in commands
             .split([';', '\n'])
             .map(str::trim)

@@ -100,15 +100,23 @@ pub fn command(a: &args::Args) -> Result<Exit, Exit> {
         initial_limits: limits,
         json: a.json,
     };
+    let script = match a.script.as_deref() {
+        Some("-") => Some(
+            std::io::read_to_string(std::io::stdin().lock())
+                .map_err(|e| fail(Exit::Io, format!("stdin: {e}")))?,
+        ),
+        Some(path) => Some(stages::read(path)?),
+        None => a.commands.clone(),
+    };
     match a.json {
         true => stages::say(&json::start(limits, a.load.as_deref(), &repl.now.store))?,
-        false if a.commands.is_none() && std::io::stdin().is_terminal() => {
+        false if script.is_none() && std::io::stdin().is_terminal() => {
             stages::say("Recant REPL (edition \"2027\"); :help lists the commands\n")?;
         }
         false => {}
     }
-    if let Some(commands) = &a.commands {
-        for text in input::commands(commands) {
+    if let Some(script) = &script {
+        for text in input::commands(script) {
             if repl.execute(&text)? {
                 break;
             }

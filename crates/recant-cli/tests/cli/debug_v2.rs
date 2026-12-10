@@ -248,8 +248,14 @@ assert r[3]['named']==r[0]['named']
     let r = recant(&["debug", path, "--named", "--named"]);
     assert_eq!(r.code, Exit::Usage, "{r:?}");
     for (args, text) in [
-        (vec!["--help"], "[--commands CMDS] [--json] [--named]"),
-        (vec!["completions", "bash"], "--commands --json --named\""),
+        (
+            vec!["--help"],
+            "[--script FILE | --commands CMDS] [--json] [--named]",
+        ),
+        (
+            vec!["completions", "bash"],
+            "--commands --script --json --named\"",
+        ),
         (
             vec!["completions", "zsh"],
             "'--named[Decode declared globals",

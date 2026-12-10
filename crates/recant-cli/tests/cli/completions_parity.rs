@@ -13,13 +13,14 @@ const DIR_FLAGS: [(&str, &str); 4] = [
     ("doc", "--out"),
     ("man", "--out"),
 ];
-const FILE_FLAGS: [&str; 12] = [
+const FILE_FLAGS: [&str; 13] = [
     "-o",
     "--out",
     "--budgets",
     "--params",
     "--vectors",
     "--load",
+    "--script",
     "--stdin-filepath",
     "--cmos-rv32",
     "--baseline",

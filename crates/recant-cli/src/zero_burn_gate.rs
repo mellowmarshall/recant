@@ -1,4 +1,4 @@
-#![doc = "The `--zero-burn` gate of `recant mir`, `run` and `fuzz`: the burn and unburn instructions of a lowered (or `--opt`) R-MIR module."]
+#![doc = "The `--zero-burn` gate of `recant mir`, `run`, `fuzz`, `bench` and `diff`: the burn and unburn instructions of a lowered (or `--opt`) R-MIR module."]
 
 use crate::exit::Exit;
 use crate::stages;

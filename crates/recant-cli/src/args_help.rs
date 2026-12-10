@@ -47,7 +47,7 @@ pub fn usage() -> String {
                       [--cmos-ops N | --cmos-rv32 CRATE.rs] [--deny-thermodynamic-loss]
   recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove] [--opt]
                           [--store W,W,... | --set PATH=VALUE ...] [--fuel N] [--budget N] [--steps N]
-                          [--fail-on-regression [--max-regression-pct PCT]]
+                          [--fail-on-regression [--max-regression-pct PCT]] [--zero-burn]
   recant cost FILE [--lift FUNC] [--json | --markdown] [--budgets FILE] [--params PARAMS]
                    [--opt] [--proc NAME] [--summary] [--zero-burn]
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
@@ -177,7 +177,9 @@ pub fn usage() -> String {
              (recant-opt, as run --opt) before measuring; JSON schema recant.diff.v1
              --fail-on-regression exits 1 when TARGET stops more runs, loses a cost bound,
              degrades a tier, loses a proof, starts erasing bits, or grows erased bits,
-             steps or PISA-T words by more than --max-regression-pct PCT (default 0)
+             steps or PISA-T words by more than --max-regression-pct PCT (default 0);
+             --zero-burn refuses a TARGET whose R-MIR (after --opt) has a burn or unburn
+             instruction, before measuring or proving (exit 1); BASE may burn
   cost       each procedure's worst-case event counts, inferred from the R-MIR with no run
              (crates/recant-mir/src/cost.rs states the classes; unbounded, with the reason, where
              no bound is proven), priced in aJ by the parameter set and labelled by it

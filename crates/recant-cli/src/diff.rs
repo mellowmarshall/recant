@@ -36,6 +36,7 @@ pub struct Args {
     steps: Option<u64>,
     fail_on_regression: bool,
     max_regression_pct: Option<Pct>,
+    zero_burn: bool,
 }
 
 pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
@@ -57,6 +58,7 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
         steps: None,
         fail_on_regression: false,
         max_regression_pct: None,
+        zero_burn: false,
     };
     let mut specs = Vec::new();
     let mut files = Vec::new();
@@ -77,6 +79,7 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
                 "--markdown" => a.markdown = true,
                 "--prove" => a.prove = true,
                 "--opt" => a.opt = true,
+                "--zero-burn" => a.zero_burn = true,
                 "--fail-on-regression" => a.fail_on_regression = true,
                 "--max-regression-pct" => {
                     let v = it.next().ok_or("--max-regression-pct needs a value")?;
@@ -279,6 +282,9 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let (bl, tl) = (lines(&base)?, lines(&target)?);
     let bm = stages::module(&base.file, &base.src, a.opt)?;
     let tm = stages::module(&target.file, &target.src, a.opt)?;
+    if a.zero_burn {
+        crate::zero_burn_gate::refuse(&a.target, &tm)?;
+    }
     let (vectors, target_vectors) = starts(a, (&base, &bm, &bl), (&target, &tm, &tl))?;
     let (params, pfile) = crate::profile_energy::params(&EnergyOpts {
         params: a.params.clone(),

@@ -262,6 +262,16 @@ impl Repl {
                 )
             }
             "status" => none("status", &mut || self.status()),
+            "p" | "print" => (
+                "print",
+                format::show(&self.now.defs, &self.now.store, verb, rest),
+            ),
+            "procs" => none("procs", &mut || {
+                inspect::procs(&self.now.defs, self.limits.opt)
+            }),
+            "check" => none("check", &mut || {
+                inspect::check_session(&self.now.defs, self.limits)
+            }),
             "mark" => ("mark", marks::mark(&mut self.marks, &self.now, rest)),
             "marks" => none("marks", &mut || marks::list(&self.marks)),
             "unmark" => ("unmark", marks::unmark(&mut self.marks, rest)),

@@ -105,6 +105,7 @@ impl Index<'_> {
                     .kids
                     .iter()
                     .filter(|n| n.rule == Rule::Expression)
+                    .take(2)
                     .cloned()
                     .collect(),
             });

@@ -11,10 +11,19 @@ use std::cell::Cell;
 
 const NESTING: usize = 12;
 
+#[doc = "Which analysis stage produced a compilation's diagnostics."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Stage {
+    Parse,
+    Wf,
+    Park,
+}
+
 pub(crate) struct Analysis {
     pub(crate) graph: Graph,
     pub(crate) indexes: Vec<Vec<Symbol>>,
     pub(crate) lines: Vec<Lines>,
+    pub(crate) stage: Stage,
     pub(crate) diagnostics: Vec<Report>,
     pub(crate) energy: Option<Energy>,
     pub(crate) call_values: std::collections::BTreeMap<Span, String>,
@@ -54,39 +63,48 @@ pub(crate) fn deep<T: Send>(run: impl Fn() -> T + Send + Copy) -> T {
     })
 }
 
-#[doc = "Every diagnostic of the parse, lowering, well-formedness and park checks, and the energy model of a clean program."]
-pub(crate) fn diagnose(graph: &Graph) -> (Vec<Report>, Option<Energy>) {
+#[doc = "Every diagnostic of the parse, lowering, well-formedness and park checks, its stage, and the energy model of a clean program."]
+pub(crate) fn diagnose(graph: &Graph) -> (Stage, Vec<Report>, Option<Energy>) {
     let program = graph.parse();
     let mut energy = None;
-    let diagnostics = match program.and_then(|program| {
+    let (stage, diagnostics) = match program.and_then(|program| {
         lower::lower_contracted(&program).map(|(module, map)| (module, map, program.origins))
     }) {
-        Err(diagnostics) => diagnostics.into_iter().map(Report::from).collect(),
+        Err(diagnostics) => (
+            Stage::Parse,
+            diagnostics.into_iter().map(Report::from).collect(),
+        ),
         Ok((module, map, origins)) => match wf::check(&module) {
-            Err(errors) => errors
-                .into_iter()
-                .map(|error| {
-                    let id = module.procs.iter().position(|proc| proc.name == error.proc);
-                    let span = map
-                        .at(id, Site::Head(error.block.unwrap_or(0)))
-                        .map_or(Span::default(), |src| src.span);
-                    Report {
-                        code: None,
-                        span,
-                        message: error.to_string(),
-                    }
-                })
-                .collect(),
+            Err(errors) => (
+                Stage::Wf,
+                errors
+                    .into_iter()
+                    .map(|error| {
+                        let id = module.procs.iter().position(|proc| proc.name == error.proc);
+                        let span = map
+                            .at(id, Site::Head(error.block.unwrap_or(0)))
+                            .map_or(Span::default(), |src| src.span);
+                        Report {
+                            code: None,
+                            span,
+                            message: error.to_string(),
+                        }
+                    })
+                    .collect(),
+            ),
             Ok(checked) => {
                 let diagnostics = park::diagnostics(&checked, &map);
                 if diagnostics.is_empty() {
                     energy = Some(Energy::new(module, map, origins));
                 }
-                diagnostics.into_iter().map(Report::from).collect()
+                (
+                    Stage::Park,
+                    diagnostics.into_iter().map(Report::from).collect(),
+                )
             }
         },
     };
-    (diagnostics, energy)
+    (stage, diagnostics, energy)
 }
 
 pub(crate) struct Resolved<'a> {
@@ -108,7 +126,7 @@ impl Analysis {
             .map(|file| Lines::new(&file.text))
             .collect();
         let indexes = graph.files.iter().map(symbols::index).collect();
-        let (diagnostics, energy) = diagnose(&graph);
+        let (stage, diagnostics, energy) = diagnose(&graph);
         let (const_values, const_types) = if diagnostics.is_empty() {
             crate::const_values::collect(&graph)
         } else {
@@ -128,6 +146,7 @@ impl Analysis {
             graph,
             indexes,
             lines,
+            stage,
             diagnostics,
             energy,
             nesting: Cell::new(0),

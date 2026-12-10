@@ -332,5 +332,75 @@ fn a_spelling_that_names_a_parked_variable_is_withheld() {
         titles(&mut c, &live),
         ["Replace `w` with `x`", "Replace `w` with `y`"]
     );
+    let wake_typo = format!("{MODERN}x: u32\nfn main() {{ parkz x; wake xx }}\n");
+    assert_eq!(codes(&mut c, &wake_typo), ["R-WF-003"]);
+    assert_eq!(titles(&mut c, &wake_typo), Vec::<String>::new());
+    c.close();
+}
+
+#[test]
+fn earlier_stage_fixes_still_offer_when_a_park_error_sits_elsewhere() {
+    let mut c = Client::start();
+    c.initialize();
+    let wakez = "Replace `wake` with `wakez`";
+    let secret = format!(
+        "{MODERN}sx: secret u32\ny: u32\nx: u32\nfn main() {{ y ^= sx; parkz x; wake x }}\n"
+    );
+    assert_eq!(codes(&mut c, &secret), ["R-SEC-004"]);
+    let done = chain(&mut c, &secret, &["Mark `y` as secret", wakez]);
+    assert!(
+        done.contains("y: secret u32") && done.contains("wakez x"),
+        "{done}"
+    );
+
+    let end_parked = format!("{MODERN}total: u32\nx: u32\nfn main() {{ totla += 1; park x }}\n");
+    assert_eq!(codes(&mut c, &end_parked), ["R-WF-003"]);
+    let after = take(&mut c, &end_parked, TOTAL);
+    assert_eq!(codes(&mut c, &after), ["R-CHG-008"]);
+
+    let wake_other =
+        format!("{MODERN}total: u32\nx: u32\nfn main() {{ parkz x; totla += 1; wake x }}\n");
+    let done = chain(&mut c, &wake_other, &[TOTAL, wakez]);
+    assert!(done.contains("total += 1; wakez x"), "{done}");
+
+    let borrow = format!(
+        "{MODERN}x: u32\ny: u32\nfn bump(v: &u32) {{ v += 1 }}\nfn main() {{ cant bump(&mut y); parkz x; wake x }}\n"
+    );
+    assert_eq!(codes(&mut c, &borrow), ["R-CHG-009", "R-CHG-009"]);
+    let done = chain(&mut c, &borrow, &["Change parameter to &mut", wakez]);
+    assert!(
+        done.contains("v: &mut u32") && done.contains("wakez x"),
+        "{done}"
+    );
+
+    let matched = format!(
+        "{MODERN}enum State {{ Idle, Busy }}\ns: State\nx: u32\nfn main() {{\n    match s {{\n        State::Idle => {{}},\n    }}\n    parkz x\n    wake x\n}}\n"
+    );
+    assert_eq!(codes(&mut c, &matched), ["R-WF-030"]);
+    let done = chain(&mut c, &matched, &["Add missing match arms", wakez]);
+    assert!(
+        done.contains("State::Busy => {}") && done.contains("wakez x"),
+        "{done}"
+    );
+
+    let const_mut = format!(
+        "{MODERN}const fn f(n: u32) -> u32 {{ n += 1; n }}\nconst N: u32 = f(1);\nx: u32\nfn main() {{ parkz x; wake x }}\n"
+    );
+    assert_eq!(codes(&mut c, &const_mut), ["R-WF-017", "R-WF-017"]);
+    let done = chain(&mut c, &const_mut, &["Make `n` mutable", wakez]);
+    assert!(
+        done.contains("mut n: u32") && done.contains("wakez x"),
+        "{done}"
+    );
+
+    let delocal = format!(
+        "{MODERN}x: u32\nfn main() {{ local t = 0 {{}} delocal u = 0; parkz x; wake x }}\n"
+    );
+    assert_eq!(codes(&mut c, &delocal), ["R-WF-008"]);
+    let done = chain(&mut c, &delocal, &["Rename delocal to t", wakez]);
+    assert!(
+        done.contains("delocal t = 0") && done.contains("wakez x"),
+        "{done}"
+    );
     c.close();
 }

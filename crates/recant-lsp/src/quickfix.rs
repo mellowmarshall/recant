@@ -249,7 +249,7 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
         .collect();
     buffers.insert(root.uri.clone(), Buffer { text, version: 0 });
     let graph = Graph::load(&root.uri, &buffers);
-    let after = deep(|| diagnose(&graph).0);
+    let (after_stage, after, _) = deep(|| diagnose(&graph));
     if after.is_empty() {
         return true;
     }
@@ -258,7 +258,11 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
             .iter()
             .any(|d| matches!(d.code, Some(Code::Syntax | Code::UnknownEdition)));
     }
-    if after.len() >= doc.diagnostics.len() {
+    if after_stage > doc.stage {
+        let edited = Span::new(span.start, span.start + replacement.len());
+        return !after.iter().any(|d| overlap(d.span, edited));
+    }
+    if after_stage < doc.stage || after.len() >= doc.diagnostics.len() {
         return false;
     }
     let mut used: Vec<bool> = doc

@@ -2,7 +2,7 @@
 
 use recant_fmt::{format_str, replace_file};
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -73,6 +73,12 @@ fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
+#[cfg(unix)]
+fn chmod(path: &Path, bits: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap();
+}
+
 #[test]
 fn replace_file_swaps_the_text_and_leaves_no_temp_file() {
     let temp = Temp::new("swap");
@@ -82,7 +88,7 @@ fn replace_file_swaps_the_text_and_leaves_no_temp_file() {
     assert_eq!(temp.read("a.rc"), formatted);
     assert!(temp.no_temp_files());
     let error = replace_file(&temp.0.join("missing.rc"), &formatted).unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(error.kind(), ErrorKind::NotFound);
     assert!(!temp.0.join("missing.rc").exists());
     assert!(temp.no_temp_files());
 }
@@ -155,4 +161,70 @@ fn hyphen_files_after_the_separator_join_stdin() {
     status(&output, 0);
     assert_eq!(temp.read("-a.rc"), formatted);
     assert!(temp.no_temp_files());
+}
+
+#[cfg(unix)]
+#[test]
+fn replace_file_refuses_targets_it_cannot_write() {
+    use std::os::unix::fs::symlink;
+    let temp = Temp::new("readonly");
+    let target = temp.write("a.rc", DIRTY);
+    let link = temp.0.join("link.rc");
+    symlink(&target, &link).unwrap();
+    for bits in [0o444, 0o464] {
+        chmod(&target, bits);
+        if fs::OpenOptions::new().write(true).open(&target).is_ok() {
+            assert_ne!(bits, 0o444);
+            continue;
+        }
+        for path in [&target, &link] {
+            let error = replace_file(path, "new\n").unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{bits:o}");
+            assert_eq!(temp.read("a.rc"), DIRTY, "{bits:o}");
+            assert_eq!(mode(&target), bits);
+            assert!(temp.no_temp_files(), "{bits:o}");
+        }
+    }
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(fs::read_link(&link).unwrap(), target);
+    chmod(&target, 0o444);
+    let error = replace_file(&target, "new\n").unwrap_err();
+    assert_eq!(error.to_string(), "permission denied");
+    chmod(&target, 0o644);
+    replace_file(&link, "new\n").unwrap();
+    assert_eq!(temp.read("a.rc"), "new\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_binary_refuses_dirty_read_only_files_and_passes_clean_ones() {
+    let temp = Temp::new("binary-readonly");
+    let dirty = temp.write("a.rc", DIRTY);
+    let clean = temp.write("clean.rc", &format_str(DIRTY).unwrap());
+    chmod(&dirty, 0o444);
+    chmod(&clean, 0o444);
+    for args in [&["a.rc"][..], &["--json", "a.rc"][..]] {
+        let output = piped(&temp, args, "");
+        status(&output, 2);
+        assert!(output.stdout.is_empty(), "{args:?} {output:?}");
+        assert_eq!(text(&output.stderr), "a.rc: permission denied\n");
+        assert_eq!(temp.read("a.rc"), DIRTY, "{args:?}");
+        assert_eq!(mode(&dirty), 0o444, "{args:?}");
+        assert!(temp.no_temp_files(), "{args:?}");
+    }
+    let output = piped(&temp, &["clean.rc"], "");
+    status(&output, 0);
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let output = piped(&temp, &["--json", "clean.rc"], "");
+    status(&output, 0);
+    assert_eq!(
+        text(&output.stdout),
+        "{\"schema\":\"recant.fmt.v1\",\"mode\":\"write\",\"clean\":true,\"checked\":1,\"changed\":0,\"files\":[{\"path\":\"clean.rc\",\"changed\":false}]}\n"
+    );
+    assert_eq!(mode(&clean), 0o444);
+    chmod(&dirty, 0o644);
+    chmod(&clean, 0o644);
 }

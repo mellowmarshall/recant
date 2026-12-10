@@ -1,6 +1,6 @@
 #![doc = "The formatter binary's `--json` report (`recant.fmt.v1`) and its strict stdin rules."]
 
-use recant_fmt::{format_str, unified_diff};
+use recant_fmt::{JsonEntry, format_json, format_str, unified_diff};
 use recant_syntax::render::string;
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -264,5 +264,72 @@ fn json_and_stdin_misuse_is_rejected() {
         assert!(error.contains(message), "{args:?} {error}");
         assert!(error.ends_with(USAGE), "{args:?} {error}");
         assert_eq!(temp.read("a.rc"), DIRTY, "{args:?}");
+    }
+}
+
+#[test]
+fn format_json_renders_each_mode_byte_for_byte() {
+    let entry = |path, changed, diff| JsonEntry {
+        path,
+        changed,
+        diff,
+    };
+    assert_eq!(
+        format_json("check", &[]),
+        "{\"schema\":\"recant.fmt.v1\",\"mode\":\"check\",\"clean\":true,\"checked\":0,\"changed\":0,\"files\":[]}\n"
+    );
+    assert_eq!(
+        format_json("check", &[entry("a.rc", false, None)]),
+        "{\"schema\":\"recant.fmt.v1\",\"mode\":\"check\",\"clean\":true,\"checked\":1,\"changed\":0,\"files\":[{\"path\":\"a.rc\",\"changed\":false}]}\n"
+    );
+    assert_eq!(
+        format_json(
+            "write",
+            &[entry("a.rc", false, None), entry("q\"t\\\t.rc", true, None)]
+        ),
+        "{\"schema\":\"recant.fmt.v1\",\"mode\":\"write\",\"clean\":false,\"checked\":2,\"changed\":1,\"files\":[{\"path\":\"a.rc\",\"changed\":false},{\"path\":\"q\\\"t\\\\\\t.rc\",\"changed\":true}]}\n"
+    );
+    let diff = "--- a/b.rc\n+++ b/b.rc\n-\"x\"\\\u{1}\r\n";
+    assert_eq!(
+        format_json(
+            "diff",
+            &[
+                entry("a.rc", false, Some("")),
+                entry("b.rc", true, Some(diff))
+            ]
+        ),
+        "{\"schema\":\"recant.fmt.v1\",\"mode\":\"diff\",\"clean\":false,\"checked\":2,\"changed\":1,\"files\":[{\"path\":\"a.rc\",\"changed\":false},{\"path\":\"b.rc\",\"changed\":true,\"diff\":\"--- a/b.rc\\n+++ b/b.rc\\n-\\\"x\\\"\\\\\\u0001\\r\\n\"}]}\n"
+    );
+    let clean = format_json("diff", &[entry("a.rc", false, Some("stale"))]);
+    assert!(!clean.contains("diff\":\"stale"), "{clean}");
+    assert!(
+        clean.contains("\"clean\":true,\"checked\":1,\"changed\":0"),
+        "{clean}"
+    );
+}
+
+#[test]
+fn format_json_matches_the_binary_report() {
+    let temp = Temp::new("shared");
+    let clean = format_str(DIRTY).unwrap();
+    temp.put("clean.rc", &clean);
+    temp.put("dirty.rc", DIRTY);
+    let diff = unified_diff("dirty.rc", DIRTY, &clean);
+    for (flag, mode, diff) in [("--check", "check", None), ("--diff", "diff", Some(&*diff))] {
+        let output = piped(&temp, &[flag, "--json", "clean.rc", "dirty.rc"], "");
+        status(&output, 1);
+        let entries = [
+            JsonEntry {
+                path: "clean.rc",
+                changed: false,
+                diff: None,
+            },
+            JsonEntry {
+                path: "dirty.rc",
+                changed: true,
+                diff,
+            },
+        ];
+        assert_eq!(text(&output.stdout), format_json(mode, &entries), "{flag}");
     }
 }

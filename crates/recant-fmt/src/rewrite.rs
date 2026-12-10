@@ -8,6 +8,13 @@ static NEXT_TEMP: AtomicUsize = AtomicUsize::new(0);
 pub(crate) fn replace(path: &Path, formatted: &str) -> io::Result<()> {
     let path = fs::canonicalize(path)?;
     let permissions = fs::metadata(&path)?.permissions();
+    if permissions.readonly() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "permission denied",
+        ));
+    }
+    OpenOptions::new().write(true).open(&path)?;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

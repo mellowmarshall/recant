@@ -2,7 +2,8 @@
 
 mod walk;
 
-use recant_syntax::render::{human_all, string};
+use recant_fmt::JsonEntry;
+use recant_syntax::render::human_all;
 use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsStr;
@@ -253,23 +254,17 @@ fn report<'a>(
             eprintln!("{}: {error}", input.label);
             return 2;
         }
-        let diff = if mode == Mode::Diff && changed {
-            recant_fmt::unified_diff(&input.label, &input.source, &input.formatted)
-        } else {
-            String::new()
-        };
+        let diff = (mode == Mode::Diff && changed)
+            .then(|| recant_fmt::unified_diff(&input.label, &input.source, &input.formatted));
         files.push((input.label.as_str(), changed, diff));
     }
     let changed = files.iter().filter(|f| f.1).count();
-    let entries: Vec<String> = files
+    let entries: Vec<JsonEntry<'_>> = files
         .iter()
-        .map(|(path, changed, diff)| {
-            let diff = if mode == Mode::Diff && *changed {
-                format!(",\"diff\":{}", string(diff))
-            } else {
-                String::new()
-            };
-            format!("{{\"path\":{},\"changed\":{changed}{diff}}}", string(path))
+        .map(|(path, changed, diff)| JsonEntry {
+            path,
+            changed: *changed,
+            diff: diff.as_deref(),
         })
         .collect();
     let name = match mode {
@@ -277,13 +272,7 @@ fn report<'a>(
         Mode::Diff => "diff",
         Mode::Rewrite | Mode::Stdout => "write",
     };
-    let json = format!(
-        "{{\"schema\":\"recant.fmt.v1\",\"mode\":{},\"clean\":{},\"checked\":{},\"changed\":{changed},\"files\":[{}]}}\n",
-        string(name),
-        changed == 0,
-        files.len(),
-        entries.join(",")
-    );
+    let json = recant_fmt::format_json(name, &entries);
     if let Err(error) = output.write_all(json.as_bytes()) {
         eprintln!("stdout: {error}");
         return 2;

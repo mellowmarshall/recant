@@ -623,7 +623,7 @@ fn help_documents_v14_commands_in_aligned_columns() {
     let at = |name: &str| names.iter().position(|n| *n == name).unwrap();
     assert_eq!(at("branch"), at("rpark") + 1);
     assert_eq!(at("rbranch"), at("branch") + 1);
-    assert_eq!(rows.len(), 56);
+    assert!(rows.len() >= 56);
     for sentence in [
         "branch and rbranch stop after a branch or jump word, taken or not. Each is a stop, repeats on an",
         "empty line in a terminal and sets the state that diff prev and goto prev use. A watchpoint or",

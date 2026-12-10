@@ -15,6 +15,7 @@ mod arx256;
 mod bank;
 mod bench;
 mod bench_baseline;
+mod bench_zero_burn;
 mod bindgen;
 mod bindgen_composite_consts;
 mod bindgen_cpp;

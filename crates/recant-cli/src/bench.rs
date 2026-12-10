@@ -77,6 +77,16 @@ pub fn command(a: &Args) -> Result<Exit, Exit> {
                 "the lowered R-MIR is not well formed (a compiler bug)",
             )
         })?;
+    if a.zero_burn {
+        for (name, module) in &variants {
+            let place = if a.variants == Variants::Compare {
+                format!("{} ({name})", a.file)
+            } else {
+                a.file.clone()
+            };
+            crate::zero_burn_gate::refuse(&place, module)?;
+        }
+    }
     let mut benches = Vec::new();
     for ((name, _), c) in variants.iter().zip(&checked) {
         for &e in &a.engines {

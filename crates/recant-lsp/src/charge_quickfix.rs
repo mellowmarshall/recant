@@ -23,6 +23,7 @@ pub(crate) fn fix(doc: &Analysis, report: &Report, code: Code) -> Option<Vec<Fix
         Code::MisplacedOld => Some(unwrap_old(source, report).into_iter().collect()),
         Code::JoinFlags => Some(crate::control_charge_quickfix::joins(source, report)),
         Code::LoopFlags => Some(crate::control_charge_quickfix::loops(source, report)),
+        Code::CallFlags => Some(crate::control_charge_quickfix::call_flags(source, report)),
         _ => None,
     }
 }
@@ -78,7 +79,7 @@ fn parked_name(message: &str) -> Option<(&str, &str)> {
 }
 
 #[doc = "The innermost statement of a statement block that holds `at`, as a token range."]
-fn statement_at(node: &Cst, source: &Source, at: Span) -> Option<(usize, usize)> {
+pub(crate) fn statement_at(node: &Cst, source: &Source, at: Span) -> Option<(usize, usize)> {
     let holds = |n: &Cst| {
         n.start < n.end
             && source.tokens[n.start].span.start <= at.start

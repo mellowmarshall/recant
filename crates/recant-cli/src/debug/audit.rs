@@ -213,6 +213,16 @@ pub(super) fn diff(s: &Session, from: usize, to: Option<usize>) -> Result<Reply,
     Ok(reply(text, "diff", fields))
 }
 
+pub(super) fn marks(s: &Session) -> Reply {
+    let mut text = String::from("marks:\n");
+    let mut json = Vec::new();
+    for (name, step) in &s.marks {
+        text += &format!("  {name}: step {step}\n");
+        json.push(format!("{{\"name\":{},\"step\":{step}}}", string(name)));
+    }
+    reply(text, "marks", format!("\"marks\":[{}]", json.join(",")))
+}
+
 pub(super) fn stats(s: &Session) -> Reply {
     let count = |keep: fn(&str) -> bool| s.report.events.iter().filter(|e| keep(&e.op)).count();
     let max_depth = s

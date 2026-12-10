@@ -174,10 +174,28 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply,
         Command::Burns => return Ok(audit::burns(s, view)),
         Command::Parks => return Ok(audit::parks(s, view)),
         Command::History(target) => return audit::history(s, view, target.as_deref()),
-        Command::Diff(from, to) => return audit::diff(s, from, to),
+        Command::Diff(from, to) => {
+            let from = s.resolve_step(&from)?;
+            let to = to.map(|t| s.resolve_step(&t)).transpose()?;
+            return audit::diff(s, from, to);
+        }
+        Command::Mark(name) => {
+            s.marks.insert(name.clone(), s.cursor);
+            return Ok(format!("marked {name} at step {}\n", s.cursor).into());
+        }
+        Command::Marks => return Ok(audit::marks(s)),
+        Command::Unmark(name) => {
+            s.marks
+                .remove(&name)
+                .ok_or_else(|| format!("no mark `{name}`"))?;
+            return Ok(format!("unmarked {name}\n").into());
+        }
         Command::Stats => return Ok(audit::stats(s)),
         Command::Move(nav, count) => s.navigate(nav, count, &view.locations),
-        Command::Goto(step) => s.jump(step, &view.locations)?,
+        Command::Goto(target) => {
+            let step = s.resolve_step(&target)?;
+            s.jump(step, &view.locations)?;
+        }
         Command::Until(forward, text) => {
             let cond = cond::parse(&text, s, view.host)?;
             s.run_until(forward, &cond, &view.locations);

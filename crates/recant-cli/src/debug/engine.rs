@@ -1,4 +1,4 @@
-use super::cmd::{Nav, index};
+use super::cmd::{Nav, StepRef, index};
 use super::{audit, cond::Condition, display::DisplayEntry, watch};
 use crate::run_trace::Locations;
 use recant_mir::interp::{State, TraceDelta, TraceFrame, TraceReport, TraceSite};
@@ -39,6 +39,8 @@ pub(super) struct Session {
     pub displays: BTreeMap<u64, DisplayEntry>,
     pub next_display: u64,
     pub hit: Option<String>,
+    pub marks: BTreeMap<String, usize>,
+    pub prev_cursor: Option<usize>,
     next_id: u64,
 }
 
@@ -88,6 +90,8 @@ impl Session {
             displays: BTreeMap::new(),
             next_display: 1,
             hit: None,
+            marks: BTreeMap::new(),
+            prev_cursor: None,
             next_id: 1,
         }
     }
@@ -225,6 +229,7 @@ impl Session {
         if dest > self.report.events.len() {
             return Err("step is outside the retained trace".into());
         }
+        self.prev_cursor = Some(self.cursor);
         self.hit = None;
         while self.cursor != dest {
             self.advance(self.cursor < dest, locations, false);
@@ -232,7 +237,20 @@ impl Session {
         Ok(())
     }
 
+    pub fn resolve_step(&self, target: &StepRef) -> Result<usize, String> {
+        match target {
+            StepRef::Step(n) => Ok(*n),
+            StepRef::Mark(name) => self
+                .marks
+                .get(name)
+                .copied()
+                .ok_or_else(|| format!("no mark `{name}`")),
+            StepRef::Prev => self.prev_cursor.ok_or_else(|| "no previous step".into()),
+        }
+    }
+
     pub fn navigate(&mut self, nav: Nav, count: u64, locations: &Locations<'_>) {
+        self.prev_cursor = Some(self.cursor);
         self.hit = None;
         let forward = matches!(
             nav,
@@ -277,6 +295,7 @@ impl Session {
     }
 
     pub fn run_until(&mut self, forward: bool, cond: &Condition, locations: &Locations<'_>) {
+        self.prev_cursor = Some(self.cursor);
         self.hit = None;
         let verb = if forward { "until" } else { "runtil" };
         while self.advance(forward, locations, true) {

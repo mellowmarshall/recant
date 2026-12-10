@@ -36,6 +36,16 @@ impl Analysis {
         symbol: &Symbol,
         alternative: &Cst,
     ) -> Option<ValueType<'a>> {
+        self.enum_payload(file, symbol, alternative)
+            .map(|(ty, _)| ty)
+    }
+
+    pub(crate) fn enum_payload<'a>(
+        &'a self,
+        file: usize,
+        symbol: &Symbol,
+        alternative: &Cst,
+    ) -> Option<(ValueType<'a>, bool)> {
         let tokens = &self.graph.files[file].tokens;
         let tag = alternative
             .kids
@@ -64,7 +74,7 @@ impl Analysis {
             .split(|t| t.text == ",")
             .filter(|field| !field.is_empty())
             .collect();
-        let ty = if pattern.rule == Rule::TuplePattern {
+        let (ty, qualified) = if pattern.rule == Rule::TuplePattern {
             payload_type(fields.get(binding)?, None)?
         } else {
             let name = &tokens[pattern
@@ -78,22 +88,21 @@ impl Analysis {
                 .find_map(|field| payload_type(field, Some(name)))?
         };
         let name: String = ty.iter().map(|t| t.text.as_str()).collect();
-        if let Some((record, _)) = self.resolve_record(
-            variant.file,
-            ty.first()?.span.start,
-            &format!("type {name}"),
-            false,
-        ) {
-            return Some(ValueType::Record(record));
+        let at = ty.first()?.span.start;
+        if let Some((record, secret)) =
+            self.resolve_record(variant.file, at, &format!("type {name}"), qualified)
+        {
+            return Some((ValueType::Record(record), secret));
         }
+        let secret = qualified || self.alias_secret(variant.file, at, &name);
         match ty {
-            [scalar] => Some(ValueType::Scalar(&scalar.text)),
+            [scalar] => Some((ValueType::Scalar(&scalar.text), secret)),
             _ => None,
         }
     }
 }
 
-fn payload_type<'a>(field: &'a [Token], name: Option<&str>) -> Option<&'a [Token]> {
+fn payload_type<'a>(field: &'a [Token], name: Option<&str>) -> Option<(&'a [Token], bool)> {
     let ty = match (field.iter().position(|t| t.text == ":"), name) {
         (Some(colon), Some(name)) if field.get(colon.checked_sub(1)?)?.text == name => {
             &field[colon + 1..]
@@ -106,5 +115,6 @@ fn payload_type<'a>(field: &'a [Token], name: Option<&str>) -> Option<&'a [Token
         .iter()
         .take_while(|t| matches!(t.text.as_str(), "secret" | "struct" | "enum"))
         .count();
-    Some(&ty[skip..]).filter(|ty| !ty.is_empty())
+    let secret = ty[..skip].iter().any(|t| t.text == "secret");
+    Some((&ty[skip..], secret)).filter(|(ty, _)| !ty.is_empty())
 }

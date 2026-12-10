@@ -54,7 +54,8 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
     });
     if let Some(note) = builtin {
         notes.push(note);
-    } else if let Some(hit) = resolved {
+    } else if let Some(mut hit) = resolved {
+        hit.secret = doc.tainted(&hit);
         notes.push(describe(doc, &hit));
         if let Some(value) = crate::const_values::value(doc, &hit) {
             notes.push(format!("Value: `{value}`"));
@@ -159,18 +160,8 @@ fn describe(doc: &Analysis, hit: &Resolved<'_>) -> String {
         detail.push_str(&format!(" · {scalar}"));
     } else if let Some(shape) = crate::const_pattern_shape::compound(doc, hit.file, symbol) {
         detail.push_str(&format!(" · {shape}"));
-    } else if let Some(crate::const_pattern_symbols::ValueType::Record(owner)) =
-        doc.const_pattern_type(hit.file, symbol, 64)
-    {
-        let name = owner.symbol.name.as_str();
-        let shown = if name.starts_with('$') {
-            crate::const_pattern_shape::shape(doc, hit.file, symbol, 32).flatten()
-        } else {
-            Some(doc.shown(owner.file, name))
-        };
-        if let Some(ty) = shown {
-            detail.push_str(&format!(" · {ty}"));
-        }
+    } else if let Some(shown) = inferred(doc, hit) {
+        detail.push_str(&format!(" · {shown}"));
     }
     if hit.secret {
         detail.push_str(" · secret");
@@ -183,6 +174,33 @@ fn describe(doc: &Analysis, hit: &Resolved<'_>) -> String {
         .unwrap_or(0);
     let fence = tick.to_string().repeat(3.max(width + 1));
     format!("**{detail}**\n\n{fence}recant\n{signature}\n{fence}")
+}
+
+fn inferred(doc: &Analysis, hit: &Resolved<'_>) -> Option<String> {
+    use crate::const_pattern_symbols::ValueType;
+    let symbol = hit.symbol;
+    let runtime = hit.file == 0
+        && symbol.class == Class::Variable
+        && !crate::const_receiver::constant(doc, symbol, symbol.selection.start);
+    let ValueType::Record(owner) = doc.const_pattern_type(hit.file, symbol, 64).or_else(|| {
+        runtime
+            .then(|| doc.initializer_type(hit.file, symbol, 64))
+            .flatten()
+    })?
+    else {
+        return None;
+    };
+    let name = owner.symbol.name.as_str();
+    if !name.starts_with('$') {
+        return Some(doc.shown(owner.file, name));
+    }
+    crate::const_pattern_shape::shape(doc, hit.file, symbol, 32)
+        .flatten()
+        .or_else(|| {
+            runtime
+                .then(|| crate::tuple_symbols::written(doc, owner.file, owner.symbol))
+                .flatten()
+        })
 }
 
 fn signature<'a>(doc: &'a Analysis, file: usize, symbol: &Symbol) -> &'a str {

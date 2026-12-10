@@ -93,7 +93,7 @@ fn indexed_enum_reads_lsp_surfaces() {
             "s != Mode::A",
             0,
             "s = modes[i]",
-            "**variable**\n\n```recant\nlet s\n```",
+            "**variable · Mode**\n\n```recant\nlet s\n```",
         ),
     ] {
         let offset = SOURCE.find(place).unwrap() + skip;

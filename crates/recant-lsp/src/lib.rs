@@ -83,6 +83,7 @@ mod organize_imports;
 mod range_format;
 mod runtime_bool;
 mod scalar_types;
+mod secret_flow;
 
 mod const_type_annotation;
 mod extract_proc;

@@ -352,10 +352,11 @@ impl Analysis {
         &'a self,
         hit: &Resolved<'a>,
     ) -> Option<impl Iterator<Item = Resolved<'a>> + use<'a>> {
+        let tainted = self.tainted(hit);
         let (definition, secret) = if let Some(ty) = hit.symbol.struct_type.as_deref() {
-            self.resolve_record(hit.file, hit.symbol.selection.start, ty, hit.secret)?
+            self.resolve_record(hit.file, hit.symbol.selection.start, ty, tainted)?
         } else if let Some(owner) = self.inferred_record(hit) {
-            (owner, hit.secret)
+            (owner, tainted)
         } else {
             (self.unit_variant_owner(hit)?, false)
         };

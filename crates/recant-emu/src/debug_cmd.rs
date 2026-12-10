@@ -51,7 +51,10 @@ burns                          list every BURN in the program by PC with its lab
 parks                          list every PARK, WAKE, PARKZ and WAKEZ in the program by PC with its labels
 io[/x|u|d|b]                   show the remaining input and the output as signed (default), hex, unsigned or binary
 state                          show machine state
-disasm [WINDOW]                show words within WINDOW of the PC (default 4)
+disasm [[@]PC|LABEL] [WINDOW]  show words within WINDOW (default 4) of the PC, or of @PC, LABEL or PC WINDOW, with > at the PC
+ios                            list every IN_EXCH and OUT_COMMIT in the program by PC with its labels
+branches                       list every BNZ, CBNZ, BGTZ, CBGTZ, BRA, CBRA and SWAPBR in the program by PC with its labels
+halts                          list every HALT in the program by PC with its labels
 stats                          show executed step counts by direction and family
 steps [N|reset]                show the step limit per command, set it to N, or restore the startup limit
 reset                          restore initial state and stats, keep breaks, watches and displays, and marks and the step limit
@@ -74,6 +77,8 @@ goto init travels to step 0 like goto 0, and goto now stays at the current step.
 labels, status, regs and mem only inspect: they are not stops and do not change the previous state.
 burns, parks and io only inspect in the same way. burns and parks list every program word that
 decodes to one, reached or not. io shows the input words not yet read and the output words written.
+ios, branches and halts list every matching program word by PC, reached or not, and only inspect.
+disasm N alone uses N as the WINDOW: write @N, or give a WINDOW, to center on PC N. disasm only inspects.
 diff prev compares with the machine state before the last step, continue, burn, park,
 until, goto or reset command, and goto prev travels to its step. A command that fails,
 or a goto refused by the step limit, does not change that state.
@@ -348,14 +353,6 @@ fn dispatch(
         }
         ["flags"] => debug_fmt::flags(out, session)?,
         ["state"] => write!(out, "{}", trace::state(session.machine()))?,
-        ["disasm", window @ ..] if window.len() <= 1 => {
-            let window = window
-                .first()
-                .map(|n| decimal(n, "window"))
-                .transpose()?
-                .unwrap_or(4);
-            debug_fmt::disasm(out, session, window)?;
-        }
         ["reset"] => {
             session.record_previous();
             session.reset();
@@ -453,7 +450,7 @@ fn breakpoint_pc(session: &Session, text: &str) -> Result<u32, String> {
     Ok(pc)
 }
 
-fn program_pc(session: &Session, text: &str) -> Result<u32, String> {
+pub(crate) fn program_pc(session: &Session, text: &str) -> Result<u32, String> {
     let pc = breakpoint_pc(session, text)?;
     if session.machine().prog.get(pc as usize).is_none() {
         return Err(format!("PC {pc} is outside program memory"));

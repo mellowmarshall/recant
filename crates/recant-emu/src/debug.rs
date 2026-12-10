@@ -110,6 +110,8 @@ pub enum Stop {
     Branch(u32),
     #[doc = "An `EXCH` or `MXOR` at this PC completed in the command's direction."]
     Memory(u32),
+    #[doc = "A `SWAP` or `CSWAP` at this PC completed in the command's direction, taken or not."]
+    Swap(u32),
     #[doc = "A step landed at this one-shot `until` or `runtil` target PC."]
     Until(u32),
     #[doc = "A step made this one-shot `until` or `runtil` condition hold. The text is the condition's canonical form."]
@@ -161,6 +163,7 @@ enum Goal<'a> {
     Park,
     Branch,
     Memory,
+    Swap,
     Until(u32),
     Cond(&'a Cond),
 }
@@ -327,6 +330,16 @@ impl Session {
         self.go(Dir::Backward, Goal::Memory)
     }
 
+    #[doc = "Continue forward until a `SWAP` or `CSWAP` completes, taken or not. A watchpoint or breakpoint hit by the same step wins."]
+    pub fn run_to_swap(&mut self) -> RunReport {
+        self.go(Dir::Forward, Goal::Swap)
+    }
+
+    #[doc = "Continue backward until a `SWAP` or `CSWAP` is undone. Stop earlier like `rcont`."]
+    pub fn run_to_rswap(&mut self) -> RunReport {
+        self.go(Dir::Backward, Goal::Swap)
+    }
+
     #[doc = "Continue forward until a step lands at `target`, without a permanent breakpoint. The starting PC does not match."]
     pub fn run_until(&mut self, target: u32) -> RunReport {
         self.go(Dir::Forward, Goal::Until(target))
@@ -481,6 +494,7 @@ impl Goal<'_> {
                 | Instr::Swapbr { .. },
             ) => Some(Stop::Branch(pc)),
             (Self::Memory, Instr::Exch { .. } | Instr::Mxor { .. }) => Some(Stop::Memory(pc)),
+            (Self::Swap, Instr::Swap { .. } | Instr::Cswap { .. }) => Some(Stop::Swap(pc)),
             (Self::Until(target), _) if at == target => Some(Stop::Until(target)),
             (Self::Cond(cond), _) if cond.holds(machine) => Some(Stop::UntilCond(cond.to_string())),
             _ => None,

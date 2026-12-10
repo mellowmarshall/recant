@@ -1,9 +1,13 @@
 use recant_syntax::grammar::TERMINALS;
+use recant_syntax::lexer::{Kind, Token};
 
 pub(crate) fn keywords(modern: bool) -> impl Iterator<Item = &'static str> {
     TERMINALS
         .into_iter()
-        .filter(|word| word.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+        .filter(|word| {
+            word.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
         .filter(move |word| {
             if modern {
                 !matches!(
@@ -14,6 +18,7 @@ pub(crate) fn keywords(modern: bool) -> impl Iterator<Item = &'static str> {
                 !recant_syntax::edition::modern_only(word)
             }
         })
+        .chain(["true", "false"].into_iter().filter(move |_| modern))
 }
 
 pub(crate) fn keyword_detail(word: &str) -> &'static str {
@@ -67,16 +72,78 @@ pub(crate) fn keyword_detail(word: &str) -> &'static str {
         "out_commit" => "Commits a public word to the output stream.",
         "skip" => "Leaves the store unchanged.",
         "m" => "Accesses a word in data memory.",
+        "type" => "Defines a type alias in edition 2027.",
+        "mut" => "Marks a borrow (&mut) or compile-time binding (let mut) as mutable.",
+        "rev" => "Reverses the iteration order of a range or const array loop.",
+        "step_by" => "Steps a range or const array loop by a positive constant stride.",
+        "return" => "Returns a value from a compile-time const fn.",
+        "while" => "Repeats a compile-time const fn loop while a condition or pattern holds.",
+        "break" => "Exits the enclosing compile-time const fn loop.",
+        "continue" => "Skips to the next iteration of the enclosing compile-time const fn loop.",
+        "true" => "Boolean literal with value 1.",
+        "false" => "Boolean literal with value 0.",
         _ => "Recant keyword.",
     }
 }
 
-pub(crate) fn retag(tokens: &[recant_syntax::lexer::Token], index: usize) -> bool {
+pub(crate) fn retag(tokens: &[Token], index: usize) -> bool {
     recant_syntax::edition::is_modern(tokens)
         && tokens
             .get(index)
             .is_some_and(|token| token.matches_terminal("retag"))
         && tokens
             .get(index + 1)
-            .is_some_and(|next| next.kind == recant_syntax::lexer::Kind::Identifier)
+            .is_some_and(|next| next.kind == Kind::Identifier)
+}
+
+pub(crate) fn impl_header(tokens: &[Token], index: usize) -> bool {
+    if !(tokens
+        .get(index)
+        .is_some_and(|token| token.matches_terminal("impl"))
+        && recant_syntax::edition::is_modern(tokens))
+    {
+        return false;
+    }
+    let text = |at: usize| tokens.get(at).map(|token| token.text.as_str());
+    let name = |at: usize| tokens.get(at).is_some_and(|t| t.kind == Kind::Identifier);
+    let mut at = index + 1;
+    if text(at) == Some("<") {
+        let Some(after) = skip_angles(tokens, at) else {
+            return false;
+        };
+        at = after;
+    }
+    if !name(at) {
+        return false;
+    }
+    at += 1;
+    while text(at) == Some("::") && name(at + 1) {
+        at += 2;
+    }
+    if text(at) == Some("<") {
+        let Some(after) = skip_angles(tokens, at) else {
+            return false;
+        };
+        at = after;
+    }
+    text(at) == Some("{")
+}
+
+fn skip_angles(tokens: &[Token], open: usize) -> Option<usize> {
+    let mut angles = 0usize;
+    let mut nested = 0usize;
+    for (at, token) in tokens.iter().enumerate().skip(open) {
+        match token.text.as_str() {
+            "(" | "[" | "{" => nested += 1,
+            ")" | "]" | "}" => nested = nested.checked_sub(1)?,
+            "<" if nested == 0 => angles += 1,
+            ">" if nested == 0 => angles = angles.checked_sub(1)?,
+            ">>" if nested == 0 => angles = angles.checked_sub(2)?,
+            _ => {}
+        }
+        if angles == 0 && nested == 0 {
+            return Some(at + 1);
+        }
+    }
+    None
 }

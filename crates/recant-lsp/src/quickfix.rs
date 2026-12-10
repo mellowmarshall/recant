@@ -28,37 +28,41 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Po
     let text = &doc.graph.files[0].text;
     let start = doc.lines[0].clamp(text, start);
     let end = doc.lines[0].clamp(text, end);
-    let mut actions: Vec<_> = doc
-        .diagnostics
-        .iter()
-        .filter_map(|report| {
-            let hint = report.code?.hint();
-            if hint.is_empty() || !overlap(report.span, Span::new(start, end)) {
-                return None;
-            }
-            let item = diagnostic(doc, report);
-            if !reported.is_empty()
-                && !reported.iter().any(|d| {
-                    d.get("code") == item.get("code") && d.get("range") == item.get("range")
-                })
-            {
-                return None;
-            }
-            Some(object([
-                ("title", string(hint)),
-                ("kind", string("quickfix")),
-                ("diagnostics", Json::Array(vec![item])),
-                (
-                    "command",
-                    object([
-                        ("title", string(hint)),
-                        ("command", string(SHOW_HINT)),
-                        ("arguments", Json::Array(vec![string(hint)])),
-                    ]),
-                ),
-            ]))
-        })
-        .collect();
+    let mut actions: Vec<Json> = Vec::new();
+    let mut hinted: Vec<(&str, Span)> = Vec::new();
+    for report in &doc.diagnostics {
+        let Some(hint) = report.code.map(Code::hint) else {
+            continue;
+        };
+        if hint.is_empty()
+            || !overlap(report.span, Span::new(start, end))
+            || hinted.contains(&(hint, report.span))
+        {
+            continue;
+        }
+        let item = diagnostic(doc, report);
+        if !reported.is_empty()
+            && !reported
+                .iter()
+                .any(|d| d.get("code") == item.get("code") && d.get("range") == item.get("range"))
+        {
+            continue;
+        }
+        hinted.push((hint, report.span));
+        actions.push(object([
+            ("title", string(hint)),
+            ("kind", string("quickfix")),
+            ("diagnostics", Json::Array(vec![item])),
+            (
+                "command",
+                object([
+                    ("title", string(hint)),
+                    ("command", string(SHOW_HINT)),
+                    ("arguments", Json::Array(vec![string(hint)])),
+                ]),
+            ),
+        ]));
+    }
     for report in &doc.diagnostics {
         if !overlap(report.span, Span::new(start, end)) {
             continue;
@@ -278,7 +282,9 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
     }
     if after_stage > doc.stage {
         let edited = Span::new(span.start, span.start + replacement.len());
-        return !after.iter().any(|d| overlap(d.span, edited));
+        return !after
+            .iter()
+            .any(|d| overlap(d.span, edited) || leaves_parked(d, replacement));
     }
     if after_stage < doc.stage || after.len() >= doc.diagnostics.len() {
         return false;
@@ -297,6 +303,16 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
         });
         found.map(|i| used[i] = true).is_some()
     })
+}
+
+#[doc = "Whether `report` says `main` ends with the identifier `name` parked."]
+fn leaves_parked(report: &Report, name: &str) -> bool {
+    let ident = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    ident
+        && report.code == Some(Code::EndParked)
+        && (report.message.contains(&format!("`{name}`"))
+            || report.message.contains(&format!("`{name}__")))
 }
 
 fn shift_span(target: Span, edit: Span, rep_len: usize) -> Option<Span> {

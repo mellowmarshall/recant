@@ -166,40 +166,6 @@ impl Writes {
                 };
                 let mut fields = match base.trim() {
                     "poison" | "undef" => vec![None; ws.len()],
-                    b if b.starts_with('{') && b.ends_with('}') => {
-                        let elems = split_top(&b[1..b.len() - 1]);
-                        if elems.len() != ws.len() {
-                            return Err("insertvalue base aggregate arity mismatch".to_string());
-                        }
-                        let mut fs = Vec::with_capacity(ws.len());
-                        let mut has_poison = false;
-                        for (e, &ew) in elems.iter().zip(ws) {
-                            let (et, ev) =
-                                e.trim().split_once(' ').ok_or("insertvalue base field")?;
-                            if width(et)? != ew {
-                                return Err("insertvalue base field width is not the signature's"
-                                    .to_string());
-                            }
-                            let ev = ev.trim();
-                            if ev == "poison" {
-                                has_poison = true;
-                                fs.push(None);
-                            } else {
-                                let half = 1i128 << (ew - 1);
-                                let parsed = ev
-                                    .parse::<i128>()
-                                    .ok()
-                                    .filter(|&x| -half <= x && x < half)
-                                    .ok_or_else(|| format!("insertvalue base field `{e}`"))?;
-                                let mask = (1u64 << ew) - 1;
-                                fs.push(Some(Arg::Int((parsed as u64) & mask)));
-                            }
-                        }
-                        if !has_poison {
-                            return Err("full-constant aggregate base without `poison`".to_string());
-                        }
-                        fs
-                    }
                     b => {
                         let b = b.strip_prefix('%').unwrap_or(b).trim_matches('"');
                         self.aggs

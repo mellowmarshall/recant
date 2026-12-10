@@ -322,14 +322,6 @@ fn check_relu(label: &str, ir: &str) -> (Lifted, Vec<u32>) {
         );
     }
 
-    let l_cb =
-        recant_lift::lift(&pid_quant_ret_ir::relu_const_base_ir(ir), &sym).expect("const-base");
-    assert_eq!(
-        (&l.module, &prog),
-        (&l_cb.module, &pisa_prog(&l_cb)),
-        "{label} const-base parity"
-    );
-
     let l_req = recant_lift::lift(ir, &pid_quant_ret_ir::requantize_sym(ir)).expect("requantize");
     for &(acc, multiplier, shift, zp) in &[
         (0i32, i32::MAX, 0i32, 0i8),
@@ -433,7 +425,7 @@ fn computed_two64_ret_i64_and_low64_guard() {
 fn pid_quant_ret_near_misses_refused_and_mutants_disagree() {
     let ir = whole_dbg0();
     let misses = pid_quant_ret_near::near_misses(ir);
-    assert_eq!(misses.len(), 36);
+    assert_eq!(misses.len(), 34);
     let mut bad = Vec::new();
     for nm in &misses {
         match recant_lift::lift(&nm.ir, &nm.sym) {

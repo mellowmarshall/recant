@@ -65,39 +65,7 @@ pub(crate) fn alloca(c: &mut Cur) -> bool {
         && c.pow2()
 }
 
-/// A 2-field constant aggregate literal `{ iW (poison|C), iW (poison|C) }`
-/// with at least one `poison` field.
-fn const_pair(c: &mut Cur, w: u32) -> bool {
-    c.attempt(|c| {
-        let field = |c: &mut Cur| -> Option<bool> {
-            if c.ty_int() != Some(w) {
-                return None;
-            }
-            if c.w("poison") {
-                Some(true)
-            } else if c.int_of(w) {
-                Some(false)
-            } else {
-                None
-            }
-        };
-        if !c.p('{') {
-            return false;
-        }
-        let Some(p0) = field(c) else {
-            return false;
-        };
-        if !c.p(',') {
-            return false;
-        }
-        let Some(p1) = field(c) else {
-            return false;
-        };
-        (p0 || p1) && c.p('}')
-    })
-}
-
-/// `%v = insertvalue { iW, iW } %a|poison|{ iW ..., iW ... }, iW v, 0|1`
+/// `%v = insertvalue { iW, iW } %a|poison, iW v, 0|1`
 /// (`W` 8, 16 or 32; `v` a local or in-range integer constant).
 pub(crate) fn insertvalue(c: &mut Cur) -> bool {
     if !(c.def() && c.w("insertvalue") && c.p('{')) {
@@ -109,7 +77,7 @@ pub(crate) fn insertvalue(c: &mut Cur) -> bool {
     c.p(',')
         && c.ty_int() == Some(w)
         && c.p('}')
-        && (c.local() || c.w("poison") || const_pair(c, w))
+        && (c.local() || c.w("poison"))
         && c.p(',')
         && c.ty_int() == Some(w)
         && c.val(w)

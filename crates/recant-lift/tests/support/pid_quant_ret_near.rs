@@ -4,7 +4,7 @@
 
 use crate::key_gen_ir;
 use crate::pid_quant_ret_ir::{
-    IntegratorParts, ReluParts, ResetParts, attr_group, edit_attr, edit_line, relu_const_base_ir,
+    IntegratorParts, ReluParts, ResetParts, attr_group, edit_attr, edit_line,
 };
 
 /// Which reader entry points report the named refusal.
@@ -334,13 +334,27 @@ fn reset_near_misses(ir: &str) -> Vec<NearMiss> {
 
 fn relu_near_misses(ir: &str) -> Vec<NearMiss> {
     let q = ReluParts::inspect(ir);
-    let cb = relu_const_base_ir(ir);
-    let cb_body = key_gen_ir::body(&cb, &q.sym);
-    let cb_ins = cb_body
-        .lines()
-        .find(|l| l.contains("insertvalue { i8, i8 } { i8 poison, i8 127 }"))
-        .expect("const-base insertvalue")
-        .to_string();
+    let const_base_ir = |base: &str| {
+        let body = key_gen_ir::body(&q.base, &q.sym);
+        let lines: Vec<String> = body
+            .lines()
+            .filter(|l| *l != q.ins1_line)
+            .map(|l| {
+                if l == q.ins0_line {
+                    format!(
+                        "  %{} = insertvalue {{ i8, i8 }} {base}, i8 %{}, 0",
+                        q.ins0_ssa, q.zp_param
+                    )
+                } else if l == q.ret_line {
+                    format!("  ret {{ i8, i8 }} %{}", q.ins0_ssa)
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect();
+        let replaced = q.base.replacen(body, &lines.join("\n"), 1);
+        key_gen_ir::slice(&replaced, &[q.sym.as_str()])
+    };
 
     let unset_field1 = {
         let body = key_gen_ir::body(&q.base, &q.sym);
@@ -429,43 +443,15 @@ fn relu_near_misses(ir: &str) -> Vec<NearMiss> {
             "(`insertvalue { i8, i8 }`)",
         ),
         whole(
-            "relu: full-constant aggregate base { i8 0, i8 127 } without poison",
+            "relu: constant aggregate literal base { i8 poison, i8 127 } refused",
             &q.sym,
-            edit_line(
-                &cb,
-                &q.sym,
-                &cb_ins,
-                ("{ i8 poison, i8 127 }", "{ i8 0, i8 127 }"),
-            ),
-            "(`insertvalue { i8, i8 }`)",
-        ),
-        whole_split(
-            "relu: constant aggregate base double-set field 1",
-            &q.sym,
-            edit_line(&cb, &q.sym, &cb_ins, (", 0", ", 1")),
-            "field 1 set twice",
-            "field 1 is set twice",
-        ),
-        whole(
-            "relu: constant aggregate base out-of-range 128",
-            &q.sym,
-            edit_line(
-                &cb,
-                &q.sym,
-                &cb_ins,
-                ("{ i8 poison, i8 127 }", "{ i8 poison, i8 128 }"),
-            ),
+            const_base_ir("{ i8 poison, i8 127 }"),
             "(`insertvalue { i8, i8 }`)",
         ),
         whole(
-            "relu: constant aggregate base field width mismatch",
+            "relu: full-constant aggregate base { i8 0, i8 127 } refused",
             &q.sym,
-            edit_line(
-                &cb,
-                &q.sym,
-                &cb_ins,
-                ("{ i8 poison, i8 127 }", "{ i8 poison, i16 127 }"),
-            ),
+            const_base_ir("{ i8 0, i8 127 }"),
             "(`insertvalue { i8, i8 }`)",
         ),
         whole_split(
@@ -484,7 +470,7 @@ fn relu_near_misses(ir: &str) -> Vec<NearMiss> {
     ]
 }
 
-/// All 36 dual-reader near misses across `integrator` (12), `reset` (9), `relu` (15).
+/// All 34 dual-reader near misses across `integrator` (12), `reset` (9), `relu` (13).
 pub fn near_misses(ir: &str) -> Vec<NearMiss> {
     let mut out = integrator_near_misses(ir);
     out.extend(reset_near_misses(ir));

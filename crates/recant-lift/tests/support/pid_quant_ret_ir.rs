@@ -4,8 +4,8 @@
 //! `recant_workloads::quant::Activation::relu` (#1603).
 //!
 //! Zero hardcoded compiler-chosen SSA names: every symbol, parameter, load,
-//! store, `insertvalue`, and `ret` line is discovered structurally so every
-//! test behaves identically across `dbg0`/`dbg2` and `CARGO_INCREMENTAL=0/1`.
+//! store, `insertvalue`, and `ret` line is discovered structurally across
+//! whole-crate RV32IM IR (`CARGO_INCREMENTAL=1`, `dbg0` and `dbg2`).
 //! Shared between `recant-lift/tests/lift/pid_quant_ret.rs` and
 //! `recant-smt/tests/certs/pid_quant_ret.rs`.
 
@@ -322,31 +322,6 @@ impl ReluParts {
             ret_line,
         }
     }
-}
-
-/// Rewrite `Activation::relu` into the single-step constant aggregate literal
-/// base form `insertvalue { i8, i8 } { i8 poison, i8 127 }, i8 %zp, 0`.
-#[allow(dead_code)]
-pub fn relu_const_base_ir(ir: &str) -> String {
-    let r = ReluParts::inspect(ir);
-    let body = key_gen_ir::body(&r.base, &r.sym);
-    let mut lines = Vec::new();
-    for l in body.lines() {
-        if l == r.ins0_line {
-            lines.push(format!(
-                "  %{} = insertvalue {{ i8, i8 }} {{ i8 poison, i8 127 }}, i8 %{}, 0",
-                r.ins0_ssa, r.zp_param
-            ));
-        } else if l == r.ins1_line {
-            continue;
-        } else if l == r.ret_line {
-            lines.push(format!("  ret {{ i8, i8 }} %{}", r.ins0_ssa));
-        } else {
-            lines.push(l.to_string());
-        }
-    }
-    let replaced = r.base.replacen(body, &lines.join("\n"), 1);
-    key_gen_ir::slice(&replaced, &[r.sym.as_str()])
 }
 
 /// Standalone RV32IM computed two-word `i64` return module (`add i64` + `ret i64`)

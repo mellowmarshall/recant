@@ -310,11 +310,6 @@ fn pid_quant_ret_readers_agree_refuse_near_misses_and_build_certs() {
             }
             total_certs += certs.len();
         }
-        let rel_s = pid_quant_ret_ir::relu_sym(ir);
-        let (f_real, _) = both(ir, &rel_s);
-        let (f_cb, l_cb) = both(&pid_quant_ret_ir::relu_const_base_ir(ir), &rel_s);
-        assert_eq!(f_real.rets, f_cb.rets, "{tag} const-base rets");
-        assert_eq!(certificates(&f_cb, &l_cb, "relu-const-base").len(), 5);
     }
 
     let (f_add, l_add) = both(
@@ -341,7 +336,7 @@ fn pid_quant_ret_readers_agree_refuse_near_misses_and_build_certs() {
     );
 
     let misses = pid_quant_ret_near::near_misses(ir0);
-    assert_eq!(misses.len(), 36);
+    assert_eq!(misses.len(), 34);
     let mut bad = Vec::new();
     for nm in &misses {
         let w = nm.mode == Mode::Whole;

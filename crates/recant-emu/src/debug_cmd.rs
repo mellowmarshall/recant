@@ -2,43 +2,49 @@ use std::error::Error;
 use std::io::{self, BufRead, Write};
 
 use crate::asm_operand::{Labels, eval, reg};
-use crate::debug::{Session, Watch};
-use crate::debug_cond::Cond;
+use crate::debug::{Session, Stop, Watch};
+use crate::debug_cond::{Cond, Operand};
 use crate::{debug_fmt, trace};
 
 #[doc = "The debugger command summary printed by `help`."]
 pub const HELP: &str = "\
-s, step [N]           step forward (default 1)
-sb, step-back [N]     step backward (default 1)
-c, cont              continue forward
-rc, rcont            continue backward, stopping on return to the start
-burn                 continue forward until a BURN completes
-rburn                continue backward to the BURN horizon
-park                 continue forward until a PARK, WAKE, PARKZ or WAKEZ completes
-rpark                continue backward until one of those is undone
-until PC|LABEL | if COND   continue forward to PC, or until COND holds
-runtil PC|LABEL | if COND  continue backward to PC, or until COND holds
+s, step [N]                  step forward (default 1)
+sb, step-back [N]            step backward (default 1)
+c, cont                      continue forward
+rc, rcont                    continue backward, stopping on return to the start
+burn                         continue forward until a BURN completes
+rburn                        continue backward to the BURN horizon
+park                         continue forward until a PARK, WAKE, PARKZ or WAKEZ completes
+rpark                        continue backward until one of those is undone
+until PC|LABEL | if COND     continue forward to PC, or until COND holds
+runtil PC|LABEL | if COND    continue backward to PC, or until COND holds
+goto STEP                    travel to step STEP from the start, ignoring breaks and watches
 b, break PC|LABEL [if COND]  set a breakpoint, stopping only when COND holds
-db, delete PC|LABEL   remove a breakpoint
-bl, breaks           list breakpoints
-w, watch TARGET [if COND]  watch rN, mem[ADDR], or park[rN], stopping only when COND holds
-dw, unwatch INDEX    remove a watch by its zero-based index
-wl, watches          list watches
-regs                 show registers
-mem [START [LEN]]    show data words (default first 16)
-flags                show park flags
-state                show machine state
-disasm [WINDOW]      show words within WINDOW of the PC (default 4)
-stats                show executed step counts by direction and family
-reset                restore initial state and stats, keep breakpoints and watches
-help                 show commands
-q, quit              exit debugger
+db, delete PC|LABEL          remove a breakpoint
+bl, breaks                   list breakpoints
+w, watch TARGET [if COND]    watch rN, mem[ADDR], or park[rN], stopping only when COND holds
+dw, unwatch INDEX            remove a watch by its zero-based index
+wl, watches                  list watches
+p, print TARGET|COND         show rN, mem[ADDR], park[rN], pc or br, or whether COND holds
+where                        show the step, direction, PC and instruction
+diff                         show what changed from the initial state
+regs                         show registers
+mem [START [LEN]]            show data words (default first 16)
+flags                        show park flags
+state                        show machine state
+disasm [WINDOW]              show words within WINDOW of the PC (default 4)
+stats                        show executed step counts by direction and family
+reset                        restore initial state and stats, keep breakpoints and watches
+help                         show commands
+q, quit                      exit debugger
 
 COND compares rN, mem[ADDR], park[rN], pc, br and literals with == != < <= > >=.
 Words compare as signed 32-bit values; literals are decimal or 0x hex.
 Park flags compare with == or != against park[rN], Live, Peak or NullZero.
 Combine comparisons with !, &&, || and ( ). until COND works without if.
 An empty line in a terminal repeats the last step, continue, burn, park or until command.
+A comment or ; alone does not repeat. goto counts steps from the start and replays
+from it when a horizon such as BURN blocks a backward step.
 
 Execution skips the breakpoint at the starting PC and checks where each step lands.
 A watchpoint or breakpoint hit wins over a burn, park or until stop on the same step.
@@ -89,7 +95,7 @@ pub fn run_commands(
         let text = text.map_err(io_error)?;
         let command = text.split([';', '#']).next().unwrap_or_default();
         let mut tokens: Vec<&str> = command.split_whitespace().collect();
-        if interactive && tokens.is_empty() {
+        if interactive && text.trim().is_empty() {
             tokens = last.iter().flatten().map(String::as_str).collect();
         }
         match execute(session, &mut output, &tokens) {
@@ -175,7 +181,19 @@ fn execute(
             debug_fmt::stop(out, session, report)?;
         }
         ["until" | "runtil", at] => {
-            let pc = program_pc(session, at)?;
+            let pc = program_pc(session, at).map_err(|error| {
+                match Operand::parse_target(at, session.machine()) {
+                    Ok(operand) if session.labels().get(*at).is_none() => {
+                        let example = if matches!(operand, Operand::Park(_)) {
+                            "Live"
+                        } else {
+                            "0"
+                        };
+                        format!("expected a comparison after '{at}' (e.g. {at} == {example})")
+                    }
+                    _ => error,
+                }
+            })?;
             let report = if tokens[0] == "until" {
                 session.run_until(pc)
             } else {
@@ -183,6 +201,26 @@ fn execute(
             };
             debug_fmt::stop(out, session, report)?;
         }
+        ["goto", step] => {
+            let report = session.goto(decimal(step, "step number")?);
+            if report.stop == Stop::Completed {
+                let at = debug_fmt::location(session, session.machine().pc);
+                writeln!(out, "at step {} | {at}", session.position())?;
+            } else {
+                debug_fmt::stop(out, session, report)?;
+            }
+        }
+        ["p" | "print"] => return Err("print requires an operand or condition".into()),
+        ["p" | "print", one] if !is_cond(one) => {
+            let operand = Operand::parse_target(one, session.machine())?;
+            debug_fmt::print(out, session, operand)?;
+        }
+        ["p" | "print", cond @ ..] => {
+            let cond = Cond::parse(&cond.join(" "), session.machine())?;
+            writeln!(out, "{cond} = {}", cond.holds(session.machine()))?;
+        }
+        ["where"] => debug_fmt::position(out, session)?,
+        ["diff"] => debug_fmt::diff(out, session)?,
         ["stats"] => debug_fmt::totals(out, session.totals())?,
         ["b" | "break", at] => {
             let pc = breakpoint_pc(session, at)?;

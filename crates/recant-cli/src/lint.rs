@@ -25,7 +25,8 @@ use recant_mir::lower::{SourceMap, lower_contracted};
 use recant_mir::{park, wf};
 use recant_syntax::contracts;
 use std::borrow::Cow;
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Rule {
@@ -130,15 +131,30 @@ impl Checked {
 }
 
 pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
-    let paths = files::discover(&c.paths)?;
+    let mut inputs: Vec<(PathBuf, bool)> = files::discover(&c.paths)?
+        .into_iter()
+        .map(|path| (path, false))
+        .collect();
+    if c.stdin {
+        inputs.push((c.stdin_filepath.as_deref().unwrap_or("-").into(), true));
+    }
     let params = idle::params(c.params.as_deref())?;
     let mut report = render::Report::default();
     let mut errors = false;
     let mut diffs = String::new();
-    for path in &paths {
+    for (path, stdin) in &inputs {
         let filename = path.to_string_lossy();
-        let original = std::fs::read_to_string(path)
-            .map_err(|e| stages::fail(Exit::Io, format!("{filename}: {e}")))?;
+        let original = if *stdin {
+            let mut source = String::new();
+            std::io::stdin()
+                .lock()
+                .read_to_string(&mut source)
+                .map_err(|e| stages::fail(Exit::Io, format!("stdin: {e}")))?;
+            source
+        } else {
+            std::fs::read_to_string(path)
+                .map_err(|e| stages::fail(Exit::Io, format!("{filename}: {e}")))?
+        };
         let checked = match Checked::read(path, &original) {
             Ok(checked) => checked,
             Err(Invalid::Source(ds)) => {
@@ -159,7 +175,7 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
             Some(src) if c.diff && src != original => {
                 diffs.push_str(&recant_fmt::unified_diff(&filename, &original, &src));
             }
-            Some(src) if !c.diff => files::replace(path, &original, &src)?,
+            Some(src) if !c.diff && !stdin => files::replace(path, &original, &src)?,
             _ => {}
         }
     }
@@ -172,7 +188,7 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
         return Ok(if ok { Exit::Ok } else { Exit::Diagnostics });
     }
     let ok = !errors && report.remaining() == 0;
-    stages::say(&report.output(paths.len(), ok, c.format))?;
+    stages::say(&report.output(inputs.len(), ok, c.format))?;
     Ok(if ok { Exit::Ok } else { Exit::Diagnostics })
 }
 
@@ -192,6 +208,8 @@ pub(crate) fn session(path: &Path, src: &str) -> Result<(String, String), String
         format: crate::sarif::OutputFormat::Json,
         rules: Rule::ALL.to_vec(),
         params: None,
+        stdin: false,
+        stdin_filepath: None,
     };
     let mut report = render::Report::default();
     fix::lint(path, src, checked, None, &options, &mut report);

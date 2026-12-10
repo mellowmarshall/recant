@@ -2,6 +2,7 @@
 //! recant-emu's CLI): one command, one file, and the command's flags. A flag
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
+//! Before `--`, `lint` reads `-` as standard input.
 
 use crate::args_check;
 use crate::args_cost::{self, CostCmd};
@@ -261,6 +262,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     let mut files = Vec::new();
     let mut seen: Vec<(&str, Option<&str>)> = Vec::new();
     let mut files_only = false;
+    let mut stdin_count = 0usize;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         let a = a.as_str();
@@ -269,6 +271,10 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             continue;
         }
         if files_only || !a.starts_with('-') || a == "-" {
+            if cmd == "lint" && !files_only && a == "-" {
+                stdin_count += 1;
+                continue;
+            }
             if !matches!(cmd, "test" | "lint" | "doc" | "check") && !files.is_empty() {
                 return Err(format!("a second file `{a}`"));
             }
@@ -308,7 +314,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         return args_check::check(files, &get).map(|c| Some(Cmd::Check(c)));
     }
     if cmd == "lint" {
-        return args_lint::lint(files, &get, &seen).map(|c| Some(Cmd::Lint(c)));
+        return args_lint::lint(files, stdin_count, &get, &seen).map(|c| Some(Cmd::Lint(c)));
     }
     if cmd == "doc" {
         return doc::parse_args(files, &get).map(|c| Some(Cmd::Doc(c)));

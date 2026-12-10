@@ -18,7 +18,7 @@ pub(crate) fn find(doc: &Analysis, offset: usize) -> Json {
     })
 }
 
-fn target(doc: &Analysis, offset: usize) -> Option<Resolved<'_>> {
+pub(crate) fn target(doc: &Analysis, offset: usize) -> Option<Resolved<'_>> {
     let index = symbols::token_at(&doc.graph.files[0].tokens, offset)?;
     if !symbols::contains(doc.graph.files[0].tokens[index].span, offset) {
         return None;

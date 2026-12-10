@@ -59,12 +59,9 @@ fn piped(program: &str, dir: &Path, args: &[&str], input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    if let Err(err) = child.stdin.take().unwrap().write_all(input.as_bytes()) {
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe, "{err}");
+    }
     child.wait_with_output().unwrap()
 }
 
@@ -335,4 +332,67 @@ fn fmt_diff_handles_large_all_changed_files_and_spaced_paths() {
     let applied = piped("patch", root, &["-p1", "--silent"], &diff.out);
     assert!(applied.status.success(), "{applied:?}");
     assert_eq!(dir.read("large.rc"), expected_large);
+}
+
+#[cfg(unix)]
+#[test]
+fn fmt_write_replaces_atomically_and_keeps_mode_and_symlinks() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = Directory::new();
+    let root = dir.root();
+    dir.write("exec.rc", RAW);
+    let exec = root.join("exec.rc");
+    fs::set_permissions(&exec, fs::Permissions::from_mode(0o755)).unwrap();
+    dir.write("target.rc", RAW);
+    symlink(root.join("target.rc"), root.join("link.rc")).unwrap();
+    let result = recant_in(root, &["fmt", "--write", "exec.rc", "link.rc"]);
+    assert_eq!(result.code, Exit::Ok, "{result:?}");
+    assert_eq!(dir.read("exec.rc"), FORMATTED);
+    let mode = fs::metadata(&exec).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o755);
+    assert!(
+        fs::symlink_metadata(root.join("link.rc"))
+            .unwrap()
+            .is_symlink()
+    );
+    assert_eq!(dir.read("target.rc"), FORMATTED);
+    let leftovers = fs::read_dir(root)
+        .unwrap()
+        .filter(|e| {
+            let name = e.as_ref().unwrap().file_name();
+            name.to_string_lossy().starts_with(".recant-fmt-")
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+}
+
+#[test]
+fn fmt_dash_after_separator_is_a_literal_file() {
+    let dir = Directory::new();
+    let root = dir.root();
+    dir.write("-", RAW);
+    let result = stdin(root, &["fmt", "--", "-"], "fn other( {");
+    assert_eq!(result.status.code(), Some(0), "{result:?}");
+    assert_eq!(text(&result.stdout), FORMATTED);
+    let result = stdin(root, &["fmt", "--stdin-filepath", "a.rc", "--", "-"], RAW);
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let error = text(&result.stderr);
+    assert!(
+        error.contains("--stdin-filepath needs the stdin path -"),
+        "{error}"
+    );
+    let result = stdin(root, &["fmt", "--write", "--", "-"], RAW);
+    assert_ne!(result.status.code(), Some(0), "{result:?}");
+    let error = text(&result.stderr);
+    assert!(!error.contains("cannot be used with --write"), "{error}");
+    assert!(
+        error.contains("-: expected a .rc file or directory"),
+        "{error}"
+    );
+    assert_eq!(dir.read("-"), RAW);
+    dir.write("-a.rc", RAW);
+    let result = stdin(root, &["fmt", "--check", "-", "--", "-a.rc"], RAW);
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert_eq!(text(&result.stdout), "-a.rc\n-\n");
+    assert_eq!(dir.read("-a.rc"), RAW);
 }

@@ -51,10 +51,10 @@ pub enum Cond {
     Cmp(Operand, CmpOp, Operand),
     #[doc = "Logical negation."]
     Not(Box<Cond>),
-    #[doc = "Logical and."]
-    And(Box<Cond>, Box<Cond>),
-    #[doc = "Logical or."]
-    Or(Box<Cond>, Box<Cond>),
+    #[doc = "Logical and of a flat chain of two or more terms."]
+    And(Vec<Cond>),
+    #[doc = "Logical or of a flat chain of two or more terms."]
+    Or(Vec<Cond>),
 }
 
 impl Operand {
@@ -90,7 +90,7 @@ impl Operand {
         }
     }
 
-    fn parse(text: &str, machine: &Machine) -> Result<Self, String> {
+    pub(crate) fn parse(text: &str, machine: &Machine) -> Result<Self, String> {
         let bracket = |prefix| text.strip_prefix(prefix).and_then(|t| t.strip_suffix(']'));
         let register = |name: &str, limit: usize| {
             let r = reg_named(name.trim())
@@ -198,8 +198,8 @@ impl Cond {
         match self {
             Self::Cmp(a, op, b) => op.test(a.value(machine), b.value(machine)),
             Self::Not(c) => !c.holds(machine),
-            Self::And(a, b) => a.holds(machine) && b.holds(machine),
-            Self::Or(a, b) => a.holds(machine) || b.holds(machine),
+            Self::And(terms) => terms.iter().all(|c| c.holds(machine)),
+            Self::Or(terms) => terms.iter().any(|c| c.holds(machine)),
         }
     }
 
@@ -210,6 +210,13 @@ impl Cond {
             Self::Not(_) | Self::Cmp(..) => 2,
         }
     }
+}
+
+fn chain(mut terms: Vec<Cond>, join: fn(Vec<Cond>) -> Cond) -> Cond {
+    if terms.len() == 1 {
+        return terms.swap_remove(0);
+    }
+    join(terms)
 }
 
 struct Parser<'a> {
@@ -231,19 +238,19 @@ impl Parser<'_> {
     }
 
     fn or(&mut self) -> Result<Cond, String> {
-        let mut cond = self.and()?;
+        let mut terms = vec![self.and()?];
         while self.eat(&Token::Or) {
-            cond = Cond::Or(Box::new(cond), Box::new(self.and()?));
+            terms.push(self.and()?);
         }
-        Ok(cond)
+        Ok(chain(terms, Cond::Or))
     }
 
     fn and(&mut self) -> Result<Cond, String> {
-        let mut cond = self.unary()?;
+        let mut terms = vec![self.unary()?];
         while self.eat(&Token::And) {
-            cond = Cond::And(Box::new(cond), Box::new(self.unary()?));
+            terms.push(self.unary()?);
         }
-        Ok(cond)
+        Ok(chain(terms, Cond::And))
     }
 
     fn unary(&mut self) -> Result<Cond, String> {
@@ -344,27 +351,25 @@ impl fmt::Display for CmpOp {
 
 impl fmt::Display for Cond {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let side = |f: &mut fmt::Formatter<'_>, c: &Cond, min: u8| {
-            if c.rank() < min {
-                write!(f, "({c})")
-            } else {
-                write!(f, "{c}")
+        let chain = |f: &mut fmt::Formatter<'_>, terms: &[Cond], join: &str, min: u8| {
+            for (index, c) in terms.iter().enumerate() {
+                if index > 0 {
+                    f.write_str(join)?;
+                }
+                if c.rank() < min {
+                    write!(f, "({c})")?;
+                } else {
+                    write!(f, "{c}")?;
+                }
             }
+            Ok(())
         };
         match self {
             Self::Cmp(a, op, b) => write!(f, "{a} {op} {b}"),
             Self::Not(c) if matches!(**c, Self::Not(_)) => write!(f, "!{c}"),
             Self::Not(c) => write!(f, "!({c})"),
-            Self::And(a, b) => {
-                side(f, a, 1)?;
-                f.write_str(" && ")?;
-                side(f, b, 2)
-            }
-            Self::Or(a, b) => {
-                side(f, a, 0)?;
-                f.write_str(" || ")?;
-                side(f, b, 1)
-            }
+            Self::And(terms) => chain(f, terms, " && ", 2),
+            Self::Or(terms) => chain(f, terms, " || ", 1),
         }
     }
 }

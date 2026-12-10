@@ -2,7 +2,7 @@ use crate::debug::{RunReport, Session, Stop};
 use crate::machine::{Dir, Trap};
 
 impl Session {
-    #[doc = "Travel to the step position `target` counted from the initial state, ignoring breakpoints and watchpoints. Step backward when the target is earlier; if a horizon such as `BURN` blocks that, replay forward from the initial state. The whole command shares one step limit, and a trap or the limit stops it where it is."]
+    #[doc = "Travel to the step position `target` counted from the initial state, ignoring breakpoints and watchpoints. Step backward when the target is earlier; if a horizon such as `BURN` blocks that, replay forward from the initial state. The whole command shares one step limit, and a trap or the limit stops it where it is, except that a replay the remaining limit cannot finish is refused before it starts: the session keeps its machine, position and totals and reports `Limit` after 0 steps."]
     pub fn goto(&mut self, target: u64) -> RunReport {
         let target = i128::from(target);
         let distance = |from: i128, to: i128| u64::try_from(to - from).unwrap_or(u64::MAX);
@@ -11,6 +11,7 @@ impl Session {
             let count = distance(self.position, target);
             return self.travel(Dir::Forward, count, &mut budget);
         }
+        let saved = (self.machine.clone(), self.position, self.totals.clone());
         let back = self.travel(Dir::Backward, distance(target, self.position), &mut budget);
         if !matches!(
             back.stop,
@@ -21,9 +22,17 @@ impl Session {
         ) {
             return back;
         }
+        let replay_steps = distance(0, target);
+        if replay_steps > budget {
+            (self.machine, self.position, self.totals) = saved;
+            return RunReport {
+                steps: 0,
+                stop: Stop::Limit,
+            };
+        }
         self.machine.clone_from(&self.initial);
         self.position = 0;
-        let replay = self.travel(Dir::Forward, distance(0, target), &mut budget);
+        let replay = self.travel(Dir::Forward, replay_steps, &mut budget);
         RunReport {
             steps: back.steps + replay.steps,
             stop: replay.stop,

@@ -231,14 +231,18 @@ fn goto_shares_one_step_limit_and_stops_on_traps() {
     let mut s = inline(BURN_LATE, 4);
     assert_eq!(s.goto(4), report(4, Stop::Completed));
     assert_eq!(s.goto(6), report(2, Stop::Completed));
-    assert_eq!(s.goto(4), report(3, Stop::Limit));
-    assert_eq!((s.position(), s.machine().regs[1]), (2, 2));
-    assert_eq!(s.goto(10), report(4, Stop::Limit));
+    let (machine, totals) = (s.machine().clone(), s.totals().clone());
+    assert_eq!(s.goto(4), report(0, Stop::Limit));
+    assert_eq!((s.position(), s.machine().regs[2]), (6, 1));
+    assert_eq!((s.machine(), s.totals()), (&machine, &totals));
     let halt = Stop::Trap {
         pc: 6,
         trap: Trap::THalt,
     };
-    assert_eq!(s.goto(10), report(0, halt));
+    assert_eq!(s.goto(10), report(0, halt.clone()));
+    s.reset();
+    assert_eq!(s.goto(10), report(4, Stop::Limit));
+    assert_eq!(s.goto(10), report(2, halt));
     assert_eq!(s.position(), 6);
 
     let mut limited = fixture("ex_loop.s", 5);

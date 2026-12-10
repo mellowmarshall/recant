@@ -21,11 +21,16 @@ runtil PC|LABEL | if COND    continue backward to PC, or until COND holds
 goto STEP                    travel to step STEP from the start, ignoring breaks and watches
 b, break PC|LABEL [if COND]  set a breakpoint, stopping only when COND holds
 db, delete PC|LABEL          remove a breakpoint
+disable b|break PC|LABEL     disable a breakpoint, keeping it and its condition
+enable b|break PC|LABEL      enable a disabled breakpoint
 bl, breaks                   list breakpoints
 w, watch TARGET [if COND]    watch rN, mem[ADDR], or park[rN], stopping only when COND holds
 dw, unwatch INDEX            remove a watch by its zero-based index
+disable w|watch INDEX        disable a watch, keeping its index and condition
+enable w|watch INDEX         enable a disabled watch
 wl, watches                  list watches
 p, print TARGET|COND         show rN, mem[ADDR], park[rN], pc or br, or whether COND holds
+p/x|u|d TARGET               show rN, mem[ADDR], pc or br as hex, unsigned or signed
 where                        show the step, direction, PC and instruction
 diff                         show what changed from the initial state
 regs                         show registers
@@ -42,6 +47,8 @@ COND compares rN, mem[ADDR], park[rN], pc, br and literals with == != < <= > >=.
 Words compare as signed 32-bit values; literals are decimal or 0x hex.
 Park flags compare with == or != against park[rN], Live, Peak or NullZero.
 Combine comparisons with !, &&, || and ( ). until COND works without if.
+bl and wl mark disabled breakpoints and watches with [disabled].
+print/x, print/u and print/d are long forms of p/x, p/u and p/d.
 An empty line in a terminal repeats the last step, continue, burn, park or until command.
 A comment or ; alone does not repeat. goto counts steps from the start and replays
 from it when a horizon such as BURN blocks a backward step.
@@ -210,6 +217,10 @@ fn execute(
                 debug_fmt::stop(out, session, report)?;
             }
         }
+        [command, args @ ..] if format_spec(command).is_some() => {
+            print_as(session, out, command, args)?;
+        }
+        ["disable" | "enable", args @ ..] => toggle(session, out, tokens[0], args)?,
         ["p" | "print"] => return Err("print requires an operand or condition".into()),
         ["p" | "print", one] if !is_cond(one) => {
             let operand = Operand::parse_target(one, session.machine())?;
@@ -252,10 +263,10 @@ fn execute(
             }
             for &pc in session.breaks() {
                 write!(out, "breakpoint at {}", debug_fmt::location(session, pc))?;
-                match session.break_cond(pc) {
-                    Some(cond) => writeln!(out, " if {cond}")?,
-                    None => writeln!(out)?,
+                if let Some(cond) = session.break_cond(pc) {
+                    write!(out, " if {cond}")?;
                 }
+                writeln!(out, "{}", disabled(session.break_enabled(pc)))?;
             }
         }
         ["w" | "watch", spec] => {
@@ -283,10 +294,10 @@ fn execute(
             }
             for (index, target) in session.watches().iter().enumerate() {
                 write!(out, "watchpoint {index}: {target}")?;
-                match session.watch_cond(index) {
-                    Some(cond) => writeln!(out, " if {cond}")?,
-                    None => writeln!(out)?,
+                if let Some(cond) = session.watch_cond(index) {
+                    write!(out, " if {cond}")?;
                 }
+                writeln!(out, "{}", disabled(session.watch_enabled(index)))?;
             }
         }
         ["regs"] => debug_fmt::regs(out, session)?,
@@ -331,6 +342,83 @@ fn execute(
         }
     }
     Ok(false)
+}
+
+fn disabled(enabled: bool) -> &'static str {
+    if enabled { "" } else { " [disabled]" }
+}
+
+fn toggle(
+    session: &mut Session,
+    out: &mut impl Write,
+    command: &str,
+    args: &[&str],
+) -> Result<(), Box<dyn Error>> {
+    let enabled = command == "enable";
+    match args {
+        ["b" | "break", at] => {
+            let pc = breakpoint_pc(session, at)?;
+            if !session.set_break_enabled(pc, enabled) {
+                return Err(format!("no breakpoint at pc={pc}").into());
+            }
+            let at = debug_fmt::location(session, pc);
+            writeln!(out, "{command}d breakpoint at {at}")?;
+        }
+        ["w" | "watch", index] => {
+            let index = decimal(index, "watch index")?;
+            if !session.set_watch_enabled(index, enabled) {
+                return Err(format!("no watchpoint {index}").into());
+            }
+            let target = session.watches()[index];
+            writeln!(out, "{command}d watchpoint {index}: {target}")?;
+        }
+        [kind, _] if !matches!(*kind, "b" | "break" | "w" | "watch") => {
+            return Err(
+                format!("invalid {command} kind '{kind}': expected b, break, w or watch").into(),
+            );
+        }
+        _ => {
+            return Err(
+                format!("usage: {command} b|break PC|LABEL or {command} w|watch INDEX").into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn format_spec(command: &str) -> Option<&str> {
+    command
+        .strip_prefix("p/")
+        .or_else(|| command.strip_prefix("print/"))
+}
+
+fn print_as(
+    session: &Session,
+    out: &mut impl Write,
+    command: &str,
+    args: &[&str],
+) -> Result<(), Box<dyn Error>> {
+    let spec = format_spec(command).unwrap_or_default();
+    if !matches!(spec, "x" | "u" | "d") {
+        return Err(format!("invalid print format '/{spec}': expected /x, /u or /d").into());
+    }
+    if args.iter().any(|arg| is_cond(arg)) {
+        return Err(format!("{command} shows a value, not a condition: use p COND").into());
+    }
+    let [target] = args else {
+        return Err(format!("{command} requires one target: rN, mem[ADDR], pc or br").into());
+    };
+    let operand = Operand::parse(target, session.machine())?;
+    if operand.is_literal() {
+        return Err(format!("'{target}' is a literal: expected rN, mem[ADDR], pc or br").into());
+    }
+    if matches!(operand, Operand::Park(_)) {
+        return Err(
+            format!("{command} cannot format the park flag {operand}: use p {operand}").into(),
+        );
+    }
+    debug_fmt::print_as(out, operand, operand.value(session.machine()), spec)?;
+    Ok(())
 }
 
 fn is_cond(token: &str) -> bool {

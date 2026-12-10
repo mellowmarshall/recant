@@ -8,28 +8,38 @@ use recant_syntax::laws::strings;
 use recant_syntax::render::{json_all, string};
 
 pub(crate) fn command(c: &CheckCmd) -> Result<Exit, Exit> {
-    let paths = discover(&c.files)?;
-    if paths.is_empty() {
+    let mut inputs: Vec<(String, bool)> = Vec::new();
+    if !c.files.is_empty() {
+        let paths = discover(&c.files)?;
+        inputs.extend(paths.iter().map(|p| (p.display().to_string(), false)));
+    }
+    if c.stdin {
+        let name = c.stdin_filepath.as_deref().unwrap_or("-");
+        inputs.push((name.to_owned(), true));
+    }
+    if inputs.is_empty() {
         return Err(stages::fail(Exit::Usage, "no .rc files found"));
     }
     let (mut checked, mut failed) = (0, 0);
     let (mut objects, mut results) = (Vec::new(), Vec::new());
-    for path in &paths {
-        let file = path.display().to_string();
-        let src = stages::read(&file)?;
-        let d = check_gate::diagnose(c, &file, &src)?;
+    for (file, stdin) in &inputs {
+        let src = match stdin {
+            true => check_gate::read_stdin()?,
+            false => stages::read(file)?,
+        };
+        let d = check_gate::diagnose(c, file, &src, *stdin)?;
         if c.format == OutputFormat::Human {
-            stages::report(&file, &d.ds, &src);
+            stages::report(file, &d.ds, &src);
         }
-        let g = check_gate::gate(c, &file, &src, &d)?;
+        let g = check_gate::gate(c, file, &src, &d)?;
         checked += 1;
         failed += usize::from(!g.ok);
         match c.format {
-            OutputFormat::Human if d.gated(c) => stages::say(&check_gate::human(&file, &g))?,
+            OutputFormat::Human if d.gated(c) => stages::say(&check_gate::human(file, &g))?,
             OutputFormat::Human => {}
-            OutputFormat::Json => objects.push(file_json(c, &file, &src, &d, &g)),
+            OutputFormat::Json => objects.push(file_json(c, file, &src, &d, &g)),
             OutputFormat::Sarif => results.extend(sarif::check_results(
-                &file,
+                file,
                 &src,
                 &d.ds,
                 g.proofs.as_ref(),
@@ -40,7 +50,7 @@ pub(crate) fn command(c: &CheckCmd) -> Result<Exit, Exit> {
             break;
         }
     }
-    let skipped = paths.len() - checked;
+    let skipped = inputs.len() - checked;
     let passed = checked - failed;
     let text = match c.format {
         OutputFormat::Human => {

@@ -4,7 +4,11 @@ use crate::machine::{Dir, Trap};
 impl Session {
     #[doc = "Travel to the step position `target` counted from the initial state, ignoring breakpoints and watchpoints. Step backward when the target is earlier; if a horizon such as `BURN` blocks that, replay forward from the initial state. The whole command shares one step limit, and a trap or the limit stops it where it is, except that a replay the remaining limit cannot finish is refused before it starts: the session keeps its machine, position and totals and reports `Limit` after 0 steps."]
     pub fn goto(&mut self, target: u64) -> RunReport {
-        let target = i128::from(target);
+        self.goto_position(i128::from(target))
+    }
+
+    #[doc = "Travel like `goto` to a signed step position. A position below 0 is reachable only by backward steps, so a horizon on the way to it stops the command there."]
+    pub fn goto_position(&mut self, target: i128) -> RunReport {
         let distance = |from: i128, to: i128| u64::try_from(to - from).unwrap_or(u64::MAX);
         let mut budget = self.max_steps;
         if target >= self.position {
@@ -20,6 +24,9 @@ impl Session {
                 ..
             }
         ) {
+            return back;
+        }
+        if target < 0 {
             return back;
         }
         let replay_steps = distance(0, target);

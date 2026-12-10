@@ -2,9 +2,9 @@ use std::error::Error;
 use std::io::{self, BufRead, Write};
 
 use crate::asm_operand::{Labels, eval, reg};
-use crate::debug::{Session, Stop, Watch};
+use crate::debug::{Session, Watch};
 use crate::debug_cond::{Cond, Operand};
-use crate::{debug_display, debug_fmt, trace};
+use crate::{debug_display, debug_fmt, debug_marks, trace};
 
 #[doc = "The debugger command summary printed by `help`."]
 pub const HELP: &str = "\
@@ -18,7 +18,10 @@ park                         continue forward until a PARK, WAKE, PARKZ or WAKEZ
 rpark                        continue backward until one of those is undone
 until PC|LABEL | if COND     continue forward to PC, or until COND holds
 runtil PC|LABEL | if COND    continue backward to PC, or until COND holds
-goto STEP                    travel to step STEP from the start, ignoring breaks and watches
+goto STEP|@NAME              travel to step STEP from the start or to mark NAME, ignoring breaks and watches
+mark NAME                    save the step and machine state as mark NAME, replacing an old NAME
+unmark NAME                  remove mark NAME
+marks                        list marks by name
 b, break PC|LABEL [if COND]  set a breakpoint, stopping only when COND holds
 db, delete PC|LABEL          remove a breakpoint
 disable b|break PC|LABEL     disable a breakpoint, keeping it and its condition
@@ -38,14 +41,15 @@ disable d|display ID         disable a display, keeping its ID
 enable d|display ID          enable a disabled display
 displays                     list displays
 where                        show the step, direction, PC and instruction
-diff                         show what changed from the initial state
+diff [prev|@NAME]            show what changed from the initial state, the previous stop or mark NAME
 regs                         show registers
 mem [START [LEN]]            show data words (default first 16)
 flags                        show park flags
 state                        show machine state
 disasm [WINDOW]              show words within WINDOW of the PC (default 4)
 stats                        show executed step counts by direction and family
-reset                        restore initial state and stats, keep breaks, watches and displays
+steps [N|reset]              show the step limit per command, set it to N, or restore the startup limit
+reset                        restore initial state and stats, keep breaks, watches and displays, and marks and the step limit
 help                         show commands
 q, quit                      exit debugger
 
@@ -60,6 +64,9 @@ Display IDs start at 1 and are not used again after undisplay.
 An empty line in a terminal repeats the last step, continue, burn, park or until command.
 A comment or ; alone does not repeat. goto counts steps from the start and replays
 from it when a horizon such as BURN blocks a backward step.
+A mark NAME starts with a letter or _ and continues with letters, digits, _ or -.
+diff prev compares with the machine state before the last step, continue, burn, park,
+until, goto or reset command. A command that fails does not change that state.
 
 Execution skips the breakpoint at the starting PC and checks where each step lands.
 A watchpoint or breakpoint hit wins over a burn, park or until stop on the same step.
@@ -172,6 +179,7 @@ fn dispatch(
                 .map(|n| decimal::<u64>(n, "step count"))
                 .transpose()?
                 .unwrap_or(1);
+            session.record_previous();
             let each = |diff| debug_fmt::step(out, diff);
             let report = if matches!(tokens[0], "s" | "step") {
                 session.step(count, each)?
@@ -181,14 +189,17 @@ fn dispatch(
             debug_fmt::stop(out, session, report)?;
         }
         ["c" | "cont"] => {
+            session.record_previous();
             let report = session.cont();
             debug_fmt::stop(out, session, report)?;
         }
         ["rc" | "rcont"] => {
+            session.record_previous();
             let report = session.rcont();
             debug_fmt::stop(out, session, report)?;
         }
         ["burn" | "rburn" | "park" | "rpark"] => {
+            session.record_previous();
             let report = match tokens[0] {
                 "burn" => session.run_to_burn(),
                 "rburn" => session.run_to_rburn(),
@@ -201,6 +212,7 @@ fn dispatch(
             if tokens.len() > 2 || tokens.get(1).is_some_and(|&t| t == "if" || is_cond(t)) =>
         {
             let cond = Cond::parse(&cond.join(" "), session.machine())?;
+            session.record_previous();
             let report = if tokens[0] == "until" {
                 session.run_until_cond(&cond)
             } else {
@@ -222,6 +234,7 @@ fn dispatch(
                     _ => error,
                 }
             })?;
+            session.record_previous();
             let report = if tokens[0] == "until" {
                 session.run_until(pc)
             } else {
@@ -229,14 +242,9 @@ fn dispatch(
             };
             debug_fmt::stop(out, session, report)?;
         }
-        ["goto", step] => {
-            let report = session.goto(decimal(step, "step number")?);
-            if report.stop == Stop::Completed {
-                let at = debug_fmt::location(session, session.machine().pc);
-                writeln!(out, "at step {} | {at}", session.position())?;
-            } else {
-                debug_fmt::stop(out, session, report)?;
-            }
+        ["goto", target] => debug_marks::goto(session, out, target)?,
+        ["mark" | "marks" | "unmark" | "steps" | "diff", args @ ..] => {
+            debug_marks::command(session, out, tokens[0], args)?;
         }
         [command, args @ ..] if format_spec(command).is_some() => {
             print_as(session, out, command, args)?;
@@ -257,7 +265,6 @@ fn dispatch(
             writeln!(out, "{cond} = {}", cond.holds(session.machine()))?;
         }
         ["where"] => debug_fmt::position(out, session)?,
-        ["diff"] => debug_fmt::diff(out, session)?,
         ["stats"] => debug_fmt::totals(out, session.totals())?,
         ["b" | "break", at] => {
             let pc = breakpoint_pc(session, at)?;
@@ -355,6 +362,7 @@ fn dispatch(
             debug_fmt::disasm(out, session, window)?;
         }
         ["reset"] => {
+            session.record_previous();
             session.reset();
             writeln!(
                 out,

@@ -131,8 +131,12 @@ pub(crate) fn position(out: &mut impl Write, session: &Session) -> io::Result<()
     writeln!(out, "step {step} | {direction} {at} | {instruction}")
 }
 
-pub(crate) fn diff(out: &mut impl Write, session: &Session) -> io::Result<()> {
-    let (before, after) = (session.initial(), session.machine());
+pub(crate) fn diff_machines(
+    out: &mut impl Write,
+    before: &Machine,
+    after: &Machine,
+    empty_msg: &str,
+) -> io::Result<()> {
     let mut lines = Vec::new();
     if before.pc != after.pc {
         lines.push(format!("pc: {} -> {}", before.pc, after.pc));
@@ -166,7 +170,7 @@ pub(crate) fn diff(out: &mut impl Write, session: &Session) -> io::Result<()> {
         lines.push(format!("output: {old:?} -> {new:?}"));
     }
     if lines.is_empty() {
-        return writeln!(out, "no changes from initial state");
+        return writeln!(out, "{empty_msg}");
     }
     lines.iter().try_for_each(|line| writeln!(out, "{line}"))
 }

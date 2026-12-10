@@ -7,6 +7,7 @@ use crate::code::Code;
 use crate::debug_cond::Cond;
 use crate::debug_diff::StepSnapshot;
 use crate::debug_display::DisplayEntry;
+use crate::debug_marks::Mark;
 use crate::family::{FAMILIES, Family};
 use crate::isa::{Instr, Reg};
 use crate::machine::{Dir, Machine, Trap};
@@ -172,8 +173,11 @@ pub struct Session {
     watches_on: Vec<bool>,
     pub(crate) displays: BTreeMap<u64, DisplayEntry>,
     pub(crate) next_display: u64,
+    pub(crate) marks: BTreeMap<String, Mark>,
+    pub(crate) previous: Option<Machine>,
     position: i128,
-    max_steps: u64,
+    pub(crate) max_steps: u64,
+    pub(crate) initial_max_steps: u64,
     totals: Totals,
 }
 
@@ -193,8 +197,11 @@ impl Session {
             watches_on: Vec::new(),
             displays: BTreeMap::new(),
             next_display: 1,
+            marks: BTreeMap::new(),
+            previous: None,
             position: 0,
             max_steps,
+            initial_max_steps: max_steps,
             totals: Totals::default(),
         }
     }
@@ -239,7 +246,7 @@ impl Session {
         &self.totals
     }
 
-    #[doc = "Restore the initial machine and step position, and clear the step totals. Keep breakpoints, watchpoints and displays and whether each is enabled."]
+    #[doc = "Restore the initial machine and step position, and clear the step totals. Keep breakpoints, watchpoints and displays and whether each is enabled, and keep marks and the live step limit."]
     pub fn reset(&mut self) {
         self.machine.clone_from(&self.initial);
         self.position = 0;

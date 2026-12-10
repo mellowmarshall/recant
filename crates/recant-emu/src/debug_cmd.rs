@@ -69,7 +69,7 @@ pub fn run_commands(
     }
 }
 
-const REPEATABLE: [&str; 18] = [
+const REPEATABLE: [&str; 20] = [
     "s",
     "step",
     "sb",
@@ -86,6 +86,8 @@ const REPEATABLE: [&str; 18] = [
     "rbranch",
     "memory",
     "rmemory",
+    "swap",
+    "rswap",
     "until",
     "runtil",
 ];
@@ -136,7 +138,10 @@ fn dispatch(
             let report = session.rcont();
             debug_fmt::stop(out, session, report)?;
         }
-        ["burn" | "rburn" | "park" | "rpark" | "branch" | "rbranch" | "memory" | "rmemory"] => {
+        [
+            "burn" | "rburn" | "park" | "rpark" | "branch" | "rbranch" | "memory" | "rmemory"
+            | "swap" | "rswap",
+        ] => {
             session.record_previous();
             let report = match tokens[0] {
                 "burn" => session.run_to_burn(),
@@ -146,7 +151,9 @@ fn dispatch(
                 "branch" => session.run_to_branch(),
                 "rbranch" => session.run_to_rbranch(),
                 "memory" => session.run_to_memory(),
-                _ => session.run_to_rmemory(),
+                "rmemory" => session.run_to_rmemory(),
+                "swap" => session.run_to_swap(),
+                _ => session.run_to_rswap(),
             };
             debug_fmt::stop(out, session, report)?;
         }

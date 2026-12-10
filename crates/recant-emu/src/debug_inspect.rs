@@ -8,7 +8,7 @@ use crate::debug_fmt;
 use crate::encoding::decode;
 use crate::isa::{Instr, MNEMONICS};
 
-#[doc = "Whether `command` is `labels`, `status`, `regs`, `mem`, `flags`, `burns`, `parks`, `io`, `ios`, `branches`, `halts`, `mems`, `disasm` or `find`, with or without a `/FORMAT` suffix."]
+#[doc = "Whether `command` is `labels`, `status`, `regs`, `mem`, `flags`, `burns`, `parks`, `io`, `ios`, `branches`, `halts`, `mems`, `swaps`, `disasm` or `find`, with or without a `/FORMAT` suffix."]
 pub(crate) fn handles(command: &str) -> bool {
     let name = command.split('/').next().unwrap_or_default();
     matches!(
@@ -25,12 +25,13 @@ pub(crate) fn handles(command: &str) -> bool {
             | "branches"
             | "halts"
             | "mems"
+            | "swaps"
             | "disasm"
             | "find"
     )
 }
 
-#[doc = "Run `labels`, `status`, `regs[/x|u|d|b]`, `mem[/x|u|d|b] [START [LEN]]`, `flags [rN]`, `burns`, `parks`, `io[/x|u|d|b]`, `ios`, `branches`, `halts`, `mems`, `disasm [[@]PC|LABEL] [WINDOW]` or `find MNEMONIC|rN`. None of them executes steps, changes the previous state or shows displays."]
+#[doc = "Run `labels`, `status`, `regs[/x|u|d|b]`, `mem[/x|u|d|b] [START [LEN]]`, `flags [rN]`, `burns`, `parks`, `io[/x|u|d|b]`, `ios`, `branches`, `halts`, `mems`, `swaps`, `disasm [[@]PC|LABEL] [WINDOW]` or `find MNEMONIC|rN`. None of them executes steps, changes the previous state or shows displays."]
 pub(crate) fn command(
     session: &Session,
     out: &mut impl Write,
@@ -93,6 +94,9 @@ pub(crate) fn command(
         })?,
         ("mems", _, []) => sites(out, session, "no memory ops", |instr| {
             matches!(instr, Instr::Exch { .. } | Instr::Mxor { .. })
+        })?,
+        ("swaps", _, []) => sites(out, session, "no swaps", |instr| {
+            matches!(instr, Instr::Swap { .. } | Instr::Cswap { .. })
         })?,
         ("disasm", _, _) if args.len() <= 2 => disasm(out, session, args)?,
         ("find", _, [query]) => find(out, session, query)?,

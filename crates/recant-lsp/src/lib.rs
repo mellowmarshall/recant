@@ -60,6 +60,7 @@ mod syntax_nodes;
 mod charge_quickfix;
 mod const_match_quickfix;
 mod const_mut_quickfix;
+mod control_charge_quickfix;
 mod match_quickfix;
 mod secret_quickfix;
 mod struct_quickfix;

@@ -83,6 +83,7 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Po
                 | Code::UnknownStruct
                 | Code::UnknownField,
             ) => 3,
+            Some(Code::JoinFlags) => 2,
             _ => 1,
         };
         for (title, span, replacement) in fix(doc, report)

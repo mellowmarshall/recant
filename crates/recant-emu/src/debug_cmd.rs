@@ -3,6 +3,7 @@ use std::io::{self, BufRead, Write};
 
 use crate::asm_operand::{Labels, eval, reg};
 use crate::debug::{Session, Watch};
+use crate::debug_cond::Cond;
 use crate::{debug_fmt, trace};
 
 #[doc = "The debugger command summary printed by `help`."]
@@ -15,12 +16,12 @@ burn                 continue forward until a BURN completes
 rburn                continue backward to the BURN horizon
 park                 continue forward until a PARK, WAKE, PARKZ or WAKEZ completes
 rpark                continue backward until one of those is undone
-until PC|LABEL       continue forward to PC without a breakpoint
-runtil PC|LABEL      continue backward to PC without a breakpoint
-b, break PC|LABEL     set a breakpoint at a machine PC
+until PC|LABEL | if COND   continue forward to PC, or until COND holds
+runtil PC|LABEL | if COND  continue backward to PC, or until COND holds
+b, break PC|LABEL [if COND]  set a breakpoint, stopping only when COND holds
 db, delete PC|LABEL   remove a breakpoint
 bl, breaks           list breakpoints
-w, watch TARGET      watch rN, mem[ADDR], or park[rN]
+w, watch TARGET [if COND]  watch rN, mem[ADDR], or park[rN], stopping only when COND holds
 dw, unwatch INDEX    remove a watch by its zero-based index
 wl, watches          list watches
 regs                 show registers
@@ -32,6 +33,12 @@ stats                show executed step counts by direction and family
 reset                restore initial state and stats, keep breakpoints and watches
 help                 show commands
 q, quit              exit debugger
+
+COND compares rN, mem[ADDR], park[rN], pc, br and literals with == != < <= > >=.
+Words compare as signed 32-bit values; literals are decimal or 0x hex.
+Park flags compare with == or != against park[rN], Live, Peak or NullZero.
+Combine comparisons with !, &&, || and ( ). until COND works without if.
+An empty line in a terminal repeats the last step, continue, burn, park or until command.
 
 Execution skips the breakpoint at the starting PC and checks where each step lands.
 A watchpoint or breakpoint hit wins over a burn, park or until stop on the same step.
@@ -70,6 +77,7 @@ pub fn run_commands(
 ) -> Result<(), String> {
     let io_error = |error| format!("{source}: {error}");
     let mut lines = input.lines().enumerate();
+    let mut last: Option<Vec<String>> = None;
     loop {
         if interactive {
             write!(output, "recant-emu> ").map_err(io_error)?;
@@ -80,10 +88,17 @@ pub fn run_commands(
         };
         let text = text.map_err(io_error)?;
         let command = text.split([';', '#']).next().unwrap_or_default();
-        let tokens: Vec<_> = command.split_whitespace().collect();
+        let mut tokens: Vec<&str> = command.split_whitespace().collect();
+        if interactive && tokens.is_empty() {
+            tokens = last.iter().flatten().map(String::as_str).collect();
+        }
         match execute(session, &mut output, &tokens) {
             Ok(true) => return Ok(()),
-            Ok(false) => {}
+            Ok(false) => {
+                if interactive && tokens.first().is_some_and(|t| REPEATABLE.contains(t)) {
+                    last = Some(tokens.iter().map(|t| t.to_string()).collect());
+                }
+            }
             Err(error) if interactive && !error.is::<io::Error>() => {
                 writeln!(output, "error: {error}").map_err(io_error)?;
             }
@@ -91,6 +106,23 @@ pub fn run_commands(
         }
     }
 }
+
+const REPEATABLE: [&str; 14] = [
+    "s",
+    "step",
+    "sb",
+    "step-back",
+    "c",
+    "cont",
+    "rc",
+    "rcont",
+    "burn",
+    "rburn",
+    "park",
+    "rpark",
+    "until",
+    "runtil",
+];
 
 fn execute(
     session: &mut Session,
@@ -131,6 +163,17 @@ fn execute(
             };
             debug_fmt::stop(out, session, report)?;
         }
+        ["until" | "runtil", "if", cond @ ..] | ["until" | "runtil", cond @ ..]
+            if tokens.len() > 2 || tokens.get(1).is_some_and(|&t| t == "if" || is_cond(t)) =>
+        {
+            let cond = Cond::parse(&cond.join(" "), session.machine())?;
+            let report = if tokens[0] == "until" {
+                session.run_until_cond(&cond)
+            } else {
+                session.run_runtil_cond(&cond)
+            };
+            debug_fmt::stop(out, session, report)?;
+        }
         ["until" | "runtil", at] => {
             let pc = program_pc(session, at)?;
             let report = if tokens[0] == "until" {
@@ -145,6 +188,14 @@ fn execute(
             let pc = breakpoint_pc(session, at)?;
             session.add_break(pc)?;
             writeln!(out, "breakpoint at {}", debug_fmt::location(session, pc))?;
+        }
+        ["b" | "break", at, "if", cond @ ..] => {
+            let pc = breakpoint_pc(session, at)?;
+            let cond = Cond::parse(&cond.join(" "), session.machine())?;
+            let text = cond.to_string();
+            session.add_break_if(pc, Some(cond))?;
+            let at = debug_fmt::location(session, pc);
+            writeln!(out, "breakpoint at {at} if {text}")?;
         }
         ["db" | "delete", at] => {
             let pc = breakpoint_pc(session, at)?;
@@ -162,13 +213,24 @@ fn execute(
                 writeln!(out, "no breakpoints")?;
             }
             for &pc in session.breaks() {
-                writeln!(out, "breakpoint at {}", debug_fmt::location(session, pc))?;
+                write!(out, "breakpoint at {}", debug_fmt::location(session, pc))?;
+                match session.break_cond(pc) {
+                    Some(cond) => writeln!(out, " if {cond}")?,
+                    None => writeln!(out)?,
+                }
             }
         }
         ["w" | "watch", spec] => {
             let target = watch(spec)?;
             let index = session.add_watch(target)?;
             writeln!(out, "watchpoint {index}: {target}")?;
+        }
+        ["w" | "watch", spec, "if", cond @ ..] => {
+            let target = watch(spec)?;
+            let cond = Cond::parse(&cond.join(" "), session.machine())?;
+            let text = cond.to_string();
+            let index = session.add_watch_if(target, Some(cond))?;
+            writeln!(out, "watchpoint {index}: {target} if {text}")?;
         }
         ["dw" | "unwatch", index] => {
             let index = decimal(index, "watch index")?;
@@ -182,7 +244,11 @@ fn execute(
                 writeln!(out, "no watchpoints")?;
             }
             for (index, target) in session.watches().iter().enumerate() {
-                writeln!(out, "watchpoint {index}: {target}")?;
+                write!(out, "watchpoint {index}: {target}")?;
+                match session.watch_cond(index) {
+                    Some(cond) => writeln!(out, " if {cond}")?,
+                    None => writeln!(out)?,
+                }
             }
         }
         ["regs"] => debug_fmt::regs(out, session)?,
@@ -227,6 +293,10 @@ fn execute(
         }
     }
     Ok(false)
+}
+
+fn is_cond(token: &str) -> bool {
+    token.contains(['=', '<', '>', '!', '&', '|', '(', ')'])
 }
 
 fn decimal<T: std::str::FromStr>(text: &str, what: &str) -> Result<T, String> {

@@ -18,6 +18,9 @@ pub mod code;
 #[doc = "Reversible debugging sessions for the PISA-T emulator."]
 pub mod debug;
 mod debug_cmd;
+#[doc = "Machine-state conditions for conditional breakpoints, watchpoints and `until`."]
+pub mod debug_cond;
+mod debug_cond_lex;
 mod debug_diff;
 mod debug_fmt;
 pub mod disasm;

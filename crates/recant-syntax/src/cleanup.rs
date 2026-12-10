@@ -4,7 +4,9 @@
 #![doc = "cancelling swaps, an empty `else` block, a literal match guard, an"]
 #![doc = "`assert true`, a double negation, a shift by zero, a `with` block with an"]
 #![doc = "empty setup, an algebraic identity term, a comparison against `true` or"]
-#![doc = "`false` and a comparison of a place with itself. The detection is syntactic and"]
+#![doc = "`false`, a comparison of a place with itself, an idempotent `&` or `|`, a"]
+#![doc = "self-cancelling `-` or `^`, a boolean identity operand and a no-op `const fn`"]
+#![doc = "assignment. The detection is syntactic and"]
 #![doc = "conservative; `recant lint` and the language server check every rewrite"]
 #![doc = "again before they offer or apply it."]
 
@@ -46,6 +48,14 @@ pub enum Cleanup {
     RedundantBoolCmp,
     #[doc = "A comparison of a place with itself, always true (`true`) or always false (`false`)."]
     SelfComparison(bool),
+    #[doc = "`x & x` or `x | x` on a plain place."]
+    IdempotentOp,
+    #[doc = "A leftmost `x - x` (`false`) or `x ^ x` (`true`) on a plain place."]
+    SelfCancel(bool),
+    #[doc = "A `&&` operand that is always true or a `||` operand that is always false."]
+    RedundantBoolLogic,
+    #[doc = "An edition 2027 `const fn` assignment that preserves its target."]
+    NoopConstAssign,
 }
 
 #[doc = "One redundant construct and the source edit that removes it."]
@@ -74,6 +84,7 @@ pub fn scan(src: &str, tokens: &[Token], tree: &Cst) -> Vec<Rewrite> {
     }
     crate::cleanup_v4::scan(&source, tree, &mut out);
     crate::cleanup_v5::scan(&source, tree, &mut out);
+    crate::cleanup_v6::scan(&source, tree, &mut out);
     let mut widths = crate::cleanup_widths::Widths::new(&source, tree);
     scan_node(&source, &mut widths, tree, &mut out);
     out.sort_by_key(|r| (r.span, r.cleanup));

@@ -76,7 +76,10 @@ pub(super) fn lint(
                     | Rule::ZeroShift
                     | Rule::EmptyWith
                     | Rule::IdentityOp
-                    | Rule::RedundantBoolCmp => {
+                    | Rule::RedundantBoolCmp
+                    | Rule::IdempotentOp
+                    | Rule::RedundantBoolLogic
+                    | Rule::NoopConstAssign => {
                         (!checked.budgets_ok || next.budgets_ok)
                             && count_burns(&next.mir) <= count_burns(&checked.mir)
                             && verify_execution((&filename, &src), &checked.mir, &next.mir, false)

@@ -33,7 +33,12 @@ pub(crate) fn edits(text: &str, tokens: &[Token], tree: &Cst, edits: &mut Vec<Ed
                 Cleanup::RedundantBoolCmp => {
                     "Remove boolean literal comparison (redundant-bool-cmp)"
                 }
-                Cleanup::UnusedConstLet | Cleanup::SelfComparison(_) => continue,
+                Cleanup::IdempotentOp => "Remove idempotent operation (idempotent-op)",
+                Cleanup::RedundantBoolLogic => "Simplify boolean logic (redundant-bool-logic)",
+                Cleanup::NoopConstAssign => "Remove no-op const assignment (noop-const-assign)",
+                Cleanup::UnusedConstLet | Cleanup::SelfComparison(_) | Cleanup::SelfCancel(_) => {
+                    continue;
+                }
             },
         });
     }

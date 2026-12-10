@@ -311,6 +311,10 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
             "identity-op",
             "redundant-bool-cmp",
             "self-comparison",
+            "idempotent-op",
+            "self-cancel",
+            "redundant-bool-logic",
+            "noop-const-assign",
             "LINT-001",
             "LINT-002",
             "LINT-003",
@@ -334,6 +338,10 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
             "LINT-021",
             "LINT-022",
             "LINT-023",
+            "LINT-024",
+            "LINT-025",
+            "LINT-026",
+            "LINT-027",
         ],
         ("doc", "--format") => &["md", "html", "both"],
         ("bindgen", "--lang") => &[
@@ -412,9 +420,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--params" => "Select energy calibration parameter file",
         "--engine" => "Select execution engine",
         "--filter" => "Select paths containing a substring",
-        "--rule" => "Select lint names or codes LINT-001 to LINT-023 (repeatable, comma-separated)",
+        "--rule" => "Select lint names or codes LINT-001 to LINT-027 (repeatable, comma-separated)",
         "--exclude" => {
-            "Exclude lint names or codes LINT-001 to LINT-023 (repeatable, comma-separated)"
+            "Exclude lint names or codes LINT-001 to LINT-027 (repeatable, comma-separated)"
         }
         "--fix" => "Apply verified thermodynamic lint rewrites",
         "--vectors" => "Path to golden vector file",

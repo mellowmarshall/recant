@@ -169,7 +169,7 @@ fn double(node: &Cst) -> Option<(Rule, &Cst)> {
     (op == inner && matches!(op, Rule::Not | Rule::Complement)).then_some((op, operand))
 }
 
-fn boolean(source: &Source<'_>, node: &Cst, constant: bool) -> bool {
+pub(crate) fn boolean(source: &Source<'_>, node: &Cst, constant: bool) -> bool {
     let node = core(node);
     match node.rule {
         Rule::Expression | Rule::Conjunction | Rule::Comparison => node.kids.len() > 1,

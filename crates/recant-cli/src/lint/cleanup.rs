@@ -106,6 +106,31 @@ pub(super) fn scan(
                 "Comparing a value with itself is always false".into(),
                 "Compare two different values or remove the comparison",
             ),
+            Cleanup::IdempotentOp => (
+                Rule::IdempotentOp,
+                "Combining a value with itself preserves the value".into(),
+                "Remove the idempotent operation",
+            ),
+            Cleanup::SelfCancel(xor) => (
+                Rule::SelfCancel,
+                if xor {
+                    "XORing a value with itself is always zero"
+                } else {
+                    "Subtracting a value from itself is always zero"
+                }
+                .into(),
+                "Use two different values or replace with zero",
+            ),
+            Cleanup::RedundantBoolLogic => (
+                Rule::RedundantBoolLogic,
+                "The boolean identity operand preserves the value".into(),
+                "Remove the redundant boolean operand",
+            ),
+            Cleanup::NoopConstAssign => (
+                Rule::NoopConstAssign,
+                "This assignment preserves the target value".into(),
+                "Remove the no-op assignment",
+            ),
         };
         let edit = rewrite
             .edit

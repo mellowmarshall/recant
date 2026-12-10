@@ -51,6 +51,10 @@ pub(crate) enum Rule {
     IdentityOp,
     RedundantBoolCmp,
     SelfComparison,
+    IdempotentOp,
+    SelfCancel,
+    RedundantBoolLogic,
+    NoopConstAssign,
 }
 
 struct Edit {

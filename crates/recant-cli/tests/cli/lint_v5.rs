@@ -204,12 +204,12 @@ fn lint_v5_identity_op_removes_identity_terms() {
         json(&again, "assert s['lints'] == [] and s['fixed_count'] == 0");
         assert_eq!(fs::read_to_string(file.path()).unwrap(), text);
     }
-    for body in ["x += y + 0", "x += 1 * y", "x += y ^ 0 ^ y"] {
-        let run = if body.contains('^') { 0 } else { 3 };
+    for body in ["x += y + 0", "x += 1 * y", "x += y ^ 0 ^ 5"] {
+        let run = if body.contains('^') { 6 } else { 3 };
         let source = program(false, body, &format!("[0, 3] -> [{run}, 3]"));
         let text = fixed(&source, "identity-op", 1);
         assert!(
-            text.contains("x += y\n") || text.contains("x += y ^ y\n"),
+            text.contains("x += y\n") || text.contains("x += y ^ 5\n"),
             "{text}"
         );
     }
@@ -428,7 +428,7 @@ fn lint_v5_rules_select_exclude_and_report() {
         let result = recant(&args);
         assert_eq!(result.code, Exit::Ok, "{result:?}");
         assert!(
-            result.out.replace("\\-", "-").contains("LINT-023"),
+            result.out.replace("\\-", "-").contains("LINT-027"),
             "{args:?}"
         );
     }
@@ -458,7 +458,7 @@ fn lint_v5_rules_select_exclude_and_report() {
         }
     }
     for flag in ["--rule", "--exclude"] {
-        assert_eq!(lint(file.path(), &[flag, "LINT-024"]).code, Exit::Usage);
+        assert_eq!(lint(file.path(), &[flag, "LINT-028"]).code, Exit::Usage);
     }
 }
 

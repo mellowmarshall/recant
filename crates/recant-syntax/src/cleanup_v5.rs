@@ -163,7 +163,7 @@ fn flag(source: &Source<'_>, node: &Cst) -> Option<bool> {
     }
 }
 
-fn place<'a>(source: &Source<'_>, node: &'a Cst) -> Option<&'a Cst> {
+pub(crate) fn place<'a>(source: &Source<'_>, node: &'a Cst) -> Option<&'a Cst> {
     let node = core(node);
     let plain = matches!(
         (node.rule, node.kids.as_slice()),

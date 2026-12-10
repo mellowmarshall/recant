@@ -1,4 +1,4 @@
-#![doc = "The `--zero-burn` scan of `recant test` and `recant check`: each burn or unburn of a checked (or `--opt`) R-MIR module, and of each unlowered procedure of its source (parameterized, generic, `impl` or library)."]
+#![doc = "The `--zero-burn` scan of `recant test`, `recant check` and `recant harness`: each burn or unburn of a checked (or `--opt`) R-MIR module, and of each unlowered procedure of its source (parameterized, generic, `impl` or library)."]
 
 use crate::exit::Exit;
 use recant_ast::diag::{Code, Diagnostic};
@@ -275,15 +275,21 @@ fn unlowered(tree: &Cst, tokens: &[Token], scan: &mut Scan<'_>) {
     }
 }
 
+/// Every burn and unburn of the clean program `src` of `file`, checked as
+/// `recant check` checks it, each at its statement.
+pub(crate) fn scan_file(file: &str, src: &str) -> Result<Report, Exit> {
+    let k = recant_syntax::contracts::parse_file(std::path::Path::new(file), src)
+        .map_err(|_| Exit::Internal)?;
+    let (m, map) = recant_mir::lower::lower_contracted(&k).map_err(|_| Exit::Internal)?;
+    let checked = recant_mir::wf::check(&m).map_err(|_| Exit::Internal)?;
+    Ok(scan(checked.module(), Some(&map), src, &k.origins))
+}
+
 /// `recant check --zero-burn`: one `R-NRG-003` at each burn or unburn of
 /// the clean program `effective` (`src` with any library stub), at its
 /// statement in `src` (an imported one at its `import`).
 pub(crate) fn diagnostics(file: &str, src: &str, effective: &str) -> Result<Vec<Diagnostic>, Exit> {
-    let k = recant_syntax::contracts::parse_file(std::path::Path::new(file), effective)
-        .map_err(|_| Exit::Internal)?;
-    let (m, map) = recant_mir::lower::lower_contracted(&k).map_err(|_| Exit::Internal)?;
-    let checked = recant_mir::wf::check(&m).map_err(|_| Exit::Internal)?;
-    let report = scan(checked.module(), Some(&map), effective, &k.origins);
+    let report = scan_file(file, effective)?;
     let mut ds: Vec<Diagnostic> = Vec::new();
     for site in report.sites {
         let span = (site.span)

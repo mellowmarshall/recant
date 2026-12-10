@@ -1,6 +1,6 @@
 #![doc = "Nominal enum metadata on host layouts."]
 
-use recant_syntax::host_enums::EnumInfo;
+use recant_syntax::host_enums::{EnumInfo, PayloadSlot};
 use recant_syntax::host_layout::{Kind, Layout, read_file_tagged};
 use std::path::PathBuf;
 
@@ -60,6 +60,10 @@ fn expect(record: &str, source: &str, variants: &[&str], unit_only: bool) -> Enu
         source: source.into(),
         variants: variants.iter().map(|v| (*v).into()).collect(),
         unit_only,
+        variant_payloads: match unit_only {
+            true => vec![Vec::new(); variants.len()],
+            false => vec![vec![PayloadSlot::Unused], vec![PayloadSlot::Raw]],
+        },
     }
 }
 

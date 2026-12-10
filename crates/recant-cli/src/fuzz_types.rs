@@ -1,7 +1,9 @@
+use super::enums::{Enums, Role};
 use crate::named_enum;
 use crate::named_runs::Names;
 use crate::named_store::{At, Set, Tree, slots};
 use recant_ast::contracts::Subject;
+use recant_syntax::host_enums::PayloadSlot;
 use recant_syntax::host_layout::{Field, Kind as Shape, Layout};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -24,7 +26,7 @@ pub(super) enum Shrink {
 pub(super) struct Generator(pub(super) u64);
 
 impl Generator {
-    fn next(&mut self) -> u32 {
+    pub(super) fn next(&mut self) -> u32 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -55,7 +57,7 @@ impl Generator {
         }
     }
 
-    fn pick<T: Copy>(
+    pub(super) fn pick<T: Copy>(
         &mut self,
         attempt: u64,
         edges: &[T],
@@ -70,7 +72,7 @@ impl Generator {
         }
     }
 
-    fn small(&mut self, attempt: u64, bits: u32, signed: bool) -> u32 {
+    pub(super) fn small(&mut self, attempt: u64, bits: u32, signed: bool) -> u32 {
         let max = u32::MAX >> (32 - bits);
         let half = 1u32 << (bits - 1);
         let negative = [0, 1, u32::MAX, half - 1, half.wrapping_neg()];
@@ -85,7 +87,7 @@ impl Generator {
         })
     }
 
-    fn wide(&mut self, attempt: u64) -> u64 {
+    pub(super) fn wide(&mut self, attempt: u64) -> u64 {
         const EDGES: [u64; 9] = [
             0,
             1,
@@ -108,6 +110,7 @@ pub(super) struct Types {
     zero: Vec<usize>,
     tags: Vec<(usize, u32)>,
     pins: Vec<(usize, u32)>,
+    enums: Enums,
 }
 
 impl Types {
@@ -121,8 +124,10 @@ impl Types {
     ) -> Self {
         let mut kinds = vec![Kind::Raw; width];
         let mut tags = tags.to_vec();
+        let mut enums = Enums::default();
         if let Some(layout) = layout {
             let tree = Tree { layout, vars };
+            enums = Enums::new(&tree, width);
             for field in &layout.globals {
                 leaves(&tree, field, &At::default(), &mut |ty, at, count| {
                     if let (Some(n @ 1..), &[slot]) = (count, &at[..])
@@ -141,7 +146,26 @@ impl Types {
             zero: zero.to_vec(),
             tags,
             pins,
+            enums,
         }
+    }
+
+    fn fixed(&self, i: usize) -> bool {
+        self.pinned(i) || self.zero.contains(&i)
+    }
+
+    fn settle(&self, input: &mut [u32], generate: Option<(&mut Generator, u64)>) {
+        self.enums.shape(input, &|i| self.fixed(i), generate);
+        for &i in &self.zero {
+            input[i] = 0;
+        }
+        for &(i, v) in &self.pins {
+            input[i] = v;
+        }
+    }
+
+    pub(super) fn normalize(&self, input: &mut [u32]) {
+        self.settle(input, None);
     }
 
     fn pinned(&self, i: usize) -> bool {
@@ -178,12 +202,24 @@ impl Types {
         for &(i, v) in &self.pins {
             input[i] = v;
         }
+        self.settle(&mut input, Some((g, attempt)));
         input
     }
 
-    pub(super) fn shrink(&self, i: usize) -> Shrink {
-        if self.zero.contains(&i) || self.pinned(i) {
+    pub(super) fn shrink(&self, input: &[u32], i: usize) -> Shrink {
+        if self.fixed(i) {
             return Shrink::Skip;
+        }
+        if let Some(Role { kind, next, .. }) = self.enums.role(input, i, &|s| self.fixed(s)) {
+            return match (kind, next) {
+                (PayloadSlot::Unused | PayloadSlot::WideHigh, _) => Shrink::Skip,
+                (PayloadSlot::Small { signed: true, .. }, _) => Shrink::Signed,
+                (&PayloadSlot::WideLow { signed }, Some(hi)) if !self.pinned(hi) => {
+                    Shrink::Wide { hi, signed }
+                }
+                (PayloadSlot::WideLow { .. }, _) => Shrink::Skip,
+                _ => Shrink::Unsigned,
+            };
         }
         match self.kinds[i] {
             Kind::High => Shrink::Skip,

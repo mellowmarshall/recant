@@ -217,7 +217,7 @@ fn read_with(
         array_leaves: Vec::new(),
         array_dims: layout.array_dims.clone(),
         arrays: Vec::new(),
-        enums: crate::host_enums::collect(&records, &tuple_names),
+        enums: crate::host_enums::collect(&records, &tuple_names, &layout),
     };
     for d in decls {
         let (name, kind) = match d {

@@ -79,6 +79,7 @@ mod examples;
 mod expr_match;
 mod fleet_reads;
 mod fuzz;
+mod fuzz_enum_payloads;
 mod fuzz_local_arrays;
 mod fuzz_opt_mir_dot;
 mod fuzz_v2;

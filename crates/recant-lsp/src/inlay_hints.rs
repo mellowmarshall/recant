@@ -115,7 +115,7 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
             let mut params: Vec<_> = doc.indexes[hit.file]
                 .iter()
                 .filter(|p| {
-                    p.class == Class::Variable
+                    matches!(p.class, Class::Variable | Class::Array)
                         && p.selection.start > hit.symbol.selection.end
                         && p.selection.end <= hit.symbol.signature.end
                         && (!dotted || p.name != "self")
@@ -137,7 +137,7 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
                     t.kind == recant_syntax::lexer::Kind::Identifier
                         || matches!(t.text.as_str(), "&" | "." | "mut")
                 });
-                if simple && leaf.is_some_and(|t| t.text == param.name) {
+                if param.name == "_" || (simple && leaf.is_some_and(|t| t.text == param.name)) {
                     continue;
                 }
                 push(tokens[arg.start].span.start, format!("{}:", param.name), 2);

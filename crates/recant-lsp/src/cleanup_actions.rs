@@ -32,12 +32,8 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
         return Json::Array(actions);
     }
     let source = &doc.graph.files[0];
-    let (Some(start), Some(end)) = (
-        doc.lines[0].offset(&source.text, range.0),
-        doc.lines[0].offset(&source.text, range.1),
-    ) else {
-        return Json::Array(actions);
-    };
+    let start = doc.lines[0].clamp(&source.text, range.0);
+    let end = doc.lines[0].clamp(&source.text, range.1);
     let Some(tree) = crate::syntax_nodes::tree(source) else {
         return Json::Array(actions);
     };

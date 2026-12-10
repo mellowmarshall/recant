@@ -16,6 +16,9 @@ pub(crate) fn fix(doc: &Analysis, report: &Report, code: Code) -> Option<Vec<Fix
         Code::WakeLive => Some(redundant(source, report, &["wake", "wakez"])),
         Code::ParkParked => Some(redundant(source, report, &["park", "parkz"])),
         Code::NoMain => Some(vec![no_main(source)]),
+        Code::SelfSwap => Some(self_swap(source, report)),
+        Code::ContractEffect => Some(contract_eq(source, report).into_iter().collect()),
+        Code::MisplacedOld => Some(unwrap_old(source, report).into_iter().collect()),
         _ => None,
     }
 }
@@ -157,7 +160,17 @@ fn redundant(source: &Source, report: &Report, keywords: &[&str]) -> Vec<Fix> {
         return Vec::new();
     }
     let statement = Span::new(keyword.span.start, tokens[stop - 1].span.end);
-    let title = format!("Remove redundant `{}`", keyword.text);
+    remove_statement(
+        source,
+        statement,
+        &format!("Remove redundant `{}`", keyword.text),
+    )
+}
+
+#[doc = "Removal candidates for the statement at `statement`, cleanest first, none of which deletes a comment."]
+fn remove_statement(source: &Source, statement: Span, title: &str) -> Vec<Fix> {
+    let text = &source.text;
+    let tokens = &source.tokens;
     let first = line_start(text, statement.start);
     let last = line_end(text, statement.end);
     let before = &text[first..statement.start];
@@ -190,8 +203,61 @@ fn redundant(source: &Source, report: &Report, keywords: &[&str]) -> Vec<Fix> {
     spans
         .into_iter()
         .filter(|(span, _)| !text[span.start..span.end].contains("//"))
-        .map(|(span, replacement)| (title.clone(), span, replacement))
+        .map(|(span, replacement)| (title.to_owned(), span, replacement))
         .collect()
+}
+
+#[doc = "The source span of the first node of rule `rule` whose span satisfies `fits`."]
+fn node_span(
+    source: &Source,
+    rule: Rule,
+    fits: impl Fn(Span) -> bool,
+) -> Option<(Span, usize, usize)> {
+    let tree = syntax_nodes::tree(source)?;
+    let mut found = None;
+    syntax_nodes::walk(&tree, &mut |node| {
+        if found.is_some() || node.rule != rule || node.end <= node.start {
+            return;
+        }
+        let span = Span::new(
+            source.tokens[node.start].span.start,
+            source.tokens[node.end - 1].span.end,
+        );
+        if fits(span) {
+            found = Some((span, node.start, node.end));
+        }
+    });
+    found
+}
+
+fn self_swap(source: &Source, report: &Report) -> Vec<Fix> {
+    let at = report.span;
+    node_span(source, Rule::Swap, |s| {
+        s.start <= at.start && at.end <= s.end
+    })
+    .map(|(swap, _, _)| remove_statement(source, swap, "Remove self-swap"))
+    .unwrap_or_default()
+}
+
+fn contract_eq(source: &Source, report: &Report) -> Option<Fix> {
+    let (_, start, end) = node_span(source, Rule::ContractAssignment, |s| s == report.span)?;
+    let assign = source.tokens[start..end].iter().find(|t| t.text == "=")?;
+    Some(("Replace `=` with `==`".into(), assign.span, "==".into()))
+}
+
+fn unwrap_old(source: &Source, report: &Report) -> Option<Fix> {
+    let (_, start, end) = node_span(source, Rule::OldValue, |s| s == report.span)?;
+    let tokens = &source.tokens[start..end];
+    let n = tokens.len();
+    if n < 4 || tokens[0].text != "old" || tokens[1].text != "(" || tokens[n - 1].text != ")" {
+        return None;
+    }
+    let inner = &source.text[tokens[2].span.start..tokens[n - 2].span.end];
+    Some((
+        "Remove `old(...)` wrapper".into(),
+        report.span,
+        inner.into(),
+    ))
 }
 
 fn no_main(source: &Source) -> Fix {

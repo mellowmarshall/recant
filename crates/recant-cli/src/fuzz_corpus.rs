@@ -4,14 +4,21 @@ use std::path::Path;
 
 pub(super) type Seed = (String, Vec<u32>);
 
-pub(super) fn load(dir: &str, width: usize) -> Result<Vec<Seed>, String> {
+pub(super) fn check_dir(dir: &str) -> Result<bool, String> {
     let root = Path::new(dir);
     match fs::symlink_metadata(root) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("--corpus {dir}: {e}")),
-        Ok(m) if !m.is_dir() => return Err(format!("--corpus {dir} is not a directory")),
-        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("--corpus {dir}: {e}")),
+        Ok(m) if !m.is_dir() => Err(format!("--corpus {dir} is not a directory")),
+        Ok(_) => Ok(true),
     }
+}
+
+pub(super) fn load(dir: &str, width: usize) -> Result<Vec<Seed>, String> {
+    if !check_dir(dir)? {
+        return Ok(Vec::new());
+    }
+    let root = Path::new(dir);
     let mut files = Vec::new();
     for entry in fs::read_dir(root).map_err(|e| format!("--corpus {dir}: {e}"))? {
         let entry = entry.map_err(|e| format!("--corpus {dir}: {e}"))?;

@@ -43,7 +43,12 @@ fn reads_memory(t: &Term) -> bool {
     }
 }
 
-fn memory(sub: &Subject, (file, src): (&str, &str), used: bool) -> Result<u32, String> {
+fn memory(
+    sub: &Subject,
+    (file, src): (&str, &str),
+    names: Option<&Names>,
+    used: bool,
+) -> Result<u32, String> {
     let declared = sub
         .arrays
         .iter()
@@ -56,7 +61,13 @@ fn memory(sub: &Subject, (file, src): (&str, &str), used: bool) -> Result<u32, S
     if !used {
         return Ok(0);
     }
-    let lines = crate::named_runs::runs(file, src)?;
+    let lines = if !src.lines().any(crate::named_runs::named) {
+        recant_ast::runs::runs(src)?
+    } else if let Some(names) = names {
+        crate::named_runs::runs_with_names(src, names)?
+    } else {
+        crate::named_runs::runs(file, src)?
+    };
     lines
         .iter()
         .find_map(|r| {
@@ -90,6 +101,8 @@ pub(super) fn run(
     a: &Args,
     src: &str,
     contracted: &Contracted,
+    captured_layout: Option<recant_syntax::host_layout::Layout>,
+    imports: &recant_syntax::contracts::ImportSnapshot,
     module: &Module,
     optimized: Option<&Module>,
 ) -> Result<Found, Stop> {
@@ -97,14 +110,17 @@ pub(super) fn run(
     let mut sub = contracted.main_subject();
     let uses_memory = crate::stages::uses_memory(module);
     let has_memory = uses_memory || sub.clauses.iter().any(|c| reads_memory(&c.term));
-    let msize = memory(&sub, (&a.file, src), uses_memory).map_err(usage)?;
-    let width = module.vars.len() + msize as usize;
     let needs_names = a.named || !a.sets.is_empty() || a.named_replay.is_some();
-    let names = match Names::new(&a.file, src, module) {
-        Ok(names) => Some(names.with_memory(has_memory)),
-        Err(e) if needs_names => return Err(Stop(Exit::Diagnostics, e)),
-        Err(_) => None,
+    let names = match captured_layout {
+        Some(layout) => Some(Names::from_layout(layout, module).with_memory(has_memory)),
+        None => match Names::new_with(a.path(), src, module, &|p| imports.read(p)) {
+            Ok(names) => Some(names.with_memory(has_memory)),
+            Err(e) if needs_names => return Err(Stop(Exit::Diagnostics, e)),
+            Err(_) => None,
+        },
     };
+    let msize = memory(&sub, (a.path(), src), names.as_ref(), uses_memory).map_err(usage)?;
+    let width = module.vars.len() + msize as usize;
     let layout = names.as_ref().map(|n| &n.layout);
     sub.zero = types::hidden_zero(&sub, layout, width);
     let mut resolved = a.clone();

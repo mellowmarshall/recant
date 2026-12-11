@@ -19,14 +19,28 @@ pub(crate) struct Names {
 }
 
 impl Names {
-    pub(crate) fn new(file: &str, src: &str, m: &Module) -> Result<Self, String> {
-        let layout = recant_syntax::host_layout::read_file_tagged(Path::new(file), src, false)
-            .map_err(|ds| human_all(&ds, src).trim_end().to_owned())?;
-        Ok(Self {
+    pub(crate) fn from_layout(layout: Layout, m: &Module) -> Self {
+        Self {
             layout,
             vars: m.vars.clone(),
             memory: stages::uses_memory(m),
-        })
+        }
+    }
+
+    pub(crate) fn new(file: &str, src: &str, m: &Module) -> Result<Self, String> {
+        Self::new_with(file, src, m, &|p| std::fs::read_to_string(p))
+    }
+
+    pub(crate) fn new_with(
+        file: &str,
+        src: &str,
+        m: &Module,
+        read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
+    ) -> Result<Self, String> {
+        let layout =
+            recant_syntax::host_layout::read_file_tagged_with(Path::new(file), src, false, read)
+                .map_err(|ds| human_all(&ds, src).trim_end().to_owned())?;
+        Ok(Self::from_layout(layout, m))
     }
 
     pub(crate) fn with_memory(mut self, memory: bool) -> Self {

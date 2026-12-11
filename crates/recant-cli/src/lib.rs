@@ -32,6 +32,7 @@ pub mod args_help;
 pub mod args_lint;
 pub mod args_onnx;
 pub(crate) mod args_path;
+pub mod args_profile;
 pub mod args_test;
 pub mod bench;
 pub mod bindgen;
@@ -235,29 +236,31 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 }
             }
         }
-        Cmd::Profile {
-            file,
-            lift,
-            opts,
-            input,
-            opt,
-            json,
-            energy,
-            sets,
-            zero_burn,
-        } => {
-            let resolve = |mut e: args::EnergyOpts| {
-                e.params = project::energy_params(&file, e.params)?;
-                profile_cmos::resolve(&file, lift.as_deref(), &opts, e)
+        Cmd::Profile(mut a) => {
+            let name = a.path().to_owned();
+            let parsed_energy = match a.energy.as_mut() {
+                Some(e) => {
+                    e.params = project::energy_params(&name, e.params.take())?;
+                    Some(profile_energy::params(e)?)
+                }
+                None => None,
             };
-            let energy = energy.map(resolve).transpose()?;
+            let src = if a.stdin {
+                check_gate::read_stdin()?
+            } else {
+                stages::read(&a.file)?
+            };
+            let energy = a
+                .energy
+                .map(|e| profile_cmos::resolve_src(&name, &src, a.lift.as_deref(), &a.opts, e))
+                .transpose()?;
             profile::command(
-                &file,
-                lift.as_deref(),
-                &opts,
-                (&input, &sets),
-                (opt, json, zero_burn),
-                energy.as_ref(),
+                (&name, &src),
+                a.lift.as_deref(),
+                &a.opts,
+                (&a.input, &a.sets),
+                (a.opt, a.json, a.zero_burn),
+                energy.as_ref().zip(parsed_energy.as_ref()),
             )
         }
         Cmd::Analyze {

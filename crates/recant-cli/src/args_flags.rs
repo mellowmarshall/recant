@@ -180,6 +180,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--cmos-ops=",
             "--cmos-rv32=",
             "--zero-burn",
+            "--stdin-filepath=",
         ],
     },
     CommandSpec {
@@ -345,7 +346,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
             "Print a unified diff to canonical source formatting (fmt), of binding drift (bindgen --check), or of verified lint rewrites (lint)"
         }
         "--stdin-filepath" => {
-            "Name stdin (-) in fmt diagnostics, diffs and JSON (also lint and check, where it resolves imports), or in the cost report, where it resolves imports and the project, or in mir, where it resolves imports, or in build, where it resolves imports and the project, or in bindgen, where it resolves imports, or in run, where it resolves imports"
+            "Name stdin (-) in fmt diagnostics, diffs and JSON (also lint and check, where it resolves imports), or in the cost report, where it resolves imports and the project, or in mir, where it resolves imports, or in build, where it resolves imports and the project, or in bindgen, where it resolves imports, or in run, where it resolves imports, or in profile, where it resolves imports and the project"
         }
         "--name" => "Override project or binding name prefix",
         "--lang" => {

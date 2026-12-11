@@ -120,7 +120,7 @@
 
 use crate::args::{EnergyOpts, RunOpts};
 use crate::exit::Exit;
-use crate::profile_input::{Prepared, input};
+use crate::profile_input::{Prepared, input_src};
 use crate::profile_opt::Proof;
 use crate::profile_phase::{consumes, rmir_class};
 use crate::profile_pisa;
@@ -374,11 +374,24 @@ pub(crate) fn watched_io(
     file: &str,
     lift: Option<&str>,
     o: &RunOpts,
+    start: (&[u32], &[crate::named_store::Set]),
+    flags: (bool, bool),
+    w: &mut dyn Watch,
+) -> Result<(Profile, Exit), Exit> {
+    let src = stages::read(file)?;
+    watched_io_src((file, &src), lift, o, start, flags, w)
+}
+
+#[doc = "Run [`watched_io`] on in-memory source `src` named `file` without opening `file`."]
+pub(crate) fn watched_io_src(
+    (file, src): (&str, &str),
+    lift: Option<&str>,
+    o: &RunOpts,
     (input_words, sets): (&[u32], &[crate::named_store::Set]),
     (opt, zero_burn): (bool, bool),
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
-    let (i, store) = input(file, lift, o, opt, sets)?;
+    let (i, store) = input_src(file, src, lift, o, opt, sets)?;
     if zero_burn {
         let place = lift.map_or_else(|| file.to_owned(), |f| format!("{file}: {f}"));
         crate::zero_burn_gate::refuse(&place, &i.module)?;
@@ -491,18 +504,17 @@ pub(crate) fn watched_input(
 /// `energy`, its energy figure instead (`crate::profile_energy`); with
 /// `zero_burn`, nothing when the program burns or unburns (exit 1).
 pub fn command(
-    file: &str,
+    (file, src): (&str, &str),
     lift: Option<&str>,
     o: &RunOpts,
     start: (&[u32], &[(String, String)]),
     (opt, json, zero_burn): (bool, bool, bool),
-    energy: Option<&EnergyOpts>,
+    energy: Option<(&EnergyOpts, &(recant_energy::Params, String))>,
 ) -> Result<Exit, Exit> {
-    let params = energy.map(crate::profile_energy::params).transpose()?;
-    let (p, exit) = watched_io(file, lift, o, start, (opt, zero_burn), &mut ())?;
-    let text = match (energy.zip(params), json) {
-        (Some((e, (ps, f))), true) => crate::profile_energy::json(&p, &ps, &f, e),
-        (Some((e, (ps, f))), false) => crate::profile_energy::table(&p, &ps, &f, e),
+    let (p, exit) = watched_io_src((file, src), lift, o, start, (opt, zero_burn), &mut ())?;
+    let text = match (energy, json) {
+        (Some((e, (ps, f))), true) => crate::profile_energy::json(&p, ps, f, e),
+        (Some((e, (ps, f))), false) => crate::profile_energy::table(&p, ps, f, e),
         (None, true) => crate::profile_json::json(&p),
         (None, false) => crate::profile_json::table(&p),
     };

@@ -314,6 +314,11 @@ fn bindgen_literal_dash_file_and_overwrite_guard() {
         fs::read_to_string(tree.path().join("-")).unwrap(),
         from_b.ok()
     );
+    let abs_virtual = tree
+        .path()
+        .join("virtual.rc")
+        .to_string_lossy()
+        .into_owned();
     for args in [
         vec![
             "-",
@@ -342,12 +347,49 @@ fn bindgen_literal_dash_file_and_overwrite_guard() {
             "--out",
             "virtual.rc",
         ],
+        vec![
+            "-",
+            "--lang",
+            "c",
+            "--stdin-filepath",
+            "virtual.rc",
+            "--out",
+            "./virtual.rc",
+        ],
+        vec![
+            "-",
+            "--lang",
+            "c",
+            "--stdin-filepath",
+            "./virtual.rc",
+            "--out",
+            "virtual.rc",
+        ],
+        vec![
+            "-",
+            "--lang",
+            "c",
+            "--stdin-filepath",
+            "virtual.rc",
+            "--out",
+            &abs_virtual,
+        ],
+        vec![
+            "-",
+            "--lang",
+            "c",
+            "--stdin-filepath",
+            "missing/virtual.rc",
+            "--out",
+            "./missing/virtual.rc",
+        ],
     ] {
         let refused = bindgen_at(tree.path(), &args, INVALID_UTF8);
         refused.says(Exit::Usage, "recant: --out must not replace the input file");
     }
     assert_eq!(fs::read_to_string(tree.path().join("b.rc")).unwrap(), CLEAN);
     assert!(!tree.path().join("virtual.rc").exists());
+    assert!(!tree.path().join("missing").exists());
     let ok_out = bindgen(
         &tree,
         &[
@@ -450,7 +492,6 @@ fn bindgen_help_man_and_completions_list_stdin() {
             "bash",
             "\"--lang --out --name --opt --consts --check --json --zero-burn --diff --stdin-filepath\"",
         ),
-        ("zsh", "or in bindgen, where it resolves imports"),
         (
             "fish",
             "subcommand_from bindgen' -l stdin-filepath -r -d 'Name stdin (-)",
@@ -460,5 +501,18 @@ fn bindgen_help_man_and_completions_list_stdin() {
         assert_eq!(r.code, Exit::Ok, "{r:?}");
         assert!(r.out.contains(want), "{shell}: {}", r.out);
     }
+    let zsh = recant_in(tree.path(), &["completions", "zsh"]);
+    assert_eq!(zsh.code, Exit::Ok, "{zsh:?}");
+    let branch = zsh
+        .out
+        .split_once("        bindgen)\n")
+        .and_then(|(_, rest)| rest.split_once("\n          ;;"))
+        .map(|(body, _)| body)
+        .expect("zsh bindgen branch");
+    assert!(
+        branch.contains("'--stdin-filepath[")
+            && branch.contains("or in bindgen, where it resolves imports"),
+        "zsh bindgen branch: {branch}"
+    );
     assert!(tree.names().is_empty(), "{:?}", tree.names());
 }

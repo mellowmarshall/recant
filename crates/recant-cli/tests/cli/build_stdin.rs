@@ -508,14 +508,6 @@ fn build_help_man_and_completions_list_stdin() {
             "\"-o --opt --msize --budgets --stats --json --zero-burn --stdin-filepath\"",
         ),
         (
-            "zsh",
-            "        build)\n          _arguments \\\n            '-o[Write the output to a file",
-        ),
-        (
-            "zsh",
-            "or in build, where it resolves imports and the project",
-        ),
-        (
             "fish",
             "subcommand_from build' -l stdin-filepath -r -d 'Name stdin (-)",
         ),
@@ -524,5 +516,19 @@ fn build_help_man_and_completions_list_stdin() {
         assert_eq!(r.code, Exit::Ok, "{r:?}");
         assert!(r.out.contains(want), "{shell}: {}", r.out);
     }
+    let zsh = recant_in(tree.path(), &["completions", "zsh"]);
+    assert_eq!(zsh.code, Exit::Ok, "{zsh:?}");
+    let branch = zsh
+        .out
+        .split_once("        build)\n")
+        .and_then(|(_, rest)| rest.split_once("\n          ;;"))
+        .map(|(body, _)| body)
+        .expect("zsh build branch");
+    assert!(
+        branch.contains("'-o[Write the output to a file")
+            && branch.contains("'--stdin-filepath[")
+            && branch.contains("or in build, where it resolves imports and the project"),
+        "zsh build branch: {branch}"
+    );
     assert!(tree.names().is_empty(), "{:?}", tree.names());
 }

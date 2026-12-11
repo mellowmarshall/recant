@@ -138,7 +138,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         Some(file.as_str())
     };
     if let (Some(out), Some(input)) = (out.as_deref(), input)
-        && crate::args::same_file(out, input)
+        && crate::args_path::same_file(out, input)
     {
         return Err("--out must not replace the input file".into());
     }

@@ -88,6 +88,7 @@ mod call_hierarchy;
 mod code_lens;
 mod type_definition;
 
+mod on_type_format;
 mod organize_imports;
 mod range_format;
 mod runtime_bool;

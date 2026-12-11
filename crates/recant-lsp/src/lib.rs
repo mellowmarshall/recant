@@ -103,3 +103,4 @@ mod shorthand_refactor;
 mod statement_selection;
 
 mod linked_editing;
+mod pull_diagnostics;

@@ -24,7 +24,7 @@ pub(crate) struct Session {
 
 pub(crate) struct Fault(pub(crate) i32, pub(crate) &'static str);
 
-const INVALID_PARAMS: Fault = Fault(-32602, "Invalid params");
+pub(crate) const INVALID_PARAMS: Fault = Fault(-32602, "Invalid params");
 
 impl Session {
     pub(crate) fn request(
@@ -178,6 +178,12 @@ impl Session {
                 &self.analyses,
                 params.get("query").and_then(Json::str).unwrap_or(""),
             )),
+            "textDocument/diagnostic" => {
+                crate::pull_diagnostics::document(self.document(params)?, params)
+            }
+            "workspace/diagnostic" => {
+                crate::pull_diagnostics::workspace(&self.analyses, &self.buffers, params)
+            }
             "textDocument/foldingRange" => Ok(self
                 .document(params)?
                 .map_or_else(empty, crate::folding::find)),
@@ -409,6 +415,7 @@ fn capabilities() -> Json {
                 ("workspaceSymbolProvider", supported.clone()),
                 ("foldingRangeProvider", supported.clone()),
                 ("selectionRangeProvider", supported.clone()),
+                ("diagnosticProvider", crate::pull_diagnostics::capability()),
                 ("codeActionProvider", supported),
                 (
                     "completionProvider",

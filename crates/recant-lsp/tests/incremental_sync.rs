@@ -287,7 +287,7 @@ fn utf16_surrogates_line_endings_clamping_and_empty_document() {
         crlf_uri,
         2,
         vec![
-            range_edit(3, 0, 3, 9999, "  x += 4"),
+            range_edit(3, 0, 3, 2_147_483_647, "  x += 4"),
             range_edit(3, 8, 3, 8, "\r\n  x += 5"),
         ],
     );
@@ -421,6 +421,37 @@ fn invalid_or_stale_changes_fail_atomically_without_mutating_buffer() {
             range_edit(99, 0, 99, 0, "boom"),
         ],
     );
+    did_change(
+        &mut client,
+        uri,
+        2,
+        vec![
+            range_edit(3, 2, 3, 3, "y"),
+            object([
+                ("range", object([("start", pos(3, 2)), ("end", pos(3, 3))])),
+                ("rangeLength", number(2_147_483_648_u64)),
+                ("text", string("x")),
+            ]),
+        ],
+    );
+    did_change(
+        &mut client,
+        uri,
+        2,
+        vec![
+            range_edit(3, 2, 3, 3, "y"),
+            range_edit(3, 0, 3, 2_147_483_648, "  x += 1"),
+        ],
+    );
+    did_change(
+        &mut client,
+        uri,
+        2,
+        vec![
+            range_edit(3, 2, 3, 3, "y"),
+            range_edit(2_147_483_648, 0, 2_147_483_648, 0, "x"),
+        ],
+    );
 
     assert_eq!(doc_version(&mut client, uri), 1);
     assert!(
@@ -431,6 +462,26 @@ fn invalid_or_stale_changes_fail_atomically_without_mutating_buffer() {
         "invalid or partially invalid batches must leave the buffer untouched"
     );
     assert!(hover_text(&mut client, uri, 3, 2).contains("x: u32"));
+
+    did_change(
+        &mut client,
+        uri,
+        2,
+        vec![range_edit(3, 0, 3, 2_147_483_647, "  x += 9")],
+    );
+    assert_eq!(doc_version(&mut client, uri), 2);
+    assert!(
+        field(&pull_diag(&mut client, uri), "items")
+            .array()
+            .unwrap()
+            .is_empty(),
+        "retry at version 2 after rejected batches must succeed"
+    );
+    let formatted = format_doc(&mut client, uri);
+    assert_eq!(
+        field(&formatted.array().unwrap()[0], "newText").str(),
+        Some("edition \"2027\"\n\nx: u32\nfn main() {\n  x += 9\n}\n")
+    );
     client.close();
 }
 

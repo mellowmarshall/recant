@@ -87,12 +87,12 @@ fn apply_changes(initial: &str, changes: &[Json]) -> Option<String> {
             }
             Some(range) => {
                 if let Some(len) = change.get("rangeLength")
-                    && len.integer::<usize>().is_none()
+                    && read_uinteger(len).is_none()
                 {
                     return None;
                 }
-                let start = range.get("start").and_then(Position::read)?;
-                let end = range.get("end").and_then(Position::read)?;
+                let start = range.get("start").and_then(read_position)?;
+                let end = range.get("end").and_then(read_position)?;
                 if start > end {
                     return None;
                 }
@@ -107,6 +107,20 @@ fn apply_changes(initial: &str, changes: &[Json]) -> Option<String> {
         }
     }
     Some(text)
+}
+
+fn read_uinteger(value: &Json) -> Option<usize> {
+    value
+        .integer::<i32>()
+        .filter(|&n| n >= 0)
+        .map(|n| n as usize)
+}
+
+fn read_position(value: &Json) -> Option<Position> {
+    Some(Position {
+        line: read_uinteger(value.get("line")?)?,
+        character: read_uinteger(value.get("character")?)?,
+    })
 }
 
 fn refresh(

@@ -1,52 +1,71 @@
+#![doc = "Token- and comment-preserving range formatting over `recant-fmt`."]
+
 use crate::analysis::Analysis;
 use crate::json::{Json, object, string};
 use crate::utf16::Position;
 use recant_ast::span::Span;
+use recant_syntax::lexer::Token;
 
 pub(crate) fn format(doc: &Analysis, start: Position, end: Position) -> Json {
     let text = &doc.graph.files[0].text;
     let Ok(formatted) = recant_fmt::format_str(text) else {
         return Json::Array(Vec::new());
     };
-    let before: Vec<_> = text.split_inclusive('\n').collect();
-    let after: Vec<_> = formatted.split_inclusive('\n').collect();
+    let before = split_lines(text);
+    let after = split_lines(&formatted);
     let last = if end.line > start.line && end.character == 0 {
         end.line
     } else {
         end.line.saturating_add(1)
     };
-    let mut offsets = vec![0];
-    for line in &before {
-        offsets.push(offsets.last().unwrap() + line.len());
-    }
+    let offsets = line_offsets(&before);
+    let after_offsets = line_offsets(&after);
+    let original = &doc.graph.files[0].tokens;
+    let Ok(after_tokens) = recant_syntax::parse::with_concrete(&formatted, |tokens, _| tokens)
+    else {
+        return Json::Array(Vec::new());
+    };
+    let before_toks = tokens_by_line(original, &offsets, before.len());
+    let after_toks = tokens_by_line(&after_tokens, &after_offsets, after.len());
     let mut changes = Vec::new();
     for (a, b, c, d) in hunks(&before, &after) {
-        if b - a == d - c {
-            for i in a..b {
-                if start.line <= i && i < last {
-                    changes.push((
-                        Span::new(offsets[i], offsets[i + 1]),
-                        after[c + i - a].to_owned(),
-                    ));
+        for (sa, sb, sc, sd) in split_hunk(a, b, c, d, &before_toks, &after_toks) {
+            if sb - sa == sd - sc {
+                for i in sa..sb {
+                    if start.line <= i && i < last {
+                        let eol = first_eol(&before[i..=i]).unwrap_or("\n");
+                        changes.push((
+                            Span::new(offsets[i], offsets[i + 1]),
+                            adapt_eol(after[sc + i - sa], eol),
+                        ));
+                    }
                 }
+            } else if start.line <= sa && sa < last && sb <= last {
+                let eol = first_eol(&before[sa..sb]).unwrap_or("\n");
+                changes.push((
+                    Span::new(offsets[sa], offsets[sb]),
+                    adapt_eol(&after[sc..sd].concat(), eol),
+                ));
             }
-        } else if start.line <= a && a < last && b <= last {
-            changes.push((Span::new(offsets[a], offsets[b]), after[c..d].concat()));
         }
+    }
+    if changes.is_empty() {
+        return Json::Array(Vec::new());
     }
     let mut spliced = text.clone();
     for (span, replacement) in changes.iter().rev() {
         spliced.replace_range(span.start..span.end, replacement);
     }
-    let original = &doc.graph.files[0].tokens;
-    let unchanged_tokens = recant_syntax::parse::with_concrete(&spliced, |tokens, _| {
+    let original_trivia = trivia(text, original);
+    let unchanged = recant_syntax::parse::with_concrete(&spliced, |tokens, _| {
         tokens
             .iter()
             .map(|t| &t.text)
             .eq(original.iter().map(|t| &t.text))
+            && trivia(&spliced, &tokens) == original_trivia
     })
     .unwrap_or(false);
-    if !unchanged_tokens {
+    if !unchanged {
         return Json::Array(Vec::new());
     }
     Json::Array(
@@ -60,6 +79,165 @@ pub(crate) fn format(doc: &Analysis, start: Position, end: Position) -> Json {
             })
             .collect(),
     )
+}
+
+fn split_lines(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let bytes = s.as_bytes();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            let end = if bytes.get(i + 1) == Some(&b'\n') {
+                i + 2
+            } else {
+                i + 1
+            };
+            out.push(&s[start..end]);
+            start = end;
+            i = end;
+        } else if bytes[i] == b'\n' {
+            out.push(&s[start..=i]);
+            start = i + 1;
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+    if start < s.len() {
+        out.push(&s[start..]);
+    }
+    out
+}
+
+fn line_offsets(lines: &[&str]) -> Vec<usize> {
+    let mut offsets = Vec::with_capacity(lines.len() + 1);
+    offsets.push(0);
+    for line in lines {
+        offsets.push(offsets.last().unwrap() + line.len());
+    }
+    offsets
+}
+
+fn first_eol(lines: &[&str]) -> Option<&'static str> {
+    for line in lines {
+        if line.ends_with("\r\n") {
+            return Some("\r\n");
+        }
+        if line.ends_with('\n') {
+            return Some("\n");
+        }
+        if line.ends_with('\r') {
+            return Some("\r");
+        }
+    }
+    None
+}
+
+fn adapt_eol(text: &str, eol: &str) -> String {
+    if eol == "\n" {
+        text.to_owned()
+    } else {
+        text.replace('\n', eol)
+    }
+}
+
+fn tokens_by_line<'a>(tokens: &'a [Token], offsets: &[usize], count: usize) -> Vec<Vec<&'a str>> {
+    let mut by_line = vec![Vec::new(); count];
+    for token in tokens {
+        let line = offsets
+            .partition_point(|&offset| offset <= token.span.start)
+            .saturating_sub(1);
+        if let Some(bucket) = by_line.get_mut(line) {
+            bucket.push(token.text.as_str());
+        }
+    }
+    by_line
+}
+
+fn split_hunk(
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    before: &[Vec<&str>],
+    after: &[Vec<&str>],
+) -> Vec<(usize, usize, usize, usize)> {
+    if b - a == d - c || a == b || c == d {
+        return vec![(a, b, c, d)];
+    }
+    let mut parts = Vec::new();
+    let (mut sa, mut sc) = (a, c);
+    let (mut i, mut j) = (a, c);
+    let mut bt: Vec<&str> = Vec::new();
+    let mut at: Vec<&str> = Vec::new();
+    while i < b || j < d {
+        if bt.is_empty() && at.is_empty() {
+            if i < b {
+                bt.extend_from_slice(&before[i]);
+                i += 1;
+            }
+            if j < d {
+                at.extend_from_slice(&after[j]);
+                j += 1;
+            }
+        } else if bt.len() < at.len() && i < b {
+            bt.extend_from_slice(&before[i]);
+            i += 1;
+        } else if at.len() < bt.len() && j < d {
+            at.extend_from_slice(&after[j]);
+            j += 1;
+        } else if i < b {
+            bt.extend_from_slice(&before[i]);
+            i += 1;
+        } else if j < d {
+            at.extend_from_slice(&after[j]);
+            j += 1;
+        }
+        if !bt.is_empty() && bt == at {
+            parts.push((sa, i, sc, j));
+            sa = i;
+            sc = j;
+            bt.clear();
+            at.clear();
+        }
+    }
+    if sa < b || sc < d {
+        if let Some(last) = parts.last_mut()
+            && bt.is_empty()
+            && at.is_empty()
+        {
+            last.1 = b;
+            last.3 = d;
+        } else {
+            parts.push((sa, b, sc, d));
+        }
+    }
+    parts
+}
+
+fn trivia<'a>(src: &'a str, tokens: &[Token]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    for token in tokens {
+        if token.span.start >= cursor {
+            collect_trivia(&src[cursor..token.span.start], &mut out);
+        }
+        cursor = token.span.end.max(cursor);
+    }
+    if cursor <= src.len() {
+        collect_trivia(&src[cursor..], &mut out);
+    }
+    out
+}
+
+fn collect_trivia<'a>(gap: &'a str, out: &mut Vec<&'a str>) {
+    for line in gap.split(['\r', '\n']) {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            out.push(trimmed);
+        }
+    }
 }
 
 fn hunks(a: &[&str], b: &[&str]) -> Vec<(usize, usize, usize, usize)> {
@@ -81,6 +259,7 @@ fn hunks(a: &[&str], b: &[&str]) -> Vec<(usize, usize, usize, usize)> {
 fn same_line(a: &str, b: &str) -> bool {
     a == b
         || a.strip_suffix("\r\n")
+            .or_else(|| a.strip_suffix('\r'))
             .is_some_and(|s| b.strip_suffix('\n') == Some(s))
 }
 

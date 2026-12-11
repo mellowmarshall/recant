@@ -67,11 +67,10 @@ pub(crate) fn resolve_on(
     if sets.is_empty() && (o.store.is_some() || !stages::uses_memory(m)) {
         return Ok(o.clone());
     }
-    let Ok(src) = std::fs::read_to_string(file) else {
-        if sets.is_empty() {
-            return Ok(o.clone());
-        }
-        return Err(stages::read(file).unwrap_err());
+    let src = match std::fs::read_to_string(file) {
+        Ok(src) => src,
+        Err(_) if sets.is_empty() => return Ok(o.clone()),
+        Err(e) => return Err(fail(Exit::Io, format!("{file}: {e}"))),
     };
     resolve_src_on(side, file, &src, m, sets, o)
 }

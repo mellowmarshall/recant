@@ -6,7 +6,7 @@ use crate::{
 use recant_ast::span::{Lines, Pos};
 use recant_mir::{
     interp::{State, Streams, TraceReport, TraceSite, run_traced_io},
-    ir::Dir,
+    ir::{Dir, Module},
     lower::SourceMap,
 };
 
@@ -62,18 +62,17 @@ pub(crate) struct Flags {
 pub(crate) fn command(
     file: &str,
     src: &str,
+    (m, map): (&Module, Option<&SourceMap>),
     opts: &RunOpts,
     input: &[u32],
-    opt: bool,
     sets: &[crate::named_store::Set],
     Flags { trace, json, named }: Flags,
 ) -> Result<Exit, Exit> {
-    let (m, map) = stages::module_mapped(file, src, opt)?;
-    let opts = &crate::named_store::resolve_src(file, src, &m, sets, opts)?;
+    let opts = &crate::named_store::resolve_src(file, src, m, sets, opts)?;
     let layout = named
         .then(|| crate::named_store::layout_src(file, src))
         .transpose()?;
-    let store = stages::start(&m, opts)?;
+    let store = stages::start(m, opts)?;
     let start = State::flat(m.vars.len(), &store).ok_or(Exit::Internal)?;
     let dir = if opts.backward {
         Dir::Backward
@@ -81,10 +80,10 @@ pub(crate) fn command(
         Dir::Forward
     };
     let locations = Locations {
-        map: map.as_ref(),
+        map,
         lines: Lines::new(src),
     };
-    let (text, exit, last) = stages::checked(&m, |c| {
+    let (text, exit, last) = stages::checked(m, |c| {
         if opts.engine == Engine::Emu {
             return crate::run_trace_emu::run(c, opts, input, start);
         }

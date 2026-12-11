@@ -209,17 +209,25 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             } else {
                 stages::read(&file)?
             };
-            if zero_burn {
-                zero_burn_gate::refuse(name, &stages::module(name, &src, opt)?)?;
-            }
             if check.round_trip || check.both {
+                let m = stages::module(name, &src, opt)?;
+                if zero_burn {
+                    zero_burn_gate::refuse(name, &m)?;
+                }
                 let flags = run_trace::Flags { trace, json, named };
-                run_check::command(name, &src, &opts, &input, (opt, &sets), check, flags)
+                run_check::command(name, &src, &m, &opts, &input, (opt, &sets), (check, flags))
             } else if trace.is_some() || json {
+                let (m, map) = stages::module_mapped(name, &src, opt)?;
+                if zero_burn {
+                    zero_burn_gate::refuse(name, &m)?;
+                }
                 let flags = run_trace::Flags { trace, json, named };
-                run_trace::command(name, &src, &opts, &input, opt, &sets, flags)
+                run_trace::command(name, &src, (&m, map.as_ref()), &opts, &input, &sets, flags)
             } else {
                 let m = stages::module(name, &src, opt)?;
+                if zero_burn {
+                    zero_burn_gate::refuse(name, &m)?;
+                }
                 let opts = named_store::resolve_src(name, &src, &m, &sets, &opts)?;
                 match named {
                     true => named_store_render::run(name, &src, &m, &opts, &input),

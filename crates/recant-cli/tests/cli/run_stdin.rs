@@ -7,6 +7,7 @@ use recant_cli::exit::Exit;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const CLEAN_2027: &str = "edition \"2027\"\nx: u32\nfn main() {\n  x += 1\n}\n";
 const ARRAY_2027: &str = "edition \"2027\"\na: [u32; 4]\nfn main() {\n  a[2] += 9\n}\n";
@@ -118,7 +119,18 @@ fn run_unread_stdin(tree: &Tree, args: &[&str]) -> Piped {
         .spawn()
         .expect("the binary runs");
     let _keep_open = child.stdin.take();
-    let status = child.wait().expect("the binary exits");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll child status") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("`recant run {args:?}` blocked waiting on stdin");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
     let mut out = String::new();
     let mut err = String::new();
     use std::io::Read as _;
@@ -224,9 +236,17 @@ fn run_stdin_filepath_resolves_imports_and_names_diagnostics_and_zero_burn() {
 
     for flags in [
         &[][..],
+        &["--zero-burn"],
         &["--set", "x=3", "--named"],
-        &["--engine", "both", "--round-trip", "--named", "--json"],
-        &["--trace"],
+        &[
+            "--engine",
+            "both",
+            "--round-trip",
+            "--named",
+            "--json",
+            "--zero-burn",
+        ],
+        &["--trace", "--zero-burn"],
     ] {
         let stdin_args = [&["-", "--stdin-filepath", "dir/virtual.rc"], flags].concat();
         let file_args = [&["dir/real.rc"], flags].concat();

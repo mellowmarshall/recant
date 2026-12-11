@@ -44,6 +44,24 @@ pub const COST: Cost = Cost {
     every: 1,
 };
 
+/// Measured BSIM-CMG antipodal track/hold front-end energy per strobed cycle
+/// of one phase, J (`e_gate`: switch gate drive, `e_sample`: rail sampling +
+/// hold-capacitor charge-sharing dissipation across all [`STROBES`] branches).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FrontEndCost {
+    /// Switch gate-drive energy per strobed cycle of one phase, J.
+    pub e_gate: f64,
+    /// Rail sampling + hold-capacitor dissipation per strobed cycle of one phase, J.
+    pub e_sample: f64,
+}
+
+impl FrontEndCost {
+    /// Total front-end energy per strobed cycle (`e_gate + e_sample`), J.
+    pub fn per_strobed_cycle(&self) -> f64 {
+        self.e_gate + self.e_sample
+    }
+}
+
 impl Cost {
     /// The loop `s`'s energy per cycle of one phase under `SingleEnded` strobing, J (low, high).
     pub fn per_cycle(&self, s: &Slow) -> (f64, f64) {
@@ -69,6 +87,15 @@ impl Cost {
             f(self.comparison.0, self.counters.0, self.step.0),
             f(self.comparison.1, self.counters.1, self.step.1),
         )
+    }
+
+    /// The loop `s`'s total energy per cycle of one phase under `mode` plus
+    /// measured T/H front-end energy `fe` (charged every `self.every` cycles),
+    /// J (low, high). Equals [`Cost::per_cycle_mode`] when `fe` is zero.
+    pub fn per_cycle_frontend(&self, s: &Slow, mode: StrobeMode, fe: FrontEndCost) -> (f64, f64) {
+        let (lo, hi) = self.per_cycle_mode(s, mode);
+        let add = fe.per_strobed_cycle() / self.every as f64;
+        (lo + add, hi + add)
     }
 }
 
@@ -173,5 +200,18 @@ mod tests {
         let (ap_lo, ap_hi) = COST.per_cycle_mode(&s, StrobeMode::Antipodal);
         assert!((ap_lo - se_lo - DC_COMP_AREA as f64 * COST.comparison.0).abs() < 1e-24);
         assert!((ap_hi - se_hi - DC_COMP_AREA as f64 * COST.comparison.1).abs() < 1e-24);
+        assert_eq!(
+            COST.per_cycle_frontend(&s, StrobeMode::Antipodal, FrontEndCost::default()),
+            (ap_lo, ap_hi)
+        );
+        let fe = FrontEndCost {
+            e_gate: 3.5e-15,
+            e_sample: 19.6e-15,
+        };
+        let every4 = Cost { every: 4, ..COST };
+        let (b0, b1) = every4.per_cycle_mode(&s, StrobeMode::Antipodal);
+        let (f0, f1) = every4.per_cycle_frontend(&s, StrobeMode::Antipodal, fe);
+        assert!((f0 - b0 - fe.per_strobed_cycle() / 4.0).abs() < 1e-24);
+        assert!((f1 - b1 - fe.per_strobed_cycle() / 4.0).abs() < 1e-24);
     }
 }

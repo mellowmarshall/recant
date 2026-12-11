@@ -13,21 +13,25 @@ use crate::bank_corner_hot::{HotSweepMetrics, model_cases_err};
 use crate::bank_corner_relock::{
     RELOCK_CYCLES, RelockSummary, TAIL_CYCLES, model_cases, model_seed, turned_law,
 };
+use crate::bank_corner_th::FrontEndPerturb;
+use crate::bank_corner_th_sweep::sample_cycle_antipodal_frontend;
 use crate::bank_cosim as bc;
 use crate::bank_even::EVENS;
 use crate::bank_margins::{self as ms, Device};
 use crate::bank_relock::{Law, tail};
 use crate::bank_relock_model as model;
 use crate::bank_settle::{Schedule, Stepper};
-use crate::bank_slow::{Acc, ROTATIONS, STROBES, Slow, State, StrobeMode, StrobeTable};
+use crate::bank_slow::{
+    Acc, DC_COMP_AREA, ROTATIONS, STROBE_SLOTS, STROBES, Slow, State, StrobeMode, StrobeTable,
+};
 use crate::bank_slow_run::{Case, Cycle};
 
 /// Precomputed strobe and `64`-point wave-band tables for bit-identical replay.
 pub struct FastTables {
-    ctrl: StrobeTable,
-    plant: StrobeTable,
-    band_target: [f64; 64],
-    band_polar: [[Cx; ORDER + 1]; 64],
+    pub(crate) ctrl: StrobeTable,
+    pub(crate) plant: StrobeTable,
+    pub(crate) band_target: [f64; 64],
+    pub(crate) band_polar: [[Cx; ORDER + 1]; 64],
 }
 
 impl FastTables {
@@ -63,19 +67,11 @@ pub fn fast_model_run_even(
     run_cfg: (usize, u64),
     even: Option<[Cx; 3]>,
 ) -> Vec<Cycle> {
-    fast_model_run_even_mode(
-        tab,
-        ctrl,
-        plant,
-        c,
-        loop_cfg,
-        run_cfg,
-        even,
-        StrobeMode::SingleEnded,
-    )
+    let m = (StrobeMode::SingleEnded, DC_COMP_AREA);
+    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, m, None, true).0
 }
 
-/// [`fast_model_run_even`] with explicit [`StrobeMode`].
+/// [`fast_model_run_even`] with explicit [`StrobeMode`] (using [`DC_COMP_AREA`]).
 #[allow(clippy::too_many_arguments)]
 pub fn fast_model_run_even_mode(
     tab: &FastTables,
@@ -87,7 +83,59 @@ pub fn fast_model_run_even_mode(
     even: Option<[Cx; 3]>,
     mode: StrobeMode,
 ) -> Vec<Cycle> {
-    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, mode, true)
+    let m = (mode, DC_COMP_AREA);
+    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, m, None, true).0
+}
+
+/// [`fast_model_run_even_mode`] with explicit dedicated DC comparator area `dc_area`.
+#[allow(clippy::too_many_arguments)]
+pub fn fast_model_run_even_mode_area(
+    tab: &FastTables,
+    ctrl: (&Design, f64),
+    plant: (&Design, f64),
+    c: &Case,
+    loop_cfg: (&Slow, &Law, &Schedule),
+    run_cfg: (usize, u64),
+    even: Option<[Cx; 3]>,
+    mode: StrobeMode,
+    dc_area: usize,
+) -> Vec<Cycle> {
+    let m = (mode, dc_area);
+    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, m, None, true).0
+}
+
+/// [`fast_model_run_even_mode`] returning `(cycles, sched.held)` without copying `strobed`.
+#[allow(clippy::too_many_arguments)]
+pub fn fast_model_run_even_mode_held(
+    tab: &FastTables,
+    ctrl: (&Design, f64),
+    plant: (&Design, f64),
+    c: &Case,
+    loop_cfg: (&Slow, &Law, &Schedule),
+    run_cfg: (usize, u64),
+    even: Option<[Cx; 3]>,
+    mode: StrobeMode,
+) -> (Vec<Cycle>, Option<usize>) {
+    let m = (mode, DC_COMP_AREA);
+    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, m, None, false)
+}
+
+/// [`fast_model_run_even_mode`] under `StrobeMode::Antipodal` with BSIM-CMG [`FrontEndPerturb`].
+#[allow(clippy::too_many_arguments)]
+pub fn fast_model_run_antipodal_fe(
+    tab: &FastTables,
+    ramp_w: &[f64; STROBE_SLOTS],
+    ctrl: (&Design, f64),
+    plant: (&Design, f64),
+    c: &Case,
+    loop_cfg: (&Slow, &Law, &Schedule),
+    run_cfg: (usize, u64),
+    even: Option<[Cx; 3]>,
+    fe: FrontEndPerturb,
+) -> Vec<Cycle> {
+    let m = (StrobeMode::Antipodal, DC_COMP_AREA);
+    let f = Some((ramp_w, fe));
+    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, m, f, false).0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -99,9 +147,10 @@ fn fast_model_run_inner(
     (s, law, hold): (&Slow, &Law, &Schedule),
     (cycles, seed): (usize, u64),
     even: Option<[Cx; 3]>,
-    mode: StrobeMode,
+    (mode, dc_area): (StrobeMode, usize),
+    fe: Option<(&[f64; STROBE_SLOTS], FrontEndPerturb)>,
     keep_strobed: bool,
-) -> Vec<Cycle> {
+) -> (Vec<Cycle>, Option<usize>) {
     let m = model::modes(d_plant, tau_plant, c);
     let start = law.start(d_ctrl, tau_ctrl, c);
     let steps = law.steps(s, d_ctrl, tau_ctrl, c);
@@ -168,10 +217,7 @@ fn fast_model_run_inner(
                 let pk = bp[k];
                 y += vk.re * pk.re - vk.im * pk.im;
             }
-            let ev_q = match band_ev {
-                Some(b) => b[q],
-                None => 0.0,
-            };
+            let ev_q = band_ev.map_or(0.0, |b| b[q]);
             band = band.max((v[0].re + y + ev_q - tab.band_target[q]).abs());
         }
         band /= d_plant.pick.vdd;
@@ -182,24 +228,37 @@ fn fast_model_run_inner(
             let pp = &tab.plant.polar[slot];
             let mut y = 0.0;
             for &k in &harms {
-                let vk = v[k];
-                let pk = pp[k];
+                let (vk, pk) = (v[k], pp[k]);
                 y += vk.re * pk.re - vk.im * pk.im;
             }
-            let ev_s = match strobe_ev {
-                Some(e) => e[slot],
-                None => 0.0,
-            };
-            *st_slot = v[0].re + y + ev_s;
+            *st_slot = v[0].re + y + strobe_ev.map_or(0.0, |e| e[slot]);
         }
-        s.sample_cycle_with(
-            &tab.ctrl,
-            0.5 * d_ctrl.pick.vdd,
-            mode,
-            &mut acc,
-            (seed, n),
-            &st_arr,
-        );
+        if mode == StrobeMode::Antipodal {
+            let (rw, fe_p) = match fe {
+                Some((rw, p)) => (Some(rw), p),
+                None => (None, FrontEndPerturb::ZERO),
+            };
+            sample_cycle_antipodal_frontend(
+                s,
+                &tab.ctrl,
+                d_ctrl.pick.vdd,
+                rw,
+                fe_p,
+                dc_area,
+                &mut acc,
+                (seed, n),
+                &st_arr,
+            );
+        } else {
+            s.sample_cycle_with(
+                &tab.ctrl,
+                0.5 * d_ctrl.pick.vdd,
+                mode,
+                &mut acc,
+                (seed, n),
+                &st_arr,
+            );
+        }
         let strobed = if keep_strobed {
             st_arr.to_vec()
         } else {
@@ -212,7 +271,7 @@ fn fast_model_run_inner(
         }
         out.push(Cycle { v, band, strobed });
     }
-    out
+    (out, sched.held)
 }
 
 type JudgeTuple = (usize, usize, bool, f64, usize);
@@ -331,9 +390,11 @@ pub fn sweep_model_sets_even_mode(
             (slow, &l, sched),
             (RELOCK_CYCLES, sd),
             even,
-            mode,
+            (mode, DC_COMP_AREA),
+            None,
             false,
-        );
+        )
+        .0;
         (
             judge_dev(plant.0, &cy, slow.m, tt_dev),
             judge_dev(plant.0, &cy, slow.m, cor_dev),
@@ -389,9 +450,11 @@ pub fn sweep_hot_fast_mode(
             (slow, &l, sched),
             (RELOCK_CYCLES, sd),
             None,
-            mode,
+            (mode, DC_COMP_AREA),
+            None,
             false,
-        );
+        )
+        .0;
         let t_cor = tail(plant.0, &cy, slow.m, cor_dev);
         let end = &cy[cy.len().saturating_sub(TAIL_CYCLES)..];
         let (mut a3_sq, mut a3_max, mut p3_sq, mut s3_max) = (0.0, 0.0f64, 0.0, 0.0f64);
@@ -437,80 +500,37 @@ mod tests {
         let tab = FastTables::new(&d, &d);
         let l = turned_law(READING_ERROR);
         let sd = model_seed("model426", CASES[2].name, 0);
-        let base = model_run_mismatched(
-            (&d, 130.0e-12),
-            (&d, 153.41e-12),
-            &CASES[2],
-            (&LOOP, &l, &SCHED_070_ON25),
-            (512, sd),
+        let (cfg, rc) = ((&LOOP, &l, &SCHED_070_ON25), (512, sd));
+        let (ct, pt) = ((&d, 130.0e-12), (&d, 153.41e-12));
+        let base = model_run_mismatched(ct, pt, &CASES[2], cfg, rc);
+        assert_eq!(
+            base,
+            fast_model_run_even(&tab, ct, pt, &CASES[2], cfg, rc, None)
         );
-        let fast = fast_model_run_even(
-            &tab,
-            (&d, 130.0e-12),
-            (&d, 153.41e-12),
-            &CASES[2],
-            (&LOOP, &l, &SCHED_070_ON25),
-            (512, sd),
-            None,
-        );
-        assert_eq!(base, fast);
         // Also verify bit-identity when controller and plant designs differ (`d_ctrl != d_plant`).
         let d_plant = design_for_tau(0, 46.0051e-12);
         let tab_diff = FastTables::new(&d, &d_plant);
-        let base_diff = model_run_mismatched(
-            (&d, 130.0e-12),
-            (&d_plant, 146.89e-12),
-            &CASES[2],
-            (&LOOP, &l, &SCHED_070_ON25),
-            (512, sd),
+        let pt_d = (&d_plant, 146.89e-12);
+        assert_eq!(
+            model_run_mismatched(ct, pt_d, &CASES[2], cfg, rc),
+            fast_model_run_even(&tab_diff, ct, pt_d, &CASES[2], cfg, rc, None)
         );
-        let fast_diff = fast_model_run_even(
-            &tab_diff,
-            (&d, 130.0e-12),
-            (&d_plant, 146.89e-12),
-            &CASES[2],
-            (&LOOP, &l, &SCHED_070_ON25),
-            (512, sd),
-            None,
-        );
-        assert_eq!(base_diff, fast_diff);
         let ev = [
             Cx::polar(1.5e-3, -0.3),
             Cx::polar(0.9e-3, 1.2),
             Cx::polar(0.3e-3, -2.1),
         ];
-        let with = fast_model_run_even(
-            &tab,
-            (&d, 130.0e-12),
-            (&d, 153.41e-12),
-            &CASES[2],
-            (&LOOP, &l, &SCHED_070_ON25),
-            (512, sd),
-            Some(ev),
-        );
+        let with = fast_model_run_even(&tab, ct, pt, &CASES[2], cfg, rc, Some(ev));
         assert_eq!([with[0].v[2], with[0].v[4], with[0].v[6]], ev);
         assert_ne!(base[0].strobed, with[0].strobed);
         // Antipodal mode leaves DC + all odd harmonics invariant under arbitrary k=2,4,6 ripple.
-        let ap_clean = fast_model_run_even_mode(
-            &tab,
-            (&d, 130.0e-12),
-            (&d, 153.41e-12),
-            &CASES[2],
-            (&LOOP, &l, &SCHED_070_ON25),
-            (512, sd),
-            None,
-            StrobeMode::Antipodal,
-        );
-        let ap_even = fast_model_run_even_mode(
-            &tab,
-            (&d, 130.0e-12),
-            (&d, 153.41e-12),
-            &CASES[2],
-            (&LOOP, &l, &SCHED_070_ON25),
-            (512, sd),
-            Some(ev),
-            StrobeMode::Antipodal,
-        );
+        let ap_m = StrobeMode::Antipodal;
+        let ap_clean = fast_model_run_even_mode(&tab, ct, pt, &CASES[2], cfg, rc, None, ap_m);
+        let ap_even = fast_model_run_even_mode(&tab, ct, pt, &CASES[2], cfg, rc, Some(ev), ap_m);
+        let ap_area =
+            |a| fast_model_run_even_mode_area(&tab, ct, pt, &CASES[2], cfg, rc, Some(ev), ap_m, a);
+        assert_eq!(ap_even, ap_area(DC_COMP_AREA));
+        assert_ne!(ap_even, ap_area(1));
         for (a, b) in ap_clean.iter().zip(&ap_even) {
             assert_eq!(a.v[0], b.v[0]);
             for k in [1usize, 3, 5, 7, 9] {

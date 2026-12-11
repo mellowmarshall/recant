@@ -86,7 +86,7 @@ fn build_program_inner(
     let host = crate::host_layout::capture(Some(file), &tokens, &tree, &initial_layout, &modules);
     crate::method_calls::prepare(&mut tree, &mut tokens, &initial_layout, &mut modules)?;
     crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial_layout, &mut modules)?;
-    let snapshot = crate::imports_load::snapshot(&modules);
+    let snapshot = crate::contracts::ImportSnapshot::from_loaded(&file.known_manifests, &modules);
     let reader = Reader::new(&tokens);
     let result = build_loaded(&reader, &tree, modules, initial_layout, errors);
     root.contracts

@@ -25,6 +25,15 @@ pub fn resolve_import(from: &Path, raw: &str) -> Result<PathBuf, String> {
     resolve(dir, manifest.as_ref(), raw)
 }
 
+#[doc = "Resolve an import from `from` using a pre-validated optional manifest without re-reading `recant.toml`."]
+pub fn resolve_import_with_manifest(
+    from: &Path,
+    manifest: Option<&Manifest>,
+    raw: &str,
+) -> Result<PathBuf, String> {
+    resolve(directory(from), manifest, raw)
+}
+
 pub(crate) fn resolve(
     dir: &Path,
     manifest: Option<&Manifest>,

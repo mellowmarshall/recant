@@ -316,3 +316,4 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
 mod doc_const_fn;
 mod doc_const_render;
 mod doc_constants;
+mod doc_input;

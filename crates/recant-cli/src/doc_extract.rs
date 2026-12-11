@@ -2,8 +2,8 @@
 //! pairing, contracts, attributes, and `recant-mir::cost` inference.
 
 use crate::doc::{
-    ArrayDoc, BudgetDoc, ConstDoc, EnumDoc, FieldDoc, GlobalDoc, ImportDoc, LoopDoc, ModuleDoc,
-    ProcDoc, StructDoc,
+    ArrayDoc, BudgetDoc, ConstDoc, EnumDoc, FieldDoc, GlobalDoc, LoopDoc, ModuleDoc, ProcDoc,
+    StructDoc,
 };
 use crate::doc_cost::{check_and_cost, proc_cost};
 use crate::doc_param::{collect_enum_names, decl_name_ty, read_param, scalar_name};
@@ -17,21 +17,26 @@ use recant_syntax::engine::Cst;
 use recant_syntax::grammar::{KW_FN, Rule};
 use recant_syntax::lexer::{Token, lex};
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub(crate) fn extract_module(
-    raw: &Path,
-    canon: &Path,
-    rel: &str,
+    source: crate::doc_input::Source,
     canon_map: &HashMap<PathBuf, String>,
     params: &Params,
 ) -> Result<ModuleDoc, Exit> {
-    let label = raw.to_string_lossy();
-    let src = stages::read(&label)?;
-    let (contracted, costed) = check_and_cost(raw, &label, &src)?;
-    let (toks, tree, values) = crate::doc_const_fn::parse(raw, &src)
-        .map_err(|_| fail(Exit::Internal, format!("{label}: could not build CST")))?;
+    let label = source.label;
+    let parse_path = source.parse_path;
+    let rel = source.rel;
+    let manifest = source.manifest;
+    let src = match source.src {
+        Some(text) => text,
+        None => stages::read(&label)?,
+    };
+    let (contracted, costed, snapshot) =
+        check_and_cost(&parse_path, &label, &src, manifest.clone())?;
+    let (toks, tree, values) =
+        crate::doc_const_fn::parse_with(&parse_path, &src, &snapshot, manifest.as_ref())
+            .map_err(|_| fail(Exit::Internal, format!("{label}: could not build CST")))?;
     let lines = Lines::new(&src);
     let raw_lines: Vec<&str> = src.lines().collect();
     let doc = module_doc_comment(&src, &lines, toks.first().map(|t| t.span.start));
@@ -39,26 +44,24 @@ pub(crate) fn extract_module(
         .first()
         .and_then(|d| toks.get(d.start + 1))
         .and_then(|t| strip_quotes(&t.text));
-    let parent = canon.parent().unwrap_or_else(|| Path::new(""));
-    let imports = header_kids(&tree, Rule::ImportDeclaration)
-        .into_iter()
-        .filter_map(|imp| {
-            let lit = kid(imp, Rule::StringLiteral)?;
-            let raw_imp = strip_quotes(&toks.get(lit.start)?.text)?;
-            let path = recant_syntax::resolve_import(canon, &raw_imp)
-                .unwrap_or_else(|_| parent.join(&raw_imp));
-            let target = fs::canonicalize(path)
-                .ok()
-                .and_then(|p| canon_map.get(&p).cloned());
-            Some(ImportDoc {
-                alias: kid(imp, Rule::Identifier).map(|n| tok_text(&toks, n)),
-                raw: raw_imp,
-                target,
-            })
-        })
-        .collect();
+    let link_base = source.canon.as_deref().unwrap_or(parse_path.as_path());
+    let imports = crate::doc_input::extract_imports(
+        &tree,
+        &toks,
+        &parse_path,
+        link_base,
+        manifest.as_ref(),
+        canon_map,
+    );
     let enums = extract_enums(&tree, &toks, &lines, &raw_lines);
-    let enum_names = collect_enum_names(canon, &tree, &toks, &enums);
+    let enum_names = collect_enum_names(
+        &parse_path,
+        &tree,
+        &toks,
+        &enums,
+        manifest.as_ref(),
+        &snapshot,
+    );
     let (mut consts, structs, arrays, globals) =
         extract_decls(&tree, &toks, &lines, &raw_lines, &enum_names);
     crate::doc_generic::constants(&tree, &toks, &src, &mut consts);
@@ -97,10 +100,12 @@ pub(crate) fn extract_module(
     let mut const_fns = crate::doc_const_fn::functions(&tree, &toks, &src);
     crate::doc_generic::const_methods(&tree, &toks, &src, &mut const_fns);
     Ok(ModuleDoc {
-        path: rel.to_string(),
-        file: label.to_string(),
+        title: rel.strip_suffix(".rc").unwrap_or(&rel).to_string(),
+        path: rel,
+        file: label,
+        parse_path,
+        manifest,
         source: src.clone(),
-        title: rel.strip_suffix(".rc").unwrap_or(rel).to_string(),
         doc,
         edition,
         imports,

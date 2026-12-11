@@ -79,10 +79,7 @@ impl Manifest {
     }
 
     #[doc = "Find the closest manifest up to the first Git root, reusing any matching manifest in `existing` without re-reading it."]
-    pub(crate) fn discover_reusing(
-        start_dir: &Path,
-        existing: &[Self],
-    ) -> Result<Option<Self>, Error> {
+    pub fn discover_reusing(start_dir: &Path, existing: &[Self]) -> Result<Option<Self>, Error> {
         let io_error = |path: &Path, error: io::Error| Error {
             path: path.to_owned(),
             line: None,

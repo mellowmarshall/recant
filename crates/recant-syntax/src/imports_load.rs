@@ -25,6 +25,7 @@ const MAX_MODULES: usize = 256;
 pub(crate) struct LoadedModule {
     pub(crate) path: PathBuf,
     pub(crate) key: PathBuf,
+    pub(crate) manifest: Option<crate::manifest::Manifest>,
     pub(crate) display: String,
     pub(crate) root_span: Span,
     pub(crate) src: String,
@@ -115,14 +116,6 @@ pub(crate) fn load_graph(
     let mut loader = Loader::new(file.path, from_dir);
     loader.load_many(file, root_imports, None, "", None);
     (loader.modules, loader.errors)
-}
-
-pub(crate) fn snapshot(modules: &[LoadedModule]) -> crate::contracts::ImportSnapshot {
-    crate::contracts::ImportSnapshot::from_entries(
-        modules
-            .iter()
-            .map(|m| (m.path.clone(), m.key.clone(), m.src.clone())),
-    )
 }
 
 struct Loader {
@@ -339,10 +332,12 @@ impl Loader {
             return None;
         }
         crate::imports_alias::qualify(&mut cst, &mut tokens, prefix, &exports, &private_aliases);
+        let manifest = child.manifest;
         self.by_key.insert((key.clone(), prefix.to_owned()), id);
         self.modules.push(LoadedModule {
             path: target,
             key,
+            manifest,
             display,
             root_span,
             src,

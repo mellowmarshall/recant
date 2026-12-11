@@ -9,33 +9,27 @@ use recant_ast::contracts::Contracted;
 use recant_energy::Params;
 use recant_mir::cost::{Events, infer};
 use recant_mir::lower::{lower_contracted, lower_mapped};
-use recant_syntax::contracts;
+use recant_syntax::contracts::{self, ImportSnapshot};
+use recant_syntax::manifest::Manifest;
 use std::path::Path;
 
 pub(crate) fn check_and_cost(
     raw: &Path,
     label: &str,
     src: &str,
-) -> Result<(Contracted, Costed), Exit> {
-    let (contracted, owned) = match contracts::parse_file(raw, src) {
-        Ok(c) => Ok((c, src.to_string())),
-        Err(orig_ds) => {
-            if let Some(stub) = crate::source_entry::library_stub(src) {
-                let mut stubbed = src.to_string();
-                stubbed.push_str(stub);
-                match contracts::parse_file(raw, &stubbed) {
-                    Ok(c) => Ok((c, stubbed)),
-                    Err(_) => Err(orig_ds),
-                }
-            } else {
-                Err(orig_ds)
-            }
-        }
-    }
-    .map_err(|ds| {
-        stages::report(label, &ds, src);
-        Exit::Diagnostics
-    })?;
+    manifest: Option<Option<Manifest>>,
+) -> Result<(Contracted, Costed, ImportSnapshot), Exit> {
+    let stub = crate::source_entry::library_stub(src);
+    let (contracted, _, imports, used_stub) =
+        contracts::parse_file_with_layout_manifest_or_stub(raw, src, false, manifest, stub, true)
+            .map_err(|ds| {
+            stages::report(label, &ds, src);
+            Exit::Diagnostics
+        })?;
+    let owned = match (used_stub, stub) {
+        (true, Some(stub)) => format!("{src}{stub}"),
+        _ => src.to_string(),
+    };
     let (module, map) = lower_contracted(&contracted).map_err(|ds| {
         stages::report(label, &ds, src);
         Exit::Diagnostics
@@ -48,6 +42,7 @@ pub(crate) fn check_and_cost(
     Ok((
         contracted,
         Costed::new(label.to_string(), module, Some((owned, map))),
+        imports,
     ))
 }
 

@@ -278,30 +278,57 @@ fn test_file(
 pub(crate) fn test_source(
     c: &TestCmd,
     file: &mut FileResult,
+    src: String,
+    budgets: Option<&str>,
+    params: Option<&str>,
+) -> Result<(), (String, bool)> {
+    let path = PathBuf::from(&file.path);
+    test_source_at(c, file, &path, None, src, budgets, params)
+}
+
+#[doc = "Check `src` using `parse_path` and an optional pre-validated manifest, then run its vectors."]
+pub(crate) fn test_source_at(
+    c: &TestCmd,
+    file: &mut FileResult,
+    parse_path: &Path,
+    manifest: Option<&Option<recant_syntax::manifest::Manifest>>,
     mut src: String,
     budgets: Option<&str>,
     params: Option<&str>,
 ) -> Result<(), (String, bool)> {
     let path = &file.path;
-    let lower = |src: &str| {
-        recant_syntax::contracts::parse_file(Path::new(path), src).and_then(|p| {
-            recant_mir::lower::lower_contracted(&p).map(|(m, map)| (m, map, p.origins))
-        })
+    let need_layout = named_runs::has_named(&src);
+    let stub = crate::source_entry::library_stub(&src);
+    let parsed = recant_syntax::contracts::parse_file_with_layout_manifest_or_stub(
+        parse_path,
+        &src,
+        need_layout,
+        manifest.cloned(),
+        stub,
+        false,
+    );
+    let module = match parsed {
+        Ok((p, layout, _, used_stub)) => {
+            if used_stub && let Some(stub) = stub {
+                file.library = true;
+                src.push_str(stub);
+            }
+            recant_mir::lower::lower_contracted(&p).map(|(m, map)| (m, map, p.origins, layout))
+        }
+        Err(ds) => {
+            if let Some(stub) = stub {
+                file.library = true;
+                src.push_str(stub);
+            }
+            Err(ds)
+        }
     };
-    let mut module = lower(&src);
-    if module.is_err()
-        && let Some(stub) = crate::source_entry::library_stub(&src)
-    {
-        file.library = true;
-        src.push_str(stub);
-        module = lower(&src);
-    }
     let diagnostics = |ds: &[recant_ast::diag::Diagnostic]| {
         recant_syntax::render::human_all(ds, &src)
             .trim_end()
             .to_owned()
     };
-    let (module, map, origins) = match module {
+    let (module, map, origins, captured_layout) = match module {
         Ok(ok) => ok,
         Err(ds) => {
             if c.format == TestFormat::Sarif {
@@ -371,7 +398,15 @@ pub(crate) fn test_source(
         let names = match (named, file.library) {
             (true, false) => Some(
                 names
-                    .get_or_insert_with(|| Names::new(path, &src, checked.module()))
+                    .get_or_insert_with(|| match captured_layout.as_ref() {
+                        Some(Ok(layout)) => {
+                            Ok(Names::from_layout(layout.clone(), checked.module()))
+                        }
+                        Some(Err(ds)) => Err(recant_syntax::render::human_all(ds, &src)
+                            .trim_end()
+                            .to_owned()),
+                        None => Names::new(path, &src, checked.module()),
+                    })
                     .as_ref()
                     .map_err(Clone::clone),
             ),

@@ -2,18 +2,15 @@
 //! extracting `//!` and `///` doc comments, declarations, `secret` qualifiers,
 //! formal contracts, attributes, and inferred `recant-mir::cost` energy bounds.
 
-use crate::cost;
 use crate::doc_extract;
+use crate::doc_input;
 use crate::doc_json;
 use crate::doc_render;
 use crate::exit::Exit;
-use crate::profile_energy;
 use crate::stages::{self, fail};
-use recant_mir::cost::Events;
 use recant_syntax::manifest::Manifest;
-use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 pub(crate) const FLAGS: &[&str] = &[
     "--out=",
@@ -26,16 +23,20 @@ pub(crate) const FLAGS: &[&str] = &[
     "--engine=",
     "--opt",
     "--zero-burn",
+    "--stdin-filepath=",
 ];
 
 pub(crate) const USAGE: &str =
     "  recant doc [PATH...] [--out DIR] [--format md|html|both] [--params PARAMS] [--json]
+             [--stdin-filepath PATH] (inputs: PATH|-...)
              Generate Markdown, HTML or JSON documentation from .rc files (default .),
              including //! and /// comments, contracts, secrecy, attributes and energy bounds.
              Intra-doc links [`Name`], [`Type::Item`], [`alias::Item`] and [label][`Target`]
              link to their items. Without --params, recant.toml [energy].params applies.
+             - reads one source from stdin (once, after files); after -- it is a file named -.
+             --stdin-filepath PATH names stdin and resolves its imports, links and project.
   recant doc [PATH...] [--check] [--deny-missing-docs] [--params PARAMS] [--json]
-             [--test [--engine mir|emu|both] [--opt] [--zero-burn]]
+             [--test [--engine mir|emu|both] [--opt] [--zero-burn]] [--stdin-filepath PATH]
              --check reports broken intra-doc links and doc coverage of modules and items.
              --deny-missing-docs implies --check and fails when a module or item has no docs.
              --test runs fenced recant or rc code blocks in docs: each must check and pass
@@ -62,6 +63,8 @@ pub enum Format {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
     pub(crate) paths: Vec<String>,
+    pub(crate) stdin: bool,
+    pub(crate) stdin_filepath: Option<String>,
     pub(crate) out: Option<String>,
     pub(crate) format: Format,
     pub(crate) params: Option<String>,
@@ -76,9 +79,24 @@ pub struct Args {
 
 pub(crate) fn parse_args<'a>(
     mut paths: Vec<String>,
+    stdin_count: usize,
     get: &impl Fn(&str) -> Option<Option<&'a str>>,
 ) -> Result<Args, String> {
+    if stdin_count > 1 {
+        return Err("stdin `-` cannot be given twice".into());
+    }
+    let stdin = stdin_count == 1;
     let val = |f| get(f).flatten();
+    let stdin_filepath = val("--stdin-filepath");
+    if get("--stdin-filepath").is_some() {
+        let Some(path) = stdin_filepath.filter(|p| doc_input::valid_stdin_filepath(p)) else {
+            return Err("--stdin-filepath needs a non-empty file path".into());
+        };
+        let _ = path;
+        if !stdin {
+            return Err("--stdin-filepath requires stdin `-`".into());
+        }
+    }
     let out = val("--out").map(String::from);
     let json = get("--json").is_some();
     let (check, test, deny_missing) = (
@@ -119,11 +137,13 @@ pub(crate) fn parse_args<'a>(
     if out.is_none() && !json && format == Format::Both {
         return Err("`--format both` requires `--out DIR`".into());
     }
-    if paths.is_empty() {
+    if paths.is_empty() && !stdin {
         paths.push(".".into());
     }
     Ok(Args {
         paths,
+        stdin,
+        stdin_filepath: stdin_filepath.map(String::from),
         out,
         format,
         params: val("--params").map(String::from),
@@ -145,6 +165,8 @@ pub(crate) struct DocSet {
 pub(crate) struct ModuleDoc {
     pub(crate) path: String,
     pub(crate) file: String,
+    pub(crate) parse_path: PathBuf,
+    pub(crate) manifest: Option<Option<Manifest>>,
     pub(crate) source: String,
     pub(crate) title: String,
     pub(crate) doc: Option<String>,
@@ -275,28 +297,17 @@ pub(crate) struct ProcDoc {
 }
 
 pub(crate) fn command(args: &Args) -> Result<Exit, Exit> {
-    let files = discover(&args.paths)?;
-    let (params, _) = profile_energy::params(&crate::args::EnergyOpts {
-        params: manifest_params(args, &files)?,
-        cmos_ops: None,
-        cmos_rv32: None,
-    })?;
-    let (_, base_label) =
-        cost::priced(&params, &Events::default()).map_err(|e| fail(Exit::Usage, e))?;
-    let rels = assign_rel_paths(&files);
-    let canon_map: HashMap<PathBuf, String> = files
-        .iter()
-        .zip(&rels)
-        .map(|((_, canon), rel)| (canon.clone(), rel.clone()))
-        .collect();
-    let mut modules = Vec::with_capacity(files.len());
-    for ((raw, canon), rel) in files.iter().zip(&rels) {
+    let loaded = doc_input::load(args)?;
+    let mut modules = Vec::with_capacity(loaded.sources.len());
+    for source in loaded.sources {
         modules.push(doc_extract::extract_module(
-            raw, canon, rel, &canon_map, &params,
+            source,
+            &loaded.canon_map,
+            &loaded.params,
         )?);
     }
     let set = DocSet {
-        label: base_label,
+        label: loaded.base_label,
         modules,
     };
     if args.check || args.test {
@@ -315,16 +326,6 @@ pub(crate) fn command(args: &Args) -> Result<Exit, Exit> {
         stages::say(&text)?;
     }
     Ok(Exit::Ok)
-}
-
-fn manifest_params(args: &Args, files: &[(PathBuf, PathBuf)]) -> Result<Option<String>, Exit> {
-    if args.params.is_some() || args.check || args.test {
-        return Ok(args.params.clone());
-    }
-    let manifest =
-        Manifest::discover(&root(files)).map_err(|e| fail(Exit::Diagnostics, e.to_string()))?;
-    crate::project::defaults(manifest.as_ref(), None, |m| m.energy.params.as_ref())
-        .map_err(|e| fail(Exit::Usage, e))
 }
 
 fn write_tree(dir: &Path, format: Format, json: bool, set: &DocSet) -> Result<(), Exit> {
@@ -358,106 +359,6 @@ fn write_tree(dir: &Path, format: Format, json: bool, set: &DocSet) -> Result<()
         put("doc.json", doc_json::render(set))?;
     }
     Ok(())
-}
-
-fn discover(args: &[String]) -> Result<Vec<(PathBuf, PathBuf)>, Exit> {
-    let mut found = BTreeSet::new();
-    for arg in args {
-        walk(Path::new(arg), true, &mut found)?;
-    }
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for path in found {
-        let canon = fs::canonicalize(&path)
-            .map_err(|e| fail(Exit::Io, format!("{}: {e}", path.display())))?;
-        if seen.insert(canon.clone()) {
-            out.push((path, canon));
-        }
-    }
-    if out.is_empty() {
-        return Err(fail(
-            Exit::Usage,
-            "no .rc files found in the selected paths",
-        ));
-    }
-    Ok(out)
-}
-
-fn walk(path: &Path, explicit: bool, out: &mut BTreeSet<PathBuf>) -> Result<(), Exit> {
-    let kind = fs::symlink_metadata(path)
-        .map_err(|e| fail(Exit::Io, format!("{}: {e}", path.display())))?
-        .file_type();
-    let rc = path.extension().is_some_and(|e| e == "rc");
-    if kind.is_symlink() && !explicit && !rc {
-        return Ok(());
-    }
-    let target = if kind.is_symlink() {
-        fs::metadata(path)
-            .map_err(|e| fail(Exit::Io, format!("{}: {e}", path.display())))?
-            .file_type()
-    } else {
-        kind
-    };
-    if target.is_dir() {
-        let excluded = path
-            .file_name()
-            .is_some_and(|n| n == "target" || n.as_encoded_bytes().starts_with(b"."));
-        if !explicit && (kind.is_symlink() || excluded) {
-            return Ok(());
-        }
-        let mut children: Vec<PathBuf> = fs::read_dir(path)
-            .map_err(|e| fail(Exit::Io, format!("{}: {e}", path.display())))?
-            .map(|e| e.map(|de| de.path()))
-            .collect::<Result<_, _>>()
-            .map_err(|e| fail(Exit::Io, format!("{}: {e}", path.display())))?;
-        children.sort();
-        for child in children {
-            walk(&child, false, out)?;
-        }
-    } else if target.is_file() && rc {
-        out.insert(path.to_owned());
-    } else if explicit {
-        return Err(fail(
-            Exit::Usage,
-            format!("{}: expected a .rc file or directory", path.display()),
-        ));
-    }
-    Ok(())
-}
-
-fn root(files: &[(PathBuf, PathBuf)]) -> PathBuf {
-    let parents: Vec<&Path> = files
-        .iter()
-        .map(|(_, c)| c.parent().unwrap_or_else(|| Path::new("")))
-        .collect();
-    common_dir(&parents)
-}
-
-fn assign_rel_paths(files: &[(PathBuf, PathBuf)]) -> Vec<String> {
-    let common = root(files);
-    files
-        .iter()
-        .map(|(_, canon)| {
-            let rel = canon.strip_prefix(&common).unwrap_or(canon.as_path());
-            rel.to_string_lossy()
-                .replace('\\', "/")
-                .trim_start_matches('/')
-                .to_string()
-        })
-        .collect()
-}
-
-fn common_dir(dirs: &[&Path]) -> PathBuf {
-    let Some((first, rest)) = dirs.split_first() else {
-        return PathBuf::new();
-    };
-    let mut comps: Vec<Component<'_>> = first.components().collect();
-    for d in rest {
-        let other: Vec<Component<'_>> = d.components().collect();
-        let keep = comps.iter().zip(&other).take_while(|(a, b)| a == b).count();
-        comps.truncate(keep);
-    }
-    comps.into_iter().collect()
 }
 
 impl ImportDoc {

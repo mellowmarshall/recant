@@ -14,14 +14,22 @@ use std::path::Path;
 
 pub(crate) type Parsed = (Vec<Token>, Cst, BTreeMap<String, String>);
 
-fn read_import(path: &Path) -> std::io::Result<String> {
-    std::fs::read_to_string(path)
-}
-
-pub(crate) fn parse(path: &Path, src: &str) -> Result<Parsed, Vec<Diagnostic>> {
+pub(crate) fn parse_with(
+    path: &Path,
+    src: &str,
+    snapshot: &recant_syntax::contracts::ImportSnapshot,
+    manifest: Option<&Option<recant_syntax::manifest::Manifest>>,
+) -> Result<Parsed, Vec<Diagnostic>> {
     with_concrete(src, move |tokens, tree| {
-        let values =
-            recant_syntax::const_values::read(Some(path), src, &read_import).unwrap_or_default();
+        let read = |p: &Path| snapshot.read(p);
+        let values = recant_syntax::const_values::read_with_manifest(
+            Some(path),
+            src,
+            &read,
+            manifest.cloned(),
+            snapshot.manifests(),
+        )
+        .unwrap_or_default();
         (tokens, tree, values)
     })
 }

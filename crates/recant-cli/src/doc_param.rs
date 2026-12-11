@@ -3,6 +3,7 @@ use crate::doc_extract::{header_kids, kid, kids, spaced_text, strip_quotes, tok_
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::Token;
+use recant_syntax::manifest::Manifest;
 use recant_syntax::parse::concrete;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -13,17 +14,29 @@ pub(super) fn collect_enum_names(
     tree: &Cst,
     toks: &[Token],
     own: &[EnumDoc],
+    manifest: Option<&Option<Manifest>>,
+    snapshot: &recant_syntax::contracts::ImportSnapshot,
 ) -> HashSet<String> {
     let mut names: HashSet<String> = own.iter().map(|e| e.name.clone()).collect();
     let mut aliases = Vec::new();
     let mut visited = HashSet::new();
     let mut scope = 0usize;
+    let mut known: Vec<Manifest> = snapshot.manifests().to_vec();
+    if let Some(Some(m)) = manifest
+        && !known.iter().any(|k| k.path() == m.path())
+    {
+        known.push(m.clone());
+    }
+    let read = |p: &Path| snapshot.read(p);
     gather(
         root,
         tree,
         toks,
         "",
         true,
+        manifest,
+        &known,
+        &read,
         &mut scope,
         &mut names,
         &mut aliases,
@@ -53,6 +66,9 @@ fn gather(
     toks: &[Token],
     prefix: &str,
     is_root: bool,
+    manifest: Option<&Option<Manifest>>,
+    known: &[Manifest],
+    read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
     scope: &mut usize,
     names: &mut HashSet<String>,
     aliases: &mut Vec<(String, String)>,
@@ -71,15 +87,32 @@ fn gather(
         else {
             continue;
         };
-        let Ok(path) = recant_syntax::resolve_import(from, &raw) else {
+        let resolved = match manifest {
+            Some(m) => recant_syntax::resolve_import_with_manifest(from, m.as_ref(), &raw),
+            None => recant_syntax::resolve_import(from, &raw),
+        };
+        let Ok(path) = resolved else {
             continue;
         };
-        let Ok(src) = fs::read_to_string(&path) else {
+        let Ok(src) = read(&path) else {
             continue;
         };
         let Ok((tokens, sub_tree)) = concrete(&src) else {
             continue;
         };
+        let child_manifest = Manifest::discover_reusing(
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+            known,
+        )
+        .ok();
+        let mut child_known = known.to_vec();
+        if let Some(Some(m)) = &child_manifest
+            && !child_known.iter().any(|k| k.path() == m.path())
+        {
+            child_known.push(m.clone());
+        }
         let namespace = match kid(imp, Rule::Identifier) {
             Some(id) if is_root => format!("{prefix}{}::", tok_text(toks, id)),
             Some(id) => {
@@ -91,7 +124,18 @@ fn gather(
             None => prefix.to_owned(),
         };
         gather(
-            &path, &sub_tree, &tokens, &namespace, false, scope, names, aliases, visited,
+            &path,
+            &sub_tree,
+            &tokens,
+            &namespace,
+            false,
+            child_manifest.as_ref(),
+            &child_known,
+            read,
+            scope,
+            names,
+            aliases,
+            visited,
         );
     }
     for decl in header_kids(tree, Rule::Declaration) {

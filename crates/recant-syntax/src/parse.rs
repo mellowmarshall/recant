@@ -150,9 +150,23 @@ pub(crate) fn parse_file_contracted_layout_manifest(
     manifest: Option<Option<crate::manifest::Manifest>>,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
     let read = |path: &Path| std::fs::read_to_string(path);
+    parse_file_contracted_with_manifests(path, src, &read, capture_layout, manifest, Vec::new())
+}
+
+#[doc = "Parse `src` as `path` with a custom reader, optional pre-validated manifest, and cached manifests."]
+pub(crate) fn parse_file_contracted_with_manifests(
+    path: &Path,
+    src: &str,
+    read: &ReadImport<'_>,
+    capture_layout: bool,
+    manifest: Option<Option<crate::manifest::Manifest>>,
+    known_manifests: Vec<crate::manifest::Manifest>,
+) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
     let mut file = match manifest {
-        Some(manifest) => FileContext::with_manifest(path, &read, manifest, capture_layout),
-        None => FileContext::new(path, &read).map_err(|d| vec![d])?,
+        Some(manifest) => {
+            FileContext::with_manifests(path, read, manifest, known_manifests, capture_layout)
+        }
+        None => FileContext::new_reusing(path, read, known_manifests).map_err(|d| vec![d])?,
     };
     file.capture_layout = capture_layout;
     run_on_parse_stack(src, Some(&file))
@@ -170,18 +184,40 @@ pub(crate) struct FileContext<'a> {
 
 impl<'a> FileContext<'a> {
     pub(crate) fn new(path: &'a Path, read: &'a ReadImport<'a>) -> Result<Self, Diagnostic> {
-        let manifest = crate::manifest::Manifest::discover(crate::imports_path::directory(path))
-            .map_err(|e| Diagnostic::new(Code::Import, Span::default(), e.to_string()))?;
-        Ok(Self::with_manifest(path, read, manifest, false))
+        Self::new_reusing(path, read, Vec::new())
     }
 
-    pub(crate) fn with_manifest(
+    pub(crate) fn new_reusing(
+        path: &'a Path,
+        read: &'a ReadImport<'a>,
+        known_manifests: Vec<crate::manifest::Manifest>,
+    ) -> Result<Self, Diagnostic> {
+        let manifest = crate::manifest::Manifest::discover_reusing(
+            crate::imports_path::directory(path),
+            &known_manifests,
+        )
+        .map_err(|e| Diagnostic::new(Code::Import, Span::default(), e.to_string()))?;
+        Ok(Self::with_manifests(
+            path,
+            read,
+            manifest,
+            known_manifests,
+            false,
+        ))
+    }
+
+    pub(crate) fn with_manifests(
         path: &'a Path,
         read: &'a ReadImport<'a>,
         manifest: Option<crate::manifest::Manifest>,
+        mut known_manifests: Vec<crate::manifest::Manifest>,
         capture_layout: bool,
     ) -> Self {
-        let known_manifests = manifest.iter().cloned().collect();
+        if let Some(m) = &manifest
+            && !known_manifests.iter().any(|k| k.path() == m.path())
+        {
+            known_manifests.push(m.clone());
+        }
         Self {
             path,
             read,

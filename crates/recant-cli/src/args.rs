@@ -2,7 +2,7 @@
 //! recant-emu's CLI): one command, one file, and the command's flags. A flag
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
-//! Before `--`, `lint`, `check`, `cost`, `mir`, `build`, `bindgen`, `run`,
+//! Before `--`, `lint`, `check`, `doc`, `cost`, `mir`, `build`, `bindgen`, `run`,
 //! `debug`, `profile`, `analyze`, `diff`, `fuzz`, `bench` and `harness` read `-` as standard input.
 
 use crate::args_check;
@@ -249,6 +249,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                     | "analyze"
                     | "bench"
                     | "harness"
+                    | "doc"
             ) && !files_only
                 && a == "-"
             {
@@ -277,7 +278,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                     .ok_or_else(|| format!("`{a}` needs a value"))?;
                 let bad_stdin_val = a == "--stdin-filepath"
                     && ((cmd == "bench" && crate::bench::args::is_flag_token(v))
-                        || (cmd == "harness" && crate::args_harness::is_flag_token(v)));
+                        || (cmd == "harness" && crate::args_harness::is_flag_token(v))
+                        || (cmd == "doc" && v.starts_with('-')));
                 if bad_stdin_val {
                     return Err(format!("`{a}` needs a value"));
                 }
@@ -305,7 +307,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         return args_lint::lint(files, stdin_count, &get, &seen).map(|c| Some(Cmd::Lint(c)));
     }
     if cmd == "doc" {
-        return doc::parse_args(files, &get).map(|c| Some(Cmd::Doc(c)));
+        return doc::parse_args(files, stdin_count, &get).map(|c| Some(Cmd::Doc(c)));
     }
     if cmd == "cost" {
         return args_cost::parse(files, stdin_count, &get).map(|c| Some(Cmd::Cost(c)));

@@ -83,6 +83,10 @@ impl Session {
                 }
                 Ok(crate::range_format::format(doc, start, end))
             }
+            "textDocument/onTypeFormatting" => {
+                let doc = self.document(params)?;
+                crate::on_type_format::handle(doc, params)
+            }
             "textDocument/formatting" => {
                 if !formatting::valid_options(params) {
                     return Err(INVALID_PARAMS);
@@ -384,6 +388,10 @@ fn capabilities() -> Json {
                 ("positionEncoding", string("utf-16")),
                 ("documentFormattingProvider", supported.clone()),
                 ("documentRangeFormattingProvider", supported.clone()),
+                (
+                    "documentOnTypeFormattingProvider",
+                    crate::on_type_format::capability(),
+                ),
                 ("referencesProvider", supported.clone()),
                 ("documentHighlightProvider", supported.clone()),
                 ("linkedEditingRangeProvider", supported.clone()),

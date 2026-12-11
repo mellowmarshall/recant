@@ -1,4 +1,4 @@
-#![doc = "LSP 3.17 document synchronization (`didOpen`, incremental/full `didChange`, `didClose`)."]
+#![doc = "LSP 3.17 document synchronization (`didOpen`, incremental/full `didChange`, `didClose`, `didChangeWatchedFiles`)."]
 
 use crate::analysis::Analysis;
 use crate::features;
@@ -6,7 +6,7 @@ use crate::handlers::notification;
 use crate::imports::{Buffer, Buffers, path_key};
 use crate::json::{Json, number, object, string};
 use crate::utf16::{Lines, Position, file_path};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[doc = "The `textDocumentSync` server capability value (`TextDocumentSyncKind::Incremental = 2`)."]
 pub(crate) fn capability() -> Json {
@@ -21,6 +21,10 @@ pub(crate) fn handle(
     analyses: &mut BTreeMap<String, Analysis>,
     notices: &mut Vec<Json>,
 ) {
+    if method == "workspace/didChangeWatchedFiles" {
+        watched_files(params, buffers, analyses, notices);
+        return;
+    }
     let Some(document) = params.get("textDocument") else {
         return;
     };
@@ -123,6 +127,68 @@ fn read_position(value: &Json) -> Option<Position> {
     })
 }
 
+fn watched_files(
+    params: &Json,
+    buffers: &Buffers,
+    analyses: &mut BTreeMap<String, Analysis>,
+    notices: &mut Vec<Json>,
+) {
+    let Some(changes) = params.get("changes").and_then(Json::array) else {
+        return;
+    };
+    let mut events = Vec::with_capacity(changes.len());
+    for entry in changes {
+        let Some(uri) = entry.get("uri").and_then(Json::str) else {
+            return;
+        };
+        if entry
+            .get("type")
+            .and_then(Json::integer::<i32>)
+            .is_none_or(|kind| !matches!(kind, 1..=3))
+        {
+            return;
+        }
+        events.push(uri);
+    }
+    let open_keys: BTreeSet<_> = buffers
+        .keys()
+        .filter_map(|uri| file_path(uri).map(|path| path_key(&path)))
+        .collect();
+    let mut targets = BTreeSet::new();
+    for uri in events {
+        let Some(path) = file_path(uri) else {
+            continue;
+        };
+        let key = path_key(&path);
+        if key.file_name().and_then(|name| name.to_str()) == Some("recant.toml") {
+            let Some(dir) = key.parent() else {
+                continue;
+            };
+            for doc_uri in buffers.keys() {
+                let inside = file_path(doc_uri)
+                    .map(|p| path_key(&p))
+                    .is_some_and(|p| p.starts_with(dir));
+                let uses_dir = analyses
+                    .get(doc_uri)
+                    .is_some_and(|analysis| analysis.graph.depends_under(dir));
+                if inside || uses_dir {
+                    targets.insert(doc_uri.clone());
+                }
+            }
+            continue;
+        }
+        if open_keys.contains(&key) {
+            continue;
+        }
+        for (doc_uri, analysis) in analyses.iter() {
+            if buffers.contains_key(doc_uri) && analysis.graph.depends_on(&key) {
+                targets.insert(doc_uri.clone());
+            }
+        }
+    }
+    refresh_targets(targets, buffers, analyses, notices);
+}
+
 fn refresh(
     uri: &str,
     buffers: &Buffers,
@@ -144,6 +210,15 @@ fn refresh(
                 .map(|(uri, _)| uri.clone()),
         );
     }
+    refresh_targets(targets, buffers, analyses, notices);
+}
+
+fn refresh_targets(
+    targets: impl IntoIterator<Item = String>,
+    buffers: &Buffers,
+    analyses: &mut BTreeMap<String, Analysis>,
+    notices: &mut Vec<Json>,
+) {
     for target in targets {
         let analysis = Analysis::new(&target, buffers);
         let diagnostics = analysis

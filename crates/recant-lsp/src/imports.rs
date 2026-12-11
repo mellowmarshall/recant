@@ -95,19 +95,36 @@ impl Source {
 }
 
 pub(crate) fn path_key(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| {
-        let mut normalized = PathBuf::new();
-        for component in path.components() {
-            match component {
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    normalized.pop();
-                }
-                other => normalized.push(other),
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
             }
+            other => normalized.push(other),
         }
-        normalized
-    })
+    }
+    let mut tail = Vec::new();
+    let mut cur = normalized.as_path();
+    while let Some(name) = cur.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        if let Ok(canon) = fs::canonicalize(parent) {
+            let mut out = canon;
+            for segment in tail.into_iter().rev() {
+                out.push(segment);
+            }
+            return out;
+        }
+        cur = parent;
+    }
+    normalized
 }
 
 impl Graph {
@@ -127,6 +144,11 @@ impl Graph {
 
     pub(crate) fn depends_on(&self, path: &Path) -> bool {
         self.imports.contains_key(path)
+    }
+
+    #[doc = "True when this graph references any path under `dir`."]
+    pub(crate) fn depends_under(&self, dir: &Path) -> bool {
+        self.imports.keys().any(|path| path.starts_with(dir))
     }
 
     pub(crate) fn reachable(&self, root: usize) -> Vec<usize> {

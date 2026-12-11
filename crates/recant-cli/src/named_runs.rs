@@ -181,12 +181,14 @@ fn rewrite_line(
 }
 
 fn is_ident(seg: &str) -> bool {
-    let mut chars = seg.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    let lexed = recant_syntax::lexer::lex(seg);
+    lexed.errors.is_empty()
+        && matches!(
+            lexed.tokens.as_slice(),
+            [tok] if tok.kind == recant_syntax::lexer::Kind::Identifier
+                && tok.span.start == 0
+                && tok.span.end == seg.len()
+        )
 }
 
 fn is_enum_variant(v: &str) -> bool {

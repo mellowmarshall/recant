@@ -676,6 +676,14 @@ fn harness_literal_dash_reads_file_and_errors_precede_stdin() {
                 "bad_named_huge.vec",
                 "// run: { x = 99999999999999999999999 } -> { x = 0 }\n",
             ),
+            (
+                "bad_named_kw_start.vec",
+                "// run: { mode = if::fi } -> { mode = Mode::A }\n",
+            ),
+            (
+                "bad_named_kw_end.vec",
+                "// run: { mode = Mode::A } -> { mode = if::fi }\n",
+            ),
             ("bad.budgets", "a.rc main\n"),
             ("bad.params", "not_a_param_line\n"),
             ("broken_proj/recant.toml", "[package\n"),
@@ -988,6 +996,28 @@ fn harness_literal_dash_reads_file_and_errors_precede_stdin() {
             ],
             Exit::Usage,
             "recant: bad_named_huge.vec:",
+        ),
+        (
+            &[
+                "-",
+                "--vectors",
+                "bad_named_kw_start.vec",
+                "--budgets",
+                "ok.budgets",
+            ],
+            Exit::Usage,
+            "recant: bad_named_kw_start.vec:",
+        ),
+        (
+            &[
+                "-",
+                "--vectors",
+                "bad_named_kw_end.vec",
+                "--budgets",
+                "ok.budgets",
+            ],
+            Exit::Usage,
+            "recant: bad_named_kw_end.vec:",
         ),
         (
             &[

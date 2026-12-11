@@ -376,10 +376,8 @@ pub(crate) fn budgeted_prepared(
 ) -> Result<Budgets, Exit> {
     let (id, root) = cost::located_path(file, unnamed_stdin);
     if let Some(r) = root.as_deref() {
-        for b in crate::energy_budget::unmatched(&bs, r)
-            .into_iter()
-            .filter(|b| b.program != id)
-        {
+        let others: Vec<_> = bs.iter().filter(|b| b.program != id).cloned().collect();
+        for b in crate::energy_budget::unmatched(&others, r) {
             warn!(
                 "recant: {}:{}: warning: no program `{}` under {}: this budget checks nothing",
                 b.file,

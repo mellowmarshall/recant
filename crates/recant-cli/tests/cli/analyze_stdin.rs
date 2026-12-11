@@ -495,21 +495,46 @@ fn analyze_literal_dash_reads_file_and_usage_errors_fail_before_reading_stdin() 
             Exit::Diagnostics,
             "recant: ",
         ),
+        (
+            &[
+                "-",
+                "--stdin-filepath",
+                "broken_proj/src/k.ll",
+                "--lift",
+                "kernels::qr",
+                "--cmos-ops",
+                "12",
+                "--params",
+                "one.params",
+            ],
+            Exit::Diagnostics,
+            "recant: ",
+        ),
     ] {
         analyze_unread_stdin(&tree, args).says(exit, want);
     }
-    analyze_bytes(
-        tree.path(),
+    for args in [
         &[
             "-",
             "--stdin-filepath",
             "broken_proj/src/a.rc",
             "--params",
             "one.params",
+        ][..],
+        &[
+            "-",
+            "--stdin-filepath",
+            "broken_proj/src/k.ll",
+            "--lift",
+            "kernels::qr",
+            "--cmos-ops",
+            "12",
+            "--params",
+            "one.params",
         ],
-        INVALID_UTF8,
-    )
-    .says(Exit::Diagnostics, "recant: ");
+    ] {
+        analyze_bytes(tree.path(), args, INVALID_UTF8).says(Exit::Diagnostics, "recant: ");
+    }
 }
 
 #[test]

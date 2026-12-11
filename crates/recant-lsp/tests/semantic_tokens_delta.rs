@@ -274,18 +274,34 @@ fn delta_isolates_uris_evicts_on_close_and_reflects_imported_edits() {
         field(&after_import_edit, "edits").array().unwrap(),
     );
     let fresh_main = client.result("textDocument/semanticTokens/full", doc(&main_uri));
+    let fresh_id = field(&fresh_main, "resultId").str().unwrap().to_owned();
     assert_eq!(patched, decode_u32s(field(&fresh_main, "data")));
     assert_ne!(patched, main_data);
+
+    let live_before_close = client.result(
+        "textDocument/semanticTokens/full/delta",
+        delta_params(&main_uri, &fresh_id),
+    );
+    assert_eq!(
+        field(&live_before_close, "resultId").str(),
+        Some(fresh_id.as_str())
+    );
+    assert_eq!(field(&live_before_close, "edits"), &Json::Array(vec![]));
+    assert!(live_before_close.get("data").is_none());
 
     did_close(&mut client, &main_uri);
     client.open(&main_uri, main_src);
     let after_close = client.result(
         "textDocument/semanticTokens/full/delta",
-        delta_params(&main_uri, &main_id),
+        delta_params(&main_uri, &fresh_id),
     );
     assert!(
         after_close.get("data").is_some() && after_close.get("edits").is_none(),
         "didClose must evict cached resultIds: {after_close:?}"
+    );
+    assert_ne!(
+        field(&after_close, "resultId").str(),
+        Some(fresh_id.as_str())
     );
     client.close();
 }

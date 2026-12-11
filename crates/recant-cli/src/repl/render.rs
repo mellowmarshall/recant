@@ -78,9 +78,11 @@ Recant REPL (edition \"2027\")
   :swaps [PROC]        list the swap sites of the session by procedure, in the order
                        of :procs, or only those of PROC, each with both swapped
                        variables (optimized with :opt on); nothing is changed
-  :burns [PROC]        list the burn and unburn sites of the session by procedure, in
-                       the order of :procs, or only those of PROC, each with its
-                       variable (optimized with :opt on); nothing is changed
+  :burns [PROC]        list the lowered R-MIR burn and unburn sites of the session by
+                       procedure, in the order of :procs, or only those of PROC, each
+                       with its variable (optimized with :opt on; uncalled parameterized
+                       procedures have no lowered body, unlike :check and :zero-burn);
+                       nothing is changed
   :updates [PROC]      list the update sites (add, sub, xor, rotl, rotr) of the session
                        by procedure, in the order of :procs, or only those of PROC, each
                        with its variable (optimized with :opt on); nothing is changed

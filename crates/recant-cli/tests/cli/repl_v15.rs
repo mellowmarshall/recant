@@ -125,13 +125,72 @@ assert not u[4]['ok'] and u[4]['error'] == 'unknown procedure `ghost`'
 fn repl_v15_help_lists_burns_and_updates() {
     let help = repl(&[], ":help");
     for line in [
-        "  :burns [PROC]        list the burn and unburn sites of the session by procedure, in\n",
-        "                       the order of :procs, or only those of PROC, each with its\n",
-        "                       variable (optimized with :opt on); nothing is changed\n",
+        "  :burns [PROC]        list the lowered R-MIR burn and unburn sites of the session by\n",
+        "                       procedure, in the order of :procs, or only those of PROC, each\n",
+        "                       with its variable (optimized with :opt on; uncalled parameterized\n",
+        "                       procedures have no lowered body, unlike :check and :zero-burn);\n",
+        "                       nothing is changed\n",
         "  :updates [PROC]      list the update sites (add, sub, xor, rotl, rotr) of the session\n",
         "                       by procedure, in the order of :procs, or only those of PROC, each\n",
         "                       with its variable (optimized with :opt on); nothing is changed\n",
     ] {
         assert!(help.contains(line), "{line:?} not in {help}");
     }
+}
+
+#[test]
+fn repl_v15_preserves_double_underscore_names_and_documents_uncalled_param_procs() {
+    let out = repl(
+        &[],
+        "struct S { a__b: u32 }; s__1: S; foo__bar: u32; \
+         fn main() { foo__bar += 1; burn foo__bar; s__1.a__b ^= 2; burn s__1.a__b }; \
+         :updates; :burns; :p foo__bar",
+    );
+    assert!(
+        out.contains("updates (2):\n  main: add foo__bar\n  main: xor s__1.a__b\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("burns (2):\n  main: burn foo__bar\n  main: burn s__1.a__b\n"),
+        "{out}"
+    );
+    assert!(out.contains("foo__bar = 0\n"), "{out}");
+
+    json(
+        &repl(
+            &["--json"],
+            "struct S { a__b: u32 }; s__1: S; foo__bar: u32; \
+             fn main() { foo__bar += 1; burn foo__bar; s__1.a__b ^= 2; burn s__1.a__b }; \
+             :updates; :burns",
+        ),
+        r#"
+u = [j for j in r if j.get('kind') == 'updates'][0]
+b = [j for j in r if j.get('kind') == 'burns'][0]
+assert u['sites'] == [
+    {'proc': 'main', 'op': 'add', 'var': 'foo__bar'},
+    {'proc': 'main', 'op': 'xor', 'var': 's__1.a__b'},
+], u
+assert b['sites'] == [
+    {'proc': 'main', 'op': 'burn', 'var': 'foo__bar'},
+    {'proc': 'main', 'op': 'burn', 'var': 's__1.a__b'},
+], b
+"#,
+    );
+
+    let uncalled = repl(
+        &[],
+        "x: u32; fn param_burn(v: &mut u32) { burn v }; :burns; :check; :zero-burn; \
+         fn main() { call param_burn(&mut x) }; :procs; :burns",
+    );
+    assert!(
+        uncalled.contains(
+            "no burns\ncheck ok: 0 procedures, 1 vars, 0 memory words, zero-burn no (1 burn)\n\
+             zero-burn failed: 1 burn/unburn in `param_burn`\n"
+        ),
+        "{uncalled}"
+    );
+    assert!(
+        uncalled.contains("burns (1):\n  param_burn__x: burn x\n"),
+        "{uncalled}"
+    );
 }

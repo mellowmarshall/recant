@@ -570,6 +570,63 @@ fn harness_stdin_filepath_resolves_virtual_imports_packages_budgets_and_prove() 
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+
+        let sym_proj = Tree::new(
+            "dash-symlink-budget",
+            &[
+                ("recant.toml", "[package]\nname = 'p'\nversion = '1'\n"),
+                ("target.rc", CLEAN_2027),
+                ("flat.vec", FLAT_VEC),
+                ("proj.budgets", "- main data<=0\ntarget.rc main data<=100\n"),
+            ],
+        );
+        std::os::unix::fs::symlink("target.rc", sym_proj.path().join("-"))
+            .expect("dash symlink to target.rc");
+        let sym_res = harness_pipe(
+            &sym_proj,
+            &[
+                "-",
+                "--vectors",
+                "flat.vec",
+                "--budgets",
+                "proj.budgets",
+                "--json",
+            ],
+            CLEAN_2027,
+        );
+        let sym_out = sym_res.expect_code(Exit::Diagnostics);
+        assert!(sym_out.contains("\"ok\":false"), "{sym_out}");
+        assert!(sym_out.contains("\"candidate\":\"-\""), "{sym_out}");
+        assert!(sym_out.contains("\"program\":\"-\""), "{sym_out}");
+        assert!(!sym_out.contains("\"program\":\"target.rc\""), "{sym_out}");
+        assert!(sym_out.contains("\"gate\":\"budgets\""), "{sym_out}");
+
+        let sym_imp = Tree::new(
+            "dash-symlink-import",
+            &[
+                ("lib.rc", LIB),
+                ("named.vec", NAMED_VEC),
+                ("dash.budgets", "- main data<=100\n"),
+            ],
+        );
+        std::os::unix::fs::symlink("lib.rc", sym_imp.path().join("-"))
+            .expect("dash symlink to lib.rc");
+        let imp_res = harness_pipe(
+            &sym_imp,
+            &[
+                "-",
+                "--vectors",
+                "named.vec",
+                "--budgets",
+                "dash.budgets",
+                "--json",
+            ],
+            IMPORTER,
+        );
+        let imp_out = imp_res.expect_code(Exit::Ok);
+        assert!(imp_out.contains("\"ok\":true"), "{imp_out}");
+        assert!(imp_out.contains("\"candidate\":\"-\""), "{imp_out}");
+        assert!(imp_res.err.is_empty(), "imp stderr: {}", imp_res.err);
     }
 }
 
@@ -597,6 +654,27 @@ fn harness_literal_dash_reads_file_and_errors_precede_stdin() {
             (
                 "bad_named_io.vec",
                 "// run: { x = 1 } in [1] -> { x = 2 }\n",
+            ),
+            ("bad_named_val.vec", "// run: { x = 1 + 2 } -> { x = 1 }\n"),
+            (
+                "bad_named_end_val.vec",
+                "// run: { x = 0 } -> { x = 1 + 2 }\n",
+            ),
+            (
+                "bad_named_dup.vec",
+                "// run: { x = 0, x = 1 } -> { x = 1 }\n",
+            ),
+            (
+                "bad_named_dup_idx.vec",
+                "// run: { a[0] = 0, a[00] = 1 } -> { a[0] = 1 }\n",
+            ),
+            (
+                "bad_named_end_dup.vec",
+                "// run: { x = 0 } -> { x = 1, x = 2 }\n",
+            ),
+            (
+                "bad_named_huge.vec",
+                "// run: { x = 99999999999999999999999 } -> { x = 0 }\n",
             ),
             ("bad.budgets", "a.rc main\n"),
             ("bad.params", "not_a_param_line\n"),
@@ -844,6 +922,72 @@ fn harness_literal_dash_reads_file_and_errors_precede_stdin() {
             ],
             Exit::Usage,
             "recant: bad_named_brace.vec:",
+        ),
+        (
+            &[
+                "-",
+                "--vectors",
+                "bad_named_val.vec",
+                "--budgets",
+                "ok.budgets",
+            ],
+            Exit::Usage,
+            "recant: bad_named_val.vec:",
+        ),
+        (
+            &[
+                "-",
+                "--vectors",
+                "bad_named_end_val.vec",
+                "--budgets",
+                "ok.budgets",
+            ],
+            Exit::Usage,
+            "recant: bad_named_end_val.vec:",
+        ),
+        (
+            &[
+                "-",
+                "--vectors",
+                "bad_named_dup.vec",
+                "--budgets",
+                "ok.budgets",
+            ],
+            Exit::Usage,
+            "recant: bad_named_dup.vec:",
+        ),
+        (
+            &[
+                "-",
+                "--vectors",
+                "bad_named_dup_idx.vec",
+                "--budgets",
+                "ok.budgets",
+            ],
+            Exit::Usage,
+            "recant: bad_named_dup_idx.vec:",
+        ),
+        (
+            &[
+                "-",
+                "--vectors",
+                "bad_named_end_dup.vec",
+                "--budgets",
+                "ok.budgets",
+            ],
+            Exit::Usage,
+            "recant: bad_named_end_dup.vec:",
+        ),
+        (
+            &[
+                "-",
+                "--vectors",
+                "bad_named_huge.vec",
+                "--budgets",
+                "ok.budgets",
+            ],
+            Exit::Usage,
+            "recant: bad_named_huge.vec:",
         ),
         (
             &[

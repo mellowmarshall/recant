@@ -180,12 +180,56 @@ fn rewrite_line(
     })
 }
 
+fn is_ident(seg: &str) -> bool {
+    let mut chars = seg.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_enum_variant(v: &str) -> bool {
+    let Some((ty, name)) = v.rsplit_once("::") else {
+        return false;
+    };
+    is_ident(name) && ty.split("::").all(is_ident)
+}
+
+fn check_value_syntax(path: &str, v: &str) -> Result<(), String> {
+    if matches!(v, "true" | "false") || is_enum_variant(v) {
+        return Ok(());
+    }
+    if let Some(n) = crate::named_store::integer(v) {
+        if (i128::from(i64::MIN)..=i128::from(u64::MAX)).contains(&n) {
+            return Ok(());
+        }
+        return Err(format!(
+            "`{path} = {v}`: {v} is out of range for any scalar type"
+        ));
+    }
+    Err(format!(
+        "`{path} = {v}`: `{v}` is not an integer, bool, or enum variant"
+    ))
+}
+
 pub(crate) fn check_runs_syntax(src: &str) -> Result<Vec<Run>, String> {
     let lines = src.lines().filter(|l| l.starts_with(PREFIX));
     lines
         .map(|l| {
             rewrite_line(l, |block| {
-                parse_entries(block)?;
+                let mut seen: Vec<Vec<(String, Vec<u32>)>> = Vec::new();
+                for (path, value) in parse_entries(block)? {
+                    let segs: Vec<(String, Vec<u32>)> = crate::named_store::parse_path(path)?
+                        .into_iter()
+                        .map(|s| (s.name, s.index))
+                        .collect();
+                    if seen.contains(&segs) {
+                        return Err(format!("duplicate path `{path}`: give each path once"));
+                    }
+                    check_value_syntax(path, value)?;
+                    seen.push(segs);
+                }
                 Ok("[0]".into())
             })
         })

@@ -120,24 +120,27 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
     } else {
         stages::read(&c.candidate)?
     };
-    let (ds, clean) = match recant_syntax::contracts::parse_file_with_layout(
-        Path::new(name),
-        &src,
-        is_named_vecs,
-    ) {
-        Err(ds) => (ds, None),
-        Ok((contracted, layout, _imports)) => match lower_contracted(&contracted) {
-            Err(ds) => (ds, None),
-            Ok((m, map)) => {
-                let park_ds = stages::checked(&m, |ch| Ok(park::diagnostics(ch, &map)))?;
-                if park_ds.is_empty() {
-                    (Vec::new(), Some((contracted, layout, m, map)))
-                } else {
-                    (park_ds, None)
-                }
-            }
-        },
+    let unnamed_stdin = c.stdin && c.stdin_filepath.is_none();
+    let parse_path = if unnamed_stdin {
+        Path::new("")
+    } else {
+        Path::new(name)
     };
+    let (ds, clean) =
+        match recant_syntax::contracts::parse_file_with_layout(parse_path, &src, is_named_vecs) {
+            Err(ds) => (ds, None),
+            Ok((contracted, layout, _imports)) => match lower_contracted(&contracted) {
+                Err(ds) => (ds, None),
+                Ok((m, map)) => {
+                    let park_ds = stages::checked(&m, |ch| Ok(park::diagnostics(ch, &map)))?;
+                    if park_ds.is_empty() {
+                        (Vec::new(), Some((contracted, layout, m, map)))
+                    } else {
+                        (park_ds, None)
+                    }
+                }
+            },
+        };
     if !c.json {
         stages::report(name, &ds, &src);
     }
@@ -184,7 +187,6 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
                 procedures,
             });
         }
-        let unnamed_stdin = c.stdin && c.stdin_filepath.is_none();
         v.budgets = Some(budgeted_prepared(
             name,
             unnamed_stdin,

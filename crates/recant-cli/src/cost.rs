@@ -145,20 +145,41 @@ fn located(file: &str) -> (String, Option<PathBuf>) {
     located_path(file, false)
 }
 
-#[doc = "The id and repository root of the program named `file`; with `unnamed_stdin`, never canonicalize an unrelated on-disk file named `file`."]
+#[doc = "The id and repository root of the program named `file`; with `unnamed_stdin`, never canonicalize or inspect an unrelated on-disk file or symlink named `file`."]
 pub(crate) fn located_path(file: &str, unnamed_stdin: bool) -> (String, Option<PathBuf>) {
+    if unnamed_stdin {
+        if let Ok(cwd) = std::env::current_dir() {
+            let dir = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+            let virtual_abs = dir.join(file);
+            let manifest = crate::project::for_file(file).ok().flatten();
+            let root = manifest
+                .as_ref()
+                .map(recant_syntax::manifest::Manifest::root)
+                .or_else(|| {
+                    virtual_abs
+                        .ancestors()
+                        .skip(1)
+                        .find(|d| d.join(energy_budget::PATH).is_file())
+                });
+            if let Some(r) = root {
+                let rel = virtual_abs.strip_prefix(r).unwrap_or(&virtual_abs);
+                return (
+                    rel.to_string_lossy().replace('\\', "/"),
+                    Some(r.to_path_buf()),
+                );
+            }
+        }
+        return (file.to_owned(), None);
+    }
     let path = Path::new(".").join(file);
     let real = |d: &Path| Some((std::fs::canonicalize(d).ok()?, path.strip_prefix(d).ok()?));
-    if (unnamed_stdin || !path.exists())
+    if !path.exists()
         && let Some((dir, rest)) = path.ancestors().skip(1).find_map(real)
     {
         let anchored = energy_budget::locate(&dir.join(rest).to_string_lossy());
         if anchored.1.is_some() {
             return anchored;
         }
-    }
-    if unnamed_stdin {
-        return (file.to_owned(), None);
     }
     energy_budget::locate(file)
 }

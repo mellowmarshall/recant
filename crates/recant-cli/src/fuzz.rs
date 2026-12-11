@@ -28,6 +28,8 @@ mod types;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
     file: String,
+    stdin: bool,
+    stdin_filepath: Option<String>,
     iterations: u32,
     seed: u64,
     engine: Engines,
@@ -44,9 +46,21 @@ pub struct Args {
     zero_burn: bool,
 }
 
+impl Args {
+    pub(super) fn path(&self) -> &str {
+        if self.stdin {
+            self.stdin_filepath.as_deref().unwrap_or("-")
+        } else {
+            &self.file
+        }
+    }
+}
+
 pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
     let mut out = Args {
         file: String::new(),
+        stdin: false,
+        stdin_filepath: None,
         iterations: 256,
         seed: 0x5245_4341_4e54_0001,
         engine: Engines::Both,
@@ -64,6 +78,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
     };
     let mut sets = Vec::new();
     let mut file = None;
+    let mut stdin_count = 0usize;
     let mut seen = Vec::new();
     let mut files_only = false;
     let mut it = args.iter();
@@ -72,7 +87,14 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
             files_only = true;
             continue;
         }
-        if files_only || !a.starts_with('-') || a == "-" {
+        if !files_only && a == "-" {
+            stdin_count += 1;
+            if stdin_count > 1 {
+                return Err("stdin `-` cannot be given twice".into());
+            }
+            continue;
+        }
+        if files_only || !a.starts_with('-') {
             if file.replace(a.clone()).is_some() {
                 return Err(format!("a second file {a}"));
             }
@@ -106,11 +128,20 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
                 | "--replay"
                 | "--corpus"
                 | "--max-attempts"
+                | "--stdin-filepath"
         ) {
             return Err(format!("fuzz takes no flag {a}"));
         }
         let v = it.next().ok_or_else(|| format!("{a} needs a value"))?;
+        if a == "--stdin-filepath" {
+            if v.is_empty() {
+                return Err("--stdin-filepath needs a non-empty PATH".into());
+            }
+            out.stdin_filepath = Some(v.clone());
+            continue;
+        }
         if a == "--replay" && v.trim_start().starts_with('{') {
+            types::validate_named_replay(v)?;
             out.named_replay = Some(v.clone());
             continue;
         }
@@ -162,7 +193,19 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
             }
         }
     }
-    out.file = file.ok_or("no input file")?;
+    out.stdin = stdin_count == 1;
+    if let (true, Some(file)) = (out.stdin, file.as_deref()) {
+        return Err(format!(
+            "stdin `-` and the file `{file}` together: `fuzz` takes one input"
+        ));
+    }
+    if !out.stdin && file.is_none() {
+        return Err("no input file".into());
+    }
+    if out.stdin_filepath.is_some() && !out.stdin {
+        return Err("--stdin-filepath requires stdin `-`".into());
+    }
+    out.file = file.unwrap_or_default();
     out.sets = crate::named_store::sets(sets.iter().map(String::as_str), false)?;
     let replay = out.replay.is_some() || out.named_replay.is_some();
     let conflicts = [
@@ -181,18 +224,41 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
 }
 
 pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
-    let src = stages::read(&a.file)?;
-    let contracted = contracts::parse_file(Path::new(&a.file), &src).map_err(|ds| {
-        stages::report(&a.file, &ds, &src);
+    let name = a.path();
+    let src = if a.stdin {
+        crate::project::configuration(name)?;
+        if let Some(dir) = &a.corpus {
+            corpus::check_dir(dir).map_err(|e| stages::fail(Exit::Usage, e))?;
+        }
+        crate::check_gate::read_stdin()?
+    } else {
+        stages::read(&a.file)?
+    };
+    let (contracted, layout, imports) =
+        contracts::parse_file_with_layout(Path::new(name), &src, true).map_err(|ds| {
+            stages::report(name, &ds, &src);
+            Exit::Diagnostics
+        })?;
+    let (module, map) = recant_mir::lower::lower_contracted(&contracted).map_err(|ds| {
+        stages::report(name, &ds, &src);
         Exit::Diagnostics
     })?;
-    let module = stages::module(&a.file, &src, false)?;
-    let optimized = a
-        .opt
-        .then(|| stages::module(&a.file, &src, true))
-        .transpose()?;
-    let found = drive::run(a, &src, &contracted, &module, optimized.as_ref())
-        .map_err(|drive::Stop(exit, e)| stages::fail(exit, e))?;
+    let ds = stages::checked(&module, |c| Ok(recant_mir::park::diagnostics(c, &map)))?;
+    if !ds.is_empty() {
+        stages::report(name, &ds, &src);
+        return Err(Exit::Diagnostics);
+    }
+    let optimized = a.opt.then(|| crate::certify::optimized(&module));
+    let found = drive::run(
+        a,
+        &src,
+        &contracted,
+        layout,
+        &imports,
+        &module,
+        optimized.as_ref(),
+    )
+    .map_err(|drive::Stop(exit, e)| stages::fail(exit, e))?;
     stages::say(&report::text(
         &found.args,
         &found.tally,
@@ -222,12 +288,20 @@ pub(crate) struct SessionFuzz {
 
 pub(crate) fn session(file: &Path, src: &str, s: &Session) -> Result<SessionFuzz, String> {
     let shown = |ds: Vec<recant_ast::diag::Diagnostic>| {
-        recant_syntax::render::human_all(&ds, src)
-            .trim_end()
-            .to_owned()
+        ds.iter()
+            .map(|d| format!("{} {}: {}", d.code.id(), d.code.name(), d.message))
+            .collect::<Vec<_>>()
+            .join("\n")
     };
-    let contracted = contracts::parse_file(file, src).map_err(shown)?;
-    let (module, _) = recant_mir::lower::lower_contracted(&contracted).map_err(shown)?;
+    let (contracted, layout, imports) =
+        contracts::parse_file_with_layout(file, src, true).map_err(shown)?;
+    let (module, map) = recant_mir::lower::lower_contracted(&contracted).map_err(shown)?;
+    let checked = recant_mir::wf::check(&module)
+        .map_err(|_| "the lowered R-MIR is not well formed (a compiler bug)".to_string())?;
+    let ds = recant_mir::park::diagnostics(&checked, &map);
+    if !ds.is_empty() {
+        return Err(shown(ds));
+    }
     let optimized = s.opt.then(|| crate::certify::optimized(&module));
     let mut a = parse(&["--".into(), file.to_string_lossy().into_owned()])?;
     a.iterations = s.iterations;
@@ -236,8 +310,16 @@ pub(crate) fn session(file: &Path, src: &str, s: &Session) -> Result<SessionFuzz
     a.max_steps = s.max_steps;
     a.opt = s.opt;
     a.named = true;
-    let found = drive::run(&a, src, &contracted, &module, optimized.as_ref())
-        .map_err(|drive::Stop(_, e)| e)?;
+    let found = drive::run(
+        &a,
+        src,
+        &contracted,
+        layout,
+        &imports,
+        &module,
+        optimized.as_ref(),
+    )
+    .map_err(|drive::Stop(_, e)| e)?;
     let mut a = found.args;
     let text = report::text(&a, &found.tally, found.failure.as_ref());
     a.json = true;

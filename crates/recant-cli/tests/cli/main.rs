@@ -110,6 +110,7 @@ mod fuzz;
 mod fuzz_enum_payloads;
 mod fuzz_local_arrays;
 mod fuzz_opt_mir_dot;
+mod fuzz_stdin;
 mod fuzz_v2;
 mod harness;
 mod harness_zero_burn;

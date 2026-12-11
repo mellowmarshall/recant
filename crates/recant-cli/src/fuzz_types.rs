@@ -321,11 +321,21 @@ pub(super) fn pins(
     Ok(pins)
 }
 
-pub(super) fn named_replay(names: &Names, spec: &str, width: usize) -> Result<Vec<u32>, String> {
-    let inner = (spec.trim().strip_prefix('{'))
+fn strip_braces(spec: &str) -> Result<&str, String> {
+    (spec.trim().strip_prefix('{'))
         .and_then(|s| s.strip_suffix('}'))
         .filter(|s| !s.contains(['{', '}']))
-        .ok_or_else(|| format!("--replay `{spec}`: want `{{ PATH = VALUE, ... }}`"))?;
+        .ok_or_else(|| format!("--replay `{spec}`: want `{{ PATH = VALUE, ... }}`"))
+}
+
+pub(super) fn validate_named_replay(spec: &str) -> Result<(), String> {
+    let inner = strip_braces(spec)?;
+    crate::named_runs::parse_entries(inner).map_err(|e| format!("--replay: {e}"))?;
+    Ok(())
+}
+
+pub(super) fn named_replay(names: &Names, spec: &str, width: usize) -> Result<Vec<u32>, String> {
+    let inner = strip_braces(spec)?;
     let mut words = names.words(inner).map_err(|e| format!("--replay: {e}"))?;
     if words.len() > width {
         return Err(format!(

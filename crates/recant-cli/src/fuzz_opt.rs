@@ -7,9 +7,19 @@ use recant_mir::ir::Module;
 
 pub(super) fn replay_command(a: &Args, input: Option<&[u32]>) -> String {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\"'\"'"));
-    let file = quote(&a.file);
-    let mut command = format!(
-        "recant fuzz {file} --seed {} --iterations {} --engine {} --max-steps {}{}",
+    let leading_dash_file = !a.stdin && a.file.starts_with('-');
+    let mut command = if a.stdin {
+        match &a.stdin_filepath {
+            Some(path) => format!("recant fuzz - --stdin-filepath {}", quote(path)),
+            None => "recant fuzz -".into(),
+        }
+    } else if leading_dash_file {
+        "recant fuzz".into()
+    } else {
+        format!("recant fuzz {}", quote(&a.file))
+    };
+    command += &format!(
+        " --seed {} --iterations {} --engine {} --max-steps {}{}",
         a.seed,
         a.iterations,
         a.engine.name(),
@@ -40,6 +50,9 @@ pub(super) fn replay_command(a: &Args, input: Option<&[u32]>) -> String {
                 .collect::<Vec<_>>()
                 .join(",")
         );
+    }
+    if leading_dash_file {
+        command += &format!(" -- {}", quote(&a.file));
     }
     command
 }
@@ -117,7 +130,7 @@ pub(super) fn zero_burn(a: &Args, m: &Module) -> Option<Failure> {
     (a.zero_burn && burns > 0).then(|| Failure {
         fault: Fault {
             property: "zero_burn",
-            detail: crate::zero_burn_gate::detail(&a.file, burns),
+            detail: crate::zero_burn_gate::detail(a.path(), burns),
             result: String::new(),
             horizon: false,
             replay_only: true,

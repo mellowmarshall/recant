@@ -60,6 +60,7 @@ pub fn usage() -> String {
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt]
                      [--set PATH=VALUE ... | --replay W,W,... | --replay '{{ PATH = VALUE, ... }}']
                      [--corpus DIR] [--no-shrink] [--max-attempts N] [--named] [--json] [--zero-burn]
+                     [--stdin-filepath PATH] (input: FILE.rc|-)
 {BENCH_USAGE}{REPL_USAGE}{COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
 
   After `--` every argument is a path; `fmt` reads stdin for `-`.
@@ -166,6 +167,9 @@ pub fn usage() -> String {
              in name order first; a new failure is saved as DIR/fail-HASH.seed.
              --no-shrink keeps the raw failing input. --max-attempts N replaces the attempt cap.
              --corpus, --no-shrink and --max-attempts do not take --replay.
+             - reads the one source from stdin, after -- it is a file named -;
+             --stdin-filepath PATH names stdin in diagnostics, refusals and replay commands
+             and resolves its imports and project from PATH's directory.
   bench      verify one run, then time --warmup (default 3) untimed and --iterations (default 20)
              timed runs per engine (default mir); --round-trip also runs backward to the start;
              --opt times the optimized program; --compare-opt times both and requires equal

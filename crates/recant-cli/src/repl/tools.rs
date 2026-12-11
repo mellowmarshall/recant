@@ -174,7 +174,6 @@ pub(super) fn fuzz(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, Str
     if !defs.has_main() {
         return Err("no fn main in session: define fn main() before :fuzz".into());
     }
-    check::defs(defs)?;
     let session = crate::fuzz::Session {
         iterations,
         seed,

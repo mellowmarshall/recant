@@ -222,6 +222,7 @@ pub fn modern_index(src: &str, tokens: &[Token]) -> Cst {
     crate::ed2027_parse::index(src, tokens)
 }
 
+#[derive(Clone)]
 pub(crate) struct Parsed {
     pub(crate) tokens: Vec<Token>,
     pub(crate) tree: Cst,

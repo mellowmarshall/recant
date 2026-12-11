@@ -141,22 +141,27 @@ fn watched_files(
         let Some(uri) = entry.get("uri").and_then(Json::str) else {
             return;
         };
-        if entry
+        let Some(kind) = entry
             .get("type")
             .and_then(Json::integer::<i32>)
-            .is_none_or(|kind| !matches!(kind, 1..=3))
-        {
+            .filter(|kind| matches!(kind, 1..=3))
+        else {
             return;
-        }
-        events.push(uri);
+        };
+        events.push((uri, kind));
     }
-    let open_keys: BTreeSet<_> = buffers
+    let open_entries: BTreeSet<_> = buffers
         .keys()
         .filter_map(|uri| file_path(uri))
-        .flat_map(|path| [entry_key(&path), path_key(&path)])
+        .map(|path| entry_key(&path))
+        .collect();
+    let open_targets: BTreeSet<_> = buffers
+        .keys()
+        .filter_map(|uri| file_path(uri))
+        .map(|path| path_key(&path))
         .collect();
     let mut targets = BTreeSet::new();
-    for uri in events {
+    for (uri, kind) in events {
         let Some(path) = file_path(uri) else {
             continue;
         };
@@ -180,13 +185,23 @@ fn watched_files(
         }
         let entry = entry_key(&path);
         let canon = path_key(&path);
-        if open_keys.contains(&entry) || open_keys.contains(&canon) {
+        let entry_open = open_entries.contains(&entry);
+        let target_open = open_targets.contains(&canon);
+        if entry_open && kind == 2 {
             continue;
         }
         for (doc_uri, analysis) in analyses.iter() {
-            if buffers.contains_key(doc_uri)
-                && (analysis.graph.depends_on(&entry) || analysis.graph.depends_on(&canon))
-            {
+            if !buffers.contains_key(doc_uri) {
+                continue;
+            }
+            let by_canon = !target_open && analysis.graph.depends_on(&canon);
+            let by_entry = analysis.graph.depends_on(&entry)
+                && if entry_open || (target_open && kind == 2) {
+                    !analysis.graph.has_loaded(&canon)
+                } else {
+                    true
+                };
+            if by_entry || by_canon {
                 targets.insert(doc_uri.clone());
             }
         }

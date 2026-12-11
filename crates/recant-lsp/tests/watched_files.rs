@@ -128,7 +128,15 @@ struct RawClient {
 
 impl RawClient {
     fn start() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_recant-lsp"))
+        Self::start_with_env(&[])
+    }
+
+    fn start_with_env(vars: &[(&str, &Path)]) -> Self {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_recant-lsp"));
+        for (key, value) in vars {
+            cmd.env(key, value);
+        }
+        let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -139,6 +147,33 @@ impl RawClient {
             child,
             id: 0,
         }
+    }
+
+    fn open(&mut self, uri: &str, text: &str) {
+        self.send(object([
+            ("jsonrpc", string("2.0")),
+            ("method", string("textDocument/didOpen")),
+            (
+                "params",
+                object([(
+                    "textDocument",
+                    object([
+                        ("uri", string(uri)),
+                        ("version", number(1)),
+                        ("languageId", string("recant")),
+                        ("text", string(text)),
+                    ]),
+                )]),
+            ),
+        ]));
+    }
+
+    fn send_watched(&mut self, events: Vec<Json>) {
+        self.send(object([
+            ("jsonrpc", string("2.0")),
+            ("method", string("workspace/didChangeWatchedFiles")),
+            ("params", object([("changes", Json::Array(events))])),
+        ]));
     }
 
     fn send(&mut self, value: Json) {
@@ -635,6 +670,202 @@ fn symlinked_directory_create_and_delete_preserve_canonical_keys() {
     assert!(
         pull_diag(&mut client, &m_main_uri).is_empty(),
         "creating symlinked app/recant.toml -> config/settings.toml must refresh app/src/main.rc"
+    );
+    client.close();
+}
+
+#[test]
+fn stdlib_missing_module_create_modify_and_delete_refresh_open_document() {
+    let dir = TempDir::new("stdlib");
+    let std_dir = dir.path().join("custom_std");
+    fs::create_dir_all(&std_dir).unwrap();
+    let main_src = "edition \"2027\"\nimport \"std/leaf.rc\" as leaf\nx: u32\nfn main() {\n  cant leaf::bump(&mut x)\n}\n";
+    let (_, main_uri) = dir.write("main.rc", main_src);
+
+    let mut client = RawClient::start_with_env(&[("RECANT_STDLIB", &std_dir)]);
+    let _ = client.drain_until_response("initialize", object([]));
+    client.open(&main_uri, main_src);
+    let (init_notices, init_diag) = client.drain_until_response(
+        "textDocument/diagnostic",
+        object([("textDocument", object([("uri", string(&main_uri))]))]),
+    );
+    assert_eq!(init_notices.len(), 1);
+    let init_items = field(field(&init_diag, "result"), "items")
+        .array()
+        .unwrap()
+        .to_vec();
+    assert!(
+        diag_codes(&init_items).iter().any(|c| c == "R-WF-025"),
+        "missing std/leaf.rc should report R-WF-025: {init_items:?}"
+    );
+
+    let (leaf_path, leaf_uri) = dir.write(
+        "custom_std/leaf.rc",
+        "edition \"2027\"\nfn bump(v: &mut u32) {\n  v += 3\n}\n",
+    );
+    client.send_watched(vec![watched_event(&leaf_uri, 1)]);
+    let (create_notices, create_diag) = client.drain_until_response(
+        "textDocument/diagnostic",
+        object([("textDocument", object([("uri", string(&main_uri))]))]),
+    );
+    assert_eq!(
+        create_notices.len(),
+        1,
+        "creating std/leaf.rc must publish one diagnostic notice: {create_notices:?}"
+    );
+    assert_eq!(
+        field(field(&create_notices[0], "params"), "uri").str(),
+        Some(main_uri.as_str())
+    );
+    assert!(
+        field(field(&create_notices[0], "params"), "diagnostics")
+            .array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        field(field(&create_diag, "result"), "items")
+            .array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let _ = dir.write(
+        "custom_std/leaf.rc",
+        "edition \"2027\"\nfn wrong(v: &mut u32) {\n  v += 3\n}\n",
+    );
+    client.send_watched(vec![watched_event(&leaf_uri, 2)]);
+    let (mod_notices, mod_diag) = client.drain_until_response(
+        "textDocument/diagnostic",
+        object([("textDocument", object([("uri", string(&main_uri))]))]),
+    );
+    assert_eq!(mod_notices.len(), 1);
+    assert!(
+        !field(field(&mod_diag, "result"), "items")
+            .array()
+            .unwrap()
+            .is_empty()
+    );
+
+    fs::remove_file(&leaf_path).unwrap();
+    client.send_watched(vec![watched_event(&leaf_uri, 3)]);
+    let (del_notices, del_diag) = client.drain_until_response(
+        "textDocument/diagnostic",
+        object([("textDocument", object([("uri", string(&main_uri))]))]),
+    );
+    assert_eq!(del_notices.len(), 1);
+    let del_items = field(field(&del_diag, "result"), "items")
+        .array()
+        .unwrap()
+        .to_vec();
+    assert!(
+        diag_codes(&del_items).iter().any(|c| c == "R-WF-025"),
+        "deleting std/leaf.rc should restore R-WF-025: {del_items:?}"
+    );
+    client.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_created_to_open_buffer_refreshes_importer_using_open_text() {
+    let dir = TempDir::new("symlink-open");
+    let real_disk_bad = "edition \"2027\"\nfn wrong(v: &mut u32) {\n  v += 1\n}\n";
+    let real_open_ok = "edition \"2027\"\nfn bump(v: &mut u32) {\n  v += 4\n}\n";
+    let main_src = "edition \"2027\"\nimport \"lib.rc\" as lib\nx: u32\nfn main() {\n  cant lib::bump(&mut x)\n}\n";
+    let direct_src = "edition \"2027\"\nimport \"real.rc\" as r\ny: u32\nfn main() {\n  cant r::bump(&mut y)\n}\n";
+
+    let (real_path, real_uri) = dir.write("real.rc", real_disk_bad);
+    let (_, main_uri) = dir.write("main.rc", main_src);
+    let (_, direct_uri) = dir.write("direct.rc", direct_src);
+
+    let mut client = RawClient::start();
+    let _ = client.drain_until_response("initialize", object([]));
+    client.open(&real_uri, real_open_ok);
+    client.open(&main_uri, main_src);
+    client.open(&direct_uri, direct_src);
+    let (init_notices, init_main) = client.drain_until_response(
+        "textDocument/diagnostic",
+        object([("textDocument", object([("uri", string(&main_uri))]))]),
+    );
+    assert_eq!(init_notices.len(), 3);
+    let init_items = field(field(&init_main, "result"), "items")
+        .array()
+        .unwrap()
+        .to_vec();
+    assert!(
+        diag_codes(&init_items).iter().any(|c| c == "R-WF-025"),
+        "missing lib.rc should report R-WF-025: {init_items:?}"
+    );
+
+    let sym_lib = dir.path().join("lib.rc");
+    let lib_uri = file_uri(&sym_lib);
+    std::os::unix::fs::symlink(&real_path, &sym_lib).unwrap();
+    client.send_watched(vec![watched_event(&lib_uri, 1)]);
+    let (create_notices, create_diag) = client.drain_until_response(
+        "textDocument/diagnostic",
+        object([("textDocument", object([("uri", string(&main_uri))]))]),
+    );
+    assert_eq!(
+        create_notices.len(),
+        1,
+        "creating lib.rc -> open real.rc must notify only main.rc: {create_notices:?}"
+    );
+    assert_eq!(
+        field(field(&create_notices[0], "params"), "uri").str(),
+        Some(main_uri.as_str())
+    );
+    assert!(
+        field(field(&create_notices[0], "params"), "diagnostics")
+            .array()
+            .unwrap()
+            .is_empty(),
+        "main.rc must resolve lib.rc through open real.rc buffer"
+    );
+    assert!(
+        field(field(&create_diag, "result"), "items")
+            .array()
+            .unwrap()
+            .is_empty()
+    );
+
+    client.send_watched(vec![watched_event(&lib_uri, 2)]);
+    let (change_notices, change_diag) = client.drain_until_response(
+        "textDocument/diagnostic",
+        object([("textDocument", object([("uri", string(&main_uri))]))]),
+    );
+    assert!(
+        change_notices.is_empty(),
+        "disk change via symlink to open buffer must not emit notifications: {change_notices:?}"
+    );
+    assert!(
+        field(field(&change_diag, "result"), "items")
+            .array()
+            .unwrap()
+            .is_empty()
+    );
+
+    fs::remove_file(&sym_lib).unwrap();
+    client.send_watched(vec![watched_event(&lib_uri, 3)]);
+    let (del_notices, del_diag) = client.drain_until_response(
+        "textDocument/diagnostic",
+        object([("textDocument", object([("uri", string(&main_uri))]))]),
+    );
+    assert_eq!(
+        del_notices.len(),
+        1,
+        "deleting lib.rc symlink must notify only main.rc: {del_notices:?}"
+    );
+    assert_eq!(
+        field(field(&del_notices[0], "params"), "uri").str(),
+        Some(main_uri.as_str())
+    );
+    let del_items = field(field(&del_diag, "result"), "items")
+        .array()
+        .unwrap()
+        .to_vec();
+    assert!(
+        diag_codes(&del_items).iter().any(|c| c == "R-WF-025"),
+        "deleting lib.rc symlink must restore R-WF-025: {del_items:?}"
     );
     client.close();
 }

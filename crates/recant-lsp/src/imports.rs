@@ -125,6 +125,15 @@ pub(crate) fn path_key(path: &Path) -> PathBuf {
     cur
 }
 
+#[doc = "True when a named import suffix stays strictly inside its module root."]
+fn valid_named_module(module: &Path) -> bool {
+    !module.as_os_str().is_empty()
+        && !module.as_os_str().as_encoded_bytes().contains(&b'\\')
+        && module
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+}
+
 #[doc = "Canonicalize the parent directory of `path` while keeping the leaf entry name intact."]
 pub(crate) fn entry_key(path: &Path) -> PathBuf {
     match (path.parent(), path.file_name()) {
@@ -153,6 +162,10 @@ impl Graph {
         self.imports.contains_key(path) || self.watched.contains(path)
     }
 
+    pub(crate) fn has_loaded(&self, path: &Path) -> bool {
+        matches!(self.imports.get(path), Some(Some(_)))
+    }
+
     #[doc = "True when this graph references any path under `dir`."]
     pub(crate) fn depends_under(&self, dir: &Path) -> bool {
         self.imports
@@ -168,6 +181,7 @@ impl Graph {
 
     fn watch_candidates(
         &mut self,
+        path: &Path,
         dir: &Path,
         manifest: Option<&recant_syntax::manifest::Manifest>,
         raw: &str,
@@ -181,15 +195,23 @@ impl Graph {
             return;
         }
         if let Some((name, suffix)) = raw.split_once('/') {
+            let module = Path::new(suffix);
             if name == "std" {
+                if valid_named_module(module) {
+                    for root in recant_syntax::stdlib_roots(path) {
+                        self.watch_path(&root.join(module));
+                    }
+                }
                 return;
             }
             if let Some(project) = manifest
                 && let Some(root) = project.dependencies.get(name)
             {
-                let dep_root = project.root().join(root);
-                self.watch_path(&dep_root.join(suffix));
-                self.watch_path(&dep_root.join("src").join(suffix));
+                if valid_named_module(module) {
+                    let dep_root = project.root().join(root);
+                    self.watch_path(&dep_root.join(module));
+                    self.watch_path(&dep_root.join("src").join(module));
+                }
                 return;
             }
         }
@@ -230,7 +252,7 @@ impl Graph {
         }
         for index in 0..self.files[id].imports.len() {
             let raw = self.files[id].imports[index].path.clone();
-            self.watch_candidates(dir, manifest.as_ref(), &raw);
+            self.watch_candidates(path, dir, manifest.as_ref(), &raw);
             let Ok(resolved) = recant_syntax::resolve_import(path, &raw) else {
                 continue;
             };

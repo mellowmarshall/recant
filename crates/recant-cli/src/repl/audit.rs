@@ -1,0 +1,287 @@
+#![doc = "Static R-MIR site audits for `recant repl`: `:parks`, `:ios`, `:calls`, `:branches`, `:mems`, and `:swaps`."]
+
+use super::exec::Limits;
+use super::inspect::{procedures, session, with};
+use super::session::Defs;
+use super::{Reply, render};
+use recant_mir::ir::{Dir, FlagOp, Instr, Link, MemOp, Module, Proc, Region, Value};
+use recant_syntax::render::string;
+use std::collections::HashMap;
+
+fn carry(slot: &mut HashMap<Value, usize>, dst: Value, src: Value) -> Option<usize> {
+    let at = slot.get(&src).copied();
+    slot.extend(at.map(|i| (dst, i)));
+    at
+}
+
+fn slot_name(slot: &HashMap<Value, usize>, vars: &[String], value: Value) -> String {
+    slot.get(&value)
+        .copied()
+        .and_then(|i| vars.get(i))
+        .map_or_else(|| format!("%{}", value.0), |n| render::label(n))
+}
+
+#[doc = "Walk every instruction of `p` in block and instruction order, tracking each SSA value's store slot from each block head."]
+fn walk_slots(p: &Proc, mut visit: impl FnMut(&Instr, &HashMap<Value, usize>)) {
+    for block in &p.blocks {
+        let head = block.head.values().iter().enumerate();
+        let mut slot: HashMap<Value, usize> = head.map(|(i, v)| (*v, i)).collect();
+        for instr in &block.body {
+            visit(instr, &slot);
+            match instr {
+                Instr::Update { dst, src, .. }
+                | Instr::Mem { dst, src, .. }
+                | Instr::Flag { dst, src, .. } => {
+                    carry(&mut slot, *dst, *src);
+                }
+                Instr::Swap { dst, src } => {
+                    carry(&mut slot, dst.0, src.0);
+                    carry(&mut slot, dst.1, src.1);
+                }
+                Instr::Call { results, .. } => {
+                    slot = results.iter().enumerate().map(|(i, v)| (*v, i)).collect();
+                }
+            }
+        }
+    }
+}
+
+#[doc = "The flag sites of `:parks` and `:ios`: every flag instruction `op_name` names, by procedure in the order of `:procs` and then in block and instruction order, with the store variable it acts on; nothing is changed."]
+fn flag_sites(
+    defs: &Defs,
+    limits: Limits,
+    title: &str,
+    empty: &str,
+    op_name: fn(FlagOp) -> Option<&'static str>,
+) -> Result<Reply, String> {
+    let (_, module) = session(defs, limits.opt)?;
+    let procs = defs.has_main().then_some(&module.main);
+    let mut sites: Vec<(&str, &str, String)> = Vec::new();
+    for p in procs.into_iter().chain(&module.procs) {
+        walk_slots(p, |instr, slot| {
+            let Instr::Flag { op, src, .. } = instr else {
+                return;
+            };
+            let Some(name) = op_name(*op) else {
+                return;
+            };
+            sites.push((p.name.as_str(), name, slot_name(slot, &module.vars, *src)));
+        });
+    }
+    let lines: String = sites
+        .iter()
+        .map(|(proc, op, var)| format!("  {proc}: {op} {var}\n"))
+        .collect();
+    let json: Vec<String> = sites
+        .iter()
+        .map(|(proc, op, var)| {
+            format!(
+                "{{\"proc\":{},\"op\":{},\"var\":{}}}",
+                string(proc),
+                string(op),
+                string(var)
+            )
+        })
+        .collect();
+    with(
+        match sites.is_empty() {
+            true => format!("{empty}\n"),
+            false => format!("{title} ({}):\n{lines}", sites.len()),
+        },
+        None,
+        format!(
+            ",\"count\":{},\"opt\":{},\"sites\":[{}]",
+            sites.len(),
+            limits.opt,
+            json.join(",")
+        ),
+    )
+}
+
+#[doc = "`:parks`: every `park`, `parkz`, `wake` and `wakez` of the session."]
+pub(super) fn parks(defs: &Defs, limits: Limits) -> Result<Reply, String> {
+    flag_sites(defs, limits, "parks", "no park/wake sites", |op| match op {
+        FlagOp::Park { z: false } => Some("park"),
+        FlagOp::Park { z: true } => Some("parkz"),
+        FlagOp::Wake { z: false } => Some("wake"),
+        FlagOp::Wake { z: true } => Some("wakez"),
+        _ => None,
+    })
+}
+
+#[doc = "`:ios`: every I/O horizon of the session and every inverse of one."]
+pub(super) fn ios(defs: &Defs, limits: Limits) -> Result<Reply, String> {
+    flag_sites(defs, limits, "ios", "no I/O sites", |op| match op {
+        FlagOp::InExch => Some("in_exch"),
+        FlagOp::OutCommit => Some("out_commit"),
+        FlagOp::UnInExch => Some("un_in_exch"),
+        FlagOp::UnOutCommit => Some("un_out_commit"),
+        _ => None,
+    })
+}
+
+#[doc = "The session's module and the optional `[PROC]` of procedure-filtered audits: more than one argument is refused before the session compiles, and a name must be one `:procs` lists."]
+fn proc_target<'a>(
+    cmd: &str,
+    defs: &Defs,
+    limits: Limits,
+    rest: &'a str,
+) -> Result<(Module, Option<&'a str>), String> {
+    let args: Vec<&str> = rest.split_whitespace().collect();
+    if args.len() > 1 {
+        return Err(format!("expected :{cmd} [PROC]"));
+    }
+    let (_, module) = session(defs, limits.opt)?;
+    let target = args.first().copied();
+    match target.filter(|t| !procedures(defs, &module).iter().any(|p| p == t)) {
+        Some(name) => Err(format!("unknown procedure `{name}`")),
+        None => Ok((module, target)),
+    }
+}
+
+#[doc = "The reply of `:calls`, `:branches`, `:mems`, and `:swaps`: the sites as `(line, JSON)` pairs under a title that names the target, which `scope` joins to the noun."]
+fn audit(
+    scope: &str,
+    target: Option<&str>,
+    opt: bool,
+    sites: &[(String, String)],
+) -> Result<Reply, String> {
+    let noun = scope.split(' ').next().unwrap_or(scope);
+    let lines: String = sites.iter().map(|(line, _)| line.as_str()).collect();
+    let json: Vec<&str> = sites.iter().map(|(_, json)| json.as_str()).collect();
+    let text = match (sites.len(), target) {
+        (0, Some(name)) => format!("no {scope} {name}\n"),
+        (0, None) => format!("no {noun}\n"),
+        (n, Some(name)) => format!("{scope} {name} ({n}):\n{lines}"),
+        (n, None) => format!("{noun} ({n}):\n{lines}"),
+    };
+    with(
+        text,
+        None,
+        format!(
+            ",\"target\":{},\"count\":{},\"opt\":{opt},\"sites\":[{}]",
+            target.map_or("null".into(), string),
+            sites.len(),
+            json.join(",")
+        ),
+    )
+}
+
+#[doc = "`:calls [PROC]`: every `call` and `uncall` of the session, by calling procedure in the order of `:procs` and then in block and instruction order, or only those whose callee is `PROC`; nothing is changed."]
+pub(super) fn calls(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    let (module, target) = proc_target("calls", defs, limits, rest)?;
+    let procs = defs.has_main().then_some(&module.main);
+    let mut sites: Vec<(String, String)> = Vec::new();
+    for p in procs.into_iter().chain(&module.procs) {
+        for instr in p.blocks.iter().flat_map(|b| &b.body) {
+            let Instr::Call { dir, proc, .. } = instr else {
+                continue;
+            };
+            let callee = module.procs.get(*proc).map_or("?", |c| c.name.as_str());
+            let op = match dir {
+                Dir::Forward => "call",
+                Dir::Backward => "uncall",
+            };
+            if target.is_none_or(|t| callee == t) {
+                sites.push((
+                    format!("  {}: {op} {callee}\n", p.name),
+                    format!(
+                        "{{\"proc\":{},\"op\":{},\"callee\":{}}}",
+                        string(&p.name),
+                        string(op),
+                        string(callee)
+                    ),
+                ));
+            }
+        }
+    }
+    audit("calls to", target, limits.opt, &sites)
+}
+
+#[doc = "`:branches [PROC]`: every block of the session that ends in a fork, by procedure in the order of `:procs` and then in block order, or only those of `PROC`, with its region and the labels a true and a false condition go to; nothing is changed."]
+pub(super) fn branches(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    let (module, target) = proc_target("branches", defs, limits, rest)?;
+    let procs = defs.has_main().then_some(&module.main);
+    let mut sites: Vec<(String, String)> = Vec::new();
+    let chosen = procs.into_iter().chain(&module.procs);
+    for p in chosen.filter(|p| target.is_none_or(|t| p.name == t)) {
+        for block in &p.blocks {
+            let Link::Fork(fork) = &block.tail else {
+                continue;
+            };
+            let kind = match fork.region {
+                Region::If => "if",
+                Region::Loop => "loop",
+            };
+            let [then_label, else_label] = fork.labels.map(|l| format!("L{}", l.0));
+            sites.push((
+                format!("  {}: {kind} -> {then_label}, {else_label}\n", p.name),
+                format!(
+                    "{{\"proc\":{},\"kind\":{},\"then\":{},\"else\":{}}}",
+                    string(&p.name),
+                    string(kind),
+                    string(&then_label),
+                    string(&else_label)
+                ),
+            ));
+        }
+    }
+    audit("branches in", target, limits.opt, &sites)
+}
+
+#[doc = "`:mems [PROC]`: every R-MIR memory exchange or XOR instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
+pub(super) fn mems(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    let (module, target) = proc_target("mems", defs, limits, rest)?;
+    let procs = defs.has_main().then_some(&module.main);
+    let mut sites: Vec<(String, String)> = Vec::new();
+    let chosen = procs.into_iter().chain(&module.procs);
+    for p in chosen.filter(|p| target.is_none_or(|t| p.name == t)) {
+        walk_slots(p, |instr, slot| {
+            let Instr::Mem { op, src, .. } = instr else {
+                return;
+            };
+            let op = match op {
+                MemOp::Exch => "exch",
+                MemOp::Xor => "xor",
+            };
+            let var = slot_name(slot, &module.vars, *src);
+            sites.push((
+                format!("  {}: {op} {var}\n", p.name),
+                format!(
+                    "{{\"proc\":{},\"op\":{},\"var\":{}}}",
+                    string(&p.name),
+                    string(op),
+                    string(&var)
+                ),
+            ));
+        });
+    }
+    audit("mems in", target, limits.opt, &sites)
+}
+
+#[doc = "`:swaps [PROC]`: every R-MIR swap instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
+pub(super) fn swaps(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    let (module, target) = proc_target("swaps", defs, limits, rest)?;
+    let procs = defs.has_main().then_some(&module.main);
+    let mut sites: Vec<(String, String)> = Vec::new();
+    let chosen = procs.into_iter().chain(&module.procs);
+    for p in chosen.filter(|p| target.is_none_or(|t| p.name == t)) {
+        walk_slots(p, |instr, slot| {
+            let Instr::Swap { src, .. } = instr else {
+                return;
+            };
+            let left = slot_name(slot, &module.vars, src.0);
+            let right = slot_name(slot, &module.vars, src.1);
+            sites.push((
+                format!("  {}: swap {left}, {right}\n", p.name),
+                format!(
+                    "{{\"proc\":{},\"left\":{},\"right\":{}}}",
+                    string(&p.name),
+                    string(&left),
+                    string(&right)
+                ),
+            ));
+        });
+    }
+    audit("swaps in", target, limits.opt, &sites)
+}

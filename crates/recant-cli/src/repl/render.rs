@@ -72,6 +72,12 @@ Recant REPL (edition \"2027\")
   :branches [PROC]     list the if and loop branches of the session, or only those
                        of PROC, each with the labels it goes to when its condition
                        is true and false, as :mir names them; nothing is changed
+  :mems [PROC]         list the memory exch and xor sites of the session by procedure,
+                       in the order of :procs, or only those of PROC, each with its
+                       variable (optimized with :opt on); nothing is changed
+  :swaps [PROC]        list the swap sites of the session by procedure, in the order
+                       of :procs, or only those of PROC, each with both swapped
+                       variables (optimized with :opt on); nothing is changed
   :items | :list       list the session's imports and definitions
   :drop NAME           remove one definition; the store keeps the other values
   :show NAME           print one definition's source as the session holds it

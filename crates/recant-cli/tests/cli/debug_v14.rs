@@ -313,5 +313,5 @@ for j in r[8:10]:
     );
     let added = "memory, rmemory: run to the next or previous memory step (hit memory).\nswap, rswap: run to the next or previous swap step (hit swap). Both pairs repeat\non empty input, and a breakpoint or watch stops them first.\nmems, swaps: list every memory or swap step of the trace without moving the\ncursor, changing prev, or repeating on empty input.\n";
     let shown = human(PLAIN, &[], "help");
-    assert!(shown.ends_with(added), "{shown}");
+    assert!(shown.contains(added), "{shown}");
 }

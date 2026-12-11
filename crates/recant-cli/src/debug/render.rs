@@ -256,4 +256,8 @@ swap, rswap: run to the next or previous swap step (hit swap). Both pairs repeat
 on empty input, and a breakpoint or watch stops them first.
 mems, swaps: list every memory or swap step of the trace without moving the
 cursor, changing prev, or repeating on empty input.
+update, rupdate: run to the next or previous update step (hit update). They
+repeat on empty input, and a breakpoint or watch stops them first.
+updates [PROC]: list every update step of the trace, or only those in PROC,
+without moving the cursor, changing prev, or repeating on empty input.
 ";

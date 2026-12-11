@@ -82,6 +82,26 @@ fn pull_diag(client: &mut Client, uri: &str) -> Vec<Json> {
     field(&report, "items").array().unwrap().to_vec()
 }
 
+fn diag_codes(diags: &[Json]) -> Vec<String> {
+    diags
+        .iter()
+        .filter_map(|d| d.get("code").and_then(Json::str).map(str::to_owned))
+        .collect()
+}
+
+fn definition(client: &mut Client, uri: &str, line: usize, character: usize) -> Json {
+    client.result(
+        "textDocument/definition",
+        object([
+            ("textDocument", object([("uri", string(uri))])),
+            (
+                "position",
+                object([("line", number(line)), ("character", number(character))]),
+            ),
+        ]),
+    )
+}
+
 fn hover_text(client: &mut Client, uri: &str, line: usize, character: usize) -> String {
     let hover = client.result(
         "textDocument/hover",
@@ -186,8 +206,9 @@ impl Drop for RawClient {
 fn direct_and_transitive_import_create_modify_and_delete_refresh_open_document() {
     let dir = TempDir::new("imports");
     let main_src =
-        "edition \"2027\"\nimport \"a.rc\" as a\nx: u32\nfn main() {\n  x += a::val()\n}\n";
-    let a_src = "edition \"2027\"\nimport \"b.rc\" as b\nconst fn val() -> u32 { b::leaf() }\n";
+        "edition \"2027\"\nimport \"a.rc\" as a\nx: u32\nfn main() {\n  cant a::bump(&mut x)\n}\n";
+    let a_src =
+        "edition \"2027\"\nimport \"b.rc\" as b\nfn bump(v: &mut u32) {\n  v += b::leaf()\n}\n";
     let b_ok = "edition \"2027\"\nconst fn leaf() -> u32 { 4 }\n";
     let b_bad = "edition \"2027\"\nconst fn other() -> u32 { 4 }\n";
 
@@ -197,9 +218,17 @@ fn direct_and_transitive_import_create_modify_and_delete_refresh_open_document()
     let mut client = Client::start();
     client.initialize();
     client.open(&main_uri, main_src);
+    let missing_diags = pull_diag(&mut client, &main_uri);
     assert!(
-        !pull_diag(&mut client, &main_uri).is_empty(),
-        "missing a.rc should produce a diagnostic"
+        diag_codes(&missing_diags).iter().any(|c| c == "R-WF-025"),
+        "missing a.rc should report R-WF-025: {missing_diags:?}"
+    );
+    assert!(
+        definition(&mut client, &main_uri, 4, 11) == Json::Null
+            || definition(&mut client, &main_uri, 4, 11)
+                .array()
+                .is_some_and(|a| a.is_empty()),
+        "definition must be absent while a.rc is missing"
     );
 
     let (_, b_uri) = dir.write("b.rc", b_ok);
@@ -209,7 +238,13 @@ fn direct_and_transitive_import_create_modify_and_delete_refresh_open_document()
         pull_diag(&mut client, &main_uri).is_empty(),
         "creating a.rc and notifying watched files should clear diagnostics"
     );
-    assert!(hover_text(&mut client, &main_uri, 4, 10).contains("const fn val"));
+    assert!(hover_text(&mut client, &main_uri, 4, 11).contains("bump"));
+    let def_created = definition(&mut client, &main_uri, 4, 11);
+    assert_eq!(
+        field(&def_created, "uri").str(),
+        Some(a_uri.as_str()),
+        "definition should point to created a.rc: {def_created:?}"
+    );
 
     let _ = dir.write("b.rc", b_bad);
     send_watched(&mut client, vec![watched_event(&b_uri, 2)]);
@@ -224,9 +259,67 @@ fn direct_and_transitive_import_create_modify_and_delete_refresh_open_document()
 
     fs::remove_file(&a_path).unwrap();
     send_watched(&mut client, vec![watched_event(&a_uri, 3)]);
+    let deleted_diags = pull_diag(&mut client, &main_uri);
     assert!(
-        !pull_diag(&mut client, &main_uri).is_empty(),
-        "deleting a.rc should immediately restore missing-import diagnostic"
+        diag_codes(&deleted_diags).iter().any(|c| c == "R-WF-025"),
+        "deleting a.rc should immediately restore R-WF-025: {deleted_diags:?}"
+    );
+    let def_deleted = definition(&mut client, &main_uri, 4, 11);
+    assert!(
+        def_deleted == Json::Null || def_deleted.array().is_some_and(|a| a.is_empty()),
+        "definition must clear after a.rc is deleted: {def_deleted:?}"
+    );
+    client.close();
+}
+
+#[test]
+fn manifest_missing_subdir_package_and_shadowing_candidates_refresh() {
+    let dir = TempDir::new("manifest-candidates");
+    let _ = dir.write(
+        "app/recant.toml",
+        "[package]\nname = 'app'\nversion = '1'\n[dependencies]\npkg = '../pkg'\n",
+    );
+    fs::create_dir_all(dir.path().join("pkg/src")).unwrap();
+    let sub_main = "edition \"2027\"\nimport \"sub/lib.rc\" as sub\nx: u32\nfn main() {\n  x += sub::one()\n}\n";
+    let pkg_main = "edition \"2027\"\nimport \"pkg/leaf.rc\" as leaf\nx: u32\nfn main() {\n  x += leaf::val()\n}\n";
+    let (_, sub_main_uri) = dir.write("app/sub_main.rc", sub_main);
+    let (_, pkg_main_uri) = dir.write("app/pkg_main.rc", pkg_main);
+
+    let mut client = Client::start();
+    client.initialize();
+    client.open(&sub_main_uri, sub_main);
+    client.open(&pkg_main_uri, pkg_main);
+    assert!(!pull_diag(&mut client, &sub_main_uri).is_empty());
+    assert!(!pull_diag(&mut client, &pkg_main_uri).is_empty());
+
+    let (_, sub_lib_uri) = dir.write(
+        "app/sub/lib.rc",
+        "edition \"2027\"\nconst fn one() -> u32 { 1 }\n",
+    );
+    send_watched(&mut client, vec![watched_event(&sub_lib_uri, 1)]);
+    assert!(
+        pull_diag(&mut client, &sub_main_uri).is_empty(),
+        "creating missing sub/lib.rc inside a manifest project must refresh"
+    );
+
+    let (_, src_leaf_uri) = dir.write(
+        "pkg/src/leaf.rc",
+        "edition \"2027\"\nconst fn val() -> u32 { 2 }\n",
+    );
+    send_watched(&mut client, vec![watched_event(&src_leaf_uri, 1)]);
+    assert!(
+        pull_diag(&mut client, &pkg_main_uri).is_empty(),
+        "creating declared package module pkg/src/leaf.rc must refresh"
+    );
+
+    let (_, top_leaf_uri) = dir.write(
+        "pkg/leaf.rc",
+        "edition \"2027\"\nconst fn wrong() -> u32 { 2 }\n",
+    );
+    send_watched(&mut client, vec![watched_event(&top_leaf_uri, 1)]);
+    assert!(
+        !pull_diag(&mut client, &pkg_main_uri).is_empty(),
+        "creating higher-priority pkg/leaf.rc while pkg/src/leaf.rc is in use must shadow and refresh"
     );
     client.close();
 }
@@ -445,8 +538,7 @@ fn symlinked_directory_create_and_delete_preserve_canonical_keys() {
     fs::create_dir_all(&real).unwrap();
     std::os::unix::fs::symlink(&real, &link).unwrap();
 
-    let main_src =
-        "edition \"2027\"\nimport \"sub/lib.rc\" as lib\nx: u32\nfn main() {\n  x += lib::n()\n}\n";
+    let main_src = "edition \"2027\"\nimport \"sub/lib.rc\" as lib\nx: u32\nfn main() {\n  cant lib::bump(&mut x)\n}\n";
     fs::write(real.join("main.rc"), main_src).unwrap();
     let main_uri = file_uri(&link.join("main.rc"));
     let lib_link_uri = file_uri(&link.join("sub/lib.rc"));
@@ -454,11 +546,15 @@ fn symlinked_directory_create_and_delete_preserve_canonical_keys() {
     let mut client = Client::start();
     client.initialize();
     client.open(&main_uri, main_src);
-    assert!(!pull_diag(&mut client, &main_uri).is_empty());
+    assert!(
+        diag_codes(&pull_diag(&mut client, &main_uri))
+            .iter()
+            .any(|c| c == "R-WF-025")
+    );
 
     let (lib_real_path, _) = dir.write(
         "real/sub/lib.rc",
-        "edition \"2027\"\nconst fn n() -> u32 { 7 }\n",
+        "edition \"2027\"\nfn bump(v: &mut u32) {\n  v += 7\n}\n",
     );
     send_watched(&mut client, vec![watched_event(&lib_link_uri, 1)]);
     assert!(
@@ -468,10 +564,77 @@ fn symlinked_directory_create_and_delete_preserve_canonical_keys() {
 
     fs::remove_file(&lib_real_path).unwrap();
     send_watched(&mut client, vec![watched_event(&lib_link_uri, 3)]);
+    let deleted = pull_diag(&mut client, &main_uri);
     assert!(
-        !pull_diag(&mut client, &main_uri).is_empty(),
-        "symlinked deleted import must match canonical key"
+        diag_codes(&deleted).iter().any(|c| c == "R-WF-025"),
+        "symlinked deleted import must report R-WF-025: {deleted:?}"
     );
     did_close(&mut client, &main_uri);
+
+    let dotdot = TempDir::new("symlink-dotdot");
+    let sub = dotdot.path().join("real/sub");
+    fs::create_dir_all(&sub).unwrap();
+    let link_sub = dotdot.path().join("link");
+    std::os::unix::fs::symlink(&sub, &link_sub).unwrap();
+    let dd_main = "edition \"2027\"\nimport \"link/../lib.rc\" as lib\nx: u32\nfn main() {\n  cant lib::bump(&mut x)\n}\n";
+    let (_, dd_main_uri) = dotdot.write("main.rc", dd_main);
+    client.open(&dd_main_uri, dd_main);
+    assert!(
+        diag_codes(&pull_diag(&mut client, &dd_main_uri))
+            .iter()
+            .any(|c| c == "R-WF-025")
+    );
+    let (_, dd_lib_uri) = dotdot.write(
+        "real/lib.rc",
+        "edition \"2027\"\nfn bump(v: &mut u32) {\n  v += 5\n}\n",
+    );
+    send_watched(&mut client, vec![watched_event(&dd_lib_uri, 1)]);
+    assert!(
+        pull_diag(&mut client, &dd_main_uri).is_empty(),
+        "link/../lib.rc must resolve link before collapsing `..`"
+    );
+    did_close(&mut client, &dd_main_uri);
+
+    let leaf_sym = TempDir::new("symlink-leaf");
+    let (target_path, _) = leaf_sym.write(
+        "target/real.rc",
+        "edition \"2027\"\nfn bump(v: &mut u32) {\n  v += 9\n}\n",
+    );
+    let sym_lib = leaf_sym.path().join("lib.rc");
+    std::os::unix::fs::symlink(&target_path, &sym_lib).unwrap();
+    let sym_main = "edition \"2027\"\nimport \"lib.rc\" as lib\nx: u32\nfn main() {\n  cant lib::bump(&mut x)\n}\n";
+    let (_, sym_main_uri) = leaf_sym.write("main.rc", sym_main);
+    client.open(&sym_main_uri, sym_main);
+    assert!(pull_diag(&mut client, &sym_main_uri).is_empty());
+    fs::remove_file(&sym_lib).unwrap();
+    send_watched(&mut client, vec![watched_event(&file_uri(&sym_lib), 3)]);
+    let sym_deleted = pull_diag(&mut client, &sym_main_uri);
+    assert!(
+        diag_codes(&sym_deleted).iter().any(|c| c == "R-WF-025"),
+        "deleting a symlinked lib.rc must refresh and report R-WF-025: {sym_deleted:?}"
+    );
+    did_close(&mut client, &sym_main_uri);
+
+    let manifest_sym = TempDir::new("symlink-manifest");
+    let _ = manifest_sym.write(
+        "pkg/util.rc",
+        "edition \"2027\"\nconst fn k() -> u32 { 6 }\n",
+    );
+    let (cfg_path, _) = manifest_sym.write(
+        "config/settings.toml",
+        "[package]\nname = 'app'\nversion = '1'\n[dependencies]\npkg = '../pkg'\n",
+    );
+    let m_main =
+        "edition \"2027\"\nimport \"pkg/util.rc\" as u\nx: u32\nfn main() {\n  x += u::k()\n}\n";
+    let (_, m_main_uri) = manifest_sym.write("app/src/main.rc", m_main);
+    client.open(&m_main_uri, m_main);
+    assert!(!pull_diag(&mut client, &m_main_uri).is_empty());
+    let sym_toml = manifest_sym.path().join("app/recant.toml");
+    std::os::unix::fs::symlink(&cfg_path, &sym_toml).unwrap();
+    send_watched(&mut client, vec![watched_event(&file_uri(&sym_toml), 1)]);
+    assert!(
+        pull_diag(&mut client, &m_main_uri).is_empty(),
+        "creating symlinked app/recant.toml -> config/settings.toml must refresh app/src/main.rc"
+    );
     client.close();
 }

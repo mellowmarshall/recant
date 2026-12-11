@@ -3,7 +3,7 @@
 use crate::analysis::Analysis;
 use crate::features;
 use crate::handlers::notification;
-use crate::imports::{Buffer, Buffers, path_key};
+use crate::imports::{Buffer, Buffers, entry_key, path_key};
 use crate::json::{Json, number, object, string};
 use crate::utf16::{Lines, Position, file_path};
 use std::collections::{BTreeMap, BTreeSet};
@@ -152,36 +152,41 @@ fn watched_files(
     }
     let open_keys: BTreeSet<_> = buffers
         .keys()
-        .filter_map(|uri| file_path(uri).map(|path| path_key(&path)))
+        .filter_map(|uri| file_path(uri))
+        .flat_map(|path| [entry_key(&path), path_key(&path)])
         .collect();
     let mut targets = BTreeSet::new();
     for uri in events {
         let Some(path) = file_path(uri) else {
             continue;
         };
-        let key = path_key(&path);
-        if key.file_name().and_then(|name| name.to_str()) == Some("recant.toml") {
-            let Some(dir) = key.parent() else {
+        if path.file_name().and_then(|name| name.to_str()) == Some("recant.toml") {
+            let Some(parent) = path.parent() else {
                 continue;
             };
+            let dir = path_key(parent);
             for doc_uri in buffers.keys() {
                 let inside = file_path(doc_uri)
                     .map(|p| path_key(&p))
-                    .is_some_and(|p| p.starts_with(dir));
+                    .is_some_and(|p| p.starts_with(&dir));
                 let uses_dir = analyses
                     .get(doc_uri)
-                    .is_some_and(|analysis| analysis.graph.depends_under(dir));
+                    .is_some_and(|analysis| analysis.graph.depends_under(&dir));
                 if inside || uses_dir {
                     targets.insert(doc_uri.clone());
                 }
             }
             continue;
         }
-        if open_keys.contains(&key) {
+        let entry = entry_key(&path);
+        let canon = path_key(&path);
+        if open_keys.contains(&entry) || open_keys.contains(&canon) {
             continue;
         }
         for (doc_uri, analysis) in analyses.iter() {
-            if buffers.contains_key(doc_uri) && analysis.graph.depends_on(&key) {
+            if buffers.contains_key(doc_uri)
+                && (analysis.graph.depends_on(&entry) || analysis.graph.depends_on(&canon))
+            {
                 targets.insert(doc_uri.clone());
             }
         }

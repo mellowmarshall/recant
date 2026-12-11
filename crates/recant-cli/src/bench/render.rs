@@ -212,9 +212,31 @@ fn cell(s: &str) -> String {
         .replace('`', "'")
 }
 
+fn code_span(s: &str) -> String {
+    let mut longest = 0usize;
+    let mut run = 0usize;
+    for b in s.bytes() {
+        if b == b'`' {
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    let fence = "`".repeat(longest + 1);
+    let pad = s.starts_with('`')
+        || s.ends_with('`')
+        || (s.starts_with(' ') && s.ends_with(' ') && s.bytes().any(|b| b != b' '));
+    if pad {
+        format!("{fence} {s} {fence}")
+    } else {
+        format!("{fence}{s}{fence}")
+    }
+}
+
 pub(super) fn markdown(r: &Report<'_>) -> String {
     let a = r.a;
-    let mut o = format!("## recant bench `{}`\n\n", cell(a.path()));
+    let mut o = format!("## recant bench {}\n\n", code_span(a.path()));
     let _ = writeln!(
         o,
         "Mode: {} | Engine: {} | Warmup: {} | Iterations: {}\n",

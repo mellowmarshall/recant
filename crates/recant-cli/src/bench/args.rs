@@ -134,6 +134,11 @@ impl Args {
     }
 }
 
+pub(crate) fn is_flag_token(token: &str) -> bool {
+    matches!(token, "--" | "-h" | "--help")
+        || FLAGS.iter().any(|f| f.trim_end_matches('=') == token)
+}
+
 pub(crate) fn parse<'a>(
     mut files: Vec<String>,
     stdin_count: usize,
@@ -167,6 +172,9 @@ pub(crate) fn parse<'a>(
         }
     }
     let file = files.pop().unwrap_or_default();
+    for (path, _) in &sets {
+        crate::named_store::parse_path(path).map_err(|e| format!("--set `{path}`: {e}"))?;
+    }
     if on("--opt") && on("--compare-opt") {
         return Err("--opt and --compare-opt cannot be combined".into());
     }

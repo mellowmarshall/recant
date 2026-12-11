@@ -269,11 +269,17 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             });
         let value = match takes {
             None => return Err(format!("`{cmd}` takes no flag `{a}`")),
-            Some(true) => Some(
-                it.next()
+            Some(true) => {
+                let v = it
+                    .next()
                     .map(String::as_str)
-                    .ok_or_else(|| format!("`{a}` needs a value"))?,
-            ),
+                    .ok_or_else(|| format!("`{a}` needs a value"))?;
+                if cmd == "bench" && a == "--stdin-filepath" && crate::bench::args::is_flag_token(v)
+                {
+                    return Err(format!("`{a}` needs a value"));
+                }
+                Some(v)
+            }
             Some(false) => None,
         };
         if seen.iter().any(|(f, _)| *f == a)

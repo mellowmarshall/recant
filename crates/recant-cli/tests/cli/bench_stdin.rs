@@ -364,6 +364,53 @@ fn bench_stdin_matches_file_across_formats_variants_engines_sets_arrays_and_io()
         "bare markdown: {}",
         bare_md.out
     );
+    for (name, heading) in [
+        ("dir/virtual.rc", "## recant bench `dir/virtual.rc`\n"),
+        ("weird`name.rc", "## recant bench ``weird`name.rc``\n"),
+        ("`edge.rc`", "## recant bench `` `edge.rc` ``\n"),
+        ("a``b.rc", "## recant bench ```a``b.rc```\n"),
+        (" spaced.rc ", "## recant bench `  spaced.rc  `\n"),
+        ("./--json", "## recant bench `./--json`\n"),
+    ] {
+        let md = bench_pipe(
+            &tree,
+            &[
+                "-",
+                "--stdin-filepath",
+                name,
+                "--iterations",
+                "2",
+                "--warmup",
+                "0",
+                "--markdown",
+            ],
+            CLEAN_2027,
+        );
+        assert!(
+            md.ok().starts_with(heading),
+            "named markdown for `{name}`: {}",
+            md.out
+        );
+    }
+    let dotted_flag = bench_pipe(
+        &tree,
+        &[
+            "-",
+            "--stdin-filepath",
+            "./--json",
+            "--iterations",
+            "2",
+            "--warmup",
+            "0",
+            "--json",
+        ],
+        CLEAN_2027,
+    );
+    assert!(
+        dotted_flag.ok().contains("\"file\":\"./--json\""),
+        "literal ./--json: {}",
+        dotted_flag.out
+    );
 
     for flags in [
         &["--iterations", "2", "--warmup", "0", "--json"][..],
@@ -627,6 +674,41 @@ fn bench_literal_dash_reads_file_and_errors_precede_stdin() {
             "recant: `--stdin-filepath` needs a value",
         ),
         (
+            &["-", "--stdin-filepath", "--json"],
+            Exit::Usage,
+            "recant: `--stdin-filepath` needs a value",
+        ),
+        (
+            &["-", "--stdin-filepath", "--stdin-filepath"],
+            Exit::Usage,
+            "recant: `--stdin-filepath` needs a value",
+        ),
+        (
+            &["-", "--stdin-filepath", "--opt"],
+            Exit::Usage,
+            "recant: `--stdin-filepath` needs a value",
+        ),
+        (
+            &["-", "--stdin-filepath", "--", "-"],
+            Exit::Usage,
+            "recant: `--stdin-filepath` needs a value",
+        ),
+        (
+            &["-", "--set", "x[=1"],
+            Exit::Usage,
+            "recant: --set `x[`: malformed index in `x[`",
+        ),
+        (
+            &["-", "--set", "a[x]=1"],
+            Exit::Usage,
+            "recant: --set `a[x]`: index `x` is not a non-negative integer",
+        ),
+        (
+            &["-", "--set", "p..x=1"],
+            Exit::Usage,
+            "recant: --set `p..x`: malformed path segment ``",
+        ),
+        (
             &["-", "--stdin-filepath", "a.rc", "--stdin-filepath", "b.rc"],
             Exit::Usage,
             "recant: `--stdin-filepath` is given twice",
@@ -718,7 +800,10 @@ fn bench_literal_dash_reads_file_and_errors_precede_stdin() {
     }
 
     for args in [
-        &["-", "--baseline", "missing.json"][..],
+        &["-", "--stdin-filepath", "--json"][..],
+        &["-", "--stdin-filepath", "--stdin-filepath"],
+        &["-", "--set", "x[=1"],
+        &["-", "--baseline", "missing.json"],
         &["-", "--baseline", "bad.json"],
         &["-", "--stdin-filepath", "broken_proj/src/a.rc"],
     ] {

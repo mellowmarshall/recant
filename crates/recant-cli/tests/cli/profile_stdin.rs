@@ -479,3 +479,83 @@ fn profile_help_man_and_completions_list_stdin() {
     );
     assert!(tree.names().is_empty(), "{:?}", tree.names());
 }
+
+#[test]
+fn profile_public_api_and_import_array_set_parity() {
+    let lib_src = "edition \"2027\"\nconst K: u32 = 3\n";
+    let array_prog = "edition \"2027\"\nimport \"lib.rc\" as lib\narr: [u32; 4]\nfn main() {\n  arr[0] += lib::K\n}\n";
+    let set_prog =
+        "edition \"2027\"\nimport \"lib.rc\" as lib\nx: u32\nfn main() {\n  x += lib::K\n}\n";
+    let tree = Tree::new(
+        "profile-stdin-api",
+        &[
+            ("dir/lib.rc", lib_src),
+            ("dir/arr.rc", array_prog),
+            ("dir/set.rc", set_prog),
+        ],
+    );
+
+    let disk_arr = profile_pipe(&tree, &["dir/arr.rc", "--json"], "")
+        .ok()
+        .to_owned();
+    let disk_set = profile_pipe(&tree, &["dir/set.rc", "--set", "x=8", "--json"], "")
+        .ok()
+        .to_owned();
+    fs::remove_file(tree.path().join("dir/arr.rc")).expect("remove dir/arr.rc");
+    fs::remove_file(tree.path().join("dir/set.rc")).expect("remove dir/set.rc");
+
+    let stdin_arr = profile_pipe(
+        &tree,
+        &["-", "--stdin-filepath", "dir/arr.rc", "--json"],
+        array_prog,
+    );
+    assert_eq!(stdin_arr.ok(), disk_arr);
+
+    let stdin_set = profile_pipe(
+        &tree,
+        &[
+            "-",
+            "--stdin-filepath",
+            "dir/set.rc",
+            "--set",
+            "x=8",
+            "--json",
+        ],
+        set_prog,
+    );
+    assert_eq!(stdin_set.ok(), disk_set);
+
+    let opts = recant_cli::args::RunOpts {
+        engine: recant_cli::args::Engine::Mir,
+        backward: false,
+        store: None,
+        fuel: 1000,
+        budget: 1000,
+        steps: 1000,
+    };
+    let disk_file = tree.path().join("clean.rc");
+    fs::write(&disk_file, CLEAN_2027).expect("write clean.rc");
+    let disk_path = disk_file.to_str().expect("utf8 path");
+    assert_eq!(
+        recant_cli::profile::command(
+            disk_path,
+            None,
+            &opts,
+            (&[], &[]),
+            (false, true, true),
+            None
+        ),
+        Ok(Exit::Ok)
+    );
+    assert_eq!(
+        recant_cli::profile::command_src(
+            (disk_path, CLEAN_2027),
+            None,
+            &opts,
+            (&[], &[]),
+            (false, true, true),
+            None,
+        ),
+        Ok(Exit::Ok)
+    );
+}

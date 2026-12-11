@@ -95,8 +95,17 @@ pub fn read_file_tagged(
     src: &str,
     cpp: bool,
 ) -> Result<Layout, Vec<Diagnostic>> {
-    let file = crate::parse::FileContext::new(path, &|p| std::fs::read_to_string(p))
-        .map_err(|d| vec![d])?;
+    read_file_tagged_with(path, src, cpp, &|p| std::fs::read_to_string(p))
+}
+
+#[doc = "Read tagged host storage using `read` to load imported files."]
+pub fn read_file_tagged_with(
+    path: &std::path::Path,
+    src: &str,
+    cpp: bool,
+    read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
+) -> Result<Layout, Vec<Diagnostic>> {
+    let file = crate::parse::FileContext::new(path, read).map_err(|d| vec![d])?;
     read_with(src, Some(&file), true, cpp)
 }
 

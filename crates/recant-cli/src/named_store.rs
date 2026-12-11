@@ -35,12 +35,19 @@ fn parse_set(spec: &str) -> Result<Set, String> {
 }
 
 pub(crate) fn layout_src(file: &str, src: &str) -> Result<Layout, Exit> {
-    recant_syntax::host_layout::read_file_tagged(std::path::Path::new(file), src, false).map_err(
-        |ds| {
+    layout_src_with(file, src, &|p| std::fs::read_to_string(p))
+}
+
+fn layout_src_with(
+    file: &str,
+    src: &str,
+    read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
+) -> Result<Layout, Exit> {
+    recant_syntax::host_layout::read_file_tagged_with(std::path::Path::new(file), src, false, read)
+        .map_err(|ds| {
             stages::report(file, &ds, src);
             Exit::Diagnostics
-        },
-    )
+        })
 }
 
 pub(crate) fn resolve(file: &str, m: &Module, sets: &[Set], o: &RunOpts) -> Result<RunOpts, Exit> {
@@ -54,7 +61,19 @@ pub(crate) fn resolve_src(
     sets: &[Set],
     o: &RunOpts,
 ) -> Result<RunOpts, Exit> {
-    resolve_src_on("", file, src, m, sets, o)
+    resolve_src_with(file, src, m, sets, o, &|p| std::fs::read_to_string(p))
+}
+
+#[doc = "Resolve `--set` and declared array storage for `src` using `read` for imported files."]
+pub(crate) fn resolve_src_with(
+    file: &str,
+    src: &str,
+    m: &Module,
+    sets: &[Set],
+    o: &RunOpts,
+    read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
+) -> Result<RunOpts, Exit> {
+    resolve_src_on("", file, src, m, sets, o, read)
 }
 
 pub(crate) fn resolve_on(
@@ -72,7 +91,9 @@ pub(crate) fn resolve_on(
         Err(_) if sets.is_empty() => return Ok(o.clone()),
         Err(e) => return Err(fail(Exit::Io, format!("{file}: {e}"))),
     };
-    resolve_src_on(side, file, &src, m, sets, o)
+    resolve_src_on(side, file, &src, m, sets, o, &|p| {
+        std::fs::read_to_string(p)
+    })
 }
 
 fn resolve_src_on(
@@ -82,18 +103,19 @@ fn resolve_src_on(
     m: &Module,
     sets: &[Set],
     o: &RunOpts,
+    read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
 ) -> Result<RunOpts, Exit> {
     if sets.is_empty() {
         if o.store.is_some() || !stages::uses_memory(m) {
             return Ok(o.clone());
         }
-        let store = match declared_memory_src(file, src) {
+        let store = match declared_memory_src_with(file, src, read) {
             0 => None,
             n => Some(vec![0; m.vars.len() + n as usize]),
         };
         return Ok(RunOpts { store, ..o.clone() });
     }
-    let layout = layout_src(file, src)?;
+    let layout = layout_src_with(file, src, read)?;
     let mut store = build(&layout, &m.vars, sets)
         .map_err(|e| fail(Exit::Usage, format!("--set {side}{e} {HINT}")))?;
     if !stages::uses_memory(m) {
@@ -109,11 +131,15 @@ pub(crate) fn declared_memory(file: &str) -> u32 {
     let Ok(src) = std::fs::read_to_string(file) else {
         return 0;
     };
-    declared_memory_src(file, &src)
+    declared_memory_src_with(file, &src, &|p| std::fs::read_to_string(p))
 }
 
-fn declared_memory_src(file: &str, src: &str) -> u32 {
-    recant_syntax::host_layout::read_file_tagged(std::path::Path::new(file), src, false)
+fn declared_memory_src_with(
+    file: &str,
+    src: &str,
+    read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
+) -> u32 {
+    recant_syntax::host_layout::read_file_tagged_with(std::path::Path::new(file), src, false, read)
         .map_or(0, |layout| memory(&layout))
 }
 

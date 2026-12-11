@@ -250,13 +250,18 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             } else {
                 stages::read(&a.file)?
             };
-            let energy = a
-                .energy
-                .map(|e| profile_cmos::resolve_src(&name, &src, a.lift.as_deref(), &a.opts, e))
-                .transpose()?;
-            profile::command(
+            let (energy, prelifted) = match a.energy {
+                Some(e) => {
+                    let (e, lifted) =
+                        profile_cmos::resolve_src(&name, &src, a.lift.as_deref(), &a.opts, e)?;
+                    (Some(e), lifted)
+                }
+                None => (None, None),
+            };
+            profile::command_prepared(
                 (&name, &src),
                 a.lift.as_deref(),
+                prelifted.as_ref(),
                 &a.opts,
                 (&a.input, &a.sets),
                 (a.opt, a.json, a.zero_burn),

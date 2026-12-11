@@ -151,6 +151,13 @@ mod fft_twiddle;
 mod gaps_tests;
 mod grammar;
 mod harmonic;
+mod iir_push;
+#[path = "../support/iir_push_ir.rs"]
+mod iir_push_ir;
+#[path = "../support/iir_push_near.rs"]
+mod iir_push_near;
+#[path = "../support/iir_push_near_guard.rs"]
+mod iir_push_near_guard;
 mod inv_sbox;
 mod kernels;
 mod key_gen;

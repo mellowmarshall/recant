@@ -269,7 +269,7 @@ pub(super) type ArrayRead = (String, u32, Option<u32>, Option<Vec<u8>>);
 #[derive(Debug, Default)]
 pub(crate) struct Reading<'a> {
     /// The module text (for its constant globals, `crate::table`).
-    ir: &'a str,
+    pub(super) ir: &'a str,
     /// The function's own lines (its `getelementptr`s).
     pub(super) body: &'a str,
     /// The arrays, in parameter order, then the globals (widths set by
@@ -313,7 +313,7 @@ pub(crate) struct Reading<'a> {
     slice_opts: &'a [(&'a str, u32)],
     /// Placed read-only slice parameters.
     pub(super) slices: Vec<crate::slice::Slice>,
-    writable_slices: Vec<usize>,
+    pub(super) writable_slices: Vec<usize>,
     /// Pointer-load SSA names bound to virtual read-only field slices (#1458).
     pub(super) field_ptr_loads: Vec<String>,
 }
@@ -353,6 +353,21 @@ impl<'a> Reading<'a> {
     ) -> Result<(), Error> {
         self.element(r, line, (a, 0), w)?;
         self.read_at.push((a, line));
+        Ok(())
+    }
+
+    pub(crate) fn record_slice_store(
+        &mut self,
+        r: &Reader,
+        line: usize,
+        a: usize,
+        w: u32,
+    ) -> Result<(), Error> {
+        if !self.writable_slices.contains(&a) {
+            return Err(self.store_slice(r, line, a));
+        }
+        self.element(r, line, (a, 0), w)?;
+        self.written.push((a, line));
         Ok(())
     }
 

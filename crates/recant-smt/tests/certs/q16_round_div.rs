@@ -450,3 +450,83 @@ fn q16_round_div_proves_cold_and_refutes_mutants_with_z3() {
         t0.elapsed().as_secs_f64()
     );
 }
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn q16_round_div_fast_path_dirty_ancilla_inverse_mutant_refutes_with_z3() {
+    use recant_ast::ast::UpdateOp;
+    use recant_mir::ir::Instr as MirInstr;
+
+    let tmp = TempCache::new("q16-fast-dirty-inv");
+    let cache = tmp.cache();
+    let ir0 = whole_dbg0();
+    let sym0 = q16_round_div_ir::round_div(ir0);
+    let (f0, l0) = both(ir0, &sym0);
+    let base_checked = l0.checked().expect("checked");
+    let d0 = Chains::of(&f0, &l0).expect("real chains");
+    let _ = cert_lift::lift_with(&f0, &base_checked, &Io::of(&l0), "base", Some(&d0))
+        .expect("baseline lift");
+    let w0 = d0.wide().expect("wide groups");
+    let (base_runs, base_undone) = (w0.runs(), w0.undone());
+    assert!(
+        base_runs > 0 && base_undone > 0,
+        "expected fast walks ran ({base_runs}) and undone ({base_undone})"
+    );
+
+    // Corrupt a single inverse instruction of a fast walk in `main` (scanning
+    // blocks in reverse where the uncompute half lives) while keeping the
+    // forward fast walk intact (`runs == base_runs`, `undone < base_undone`),
+    // so the fast forward tag `wa` is left dirty on private internal ancillas.
+    let mut found = None;
+    'search: for bi in (0..l0.module.main.blocks.len()).rev() {
+        let len = l0.module.main.blocks[bi].body.len();
+        if len < 32 {
+            continue;
+        }
+        for ii in (0..len).rev() {
+            let MirInstr::Update { op, .. } = l0.module.main.blocks[bi].body[ii] else {
+                continue;
+            };
+            let mut bad_mod = l0.module.clone();
+            if let MirInstr::Update { op: dst_op, .. } =
+                &mut std::sync::Arc::make_mut(&mut bad_mod.main.blocks[bi]).body[ii]
+            {
+                *dst_op = match op {
+                    UpdateOp::Add => UpdateOp::Sub,
+                    UpdateOp::Sub => UpdateOp::Add,
+                    UpdateOp::Xor => UpdateOp::Add,
+                    UpdateOp::Rotl => UpdateOp::Rotr,
+                    UpdateOp::Rotr => UpdateOp::Rotl,
+                };
+            }
+            let Ok(bad_checked) = recant_mir::wf::check(&bad_mod) else {
+                continue;
+            };
+            let d_mut = Chains::of(&f0, &l0).expect("chains");
+            let Ok(cert) = cert_lift::lift_with(
+                &f0,
+                &bad_checked,
+                &Io::of(&l0),
+                "q16::round_div fast-path dirty-ancilla inverse mutant",
+                Some(&d_mut),
+            ) else {
+                continue;
+            };
+            let wm = d_mut.wide().expect("wide");
+            if wm.runs() == base_runs && wm.undone() < base_undone {
+                assert!(cert.query.contains(recant_smt::rmir_wide::MARK));
+                found = Some((bi, ii, wm.runs(), wm.undone(), cert));
+                break 'search;
+            }
+        }
+    }
+    let (bi, ii, runs, undone, bad_cert) =
+        found.expect("located a fast-walk inverse Update to corrupt");
+    println!(
+        "MUTATED fast-walk inverse at main.blocks[{bi}].body[{ii}]: runs={runs}/{base_runs}, undone={undone}/{base_undone}"
+    );
+    assert_refuted(
+        &prove(&cache, &bad_cert),
+        "q16::round_div fast-path dirty-ancilla inverse mutant",
+    );
+}

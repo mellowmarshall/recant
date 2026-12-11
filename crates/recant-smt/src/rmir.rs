@@ -44,7 +44,6 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-/// The word sort.
 /// Which procedure of a module to encode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {

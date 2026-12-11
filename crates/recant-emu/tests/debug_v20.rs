@@ -399,7 +399,9 @@ fn horizons_lists_every_horizon_word_by_pc_including_unreached_and_only_inspects
     assert_eq!((s.position(), s.machine().pc), (0, 0));
     assert!(ok(&mut s, "status").contains("previous: none\n"));
 
-    let mut empty = inline(PLAIN, 100);
+    let mut plain = inline(PLAIN, 100);
+    assert_eq!(ok(&mut plain, "horizons"), "no horizons\n");
+    let mut empty = inline("", 100);
     assert_eq!(ok(&mut empty, "horizons"), "no horizons\n");
 
     let unreached_src = "\
@@ -562,8 +564,29 @@ fn cli_commands_report_horizon_rhorizon_and_horizons_errors() {
     }
 }
 
-#[doc = "Scratch directory cleaned up even when a test assertion fails."]
+#[doc = "Fresh scratch directory created exclusively for one test and removed on drop."]
 struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn create(prefix: &str) -> Self {
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        for attempt in 0..1024u32 {
+            let path = base.join(format!("{prefix}-{pid}-{attempt}"));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    panic!(
+                        "failed to create scratch directory {}: {error}",
+                        path.display()
+                    )
+                }
+            }
+        }
+        panic!("exhausted scratch directory names for {prefix}-{pid}");
+    }
+}
 
 impl Drop for TempDir {
     fn drop(&mut self) {
@@ -573,9 +596,8 @@ impl Drop for TempDir {
 
 #[test]
 fn cli_piped_session_runs_horizon_rhorizon_and_horizons() {
-    let scratch = || std::env::temp_dir().join(format!("recant-debug-v20-{}", std::process::id()));
-    let dir = TempDir(scratch());
-    std::fs::create_dir_all(&dir.0).unwrap();
+    let dir = TempDir::create("recant-debug-v20");
+    let created = dir.0.clone();
     let path = dir.0.join("program.s");
     std::fs::write(&path, MAIN).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_recant-emu"))
@@ -606,5 +628,5 @@ fn cli_piped_session_runs_horizon_rhorizon_and_horizons() {
     );
     assert!(stderr.ends_with(&format!(":7: {}\n", invalid("HORIZONS"))));
     drop(dir);
-    assert!(!scratch().exists());
+    assert!(!created.exists());
 }

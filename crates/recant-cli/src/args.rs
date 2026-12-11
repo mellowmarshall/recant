@@ -2,8 +2,8 @@
 //! recant-emu's CLI): one command, one file, and the command's flags. A flag
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
-//! Before `--`, `lint`, `check`, `cost`, `mir`, `build` and `bindgen` read `-`
-//! as standard input.
+//! Before `--`, `lint`, `check`, `cost`, `mir`, `build`, `bindgen` and `run`
+//! read `-` as standard input.
 
 use crate::args_check;
 use crate::args_cost::{self, CostCmd};
@@ -97,10 +97,14 @@ pub enum Cmd {
     Mir(crate::mir_export::Args),
     #[doc = "`build FILE|- ...` (`crate::build_cmd`)."]
     Build(crate::build_cmd::BuildArgs),
-    /// `run FILE ...`.
+    /// `run FILE|- ...`.
     Run {
-        /// The file.
+        /// The file; empty when reading standard input.
         file: String,
+        #[doc = "Read the one source from standard input (`-`)."]
+        stdin: bool,
+        #[doc = "The name of standard input in diagnostics and relative import resolution."]
+        stdin_filepath: Option<String>,
         /// The options.
         opts: RunOpts,
         #[doc = "Input words in stream order."]
@@ -275,7 +279,9 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             continue;
         }
         if files_only || !a.starts_with('-') || a == "-" {
-            if matches!(cmd, "lint" | "check" | "cost" | "mir" | "build") && !files_only && a == "-"
+            if matches!(cmd, "lint" | "check" | "cost" | "mir" | "build" | "run")
+                && !files_only
+                && a == "-"
             {
                 stdin_count += 1;
                 continue;
@@ -338,6 +344,9 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         let named = args.stdin_filepath.as_deref();
         crate::args_path::guard_output(args.out.as_deref(), args.stdin, &args.file, named)?;
         return Ok(Some(Cmd::Build(args)));
+    }
+    if cmd == "run" {
+        return run_cmd(files, stdin_count, &seen, &get, &val).map(Some);
     }
     let file = files.pop().ok_or("no input file")?;
     let sets = crate::named_store::sets(
@@ -405,31 +414,61 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             sets,
             zero_burn: get("--zero-burn").is_some(),
         },
-        _ => {
-            let check = crate::run_check::mode(&get)?;
-            let run_val = |f: &str| val(f).filter(|_| !(check.both && f == "--engine"));
-            run_cmd(file, sets, check, &get, &run_val)?
-        }
+        _ => return Err(format!("unknown command `{cmd}`")),
     }))
 }
 
 fn run_cmd<'a>(
-    file: String,
-    sets: Vec<crate::named_store::Set>,
-    check: crate::run_check::Mode,
+    mut files: Vec<String>,
+    stdin_count: usize,
+    seen: &[(&str, Option<&str>)],
     get: &impl Fn(&str) -> Option<Option<&'a str>>,
     val: &impl Fn(&str) -> Option<&'a str>,
 ) -> Result<Cmd, String> {
+    if stdin_count > 1 {
+        return Err("stdin `-` cannot be given twice".into());
+    }
+    let stdin = stdin_count == 1;
+    if let Some(second) = files.get(1) {
+        return Err(format!("a second file `{second}`"));
+    }
+    if let (true, Some(file)) = (stdin, files.first()) {
+        return Err(format!(
+            "stdin `-` and the file `{file}` together: `run` takes one input"
+        ));
+    }
+    if !stdin && files.is_empty() {
+        return Err("no input file".into());
+    }
+    let stdin_filepath = val("--stdin-filepath");
+    if get("--stdin-filepath").is_some() {
+        if stdin_filepath.is_none_or(str::is_empty) {
+            return Err("--stdin-filepath needs a non-empty PATH".into());
+        }
+        if !stdin {
+            return Err("--stdin-filepath requires stdin `-`".into());
+        }
+    }
+    let sets = crate::named_store::sets(
+        seen.iter()
+            .filter(|(f, _)| *f == "--set")
+            .filter_map(|(_, v)| *v),
+        get("--store").is_some(),
+    )?;
+    let check = crate::run_check::mode(get)?;
+    let run_val = |f: &str| val(f).filter(|_| !(check.both && f == "--engine"));
     Ok(Cmd::Run {
         trace: crate::run_trace::parse_limit(
             get("--trace").is_some(),
-            val("--trace-limit"),
-            val("--engine"),
+            run_val("--trace-limit"),
+            run_val("--engine"),
         )?,
         json: get("--json").is_some(),
-        file,
-        opts: run_opts(val, get("--backward").is_some(), check.both)?,
-        input: input_words(val("--input"))?,
+        file: files.pop().unwrap_or_default(),
+        stdin,
+        stdin_filepath: stdin_filepath.map(str::to_owned),
+        opts: run_opts(&run_val, get("--backward").is_some(), check.both)?,
+        input: input_words(run_val("--input"))?,
         opt: get("--opt").is_some(),
         sets,
         named: get("--named").is_some(),

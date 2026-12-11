@@ -142,7 +142,7 @@ pub(super) fn path_exists(adj: &[Vec<usize>], start: usize, goal: usize) -> bool
     false
 }
 
-fn block_dominates(adj: &[Vec<usize>], dom: usize, goal: usize) -> bool {
+pub(super) fn block_dominates(adj: &[Vec<usize>], dom: usize, goal: usize) -> bool {
     if dom == goal {
         return true;
     }

@@ -180,7 +180,8 @@ pub(crate) fn read_gated(
     if let Some((line, why)) = local.refused.as_ref().or(prepared.fold_refusal.as_ref()) {
         return Err(r.unsupported(*line, why.clone()));
     }
-    let field_ptrs = crate::slice_field::analyze(&r, start + 1, &local.lines, slices, &mut mem)?;
+    let field_ptrs =
+        crate::slice_field::analyze(&r, start + 1, lines[start], &local.lines, slices, &mut mem)?;
     if r.two64 {
         r.word_shift_counts = crate::two64::word_shift_counts(&local.lines);
     }

@@ -143,7 +143,7 @@ pub(super) fn can_reach(succs: &[Vec<usize>], from: usize, target: usize) -> boo
     false
 }
 
-fn dominates(succs: &[Vec<usize>], dom: usize, target: usize) -> bool {
+pub(super) fn dominates(succs: &[Vec<usize>], dom: usize, target: usize) -> bool {
     if dom == target {
         return true;
     }

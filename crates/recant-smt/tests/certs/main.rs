@@ -72,6 +72,13 @@ mod folds;
 mod gaps;
 mod grammar;
 mod harmonic;
+mod iir_push;
+#[path = "../../../recant-lift/tests/support/iir_push_ir.rs"]
+mod iir_push_ir;
+#[path = "../../../recant-lift/tests/support/iir_push_near.rs"]
+mod iir_push_near;
+#[path = "../../../recant-lift/tests/support/iir_push_near_guard.rs"]
+mod iir_push_near_guard;
 mod inline_near;
 mod inv_sbox;
 mod invert_memory;

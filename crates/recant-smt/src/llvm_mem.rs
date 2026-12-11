@@ -261,7 +261,7 @@ type ArrayRead = (String, u32, Option<u32>, Option<Vec<u8>>);
 #[derive(Debug, Default)]
 pub(crate) struct Reader<'a> {
     /// The module (its constant globals).
-    ir: &'a str,
+    pub(super) ir: &'a str,
     /// The function's own lines (its `getelementptr`s).
     pub(super) body: &'a str,
     /// Each `zext` read as an index (to `i64`, or to `i32`, #545): its
@@ -271,12 +271,12 @@ pub(crate) struct Reader<'a> {
     /// from, its step in bytes, index, index width.
     pub(super) at_index: HashMap<String, (usize, u32, u32, Arg, u32)>,
     /// The arrays a run-time index reads.
-    indexed: Vec<usize>,
+    pub(super) indexed: Vec<usize>,
     /// The run-time load or store the last line read, for the reader to
     /// add.
     pub(crate) access: Option<Ins>,
     /// The arrays a run-time index stores into (#387).
-    written: Vec<usize>,
+    pub(super) written: Vec<usize>,
     /// The arrays a constant index reaches.
     fixed: Vec<usize>,
     /// Name, bytes, width (once accessed) and a global's bytes of each
@@ -309,7 +309,7 @@ pub(crate) struct Reader<'a> {
     slice_opts: &'a [(&'a str, u32)],
     /// Placed read-only slice parameters.
     pub(super) slices: Vec<crate::llvm_slice::Slice>,
-    mutable_slices: Vec<usize>,
+    pub(super) mutable_slices: Vec<usize>,
     /// Pointer-load SSA names bound to virtual read-only field slices (#1458).
     pub(super) field_ptr_loads: Vec<String>,
     /// The module's target (#511): the type of an index.
@@ -419,7 +419,7 @@ impl<'a> Reader<'a> {
     /// The width of a uniform-width access to word `at` of `iN` (run-time
     /// indexed arrays, slices, and constant global tables): one per array,
     /// aligned, inside it.
-    fn access(&mut self, at: (usize, u32), ty: &str) -> Result<u32, String> {
+    pub(super) fn access(&mut self, at: (usize, u32), ty: &str) -> Result<u32, String> {
         let w = width(ty)?;
         let (name, bytes, had, _) = &mut self.arrays[at.0];
         let size = w / 8;

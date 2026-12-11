@@ -6,9 +6,16 @@
 //! read or written anywhere in `main` outside the walk and its inverse, all
 //! internal ancillas of the walk are summarized by one fresh 32-bit tag `wa`
 //! forward and restored to `0` under the end-state guard `g` (or a fresh 32-bit
-//! tag `wu` if `g` fails) on undo. Every real run is a model (with outputs set
-//! to the real functions and `wa`/`wu` set to the real ancilla values), so
-//! `unsat` remains sound while avoiding multi-thousand-stage BV blowup.
+//! tag `wu` if `g` fails) on undo. Sharing one fresh `wa` forward and one fresh
+//! `wu` on undo across all `internal` ancillas is sound because `is_private`
+//! guarantees zero external reads or writes, every private ancilla starts at
+//! `0`, only the walk's inverse reads it (checking `cur == end` for `g`, which
+//! is syntactically identical across private ancillas when uncorrupted), and
+//! every goal on it is `= 0` or `= start`: if a real run violates any goal (on
+//! outputs, on a dirty private ancilla when the inverse fails or `g` fails, or
+//! on an external variable), there is a valuation of the fresh tags `wa`/`wu`
+//! violating the same goal, so `unsat` remains sound while avoiding
+//! multi-thousand-stage BV blowup.
 
 use crate::rmir::EncodeError;
 use crate::rmir_block::{Slots, advance, reads, touched};

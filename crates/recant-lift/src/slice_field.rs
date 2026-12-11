@@ -11,47 +11,57 @@
 
 use crate::error::Error;
 use crate::memory::Reading;
-use crate::parse::{Reader, parts};
+use crate::parse::{Open, Reader, parts};
+use crate::slice_field_alias::{Decl, check_isolation, parse_decls, parse_scope_lists};
 use crate::slice_field_guard::{
     check_uses_and_guards, is_panic_block, parse_icmp, ptr_local, split_blocks, strip_gep_flags,
 };
+use crate::slice_field_i16::{I16State, analyze_i16};
+use crate::slice_field_i16_guard::{classify_i16, verify_stores_owned};
 use crate::slice_field_wide::{State as WideState, analyze_wide};
 use crate::slice_field_wide_guard::{build_non_panic_cfg, can_reach, is_wide};
 use std::collections::{HashMap, HashSet};
 
-struct Decl<'a> {
-    key: &'a str,
-    param: &'a str,
-    self_arr: usize,
-    p_off: u32,
-    l_off: u32,
-    cap: u32,
-    ptr_loads: Vec<(usize, String)>,
-    len_ssa: Option<String>,
+/// Combined lowering state for validated wide (`2 x i32`) and multi-field
+/// `i16` (`[10 x i8]` RO / `[8 x i8]` RO/RW) struct field slices.
+#[derive(Debug, Default)]
+pub(crate) struct FieldState {
+    wide: WideState,
+    i16s: I16State,
 }
 
-fn canon_u32(s: &str) -> Option<u32> {
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0'))
-    {
-        return None;
+impl FieldState {
+    pub(crate) fn line(
+        &self,
+        r: &Reader,
+        mem: &mut Reading<'_>,
+        line: usize,
+        s: &str,
+        b: &mut Open,
+    ) -> Result<bool, Error> {
+        if self.wide.line(r, mem, line, s, b)? {
+            return Ok(true);
+        }
+        self.i16s.line(r, mem, line, s, b)
     }
-    s.parse::<u32>().ok()
 }
 
-fn parse_spec(key: &str) -> Option<(&str, u32, u32)> {
-    let (param, rest) = key.split_once('@')?;
-    if param.is_empty()
-        || param.contains(':')
-        || param.contains(char::is_whitespace)
-        || rest.contains('@')
-    {
-        return None;
+fn register_slice(mem: &mut Reading<'_>, d: &Decl<'_>, len_ssa: &str, bytes: u32, width: u32) {
+    let virt = mem.arrays.len();
+    mem.arrays
+        .push((d.key.to_string(), bytes, Some(width), None));
+    if d.mutable {
+        mem.writable_slices.push(virt);
     }
-    let (p_s, l_s) = rest.split_once(':')?;
-    if l_s.contains(':') {
-        return None;
+    mem.slices.push(crate::slice::Slice {
+        ptr: d.key.to_string(),
+        len: len_ssa.to_string(),
+        capacity: d.cap,
+    });
+    mem.spans.entry(d.self_arr).or_default().push((d.p_off, 32));
+    for (_, ptr_ssa) in &d.ptr_loads {
+        mem.field_ptr_loads.push(ptr_ssa.clone());
     }
-    Some((param, canon_u32(p_s)?, canon_u32(l_s)?))
 }
 
 fn load_align(ps: &[&str]) -> Option<u32> {
@@ -85,20 +95,24 @@ fn gep_const_step(rest: &str) -> Option<(&str, u32)> {
     Some((b, stride.checked_mul(k)?))
 }
 
-/// Analyze and validate all struct-embedded read-only field slices (1-byte `i8`
-/// and 8-byte `2 x i32`), registering their virtual slice arrays and loaded
-/// pointer bindings in `mem` and returning wide field-slice lowering state.
+/// Analyze and validate all struct-embedded field slices (1-byte `i8`, 8-byte
+/// `2 x i32`, and multi-field `i16` RO/RW), registering virtual slice arrays
+/// and loaded pointer bindings in `mem` and returning field-slice lowering
+/// state.
 pub(crate) fn analyze<'a>(
     r: &Reader,
     def_line: usize,
+    def_text: &str,
     lines: &[(usize, String)],
     opts: &[(&'a str, u32)],
     mem: &mut Reading<'a>,
-) -> Result<WideState, Error> {
+) -> Result<FieldState, Error> {
     let mut cleaned: Vec<(usize, &str)> = Vec::with_capacity(lines.len());
+    let mut raw_by_line: HashMap<usize, &str> = HashMap::with_capacity(lines.len());
     for (ln, raw) in lines {
         let text = crate::line::text(raw).map_err(|e| r.unsupported(*ln, e))?;
         cleaned.push((*ln, text));
+        raw_by_line.insert(*ln, raw.as_str());
     }
     let field_opts: Vec<(&'a str, u32)> = opts
         .iter()
@@ -117,7 +131,7 @@ pub(crate) fn analyze<'a>(
                 ));
             }
         }
-        return Ok(WideState::default());
+        return Ok(FieldState::default());
     }
     if r.target.index_bits() != 32 {
         return Err(r.unsupported(
@@ -125,97 +139,16 @@ pub(crate) fn analyze<'a>(
             "struct field slices require a 32-bit target (RV32IM)".into(),
         ));
     }
-    let mut seen_keys: HashSet<&str> = HashSet::new();
-    let mut seen_params: HashSet<&str> = HashSet::new();
-    let mut decls: Vec<Decl<'a>> = Vec::new();
-    for (key, cap) in field_opts {
-        let Some((param, p_off, l_off)) = parse_spec(key) else {
-            return Err(r.unsupported(
-                def_line,
-                format!(
-                    "malformed field-slice option `{key}` (expected `<param>@<ptr_off>:<len_off>`)"
-                ),
-            ));
-        };
-        if !seen_keys.insert(key) {
-            return Err(r.unsupported(
-                def_line,
-                format!("duplicate field-slice capacity for `%{key}`"),
-            ));
-        }
-        if !seen_params.insert(param) {
-            return Err(r.unsupported(
-                def_line,
-                format!("multiple field-slice declarations for region `%{param}`"),
-            ));
-        }
-        if cap == 0 {
-            return Err(r.unsupported(
-                def_line,
-                format!("field-slice capacity 0 for `%{key}`: capacity must be at least 1"),
-            ));
-        }
-        let Some(self_arr) = mem
-            .arrays
-            .iter()
-            .position(|a| a.0 == param)
-            .filter(|&a| !mem.is_slice(a))
-        else {
-            return Err(r.unsupported(
-                def_line,
-                format!(
-                    "field-slice region `%{param}` is not a fixed-size `noalias` `dereferenceable` pointer parameter"
-                ),
-            ));
-        };
-        if !mem.readonly_arrays.contains(&self_arr) {
-            return Err(r.unsupported(
-                def_line,
-                format!("field-slice region `%{param}` is not `readonly`"),
-            ));
-        }
-        let bytes = mem.arrays[self_arr].1;
-        if !p_off.is_multiple_of(4) || p_off.checked_add(4).is_none_or(|e| e > bytes) {
-            return Err(r.unsupported(
-                def_line,
-                format!(
-                    "field-slice pointer offset {p_off} is misaligned or out of range for `%{param}` ({bytes} bytes)"
-                ),
-            ));
-        }
-        if !l_off.is_multiple_of(4) || l_off.checked_add(4).is_none_or(|e| e > bytes) {
-            return Err(r.unsupported(
-                def_line,
-                format!(
-                    "field-slice length offset {l_off} is misaligned or out of range for `%{param}` ({bytes} bytes)"
-                ),
-            ));
-        }
-        if p_off < l_off + 4 && l_off < p_off + 4 {
-            return Err(r.unsupported(
-                def_line,
-                format!(
-                    "overlapping field-slice pointer offset {p_off} and length offset {l_off} in `%{param}`"
-                ),
-            ));
-        }
-        decls.push(Decl {
-            key,
-            param,
-            self_arr,
-            p_off,
-            l_off,
-            cap,
-            ptr_loads: Vec::new(),
-            len_ssa: None,
-        });
-    }
-    for &(ln, raw) in &cleaned {
-        if raw.trim().starts_with("store ") {
-            return Err(r.unsupported(
-                ln,
-                "a `store` in a function with a read-only field slice".into(),
-            ));
+    let mut decls = parse_decls(r, def_line, &field_opts, mem)?;
+    let any_mutable = decls.iter().any(|d| d.mutable);
+    if !any_mutable {
+        for &(ln, raw) in &cleaned {
+            if raw.trim().starts_with("store ") {
+                return Err(r.unsupported(
+                    ln,
+                    "a `store` in a function with a read-only field slice".into(),
+                ));
+            }
         }
     }
     let blocks = split_blocks(&cleaned);
@@ -329,11 +262,10 @@ pub(crate) fn analyze<'a>(
                     ));
                 }
                 d.ptr_loads.push((bi, name.to_string()));
+                d.ptr_lines.push(ln);
                 continue;
             }
-            if let Some((arr, off)) = ptr_local(src).and_then(|q| struct_ptrs.get(q).copied())
-                && let Some(d) = decls.iter_mut().find(|d| d.self_arr == arr)
-            {
+            if let Some((arr, off)) = ptr_local(src).and_then(|q| struct_ptrs.get(q).copied()) {
                 let size = match ty {
                     "i8" => 1u32,
                     "i16" => 2,
@@ -341,43 +273,46 @@ pub(crate) fn analyze<'a>(
                     "i64" => 8,
                     _ => 0,
                 };
-                if size > 0 && off < d.p_off + 4 && d.p_off < off + size {
-                    return Err(r.unsupported(
-                        ln,
-                        format!(
-                            "integer load `%{name}` overlaps field-slice pointer slot at byte {} of `%{}`",
-                            d.p_off, d.param
-                        ),
-                    ));
-                }
-                if off == d.l_off {
-                    if panic_set.contains(&bi) {
-                        return Err(r.unsupported(
-                            ln,
-                            format!("field-slice length load `%{name}` inside a panic block"),
-                        ));
-                    }
-                    if ty != "i32" || load_align(&ps).is_none_or(|a| a < 4) {
+                for d in decls.iter_mut().filter(|d| d.self_arr == arr) {
+                    if size > 0 && off < d.p_off + 4 && d.p_off < off + size {
                         return Err(r.unsupported(
                             ln,
                             format!(
-                                "field-slice length load `%{name}` at byte {} of `%{}` must be `i32` with `align 4`",
-                                d.l_off, d.param
+                                "integer load `%{name}` overlaps field-slice pointer slot at byte {} of `%{}`",
+                                d.p_off, d.param
                             ),
                         ));
                     }
-                    if d.len_ssa.replace(name.to_string()).is_some() {
-                        return Err(r.unsupported(
-                            ln,
-                            format!("duplicate length load for field slice `%{}`", d.key),
-                        ));
+                    if off == d.l_off {
+                        if panic_set.contains(&bi) {
+                            return Err(r.unsupported(
+                                ln,
+                                format!("field-slice length load `%{name}` inside a panic block"),
+                            ));
+                        }
+                        if ty != "i32" || load_align(&ps).is_none_or(|a| a < 4) {
+                            return Err(r.unsupported(
+                                ln,
+                                format!(
+                                    "field-slice length load `%{name}` at byte {} of `%{}` must be `i32` with `align 4`",
+                                    d.l_off, d.param
+                                ),
+                            ));
+                        }
+                        if d.len_ssa.replace(name.to_string()).is_some() {
+                            return Err(r.unsupported(
+                                ln,
+                                format!("duplicate length load for field slice `%{}`", d.key),
+                            ));
+                        }
+                        d.len_blk = Some(bi);
+                        d.len_line = Some(ln);
                     }
                 }
             }
         }
     }
     let (_, succs) = build_non_panic_cfg(&blocks, &panic_set);
-    let mut wide = WideState::default();
     for d in &decls {
         if d.ptr_loads.is_empty() {
             return Err(r.unsupported(
@@ -388,7 +323,7 @@ pub(crate) fn analyze<'a>(
                 ),
             ));
         }
-        let Some(len_ssa) = &d.len_ssa else {
+        if d.len_ssa.is_none() {
             return Err(r.unsupported(
                 def_line,
                 format!(
@@ -396,7 +331,7 @@ pub(crate) fn analyze<'a>(
                     d.key, d.l_off, d.param
                 ),
             ));
-        };
+        }
         for (i, (b1, n1)) in d.ptr_loads.iter().enumerate() {
             for (b2, n2) in d.ptr_loads.iter().skip(i + 1) {
                 if *b1 == *b2 || can_reach(&succs, *b1, *b2) || can_reach(&succs, *b2, *b1) {
@@ -410,8 +345,40 @@ pub(crate) fn analyze<'a>(
                 }
             }
         }
+    }
+    let scope_lists = parse_scope_lists(mem.ir);
+    let other_scopes = check_isolation(
+        r,
+        def_line,
+        def_text,
+        mem.ir,
+        &raw_by_line,
+        &scope_lists,
+        &decls,
+    )?;
+    let mut state = FieldState::default();
+    let empty_scopes = HashSet::new();
+    for d in &decls {
+        let len_ssa = d.len_ssa.as_deref().expect("checked");
+        let len_blk = d.len_blk.expect("checked");
         let virt = mem.arrays.len();
-        if is_wide(&blocks, &d.ptr_loads) {
+        if classify_i16(&blocks, &d.ptr_loads, d.mutable) {
+            let others = other_scopes.get(d.key).unwrap_or(&empty_scopes);
+            let bytes = analyze_i16(
+                r,
+                def_line,
+                &blocks,
+                &panic_set,
+                &icmps,
+                &raw_by_line,
+                &scope_lists,
+                others,
+                (d.key, d.l_off, d.cap, d.mutable, len_ssa, len_blk, virt),
+                &d.ptr_loads,
+                &mut state.i16s,
+            )?;
+            register_slice(mem, d, len_ssa, bytes, 16);
+        } else if is_wide(&blocks, &d.ptr_loads) {
             let bytes = analyze_wide(
                 r,
                 def_line,
@@ -420,18 +387,9 @@ pub(crate) fn analyze<'a>(
                 &icmps,
                 (d.key, d.l_off, d.cap, len_ssa, virt),
                 &d.ptr_loads,
-                &mut wide,
+                &mut state.wide,
             )?;
-            mem.arrays.push((d.key.to_string(), bytes, Some(32), None));
-            mem.slices.push(crate::slice::Slice {
-                ptr: d.key.to_string(),
-                len: len_ssa.clone(),
-                capacity: d.cap,
-            });
-            mem.spans.entry(d.self_arr).or_default().push((d.p_off, 32));
-            for (_, ptr_ssa) in &d.ptr_loads {
-                mem.field_ptr_loads.push(ptr_ssa.clone());
-            }
+            register_slice(mem, d, len_ssa, bytes, 32);
         } else {
             if d.ptr_loads.len() > 1 {
                 return Err(r.unsupported(
@@ -450,16 +408,12 @@ pub(crate) fn analyze<'a>(
                 &icmps,
                 (d.key, d.l_off, ptr_ssa, len_ssa),
             )?;
-            mem.arrays.push((d.key.to_string(), d.cap, Some(8), None));
-            mem.slices.push(crate::slice::Slice {
-                ptr: d.key.to_string(),
-                len: len_ssa.clone(),
-                capacity: d.cap,
-            });
+            register_slice(mem, d, len_ssa, d.cap, 8);
             mem.ptrs.insert(ptr_ssa.clone(), (virt, 0));
-            mem.spans.entry(d.self_arr).or_default().push((d.p_off, 32));
-            mem.field_ptr_loads.push(ptr_ssa.clone());
         }
     }
-    Ok(wide)
+    if any_mutable {
+        verify_stores_owned(r, &cleaned, &state.i16s)?;
+    }
+    Ok(state)
 }

@@ -1,13 +1,16 @@
 #![doc = "Source-ordered host layouts for Recant's runtime word representation."]
 
-use crate::borrow::Borrow;
 use crate::engine::Cst;
 use crate::grammar::Rule;
+use crate::host_layout_records::{
+    array_kind, borrowed_records, host_record, tuple_host_names, used_records,
+};
 use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
-use crate::structs::{self, FieldKind, TopDecl};
+use crate::structs::{self, TopDecl};
 use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
 #[doc = "A field's host representation, before scalar types are erased."]
@@ -149,26 +152,88 @@ fn read_with(
     }
     initial.aliases =
         crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial).map_err(|d| vec![d])?;
-    let imported_names: HashSet<String> = initial.types.keys().cloned().collect();
     let import_span = imports.first().map(|(_, s, _)| *s).unwrap_or_default();
-    let reader = Reader::new(&tokens);
-    let decls = header_kids(&tree, Rule::Declaration)
+    let mut out = from_prepared(
+        &tokens,
+        &tree,
+        initial,
+        borrowed_imports,
+        import_span,
+        tagged_enums,
+        cpp,
+    )?;
+    let parsed = match file {
+        Some(file) => crate::contracts::parse_file_with(file.path, src, file.read),
+        None => crate::contracts::parse(src),
+    }?;
+    for region in parsed.arrays {
+        if !out.arrays.iter().any(|(name, _, _)| name == &region.name) {
+            out.arrays.push((region.name, region.base, region.len));
+        }
+    }
+    out.arrays.sort_by_key(|a| a.1);
+    Ok(out)
+}
+
+#[doc = "Capture a tagged host layout from an already-parsed CST and imported module set without re-parsing."]
+pub(crate) fn capture(
+    file: Option<&crate::parse::FileContext<'_>>,
+    tokens: &[Token],
+    tree: &Cst,
+    initial: &structs::StructLayout,
+    modules: &[crate::imports_load::LoadedModule],
+) -> Option<Layout> {
+    if !file.is_some_and(|f| f.capture_layout) {
+        return None;
+    }
+    let mut borrowed_imports = HashSet::new();
+    for module in modules {
+        borrowed_imports.extend(borrowed_records(
+            &kids(&module.cst, Rule::Procedure),
+            &module.tokens,
+            &module.visible_layout,
+        ));
+    }
+    from_prepared(
+        tokens,
+        tree,
+        initial.clone(),
+        borrowed_imports,
+        Span::default(),
+        true,
+        false,
+    )
+    .ok()
+}
+
+fn from_prepared(
+    tokens: &[Token],
+    tree: &Cst,
+    initial: structs::StructLayout,
+    borrowed_imports: HashSet<String>,
+    import_span: Span,
+    tagged_enums: bool,
+    cpp: bool,
+) -> Result<Layout, Vec<Diagnostic>> {
+    let imported_names: HashSet<String> = initial.types.keys().cloned().collect();
+    let reader = Reader::new(tokens);
+    let decls = header_kids(tree, Rule::Declaration)
         .into_iter()
         .map(|d| reader.top_decl(d))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|d| vec![d])?;
-    let proc_csts = kids(&tree, Rule::Procedure);
+    let proc_csts = kids(tree, Rule::Procedure);
     let reserved = reader
         .collect_param_names(&proc_csts)
         .map_err(|d| vec![d])?;
     let mut errors = Vec::new();
     let (_, arrays, mut layout) = structs::build_decls(&decls, &reserved, initial, &mut errors);
     crate::const_word::validate_aliases(&layout, &mut errors);
-    crate::record_arrays::prepare_params(&tree, &tokens, &mut layout, &mut errors);
+    crate::record_arrays::prepare_params(tree, tokens, &mut layout, &mut errors);
     if !errors.is_empty() {
         return Err(errors);
     }
-    let mut borrowed_types = borrowed_records(&proc_csts, &tokens, &layout);
+    let mut borrowed_types = borrowed_records(&proc_csts, tokens, &layout);
     borrowed_types.extend(borrowed_imports);
     let used_types = used_records(&decls, &borrowed_types, &layout, import_span, true);
     let state_types = used_records(&decls, &HashSet::new(), &layout, import_span, false);
@@ -326,193 +391,5 @@ fn read_with(
         .map(|(name, a)| (name, a.base, a.len * a.elem_ty.words()))
         .collect();
     out.arrays.sort_by_key(|a| a.1);
-    let parsed = match file {
-        Some(file) => crate::contracts::parse_file_with(file.path, src, file.read),
-        None => crate::contracts::parse(src),
-    }?;
-    for region in parsed.arrays {
-        if !out.arrays.iter().any(|(name, _, _)| name == &region.name) {
-            out.arrays.push((region.name, region.base, region.len));
-        }
-    }
-    out.arrays.sort_by_key(|a| a.1);
     Ok(out)
-}
-
-fn raw_record_name(name: &str, cpp: bool) -> String {
-    let bare = name.strip_prefix("enum ").unwrap_or(name);
-    let clean = bare
-        .strip_prefix('$')
-        .map_or_else(|| bare.to_owned(), |rest| format!("m{rest}"));
-    clean.replace("::", if cpp { "_" } else { "__" })
-}
-
-fn tuple_host_names(
-    records: &[(&String, &structs::StructDef)],
-    cpp: bool,
-) -> HashMap<String, String> {
-    let mut taken: HashSet<String> = records
-        .iter()
-        .filter(|(name, _)| crate::tuples::host_name(name).is_none())
-        .map(|(name, _)| raw_record_name(name, cpp))
-        .collect();
-    taken.insert("State".into());
-    taken.insert("RecantStop".into());
-    let mut names = HashMap::new();
-    for (name, _) in records {
-        let Some(base) = crate::tuples::host_name(name) else {
-            names.insert((*name).clone(), raw_record_name(name, cpp));
-            continue;
-        };
-        let mut candidate = base.clone();
-        let mut suffix = 1usize;
-        while !taken.insert(candidate.clone()) {
-            candidate = format!("{base}_{suffix}");
-            suffix += 1;
-        }
-        names.insert((*name).clone(), candidate);
-    }
-    names
-}
-
-pub(crate) fn record_name(name: &str, tuple_names: &HashMap<String, String>) -> String {
-    if let Some(renamed) = tuple_names.get(name) {
-        return renamed.clone();
-    }
-    if let Some(name) = crate::tuples::host_name(name) {
-        return name;
-    }
-    raw_record_name(name, false)
-}
-
-fn used_records(
-    decls: &[TopDecl],
-    borrowed: &HashSet<String>,
-    layout: &structs::StructLayout,
-    fallback: recant_ast::span::Span,
-    defs: bool,
-) -> HashMap<String, recant_ast::span::Span> {
-    let mut todo: Vec<(String, recant_ast::span::Span)> = borrowed
-        .iter()
-        .map(|name| (name.clone(), fallback))
-        .collect();
-    for d in decls {
-        match d {
-            TopDecl::StructDef { name, .. } if defs => todo.push((name.text.clone(), name.span)),
-            TopDecl::StructVar {
-                type_name,
-                infer_enum,
-                ..
-            } => todo.push((
-                layout.record_key(&type_name.text, *infer_enum).into_owned(),
-                type_name.span,
-            )),
-            _ => {}
-        }
-    }
-    let mut found = HashMap::new();
-    while let Some((name, span)) = todo.pop() {
-        if let Some(def) = layout.types.get(&name)
-            && !found.contains_key(&name)
-        {
-            if let Some((record, _)) = crate::record_arrays::parts(&name) {
-                todo.push((record.to_owned(), span));
-            }
-            found.insert(name, span);
-            todo.extend(def.fields.iter().filter_map(|f| match &f.kind {
-                FieldKind::Struct { type_name } => Some((type_name.clone(), span)),
-                _ => None,
-            }));
-        }
-    }
-    found
-}
-
-fn borrowed_records(
-    procs: &[&Cst],
-    tokens: &[Token],
-    layout: &structs::StructLayout,
-) -> HashSet<String> {
-    let reader = Reader::new(tokens);
-    let mut todo: Vec<_> = procs
-        .iter()
-        .flat_map(|p| kids(p, Rule::ParameterList))
-        .flat_map(|p| kids(p, Rule::Parameter))
-        .filter(|p| {
-            Borrow::read(p) != Borrow::Bare
-                || kids(p, Rule::ParameterDeclaration)
-                    .first()
-                    .and_then(|d| d.kids.first())
-                    .and_then(|d| kids(d, Rule::Identifier).last().copied())
-                    .is_some_and(|id| reader.name(id).is_ok_and(|n| n.text == "self"))
-        })
-        .filter_map(|p| kids(p, Rule::ParameterDeclaration).first()?.kids.first())
-        .filter_map(|decl| {
-            let name = reader
-                .name(kids(decl, Rule::Identifier).first()?)
-                .ok()?
-                .text;
-            match decl.rule {
-                Rule::StructDeclaration => Some(
-                    layout
-                        .record_key(&name, crate::read_decl::infer_enum(decl))
-                        .into_owned(),
-                ),
-                Rule::EnumDeclaration => Some(crate::enums::type_key(&name)),
-                _ => None,
-            }
-        })
-        .collect();
-    for proc in procs {
-        crate::local_records::collect_types(proc, tokens, &mut todo);
-        crate::retag::collect_types(proc, tokens, layout, &mut todo);
-    }
-    let mut found = HashSet::new();
-    while let Some(name) = todo.pop() {
-        if let Some(def) = layout.types.get(&name)
-            && found.insert(name.clone())
-        {
-            if let Some((record, _)) = crate::record_arrays::parts(&name) {
-                todo.push(record.to_owned());
-            }
-            todo.extend(def.fields.iter().filter_map(|f| match &f.kind {
-                FieldKind::Struct { type_name } => Some(type_name.clone()),
-                _ => None,
-            }));
-        }
-    }
-    found
-}
-
-fn host_record(
-    name: &str,
-    def: &structs::StructDef,
-    tuple_names: &HashMap<String, String>,
-) -> Record {
-    Record {
-        name: record_name(name, tuple_names),
-        fields: def
-            .fields
-            .iter()
-            .map(|f| Field {
-                name: crate::tuples::host_field(&f.name),
-                kind: match &f.kind {
-                    FieldKind::Scalar(t) => Kind::Word(t.name()),
-                    FieldKind::Array { dims, elem_ty, .. } => array_kind(dims, elem_ty.name()),
-                    FieldKind::Struct { type_name } => {
-                        crate::record_array_host::kind(type_name, tuple_names)
-                    }
-                    FieldKind::Invalid => unreachable!("declarations passed resolution"),
-                },
-            })
-            .collect(),
-    }
-}
-
-fn array_kind(dims: &[u32], ty: &'static str) -> Kind {
-    if dims.len() == 1 {
-        Kind::Array(dims[0], ty)
-    } else {
-        Kind::MultiArray(dims.to_vec(), ty)
-    }
 }

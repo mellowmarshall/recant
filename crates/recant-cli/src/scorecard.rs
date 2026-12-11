@@ -273,7 +273,7 @@ fn build_kernel(
             let opt_h = s.spawn(recant_meter::carry(|| {
                 kernel_opt(ctx, &ksym, kdisplay, &lifted, measured_n)
             }));
-            let an_res = analyze::analyze_lifted(
+            let an_res = crate::analyze_lifted::analyze_lifted(
                 ctx.ir_str,
                 ctx.ir_text,
                 &ksym,
@@ -285,7 +285,14 @@ fn build_kernel(
         })
     } else {
         (
-            analyze::analyze_lifted(ctx.ir_str, ctx.ir_text, &ksym, &lifted, false, ctx.run_opts),
+            crate::analyze_lifted::analyze_lifted(
+                ctx.ir_str,
+                ctx.ir_text,
+                &ksym,
+                &lifted,
+                false,
+                ctx.run_opts,
+            ),
             None,
         )
     };

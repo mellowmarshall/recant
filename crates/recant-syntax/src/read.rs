@@ -183,11 +183,17 @@ impl<'a> Reader<'a> {
         let mut initial = StructLayout::default();
         initial.aliases = crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial)
             .map_err(|d| vec![d])?;
+        let host = crate::host_layout::capture(file, &tokens, &tree, &initial, &[]);
         crate::method_calls::prepare(&mut tree, &mut tokens, &initial, &mut [])?;
         crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial, &mut [])?;
         let reader = Reader::new(&tokens);
         let result = reader.prepared_program(&tree, initial);
-        self.contracts.replace(reader.contracts.take());
+        self.contracts.replace(
+            reader
+                .contracts
+                .take()
+                .with_parsed(Default::default(), host),
+        );
         result
     }
 

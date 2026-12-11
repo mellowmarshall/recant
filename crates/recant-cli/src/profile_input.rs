@@ -82,13 +82,20 @@ pub(crate) fn input_src(
     sets: &[crate::named_store::Set],
 ) -> Result<(Prepared, Vec<u32>), Exit> {
     let Some(func) = lift else {
-        let (module, imports) = stages::module_snapshot(file, src, opt)?;
-        let named = crate::named_store::resolve_src_with(file, src, &module, sets, o, &|p| {
-            imports.read(p)
-        })?;
-        let store = stages::start(&module, &named)?;
+        let compiled = stages::compile_native(file, src, opt, !sets.is_empty())?;
+        let named = crate::named_store::resolve_prepared(
+            file,
+            src,
+            &compiled.module,
+            sets,
+            o,
+            &compiled.arrays,
+            compiled.layout.as_ref(),
+            &|p| compiled.imports.read(p),
+        )?;
+        let store = stages::start(&compiled.module, &named)?;
         let p = Prepared {
-            module,
+            module: compiled.module,
             copy: None,
             store_ancillas: None,
             lifted: None,

@@ -89,7 +89,7 @@ impl Lines {
         }
     }
 
-    fn of(m: Module, map: &SourceMap, src: &str) -> Lines {
+    pub(crate) fn of(m: Module, map: &SourceMap, src: &str) -> Lines {
         let index = recant_ast::span::Lines::new(src);
         let mut l = Lines {
             text: src.lines().map(|t| t.trim().to_string()).collect(),

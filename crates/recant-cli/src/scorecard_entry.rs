@@ -9,7 +9,8 @@
 //! of `aes128::encrypt_block`, one call (`crate::scorecard_entry_aes`,
 //! #1025). All calls of one entry share one [`LiftedSession`].
 
-use crate::analyze::{self, Analysis, LiftedSession};
+use crate::analyze::{self, Analysis};
+use crate::analyze_lifted::LiftedSession;
 use crate::args::RunOpts;
 use crate::profile::Level;
 use crate::scorecard::{BuildCtx, level_report, profitability_of};

@@ -125,9 +125,15 @@ pub(crate) fn kernel_opt(
     if let Some(proc) = looped_proc(module) {
         return Ok(KernelOpt::refused(EncodeError::Loop { proc }.to_string()));
     }
-    let (an, _) =
-        analyze::analyze_lifted(ctx.ir_str, ctx.ir_text, ksym, lifted, true, ctx.run_opts)
-            .map_err(|_| format!("analyze --opt failed on beachhead kernel `{kdisplay}`"))?;
+    let (an, _) = crate::analyze_lifted::analyze_lifted(
+        ctx.ir_str,
+        ctx.ir_text,
+        ksym,
+        lifted,
+        true,
+        ctx.run_opts,
+    )
+    .map_err(|_| format!("analyze --opt failed on beachhead kernel `{kdisplay}`"))?;
     let proof = an
         .profile
         .opt

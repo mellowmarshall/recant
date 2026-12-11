@@ -130,7 +130,19 @@ pub(crate) fn parse_file_contracted(
     path: &Path,
     src: &str,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
-    parse_file_with(path, src, &|path| std::fs::read_to_string(path))
+    parse_file_contracted_layout(path, src, false)
+}
+
+#[doc = "Parse `src` as `path` and optionally capture the tagged host layout in the same pass."]
+pub(crate) fn parse_file_contracted_layout(
+    path: &Path,
+    src: &str,
+    capture_layout: bool,
+) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
+    let mut file =
+        FileContext::new(path, &|path| std::fs::read_to_string(path)).map_err(|d| vec![d])?;
+    file.capture_layout = capture_layout;
+    run_on_parse_stack(src, Some(&file))
 }
 
 pub(crate) type ReadImport<'a> = dyn Fn(&Path) -> std::io::Result<String> + Sync + 'a;
@@ -139,6 +151,7 @@ pub(crate) struct FileContext<'a> {
     pub(crate) path: &'a Path,
     pub(crate) read: &'a ReadImport<'a>,
     pub(crate) manifest: Option<crate::manifest::Manifest>,
+    pub(crate) capture_layout: bool,
 }
 
 impl<'a> FileContext<'a> {
@@ -149,6 +162,7 @@ impl<'a> FileContext<'a> {
             path,
             read,
             manifest,
+            capture_layout: false,
         })
     }
 }

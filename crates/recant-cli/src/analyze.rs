@@ -57,8 +57,8 @@
 use crate::analyze_sites::{Lines, PcSites};
 use crate::args::{EnergyOpts, RunOpts};
 use crate::exit::Exit;
-use crate::profile::{CLASSES, Class, CompiledCache, Profile, watched_input, watched_io};
-use crate::profile_input::{Prepared, prepare_lifted};
+use crate::profile::{CLASSES, Class, Profile, watched_input};
+use crate::profile_input::Prepared;
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
 use recant_ast::ast::Program;
@@ -102,10 +102,10 @@ impl Attribution {
 }
 
 /// The watcher that attributes both runs' steps.
-struct Analyzer<'a> {
+pub(crate) struct Analyzer<'a> {
     lines: Lines,
     /// Are `lines` the map of the program a lifted run runs, built by the
-    /// first run of a [`LiftedSession`] and kept for the next?
+    /// first run of a [`crate::analyze_lifted::LiftedSession`] and kept for the next?
     mapped: bool,
     ll: &'a str,
     rmir: Attribution,
@@ -115,7 +115,7 @@ struct Analyzer<'a> {
 }
 
 impl<'a> Analyzer<'a> {
-    fn new(lines: Lines, ll: &'a str) -> Self {
+    pub(crate) fn new(lines: Lines, ll: &'a str) -> Self {
         Analyzer {
             lines,
             mapped: false,
@@ -125,6 +125,12 @@ impl<'a> Analyzer<'a> {
             chain: Vec::new(),
             sites: None,
         }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.rmir = Attribution::default();
+        self.pisa = Attribution::default();
+        self.chain.clear();
     }
 }
 
@@ -193,7 +199,7 @@ pub struct Analysis {
 /// Finalize an [`Analysis`] after [`watched`] or [`watched_input`] fills
 /// `a`, taking its attributions (the next run of `a` starts from none);
 /// `debug` is of `a`'s LLVM IR.
-fn finish_analysis(
+pub(crate) fn finish_analysis(
     file: &str,
     lift: Option<&str>,
     a: &mut Analyzer<'_>,
@@ -271,115 +277,77 @@ fn analyze_gated(
     start: (&[u32], &[crate::named_store::Set]),
 ) -> Result<(Analysis, Exit), Exit> {
     let src = stages::read(file)?;
-    let lines = match lift {
-        Some(_) => Lines::empty(),
-        None if opt => Lines::unmapped(&stages::module(file, &src, true)?),
-        None => Lines::native_file(file, &src)
-            .map_err(|e| fail(Exit::Internal, format!("{file}: {e}")))?,
-    };
-    let ll = match lift {
-        Some(_) => src.as_str(),
-        None => "",
-    };
-    let mut a = Analyzer::new(lines, ll);
-    let (profile, exit) = watched_io(file, lift, o, start, (opt, zero_burn), &mut a)?;
-    let debug = recant_lift::position::Debug::of(ll);
-    finish_analysis(file, lift, &mut a, &debug, profile, exit)
+    let (analysis, exit, _) =
+        analyze_gated_src((file, &src), lift, None, (opt, zero_burn), o, start)?;
+    Ok((analysis, exit))
 }
 
-/// Many analyses of one already-lifted function, each from its own start
-/// store, sharing what does not depend on the store: the prepared program
-/// (`crate::profile_input`), the source map, the IR's debug info and the
-/// compiled PISA-T program (compiled by the first run, and again only for
-/// a run of another data-memory size). Each run's attribution is its own.
-pub(crate) struct LiftedSession<'a> {
-    file: &'a str,
-    func: &'a str,
-    lifted: &'a recant_lift::Lifted,
-    prepared: Prepared,
-    analyzer: Analyzer<'a>,
-    debug: recant_lift::position::Debug<'a>,
-    contract: Vec<u32>,
-    compiled: CompiledCache,
-}
-
-impl<'a> LiftedSession<'a> {
-    /// A session on `lifted`, function `func` of the IR `ir_src` (of
-    /// `file`), optimized under its entry contract with `opt`, its
-    /// PISA-T compiled under `contract` (empty: plainly) and each start
-    /// store checked against it. A non-empty `contract` with `opt`, or
-    /// not one word per variable of the prepared module, is an internal
-    /// error: it was stated for the unoptimized lifted program.
-    pub(crate) fn new(
-        file: &'a str,
-        ir_src: &'a str,
-        func: &'a str,
-        lifted: &'a recant_lift::Lifted,
-        opt: bool,
-        contract: Vec<u32>,
-    ) -> Result<Self, Exit> {
-        let refused = |why: &str| Err(crate::stages::fail(Exit::Internal, why));
-        if opt && !contract.is_empty() {
-            return refused("an entry contract with `--opt`");
-        }
-        let prepared = prepare_lifted(file, ir_src, func, lifted, opt)?;
-        if !contract.is_empty() && contract.len() != prepared.module.vars.len() {
-            return refused("an entry contract of the wrong length");
-        }
-        Ok(LiftedSession {
-            file,
-            func,
-            lifted,
-            prepared,
-            analyzer: Analyzer::new(Lines::empty(), ir_src),
-            debug: recant_lift::position::Debug::of(ir_src),
-            contract,
-            compiled: None,
-        })
-    }
-
-    /// Analyze one run as `o` says (its `--store` gives the start store).
-    pub(crate) fn run(&mut self, o: &RunOpts) -> Result<(Analysis, Exit), Exit> {
-        let store =
-            crate::profile_lifted::lifted_store(self.lifted, self.func, o.store.as_deref())?;
-        self.run_from(&store, o)
-    }
-
-    /// Analyze one run from the start store `store`.
-    fn run_from(&mut self, store: &[u32], o: &RunOpts) -> Result<(Analysis, Exit), Exit> {
-        let a = &mut self.analyzer;
-        a.rmir = Attribution::default();
-        a.pisa = Attribution::default();
-        a.chain.clear();
-        let lift = Some(self.func);
-        let (profile, exit) = watched_input(
-            self.file,
-            lift,
-            &self.prepared,
-            (store, &[]),
-            &self.contract,
-            o,
-            a,
-            &mut self.compiled,
-        )?;
-        finish_analysis(self.file, lift, a, &self.debug, profile, exit)
-    }
-}
-
-/// Analyze an already-lifted function `lifted` from `ir_src` once (avoids
-/// re-reading and re-gating the IR file when analyzing multiple functions
-/// from one module): one run of a [`LiftedSession`].
-pub(crate) fn analyze_lifted(
-    file: &str,
-    ir_src: &str,
-    func: &str,
-    lifted: &recant_lift::Lifted,
-    opt: bool,
+fn analyze_gated_src(
+    (file, src): (&str, &str),
+    lift: Option<&str>,
+    prelifted: Option<&recant_lift::Lifted>,
+    (opt, zero_burn): (bool, bool),
     o: &RunOpts,
-) -> Result<(Analysis, Exit), Exit> {
-    // the store first, as `recant profile --lift` reads it
-    let store = crate::profile_lifted::lifted_store(lifted, func, o.store.as_deref())?;
-    LiftedSession::new(file, ir_src, func, lifted, opt, Vec::new())?.run_from(&store, o)
+    (input_words, sets): (&[u32], &[crate::named_store::Set]),
+) -> Result<(Analysis, Exit, crate::analyze_deny::Denied), Exit> {
+    let (prepared, store, lines, denied, ll) = match lift {
+        Some(func) => {
+            let (prepared, store) =
+                crate::profile_input::input_src(file, src, Some(func), prelifted, o, opt, sets)?;
+            (
+                prepared,
+                store,
+                Lines::empty(),
+                crate::analyze_deny::Denied::default(),
+                src,
+            )
+        }
+        None => {
+            let compiled = stages::compile_native(file, src, opt, !sets.is_empty())?;
+            let named = crate::named_store::resolve_prepared(
+                file,
+                src,
+                &compiled.module,
+                sets,
+                o,
+                &compiled.arrays,
+                compiled.layout.as_ref(),
+                &|p| compiled.imports.read(p),
+            )?;
+            let store = stages::start(&compiled.module, &named)?;
+            let lines = if opt {
+                Lines::unmapped(&compiled.module)
+            } else {
+                Lines::of(compiled.module.clone(), &compiled.map, src)
+            };
+            let prepared = Prepared {
+                module: compiled.module,
+                copy: None,
+                store_ancillas: None,
+                lifted: None,
+                opt: None,
+            };
+            (prepared, store, lines, compiled.denied, "")
+        }
+    };
+    if zero_burn {
+        let place = lift.map_or_else(|| file.to_owned(), |f| format!("{file}: {f}"));
+        crate::zero_burn_gate::refuse(&place, &prepared.module)?;
+    }
+    let mut a = Analyzer::new(lines, ll);
+    let (profile, exit) = watched_input(
+        file,
+        lift,
+        &prepared,
+        (&store, input_words),
+        &[],
+        o,
+        &mut a,
+        &mut None,
+    )?;
+    let debug = recant_lift::position::Debug::of(ll);
+    let (analysis, exit) = finish_analysis(file, lift, &mut a, &debug, profile, exit)?;
+    Ok((analysis, exit, denied))
 }
 
 /// A procedure's tier (module doc).
@@ -544,31 +512,81 @@ pub fn command(
     file: &str,
     lift: Option<&str>,
     opt: bool,
-    (o, input, sets): (&RunOpts, &[u32], &[crate::named_store::Set]),
+    start: (&RunOpts, &[u32], &[crate::named_store::Set]),
     json: bool,
     e: &EnergyOpts,
+    gates: (bool, bool),
+) -> Result<Exit, Exit> {
+    let parsed_energy = crate::profile_energy::params(e)?;
+    let src = stages::read(file)?;
+    command_prepared(
+        (file, &src),
+        lift,
+        None,
+        opt,
+        start,
+        json,
+        (e, &parsed_energy),
+        gates,
+    )
+}
+
+#[doc = "Run `recant analyze` on in-memory source `src` named `file` without opening `file`."]
+pub fn command_src(
+    (file, src): (&str, &str),
+    lift: Option<&str>,
+    opt: bool,
+    start: (&RunOpts, &[u32], &[crate::named_store::Set]),
+    json: bool,
+    e: &EnergyOpts,
+    gates: (bool, bool),
+) -> Result<Exit, Exit> {
+    let parsed_energy = crate::profile_energy::params(e)?;
+    command_prepared(
+        (file, src),
+        lift,
+        None,
+        opt,
+        start,
+        json,
+        (e, &parsed_energy),
+        gates,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn command_prepared(
+    (file, src): (&str, &str),
+    lift: Option<&str>,
+    prelifted: Option<&recant_lift::Lifted>,
+    opt: bool,
+    (o, input, sets): (&RunOpts, &[u32], &[crate::named_store::Set]),
+    json: bool,
+    (e, (ps, pfile)): (&EnergyOpts, &(Params, String)),
     (deny, zero_burn): (bool, bool),
 ) -> Result<Exit, Exit> {
     use crate::analyze_deny::{self as gate, Governed};
-    let (ps, pfile) = crate::profile_energy::params(e)?;
-    let denied = match lift {
-        Some(_) => gate::Denied::default(),
-        None => gate::denied_file(file, &stages::read(file)?),
-    };
-    let (a, exit) = analyze_gated(file, lift, (opt, zero_burn), o, (input, sets))?;
+    let (a, exit, denied) = analyze_gated_src(
+        (file, src),
+        lift,
+        prelifted,
+        (opt, zero_burn),
+        o,
+        (input, sets),
+    )?;
     let g = Governed {
         flag: deny,
         attribute: denied.names.into_iter().map(|n| n.text).collect(),
         origins: denied.origins,
     };
-    let v = (g.flag || !g.attribute.is_empty()).then(|| gate::judge(&a, &ps, e, g));
+    let v = (g.flag || !g.attribute.is_empty()).then(|| gate::judge(&a, ps, e, g));
     let text = match (json, &v) {
         (true, v) => {
             let d = v.as_ref().map_or("null".to_string(), |v| v.json(&a));
-            crate::analyze_json::json_with(&a, &ps, &pfile, e, &d)
+            crate::analyze_json::json_with(&a, ps, pfile, e, &d)
         }
-        (false, None) => crate::analyze_json::table(&a, &ps, &pfile, e),
-        (false, Some(v)) => crate::analyze_json::table(&a, &ps, &pfile, e) + &v.human(&a),
+        (false, None) => crate::analyze_json::table(&a, ps, pfile, e),
+        (false, Some(v)) => crate::analyze_json::table(&a, ps, pfile, e) + &v.human(&a),
     };
     stages::say(&text)?;
     match v {

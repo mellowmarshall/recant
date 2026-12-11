@@ -85,6 +85,7 @@ mod expression_match;
 mod for_loops;
 pub mod host_enums;
 pub mod host_layout;
+mod host_layout_records;
 mod if_exit;
 mod imports;
 mod imports_load;

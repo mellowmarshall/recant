@@ -126,30 +126,8 @@ pub enum Cmd {
     },
     #[doc = "`profile FILE|- ...` (`crate::args_profile`)."]
     Profile(crate::args_profile::ProfileArgs),
-    /// `analyze FILE ...` (`crate::analyze`).
-    Analyze {
-        /// The file.
-        file: String,
-        /// The lifted function, when FILE is LLVM IR.
-        lift: Option<String>,
-        /// With `lift`, optimize it under its entry contract
-        /// (`crate::profile_opt`).
-        opt: bool,
-        /// The store, fuel, budget and step limit.
-        opts: RunOpts,
-        #[doc = "Input words in stream order."]
-        input: Vec<u32>,
-        /// The analysis as JSON.
-        json: bool,
-        /// The parameter set and the CMOS count.
-        energy: EnergyOpts,
-        /// `--deny-thermodynamic-loss` (`crate::analyze_deny`).
-        deny: bool,
-        #[doc = "Named `--set PATH=VALUE` start values."]
-        sets: Vec<(String, String)>,
-        #[doc = "Refuse a burn or unburn before the runs (`--zero-burn`)."]
-        zero_burn: bool,
-    },
+    #[doc = "`analyze FILE|- ...` (`crate::args_analyze`)."]
+    Analyze(crate::args_analyze::AnalyzeArgs),
     /// `cost FILE|- ...`.
     Cost(CostCmd),
     /// `onnx FILE.onnx ...` (`crate::onnx`).
@@ -261,7 +239,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         if files_only || !a.starts_with('-') || a == "-" {
             if matches!(
                 cmd,
-                "lint" | "check" | "cost" | "mir" | "build" | "run" | "profile"
+                "lint" | "check" | "cost" | "mir" | "build" | "run" | "profile" | "analyze"
             ) && !files_only
                 && a == "-"
             {
@@ -334,6 +312,10 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         return crate::args_profile::parse(files, stdin_count, &seen, &get, &val)
             .map(|a| Some(Cmd::Profile(a)));
     }
+    if cmd == "analyze" {
+        return crate::args_analyze::parse(files, stdin_count, &seen, &get, &val)
+            .map(|a| Some(Cmd::Analyze(a)));
+    }
     let file = files.pop().ok_or("no input file")?;
     let sets = crate::named_store::sets(
         seen.iter()
@@ -355,32 +337,6 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             get("--zero-burn").is_some(),
             &val,
         )?),
-        "analyze"
-            if get("--lift").is_some()
-                && get("--cmos-ops").is_none()
-                && get("--cmos-rv32").is_none() =>
-        {
-            return Err(LIFT_NEEDS_CMOS_OPS.into());
-        }
-        "analyze" if get("--opt").is_some() && get("--lift").is_none() => {
-            return Err(ANALYZE_OPT_NEEDS_LIFT.into());
-        }
-        "analyze" => Cmd::Analyze {
-            file,
-            lift: val("--lift").map(String::from),
-            opt: get("--opt").is_some(),
-            opts: run_opts(&val, false, true)?,
-            input: input_words(val("--input"))?,
-            json: get("--json").is_some(),
-            energy: energy_opts(&val, true)?.unwrap_or(EnergyOpts {
-                params: None,
-                cmos_ops: None,
-                cmos_rv32: None,
-            }),
-            deny: get("--deny-thermodynamic-loss").is_some(),
-            sets,
-            zero_burn: get("--zero-burn").is_some(),
-        },
         _ => return Err(format!("unknown command `{cmd}`")),
     }))
 }

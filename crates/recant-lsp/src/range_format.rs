@@ -41,7 +41,9 @@ pub(crate) fn format(doc: &Analysis, start: Position, end: Position) -> Json {
                     }
                 }
             } else if start.line <= sa && sa < last && sb <= last {
-                let eol = first_eol(&before[sa..sb]).unwrap_or("\n");
+                let eol = first_eol(&before[sa..sb])
+                    .or_else(|| first_eol(&before))
+                    .unwrap_or("\n");
                 changes.push((
                     Span::new(offsets[sa], offsets[sb]),
                     adapt_eol(&after[sc..sd].concat(), eol),

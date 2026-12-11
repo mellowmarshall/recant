@@ -233,6 +233,10 @@ fn unsupported_triggers_broken_syntax_closed_docs_and_invalid_params() {
         on_type(&mut client, "file:///on-type/missing.rc", 0, 0, "}"),
         Json::Array(vec![])
     );
+    assert_eq!(
+        on_type(&mut client, "file://[::1]/on-type/missing.rc", 0, 0, "}"),
+        Json::Array(vec![])
+    );
 
     let emoji_uri = "file:///on-type/emoji.rc";
     client.open(
@@ -318,6 +322,27 @@ fn unsupported_triggers_broken_syntax_closed_docs_and_invalid_params() {
         ]),
         object([
             ("textDocument", object([("uri", string("file:///bad%ZZ"))])),
+            (
+                "position",
+                object([("line", number(0)), ("character", number(0))]),
+            ),
+            ("ch", string("}")),
+            ("options", options()),
+        ]),
+        object([
+            (
+                "textDocument",
+                object([("uri", string("file:///bad|name"))]),
+            ),
+            (
+                "position",
+                object([("line", number(0)), ("character", number(0))]),
+            ),
+            ("ch", string("}")),
+            ("options", options()),
+        ]),
+        object([
+            ("textDocument", object([("uri", string("file://[::1"))])),
             (
                 "position",
                 object([("line", number(0)), ("character", number(0))]),
@@ -443,6 +468,61 @@ fn adjacent_braces_siblings_and_compact_neighbor_lines_stay_scoped() {
         compact_updated.contains("fn first() {\n  x += 1;\n}\n")
             && compact_updated.contains("fn second(){x+=2;}\n"),
         "compact first procedure did not format cleanly without touching second:\n{compact_updated}"
+    );
+
+    let arr_uri = "file:///on-type/array-param.rc";
+    let arr_src = "edition \"2027\"\nx: u32\nfn f(a: [u32; 2]) {\n    x+=1;\n}\n";
+    client.open(arr_uri, arr_src);
+    let arr_edits = on_type(&mut client, arr_uri, 4, 1, "}");
+    let arr_updated = apply_edits(arr_src, arr_edits.array().unwrap());
+    assert!(
+        arr_updated.contains("fn f(a: [u32; 2]) {\n  x += 1;\n}\n"),
+        "array-parameter function failed to format on `}}`:\n{arr_updated}"
+    );
+
+    let trail_uri = "file:///on-type/trailing-stmt.rc";
+    let trail_src = "edition \"2027\"\nx: u32\nfn main() {\n    for i in 0..2 {\n        x+=2;\n    }; x+=3;\n}\n";
+    client.open(trail_uri, trail_src);
+    assert_eq!(
+        on_type(&mut client, trail_uri, 5, 5, "}"),
+        Json::Array(vec![])
+    );
+
+    let trail_nosemi_uri = "file:///on-type/trailing-nosemi.rc";
+    let trail_nosemi_src = "edition \"2027\"\nx: u32\nfn main() {\n    for i in 0..2 {\n        x+=2;\n    } x+=3;\n}\n";
+    client.open(trail_nosemi_uri, trail_nosemi_src);
+    assert_eq!(
+        on_type(&mut client, trail_nosemi_uri, 5, 5, "}"),
+        Json::Array(vec![])
+    );
+
+    let inline_else_uri = "file:///on-type/inline-else.rc";
+    let inline_else_src = "edition \"2027\"\nx: u32\nfn main() {\n    if x == 0 {\n        x+=1;\n    } else { x+=3; }\n}\n";
+    client.open(inline_else_uri, inline_else_src);
+    assert_eq!(
+        on_type(&mut client, inline_else_uri, 5, 5, "}"),
+        Json::Array(vec![])
+    );
+
+    let crlf_eof_uri = "file:///on-type/crlf-eof.rc";
+    let crlf_eof_src = "edition \"2027\"\r\nx: u32\r\nfn first(){x+=1;}";
+    client.open(crlf_eof_uri, crlf_eof_src);
+    let crlf_eof_edits = on_type(&mut client, crlf_eof_uri, 2, 17, "}");
+    let crlf_eof_updated = apply_edits(crlf_eof_src, crlf_eof_edits.array().unwrap());
+    assert!(
+        crlf_eof_updated.contains("fn first() {\r\n  x += 1;\r\n}\r\n")
+            && !crlf_eof_updated.replace("\r\n", "").contains('\n'),
+        "CRLF expansion at EOF inserted bare LF:\n{crlf_eof_updated:?}"
+    );
+
+    let cr_eof_uri = "file:///on-type/cr-eof.rc";
+    let cr_eof_src = "edition \"2027\"\rx: u32\rfn first(){x+=1;}";
+    client.open(cr_eof_uri, cr_eof_src);
+    let cr_eof_edits = on_type(&mut client, cr_eof_uri, 2, 17, "}");
+    let cr_eof_updated = apply_edits(cr_eof_src, cr_eof_edits.array().unwrap());
+    assert!(
+        cr_eof_updated.contains("fn first() {\r  x += 1;\r}\r") && !cr_eof_updated.contains('\n'),
+        "CR-only expansion at EOF inserted bare LF:\n{cr_eof_updated:?}"
     );
     client.close();
 }

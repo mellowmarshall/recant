@@ -200,7 +200,7 @@ pub(crate) fn entry_contract(l: &recant_lift::Lifted) -> Result<Vec<u32>, Exit> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analyze::LiftedSession;
+    use crate::analyze_lifted::LiftedSession;
     use crate::args::{Engine, RunOpts};
 
     const KERNELS32: &str = include_str!("../../recant-lift-kernels/ir32/kernels.ll");

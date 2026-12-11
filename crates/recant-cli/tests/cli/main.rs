@@ -8,6 +8,7 @@
 mod analyze;
 mod analyze_diff_parity;
 mod analyze_lifted;
+mod analyze_stdin;
 mod apps_auv;
 mod apps_battery;
 mod array_expr_reads;

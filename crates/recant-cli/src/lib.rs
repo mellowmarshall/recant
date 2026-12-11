@@ -11,6 +11,7 @@ macro_rules! warn {
 pub mod analyze;
 pub mod analyze_deny;
 pub mod analyze_json;
+pub(crate) mod analyze_lifted;
 pub mod analyze_sites;
 pub mod apps_auv;
 pub mod apps_auv_tank;
@@ -23,6 +24,7 @@ pub mod apps_battery_power;
 pub mod apps_battery_radio;
 pub mod apps_battery_report;
 pub mod args;
+pub mod args_analyze;
 mod args_check;
 pub mod args_cost;
 pub mod args_flags;
@@ -268,28 +270,26 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 energy.as_ref().zip(parsed_energy.as_ref()),
             )
         }
-        Cmd::Analyze {
-            file,
-            lift,
-            opt,
-            opts,
-            input,
-            json,
-            mut energy,
-            deny,
-            sets,
-            zero_burn,
-        } => {
-            energy.params = project::energy_params(&file, energy.params)?;
-            let energy = profile_cmos::resolve(&file, lift.as_deref(), &opts, energy)?;
-            analyze::command(
-                &file,
-                lift.as_deref(),
-                opt,
-                (&opts, &input, &sets),
-                json,
-                &energy,
-                (deny, zero_burn),
+        Cmd::Analyze(mut a) => {
+            let name = a.path().to_owned();
+            a.energy.params = project::energy_params(&name, a.energy.params.take())?;
+            let parsed_energy = profile_energy::params(&a.energy)?;
+            let src = if a.stdin {
+                check_gate::read_stdin()?
+            } else {
+                stages::read(&a.file)?
+            };
+            let (energy, prelifted) =
+                profile_cmos::resolve_src(&name, &src, a.lift.as_deref(), &a.opts, a.energy)?;
+            analyze::command_prepared(
+                (&name, &src),
+                a.lift.as_deref(),
+                prelifted.as_ref(),
+                a.opt,
+                (&a.opts, &a.input, &a.sets),
+                a.json,
+                (&energy, &parsed_energy),
+                (a.deny, a.zero_burn),
             )
         }
         Cmd::Onnx(c) => onnx::command(&c),

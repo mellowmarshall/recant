@@ -49,7 +49,7 @@ pub fn usage() -> String {
                       [--fuel N] [--budget N]
                       [--steps N] [--json] [--params PARAMS]
                       [--cmos-ops N | --cmos-rv32 CRATE.rs] [--deny-thermodynamic-loss]
-                      [--zero-burn]
+                      [--zero-burn] [--stdin-filepath PATH] (input: FILE|-)
   recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove] [--opt]
                           [--store W,W,... | --set PATH=VALUE ...] [--fuel N] [--budget N] [--steps N]
                           [--fail-on-regression [--max-regression-pct PCT]] [--zero-burn]
@@ -191,7 +191,10 @@ pub fn usage() -> String {
              parameters' ranges, B: never, or depends on eta) and, for B and depends, the
              source lines that carry its cost; labelled by the parameter set (CALIBRATED where the
              gate is closed at its pick, else UNCALIBRATED; with its [I] inputs either way; src/analyze.rs states the rules,
-             src/analyze_json.rs the --json schema). --zero-burn: as profile's
+             src/analyze_json.rs the --json schema). --zero-burn: as profile's;
+             - reads the one source from stdin, after -- it is a file named -;
+             --stdin-filepath PATH names stdin in diagnostics, refusals, tables and --json
+             and resolves its imports and project from PATH's directory
   diff       compare BASE and TARGET (files or git REV:PATH) on the // run: vectors (else all 0):
              --store gives one explicit vector for both sides; --opt optimizes both
              (recant-opt, as run --opt) before measuring; JSON schema recant.diff.v1

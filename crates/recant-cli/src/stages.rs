@@ -94,20 +94,61 @@ pub fn module(file: &str, src: &str, opt: bool) -> Result<Module, Exit> {
     finish(file, src, opt, diagnosed(Some(file), src, true)?)
 }
 
+#[doc = "Checked native compilation products returned from a single parse and import snapshot."]
+pub(crate) struct CompiledNative {
+    pub(crate) module: Module,
+    pub(crate) map: recant_mir::lower::SourceMap,
+    pub(crate) denied: crate::analyze_deny::Denied,
+    pub(crate) imports: recant_syntax::contracts::ImportSnapshot,
+}
+
+#[doc = "Compile `src` named `file` once, returning the module, source map, deny list, and import snapshot."]
+pub(crate) fn compile_native(file: &str, src: &str, opt: bool) -> Result<CompiledNative, Exit> {
+    let (contracted, imports) =
+        match recant_syntax::contracts::parse_file_snapshot(Path::new(file), src) {
+            Ok(x) => x,
+            Err(ds) => {
+                report(file, &ds, src);
+                return Err(Exit::Diagnostics);
+            }
+        };
+    let denied = crate::analyze_deny::Denied {
+        names: contracted.denied.clone(),
+        origins: contracted.origins.clone(),
+    };
+    let (m, map) = match lower_contracted(&contracted) {
+        Ok(x) => x,
+        Err(ds) => {
+            report(file, &ds, src);
+            return Err(Exit::Diagnostics);
+        }
+    };
+    let ds = checked(&m, |c| Ok(park::diagnostics(c, &map)))?;
+    if !ds.is_empty() {
+        report(file, &ds, src);
+        return Err(Exit::Diagnostics);
+    }
+    let module = if opt {
+        crate::certify::optimized(&m)
+    } else {
+        m
+    };
+    Ok(CompiledNative {
+        module,
+        map,
+        denied,
+        imports,
+    })
+}
+
 #[doc = "Compile `src` named `file` and return the captured import snapshot for consistent host-layout resolution."]
 pub(crate) fn module_snapshot(
     file: &str,
     src: &str,
     opt: bool,
 ) -> Result<(Module, recant_syntax::contracts::ImportSnapshot), Exit> {
-    match diagnosed_with(Some(file), src, true)? {
-        Ok((m, imports)) if opt => Ok((crate::certify::optimized(&m), imports)),
-        Ok((m, imports)) => Ok((m, imports)),
-        Err(ds) => {
-            report(file, &ds, src);
-            Err(Exit::Diagnostics)
-        }
-    }
+    let compiled = compile_native(file, src, opt)?;
+    Ok((compiled.module, compiled.imports))
 }
 
 /// [`module`] without the park-flag check: `recant mir`, a view of the

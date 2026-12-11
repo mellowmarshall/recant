@@ -251,4 +251,9 @@ disable breaks|watches|displays|all, enable breaks|watches|displays|all:
 disable or enable every breakpoint, watch, or display, or all three (case-
 insensitive), keeping IDs and conditions without moving the cursor, changing
 prev, or repeating on empty input.
+memory, rmemory: run to the next or previous memory step (hit memory).
+swap, rswap: run to the next or previous swap step (hit swap). Both pairs repeat
+on empty input, and a breakpoint or watch stops them first.
+mems, swaps: list every memory or swap step of the trace without moving the
+cursor, changing prev, or repeating on empty input.
 ";

@@ -1,5 +1,5 @@
 use super::cmd::{Nav, StepRef, index};
-use super::{audit, cond::Condition, display::DisplayEntry, watch};
+use super::{cond::Condition, display::DisplayEntry, events, watch};
 use crate::run_trace::Locations;
 use recant_mir::interp::{State, TraceDelta, TraceFrame, TraceReport, TraceSite};
 use std::collections::BTreeMap;
@@ -276,6 +276,8 @@ impl Session {
                 | Nav::Io
                 | Nav::Branch
                 | Nav::Call
+                | Nav::Memory
+                | Nav::Swap
         );
         for _ in 0..count {
             let depth = self.depth();
@@ -288,7 +290,7 @@ impl Session {
                 } else {
                     self.cursor
                 };
-                if let Some(mark) = audit::mark(nav, &self.report.events[i].op) {
+                if let Some(mark) = events::mark(nav, &self.report.events[i].op) {
                     self.hit = Some(match self.hit.take() {
                         Some(hit) => format!("{hit}, {mark}"),
                         None => mark.into(),
@@ -312,7 +314,11 @@ impl Session {
                     | Nav::Branch
                     | Nav::Rbranch
                     | Nav::Call
-                    | Nav::Rcall => false,
+                    | Nav::Rcall
+                    | Nav::Memory
+                    | Nav::Rmemory
+                    | Nav::Swap
+                    | Nav::Rswap => false,
                 };
                 if done {
                     break;

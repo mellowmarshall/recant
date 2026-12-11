@@ -149,7 +149,10 @@ fn initialize_advertises_range_beside_full_with_the_same_legend() {
     let init = client.initialize();
     let semantic = field(field(&init, "capabilities"), "semanticTokensProvider");
     assert_eq!(field(semantic, "range"), &Json::Bool(true));
-    assert_eq!(field(semantic, "full"), &Json::Bool(true));
+    assert_eq!(
+        field(semantic, "full"),
+        &object([("delta", Json::Bool(true))])
+    );
     assert_eq!(
         field(semantic, "legend").encode(),
         r#"{"tokenModifiers":["declaration","readonly","secret"],"tokenTypes":["keyword","type","struct","enum","enumMember","function","method","variable","property","number","string","operator","comment"]}"#

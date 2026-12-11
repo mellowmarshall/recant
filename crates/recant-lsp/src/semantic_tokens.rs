@@ -37,7 +37,7 @@ pub(crate) fn capability() -> Json {
                 ),
             ]),
         ),
-        ("full", Json::Bool(true)),
+        ("full", object([("delta", Json::Bool(true))])),
         ("range", Json::Bool(true)),
     ])
 }
@@ -161,19 +161,20 @@ fn quoted_and_comments(text: &str) -> Vec<(Span, usize, usize)> {
     spans
 }
 
-pub(crate) fn full(doc: &Analysis) -> Json {
-    encode(doc, None)
-}
-
 pub(crate) fn range(doc: &Analysis, start: Position, end: Position) -> Json {
-    encode(doc, Some((start, end)))
+    let values = data(doc, Some((start, end)));
+    object([(
+        "data",
+        Json::Array(values.into_iter().map(number).collect()),
+    )])
 }
 
-fn encode(doc: &Analysis, bounds: Option<(Position, Position)>) -> Json {
+#[doc = "Encode semantic tokens for `doc` (or the slice within `bounds`) as flat LSP quintuples."]
+pub(crate) fn data(doc: &Analysis, bounds: Option<(Position, Position)>) -> Vec<usize> {
     let source = &doc.graph.files[0];
     let text = &source.text;
     if bounds.is_some_and(|(start, end)| start >= end) {
-        return object([("data", Json::Array(Vec::new()))]);
+        return Vec::new();
     }
     let window = bounds.map(|(start, end)| {
         let after = Position {
@@ -206,7 +207,7 @@ fn encode(doc: &Analysis, bounds: Option<(Position, Position)>) -> Json {
     spans.retain(|(span, _, _)| !outside(*span));
     spans.extend(tokens);
     spans.sort_by_key(|(span, _, _)| span.start);
-    let mut data = Vec::new();
+    let mut out = Vec::new();
     let (mut last_line, mut last_character) = (0, 0);
     for (span, kind, modifiers) in spans {
         let mut start = span.start;
@@ -228,12 +229,12 @@ fn encode(doc: &Analysis, bounds: Option<(Position, Position)>) -> Json {
                 } else {
                     position.character
                 };
-                data.extend([delta_line, delta_character, length, kind, modifiers].map(number));
+                out.extend([delta_line, delta_character, length, kind, modifiers]);
                 last_line = position.line;
                 last_character = position.character;
             }
             start += segment.len();
         }
     }
-    object([("data", Json::Array(data))])
+    out
 }

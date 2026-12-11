@@ -72,6 +72,22 @@ pub(crate) fn resolve_prepared(
     layout: Option<&recant_syntax::contracts::CapturedLayout>,
     read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
 ) -> Result<RunOpts, Exit> {
+    resolve_prepared_on("", file, src, m, sets, o, arrays, layout, read)
+}
+
+#[doc = "Resolve `--set` and declared array storage with a side-prefixed error label without re-parsing."]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_prepared_on(
+    side: &str,
+    file: &str,
+    src: &str,
+    m: &Module,
+    sets: &[Set],
+    o: &RunOpts,
+    arrays: &[recant_ast::contracts::Region],
+    layout: Option<&recant_syntax::contracts::CapturedLayout>,
+    read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
+) -> Result<RunOpts, Exit> {
     if sets.is_empty() {
         if o.store.is_some() || !stages::uses_memory(m) {
             return Ok(o.clone());
@@ -95,27 +111,7 @@ pub(crate) fn resolve_prepared(
             &owned
         }
     };
-    apply_sets("", layout, m, sets, o)
-}
-
-pub(crate) fn resolve_on(
-    side: &str,
-    file: &str,
-    m: &Module,
-    sets: &[Set],
-    o: &RunOpts,
-) -> Result<RunOpts, Exit> {
-    if sets.is_empty() && (o.store.is_some() || !stages::uses_memory(m)) {
-        return Ok(o.clone());
-    }
-    let src = match std::fs::read_to_string(file) {
-        Ok(src) => src,
-        Err(_) if sets.is_empty() => return Ok(o.clone()),
-        Err(e) => return Err(fail(Exit::Io, format!("{file}: {e}"))),
-    };
-    resolve_src_on(side, file, &src, m, sets, o, &|p| {
-        std::fs::read_to_string(p)
-    })
+    apply_sets(side, layout, m, sets, o)
 }
 
 fn resolve_src_on(
@@ -162,13 +158,6 @@ fn apply_sets(
         store: Some(store),
         ..o.clone()
     })
-}
-
-pub(crate) fn declared_memory(file: &str) -> u32 {
-    let Ok(src) = std::fs::read_to_string(file) else {
-        return 0;
-    };
-    declared_memory_src_with(file, &src, &|p| std::fs::read_to_string(p))
 }
 
 fn declared_memory_src_with(

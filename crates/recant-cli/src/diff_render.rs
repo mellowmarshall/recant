@@ -186,8 +186,8 @@ pub(super) fn json(args: &Args, r: &Report, verdict: Option<&gate::Verdict>) -> 
     });
     format!(
         "{{\"schema\":\"recant.diff.v1\",\"base\":{},\"target\":{},\"params\":{},\"opt\":{},\"start\":{},\"set\":[{}],\"method\":{},\"vectors\":[{}],\"energy_runs\":{},\"totals\":{},\"procedures\":{{{}}}{prove},\"regression\":{}}}\n",
-        string(&args.base),
-        string(&args.target),
+        string(args.base_display()),
+        string(args.target_display()),
         string(&r.params),
         args.opt,
         string(start(args)),
@@ -321,8 +321,8 @@ pub(super) fn table(a: &Args, r: &Report, verdict: Option<&gate::Verdict>) -> St
     };
     let mut out = format!(
         "Base: {}\nTarget: {}\nParameters: {}\n{}Vectors: {}; energy vectors completed on both sides: {}\n{}\n\n",
-        fmt(&a.base),
-        fmt(&a.target),
+        fmt(a.base_display()),
+        fmt(a.target_display()),
         fmt(&r.params),
         header(a, r)
             .lines()

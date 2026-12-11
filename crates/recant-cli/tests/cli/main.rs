@@ -82,6 +82,7 @@ mod derived_ops;
 mod diagnostics;
 mod diff;
 mod diff_eta;
+mod diff_stdin;
 mod diff_v2;
 mod diff_zero_burn;
 mod doc;

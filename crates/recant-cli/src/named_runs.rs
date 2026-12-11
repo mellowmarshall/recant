@@ -281,6 +281,27 @@ pub(crate) fn runs_with_names(src: &str, names: &Names) -> Result<Vec<Run>, Stri
         .collect()
 }
 
+pub(crate) fn has_named(src: &str) -> bool {
+    src.lines().any(named)
+}
+
+pub(crate) fn runs_prepared(
+    src: &str,
+    m: &Module,
+    layout: Option<&recant_syntax::contracts::CapturedLayout>,
+) -> Result<Vec<Run>, String> {
+    if !has_named(src) {
+        return recant_ast::runs::runs(src);
+    }
+    let layout = match layout {
+        Some(Ok(layout)) => layout,
+        Some(Err(ds)) => return Err(human_all(ds, src).trim_end().to_owned()),
+        None => return Err("the host layout of this program could not be read".into()),
+    };
+    let names = Names::from_layout(layout.clone(), m);
+    runs_with_names(src, &names)
+}
+
 pub(crate) fn runs(file: &str, src: &str) -> Result<Vec<Run>, String> {
     if !src.lines().any(named) {
         return recant_ast::runs::runs(src);

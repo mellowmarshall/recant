@@ -82,6 +82,7 @@ pub fn module(file: &str, src: &str, opt: bool) -> Result<Module, Exit> {
 
 #[doc = "Checked native compilation products returned from a single parse and import snapshot."]
 pub(crate) struct CompiledNative {
+    pub(crate) contracted: recant_ast::contracts::Contracted,
     pub(crate) module: Module,
     pub(crate) map: recant_mir::lower::SourceMap,
     pub(crate) denied: crate::analyze_deny::Denied,
@@ -140,6 +141,7 @@ pub(crate) fn compile_native_at(
         m
     };
     Ok(CompiledNative {
+        contracted,
         module,
         map,
         denied,

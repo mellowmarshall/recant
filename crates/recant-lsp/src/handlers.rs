@@ -19,6 +19,7 @@ pub(crate) struct Session {
     state: State,
     buffers: Buffers,
     analyses: BTreeMap<String, Analysis>,
+    semantic_tokens: crate::semantic_tokens_delta::Cache,
     pub(crate) exit: Option<u8>,
 }
 
@@ -95,9 +96,18 @@ impl Session {
                     .document(params)?
                     .map_or_else(empty, formatting::format))
             }
-            "textDocument/semanticTokens/full" => Ok(self
-                .document(params)?
-                .map_or_else(|| object([("data", empty())]), semantic_tokens::full)),
+            "textDocument/semanticTokens/full" => {
+                let uri = text_document(params).and_then(uri).ok_or(INVALID_PARAMS)?;
+                Ok(match self.analyses.get(uri) {
+                    Some(doc) => self.semantic_tokens.full(uri, doc),
+                    None => object([("data", empty())]),
+                })
+            }
+            "textDocument/semanticTokens/full/delta" => {
+                let uri = text_document(params).and_then(uri).ok_or(INVALID_PARAMS)?;
+                self.semantic_tokens
+                    .delta(uri, self.analyses.get(uri), params)
+            }
             "textDocument/documentHighlight" => Ok(self
                 .positioned(params)?
                 .map_or_else(empty, |(doc, offset)| highlight::find(doc, offset))),
@@ -290,6 +300,11 @@ impl Session {
         }
         if self.state != State::Running {
             return;
+        }
+        if method == "textDocument/didClose"
+            && let Some(uri) = text_document(params).and_then(uri)
+        {
+            self.semantic_tokens.evict(uri);
         }
         crate::sync::handle(
             method,

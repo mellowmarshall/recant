@@ -33,7 +33,10 @@ fn capabilities_and_full_document_formatting() {
         &Json::Bool(true)
     );
     let semantic = field(capabilities, "semanticTokensProvider");
-    assert_eq!(field(semantic, "full"), &Json::Bool(true));
+    assert_eq!(
+        field(semantic, "full"),
+        &object([("delta", Json::Bool(true))])
+    );
     let legend = field(semantic, "legend");
     assert_eq!(
         field(legend, "tokenTypes"),

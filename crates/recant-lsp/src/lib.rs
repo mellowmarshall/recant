@@ -53,6 +53,7 @@ mod implementation;
 mod references;
 mod rename;
 mod semantic_tokens;
+mod semantic_tokens_delta;
 
 mod highlight;
 mod inlay_hints;

@@ -43,7 +43,9 @@ pub const TH_NFIN: u32 = 2;
 /// Half-size dummy charge-injection cancellation switch fin count (`TH_NFIN / 2`).
 pub const TH_DUMMY_NFIN: u32 = TH_NFIN / 2;
 
-/// Complementary strobe clock rise/fall edge time, s (`25 ps`, 7 nm CMOS clock buffer).
+/// Complementary strobe clock rise/fall edge time, s (`25 ps` PWL drive;
+/// `e_gate_fj` integrates `.net()` on the ideal PWL gate sources, measuring
+/// adiabatic ramp/RC dissipation rather than non-adiabatic CMOS `C_g V²` buffer energy).
 pub const TH_EDGE_S: f64 = 25e-12;
 
 /// Post-turn-off read delay after gate edge completion to sample charge injection, s.
@@ -177,11 +179,12 @@ pub struct FrontEndMetrics {
     pub sigma_ktc_mv: f64,
     /// Analytical differential `σ_kTC_diff = sqrt(kT / (2 C_h))`, mV.
     pub sigma_ktc_diff_mv: f64,
-    /// Measured transient switch gate-drive energy per strobed cycle (`8` strobes), fJ.
+    /// Measured transient PWL gate-drive `.net()` ramp/RC dissipation per strobed cycle (`8` strobes), fJ
+    /// (adiabatic gate source; a non-adiabatic CMOS buffer adds `~C_g V²` ~ `1 fJ/cycle`).
     pub e_gate_fj: f64,
     /// Measured transient sampling + charge-sharing energy per strobed cycle, fJ.
     pub e_sample_fj: f64,
-    /// Max normalized KCL charge error `|∫i_cap dt − C_h Δv| / (C_h V_dd)` across branches.
+    /// Max normalized hold-capacitor charge-integral consistency `|∫i_cap dt − C_h Δv| / (C_h V_dd)` across branches.
     pub kcl_rel_err: f64,
     /// Minimum per-branch passive dissipation `E_src − ΔU_cap`, fJ (must be `> 0`).
     pub min_branch_diss_fj: f64,

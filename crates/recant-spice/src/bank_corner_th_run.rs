@@ -3,7 +3,7 @@
 //! antipodal T/H front-end transient decks ([`crate::bank_corner_th`]).
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -349,11 +349,19 @@ fn parse_result(spec: &ThDeckSpec, text: &str) -> Option<ThDeckResult> {
     })
 }
 
+struct TempLib(PathBuf);
+
+impl Drop for TempLib {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn combined_sram_slvt_tools(
     sram_tl: &Tools,
     shift: (f64, f64),
     idx: usize,
-) -> Result<Tools, String> {
+) -> Result<(Tools, TempLib), String> {
     let text = std::fs::read_to_string(&sram_tl.models).map_err(|e| e.to_string())?;
     let (nm, pm) = Flavor::Slvt.models();
     let shifts = [
@@ -369,10 +377,13 @@ fn combined_sram_slvt_tools(
     let merged = calibration::apply(&text, &shifts).ok_or("SLVT models missing from FF card")?;
     let p = std::env::temp_dir().join(format!("th-ff-sram-slvt-{}-{idx}.lib", std::process::id()));
     std::fs::write(&p, merged).map_err(|e| e.to_string())?;
-    Ok(Tools {
-        models: p,
-        ..sram_tl.clone()
-    })
+    Ok((
+        Tools {
+            models: p.clone(),
+            ..sram_tl.clone()
+        },
+        TempLib(p),
+    ))
 }
 
 /// Run or replay all `10` Part 1 BSIM-CMG T/H transient decks cached under `root/corner-th/`.
@@ -416,7 +427,7 @@ pub fn run_th_frontend_decks(
                         } else {
                             None
                         };
-                        let tl = merged.as_ref().unwrap_or_else(|| b.tools());
+                        let tl = merged.as_ref().map_or_else(|| b.tools(), |(t, _)| t);
                         let slvt_p = sp.has_controls.then_some(&slvt_ff125.setup.pair);
                         let (body, vecs) = th_deck_body(sp, &b.setup.pair, slvt_p, &d);
                         let cp = th_dir.join(format!("{}.txt", th_store_key(tl, sp, &body)?));
@@ -442,9 +453,7 @@ pub fn run_th_frontend_decks(
                                 .map_err(|e| e.to_string())?;
                             parsed
                         };
-                        if let Some(m) = merged {
-                            let _ = std::fs::remove_file(&m.models);
-                        }
+                        drop(merged);
                         Ok((got, tr0.elapsed().as_secs_f64()))
                     })();
                     out.lock().unwrap()[i] = Some(res);

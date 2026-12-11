@@ -9,11 +9,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::bank::{C_REF, Cx, Design, ORDER};
 use crate::bank_anchor::share_stats;
-use crate::bank_corner_even_policy::antipodal_odd_sample;
 use crate::bank_corner_hot::{HotSweepMetrics, model_cases_err};
 use crate::bank_corner_relock::{
     RELOCK_CYCLES, RelockSummary, TAIL_CYCLES, model_cases, model_seed, turned_law,
 };
+use crate::bank_corner_th::FrontEndPerturb;
+use crate::bank_corner_th_sweep::sample_cycle_antipodal_frontend;
 use crate::bank_cosim as bc;
 use crate::bank_even::EVENS;
 use crate::bank_margins::{self as ms, Device};
@@ -21,7 +22,7 @@ use crate::bank_relock::{Law, tail};
 use crate::bank_relock_model as model;
 use crate::bank_settle::{Schedule, Stepper};
 use crate::bank_slow::{
-    Acc, DC_COMP_AREA, ROTATIONS, STROBES, Slow, State, StrobeMode, StrobeTable,
+    Acc, DC_COMP_AREA, ROTATIONS, STROBE_SLOTS, STROBES, Slow, State, StrobeMode, StrobeTable,
 };
 use crate::bank_slow_run::{Case, Cycle};
 
@@ -67,7 +68,7 @@ pub fn fast_model_run_even(
     even: Option<[Cx; 3]>,
 ) -> Vec<Cycle> {
     let m = (StrobeMode::SingleEnded, DC_COMP_AREA);
-    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, m, true)
+    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, m, None, true).0
 }
 
 /// [`fast_model_run_even`] with explicit [`StrobeMode`] (using [`DC_COMP_AREA`]).
@@ -82,17 +83,8 @@ pub fn fast_model_run_even_mode(
     even: Option<[Cx; 3]>,
     mode: StrobeMode,
 ) -> Vec<Cycle> {
-    fast_model_run_inner(
-        tab,
-        ctrl,
-        plant,
-        c,
-        loop_cfg,
-        run_cfg,
-        even,
-        (mode, DC_COMP_AREA),
-        true,
-    )
+    let m = (mode, DC_COMP_AREA);
+    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, m, None, true).0
 }
 
 /// [`fast_model_run_even_mode`] with explicit dedicated DC comparator area `dc_area`.
@@ -108,17 +100,42 @@ pub fn fast_model_run_even_mode_area(
     mode: StrobeMode,
     dc_area: usize,
 ) -> Vec<Cycle> {
-    fast_model_run_inner(
-        tab,
-        ctrl,
-        plant,
-        c,
-        loop_cfg,
-        run_cfg,
-        even,
-        (mode, dc_area),
-        true,
-    )
+    let m = (mode, dc_area);
+    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, m, None, true).0
+}
+
+/// [`fast_model_run_even_mode`] returning `(cycles, sched.held)` without copying `strobed`.
+#[allow(clippy::too_many_arguments)]
+pub fn fast_model_run_even_mode_held(
+    tab: &FastTables,
+    ctrl: (&Design, f64),
+    plant: (&Design, f64),
+    c: &Case,
+    loop_cfg: (&Slow, &Law, &Schedule),
+    run_cfg: (usize, u64),
+    even: Option<[Cx; 3]>,
+    mode: StrobeMode,
+) -> (Vec<Cycle>, Option<usize>) {
+    let m = (mode, DC_COMP_AREA);
+    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, m, None, false)
+}
+
+/// [`fast_model_run_even_mode`] under `StrobeMode::Antipodal` with BSIM-CMG [`FrontEndPerturb`].
+#[allow(clippy::too_many_arguments)]
+pub fn fast_model_run_antipodal_fe(
+    tab: &FastTables,
+    ramp_w: &[f64; STROBE_SLOTS],
+    ctrl: (&Design, f64),
+    plant: (&Design, f64),
+    c: &Case,
+    loop_cfg: (&Slow, &Law, &Schedule),
+    run_cfg: (usize, u64),
+    even: Option<[Cx; 3]>,
+    fe: FrontEndPerturb,
+) -> Vec<Cycle> {
+    let m = (StrobeMode::Antipodal, DC_COMP_AREA);
+    let f = Some((ramp_w, fe));
+    fast_model_run_inner(tab, ctrl, plant, c, loop_cfg, run_cfg, even, m, f, false).0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -131,8 +148,9 @@ fn fast_model_run_inner(
     (cycles, seed): (usize, u64),
     even: Option<[Cx; 3]>,
     (mode, dc_area): (StrobeMode, usize),
+    fe: Option<(&[f64; STROBE_SLOTS], FrontEndPerturb)>,
     keep_strobed: bool,
-) -> Vec<Cycle> {
+) -> (Vec<Cycle>, Option<usize>) {
     let m = model::modes(d_plant, tau_plant, c);
     let start = law.start(d_ctrl, tau_ctrl, c);
     let steps = law.steps(s, d_ctrl, tau_ctrl, c);
@@ -215,20 +233,22 @@ fn fast_model_run_inner(
             }
             *st_slot = v[0].re + y + strobe_ev.map_or(0.0, |e| e[slot]);
         }
-        if mode == StrobeMode::Antipodal && dc_area != DC_COMP_AREA {
-            let half = STROBES / 2;
-            for j in 0..STROBES {
-                let ja = (j + half) % STROBES;
-                let to = antipodal_odd_sample(
-                    tab.ctrl.target[base_slot + j],
-                    tab.ctrl.target[base_slot + ja],
-                );
-                let vo = antipodal_odd_sample(st_arr[j], st_arr[ja]);
-                let dec = s.decide_at(to, seed, n, j, vo);
-                s.count_odd_with(&tab.ctrl, &mut acc, n, j, dec);
-            }
-            let v_dc = st_arr.iter().sum::<f64>() / STROBES as f64;
-            acc.dc += s.decide_dc_area(0.5 * d_ctrl.pick.vdd, seed, n, v_dc, dc_area);
+        if mode == StrobeMode::Antipodal {
+            let (rw, fe_p) = match fe {
+                Some((rw, p)) => (Some(rw), p),
+                None => (None, FrontEndPerturb::ZERO),
+            };
+            sample_cycle_antipodal_frontend(
+                s,
+                &tab.ctrl,
+                d_ctrl.pick.vdd,
+                rw,
+                fe_p,
+                dc_area,
+                &mut acc,
+                (seed, n),
+                &st_arr,
+            );
         } else {
             s.sample_cycle_with(
                 &tab.ctrl,
@@ -251,7 +271,7 @@ fn fast_model_run_inner(
         }
         out.push(Cycle { v, band, strobed });
     }
-    out
+    (out, sched.held)
 }
 
 type JudgeTuple = (usize, usize, bool, f64, usize);
@@ -371,8 +391,10 @@ pub fn sweep_model_sets_even_mode(
             (RELOCK_CYCLES, sd),
             even,
             (mode, DC_COMP_AREA),
+            None,
             false,
-        );
+        )
+        .0;
         (
             judge_dev(plant.0, &cy, slow.m, tt_dev),
             judge_dev(plant.0, &cy, slow.m, cor_dev),
@@ -429,8 +451,10 @@ pub fn sweep_hot_fast_mode(
             (RELOCK_CYCLES, sd),
             None,
             (mode, DC_COMP_AREA),
+            None,
             false,
-        );
+        )
+        .0;
         let t_cor = tail(plant.0, &cy, slow.m, cor_dev);
         let end = &cy[cy.len().saturating_sub(TAIL_CYCLES)..];
         let (mut a3_sq, mut a3_max, mut p3_sq, mut s3_max) = (0.0, 0.0f64, 0.0, 0.0f64);

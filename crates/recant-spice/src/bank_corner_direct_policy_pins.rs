@@ -15,16 +15,20 @@
 //!   `1M-FF125-c0`):
 //!   All `5/5` hold `1024/1024, l = 0, rel = true, b1 = 0` on frozen `TT`
 //!   margins (`ms = 0.0669–0.0813`) with steady-tail ripple tracking
-//!   `0.308%–0.522%` (`< 1%`); `10M-SS125-c169` and `1M-FFm40-c169` also hold
-//!   `1024/1024` on corner margins.
-//! - **Direct `7/7` zero-proxy `CORNER_EVEN_POLICY` verdicts:**
+//!   `0.308%–0.522%` (`< 1%`); on corner margins, `10M-SS125-c169` and
+//!   `1M-FFm40-c169` hold `1024/1024`, while `1M-SS125-c169`/`c0` hold
+//!   `79/1024` (`l = 592, ms = 0.9893`) and `1M-FF125-c0` holds `282/1024`
+//!   (`l = 493, ms = 0.4750`).
+//! - **Direct `7/7` `CORNER_EVEN_POLICY` verdicts (ideal direct, T/H `3/7` own + `4/7` surrogate):**
 //!   Pairing `#1815`'s `2` direct vectors (`1M-SSm40-c169`, `1M-FF125-c169`)
-//!   with these `5` new direct vectors yields **`7/7` direct `admissible = true`**
-//!   under ideal `Antipodal` (`150/150, 150/150, 148/148, 148/148, 149/149,
-//!   144/144, 144/144`, all `b1 = 0`, all `own_live_tail_trk <= 5.2956e-3 < 1%`),
-//!   and honestly **`0/7` `admissible = false`** (`0/0, b1 = 153600`) when
-//!   evaluating the unbootstrapped `2`-fin `SRAM` T/H switch (`C_h* = 25 fF`)
-//!   from Part 1.
+//!   with these `5` new direct vectors yields **`7/7` strictly direct (zero-proxy)
+//!   `admissible = true`** under ideal `Antipodal` (`0× -> 1×` holds out of `150`:
+//!   `150 -> 150`, `150 -> 150`, `148 -> 148`, `148 -> 148`, `149 -> 149`,
+//!   `144 -> 144`, `144 -> 144`; all `b1 = 0`, all `own_live_tail_trk <= 5.2956e-3 < 1%`),
+//!   and honestly **`0/7` `admissible = false`** (`0/150` at `0×` and `1×`,
+//!   `b1 = 153600`, evaluated against `tt_0x_ideal`) for the unbootstrapped
+//!   `2`-fin `SRAM` T/H switch (`C_h* = 25 fF`, using own-corner T/H decks on
+//!   `3/7` vectors and surrogate hot/cold T/H decks on `4/7`).
 
 use crate::bank::Cx;
 use crate::bank_corner_direct_policy::{

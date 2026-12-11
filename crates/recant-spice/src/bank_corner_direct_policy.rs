@@ -384,8 +384,12 @@ pub fn run_direct_5_live_even_slow(
     Ok(vec.try_into().unwrap())
 }
 
-/// Direct per-vector `150`-run model summaries and `CORNER_EVEN_POLICY` verdicts
-/// (zero proxy!) under both ideal `Antipodal` and Part 1 `FrontEndPerturb(C_h*)`.
+/// Direct per-vector `150`-run model summaries and `CORNER_EVEN_POLICY` verdicts:
+/// `verdict_ideal` is `7/7` strictly direct (zero proxy); `verdict_frontend`
+/// uses each vector's own corner T/H deck on `3/7` vectors (`1M-SSm40-c169`,
+/// `1M-FF125-c169`, `1M-FF125-c0`) and a surrogate corner T/H deck on `4/7`
+/// (`10M-SS125-c169`, `1M-SS125-c169`, `1M-SS125-c0`, `1M-FFm40-c169`), judging
+/// `tt_1x_fe` against the no-ripple ideal baseline `tt_0x_ideal`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DirectPolicyRow {
     /// Vector index (`0..7`).
@@ -406,8 +410,9 @@ pub struct DirectPolicyRow {
     pub verdict_frontend: CornerEvenVerdict,
 }
 
-/// Evaluate direct `7/7` per-vector `CORNER_EVEN_POLICY` (zero proxy!) for both
-/// ideal `Antipodal` and Part 1 measured BSIM-CMG `FrontEndPerturb(C_h*)`.
+/// Evaluate `7/7` per-vector `CORNER_EVEN_POLICY`: strictly direct (zero proxy)
+/// for ideal `Antipodal`, and using each vector's mapped Part 1 `FrontEndPerturb(C_h*)`
+/// deck (`3/7` own corner, `4/7` surrogate hot/cold corner; `tt_1x_fe` vs `tt_0x_ideal`).
 pub fn evaluate_direct_7of7_policy(
     taus: &[[CornerTau; 5]; 2],
     vecs: &[DirectEvenVector; 7],

@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::asap7::Flavor;
-use crate::bank::{C_REF, Cx, Design, ORDER};
+use crate::bank::Design;
 use crate::bank_anchor::{FROZEN_EVEN_BUDGET, PRIMARY_JOINT_SHARE};
 use crate::bank_corner_derated_tune::{
     LOOP_SIG05_PELGROM, SCHED_060_DERATED, derated_corner_specs,
@@ -17,14 +17,12 @@ use crate::bank_corner_hot::{design_at, model_cases_err};
 use crate::bank_corner_relock::{
     MODEL_SETS, RELOCK_CYCLES, TAIL_CYCLES, UNSEEN_SEEDS, bounding_cases, model_seed, turned_law,
 };
-use crate::bank_corner_signoff_model::FastTables;
+use crate::bank_corner_signoff_model::{FastTables, fast_model_run_even_mode_held};
 use crate::bank_cosim as bc;
-use crate::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
+use crate::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG};
 use crate::bank_margins::{self as ms, Device};
-use crate::bank_relock::{Law, held as first_held_lock, joint_on, tail};
-use crate::bank_relock_model as model;
-use crate::bank_settle::{Schedule, Stepper};
-use crate::bank_slow::{Acc, ROTATIONS, STROBES, Slow, State, StrobeMode};
+use crate::bank_relock::{held as first_held_lock, joint_on, tail};
+use crate::bank_slow::StrobeMode;
 use crate::bank_slow_run::{Case, Cycle};
 
 /// Exact cycle-span decomposition of `tail().lock` (`rel = false` diagnosis).
@@ -92,7 +90,6 @@ pub fn analyze_relock_span(
                 out_by_harm[q] += 1;
             }
         }
-        let _ = WAVE_MARGIN;
     }
     RelockSpan {
         first_lock: Some(first),
@@ -128,81 +125,8 @@ pub struct RelockDiagSummary {
     pub max_post_out: usize,
     /// Max `max_cont_out` across `hold_ok_rel_false` runs.
     pub max_cont_out: usize,
-    /// Among `hold_ok_rel_false`, runs whose harmonic exits were strictly `k3`-only.
+    /// Among `hold_ok_rel_false`, runs whose harmonic-margin exits (not `band`-only exits) were strictly `k3`-only.
     pub k3_only_runs: usize,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn model_run_with_held(
-    tab: &FastTables,
-    (d, tau): (&Design, f64),
-    c: &Case,
-    (s, law, hold): (&Slow, &Law, &Schedule),
-    (cycles, seed): (usize, u64),
-    mode: StrobeMode,
-) -> (Vec<Cycle>, Option<usize>) {
-    let m = model::modes(d, tau, c);
-    let (start, steps) = (law.start(d, tau, c), law.steps(s, d, tau, c));
-    let (mut st, mut drive) = (State::new(&start), start);
-    let mut acc = Acc {
-        dc: 0,
-        k: vec![[0, 0]; tab.ctrl.n_harm],
-    };
-    let mut sched = Stepper::new(*hold);
-    let plant = d.shifted(c.drift_ppm);
-    let mut cur: Vec<Cx> = m
-        .iter()
-        .map(|x| {
-            let r = plant.res.iter().find(|r| r.k == x.k).expect("tuned");
-            d.target(x.k) / r.z(plant.w(x.k))
-        })
-        .collect();
-    let (mut v0, cn) = (model::target_mean(d), d.c0() + C_REF);
-    let harms: Vec<usize> = d.bank.harmonics().collect();
-    let mut out = Vec::with_capacity(cycles);
-    for n in 0..cycles {
-        let mut v = vec![Cx::default(); ORDER + 1];
-        for (q, x) in m.iter().enumerate() {
-            let (j, b) = (drive.j[q], (drive.j[q] - cur[q]) / x.y);
-            cur[q] = x.a * cur[q] + x.b * j;
-            v[x.k] = (b + (j - cur[q]) / x.y).scale(0.5);
-        }
-        let b0 = v0;
-        v0 += drive.dc / (cn * d.pick.f);
-        v[0] = Cx::new(0.5 * (b0 + v0), 0.0);
-        let eval = |pol: &[Cx; ORDER + 1]| -> f64 {
-            harms
-                .iter()
-                .map(|&k| v[k].re * pol[k].re - v[k].im * pol[k].im)
-                .sum()
-        };
-        let mut band = 0.0f64;
-        for q in 0..64 {
-            band = band.max((v[0].re + eval(&tab.band_polar[q]) - tab.band_target[q]).abs());
-        }
-        let base_slot = (n % ROTATIONS) * STROBES;
-        let st_arr: [f64; STROBES] =
-            std::array::from_fn(|j| v[0].re + eval(&tab.plant.polar[base_slot + j]));
-        s.sample_cycle_with(
-            &tab.ctrl,
-            0.5 * d.pick.vdd,
-            mode,
-            &mut acc,
-            (seed, n),
-            &st_arr,
-        );
-        if (n + 1) % s.m == 0 {
-            drive = s.update_by(&mut st, &acc, &sched.at(n, &acc, &steps));
-            acc.dc = 0;
-            acc.k.fill([0, 0]);
-        }
-        out.push(Cycle {
-            v,
-            band: band / d.pick.vdd,
-            strobed: Vec::new(),
-        });
-    }
-    (out, sched.held)
 }
 
 /// Compare deterministic `150`-run `rel = false` span decomposition across all `4`
@@ -246,12 +170,14 @@ pub fn diagnose_derated_relock(tau_tt: f64, workers: usize) -> [RelockDiagSummar
                             break;
                         };
                         let l = turned_law(e);
-                        let (cy, h) = model_run_with_held(
+                        let (cy, h) = fast_model_run_even_mode_held(
                             &tab,
+                            (&d, tau_c),
                             (&d, tau_c),
                             &c,
                             (&LOOP_SIG05_PELGROM, &l, &SCHED_060_DERATED),
                             (RELOCK_CYCLES, sd),
+                            None,
                             mode,
                         );
                         let t = tail(&d, &cy, LOOP_SIG05_PELGROM.m, &cdev);

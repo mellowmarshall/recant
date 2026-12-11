@@ -3,32 +3,40 @@
 //! track/hold front-end across `10` PVT/frequency decks × `C_h ∈ {10, 25, 50,
 //! 100} fF`, dummy half-size switch and leaky `Flavor::Slvt` causal controls,
 //! honest `bank_slow_cost` `Δη_frontend`, and `150`-run closed-loop sweeps):
-//! - **KCL & passive dissipation sanity (`40/40` deck×`C_h` points):**
-//!   `kcl_rel_err ∈ [1.51e-5, 2.71e-4]` (`< 3e-4`) and `min_branch_diss_fj ∈
-//!   [0.450, 6.296] fJ > 0`.
+//! - **Hold-capacitor charge-integral consistency & passive dissipation (`40/40` points):**
+//!   `kcl_rel_err ∈ [1.51e-5, 2.71e-4]` (`< 3e-4`, checking `|∫i_cap dt − C_h Δv| / (C_h V_dd)`
+//!   across `C_h`) and `min_branch_diss_fj ∈ [0.450, 6.296] fJ > 0`.
 //! - **Causal controls (`1 MHz FF 125 °C 0.60 V`):**
-//!   Half-size `1`-fin dummy switch reduces charge-injection step `16×–141×`
-//!   (`1.324..0.141 mV -> 0.083..0.001 mV`), while the Liberty-calibrated leaky
-//!   `Flavor::Slvt` mutant suffers `15×–67×` larger half-cycle droop
+//!   Half-size `1`-fin dummy switch reduces charge-injection step from
+//!   `1.324..0.141 mV` to `0.083..0.001 mV` (`>= 15×` at `10 fF` and `>= 47×` at
+//!   `100 fF` within `±2e-3 mV` pin tolerance), while the Liberty-calibrated
+//!   leaky `Flavor::Slvt` mutant suffers `15×–67×` larger half-cycle droop
 //!   (`601.047, 599.909, 466.373, 273.847 mV` vs `SRAM` `39.885..4.113 mV`).
-//! - **Honest unbootstrapped `0..V_dd` `SRAM` TG `R_on_max(cold) × I_off(hot)`
-//!   Pareto cliff (disclosed & pinned):**
+//! - **Honest unbootstrapped `2`-fin `0..V_dd` `SRAM` TG `R_on_max(cold) × I_off(hot)`
+//!   Pareto wall (disclosed & pinned; `nfin = 2` fixed, not swept):**
 //!   Residual even-to-odd leakage stays `<= 0.4514 mV` across all `40` points
 //!   (`<= 0.3516 mV` at `C_h* = 25 fF`), confirming antipodal switches preserve
 //!   even-ripple rejection. However, mid-ramp `SS -40 °C` tracking lag
 //!   (`41.221..109.228 mV` at `10 MHz`, `33.576..79.655 mV` at `1 MHz`) paired
 //!   with `FF 125 °C` half-cycle droop (`4.232..0.445 mV` at `10 MHz`,
-//!   `39.885..4.113 mV` at `1 MHz`) imposes an `(nfin, C_h)`-invariant
-//!   geometric-mean wall `sqrt(trk_mid_cold * drp_half_hot) = 6.97–13.21 mV`
-//!   (`10 MHz 0.70 V`), `18.10–36.59 mV` (`1 MHz 0.60 V`), and `5.15–5.36 mV`
-//!   (`1 MHz 0.60 V 85 °C` `SS` vs `FF`), collapsing `150`-run closed-loop
-//!   hold to `0/150` on `9/10` decks (`1/150` on `1M-SS85-060V 10 fF`).
+//!   `39.885..4.113 mV` at `1 MHz`) yields a geometric-mean error
+//!   `sqrt(trk_mid_cold * drp_half_hot)` of `6.97–13.21 mV` (`10 MHz 0.70 V`,
+//!   ~`2×` across `C_h`), `18.10–36.59 mV` (`1 MHz 0.60 V`, ~`2×` across `C_h`),
+//!   and `5.15–5.36 mV` (`1 MHz 0.60 V 85 °C`, nearly flat across `C_h`),
+//!   collapsing `150`-run closed-loop hold to `0/150` on `9/10` decks (`1/150`
+//!   on `1M-SS85-060V 10 fF`).
 //!   Minimax `C_h* = 25 fF` (`CH_STAR_IDX = 1`) minimizes worst derated `TT
 //!   max_share` (`0.7475` vs `1.7018 / 0.8574 / 1.4730`) with `σ_kTC_diff <=
 //!   0.332 mV < 0.50 mV` and `E_th = 21.548 fJ` (`10 MHz`) / `15.732 fJ`
 //!   (`1 MHz`), yielding `Δη_mode_fe = (-0.001508, -0.002120)` (`10 MHz σ=1mV`)
-//!   and `(-0.003315, -0.006648)` (`1 MHz σ=0.5mV`), while flagging that
-//!   silicon closure requires gate-bootstrapped switches and/or stacked T-switches.
+//!   and `(-0.003315, -0.006648)` (`1 MHz σ=0.5mV`).
+//!   Model disclosures: (1) `e_gate_fj` integrates `.net()` on PWL gate sources
+//!   (adiabatic ramp/RC dissipation `0.013–0.028 fJ`; a non-adiabatic CMOS clock
+//!   buffer adds `~C_g V²` ~ `1 fJ/cycle`), (2) `kT/C` noise is drawn independently
+//!   per strobe `j` (ignoring `j`/`j+4` hold-cap correlation, up to `√2` variance
+//!   understatement), and (3) mitigations include gate-bootstrapped switches,
+//!   low-leakage stacked T-switches, and per-corner strobe-timing trim (for
+//!   cold mid-ramp lag).
 
 use crate::bank_corner_even_signoff_pins::RippleModelPin;
 use crate::bank_corner_relock::RelockSummary;

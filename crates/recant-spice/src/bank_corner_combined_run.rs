@@ -77,7 +77,7 @@ pub fn run_held_with_even_frontend(
                 s,
                 &tab,
                 d_ctrl.pick.vdd,
-                &ramp_w,
+                Some(&ramp_w),
                 fe,
                 DC_COMP_AREA,
                 &mut acc,

@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::asap7::Flavor;
-use crate::bank::{C_REF, Cx, Design, ORDER};
+use crate::bank::{Cx, Design};
 use crate::bank_anchor::{FROZEN_EVEN_BUDGET, PRIMARY_JOINT_SHARE, share_stats};
 use crate::bank_corner_derated_tune::{
     LOOP_SIG05_PELGROM, SCHED_060_DERATED, derated_corner_specs,
@@ -19,16 +19,14 @@ use crate::bank_corner_relock::{
     CornerTau, LOOP, MODEL_SETS, RELOCK_CYCLES, RelockSummary, TAIL_CYCLES, corner_device,
     design_for_tau, model_cases, model_seed, turned_law,
 };
-use crate::bank_corner_signoff_model::FastTables;
+use crate::bank_corner_signoff_model::{FastTables, fast_model_run_antipodal_fe};
 use crate::bank_corner_th::{FrontEndPerturb, TH_CAPS_FF, ThDeckResult};
 use crate::bank_corner_trim::SCHED_070_ON25;
-use crate::bank_even::EVENS;
 use crate::bank_margins::{self as ms, Device};
 use crate::bank_relock::{Law, tail};
-use crate::bank_settle::{GUARDED_060, Schedule, Stepper, WEIGHTS_060};
+use crate::bank_settle::{GUARDED_060, Schedule, WEIGHTS_060};
 use crate::bank_slow::{
-    Acc, DC_COMP_AREA, ROTATIONS, STROBE_SLOTS, STROBES, Slow, State, StrobeMode, StrobeTable,
-    strobe,
+    Acc, DC_COMP_AREA, ROTATIONS, STROBE_SLOTS, STROBES, Slow, StrobeMode, StrobeTable, strobe,
 };
 use crate::bank_slow_run::{Case, Cycle};
 
@@ -63,6 +61,10 @@ pub fn strobe_ramp_weights(d: &Design) -> [f64; STROBE_SLOTS] {
 /// [`FrontEndPerturb`] (unchopped front-end offsets before comparators +
 /// analytical `kT/C` noise added in quadrature to comparator noise).
 ///
+/// Note: `kT/C` noise is drawn independently per strobe `j` (ignoring half-cycle
+/// correlation between `j` and `j+4` sharing the same two hold capacitors, which
+/// can understate correlated variance by up to `√2`).
+///
 /// Bit-identical to [`Slow::sample_cycle_with`] when `fe.is_zero()` and
 /// `dc_area == DC_COMP_AREA`.
 #[allow(clippy::too_many_arguments)]
@@ -70,7 +72,7 @@ pub fn sample_cycle_antipodal_frontend(
     s: &Slow,
     table: &StrobeTable,
     vdd: f64,
-    ramp_w: &[f64; STROBE_SLOTS],
+    ramp_w: Option<&[f64; STROBE_SLOTS]>,
     fe: FrontEndPerturb,
     dc_area: usize,
     acc: &mut Acc,
@@ -79,7 +81,8 @@ pub fn sample_cycle_antipodal_frontend(
 ) {
     debug_assert_eq!(strobed.len(), STROBES);
     let target_dc = 0.5 * vdd;
-    if fe.is_zero() && dc_area == DC_COMP_AREA {
+    let zero_fe = fe.is_zero();
+    if zero_fe && dc_area == DC_COMP_AREA {
         s.sample_cycle_with(
             table,
             target_dc,
@@ -90,14 +93,20 @@ pub fn sample_cycle_antipodal_frontend(
         );
         return;
     }
-    let s_odd = Slow {
-        noise: s.noise.hypot(fe.sigma_ktc_odd_v),
-        ..*s
-    };
-    let sqrt_a = (dc_area as f64).sqrt();
-    let s_dc = Slow {
-        noise: (s.noise / sqrt_a).hypot(fe.sigma_ktc_dc_v) * sqrt_a,
-        ..*s
+    let (s_odd, s_dc) = if zero_fe {
+        (*s, *s)
+    } else {
+        let sqrt_a = (dc_area as f64).sqrt();
+        (
+            Slow {
+                noise: s.noise.hypot(fe.sigma_ktc_odd_v),
+                ..*s
+            },
+            Slow {
+                noise: (s.noise / sqrt_a).hypot(fe.sigma_ktc_dc_v) * sqrt_a,
+                ..*s
+            },
+        )
     };
     let base_slot = (n % ROTATIONS) * STROBES;
     let half = STROBES / 2;
@@ -106,21 +115,25 @@ pub fn sample_cycle_antipodal_frontend(
         let ja = (j + half) % STROBES;
         let t_odd = antipodal_odd_sample(table.target[slot], table.target[base_slot + ja]);
         let v_odd = antipodal_odd_sample(strobed[j], strobed[ja]);
-        let w = ramp_w[slot];
-        let v_t = table.target[slot];
-        let flat_err = if v_t >= target_dc {
-            fe.odd_hi_v
+        let dv_odd = if zero_fe {
+            0.0
         } else {
-            fe.odd_lo_v
+            let w = ramp_w.map_or(0.0, |rw| rw[slot]);
+            let v_t = table.target[slot];
+            let flat_err = if v_t >= target_dc {
+                fe.odd_hi_v
+            } else {
+                fe.odd_lo_v
+            };
+            let ramp_err = if w < 0.0 {
+                fe.odd_fall_v
+            } else {
+                fe.odd_rise_v
+            };
+            let u = (2.0 * (v_t - target_dc) / vdd).clamp(-1.0, 1.0);
+            let alpha = (w.abs() * (1.0 - u * u)).min(1.0);
+            (1.0 - alpha) * flat_err + alpha * ramp_err
         };
-        let ramp_err = if w < 0.0 {
-            fe.odd_fall_v
-        } else {
-            fe.odd_rise_v
-        };
-        let u = (2.0 * (v_t - target_dc) / vdd).clamp(-1.0, 1.0);
-        let alpha = (w.abs() * (1.0 - u * u)).min(1.0);
-        let dv_odd = (1.0 - alpha) * flat_err + alpha * ramp_err;
         let dec = s_odd.decide_at(t_odd, seed, n, j, v_odd + dv_odd);
         s.count_odd_with(table, acc, n, j, dec);
     }
@@ -129,103 +142,21 @@ pub fn sample_cycle_antipodal_frontend(
 }
 
 /// Fast `StrobeMode::Antipodal` envelope-model run with optional steady even
-/// ripple `even` and BSIM-CMG front-end perturbation `fe`.
+/// ripple `even` and BSIM-CMG front-end perturbation `fe` (delegating to the
+/// single shared loop in [`crate::bank_corner_signoff_model`]).
 #[allow(clippy::too_many_arguments)]
 pub fn fast_model_run_antipodal_frontend(
     tab: &FastTables,
     ramp_w: &[f64; STROBE_SLOTS],
-    (d_ctrl, tau_ctrl): (&Design, f64),
-    (d_plant, tau_plant): (&Design, f64),
+    ctrl: (&Design, f64),
+    plant: (&Design, f64),
     c: &Case,
-    (s, law, hold): (&Slow, &Law, &Schedule),
-    (cycles, seed): (usize, u64),
+    loop_cfg: (&Slow, &Law, &Schedule),
+    run_cfg: (usize, u64),
     even: Option<[Cx; 3]>,
     fe: FrontEndPerturb,
 ) -> Vec<Cycle> {
-    let m = crate::bank_relock_model::modes(d_plant, tau_plant, c);
-    let start = law.start(d_ctrl, tau_ctrl, c);
-    let steps = law.steps(s, d_ctrl, tau_ctrl, c);
-    let mut st = State::new(&start);
-    let mut drive = start;
-    let mut acc = Acc {
-        dc: 0,
-        k: vec![[0, 0]; tab.ctrl.n_harm],
-    };
-    let mut sched = Stepper::new(*hold);
-    let plant = d_plant.shifted(c.drift_ppm);
-    let mut cur: Vec<Cx> = m
-        .iter()
-        .map(|x| {
-            let r = plant.res.iter().find(|r| r.k == x.k).expect("tuned");
-            d_plant.target(x.k) / r.z(plant.w(x.k))
-        })
-        .collect();
-    let mut v0 = crate::bank_relock_model::target_mean(d_plant);
-    let cn = d_plant.c0() + C_REF;
-    let harms: Vec<usize> = d_plant.bank.harmonics().collect();
-    let ev_sum = |ev: [Cx; 3], pol: &[Cx; ORDER + 1]| -> f64 {
-        EVENS.iter().zip(ev).map(|(&k, vk)| (vk * pol[k]).re).sum()
-    };
-    let band_ev =
-        even.map(|ev| std::array::from_fn::<f64, 64, _>(|q| ev_sum(ev, &tab.band_polar[q])));
-    let strobe_ev = even
-        .map(|ev| std::array::from_fn::<f64, STROBE_SLOTS, _>(|s| ev_sum(ev, &tab.plant.polar[s])));
-    let mut out = Vec::with_capacity(cycles);
-    for n in 0..cycles {
-        let mut v = vec![Cx::default(); ORDER + 1];
-        for (q, x) in m.iter().enumerate() {
-            let (j, before) = (drive.j[q], (drive.j[q] - cur[q]) / x.y);
-            cur[q] = x.a * cur[q] + x.b * j;
-            v[x.k] = (before + (j - cur[q]) / x.y).scale(0.5);
-        }
-        if let Some(ev) = even {
-            for (&k, &vk) in EVENS.iter().zip(&ev) {
-                v[k] = vk;
-            }
-        }
-        let before = v0;
-        v0 += drive.dc / (cn * d_plant.pick.f);
-        v[0] = Cx::new(0.5 * (before + v0), 0.0);
-        let eval_odd = |pol: &[Cx; ORDER + 1]| -> f64 {
-            harms
-                .iter()
-                .map(|&k| v[k].re * pol[k].re - v[k].im * pol[k].im)
-                .sum()
-        };
-        let mut band = 0.0f64;
-        for q in 0..64 {
-            let y = v[0].re + eval_odd(&tab.band_polar[q]) + band_ev.map_or(0.0, |b| b[q]);
-            band = band.max((y - tab.band_target[q]).abs());
-        }
-        let base_slot = (n % ROTATIONS) * STROBES;
-        let st_arr: [f64; STROBES] = std::array::from_fn(|j| {
-            let sl = base_slot + j;
-            v[0].re + eval_odd(&tab.plant.polar[sl]) + strobe_ev.map_or(0.0, |e| e[sl])
-        });
-        let (vdd, dc_a) = (d_ctrl.pick.vdd, DC_COMP_AREA);
-        sample_cycle_antipodal_frontend(
-            s,
-            &tab.ctrl,
-            vdd,
-            ramp_w,
-            fe,
-            dc_a,
-            &mut acc,
-            (seed, n),
-            &st_arr,
-        );
-        if (n + 1) % s.m == 0 {
-            drive = s.update_by(&mut st, &acc, &sched.at(n, &acc, &steps));
-            acc.dc = 0;
-            acc.k.fill([0, 0]);
-        }
-        out.push(Cycle {
-            v,
-            band: band / d_plant.pick.vdd,
-            strobed: Vec::new(),
-        });
-    }
-    out
+    fast_model_run_antipodal_fe(tab, ramp_w, ctrl, plant, c, loop_cfg, run_cfg, even, fe)
 }
 
 /// Evaluate `150`-run (`sets`) `Antipodal` sweep with steady `even` and BSIM-CMG `fe`.

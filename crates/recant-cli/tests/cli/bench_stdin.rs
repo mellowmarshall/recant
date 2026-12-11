@@ -371,6 +371,14 @@ fn bench_stdin_matches_file_across_formats_variants_engines_sets_arrays_and_io()
         ("a``b.rc", "## recant bench ```a``b.rc```\n"),
         (" spaced.rc ", "## recant bench `  spaced.rc  `\n"),
         ("./--json", "## recant bench `./--json`\n"),
+        (
+            "dir/one\n## two.rc",
+            "## recant bench `dir/one\\n## two.rc`\n",
+        ),
+        (
+            "dir/one\r## two.rc",
+            "## recant bench `dir/one\\r## two.rc`\n",
+        ),
     ] {
         let md = bench_pipe(
             &tree,
@@ -386,10 +394,15 @@ fn bench_stdin_matches_file_across_formats_variants_engines_sets_arrays_and_io()
             ],
             CLEAN_2027,
         );
+        let out = md.ok();
         assert!(
-            md.ok().starts_with(heading),
-            "named markdown for `{name}`: {}",
-            md.out
+            out.starts_with(heading),
+            "named markdown for `{name}`: {out}"
+        );
+        assert_eq!(
+            out.lines().filter(|l| l.starts_with("## ")).count(),
+            1,
+            "single heading for `{name}`: {out}"
         );
     }
     let dotted_flag = bench_pipe(

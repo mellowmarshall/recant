@@ -213,9 +213,10 @@ fn cell(s: &str) -> String {
 }
 
 fn code_span(s: &str) -> String {
+    let clean = s.replace('\r', "\\r").replace('\n', "\\n");
     let mut longest = 0usize;
     let mut run = 0usize;
-    for b in s.bytes() {
+    for b in clean.bytes() {
         if b == b'`' {
             run += 1;
             longest = longest.max(run);
@@ -224,13 +225,13 @@ fn code_span(s: &str) -> String {
         }
     }
     let fence = "`".repeat(longest + 1);
-    let pad = s.starts_with('`')
-        || s.ends_with('`')
-        || (s.starts_with(' ') && s.ends_with(' ') && s.bytes().any(|b| b != b' '));
+    let pad = clean.starts_with('`')
+        || clean.ends_with('`')
+        || (clean.starts_with(' ') && clean.ends_with(' ') && clean.bytes().any(|b| b != b' '));
     if pad {
-        format!("{fence} {s} {fence}")
+        format!("{fence} {clean} {fence}")
     } else {
-        format!("{fence}{s}{fence}")
+        format!("{fence}{clean}{fence}")
     }
 }
 

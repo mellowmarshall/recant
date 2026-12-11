@@ -2,6 +2,7 @@
 
 #[doc = "The command line of `recant repl`."]
 pub mod args;
+mod audit;
 mod check;
 mod engine;
 mod exec;
@@ -280,13 +281,15 @@ impl Repl {
                 "clear",
                 marks::clear(&mut self.marks, &mut self.now.runs, rest),
             ),
-            "parks" => none("parks", &mut || inspect::parks(&self.now.defs, self.limits)),
-            "ios" => none("ios", &mut || inspect::ios(&self.now.defs, self.limits)),
-            "calls" => ("calls", inspect::calls(&self.now.defs, self.limits, rest)),
+            "parks" => none("parks", &mut || audit::parks(&self.now.defs, self.limits)),
+            "ios" => none("ios", &mut || audit::ios(&self.now.defs, self.limits)),
+            "calls" => ("calls", audit::calls(&self.now.defs, self.limits, rest)),
             "branches" => (
                 "branches",
-                inspect::branches(&self.now.defs, self.limits, rest),
+                audit::branches(&self.now.defs, self.limits, rest),
             ),
+            "mems" => ("mems", audit::mems(&self.now.defs, self.limits, rest)),
+            "swaps" => ("swaps", audit::swaps(&self.now.defs, self.limits, rest)),
             _ if format::verb(verb) => (
                 "print",
                 format::print(&self.now.defs, &self.now.store, verb, rest),

@@ -54,7 +54,7 @@ fn speedup(s: Option<f64>) -> String {
 pub(super) fn human(r: &Report<'_>) -> String {
     let a = r.a;
     let mut o = String::new();
-    let _ = writeln!(o, "recant bench {}", a.file);
+    let _ = writeln!(o, "recant bench {}", a.path());
     for (k, v) in [
         ("mode", a.mode().to_string()),
         ("engine", a.engine_name().to_string()),
@@ -214,7 +214,7 @@ fn cell(s: &str) -> String {
 
 pub(super) fn markdown(r: &Report<'_>) -> String {
     let a = r.a;
-    let mut o = format!("## recant bench `{}`\n\n", cell(&a.file));
+    let mut o = format!("## recant bench `{}`\n\n", cell(a.path()));
     let _ = writeln!(
         o,
         "Mode: {} | Engine: {} | Warmup: {} | Iterations: {}\n",

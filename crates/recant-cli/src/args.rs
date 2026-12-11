@@ -2,8 +2,8 @@
 //! recant-emu's CLI): one command, one file, and the command's flags. A flag
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
-//! Before `--`, `lint`, `check`, `cost`, `mir`, `build`, `bindgen`, `run`
-//! and `profile` read `-` as standard input.
+//! Before `--`, `lint`, `check`, `cost`, `mir`, `build`, `bindgen`, `run`,
+//! `profile`, `analyze`, `fuzz` and `bench` read `-` as standard input.
 
 use crate::args_check;
 use crate::args_cost::{self, CostCmd};
@@ -239,7 +239,15 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         if files_only || !a.starts_with('-') || a == "-" {
             if matches!(
                 cmd,
-                "lint" | "check" | "cost" | "mir" | "build" | "run" | "profile" | "analyze"
+                "lint"
+                    | "check"
+                    | "cost"
+                    | "mir"
+                    | "build"
+                    | "run"
+                    | "profile"
+                    | "analyze"
+                    | "bench"
             ) && !files_only
                 && a == "-"
             {
@@ -316,6 +324,16 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         return crate::args_analyze::parse(files, stdin_count, &seen, &get, &val)
             .map(|a| Some(Cmd::Analyze(a)));
     }
+    if cmd == "bench" {
+        let sets = crate::named_store::sets(
+            seen.iter()
+                .filter(|(f, _)| *f == "--set")
+                .filter_map(|(_, v)| *v),
+            get("--store").is_some(),
+        )?;
+        return crate::bench::args::parse(files, stdin_count, sets, &get)
+            .map(|a| Some(Cmd::Bench(a)));
+    }
     let file = files.pop().ok_or("no input file")?;
     let sets = crate::named_store::sets(
         seen.iter()
@@ -328,7 +346,6 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     }
     crate::args_path::guard_output(val("-o"), false, &file, None)?;
     Ok(Some(match cmd {
-        "bench" => Cmd::Bench(crate::bench::args::parse(file, sets, &get)?),
         "onnx" => Cmd::Onnx(args_onnx::onnx(file, get("--json").is_some(), &val)?),
         "harness" => Cmd::Harness(args_harness::harness(
             file,

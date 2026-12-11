@@ -141,7 +141,7 @@ fn object(r: &Report<'_>) -> String {
     };
     format!(
         "{{\"schema\":\"recant.bench.v1\",\"file\":{},\"mode\":{},\"engine\":{},\"variants\":{},\"warmup\":{},\"iterations\":{},\"results\":[{}],\"comparison\":[{}]",
-        string(&a.file),
+        string(a.path()),
         string(a.mode()),
         string(a.engine_name()),
         string(variants),

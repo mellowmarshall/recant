@@ -129,7 +129,7 @@ struct Loader {
     root_dir: PathBuf,
     modules: Vec<LoadedModule>,
     by_key: HashMap<(PathBuf, String), usize>,
-    sources: HashMap<PathBuf, String>,
+    sources: HashMap<PathBuf, Result<String, String>>,
     parsed: HashMap<PathBuf, Result<Parsed, Vec<Diagnostic>>>,
     visiting: Vec<(PathBuf, String)>,
     next_scope: usize,
@@ -234,18 +234,28 @@ impl Loader {
             return None;
         }
         let src = match self.sources.get(&key) {
-            Some(cached) => cached.clone(),
+            Some(Ok(cached)) => cached.clone(),
+            Some(Err(err)) => {
+                self.errors.push(Diagnostic::new(
+                    Code::Import,
+                    root_span,
+                    format!("cannot read imported file `{display}`: {err}"),
+                ));
+                return None;
+            }
             None => match (file.read)(&target) {
                 Ok(s) => {
-                    self.sources.insert(key.clone(), s.clone());
+                    self.sources.insert(key.clone(), Ok(s.clone()));
                     s
                 }
                 Err(e) => {
+                    let msg = e.to_string();
                     self.errors.push(Diagnostic::new(
                         Code::Import,
                         root_span,
-                        format!("cannot read imported file `{display}`: {e}"),
+                        format!("cannot read imported file `{display}`: {msg}"),
                     ));
+                    self.sources.insert(key.clone(), Err(msg));
                     return None;
                 }
             },

@@ -696,6 +696,16 @@ fn fuzz_literal_dash_reads_file_emits_runnable_replay_and_errors_precede_stdin()
             "recant: --replay: `x =`: empty value",
         ),
         (
+            &["-", "--replay", "{ x == 1 }"],
+            Exit::Usage,
+            "recant: --replay: `x == 1`: want `PATH = VALUE`",
+        ),
+        (
+            &["-", "--replay", "{ x = 1 = 2 }"],
+            Exit::Usage,
+            "recant: --replay: `x = 1 = 2`: want `PATH = VALUE`",
+        ),
+        (
             &["-", "--replay", "{ = 1 }"],
             Exit::Usage,
             "recant: --replay: `= 1`: empty path",
@@ -719,6 +729,8 @@ fn fuzz_literal_dash_reads_file_emits_runnable_replay_and_errors_precede_stdin()
         &["-", "--replay", "{"],
         &["-", "--replay", "{ x }"],
         &["-", "--replay", "{ x = }"],
+        &["-", "--replay", "{ x == 1 }"],
+        &["-", "--replay", "{ x = 1 = 2 }"],
         &["-", "--stdin-filepath", "broken_proj/src/a.rc"],
     ] {
         let res = fuzz_bytes(tree.path(), args, INVALID_UTF8);

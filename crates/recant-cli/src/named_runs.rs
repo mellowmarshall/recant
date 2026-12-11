@@ -114,6 +114,9 @@ pub(crate) fn parse_entries(block: &str) -> Result<Vec<(&str, &str)>, String> {
         if value.is_empty() {
             return Err(format!("`{entry}`: empty value"));
         }
+        if value.contains('=') {
+            return Err(format!("`{entry}`: want `PATH = VALUE`"));
+        }
         crate::named_store::parse_path(path).map_err(|e| format!("`{path}`: {e}"))?;
         out.push((path, value));
     }

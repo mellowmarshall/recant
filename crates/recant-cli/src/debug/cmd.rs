@@ -22,6 +22,8 @@ pub(super) enum Nav {
     Rmemory,
     Swap,
     Rswap,
+    Update,
+    Rupdate,
 }
 
 #[derive(Clone, Copy)]
@@ -112,6 +114,7 @@ pub(super) enum Command {
     ToggleAll(ToggleTarget, bool),
     Calls(Option<String>),
     Branches(Option<String>),
+    Updates(Option<String>),
     Eval(String),
     ToggleBreak(u64, bool),
     ToggleWatch(String, bool),
@@ -245,7 +248,7 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             Some(Nav::Rfinish)
         }
         "burn" | "rburn" | "park" | "rpark" | "io" | "rio" | "branch" | "rbranch" | "call"
-        | "rcall" | "memory" | "rmemory" | "swap" | "rswap" => {
+        | "rcall" | "memory" | "rmemory" | "swap" | "rswap" | "update" | "rupdate" => {
             none()?;
             Some(match verb.as_str() {
                 "burn" => Nav::Burn,
@@ -261,7 +264,9 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
                 "memory" => Nav::Memory,
                 "rmemory" => Nav::Rmemory,
                 "swap" => Nav::Swap,
-                _ => Nav::Rswap,
+                "rswap" => Nav::Rswap,
+                "update" => Nav::Update,
+                _ => Nav::Rupdate,
             })
         }
         _ => None,
@@ -406,6 +411,11 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             [arg] => Some((*arg).into()),
             _ => return Err("expected at most one procedure".into()),
         }),
+        "updates" => Command::Updates(match rest {
+            [] => None,
+            [arg] => Some((*arg).into()),
+            _ => return Err("expected at most one procedure".into()),
+        }),
         "diff" => match rest {
             [a] => Command::Diff(step_ref(a)?, None),
             [a, b] => Command::Diff(step_ref(a)?, Some(step_ref(b)?)),
@@ -464,7 +474,9 @@ pub(super) fn repeats(c: &Command) -> bool {
                     | Nav::Memory
                     | Nav::Rmemory
                     | Nav::Swap
-                    | Nav::Rswap,
+                    | Nav::Rswap
+                    | Nav::Update
+                    | Nav::Rupdate,
                 _
             )
     )

@@ -60,6 +60,10 @@ fn is_swap(op: &str) -> bool {
     op == "swap"
 }
 
+fn is_update(op: &str) -> bool {
+    op.starts_with("update ")
+}
+
 pub(super) fn mark(nav: Nav, op: &str) -> Option<&'static str> {
     match nav {
         Nav::Burn | Nav::Rburn => is_burn(op).then_some("burn"),
@@ -69,6 +73,7 @@ pub(super) fn mark(nav: Nav, op: &str) -> Option<&'static str> {
         Nav::Call | Nav::Rcall => call_kind(op),
         Nav::Memory | Nav::Rmemory => is_memory(op).then_some("memory"),
         Nav::Swap | Nav::Rswap => is_swap(op).then_some("swap"),
+        Nav::Update | Nav::Rupdate => is_update(op).then_some("update"),
         _ => None,
     }
 }
@@ -258,4 +263,44 @@ pub(super) fn branches(s: &Session, view: &View<'_>, proc: Option<&str>) -> Resu
         json.join(",")
     );
     Ok(reply(text, "branches", fields))
+}
+
+pub(super) fn updates(s: &Session, view: &View<'_>, proc: Option<&str>) -> Result<Reply, String> {
+    if let Some(name) = proc
+        && !s.procedures.iter().any(|p| p == name)
+    {
+        return Err(format!("unknown procedure `{name}`"));
+    }
+    let mut text = String::new();
+    let mut json = Vec::new();
+    for (i, e) in s.report.events.iter().enumerate() {
+        if !is_update(&e.op) || proc.is_some_and(|name| e.proc != name) {
+            continue;
+        }
+        text += &format!(
+            "  step {}: {} {} {} {}\n",
+            i + 1,
+            e.proc,
+            direction(e.dir),
+            e.op,
+            view.location(Some(e.site))
+        );
+        for d in &e.deltas {
+            text += &format!("    {}: {} -> {}\n", d.target, d.before, d.after);
+        }
+        json.push(event_json(view, i, e, &e.deltas.iter().collect::<Vec<_>>()));
+    }
+    let text = match (json.len(), proc) {
+        (0, Some(name)) => format!("no updates in {name}\n"),
+        (0, None) => "no updates\n".into(),
+        (n, Some(name)) => format!("updates in {name} ({n}):\n{text}"),
+        (n, None) => format!("updates ({n}):\n{text}"),
+    };
+    let fields = format!(
+        "\"target\":{},\"count\":{},\"events\":[{}]",
+        proc.map_or("null".into(), string),
+        json.len(),
+        json.join(",")
+    );
+    Ok(reply(text, "updates", fields))
 }

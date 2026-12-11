@@ -18,6 +18,10 @@ pub(super) enum Nav {
     Rbranch,
     Call,
     Rcall,
+    Memory,
+    Rmemory,
+    Swap,
+    Rswap,
 }
 
 #[derive(Clone, Copy)]
@@ -135,6 +139,8 @@ pub(super) enum Command {
     Burns,
     Parks,
     Ios,
+    Mems,
+    Swaps,
     Flags(Option<String>),
     History(Option<String>),
     Diff(StepRef, Option<StepRef>),
@@ -239,7 +245,7 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             Some(Nav::Rfinish)
         }
         "burn" | "rburn" | "park" | "rpark" | "io" | "rio" | "branch" | "rbranch" | "call"
-        | "rcall" => {
+        | "rcall" | "memory" | "rmemory" | "swap" | "rswap" => {
             none()?;
             Some(match verb.as_str() {
                 "burn" => Nav::Burn,
@@ -251,7 +257,11 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
                 "branch" => Nav::Branch,
                 "rbranch" => Nav::Rbranch,
                 "call" => Nav::Call,
-                _ => Nav::Rcall,
+                "rcall" => Nav::Rcall,
+                "memory" => Nav::Memory,
+                "rmemory" => Nav::Rmemory,
+                "swap" => Nav::Swap,
+                _ => Nav::Rswap,
             })
         }
         _ => None,
@@ -417,6 +427,8 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
                 "burns" => Command::Burns,
                 "parks" => Command::Parks,
                 "ios" => Command::Ios,
+                "mems" => Command::Mems,
+                "swaps" => Command::Swaps,
                 "stats" => Command::Stats,
                 "bt" | "backtrace" => Command::Backtrace,
                 "status" | "info" => Command::Status,
@@ -448,7 +460,11 @@ pub(super) fn repeats(c: &Command) -> bool {
                     | Nav::Branch
                     | Nav::Rbranch
                     | Nav::Call
-                    | Nav::Rcall,
+                    | Nav::Rcall
+                    | Nav::Memory
+                    | Nav::Rmemory
+                    | Nav::Swap
+                    | Nav::Rswap,
                 _
             )
     )

@@ -7,6 +7,7 @@ mod cond_enum;
 mod cond_lex;
 mod display;
 mod engine;
+mod events;
 mod json;
 mod path;
 mod render;
@@ -228,9 +229,11 @@ fn toggle_all(s: &mut Session, target: ToggleTarget, on: bool) -> Reply {
 
 fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply, String> {
     match command {
-        Command::Burns => return Ok(audit::burns(s, view)),
-        Command::Parks => return Ok(audit::parks(s, view)),
-        Command::Ios => return Ok(audit::ios(s, view)),
+        Command::Burns => return Ok(events::burns(s, view)),
+        Command::Parks => return Ok(events::parks(s, view)),
+        Command::Ios => return Ok(events::ios(s, view)),
+        Command::Mems => return Ok(events::mems(s, view)),
+        Command::Swaps => return Ok(events::swaps(s, view)),
         Command::Flags(target) => return audit::flags(s, view, target.as_deref()),
         Command::History(target) => return audit::history(s, view, target.as_deref()),
         Command::Diff(from, to) => {
@@ -252,8 +255,8 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply,
         Command::Stats => return Ok(audit::stats(s)),
         Command::Clear(target) => return Ok(audit::clear(s, target)),
         Command::ToggleAll(target, on) => return Ok(toggle_all(s, target, on)),
-        Command::Calls(proc) => return audit::calls(s, view, proc.as_deref()),
-        Command::Branches(proc) => return audit::branches(s, view, proc.as_deref()),
+        Command::Calls(proc) => return events::calls(s, view, proc.as_deref()),
+        Command::Branches(proc) => return events::branches(s, view, proc.as_deref()),
         Command::Move(nav, count) => s.navigate(nav, count, &view.locations),
         Command::Goto(target) => {
             let step = s.resolve_step(&target)?;

@@ -319,7 +319,7 @@ assert r[17]['step']==0 and (r[18]['step'],r[18]['hit'])==(1,'breakpoint 1')
 fn debug_help_documents_bulk_disable_and_enable() {
     let added = "disable breaks|watches|displays|all, enable breaks|watches|displays|all:\ndisable or enable every breakpoint, watch, or display, or all three (case-\ninsensitive), keeping IDs and conditions without moving the cursor, changing\nprev, or repeating on empty input.\n";
     let shown = human("help");
-    assert!(shown.ends_with(added), "{shown}");
+    assert!(shown.contains(added), "{shown}");
     counts(
         &shown,
         &[

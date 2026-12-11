@@ -143,8 +143,31 @@ pub fn parse_file_with_layout_result(
     src: &str,
     with_layout: bool,
 ) -> Result<(Contracted, Option<CapturedLayout>, ImportSnapshot), Vec<Diagnostic>> {
-    let (program, found, edition) =
-        crate::parse::parse_file_contracted_layout(path, src, with_layout)?;
+    finish_layout_parse(crate::parse::parse_file_contracted_layout(
+        path,
+        src,
+        with_layout,
+    )?)
+}
+
+#[doc = "Parse and check `src` as `path` using a pre-validated optional manifest, preserving host-layout diagnostics and loaded imports."]
+pub fn parse_file_with_layout_manifest(
+    path: &Path,
+    src: &str,
+    with_layout: bool,
+    manifest: Option<crate::manifest::Manifest>,
+) -> Result<(Contracted, Option<CapturedLayout>, ImportSnapshot), Vec<Diagnostic>> {
+    finish_layout_parse(crate::parse::parse_file_contracted_layout_manifest(
+        path,
+        src,
+        with_layout,
+        Some(manifest),
+    )?)
+}
+
+fn finish_layout_parse(
+    (program, found, edition): (recant_ast::ast::Program, Found, &'static str),
+) -> Result<(Contracted, Option<CapturedLayout>, ImportSnapshot), Vec<Diagnostic>> {
     check(&program)?;
     let imports = found.imported_sources;
     let layout = found.host_layout;

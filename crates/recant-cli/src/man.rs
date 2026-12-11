@@ -274,6 +274,13 @@ fn render_recant() -> String {
                     names that program in diagnostics, refusals, source locations and JSON\n\
                     and resolves its imports and its project from the directory of PATH.\n";
         }
+        if spec.name == "diff" {
+            out += "Passing \\- for BASE or TARGET (at most one) compares one source from\n\
+                    standard input; after \\-\\- it is a file named \\-.\n\
+                    .BI \\-\\-stdin\\-filepath \" PATH\"\n\
+                    names that side in diagnostics, refusals, reports and JSON and resolves\n\
+                    its imports and its project from the directory of PATH.\n";
+        }
         if spec.name == "check" {
             out += "Passing \\- instead of a path checks one source from standard input\n\
                     (once, after the files); after \\-\\- it is a file named \\-.\n\

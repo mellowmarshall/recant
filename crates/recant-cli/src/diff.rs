@@ -11,10 +11,11 @@ mod render;
 
 use crate::args::{Cmd, EnergyOpts, Engine, RunOpts};
 use crate::bench::args::Pct;
-use crate::check_prove::{Proofs, prove_file};
+use crate::check_prove::{Proofs, prove_contracted};
 use crate::exit::Exit;
 use crate::stages::{self, fail};
 use input::Input;
+use recant_ast::contracts::Contracted;
 use recant_ast::runs::Run;
 use recant_mir::ir::Module;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +25,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Args {
     base: String,
     target: String,
+    base_stdin: bool,
+    target_stdin: bool,
+    stdin_filepath: Option<String>,
     json: bool,
     markdown: bool,
     params: Option<String>,
@@ -39,6 +43,24 @@ pub struct Args {
     zero_burn: bool,
 }
 
+impl Args {
+    pub(super) fn base_display(&self) -> &str {
+        if self.base_stdin {
+            self.stdin_filepath.as_deref().unwrap_or("-")
+        } else {
+            &self.base
+        }
+    }
+
+    pub(super) fn target_display(&self) -> &str {
+        if self.target_stdin {
+            self.stdin_filepath.as_deref().unwrap_or("-")
+        } else {
+            &self.target
+        }
+    }
+}
+
 pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
     if matches!(rest, [f] if f == "--help" || f == "-h") {
         return Ok(None);
@@ -46,6 +68,9 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
     let mut a = Args {
         base: String::new(),
         target: String::new(),
+        base_stdin: false,
+        target_stdin: false,
+        stdin_filepath: None,
         json: false,
         markdown: false,
         params: None,
@@ -61,7 +86,7 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
         zero_burn: false,
     };
     let mut specs = Vec::new();
-    let mut files = Vec::new();
+    let mut files: Vec<(String, bool)> = Vec::new();
     let mut seen = BTreeSet::new();
     let mut only_files = false;
     let mut it = rest.iter();
@@ -69,7 +94,7 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
         if arg == "--" && !only_files {
             only_files = true;
         } else if only_files || !arg.starts_with('-') || arg == "-" {
-            files.push(arg.clone());
+            files.push((arg.clone(), only_files));
         } else {
             if arg != "--set" && !seen.insert(arg) {
                 return Err(format!("`{arg}` is given twice"));
@@ -93,6 +118,13 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
                     });
                 }
                 "--params" => a.params = Some(it.next().ok_or("--params needs a value")?.clone()),
+                "--stdin-filepath" => {
+                    let v = it.next().ok_or("--stdin-filepath needs a non-empty PATH")?;
+                    if v.is_empty() || v.starts_with('-') {
+                        return Err("--stdin-filepath needs a non-empty PATH".into());
+                    }
+                    a.stdin_filepath = Some(v.clone());
+                }
                 "--set" => specs.push(it.next().ok_or("--set needs a value")?.as_str()),
                 "--store" => {
                     let v = it.next().ok_or("--store needs a value")?;
@@ -125,9 +157,20 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
         return Err("--max-regression-pct requires --fail-on-regression".into());
     }
     a.sets = crate::named_store::sets(specs, a.store.is_some())?;
-    let [base, target] = files.as_slice() else {
+    for (path, _) in &a.sets {
+        crate::named_store::parse_path(path).map_err(|e| format!("--set `{path}`: {e}"))?;
+    }
+    let [(base, base_lit), (target, target_lit)] = files.as_slice() else {
         return Err("diff needs BASE and TARGET".into());
     };
+    a.base_stdin = !base_lit && base == "-";
+    a.target_stdin = !target_lit && target == "-";
+    if a.base_stdin && a.target_stdin {
+        return Err("stdin `-` cannot be given for both BASE and TARGET".into());
+    }
+    if a.stdin_filepath.is_some() && !a.base_stdin && !a.target_stdin {
+        return Err("--stdin-filepath requires stdin `-`".into());
+    }
     a.base.clone_from(base);
     a.target.clone_from(target);
     Ok(Some(Cmd::Diff(a)))
@@ -161,9 +204,30 @@ struct Report {
     proof: Option<(Proofs, Proofs)>,
 }
 
-fn lines(i: &Input) -> Result<Vec<Run>, Exit> {
-    crate::named_runs::runs(&i.file, &i.src)
-        .map_err(|e| fail(Exit::Diagnostics, format!("{}: {e}", i.file)))
+fn compile_side(a: &Args, i: &Input) -> Result<(stages::CompiledNative, Vec<Run>), Exit> {
+    let need_layout = !a.sets.is_empty() || crate::named_runs::has_named(&i.src);
+    let compiled = stages::compile_native_with_manifest(
+        &i.display,
+        &i.parse_path,
+        &i.src,
+        a.opt,
+        need_layout,
+        i.manifest.clone(),
+    )?;
+    let runs = crate::named_runs::runs_prepared(&i.src, &compiled.module, compiled.layout.as_ref())
+        .map_err(|e| fail(Exit::Diagnostics, format!("{}: {e}", i.display)))?;
+    Ok((compiled, runs))
+}
+
+fn read_stdin(display: &str) -> Result<String, Exit> {
+    std::io::read_to_string(std::io::stdin().lock()).map_err(|e| {
+        let label = if display == "-" {
+            "stdin".to_owned()
+        } else {
+            format!("{display} (stdin)")
+        };
+        fail(Exit::Io, format!("{label}: {e}"))
+    })
 }
 
 fn explicit(a: &Args, store: Option<Vec<u32>>) -> RunOpts {
@@ -197,8 +261,8 @@ fn vectors(a: &Args, left: &[Run], right: &[Run]) -> Vec<RunOpts> {
     out
 }
 
-fn proofs(i: &Input, lines: &[Run]) -> Result<Proofs, Exit> {
-    let p = prove_file(&i.file, &i.src, lines);
+fn proofs(c: &Contracted, src: &str, lines: &[Run]) -> Result<Proofs, Exit> {
+    let p = prove_contracted(c, src, lines);
     if let Some(error) = &p.error {
         return Err(fail(Exit::Diagnostics, format!("--prove: {error}")));
     }
@@ -207,9 +271,10 @@ fn proofs(i: &Input, lines: &[Run]) -> Result<Proofs, Exit> {
 
 fn starts(
     a: &Args,
-    (base, bm, bl): (&Input, &Module, &[Run]),
-    (target, tm, tl): (&Input, &Module, &[Run]),
+    (base, bc, bl): (&Input, &stages::CompiledNative, &[Run]),
+    (target, tc, tl): (&Input, &stages::CompiledNative, &[Run]),
 ) -> Result<(Vec<RunOpts>, Vec<RunOpts>), Exit> {
+    let (bm, tm) = (&bc.module, &tc.module);
     if let Some(words) = &a.store {
         let check = |name: &str, spec: &str, m: &Module| {
             let n = m.vars.len();
@@ -227,19 +292,32 @@ fn starts(
                 ))
             }
         };
-        check("BASE", &a.base, bm)?;
-        check("TARGET", &a.target, tm)?;
+        check("BASE", a.base_display(), bm)?;
+        check("TARGET", a.target_display(), tm)?;
         let v = vec![explicit(a, Some(words.clone()))];
         return Ok((v.clone(), v));
     }
     if !a.sets.is_empty() || (bl.is_empty() && tl.is_empty()) {
         let opts = explicit(a, None);
-        let side = |name: &str, spec: &str, i: &Input, m: &Module| {
+        let side = |name: &str, spec: &str, i: &Input, c: &stages::CompiledNative| {
             let on = format!("on {name} {spec}: ");
-            crate::named_store::resolve_on(&on, &i.file, m, &a.sets, &opts)
+            crate::named_store::resolve_prepared_on(
+                &on,
+                &i.display,
+                &i.src,
+                &c.module,
+                &a.sets,
+                &opts,
+                &c.arrays,
+                c.layout.as_ref(),
+                &|p| c.imports.read(p),
+            )
         };
-        let b = side("BASE", &a.base, base, bm)?;
-        return Ok((vec![b], vec![side("TARGET", &a.target, target, tm)?]));
+        let b = side("BASE", a.base_display(), base, bc)?;
+        return Ok((
+            vec![b],
+            vec![side("TARGET", a.target_display(), target, tc)?],
+        ));
     }
     if bm.vars.len() != tm.vars.len() && (!bl.is_empty() || !tl.is_empty()) {
         return Err(fail(
@@ -251,14 +329,18 @@ fn starts(
             ),
         ));
     }
-    let memory = |i: &Input, m: &Module| {
-        if stages::uses_memory(m) {
-            crate::named_store::declared_memory(&i.file) as usize
+    let memory = |c: &stages::CompiledNative| {
+        if stages::uses_memory(&c.module) {
+            c.arrays
+                .iter()
+                .map(|r| r.base.saturating_add(r.len))
+                .max()
+                .unwrap_or(0) as usize
         } else {
             0
         }
     };
-    let (base_mem, target_mem) = (memory(base, bm), memory(target, tm));
+    let (base_mem, target_mem) = (memory(bc), memory(tc));
     if base_mem != target_mem
         && bl
             .iter()
@@ -277,27 +359,69 @@ fn starts(
 }
 
 pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
-    let base = Input::load(&a.base)?;
-    let target = Input::load(&a.target)?;
-    let (bl, tl) = (lines(&base)?, lines(&target)?);
-    let bm = stages::module(&base.file, &base.src, a.opt)?;
-    let tm = stages::module(&target.file, &target.src, a.opt)?;
+    let is_stdin = a.base_stdin || a.target_stdin;
+    let (stdin_manifest, preloaded_params) = if is_stdin {
+        let stdin_name = a.stdin_filepath.as_deref().unwrap_or("-");
+        let manifest = crate::project::configuration(stdin_name)?;
+        let params = crate::profile_energy::params(&EnergyOpts {
+            params: a.params.clone(),
+            cmos_ops: None,
+            cmos_rv32: None,
+        })?;
+        (manifest, Some(params))
+    } else {
+        (None, None)
+    };
+    let (base, target) = match (a.base_stdin, a.target_stdin) {
+        (true, false) => {
+            let target = Input::load(&a.target)?;
+            let src = read_stdin(a.base_display())?;
+            let base = Input::from_stdin(
+                a.base_display(),
+                a.stdin_filepath.is_none(),
+                src,
+                stdin_manifest,
+            );
+            (base, target)
+        }
+        (false, true) => {
+            let base = Input::load(&a.base)?;
+            let src = read_stdin(a.target_display())?;
+            let target = Input::from_stdin(
+                a.target_display(),
+                a.stdin_filepath.is_none(),
+                src,
+                stdin_manifest,
+            );
+            (base, target)
+        }
+        (false, false) => (Input::load(&a.base)?, Input::load(&a.target)?),
+        (true, true) => unreachable!("parse rejects stdin for both sides"),
+    };
+    let (bc, bl) = compile_side(a, &base)?;
+    let (tc, tl) = compile_side(a, &target)?;
     if a.zero_burn {
-        crate::zero_burn_gate::refuse(&a.target, &tm)?;
+        crate::zero_burn_gate::refuse(a.target_display(), &tc.module)?;
     }
-    let (vectors, target_vectors) = starts(a, (&base, &bm, &bl), (&target, &tm, &tl))?;
-    let (params, pfile) = crate::profile_energy::params(&EnergyOpts {
-        params: a.params.clone(),
-        cmos_ops: None,
-        cmos_rv32: None,
-    })?;
+    let (vectors, target_vectors) = starts(a, (&base, &bc, &bl), (&target, &tc, &tl))?;
+    let (params, pfile) = match preloaded_params {
+        Some(loaded) => loaded,
+        None => crate::profile_energy::params(&EnergyOpts {
+            params: a.params.clone(),
+            cmos_ops: None,
+            cmos_rv32: None,
+        })?,
+    };
     let proof = if a.prove {
-        Some((proofs(&base, &bl)?, proofs(&target, &tl)?))
+        Some((
+            proofs(&bc.contracted, &base.src, &bl)?,
+            proofs(&tc.contracted, &target.src, &tl)?,
+        ))
     } else {
         None
     };
-    let (base, br) = measure::measure(&base, &bm, &vectors, a.opt)?;
-    let (target, tr) = measure::measure(&target, &tm, &target_vectors, a.opt)?;
+    let (base_side, br) = measure::measure(&base, &bc, &vectors, a.opt)?;
+    let (target_side, tr) = measure::measure(&target, &tc, &target_vectors, a.opt)?;
     let eligible: Vec<bool> = br
         .iter()
         .zip(&tr)
@@ -309,10 +433,10 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
         })
         .collect();
     let mut report = Report {
-        base,
-        target,
-        base_vars: bm.vars.len(),
-        target_vars: tm.vars.len(),
+        base: base_side,
+        target: target_side,
+        base_vars: bc.module.vars.len(),
+        target_vars: tc.module.vars.len(),
         energy_runs: eligible.iter().filter(|&&v| v).count(),
         vectors,
         target_vectors,

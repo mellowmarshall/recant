@@ -6,8 +6,10 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) struct Input {
-    pub file: String,
+    pub display: String,
+    pub parse_path: PathBuf,
     pub src: String,
+    pub manifest: Option<Option<recant_syntax::manifest::Manifest>>,
     temp: Option<PathBuf>,
 }
 
@@ -89,10 +91,31 @@ fn materialize(
 }
 
 impl Input {
+    pub fn from_stdin(
+        display: &str,
+        unnamed: bool,
+        src: String,
+        manifest: Option<recant_syntax::manifest::Manifest>,
+    ) -> Self {
+        Self {
+            display: display.to_owned(),
+            parse_path: if unnamed {
+                PathBuf::new()
+            } else {
+                PathBuf::from(display)
+            },
+            src,
+            manifest: Some(manifest),
+            temp: None,
+        }
+    }
+
     pub fn load(name: &str) -> Result<Self, Exit> {
         let mut input = Self {
-            file: name.into(),
+            display: name.into(),
+            parse_path: PathBuf::from(name),
             src: String::new(),
+            manifest: None,
             temp: None,
         };
         if !Path::new(name).exists()
@@ -118,9 +141,10 @@ impl Input {
             input.temp = Some(dir.clone());
             let path = relative(Path::new(path))?;
             materialize(&dir, rev.trim(), &path, &mut BTreeSet::new())?;
-            input.file = dir.join(path).to_string_lossy().into_owned();
+            input.parse_path = dir.join(path);
         }
-        input.src = stages::read(&input.file)?;
+        let read_path = input.parse_path.to_string_lossy();
+        input.src = stages::read(&read_path)?;
         Ok(input)
     }
 }

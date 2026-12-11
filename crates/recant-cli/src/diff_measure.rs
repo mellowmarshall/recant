@@ -17,10 +17,11 @@ fn status(m: &mut Metrics, key: &str, s: impl Into<String>) {
 
 pub(super) fn measure(
     i: &Input,
-    m: &recant_mir::ir::Module,
+    compiled: &stages::CompiledNative,
     vectors: &[RunOpts],
     opt: bool,
 ) -> Result<(Side, Vec<Analysis>), Exit> {
+    let m = &compiled.module;
     let c = cost::infer(m);
     let mut side = Side::default();
     let names: BTreeMap<_, _> = std::iter::once((None, m.main.name.clone()))
@@ -102,11 +103,11 @@ pub(super) fn measure(
     count(&mut side.totals, "static_memory_words", u64::from(memory));
     let mut analyses = Vec::new();
     for o in vectors {
-        let (a, exit) = analyze::analyze(&i.file, None, opt, o)?;
+        let (a, exit) = analyze::analyze_compiled(&i.display, &i.src, compiled, opt, o)?;
         if !matches!(exit, Exit::Ok | Exit::Stop | Exit::Limit | Exit::Trap) {
             return Err(fail(
                 exit,
-                format!("{}: execution could not be measured", i.file),
+                format!("{}: execution could not be measured", i.display),
             ));
         }
         analyses.push(a);

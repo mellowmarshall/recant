@@ -54,6 +54,7 @@ pub fn usage() -> String {
   recant diff BASE TARGET [--json | --markdown] [--params PARAMS] [--prove] [--opt]
                           [--store W,W,... | --set PATH=VALUE ...] [--fuel N] [--budget N] [--steps N]
                           [--fail-on-regression [--max-regression-pct PCT]] [--zero-burn]
+                          [--stdin-filepath PATH] (BASE or TARGET may be -)
   recant cost FILE [--lift FUNC] [--json | --markdown] [--budgets FILE] [--params PARAMS]
                    [--opt] [--proc NAME] [--summary] [--zero-burn]
                    [--stdin-filepath PATH] (input: FILE|-)
@@ -212,7 +213,10 @@ pub fn usage() -> String {
              degrades a tier, loses a proof, starts erasing bits, or grows erased bits,
              steps or PISA-T words by more than --max-regression-pct PCT (default 0);
              --zero-burn refuses a TARGET whose R-MIR (after --opt) has a burn or unburn
-             instruction, before measuring or proving (exit 1); BASE may burn
+             instruction, before measuring or proving (exit 1); BASE may burn;
+             - reads BASE or TARGET (at most one) from stdin, after -- it is a file named -;
+             --stdin-filepath PATH names stdin in diagnostics, refusals, reports and JSON
+             and resolves its imports and project from PATH's directory
   cost       each procedure's worst-case event counts, inferred from the R-MIR with no run
              (crates/recant-mir/src/cost.rs states the classes; unbounded, with the reason, where
              no bound is proven), priced in aJ by the parameter set and labelled by it

@@ -267,6 +267,42 @@ pub(crate) fn analyze_io(
     analyze_gated(file, lift, (opt, false), o, start)
 }
 
+#[doc = "Analyze one execution vector from already-compiled native products without re-reading or re-parsing."]
+pub(crate) fn analyze_compiled(
+    file: &str,
+    src: &str,
+    compiled: &stages::CompiledNative,
+    opt: bool,
+    o: &RunOpts,
+) -> Result<(Analysis, Exit), Exit> {
+    let store = stages::start(&compiled.module, o)?;
+    let lines = if opt {
+        Lines::unmapped(&compiled.module)
+    } else {
+        Lines::of(compiled.module.clone(), &compiled.map, src)
+    };
+    let prepared = Prepared {
+        module: compiled.module.clone(),
+        copy: None,
+        store_ancillas: None,
+        lifted: None,
+        opt: None,
+    };
+    let mut a = Analyzer::new(lines, "");
+    let (profile, exit) = watched_input(
+        file,
+        None,
+        &prepared,
+        (&store, &[]),
+        &[],
+        o,
+        &mut a,
+        &mut None,
+    )?;
+    let debug = recant_lift::position::Debug::of("");
+    finish_analysis(file, None, &mut a, &debug, profile, exit)
+}
+
 /// [`analyze_io`]; with `zero_burn` (`--zero-burn`), a program that holds a
 /// burn or unburn is refused before either run ([`crate::zero_burn_gate`]).
 fn analyze_gated(

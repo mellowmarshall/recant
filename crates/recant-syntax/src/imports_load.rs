@@ -287,7 +287,7 @@ impl Loader {
                 }
             }
         };
-        let child = match FileContext::new(&target, file.read).and_then(|child| {
+        let child = match file.child(&target).and_then(|child| {
             let manifest = child.manifest.as_ref().filter(|m| {
                 file.manifest
                     .as_ref()

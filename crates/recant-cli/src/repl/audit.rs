@@ -4,7 +4,7 @@ use super::exec::Limits;
 use super::inspect::{procedures, session, with};
 use super::session::Defs;
 use super::{Reply, render};
-use recant_mir::ir::{Dir, FlagOp, Instr, Link, MemOp, Module, Proc, Region, Value};
+use recant_mir::ir::{Dir, FlagOp, Instr, Link, MemOp, Module, Proc, Region, UpdateOp, Value};
 use recant_syntax::render::string;
 use std::collections::HashMap;
 
@@ -284,4 +284,68 @@ pub(super) fn swaps(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, St
         });
     }
     audit("swaps in", target, limits.opt, &sites)
+}
+
+#[doc = "`:burns [PROC]`: every R-MIR burn or unburn instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
+pub(super) fn burns(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    let (module, target) = proc_target("burns", defs, limits, rest)?;
+    let procs = defs.has_main().then_some(&module.main);
+    let mut sites: Vec<(String, String)> = Vec::new();
+    let chosen = procs.into_iter().chain(&module.procs);
+    for p in chosen.filter(|p| target.is_none_or(|t| p.name == t)) {
+        walk_slots(p, |instr, slot| {
+            let Instr::Flag { op, src, .. } = instr else {
+                return;
+            };
+            let op = match op {
+                FlagOp::Burn => "burn",
+                FlagOp::Unburn => "unburn",
+                _ => return,
+            };
+            let var = slot_name(slot, &module.vars, *src);
+            sites.push((
+                format!("  {}: {op} {var}\n", p.name),
+                format!(
+                    "{{\"proc\":{},\"op\":{},\"var\":{}}}",
+                    string(&p.name),
+                    string(op),
+                    string(&var)
+                ),
+            ));
+        });
+    }
+    audit("burns in", target, limits.opt, &sites)
+}
+
+#[doc = "`:updates [PROC]`: every R-MIR arithmetic or rotate update instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
+pub(super) fn updates(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    let (module, target) = proc_target("updates", defs, limits, rest)?;
+    let procs = defs.has_main().then_some(&module.main);
+    let mut sites: Vec<(String, String)> = Vec::new();
+    let chosen = procs.into_iter().chain(&module.procs);
+    for p in chosen.filter(|p| target.is_none_or(|t| p.name == t)) {
+        walk_slots(p, |instr, slot| {
+            let Instr::Update { op, src, .. } = instr else {
+                return;
+            };
+            let op = match op {
+                UpdateOp::Add => "add",
+                UpdateOp::Sub => "sub",
+                UpdateOp::Xor => "xor",
+                UpdateOp::Rotl => "rotl",
+                UpdateOp::Rotr => "rotr",
+            };
+            let var = slot_name(slot, &module.vars, *src);
+            sites.push((
+                format!("  {}: {op} {var}\n", p.name),
+                format!(
+                    "{{\"proc\":{},\"op\":{},\"var\":{}}}",
+                    string(&p.name),
+                    string(op),
+                    string(&var)
+                ),
+            ));
+        });
+    }
+    audit("updates in", target, limits.opt, &sites)
 }

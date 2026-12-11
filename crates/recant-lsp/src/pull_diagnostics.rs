@@ -52,19 +52,16 @@ pub(crate) fn workspace(
     }
     let _ = optional_string(params, "identifier")?;
     let mut previous = BTreeMap::new();
-    match params.get("previousResultIds") {
-        None | Some(Json::Null) => {}
-        Some(Json::Array(entries)) => {
-            for entry in entries {
-                let uri = entry.get("uri").and_then(Json::str).ok_or(INVALID_PARAMS)?;
-                let value = entry
-                    .get("value")
-                    .and_then(Json::str)
-                    .ok_or(INVALID_PARAMS)?;
-                previous.insert(uri, value);
-            }
-        }
-        Some(_) => return Err(INVALID_PARAMS),
+    let Some(Json::Array(entries)) = params.get("previousResultIds") else {
+        return Err(INVALID_PARAMS);
+    };
+    for entry in entries {
+        let uri = entry.get("uri").and_then(Json::str).ok_or(INVALID_PARAMS)?;
+        let value = entry
+            .get("value")
+            .and_then(Json::str)
+            .ok_or(INVALID_PARAMS)?;
+        previous.insert(uri, value);
     }
     let mut reports = Vec::with_capacity(analyses.len());
     for (uri, doc) in analyses {

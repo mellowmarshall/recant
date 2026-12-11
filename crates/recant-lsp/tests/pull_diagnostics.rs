@@ -254,6 +254,8 @@ fn pull_diagnostics_reject_invalid_params() {
     for params in [
         Json::Null,
         Json::Array(vec![]),
+        object([]),
+        object([("previousResultIds", Json::Null)]),
         object([("previousResultIds", number(1))]),
         object([("previousResultIds", object([]))]),
         object([(
@@ -264,7 +266,10 @@ fn pull_diagnostics_reject_invalid_params() {
             "previousResultIds",
             Json::Array(vec![object([("value", string("abc"))])]),
         )]),
-        object([("identifier", number(7))]),
+        object([
+            ("previousResultIds", Json::Array(vec![])),
+            ("identifier", number(7)),
+        ]),
     ] {
         let resp = client.request("workspace/diagnostic", params);
         assert_eq!(error_code(&resp), -32602, "{resp:?}");

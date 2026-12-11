@@ -116,7 +116,7 @@ fn json(a: &Args, status: &Status, burn_sites: u64, s: &Stats) -> String {
          \"memory\":{},\"consts\":{},\"bytes\":{},\"lines\":{}}},\"code\":{code},\"diff\":{diff}}}\n",
         status.ok(),
         status.name(),
-        string(&a.file),
+        string(a.path()),
         lang(&a.lang),
         string(&a.name),
         a.opt,
@@ -158,7 +158,7 @@ pub(super) fn report(a: &Args, status: &Status, burn_sites: u64, s: &Stats) -> R
             }
             Status::Refused => warn!(
                 "recant: error: --zero-burn failed: {} contains {burn_sites} burn site(s); {}",
-                a.file,
+                a.path(),
                 match &a.out {
                     Some(out) => format!("{out} was not written"),
                     None => "no binding was generated".into(),

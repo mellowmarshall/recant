@@ -70,11 +70,16 @@ use json::Status;
 
 #[doc = "Check the kernel, generate its bindings, and write the requested output."]
 pub fn command(args: &args::Args) -> Result<Exit, Exit> {
-    let src = stages::read(&args.file)?;
-    let module = stages::module(&args.file, &src, args.opt)?;
-    let path = std::path::Path::new(&args.file);
+    let name = args.path();
+    let src = if args.stdin {
+        crate::check_gate::read_stdin()?
+    } else {
+        stages::read(&args.file)?
+    };
+    let module = stages::module(name, &src, args.opt)?;
+    let path = std::path::Path::new(name);
     let layout = recant_syntax::host_layout::read_file_tagged(path, &src, true).map_err(|ds| {
-        stages::report(&args.file, &ds, &src);
+        stages::report(name, &ds, &src);
         Exit::Diagnostics
     })?;
     let kernel = stages::checked(&module, |_| {
@@ -100,7 +105,7 @@ pub fn command(args: &args::Args) -> Result<Exit, Exit> {
         python::generate(&kernel)
     };
     let text = if args.consts {
-        let exported = exported(path, &src, &args.file)?;
+        let exported = exported(path, &src, name)?;
         stats.consts = exported.len();
         consts::attach(text, &exported, &args.lang, &args.name)
     } else {

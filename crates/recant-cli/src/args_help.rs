@@ -30,6 +30,7 @@ pub fn usage() -> String {
                  [--stdin-filepath PATH] (input: FILE.rc|-)
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
                  [--opt] [--consts] [--check [--diff]] [--json] [--zero-burn]
+                 [--stdin-filepath PATH] (input: FILE.rc|-)
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE] [--stats] [--json]
                    [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
@@ -115,6 +116,9 @@ pub fn usage() -> String {
              applies the verified R-MIR optimizer first. --consts also exports
              top-level scalar, 1D array and byte string constants. --check compares
              the bindings with the --out FILE and writes nothing (exit 1 on drift).
+             - reads the one source from stdin, after -- it is a file named -;
+             --stdin-filepath PATH names stdin in diagnostics, refusals and --json
+             and resolves its imports from PATH's directory
   build      print the PISA-T assembly, or write it to OUT.s with -o
              --stats: instruction, variable, register, spill and PISA-T family counts
              (stderr when the assembly goes to stdout, else stdout); --json: one

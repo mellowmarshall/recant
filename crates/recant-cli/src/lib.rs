@@ -31,6 +31,7 @@ pub mod args_help;
 #[doc = "Arguments for the thermodynamic linter."]
 pub mod args_lint;
 pub mod args_onnx;
+pub(crate) mod args_path;
 pub mod args_test;
 pub mod bench;
 pub mod bindgen;

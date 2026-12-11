@@ -40,7 +40,7 @@ pub fn onnx<'a>(
             (Some(file.as_str()), "the model"),
             (val("--verify-ort"), "the record"),
         ] {
-            if input.is_some_and(|i| crate::args::same_file(out, i)) {
+            if input.is_some_and(|i| crate::args_path::same_file(out, i)) {
                 return Err(format!("`--emit-rc {out}` would overwrite {what}"));
             }
         }

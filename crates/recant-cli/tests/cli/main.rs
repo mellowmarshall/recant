@@ -25,6 +25,7 @@ mod bindgen_native;
 mod bindgen_opt_consts;
 mod bindgen_python;
 mod bindgen_python_validation;
+mod bindgen_stdin;
 mod bindgen_tagged_c_rust;
 mod bindgen_tagged_python;
 mod bindgen_v2;

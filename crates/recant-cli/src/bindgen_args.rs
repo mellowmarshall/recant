@@ -16,11 +16,27 @@ pub struct Args {
     pub(super) json: bool,
     pub(super) zero_burn: bool,
     pub(super) diff: bool,
+    #[doc = "The source is standard input (`-` before `--`), and `file` is `-`."]
+    pub(super) stdin: bool,
+    #[doc = "The path `--stdin-filepath` gives standard input."]
+    pub(super) stdin_filepath: Option<String>,
+}
+
+impl Args {
+    #[doc = "The name of the source: `file`, or for standard input its `--stdin-filepath`, else `-`."]
+    pub(super) fn path(&self) -> &str {
+        if self.stdin {
+            self.stdin_filepath.as_deref().unwrap_or("-")
+        } else {
+            &self.file
+        }
+    }
 }
 
 #[doc = "Parse bindgen's file and flags, rejecting duplicates and unknown options."]
 pub fn parse(args: &[String]) -> Result<Args, String> {
-    let mut file = None;
+    let mut file: Option<String> = None;
+    let mut stdin_count = 0usize;
     let mut options = BTreeMap::new();
     let mut switches = BTreeSet::new();
     let mut files_only = false;
@@ -38,7 +54,10 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                 return Err(format!("duplicate option {a}"));
             }
         } else if !files_only && a.starts_with('-') && a != "-" {
-            if !matches!(a.as_str(), "--lang" | "--out" | "--name") {
+            if !matches!(
+                a.as_str(),
+                "--lang" | "--out" | "--name" | "--stdin-filepath"
+            ) {
                 return Err(format!("unknown bindgen option `{a}`"));
             }
             let value = it
@@ -48,11 +67,35 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             if options.insert(a.as_str(), value.clone()).is_some() {
                 return Err(format!("duplicate option {a}"));
             }
+        } else if !files_only && a == "-" {
+            stdin_count += 1;
         } else if file.replace(a.clone()).is_some() {
             return Err("bindgen takes exactly one file".into());
         }
     }
-    let file = file.ok_or("bindgen needs FILE.rc")?;
+    if stdin_count > 1 {
+        return Err("stdin `-` cannot be given twice".into());
+    }
+    let stdin = stdin_count == 1;
+    if let (true, Some(f)) = (stdin, &file) {
+        return Err(format!(
+            "stdin `-` and the file `{f}` together: `bindgen` takes one input"
+        ));
+    }
+    let file = match file {
+        Some(file) => file,
+        None if stdin => "-".to_string(),
+        None => return Err("bindgen needs FILE.rc".into()),
+    };
+    let stdin_filepath = options.remove("--stdin-filepath");
+    if let Some(path) = &stdin_filepath {
+        if path.is_empty() {
+            return Err("--stdin-filepath needs a non-empty PATH".into());
+        }
+        if !stdin {
+            return Err("--stdin-filepath requires stdin `-`".into());
+        }
+    }
     let lang = options.remove("--lang").ok_or(
         "bindgen needs --lang c|rust|python|cpp|go|ts|js (aliases py, c++, typescript, javascript)",
     )?;
@@ -89,9 +132,13 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     if diff && !check {
         return Err("--diff requires --check".into());
     }
-    if out
-        .as_ref()
-        .is_some_and(|p| crate::args::same_file(p, &file))
+    let input = if stdin {
+        stdin_filepath.as_deref()
+    } else {
+        Some(file.as_str())
+    };
+    if let (Some(out), Some(input)) = (out.as_deref(), input)
+        && crate::args_path::same_file(out, input)
     {
         return Err("--out must not replace the input file".into());
     }
@@ -106,5 +153,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         json: switches.contains("--json"),
         zero_burn: switches.contains("--zero-burn"),
         diff,
+        stdin,
+        stdin_filepath,
     })
 }

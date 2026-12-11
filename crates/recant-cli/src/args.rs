@@ -2,8 +2,8 @@
 //! recant-emu's CLI): one command, one file, and the command's flags. A flag
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
-//! Before `--`, `lint`, `check`, `cost`, `mir` and `build` read `-` as standard
-//! input.
+//! Before `--`, `lint`, `check`, `cost`, `mir`, `build` and `bindgen` read `-`
+//! as standard input.
 
 use crate::args_check;
 use crate::args_cost::{self, CostCmd};
@@ -18,7 +18,6 @@ use crate::man::{self, ManCmd};
 use crate::sarif::OutputFormat;
 use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word, words};
 use recant_emu::step::DEFAULT_STEPS;
-use std::path::Path;
 
 #[path = "doctor.rs"]
 pub(crate) mod doctor;
@@ -331,13 +330,13 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     if cmd == "mir" {
         let args = crate::mir_export::parse(files, stdin_count, &get)?;
         let named = args.stdin_filepath.as_deref();
-        guard_output(args.out.as_deref(), args.stdin, &args.file, named)?;
+        crate::args_path::guard_output(args.out.as_deref(), args.stdin, &args.file, named)?;
         return Ok(Some(Cmd::Mir(args)));
     }
     if cmd == "build" {
         let args = crate::build_cmd::parse(files, stdin_count, &get)?;
         let named = args.stdin_filepath.as_deref();
-        guard_output(args.out.as_deref(), args.stdin, &args.file, named)?;
+        crate::args_path::guard_output(args.out.as_deref(), args.stdin, &args.file, named)?;
         return Ok(Some(Cmd::Build(args)));
     }
     let file = files.pop().ok_or("no input file")?;
@@ -350,7 +349,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     if !sets.is_empty() && get("--lift").is_some() {
         return Err("--set requires a Recant source file, not --lift".into());
     }
-    guard_output(val("-o"), false, &file, None)?;
+    crate::args_path::guard_output(val("-o"), false, &file, None)?;
     Ok(Some(match cmd {
         "bench" => Cmd::Bench(crate::bench::args::parse(file, sets, &get)?),
         "onnx" => Cmd::Onnx(args_onnx::onnx(file, get("--json").is_some(), &val)?),
@@ -437,43 +436,6 @@ fn run_cmd<'a>(
         check,
         zero_burn: get("--zero-burn").is_some(),
     })
-}
-
-/// Refuse `-o OUT` when it names the input: `file`, or with `stdin` the
-/// name `--stdin-filepath` gives it (unnamed standard input is no file).
-fn guard_output(
-    out: Option<&str>,
-    stdin: bool,
-    file: &str,
-    stdin_filepath: Option<&str>,
-) -> Result<(), String> {
-    let input = if stdin { stdin_filepath } else { Some(file) };
-    match (out, input) {
-        (Some(out), Some(input)) if same_file(out, input) => {
-            Err(format!("`-o {out}` would overwrite the input"))
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Whether the paths `a` and `b` name one file (spelled alike, or the
-/// same file once both exist, including hard links).
-pub(crate) fn same_file(a: &str, b: &str) -> bool {
-    if a == b || Path::new(a) == Path::new(b) {
-        return true;
-    }
-    if std::fs::canonicalize(a)
-        .ok()
-        .is_some_and(|p| Some(p) == std::fs::canonicalize(b).ok())
-    {
-        return true;
-    }
-    #[cfg(unix)]
-    if let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) {
-        use std::os::unix::fs::MetadataExt;
-        return ma.dev() == mb.dev() && ma.ino() == mb.ino();
-    }
-    false
 }
 
 fn listing(cmd: &str, rest: &[String]) -> Result<bool, String> {

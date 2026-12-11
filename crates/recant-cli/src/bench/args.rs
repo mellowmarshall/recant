@@ -146,7 +146,7 @@ pub(crate) fn parse<'a>(
     let baseline = path("--baseline")?;
     let save_baseline = path("--save-baseline")?;
     if let Some(s) = &save_baseline
-        && crate::args::same_file(s, &file)
+        && crate::args_path::same_file(s, &file)
     {
         return Err(format!("`--save-baseline {s}` would overwrite the input"));
     }

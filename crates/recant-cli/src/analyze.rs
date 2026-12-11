@@ -303,11 +303,17 @@ fn analyze_gated_src(
             )
         }
         None => {
-            let compiled = stages::compile_native(file, src, opt)?;
-            let named =
-                crate::named_store::resolve_src_with(file, src, &compiled.module, sets, o, &|p| {
-                    compiled.imports.read(p)
-                })?;
+            let compiled = stages::compile_native(file, src, opt, !sets.is_empty())?;
+            let named = crate::named_store::resolve_prepared(
+                file,
+                src,
+                &compiled.module,
+                sets,
+                o,
+                &compiled.arrays,
+                compiled.layout.as_ref(),
+                &|p| compiled.imports.read(p),
+            )?;
             let store = stages::start(&compiled.module, &named)?;
             let lines = if opt {
                 Lines::unmapped(&compiled.module)

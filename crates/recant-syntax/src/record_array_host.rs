@@ -8,10 +8,10 @@ pub(crate) fn kind(name: &str, tuple_names: &HashMap<String, String>) -> Kind {
     if let Some((record, len)) = parts(name) {
         Kind::RecordArray(
             len.parse().expect("resolved array length"),
-            super::host_layout::record_name(record, tuple_names),
+            super::host_layout_records::record_name(record, tuple_names),
         )
     } else {
-        Kind::Record(super::host_layout::record_name(name, tuple_names))
+        Kind::Record(super::host_layout_records::record_name(name, tuple_names))
     }
 }
 

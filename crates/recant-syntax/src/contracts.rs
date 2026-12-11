@@ -53,11 +53,31 @@ pub(crate) struct Found {
     pub(crate) origins: HashMap<String, String>,
     pub(crate) loops: Loops,
     pub(crate) imported_sources: ImportSnapshot,
+    pub(crate) host_layout: Option<crate::host_layout::Layout>,
 }
 
 impl Found {
-    pub(crate) fn with_imports(mut self, imports: ImportSnapshot) -> Self {
+    pub(crate) fn with_parsed(
+        mut self,
+        imports: ImportSnapshot,
+        mut host: Option<crate::host_layout::Layout>,
+    ) -> Self {
+        if let Some(layout) = &mut host {
+            for region in &self.arrays {
+                if !layout
+                    .arrays
+                    .iter()
+                    .any(|(name, _, _)| name == &region.name)
+                {
+                    layout
+                        .arrays
+                        .push((region.name.clone(), region.base, region.len));
+                }
+            }
+            layout.arrays.sort_by_key(|a| a.1);
+        }
         self.imported_sources = imports;
+        self.host_layout = host;
         self
     }
 }
@@ -93,9 +113,28 @@ pub fn parse_file_snapshot(
     path: &Path,
     src: &str,
 ) -> Result<(Contracted, ImportSnapshot), Vec<Diagnostic>> {
-    let (program, found, edition) = crate::parse::parse_file_contracted(path, src)?;
+    let (contracted, _, imports) = parse_file_with_layout(path, src, false)?;
+    Ok((contracted, imports))
+}
+
+#[doc = "Parse and check `src` as `path`, returning the checked program, optional single-pass tagged host layout, and loaded import snapshot."]
+pub fn parse_file_with_layout(
+    path: &Path,
+    src: &str,
+    with_layout: bool,
+) -> Result<
+    (
+        Contracted,
+        Option<crate::host_layout::Layout>,
+        ImportSnapshot,
+    ),
+    Vec<Diagnostic>,
+> {
+    let (program, found, edition) =
+        crate::parse::parse_file_contracted_layout(path, src, with_layout)?;
     check(&program)?;
     let imports = found.imported_sources;
+    let layout = found.host_layout;
     let contracted = Contracted {
         program,
         edition,
@@ -109,7 +148,7 @@ pub fn parse_file_snapshot(
         arrays: found.arrays,
         loops: found.loops,
     };
-    Ok((contracted, imports))
+    Ok((contracted, layout, imports))
 }
 
 /// Parse and check a file, reading imported text through the supplied reader.

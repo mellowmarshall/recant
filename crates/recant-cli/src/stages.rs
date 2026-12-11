@@ -55,37 +55,23 @@ fn diagnosed(
     src: &str,
     flags: bool,
 ) -> Result<Result<Module, Vec<Diagnostic>>, Exit> {
-    Ok(diagnosed_with(file, src, flags)?.map(|(m, _)| m))
-}
-
-fn diagnosed_with(
-    file: Option<&str>,
-    src: &str,
-    flags: bool,
-) -> Result<Result<(Module, recant_syntax::contracts::ImportSnapshot), Vec<Diagnostic>>, Exit> {
-    let (parsed, imports) = match file {
-        Some(f) => match recant_syntax::contracts::parse_file_snapshot(Path::new(f), src) {
-            Ok(x) => x,
-            Err(ds) => return Ok(Err(ds)),
-        },
-        None => match recant_syntax::contracts::parse(src) {
-            Ok(p) => (p, recant_syntax::contracts::ImportSnapshot::default()),
-            Err(ds) => return Ok(Err(ds)),
-        },
+    let parsed = match file {
+        Some(f) => recant_syntax::contracts::parse_file(Path::new(f), src),
+        None => recant_syntax::contracts::parse(src),
+    };
+    let parsed = match parsed {
+        Ok(p) => p,
+        Err(ds) => return Ok(Err(ds)),
     };
     let (m, map) = match lower_contracted(&parsed) {
         Ok(x) => x,
         Err(ds) => return Ok(Err(ds)),
     };
     if !flags {
-        return Ok(Ok((m, imports)));
+        return Ok(Ok(m));
     }
     let ds = checked(&m, |c| Ok(park::diagnostics(c, &map)))?;
-    Ok(if ds.is_empty() {
-        Ok((m, imports))
-    } else {
-        Err(ds)
-    })
+    Ok(if ds.is_empty() { Ok(m) } else { Err(ds) })
 }
 
 /// The checked program of `src`, lowered to R-MIR; with `opt`, optimized
@@ -99,13 +85,20 @@ pub(crate) struct CompiledNative {
     pub(crate) module: Module,
     pub(crate) map: recant_mir::lower::SourceMap,
     pub(crate) denied: crate::analyze_deny::Denied,
+    pub(crate) arrays: Vec<recant_ast::contracts::Region>,
+    pub(crate) layout: Option<recant_syntax::host_layout::Layout>,
     pub(crate) imports: recant_syntax::contracts::ImportSnapshot,
 }
 
-#[doc = "Compile `src` named `file` once, returning the module, source map, deny list, and import snapshot."]
-pub(crate) fn compile_native(file: &str, src: &str, opt: bool) -> Result<CompiledNative, Exit> {
-    let (contracted, imports) =
-        match recant_syntax::contracts::parse_file_snapshot(Path::new(file), src) {
+#[doc = "Compile `src` named `file` once, returning the module, source map, deny list, array regions, optional host layout, and import snapshot."]
+pub(crate) fn compile_native(
+    file: &str,
+    src: &str,
+    opt: bool,
+    need_layout: bool,
+) -> Result<CompiledNative, Exit> {
+    let (contracted, layout, imports) =
+        match recant_syntax::contracts::parse_file_with_layout(Path::new(file), src, need_layout) {
             Ok(x) => x,
             Err(ds) => {
                 report(file, &ds, src);
@@ -116,6 +109,7 @@ pub(crate) fn compile_native(file: &str, src: &str, opt: bool) -> Result<Compile
         names: contracted.denied.clone(),
         origins: contracted.origins.clone(),
     };
+    let arrays = contracted.arrays.clone();
     let (m, map) = match lower_contracted(&contracted) {
         Ok(x) => x,
         Err(ds) => {
@@ -137,18 +131,10 @@ pub(crate) fn compile_native(file: &str, src: &str, opt: bool) -> Result<Compile
         module,
         map,
         denied,
+        arrays,
+        layout,
         imports,
     })
-}
-
-#[doc = "Compile `src` named `file` and return the captured import snapshot for consistent host-layout resolution."]
-pub(crate) fn module_snapshot(
-    file: &str,
-    src: &str,
-    opt: bool,
-) -> Result<(Module, recant_syntax::contracts::ImportSnapshot), Exit> {
-    let compiled = compile_native(file, src, opt)?;
-    Ok((compiled.module, compiled.imports))
 }
 
 /// [`module`] without the park-flag check: `recant mir`, a view of the

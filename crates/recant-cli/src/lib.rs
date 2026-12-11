@@ -272,7 +272,15 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         }
         Cmd::Analyze(mut a) => {
             let name = a.path().to_owned();
-            a.energy.params = project::energy_params(&name, a.energy.params.take())?;
+            a.energy.params = if a.lift.is_none() {
+                let manifest = project::configuration(&name)?;
+                project::defaults(manifest.as_ref(), a.energy.params.take(), |m| {
+                    m.energy.params.as_ref()
+                })
+                .map_err(|e| stages::fail(Exit::Usage, e))?
+            } else {
+                project::energy_params(&name, a.energy.params.take())?
+            };
             let parsed_energy = profile_energy::params(&a.energy)?;
             let src = if a.stdin {
                 check_gate::read_stdin()?

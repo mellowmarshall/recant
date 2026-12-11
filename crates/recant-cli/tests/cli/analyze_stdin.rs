@@ -217,6 +217,7 @@ fn analyze_stdin_filepath_resolves_imports_project_params_deny_diagnostics_and_z
             ("proj/recant.toml", MANIFEST),
             ("proj/p.params", PARAMS_1MHZ),
             ("proj/src/lib.rc", LIB),
+            ("override.params", PARAMS_1MHZ),
         ],
     );
 
@@ -278,6 +279,23 @@ fn analyze_stdin_filepath_resolves_imports_project_params_deny_diagnostics_and_z
         proj_piped.out.contains("p.params"),
         "project params from recant.toml: {}",
         proj_piped.out
+    );
+    let override_piped = analyze_pipe(
+        &tree,
+        &[
+            "-",
+            "--stdin-filepath",
+            "proj/src/virtual.rc",
+            "--params",
+            "override.params",
+            "--json",
+        ],
+        IMPORTER,
+    );
+    assert!(
+        override_piped.ok().contains("override.params") && !override_piped.out.contains("p.params"),
+        "explicit --params override retained: {}",
+        override_piped.out
     );
 
     let deny_disk = {
@@ -466,9 +484,32 @@ fn analyze_literal_dash_reads_file_and_usage_errors_fail_before_reading_stdin() 
             Exit::Diagnostics,
             "recant: ",
         ),
+        (
+            &[
+                "-",
+                "--stdin-filepath",
+                "broken_proj/src/a.rc",
+                "--params",
+                "one.params",
+            ],
+            Exit::Diagnostics,
+            "recant: ",
+        ),
     ] {
         analyze_unread_stdin(&tree, args).says(exit, want);
     }
+    analyze_bytes(
+        tree.path(),
+        &[
+            "-",
+            "--stdin-filepath",
+            "broken_proj/src/a.rc",
+            "--params",
+            "one.params",
+        ],
+        INVALID_UTF8,
+    )
+    .says(Exit::Diagnostics, "recant: ");
 }
 
 #[test]

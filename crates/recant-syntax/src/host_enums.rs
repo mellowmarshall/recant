@@ -96,7 +96,7 @@ pub(crate) fn collect(
             let variants = def.variants.as_ref()?;
             let words = def.fields.len().saturating_sub(1);
             Some(EnumInfo {
-                record: crate::host_layout::record_name(name, tuple_names),
+                record: crate::host_layout_records::record_name(name, tuple_names),
                 source: name.strip_prefix("enum ").unwrap_or(name).to_owned(),
                 variants: variants.iter().map(|v| v.name.clone()).collect(),
                 unit_only: variants
@@ -174,7 +174,7 @@ fn record(
     if let Some(variants) = &def.variants {
         let payload_words = def.fields.len().saturating_sub(1);
         out.push(PayloadSlot::EnumTag {
-            record: crate::host_layout::record_name(name, tuple_names),
+            record: crate::host_layout_records::record_name(name, tuple_names),
             count: variants.len() as u32,
             payload_words,
         });

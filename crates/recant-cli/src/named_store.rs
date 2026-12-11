@@ -61,19 +61,41 @@ pub(crate) fn resolve_src(
     sets: &[Set],
     o: &RunOpts,
 ) -> Result<RunOpts, Exit> {
-    resolve_src_with(file, src, m, sets, o, &|p| std::fs::read_to_string(p))
+    resolve_src_on("", file, src, m, sets, o, &|p| std::fs::read_to_string(p))
 }
 
-#[doc = "Resolve `--set` and declared array storage for `src` using `read` for imported files."]
-pub(crate) fn resolve_src_with(
+#[doc = "Resolve `--set` and declared array storage from single-pass compilation products without re-parsing."]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_prepared(
     file: &str,
     src: &str,
     m: &Module,
     sets: &[Set],
     o: &RunOpts,
+    arrays: &[recant_ast::contracts::Region],
+    layout: Option<&Layout>,
     read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
 ) -> Result<RunOpts, Exit> {
-    resolve_src_on("", file, src, m, sets, o, read)
+    if sets.is_empty() {
+        if o.store.is_some() || !stages::uses_memory(m) {
+            return Ok(o.clone());
+        }
+        let words = arrays
+            .iter()
+            .map(|r| r.base.saturating_add(r.len))
+            .max()
+            .unwrap_or(0);
+        return Ok(memory_store(m, o, words));
+    }
+    let owned;
+    let layout = match layout {
+        Some(layout) => layout,
+        None => {
+            owned = layout_src_with(file, src, read)?;
+            &owned
+        }
+    };
+    apply_sets("", layout, m, sets, o)
 }
 
 pub(crate) fn resolve_on(
@@ -109,14 +131,29 @@ fn resolve_src_on(
         if o.store.is_some() || !stages::uses_memory(m) {
             return Ok(o.clone());
         }
-        let store = match declared_memory_src_with(file, src, read) {
-            0 => None,
-            n => Some(vec![0; m.vars.len() + n as usize]),
-        };
-        return Ok(RunOpts { store, ..o.clone() });
+        return Ok(memory_store(
+            m,
+            o,
+            declared_memory_src_with(file, src, read),
+        ));
     }
     let layout = layout_src_with(file, src, read)?;
-    let mut store = build(&layout, &m.vars, sets)
+    apply_sets(side, &layout, m, sets, o)
+}
+
+fn memory_store(m: &Module, o: &RunOpts, words: u32) -> RunOpts {
+    let store = (words > 0).then(|| vec![0; m.vars.len() + words as usize]);
+    RunOpts { store, ..o.clone() }
+}
+
+fn apply_sets(
+    side: &str,
+    layout: &Layout,
+    m: &Module,
+    sets: &[Set],
+    o: &RunOpts,
+) -> Result<RunOpts, Exit> {
+    let mut store = build(layout, &m.vars, sets)
         .map_err(|e| fail(Exit::Usage, format!("--set {side}{e} {HINT}")))?;
     if !stages::uses_memory(m) {
         store.truncate(m.vars.len());

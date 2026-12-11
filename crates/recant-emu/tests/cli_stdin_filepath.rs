@@ -533,19 +533,21 @@ fn virtual_path_is_never_opened_and_file_input_preserves_script_open_order() {
     make_fifo(&prog_pipe);
     make_fifo(&cmd_pipe);
 
-    let mut producer = Command::new("sh")
-        .args([
-            "-c",
-            "printf 'HALT\\n' > \"$1\" && printf 'where\\n' > \"$2\"",
-            "_",
-            prog_pipe.to_str().unwrap(),
-            cmd_pipe.to_str().unwrap(),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("start fifo producer");
+    let mut producer = Reap(Some(
+        Command::new("sh")
+            .args([
+                "-c",
+                "printf 'HALT\\n' > \"$1\" && printf 'where\\n' > \"$2\"",
+                "_",
+                prog_pipe.to_str().unwrap(),
+                cmd_pipe.to_str().unwrap(),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start fifo producer"),
+    ));
 
     let mut emu_child = Command::new(env!("CARGO_BIN_EXE_recant-emu"))
         .current_dir(dir.path())
@@ -568,14 +570,53 @@ fn virtual_path_is_never_opened_and_file_input_preserves_script_open_order() {
         if Instant::now() >= deadline {
             let _ = emu_child.kill();
             let _ = emu_child.wait();
-            let _ = producer.kill();
-            let _ = producer.wait();
+            drop(producer);
             panic!("recant-emu deadlocked opening --script before file input");
         }
         std::thread::sleep(Duration::from_millis(10));
     };
-    let prod_status = producer.wait().expect("wait fifo producer");
-    assert!(prod_status.success(), "fifo producer failed: {prod_status}");
-    let text = ok(out);
+    let text = if out.status.success() {
+        let prod_status = producer
+            .wait_until(deadline)
+            .expect("fifo producer timed out before exiting");
+        assert!(prod_status.success(), "fifo producer failed: {prod_status}");
+        ok(out)
+    } else {
+        drop(producer);
+        ok(out)
+    };
     assert!(text.contains("step 0 | F pc=0 | HALT"), "{text}");
+}
+
+#[cfg(unix)]
+struct Reap(Option<std::process::Child>);
+
+#[cfg(unix)]
+impl Reap {
+    fn wait_until(&mut self, deadline: Instant) -> Option<std::process::ExitStatus> {
+        let child = self.0.as_mut()?;
+        loop {
+            if let Some(status) = child.try_wait().expect("poll child") {
+                self.0 = None;
+                return Some(status);
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                self.0 = None;
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Reap {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }

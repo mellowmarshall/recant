@@ -30,6 +30,7 @@ mod json;
 mod rpc;
 mod scalar_constructors;
 mod symbols;
+mod sync;
 mod tuple_symbols;
 mod utf16;
 

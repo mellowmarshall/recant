@@ -168,6 +168,9 @@ fn debug_updates_audits_all_or_one_proc_with_exact_locations_and_deltas() {
         "update; updates; UPDATES; updates bump; updates main; updates quiet; goto prev",
         r#"
 assert all(j['ok'] for j in r[1:]), [j for j in r if not j['ok']]
+path = r[0]['backtrace'][0]['file']
+assert path.endswith('-debug.rc'), path
+locs = [f'{path}:{line}:2' for line in (3, 4, 9, 4, 3)]
 for idx in (2, 3):
   a = r[idx]['audit']
   assert r[idx]['step'] == 2
@@ -176,16 +179,18 @@ for idx in (2, 3):
   assert [e['proc'] for e in a['events']] == ['bump', 'bump', 'main', 'bump', 'bump']
   assert [e['dir'] for e in a['events']] == ['forward', 'forward', 'forward', 'backward', 'backward']
   assert [e['op'] for e in a['events']] == ['update Add', 'update Xor', 'update Sub', 'update Xor', 'update Sub']
-  assert [e['location'].split(':')[-2] for e in a['events']] == ['3', '4', '9', '4', '3']
+  assert [e['location'] for e in a['events']] == locs
   assert a['events'][0]['deltas'] == [{'target': 'x', 'before': 10, 'after': 15}]
   assert a['events'][2]['deltas'] == [{'target': 'x', 'before': 15, 'after': 14}]
   assert a['events'][4]['deltas'] == [{'target': 'x', 'before': 23, 'after': 18}]
 b = r[4]['audit']
 assert b['target'] == 'bump' and b['count'] == 4
 assert [e['step'] for e in b['events']] == [2, 3, 10, 11]
+assert [e['location'] for e in b['events']] == [locs[0], locs[1], locs[3], locs[4]]
 m = r[5]['audit']
 assert m['target'] == 'main' and m['count'] == 1
 assert [e['step'] for e in m['events']] == [5]
+assert [e['location'] for e in m['events']] == [locs[2]]
 q = r[6]['audit']
 assert q == {'command': 'updates', 'target': 'quiet', 'count': 0, 'events': []}
 assert r[6]['output'] == 'no updates in quiet\n'
@@ -206,14 +211,31 @@ assert [j['step'] for j in r[3:]] == [2, 0]
 assert [j['hit'] for j in r[3:]] == [None, None]
 "#,
     );
-    let shown = human(WORK, STORE, "updates; updates main; updates quiet");
+    let file = Temp::with("debug-v15-loc.rc", WORK);
+    let path = file.path().to_str().unwrap();
+    let r = recant(&[
+        "debug",
+        path,
+        "--commands",
+        "updates; updates main; updates quiet",
+        "--store",
+        "10,20",
+    ]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    let s2 = format!("  step 2: bump forward update Add {path}:3:2\n");
+    let s3 = format!("  step 3: bump forward update Xor {path}:4:2\n");
+    let s5 = format!("  step 5: main forward update Sub {path}:9:2\n");
+    let s10 = format!("  step 10: bump backward update Xor {path}:4:2\n");
+    let s11 = format!("  step 11: bump backward update Sub {path}:3:2\n");
     counts(
-        &shown,
+        &r.out,
         &[
             ("updates (5):\n", 1),
-            ("  step 2: bump forward update Add ", 1),
-            ("  step 5: main forward update Sub ", 2),
-            ("  step 11: bump backward update Sub ", 1),
+            (&s2, 1),
+            (&s3, 1),
+            (&s5, 2),
+            (&s10, 1),
+            (&s11, 1),
             ("updates in main (1):\n", 1),
             ("no updates in quiet\n", 1),
             ("error:", 0),

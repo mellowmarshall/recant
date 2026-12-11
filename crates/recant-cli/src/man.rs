@@ -332,6 +332,8 @@ fn render_emu() -> String {
             .IR W,W,... ]\n\
             .RB [ \\-\\-zero\\-burn ]\n\
             .RB [ \\-\\-check \" | \" \\-\\-disasm \" | \" \\-\\-round\\-trip ]\n\
+            .RB [ \\-\\-stdin\\-filepath\n\
+            .IR PATH ]\n\
             .RB [ \\-\\- ]\n\
             .IR FILE.s \" | \" \\-\n\
             .br\n\
@@ -352,6 +354,8 @@ fn render_emu() -> String {
             .RB [ \\-\\-input\n\
             .IR W,W,... ]\n\
             .RB [ \\-\\-zero\\-burn ]\n\
+            .RB [ \\-\\-stdin\\-filepath\n\
+            .IR PATH ]\n\
             .RB [ \\-\\- ]\n\
             .IR FILE.s \" | \" \\-\n\
             .SH DESCRIPTION\n\
@@ -381,6 +385,7 @@ fn render_emu() -> String {
             .TP\n.B \\-\\-debug\nRead reversible debugger commands from standard input.\n\
             .TP\n.BI \\-\\-script \" FILE\"\nRead debugger commands from FILE (implies \\-\\-debug). When FILE is \\-, read debugger commands from standard input in non\\-interactive script mode.\n\
             .TP\n.BI \\-\\-commands \" STR\"\nRun debugger commands from STR, split on semicolons or newlines, with # comments (implies \\-\\-debug; conflicts with \\-\\-script).\n\
+            .TP\n.BI \\-\\-stdin\\-filepath \" PATH\"\nName standard input (\\-) as PATH in diagnostics, \\-\\-check errors, and \\-\\-zero\\-burn refusals (requires \\-).\n\
             .TP\n.B \\-\\-\nEnd of options: the next argument is the path of the assembly file, even when it is \\-.\n\
             .TP\n.B \\-\nRead the assembly from standard input. Standard input cannot also supply debugger commands: \\- conflicts with \\-\\-debug and \\-\\-script \\- unless \\-\\-commands or \\-\\-script FILE supplies the commands.\n\
             .TP\n.B \\-\\-version\nPrint the version and exit (only as the sole argument).\n\

@@ -9,9 +9,10 @@ pub fn usage() -> String {
     format!(
         "usage: recant-emu [--trace [--trace-limit N]] [--backward] [--steps N] [--stats] [--json]
                   [--reg rN=V]... [--mem A=V]... [--input W,W,...]
-                  [--zero-burn] [--check | --disasm | --round-trip] [--] FILE.s | -
+                  [--zero-burn] [--check | --disasm | --round-trip]
+                  [--stdin-filepath PATH] [--] FILE.s | -
        recant-emu --debug [--script FILE | --commands STR] [--steps N] [--reg rN=V]... [--mem A=V]...
-                  [--input W,W,...] [--zero-burn] [--] FILE.s | -
+                  [--input W,W,...] [--zero-burn] [--stdin-filepath PATH] [--] FILE.s | -
 
   --trace          print one line per step
   --trace-limit N  print only the first N trace lines; the run goes on (needs --trace)
@@ -29,6 +30,7 @@ pub fn usage() -> String {
   --debug          read debugger commands from stdin
   --script FILE    read debugger commands from FILE, or stdin for - (implies --debug)
   --commands STR   run debugger commands split on ; or newlines (implies --debug)
+  --stdin-filepath PATH  name stdin (-) in diagnostics, check errors, and --zero-burn refusals
   --               end of options: the next argument is FILE.s, even when it is -
   -                read the assembly from stdin (stdin cannot also supply debugger commands)
 
@@ -67,16 +69,41 @@ pub struct Opts {
     pub zero_burn: bool,
     pub script: Option<Script>,
     pub commands: Option<String>,
+    pub stdin_filepath: Option<String>,
     pub overrides: Overrides,
     pub input: Input,
 }
+
+const FLAGS: &[&str] = &[
+    "--",
+    "-h",
+    "--help",
+    "--version",
+    "--trace",
+    "--trace-limit",
+    "--backward",
+    "--steps",
+    "--stats",
+    "--json",
+    "--reg",
+    "--mem",
+    "--input",
+    "--check",
+    "--disasm",
+    "--round-trip",
+    "--zero-burn",
+    "--debug",
+    "--script",
+    "--commands",
+    "--stdin-filepath",
+];
 
 impl Opts {
     /// The name of the program source in messages.
     pub fn source_name(&self) -> &str {
         match &self.input {
             Input::File(path) => path,
-            Input::Stdin => "stdin",
+            Input::Stdin => self.stdin_filepath.as_deref().unwrap_or("stdin"),
         }
     }
 }
@@ -152,6 +179,18 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
                 o.commands = Some(text.ok_or("--commands needs a command string")?.clone());
                 o.debug = true;
             }
+            "--stdin-filepath" => {
+                if o.stdin_filepath.is_some() {
+                    return Err("--stdin-filepath can only be given once".into());
+                }
+                let path = it
+                    .next()
+                    .filter(|p| !p.is_empty() && !FLAGS.contains(&p.as_str()));
+                o.stdin_filepath = Some(
+                    path.ok_or("--stdin-filepath needs a non-empty PATH")?
+                        .clone(),
+                );
+            }
             "--steps" => {
                 let n = value(&mut it, a)?;
                 o.steps = n.parse().map_err(|_| format!("bad step count `{n}`"))?;
@@ -211,6 +250,9 @@ fn validate(o: &Opts, stdin_program: bool) -> Result<(), String> {
     }
     if o.trace_limit.is_some() && !o.trace {
         return Err("--trace-limit needs --trace".into());
+    }
+    if o.stdin_filepath.is_some() && !stdin_program {
+        return Err("--stdin-filepath requires stdin `-`".into());
     }
     let commands_from_stdin =
         o.debug && o.commands.is_none() && !matches!(o.script, Some(Script::File(_)));

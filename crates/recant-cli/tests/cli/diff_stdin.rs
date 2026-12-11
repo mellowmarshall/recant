@@ -260,36 +260,181 @@ fn diff_pipe(dir: &Path, args: &[&str], stdin: &str) -> Res {
     diff_bytes_env(dir, args, stdin.as_bytes(), &[])
 }
 
-fn diff_unread_stdin(tree: &Tree, args: &[&str]) -> Res {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
-        .current_dir(tree.path())
-        .arg("diff")
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("run recant diff with open stdin");
-    let held_stdin = child.stdin.take().expect("piped stdin");
-    let deadline = Instant::now() + Duration::from_secs(5);
+struct Reap(Option<std::process::Child>);
+
+impl Drop for Reap {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn wait_bounded(mut child: Reap, deadline: Instant, context: &str) -> Res {
     loop {
-        if child.try_wait().expect("poll recant diff").is_some() {
-            let out = child.wait_with_output().expect("collect output");
-            drop(held_stdin);
+        if child
+            .0
+            .as_mut()
+            .expect("live child")
+            .try_wait()
+            .expect("poll recant diff")
+            .is_some()
+        {
+            let out = child
+                .0
+                .take()
+                .expect("finished child")
+                .wait_with_output()
+                .expect("collect output");
             return Res {
                 code: out.status.code(),
                 out: String::from_utf8(out.stdout).expect("utf-8 stdout"),
                 err: String::from_utf8(out.stderr).expect("utf-8 stderr"),
             };
         }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            drop(held_stdin);
-            panic!("recant diff blocked on stdin for args={args:?}");
-        }
+        assert!(
+            Instant::now() < deadline,
+            "recant diff timed out: {context}"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+fn diff_bounded(dir: &Path, args: &[&str]) -> Res {
+    let child = Reap(Some(
+        Command::new(env!("CARGO_BIN_EXE_recant"))
+            .current_dir(dir)
+            .arg("diff")
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run bounded recant diff"),
+    ));
+    wait_bounded(
+        child,
+        Instant::now() + Duration::from_secs(5),
+        &format!("args={args:?}"),
+    )
+}
+
+fn diff_unread_stdin(tree: &Tree, args: &[&str]) -> Res {
+    let mut child = Reap(Some(
+        Command::new(env!("CARGO_BIN_EXE_recant"))
+            .current_dir(tree.path())
+            .arg("diff")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run recant diff with open stdin"),
+    ));
+    let held_stdin = child
+        .0
+        .as_mut()
+        .expect("live child")
+        .stdin
+        .take()
+        .expect("piped stdin");
+    let res = wait_bounded(
+        child,
+        Instant::now() + Duration::from_secs(5),
+        &format!("unread stdin args={args:?}"),
+    );
+    drop(held_stdin);
+    res
+}
+
+#[cfg(target_os = "linux")]
+fn run_manifest_overwrite_case(
+    dir: &Path,
+    fifo_name: &str,
+    stdin_filepath: &str,
+    manifest_rel: &str,
+    stdin_src: &str,
+) -> Res {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let base_fifo = dir.join(fifo_name);
+    let status = Command::new("mkfifo")
+        .arg(&base_fifo)
+        .status()
+        .expect("create base fifo");
+    assert!(status.success(), "mkfifo failed");
+    let mut child = Reap(Some(
+        Command::new(env!("CARGO_BIN_EXE_recant"))
+            .current_dir(dir)
+            .args([
+                "diff",
+                fifo_name,
+                "-",
+                "--stdin-filepath",
+                stdin_filepath,
+                "--json",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run recant diff for manifest reuse"),
+    ));
+    let mut stdin_pipe = child
+        .0
+        .as_mut()
+        .expect("live child")
+        .stdin
+        .take()
+        .expect("piped stdin");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut fifo_writer = loop {
+        if child
+            .0
+            .as_mut()
+            .expect("live child")
+            .try_wait()
+            .expect("poll child before fifo open")
+            .is_some()
+        {
+            drop(stdin_pipe);
+            let out = child
+                .0
+                .take()
+                .expect("finished child")
+                .wait_with_output()
+                .expect("collect early exit");
+            panic!(
+                "child exited before opening {fifo_name}: {:?}\n{}\n{}",
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        match fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(0o4000)
+            .open(&base_fifo)
+        {
+            Ok(writer) => break writer,
+            Err(_) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => panic!("timed out opening {fifo_name}: {err}"),
+        }
+    };
+    fs::write(dir.join(manifest_rel), "[package\n")
+        .expect("corrupt manifest after pre-stdin validation");
+    fifo_writer
+        .write_all(CLEAN_BASE.as_bytes())
+        .expect("write base fifo");
+    drop(fifo_writer);
+    stdin_pipe
+        .write_all(stdin_src.as_bytes())
+        .expect("write stdin");
+    drop(stdin_pipe);
+    wait_bounded(child, deadline, stdin_filepath)
 }
 
 fn section<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
@@ -835,65 +980,98 @@ fn diff_stdin_filepath_resolves_virtual_imports_packages_fifos_and_symlinks() {
             no_cycle.out
         );
 
-        let race_tree = Tree::new(
-            "manifest-reuse",
-            &[
-                (
-                    "proj/recant.toml",
-                    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n[dependencies]\npkg = \"vendor\"\n",
-                ),
-                ("proj/vendor/helper.rc", PKG_HELPER),
-            ],
-        );
-        let base_fifo = race_tree.path().join("outside_base.fifo");
-        let status = Command::new("mkfifo")
-            .arg(&base_fifo)
-            .status()
-            .expect("create base fifo");
-        assert!(status.success(), "mkfifo failed");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
-            .current_dir(race_tree.path())
-            .args([
-                "diff",
+        #[cfg(target_os = "linux")]
+        {
+            let race_tree = Tree::new(
+                "manifest-reuse",
+                &[
+                    (
+                        "proj/recant.toml",
+                        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n[dependencies]\npkg = \"vendor\"\n",
+                    ),
+                    ("proj/vendor/helper.rc", PKG_HELPER),
+                ],
+            );
+            let res = run_manifest_overwrite_case(
+                race_tree.path(),
                 "outside_base.fifo",
-                "-",
-                "--stdin-filepath",
                 "proj/src/virtual.rc",
-                "--json",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("run recant diff for manifest reuse");
-        let mut stdin_pipe = child.stdin.take().expect("piped stdin");
-        let mut fifo_writer = fs::OpenOptions::new()
-            .write(true)
-            .open(&base_fifo)
-            .expect("open base fifo after manifest validation");
-        fs::write(race_tree.path().join("proj/recant.toml"), "[package\n")
-            .expect("corrupt manifest after pre-stdin validation");
-        fifo_writer
-            .write_all(CLEAN_BASE.as_bytes())
-            .expect("write base fifo");
-        drop(fifo_writer);
-        stdin_pipe
-            .write_all(PKG_IMPORTER.as_bytes())
-            .expect("write stdin");
-        drop(stdin_pipe);
-        let out = child
-            .wait_with_output()
-            .expect("wait for manifest reuse child");
-        let res = Res {
-            code: out.status.code(),
-            out: String::from_utf8(out.stdout).expect("utf-8 stdout"),
-            err: String::from_utf8(out.stderr).expect("utf-8 stderr"),
-        };
-        assert!(
-            res.ok().contains("\"target\":\"proj/src/virtual.rc\""),
-            "{}",
-            res.show()
-        );
+                "proj/recant.toml",
+                PKG_IMPORTER,
+            );
+            assert!(
+                res.ok().contains("\"target\":\"proj/src/virtual.rc\""),
+                "{}",
+                res.show()
+            );
+
+            let nested_tree = Tree::new(
+                "manifest-nested",
+                &[
+                    (
+                        "proj/recant.toml",
+                        "[package]\nname = \"outer\"\nversion = \"0.1.0\"\nedition = \"2027\"\n[dependencies]\nsub = \"nested\"\n",
+                    ),
+                    ("proj/outer.rc", PKG_HELPER),
+                    (
+                        "proj/nested/recant.toml",
+                        "[package]\nname = \"inner\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
+                    ),
+                    (
+                        "proj/nested/entry.rc",
+                        "edition \"2027\"\nimport \"../outer.rc\" as O\nconst INNER_STEP: u32 = O::STEP\n",
+                    ),
+                ],
+            );
+            let nested_src = "\
+edition \"2027\"
+import \"sub/entry.rc\" as S
+x: u32
+fn main() {
+  x += S::INNER_STEP
+}
+";
+            let nested_res = run_manifest_overwrite_case(
+                nested_tree.path(),
+                "nested_base.fifo",
+                "proj/src/virtual.rc",
+                "proj/recant.toml",
+                nested_src,
+            );
+            assert!(
+                nested_res
+                    .ok()
+                    .contains("\"target\":\"proj/src/virtual.rc\""),
+                "{}",
+                nested_res.show()
+            );
+
+            let alias_tree = Tree::new(
+                "manifest-alias",
+                &[
+                    (
+                        "proj/recant.toml",
+                        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n[dependencies]\npkg = \"vendor\"\n",
+                    ),
+                    ("proj/vendor/helper.rc", PKG_HELPER),
+                ],
+            );
+            symlink("proj", alias_tree.path().join("alias")).expect("create alias symlink");
+            let alias_res = run_manifest_overwrite_case(
+                alias_tree.path(),
+                "alias_base.fifo",
+                "alias/new/virtual.rc",
+                "proj/recant.toml",
+                PKG_IMPORTER,
+            );
+            assert!(
+                alias_res
+                    .ok()
+                    .contains("\"target\":\"alias/new/virtual.rc\""),
+                "{}",
+                alias_res.show()
+            );
+        }
     }
 }
 
@@ -1117,7 +1295,7 @@ fn diff_literal_dash_reads_file_and_errors_precede_stdin() {
             .status()
             .expect("create params fifo");
         assert!(status.success(), "mkfifo failed");
-        diff_pipe(
+        diff_bounded(
             file_tree.path(),
             &[
                 "clean.rc",
@@ -1126,7 +1304,6 @@ fn diff_literal_dash_reads_file_and_errors_precede_stdin() {
                 "--params",
                 "unopened.params",
             ],
-            "",
         )
         .says(
             Exit::Diagnostics,

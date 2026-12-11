@@ -151,12 +151,7 @@ pub(crate) fn parse_file_contracted_layout_manifest(
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
     let read = |path: &Path| std::fs::read_to_string(path);
     let mut file = match manifest {
-        Some(manifest) => FileContext {
-            path,
-            read: &read,
-            manifest,
-            capture_layout,
-        },
+        Some(manifest) => FileContext::with_manifest(path, &read, manifest, capture_layout),
         None => FileContext::new(path, &read).map_err(|d| vec![d])?,
     };
     file.capture_layout = capture_layout;
@@ -169,6 +164,7 @@ pub(crate) struct FileContext<'a> {
     pub(crate) path: &'a Path,
     pub(crate) read: &'a ReadImport<'a>,
     pub(crate) manifest: Option<crate::manifest::Manifest>,
+    pub(crate) known_manifests: Vec<crate::manifest::Manifest>,
     pub(crate) capture_layout: bool,
 }
 
@@ -176,24 +172,42 @@ impl<'a> FileContext<'a> {
     pub(crate) fn new(path: &'a Path, read: &'a ReadImport<'a>) -> Result<Self, Diagnostic> {
         let manifest = crate::manifest::Manifest::discover(crate::imports_path::directory(path))
             .map_err(|e| Diagnostic::new(Code::Import, Span::default(), e.to_string()))?;
-        Ok(Self {
+        Ok(Self::with_manifest(path, read, manifest, false))
+    }
+
+    pub(crate) fn with_manifest(
+        path: &'a Path,
+        read: &'a ReadImport<'a>,
+        manifest: Option<crate::manifest::Manifest>,
+        capture_layout: bool,
+    ) -> Self {
+        let known_manifests = manifest.iter().cloned().collect();
+        Self {
             path,
             read,
             manifest,
-            capture_layout: false,
-        })
+            known_manifests,
+            capture_layout,
+        }
     }
 
     pub(crate) fn child(&self, path: &'a Path) -> Result<Self, Diagnostic> {
         let manifest = crate::manifest::Manifest::discover_reusing(
             crate::imports_path::directory(path),
-            self.manifest.as_ref(),
+            &self.known_manifests,
         )
         .map_err(|e| Diagnostic::new(Code::Import, Span::default(), e.to_string()))?;
+        let mut known_manifests = self.known_manifests.clone();
+        if let Some(m) = &manifest
+            && !known_manifests.iter().any(|k| k.path() == m.path())
+        {
+            known_manifests.push(m.clone());
+        }
         Ok(Self {
             path,
             read: self.read,
             manifest,
+            known_manifests,
             capture_layout: false,
         })
     }

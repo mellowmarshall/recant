@@ -75,13 +75,13 @@ impl Manifest {
 
     /// Find the closest manifest, up to and including the first Git root.
     pub fn discover(start_dir: &Path) -> Result<Option<Self>, Error> {
-        Self::discover_reusing(start_dir, None)
+        Self::discover_reusing(start_dir, &[])
     }
 
-    #[doc = "Find the closest manifest up to the first Git root, reusing `existing` when traversal reaches its path without re-reading it."]
+    #[doc = "Find the closest manifest up to the first Git root, reusing any matching manifest in `existing` without re-reading it."]
     pub(crate) fn discover_reusing(
         start_dir: &Path,
-        existing: Option<&Self>,
+        existing: &[Self],
     ) -> Result<Option<Self>, Error> {
         let io_error = |path: &Path, error: io::Error| Error {
             path: path.to_owned(),
@@ -89,12 +89,11 @@ impl Manifest {
             message: error.to_string(),
         };
         let abs = std::path::absolute(start_dir).map_err(|e| io_error(start_dir, e))?;
-        let abs = fs::canonicalize(&abs).unwrap_or(abs);
-        for dir in abs.ancestors() {
+        let mut cursor = fs::canonicalize(&abs).unwrap_or(abs);
+        loop {
+            let dir = fs::canonicalize(&cursor).unwrap_or_else(|_| cursor.clone());
             let path = dir.join(FILE);
-            if let Some(known) = existing
-                && path == known.path
-            {
+            if let Some(known) = existing.iter().find(|m| m.path == path) {
                 return Ok(Some(known.clone()));
             }
             match fs::read_to_string(&path) {
@@ -111,8 +110,12 @@ impl Manifest {
             match fs::symlink_metadata(dir.join(".git")) {
                 Ok(_) => break,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(io_error(dir, e)),
+                Err(e) => return Err(io_error(&dir, e)),
             }
+            let Some(parent) = dir.parent() else {
+                break;
+            };
+            cursor = parent.to_path_buf();
         }
         Ok(None)
     }

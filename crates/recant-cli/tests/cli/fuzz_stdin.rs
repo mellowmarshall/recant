@@ -463,6 +463,39 @@ fn fuzz_stdin_filepath_resolves_imports_packages_replay_diagnostics_and_zero_bur
         flag_before_dash.out
     );
 
+    let dual_alias_src = "\
+edition \"2027\"
+import \"lib.rc\" as a
+import \"lib.rc\" as b
+p: a::Pair
+q: b::Pair
+fn main()
+  ensures p.a == old(p.a) && q.a == old(q.a)
+{
+  cant a::step(&mut p)
+  cant b::step(&mut q)
+}
+";
+    let dual_alias = fuzz_pipe(
+        &tree,
+        &[
+            "-",
+            "--stdin-filepath",
+            "dir/virtual.rc",
+            "--iterations",
+            "4",
+            "--engine",
+            "mir",
+            "--json",
+        ],
+        dual_alias_src,
+    );
+    assert!(
+        dual_alias.ok().contains("\"passed\":true"),
+        "{}",
+        dual_alias.out
+    );
+
     let fail_virtual = fuzz_pipe(
         &tree,
         &[
@@ -648,6 +681,31 @@ fn fuzz_literal_dash_reads_file_emits_runnable_replay_and_errors_precede_stdin()
             "recant: --corpus not_a_dir is not a directory",
         ),
         (
+            &["-", "--replay", "{"],
+            Exit::Usage,
+            "recant: --replay `{`: want `{ PATH = VALUE, ... }`",
+        ),
+        (
+            &["-", "--replay", "{ x }"],
+            Exit::Usage,
+            "recant: --replay: `x`: want `PATH = VALUE`",
+        ),
+        (
+            &["-", "--replay", "{ x = }"],
+            Exit::Usage,
+            "recant: --replay: `x =`: empty value",
+        ),
+        (
+            &["-", "--replay", "{ = 1 }"],
+            Exit::Usage,
+            "recant: --replay: `= 1`: empty path",
+        ),
+        (
+            &["-", "--replay", "{ , }"],
+            Exit::Usage,
+            "recant: --replay: empty entry: want `{ PATH = VALUE, ... }`",
+        ),
+        (
             &["-", "--stdin-filepath", "broken_proj/src/a.rc"],
             Exit::Diagnostics,
             "recant: ",
@@ -658,6 +716,9 @@ fn fuzz_literal_dash_reads_file_emits_runnable_replay_and_errors_precede_stdin()
 
     for args in [
         &["-", "--corpus", "not_a_dir"][..],
+        &["-", "--replay", "{"],
+        &["-", "--replay", "{ x }"],
+        &["-", "--replay", "{ x = }"],
         &["-", "--stdin-filepath", "broken_proj/src/a.rc"],
     ] {
         let res = fuzz_bytes(tree.path(), args, INVALID_UTF8);
@@ -677,7 +738,7 @@ fn fuzz_help_man_and_completions_list_stdin() {
     assert_eq!(help.code, Exit::Ok, "{help:?}");
     for want in [
         "  recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt]\n                     [--set PATH=VALUE ... | --replay W,W,... | --replay '{ PATH = VALUE, ... }']\n                     [--corpus DIR] [--no-shrink] [--max-attempts N] [--named] [--json] [--zero-burn]\n                     [--stdin-filepath PATH] (input: FILE.rc|-)\n",
-        "- reads the one source from stdin, after -- it is a file named -;\n             --stdin-filepath PATH names stdin in diagnostics, refusals, reports and replay\n             commands and resolves its imports and project from PATH's directory.\n",
+        "- reads the one source from stdin, after -- it is a file named -;\n             --stdin-filepath PATH names stdin in diagnostics, refusals and replay commands\n             and resolves its imports and project from PATH's directory.\n",
     ] {
         assert!(help.out.contains(want), "{want}: {}", help.out);
     }
@@ -685,7 +746,7 @@ fn fuzz_help_man_and_completions_list_stdin() {
     assert_eq!((man.code, man.err.as_str()), (Exit::Ok, ""), "{man:?}");
     let text = man.out.replace("\\-", "-");
     for want in [
-        ".B fuzz\nFuzz contracts, reversal, engines and optimizer equivalence with shrinking\nPassing - instead of a file fuzzes one source from standard input;\nafter -- it is a file named -.\n.BI --stdin-filepath \" PATH\"\nnames that source in diagnostics, refusals, reports and replay commands\nand resolves its imports and its project from the directory of PATH.\n",
+        ".B fuzz\nFuzz contracts, reversal, engines and optimizer equivalence with shrinking\nPassing - instead of a file fuzzes one source from standard input;\nafter -- it is a file named -.\n.BI --stdin-filepath \" PATH\"\nnames that source in diagnostics, refusals and replay commands\nand resolves its imports and its project from the directory of PATH.\n",
         "or in fuzz, where it resolves imports and the project",
     ] {
         assert!(text.contains(want), "{want}: {text}");

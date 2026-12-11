@@ -250,7 +250,7 @@ fn render_recant() -> String {
             out += "Passing \\- instead of a file fuzzes one source from standard input;\n\
                     after \\-\\- it is a file named \\-.\n\
                     .BI \\-\\-stdin\\-filepath \" PATH\"\n\
-                    names that source in diagnostics, refusals, reports and replay commands\n\
+                    names that source in diagnostics, refusals and replay commands\n\
                     and resolves its imports and its project from the directory of PATH.\n";
         }
         if spec.name == "check" {

@@ -141,6 +141,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
             continue;
         }
         if a == "--replay" && v.trim_start().starts_with('{') {
+            types::validate_named_replay(v)?;
             out.named_replay = Some(v.clone());
             continue;
         }
@@ -287,13 +288,20 @@ pub(crate) struct SessionFuzz {
 
 pub(crate) fn session(file: &Path, src: &str, s: &Session) -> Result<SessionFuzz, String> {
     let shown = |ds: Vec<recant_ast::diag::Diagnostic>| {
-        recant_syntax::render::human_all(&ds, src)
-            .trim_end()
-            .to_owned()
+        ds.iter()
+            .map(|d| format!("{} {}: {}", d.code.id(), d.code.name(), d.message))
+            .collect::<Vec<_>>()
+            .join("\n")
     };
     let (contracted, layout, imports) =
         contracts::parse_file_with_layout(file, src, true).map_err(shown)?;
-    let (module, _) = recant_mir::lower::lower_contracted(&contracted).map_err(shown)?;
+    let (module, map) = recant_mir::lower::lower_contracted(&contracted).map_err(shown)?;
+    let checked = recant_mir::wf::check(&module)
+        .map_err(|_| "the lowered R-MIR is not well formed (a compiler bug)".to_string())?;
+    let ds = recant_mir::park::diagnostics(&checked, &map);
+    if !ds.is_empty() {
+        return Err(shown(ds));
+    }
     let optimized = s.opt.then(|| crate::certify::optimized(&module));
     let mut a = parse(&["--".into(), file.to_string_lossy().into_owned()])?;
     a.iterations = s.iterations;

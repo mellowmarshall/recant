@@ -64,30 +64,7 @@ impl Names {
     pub(crate) fn words(&self, block: &str) -> Result<Vec<u32>, String> {
         let mut words = blank(&self.layout, &self.vars);
         let mut seen: Vec<(Vec<usize>, &str)> = Vec::new();
-        let trimmed = block.trim();
-        let trimmed = match trimmed.strip_suffix(',') {
-            Some(rest) if !rest.trim().is_empty() => rest,
-            _ => trimmed,
-        };
-        let entries = match trimmed {
-            "" => Vec::new(),
-            _ => trimmed.split(',').collect(),
-        };
-        for entry in entries {
-            let entry = entry.trim();
-            if entry.is_empty() {
-                return Err("empty entry: want `{ PATH = VALUE, ... }`".into());
-            }
-            let (path, value) = entry
-                .split_once('=')
-                .ok_or_else(|| format!("`{entry}`: want `PATH = VALUE`"))?;
-            let (path, value) = (path.trim(), value.trim());
-            if path.is_empty() {
-                return Err(format!("`{entry}`: empty path"));
-            }
-            if value.is_empty() {
-                return Err(format!("`{entry}`: empty value"));
-            }
+        for (path, value) in parse_entries(block)? {
             let (ty, at) =
                 slots(&self.layout, &self.vars, path).map_err(|e| format!("`{path}`: {e}"))?;
             if !self.memory && at.iter().any(|&slot| slot >= self.vars.len()) {
@@ -110,6 +87,37 @@ impl Names {
         }
         Ok(words)
     }
+}
+
+pub(crate) fn parse_entries(block: &str) -> Result<Vec<(&str, &str)>, String> {
+    let trimmed = block.trim();
+    let trimmed = match trimmed.strip_suffix(',') {
+        Some(rest) if !rest.trim().is_empty() => rest,
+        _ => trimmed,
+    };
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for entry in trimmed.split(',') {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            return Err("empty entry: want `{ PATH = VALUE, ... }`".into());
+        }
+        let (path, value) = entry
+            .split_once('=')
+            .ok_or_else(|| format!("`{entry}`: want `PATH = VALUE`"))?;
+        let (path, value) = (path.trim(), value.trim());
+        if path.is_empty() {
+            return Err(format!("`{entry}`: empty path"));
+        }
+        if value.is_empty() {
+            return Err(format!("`{entry}`: empty value"));
+        }
+        crate::named_store::parse_path(path).map_err(|e| format!("`{path}`: {e}"))?;
+        out.push((path, value));
+    }
+    Ok(out)
 }
 
 pub(crate) fn named(line: &str) -> bool {

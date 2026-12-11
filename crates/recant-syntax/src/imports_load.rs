@@ -9,7 +9,7 @@ use crate::imports_exports::merge_exports;
 use crate::imports_path::{directory, resolve};
 use crate::imports_span::anchor;
 use crate::lexer::Token;
-use crate::parse::{FileContext, parse_tokens};
+use crate::parse::{FileContext, Parsed, parse_tokens};
 use crate::read::Reader;
 use crate::read_decl::header_kids;
 use crate::structs::{self, StructDef, StructLayout, TopDecl};
@@ -130,6 +130,7 @@ struct Loader {
     modules: Vec<LoadedModule>,
     by_key: HashMap<(PathBuf, String), usize>,
     sources: HashMap<PathBuf, String>,
+    parsed: HashMap<PathBuf, Result<Parsed, Vec<Diagnostic>>>,
     visiting: Vec<(PathBuf, String)>,
     next_scope: usize,
     errors: Vec<Diagnostic>,
@@ -147,6 +148,7 @@ impl Loader {
             modules: Vec::new(),
             by_key: HashMap::new(),
             sources: HashMap::new(),
+            parsed: HashMap::new(),
             visiting: vec![(root_key, root_label)],
             next_scope: 0,
             errors: Vec::new(),
@@ -248,14 +250,31 @@ impl Loader {
                 }
             },
         };
-        recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
-        let parsed = match parse_tokens(&src, true) {
-            Ok(parsed) => parsed,
-            Err(ds) => {
+        let parsed = match self.parsed.get(&key) {
+            Some(Ok(cached)) => cached.clone(),
+            Some(Err(ds)) => {
                 for d in ds {
-                    self.errors.push(anchor(d, &display, &src, root_span));
+                    self.errors
+                        .push(anchor(d.clone(), &display, &src, root_span));
                 }
                 return None;
+            }
+            None => {
+                recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
+                match parse_tokens(&src, true) {
+                    Ok(parsed) => {
+                        self.parsed.insert(key.clone(), Ok(parsed.clone()));
+                        parsed
+                    }
+                    Err(ds) => {
+                        for d in &ds {
+                            self.errors
+                                .push(anchor(d.clone(), &display, &src, root_span));
+                        }
+                        self.parsed.insert(key.clone(), Err(ds));
+                        return None;
+                    }
+                }
             }
         };
         let child = match FileContext::new(&target, file.read).and_then(|child| {

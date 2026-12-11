@@ -168,8 +168,8 @@ pub fn usage() -> String {
              --no-shrink keeps the raw failing input. --max-attempts N replaces the attempt cap.
              --corpus, --no-shrink and --max-attempts do not take --replay.
              - reads the one source from stdin, after -- it is a file named -;
-             --stdin-filepath PATH names stdin in diagnostics, refusals, reports and replay
-             commands and resolves its imports and project from PATH's directory.
+             --stdin-filepath PATH names stdin in diagnostics, refusals and replay commands
+             and resolves its imports and project from PATH's directory.
   bench      verify one run, then time --warmup (default 3) untimed and --iterations (default 20)
              timed runs per engine (default mir); --round-trip also runs backward to the start;
              --opt times the optimized program; --compare-opt times both and requires equal

@@ -86,7 +86,7 @@ pub(crate) struct CompiledNative {
     pub(crate) map: recant_mir::lower::SourceMap,
     pub(crate) denied: crate::analyze_deny::Denied,
     pub(crate) arrays: Vec<recant_ast::contracts::Region>,
-    pub(crate) layout: Option<recant_syntax::host_layout::Layout>,
+    pub(crate) layout: Option<recant_syntax::contracts::CapturedLayout>,
     pub(crate) imports: recant_syntax::contracts::ImportSnapshot,
 }
 
@@ -109,7 +109,8 @@ pub(crate) fn compile_native_at(
     need_layout: bool,
 ) -> Result<CompiledNative, Exit> {
     let (contracted, layout, imports) =
-        match recant_syntax::contracts::parse_file_with_layout(parse_path, src, need_layout) {
+        match recant_syntax::contracts::parse_file_with_layout_result(parse_path, src, need_layout)
+        {
             Ok(x) => x,
             Err(ds) => {
                 report(display, &ds, src);

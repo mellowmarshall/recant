@@ -38,6 +38,9 @@ impl ImportSnapshot {
     }
 }
 
+#[doc = "Result of capturing a tagged host layout during a single parse."]
+pub type CapturedLayout = Result<crate::host_layout::Layout, Vec<Diagnostic>>;
+
 /// What one reading finds: the declared store words (before the slots),
 /// the contracts, the procedures under `#[deny(thermodynamic_loss)]` and
 /// the `#[budget(...)]` limits ([`crate::attrs`]).
@@ -53,16 +56,16 @@ pub(crate) struct Found {
     pub(crate) origins: HashMap<String, String>,
     pub(crate) loops: Loops,
     pub(crate) imported_sources: ImportSnapshot,
-    pub(crate) host_layout: Option<crate::host_layout::Layout>,
+    pub(crate) host_layout: Option<CapturedLayout>,
 }
 
 impl Found {
     pub(crate) fn with_parsed(
         mut self,
         imports: ImportSnapshot,
-        mut host: Option<crate::host_layout::Layout>,
+        mut host: Option<CapturedLayout>,
     ) -> Self {
-        if let Some(layout) = &mut host {
+        if let Some(Ok(layout)) = &mut host {
             for region in &self.arrays {
                 if !layout
                     .arrays
@@ -130,6 +133,16 @@ pub fn parse_file_with_layout(
     ),
     Vec<Diagnostic>,
 > {
+    let (contracted, layout, imports) = parse_file_with_layout_result(path, src, with_layout)?;
+    Ok((contracted, layout.and_then(Result::ok), imports))
+}
+
+#[doc = "Parse and check `src` as `path`, preserving host-layout capture diagnostics alongside the checked program and loaded import snapshot."]
+pub fn parse_file_with_layout_result(
+    path: &Path,
+    src: &str,
+    with_layout: bool,
+) -> Result<(Contracted, Option<CapturedLayout>, ImportSnapshot), Vec<Diagnostic>> {
     let (program, found, edition) =
         crate::parse::parse_file_contracted_layout(path, src, with_layout)?;
     check(&program)?;

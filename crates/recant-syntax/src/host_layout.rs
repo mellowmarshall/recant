@@ -182,7 +182,7 @@ pub(crate) fn capture(
     tree: &Cst,
     initial: &structs::StructLayout,
     modules: &[crate::imports_load::LoadedModule],
-) -> Option<Layout> {
+) -> Option<crate::contracts::CapturedLayout> {
     if !file.is_some_and(|f| f.capture_layout) {
         return None;
     }
@@ -194,16 +194,23 @@ pub(crate) fn capture(
             &module.visible_layout,
         ));
     }
-    from_prepared(
-        tokens,
-        tree,
-        initial.clone(),
-        borrowed_imports,
-        Span::default(),
-        true,
-        false,
+    Some(
+        from_prepared(
+            tokens,
+            tree,
+            initial.clone(),
+            borrowed_imports,
+            Span::default(),
+            true,
+            false,
+        )
+        .map_err(|mut ds| {
+            for d in &mut ds {
+                d.message = crate::imports_span::strip_private_scope(&d.message);
+            }
+            ds
+        }),
     )
-    .ok()
 }
 
 fn from_prepared(

@@ -69,7 +69,7 @@ pub(crate) fn resolve_prepared(
     sets: &[Set],
     o: &RunOpts,
     arrays: &[recant_ast::contracts::Region],
-    layout: Option<&Layout>,
+    layout: Option<&recant_syntax::contracts::CapturedLayout>,
     read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
 ) -> Result<RunOpts, Exit> {
     if sets.is_empty() {
@@ -85,7 +85,11 @@ pub(crate) fn resolve_prepared(
     }
     let owned;
     let layout = match layout {
-        Some(layout) => layout,
+        Some(Ok(layout)) => layout,
+        Some(Err(ds)) => {
+            stages::report(file, ds, src);
+            return Err(Exit::Diagnostics);
+        }
         None => {
             owned = layout_src_with(file, src, read)?;
             &owned

@@ -89,9 +89,14 @@ pub(crate) fn command(args: &args::Args) -> Result<Exit, Exit> {
         .chain(&module.procs)
         .map(|p| p.name.clone())
         .collect();
-    let host = compiled
-        .layout
-        .ok_or_else(|| "the host layout of this program could not be read".to_string());
+    let host = match compiled.layout {
+        Some(Ok(layout)) => Ok(layout),
+        Some(Err(ds)) if args.named => {
+            stages::report(name, &ds, &src);
+            return Err(Exit::Diagnostics);
+        }
+        Some(Err(_)) | None => Err("the host layout of this program could not be read".into()),
+    };
     let mut session = Session::new(module.vars, procedures, report);
     let view = View {
         host: &host,

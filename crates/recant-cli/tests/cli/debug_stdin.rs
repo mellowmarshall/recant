@@ -916,3 +916,141 @@ fn debug_help_man_and_completions_list_stdin() {
         fish.out
     );
 }
+
+#[test]
+fn debug_reports_single_pass_host_layout_diagnostics_for_named_and_set() {
+    const EDGE: &str = "\
+edition \"2027\"
+struct Pair { v: u32 }
+x: u32
+fn f<const N: u32>() {
+  local a: [Pair; N] {} delocal a
+}
+fn main() { x += 5 }
+";
+    const EDGE_BURN: &str = "\
+edition \"2027\"
+struct Pair { v: u32 }
+x: u32
+fn f<const N: u32>() {
+  local a: [Pair; N] {} delocal a
+}
+fn main() { burn x }
+";
+    const EDGE_IMP: &str = "\
+edition \"2027\"
+import \"lib.rc\" as L
+x: u32
+fn f<const N: u32>() {
+  local a: [L::Pair; N] {} delocal a
+}
+fn main() { x += 5 }
+";
+
+    let tree = Tree::new(
+        "layout-diag",
+        &[
+            ("edge.rc", EDGE),
+            ("edge_burn.rc", EDGE_BURN),
+            ("lib.rc", LIB),
+            ("edge_imp.rc", EDGE_IMP),
+        ],
+    );
+
+    for flags in [
+        &["--commands", "status"][..],
+        &["--commands", "status", "--json"][..],
+    ] {
+        let file_args = [&["edge.rc"][..], flags].concat();
+        let stdin_args = [&["-", "--stdin-filepath", "edge.rc"][..], flags].concat();
+        let from_file = debug_pipe(&tree, &file_args, "");
+        let from_stdin = debug_pipe(&tree, &stdin_args, EDGE);
+        from_file.ok();
+        from_stdin.ok();
+        assert_eq!(
+            (from_stdin.code, &from_stdin.out, &from_stdin.err),
+            (from_file.code, &from_file.out, &from_file.err),
+            "plain layout-err parity flags={flags:?}"
+        );
+    }
+    let bare_plain = debug_pipe(&tree, &["-", "--commands", "status", "--json"], EDGE);
+    assert!(
+        bare_plain.ok().contains("\"vars\":{\"x\":0}"),
+        "{}",
+        bare_plain.out
+    );
+    let bare_print_cmd = debug_pipe(&tree, &["-", "--commands", "print p.v"], EDGE);
+    assert!(
+        bare_print_cmd
+            .ok()
+            .contains("the host layout of this program could not be read"),
+        "{}",
+        bare_print_cmd.out
+    );
+
+    for (file, src, flags) in [
+        ("edge.rc", EDGE, &["--named", "--commands", "status"][..]),
+        (
+            "edge.rc",
+            EDGE,
+            &["--named", "--json", "--commands", "status"][..],
+        ),
+        (
+            "edge.rc",
+            EDGE,
+            &["--set", "x=2", "--commands", "status"][..],
+        ),
+        (
+            "edge_imp.rc",
+            EDGE_IMP,
+            &["--named", "--json", "--commands", "status"][..],
+        ),
+        (
+            "edge_imp.rc",
+            EDGE_IMP,
+            &["--set", "x=2", "--commands", "status"][..],
+        ),
+    ] {
+        let file_args = [&[file][..], flags].concat();
+        let stdin_args = [&["-", "--stdin-filepath", file][..], flags].concat();
+        let from_file = debug_pipe(&tree, &file_args, "");
+        let from_stdin = debug_pipe(&tree, &stdin_args, src);
+        from_file.says(Exit::Diagnostics, &format!("{file}:"));
+        from_stdin.says(Exit::Diagnostics, &format!("{file}:"));
+        assert!(from_file.err.contains("R-WF-017"), "{}", from_file.show());
+        assert!(!from_file.err.contains("$0::"), "{}", from_file.show());
+        assert_eq!(
+            (from_stdin.code, &from_stdin.out, &from_stdin.err),
+            (from_file.code, &from_file.out, &from_file.err),
+            "diag parity file={file} flags={flags:?}"
+        );
+    }
+
+    for flags in [
+        &["-", "--named", "--json", "--commands", "status"][..],
+        &["-", "--set", "x=2", "--commands", "status"][..],
+    ] {
+        let bare = debug_pipe(&tree, flags, EDGE);
+        bare.says(Exit::Diagnostics, "-:");
+        assert!(bare.err.contains("R-WF-017"), "{}", bare.show());
+    }
+
+    for flags in [
+        &["--zero-burn", "--named", "--commands", "status"][..],
+        &["--zero-burn", "--set", "x=2", "--commands", "status"][..],
+    ] {
+        let file_args = [&["edge_burn.rc"][..], flags].concat();
+        let stdin_args = [&["-", "--stdin-filepath", "edge_burn.rc"][..], flags].concat();
+        let from_file = debug_pipe(&tree, &file_args, "");
+        let from_stdin = debug_pipe(&tree, &stdin_args, EDGE_BURN);
+        from_file.says(
+            Exit::Diagnostics,
+            "recant: error: --zero-burn failed: edge_burn.rc contains 1 burn/unburn instruction(s)",
+        );
+        assert_eq!(
+            (from_stdin.code, &from_stdin.out, &from_stdin.err),
+            (from_file.code, &from_file.out, &from_file.err),
+            "zero-burn precedence flags={flags:?}"
+        );
+    }
+}

@@ -54,7 +54,7 @@ fn speedup(s: Option<f64>) -> String {
 pub(super) fn human(r: &Report<'_>) -> String {
     let a = r.a;
     let mut o = String::new();
-    let _ = writeln!(o, "recant bench {}", a.file);
+    let _ = writeln!(o, "recant bench {}", a.path());
     for (k, v) in [
         ("mode", a.mode().to_string()),
         ("engine", a.engine_name().to_string()),
@@ -212,9 +212,32 @@ fn cell(s: &str) -> String {
         .replace('`', "'")
 }
 
+fn code_span(s: &str) -> String {
+    let clean = s.replace('\r', "\\r").replace('\n', "\\n");
+    let mut longest = 0usize;
+    let mut run = 0usize;
+    for b in clean.bytes() {
+        if b == b'`' {
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    let fence = "`".repeat(longest + 1);
+    let pad = clean.starts_with('`')
+        || clean.ends_with('`')
+        || (clean.starts_with(' ') && clean.ends_with(' ') && clean.bytes().any(|b| b != b' '));
+    if pad {
+        format!("{fence} {clean} {fence}")
+    } else {
+        format!("{fence}{clean}{fence}")
+    }
+}
+
 pub(super) fn markdown(r: &Report<'_>) -> String {
     let a = r.a;
-    let mut o = format!("## recant bench `{}`\n\n", cell(&a.file));
+    let mut o = format!("## recant bench {}\n\n", code_span(a.path()));
     let _ = writeln!(
         o,
         "Mode: {} | Engine: {} | Warmup: {} | Iterations: {}\n",

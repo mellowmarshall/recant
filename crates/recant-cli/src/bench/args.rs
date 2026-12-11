@@ -8,6 +8,7 @@ pub const USAGE: &str =
                       [--iterations N] [--warmup N] [--fuel N] [--budget N] [--steps N]
                       [--opt | --compare-opt] [--round-trip] [--zero-burn] [--json | --markdown]
                       [--save-baseline FILE] [--baseline FILE [--fail-on-regression] [--max-regression-pct PCT]]
+                      [--stdin-filepath PATH] (input: FILE.rc|-)
 ";
 
 #[doc = "The flags of `recant bench`; a trailing `=` takes a value."]
@@ -31,6 +32,7 @@ pub const FLAGS: &[&str] = &[
     "--baseline=",
     "--fail-on-regression",
     "--max-regression-pct=",
+    "--stdin-filepath=",
 ];
 
 #[doc = "Which optimizer variants run."]
@@ -64,8 +66,12 @@ impl Eq for Pct {}
 #[doc = "The bench command's program, run options, iteration counts and report form."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
-    #[doc = "The file."]
+    #[doc = "The file; empty when reading standard input."]
     pub file: String,
+    #[doc = "Read the one source from standard input (`-`)."]
+    pub stdin: bool,
+    #[doc = "The name of standard input in diagnostics, refusals, reports, JSON, and import/project lookup."]
+    pub stdin_filepath: Option<String>,
     #[doc = "The start store; `None` is all 0."]
     pub store: Option<Vec<u32>>,
     #[doc = "Named `--set PATH=VALUE` start values."]
@@ -101,6 +107,15 @@ pub struct Args {
 }
 
 impl Args {
+    #[doc = "The input's display name: `file`, or for standard input `--stdin-filepath`, else `-`."]
+    pub fn path(&self) -> &str {
+        if self.stdin {
+            self.stdin_filepath.as_deref().unwrap_or("-")
+        } else {
+            &self.file
+        }
+    }
+
     #[doc = "The engine selection as the command line names it."]
     pub fn engine_name(&self) -> &'static str {
         match self.engines.as_slice() {
@@ -119,13 +134,47 @@ impl Args {
     }
 }
 
+pub(crate) fn is_flag_token(token: &str) -> bool {
+    matches!(token, "--" | "-h" | "--help")
+        || FLAGS.iter().any(|f| f.trim_end_matches('=') == token)
+}
+
 pub(crate) fn parse<'a>(
-    file: String,
+    mut files: Vec<String>,
+    stdin_count: usize,
     sets: Vec<(String, String)>,
     get: &impl Fn(&str) -> Option<Option<&'a str>>,
 ) -> Result<Args, String> {
     let on = |f: &str| get(f).is_some();
     let val = |f: &str| get(f).flatten();
+    if stdin_count > 1 {
+        return Err("stdin `-` cannot be given twice".into());
+    }
+    let stdin = stdin_count == 1;
+    if let Some(second) = files.get(1) {
+        return Err(format!("a second file `{second}`"));
+    }
+    if let (true, Some(file)) = (stdin, files.first()) {
+        return Err(format!(
+            "stdin `-` and the file `{file}` together: `bench` takes one input"
+        ));
+    }
+    if !stdin && files.is_empty() {
+        return Err("no input file".into());
+    }
+    let stdin_filepath = val("--stdin-filepath");
+    if on("--stdin-filepath") {
+        if stdin_filepath.is_none_or(str::is_empty) {
+            return Err("--stdin-filepath needs a non-empty PATH".into());
+        }
+        if !stdin {
+            return Err("--stdin-filepath requires stdin `-`".into());
+        }
+    }
+    let file = files.pop().unwrap_or_default();
+    for (path, _) in &sets {
+        crate::named_store::parse_path(path).map_err(|e| format!("--set `{path}`: {e}"))?;
+    }
     if on("--opt") && on("--compare-opt") {
         return Err("--opt and --compare-opt cannot be combined".into());
     }
@@ -145,8 +194,13 @@ pub(crate) fn parse<'a>(
     };
     let baseline = path("--baseline")?;
     let save_baseline = path("--save-baseline")?;
-    if let Some(s) = &save_baseline
-        && crate::args_path::same_file(s, &file)
+    let guarded_input = if stdin {
+        stdin_filepath
+    } else {
+        Some(file.as_str())
+    };
+    if let (Some(s), Some(input)) = (&save_baseline, guarded_input)
+        && crate::args_path::same_file(s, input)
     {
         return Err(format!("`--save-baseline {s}` would overwrite the input"));
     }
@@ -164,6 +218,8 @@ pub(crate) fn parse<'a>(
     }
     Ok(Args {
         file,
+        stdin,
+        stdin_filepath: stdin_filepath.map(str::to_owned),
         store: val("--store")
             .map(|s| store(s).map_err(|e| format!("--store: {e}")))
             .transpose()?,

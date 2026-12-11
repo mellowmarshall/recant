@@ -43,20 +43,35 @@ pub(crate) fn engine_name(e: Engine) -> &'static str {
 #[doc = "Run `recant bench` as `a` says."]
 pub fn command(a: &Args) -> Result<Exit, Exit> {
     let loaded = load_baseline(a)?;
-    let src = stages::read(&a.file)?;
-    let base = stages::module(&a.file, &src, a.variants == Variants::Opt)?;
-    let named = |o: &RunOpts| crate::named_store::resolve(&a.file, &base, &a.sets, o);
-    let start = stages::start(
-        &base,
-        &named(&RunOpts {
-            store: a.store.clone(),
-            backward: false,
-            engine: Engine::Mir,
-            fuel: a.fuel,
-            budget: a.budget,
-            steps: a.steps,
-        })?,
+    let name = a.path();
+    let src = if a.stdin {
+        crate::project::configuration(name)?;
+        crate::check_gate::read_stdin()?
+    } else {
+        stages::read(&a.file)?
+    };
+    let compiled =
+        stages::compile_native(name, &src, a.variants == Variants::Opt, !a.sets.is_empty())?;
+    let run_opts = RunOpts {
+        store: a.store.clone(),
+        backward: false,
+        engine: Engine::Mir,
+        fuel: a.fuel,
+        budget: a.budget,
+        steps: a.steps,
+    };
+    let named = crate::named_store::resolve_prepared(
+        name,
+        &src,
+        &compiled.module,
+        &a.sets,
+        &run_opts,
+        &compiled.arrays,
+        compiled.layout.as_ref(),
+        &|p| compiled.imports.read(p),
     )?;
+    let base = compiled.module;
+    let start = stages::start(&base, &named)?;
     let mut variants: Vec<(&'static str, Module)> = Vec::new();
     match a.variants {
         Variants::Baseline => variants.push(("baseline", base)),
@@ -78,25 +93,25 @@ pub fn command(a: &Args) -> Result<Exit, Exit> {
             )
         })?;
     if a.zero_burn {
-        for (name, module) in &variants {
+        for (variant, module) in &variants {
             let place = if a.variants == Variants::Compare {
-                format!("{} ({name})", a.file)
+                format!("{name} ({variant})")
             } else {
-                a.file.clone()
+                name.to_owned()
             };
             crate::zero_burn_gate::refuse(&place, module)?;
         }
     }
     let mut benches = Vec::new();
-    for ((name, _), c) in variants.iter().zip(&checked) {
+    for ((variant, _), c) in variants.iter().zip(&checked) {
         for &e in &a.engines {
-            benches.push((*name, e, Bench::new(c, e, a, start.clone())?));
+            benches.push((*variant, e, Bench::new(c, e, a, start.clone())?));
         }
     }
     let mut passes: Vec<Pass> = Vec::new();
-    for (name, e, b) in &benches {
+    for (variant, e, b) in &benches {
         let pass = b.exec().map_err(|why| {
-            let at = format!("{} ({name}, {})", a.file, engine_name(*e));
+            let at = format!("{name} ({variant}, {})", engine_name(*e));
             fail(Exit::Diagnostics, format!("{at}: {why}"))
         })?;
         passes.push(pass);
@@ -107,8 +122,7 @@ pub fn command(a: &Args) -> Result<Exit, Exit> {
             let (b, o) = (&passes[i], &passes[i + engines]);
             if b.forward != o.forward || b.output != o.output {
                 let why = format!(
-                    "{} ({}): the optimized run differs: baseline {:?} out {:?}, optimized {:?} out {:?}",
-                    a.file,
+                    "{name} ({}): the optimized run differs: baseline {:?} out {:?}, optimized {:?} out {:?}",
                     engine_name(*e),
                     b.forward,
                     b.output,

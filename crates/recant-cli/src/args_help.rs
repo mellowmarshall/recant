@@ -176,7 +176,9 @@ pub fn usage() -> String {
              stores and output. A stop or mismatch exits 1. --json schema is recant.bench.v1.
              --save-baseline FILE writes that snapshot; --baseline FILE compares counts with
              one; --fail-on-regression (or --max-regression-pct PCT) exits 1 when a count
-             grows. Latency is never gated.
+             grows. Latency is never gated. - reads the one source from stdin, after -- it is
+             a file named -; --stdin-filepath PATH names stdin in diagnostics, refusals,
+             reports and JSON and resolves its imports and project from PATH's directory.
   repl       edition 2027 scratchpad: evaluate constant expressions, add definitions (kept
              only when the session still checks), :set typed paths in the live store,
              :state, :run and :back statements on R-MIR, :mir, :cost, :load, :save,

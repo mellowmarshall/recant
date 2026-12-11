@@ -267,6 +267,13 @@ fn render_recant() -> String {
                     names that candidate in diagnostics, verdicts, budgets and JSON and\n\
                     resolves its imports and its project from the directory of PATH.\n";
         }
+        if spec.name == "debug" {
+            out += "Passing \\- instead of a file debugs one program from standard input\n\
+                    (requires \\-\\-commands or \\-\\-script FILE); after \\-\\- it is a file named \\-.\n\
+                    .BI \\-\\-stdin\\-filepath \" PATH\"\n\
+                    names that program in diagnostics, refusals, source locations and JSON\n\
+                    and resolves its imports and its project from the directory of PATH.\n";
+        }
         if spec.name == "check" {
             out += "Passing \\- instead of a path checks one source from standard input\n\
                     (once, after the files); after \\-\\- it is a file named \\-.\n\

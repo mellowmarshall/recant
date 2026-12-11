@@ -9,6 +9,7 @@ pub(super) struct Input {
     pub display: String,
     pub parse_path: PathBuf,
     pub src: String,
+    pub manifest: Option<Option<recant_syntax::manifest::Manifest>>,
     temp: Option<PathBuf>,
 }
 
@@ -90,7 +91,12 @@ fn materialize(
 }
 
 impl Input {
-    pub fn from_stdin(display: &str, unnamed: bool, src: String) -> Self {
+    pub fn from_stdin(
+        display: &str,
+        unnamed: bool,
+        src: String,
+        manifest: Option<recant_syntax::manifest::Manifest>,
+    ) -> Self {
         Self {
             display: display.to_owned(),
             parse_path: if unnamed {
@@ -99,6 +105,7 @@ impl Input {
                 PathBuf::from(display)
             },
             src,
+            manifest: Some(manifest),
             temp: None,
         }
     }
@@ -108,6 +115,7 @@ impl Input {
             display: name.into(),
             parse_path: PathBuf::from(name),
             src: String::new(),
+            manifest: None,
             temp: None,
         };
         if !Path::new(name).exists()

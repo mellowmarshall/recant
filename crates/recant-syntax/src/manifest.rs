@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 pub const FILE: &str = "recant.toml";
 
 /// Local paths for energy tooling, relative to the project root.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Energy {
     /// The default energy parameter set.
     pub params: Option<PathBuf>,
@@ -22,7 +22,7 @@ pub struct Energy {
 }
 
 /// A project's configuration and its location on disk.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
     path: PathBuf,
     /// The package name.
@@ -75,6 +75,14 @@ impl Manifest {
 
     /// Find the closest manifest, up to and including the first Git root.
     pub fn discover(start_dir: &Path) -> Result<Option<Self>, Error> {
+        Self::discover_reusing(start_dir, None)
+    }
+
+    #[doc = "Find the closest manifest up to the first Git root, reusing `existing` when traversal reaches its path without re-reading it."]
+    pub(crate) fn discover_reusing(
+        start_dir: &Path,
+        existing: Option<&Self>,
+    ) -> Result<Option<Self>, Error> {
         let io_error = |path: &Path, error: io::Error| Error {
             path: path.to_owned(),
             line: None,
@@ -84,6 +92,11 @@ impl Manifest {
         let abs = fs::canonicalize(&abs).unwrap_or(abs);
         for dir in abs.ancestors() {
             let path = dir.join(FILE);
+            if let Some(known) = existing
+                && path == known.path
+            {
+                return Ok(Some(known.clone()));
+            }
             match fs::read_to_string(&path) {
                 Ok(src) => return Self::parse(&path, &src).map(Some),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {

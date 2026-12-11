@@ -61,29 +61,6 @@ impl Args {
     }
 }
 
-fn is_flag_token(tok: &str) -> bool {
-    matches!(
-        tok,
-        "-" | "--"
-            | "-h"
-            | "--help"
-            | "--json"
-            | "--markdown"
-            | "--params"
-            | "--stdin-filepath"
-            | "--prove"
-            | "--opt"
-            | "--zero-burn"
-            | "--set"
-            | "--store"
-            | "--fuel"
-            | "--budget"
-            | "--steps"
-            | "--fail-on-regression"
-            | "--max-regression-pct"
-    )
-}
-
 pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
     if matches!(rest, [f] if f == "--help" || f == "-h") {
         return Ok(None);
@@ -143,7 +120,7 @@ pub(crate) fn parse(rest: &[String]) -> Result<Option<Cmd>, String> {
                 "--params" => a.params = Some(it.next().ok_or("--params needs a value")?.clone()),
                 "--stdin-filepath" => {
                     let v = it.next().ok_or("--stdin-filepath needs a non-empty PATH")?;
-                    if v.is_empty() || is_flag_token(v) {
+                    if v.is_empty() || v.starts_with('-') {
                         return Err("--stdin-filepath needs a non-empty PATH".into());
                     }
                     a.stdin_filepath = Some(v.clone());
@@ -229,11 +206,28 @@ struct Report {
 
 fn compile_side(a: &Args, i: &Input) -> Result<(stages::CompiledNative, Vec<Run>), Exit> {
     let need_layout = !a.sets.is_empty() || crate::named_runs::has_named(&i.src);
-    let compiled =
-        stages::compile_native_at(&i.display, &i.parse_path, &i.src, a.opt, need_layout)?;
+    let compiled = stages::compile_native_with_manifest(
+        &i.display,
+        &i.parse_path,
+        &i.src,
+        a.opt,
+        need_layout,
+        i.manifest.clone(),
+    )?;
     let runs = crate::named_runs::runs_prepared(&i.src, &compiled.module, compiled.layout.as_ref())
         .map_err(|e| fail(Exit::Diagnostics, format!("{}: {e}", i.display)))?;
     Ok((compiled, runs))
+}
+
+fn read_stdin(display: &str) -> Result<String, Exit> {
+    std::io::read_to_string(std::io::stdin().lock()).map_err(|e| {
+        let label = if display == "-" {
+            "stdin".to_owned()
+        } else {
+            format!("{display} (stdin)")
+        };
+        fail(Exit::Io, format!("{label}: {e}"))
+    })
 }
 
 fn explicit(a: &Args, store: Option<Vec<u32>>) -> RunOpts {
@@ -365,26 +359,40 @@ fn starts(
 }
 
 pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
-    if a.base_stdin || a.target_stdin {
+    let is_stdin = a.base_stdin || a.target_stdin;
+    let (stdin_manifest, preloaded_params) = if is_stdin {
         let stdin_name = a.stdin_filepath.as_deref().unwrap_or("-");
-        crate::project::configuration(stdin_name)?;
-    }
-    let (params, pfile) = crate::profile_energy::params(&EnergyOpts {
-        params: a.params.clone(),
-        cmos_ops: None,
-        cmos_rv32: None,
-    })?;
+        let manifest = crate::project::configuration(stdin_name)?;
+        let params = crate::profile_energy::params(&EnergyOpts {
+            params: a.params.clone(),
+            cmos_ops: None,
+            cmos_rv32: None,
+        })?;
+        (manifest, Some(params))
+    } else {
+        (None, None)
+    };
     let (base, target) = match (a.base_stdin, a.target_stdin) {
         (true, false) => {
             let target = Input::load(&a.target)?;
-            let src = crate::check_gate::read_stdin()?;
-            let base = Input::from_stdin(a.base_display(), a.stdin_filepath.is_none(), src);
+            let src = read_stdin(a.base_display())?;
+            let base = Input::from_stdin(
+                a.base_display(),
+                a.stdin_filepath.is_none(),
+                src,
+                stdin_manifest,
+            );
             (base, target)
         }
         (false, true) => {
             let base = Input::load(&a.base)?;
-            let src = crate::check_gate::read_stdin()?;
-            let target = Input::from_stdin(a.target_display(), a.stdin_filepath.is_none(), src);
+            let src = read_stdin(a.target_display())?;
+            let target = Input::from_stdin(
+                a.target_display(),
+                a.stdin_filepath.is_none(),
+                src,
+                stdin_manifest,
+            );
             (base, target)
         }
         (false, false) => (Input::load(&a.base)?, Input::load(&a.target)?),
@@ -396,6 +404,14 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
         crate::zero_burn_gate::refuse(a.target_display(), &tc.module)?;
     }
     let (vectors, target_vectors) = starts(a, (&base, &bc, &bl), (&target, &tc, &tl))?;
+    let (params, pfile) = match preloaded_params {
+        Some(loaded) => loaded,
+        None => crate::profile_energy::params(&EnergyOpts {
+            params: a.params.clone(),
+            cmos_ops: None,
+            cmos_rv32: None,
+        })?,
+    };
     let proof = if a.prove {
         Some((
             proofs(&bc.contracted, &base.src, &bl)?,

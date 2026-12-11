@@ -109,15 +109,36 @@ pub(crate) fn compile_native_at(
     opt: bool,
     need_layout: bool,
 ) -> Result<CompiledNative, Exit> {
-    let (contracted, layout, imports) =
-        match recant_syntax::contracts::parse_file_with_layout_result(parse_path, src, need_layout)
-        {
-            Ok(x) => x,
-            Err(ds) => {
-                report(display, &ds, src);
-                return Err(Exit::Diagnostics);
-            }
-        };
+    compile_native_with_manifest(display, parse_path, src, opt, need_layout, None)
+}
+
+#[doc = "Compile `src` once with display name `display`, import root `parse_path`, and optional pre-validated manifest."]
+pub(crate) fn compile_native_with_manifest(
+    display: &str,
+    parse_path: &Path,
+    src: &str,
+    opt: bool,
+    need_layout: bool,
+    manifest: Option<Option<recant_syntax::manifest::Manifest>>,
+) -> Result<CompiledNative, Exit> {
+    let parsed = match manifest {
+        Some(manifest) => recant_syntax::contracts::parse_file_with_layout_manifest(
+            parse_path,
+            src,
+            need_layout,
+            manifest,
+        ),
+        None => {
+            recant_syntax::contracts::parse_file_with_layout_result(parse_path, src, need_layout)
+        }
+    };
+    let (contracted, layout, imports) = match parsed {
+        Ok(x) => x,
+        Err(ds) => {
+            report(display, &ds, src);
+            return Err(Exit::Diagnostics);
+        }
+    };
     let denied = crate::analyze_deny::Denied {
         names: contracted.denied.clone(),
         origins: contracted.origins.clone(),

@@ -560,11 +560,48 @@ fn diff_stdin_matches_file_on_base_and_target_across_formats_sets_runs_opt_and_g
         CLEAN_TARGET,
     );
     assert!(
-        md_special
-            .ok()
-            .contains("Target: dir/a&#124;b&lt;c&gt; d.rc\n"),
+        md_special.ok().contains("Target: `dir/a|b<c>\\nd.rc`\n"),
         "{}",
         md_special.out
+    );
+
+    let md_link = diff_pipe(
+        tree.path(),
+        &[
+            "base.rc",
+            "-",
+            "--stdin-filepath",
+            "[draft](other.rc)",
+            "--markdown",
+        ],
+        CLEAN_TARGET,
+    );
+    assert!(
+        md_link.ok().contains("Target: `[draft](other.rc)`\n"),
+        "{}",
+        md_link.out
+    );
+
+    let md_tick = diff_pipe(
+        tree.path(),
+        &["base.rc", "-", "--stdin-filepath", "a`b.rc", "--markdown"],
+        CLEAN_TARGET,
+    );
+    assert!(
+        md_tick.ok().contains("Target: ``a`b.rc``\n"),
+        "{}",
+        md_tick.out
+    );
+
+    let dotted_typo = diff_pipe(
+        tree.path(),
+        &["base.rc", "-", "--stdin-filepath", "./--typo", "--json"],
+        CLEAN_TARGET,
+    );
+    assert!(
+        dotted_typo.ok().contains("\"target\":\"./--typo\""),
+        "{}",
+        dotted_typo.out
     );
 
     let root = examples_dir().join("../../..");
@@ -797,6 +834,66 @@ fn diff_stdin_filepath_resolves_virtual_imports_packages_fifos_and_symlinks() {
             "{}",
             no_cycle.out
         );
+
+        let race_tree = Tree::new(
+            "manifest-reuse",
+            &[
+                (
+                    "proj/recant.toml",
+                    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n[dependencies]\npkg = \"vendor\"\n",
+                ),
+                ("proj/vendor/helper.rc", PKG_HELPER),
+            ],
+        );
+        let base_fifo = race_tree.path().join("outside_base.fifo");
+        let status = Command::new("mkfifo")
+            .arg(&base_fifo)
+            .status()
+            .expect("create base fifo");
+        assert!(status.success(), "mkfifo failed");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .current_dir(race_tree.path())
+            .args([
+                "diff",
+                "outside_base.fifo",
+                "-",
+                "--stdin-filepath",
+                "proj/src/virtual.rc",
+                "--json",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run recant diff for manifest reuse");
+        let mut stdin_pipe = child.stdin.take().expect("piped stdin");
+        let mut fifo_writer = fs::OpenOptions::new()
+            .write(true)
+            .open(&base_fifo)
+            .expect("open base fifo after manifest validation");
+        fs::write(race_tree.path().join("proj/recant.toml"), "[package\n")
+            .expect("corrupt manifest after pre-stdin validation");
+        fifo_writer
+            .write_all(CLEAN_BASE.as_bytes())
+            .expect("write base fifo");
+        drop(fifo_writer);
+        stdin_pipe
+            .write_all(PKG_IMPORTER.as_bytes())
+            .expect("write stdin");
+        drop(stdin_pipe);
+        let out = child
+            .wait_with_output()
+            .expect("wait for manifest reuse child");
+        let res = Res {
+            code: out.status.code(),
+            out: String::from_utf8(out.stdout).expect("utf-8 stdout"),
+            err: String::from_utf8(out.stderr).expect("utf-8 stderr"),
+        };
+        assert!(
+            res.ok().contains("\"target\":\"proj/src/virtual.rc\""),
+            "{}",
+            res.show()
+        );
     }
 }
 
@@ -877,6 +974,16 @@ fn diff_literal_dash_reads_file_and_errors_precede_stdin() {
         ),
         (
             &["base.rc", "-", "--stdin-filepath", "--opt"],
+            Exit::Usage,
+            "recant: --stdin-filepath needs a non-empty PATH",
+        ),
+        (
+            &["base.rc", "-", "--stdin-filepath", "--typo"],
+            Exit::Usage,
+            "recant: --stdin-filepath needs a non-empty PATH",
+        ),
+        (
+            &["base.rc", "-", "--stdin-filepath", "-x"],
             Exit::Usage,
             "recant: --stdin-filepath needs a non-empty PATH",
         ),
@@ -968,6 +1075,64 @@ fn diff_literal_dash_reads_file_and_errors_precede_stdin() {
 
     diff_bytes_env(tree.path(), &["base.rc", "-"], INVALID_UTF8, &[])
         .says(Exit::Io, "recant: stdin:");
+    diff_bytes_env(
+        tree.path(),
+        &["base.rc", "-", "--stdin-filepath", "buffer.rc"],
+        INVALID_UTF8,
+        &[],
+    )
+    .says(Exit::Io, "recant: buffer.rc (stdin):");
+    diff_bytes_env(
+        tree.path(),
+        &["-", "target.rc", "--stdin-filepath", "left.rc"],
+        INVALID_UTF8,
+        &[],
+    )
+    .says(Exit::Io, "recant: left.rc (stdin):");
+
+    let file_tree = Tree::new(
+        "file-zero-burn-params",
+        &[
+            ("clean.rc", CLEAN_BASE),
+            ("burn.rc", BURN_2027),
+            ("malformed.params", "not a valid params file\n"),
+        ],
+    );
+    for params_arg in ["missing.params", "malformed.params"] {
+        diff_pipe(
+            file_tree.path(),
+            &["clean.rc", "burn.rc", "--zero-burn", "--params", params_arg],
+            "",
+        )
+        .says(
+            Exit::Diagnostics,
+            "recant: error: --zero-burn failed: burn.rc contains 1 burn/unburn instruction(s)",
+        );
+    }
+    #[cfg(unix)]
+    {
+        let fifo_params = file_tree.path().join("unopened.params");
+        let status = Command::new("mkfifo")
+            .arg(&fifo_params)
+            .status()
+            .expect("create params fifo");
+        assert!(status.success(), "mkfifo failed");
+        diff_pipe(
+            file_tree.path(),
+            &[
+                "clean.rc",
+                "burn.rc",
+                "--zero-burn",
+                "--params",
+                "unopened.params",
+            ],
+            "",
+        )
+        .says(
+            Exit::Diagnostics,
+            "recant: error: --zero-burn failed: burn.rc contains 1 burn/unburn instruction(s)",
+        );
+    }
 }
 
 #[test]

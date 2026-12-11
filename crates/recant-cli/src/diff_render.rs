@@ -209,6 +209,29 @@ fn clean(s: &str) -> String {
         .replace(['\r', '\n'], " ")
 }
 
+fn code_span(s: &str) -> String {
+    let safe = s.replace('\r', "\\r").replace('\n', "\\n");
+    let mut longest = 0usize;
+    let mut run = 0usize;
+    for b in safe.bytes() {
+        if b == b'`' {
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    let fence = "`".repeat(longest + 1);
+    let pad = safe.starts_with('`')
+        || safe.ends_with('`')
+        || (safe.starts_with(' ') && safe.ends_with(' ') && safe.bytes().any(|b| b != b' '));
+    if pad {
+        format!("{fence} {safe} {fence}")
+    } else {
+        format!("{fence}{safe}{fence}")
+    }
+}
+
 fn rows(out: &mut String, scope: &str, a: &Metrics, b: &Metrics, markdown: bool) {
     for key in names(a, b) {
         if key.ends_with("_calibration") {
@@ -319,11 +342,18 @@ pub(super) fn table(a: &Args, r: &Report, verdict: Option<&gate::Verdict>) -> St
     let fmt = |s: &str| {
         if a.markdown { clean(s) } else { s.to_string() }
     };
+    let path = |s: &str| {
+        if a.markdown {
+            code_span(s)
+        } else {
+            s.to_string()
+        }
+    };
     let mut out = format!(
         "Base: {}\nTarget: {}\nParameters: {}\n{}Vectors: {}; energy vectors completed on both sides: {}\n{}\n\n",
-        fmt(a.base_display()),
-        fmt(a.target_display()),
-        fmt(&r.params),
+        path(a.base_display()),
+        path(a.target_display()),
+        path(&r.params),
         header(a, r)
             .lines()
             .map(|l| fmt(l) + "\n")

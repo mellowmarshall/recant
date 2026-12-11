@@ -139,8 +139,26 @@ pub(crate) fn parse_file_contracted_layout(
     src: &str,
     capture_layout: bool,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
-    let mut file =
-        FileContext::new(path, &|path| std::fs::read_to_string(path)).map_err(|d| vec![d])?;
+    parse_file_contracted_layout_manifest(path, src, capture_layout, None)
+}
+
+#[doc = "Parse `src` as `path` with an optional pre-validated manifest and optionally capture the tagged host layout in the same pass."]
+pub(crate) fn parse_file_contracted_layout_manifest(
+    path: &Path,
+    src: &str,
+    capture_layout: bool,
+    manifest: Option<Option<crate::manifest::Manifest>>,
+) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
+    let read = |path: &Path| std::fs::read_to_string(path);
+    let mut file = match manifest {
+        Some(manifest) => FileContext {
+            path,
+            read: &read,
+            manifest,
+            capture_layout,
+        },
+        None => FileContext::new(path, &read).map_err(|d| vec![d])?,
+    };
     file.capture_layout = capture_layout;
     run_on_parse_stack(src, Some(&file))
 }
@@ -161,6 +179,20 @@ impl<'a> FileContext<'a> {
         Ok(Self {
             path,
             read,
+            manifest,
+            capture_layout: false,
+        })
+    }
+
+    pub(crate) fn child(&self, path: &'a Path) -> Result<Self, Diagnostic> {
+        let manifest = crate::manifest::Manifest::discover_reusing(
+            crate::imports_path::directory(path),
+            self.manifest.as_ref(),
+        )
+        .map_err(|e| Diagnostic::new(Code::Import, Span::default(), e.to_string()))?;
+        Ok(Self {
+            path,
+            read: self.read,
             manifest,
             capture_layout: false,
         })

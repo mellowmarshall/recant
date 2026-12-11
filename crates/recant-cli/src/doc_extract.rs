@@ -5,11 +5,11 @@ use crate::doc::{
     ArrayDoc, BudgetDoc, ConstDoc, EnumDoc, FieldDoc, GlobalDoc, LoopDoc, ModuleDoc, ProcDoc,
     StructDoc,
 };
+use crate::doc_cache::DocCache;
 use crate::doc_cost::{check_and_cost, proc_cost};
-use crate::doc_param::{collect_enum_names, decl_name_ty, read_param, scalar_name};
+use crate::doc_param::{decl_name_ty, read_param, scalar_name};
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
-use crate::stages::{self, fail};
 use recant_ast::contracts::Contracted;
 use recant_ast::span::{Lines, Span};
 use recant_energy::Params;
@@ -23,20 +23,21 @@ pub(crate) fn extract_module(
     source: crate::doc_input::Source,
     canon_map: &HashMap<PathBuf, String>,
     params: &Params,
+    cache: &mut DocCache,
 ) -> Result<ModuleDoc, Exit> {
+    let src = cache.load_source(&source)?;
     let label = source.label;
     let parse_path = source.parse_path;
     let rel = source.rel;
     let manifest = source.manifest;
-    let src = match source.src {
-        Some(text) => text,
-        None => stages::read(&label)?,
-    };
-    let (contracted, costed, snapshot) =
-        check_and_cost(&parse_path, &label, &src, manifest.clone())?;
-    let (toks, tree, values) =
-        crate::doc_const_fn::parse_with(&parse_path, &src, &snapshot, manifest.as_ref())
-            .map_err(|_| fail(Exit::Internal, format!("{label}: could not build CST")))?;
+    let (contracted, costed, surface) =
+        check_and_cost(&parse_path, &label, &src, manifest.clone(), cache)?;
+    let (toks, tree, values, enum_names) = (
+        surface.tokens,
+        surface.tree,
+        surface.const_values,
+        surface.type_names,
+    );
     let lines = Lines::new(&src);
     let raw_lines: Vec<&str> = src.lines().collect();
     let doc = module_doc_comment(&src, &lines, toks.first().map(|t| t.span.start));
@@ -44,7 +45,10 @@ pub(crate) fn extract_module(
         .first()
         .and_then(|d| toks.get(d.start + 1))
         .and_then(|t| strip_quotes(&t.text));
-    let link_base = source.canon.as_deref().unwrap_or(parse_path.as_path());
+    let link_base = source
+        .display_path
+        .as_deref()
+        .unwrap_or(parse_path.as_path());
     let imports = crate::doc_input::extract_imports(
         &tree,
         &toks,
@@ -54,14 +58,6 @@ pub(crate) fn extract_module(
         canon_map,
     );
     let enums = extract_enums(&tree, &toks, &lines, &raw_lines);
-    let enum_names = collect_enum_names(
-        &parse_path,
-        &tree,
-        &toks,
-        &enums,
-        manifest.as_ref(),
-        &snapshot,
-    );
     let (mut consts, structs, arrays, globals) =
         extract_decls(&tree, &toks, &lines, &raw_lines, &enum_names);
     crate::doc_generic::constants(&tree, &toks, &src, &mut consts);

@@ -266,14 +266,18 @@ fn json(c: Option<&Check>, t: Option<&Report>, passed: bool) -> String {
 }
 
 /// Run the requested checks over `set` and print one report.
-pub(crate) fn command(args: &Args, set: &DocSet) -> Result<Exit, Exit> {
+pub(crate) fn command(
+    args: &Args,
+    set: &DocSet,
+    cache: &mut crate::doc_cache::DocCache,
+) -> Result<Exit, Exit> {
     let c = args.check.then(|| check(set));
     let o = doc_test::Options {
         engine: args.engine,
         opt: args.opt,
         zero_burn: args.zero_burn,
     };
-    let t = args.test.then(|| doc_test::run(set, o));
+    let t = args.test.then(|| doc_test::run(set, o, cache));
     let passed = c
         .as_ref()
         .is_none_or(|c| c.broken.is_empty() && (!args.deny_missing || c.missing.is_empty()))

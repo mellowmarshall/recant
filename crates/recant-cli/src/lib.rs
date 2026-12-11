@@ -57,6 +57,7 @@ pub mod diff_eta_price;
 pub mod diff_eta_report;
 pub mod diff_eta_run;
 pub mod doc;
+mod doc_cache;
 mod doc_check;
 mod doc_cost;
 mod doc_extract;

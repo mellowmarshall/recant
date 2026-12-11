@@ -1075,6 +1075,15 @@ fn doc_help_man_and_completions_list_stdin() {
     let tree = Tree::new("help", &[]);
     let help = recant_in(tree.path(), &["--help"]);
     assert_eq!(help.code, Exit::Ok, "{help:?}");
+    for sub in [&["doc", "--help"][..], &["doc", "-h"][..]] {
+        let doc_help = recant_in(tree.path(), sub);
+        assert_eq!(doc_help.code, Exit::Ok, "{sub:?}: {doc_help:?}");
+        assert!(
+            doc_help.out.contains("--stdin-filepath PATH"),
+            "{}",
+            doc_help.out
+        );
+    }
     for want in [
         "  recant doc [PATH...] [--out DIR] [--format md|html|both] [--params PARAMS] [--json]\n             [--stdin-filepath PATH] (inputs: PATH|-...)\n",
         "- reads one source from stdin (once, after files); after -- it is a file named -.\n             --stdin-filepath PATH names stdin and resolves its imports, links and project.\n",
@@ -1120,4 +1129,242 @@ fn doc_help_man_and_completions_list_stdin() {
         "{}",
         fish.out
     );
+}
+
+#[test]
+fn doc_stdin_overlay_cache_manifest_safety_and_flag_forms() {
+    let overlay_tree = Tree::new(
+        "overlay",
+        &[
+            (
+                "library.rc",
+                "//! Stale on-disk library.\nedition \"2027\"\n/// Stale step.\nconst STEP: u32 = 1\n",
+            ),
+            (
+                "consumer.rc",
+                "//! Consumer of [`L::STEP`].\nedition \"2027\"\nimport \"library.rc\" as L\n/// Derived step.\nconst RESULT: u32 = L::STEP\n/// State.\nx: u32\n/// Entry.\n///\n/// ```recant\n/// // run: [1] -> [4]\n/// edition \"2027\"\n/// import \"library.rc\" as L\n/// x: u32\n/// fn main() { x += L::STEP }\n/// ```\nfn main() { x += RESULT }\n",
+            ),
+            (
+                "unsaved_consumer.rc",
+                "//! Consumer of unsaved [`U::VAL`].\nedition \"2027\"\nimport \"unsaved_lib.rc\" as U\n/// Copied value.\nconst GOT: u32 = U::VAL\n/// State.\nx: u32\n/// Entry.\nfn main() { x += GOT }\n",
+            ),
+        ],
+    );
+    let fresh_lib =
+        "//! Fresh stdin library.\nedition \"2027\"\n/// Updated step.\nconst STEP: u32 = 3\n";
+    let both_json = doc_pipe(
+        overlay_tree.path(),
+        &[
+            "consumer.rc",
+            "-",
+            "--stdin-filepath",
+            "library.rc",
+            "--json",
+        ],
+        fresh_lib,
+    );
+    let both_out = both_json.ok();
+    assert!(both_out.contains("\"value\":\"3\""), "{both_out}");
+    assert!(!both_out.contains("\"value\":\"1\""), "{both_out}");
+    let both_test = doc_pipe(
+        overlay_tree.path(),
+        &[
+            "consumer.rc",
+            "-",
+            "--stdin-filepath=library.rc",
+            "--test",
+            "--json",
+        ],
+        fresh_lib,
+    );
+    assert!(
+        both_test.ok().contains("\"passed\":true"),
+        "{}",
+        both_test.out
+    );
+
+    let unsaved_lib = "//! Brand-new unsaved library.\nedition \"2027\"\n/// Unsaved constant.\nconst VAL: u32 = 9\n";
+    let unsaved_json = doc_pipe(
+        overlay_tree.path(),
+        &[
+            "unsaved_consumer.rc",
+            "-",
+            "--stdin-filepath=unsaved_lib.rc",
+            "--json",
+        ],
+        unsaved_lib,
+    );
+    let unsaved_out = unsaved_json.ok();
+    assert!(unsaved_out.contains("\"value\":\"9\""), "{unsaved_out}");
+    assert!(
+        unsaved_out.contains("\"target\":\"unsaved_lib.rc\""),
+        "{unsaved_out}"
+    );
+
+    let eq_dot = doc_pipe(
+        overlay_tree.path(),
+        &["-", "--stdin-filepath=./--json", "--json"],
+        DOC_MOD,
+    );
+    assert!(
+        eq_dot.ok().contains("\"path\":\"--json\""),
+        "{}",
+        eq_dot.out
+    );
+
+    let guard_tree = Tree::new(
+        "r1-guards",
+        &[
+            ("existing_dir/child.rc", DOC_MOD),
+            ("-.rc", DOC_MOD),
+            ("bad_proj/recant.toml", "[package\n"),
+            ("bad_proj/a.rc", DOC_MOD),
+            (
+                "ok_proj/recant.toml",
+                "[package]\nname = \"ok\"\nversion = \"0.1.0\"\nedition = \"2027\"\n[energy]\nparams = \"missing.params\"\n",
+            ),
+            ("outside/ext.rc", DOC_MOD),
+        ],
+    );
+    for (args, exit, want) in [
+        (
+            &["-", "--stdin-filepath=--typo"][..],
+            Exit::Usage,
+            "recant: `--stdin-filepath` needs a value",
+        ),
+        (
+            &["-", "--stdin-filepath=-"][..],
+            Exit::Usage,
+            "recant: `--stdin-filepath` needs a value",
+        ),
+        (
+            &["-", "--stdin-filepath="][..],
+            Exit::Usage,
+            "recant: --stdin-filepath needs a non-empty file path",
+        ),
+        (
+            &["-", "--stdin-filepath", "a.rc", "--stdin-filepath=b.rc"][..],
+            Exit::Usage,
+            "recant: `--stdin-filepath` is given twice",
+        ),
+        (
+            &["-", "--stdin-filepath", "existing_dir"][..],
+            Exit::Usage,
+            "expected a file path, found a directory",
+        ),
+        (
+            &["./-.rc", "-", "--out", "out_dup"][..],
+            Exit::Usage,
+            "duplicate documentation output `modules/-.md`",
+        ),
+        (
+            &["./-.rc", "-", "--json"][..],
+            Exit::Usage,
+            "duplicate documentation output `modules/-.md`",
+        ),
+        (
+            &[
+                "bad_proj/a.rc",
+                "-",
+                "--stdin-filepath",
+                "ok_proj/virtual.rc",
+                "--check",
+            ][..],
+            Exit::Diagnostics,
+            "recant.toml",
+        ),
+        (
+            &[
+                "outside/ext.rc",
+                "-",
+                "--stdin-filepath",
+                "ok_proj/virtual.rc",
+                "--json",
+            ][..],
+            Exit::Io,
+            "missing.params",
+        ),
+    ] {
+        let got = doc_unread_stdin(&guard_tree, args);
+        got.says(exit, "recant: ");
+        assert!(got.err.contains(want), "missing `{want}` in {}", got.show());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let bs_tree = Tree::new("backslash", &[]);
+        let bs = doc_pipe(
+            bs_tree.path(),
+            &[
+                "-",
+                "--stdin-filepath",
+                "a\\..\\..\\escape.rc",
+                "--out",
+                "out_bs",
+            ],
+            DOC_MOD,
+        );
+        bs.says(Exit::Usage, "recant: invalid documentation output path");
+        assert!(!bs_tree.path().join("escape.md").exists());
+
+        let sym_tree = Tree::new(
+            "r1-symlinks",
+            &[
+                ("real/fresh.rc", DOC_MOD),
+                ("dir/lib.rc", LIB_MOD),
+                (
+                    "proj/base.rc",
+                    "//! Base.\nedition \"2027\"\n/// Step.\nconst B: u32 = 4\n",
+                ),
+            ],
+        );
+        symlink("../real/fresh.rc", sym_tree.path().join("dir/link.rc")).expect("create link.rc");
+        let link_out = doc_pipe(
+            sym_tree.path(),
+            &[
+                "-",
+                "--stdin-filepath",
+                "dir/link.rc",
+                "--out",
+                "out_link",
+                "--json",
+            ],
+            DOC_MOD,
+        );
+        let link_json = link_out.ok();
+        assert!(link_json.contains("\"path\":\"link.rc\""), "{link_json}");
+        assert!(!link_json.contains("fresh.rc"), "{link_json}");
+        assert!(sym_tree.path().join("out_link/modules/link.md").exists());
+        assert!(sym_tree.path().join("out_link/modules/link.html").exists());
+        assert!(!sym_tree.path().join("out_link/modules/fresh.md").exists());
+
+        symlink(
+            "../nowhere/ghost.rc",
+            sym_tree.path().join("dir/dangling.rc"),
+        )
+        .expect("create dangling.rc");
+        let dang_dir = doc_pipe(
+            sym_tree.path(),
+            &["dir", "-", "--stdin-filepath", "dir/dangling.rc", "--json"],
+            DOC_MOD,
+        );
+        let dang_json = dang_dir.ok();
+        assert!(
+            dang_json.contains("\"path\":\"dir/dangling.rc\""),
+            "{dang_json}"
+        );
+        assert!(!dang_json.contains("ghost.rc"), "{dang_json}");
+
+        symlink("proj", sym_tree.path().join("alias")).expect("create alias symlink");
+        let rel_src = "//! Relative below unsaved dir.\nedition \"2027\"\nimport \"../base.rc\" as B\n/// Derived.\nconst D: u32 = B::B\n/// State.\nx: u32\n/// Entry.\nfn main() { x += D }\n";
+        let rel_res = doc_pipe(
+            sym_tree.path(),
+            &["-", "--stdin-filepath", "alias/new/virtual.rc", "--json"],
+            rel_src,
+        );
+        let rel_json = rel_res.ok();
+        assert!(rel_json.contains("\"value\":\"4\""), "{rel_json}");
+    }
 }

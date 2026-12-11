@@ -283,15 +283,17 @@ pub(crate) fn test_source(
     params: Option<&str>,
 ) -> Result<(), (String, bool)> {
     let path = PathBuf::from(&file.path);
-    test_source_at(c, file, &path, None, src, budgets, params)
+    test_source_at(c, file, &path, None, None, src, budgets, params)
 }
 
-#[doc = "Check `src` using `parse_path` and an optional pre-validated manifest, then run its vectors."]
+#[doc = "Check `src` using `parse_path`, an optional pre-validated manifest, and an optional shared source/manifest cache, then run its vectors."]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn test_source_at(
     c: &TestCmd,
     file: &mut FileResult,
     parse_path: &Path,
     manifest: Option<&Option<recant_syntax::manifest::Manifest>>,
+    cache: Option<&mut crate::doc_cache::DocCache>,
     mut src: String,
     budgets: Option<&str>,
     params: Option<&str>,
@@ -299,21 +301,50 @@ pub(crate) fn test_source_at(
     let path = &file.path;
     let need_layout = named_runs::has_named(&src);
     let stub = crate::source_entry::library_stub(&src);
-    let parsed = recant_syntax::contracts::parse_file_with_layout_manifest_or_stub(
-        parse_path,
-        &src,
-        need_layout,
-        manifest.cloned(),
-        stub,
-        false,
-    );
+    let parsed = match cache {
+        Some(cache) => {
+            let result = {
+                let read = |p: &Path| cache.read(p);
+                let opts = recant_syntax::contracts::ParseFileOptions {
+                    read: &read,
+                    manifest: manifest.cloned(),
+                    known_manifests: cache.manifests(),
+                    capture_layout: need_layout,
+                    capture_doc: false,
+                    library_stub: stub,
+                    keep_orig_err: false,
+                };
+                recant_syntax::contracts::parse_file_configured(parse_path, &src, &opts)
+            };
+            if let Ok(parsed) = &result {
+                cache.merge(&parsed.imports);
+            }
+            result
+        }
+        None => {
+            let read = |p: &Path| fs::read_to_string(p);
+            let opts = recant_syntax::contracts::ParseFileOptions {
+                read: &read,
+                manifest: manifest.cloned(),
+                known_manifests: &[],
+                capture_layout: need_layout,
+                capture_doc: false,
+                library_stub: stub,
+                keep_orig_err: false,
+            };
+            recant_syntax::contracts::parse_file_configured(parse_path, &src, &opts)
+        }
+    };
     let module = match parsed {
-        Ok((p, layout, _, used_stub)) => {
-            if used_stub && let Some(stub) = stub {
+        Ok(parsed) => {
+            if parsed.used_stub
+                && let Some(stub) = stub
+            {
                 file.library = true;
                 src.push_str(stub);
             }
-            recant_mir::lower::lower_contracted(&p).map(|(m, map)| (m, map, p.origins, layout))
+            recant_mir::lower::lower_contracted(&parsed.contracted)
+                .map(|(m, map)| (m, map, parsed.contracted.origins, parsed.host_layout))
         }
         Err(ds) => {
             if let Some(stub) = stub {

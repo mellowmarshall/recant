@@ -67,6 +67,7 @@ pub mod contracts;
 mod contracts_read;
 mod contracts_template;
 mod derived_ops;
+pub mod doc_surface;
 pub mod ebnf;
 mod ed2027_lower;
 mod ed2027_parse;

@@ -2,6 +2,7 @@
 
 use crate::cost;
 use crate::doc::CostDoc;
+use crate::doc_cache::DocCache;
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
 use crate::stages::{self, fail};
@@ -9,7 +10,8 @@ use recant_ast::contracts::Contracted;
 use recant_energy::Params;
 use recant_mir::cost::{Events, infer};
 use recant_mir::lower::{lower_contracted, lower_mapped};
-use recant_syntax::contracts::{self, ImportSnapshot};
+use recant_syntax::contracts::{self, ParseFileOptions};
+use recant_syntax::doc_surface::DocSurface;
 use recant_syntax::manifest::Manifest;
 use std::path::Path;
 
@@ -18,18 +20,35 @@ pub(crate) fn check_and_cost(
     label: &str,
     src: &str,
     manifest: Option<Option<Manifest>>,
-) -> Result<(Contracted, Costed, ImportSnapshot), Exit> {
+    cache: &mut DocCache,
+) -> Result<(Contracted, Costed, DocSurface), Exit> {
     let stub = crate::source_entry::library_stub(src);
-    let (contracted, _, imports, used_stub) =
-        contracts::parse_file_with_layout_manifest_or_stub(raw, src, false, manifest, stub, true)
-            .map_err(|ds| {
-            stages::report(label, &ds, src);
-            Exit::Diagnostics
-        })?;
-    let owned = match (used_stub, stub) {
+    let parsed = {
+        let read = |p: &Path| cache.read(p);
+        let opts = ParseFileOptions {
+            read: &read,
+            manifest,
+            known_manifests: cache.manifests(),
+            capture_layout: false,
+            capture_doc: true,
+            library_stub: stub,
+            keep_orig_err: true,
+        };
+        contracts::parse_file_configured(raw, src, &opts)
+    }
+    .map_err(|ds| {
+        stages::report(label, &ds, src);
+        Exit::Diagnostics
+    })?;
+    cache.merge(&parsed.imports);
+    let owned = match (parsed.used_stub, stub) {
         (true, Some(stub)) => format!("{src}{stub}"),
         _ => src.to_string(),
     };
+    let contracted = parsed.contracted;
+    let surface = parsed
+        .doc_surface
+        .ok_or_else(|| fail(Exit::Internal, format!("{label}: could not build CST")))?;
     let (module, map) = lower_contracted(&contracted).map_err(|ds| {
         stages::report(label, &ds, src);
         Exit::Diagnostics
@@ -42,7 +61,7 @@ pub(crate) fn check_and_cost(
     Ok((
         contracted,
         Costed::new(label.to_string(), module, Some((owned, map))),
-        imports,
+        surface,
     ))
 }
 

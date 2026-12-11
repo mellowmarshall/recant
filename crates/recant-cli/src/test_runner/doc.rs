@@ -271,7 +271,7 @@ pub(super) fn command(
     };
     let mut ran = Vec::new();
     for test in tests {
-        let outcome = doc_test::run_one(&test, o);
+        let outcome = doc_test::run_one(&test, o, None);
         let stop = c.fail_fast && matches!(outcome, Outcome::Failed(_));
         ran.push(Ran { test, outcome });
         if stop {

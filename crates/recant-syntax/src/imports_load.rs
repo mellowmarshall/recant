@@ -44,29 +44,9 @@ pub(crate) struct LoadedModule {
     pub(crate) visible_layout: StructLayout,
 }
 
-/// Canonicalize `path` when possible, falling back to lexical normalization.
+/// Canonicalize `path` when possible, falling back to virtual ancestor resolution.
 pub(crate) fn normalize_key(path: &Path) -> PathBuf {
-    if let Ok(canon) = std::fs::canonicalize(path) {
-        return canon;
-    }
-    let abs = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(path))
-            .unwrap_or_else(|_| path.to_path_buf())
-    };
-    let mut out = PathBuf::new();
-    for comp in abs.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
+    crate::imports_path::resolve_virtual_path(path)
 }
 
 /// Format `target` as a clean normalized display path relative to `root_dir`
@@ -113,7 +93,7 @@ pub(crate) fn load_graph(
     root_imports: &[crate::imports_alias::Import],
 ) -> (Vec<LoadedModule>, Vec<Diagnostic>) {
     let from_dir = directory(file.path);
-    let mut loader = Loader::new(file.path, from_dir);
+    let mut loader = Loader::new(file.path, from_dir, file.known_manifests.clone());
     loader.load_many(file, root_imports, None, "", None);
     (loader.modules, loader.errors)
 }
@@ -124,13 +104,18 @@ struct Loader {
     by_key: HashMap<(PathBuf, String), usize>,
     sources: HashMap<PathBuf, Result<String, String>>,
     parsed: HashMap<PathBuf, Result<Parsed, Vec<Diagnostic>>>,
+    known_manifests: Vec<crate::manifest::Manifest>,
     visiting: Vec<(PathBuf, String)>,
     next_scope: usize,
     errors: Vec<Diagnostic>,
 }
 
 impl Loader {
-    fn new(root_path: &Path, root_dir: &Path) -> Self {
+    fn new(
+        root_path: &Path,
+        root_dir: &Path,
+        known_manifests: Vec<crate::manifest::Manifest>,
+    ) -> Self {
         let root_key = normalize_key(root_path);
         let root_label = root_path
             .file_name()
@@ -142,6 +127,7 @@ impl Loader {
             by_key: HashMap::new(),
             sources: HashMap::new(),
             parsed: HashMap::new(),
+            known_manifests,
             visiting: vec![(root_key, root_label)],
             next_scope: 0,
             errors: Vec::new(),
@@ -280,15 +266,17 @@ impl Loader {
                 }
             }
         };
-        let child = match file.child(&target).and_then(|child| {
-            let manifest = child.manifest.as_ref().filter(|m| {
-                file.manifest
-                    .as_ref()
-                    .is_none_or(|parent| parent.path() != m.path())
-            });
-            parsed.project_edition(manifest)?;
-            Ok(child)
-        }) {
+        let child = match file
+            .child_reusing(&target, &mut self.known_manifests)
+            .and_then(|child| {
+                let manifest = child.manifest.as_ref().filter(|m| {
+                    file.manifest
+                        .as_ref()
+                        .is_none_or(|parent| parent.path() != m.path())
+                });
+                parsed.project_edition(manifest)?;
+                Ok(child)
+            }) {
             Ok(child) => child,
             Err(d) => {
                 self.errors.push(anchor(d, &display, &src, root_span));

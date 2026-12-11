@@ -77,6 +77,7 @@ fn build_program_inner(
     }
     let mut tokens = root.toks.to_vec();
     let mut tree = root_cst.clone();
+    let doc_types = crate::doc_surface::generic_names(file.capture_doc, &tree, &tokens, &modules);
     crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
     crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
     let mut initial_layout = resolve_module_decls(&mut modules, &mut errors);
@@ -87,7 +88,7 @@ fn build_program_inner(
     crate::method_calls::prepare(&mut tree, &mut tokens, &initial_layout, &mut modules)?;
     crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial_layout, &mut modules)?;
     let snapshot = crate::contracts::ImportSnapshot::from_loaded(&file.known_manifests, &modules);
-    let reader = Reader::new(&tokens);
+    let reader = Reader::with_doc(&tokens, file.capture_doc, doc_types);
     let result = build_loaded(&reader, &tree, modules, initial_layout, errors);
     root.contracts
         .replace(reader.contracts.take().with_parsed(snapshot, host));

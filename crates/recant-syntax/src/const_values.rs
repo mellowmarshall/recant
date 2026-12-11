@@ -16,24 +16,16 @@ pub fn read(
     src: &str,
     read: &ReadImport<'_>,
 ) -> Result<BTreeMap<String, String>, Vec<Diagnostic>> {
-    read_with_manifest(path, src, read, None, &[])
+    let (_, layout) = evaluate(path, src, read)?;
+    Ok(format_consts(&layout))
 }
 
-#[doc = "Evaluate declarations with an optional pre-validated manifest and cached manifests, returning compact display values."]
-#[doc = "The caller must run on the parser stack and check the complete program separately."]
-pub fn read_with_manifest(
-    path: Option<&Path>,
-    src: &str,
-    read: &ReadImport<'_>,
-    manifest: Option<Option<crate::manifest::Manifest>>,
-    known_manifests: &[crate::manifest::Manifest],
-) -> Result<BTreeMap<String, String>, Vec<Diagnostic>> {
-    let (_, layout) = evaluate(path, src, read, manifest, known_manifests)?;
-    Ok(layout
+pub(crate) fn format_consts(layout: &StructLayout) -> BTreeMap<String, String> {
+    layout
         .consts
         .iter()
-        .map(|(name, value)| (name.clone(), display(&layout, value, 0)))
-        .collect())
+        .map(|(name, value)| (name.clone(), display(layout, value, 0)))
+        .collect()
 }
 
 #[doc = "Evaluate the root module's host-exportable constants in source order."]
@@ -59,7 +51,7 @@ pub fn read_typed(
     src: &str,
     read: &ReadImport<'_>,
 ) -> Result<ReadTyped, Vec<Diagnostic>> {
-    let (names, layout) = evaluate(path, src, read, None, &[])?;
+    let (names, layout) = evaluate(path, src, read)?;
     let values = layout
         .consts
         .iter()
@@ -79,8 +71,6 @@ fn evaluate(
     path: Option<&Path>,
     src: &str,
     read: &ReadImport<'_>,
-    manifest: Option<Option<crate::manifest::Manifest>>,
-    known_manifests: &[crate::manifest::Manifest],
 ) -> Result<(Vec<String>, StructLayout), Vec<Diagnostic>> {
     let parsed = crate::parse::parse_tokens(src, true)?;
     let (mut tokens, mut tree) = (parsed.tokens, parsed.tree);
@@ -89,11 +79,7 @@ fn evaluate(
         .map_err(|d| vec![d])?;
     let mut errors = Vec::new();
     let mut modules = if let Some(path) = path {
-        let file = match manifest {
-            Some(m) => FileContext::with_manifests(path, read, m, known_manifests.to_vec(), false),
-            None => FileContext::new_reusing(path, read, known_manifests.to_vec())
-                .map_err(|d| vec![d])?,
-        };
+        let file = FileContext::new(path, read).map_err(|d| vec![d])?;
         let (modules, found) = crate::imports_load::load_graph(&file, &imports);
         errors.extend(found);
         modules

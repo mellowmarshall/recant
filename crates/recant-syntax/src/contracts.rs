@@ -3,7 +3,7 @@ use recant_ast::ast::Name;
 use recant_ast::check::check;
 use recant_ast::contracts::{Contract, Contracted, Loops, ProcBudget, Region};
 use recant_ast::diag::Diagnostic;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[doc = "Captured source texts and manifests of imported modules loaded during one parse."]
@@ -43,6 +43,16 @@ impl ImportSnapshot {
         &self.manifests
     }
 
+    #[doc = "Imported source texts keyed by resolved path."]
+    pub fn by_path(&self) -> &HashMap<PathBuf, String> {
+        &self.by_path
+    }
+
+    #[doc = "Imported source texts keyed by canonical or virtual path."]
+    pub fn by_key(&self) -> &HashMap<PathBuf, String> {
+        &self.by_key
+    }
+
     #[doc = "Read `path` from the captured snapshot, falling back to the filesystem if absent."]
     pub fn read(&self, path: &Path) -> std::io::Result<String> {
         if let Some(src) = self.by_path.get(path) {
@@ -74,6 +84,10 @@ pub(crate) struct Found {
     pub(crate) loops: Loops,
     pub(crate) imported_sources: ImportSnapshot,
     pub(crate) host_layout: Option<CapturedLayout>,
+    pub(crate) capture_doc: bool,
+    pub(crate) doc_consts: BTreeMap<String, String>,
+    pub(crate) doc_types: HashSet<String>,
+    pub(crate) doc_surface: Option<crate::doc_surface::DocSurface>,
 }
 
 impl Found {
@@ -182,80 +196,122 @@ pub fn parse_file_with_layout_manifest(
     )?)
 }
 
-#[doc = "Parse and check `src` as `path` using an optional pre-validated manifest, retrying with `stub` and cached imports/manifests if `src` fails."]
-pub fn parse_file_with_layout_manifest_or_stub(
+#[doc = "Options for a single-pass file parse with custom import reader, cached manifests, optional layout/doc capture, and optional library stub."]
+pub struct ParseFileOptions<'a> {
+    #[doc = "Reader invoked for imported `.rc` files."]
+    pub read: &'a (dyn Fn(&Path) -> std::io::Result<String> + Sync),
+    #[doc = "Optional pre-validated manifest for the root file (`Some(None)` means no manifest)."]
+    pub manifest: Option<Option<crate::manifest::Manifest>>,
+    #[doc = "Already-loaded manifests to reuse when resolving imported modules."]
+    pub known_manifests: &'a [crate::manifest::Manifest],
+    #[doc = "Whether to capture the tagged host layout during the parse."]
+    pub capture_layout: bool,
+    #[doc = "Whether to capture the concrete tree, constants, and type tags for documentation."]
+    pub capture_doc: bool,
+    #[doc = "Optional synthetic entry stub retried when the root file omits `main`."]
+    pub library_stub: Option<&'a str>,
+    #[doc = "When true, preserve the unstubbed diagnostics if the stub retry also fails."]
+    pub keep_orig_err: bool,
+}
+
+#[doc = "Result of [`parse_file_configured`]."]
+pub struct ParsedFile {
+    #[doc = "Checked program and extracted contracts/attributes."]
+    pub contracted: Contracted,
+    #[doc = "Optional single-pass tagged host layout."]
+    pub host_layout: Option<CapturedLayout>,
+    #[doc = "Optional single-pass documentation surface."]
+    pub doc_surface: Option<crate::doc_surface::DocSurface>,
+    #[doc = "Snapshot of all imported sources and manifests loaded during the parse."]
+    pub imports: ImportSnapshot,
+    #[doc = "Whether `library_stub` was appended to satisfy entry checking."]
+    pub used_stub: bool,
+}
+
+#[doc = "Parse and check `src` as `path` using [`ParseFileOptions`], retrying with `library_stub` and cached imports/manifests if `src` fails."]
+pub fn parse_file_configured(
     path: &Path,
     src: &str,
-    with_layout: bool,
-    manifest: Option<Option<crate::manifest::Manifest>>,
-    stub: Option<&str>,
-    keep_orig_err: bool,
-) -> Result<(Contracted, Option<CapturedLayout>, ImportSnapshot, bool), Vec<Diagnostic>> {
-    match crate::parse::parse_file_contracted_layout_manifest(
-        path,
-        src,
-        with_layout,
-        manifest.clone(),
-    ) {
+    opts: &ParseFileOptions<'_>,
+) -> Result<ParsedFile, Vec<Diagnostic>> {
+    let parse_pass = |text: &str,
+                      read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
+                      known: Vec<crate::manifest::Manifest>| {
+        crate::parse::parse_file_contracted_configured(
+            path,
+            text,
+            read,
+            opts.capture_layout,
+            opts.capture_doc,
+            opts.manifest.clone(),
+            known,
+        )
+    };
+    let finish_stub = |mut parsed: ParsedFile| {
+        if let Some(surface) = &mut parsed.doc_surface {
+            crate::doc_surface::trim_stub(surface, src.len());
+        }
+        parsed.used_stub = true;
+        parsed
+    };
+    match parse_pass(src, opts.read, opts.known_manifests.to_vec()) {
         Ok((program, found, edition)) => match check(&program) {
-            Ok(_) => {
-                let (c, l, i) = pack_layout_parse(program, found, edition);
-                Ok((c, l, i, false))
-            }
-            Err(orig_ds) => match stub {
+            Ok(_) => Ok(pack_parsed_file(program, found, edition)),
+            Err(orig_ds) => match opts.library_stub {
                 Some(stub) => {
                     let stubbed = format!("{src}{stub}");
-                    let read = |p: &Path| found.imported_sources.read(p);
-                    let known = found.imported_sources.manifests().to_vec();
-                    let retry = crate::parse::parse_file_contracted_with_manifests(
-                        path,
-                        &stubbed,
-                        &read,
-                        with_layout,
-                        manifest,
-                        known,
-                    )
-                    .and_then(finish_layout_parse);
-                    retry
-                        .map(|(c, l, i)| (c, l, i, true))
-                        .map_err(|e| if keep_orig_err { orig_ds } else { e })
+                    let read = |p: &Path| {
+                        if let Some(s) = found.imported_sources.by_path().get(p) {
+                            return Ok(s.clone());
+                        }
+                        let key = crate::imports_load::normalize_key(p);
+                        if let Some(s) = found.imported_sources.by_key().get(&key) {
+                            return Ok(s.clone());
+                        }
+                        (opts.read)(p)
+                    };
+                    let mut known = opts.known_manifests.to_vec();
+                    for m in found.imported_sources.manifests() {
+                        if !known.iter().any(|k| k.path() == m.path()) {
+                            known.push(m.clone());
+                        }
+                    }
+                    parse_pass(&stubbed, &read, known)
+                        .and_then(finish_parsed_file)
+                        .map(finish_stub)
+                        .map_err(|e| if opts.keep_orig_err { orig_ds } else { e })
                 }
                 None => Err(orig_ds),
             },
         },
-        Err(orig_ds) => match stub {
+        Err(orig_ds) => match opts.library_stub {
             Some(stub) => {
                 let stubbed = format!("{src}{stub}");
-                let retry = crate::parse::parse_file_contracted_layout_manifest(
-                    path,
-                    &stubbed,
-                    with_layout,
-                    manifest,
-                )
-                .and_then(finish_layout_parse);
-                retry
-                    .map(|(c, l, i)| (c, l, i, true))
-                    .map_err(|e| if keep_orig_err { orig_ds } else { e })
+                parse_pass(&stubbed, opts.read, opts.known_manifests.to_vec())
+                    .and_then(finish_parsed_file)
+                    .map(finish_stub)
+                    .map_err(|e| if opts.keep_orig_err { orig_ds } else { e })
             }
             None => Err(orig_ds),
         },
     }
 }
 
-fn finish_layout_parse(
+fn finish_parsed_file(
     (program, found, edition): (recant_ast::ast::Program, Found, &'static str),
-) -> Result<(Contracted, Option<CapturedLayout>, ImportSnapshot), Vec<Diagnostic>> {
+) -> Result<ParsedFile, Vec<Diagnostic>> {
     check(&program)?;
-    Ok(pack_layout_parse(program, found, edition))
+    Ok(pack_parsed_file(program, found, edition))
 }
 
-fn pack_layout_parse(
+fn pack_parsed_file(
     program: recant_ast::ast::Program,
     found: Found,
     edition: &'static str,
-) -> (Contracted, Option<CapturedLayout>, ImportSnapshot) {
+) -> ParsedFile {
     let imports = found.imported_sources;
-    let layout = found.host_layout;
+    let host_layout = found.host_layout;
+    let doc_surface = found.doc_surface;
     let contracted = Contracted {
         program,
         edition,
@@ -269,7 +325,20 @@ fn pack_layout_parse(
         arrays: found.arrays,
         loops: found.loops,
     };
-    (contracted, layout, imports)
+    ParsedFile {
+        contracted,
+        host_layout,
+        doc_surface,
+        imports,
+        used_stub: false,
+    }
+}
+
+fn finish_layout_parse(
+    (program, found, edition): (recant_ast::ast::Program, Found, &'static str),
+) -> Result<(Contracted, Option<CapturedLayout>, ImportSnapshot), Vec<Diagnostic>> {
+    let parsed = finish_parsed_file((program, found, edition))?;
+    Ok((parsed.contracted, parsed.host_layout, parsed.imports))
 }
 
 /// Parse and check a file, reading imported text through the supplied reader.

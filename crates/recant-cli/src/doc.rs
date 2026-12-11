@@ -297,13 +297,14 @@ pub(crate) struct ProcDoc {
 }
 
 pub(crate) fn command(args: &Args) -> Result<Exit, Exit> {
-    let loaded = doc_input::load(args)?;
+    let mut loaded = doc_input::load(args)?;
     let mut modules = Vec::with_capacity(loaded.sources.len());
     for source in loaded.sources {
         modules.push(doc_extract::extract_module(
             source,
             &loaded.canon_map,
             &loaded.params,
+            &mut loaded.cache,
         )?);
     }
     let set = DocSet {
@@ -311,7 +312,7 @@ pub(crate) fn command(args: &Args) -> Result<Exit, Exit> {
         modules,
     };
     if args.check || args.test {
-        return crate::doc_check::command(args, &set);
+        return crate::doc_check::command(args, &set, &mut loaded.cache);
     }
     if let Some(dir) = &args.out {
         write_tree(Path::new(dir), args.format, args.json, &set)?;
@@ -328,12 +329,60 @@ pub(crate) fn command(args: &Args) -> Result<Exit, Exit> {
     Ok(Exit::Ok)
 }
 
+fn safe_dest(root: &Path, rel: &str) -> Result<PathBuf, Exit> {
+    if rel.is_empty() || rel.contains(['\\', '\0']) {
+        return Err(fail(
+            Exit::Usage,
+            format!("invalid documentation output path `{rel}`"),
+        ));
+    }
+    let mut clean = PathBuf::new();
+    for seg in rel.split('/') {
+        if matches!(seg, "" | "." | "..") {
+            return Err(fail(
+                Exit::Usage,
+                format!("invalid documentation output path `{rel}`"),
+            ));
+        }
+        clean.push(seg);
+    }
+    if !clean
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(fail(
+            Exit::Usage,
+            format!("invalid documentation output path `{rel}`"),
+        ));
+    }
+    let dest = root.join(&clean);
+    let parent = dest
+        .parent()
+        .ok_or_else(|| fail(Exit::Usage, format!("invalid output path `{rel}`")))?;
+    fs::create_dir_all(parent).map_err(|e| fail(Exit::Io, format!("{}: {e}", parent.display())))?;
+    let canon_parent = fs::canonicalize(parent)
+        .map_err(|e| fail(Exit::Io, format!("{}: {e}", parent.display())))?;
+    if !canon_parent.starts_with(root) {
+        return Err(fail(
+            Exit::Usage,
+            format!("documentation output path `{rel}` escapes output directory"),
+        ));
+    }
+    Ok(dest)
+}
+
 fn write_tree(dir: &Path, format: Format, json: bool, set: &DocSet) -> Result<(), Exit> {
-    let put = |rel: &str, body: String| -> Result<(), Exit> {
-        let dest = dir.join(rel);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| fail(Exit::Io, format!("{}: {e}", parent.display())))?;
+    fs::create_dir_all(dir).map_err(|e| fail(Exit::Io, format!("{}: {e}", dir.display())))?;
+    let root =
+        fs::canonicalize(dir).map_err(|e| fail(Exit::Io, format!("{}: {e}", dir.display())))?;
+    let mut written = std::collections::HashSet::new();
+    let mut put = |rel: &str, body: String| -> Result<(), Exit> {
+        let dest = safe_dest(&root, rel)?;
+        if !written.insert(dest.clone()) {
+            return Err(fail(
+                Exit::Usage,
+                format!("duplicate documentation output path `{rel}`"),
+            ));
         }
         fs::write(&dest, body).map_err(|e| fail(Exit::Io, format!("{}: {e}", dest.display())))
     };

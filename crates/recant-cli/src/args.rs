@@ -210,7 +210,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "init" => return crate::init::parse(rest),
         "diff" => return diff::parse(rest),
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
-        "check" | "lint" if matches!(rest, [flag] if flag == "--help" || flag == "-h") => {
+        "check" | "lint" | "doc" if matches!(rest, [flag] if flag == "--help" || flag == "-h") => {
             return Ok(None);
         }
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
@@ -262,38 +262,51 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             files.push(a.to_owned());
             continue;
         }
+        let (flag, inline_val) = if cmd == "doc"
+            && let Some((name, val)) = a.split_once('=')
+            && crate::args_flags::flags(cmd)
+                .iter()
+                .any(|f| f.strip_suffix('=') == Some(name))
+        {
+            (name, Some(val))
+        } else {
+            (a, None)
+        };
         let takes = crate::args_flags::flags(cmd)
             .iter()
             .find_map(|f| match f.strip_suffix('=') {
-                Some(f) if f == a => Some(true),
-                None if *f == a => Some(false),
+                Some(f) if f == flag => Some(true),
+                None if *f == flag => Some(false),
                 _ => None,
             });
         let value = match takes {
             None => return Err(format!("`{cmd}` takes no flag `{a}`")),
             Some(true) => {
-                let v = it
-                    .next()
-                    .map(String::as_str)
-                    .ok_or_else(|| format!("`{a}` needs a value"))?;
-                let bad_stdin_val = a == "--stdin-filepath"
+                let v = match inline_val {
+                    Some(v) => v,
+                    None => it
+                        .next()
+                        .map(String::as_str)
+                        .ok_or_else(|| format!("`{flag}` needs a value"))?,
+                };
+                let bad_stdin_val = flag == "--stdin-filepath"
                     && ((cmd == "bench" && crate::bench::args::is_flag_token(v))
                         || (cmd == "harness" && crate::args_harness::is_flag_token(v))
                         || (cmd == "doc" && v.starts_with('-')));
                 if bad_stdin_val {
-                    return Err(format!("`{a}` needs a value"));
+                    return Err(format!("`{flag}` needs a value"));
                 }
                 Some(v)
             }
             Some(false) => None,
         };
-        if seen.iter().any(|(f, _)| *f == a)
-            && !(cmd == "lint" && matches!(a, "--rule" | "--exclude"))
-            && a != "--set"
+        if seen.iter().any(|(f, _)| *f == flag)
+            && !(cmd == "lint" && matches!(flag, "--rule" | "--exclude"))
+            && flag != "--set"
         {
-            return Err(format!("`{a}` is given twice"));
+            return Err(format!("`{flag}` is given twice"));
         }
-        seen.push((a, value));
+        seen.push((flag, value));
     }
     let get = |f: &str| seen.iter().find(|(g, _)| *g == f).map(|(_, v)| *v);
     let val = |f: &str| get(f).flatten();

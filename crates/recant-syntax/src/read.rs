@@ -151,6 +151,16 @@ impl<'a> Reader<'a> {
         ids.into_iter().map(|id| self.name(id)).collect()
     }
 
+    pub(crate) fn with_doc(toks: &'a [Token], capture: bool, types: HashSet<String>) -> Self {
+        let reader = Self::new(toks);
+        if capture {
+            let mut found = reader.contracts.borrow_mut();
+            found.capture_doc = true;
+            found.doc_types = types;
+        }
+        reader
+    }
+
     /// The program of `n`, or every diagnostic of its reading.
     pub(crate) fn program(
         &self,
@@ -178,6 +188,8 @@ impl<'a> Reader<'a> {
         }
         let mut tree = n.clone();
         let mut tokens = self.toks.to_vec();
+        let capture_doc = file.is_some_and(|f| f.capture_doc);
+        let doc_types = crate::doc_surface::generic_names(capture_doc, &tree, &tokens, &[]);
         crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut [])?;
         crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
         let mut initial = StructLayout::default();
@@ -186,14 +198,13 @@ impl<'a> Reader<'a> {
         let host = crate::host_layout::capture(file, &tokens, &tree, &initial, &[]);
         crate::method_calls::prepare(&mut tree, &mut tokens, &initial, &mut [])?;
         crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial, &mut [])?;
-        let reader = Reader::new(&tokens);
+        let reader = Reader::with_doc(&tokens, capture_doc, doc_types);
         let result = reader.prepared_program(&tree, initial);
-        self.contracts.replace(
-            reader
-                .contracts
-                .take()
-                .with_parsed(Default::default(), host),
-        );
+        let snapshot = file.map_or_else(Default::default, |f| {
+            crate::contracts::ImportSnapshot::from_loaded(&f.known_manifests, &[])
+        });
+        self.contracts
+            .replace(reader.contracts.take().with_parsed(snapshot, host));
         result
     }
 
@@ -274,6 +285,10 @@ impl<'a> Reader<'a> {
         (found.origins, found.loops, found.borrows) = (origins, loops, borrows);
         found.arrays = contracts_template::regions(&layout);
         found.enum_tags = crate::enums::tag_indices(&struct_layout, &vars);
+        if found.capture_doc {
+            let (consts, types) = crate::doc_surface::from_layout(&struct_layout, &found.doc_types);
+            (found.doc_consts, found.doc_types) = (consts, types);
+        }
         drop(found);
         if let Some(raw) = raw {
             let x = Expanded {

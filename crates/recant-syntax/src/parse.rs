@@ -150,25 +150,40 @@ pub(crate) fn parse_file_contracted_layout_manifest(
     manifest: Option<Option<crate::manifest::Manifest>>,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
     let read = |path: &Path| std::fs::read_to_string(path);
-    parse_file_contracted_with_manifests(path, src, &read, capture_layout, manifest, Vec::new())
+    parse_file_contracted_configured(
+        path,
+        src,
+        &read,
+        capture_layout,
+        false,
+        manifest,
+        Vec::new(),
+    )
 }
 
-#[doc = "Parse `src` as `path` with a custom reader, optional pre-validated manifest, and cached manifests."]
-pub(crate) fn parse_file_contracted_with_manifests(
+#[doc = "Parse `src` as `path` with a custom reader, optional pre-validated manifest, cached manifests, and layout/doc capture flags."]
+pub(crate) fn parse_file_contracted_configured(
     path: &Path,
     src: &str,
     read: &ReadImport<'_>,
     capture_layout: bool,
+    capture_doc: bool,
     manifest: Option<Option<crate::manifest::Manifest>>,
     known_manifests: Vec<crate::manifest::Manifest>,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
     let mut file = match manifest {
-        Some(manifest) => {
-            FileContext::with_manifests(path, read, manifest, known_manifests, capture_layout)
-        }
+        Some(manifest) => FileContext::with_manifests(
+            path,
+            read,
+            manifest,
+            known_manifests,
+            capture_layout,
+            capture_doc,
+        ),
         None => FileContext::new_reusing(path, read, known_manifests).map_err(|d| vec![d])?,
     };
     file.capture_layout = capture_layout;
+    file.capture_doc = capture_doc;
     run_on_parse_stack(src, Some(&file))
 }
 
@@ -180,6 +195,7 @@ pub(crate) struct FileContext<'a> {
     pub(crate) manifest: Option<crate::manifest::Manifest>,
     pub(crate) known_manifests: Vec<crate::manifest::Manifest>,
     pub(crate) capture_layout: bool,
+    pub(crate) capture_doc: bool,
 }
 
 impl<'a> FileContext<'a> {
@@ -203,6 +219,7 @@ impl<'a> FileContext<'a> {
             manifest,
             known_manifests,
             false,
+            false,
         ))
     }
 
@@ -212,6 +229,7 @@ impl<'a> FileContext<'a> {
         manifest: Option<crate::manifest::Manifest>,
         mut known_manifests: Vec<crate::manifest::Manifest>,
         capture_layout: bool,
+        capture_doc: bool,
     ) -> Self {
         if let Some(m) = &manifest
             && !known_manifests.iter().any(|k| k.path() == m.path())
@@ -224,16 +242,20 @@ impl<'a> FileContext<'a> {
             manifest,
             known_manifests,
             capture_layout,
+            capture_doc,
         }
     }
 
-    pub(crate) fn child(&self, path: &'a Path) -> Result<Self, Diagnostic> {
+    pub(crate) fn child_reusing(
+        &self,
+        path: &'a Path,
+        known_manifests: &mut Vec<crate::manifest::Manifest>,
+    ) -> Result<Self, Diagnostic> {
         let manifest = crate::manifest::Manifest::discover_reusing(
             crate::imports_path::directory(path),
-            &self.known_manifests,
+            known_manifests,
         )
         .map_err(|e| Diagnostic::new(Code::Import, Span::default(), e.to_string()))?;
-        let mut known_manifests = self.known_manifests.clone();
         if let Some(m) = &manifest
             && !known_manifests.iter().any(|k| k.path() == m.path())
         {
@@ -243,8 +265,9 @@ impl<'a> FileContext<'a> {
             path,
             read: self.read,
             manifest,
-            known_manifests,
+            known_manifests: known_manifests.clone(),
             capture_layout: false,
+            capture_doc: false,
         })
     }
 }
@@ -419,7 +442,16 @@ fn parse_here(
     let p = reader
         .program(&parsed.tree, file)
         .map_err(|ds| bound(ds, false))?;
-    Ok((p, reader.contracts.take(), edition))
+    let mut found = reader.contracts.take();
+    if file.is_some_and(|f| f.capture_doc) {
+        found.doc_surface = Some(crate::doc_surface::DocSurface {
+            tokens: parsed.tokens,
+            tree: parsed.tree,
+            const_values: std::mem::take(&mut found.doc_consts),
+            type_names: std::mem::take(&mut found.doc_types),
+        });
+    }
+    Ok((p, found, edition))
 }
 
 /// The diagnostic of a syntax error: what could come where it was found,

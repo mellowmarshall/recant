@@ -46,6 +46,7 @@ pub(crate) fn resolve(
     if relative.has_root() || matches!(relative.components().next(), Some(Component::Prefix(_))) {
         return Err(format!("import path {raw:?} must be relative"));
     }
+    let candidate = resolve_relative(dir, relative);
     if let Some((name, suffix)) = raw.split_once('/') {
         let module = Path::new(suffix);
         if name == "std" {
@@ -56,13 +57,50 @@ pub(crate) fn resolve(
         {
             return within(&project.root().join(root), module, raw, true);
         }
-        if manifest.is_some() && !matches!(name, "." | "..") && !dir.join(relative).is_file() {
+        if manifest.is_some() && !matches!(name, "." | "..") && !candidate.is_file() {
             return Err(format!(
                 "unknown dependency {name:?} in import {raw:?}; declare it in recant.toml or use an explicit relative path"
             ));
         }
     }
-    Ok(dir.join(relative))
+    Ok(candidate)
+}
+
+fn resolve_relative(dir: &Path, relative: &Path) -> PathBuf {
+    if dir.is_dir() {
+        return dir.join(relative);
+    }
+    resolve_virtual_path(&dir.join(relative))
+}
+
+pub(crate) fn resolve_virtual_path(path: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut cur = PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                cur.pop();
+            }
+            Component::RootDir | Component::Prefix(_) => cur.push(comp.as_os_str()),
+            Component::Normal(part) => {
+                cur.push(part);
+                if let Ok(canon) = fs::canonicalize(&cur) {
+                    cur = canon;
+                }
+            }
+        }
+    }
+    cur
 }
 
 /// Candidate standard library roots for a source file in resolution priority

@@ -227,7 +227,11 @@ fn command(o: Options) -> TestCmd {
 /// `compile_fail` requires the check to fail and `compile_fail(CODE, ...)`
 /// requires it to report every listed code. A block that is not ignored fails
 /// on an unknown modifier, and on `compile_fail` combined with `zero_burn`.
-pub(crate) fn run_one(t: &DocTest, o: Options) -> Outcome {
+pub(crate) fn run_one(
+    t: &DocTest,
+    o: Options,
+    cache: Option<&mut crate::doc_cache::DocCache>,
+) -> Outcome {
     if t.unclosed {
         return Outcome::Failed(UNCLOSED.into());
     }
@@ -274,6 +278,7 @@ pub(crate) fn run_one(t: &DocTest, o: Options) -> Outcome {
         &mut file,
         &t.parse_path,
         t.manifest.as_ref(),
+        cache,
         body,
         None,
         None,
@@ -317,7 +322,7 @@ pub(crate) fn run_one(t: &DocTest, o: Options) -> Outcome {
 
 /// Run every doc-test of `set` with the options `o`. A block is checked as the
 /// text of its module's own path, so relative imports resolve beside the module.
-pub(crate) fn run(set: &DocSet, o: Options) -> Report {
+pub(crate) fn run(set: &DocSet, o: Options, cache: &mut crate::doc_cache::DocCache) -> Report {
     let mut report = Report::default();
     for m in &set.modules {
         let item = |line, inner| owner(m, line, inner);
@@ -325,7 +330,7 @@ pub(crate) fn run(set: &DocSet, o: Options) -> Report {
             t.parse_path = m.parse_path.clone();
             t.manifest = m.manifest.clone();
             report.total += 1;
-            match run_one(&t, o) {
+            match run_one(&t, o, Some(cache)) {
                 Outcome::Passed => report.passed += 1,
                 Outcome::Ignored => report.ignored += 1,
                 Outcome::Failed(reason) => report.failures.push(Failure {

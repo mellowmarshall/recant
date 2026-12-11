@@ -55,26 +55,59 @@ fn diagnosed(
     src: &str,
     flags: bool,
 ) -> Result<Result<Module, Vec<Diagnostic>>, Exit> {
-    let parsed = match file {
-        Some(f) => recant_syntax::contracts::parse_file(Path::new(f), src),
-        None => recant_syntax::contracts::parse(src),
+    Ok(diagnosed_with(file, src, flags)?.map(|(m, _)| m))
+}
+
+fn diagnosed_with(
+    file: Option<&str>,
+    src: &str,
+    flags: bool,
+) -> Result<Result<(Module, recant_syntax::contracts::ImportSnapshot), Vec<Diagnostic>>, Exit> {
+    let (parsed, imports) = match file {
+        Some(f) => match recant_syntax::contracts::parse_file_snapshot(Path::new(f), src) {
+            Ok(x) => x,
+            Err(ds) => return Ok(Err(ds)),
+        },
+        None => match recant_syntax::contracts::parse(src) {
+            Ok(p) => (p, recant_syntax::contracts::ImportSnapshot::default()),
+            Err(ds) => return Ok(Err(ds)),
+        },
     };
-    let lowered = parsed.and_then(|p| lower_contracted(&p));
-    let (m, map) = match lowered {
+    let (m, map) = match lower_contracted(&parsed) {
         Ok(x) => x,
         Err(ds) => return Ok(Err(ds)),
     };
     if !flags {
-        return Ok(Ok(m));
+        return Ok(Ok((m, imports)));
     }
     let ds = checked(&m, |c| Ok(park::diagnostics(c, &map)))?;
-    Ok(if ds.is_empty() { Ok(m) } else { Err(ds) })
+    Ok(if ds.is_empty() {
+        Ok((m, imports))
+    } else {
+        Err(ds)
+    })
 }
 
 /// The checked program of `src`, lowered to R-MIR; with `opt`, optimized
 /// (`crate::certify::optimized`).
 pub fn module(file: &str, src: &str, opt: bool) -> Result<Module, Exit> {
     finish(file, src, opt, diagnosed(Some(file), src, true)?)
+}
+
+#[doc = "Compile `src` named `file` and return the captured import snapshot for consistent host-layout resolution."]
+pub(crate) fn module_snapshot(
+    file: &str,
+    src: &str,
+    opt: bool,
+) -> Result<(Module, recant_syntax::contracts::ImportSnapshot), Exit> {
+    match diagnosed_with(Some(file), src, true)? {
+        Ok((m, imports)) if opt => Ok((crate::certify::optimized(&m), imports)),
+        Ok((m, imports)) => Ok((m, imports)),
+        Err(ds) => {
+            report(file, &ds, src);
+            Err(Exit::Diagnostics)
+        }
+    }
 }
 
 /// [`module`] without the park-flag check: `recant mir`, a view of the

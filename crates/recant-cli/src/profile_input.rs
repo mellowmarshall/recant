@@ -71,19 +71,21 @@ pub(crate) fn prepare_lifted(
     })
 }
 
-/// The input of `profile FILE`: the native program, or with `lift`, the
-/// lifted function, and its start store.
-pub(crate) fn input(
+#[doc = "Prepare in-memory source `src` named `file` (native or `--lift FUNC`, reusing `prelifted` if present) and its start store."]
+pub(crate) fn input_src(
     file: &str,
+    src: &str,
     lift: Option<&str>,
+    prelifted: Option<&recant_lift::Lifted>,
     o: &RunOpts,
     opt: bool,
     sets: &[crate::named_store::Set],
 ) -> Result<(Prepared, Vec<u32>), Exit> {
-    let src = stages::read(file)?;
     let Some(func) = lift else {
-        let module = stages::module(file, &src, opt)?;
-        let named = crate::named_store::resolve(file, &module, sets, o)?;
+        let (module, imports) = stages::module_snapshot(file, src, opt)?;
+        let named = crate::named_store::resolve_src_with(file, src, &module, sets, o, &|p| {
+            imports.read(p)
+        })?;
         let store = stages::start(&module, &named)?;
         let p = Prepared {
             module,
@@ -94,8 +96,15 @@ pub(crate) fn input(
         };
         return Ok((p, store));
     };
-    let l = recant_lift::lift(&src, func)
-        .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
-    let store = crate::profile_lifted::lifted_store(&l, func, o.store.as_deref())?;
-    Ok((prepare_lifted(file, &src, func, &l, opt)?, store))
+    let owned;
+    let l = match prelifted {
+        Some(l) => l,
+        None => {
+            owned = recant_lift::lift(src, func)
+                .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
+            &owned
+        }
+    };
+    let store = crate::profile_lifted::lifted_store(l, func, o.store.as_deref())?;
+    Ok((prepare_lifted(file, src, func, l, opt)?, store))
 }

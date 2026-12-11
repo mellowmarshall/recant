@@ -44,7 +44,7 @@ pub fn usage() -> String {
                       [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
-                      [--zero-burn]
+                      [--zero-burn] [--stdin-filepath PATH] (input: FILE|-)
   recant analyze FILE [--lift FUNC [--opt]] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
                       [--fuel N] [--budget N]
                       [--steps N] [--json] [--params PARAMS]
@@ -182,7 +182,10 @@ pub fn usage() -> String {
              and PISA-T level, with u, the burn fraction, the spills and ancillas
              (crates/recant-cli/src/profile.rs defines each; src/profile_json.rs
              states the --json schema). --zero-burn refuses a lowered (after --opt) or
-             lifted program with a burn or unburn before either run (exit 1, no output)
+             lifted program with a burn or unburn before either run (exit 1, no output).
+             - reads the one source from stdin, after -- it is a file named -;
+             --stdin-filepath PATH names stdin in diagnostics, refusals, tables and --json
+             and resolves its imports and project from PATH's directory
   analyze    profile's runs, each step given to the procedure it runs in: per procedure,
              the energy figure of its steps with its callees', its tier (A: pays over the
              parameters' ranges, B: never, or depends on eta) and, for B and depends, the

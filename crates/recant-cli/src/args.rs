@@ -2,8 +2,8 @@
 //! recant-emu's CLI): one command, one file, and the command's flags. A flag
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
-//! Before `--`, `lint`, `check`, `cost`, `mir`, `build`, `bindgen` and `run`
-//! read `-` as standard input.
+//! Before `--`, `lint`, `check`, `cost`, `mir`, `build`, `bindgen`, `run`
+//! and `profile` read `-` as standard input.
 
 use crate::args_check;
 use crate::args_cost::{self, CostCmd};
@@ -124,28 +124,8 @@ pub enum Cmd {
         #[doc = "Refuse a lowered module with a burn or unburn before running it."]
         zero_burn: bool,
     },
-    /// `profile FILE ...` (both engines, forward: `opts.engine` and
-    /// `opts.backward` are not used).
-    Profile {
-        /// The file.
-        file: String,
-        /// The lifted function, when FILE is LLVM IR.
-        lift: Option<String>,
-        /// The store, fuel, budget and step limit.
-        opts: RunOpts,
-        #[doc = "Input words in stream order."]
-        input: Vec<u32>,
-        /// Rewrite the linear regions first.
-        opt: bool,
-        /// The profile as JSON.
-        json: bool,
-        /// The energy figure instead of the profile (`--energy`).
-        energy: Option<EnergyOpts>,
-        #[doc = "Named `--set PATH=VALUE` start values."]
-        sets: Vec<(String, String)>,
-        #[doc = "Refuse a burn or unburn before the runs (`--zero-burn`)."]
-        zero_burn: bool,
-    },
+    #[doc = "`profile FILE|- ...` (`crate::args_profile`)."]
+    Profile(crate::args_profile::ProfileArgs),
     /// `analyze FILE ...` (`crate::analyze`).
     Analyze {
         /// The file.
@@ -279,8 +259,10 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             continue;
         }
         if files_only || !a.starts_with('-') || a == "-" {
-            if matches!(cmd, "lint" | "check" | "cost" | "mir" | "build" | "run")
-                && !files_only
+            if matches!(
+                cmd,
+                "lint" | "check" | "cost" | "mir" | "build" | "run" | "profile"
+            ) && !files_only
                 && a == "-"
             {
                 stdin_count += 1;
@@ -348,6 +330,10 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     if cmd == "run" {
         return run_cmd(files, stdin_count, &seen, &get, &val).map(Some);
     }
+    if cmd == "profile" {
+        return crate::args_profile::parse(files, stdin_count, &seen, &get, &val)
+            .map(|a| Some(Cmd::Profile(a)));
+    }
     let file = files.pop().ok_or("no input file")?;
     let sets = crate::named_store::sets(
         seen.iter()
@@ -369,25 +355,6 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             get("--zero-burn").is_some(),
             &val,
         )?),
-        "profile"
-            if get("--energy").is_some()
-                && get("--lift").is_some()
-                && get("--cmos-ops").is_none()
-                && get("--cmos-rv32").is_none() =>
-        {
-            return Err(LIFT_NEEDS_CMOS_OPS.into());
-        }
-        "profile" => Cmd::Profile {
-            file,
-            lift: val("--lift").map(String::from),
-            opts: run_opts(&val, false, true)?,
-            input: input_words(val("--input"))?,
-            opt: get("--opt").is_some(),
-            json: get("--json").is_some(),
-            energy: energy_opts(&val, get("--energy").is_some())?,
-            sets,
-            zero_burn: get("--zero-burn").is_some(),
-        },
         "analyze"
             if get("--lift").is_some()
                 && get("--cmos-ops").is_none()
@@ -488,7 +455,7 @@ fn listing(cmd: &str, rest: &[String]) -> Result<bool, String> {
 
 /// The options of `profile --energy` from its flag values; `--params`
 /// and `--cmos-ops` need `--energy`.
-fn energy_opts<'a>(
+pub(crate) fn energy_opts<'a>(
     val: &impl Fn(&str) -> Option<&'a str>,
     energy: bool,
 ) -> Result<Option<EnergyOpts>, String> {
@@ -521,11 +488,11 @@ fn energy_opts<'a>(
 
 /// The options of `run` from its flag values; `both` (`profile`) runs
 /// both engines, so each engine's flags apply.
-fn input_words(value: Option<&str>) -> Result<Vec<u32>, String> {
+pub(crate) fn input_words(value: Option<&str>) -> Result<Vec<u32>, String> {
     words(value.unwrap_or_default()).map_err(|e| format!("--input: {e}"))
 }
 
-fn run_opts<'a>(
+pub(crate) fn run_opts<'a>(
     val: &impl Fn(&str) -> Option<&'a str>,
     backward: bool,
     both: bool,

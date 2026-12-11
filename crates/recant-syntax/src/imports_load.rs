@@ -23,6 +23,8 @@ const MAX_MODULES: usize = 256;
 
 /// One loaded imported module in topological post-order (dependencies first).
 pub(crate) struct LoadedModule {
+    pub(crate) path: PathBuf,
+    pub(crate) key: PathBuf,
     pub(crate) display: String,
     pub(crate) root_span: Span,
     pub(crate) src: String,
@@ -42,7 +44,7 @@ pub(crate) struct LoadedModule {
 }
 
 /// Canonicalize `path` when possible, falling back to lexical normalization.
-fn normalize_key(path: &Path) -> PathBuf {
+pub(crate) fn normalize_key(path: &Path) -> PathBuf {
     if let Ok(canon) = std::fs::canonicalize(path) {
         return canon;
     }
@@ -115,10 +117,19 @@ pub(crate) fn load_graph(
     (loader.modules, loader.errors)
 }
 
+pub(crate) fn snapshot(modules: &[LoadedModule]) -> crate::contracts::ImportSnapshot {
+    crate::contracts::ImportSnapshot::from_entries(
+        modules
+            .iter()
+            .map(|m| (m.path.clone(), m.key.clone(), m.src.clone())),
+    )
+}
+
 struct Loader {
     root_dir: PathBuf,
     modules: Vec<LoadedModule>,
     by_key: HashMap<(PathBuf, String), usize>,
+    sources: HashMap<PathBuf, String>,
     visiting: Vec<(PathBuf, String)>,
     next_scope: usize,
     errors: Vec<Diagnostic>,
@@ -135,6 +146,7 @@ impl Loader {
             root_dir: root_dir.to_path_buf(),
             modules: Vec::new(),
             by_key: HashMap::new(),
+            sources: HashMap::new(),
             visiting: vec![(root_key, root_label)],
             next_scope: 0,
             errors: Vec::new(),
@@ -219,16 +231,22 @@ impl Loader {
             ));
             return None;
         }
-        let src = match (file.read)(&target) {
-            Ok(s) => s,
-            Err(e) => {
-                self.errors.push(Diagnostic::new(
-                    Code::Import,
-                    root_span,
-                    format!("cannot read imported file `{display}`: {e}"),
-                ));
-                return None;
-            }
+        let src = match self.sources.get(&key) {
+            Some(cached) => cached.clone(),
+            None => match (file.read)(&target) {
+                Ok(s) => {
+                    self.sources.insert(key.clone(), s.clone());
+                    s
+                }
+                Err(e) => {
+                    self.errors.push(Diagnostic::new(
+                        Code::Import,
+                        root_span,
+                        format!("cannot read imported file `{display}`: {e}"),
+                    ));
+                    return None;
+                }
+            },
         };
         recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
         let parsed = match parse_tokens(&src, true) {
@@ -292,8 +310,10 @@ impl Loader {
             return None;
         }
         crate::imports_alias::qualify(&mut cst, &mut tokens, prefix, &exports, &private_aliases);
-        self.by_key.insert((key, prefix.to_owned()), id);
+        self.by_key.insert((key.clone(), prefix.to_owned()), id);
         self.modules.push(LoadedModule {
+            path: target,
+            key,
             display,
             root_span,
             src,

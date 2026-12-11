@@ -38,14 +38,29 @@ pub fn resolve(
     file: &str,
     lift: Option<&str>,
     o: &RunOpts,
-    mut e: EnergyOpts,
+    e: EnergyOpts,
 ) -> Result<EnergyOpts, Exit> {
-    let (Some(root), Some(func)) = (e.cmos_rv32.clone(), lift) else {
+    if e.cmos_rv32.is_none() || lift.is_none() {
         return Ok(e);
+    }
+    let src = stages::read(file)?;
+    Ok(resolve_src(file, &src, lift, o, e)?.0)
+}
+
+#[doc = "Resolve `--cmos-rv32` against in-memory IR `src` named `file`, returning the lifted function for reuse."]
+pub(crate) fn resolve_src(
+    file: &str,
+    src: &str,
+    lift: Option<&str>,
+    o: &RunOpts,
+    mut e: EnergyOpts,
+) -> Result<(EnergyOpts, Option<recant_lift::Lifted>), Exit> {
+    let (Some(root), Some(func)) = (e.cmos_rv32.clone(), lift) else {
+        return Ok((e, None));
     };
-    let c = measure(file, func, Path::new(&root), o)?;
+    let (c, lifted) = measure(file, src, func, Path::new(&root), o)?;
     e.cmos_ops = Some(c.retired);
-    Ok(e)
+    Ok((e, Some(lifted)))
 }
 
 /// `root` made canonical, when the IR `src` (of `file`) is of it (module
@@ -97,12 +112,18 @@ fn same_crate(file: &str, src: &str, func: &str, root: &Path) -> Result<PathBuf,
     Ok(root)
 }
 
-/// The count of `func` of the IR `file`, from the crate root `root`.
-fn measure(file: &str, func: &str, root: &Path, o: &RunOpts) -> Result<Count, Exit> {
-    let src = stages::read(file)?;
-    let root = same_crate(file, &src, func, root)?;
+/// The count of `func` of the IR `src` named `file`, from the crate root `root`,
+/// along with the lifted function so profiling reuses it without lifting twice.
+fn measure(
+    file: &str,
+    src: &str,
+    func: &str,
+    root: &Path,
+    o: &RunOpts,
+) -> Result<(Count, recant_lift::Lifted), Exit> {
+    let root = same_crate(file, src, func, root)?;
     let root = root.as_path();
-    let l = recant_lift::lift(&src, func)
+    let l = recant_lift::lift(src, func)
         .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
     let decoded = crate::profile_lifted::decode_lifted_store(&l, func, o.store.as_deref())?;
     if decoded.param_words.iter().any(|&w| w != 0) {
@@ -113,7 +134,7 @@ fn measure(file: &str, func: &str, root: &Path, o: &RunOpts) -> Result<Count, Ex
             ),
         ));
     }
-    let params = kernel::params_from_ir(&src, func);
+    let params = kernel::params_from_ir(src, func);
     let call = Call {
         root,
         path: func,
@@ -125,5 +146,6 @@ fn measure(file: &str, func: &str, root: &Path, o: &RunOpts) -> Result<Count, Ex
     let dir = std::env::temp_dir().join(format!("recant-cmos-rv32-{}", std::process::id()));
     let c = kernel::count(&Tools::from_env(), &call, &dir);
     std::fs::remove_dir_all(&dir).ok();
-    c.map_err(|why| fail(Exit::Compile, format!("{func}: no CMOS count: {why}")))
+    c.map(|count| (count, l))
+        .map_err(|why| fail(Exit::Compile, format!("{func}: no CMOS count: {why}")))
 }

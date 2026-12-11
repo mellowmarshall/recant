@@ -290,6 +290,8 @@ impl Repl {
             ),
             "mems" => ("mems", audit::mems(&self.now.defs, self.limits, rest)),
             "swaps" => ("swaps", audit::swaps(&self.now.defs, self.limits, rest)),
+            "burns" => ("burns", audit::burns(&self.now.defs, self.limits, rest)),
+            "updates" => ("updates", audit::updates(&self.now.defs, self.limits, rest)),
             _ if format::verb(verb) => (
                 "print",
                 format::print(&self.now.defs, &self.now.store, verb, rest),

@@ -4,7 +4,7 @@ use super::exec::Limits;
 use super::inspect::{procedures, session, with};
 use super::session::Defs;
 use super::{Reply, render};
-use recant_mir::ir::{Dir, FlagOp, Instr, Link, MemOp, Module, Proc, Region, Value};
+use recant_mir::ir::{Dir, FlagOp, Instr, Link, MemOp, Module, Proc, Region, UpdateOp, Value};
 use recant_syntax::render::string;
 use std::collections::HashMap;
 
@@ -14,11 +14,34 @@ fn carry(slot: &mut HashMap<Value, usize>, dst: Value, src: Value) -> Option<usi
     at
 }
 
-fn slot_name(slot: &HashMap<Value, usize>, vars: &[String], value: Value) -> String {
+fn label_map(defs: &Defs) -> HashMap<String, String> {
+    let Ok(layout) =
+        recant_syntax::host_layout::read_file_tagged(&defs.path(), &defs.source(None, None), false)
+    else {
+        return HashMap::new();
+    };
+    let mut map: HashMap<String, String> = layout.scalar_leaves.into_iter().collect();
+    for wide in layout.wide_scalars {
+        let [lo, hi] = wide.words;
+        map.insert(lo, format!("{}.lo", wide.path));
+        map.insert(hi, format!("{}.hi", wide.path));
+    }
+    map
+}
+
+fn slot_name(
+    slot: &HashMap<Value, usize>,
+    vars: &[String],
+    labels: &HashMap<String, String>,
+    value: Value,
+) -> String {
     slot.get(&value)
         .copied()
         .and_then(|i| vars.get(i))
-        .map_or_else(|| format!("%{}", value.0), |n| render::label(n))
+        .map_or_else(
+            || format!("%{}", value.0),
+            |n| labels.get(n).cloned().unwrap_or_else(|| render::label(n)),
+        )
 }
 
 #[doc = "Walk every instruction of `p` in block and instruction order, tracking each SSA value's store slot from each block head."]
@@ -55,6 +78,7 @@ fn flag_sites(
     op_name: fn(FlagOp) -> Option<&'static str>,
 ) -> Result<Reply, String> {
     let (_, module) = session(defs, limits.opt)?;
+    let labels = label_map(defs);
     let procs = defs.has_main().then_some(&module.main);
     let mut sites: Vec<(&str, &str, String)> = Vec::new();
     for p in procs.into_iter().chain(&module.procs) {
@@ -65,7 +89,11 @@ fn flag_sites(
             let Some(name) = op_name(*op) else {
                 return;
             };
-            sites.push((p.name.as_str(), name, slot_name(slot, &module.vars, *src)));
+            sites.push((
+                p.name.as_str(),
+                name,
+                slot_name(slot, &module.vars, &labels, *src),
+            ));
         });
     }
     let lines: String = sites
@@ -232,6 +260,7 @@ pub(super) fn branches(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply,
 #[doc = "`:mems [PROC]`: every R-MIR memory exchange or XOR instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
 pub(super) fn mems(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
     let (module, target) = proc_target("mems", defs, limits, rest)?;
+    let labels = label_map(defs);
     let procs = defs.has_main().then_some(&module.main);
     let mut sites: Vec<(String, String)> = Vec::new();
     let chosen = procs.into_iter().chain(&module.procs);
@@ -244,7 +273,7 @@ pub(super) fn mems(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, Str
                 MemOp::Exch => "exch",
                 MemOp::Xor => "xor",
             };
-            let var = slot_name(slot, &module.vars, *src);
+            let var = slot_name(slot, &module.vars, &labels, *src);
             sites.push((
                 format!("  {}: {op} {var}\n", p.name),
                 format!(
@@ -262,6 +291,7 @@ pub(super) fn mems(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, Str
 #[doc = "`:swaps [PROC]`: every R-MIR swap instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
 pub(super) fn swaps(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
     let (module, target) = proc_target("swaps", defs, limits, rest)?;
+    let labels = label_map(defs);
     let procs = defs.has_main().then_some(&module.main);
     let mut sites: Vec<(String, String)> = Vec::new();
     let chosen = procs.into_iter().chain(&module.procs);
@@ -270,8 +300,8 @@ pub(super) fn swaps(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, St
             let Instr::Swap { src, .. } = instr else {
                 return;
             };
-            let left = slot_name(slot, &module.vars, src.0);
-            let right = slot_name(slot, &module.vars, src.1);
+            let left = slot_name(slot, &module.vars, &labels, src.0);
+            let right = slot_name(slot, &module.vars, &labels, src.1);
             sites.push((
                 format!("  {}: swap {left}, {right}\n", p.name),
                 format!(
@@ -284,4 +314,70 @@ pub(super) fn swaps(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, St
         });
     }
     audit("swaps in", target, limits.opt, &sites)
+}
+
+#[doc = "`:burns [PROC]`: every lowered R-MIR burn or unburn instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
+pub(super) fn burns(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    let (module, target) = proc_target("burns", defs, limits, rest)?;
+    let labels = label_map(defs);
+    let procs = defs.has_main().then_some(&module.main);
+    let mut sites: Vec<(String, String)> = Vec::new();
+    let chosen = procs.into_iter().chain(&module.procs);
+    for p in chosen.filter(|p| target.is_none_or(|t| p.name == t)) {
+        walk_slots(p, |instr, slot| {
+            let Instr::Flag { op, src, .. } = instr else {
+                return;
+            };
+            let op = match op {
+                FlagOp::Burn => "burn",
+                FlagOp::Unburn => "unburn",
+                _ => return,
+            };
+            let var = slot_name(slot, &module.vars, &labels, *src);
+            sites.push((
+                format!("  {}: {op} {var}\n", p.name),
+                format!(
+                    "{{\"proc\":{},\"op\":{},\"var\":{}}}",
+                    string(&p.name),
+                    string(op),
+                    string(&var)
+                ),
+            ));
+        });
+    }
+    audit("burns in", target, limits.opt, &sites)
+}
+
+#[doc = "`:updates [PROC]`: every R-MIR arithmetic or rotate update instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
+pub(super) fn updates(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    let (module, target) = proc_target("updates", defs, limits, rest)?;
+    let labels = label_map(defs);
+    let procs = defs.has_main().then_some(&module.main);
+    let mut sites: Vec<(String, String)> = Vec::new();
+    let chosen = procs.into_iter().chain(&module.procs);
+    for p in chosen.filter(|p| target.is_none_or(|t| p.name == t)) {
+        walk_slots(p, |instr, slot| {
+            let Instr::Update { op, src, .. } = instr else {
+                return;
+            };
+            let op = match op {
+                UpdateOp::Add => "add",
+                UpdateOp::Sub => "sub",
+                UpdateOp::Xor => "xor",
+                UpdateOp::Rotl => "rotl",
+                UpdateOp::Rotr => "rotr",
+            };
+            let var = slot_name(slot, &module.vars, &labels, *src);
+            sites.push((
+                format!("  {}: {op} {var}\n", p.name),
+                format!(
+                    "{{\"proc\":{},\"op\":{},\"var\":{}}}",
+                    string(&p.name),
+                    string(op),
+                    string(&var)
+                ),
+            ));
+        });
+    }
+    audit("updates in", target, limits.opt, &sites)
 }

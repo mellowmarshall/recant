@@ -56,9 +56,42 @@ pub(crate) fn resolve(
     Ok(dir.join(relative))
 }
 
+/// Candidate standard library roots for a source file in resolution priority
+/// order, up to and including the selected root.
+pub fn stdlib_roots(from: &Path) -> Vec<PathBuf> {
+    if let Some(path) = env_stdlib() {
+        if path.as_os_str().is_empty() {
+            return Vec::new();
+        }
+        return vec![std::path::absolute(&path).unwrap_or(path)];
+    }
+    let dir = directory(from);
+    let manifest = Manifest::discover(dir).ok().flatten();
+    let Ok(start) = std::path::absolute(dir) else {
+        return Vec::new();
+    };
+    let cwd = std::env::current_dir().ok();
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(STDLIB);
+    let mut roots = Vec::new();
+    for candidate in stdlib_candidates(&start, manifest.as_ref(), cwd.as_deref(), &checkout) {
+        let exists = candidate.is_dir();
+        roots.push(candidate);
+        if exists {
+            break;
+        }
+    }
+    roots
+}
+
+fn env_stdlib() -> Option<PathBuf> {
+    std::env::var_os("RECANT_STDLIB").map(PathBuf::from)
+}
+
 fn stdlib(dir: &Path, manifest: Option<&Manifest>) -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("RECANT_STDLIB") {
-        return Ok(path.into());
+    if let Some(path) = env_stdlib() {
+        return Ok(path);
     }
     let start = std::path::absolute(dir).map_err(|e| e.to_string())?;
     let cwd = std::env::current_dir().ok();
@@ -68,12 +101,12 @@ fn stdlib(dir: &Path, manifest: Option<&Manifest>) -> Result<PathBuf, String> {
     stdlib_in(&start, manifest, cwd.as_deref(), &checkout)
 }
 
-fn stdlib_in(
-    start: &Path,
-    manifest: Option<&Manifest>,
-    cwd: Option<&Path>,
-    checkout: &Path,
-) -> Result<PathBuf, String> {
+fn stdlib_candidates<'a>(
+    start: &'a Path,
+    manifest: Option<&'a Manifest>,
+    cwd: Option<&'a Path>,
+    checkout: &'a Path,
+) -> impl Iterator<Item = PathBuf> + 'a {
     manifest
         .into_iter()
         .map(|m| m.root().join(STDLIB))
@@ -84,6 +117,15 @@ fn stdlib_in(
                 .map(|p| p.join(STDLIB)),
         )
         .chain(std::iter::once(checkout.to_path_buf()))
+}
+
+fn stdlib_in(
+    start: &Path,
+    manifest: Option<&Manifest>,
+    cwd: Option<&Path>,
+    checkout: &Path,
+) -> Result<PathBuf, String> {
+    stdlib_candidates(start, manifest, cwd, checkout)
         .find(|p| p.is_dir())
         .ok_or_else(|| {
             format!(

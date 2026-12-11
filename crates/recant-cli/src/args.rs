@@ -3,7 +3,7 @@
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
 //! Before `--`, `lint`, `check`, `cost`, `mir`, `build`, `bindgen`, `run`,
-//! `profile`, `analyze`, `fuzz` and `bench` read `-` as standard input.
+//! `profile`, `analyze`, `fuzz`, `bench` and `harness` read `-` as standard input.
 
 use crate::args_check;
 use crate::args_cost::{self, CostCmd};
@@ -248,6 +248,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                     | "profile"
                     | "analyze"
                     | "bench"
+                    | "harness"
             ) && !files_only
                 && a == "-"
             {
@@ -274,8 +275,10 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                     .next()
                     .map(String::as_str)
                     .ok_or_else(|| format!("`{a}` needs a value"))?;
-                if cmd == "bench" && a == "--stdin-filepath" && crate::bench::args::is_flag_token(v)
-                {
+                let bad_stdin_val = a == "--stdin-filepath"
+                    && ((cmd == "bench" && crate::bench::args::is_flag_token(v))
+                        || (cmd == "harness" && crate::args_harness::is_flag_token(v)));
+                if bad_stdin_val {
                     return Err(format!("`{a}` needs a value"));
                 }
                 Some(v)
@@ -340,6 +343,9 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         return crate::bench::args::parse(files, stdin_count, sets, &get)
             .map(|a| Some(Cmd::Bench(a)));
     }
+    if cmd == "harness" {
+        return args_harness::harness(files, stdin_count, &get).map(|c| Some(Cmd::Harness(c)));
+    }
     let file = files.pop().ok_or("no input file")?;
     let sets = crate::named_store::sets(
         seen.iter()
@@ -353,13 +359,6 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     crate::args_path::guard_output(val("-o"), false, &file, None)?;
     Ok(Some(match cmd {
         "onnx" => Cmd::Onnx(args_onnx::onnx(file, get("--json").is_some(), &val)?),
-        "harness" => Cmd::Harness(args_harness::harness(
-            file,
-            get("--prove").is_some(),
-            get("--json").is_some(),
-            get("--zero-burn").is_some(),
-            &val,
-        )?),
         _ => return Err(format!("unknown command `{cmd}`")),
     }))
 }

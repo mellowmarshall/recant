@@ -162,13 +162,12 @@ pub(crate) fn prove_explained(file: &str, src: &str, lines: &[Run]) -> Proofs {
     prove_in_file(Some(file), src, lines, true)
 }
 
+#[doc = "Prove every contract of the already-parsed `c` without re-reading or re-parsing imports."]
+pub(crate) fn prove_contracted(c: &Contracted, src: &str, lines: &[Run]) -> Proofs {
+    prove_parsed(c, src, lines, false)
+}
+
 fn prove_in_file(file: Option<&str>, src: &str, lines: &[Run], explain: bool) -> Proofs {
-    let mut out = Proofs {
-        solver: None,
-        error: None,
-        contract_count: 0,
-        results: Vec::new(),
-    };
     let parsed = match file {
         Some(f) => contracts::parse_file(Path::new(f), src),
         None => contracts::parse(src),
@@ -176,11 +175,24 @@ fn prove_in_file(file: Option<&str>, src: &str, lines: &[Run], explain: bool) ->
     let c = match parsed {
         Ok(c) => c,
         Err(ds) => {
-            out.error = Some(format!("the contracts do not read: {ds:?}"));
-            return out;
+            return Proofs {
+                solver: None,
+                error: Some(format!("the contracts do not read: {ds:?}")),
+                contract_count: 0,
+                results: Vec::new(),
+            };
         }
     };
-    out.contract_count = c.contracts.len();
+    prove_parsed(&c, src, lines, explain)
+}
+
+fn prove_parsed(c: &Contracted, src: &str, lines: &[Run], explain: bool) -> Proofs {
+    let mut out = Proofs {
+        solver: None,
+        error: None,
+        contract_count: c.contracts.len(),
+        results: Vec::new(),
+    };
     let z3 = match Z3::from_env() {
         Ok(z3) => z3,
         Err(why) => {
@@ -193,7 +205,7 @@ fn prove_in_file(file: Option<&str>, src: &str, lines: &[Run], explain: bool) ->
     let source = explain.then(|| Lines::new(src));
     for k in &c.contracts {
         out.results
-            .push(one(&z3, &cache, &c, k, lines, source.as_ref()));
+            .push(one(&z3, &cache, c, k, lines, source.as_ref()));
     }
     out
 }

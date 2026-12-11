@@ -360,6 +360,48 @@ fn anchored(file: &str) -> String {
     }
 }
 
+#[doc = "The budget verdict of an already-parsed and lowered native program without re-reading candidate, imports, budgets, or params."]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn budgeted_prepared(
+    file: &str,
+    unnamed_stdin: bool,
+    src: &str,
+    contracted: &recant_ast::contracts::Contracted,
+    m: recant_mir::ir::Module,
+    map: recant_mir::lower::SourceMap,
+    budgets: &str,
+    bs: Vec<crate::energy_budget::Budget>,
+    params: &recant_energy::Params,
+    in_source: bool,
+) -> Result<Budgets, Exit> {
+    let (id, root) = cost::located_path(file, unnamed_stdin);
+    if let Some(r) = root.as_deref() {
+        for b in crate::energy_budget::unmatched(&bs, r)
+            .into_iter()
+            .filter(|b| b.program != id)
+        {
+            warn!(
+                "recant: {}:{}: warning: no program `{}` under {}: this budget checks nothing",
+                b.file,
+                b.line,
+                b.program,
+                r.display()
+            );
+        }
+    }
+    let c = crate::energy_programs::Costed::new(id, m, Some((src.to_owned(), map)));
+    budgeted_eval(
+        file,
+        c,
+        false,
+        budgets,
+        bs,
+        params,
+        in_source,
+        Some((src, contracted)),
+    )
+}
+
 fn budgeted_costed(
     file: &str,
     c: crate::energy_programs::Costed,
@@ -374,7 +416,21 @@ fn budgeted_costed(
         cmos_ops: None,
         cmos_rv32: None,
     })?;
-    let mut bs = cost::budgets(Some(budgets), root)?;
+    let bs = cost::budgets(Some(budgets), root)?;
+    budgeted_eval(file, c, stubbed, budgets, bs, &params, in_source, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn budgeted_eval(
+    file: &str,
+    c: crate::energy_programs::Costed,
+    stubbed: bool,
+    budgets: &str,
+    mut bs: Vec<crate::energy_budget::Budget>,
+    params: &recant_energy::Params,
+    in_source: bool,
+    prepared: Option<(&str, &recant_ast::contracts::Contracted)>,
+) -> Result<Budgets, Exit> {
     if stubbed && let Some(b) = bs.iter().find(|b| b.program == c.id && b.proc == "main") {
         return Err(stages::fail(
             Exit::Usage,
@@ -383,7 +439,10 @@ fn budgeted_costed(
     }
     let from_file = bs.len();
     if in_source {
-        bs.extend(source_budget::read(file, &c));
+        match prepared {
+            Some((src, k)) => bs.extend(source_budget::read_contracted(file, src, k, &c)),
+            None => bs.extend(source_budget::read(file, &c)),
+        }
     }
     let refusals = cost::refused(&c, &bs)?;
     let mut out = Budgets {
@@ -400,7 +459,7 @@ fn budgeted_costed(
         let worst = c.costs.of(p).as_ref().ok().copied();
         let aj = match &worst {
             Some(e) => {
-                let (r, l) = priced(&params, e).map_err(|e| stages::fail(Exit::Usage, e))?;
+                let (r, l) = priced(params, e).map_err(|e| stages::fail(Exit::Usage, e))?;
                 out.label = Some(l);
                 Some(r)
             }

@@ -142,15 +142,23 @@ fn costed_with(
 /// looked for under its nearest real directory, so that in a project its id
 /// is the one a file there has; outside a project it stays the name as given.
 fn located(file: &str) -> (String, Option<PathBuf>) {
+    located_path(file, false)
+}
+
+#[doc = "The id and repository root of the program named `file`; with `unnamed_stdin`, never canonicalize an unrelated on-disk file named `file`."]
+pub(crate) fn located_path(file: &str, unnamed_stdin: bool) -> (String, Option<PathBuf>) {
     let path = Path::new(".").join(file);
     let real = |d: &Path| Some((std::fs::canonicalize(d).ok()?, path.strip_prefix(d).ok()?));
-    if !path.exists()
+    if (unnamed_stdin || !path.exists())
         && let Some((dir, rest)) = path.ancestors().skip(1).find_map(real)
     {
         let anchored = energy_budget::locate(&dir.join(rest).to_string_lossy());
         if anchored.1.is_some() {
             return anchored;
         }
+    }
+    if unnamed_stdin {
+        return (file.to_owned(), None);
     }
     energy_budget::locate(file)
 }

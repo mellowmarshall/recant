@@ -81,9 +81,17 @@ pub fn read(file: &str, c: &Costed) -> Vec<Budget> {
         return Vec::new();
     };
     match contracts::parse_file(Path::new(file), src) {
-        Ok(k) => of(file, src, &k, c).into_iter().map(|(b, _)| b).collect(),
+        Ok(k) => read_contracted(file, src, &k, c),
         Err(_) => Vec::new(),
     }
+}
+
+#[doc = "The in-source budgets of the already-parsed `k` (file `file`, source `src`) on `c`."]
+pub(crate) fn read_contracted(file: &str, src: &str, k: &Contracted, c: &Costed) -> Vec<Budget> {
+    if k.budgets.is_empty() {
+        return Vec::new();
+    }
+    of(file, src, k, c).into_iter().map(|(b, _)| b).collect()
 }
 
 /// Check the in-source budgets of `k` against the already-lowered `c` in memory.

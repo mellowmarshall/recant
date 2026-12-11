@@ -282,6 +282,7 @@ mod stdlib_sponge;
 
 mod strided_loops;
 
+mod harness_stdin;
 mod profile_stdin;
 mod run_stdin;
 mod run_trace;

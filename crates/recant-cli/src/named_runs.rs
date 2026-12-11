@@ -129,6 +129,13 @@ pub(crate) fn named(line: &str) -> bool {
 }
 
 pub(crate) fn line(line: &str, names: &Names) -> Result<Vec<IoRun>, String> {
+    rewrite_line(line, |block| names.store(block))
+}
+
+fn rewrite_line(
+    line: &str,
+    mut store: impl FnMut(&str) -> Result<String, String>,
+) -> Result<Vec<IoRun>, String> {
     let Some(body) = line.strip_prefix(PREFIX).filter(|_| named(line)) else {
         return flat(line);
     };
@@ -151,7 +158,7 @@ pub(crate) fn line(line: &str, names: &Names) -> Result<Vec<IoRun>, String> {
             .find('}')
             .filter(|&c| !inner[..c].contains('{'))
             .ok_or_else(|| at("unclosed `{`, want `{ PATH = VALUE, ... }`".into()))?;
-        out.push_str(&names.store(&inner[..close]).map_err(at)?);
+        out.push_str(&store(&inner[..close]).map_err(at)?);
         rest = &inner[close + 1..];
         let trimmed_after = rest.trim_start();
         if trimmed_after == "m"
@@ -171,6 +178,25 @@ pub(crate) fn line(line: &str, names: &Names) -> Result<Vec<IoRun>, String> {
             format!("{body:?}: {e}")
         }
     })
+}
+
+pub(crate) fn check_runs_syntax(src: &str) -> Result<Vec<Run>, String> {
+    let lines = src.lines().filter(|l| l.starts_with(PREFIX));
+    lines
+        .map(|l| {
+            rewrite_line(l, |block| {
+                parse_entries(block)?;
+                Ok("[0]".into())
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .concat()
+        .into_iter()
+        .map(|v| match v.input.is_empty() && v.output.is_empty() {
+            true => Ok(v.run),
+            false => Err("I/O run vectors require an engine that checks input and output".into()),
+        })
+        .collect()
 }
 
 fn names(file: &str, src: &str) -> Result<Names, String> {

@@ -129,6 +129,13 @@ pub(crate) fn named(line: &str) -> bool {
 }
 
 pub(crate) fn line(line: &str, names: &Names) -> Result<Vec<IoRun>, String> {
+    rewrite_line(line, |block| names.store(block))
+}
+
+fn rewrite_line(
+    line: &str,
+    mut store: impl FnMut(&str) -> Result<String, String>,
+) -> Result<Vec<IoRun>, String> {
     let Some(body) = line.strip_prefix(PREFIX).filter(|_| named(line)) else {
         return flat(line);
     };
@@ -151,7 +158,7 @@ pub(crate) fn line(line: &str, names: &Names) -> Result<Vec<IoRun>, String> {
             .find('}')
             .filter(|&c| !inner[..c].contains('{'))
             .ok_or_else(|| at("unclosed `{`, want `{ PATH = VALUE, ... }`".into()))?;
-        out.push_str(&names.store(&inner[..close]).map_err(at)?);
+        out.push_str(&store(&inner[..close]).map_err(at)?);
         rest = &inner[close + 1..];
         let trimmed_after = rest.trim_start();
         if trimmed_after == "m"
@@ -171,6 +178,71 @@ pub(crate) fn line(line: &str, names: &Names) -> Result<Vec<IoRun>, String> {
             format!("{body:?}: {e}")
         }
     })
+}
+
+fn is_ident(seg: &str) -> bool {
+    let lexed = recant_syntax::lexer::lex(seg);
+    lexed.errors.is_empty()
+        && matches!(
+            lexed.tokens.as_slice(),
+            [tok] if tok.kind == recant_syntax::lexer::Kind::Identifier
+                && tok.span.start == 0
+                && tok.span.end == seg.len()
+        )
+}
+
+fn is_enum_variant(v: &str) -> bool {
+    let Some((ty, name)) = v.rsplit_once("::") else {
+        return false;
+    };
+    is_ident(name) && ty.split("::").all(is_ident)
+}
+
+fn check_value_syntax(path: &str, v: &str) -> Result<(), String> {
+    if matches!(v, "true" | "false") || is_enum_variant(v) {
+        return Ok(());
+    }
+    if let Some(n) = crate::named_store::integer(v) {
+        if (i128::from(i64::MIN)..=i128::from(u64::MAX)).contains(&n) {
+            return Ok(());
+        }
+        return Err(format!(
+            "`{path} = {v}`: {v} is out of range for any scalar type"
+        ));
+    }
+    Err(format!(
+        "`{path} = {v}`: `{v}` is not an integer, bool, or enum variant"
+    ))
+}
+
+pub(crate) fn check_runs_syntax(src: &str) -> Result<Vec<Run>, String> {
+    let lines = src.lines().filter(|l| l.starts_with(PREFIX));
+    lines
+        .map(|l| {
+            rewrite_line(l, |block| {
+                let mut seen: Vec<Vec<(String, Vec<u32>)>> = Vec::new();
+                for (path, value) in parse_entries(block)? {
+                    let segs: Vec<(String, Vec<u32>)> = crate::named_store::parse_path(path)?
+                        .into_iter()
+                        .map(|s| (s.name, s.index))
+                        .collect();
+                    if seen.contains(&segs) {
+                        return Err(format!("duplicate path `{path}`: give each path once"));
+                    }
+                    check_value_syntax(path, value)?;
+                    seen.push(segs);
+                }
+                Ok("[0]".into())
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .concat()
+        .into_iter()
+        .map(|v| match v.input.is_empty() && v.output.is_empty() {
+            true => Ok(v.run),
+            false => Err("I/O run vectors require an engine that checks input and output".into()),
+        })
+        .collect()
 }
 
 fn names(file: &str, src: &str) -> Result<Names, String> {

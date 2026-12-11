@@ -128,6 +128,27 @@ pub fn parse_named(
     validate(file, lines)
 }
 
+#[doc = "Validate named golden vector syntax before reading the candidate source."]
+pub(crate) fn check_named_syntax(file: &str, text: &str) -> Result<(), Exit> {
+    let lines = crate::named_runs::check_runs_syntax(text)
+        .map_err(|e| fail(Exit::Usage, format!("{file}: {e}")))?;
+    validate(file, lines)?;
+    Ok(())
+}
+
+#[doc = "Named golden vectors resolved against a host layout already captured during compilation."]
+pub(crate) fn parse_named_with_layout(
+    file: &str,
+    text: &str,
+    layout: recant_syntax::host_layout::Layout,
+    m: &Module,
+) -> Result<Vec<Run>, Exit> {
+    let names = crate::named_runs::Names::from_layout(layout, m);
+    let lines = crate::named_runs::runs_with_names(text, &names)
+        .map_err(|e| fail(Exit::Usage, format!("{file}: {e}")))?;
+    validate(file, lines)
+}
+
 /// Run every vector of `lines` on the checked candidate `m`.
 pub fn gate(file: &str, m: &Module, lines: &[Run]) -> Result<Vectors, Exit> {
     let mut out = Vectors {

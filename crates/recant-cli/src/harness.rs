@@ -31,16 +31,20 @@
 //! refuses it, 2 on a usage error or a vector or budget file that does
 //! not read, and 7 when a file cannot be read.
 
+use crate::args::EnergyOpts;
 use crate::args_harness::HarnessCmd;
-use crate::check_gate::{Budgets, budgeted};
-use crate::check_prove::{Proofs, prove_file};
+use crate::check_gate::{Budgets, budgeted_prepared};
+use crate::check_prove::{Proofs, prove_contracted};
 use crate::energy_budget;
 use crate::exit::Exit;
 use crate::harness_json::{human, json};
 use crate::harness_vectors::{self, Vectors};
 use crate::stages::{self, fail};
+use recant_mir::lower::lower_contracted;
+use recant_mir::park;
 use recant_syntax::laws::{BY_BUDGET, BY_CHECK, BY_COST, BY_EDITION, BY_PARK, BY_SPEC, checked_by};
 use recant_syntax::render::json_all;
+use std::path::Path;
 
 /// The pass of the golden-vector gate's PISA-T runs, in spec/lang/laws.json.
 const BY_EMU: &str = "recant_emu";
@@ -93,25 +97,56 @@ pub(crate) struct Verdict {
 
 /// `recant harness`.
 pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
-    let src = stages::read(&c.candidate)?;
+    let name = c.path();
     let vec_text = stages::read(&c.vectors)?;
-    let text = stages::read(&c.budgets)?;
-    energy_budget::parse(&text, &c.budgets).map_err(|e| fail(Exit::Usage, e))?;
-    let flat_lines = if !vec_text.lines().any(crate::named_runs::named) {
+    let budget_text = stages::read(&c.budgets)?;
+    let parsed_budgets =
+        energy_budget::parse(&budget_text, &c.budgets).map_err(|e| fail(Exit::Usage, e))?;
+    let is_named_vecs = vec_text.lines().any(crate::named_runs::named);
+    let flat_lines = if !is_named_vecs {
         Some(harness_vectors::parse_flat(&c.vectors, &vec_text)?)
     } else {
+        harness_vectors::check_named_syntax(&c.vectors, &vec_text)?;
         None
     };
-    let (ds, m) = match stages::diagnose_file(&c.candidate, &src)? {
-        Ok(m) => (Vec::new(), Some(m)),
-        Err(ds) => (ds, None),
+    let (params, _) = crate::profile_energy::params(&EnergyOpts {
+        params: c.params.clone(),
+        cmos_ops: None,
+        cmos_rv32: None,
+    })?;
+    let src = if c.stdin {
+        crate::project::configuration(name)?;
+        crate::check_gate::read_stdin()?
+    } else {
+        stages::read(&c.candidate)?
     };
+    let unnamed_stdin = c.stdin && c.stdin_filepath.is_none();
+    let parse_path = if unnamed_stdin {
+        Path::new("")
+    } else {
+        Path::new(name)
+    };
+    let (ds, clean) =
+        match recant_syntax::contracts::parse_file_with_layout(parse_path, &src, is_named_vecs) {
+            Err(ds) => (ds, None),
+            Ok((contracted, layout, _imports)) => match lower_contracted(&contracted) {
+                Err(ds) => (ds, None),
+                Ok((m, map)) => {
+                    let park_ds = stages::checked(&m, |ch| Ok(park::diagnostics(ch, &map)))?;
+                    if park_ds.is_empty() {
+                        (Vec::new(), Some((contracted, layout, m, map)))
+                    } else {
+                        (park_ds, None)
+                    }
+                }
+            },
+        };
     if !c.json {
-        stages::report(&c.candidate, &ds, &src);
+        stages::report(name, &ds, &src);
     }
     let mut v = Verdict {
         ok: false,
-        candidate: c.candidate.clone(),
+        candidate: name.to_owned(),
         laws: Vec::new(),
         diagnostics: json_all(&ds, &src).replace('\n', ""),
         diagnostic_count: ds.len(),
@@ -123,26 +158,24 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
         rejections: Vec::new(),
     };
     let mut passes = vec![BY_CHECK, BY_PARK, BY_EDITION];
-    if let Some(m) = &m {
+    if let Some((contracted, layout, m, map)) = clean {
         let lines = match flat_lines {
             Some(lines) => lines,
-            None => harness_vectors::parse_named(&c.vectors, &vec_text, &c.candidate, &src, m)?,
+            None => match layout {
+                Some(layout) => {
+                    harness_vectors::parse_named_with_layout(&c.vectors, &vec_text, layout, &m)?
+                }
+                None => harness_vectors::parse_named(&c.vectors, &vec_text, name, &src, &m)?,
+            },
         };
-        v.vectors = Some(harness_vectors::gate(&c.vectors, m, &lines)?);
+        v.vectors = Some(harness_vectors::gate(&c.vectors, &m, &lines)?);
         passes.push(BY_EMU);
         if c.prove {
-            v.proofs = Some(prove_file(&c.candidate, &src, &lines));
+            v.proofs = Some(prove_contracted(&contracted, &src, &lines));
             passes.push(BY_SPEC);
         }
-        v.budgets = Some(budgeted(
-            &c.candidate,
-            &c.budgets,
-            c.params.as_deref(),
-            true,
-        )?);
-        passes.extend([BY_COST, BY_BUDGET]);
         if c.zero_burn {
-            let report = crate::zero_burn::scan_file(&c.candidate, &src)?;
+            let report = crate::zero_burn::scan(&m, Some(&map), &src, &contracted.origins);
             let mut procedures: Vec<String> = Vec::new();
             for site in report.sites {
                 if !procedures.contains(&site.proc_display) {
@@ -154,6 +187,19 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
                 procedures,
             });
         }
+        v.budgets = Some(budgeted_prepared(
+            name,
+            unnamed_stdin,
+            &src,
+            &contracted,
+            m,
+            map,
+            &c.budgets,
+            parsed_budgets,
+            &params,
+            true,
+        )?);
+        passes.extend([BY_COST, BY_BUDGET]);
     }
     v.laws = checked_by(&passes);
     v.rejections = rejections(&v);

@@ -134,7 +134,9 @@ pub(crate) fn scan(
             }
         }
     }
-    if let Ok((tokens, tree)) = recant_syntax::parse::concrete(src) {
+    if src.contains("burn")
+        && let Ok((tokens, tree)) = recant_syntax::parse::concrete(src)
+    {
         unlowered(&tree, &tokens, &mut scan);
     }
     scan.report

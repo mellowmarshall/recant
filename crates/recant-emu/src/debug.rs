@@ -22,6 +22,7 @@ mod nav;
 mod points;
 
 use goal::Goal;
+pub(crate) use goal::is_horizon;
 
 #[doc = "An addressable machine value that can trigger a watchpoint."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +120,8 @@ pub enum Stop {
     Shift(u32),
     #[doc = "An ALU instruction (`ADD`, `SUB`, `XOR`, `NEG`, `ADDI`, `XORI`, `ANDX`, `ORX`, `MAC` or `SLTUX`) at this PC completed in the command's direction."]
     Alu(u32),
+    #[doc = "Forward, a `BURN`, `IN_EXCH` or `OUT_COMMIT` at this PC completed. Backward, one of those horizons at this PC trapped with `THorizon` and left the machine unchanged."]
+    Horizon(u32),
     #[doc = "A step landed at this one-shot `until` or `runtil` target PC."]
     Until(u32),
     #[doc = "A step made this one-shot `until` or `runtil` condition hold. The text is the condition's canonical form."]
@@ -307,14 +310,9 @@ impl Session {
                 each(snapshot.diff(&self.machine, pc, direction, trap))?;
             }
             if let Some(trap) = trap {
-                let horizon = goal == Goal::Burn
-                    && trap == Trap::THorizon
-                    && matches!(instr, Instr::Burn { .. });
-                let stop = if horizon {
-                    Stop::Burn(pc)
-                } else {
-                    Stop::Trap { pc, trap }
-                };
+                let stop = goal
+                    .horizon_stop(trap, instr, pc)
+                    .unwrap_or(Stop::Trap { pc, trap });
                 return Ok(RunReport { steps, stop });
             }
             let hits: Vec<_> = if self.watches.is_empty() {

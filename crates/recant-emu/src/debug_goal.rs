@@ -4,7 +4,12 @@ use crate::debug::{RunReport, Session, Stop};
 use crate::debug_cond::Cond;
 use crate::family::Family;
 use crate::isa::Instr;
-use crate::machine::{Dir, Machine};
+use crate::machine::{Dir, Machine, Trap};
+
+#[doc = "Whether `instr` is an irreversible PISA-T horizon (`BURN`, `IN_EXCH` or `OUT_COMMIT`)."]
+pub(crate) fn is_horizon(instr: Instr) -> bool {
+    matches!(Family::of(instr), Family::Burn | Family::Io)
+}
 
 #[doc = "What a continue command runs to, besides the stops every command shares."]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,11 +22,24 @@ pub(super) enum Goal<'a> {
     Swap,
     Shift,
     Alu,
+    Horizon,
     Until(u32),
     Cond(&'a Cond),
 }
 
 impl Goal<'_> {
+    #[doc = "The goal stop reported when backward execution traps on a matching irreversible horizon."]
+    pub(super) fn horizon_stop(self, trap: Trap, instr: Instr, pc: u32) -> Option<Stop> {
+        if trap != Trap::THorizon {
+            return None;
+        }
+        match self {
+            Self::Burn if matches!(instr, Instr::Burn { .. }) => Some(Stop::Burn(pc)),
+            Self::Horizon if is_horizon(instr) => Some(Stop::Horizon(pc)),
+            _ => None,
+        }
+    }
+
     #[doc = "The stop this goal reports for a completed step of `instr` fetched at `pc`, if the step reached the goal."]
     pub(super) fn reached(self, instr: Instr, pc: u32, machine: &Machine) -> Option<Stop> {
         let at = machine.pc;
@@ -48,6 +66,7 @@ impl Goal<'_> {
                 Instr::Sllx { .. } | Instr::Srlx { .. } | Instr::Rotl { .. } | Instr::Rotr { .. },
             ) => Some(Stop::Shift(pc)),
             (Self::Alu, instr) if Family::of(instr) == Family::Alu => Some(Stop::Alu(pc)),
+            (Self::Horizon, instr) if is_horizon(instr) => Some(Stop::Horizon(pc)),
             (Self::Until(target), _) if at == target => Some(Stop::Until(target)),
             (Self::Cond(cond), _) if cond.holds(machine) => Some(Stop::UntilCond(cond.to_string())),
             _ => None,
@@ -124,6 +143,16 @@ impl Session {
     #[doc = "Continue backward until an ALU word (`ADD`, `SUB`, `XOR`, `NEG`, `ADDI`, `XORI`, `ANDX`, `ORX`, `MAC` or `SLTUX`) is undone. Stop earlier like `rcont`."]
     pub fn run_to_ralu(&mut self) -> RunReport {
         self.go(Dir::Backward, Goal::Alu)
+    }
+
+    #[doc = "Continue forward until an irreversible horizon (`BURN`, `IN_EXCH` or `OUT_COMMIT`) completes. A watchpoint or breakpoint hit by the same step wins."]
+    pub fn run_to_horizon(&mut self) -> RunReport {
+        self.go(Dir::Forward, Goal::Horizon)
+    }
+
+    #[doc = "Continue backward until a `BURN`, `IN_EXCH` or `OUT_COMMIT` horizon blocks the step with `THorizon`. Stop earlier like `rcont`."]
+    pub fn run_to_rhorizon(&mut self) -> RunReport {
+        self.go(Dir::Backward, Goal::Horizon)
     }
 
     #[doc = "Continue forward until a step lands at `target`, without a permanent breakpoint. The starting PC does not match."]

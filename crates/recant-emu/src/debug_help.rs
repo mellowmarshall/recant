@@ -18,6 +18,8 @@ shift                          continue forward until a SLLX, SRLX, ROTL or ROTR
 rshift                         continue backward until a SLLX, SRLX, ROTL or ROTR is undone
 alu                            continue forward until an ALU word (ADD..SLTUX) completes
 ralu                           continue backward until an ALU word (ADD..SLTUX) is undone
+horizon                        continue forward until a BURN, IN_EXCH or OUT_COMMIT completes
+rhorizon                       continue backward to a BURN, IN_EXCH or OUT_COMMIT horizon
 until PC|LABEL | if COND       continue forward to PC, or until COND holds
 runtil PC|LABEL | if COND      continue backward to PC, or until COND holds
 goto STEP|init|prev|now|@NAME  travel to step STEP from the start, to the start, the previous stop, the current step or mark NAME, ignoring breaks and watches
@@ -62,6 +64,7 @@ mems                           list every EXCH and MXOR in the program by PC wit
 swaps                          list every SWAP and CSWAP in the program by PC with its labels
 shifts                         list every SLLX, SRLX, ROTL and ROTR in the program by PC with its labels
 alus                           list every ALU word (ADD, SUB, XOR, NEG, ADDI, XORI, ANDX, ORX, MAC, SLTUX) in the program by PC with its labels
+horizons                       list every BURN, IN_EXCH and OUT_COMMIT in the program by PC with its labels
 find MNEMONIC|rN               list every program word with that mnemonic, or ILLEGAL, or with register rN as an operand
 stats                          show executed step counts by direction and family
 steps [N|reset]                show the step limit per command, set it to N, or restore the startup limit
@@ -118,6 +121,11 @@ alu and ralu stop after an ADD, SUB, XOR, NEG, ADDI, XORI, ANDX, ORX, MAC or SLT
 Each is a stop, repeats on an empty line in a terminal and sets the state that diff prev and
 goto prev use. A watchpoint or breakpoint hit wins over an alu stop on the same step.
 alus lists every ADD, SUB, XOR, NEG, ADDI, XORI, ANDX, ORX, MAC and SLTUX in the program by PC, reached or not, and only inspects.
+horizon and rhorizon stop at a BURN, IN_EXCH or OUT_COMMIT word (forward after it completes,
+backward at its THorizon boundary). Each is a stop, repeats on an empty line in a terminal and sets
+the state that diff prev and goto prev use. A watchpoint or breakpoint hit wins over a horizon stop
+on the same step.
+horizons lists every BURN, IN_EXCH and OUT_COMMIT in the program by PC, reached or not, and only inspects.
 
 Execution skips the breakpoint at the starting PC and checks where each step lands.
 A watchpoint or breakpoint hit wins over a burn, park or until stop on the same step.

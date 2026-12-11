@@ -61,17 +61,17 @@ pub(crate) struct Flags {
 
 pub(crate) fn command(
     file: &str,
+    src: &str,
     opts: &RunOpts,
     input: &[u32],
     opt: bool,
     sets: &[crate::named_store::Set],
     Flags { trace, json, named }: Flags,
 ) -> Result<Exit, Exit> {
-    let src = stages::read(file)?;
-    let (m, map) = stages::module_mapped(file, &src, opt)?;
-    let opts = &crate::named_store::resolve(file, &m, sets, opts)?;
+    let (m, map) = stages::module_mapped(file, src, opt)?;
+    let opts = &crate::named_store::resolve_src(file, src, &m, sets, opts)?;
     let layout = named
-        .then(|| crate::named_store::layout(file))
+        .then(|| crate::named_store::layout_src(file, src))
         .transpose()?;
     let store = stages::start(&m, opts)?;
     let start = State::flat(m.vars.len(), &store).ok_or(Exit::Internal)?;
@@ -82,7 +82,7 @@ pub(crate) fn command(
     };
     let locations = Locations {
         map: map.as_ref(),
-        lines: Lines::new(&src),
+        lines: Lines::new(src),
     };
     let (text, exit, last) = stages::checked(&m, |c| {
         if opts.engine == Engine::Emu {

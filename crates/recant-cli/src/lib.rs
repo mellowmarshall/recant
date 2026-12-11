@@ -187,6 +187,8 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         Cmd::Build(a) => build_cmd::command(&a),
         Cmd::Run {
             file,
+            stdin,
+            stdin_filepath,
             opts,
             input,
             opt,
@@ -197,20 +199,30 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             check,
             zero_burn,
         } => {
+            let name = if stdin {
+                stdin_filepath.as_deref().unwrap_or("-")
+            } else {
+                &file
+            };
+            let src = if stdin {
+                check_gate::read_stdin()?
+            } else {
+                stages::read(&file)?
+            };
             if zero_burn {
-                zero_burn_gate::refuse(&file, &stages::module(&file, &stages::read(&file)?, opt)?)?;
+                zero_burn_gate::refuse(name, &stages::module(name, &src, opt)?)?;
             }
             if check.round_trip || check.both {
                 let flags = run_trace::Flags { trace, json, named };
-                run_check::command(&file, &opts, &input, (opt, &sets), check, flags)
+                run_check::command(name, &src, &opts, &input, (opt, &sets), check, flags)
             } else if trace.is_some() || json {
                 let flags = run_trace::Flags { trace, json, named };
-                run_trace::command(&file, &opts, &input, opt, &sets, flags)
+                run_trace::command(name, &src, &opts, &input, opt, &sets, flags)
             } else {
-                let m = stages::module(&file, &stages::read(&file)?, opt)?;
-                let opts = named_store::resolve(&file, &m, &sets, &opts)?;
+                let m = stages::module(name, &src, opt)?;
+                let opts = named_store::resolve_src(name, &src, &m, &sets, &opts)?;
                 match named {
-                    true => named_store_render::run(&file, &m, &opts, &input),
+                    true => named_store_render::run(name, &src, &m, &opts, &input),
                     false => stages::run(&m, &opts, &input),
                 }
             }

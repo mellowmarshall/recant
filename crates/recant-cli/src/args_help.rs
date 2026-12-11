@@ -36,6 +36,7 @@ pub fn usage() -> String {
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                      [--engine mir|emu|both] [--fuel N] [--budget N] [--steps N] [--opt]
                      [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]
+                     [--stdin-filepath PATH] (input: FILE.rc|-)
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                        [--fuel N] [--budget N] [--opt] [--max-events N]
                        [--script FILE | --commands CMDS] [--json] [--named] [--zero-burn]
@@ -144,7 +145,9 @@ pub fn usage() -> String {
              emu and prints `engines: match` or `engines: diverge (REASON)`. Either exits 1 on a
              failure; with --json, one recant.run.v1 object. Neither takes --trace;
              --round-trip does not take --backward. --zero-burn refuses a lowered (after --opt)
-             module with a burn or unburn before it runs.
+             module with a burn or unburn before it runs. - reads the one source from stdin,
+             after -- it is a file named -; --stdin-filepath PATH names stdin in diagnostics
+             and refusals and resolves its imports from PATH's directory.
   fuzz       test deterministic inputs (default 256, seed 0x524543414E540001, engine both).
              Keep scope slots zero; filter requires, then check ensures and reverse execution.
              --max-steps is a hard bound per engine run (default 100000); raw memory size

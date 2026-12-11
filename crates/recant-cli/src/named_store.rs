@@ -34,11 +34,10 @@ fn parse_set(spec: &str) -> Result<Set, String> {
     Ok((path.trim().to_owned(), value.trim().to_owned()))
 }
 
-pub(crate) fn layout(file: &str) -> Result<Layout, Exit> {
-    let src = stages::read(file)?;
-    recant_syntax::host_layout::read_file_tagged(std::path::Path::new(file), &src, false).map_err(
+pub(crate) fn layout_src(file: &str, src: &str) -> Result<Layout, Exit> {
+    recant_syntax::host_layout::read_file_tagged(std::path::Path::new(file), src, false).map_err(
         |ds| {
-            stages::report(file, &ds, &src);
+            stages::report(file, &ds, src);
             Exit::Diagnostics
         },
     )
@@ -48,9 +47,39 @@ pub(crate) fn resolve(file: &str, m: &Module, sets: &[Set], o: &RunOpts) -> Resu
     resolve_on("", file, m, sets, o)
 }
 
+pub(crate) fn resolve_src(
+    file: &str,
+    src: &str,
+    m: &Module,
+    sets: &[Set],
+    o: &RunOpts,
+) -> Result<RunOpts, Exit> {
+    resolve_src_on("", file, src, m, sets, o)
+}
+
 pub(crate) fn resolve_on(
     side: &str,
     file: &str,
+    m: &Module,
+    sets: &[Set],
+    o: &RunOpts,
+) -> Result<RunOpts, Exit> {
+    if sets.is_empty() && (o.store.is_some() || !stages::uses_memory(m)) {
+        return Ok(o.clone());
+    }
+    let Ok(src) = std::fs::read_to_string(file) else {
+        if sets.is_empty() {
+            return Ok(o.clone());
+        }
+        return Err(stages::read(file).unwrap_err());
+    };
+    resolve_src_on(side, file, &src, m, sets, o)
+}
+
+fn resolve_src_on(
+    side: &str,
+    file: &str,
+    src: &str,
     m: &Module,
     sets: &[Set],
     o: &RunOpts,
@@ -59,13 +88,13 @@ pub(crate) fn resolve_on(
         if o.store.is_some() || !stages::uses_memory(m) {
             return Ok(o.clone());
         }
-        let store = match declared_memory(file) {
+        let store = match declared_memory_src(file, src) {
             0 => None,
             n => Some(vec![0; m.vars.len() + n as usize]),
         };
         return Ok(RunOpts { store, ..o.clone() });
     }
-    let layout = layout(file)?;
+    let layout = layout_src(file, src)?;
     let mut store = build(&layout, &m.vars, sets)
         .map_err(|e| fail(Exit::Usage, format!("--set {side}{e} {HINT}")))?;
     if !stages::uses_memory(m) {
@@ -81,7 +110,11 @@ pub(crate) fn declared_memory(file: &str) -> u32 {
     let Ok(src) = std::fs::read_to_string(file) else {
         return 0;
     };
-    recant_syntax::host_layout::read_file_tagged(std::path::Path::new(file), &src, false)
+    declared_memory_src(file, &src)
+}
+
+fn declared_memory_src(file: &str, src: &str) -> u32 {
+    recant_syntax::host_layout::read_file_tagged(std::path::Path::new(file), src, false)
         .map_or(0, |layout| memory(&layout))
 }
 

@@ -216,16 +216,17 @@ fn compare(mir: &Report, emu: &Report) -> (bool, bool, Option<String>) {
 
 pub(crate) fn command(
     file: &str,
+    src: &str,
     opts: &RunOpts,
     input: &[u32],
     (opt, sets): (bool, &[crate::named_store::Set]),
     mode: Mode,
     Flags { json, named, .. }: Flags,
 ) -> Result<Exit, Exit> {
-    let m = stages::module(file, &stages::read(file)?, opt)?;
-    let opts = crate::named_store::resolve(file, &m, sets, opts)?;
+    let m = stages::module(file, src, opt)?;
+    let opts = crate::named_store::resolve_src(file, src, &m, sets, opts)?;
     let layout = named
-        .then(|| crate::named_store::layout(file))
+        .then(|| crate::named_store::layout_src(file, src))
         .transpose()?;
     let named = Named {
         layout: layout.as_ref(),

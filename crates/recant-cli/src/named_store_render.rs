@@ -214,11 +214,12 @@ pub(crate) fn report(
 
 pub(crate) fn run(
     file: &str,
+    src: &str,
     m: &recant_mir::ir::Module,
     opts: &crate::args::RunOpts,
     input: &[u32],
 ) -> Result<crate::exit::Exit, crate::exit::Exit> {
-    let layout = crate::named_store::layout(file)?;
+    let layout = crate::named_store::layout_src(file, src)?;
     let (line, exit, last) = crate::stages::outcome(m, opts, input)?;
     let named = report(&layout, &m.vars, last.as_deref(), false)?;
     crate::stages::say(&format!("{line}\n{named}"))?;

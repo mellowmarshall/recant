@@ -22,12 +22,26 @@ mod stats;
 use cli_args::{Input, Opts, Script, parse, usage};
 use cli_json::Obj;
 
+fn open_script(path: &str) -> Result<File, String> {
+    let file = File::open(path).map_err(|error| format!("{path}: {error}"))?;
+    if file.metadata().is_ok_and(|meta| meta.is_dir()) {
+        return Err(format!(
+            "{path}: {}",
+            io::Error::from(io::ErrorKind::IsADirectory)
+        ));
+    }
+    Ok(file)
+}
+
 fn debug(o: &Opts, p: Program, script: Option<(&str, File)>) -> Result<(), String> {
     let mut session = Session::from_program(p, o.steps);
     let mut output = io::stdout().lock();
     if let Some(text) = &o.commands {
         run_command_string(&mut session, text, &mut output)?;
     } else if let Some((path, file)) = script {
+        run_commands(&mut session, BufReader::new(file), &mut output, path, false)?;
+    } else if let Some(Script::File(path)) = &o.script {
+        let file = open_script(path)?;
         run_commands(&mut session, BufReader::new(file), &mut output, path, false)?;
     } else if let Some(Script::Stdin) = &o.script {
         run_commands(
@@ -120,17 +134,8 @@ fn zero_burn(o: &Opts, prog: &[u32]) -> Result<(), String> {
 /// Run the mode the options name. True on success; false when a check or
 /// round trip failed after printing its result.
 fn main_inner(o: &Opts) -> Result<bool, String> {
-    let script = match &o.script {
-        Some(Script::File(path)) => {
-            let file = File::open(path).map_err(|error| format!("{path}: {error}"))?;
-            if file.metadata().is_ok_and(|meta| meta.is_dir()) {
-                return Err(format!(
-                    "{path}: {}",
-                    io::Error::from(io::ErrorKind::IsADirectory)
-                ));
-            }
-            Some((path.as_str(), file))
-        }
+    let script = match (&o.input, &o.script) {
+        (Input::Stdin, Some(Script::File(path))) => Some((path.as_str(), open_script(path)?)),
         _ => None,
     };
     let src = match &o.input {

@@ -441,3 +441,141 @@ fn help_documents_stdin_filepath() {
         "{help}"
     );
 }
+
+#[cfg(unix)]
+fn make_fifo(path: &Path) {
+    let status = Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "mkfifo failed for {}", path.display());
+}
+
+#[cfg(unix)]
+fn emu_timed(dir: &Path, args: &[&str], stdin: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recant-emu"))
+        .current_dir(dir)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run recant-emu");
+    let mut pipe = child.stdin.take().expect("piped stdin");
+    let _ = pipe.write_all(stdin);
+    drop(pipe);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if child.try_wait().expect("poll recant-emu").is_some() {
+            return child.wait_with_output().expect("collect output");
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("recant-emu blocked (unexpected open?) for args={args:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn virtual_path_is_never_opened_and_file_input_preserves_script_open_order() {
+    let dir = Scratch::new("fifo", &[("on_disk.s", "BOGUS_ON_DISK\n")]);
+    let virt_fifo = dir.path().join("virtual.s");
+    make_fifo(&virt_fifo);
+    let virt = virt_fifo.to_str().unwrap();
+
+    let run = ok(emu_timed(
+        dir.path(),
+        &["--stdin-filepath", virt, "--json", "-"],
+        LOOP.as_bytes(),
+    ));
+    assert!(run.contains(r#""regs":{"r2":15}"#), "{run}");
+
+    let pass = format!(".expect run THalt 21\n.expect reg r2 15\n{LOOP}");
+    let checked = ok(emu_timed(
+        dir.path(),
+        &["--stdin-filepath", virt, "--check", "-"],
+        pass.as_bytes(),
+    ));
+    assert!(checked.starts_with("ok: run stops with THalt"), "{checked}");
+
+    let dbg = ok(emu_timed(
+        dir.path(),
+        &["--stdin-filepath", virt, "--commands", "where", "-"],
+        b"HALT\n",
+    ));
+    assert!(dbg.contains("step 0 | F pc=0 | HALT"), "{dbg}");
+
+    let (_, burn_err) = failure(emu_timed(
+        dir.path(),
+        &["--stdin-filepath", virt, "--zero-burn", "-"],
+        ONE_BURN.as_bytes(),
+    ));
+    assert!(
+        burn_err.contains(&format!("{virt}: --zero-burn failed:")),
+        "{burn_err}"
+    );
+
+    let ignored_disk = ok(emu_timed(
+        dir.path(),
+        &["--stdin-filepath", "on_disk.s", "--json", "-"],
+        LOOP.as_bytes(),
+    ));
+    assert!(
+        ignored_disk.contains(r#""regs":{"r2":15}"#),
+        "{ignored_disk}"
+    );
+
+    let prog_pipe = dir.path().join("program.pipe");
+    let cmd_pipe = dir.path().join("commands.pipe");
+    make_fifo(&prog_pipe);
+    make_fifo(&cmd_pipe);
+
+    let mut producer = Command::new("sh")
+        .args([
+            "-c",
+            "printf 'HALT\\n' > \"$1\" && printf 'where\\n' > \"$2\"",
+            "_",
+            prog_pipe.to_str().unwrap(),
+            cmd_pipe.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start fifo producer");
+
+    let mut emu_child = Command::new(env!("CARGO_BIN_EXE_recant-emu"))
+        .current_dir(dir.path())
+        .args([
+            "--script",
+            cmd_pipe.to_str().unwrap(),
+            prog_pipe.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start recant-emu on two fifos");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let out = loop {
+        if emu_child.try_wait().expect("poll recant-emu").is_some() {
+            break emu_child.wait_with_output().expect("collect output");
+        }
+        if Instant::now() >= deadline {
+            let _ = emu_child.kill();
+            let _ = emu_child.wait();
+            let _ = producer.kill();
+            let _ = producer.wait();
+            panic!("recant-emu deadlocked opening --script before file input");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let prod_status = producer.wait().expect("wait fifo producer");
+    assert!(prod_status.success(), "fifo producer failed: {prod_status}");
+    let text = ok(out);
+    assert!(text.contains("step 0 | F pc=0 | HALT"), "{text}");
+}

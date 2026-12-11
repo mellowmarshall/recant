@@ -1,8 +1,8 @@
 use crate::analysis::Analysis;
 use crate::features::{self, SHOW_HINT};
-use crate::imports::{Buffer, Buffers, path_key};
+use crate::imports::Buffers;
 use crate::json::{Json, number, object, string};
-use crate::utf16::{Position, file_path};
+use crate::utf16::Position;
 use crate::{formatting, highlight, inlay_hints, references, rename, semantic_tokens};
 use std::collections::BTreeMap;
 
@@ -291,91 +291,13 @@ impl Session {
         if self.state != State::Running {
             return;
         }
-        let Some(document) = text_document(params) else {
-            return;
-        };
-        let Some(uri) = uri(document) else { return };
-        match method {
-            "textDocument/didOpen" => {
-                let Some(text) = document.get("text").and_then(Json::str) else {
-                    return;
-                };
-                let Some(version) = version(document) else {
-                    return;
-                };
-                self.buffers.insert(
-                    uri.into(),
-                    Buffer {
-                        text: text.into(),
-                        version,
-                    },
-                );
-            }
-            "textDocument/didChange" => {
-                let Some(buffer) = self.buffers.get_mut(uri) else {
-                    return;
-                };
-                let Some(version) = version(document).filter(|version| *version > buffer.version)
-                else {
-                    return;
-                };
-                let Some(changes) = params.get("contentChanges").and_then(Json::array) else {
-                    return;
-                };
-                if changes.iter().any(|change| {
-                    change.get("range").is_some()
-                        || change.get("text").and_then(Json::str).is_none()
-                }) {
-                    return;
-                }
-                let Some(text) = changes
-                    .last()
-                    .and_then(|change| change.get("text"))
-                    .and_then(Json::str)
-                else {
-                    return;
-                };
-                *buffer = Buffer {
-                    text: text.into(),
-                    version,
-                };
-            }
-            "textDocument/didClose" => {
-                self.buffers.remove(uri);
-                self.analyses.remove(uri);
-                notices.push(publish(uri, None, Vec::new()));
-            }
-            _ => return,
-        }
-        self.refresh(uri, notices);
-    }
-
-    fn refresh(&mut self, uri: &str, notices: &mut Vec<Json>) {
-        let mut refresh = Vec::new();
-        if self.buffers.contains_key(uri) {
-            refresh.push(uri.to_owned());
-        }
-        if let Some(path) = file_path(uri) {
-            let key = path_key(&path);
-            refresh.extend(
-                self.analyses
-                    .iter()
-                    .filter(|(other, analysis)| {
-                        other.as_str() != uri && analysis.graph.depends_on(&key)
-                    })
-                    .map(|(uri, _)| uri.clone()),
-            );
-        }
-        for uri in refresh {
-            let analysis = Analysis::new(&uri, &self.buffers);
-            let diagnostics = analysis
-                .diagnostics
-                .iter()
-                .map(|d| features::diagnostic(&analysis, d))
-                .collect();
-            notices.push(publish(&uri, Some(self.buffers[&uri].version), diagnostics));
-            self.analyses.insert(uri, analysis);
-        }
+        crate::sync::handle(
+            method,
+            params,
+            &mut self.buffers,
+            &mut self.analyses,
+            notices,
+        );
     }
 }
 
@@ -401,7 +323,7 @@ fn capabilities() -> Json {
                     object([("prepareProvider", supported.clone())]),
                 ),
                 ("semanticTokensProvider", semantic_tokens::capability()),
-                ("textDocumentSync", number(1)),
+                ("textDocumentSync", crate::sync::capability()),
                 ("hoverProvider", supported.clone()),
                 (
                     "signatureHelpProvider",
@@ -467,32 +389,14 @@ fn uri(document: &Json) -> Option<&str> {
     document.get("uri")?.str()
 }
 
-fn version(document: &Json) -> Option<i32> {
-    document.get("version")?.integer()
-}
-
 fn empty() -> Json {
     Json::Array(Vec::new())
 }
 
-fn notification(method: &str, params: Json) -> Json {
+pub(crate) fn notification(method: &str, params: Json) -> Json {
     object([
         ("jsonrpc", string("2.0")),
         ("method", string(method)),
         ("params", params),
     ])
-}
-
-fn publish(uri: &str, version: Option<i32>, diagnostics: Vec<Json>) -> Json {
-    let uri = string(uri);
-    let diagnostics = Json::Array(diagnostics);
-    let params = match version {
-        Some(version) => object([
-            ("uri", uri),
-            ("version", number(version)),
-            ("diagnostics", diagnostics),
-        ]),
-        None => object([("uri", uri), ("diagnostics", diagnostics)]),
-    };
-    notification("textDocument/publishDiagnostics", params)
 }

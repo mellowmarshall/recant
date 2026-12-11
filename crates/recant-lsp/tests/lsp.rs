@@ -299,7 +299,7 @@ fn feistel_outline_hover_definition_and_completion() {
     let mut client = Client::start();
     let info = client.initialize();
     let caps = field(&info, "capabilities");
-    assert_eq!(field(caps, "textDocumentSync").integer::<u8>(), Some(1));
+    assert_eq!(field(caps, "textDocumentSync").integer::<u8>(), Some(2));
     assert_eq!(field(caps, "positionEncoding").str(), Some("utf-16"));
     for key in [
         "hoverProvider",

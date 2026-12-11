@@ -3,7 +3,7 @@
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
 //! Before `--`, `lint`, `check`, `cost`, `mir`, `build`, `bindgen`, `run`,
-//! `profile`, `analyze`, `fuzz`, `bench` and `harness` read `-` as standard input.
+//! `debug`, `profile`, `analyze`, `fuzz`, `bench` and `harness` read `-` as standard input.
 
 use crate::args_check;
 use crate::args_cost::{self, CostCmd};

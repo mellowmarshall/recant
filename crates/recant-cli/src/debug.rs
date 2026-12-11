@@ -30,12 +30,40 @@ pub(crate) fn help() -> &'static str {
 }
 
 pub(crate) fn command(args: &args::Args) -> Result<Exit, Exit> {
-    let src = stages::read(&args.file)?;
-    let (module, map) = stages::module_mapped(&args.file, &src, args.opt)?;
+    let name = args.path();
+    let preloaded_script = if args.stdin {
+        args.script.as_deref().map(stages::read).transpose()?
+    } else {
+        None
+    };
+    let src = if args.stdin {
+        crate::project::configuration(name)?;
+        crate::check_gate::read_stdin()?
+    } else {
+        stages::read(&args.file)?
+    };
+    let unnamed_stdin = args.stdin && args.stdin_filepath.is_none();
+    let parse_path = if unnamed_stdin {
+        std::path::Path::new("")
+    } else {
+        std::path::Path::new(name)
+    };
+    let compiled = stages::compile_native_at(name, parse_path, &src, args.opt, true)?;
+    let module = compiled.module;
+    let map = (!args.opt).then_some(compiled.map);
     if args.zero_burn {
-        crate::zero_burn_gate::refuse(&args.file, &module)?;
+        crate::zero_burn_gate::refuse(name, &module)?;
     }
-    let run = crate::named_store::resolve(&args.file, &module, &args.sets, &args.run)?;
+    let run = crate::named_store::resolve_prepared(
+        name,
+        &src,
+        &module,
+        &args.sets,
+        &args.run,
+        &compiled.arrays,
+        compiled.layout.as_ref(),
+        &|p| compiled.imports.read(p),
+    )?;
     let words = stages::start(&module, &run)?;
     let start = State::flat(module.vars.len(), &words).ok_or(Exit::Internal)?;
     let dir = if args.run.backward {
@@ -61,36 +89,30 @@ pub(crate) fn command(args: &args::Args) -> Result<Exit, Exit> {
         .chain(&module.procs)
         .map(|p| p.name.clone())
         .collect();
-    let host = match recant_syntax::host_layout::read_file_tagged(
-        std::path::Path::new(&args.file),
-        &src,
-        false,
-    ) {
-        Ok(layout) => Ok(layout),
-        Err(ds) if args.named => {
-            stages::report(&args.file, &ds, &src);
-            return Err(Exit::Diagnostics);
-        }
-        Err(_) => Err("the host layout of this program could not be read".into()),
-    };
+    let host = compiled
+        .layout
+        .ok_or_else(|| "the host layout of this program could not be read".to_string());
     let mut session = Session::new(module.vars, procedures, report);
     let view = View {
         host: &host,
         named: args.named,
-        file: &args.file,
+        file: name,
         source: &src,
         locations: crate::run_trace::Locations {
             map: map.as_ref(),
             lines: Lines::new(&src),
         },
     };
-    let script = match args.script.as_deref() {
-        Some("-") => Some(
-            std::io::read_to_string(std::io::stdin().lock())
-                .map_err(|e| stages::fail(Exit::Io, format!("stdin: {e}")))?,
-        ),
-        Some(path) => Some(stages::read(path)?),
-        None => None,
+    let script = match preloaded_script {
+        Some(text) => Some(text),
+        None => match args.script.as_deref() {
+            Some("-") => Some(
+                std::io::read_to_string(std::io::stdin().lock())
+                    .map_err(|e| stages::fail(Exit::Io, format!("stdin: {e}")))?,
+            ),
+            Some(path) => Some(stages::read(path)?),
+            None => None,
+        },
     };
     if args.json {
         stages::say(&format!(

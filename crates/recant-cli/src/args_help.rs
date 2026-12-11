@@ -40,6 +40,7 @@ pub fn usage() -> String {
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                        [--fuel N] [--budget N] [--opt] [--max-events N]
                        [--script FILE | --commands CMDS] [--json] [--named] [--zero-burn]
+                       [--stdin-filepath PATH] (input: FILE.rc|-)
   recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
                       [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
@@ -66,7 +67,10 @@ pub fn usage() -> String {
   After `--` every argument is a path; `fmt` reads stdin for `-`.
   debug      reversible trace session; default max-events is 100000. Type help for commands.
              --commands splits on semicolons or newlines; --script FILE reads one command
-             per line (`-` is stdin); --json emits NDJSON.
+             per line (`-` is stdin); --json emits NDJSON. - reads the program from stdin
+             (requires --commands or --script FILE), after -- it is a file named -;
+             --stdin-filepath PATH names stdin in diagnostics, refusals, locations and JSON
+             and resolves its imports and project from PATH's directory.
   Other commands treat `-` as a file named `-`.
   lint       --rule selects rules; --exclude removes them from reports and fixes.
              Both flags accept repeated lists of names or LINT-001 through LINT-027.

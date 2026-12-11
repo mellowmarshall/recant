@@ -97,11 +97,22 @@ pub(crate) fn compile_native(
     opt: bool,
     need_layout: bool,
 ) -> Result<CompiledNative, Exit> {
+    compile_native_at(file, Path::new(file), src, opt, need_layout)
+}
+
+#[doc = "Compile `src` with display name `display` and import-resolution root `parse_path` once."]
+pub(crate) fn compile_native_at(
+    display: &str,
+    parse_path: &Path,
+    src: &str,
+    opt: bool,
+    need_layout: bool,
+) -> Result<CompiledNative, Exit> {
     let (contracted, layout, imports) =
-        match recant_syntax::contracts::parse_file_with_layout(Path::new(file), src, need_layout) {
+        match recant_syntax::contracts::parse_file_with_layout(parse_path, src, need_layout) {
             Ok(x) => x,
             Err(ds) => {
-                report(file, &ds, src);
+                report(display, &ds, src);
                 return Err(Exit::Diagnostics);
             }
         };
@@ -113,13 +124,13 @@ pub(crate) fn compile_native(
     let (m, map) = match lower_contracted(&contracted) {
         Ok(x) => x,
         Err(ds) => {
-            report(file, &ds, src);
+            report(display, &ds, src);
             return Err(Exit::Diagnostics);
         }
     };
     let ds = checked(&m, |c| Ok(park::diagnostics(c, &map)))?;
     if !ds.is_empty() {
-        report(file, &ds, src);
+        report(display, &ds, src);
         return Err(Exit::Diagnostics);
     }
     let module = if opt {

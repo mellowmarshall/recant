@@ -50,10 +50,6 @@ fn layout_src_with(
         })
 }
 
-pub(crate) fn resolve(file: &str, m: &Module, sets: &[Set], o: &RunOpts) -> Result<RunOpts, Exit> {
-    resolve_on("", file, m, sets, o)
-}
-
 pub(crate) fn resolve_src(
     file: &str,
     src: &str,

@@ -1,5 +1,5 @@
 use crate::engine::Cst;
-use crate::grammar::Rule::*;
+use crate::grammar::Rule::{self, *};
 use crate::lexer::{Kind, Token};
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
@@ -261,16 +261,17 @@ pub(crate) fn replace(node: &mut Cst, tokens: &mut Vec<Token>, text: String, val
 }
 
 pub(crate) fn substitute(node: &mut Cst, tokens: &mut Vec<Token>, values: &HashMap<String, u32>) {
-    substitute_inner(node, tokens, values, false);
+    substitute_inner(node, tokens, values, None);
 }
 
 fn substitute_inner(
     node: &mut Cst,
     tokens: &mut Vec<Token>,
     values: &HashMap<String, u32>,
-    in_primary: bool,
+    parent: Option<Rule>,
 ) {
-    if matches!(node.rule, ConstWord | ConstAtom) || (node.rule == Place && in_primary) {
+    if matches!(node.rule, ConstWord | ConstAtom) || (node.rule == Place && parent == Some(Primary))
+    {
         let ids = kids(node, Identifier);
         if ids.len() == 1 && node.kids.len() == 1 {
             let name = Reader::new(tokens).name(ids[0]).expect("identifier");
@@ -284,8 +285,17 @@ fn substitute_inner(
             }
         }
     }
-    let child_in_primary = node.rule == Primary;
+    if parent == Some(ConstCall)
+        && matches!(node.rule, MethodTarget | ConstReceiver | ConstFieldReceiver)
+        && let Some(head) = node.kids.first_mut().filter(|k| k.rule == Identifier)
+        && let Ok(name) = Reader::new(tokens).name(head)
+        && !name.text.contains("::")
+        && let Some(value) = values.get(&name.text)
+    {
+        replace(head, tokens, value.to_string(), Some(*value));
+    }
+    let rule = node.rule;
     for child in &mut node.kids {
-        substitute_inner(child, tokens, values, child_in_primary);
+        substitute_inner(child, tokens, values, Some(rule));
     }
 }

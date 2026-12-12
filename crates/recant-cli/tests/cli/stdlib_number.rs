@@ -319,12 +319,22 @@ fn stdlib_number_domain_errors_stop_with_sassert_in_both_directions() {
     for s in [[3329, 5, 0, 0], [3329, 5, 17, 1176], [3329, 3329, 17, 1175]] {
         h.stops(&h.store(&s, &[]));
     }
-    for (n, root, arr) in [
-        (3, 749, vec![1, 2, 3]),
-        (4, 1, vec![1; 4]),
-        (4, 1729, vec![0, 3329, 0, 0]),
+    for (n, q, root, arr) in [
+        (3, 3329u32, 749, vec![1, 2, 3]),
+        (5, 3329, 749, vec![1, 2, 3, 4, 5]),
+        (6, 3329, 749, vec![1, 2, 3, 4, 5, 6]),
+        (7, 3329, 749, vec![1, 2, 3, 4, 5, 6, 7]),
+        (4, 3328, 1729, vec![1; 4]),
+        (4, 1, 0, vec![0; 4]),
+        (4, 0x8000_0001, 1, vec![0; 4]),
+        (4, 3329, 0, vec![1; 4]),
+        (4, 3329, 1, vec![1; 4]),
+        (4, 3329, 3329, vec![1; 4]),
+        (4, 3329, 5, vec![1; 4]),
+        (2, 3329, 5, vec![1, 2]),
+        (4, 3329, 1729, vec![0, 3329, 0, 0]),
     ] {
-        let body = format!("  cant lib::ntt_radix2::<{n}, 3329, {root}>(&mut a)");
+        let body = format!("  cant lib::ntt_radix2::<{n}, {q}, {root}>(&mut a)");
         let h = Harness::new(&[], &[("a", n)], &body);
         h.stops(&h.store(&[], &arr));
     }

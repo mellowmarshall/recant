@@ -221,3 +221,109 @@ fn const_generics_anchor_duplicate_imported_procedures_inside_root_file() {
     assert!(res.out.contains("b.rc"), "{res:?}");
     assert!(res.out.contains("\"line\":3"), "{res:?}");
 }
+
+#[test]
+fn const_generics_bare_method_receivers_match_parenthesized_on_both_engines() {
+    let perm_src = |bound: &str, shift: &str| {
+        format!(
+            "edition \"2027\"\n\ni: u32\nj: u32\n#[budget(erased_bits <= 0)]\nfn perm<const N: u32>(v: &u32, z: &mut u32) {{\n  assert v < N\n  for b in 0..{bound} {{\n    z ^= ((v >> (b as u32)) & 1) << ({shift} - 1 - (b as u32))\n  }}\n}}\n#[budget(erased_bits <= 0)]\nfn main() {{\n  cant perm::<8>(&i, &mut j)\n}}\n"
+        )
+    };
+    let expected = [0u32, 4, 2, 6, 1, 5, 3, 7];
+    let run_lines: String = expected
+        .iter()
+        .enumerate()
+        .map(|(i, o)| format!("// run: [{i}, 0, 0] -> [{i}, {o}, 0]\n"))
+        .collect();
+    for (bare, parens) in [
+        ("N.ilog2()", "(N).ilog2()"),
+        ("N.trailing_zeros()", "(N).trailing_zeros()"),
+        (
+            "N.next_power_of_two().ilog2()",
+            "(N).next_power_of_two().ilog2()",
+        ),
+    ] {
+        for (b_bare, s_bare, b_par, s_par) in [
+            (bare, "3", parens, "3"),
+            ("3", bare, "3", parens),
+            (bare, bare, parens, parens),
+        ] {
+            let f_bare = Temp::with(
+                "cg-recv-bare.rc",
+                &format!("{}{run_lines}", perm_src(b_bare, s_bare)),
+            );
+            let f_par = Temp::with(
+                "cg-recv-par.rc",
+                &format!("{}{run_lines}", perm_src(b_par, s_par)),
+            );
+            let p_bare = f_bare.path().to_str().unwrap();
+            let p_par = f_par.path().to_str().unwrap();
+            for opt in [false, true] {
+                let mut targs = vec!["test", p_bare, "--engine", "both"];
+                if opt {
+                    targs.push("--opt");
+                }
+                let tested = recant(&targs);
+                assert_eq!(tested.code, Exit::Ok, "{bare} opt={opt}: {tested:?}");
+                assert!(tested.out.contains("8/8 vectors passed"), "{tested:?}");
+                let mut bargs_bare = vec!["build", p_bare];
+                let mut bargs_par = vec!["build", p_par];
+                if opt {
+                    bargs_bare.push("--opt");
+                    bargs_par.push("--opt");
+                }
+                let built_bare = recant(&bargs_bare);
+                let built_par = recant(&bargs_par);
+                assert_eq!(built_bare.code, Exit::Ok, "{built_bare:?}");
+                assert_eq!(built_bare.out, built_par.out, "{bare} opt={opt}");
+            }
+            let cost_bare = recant(&["cost", p_bare, "--zero-burn", "--summary"]);
+            let cost_par = recant(&["cost", p_par, "--zero-burn", "--summary"]);
+            assert_eq!(cost_bare.code, Exit::Ok, "{cost_bare:?}");
+            assert_eq!(cost_par.code, Exit::Ok, "{cost_par:?}");
+            fn tail(s: &str) -> Vec<&str> {
+                s.lines().skip(1).collect()
+            }
+            assert_eq!(tail(&cost_bare.out), tail(&cost_par.out), "{bare}");
+            let fmt = recant(&["fmt", "--check", p_bare]);
+            assert_eq!(fmt.code, Exit::Ok, "{fmt:?}");
+        }
+    }
+}
+
+#[test]
+fn const_generics_bare_method_receivers_imports_distinct_sizes_and_qualified_paths() {
+    let dir = Temp::new("cg-recv-imports");
+    std::fs::create_dir_all(dir.path()).unwrap();
+    let lib = dir.path().join("perm_lib.rc");
+    let main = dir.path().join("main.rc");
+    std::fs::write(
+        &lib,
+        "edition \"2027\"\nconst N: u32 = 16\n#[budget(erased_bits <= 0)]\nfn perm<const M: u32>(v: &u32, z: &mut u32) {\n  assert v < M\n  for b in 0..M.next_power_of_two().ilog2() {\n    z ^= ((v >> (b as u32)) & 1) << (M.ilog2() - 1 - (b as u32))\n  }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &main,
+        "edition \"2027\"\n\nimport \"perm_lib.rc\" as lib\n\na4: [u32; 4]\na8: [u32; 8]\nv: u32\nz: u32\ngout: u32\nfn measure<const N: u32>(a: &[u32; N], out: &mut u32) {\n  out += N.ilog2() + lib::N.ilog2()\n}\n#[budget(erased_bits <= 0)]\nfn main() {\n  cant lib::perm::<8>(&v, &mut z)\n  cant measure(&a4, &mut gout)\n  cant measure(&a8, &mut gout)\n}\n// run: [3, 0, 0, 0] -> [3, 6, 13, 0]\n",
+    )
+    .unwrap();
+    let path = main.to_str().unwrap();
+    for args in [
+        vec!["test", path, "--engine", "both"],
+        vec!["test", path, "--engine", "both", "--opt"],
+        vec!["cost", path, "--zero-burn"],
+        vec!["fmt", "--check", path],
+    ] {
+        let res = recant(&args);
+        assert_eq!(res.code, Exit::Ok, "{args:?}: {res:?}");
+    }
+    let bad = dir.path().join("bad.rc");
+    std::fs::write(
+        &bad,
+        "edition \"2027\"\nimport \"perm_lib.rc\" as lib\nv: u32\nz: u32\nfn main() { cant lib::perm::<0>(&v, &mut z) }\n",
+    )
+    .unwrap();
+    let res = recant(&["check", bad.to_str().unwrap(), "--json"]);
+    assert_eq!(res.code, Exit::Diagnostics, "{res:?}");
+    assert!(res.out.contains("invalid-const"), "{res:?}");
+}

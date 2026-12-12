@@ -203,7 +203,7 @@ fn ntt_radix2<const N: u32, const Q: u32, const ROOT: u32>(arr: &mut [u32; N]) {
       let t: u32 = 0
       let lb: u32 = 1
       let hb: u32 = N >> 1
-      for b in 0..31 {
+      for b in 0..N.next_power_of_two().ilog2() {
         if ((i as u32) & lb) != 0 {
           t += hb
         }
@@ -220,37 +220,37 @@ fn ntt_radix2<const N: u32, const Q: u32, const ROOT: u32>(arr: &mut [u32; N]) {
     local v: u32 = 0 {
       with {
         let r: u32 = ROOT
-        let ri: u32 = mod_pow(ROOT, N - 1, Q)
+        let ri: u32 = 1
         let q: u32 = Q
         let tw: [u32; N];
-        let w: u32 = 1
+        let w: u32 = 0
         for k in 0..(N >> 1) {
-          tw[k] ^= w
+          tw[k] ^= ri
           if (k as u32) + 1 < (N >> 1) {
-            cant mod_mul_inplace(&mut w, &r, &ri, &q)
+            cant mod_mul_add(&mut w, &r, &ri, &q)
+            ri ^= tw[k]
+            w <=> ri
           }
         }
       } do {
-        for s in 0..31 {
-          if (1 << s) < N {
-            for p in 0..(N >> 1) {
-              with {
-                let j: u32 = (p as u32) & ((1 << s) - 1)
-                let lo: u32 = (p as u32) + (p as u32) - j
-                let hi: u32 = lo + (1 << s)
-                let e: u32 = j * (N >> (s + 1))
-                let c: u32 = tw[e]
-                let ci: u32 = 1
-                if e != 0 {
-                  ci += Q - 1 - tw[(N >> 1) - e]
-                }
-              } do {
-                u <=> arr[lo]
-                v <=> arr[hi]
-                cant ntt_butterfly(&mut u, &mut v, &c, &ci, &q)
-                v <=> arr[hi]
-                u <=> arr[lo]
+        for s in 0..N.next_power_of_two().ilog2() {
+          for p in 0..(N >> 1) {
+            with {
+              let j: u32 = (p as u32) & ((1 << s) - 1)
+              let lo: u32 = (p as u32) + (p as u32) - j
+              let hi: u32 = lo + (1 << s)
+              let e: u32 = j * (N >> (s + 1))
+              let c: u32 = tw[e]
+              let ci: u32 = 1
+              if e != 0 {
+                ci += Q - 1 - tw[(N >> 1) - e]
               }
+            } do {
+              u <=> arr[lo]
+              v <=> arr[hi]
+              cant ntt_butterfly(&mut u, &mut v, &c, &ci, &q)
+              v <=> arr[hi]
+              u <=> arr[lo]
             }
           }
         }

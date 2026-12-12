@@ -32,13 +32,13 @@
 //! alone. The exit is 0 when `ok`, else 1.
 
 use crate::analyze_deny;
-use crate::args::{CheckCmd, EnergyOpts, HINT};
-use crate::check_prove::{Proofs, prove_explained, prove_file};
+use crate::args::{CheckCmd, HINT};
+use crate::check_prove::{Proofs, prove_contracted, prove_contracted_explained};
+use crate::check_snapshot::{self, Snapshot};
 use crate::cost::{self, priced};
 use crate::cost_render::counts;
 use crate::energy_notes::{Note, words};
 use crate::exit::Exit;
-use crate::profile_energy;
 use crate::project;
 use crate::sarif::{self, OutputFormat};
 use crate::source_budget;
@@ -77,16 +77,24 @@ pub(crate) struct Diagnosed {
     pub(crate) ds: Vec<Diagnostic>,
     pub(crate) library: bool,
     stub: Option<&'static str>,
-    clean: bool,
+    unnamed_stdin: bool,
     denied: bool,
     budgets: Option<String>,
     params: Option<String>,
     in_source: bool,
+    snapshot: Option<Snapshot>,
 }
 
 impl Diagnosed {
     pub(crate) fn gated(&self, c: &CheckCmd) -> bool {
         c.prove || self.budgets.is_some()
+    }
+
+    fn effective<'a>(&self, src: &'a str) -> Cow<'a, str> {
+        match self.stub {
+            Some(s) if self.library => Cow::Owned(format!("{src}{s}")),
+            _ => Cow::Borrowed(src),
+        }
     }
 }
 
@@ -159,54 +167,26 @@ pub(crate) fn diagnose(
     src: &str,
     stdin: bool,
 ) -> Result<Diagnosed, Exit> {
-    let mut ds = stages::diagnose_file(file, src)?.err().unwrap_or_default();
-    let mut library = false;
-    let mut stub = None;
-    let mut effective = Cow::Borrowed(src);
-    if c.library
-        && !ds.is_empty()
-        && let Some(s) = crate::source_entry::library_stub(src)
-    {
-        library = true;
-        stub = Some(s);
-        let shimmed = format!("{src}{s}");
-        let stubbed = (stages::diagnose_file(file, &shimmed)?)
-            .err()
-            .unwrap_or_default();
-        let real: Vec<_> = (stubbed.iter())
-            .filter(|d| d.span.end <= src.len())
-            .cloned()
-            .collect();
-        if stubbed.is_empty() || !real.is_empty() {
-            ds = real;
-        }
-        effective = Cow::Owned(shimmed);
-    }
-    let clean = ds.is_empty();
-    let manifest = if clean {
-        project::configuration(file)?
-    } else {
-        project::for_file(file).ok().flatten()
-    };
-    let budgets = project::defaults(manifest.as_ref(), c.budgets.clone(), |m| {
+    let mut prepared = check_snapshot::prepare(c, file, src, stdin)?;
+    let clean = prepared.snapshot.is_some();
+    let budgets = project::defaults(prepared.manifest.as_ref(), c.budgets.clone(), |m| {
         m.energy.budgets.as_ref()
     })
     .map_err(|e| stages::fail(Exit::Usage, e))?;
-    let params = project::defaults(manifest.as_ref(), c.params.clone(), |m| {
+    let params = project::defaults(prepared.manifest.as_ref(), c.params.clone(), |m| {
         m.energy.params.as_ref()
     })
     .map_err(|e| stages::fail(Exit::Usage, e))?;
-    // a program with no `#` and no `import` has no attribute
-    let denied = match clean && (src.contains('#') || src.contains("import")) {
-        true => analyze_deny::denied_file(file, &effective),
-        false => analyze_deny::Denied::default(),
-    };
+    let denied = prepared
+        .snapshot
+        .as_ref()
+        .map_or_else(analyze_deny::Denied::default, Snapshot::denied);
     if clean && denied.names.is_empty() && c.params.is_some() && budgets.is_none() {
         let why = format!("`--params` is for --budgets or a program with {DENY_LOSS} {HINT}");
         return Err(stages::fail(Exit::Usage, why));
     }
     if !denied.names.is_empty() {
-        let unmeasured = match (library, stdin) {
+        let unmeasured = match (prepared.library, stdin) {
             (true, _) => Some(
                 "requires a `main` entry point to measure (not verifiable in `--library` mode)",
             ),
@@ -218,7 +198,7 @@ pub(crate) fn diagnose(
         if let Some(why) = unmeasured {
             for name in &denied.names {
                 if name.span.end <= src.len() {
-                    ds.push(Diagnostic {
+                    prepared.ds.push(Diagnostic {
                         code: Code::ThermodynamicLoss,
                         span: name.span,
                         message: format!("{DENY_LOSS} on `{}` {why}", name.text),
@@ -226,60 +206,85 @@ pub(crate) fn diagnose(
                     });
                 }
             }
-        } else {
-            let set = params.as_deref();
-            ds.extend(analyze_deny::diagnostics(file, src, &denied, set)?);
+        } else if let Some(snap) = prepared.snapshot.as_mut() {
+            prepared
+                .ds
+                .extend(snap.run_deny(file, src, &denied, params.as_deref())?);
         }
     }
-    let (own, in_source) = match clean {
-        true => source_budget::diagnostics(file, &effective)?,
-        false => (Vec::new(), false),
+    let effective = match prepared.stub {
+        Some(s) if prepared.library => Cow::Owned(format!("{src}{s}")),
+        _ => Cow::Borrowed(src),
     };
-    ds.extend(own.into_iter().filter(|d| d.span.end <= src.len()));
-    if clean && c.zero_burn {
-        ds.extend(crate::zero_burn::diagnostics(file, src, &effective)?);
+    let unnamed_stdin = stdin && c.stdin_filepath.is_none();
+    let in_source = prepared
+        .snapshot
+        .as_ref()
+        .is_some_and(|snap| !snap.contracted.budgets.is_empty());
+    if let Some(snap) = prepared.snapshot.as_mut()
+        && in_source
+    {
+        prepared
+            .ds
+            .extend(snap.run_source_budgets(file, src, &effective, unnamed_stdin)?);
+    }
+    if let Some(snap) = &prepared.snapshot
+        && c.zero_burn
+    {
+        prepared.ds.extend(crate::zero_burn::diagnostics(
+            src,
+            &effective,
+            &snap.module,
+            &snap.map,
+            &snap.contracted.origins,
+        ));
     }
     Ok(Diagnosed {
-        ds,
-        library,
-        stub,
-        clean,
+        ds: prepared.ds,
+        library: prepared.library,
+        stub: prepared.stub,
+        unnamed_stdin,
         denied: !denied.names.is_empty(),
         budgets,
         params,
         in_source,
+        snapshot: prepared.snapshot,
     })
 }
 
 pub(crate) fn gate(c: &CheckCmd, file: &str, src: &str, d: &Diagnosed) -> Result<Gate, Exit> {
-    let effective = match d.stub {
-        Some(s) if d.library => Cow::Owned(format!("{src}{s}")),
-        _ => Cow::Borrowed(src),
-    };
-    let proofs = match c.prove && d.clean {
-        true => {
-            let lines: Vec<_> = crate::named_runs::runs_with_io(file, &effective)
-                .map_err(|e| stages::fail(Exit::Usage, format!("{file}: {e}")))?
-                .into_iter()
-                .map(|v| v.run)
-                .collect();
+    let effective = d.effective(src);
+    let proofs = match (c.prove, &d.snapshot) {
+        (true, Some(snap)) => {
+            let lines = snap.proof_runs(file, &effective)?;
             let prove = if c.explain {
-                prove_explained
+                prove_contracted_explained
             } else {
-                prove_file
+                prove_contracted
             };
-            Some(prove(file, &effective, &lines))
+            Some(prove(&snap.contracted, &effective, &lines))
         }
-        false => None,
+        _ => None,
     };
-    let budgets = match (&d.budgets, d.clean) {
-        (Some(f), true) => Some(budgeted_source(
+    let budgets = match (&d.budgets, &d.snapshot) {
+        (Some(f), Some(snap)) => Some(snap.with_costed_and_params(
             file,
             &effective,
-            d.library && d.stub.is_some(),
-            f,
+            d.unnamed_stdin,
             d.params.as_deref(),
-            false,
+            |costed, root, energy_params| {
+                let bs = cost::budgets(Some(f), root)?;
+                budgeted_eval(
+                    file,
+                    costed,
+                    d.library && d.stub.is_some(),
+                    f,
+                    bs,
+                    energy_params,
+                    false,
+                    None,
+                )
+            },
         )?),
         _ => None,
     };
@@ -311,40 +316,6 @@ pub(crate) fn gate(c: &CheckCmd, file: &str, src: &str, d: &Diagnosed) -> Result
 
 pub(crate) fn proofs_json(c: &CheckCmd, g: &Gate) -> String {
     (g.proofs.as_ref()).map_or("null".to_string(), |p| p.json_explained(c.explain))
-}
-
-fn budgeted_source(
-    file: &str,
-    src: &str,
-    stubbed: bool,
-    budgets: &str,
-    params: Option<&str>,
-    in_source: bool,
-) -> Result<Budgets, Exit> {
-    let (id, root) = crate::energy_budget::locate(&anchored(file));
-    let k = recant_syntax::contracts::parse_file(std::path::Path::new(file), src)
-        .map_err(|_| Exit::Internal)?;
-    let (m, map) = recant_mir::lower::lower_contracted(&k).map_err(|_| Exit::Internal)?;
-    let c = crate::energy_programs::Costed::new(id, m, Some((src.to_owned(), map)));
-    budgeted_costed(
-        file,
-        c,
-        root.as_deref(),
-        stubbed,
-        budgets,
-        params,
-        in_source,
-    )
-}
-
-#[doc = "`file`, or for a name with no file (standard input's) that name under its real directory, so that its program id is the one a file there has."]
-fn anchored(file: &str) -> String {
-    let path = std::path::Path::new(file);
-    let dir = (path.parent().filter(|d| !d.as_os_str().is_empty())).unwrap_or(".".as_ref());
-    match (path.exists(), std::fs::canonicalize(dir), path.file_name()) {
-        (false, Ok(dir), Some(name)) => dir.join(name).to_string_lossy().into_owned(),
-        _ => file.to_owned(),
-    }
 }
 
 #[doc = "The budget verdict of an already-parsed and lowered native program without re-reading candidate, imports, budgets, or params."]
@@ -402,7 +373,7 @@ pub(crate) fn budgeted_prepared_located(
     let c = crate::energy_programs::Costed::new(id, m, Some((src.to_owned(), map)));
     budgeted_eval(
         file,
-        c,
+        &c,
         false,
         budgets,
         bs,
@@ -412,28 +383,10 @@ pub(crate) fn budgeted_prepared_located(
     )
 }
 
-fn budgeted_costed(
-    file: &str,
-    c: crate::energy_programs::Costed,
-    root: Option<&std::path::Path>,
-    stubbed: bool,
-    budgets: &str,
-    params: Option<&str>,
-    in_source: bool,
-) -> Result<Budgets, Exit> {
-    let (params, _) = profile_energy::params(&EnergyOpts {
-        params: params.map(String::from),
-        cmos_ops: None,
-        cmos_rv32: None,
-    })?;
-    let bs = cost::budgets(Some(budgets), root)?;
-    budgeted_eval(file, c, stubbed, budgets, bs, &params, in_source, None)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn budgeted_eval(
     file: &str,
-    c: crate::energy_programs::Costed,
+    c: &crate::energy_programs::Costed,
     stubbed: bool,
     budgets: &str,
     mut bs: Vec<crate::energy_budget::Budget>,
@@ -450,11 +403,11 @@ fn budgeted_eval(
     let from_file = bs.len();
     if in_source {
         match prepared {
-            Some((src, k)) => bs.extend(source_budget::read_contracted(file, src, k, &c)),
-            None => bs.extend(source_budget::read(file, &c)),
+            Some((src, k)) => bs.extend(source_budget::read_contracted(file, src, k, c)),
+            None => bs.extend(source_budget::read(file, c)),
         }
     }
-    let refusals = cost::refused(&c, &bs)?;
+    let refusals = cost::refused(c, &bs)?;
     let mut out = Budgets {
         file: budgets.to_string(),
         program: c.id.clone(),

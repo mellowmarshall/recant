@@ -42,6 +42,7 @@ mod chacha_reg;
 mod check_explain;
 mod check_gate;
 mod check_prove_loops;
+mod check_snapshot;
 mod check_stdin;
 mod check_v2;
 mod check_zero_burn;

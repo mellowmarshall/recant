@@ -275,6 +275,17 @@ pub(crate) fn analyze_compiled(
     opt: bool,
     o: &RunOpts,
 ) -> Result<(Analysis, Exit), Exit> {
+    analyze_compiled_io(file, src, compiled, opt, o, &[])
+}
+
+pub(crate) fn analyze_compiled_io(
+    file: &str,
+    src: &str,
+    compiled: &stages::CompiledNative,
+    opt: bool,
+    o: &RunOpts,
+    input: &[u32],
+) -> Result<(Analysis, Exit), Exit> {
     let store = stages::start(&compiled.module, o)?;
     let lines = if opt {
         Lines::unmapped(&compiled.module)
@@ -293,7 +304,7 @@ pub(crate) fn analyze_compiled(
         file,
         None,
         &prepared,
-        (&store, &[]),
+        (&store, input),
         &[],
         o,
         &mut a,

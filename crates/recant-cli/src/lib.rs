@@ -45,6 +45,7 @@ mod check_batch;
 mod check_explain;
 pub mod check_gate;
 pub mod check_prove;
+mod check_snapshot;
 pub mod completions;
 pub mod cost;
 pub mod cost_render;

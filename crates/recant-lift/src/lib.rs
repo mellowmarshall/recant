@@ -95,6 +95,7 @@ mod slice_field;
 mod slice_field_alias;
 mod slice_field_guard;
 mod slice_field_i16;
+mod slice_field_i16_clear;
 mod slice_field_i16_guard;
 mod slice_field_i16_loop;
 mod slice_field_wide;

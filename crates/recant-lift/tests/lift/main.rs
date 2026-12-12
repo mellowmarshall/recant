@@ -147,6 +147,13 @@ mod deflate_dist;
 mod divisions;
 mod erase;
 mod fft_twiddle;
+mod fir_reset;
+#[path = "../support/fir_reset_ir.rs"]
+mod fir_reset_ir;
+#[path = "../support/fir_reset_near.rs"]
+mod fir_reset_near;
+#[path = "../support/fir_reset_near_body.rs"]
+mod fir_reset_near_body;
 #[path = "gaps.rs"]
 mod gaps_tests;
 mod grammar;

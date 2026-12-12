@@ -410,6 +410,7 @@ pub(crate) fn check(
                                     "load"
                                         | "store"
                                         | "memcpy"
+                                        | "memset"
                                         | "lifetime"
                                         | "panic"
                                         | "scope"

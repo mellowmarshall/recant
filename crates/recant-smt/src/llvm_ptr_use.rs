@@ -142,7 +142,22 @@ pub(crate) fn check(
         }
     }
     for (n, t) in &texts {
-        let (k, store) = if t.starts_with("store ") {
+        let (k, store) = if let Some(after) = t
+            .strip_prefix("tail ")
+            .unwrap_or(t)
+            .strip_prefix("call void @llvm.memset.")
+        {
+            let dst = after
+                .split_once('(')
+                .and_then(|(_, args)| args.split(',').next())
+                .and_then(|a| a.split_whitespace().last())
+                .and_then(|tok| tok.strip_prefix('%'))
+                .map(|p| p.trim_matches('"'));
+            match dst.and_then(|p| base.get(p).copied()) {
+                Some(k) => (k, true),
+                None => continue,
+            }
+        } else if t.starts_with("store ") {
             let Some(at) = t.rfind(", ptr %") else {
                 continue;
             };

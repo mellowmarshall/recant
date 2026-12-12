@@ -269,7 +269,7 @@ pub(crate) fn read_gated(
                 term_line: line,
             });
         } else if !ptrs.line(&r, &mut mem, line, text, b)?
-            && !field_ptrs.line(&r, &mut mem, line, text, b)?
+            && !field_ptrs.line(&r, &mut mem, line, text, b, &mut blocks)?
             && !mem.line(
                 &r,
                 line,
@@ -360,6 +360,17 @@ impl Open {
             panic: None,
             writes: Default::default(),
             stores: Vec::new(),
+        }
+    }
+
+    pub(crate) fn take_split(&mut self, next_label: String, term: Term, term_line: usize) -> Block {
+        let label = std::mem::replace(&mut self.label, next_label);
+        Block {
+            label,
+            phis: std::mem::take(&mut self.phis),
+            insts: std::mem::take(&mut self.insts),
+            term,
+            term_line,
         }
     }
 }

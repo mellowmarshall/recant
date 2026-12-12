@@ -67,6 +67,13 @@ mod egraph;
 mod egraph_certs;
 mod encoder;
 mod fft_twiddle;
+mod fir_reset;
+#[path = "../../../recant-lift/tests/support/fir_reset_ir.rs"]
+mod fir_reset_ir;
+#[path = "../../../recant-lift/tests/support/fir_reset_near.rs"]
+mod fir_reset_near;
+#[path = "../../../recant-lift/tests/support/fir_reset_near_body.rs"]
+mod fir_reset_near_body;
 mod flows;
 mod folds;
 mod gaps;

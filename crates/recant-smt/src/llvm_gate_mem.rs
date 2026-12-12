@@ -99,7 +99,20 @@ pub(crate) fn memset(t: &[&str], target: Target) -> bool {
         let t = one(lit(t, ", i8")?, |s| int_of(s, 8))?;
         lit(one(lit(t, &len)?, nat)?, ", i1 false )")
     };
-    whole(read(ours)) || whole(read(("llvm.memset.p0.i64", "i64")))
+    let clear = || {
+        if target != Target::Riscv32 {
+            return None;
+        }
+        let r = lit(
+            opt(t, "tail"),
+            "call void @llvm.memset.p0.i32 ( ptr nonnull align",
+        )?;
+        let r = one(one(r, pow2)?, local)?;
+        let r = one(lit(r, ", i8")?, |s| int_of(s, 8))?;
+        let r = one(lit(r, ", i32")?, local)?;
+        lit(r, ", i1 false )")
+    };
+    whole(read(ours)) || whole(read(("llvm.memset.p0.i64", "i64"))) || whole(clear())
 }
 
 /// A copy's side: `ptr noundef nonnull align N dereferenceable(N) %v|@g`.

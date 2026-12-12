@@ -10,6 +10,7 @@
 //! `Slice { ptr: "<param>@<P>:<L>", len: <len_ssa>, capacity }`.
 
 use crate::error::Error;
+use crate::llvm::Block;
 use crate::memory::Reading;
 use crate::parse::{Open, Reader, parts};
 use crate::slice_field_alias::{Decl, check_isolation, parse_decls, parse_scope_lists};
@@ -17,6 +18,9 @@ use crate::slice_field_guard::{
     check_uses_and_guards, is_panic_block, parse_icmp, ptr_local, split_blocks, strip_gep_flags,
 };
 use crate::slice_field_i16::{I16State, analyze_i16};
+use crate::slice_field_i16_clear::{
+    ClearState, analyze_clear, classify_clear, clear_keys, is_memset_call, verify_memsets_owned,
+};
 use crate::slice_field_i16_guard::{classify_i16, verify_stores_owned};
 use crate::slice_field_wide::{State as WideState, analyze_wide};
 use crate::slice_field_wide_guard::{build_non_panic_cfg, can_reach, is_wide};
@@ -28,6 +32,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct FieldState {
     wide: WideState,
     i16s: I16State,
+    clears: ClearState,
 }
 
 impl FieldState {
@@ -38,11 +43,15 @@ impl FieldState {
         line: usize,
         s: &str,
         b: &mut Open,
+        blocks: &mut Vec<Block>,
     ) -> Result<bool, Error> {
         if self.wide.line(r, mem, line, s, b)? {
             return Ok(true);
         }
-        self.i16s.line(r, mem, line, s, b)
+        if self.i16s.line(r, mem, line, s, b)? {
+            return Ok(true);
+        }
+        self.clears.line(r, mem, line, s, b, blocks)
     }
 }
 
@@ -143,10 +152,17 @@ pub(crate) fn analyze<'a>(
     let any_mutable = decls.iter().any(|d| d.mutable);
     if !any_mutable {
         for &(ln, raw) in &cleaned {
-            if raw.trim().starts_with("store ") {
+            let trimmed = raw.trim();
+            if trimmed.starts_with("store ") {
                 return Err(r.unsupported(
                     ln,
                     "a `store` in a function with a read-only field slice".into(),
+                ));
+            }
+            if is_memset_call(trimmed) {
+                return Err(r.unsupported(
+                    ln,
+                    "an `llvm.memset` write in a function with a read-only field slice".into(),
                 ));
             }
         }
@@ -347,14 +363,15 @@ pub(crate) fn analyze<'a>(
         }
     }
     let scope_lists = parse_scope_lists(mem.ir);
-    let other_scopes = check_isolation(
+    let clears_set = clear_keys(&cleaned, &decls);
+    let (other_scopes, own_scopes) = check_isolation(
         r,
-        def_line,
-        def_text,
+        (def_line, def_text),
         mem.ir,
         &raw_by_line,
         &scope_lists,
         &decls,
+        &clears_set,
     )?;
     let mut state = FieldState::default();
     let empty_scopes = HashSet::new();
@@ -362,7 +379,24 @@ pub(crate) fn analyze<'a>(
         let len_ssa = d.len_ssa.as_deref().expect("checked");
         let len_blk = d.len_blk.expect("checked");
         let virt = mem.arrays.len();
-        if classify_i16(&blocks, &d.ptr_loads, d.mutable) {
+        if classify_clear(&blocks, &d.ptr_loads) {
+            let own = own_scopes.get(d.key).unwrap_or(&empty_scopes);
+            let others = other_scopes.get(d.key).unwrap_or(&empty_scopes);
+            let bytes = analyze_clear(
+                r,
+                def_line,
+                &blocks,
+                &panic_set,
+                &raw_by_line,
+                &scope_lists,
+                own,
+                others,
+                (d.key, d.l_off, d.cap, d.mutable, len_ssa, len_blk, virt),
+                &d.ptr_loads,
+                &mut state.clears,
+            )?;
+            register_slice(mem, d, len_ssa, bytes, 16);
+        } else if classify_i16(&blocks, &d.ptr_loads, d.mutable) {
             let others = other_scopes.get(d.key).unwrap_or(&empty_scopes);
             let bytes = analyze_i16(
                 r,
@@ -414,6 +448,7 @@ pub(crate) fn analyze<'a>(
     }
     if any_mutable {
         verify_stores_owned(r, &cleaned, &state.i16s)?;
+        verify_memsets_owned(r, &cleaned, &state.clears)?;
     }
     Ok(state)
 }

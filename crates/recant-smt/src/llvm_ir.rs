@@ -582,7 +582,11 @@ pub(crate) fn read_at_gated(
             .line(&mut mem, name, op, tail, (phis, insts))
             .map_err(line_err)?)
             || (field_ptrs
-                .line(&mut mem, name, op, tail, (phis, insts))
+                .line(
+                    &mut mem,
+                    (n, name, op, tail),
+                    (label, phis, insts, &mut blocks),
+                )
                 .map_err(line_err)?)
         {
             continue;

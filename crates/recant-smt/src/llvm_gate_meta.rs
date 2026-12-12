@@ -23,8 +23,8 @@ const INST_ORDER: [&str; 9] = [
     "!noundef",
 ];
 const GLOB_ORDER: [&str; 2] = ["!dbg", "!guid"];
-const ALIAS_PRODS: [&str; 7] = [
-    "load", "store", "memcpy", "lifetime", "panic", "scope", "assume",
+const ALIAS_PRODS: [&str; 8] = [
+    "load", "store", "memcpy", "memset", "lifetime", "panic", "scope", "assume",
 ];
 
 /// Cut the `, !...` attachment slice of `raw` via [`crate::llvm_tail::text`].

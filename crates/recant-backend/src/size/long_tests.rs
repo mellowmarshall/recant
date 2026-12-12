@@ -7,7 +7,10 @@ use crate::size::{NEAR, Sizes, Whole};
 use crate::{compile, size::pass::Piece};
 use recant_meter::{Unit, measure};
 use recant_mir::ir::{Block, Expr, Instr, Module, UpdateOp};
-use recant_mir::{lower::lower_contracted, park, wf};
+use recant_mir::{
+    lower::{lower, lower_contracted},
+    park, wf,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -67,6 +70,45 @@ fn mutate_first_proc(m: &Module) -> (Module, Option<usize>) {
     panic!("no mutable update found");
 }
 
+fn multi_proc_long_fixture() -> Module {
+    let pad = "v2 += 1;\n  ".repeat(18_000);
+    let src = format!(
+        "v0 v1 v2\n\
+         procedure step\n  v1 += 1;\n  v0 ^= v1\n\
+         procedure pad_a\n  {pad}v2 += 1\n\
+         procedure pad_b\n  {pad}v2 += 1\n\
+         procedure caller\n  call step;\n  v0 += 5\n\
+         procedure main\n  call step;\n  call pad_a;\n  call pad_b;\n  call caller;\n  uncall caller\n"
+    );
+    lower(&recant_syntax::parse(&src).expect("parse fixture")).expect("lower fixture")
+}
+
+fn assert_fast_long_path(label: &str, m: &Module) {
+    let c = wf::check(m).expect("wf");
+    let comp = compile(&c).expect("compile");
+    let want = comp.program.machine.prog.len();
+    let sizes = Sizes::of(&c).expect("sizes");
+    assert_eq!(sizes.links_fit(), Ok(false), "{label}");
+    assert_eq!(sizes.long_len(), Some(want as u32), "{label}");
+    assert_eq!(sizes.len(), want, "{label}");
+
+    let (m2, proc_idx) = mutate_first_proc(m);
+    let c2 = wf::check(&m2).expect("wf2");
+    let (local_res, local_w) = measure(|| sizes.local(&m2, proc_idx));
+    assert!(matches!(local_res, Err(Whole::Links)), "{label}");
+    let (rec_res, rec_w) = measure(|| sizes.recount(&c2, proc_idx));
+    let rec = rec_res.expect("recount");
+    let (of2_res, of2_w) = measure(|| Sizes::of(&c2));
+    let of2 = of2_res.expect("of2");
+    assert_eq!(rec.len(), of2.len(), "{label}");
+    assert_eq!(rec.long_len(), Some(of2.len() as u32), "{label}");
+    assert_eq!(
+        rec_w.get(Unit::Compile),
+        local_w.get(Unit::Compile) + of2_w.get(Unit::Compile),
+        "{label}"
+    );
+}
+
 #[test]
 fn delta_matches_flow_templates() {
     let site = ["p0_entry".into(), "p0_exit".into(), "main_c0".into()];
@@ -106,39 +148,48 @@ fn delta_matches_flow_templates() {
 #[test]
 fn shipped_programs_use_fast_long_path() {
     for rel in [
-        "spec/lang/ed2027/number_showcase.rc",
         "spec/lang/ed2027/sort_showcase.rc",
+        "spec/lang/ed2027/bulk_composite_ops.rc",
     ] {
         let m = load_shipped(rel);
-        let c = wf::check(&m).expect("wf");
-        let comp = compile(&c).expect("compile");
-        let want = comp.program.machine.prog.len();
-        let sizes = Sizes::of(&c).expect("sizes");
-        assert_eq!(sizes.links_fit(), Ok(false), "{rel}");
-        assert_eq!(sizes.long_len(), Some(want as u32), "{rel}");
-        assert_eq!(sizes.len(), want, "{rel}");
-
-        let (m2, proc_idx) = mutate_first_proc(&m);
-        let c2 = wf::check(&m2).expect("wf2");
-        let (local_res, local_w) = measure(|| sizes.local(&m2, proc_idx));
-        assert!(matches!(local_res, Err(Whole::Links)), "{rel}");
-        let (rec_res, rec_w) = measure(|| sizes.recount(&c2, proc_idx));
-        let rec = rec_res.expect("recount");
-        let (of2_res, of2_w) = measure(|| Sizes::of(&c2));
-        let of2 = of2_res.expect("of2");
-        assert_eq!(rec.len(), of2.len(), "{rel}");
-        assert_eq!(rec.long_len(), Some(of2.len() as u32), "{rel}");
-        assert_eq!(
-            rec_w.get(Unit::Compile),
-            local_w.get(Unit::Compile) + of2_w.get(Unit::Compile),
-            "{rel}"
-        );
+        assert_fast_long_path(rel, &m);
     }
+
+    assert_fast_long_path("multi_proc_long_fixture", &multi_proc_long_fixture());
+
+    let near_rel = "spec/lang/ed2027/number_showcase.rc";
+    let near_m = load_shipped(near_rel);
+    let near_c = wf::check(&near_m).expect("wf near");
+    let near_comp = compile(&near_c).expect("compile near");
+    let near_sizes = Sizes::of(&near_c).expect("sizes near");
+    assert_eq!(near_sizes.links_fit(), Ok(true), "{near_rel}");
+    assert_eq!(near_sizes.long_len(), None, "{near_rel}");
+    assert_eq!(
+        near_sizes.len(),
+        near_comp.program.machine.prog.len(),
+        "{near_rel}"
+    );
+    assert!(
+        near_comp
+            .flows
+            .iter()
+            .all(|f| f.inst.flow != "call-up" && f.inst.flow != "call-down"),
+        "{near_rel}"
+    );
+    let (near_m2, near_proc) = mutate_first_proc(&near_m);
+    let near_c2 = wf::check(&near_m2).expect("wf near2");
+    let near_local = near_sizes.local(&near_m2, near_proc).expect("local near");
+    let near_rec = near_sizes
+        .recount(&near_c2, near_proc)
+        .expect("recount near");
+    let near_of2 = Sizes::of(&near_c2).expect("of2 near");
+    assert_eq!(near_local.len(), near_of2.len(), "{near_rel}");
+    assert_eq!(near_rec.len(), near_of2.len(), "{near_rel}");
 }
 
 #[test]
 fn ambiguous_missing_scratch_and_limit_fall_back() {
-    let m = load_shipped("spec/lang/ed2027/number_showcase.rc");
+    let m = load_shipped("spec/lang/ed2027/sort_showcase.rc");
     let c = wf::check(&m).expect("wf");
     let base = Sizes::of(&c).expect("sizes");
     assert!(count(base.layout, &base.parts).is_some());

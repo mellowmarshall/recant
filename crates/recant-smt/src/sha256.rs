@@ -19,37 +19,147 @@ const H0: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
 
-/// One 64-byte block into the state `h`.
-fn block(h: &mut [u32; 8], b: &[u8; 64]) {
-    let mut w = [0u32; 64];
-    for (x, c) in w.iter_mut().zip(b.as_chunks::<4>().0) {
-        *x = u32::from_be_bytes(*c);
-    }
-    for i in 16..64 {
-        let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-        let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-        w[i] = w[i - 16]
-            .wrapping_add(s0)
-            .wrapping_add(w[i - 7])
-            .wrapping_add(s1);
-    }
-    let mut v = *h;
-    for (k, w) in K.iter().zip(w) {
-        let [a, b, c, d, e, f, g, hh] = v;
-        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let ch = (e & f) ^ (!e & g);
-        let t1 = hh
+macro_rules! ror {
+    ($x:expr, $n:expr) => {{
+        let x: u32 = $x;
+        const N: u32 = $n;
+        (x >> N) | (x << (32 - N))
+    }};
+}
+
+macro_rules! round {
+    ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $k:expr, $w:expr) => {{
+        let s1 = ror!(ror!(ror!($e, 14) ^ $e, 5) ^ $e, 6);
+        let ch = $g ^ ($e & ($f ^ $g));
+        let t1 = $h
             .wrapping_add(s1)
             .wrapping_add(ch)
-            .wrapping_add(*k)
-            .wrapping_add(w);
-        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let t2 = s0.wrapping_add((a & b) ^ (a & c) ^ (b & c));
-        v = [t1.wrapping_add(t2), a, b, c, d.wrapping_add(t1), e, f, g];
-    }
-    for (x, y) in h.iter_mut().zip(v) {
-        *x = x.wrapping_add(y);
-    }
+            .wrapping_add($k)
+            .wrapping_add($w);
+        let s0 = ror!(ror!(ror!($a, 9) ^ $a, 11) ^ $a, 2);
+        let maj = ($a & ($b | $c)) | ($b & $c);
+        $d = $d.wrapping_add(t1);
+        $h = t1.wrapping_add(s0).wrapping_add(maj);
+    }};
+}
+
+macro_rules! sched_calc {
+    ($w:ident, $i:expr) => {{
+        const I0: usize = $i;
+        const I1: usize = (I0 + 1) & 15;
+        const I9: usize = (I0 + 9) & 15;
+        const I14: usize = (I0 + 14) & 15;
+        let x0 = $w[I1];
+        let x1 = $w[I14];
+        let s0 = ror!(ror!(x0, 11) ^ x0, 7) ^ (x0 >> 3);
+        let s1 = ror!(ror!(x1, 2) ^ x1, 17) ^ (x1 >> 10);
+        $w[I0]
+            .wrapping_add($w[I9])
+            .wrapping_add(s0)
+            .wrapping_add(s1)
+    }};
+}
+
+macro_rules! sched {
+    ($w:ident, $i:expr) => {{
+        const I0: usize = $i;
+        let word = sched_calc!($w, $i);
+        $w[I0] = word;
+        word
+    }};
+}
+
+macro_rules! rounds16_sched {
+    ($w:ident, $a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $base:expr, $final:tt) => {{
+        const BASE: usize = $base;
+        let w0 = sched!($w, 0);
+        round!($a, $b, $c, $d, $e, $f, $g, $h, const { K[BASE] }, w0);
+        let w1 = sched!($w, 1);
+        round!($h, $a, $b, $c, $d, $e, $f, $g, const { K[BASE + 1] }, w1);
+        let w2 = sched!($w, 2);
+        round!($g, $h, $a, $b, $c, $d, $e, $f, const { K[BASE + 2] }, w2);
+        let w3 = sched!($w, 3);
+        round!($f, $g, $h, $a, $b, $c, $d, $e, const { K[BASE + 3] }, w3);
+        let w4 = sched!($w, 4);
+        round!($e, $f, $g, $h, $a, $b, $c, $d, const { K[BASE + 4] }, w4);
+        let w5 = sched!($w, 5);
+        round!($d, $e, $f, $g, $h, $a, $b, $c, const { K[BASE + 5] }, w5);
+        let w6 = sched!($w, 6);
+        round!($c, $d, $e, $f, $g, $h, $a, $b, const { K[BASE + 6] }, w6);
+        let w7 = sched!($w, 7);
+        round!($b, $c, $d, $e, $f, $g, $h, $a, const { K[BASE + 7] }, w7);
+        let w8 = sched!($w, 8);
+        round!($a, $b, $c, $d, $e, $f, $g, $h, const { K[BASE + 8] }, w8);
+        let w9 = sched!($w, 9);
+        round!($h, $a, $b, $c, $d, $e, $f, $g, const { K[BASE + 9] }, w9);
+        let w10 = sched!($w, 10);
+        round!($g, $h, $a, $b, $c, $d, $e, $f, const { K[BASE + 10] }, w10);
+        let w11 = sched!($w, 11);
+        round!($f, $g, $h, $a, $b, $c, $d, $e, const { K[BASE + 11] }, w11);
+        let w12 = sched!($w, 12);
+        round!($e, $f, $g, $h, $a, $b, $c, $d, const { K[BASE + 12] }, w12);
+        let w13 = sched!($w, 13);
+        round!($d, $e, $f, $g, $h, $a, $b, $c, const { K[BASE + 13] }, w13);
+        let w14 = $final!($w, 14);
+        round!($c, $d, $e, $f, $g, $h, $a, $b, const { K[BASE + 14] }, w14);
+        let w15 = $final!($w, 15);
+        round!($b, $c, $d, $e, $f, $g, $h, $a, const { K[BASE + 15] }, w15);
+    }};
+}
+
+/// One 64-byte block into the state `h`.
+#[allow(clippy::manual_rotate)]
+fn block(h: &mut [u32; 8], src: &[u8; 64]) {
+    let mut w = [
+        u32::from_be_bytes([src[0], src[1], src[2], src[3]]),
+        u32::from_be_bytes([src[4], src[5], src[6], src[7]]),
+        u32::from_be_bytes([src[8], src[9], src[10], src[11]]),
+        u32::from_be_bytes([src[12], src[13], src[14], src[15]]),
+        u32::from_be_bytes([src[16], src[17], src[18], src[19]]),
+        u32::from_be_bytes([src[20], src[21], src[22], src[23]]),
+        u32::from_be_bytes([src[24], src[25], src[26], src[27]]),
+        u32::from_be_bytes([src[28], src[29], src[30], src[31]]),
+        u32::from_be_bytes([src[32], src[33], src[34], src[35]]),
+        u32::from_be_bytes([src[36], src[37], src[38], src[39]]),
+        u32::from_be_bytes([src[40], src[41], src[42], src[43]]),
+        u32::from_be_bytes([src[44], src[45], src[46], src[47]]),
+        u32::from_be_bytes([src[48], src[49], src[50], src[51]]),
+        u32::from_be_bytes([src[52], src[53], src[54], src[55]]),
+        u32::from_be_bytes([src[56], src[57], src[58], src[59]]),
+        u32::from_be_bytes([src[60], src[61], src[62], src[63]]),
+    ];
+    let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+        (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+
+    round!(a, b, c, d, e, f, g, hh, const { K[0] }, w[0]);
+    round!(hh, a, b, c, d, e, f, g, const { K[1] }, w[1]);
+    round!(g, hh, a, b, c, d, e, f, const { K[2] }, w[2]);
+    round!(f, g, hh, a, b, c, d, e, const { K[3] }, w[3]);
+    round!(e, f, g, hh, a, b, c, d, const { K[4] }, w[4]);
+    round!(d, e, f, g, hh, a, b, c, const { K[5] }, w[5]);
+    round!(c, d, e, f, g, hh, a, b, const { K[6] }, w[6]);
+    round!(b, c, d, e, f, g, hh, a, const { K[7] }, w[7]);
+    round!(a, b, c, d, e, f, g, hh, const { K[8] }, w[8]);
+    round!(hh, a, b, c, d, e, f, g, const { K[9] }, w[9]);
+    round!(g, hh, a, b, c, d, e, f, const { K[10] }, w[10]);
+    round!(f, g, hh, a, b, c, d, e, const { K[11] }, w[11]);
+    round!(e, f, g, hh, a, b, c, d, const { K[12] }, w[12]);
+    round!(d, e, f, g, hh, a, b, c, const { K[13] }, w[13]);
+    round!(c, d, e, f, g, hh, a, b, const { K[14] }, w[14]);
+    round!(b, c, d, e, f, g, hh, a, const { K[15] }, w[15]);
+
+    rounds16_sched!(w, a, b, c, d, e, f, g, hh, 16, sched);
+    rounds16_sched!(w, a, b, c, d, e, f, g, hh, 32, sched);
+    rounds16_sched!(w, a, b, c, d, e, f, g, hh, 48, sched_calc);
+
+    h[0] = h[0].wrapping_add(a);
+    h[1] = h[1].wrapping_add(b);
+    h[2] = h[2].wrapping_add(c);
+    h[3] = h[3].wrapping_add(d);
+    h[4] = h[4].wrapping_add(e);
+    h[5] = h[5].wrapping_add(f);
+    h[6] = h[6].wrapping_add(g);
+    h[7] = h[7].wrapping_add(hh);
 }
 
 /// Incremental SHA-256 hasher (FIPS 180-4) so callers can hash multiple
@@ -132,4 +242,104 @@ pub fn hex(data: &[u8]) -> String {
     let mut hasher = Hasher::new();
     hasher.update(data);
     hasher.finish_hex()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Hasher, hex};
+
+    #[test]
+    fn fips_180_4_and_padding_boundary_vectors() {
+        let cases: &[(&[u8], &str)] = &[
+            (
+                b"",
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            ),
+            (
+                b"abc",
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            ),
+            (
+                &[b'a'; 55],
+                "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318",
+            ),
+            (
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+                "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+            ),
+            (
+                &[b'a'; 63],
+                "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34",
+            ),
+            (
+                &[b'a'; 64],
+                "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+            ),
+            (
+                &[b'a'; 65],
+                "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0",
+            ),
+            (
+                b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmno\
+                  ijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+                "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1",
+            ),
+            (
+                &[b'a'; 119],
+                "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb",
+            ),
+            (
+                &[b'a'; 120],
+                "2f3d335432c70b580af0e8e1b3674a7c020d683aa5f73aaaedfdc55af904c21c",
+            ),
+            (
+                &[b'a'; 127],
+                "c57e9278af78fa3cab38667bef4ce29d783787a2f731d4e12200270f0c32320a",
+            ),
+            (
+                &[b'a'; 128],
+                "6836cf13bac400e9105071cd6af47084dfacad4e5e302c94bfed24e013afb73e",
+            ),
+            (
+                &[b'a'; 129],
+                "c12cb024a2e5551cca0e08fce8f1c5e314555cc3fef6329ee994a3db752166ae",
+            ),
+        ];
+        for (input, want) in cases {
+            assert_eq!(hex(input), *want, "len={}", input.len());
+        }
+        let million = vec![b'a'; 1_000_000];
+        assert_eq!(
+            hex(&million),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
+    fn multi_chunk_update_matches_single_shot_hex() {
+        let data: Vec<u8> = (0..1024usize)
+            .map(|i| ((i.wrapping_mul(131).wrapping_add(17)) & 0xff) as u8)
+            .collect();
+        for len in [0, 1, 55, 56, 63, 64, 65, 119, 120, 127, 128, 129, 257, 1024] {
+            let slice = &data[..len];
+            let expected = hex(slice);
+            for chunk_size in [1, 3, 7, 63, 64, 65] {
+                let mut h = Hasher::new();
+                for chunk in slice.chunks(chunk_size) {
+                    h.update(chunk);
+                }
+                assert_eq!(h.finish_hex(), expected, "len={len} chunk={chunk_size}");
+            }
+            let mut h = Hasher::default();
+            let mut pos = 0;
+            let mut step = 1usize;
+            while pos < slice.len() {
+                let end = (pos + step).min(slice.len());
+                h.update(&slice[pos..end]);
+                pos = end;
+                step = (step * 5 + 3) % 73 + 1;
+            }
+            assert_eq!(h.finish_hex(), expected, "len={len} irregular");
+        }
+    }
 }

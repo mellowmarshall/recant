@@ -158,13 +158,13 @@ pub fn prove_file(file: &str, src: &str, lines: &[Run]) -> Proofs {
     prove_in_file(Some(file), src, lines, false)
 }
 
-pub(crate) fn prove_explained(file: &str, src: &str, lines: &[Run]) -> Proofs {
-    prove_in_file(Some(file), src, lines, true)
-}
-
 #[doc = "Prove every contract of the already-parsed `c` without re-reading or re-parsing imports."]
 pub(crate) fn prove_contracted(c: &Contracted, src: &str, lines: &[Run]) -> Proofs {
     prove_parsed(c, src, lines, false)
+}
+
+pub(crate) fn prove_contracted_explained(c: &Contracted, src: &str, lines: &[Run]) -> Proofs {
+    prove_parsed(c, src, lines, true)
 }
 
 fn prove_in_file(file: Option<&str>, src: &str, lines: &[Run], explain: bool) -> Proofs {

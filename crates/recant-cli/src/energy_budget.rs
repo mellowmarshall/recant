@@ -185,12 +185,19 @@ pub(crate) fn locate_with_manifest(
     manifest: Option<&recant_syntax::manifest::Manifest>,
 ) -> (String, Option<PathBuf>) {
     let abs = std::fs::canonicalize(file).unwrap_or_else(|_| PathBuf::from(file));
+    locate_resolved(&abs, manifest)
+}
+
+pub(crate) fn locate_resolved(
+    abs: &Path,
+    manifest: Option<&recant_syntax::manifest::Manifest>,
+) -> (String, Option<PathBuf>) {
     let root = manifest
         .map(recant_syntax::manifest::Manifest::root)
         .or_else(|| abs.ancestors().skip(1).find(|d| d.join(PATH).is_file()));
     match root {
         Some(r) => {
-            let rel = abs.strip_prefix(r).unwrap_or(&abs);
+            let rel = abs.strip_prefix(r).unwrap_or(abs);
             (
                 rel.to_string_lossy().replace('\\', "/"),
                 Some(r.to_path_buf()),

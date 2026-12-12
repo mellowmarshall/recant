@@ -354,26 +354,124 @@ pub fn diagnostics(
             steps: DEFAULT_STEPS,
         };
         let (a, _) = analyze_io(file, None, false, &o, (&input, &[]))?;
-        let v = judge(&a, &ps, &e, governed.clone());
-        let run = o
-            .store
-            .as_ref()
-            .map_or("the all-zero store".to_string(), |s| {
-                let w: Vec<String> = s.iter().map(|w| format!("{w:#x}")).collect();
-                format!("the run from [{}]", w.join(", "))
-            });
-        for (j, band) in v.refused() {
-            let src_name = source_proc(&denied.origins, &j.figure.name);
-            let span = (denied.names.iter())
-                .find(|n| n.text == src_name)
-                .map_or_else(Default::default, |n| n.span);
-            out.push(Diagnostic {
-                code: Code::ThermodynamicLoss,
-                span,
-                message: format!("on {run}: {}", v.message(&a, j, band)),
-                expected: Vec::new(),
-            });
-        }
+        push_refusals(&mut out, &a, &ps, &e, &governed, denied, &o);
     }
     Ok(out)
+}
+
+pub(crate) fn diagnostics_checked(
+    (file, src): (&str, &str),
+    module: &recant_mir::ir::Module,
+    map: &recant_mir::lower::SourceMap,
+    arrays: &[recant_ast::contracts::Region],
+    denied: &Denied,
+    lines: &[recant_ast::runs::IoRun],
+    set: Option<&str>,
+) -> Result<(Vec<Diagnostic>, Params), Exit> {
+    let e = EnergyOpts {
+        params: set.map(String::from),
+        cmos_ops: None,
+        cmos_rv32: None,
+    };
+    let (ps, _) = params(&e)?;
+    let starts: Vec<_> = match lines.is_empty() {
+        true => vec![(None, DEFAULT_FUEL, DEFAULT_BUDGET, Vec::new())],
+        false => lines
+            .iter()
+            .map(|v| {
+                (
+                    Some(v.run.start.clone()),
+                    v.run.fuel,
+                    v.run.budget,
+                    v.input.clone(),
+                )
+            })
+            .collect(),
+    };
+    let governed = Governed {
+        flag: false,
+        attribute: denied.names.iter().map(|n| n.text.clone()).collect(),
+        origins: denied.origins.clone(),
+    };
+    let prepared = crate::profile_input::Prepared {
+        module: module.clone(),
+        copy: None,
+        store_ancillas: None,
+        lifted: None,
+        opt: None,
+    };
+    let mut analyzer = crate::analyze::Analyzer::new(
+        crate::analyze_sites::Lines::of(module.clone(), map, src),
+        "",
+    );
+    let mut cache: crate::profile::CompiledCache = None;
+    let debug = recant_lift::position::Debug::of("");
+    let mut out = Vec::new();
+    for (store, fuel, budget, input) in starts {
+        let o = RunOpts {
+            store,
+            backward: false,
+            engine: Engine::Mir,
+            fuel,
+            budget,
+            steps: DEFAULT_STEPS,
+        };
+        let resolved = crate::named_store::resolve_prepared(
+            file,
+            src,
+            module,
+            &[],
+            &o,
+            arrays,
+            None,
+            &|_| Err(std::io::Error::other("unexpected layout read")),
+        )?;
+        let start = crate::stages::start(module, &resolved)?;
+        analyzer.reset();
+        let (profile, exit) = crate::profile::watched_input(
+            file,
+            None,
+            &prepared,
+            (&start, &input),
+            &[],
+            &resolved,
+            &mut analyzer,
+            &mut cache,
+        )?;
+        let (a, _) =
+            crate::analyze::finish_analysis(file, None, &mut analyzer, &debug, profile, exit)?;
+        push_refusals(&mut out, &a, &ps, &e, &governed, denied, &o);
+    }
+    Ok((out, ps))
+}
+
+fn push_refusals(
+    out: &mut Vec<Diagnostic>,
+    a: &Analysis,
+    ps: &Params,
+    e: &EnergyOpts,
+    governed: &Governed,
+    denied: &Denied,
+    o: &RunOpts,
+) {
+    let v = judge(a, ps, e, governed.clone());
+    let run = o
+        .store
+        .as_ref()
+        .map_or("the all-zero store".to_string(), |s| {
+            let w: Vec<String> = s.iter().map(|w| format!("{w:#x}")).collect();
+            format!("the run from [{}]", w.join(", "))
+        });
+    for (j, band) in v.refused() {
+        let src_name = source_proc(&denied.origins, &j.figure.name);
+        let span = (denied.names.iter())
+            .find(|n| n.text == src_name)
+            .map_or_else(Default::default, |n| n.span);
+        out.push(Diagnostic {
+            code: Code::ThermodynamicLoss,
+            span,
+            message: format!("on {run}: {}", v.message(a, j, band)),
+            expected: Vec::new(),
+        });
+    }
 }

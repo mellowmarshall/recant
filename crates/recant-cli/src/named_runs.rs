@@ -260,19 +260,36 @@ pub(crate) fn runs_with_io(file: &str, src: &str) -> Result<Vec<IoRun>, String> 
         return flat(src);
     }
     let names = names(file, src)?;
+    runs_with_io_names(src, &names)
+}
+
+fn runs_with_io_names(src: &str, names: &Names) -> Result<Vec<IoRun>, String> {
     let lines = src.lines().filter(|l| l.starts_with(PREFIX));
     Ok(lines
-        .map(|l| line(l, &names))
+        .map(|l| line(l, names))
         .collect::<Result<Vec<_>, _>>()?
         .concat())
 }
 
+pub(crate) fn runs_with_io_prepared(
+    src: &str,
+    m: &Module,
+    layout: Option<&recant_syntax::contracts::CapturedLayout>,
+) -> Result<Vec<IoRun>, String> {
+    if !has_named(src) {
+        return flat(src);
+    }
+    let layout = match layout {
+        Some(Ok(layout)) => layout,
+        Some(Err(ds)) => return Err(human_all(ds, src).trim_end().to_owned()),
+        None => return Err("the host layout of this program could not be read".into()),
+    };
+    let names = Names::from_layout(layout.clone(), m);
+    runs_with_io_names(src, &names)
+}
+
 pub(crate) fn runs_with_names(src: &str, names: &Names) -> Result<Vec<Run>, String> {
-    let lines = src.lines().filter(|l| l.starts_with(PREFIX));
-    lines
-        .map(|l| line(l, names))
-        .collect::<Result<Vec<_>, _>>()?
-        .concat()
+    runs_with_io_names(src, names)?
         .into_iter()
         .map(|v| match v.input.is_empty() && v.output.is_empty() {
             true => Ok(v.run),

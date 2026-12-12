@@ -34,7 +34,8 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
             Syntax::IfStatement | Syntax::LocalStatement => {
                 let valid = |finding: &Finding| {
                     finding.edit.as_ref().is_some_and(|edit| {
-                        Checked::read(path, &edit.apply(src))
+                        checked
+                            .recheck(path, &edit.apply(src), false)
                             .is_ok_and(|next| fix::same_control_and_data(checked, &next))
                     })
                 };

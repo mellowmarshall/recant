@@ -22,14 +22,16 @@ use crate::args_lint::LintCmd;
 use crate::exit::Exit;
 use crate::stages;
 use recant_ast::ast::Program;
-use recant_ast::diag::Diagnostic;
+use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 use recant_mir::ir::Module;
 use recant_mir::lower::{SourceMap, lower_contracted};
 use recant_mir::{park, wf};
 use recant_syntax::contracts;
+use recant_syntax::manifest::{FILE as MANIFEST_FILE, Manifest};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -84,6 +86,9 @@ struct Checked {
     library: bool,
     budgets_ok: bool,
     consts: BTreeMap<String, String>,
+    manifest: Option<Manifest>,
+    imports: contracts::ImportSnapshot,
+    layout: Option<contracts::CapturedLayout>,
 }
 
 enum Invalid {
@@ -91,22 +96,133 @@ enum Invalid {
     Mir(Vec<wf::WfError>),
 }
 
-impl Checked {
-    fn read(path: &Path, src: &str) -> Result<Self, Invalid> {
-        let stub = crate::source_entry::library_stub(src);
-        let read = |p: &Path| std::fs::read_to_string(p);
-        let opts = contracts::ParseFileOptions {
-            read: &read,
-            has_virtual: None,
-            manifest: None,
-            known_manifests: &[],
-            capture_layout: false,
-            capture_doc: true,
-            library_stub: stub,
-            keep_orig_err: true,
+#[derive(Default)]
+struct LintCache {
+    known_manifests: Vec<Manifest>,
+    dir_manifests: HashMap<PathBuf, Result<Option<Manifest>, String>>,
+    bad_manifests: HashMap<PathBuf, String>,
+    by_path: HashMap<PathBuf, String>,
+    by_key: HashMap<PathBuf, String>,
+}
+
+impl LintCache {
+    fn record_manifests(&mut self, manifests: &[Manifest]) {
+        for manifest in manifests {
+            if !self
+                .known_manifests
+                .iter()
+                .any(|known| known.path() == manifest.path())
+            {
+                self.known_manifests.push(manifest.clone());
+            }
+        }
+    }
+
+    fn record_snapshot(&mut self, snap: &contracts::ImportSnapshot) {
+        self.record_manifests(snap.manifests());
+        for (path, src) in snap.by_path() {
+            self.by_path
+                .entry(path.clone())
+                .or_insert_with(|| src.clone());
+        }
+        for (key, src) in snap.by_key() {
+            self.by_key
+                .entry(key.clone())
+                .or_insert_with(|| src.clone());
+        }
+    }
+
+    fn invalidate_path(&mut self, path: &Path) {
+        self.by_path.remove(path);
+        self.by_key.remove(path);
+        if let Ok(canon) = std::fs::canonicalize(path) {
+            self.by_key.remove(&canon);
+            self.by_path
+                .retain(|cached, _| std::fs::canonicalize(cached).ok().as_deref() != Some(&canon));
+            self.by_key
+                .retain(|cached, _| std::fs::canonicalize(cached).ok().as_deref() != Some(&canon));
+        } else {
+            self.by_path.clear();
+            self.by_key.clear();
+        }
+    }
+
+    fn read_import(&self, path: &Path) -> std::io::Result<String> {
+        if let Some(src) = self.by_path.get(path) {
+            return Ok(src.clone());
+        }
+        if let Some(src) = self.by_key.get(path) {
+            return Ok(src.clone());
+        }
+        if let Ok(canon) = std::fs::canonicalize(path)
+            && let Some(src) = self.by_key.get(&canon)
+        {
+            return Ok(src.clone());
+        }
+        std::fs::read_to_string(path)
+    }
+
+    fn discover(&mut self, path: &Path) -> Result<Option<Manifest>, String> {
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let abs = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let key = std::fs::canonicalize(&abs).unwrap_or(abs);
+        if let Some(cached) = self.dir_manifests.get(&key) {
+            return cached.clone();
+        }
+        let mut cursor = key.clone();
+        loop {
+            let dir_cur = std::fs::canonicalize(&cursor).unwrap_or_else(|_| cursor.clone());
+            let candidate = dir_cur.join(MANIFEST_FILE);
+            if std::fs::symlink_metadata(&candidate).is_ok() {
+                if let Some(err) = self.bad_manifests.get(&candidate) {
+                    let res = Err(err.clone());
+                    self.dir_manifests.insert(key, res.clone());
+                    return res;
+                }
+                break;
+            }
+            if std::fs::symlink_metadata(dir_cur.join(".git")).is_ok() {
+                break;
+            }
+            let Some(parent) = dir_cur.parent() else {
+                break;
+            };
+            if parent == dir_cur {
+                break;
+            }
+            cursor = parent.to_path_buf();
+        }
+        let res = match Manifest::discover_reusing(&key, &self.known_manifests) {
+            Ok(found) => {
+                if let Some(manifest) = &found {
+                    self.record_manifests(std::slice::from_ref(manifest));
+                }
+                Ok(found)
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                if err.path.file_name() == Some(OsStr::new(MANIFEST_FILE)) {
+                    self.bad_manifests.insert(err.path, msg.clone());
+                }
+                Err(msg)
+            }
         };
-        let parsed = contracts::parse_file_configured(path, src, &opts)
-            .map_err(|err| Invalid::Source(err.diagnostics))?;
+        self.dir_manifests.insert(key, res.clone());
+        res
+    }
+}
+
+impl Checked {
+    fn from_parsed(
+        path: &Path,
+        src: &str,
+        stub: Option<&str>,
+        manifest: Option<Manifest>,
+        parsed: contracts::ParsedFile,
+    ) -> Result<Self, Invalid> {
         let library = parsed.used_stub;
         let parse_src = if library {
             Cow::Owned(format!("{src}{}", stub.unwrap_or_default()))
@@ -128,7 +244,7 @@ impl Checked {
             true
         } else {
             let file = path.to_string_lossy();
-            let (id, _) = crate::energy_budget::locate(&file);
+            let (id, _) = crate::energy_budget::locate_with_manifest(&file, manifest.as_ref());
             let costed = crate::energy_programs::Costed::new(
                 id,
                 mir.clone(),
@@ -145,7 +261,70 @@ impl Checked {
             library,
             budgets_ok,
             consts,
+            manifest,
+            imports: parsed.imports,
+            layout: parsed.host_layout,
         })
+    }
+
+    fn read_in(
+        path: &Path,
+        src: &str,
+        cache: &mut LintCache,
+        need_layout: bool,
+    ) -> Result<Self, Invalid> {
+        let manifest = cache.discover(path).map_err(|msg| {
+            Invalid::Source(vec![Diagnostic::new(Code::Import, Span::default(), msg)])
+        })?;
+        let stub = crate::source_entry::library_stub(src);
+        let parsed = {
+            let read = |p: &Path| cache.read_import(p);
+            let opts = contracts::ParseFileOptions {
+                read: &read,
+                has_virtual: None,
+                manifest: Some(manifest.clone()),
+                known_manifests: &cache.known_manifests,
+                capture_layout: need_layout && crate::named_runs::has_named(src),
+                capture_doc: true,
+                library_stub: stub,
+                keep_orig_err: true,
+            };
+            contracts::parse_file_configured(path, src, &opts)
+        };
+        let parsed = match parsed {
+            Ok(parsed) => {
+                cache.record_snapshot(&parsed.imports);
+                parsed
+            }
+            Err(err) => {
+                cache.record_snapshot(&err.imports);
+                return Err(Invalid::Source(err.diagnostics));
+            }
+        };
+        Self::from_parsed(path, src, stub, manifest, parsed)
+    }
+
+    pub(super) fn recheck(
+        &self,
+        path: &Path,
+        src: &str,
+        need_layout: bool,
+    ) -> Result<Self, Invalid> {
+        let stub = crate::source_entry::library_stub(src);
+        let read = |p: &Path| self.imports.read(p);
+        let opts = contracts::ParseFileOptions {
+            read: &read,
+            has_virtual: None,
+            manifest: Some(self.manifest.clone()),
+            known_manifests: self.imports.manifests(),
+            capture_layout: need_layout && crate::named_runs::has_named(src),
+            capture_doc: true,
+            library_stub: stub,
+            keep_orig_err: true,
+        };
+        let parsed = contracts::parse_file_configured(path, src, &opts)
+            .map_err(|err| Invalid::Source(err.diagnostics))?;
+        Self::from_parsed(path, src, stub, self.manifest.clone(), parsed)
     }
 }
 
@@ -161,6 +340,8 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
     let mut report = render::Report::default();
     let mut errors = false;
     let mut diffs = String::new();
+    let mut cache = LintCache::default();
+    let need_layout = c.fix || c.diff;
     for (path, stdin) in &inputs {
         let filename = path.to_string_lossy();
         let original = if *stdin {
@@ -174,7 +355,7 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
             std::fs::read_to_string(path)
                 .map_err(|e| stages::fail(Exit::Io, format!("{filename}: {e}")))?
         };
-        let checked = match Checked::read(path, &original) {
+        let checked = match Checked::read_in(path, &original, &mut cache, need_layout) {
             Ok(checked) => checked,
             Err(Invalid::Source(ds)) => {
                 stages::report(&filename, &ds, &original);
@@ -194,7 +375,10 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
             Some(src) if c.diff && src != original => {
                 diffs.push_str(&recant_fmt::unified_diff(&filename, &original, &src));
             }
-            Some(src) if !c.diff && !stdin => files::replace(path, &original, &src)?,
+            Some(src) if !c.diff && !stdin => {
+                files::replace(path, &original, &src)?;
+                cache.invalidate_path(path);
+            }
             _ => {}
         }
     }
@@ -212,7 +396,8 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
 }
 
 pub(crate) fn session(path: &Path, src: &str) -> Result<(String, String), String> {
-    let checked = match Checked::read(path, src) {
+    let mut cache = LintCache::default();
+    let checked = match Checked::read_in(path, src, &mut cache, false) {
         Ok(checked) => checked,
         Err(Invalid::Source(ds)) => return Err(recant_syntax::render::human_all(&ds, src)),
         Err(Invalid::Mir(es)) => {

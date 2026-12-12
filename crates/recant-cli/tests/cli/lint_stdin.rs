@@ -504,3 +504,255 @@ fn lint_stdin_tree_drop_removes_nested_dirs_and_readonly_files() {
         root.display()
     );
 }
+
+const VALID_MANIFEST: &str = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\npkg = { path = \"vendor\" }\n";
+const VENDOR_LEAF: &str = "edition \"2027\"\nconst fn bump() -> u32 { 1 }\n";
+const VENDOR_LIB: &str = "edition \"2027\"\nimport \"leaf.rc\" as leaf\nstruct Boxed { v: u32 }\nconst STEP: u32 = leaf::bump()\n";
+const BUDGET_NAMED_FIXABLE: &str = "edition \"2027\"\nimport \"pkg/lib.rc\" as pkg\nb: pkg::Boxed\n#[budget(data <= 40)]\nfn main() {\n  b.v += 0\n  if b.v == 0 {\n    skip\n  }\n  b.v += pkg::STEP\n}\n// run: { b.v = 4 } -> { b.v = 5 }\n";
+const SECOND_FIXABLE: &str = "edition \"2027\"\nimport \"pkg/lib.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += 0\n  b.v += pkg::STEP\n}\n";
+const LIB_WITH_NAMED_RUN: &str = "edition \"2027\"\nimport \"pkg/lib.rc\" as pkg\nb: pkg::Boxed\nfn helper() {\n  b.v += 0\n  b.v += pkg::STEP\n}\n// run: { b.v = 4 } -> { b.v = 5 }\n";
+
+#[test]
+fn lint_fix_with_budget_imports_and_named_runs_preserves_behavior() {
+    let tree = Tree::new(
+        "lint-budget-named",
+        &[
+            ("recant.toml", VALID_MANIFEST),
+            ("vendor/leaf.rc", VENDOR_LEAF),
+            ("vendor/lib.rc", VENDOR_LIB),
+            ("main.rc", BUDGET_NAMED_FIXABLE),
+            ("second.rc", SECOND_FIXABLE),
+            ("lib_named.rc", LIB_WITH_NAMED_RUN),
+        ],
+    );
+    let diff = lint(&tree, &["--diff", "main.rc"], "");
+    assert!(diff.is(Exit::Diagnostics), "{}", diff.show());
+    assert!(diff.out.contains("-  b.v += 0\n"), "{}", diff.show());
+    assert!(diff.out.contains("-    skip\n"), "{}", diff.show());
+    assert_eq!(diff.err, "", "{}", diff.show());
+
+    let fixed = lint(&tree, &["--fix", "main.rc"], "");
+    assert!(fixed.is(Exit::Ok), "{}", fixed.show());
+    let updated = tree.read("main.rc");
+    assert!(!updated.contains("b.v += 0"), "{updated}");
+    assert!(updated.contains("b.v += pkg::STEP"), "{updated}");
+    assert!(
+        updated.contains("// run: { b.v = 4 } -> { b.v = 5 }"),
+        "{updated}"
+    );
+
+    let lib_fix = lint(&tree, &["--fix", "lib_named.rc"], "");
+    assert!(lib_fix.is(Exit::Diagnostics), "{}", lib_fix.show());
+    assert_eq!(tree.read("lib_named.rc"), LIB_WITH_NAMED_RUN);
+
+    let multi = lint(&tree, &["--json", "main.rc", "second.rc"], "");
+    assert!(multi.is(Exit::Diagnostics), "{}", multi.show());
+    json(
+        &multi.out,
+        "assert s['files'] == 2\nassert [(i['file'], i['code']) for i in s['lints']] == [('second.rc', 'LINT-007')]",
+    );
+}
+
+#[test]
+fn lint_fix_invalidates_cached_dependency_after_rewriting_it() {
+    let dep = "edition \"2027\"\nfn step(x: &mut u32) {\n  x += 0\n  x += 1\n}\n";
+    let user = "edition \"2027\"\nimport \"a_dep.rc\" as dep\nx: u32\nfn main() {\n  cant dep::step(&mut x)\n}\n";
+    let tree = Tree::new(
+        "lint-invalidate-dep",
+        &[("0_first.rc", user), ("a_dep.rc", dep), ("b_last.rc", user)],
+    );
+    let fixed = lint(&tree, &["--fix", "0_first.rc", "a_dep.rc", "b_last.rc"], "");
+    assert!(fixed.is(Exit::Ok), "{}", fixed.show());
+    let updated_dep = tree.read("a_dep.rc");
+    assert!(!updated_dep.contains("x += 0"), "{updated_dep}");
+    assert!(updated_dep.contains("x += 1"), "{updated_dep}");
+}
+
+#[cfg(unix)]
+fn mkfifo(path: &Path) {
+    let status = Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("mkfifo runs");
+    assert!(status.success(), "mkfifo failed for {}", path.display());
+}
+
+#[cfg(unix)]
+fn write_fifo_bounded(
+    fifo: &Path,
+    data: &[u8],
+    child: &mut std::process::Child,
+) -> Result<(), String> {
+    use std::io::Write;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let path = fifo.to_path_buf();
+    let payload = data.to_vec();
+    let (tx, rx) = mpsc::channel();
+    let handle = std::thread::spawn(recant_meter::carry(move || {
+        let res = (|| -> std::io::Result<()> {
+            let mut file = fs::OpenOptions::new().write(true).open(&path)?;
+            file.write_all(&payload)?;
+            Ok(())
+        })();
+        let _ = tx.send(res.map_err(|e| e.to_string()));
+    }));
+    match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(res) => {
+            let _ = handle.join();
+            res
+        }
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _drain = fs::OpenOptions::new().read(true).write(true).open(fifo);
+            let _ = handle.join();
+            Err(format!("timed out feeding FIFO {}", fifo.display()))
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn lint_fifo_probes_open_manifest_and_dependency_once() {
+    use std::process::Stdio;
+
+    let tree = Tree::new(
+        "lint-fifo-budget-diff",
+        &[("main.rc", BUDGET_NAMED_FIXABLE)],
+    );
+    fs::create_dir_all(tree.path().join("vendor")).expect("vendor dir");
+    let manifest_fifo = tree.path().join("recant.toml");
+    mkfifo(&manifest_fifo);
+    let dep_fifo = tree.path().join("vendor/lib.rc");
+    mkfifo(&dep_fifo);
+    let leaf_fifo = tree.path().join("vendor/leaf.rc");
+    mkfifo(&leaf_fifo);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .args(["lint", "--diff", "main.rc"])
+        .current_dir(tree.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn recant lint --diff");
+
+    write_fifo_bounded(&manifest_fifo, VALID_MANIFEST.as_bytes(), &mut child)
+        .expect("feed manifest FIFO once");
+    fs::remove_file(&manifest_fifo).expect("remove manifest FIFO");
+    fs::write(&manifest_fifo, "[broken]\n").expect("replace manifest with malformed file");
+
+    write_fifo_bounded(&dep_fifo, VENDOR_LIB.as_bytes(), &mut child).expect("feed dep FIFO once");
+    fs::remove_file(&dep_fifo).expect("remove dep FIFO");
+    fs::write(&dep_fifo, "broken syntax").expect("replace dep with invalid syntax");
+
+    write_fifo_bounded(&leaf_fifo, VENDOR_LEAF.as_bytes(), &mut child)
+        .expect("feed leaf FIFO once");
+
+    let out = child.wait_with_output().expect("wait recant lint --diff");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(Exit::Diagnostics as i32),
+        "stdout={stdout}\nstderr={stderr}"
+    );
+    assert!(stdout.contains("-  b.v += 0\n"), "stdout={stdout}");
+    assert!(stdout.contains("-    skip\n"), "stdout={stdout}");
+    assert_eq!(stderr, "", "stderr={stderr}");
+
+    let multi = Tree::new(
+        "lint-fifo-multi-valid",
+        &[("a.rc", SECOND_FIXABLE), ("b.rc", SECOND_FIXABLE)],
+    );
+    fs::create_dir_all(multi.path().join("vendor")).expect("vendor dir");
+    let m_fifo = multi.path().join("recant.toml");
+    mkfifo(&m_fifo);
+    let d_fifo = multi.path().join("vendor/lib.rc");
+    mkfifo(&d_fifo);
+    let l_fifo = multi.path().join("vendor/leaf.rc");
+    mkfifo(&l_fifo);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .args(["lint", "--json", "a.rc", "b.rc"])
+        .current_dir(multi.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn recant lint multi");
+
+    write_fifo_bounded(&m_fifo, VALID_MANIFEST.as_bytes(), &mut child)
+        .expect("feed multi manifest FIFO once");
+    fs::remove_file(&m_fifo).expect("remove multi manifest FIFO");
+    fs::write(&m_fifo, "[broken]\n").expect("replace multi manifest");
+
+    write_fifo_bounded(&d_fifo, VENDOR_LIB.as_bytes(), &mut child)
+        .expect("feed multi dep FIFO once");
+    fs::remove_file(&d_fifo).expect("remove multi dep FIFO");
+    fs::write(&d_fifo, "broken syntax").expect("replace multi dep");
+
+    write_fifo_bounded(&l_fifo, VENDOR_LEAF.as_bytes(), &mut child)
+        .expect("feed multi leaf FIFO once");
+
+    let out = child.wait_with_output().expect("wait recant lint multi");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(Exit::Diagnostics as i32),
+        "stdout={stdout}\nstderr={stderr}"
+    );
+    assert_eq!(stderr, "", "stderr={stderr}");
+    json(
+        &stdout,
+        "assert s['files'] == 2\nassert [(i['file'], i['code']) for i in s['lints']] == [('a.rc', 'LINT-007'), ('b.rc', 'LINT-007')]",
+    );
+
+    let bad = Tree::new(
+        "lint-fifo-multi-bad",
+        &[
+            ("a.rc", SECOND_FIXABLE),
+            ("vendor/leaf.rc", VENDOR_LEAF),
+            ("vendor/lib.rc", VENDOR_LIB),
+        ],
+    );
+    let b_fifo = bad.path().join("recant.toml");
+    mkfifo(&b_fifo);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .args(["lint", "a.rc", "-"])
+        .current_dir(bad.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn recant lint bad manifest");
+
+    write_fifo_bounded(&b_fifo, b"[broken]\n", &mut child).expect("feed bad manifest FIFO once");
+    fs::remove_file(&b_fifo).expect("remove bad manifest FIFO");
+    fs::write(&b_fifo, VALID_MANIFEST).expect("replace bad manifest with valid");
+
+    {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        stdin
+            .write_all(SECOND_FIXABLE.as_bytes())
+            .expect("write stdin");
+    }
+
+    let out = child.wait_with_output().expect("wait bad manifest");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(Exit::Diagnostics as i32),
+        "stdout={stdout}\nstderr={stderr}"
+    );
+    assert!(
+        stderr.contains("a.rc:1:1: R-WF-025") && stderr.contains("-:1:1: R-WF-025"),
+        "stderr={stderr}"
+    );
+}

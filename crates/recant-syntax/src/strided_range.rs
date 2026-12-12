@@ -43,16 +43,23 @@ impl Modifiers {
     }
 
     pub(crate) fn sequence(&self, start: i128, end: i128, step: i128) -> Sequence {
-        let count = if start < end {
-            (end - 1 - start) / step + 1
-        } else {
-            0
-        };
-        let first = if self.reversed && count > 0 {
+        if start >= end {
+            return Sequence {
+                first: start,
+                step: if self.reversed { -step } else { step },
+                count: 0,
+            };
+        }
+        let last = end - 1;
+        let span = last.abs_diff(start);
+        let step_u = step as u128;
+        let steps = span / step_u;
+        let count = i128::try_from(steps.saturating_add(1)).unwrap_or(i128::MAX);
+        let first = if self.reversed {
             if self.reverse_first {
-                end - 1
+                last
             } else {
-                start + (count - 1) * step
+                start.wrapping_add_unsigned(steps * step_u)
             }
         } else {
             start
@@ -97,7 +104,12 @@ pub(crate) struct Sequence {
 
 impl Sequence {
     pub(crate) fn at(&self, index: i128) -> i128 {
-        self.first + index * self.step
+        let delta = (index as u128).wrapping_mul(self.step.unsigned_abs());
+        if self.step >= 0 {
+            self.first.wrapping_add_unsigned(delta)
+        } else {
+            self.first.wrapping_sub_unsigned(delta)
+        }
     }
 }
 

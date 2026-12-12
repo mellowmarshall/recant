@@ -260,6 +260,7 @@ mod const_impl_fn;
 mod const_int_math;
 mod const_iter;
 mod const_match_guards;
+mod const_offset_comprehensions;
 mod const_postfix_receivers;
 mod const_records;
 mod const_strided_comprehensions;

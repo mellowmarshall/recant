@@ -350,7 +350,10 @@ impl<'a> Evaluator<'a> {
         let hi = self.expr(hi)?;
         let (ta, _) = parts(&lo, span)?;
         let (tb, _) = parts(&hi, span)?;
-        let ty = ta.or(tb);
+        let ty = match (ta, tb) {
+            (Some(ScalarType::Word), Some(b)) => Some(b),
+            _ => ta.or(tb),
+        };
         let lo = if let Some(t) = ty {
             coerce(t, lo, span)?
         } else {

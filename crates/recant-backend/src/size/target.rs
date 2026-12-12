@@ -4,16 +4,28 @@
 
 use super::Whole;
 use super::pass::{Pass, Piece, charge};
+use super::shape::changed;
 use crate::emitted::Emitted;
 use crate::far::Far;
 use crate::flow::{Graph, ProcCode};
 use crate::long;
 use crate::regs::Layout;
 use crate::{Error, Target, callees};
-use recant_mir::ir::{Block, Dir, Link, Module, Proc, Region};
+use recant_mir::ir::{Block, Dir, Module, Proc};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+
+/// Outcome of probing a target under the registers-only layout during recount.
+pub(super) enum FitProbe {
+    /// A changed block at emission position `k` fails with `TooManyTemporaries`.
+    Found(usize),
+    /// All probed blocks fit and the old first spilling block (if any) was not
+    /// among the re-emitted blocks.
+    Unchanged(Option<usize>),
+    /// The old first spilling block `k` in this target now fits registers.
+    OldFits(usize),
+}
 
 /// In a spilled program, a target at or before the first block that does
 /// not fit the registers ([`super::Sizes::of`]'s first emission, under
@@ -26,18 +38,14 @@ pub(super) struct Fit {
 }
 
 impl Fit {
-    /// The first block of `code` (target `t`) that does not fit the
-    /// registers, by emission position (`None`: none in this target),
-    /// where the blocks at positions `again` may have changed: each of
-    /// them at or before the old one is emitted under the registers, in
-    /// order. The other blocks' code is the same, so they fit as before;
-    /// an emission's errors do not depend on the far labels (module docs).
-    fn first(
+    /// Probe `again` blocks at or before `self.first` under `self.regs`.
+    pub(super) fn probe(
         &self,
         code: &Proc,
         (t, graph): (Target, &Graph),
         again: &BTreeSet<usize>,
-    ) -> Result<Option<usize>, Whole> {
+        allow_old_fits: bool,
+    ) -> Result<FitProbe, Whole> {
         let none = Far::new();
         let mut pc = ProcCode::counting(code, graph, t, self.regs, (&none, long::NONE));
         for &k in again
@@ -45,14 +53,19 @@ impl Fit {
             .take_while(|k| self.first.is_none_or(|f| **k <= f))
         {
             match pc.block(k) {
-                Err(Error::TooManyTemporaries { .. }) => return Ok(Some(k)),
+                Err(Error::TooManyTemporaries { .. }) => return Ok(FitProbe::Found(k)),
                 Err(_) => return Err(Whole::Emit),
-                // the old first block now fits: the next is not known
-                Ok(_) if Some(k) == self.first => return Err(Whole::Spill),
+                Ok(e) if Some(k) == self.first => {
+                    if !allow_old_fits {
+                        return Err(Whole::Spill);
+                    }
+                    charge(&e);
+                    return Ok(FitProbe::OldFits(k));
+                }
                 Ok(e) => charge(&e),
             }
         }
-        Ok(self.first)
+        Ok(FitProbe::Unchanged(self.first))
     }
 }
 
@@ -75,13 +88,56 @@ pub(super) struct Part {
     calls: Vec<Target>,
     /// Its instructions.
     pub(super) len: u32,
-    /// Where each label that an offset names is, from the target's start.
-    pub(super) at: HashMap<String, u32>,
-    /// The label pairs of its `ADDI r31` offsets.
-    pub(super) links: Vec<(String, String)>,
+    pub(super) entry_label: String,
+    pub(super) exit_label: String,
+    pub(super) entry_off: Option<u32>,
+    pub(super) exit_off: Option<u32>,
+    /// Whether this target's intra-target `ADDI r31` offsets fit (`Err` if a
+    /// referenced local label is missing).
+    pub(super) own_links_fit: Result<bool, ()>,
+    /// External `ADDI r31` link targets with `(target_label, min_from_off, max_from_off)`.
+    pub(super) ext_links: Vec<(String, u32, u32)>,
+}
+
+fn find_label_offset(pieces: &[Arc<Piece>], label: &str) -> Option<u32> {
+    let mut out = None;
+    let mut start = 0u32;
+    for p in pieces {
+        for (l, o) in &p.labels {
+            if l == label {
+                out = Some(start + *o);
+            }
+        }
+        start += p.len;
+    }
+    out
 }
 
 impl Part {
+    pub(super) fn blocks(&self) -> &[Arc<Block>] {
+        &self.blocks
+    }
+
+    pub(super) fn src_blocks(&self) -> &[Arc<Block>] {
+        &self.src_blocks
+    }
+
+    pub(super) fn graph(&self) -> &Arc<Graph> {
+        &self.graph
+    }
+
+    pub(super) fn calls(&self) -> &[Target] {
+        &self.calls
+    }
+
+    pub(super) fn proc_view(&self) -> Proc {
+        Proc {
+            borrowed: Vec::new(),
+            name: String::new(),
+            blocks: self.blocks.clone(),
+        }
+    }
+
     /// Target `t`'s code under `layout` (the error, with the emission
     /// position of the block that fails).
     pub(super) fn emit(
@@ -93,6 +149,30 @@ impl Part {
     ) -> Result<Part, (Error, usize)> {
         let graph = Arc::new(Graph::of(&code, layout.stops()));
         let pass0 = Pass::emit(&code, &graph, t, layout, &Far::new())?;
+        Part::emit_from_pass0(code, src_blocks, graph, t, layout, pass0, slots)
+    }
+
+    /// Emit spilled target `t` using a pre-built `graph`, recording per-block
+    /// temporary slots on pass 0.
+    pub(super) fn emit_spilled(
+        code: Proc,
+        src_blocks: Vec<Arc<Block>>,
+        graph: Arc<Graph>,
+        t: Target,
+        layout: Layout,
+    ) -> Result<Part, (Error, usize)> {
+        let none = Far::new();
+        let mut pc = ProcCode::counting(&code, &graph, t, layout, (&none, long::NONE));
+        let nblocks = graph.order().len();
+        let mut pieces = Vec::with_capacity(nblocks);
+        let mut slots = Vec::with_capacity(nblocks);
+        for k in 0..nblocks {
+            let e = pc.block(k).map_err(|e| (e, k))?;
+            slots.push(e.slots);
+            charge(&e);
+            pieces.push(Arc::new(Piece::from_emitted(e)));
+        }
+        let pass0 = Pass::new(Arc::new(Far::new()), pieces);
         Part::emit_from_pass0(code, src_blocks, graph, t, layout, pass0, slots)
     }
 
@@ -127,6 +207,42 @@ impl Part {
         ))
     }
 
+    /// Re-emit only the blocks at emission positions `redo` in pass 0 under
+    /// `layout`, keeping all other pass-0 pieces and running the far fixpoint
+    /// from the updated pass 0.
+    pub(super) fn reemit_blocks(
+        &self,
+        code: &Proc,
+        src_blocks: Vec<Arc<Block>>,
+        layout: Layout,
+        redo: &BTreeSet<usize>,
+    ) -> Result<Part, Error> {
+        let none = Far::new();
+        let mut pc =
+            ProcCode::counting(code, &self.graph, self.target, layout, (&none, long::NONE));
+        let mut pieces = self.passes[0].pieces.clone();
+        let mut slots = self.slots.clone();
+        for &k in redo {
+            let e = pc.block(k)?;
+            if layout.is_spilled() {
+                slots[k] = e.slots;
+            }
+            charge(&e);
+            pieces[k] = Arc::new(Piece::from_emitted(e));
+        }
+        let pass0 = Pass::new(Arc::new(Far::new()), pieces);
+        Part::emit_from_pass0(
+            code.clone(),
+            src_blocks,
+            Arc::clone(&self.graph),
+            self.target,
+            layout,
+            pass0,
+            slots,
+        )
+        .map_err(|(e, _)| e)
+    }
+
     pub(super) fn resolve_code<'a>(
         &self,
         m: &'a Module,
@@ -149,9 +265,17 @@ impl Part {
                         })
                         .collect()
                 } else {
+                    let mut by_src: HashMap<usize, &Arc<Block>> =
+                        HashMap::with_capacity(self.src_blocks.len());
+                    for (src, inv) in self.src_blocks.iter().zip(&self.blocks) {
+                        by_src.insert(Arc::as_ptr(src) as usize, inv);
+                    }
                     new_src
                         .iter()
-                        .map(|b| Arc::new(recant_mir::invert::block(b)))
+                        .map(|b| match by_src.get(&(Arc::as_ptr(b) as usize)) {
+                            Some(&inv) => Arc::clone(inv),
+                            None => Arc::new(recant_mir::invert::block(b)),
+                        })
                         .collect()
                 };
                 Some((
@@ -174,20 +298,53 @@ impl Part {
         slots: Vec<u32>,
     ) -> Part {
         let last = passes.last().map(|p| p.pieces.as_slice()).unwrap_or(&[]);
-        let links: Vec<(String, String)> = last.iter().flat_map(|p| p.links.clone()).collect();
-        // the labels the offsets name: its own, and the entry and exit
-        // that its callers' offsets name
-        let (entry, exit) = (target.entry(), target.exit());
-        let mut named: HashSet<&str> = HashSet::from([entry.as_str(), exit.as_str()]);
-        named.extend(links.iter().flat_map(|(a, b)| [a.as_str(), b.as_str()]));
-        let (mut at, mut len) = (HashMap::new(), 0);
+        let (entry_label, exit_label) = (target.entry(), target.exit());
+        let (mut entry_off, mut exit_off, mut len) = (None, None, 0u32);
         for p in last {
             for (l, o) in &p.labels {
-                if named.contains(l.as_str()) {
-                    at.insert(l.clone(), len + o);
+                if l == &entry_label {
+                    entry_off = Some(len + *o);
+                } else if l == &exit_label {
+                    exit_off = Some(len + *o);
                 }
             }
             len += p.len;
+        }
+        let mut own_links_fit: Result<bool, ()> = Ok(true);
+        let mut ext_links: Vec<(String, u32, u32)> = Vec::new();
+        let mut start = 0u32;
+        for p in last {
+            for (to, from) in &p.links {
+                let from_off = p
+                    .labels
+                    .iter()
+                    .rev()
+                    .find(|(l, _)| l == from)
+                    .map(|(_, o)| start + *o)
+                    .or_else(|| (from == &entry_label).then_some(entry_off).flatten())
+                    .or_else(|| (from == &exit_label).then_some(exit_off).flatten())
+                    .or_else(|| find_label_offset(last, from));
+                let Some(b) = from_off else {
+                    own_links_fit = Err(());
+                    continue;
+                };
+                if to == &exit_label && from == &entry_label {
+                    match exit_off {
+                        Some(a) => {
+                            if let Ok(ok) = &mut own_links_fit {
+                                *ok &= i16::try_from(i64::from(a) - i64::from(b)).is_ok();
+                            }
+                        }
+                        None => own_links_fit = Err(()),
+                    }
+                } else if let Some((_, lo, hi)) = ext_links.iter_mut().find(|(t, _, _)| t == to) {
+                    *lo = (*lo).min(b);
+                    *hi = (*hi).max(b);
+                } else {
+                    ext_links.push((to.clone(), b, b));
+                }
+            }
+            start += p.len;
         }
         Part {
             target,
@@ -198,8 +355,12 @@ impl Part {
             slots,
             calls,
             len,
-            at,
-            links,
+            entry_label,
+            exit_label,
+            entry_off,
+            exit_off,
+            own_links_fit,
+            ext_links,
         }
     }
 
@@ -209,14 +370,7 @@ impl Part {
             && changed(&self.blocks, &code.blocks, &self.graph, stops).is_ok()
     }
 
-    /// This target with R-MIR code `code`, its blocks emitted again only
-    /// where their code may change (module docs), and, where `fit` is
-    /// given, the emission position of its first block that does not fit
-    /// the registers ([`Fit::first`]). The far fixpoint runs again (module
-    /// docs): each block is emitted again once, and that emission is
-    /// reused in each later pass whose far labels answer its reads the
-    /// same ([`crate::emitted::Reads::hold`]; the passes have no long
-    /// calls).
+    /// Incremental re-emission for [`super::Sizes::local`].
     pub(super) fn again(
         &self,
         code: &Proc,
@@ -224,13 +378,42 @@ impl Part {
         layout: Layout,
         fit: Option<Fit>,
     ) -> Result<(Part, Option<usize>), Whole> {
+        let (part, probe) = self.again_inner(code, src_blocks, layout, fit, false)?;
+        let first = match probe {
+            FitProbe::Found(k) => Some(k),
+            FitProbe::Unchanged(f) => f,
+            FitProbe::OldFits(_) => return Err(Whole::Spill),
+        };
+        Ok((part, first))
+    }
+
+    /// Incremental re-emission for [`super::Sizes::recount`], preserving
+    /// `FitProbe::OldFits` instead of failing immediately with `Whole::Spill`.
+    pub(super) fn again_recount(
+        &self,
+        code: &Proc,
+        src_blocks: Vec<Arc<Block>>,
+        layout: Layout,
+        fit: Option<Fit>,
+    ) -> Result<(Part, FitProbe), Whole> {
+        self.again_inner(code, src_blocks, layout, fit, true)
+    }
+
+    fn again_inner(
+        &self,
+        code: &Proc,
+        src_blocks: Vec<Arc<Block>>,
+        layout: Layout,
+        fit: Option<Fit>,
+        allow_old_fits: bool,
+    ) -> Result<(Part, FitProbe), Whole> {
         if callees(code).ne(self.calls.iter().copied()) {
             return Err(Whole::Calls);
         }
         let again = changed(&self.blocks, &code.blocks, &self.graph, layout.stops())?;
-        let first = match fit {
-            Some(f) => f.first(code, (self.target, &self.graph), &again)?,
-            None => None,
+        let probe = match fit {
+            Some(f) => f.probe(code, (self.target, &self.graph), &again, allow_old_fits)?,
+            None => FitProbe::Unchanged(None),
         };
         let mut slots = self.slots.clone();
         let mut last: HashMap<usize, Arc<Emitted>> = HashMap::new();
@@ -239,11 +422,6 @@ impl Part {
         for i in 0.. {
             let mut pc =
                 ProcCode::counting(code, &self.graph, self.target, layout, (&far, long::NONE));
-            // the old pass under these far labels, where each block that
-            // does not change keeps its piece; where there is none, a block
-            // keeps its piece of the pass before where that piece's reads
-            // hold (`crate::emitted::Reads`), and is emitted again where
-            // they do not
             let old = self.passes.get(i).filter(|o| o.far == far);
             let mut redo = again.clone();
             if let (None, Some(p)) = (old, passes.last()) {
@@ -256,9 +434,6 @@ impl Part {
                     Some(e) if e.reads.hold(&far, long::NONE) => Arc::clone(e),
                     _ => {
                         let e = pc.block(k).map_err(|_| Whole::Emit)?;
-                        // a block's temporary slots are those of its first
-                        // spilled emission: the frame's size and the far
-                        // labels do not change them (`crate::compile`)
                         if i == 0 && layout.is_spilled() {
                             slots[k] = e.slots;
                         }
@@ -268,8 +443,6 @@ impl Part {
                         e
                     }
                 };
-                // a guard: under the old pass's far labels, the shape and
-                // calls checks give the same pairs and offsets
                 if let Some(o) = old
                     && (e.shorts != o.pieces[k].shorts
                         || e.links != o.pieces[k].links
@@ -282,7 +455,6 @@ impl Part {
             let pass = match (old, passes.last()) {
                 (Some(o), _) => o.with(new).ok_or(Whole::Far)?,
                 (None, Some(p)) => p.redone(Arc::clone(&far), new),
-                // the first pass has no far labels, as the old first pass
                 (None, None) => return Err(Whole::Far),
             };
             let add = pass.grows().map_err(|_| Whole::Far)?;
@@ -292,7 +464,6 @@ impl Part {
             }
             far = Arc::new(far.union(&add).cloned().collect());
         }
-        // the code's blocks, shared with it (`recant_mir::ir::Proc`)
         let part = Part::new(
             self.target,
             (code.blocks.clone(), src_blocks, Arc::clone(&self.graph)),
@@ -300,104 +471,6 @@ impl Part {
             passes,
             slots,
         );
-        Ok((part, first))
+        Ok((part, probe))
     }
-}
-
-/// The emission positions of the blocks of `new` whose code may differ
-/// from `old`'s (module docs): each changed block, and the other ends of
-/// the labels of its changed head or tail. A block shared with `old` is
-/// the same block at once (the same pointer). Where every block keeps its
-/// head's and tail's kind and labels, its fork conditions' layout
-/// predicates (`prefers_negate`; for a loop, `single_trip`,
-/// `is_nonzero_eq` and, with `stops`, `is_zero_eq`) and its calls, the
-/// blocks' graph is `old`'s ([`Graph`]), so `graph` gives the positions
-/// and the other ends.
-fn changed(
-    old: &[Arc<Block>],
-    new: &[Arc<Block>],
-    graph: &Graph,
-    stops: bool,
-) -> Result<BTreeSet<usize>, Whole> {
-    let shape = |l: &Link| {
-        let fork = match l {
-            Link::Fork(f) => {
-                // A loop fork's condition also decides whether its return
-                // part is deferred (`flow::order::defer_return`).
-                let looped = f.region == Region::Loop;
-                Some((
-                    f.region,
-                    crate::flow::order::prefers_negate(&f.cond),
-                    looped && crate::regs::single_trip(&f.cond),
-                    looped && crate::select::is_nonzero_eq(&f.cond),
-                    looped && stops && crate::select::is_zero_eq(&f.cond),
-                ))
-            }
-            _ => None,
-        };
-        (std::mem::discriminant(l), l.labels().to_vec(), fork)
-    };
-    let calls = |b: &Arc<Block>| -> Vec<Target> {
-        callees(&Proc {
-            borrowed: Vec::new(),
-            name: String::new(),
-            blocks: vec![Arc::clone(b)],
-        })
-        .collect()
-    };
-    if old.len() != new.len() {
-        return Err(Whole::Shape);
-    }
-    let diff: Vec<usize> = (0..new.len())
-        .filter(|k| !Arc::ptr_eq(&old[*k], &new[*k]) && old[*k] != new[*k])
-        .collect();
-    let (a, b) = (|k: &usize| &old[*k], |k: &usize| &new[*k]);
-    if diff
-        .iter()
-        .any(|k| shape(&a(k).head) != shape(&b(k).head) || shape(&a(k).tail) != shape(&b(k).tail))
-    {
-        return Err(Whole::Shape);
-    }
-    let mut out = BTreeSet::new();
-    for k in &diff {
-        let (a, b) = (a(k), b(k));
-        if calls(a) != calls(b) {
-            return Err(Whole::Calls);
-        }
-        out.insert(graph.pos(*k));
-        if a.head != b.head {
-            out.extend(graph.ends(b.head.labels(), false));
-        }
-        if a.tail != b.tail {
-            out.extend(graph.ends(b.tail.labels(), true));
-        }
-        if stops {
-            out.extend(threads(new, graph, b));
-        }
-    }
-    Ok(out)
-}
-
-/// In a module with stops, the emission positions whose code may change
-/// with whether a block next to the changed block `b` is threaded
-/// (`flow::thread`): the blocks at the other ends of `b`'s labels and,
-/// for each of them with a jump head and tail (a block that may be
-/// threaded, or `b` itself), the blocks at the other ends of its labels.
-/// The test reads the blocks, their forks' layout predicates and the far
-/// labels, as the emitter does; this set covers every block it names.
-fn threads(blocks: &[Arc<Block>], graph: &Graph, b: &Block) -> Vec<usize> {
-    let jumps = |x: &Block| matches!((&x.head, &x.tail), (Link::Jump(..), Link::Jump(..)));
-    let near = |x: &Block| {
-        let ends = graph.ends(x.head.labels(), false);
-        ends.chain(graph.ends(x.tail.labels(), true))
-            .collect::<Vec<_>>()
-    };
-    let mut out = near(b);
-    for k in out.clone() {
-        let x = &blocks[graph.order()[k]];
-        if jumps(x) {
-            out.extend(near(x));
-        }
-    }
-    out
 }

@@ -169,10 +169,19 @@ pub(crate) fn diagnose_input(
     c: &CheckCmd,
     input: &check_snapshot::Input,
 ) -> Result<Diagnosed, Exit> {
+    let mut cache = crate::check_batch::CheckCache::default();
+    diagnose_input_cached(c, input, &mut cache)
+}
+
+pub(crate) fn diagnose_input_cached(
+    c: &CheckCmd,
+    input: &check_snapshot::Input,
+    cache: &mut crate::check_batch::CheckCache,
+) -> Result<Diagnosed, Exit> {
     let file = input.display.as_str();
     let src = input.src.as_str();
     let stdin = input.stdin;
-    let mut prepared = check_snapshot::prepare(c, input)?;
+    let mut prepared = check_snapshot::prepare_cached(c, input, cache)?;
     let clean = prepared.snapshot.is_some();
     let budgets = project::defaults(prepared.manifest.as_ref(), c.budgets.clone(), |m| {
         m.energy.budgets.as_ref()

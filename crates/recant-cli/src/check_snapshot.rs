@@ -1,5 +1,6 @@
 use crate::analyze_deny;
 use crate::args::{CheckCmd, EnergyOpts};
+use crate::check_batch::CheckCache;
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
 use crate::profile_energy;
@@ -13,7 +14,8 @@ use recant_mir::ir::Module;
 use recant_mir::lower::{SourceMap, lower_contracted};
 use recant_mir::park;
 use recant_syntax::contracts::{self, CapturedLayout, ImportSnapshot, ParseFileOptions};
-use recant_syntax::manifest::Manifest;
+use recant_syntax::manifest::{Error as ManifestError, Manifest};
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 pub(crate) struct Input {
@@ -30,6 +32,22 @@ impl Input {
     pub(crate) fn read_file(file: &str) -> Result<Self, Exit> {
         let (context, identity, identity_canonical) = pin(file, false, false);
         let src = std::fs::read_to_string(&identity)
+            .map_err(|e| stages::fail(Exit::Io, format!("{file}: {e}")))?;
+        Ok(Self {
+            display: file.to_owned(),
+            context,
+            identity,
+            identity_canonical,
+            src,
+            stdin: false,
+            unnamed_stdin: false,
+        })
+    }
+
+    pub(crate) fn read_file_cached(file: &str, cache: &mut CheckCache) -> Result<Self, Exit> {
+        let (context, identity, identity_canonical) = pin(file, false, false);
+        let src = cache
+            .read_source(&identity)
             .map_err(|e| stages::fail(Exit::Io, format!("{file}: {e}")))?;
         Ok(Self {
             display: file.to_owned(),
@@ -214,6 +232,11 @@ pub(crate) struct CompilePass {
     pub(crate) host_layout: Option<CapturedLayout>,
 }
 
+enum CompileOutcome {
+    Ok(Box<CompilePass>, ImportSnapshot),
+    Err(Vec<Diagnostic>, ImportSnapshot),
+}
+
 pub(crate) fn compile_once(
     path: &Path,
     text: &str,
@@ -222,6 +245,34 @@ pub(crate) fn compile_once(
     known_manifests: &[Manifest],
     capture_layout: bool,
 ) -> Result<Result<CompilePass, (Vec<Diagnostic>, ImportSnapshot)>, Exit> {
+    let empty_known = HashMap::new();
+    let empty_bad = HashMap::new();
+    match compile_cached(
+        path,
+        text,
+        read,
+        manifest,
+        known_manifests,
+        &empty_known,
+        &empty_bad,
+        capture_layout,
+    )? {
+        CompileOutcome::Ok(pass, _) => Ok(Ok(*pass)),
+        CompileOutcome::Err(ds, snap) => Ok(Err((ds, snap))),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_cached(
+    path: &Path,
+    text: &str,
+    read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
+    manifest: Option<Manifest>,
+    known_manifests: &[Manifest],
+    shared_manifests: &HashMap<PathBuf, Manifest>,
+    shared_bad_manifests: &HashMap<PathBuf, ManifestError>,
+    capture_layout: bool,
+) -> Result<CompileOutcome, Exit> {
     let opts = ParseFileOptions {
         read,
         has_virtual: None,
@@ -232,30 +283,43 @@ pub(crate) fn compile_once(
         library_stub: None,
         keep_orig_err: false,
     };
-    let parsed = match contracts::parse_file_configured(path, text, &opts) {
+    let parsed = match contracts::parse_file_configured_cached(
+        path,
+        text,
+        &opts,
+        shared_manifests,
+        shared_bad_manifests,
+    ) {
         Ok(p) => p,
-        Err(err) => return Ok(Err((err.diagnostics, err.imports))),
+        Err(err) => return Ok(CompileOutcome::Err(err.diagnostics, err.imports)),
     };
     let (module, map) = match lower_contracted(&parsed.contracted) {
         Ok(x) => x,
-        Err(ds) => return Ok(Err((ds, parsed.imports))),
+        Err(ds) => return Ok(CompileOutcome::Err(ds, parsed.imports)),
     };
     let park_ds = stages::checked_links(&module, |c| Ok(park::diagnostics_links(c, &map)))?;
     if !park_ds.is_empty() {
-        return Ok(Err((park_ds, parsed.imports)));
+        return Ok(CompileOutcome::Err(park_ds, parsed.imports));
     }
-    Ok(Ok(CompilePass {
-        contracted: parsed.contracted,
-        module,
-        map,
-        host_layout: parsed.host_layout,
-    }))
+    Ok(CompileOutcome::Ok(
+        Box::new(CompilePass {
+            contracted: parsed.contracted,
+            module,
+            map,
+            host_layout: parsed.host_layout,
+        }),
+        parsed.imports,
+    ))
 }
 
-pub(crate) fn prepare(c: &CheckCmd, input: &Input) -> Result<PreparedCheck, Exit> {
+pub(crate) fn prepare_cached(
+    c: &CheckCmd,
+    input: &Input,
+    cache: &mut CheckCache,
+) -> Result<PreparedCheck, Exit> {
     let src = input.src.as_str();
     let dir = context_dir(&input.context);
-    let manifest = match Manifest::discover(dir).map_err(|e| e.to_string()) {
+    let manifest = match cache.discover(dir) {
         Ok(m) => m,
         Err(e) => {
             let stub = c
@@ -274,27 +338,61 @@ pub(crate) fn prepare(c: &CheckCmd, input: &Input) -> Result<PreparedCheck, Exit
     let need_layout = crate::named_runs::has_named(src)
         && (c.prove || (!input.stdin && (src.contains('#') || src.contains("import"))));
     let path = input.context.as_path();
-    let read_fs = |p: &Path| std::fs::read_to_string(p);
-    let first = compile_once(path, src, &read_fs, manifest.clone(), &[], need_layout)?;
+    let first = {
+        let read = |p: &Path| cache.read_import(p);
+        compile_cached(
+            path,
+            src,
+            &read,
+            manifest.clone(),
+            &[],
+            cache.manifests(),
+            cache.bad_manifests(),
+            need_layout,
+        )?
+    };
     let (ds, library, stub, pass) = match first {
-        Ok(p) => (Vec::new(), false, None, Some(p)),
-        Err((ds, snap)) => {
+        CompileOutcome::Ok(p, snap) => {
+            cache.record_snapshot(&snap);
+            (Vec::new(), false, None, Some(*p))
+        }
+        CompileOutcome::Err(ds, snap) => {
+            cache.record_snapshot(&snap);
             if c.library
                 && !ds.is_empty()
                 && let Some(s) = crate::source_entry::library_stub(src)
             {
                 let shimmed = format!("{src}{s}");
-                let read_snap = |p: &Path| snap.read(p);
-                match compile_once(
-                    path,
-                    &shimmed,
-                    &read_snap,
-                    manifest.clone(),
-                    snap.manifests(),
-                    need_layout,
-                )? {
-                    Ok(p) => (Vec::new(), true, Some(s), Some(p)),
-                    Err((stubbed, _)) => {
+                let retry = {
+                    let read = |p: &Path| {
+                        if let Some(src) = snap.by_path().get(p) {
+                            return Ok(src.clone());
+                        }
+                        cache.read_import(p)
+                    };
+                    compile_cached(
+                        path,
+                        &shimmed,
+                        &read,
+                        manifest.clone(),
+                        &[],
+                        cache.manifests(),
+                        cache.bad_manifests(),
+                        need_layout,
+                    )?
+                };
+                let reuse_pass1 = !snap.by_path().is_empty();
+                match retry {
+                    CompileOutcome::Ok(p, retry_snap) => {
+                        if !reuse_pass1 {
+                            cache.record_snapshot(&retry_snap);
+                        }
+                        (Vec::new(), true, Some(s), Some(*p))
+                    }
+                    CompileOutcome::Err(stubbed, retry_snap) => {
+                        if !reuse_pass1 {
+                            cache.record_snapshot(&retry_snap);
+                        }
                         let real: Vec<_> = stubbed
                             .iter()
                             .filter(|d| d.span.end <= src.len())
@@ -335,12 +433,16 @@ pub(crate) fn context_dir(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
+fn is_traversable_dir(path: &Path) -> bool {
+    path.is_dir() && std::fs::metadata(path.join(".")).is_ok_and(|m| m.is_dir())
+}
+
 fn pin(file: &str, stdin: bool, unnamed_stdin: bool) -> (PathBuf, PathBuf, bool) {
     let context = pin_context(file, stdin);
     if stdin && unnamed_stdin {
         return (context.clone(), context, false);
     }
-    match std::fs::canonicalize(&context) {
+    match std::fs::metadata(&context).and_then(|_| std::fs::canonicalize(&context)) {
         Ok(identity) => (context, identity, true),
         Err(_) => (context.clone(), context, false),
     }
@@ -362,10 +464,13 @@ fn pin_context(file: &str, virtual_parent: bool) -> PathBuf {
     let Some(leaf) = path.file_name() else {
         return path.to_path_buf();
     };
-    if let Ok(parent) = std::fs::canonicalize(dir) {
+    if is_traversable_dir(dir)
+        && let Ok(parent) = std::fs::canonicalize(dir)
+    {
         return parent.join(leaf);
     }
     if virtual_parent
+        && std::fs::metadata(dir).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         && let Some(dir_text) = dir.to_str()
         && let Some(parent) = crate::args_path::resolve_path(dir_text)
     {

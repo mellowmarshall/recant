@@ -215,29 +215,53 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             } else {
                 stages::read(&file)?
             };
+            let need_layout = named || !sets.is_empty();
+            let compiled = stages::compile_native_with_manifest(
+                name,
+                std::path::Path::new(name),
+                &src,
+                opt,
+                need_layout,
+                None,
+            )?;
+            let m = &compiled.module;
+            if zero_burn {
+                zero_burn_gate::refuse(name, m)?;
+            }
+            let opts = named_store::resolve_prepared(
+                name,
+                &src,
+                m,
+                &sets,
+                &opts,
+                &compiled.arrays,
+                compiled.layout.as_ref(),
+                &|p| compiled.imports.read(p),
+            )?;
+            let layout = named
+                .then(|| match compiled.layout {
+                    Some(Ok(layout)) => Ok(layout),
+                    Some(Err(ds)) => {
+                        stages::report(name, &ds, &src);
+                        Err(Exit::Diagnostics)
+                    }
+                    None => Err(stages::fail(
+                        Exit::Internal,
+                        "missing host layout for --named",
+                    )),
+                })
+                .transpose()?;
             if check.round_trip || check.both {
-                let m = stages::module(name, &src, opt)?;
-                if zero_burn {
-                    zero_burn_gate::refuse(name, &m)?;
-                }
-                let flags = run_trace::Flags { trace, json, named };
-                run_check::command(name, &src, &m, &opts, &input, (opt, &sets), (check, flags))
+                let flags = run_trace::Flags { trace, json };
+                run_check::command(m, &opts, &input, opt, layout.as_ref(), (check, flags))
             } else if trace.is_some() || json {
-                let (m, map) = stages::module_mapped(name, &src, opt)?;
-                if zero_burn {
-                    zero_burn_gate::refuse(name, &m)?;
-                }
-                let flags = run_trace::Flags { trace, json, named };
-                run_trace::command(name, &src, (&m, map.as_ref()), &opts, &input, &sets, flags)
+                let map = (!opt).then_some(&compiled.map);
+                let flags = run_trace::Flags { trace, json };
+                run_trace::command(&src, (m, map), &opts, &input, layout.as_ref(), flags)
             } else {
-                let m = stages::module(name, &src, opt)?;
-                if zero_burn {
-                    zero_burn_gate::refuse(name, &m)?;
-                }
-                let opts = named_store::resolve_src(name, &src, &m, &sets, &opts)?;
-                match named {
-                    true => named_store_render::run(name, &src, &m, &opts, &input),
-                    false => stages::run(&m, &opts, &input),
+                match layout.as_ref() {
+                    Some(layout) => named_store_render::run(layout, m, &opts, &input),
+                    None => stages::run(m, &opts, &input),
                 }
             }
         }

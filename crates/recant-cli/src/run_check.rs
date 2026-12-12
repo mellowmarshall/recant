@@ -215,30 +215,25 @@ fn compare(mir: &Report, emu: &Report) -> (bool, bool, Option<String>) {
 }
 
 pub(crate) fn command(
-    file: &str,
-    src: &str,
     m: &Module,
     opts: &RunOpts,
     input: &[u32],
-    (opt, sets): (bool, &[crate::named_store::Set]),
-    (mode, Flags { json, named, .. }): (Mode, Flags),
+    opt: bool,
+    layout: Option<&Layout>,
+    (mode, Flags { json, .. }): (Mode, Flags),
 ) -> Result<Exit, Exit> {
-    let opts = crate::named_store::resolve_src(file, src, m, sets, opts)?;
-    let layout = named
-        .then(|| crate::named_store::layout_src(file, src))
-        .transpose()?;
     let named = Named {
-        layout: layout.as_ref(),
+        layout,
         vars: &m.vars,
     };
-    let start = stages::start(m, &opts)?;
+    let start = stages::start(m, opts)?;
     let engines: &[Engine] = match mode.both {
         true => &[Engine::Mir, Engine::Emu],
         false => &[opts.engine],
     };
     let reports = engines
         .iter()
-        .map(|&e| report(m, &opts, input, e, mode.round_trip))
+        .map(|&e| report(m, opts, input, e, mode.round_trip))
         .collect::<Result<Vec<_>, Exit>>()?;
     let direction = if opts.backward { "backward" } else { "forward" };
     let head = format!(

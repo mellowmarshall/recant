@@ -97,19 +97,56 @@ pub(crate) fn record_arrays(
     }
 }
 
+pub(crate) struct CallSite<'a> {
+    pub(crate) call: &'a Cst,
+    pub(crate) tokens: &'a [Token],
+    pub(crate) layout: &'a StructLayout,
+    pub(crate) arrays: &'a HashMap<String, Vec<u32>>,
+    pub(crate) bound_underscore: bool,
+}
+
+pub(crate) fn let_scope(
+    node: &Cst,
+    tokens: &[Token],
+    layout: &StructLayout,
+    arrays: &mut HashMap<String, Vec<u32>>,
+    bound_underscore: &mut bool,
+) -> Result<(), Diagnostic> {
+    if node.rule == Statement {
+        if let Some(binding) = node.kids.first().filter(|n| n.rule == LetStatement) {
+            local_scope(binding, tokens, layout, arrays, bound_underscore)?;
+        }
+    } else if node.rule == LetStatement {
+        local_scope(node, tokens, layout, arrays, bound_underscore)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn local_scope(
     node: &Cst,
     tokens: &[Token],
     layout: &StructLayout,
     arrays: &mut HashMap<String, Vec<u32>>,
+    bound_underscore: &mut bool,
 ) -> Result<(), Diagnostic> {
     if node.rule == Statement {
         if let Some(binding) = node.kids.first().filter(|n| n.rule == LetStatement) {
-            local_scope(binding, tokens, layout, arrays)?;
+            local_scope(binding, tokens, layout, arrays, bound_underscore)?;
+        }
+    } else if node.rule == ForStatement {
+        if let Some(id) = kids(node, Identifier).first() {
+            let name = Reader::new(tokens).name(id)?.text;
+            if name == "_" {
+                *bound_underscore = true;
+            }
+            arrays.remove(&name);
         }
     } else if matches!(node.rule, LocalStatement | LetStatement) {
         let reader = Reader::new(tokens);
         let name = reader.name(kids(node, Identifier)[0])?.text;
+        if name == "_" {
+            *bound_underscore = true;
+        }
         if let Some(ty) = kids(node, ModernArrayType).first() {
             let mut scope = layout.clone();
             scope.array_dims.extend(arrays.clone());
@@ -117,7 +154,11 @@ pub(crate) fn local_scope(
                 .array_lengths
                 .extend(arrays.iter().map(|(n, d)| (n.clone(), d[0])));
             arrays.insert(name, axis_words(ty, tokens, &scope)?);
-        } else if let Some(ty) = kids(node, ModernNamedType).first() {
+        } else if let Some(ty) = kids(node, ModernScalarType)
+            .first()
+            .and_then(|n| kids(n, ModernNamedType).first().copied())
+            .or_else(|| kids(node, ModernNamedType).first().copied())
+        {
             let ty = reader.name(kids(ty, Identifier)[0])?.text;
             record_arrays(&ty, &name, layout, arrays);
         } else {
@@ -128,16 +169,13 @@ pub(crate) fn local_scope(
 }
 
 pub(crate) fn arguments(
-    call: &Cst,
-    tokens: &[Token],
-    layout: &StructLayout,
+    site: CallSite<'_>,
     template: &Cst,
     template_tokens: &[Token],
     params: &[recant_ast::ast::Name],
-    arrays: &HashMap<String, Vec<u32>>,
 ) -> Result<Vec<u32>, Diagnostic> {
-    let reader = Reader::new(tokens);
-    let explicit = kids(call, ConstArguments);
+    let reader = Reader::new(site.tokens);
+    let explicit = kids(site.call, ConstArguments);
     let mut values = HashMap::new();
     if let Some(args) = explicit.first() {
         let words = kids(args, ConstWord);
@@ -153,13 +191,20 @@ pub(crate) fn arguments(
             ));
         }
         for (param, arg) in params.iter().zip(words) {
-            values.insert(param.text.clone(), word(arg, tokens, layout)?);
+            if !crate::specialize_holes::is_unbound_hole(
+                arg,
+                site.tokens,
+                site.layout,
+                site.bound_underscore,
+            ) {
+                values.insert(param.text.clone(), word(arg, site.tokens, site.layout)?);
+            }
         }
     }
     let formal = kids(template, ParameterList)
         .into_iter()
         .flat_map(|p| kids(p, Parameter));
-    let actual = kids(call, ArgumentList)
+    let actual = kids(site.call, ArgumentList)
         .into_iter()
         .flat_map(|p| kids(p, Argument));
     for (param, arg) in formal.zip(actual) {
@@ -178,7 +223,7 @@ pub(crate) fn arguments(
             .map(|n| n.text.as_str())
             .collect::<Vec<_>>()
             .join(".");
-        let Some(dims) = arrays.get(&path) else {
+        let Some(dims) = site.arrays.get(&path) else {
             continue;
         };
         let mut lengths = Vec::new();
@@ -221,7 +266,7 @@ pub(crate) fn arguments(
             values.get(&p.text).copied().ok_or_else(|| {
                 Diagnostic::new(
                     Code::InvalidConst,
-                    reader.span(call),
+                    reader.span(site.call),
                     format!(
                         "cannot infer const parameter `{}`; supply const arguments",
                         p.text

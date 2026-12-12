@@ -399,7 +399,11 @@ const H: [i32; 16] = [-300, -200, 0, 500, 1300, 2300, 3200, 3700, 3700, 3200, 23
             "not constant",
         ),
         (
-            "x: [i32; 16]\nfn work<const N: u32, const K: u32>(a: &mut [i32; N]) { a[0] += (K as i32) }\nfn main() { cant work::<_, 1>(&mut x) }",
+            "x: [i32; 16]\nfn work<const N: u32, const K: u32>(a: &mut [i32; N]) { a[0] += (K as i32) }\nfn main() { cant work::<16, _>(&mut x) }",
+            "cannot infer",
+        ),
+        (
+            "x: [i32; 16]\nfn work<const N: u32, const K: u32>(a: &mut [i32; N]) { a[0] += (K as i32) }\nfn main() { cant work::<(_), 1>(&mut x) }",
             "not a declared const",
         ),
     ] {

@@ -1,5 +1,5 @@
 use crate::const_generics_check::{parameters, replace, substitute, validate};
-use crate::const_generics_infer::{arguments, scope};
+use crate::const_generics_infer::{CallSite, arguments, scope};
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::imports_load::LoadedModule;
@@ -240,7 +240,8 @@ impl Expansion {
     fn procedure(&mut self, unit: usize, proc: &mut Cst) -> Result<(), (usize, Diagnostic)> {
         let m = &self.units[unit];
         let arrays = scope(proc, &m.tokens, &m.layout, &m.arrays).map_err(|d| (unit, d))?;
-        self.calls(unit, proc, &arrays)
+        let bound_underscore = crate::specialize_holes::params_bind_underscore(proc, &m.tokens);
+        self.calls(unit, proc, &arrays, bound_underscore)
     }
 
     fn calls(
@@ -248,6 +249,7 @@ impl Expansion {
         unit: usize,
         node: &mut Cst,
         arrays: &HashMap<String, Vec<u32>>,
+        bound_underscore: bool,
     ) -> Result<(), (usize, Diagnostic)> {
         if matches!(node.rule, CallStatement | UncallStatement) {
             let m = &self.units[unit];
@@ -287,13 +289,16 @@ impl Expansion {
                 return Ok(());
             }
             let values = arguments(
-                node,
-                &m.tokens,
-                &m.layout,
+                CallSite {
+                    call: node,
+                    tokens: &m.tokens,
+                    layout: &m.layout,
+                    arrays,
+                    bound_underscore,
+                },
                 &template.tree,
                 &self.units[template.unit].tokens,
                 &template.params,
-                arrays,
             )
             .map_err(|d| (unit, d))?;
             if self.active.contains(&name.text) {
@@ -378,21 +383,35 @@ impl Expansion {
             return Ok(());
         }
         let mut arrays = arrays.clone();
+        let mut bound_underscore = bound_underscore;
         let m = &self.units[unit];
-        crate::const_generics_infer::local_scope(node, &m.tokens, &m.layout, &mut arrays)
-            .map_err(|d| (unit, d))?;
+        crate::const_generics_infer::local_scope(
+            node,
+            &m.tokens,
+            &m.layout,
+            &mut arrays,
+            &mut bound_underscore,
+        )
+        .map_err(|d| (unit, d))?;
         for child in &mut node.kids {
-            self.calls(unit, child, &arrays)?;
+            self.calls(unit, child, &arrays, bound_underscore)?;
             let m = &self.units[unit];
-            crate::const_generics_infer::local_scope(child, &m.tokens, &m.layout, &mut arrays)
-                .map_err(|d| (unit, d))?;
+            crate::const_generics_infer::let_scope(
+                child,
+                &m.tokens,
+                &m.layout,
+                &mut arrays,
+                &mut bound_underscore,
+            )
+            .map_err(|d| (unit, d))?;
             if node.rule == WithStatement && child.rule == Statements {
                 for statement in kids(child, Statement) {
-                    crate::const_generics_infer::local_scope(
+                    crate::const_generics_infer::let_scope(
                         statement,
                         &m.tokens,
                         &m.layout,
                         &mut arrays,
+                        &mut bound_underscore,
                     )
                     .map_err(|d| (unit, d))?;
                 }

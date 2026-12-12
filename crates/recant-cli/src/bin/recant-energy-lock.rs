@@ -18,8 +18,9 @@
 
 use recant_cli::energy_budget::{self, check};
 use recant_cli::energy_lock::{self, PATH, judge, raises};
-use recant_cli::energy_programs::{all, lock, native, under_contract};
-use recant_cli::source_budget;
+use recant_cli::energy_programs::{
+    Costed, all_with_budgets, lock, project_with_budgets, under_contract,
+};
 use recant_syntax::manifest::Manifest;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -27,18 +28,10 @@ use std::process::{Command, ExitCode};
 const USAGE: &str = "usage: recant-energy-lock [LOCK] [--check] | recant-energy-lock ratchet [--base REF] [--pr-body FILE]\nLOCK defaults to the project's [energy].lock or energy.lock when recant.toml is present.";
 
 fn generate(out: &Path, check_only: bool, project: Option<&Manifest>) -> Result<bool, String> {
-    let programs = if let Some(project) = project {
-        let mut programs = Vec::new();
-        for path in recant_cli::test_runner::project_sources(project)? {
-            let file = Path::new(&path);
-            let id = file.strip_prefix(project.root()).unwrap_or(file);
-            if let Some(program) = native(&id.to_string_lossy().replace('\\', "/"), file)? {
-                programs.push(program);
-            }
-        }
-        programs
+    let loaded = if let Some(project) = project {
+        project_with_budgets(project)?
     } else {
-        all(Path::new("."))?
+        all_with_budgets(Path::new("."))?
     };
     let budget_path = project
         .and_then(|m| m.energy.budgets.as_ref().map(|p| m.root().join(p)))
@@ -57,7 +50,7 @@ fn generate(out: &Path, check_only: bool, project: Option<&Manifest>) -> Result<
     )?;
     let mut ok = true;
     for b in &budgets {
-        if !programs.iter().any(|c| c.id == b.program) {
+        if !loaded.iter().any(|p| p.costed.id == b.program) {
             return Err(format!(
                 "{}:{}: no program `{}` in {}",
                 budget_name,
@@ -67,14 +60,20 @@ fn generate(out: &Path, check_only: bool, project: Option<&Manifest>) -> Result<
             ));
         }
     }
-    for c in &programs {
-        let mut bs = budgets.clone();
-        bs.extend(source_budget::read(&c.id, c));
-        for n in check(c, &bs)? {
+    for p in &loaded {
+        let notes = if p.budgets.is_empty() {
+            check(&p.costed, &budgets)?
+        } else {
+            let mut bs = budgets.clone();
+            bs.extend(p.budgets.iter().cloned());
+            check(&p.costed, &bs)?
+        };
+        for n in notes {
             eprintln!("{}", n.human());
             ok = false;
         }
     }
+    let programs: Vec<Costed> = loaded.into_iter().map(|p| p.costed).collect();
     let text = energy_lock::render(&lock(&programs), &under_contract(&programs));
     if check_only {
         if std::fs::read_to_string(out).ok().as_deref() != Some(text.as_str()) {

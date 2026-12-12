@@ -313,19 +313,6 @@ pub(crate) fn proofs_json(c: &CheckCmd, g: &Gate) -> String {
     (g.proofs.as_ref()).map_or("null".to_string(), |p| p.json_explained(c.explain))
 }
 
-/// The budget verdict of the native program `file` under the budget file
-/// `budgets` (`recant cost`'s inference and refusals), and with
-/// `in_source` its own `#[budget(...)]` limits too.
-pub(crate) fn budgeted(
-    file: &str,
-    budgets: &str,
-    params: Option<&str>,
-    in_source: bool,
-) -> Result<Budgets, Exit> {
-    let (c, root) = cost::costed(file, None, false)?;
-    budgeted_costed(file, c, root.as_deref(), false, budgets, params, in_source)
-}
-
 fn budgeted_source(
     file: &str,
     src: &str,
@@ -375,8 +362,33 @@ pub(crate) fn budgeted_prepared(
     in_source: bool,
 ) -> Result<Budgets, Exit> {
     let (id, root) = cost::located_path(file, unnamed_stdin);
+    budgeted_prepared_located(
+        file, id, root, None, src, contracted, m, map, budgets, bs, params, in_source,
+    )
+}
+
+#[doc = "The budget verdict of an already-located, parsed, and lowered native program without re-opening `recant.toml`."]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn budgeted_prepared_located(
+    file: &str,
+    id: String,
+    root: Option<std::path::PathBuf>,
+    virtual_id: Option<&str>,
+    src: &str,
+    contracted: &recant_ast::contracts::Contracted,
+    m: recant_mir::ir::Module,
+    map: recant_mir::lower::SourceMap,
+    budgets: &str,
+    bs: Vec<crate::energy_budget::Budget>,
+    params: &recant_energy::Params,
+    in_source: bool,
+) -> Result<Budgets, Exit> {
     if let Some(r) = root.as_deref() {
-        let others: Vec<_> = bs.iter().filter(|b| b.program != id).cloned().collect();
+        let others: Vec<_> = bs
+            .iter()
+            .filter(|b| b.program != id && virtual_id != Some(b.program.as_str()))
+            .cloned()
+            .collect();
         for b in crate::energy_budget::unmatched(&others, r) {
             warn!(
                 "recant: {}:{}: warning: no program `{}` under {}: this budget checks nothing",

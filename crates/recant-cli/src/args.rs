@@ -2,7 +2,7 @@
 //! recant-emu's CLI): one command, one file, and the command's flags. A flag
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
-//! Before `--`, `lint`, `check`, `doc`, `cost`, `mir`, `build`, `bindgen`, `run`,
+//! Before `--`, `lint`, `check`, `doc`, `test`, `cost`, `mir`, `build`, `bindgen`, `run`,
 //! `debug`, `profile`, `analyze`, `diff`, `fuzz`, `bench` and `harness` read `-` as standard input.
 
 use crate::args_check;
@@ -210,7 +210,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "init" => return crate::init::parse(rest),
         "diff" => return diff::parse(rest),
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
-        "check" | "lint" | "doc" if matches!(rest, [flag] if flag == "--help" || flag == "-h") => {
+        "check" | "lint" | "doc" | "test" if matches!(rest, [flag] if flag == "--help" || flag == "-h") =>
+        {
             return Ok(None);
         }
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
@@ -250,6 +251,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                     | "bench"
                     | "harness"
                     | "doc"
+                    | "test"
             ) && !files_only
                 && a == "-"
             {
@@ -262,7 +264,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             files.push(a.to_owned());
             continue;
         }
-        let (flag, inline_val) = if cmd == "doc"
+        let (flag, inline_val) = if matches!(cmd, "doc" | "test")
             && let Some((name, val)) = a.split_once('=')
             && crate::args_flags::flags(cmd)
                 .iter()
@@ -292,7 +294,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                 let bad_stdin_val = flag == "--stdin-filepath"
                     && ((cmd == "bench" && crate::bench::args::is_flag_token(v))
                         || (cmd == "harness" && crate::args_harness::is_flag_token(v))
-                        || (cmd == "doc" && v.starts_with('-')));
+                        || (matches!(cmd, "doc" | "test") && v.starts_with('-')));
                 if bad_stdin_val {
                     return Err(format!("`{flag}` needs a value"));
                 }
@@ -311,7 +313,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     let get = |f: &str| seen.iter().find(|(g, _)| *g == f).map(|(_, v)| *v);
     let val = |f: &str| get(f).flatten();
     if cmd == "test" {
-        return args_test::test(files, &get).map(|c| Some(Cmd::Test(c)));
+        return args_test::test(files, stdin_count, &get).map(|c| Some(Cmd::Test(c)));
     }
     if cmd == "check" {
         return args_check::check(files, stdin_count, &get).map(|c| Some(Cmd::Check(c)));

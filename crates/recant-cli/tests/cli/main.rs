@@ -185,6 +185,7 @@ mod stdlib_v2;
 mod support;
 mod swaps_len;
 mod test_runner;
+mod test_stdin;
 mod test_v2;
 mod test_zero_burn;
 mod tier_targets;

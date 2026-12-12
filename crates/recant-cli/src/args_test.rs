@@ -1,6 +1,7 @@
 #![doc = "Arguments of the project-wide .rc test runner."]
 
 pub(crate) const FLAGS: &[&str] = &[
+    "--stdin-filepath=",
     "--engine=",
     "--filter=",
     "--opt",
@@ -19,7 +20,10 @@ pub(crate) const USAGE: &str =
     "  recant test [PATH...] [--engine mir|emu|both] [--opt] [--prove] [--budgets FILE]
                        [--params PARAMS] [--filter SUBSTR] [--list] [--fail-fast|-x]
                        [--json | --format human|json|sarif|junit] [--doc] [--zero-burn]
+                       [--stdin-filepath PATH] (inputs: PATH|-...)
              Check .rc files recursively (default recant.toml test roots or .).
+             - reads one source from stdin (once, after files); after -- it is a file named -.
+             --stdin-filepath PATH names stdin and resolves its imports, doc-tests and project.
              --filter selects paths containing SUBSTR.
              Verify each run line forward. From a final store, run backward to the start store
              or the stated burn horizon. For SFuel, verify the MIR stop at the stated fuel
@@ -80,6 +84,8 @@ impl TestFormat {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TestCmd {
     pub(crate) paths: Vec<String>,
+    pub(crate) stdin: bool,
+    pub(crate) stdin_filepath: Option<String>,
     pub(crate) engine: Engines,
     pub(crate) filter: Option<String>,
     pub(crate) opt: bool,
@@ -95,9 +101,23 @@ pub struct TestCmd {
 
 pub(crate) fn test<'a>(
     paths: Vec<String>,
+    stdin_count: usize,
     get: &impl Fn(&str) -> Option<Option<&'a str>>,
 ) -> Result<TestCmd, String> {
+    if stdin_count > 1 {
+        return Err("stdin `-` cannot be given twice".into());
+    }
+    let stdin = stdin_count == 1;
     let val = |f| get(f).flatten();
+    let stdin_filepath = val("--stdin-filepath");
+    if get("--stdin-filepath").is_some() {
+        let Some(_) = stdin_filepath.filter(|p| crate::doc_input::valid_stdin_filepath(p)) else {
+            return Err("--stdin-filepath needs a non-empty file path".into());
+        };
+        if !stdin {
+            return Err("--stdin-filepath requires stdin `-`".into());
+        }
+    }
     let engine = match val("--engine").unwrap_or("mir") {
         "mir" => Engines::Mir,
         "emu" => Engines::Emu,
@@ -119,6 +139,8 @@ pub(crate) fn test<'a>(
     }
     Ok(TestCmd {
         paths,
+        stdin,
+        stdin_filepath: stdin_filepath.map(String::from),
         engine,
         filter: val("--filter").map(String::from),
         opt: get("--opt").is_some(),

@@ -176,10 +176,16 @@ pub fn check(c: &Costed, budgets: &[Budget]) -> Result<Vec<Note>, String> {
 /// budget file, and its slash-separated path from that root. With neither,
 /// the id is its absolute path.
 pub fn locate(file: &str) -> (String, Option<PathBuf>) {
-    let abs = std::fs::canonicalize(file).unwrap_or_else(|_| PathBuf::from(file));
     let manifest = crate::project::for_file(file).ok().flatten();
+    locate_with_manifest(file, manifest.as_ref())
+}
+
+pub(crate) fn locate_with_manifest(
+    file: &str,
+    manifest: Option<&recant_syntax::manifest::Manifest>,
+) -> (String, Option<PathBuf>) {
+    let abs = std::fs::canonicalize(file).unwrap_or_else(|_| PathBuf::from(file));
     let root = manifest
-        .as_ref()
         .map(recant_syntax::manifest::Manifest::root)
         .or_else(|| abs.ancestors().skip(1).find(|d| d.join(PATH).is_file()));
     match root {

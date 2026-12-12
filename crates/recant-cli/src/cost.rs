@@ -147,13 +147,21 @@ fn located(file: &str) -> (String, Option<PathBuf>) {
 
 #[doc = "The id and repository root of the program named `file`; with `unnamed_stdin`, never canonicalize or inspect an unrelated on-disk file or symlink named `file`."]
 pub(crate) fn located_path(file: &str, unnamed_stdin: bool) -> (String, Option<PathBuf>) {
+    let manifest = crate::project::for_file(file).ok().flatten();
+    located_path_with_manifest(file, unnamed_stdin, manifest.as_ref())
+}
+
+#[doc = "The id and repository root of `file`, reusing a pre-validated optional manifest without re-opening `recant.toml`."]
+pub(crate) fn located_path_with_manifest(
+    file: &str,
+    unnamed_stdin: bool,
+    manifest: Option<&recant_syntax::manifest::Manifest>,
+) -> (String, Option<PathBuf>) {
     if unnamed_stdin {
         if let Ok(cwd) = std::env::current_dir() {
             let dir = std::fs::canonicalize(&cwd).unwrap_or(cwd);
             let virtual_abs = dir.join(file);
-            let manifest = crate::project::for_file(file).ok().flatten();
             let root = manifest
-                .as_ref()
                 .map(recant_syntax::manifest::Manifest::root)
                 .or_else(|| {
                     virtual_abs
@@ -172,16 +180,15 @@ pub(crate) fn located_path(file: &str, unnamed_stdin: bool) -> (String, Option<P
         return (file.to_owned(), None);
     }
     let path = Path::new(".").join(file);
-    let real = |d: &Path| Some((std::fs::canonicalize(d).ok()?, path.strip_prefix(d).ok()?));
     if !path.exists()
-        && let Some((dir, rest)) = path.ancestors().skip(1).find_map(real)
+        && let Some(resolved) = crate::doc_cache::resolve_virtual_path(file)
     {
-        let anchored = energy_budget::locate(&dir.join(rest).to_string_lossy());
+        let anchored = energy_budget::locate_with_manifest(&resolved.to_string_lossy(), manifest);
         if anchored.1.is_some() {
             return anchored;
         }
     }
-    energy_budget::locate(file)
+    energy_budget::locate_with_manifest(file, manifest)
 }
 
 /// The budgets: `--budgets FILE` (which must exist), else

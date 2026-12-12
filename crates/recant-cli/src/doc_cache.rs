@@ -93,18 +93,29 @@ impl DocCache {
     }
 
     pub(crate) fn load_source(&mut self, source: &Source) -> Result<String, Exit> {
-        if let Some(text) = &source.src {
-            return Ok(text.clone());
-        }
-        let text = self
-            .read(&source.parse_path)
-            .map_err(|e| fail(Exit::Io, format!("{}: {e}", source.label)))?;
-        self.insert_source(
+        self.load_path(
+            &source.label,
             &source.parse_path,
             source.display_path.as_deref(),
             source.lookup_key.as_deref(),
-            text.clone(),
-        );
+            source.src.as_deref(),
+        )
+        .map_err(|msg| fail(Exit::Io, msg))
+    }
+
+    pub(crate) fn load_path(
+        &mut self,
+        label: &str,
+        parse_path: &Path,
+        display_path: Option<&Path>,
+        lookup_key: Option<&Path>,
+        preloaded: Option<&str>,
+    ) -> Result<String, String> {
+        if let Some(text) = preloaded {
+            return Ok(text.to_owned());
+        }
+        let text = self.read(parse_path).map_err(|e| format!("{label}: {e}"))?;
+        self.insert_source(parse_path, display_path, lookup_key, text.clone());
         Ok(text)
     }
 }

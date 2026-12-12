@@ -207,6 +207,8 @@ pub(crate) fn discover(file: &str, src: &str, item: &dyn Fn(u32, bool) -> String
 fn command(o: Options) -> TestCmd {
     TestCmd {
         paths: Vec::new(),
+        stdin: false,
+        stdin_filepath: None,
         engine: o.engine,
         filter: None,
         opt: o.opt,
@@ -280,7 +282,6 @@ pub(crate) fn run_one(
         t.manifest.as_ref(),
         cache,
         body,
-        None,
         None,
     );
     let reason = match expected {

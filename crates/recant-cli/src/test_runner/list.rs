@@ -1,10 +1,11 @@
+use super::input::{self, TestSource};
 use crate::args_test::{TestCmd, TestFormat};
+use crate::doc_cache::DocCache;
 use crate::exit::Exit;
 use crate::source_entry::library_stub;
 use crate::stages;
 use crate::test_runner_json::messages;
 use recant_syntax::render::string;
-use std::fs;
 
 struct Entry {
     path: String,
@@ -13,21 +14,29 @@ struct Entry {
     error: Option<String>,
 }
 
-fn entry(path: &str) -> Entry {
-    match fs::read_to_string(path) {
+fn entry(source: &TestSource, cache: &mut DocCache) -> Result<Entry, Exit> {
+    if let Some(Err(err)) = &source.manifest {
+        return Ok(Entry {
+            path: source.label.clone(),
+            library: false,
+            vectors: 0,
+            error: Some(format!("{}: {err}", source.label)),
+        });
+    }
+    Ok(match input::load_source(source, cache)? {
         Ok(src) => Entry {
-            path: path.to_owned(),
+            path: source.label.clone(),
             library: library_stub(&src).is_some(),
             vectors: src.lines().filter(|l| l.starts_with("// run:")).count(),
             error: None,
         },
-        Err(e) => Entry {
-            path: path.to_owned(),
+        Err(msg) => Entry {
+            path: source.label.clone(),
             library: false,
             vectors: 0,
-            error: Some(format!("{path}: {e}")),
+            error: Some(msg),
         },
-    }
+    })
 }
 
 fn json(e: &Entry) -> String {
@@ -49,8 +58,16 @@ fn human(e: &Entry) -> String {
     format!("{}  {} vector{plural}{library}\n", e.path, e.vectors)
 }
 
-pub(super) fn command(c: &TestCmd, paths: &[String], errors: &[String]) -> Result<Exit, Exit> {
-    let mut entries: Vec<Entry> = paths.iter().map(|p| entry(p)).collect();
+pub(super) fn command(
+    c: &TestCmd,
+    sources: &[TestSource],
+    cache: &mut DocCache,
+    errors: &[String],
+) -> Result<Exit, Exit> {
+    let mut entries = Vec::with_capacity(sources.len());
+    for source in sources {
+        entries.push(entry(source, cache)?);
+    }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     let files_total = entries.len();
     let vectors_total: usize = entries.iter().map(|e| e.vectors).sum();

@@ -1924,4 +1924,40 @@ fn diff_fifo_probes_open_manifest_and_shared_imports_once() {
             direct_target.show()
         );
     }
+
+    for alias_name in ["alias\\", "alias\\."] {
+        let bs_tree = Tree::new("diff-unix-backslash-alias", &[]);
+        let src_fifo = bs_tree.path().join("a.rc");
+        mkfifo(&src_fifo);
+        std::os::unix::fs::symlink("a.rc", bs_tree.path().join(alias_name))
+            .expect("create backslash symlink");
+        let mut bs_child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args(["diff", "--json", "a.rc", alias_name])
+            .current_dir(bs_tree.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant diff backslash alias");
+        write_fifo_bounded(
+            &src_fifo,
+            b"edition \"2027\"\nx: u32\nfn main() { x += 1 }\n",
+            &mut bs_child,
+        )
+        .expect("feed a.rc FIFO once");
+        fs::remove_file(&src_fifo).expect("remove a.rc FIFO");
+        fs::write(&src_fifo, "broken syntax").expect("replace a.rc with broken syntax");
+        let bs_out = wait_output_bounded(bs_child).expect("wait recant diff backslash alias");
+        let bs_stdout = String::from_utf8_lossy(&bs_out.stdout);
+        let bs_stderr = String::from_utf8_lossy(&bs_out.stderr);
+        assert_eq!(
+            bs_out.status.code(),
+            Some(Exit::Ok as i32),
+            "backslash alias {alias_name:?} reopened source: stdout={bs_stdout}\nstderr={bs_stderr}"
+        );
+        assert_eq!(
+            bs_stderr, "",
+            "backslash alias {alias_name:?}: stderr={bs_stderr}"
+        );
+    }
 }

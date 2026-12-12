@@ -21,9 +21,8 @@ pub(crate) struct ProgramCache {
 fn ends_with_dir_marker(path: &Path) -> bool {
     let bytes = path.as_os_str().as_encoded_bytes();
     bytes.ends_with(b"/")
-        || bytes.ends_with(b"\\")
         || bytes.ends_with(b"/.")
-        || bytes.ends_with(b"\\.")
+        || (cfg!(windows) && (bytes.ends_with(b"\\") || bytes.ends_with(b"\\.")))
 }
 
 fn is_traversable_dir(path: &Path) -> bool {

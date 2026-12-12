@@ -6,7 +6,8 @@ use crate::support::{Temp, recant_in};
 use recant_cli::exit::Exit;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const CLEAN: &str = "x\nprocedure main\n  x += 1\n";
 const CLEAN_2027: &str = "edition \"2027\"\nx: u32\nfn main() {\n  x += 1\n}\n";
@@ -110,6 +111,70 @@ fn cost_at(dir: &Path, args: &[&str], input: &[u8]) -> Piped {
         code: o.status.code(),
         out: String::from_utf8(o.stdout).expect("UTF-8"),
         err: String::from_utf8(o.stderr).expect("UTF-8"),
+    }
+}
+
+fn cost_at_metered(dir: &Path, args: &[&str], input: &[u8]) -> (Piped, u64) {
+    let source = Temp::new("cost-stdin-input");
+    let meter = Temp::new("cost-stdin-meter");
+    fs::write(source.path(), input).expect("stdin file");
+    let o = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .arg("cost")
+        .args(args)
+        .current_dir(dir)
+        .env("RECANT_METER_OUT", meter.path())
+        .stdin(fs::File::open(source.path()).expect("stdin file"))
+        .output()
+        .expect("the binary runs");
+    let raw = fs::read_to_string(meter.path()).expect("read meter");
+    let work = recant_meter::read_work(&raw).expect("parse meter");
+    (
+        Piped {
+            code: o.status.code(),
+            out: String::from_utf8(o.stdout).expect("UTF-8"),
+            err: String::from_utf8(o.stderr).expect("UTF-8"),
+        },
+        work.get(recant_meter::Unit::Parse),
+    )
+}
+
+fn cost_metered(tree: &Tree, args: &[&str], input: &str) -> (Piped, u64) {
+    cost_at_metered(tree.path(), args, input.as_bytes())
+}
+
+fn cost_unread_stdin(tree: &Tree, args: &[&str]) -> Piped {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .arg("cost")
+        .args(args)
+        .current_dir(tree.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start recant cost");
+    let hold_stdin = child.stdin.take();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(_status) = child.try_wait().expect("poll recant cost") {
+            let o = child.wait_with_output().expect("collect recant cost");
+            drop(hold_stdin);
+            return Piped {
+                code: o.status.code(),
+                out: String::from_utf8(o.stdout).expect("UTF-8"),
+                err: String::from_utf8(o.stderr).expect("UTF-8"),
+            };
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            drop(hold_stdin);
+            let o = child.wait_with_output().expect("collect killed child");
+            panic!(
+                "recant cost {args:?} blocked waiting on stdin (stdout={}, stderr={})",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -510,4 +575,113 @@ fn cost_help_man_and_completions_list_stdin() {
         assert!(r.out.contains(want), "{shell}: {}", r.out);
     }
     assert!(tree.names().is_empty(), "{:?}", tree.names());
+}
+
+#[test]
+fn cost_manifest_dependencies_and_source_budgets_stay_single_pass() {
+    let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\ndep = { path = \"vendor/dep\" }\n\n[energy]\nbudgets = \"p.budgets\"\nparams = \"p.params\"\n";
+    let leaf = "edition \"2027\"\nconst BASE: u32 = 4\n";
+    let lib = "edition \"2027\"\nimport \"leaf.rc\"\nconst fn offset(k: u32) -> u32 { BASE + k }\nfn bump(x: &mut u32) {\n  x += BASE\n}\n";
+    let main_ok = "edition \"2027\"\nimport \"dep/lib.rc\" as dep\nconst N: u32 = dep::offset(3)\nx: u32\n#[budget(data <= 10)]\nfn main() {\n  cant dep::bump(&mut x)\n  x += N\n}\n";
+    let main_over = "edition \"2027\"\nimport \"dep/lib.rc\" as dep\nconst N: u32 = dep::offset(3)\nx: u32\n#[budget(data <= 0)]\nfn main() {\n  cant dep::bump(&mut x)\n  x += N\n}\n";
+    let tree = Tree::new(
+        "cost-single-pass",
+        &[
+            ("recant.toml", manifest),
+            ("p.params", PARAMS_1MHZ),
+            ("p.budgets", "main.rc main data<=20\n"),
+            ("vendor/dep/src/leaf.rc", leaf),
+            ("vendor/dep/src/lib.rc", lib),
+            ("main.rc", main_ok),
+            ("over.rc", main_over),
+        ],
+    );
+    let expected_ok = (main_ok.len() + lib.len() + leaf.len()) as u64;
+    let expected_over = (main_over.len() + lib.len() + leaf.len()) as u64;
+
+    for extra in [
+        &[][..],
+        &["--summary"],
+        &["--json"],
+        &["--markdown"],
+        &["--zero-burn"],
+        &["--budgets", "p.budgets"],
+    ] {
+        let mut f_args = vec!["main.rc"];
+        f_args.extend_from_slice(extra);
+        let mut s_args = vec!["-", "--stdin-filepath", "virtual.rc"];
+        s_args.extend_from_slice(extra);
+        let (from_file, f_parse) = cost_metered(&tree, &f_args, "");
+        let (from_stdin, s_parse) = cost_metered(&tree, &s_args, main_ok);
+        assert!(from_file.is(Exit::Ok), "{}", from_file.show());
+        assert!(from_stdin.is(Exit::Ok), "{}", from_stdin.show());
+        assert_eq!(from_file.err, "", "{}", from_file.show());
+        assert_eq!(from_stdin.err, "", "{}", from_stdin.show());
+        assert_eq!(
+            from_stdin.out.replace("virtual.rc", "main.rc"),
+            from_file.out,
+            "{extra:?}"
+        );
+        assert_eq!(f_parse, expected_ok, "file parse bytes {extra:?}");
+        assert_eq!(s_parse, expected_ok, "stdin parse bytes {extra:?}");
+    }
+
+    let (over_file, over_f_parse) = cost_metered(&tree, &["over.rc", "--json"], "");
+    let (over_stdin, over_s_parse) = cost_metered(
+        &tree,
+        &["-", "--stdin-filepath", "virtual.rc", "--json"],
+        main_over,
+    );
+    assert!(over_file.is(Exit::Diagnostics), "{}", over_file.show());
+    assert!(over_stdin.is(Exit::Diagnostics), "{}", over_stdin.show());
+    assert_eq!(over_f_parse, expected_over);
+    assert_eq!(over_s_parse, expected_over);
+    assert!(over_file.out.contains("R-NRG-003"), "{}", over_file.show());
+    assert_eq!(
+        over_stdin.out.replace("virtual.rc", "over.rc"),
+        over_file.out
+    );
+
+    let (opt_file, opt_f_parse) = cost_metered(&tree, &["main.rc", "--opt"], "");
+    let (opt_stdin, opt_s_parse) = cost_metered(
+        &tree,
+        &["-", "--stdin-filepath", "virtual.rc", "--opt"],
+        main_ok,
+    );
+    assert!(opt_file.is(Exit::Ok), "{}", opt_file.show());
+    assert!(opt_stdin.is(Exit::Ok), "{}", opt_stdin.show());
+    assert_eq!(opt_stdin.out.replace("virtual.rc", "main.rc"), opt_file.out);
+    assert_eq!(opt_stdin.err, opt_file.err);
+    assert!(
+        opt_file.err.is_empty()
+            || (opt_file.err.starts_with(recant_cli::certify::NO_Z3)
+                && opt_file.err.lines().count() == 1),
+        "{}",
+        opt_file.show()
+    );
+    assert_eq!(opt_f_parse, expected_ok);
+    assert_eq!(opt_s_parse, expected_ok);
+    assert!(!tree.path().join("virtual.rc").exists());
+
+    let bad = Tree::new(
+        "cost-bad-manifest",
+        &[("recant.toml", "[unknown]\n"), ("one.params", PARAMS_1MHZ)],
+    );
+    for args in [
+        vec!["-"],
+        vec!["-", "--stdin-filepath", "virtual.rc"],
+        vec![
+            "-",
+            "--stdin-filepath",
+            "virtual.rc",
+            "--params",
+            "one.params",
+        ],
+        vec!["-", "--lift", "f", "--params", "one.params"],
+    ] {
+        let r = cost_unread_stdin(&bad, &args);
+        assert!(r.is(Exit::Diagnostics), "{args:?}: {}", r.show());
+        assert_eq!(r.out, "", "{args:?}: {}", r.show());
+        assert!(r.err.contains("recant.toml"), "{args:?}: {}", r.show());
+    }
 }

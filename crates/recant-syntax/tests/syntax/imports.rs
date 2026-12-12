@@ -1143,4 +1143,73 @@ fn import_keys_and_virtual_paths_preserve_untraversable_hops_and_dir_markers() {
             "named invalid-first {bad_named} must still load {good_named}"
         );
     }
+
+    #[cfg(unix)]
+    {
+        use std::io::ErrorKind;
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RestoreMode(PathBuf);
+        impl Drop for RestoreMode {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+
+        let mdir = TempDir::new("manifest-perm-guard");
+        mdir.write(
+            "recant.toml",
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
+        );
+        let locked = mdir.path.join("locked");
+        std::fs::create_dir_all(&locked).expect("locked dir");
+        let _restore = RestoreMode(locked.clone());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod 000");
+
+        if std::fs::read_to_string(mdir.path.join("locked/../recant.toml"))
+            .is_err_and(|e| e.kind() == ErrorKind::PermissionDenied)
+        {
+            let res = recant_syntax::manifest::Manifest::discover(&mdir.path.join("locked/.."));
+            assert!(
+                res.is_err(),
+                "Manifest::discover bypassed mode 000 dir: {res:?}"
+            );
+        }
+
+        let bad_utf8 = mdir.path.join("bad_utf8.rc");
+        let caller = mdir.write(
+            "caller.rc",
+            "edition \"2027\"\nimport \"bad_utf8.rc\" as B\nx: u32\nfn main() { x += B::K }\n",
+        );
+        std::fs::write(&bad_utf8, [0xffu8, 0xfe, b'\n']).expect("write invalid utf8");
+        let bad_canon = std::fs::canonicalize(&bad_utf8).expect("canonicalize bad_utf8");
+        let read_fs = |p: &Path| std::fs::read_to_string(p);
+        let opts = ParseFileOptions {
+            read: &read_fs,
+            has_virtual: None,
+            manifest: Some(None),
+            known_manifests: &[],
+            capture_layout: false,
+            capture_doc: false,
+            library_stub: None,
+            keep_orig_err: false,
+        };
+        let src = std::fs::read_to_string(&caller).expect("read caller");
+        let err = parse_file_configured(&caller, &src, &opts)
+            .err()
+            .expect("invalid utf8 import fails");
+        assert!(err.imports.existing_read_errors().contains_key(&bad_canon));
+        assert!(err.imports.missing_read_errors().is_empty());
+        std::fs::remove_file(&bad_utf8).expect("remove bad_utf8");
+        let read_err = err
+            .imports
+            .read(&bad_utf8)
+            .expect_err("vanished bad_utf8 fails");
+        assert_eq!(
+            read_err.kind(),
+            ErrorKind::NotFound,
+            "ImportSnapshot::read reused UTF-8 error after removal: {read_err}"
+        );
+    }
 }

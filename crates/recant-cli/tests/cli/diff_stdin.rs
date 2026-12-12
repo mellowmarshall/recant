@@ -1864,4 +1864,64 @@ fn diff_fifo_probes_open_manifest_and_shared_imports_once() {
         abs_stdout.contains("\"base\""),
         "abs swap: stdout={abs_stdout}"
     );
+
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestoreMode(PathBuf);
+    impl Drop for RestoreMode {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let perm_tree = Tree::new(
+        "diff-perm-guard",
+        &[
+            (
+                "vendor/helper.rc",
+                "edition \"2027\"\nconst STEP: u32 = 2\n",
+            ),
+            (
+                "a.rc",
+                "edition \"2027\"\nimport \"vendor/helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n",
+            ),
+            (
+                "b_locked.rc",
+                "edition \"2027\"\nimport \"./locked/../vendor/helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n",
+            ),
+        ],
+    );
+    let locked = perm_tree.path().join("locked");
+    fs::create_dir_all(&locked).expect("locked dir");
+    let _restore = RestoreMode(locked.clone());
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod 000");
+
+    if fs::read_to_string(perm_tree.path().join("locked/../vendor/helper.rc"))
+        .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
+    {
+        let cached_import = diff_pipe(perm_tree.path(), &["--json", "a.rc", "b_locked.rc"], "");
+        assert_eq!(
+            cached_import.code,
+            Some(Exit::Diagnostics as i32),
+            "diff cached import bypassed mode 000: {}",
+            cached_import.show()
+        );
+        assert!(
+            cached_import.err.contains("R-WF-025"),
+            "diff cached import: {}",
+            cached_import.show()
+        );
+
+        let direct_target = diff_pipe(
+            perm_tree.path(),
+            &["--json", "a.rc", "./locked/../a.rc"],
+            "",
+        );
+        assert_eq!(
+            direct_target.code,
+            Some(Exit::Io as i32),
+            "diff direct target bypassed mode 000: {}",
+            direct_target.show()
+        );
+    }
 }

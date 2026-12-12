@@ -100,16 +100,15 @@ impl ProgramCache {
                 .entry(path.clone())
                 .or_insert_with(|| err.clone());
         }
-        for (key, err) in snap.read_errors() {
-            if fs::metadata(key).is_ok() {
-                self.existing_errors
-                    .entry(key.clone())
-                    .or_insert_with(|| err.clone());
-            } else {
-                self.missing_errors
-                    .entry(key.clone())
-                    .or_insert_with(|| err.clone());
-            }
+        for (key, err) in snap.existing_read_errors() {
+            self.existing_errors
+                .entry(key.clone())
+                .or_insert_with(|| err.clone());
+        }
+        for (key, err) in snap.missing_read_errors() {
+            self.missing_errors
+                .entry(key.clone())
+                .or_insert_with(|| err.clone());
         }
         for (key, src) in snap.by_key() {
             self.by_canon
@@ -271,5 +270,67 @@ impl ProgramCache {
         let budgets =
             crate::source_budget::read_contracted(id, source_text, &parsed.contracted, &costed);
         Ok(Some(ProgramBudgets { costed, budgets }))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::ProgramCache;
+    use recant_syntax::contracts::{self, ParseFileOptions};
+    use std::fs;
+    use std::io::ErrorKind;
+    use std::path::{Path, PathBuf};
+
+    struct Guard(PathBuf);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn record_snapshot_keeps_vanished_utf8_error_out_of_missing_cache() {
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        let dir = (0..1024u32)
+            .find_map(|i| {
+                let cand = base.join(format!("recant-energy-cache-vanished-{pid}-{i}"));
+                fs::create_dir(&cand).ok().map(|()| cand)
+            })
+            .expect("create unique temp dir");
+        let _guard = Guard(dir.clone());
+        let bad = dir.join("bad.rc");
+        let caller = dir.join("a.rc");
+        fs::write(&bad, [0xffu8, 0xfe, b'\n']).expect("write invalid utf8");
+        let src = "edition \"2027\"\nimport \"bad.rc\" as B\nx: u32\nfn main() { x += B::K }\n";
+        fs::write(&caller, src).expect("write a.rc");
+
+        let read_fs = |p: &Path| fs::read_to_string(p);
+        let opts = ParseFileOptions {
+            read: &read_fs,
+            has_virtual: None,
+            manifest: Some(None),
+            known_manifests: &[],
+            capture_layout: false,
+            capture_doc: false,
+            library_stub: None,
+            keep_orig_err: false,
+        };
+        let err = contracts::parse_file_configured(&caller, src, &opts)
+            .err()
+            .expect("invalid utf8 import fails");
+        fs::remove_file(&bad).expect("remove bad.rc before record_snapshot");
+
+        let mut cache = ProgramCache::default();
+        cache.record_snapshot(&err.imports);
+        let read_err = cache
+            .read_import(&bad)
+            .expect_err("vanished bad.rc still fails");
+        assert_eq!(
+            read_err.kind(),
+            ErrorKind::NotFound,
+            "vanished file reused UTF-8 error: {read_err}"
+        );
     }
 }

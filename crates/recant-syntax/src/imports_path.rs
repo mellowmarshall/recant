@@ -255,32 +255,22 @@ pub(crate) fn resolve_root_key(path: &Path) -> ImportKey {
 }
 
 pub(crate) fn resolve_virtual_path(path: &Path) -> PathBuf {
-    if let Ok(canon) = fs::canonicalize(path) {
+    if !ends_with_dir_marker(path)
+        && fs::metadata(path).is_ok()
+        && let Ok(canon) = fs::canonicalize(path)
+    {
         return canon;
     }
-    let abs = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(path))
-            .unwrap_or_else(|_| path.to_path_buf())
-    };
     let mut cur = PathBuf::new();
-    for comp in abs.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                cur.pop();
-            }
-            Component::RootDir | Component::Prefix(_) => cur.push(comp.as_os_str()),
-            Component::Normal(part) => {
-                cur.push(part);
-                if let Ok(canon) = fs::canonicalize(&cur) {
-                    cur = canon;
-                }
-            }
-        }
-    }
+    let mut virtual_depth = 0usize;
+    let mut traversable = true;
+    walk_components(
+        &mut cur,
+        &absolutize(path),
+        &mut virtual_depth,
+        &mut traversable,
+        false,
+    );
     cur
 }
 

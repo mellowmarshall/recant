@@ -5,7 +5,8 @@ use crate::exit::Exit;
 use crate::stages::fail;
 use recant_syntax::contracts::ImportSnapshot;
 use recant_syntax::manifest::{Error as ManifestError, Manifest};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -88,7 +89,7 @@ impl DocCache {
                 .or_insert_with(|| err.clone());
         }
         for (key, src) in snapshot.by_key() {
-            if !self.virtual_by_key.contains_key(key) {
+            if !self.contains(key) {
                 self.disk_by_canon
                     .entry(key.clone())
                     .or_insert_with(|| src.clone());
@@ -100,13 +101,20 @@ impl DocCache {
         if self.virtual_by_key.is_empty() || ends_with_dir_marker(path) {
             return None;
         }
-        if let Ok(canon) = fs::canonicalize(path)
+        if fs::metadata(path).is_ok()
+            && let Ok(canon) = fs::canonicalize(path)
             && let Some(src) = self.virtual_by_key.get(&canon)
         {
             return Some(src.as_str());
         }
-        let key = normalize_traversable(path);
-        self.virtual_by_key.get(&key).map(String::as_str)
+        if let Some(key) = normalize_virtual_lookup(path, false)
+            && let Some(src) = self.virtual_by_key.get(&key)
+        {
+            return Some(src.as_str());
+        }
+        normalize_virtual_lookup(path, true)
+            .and_then(|key| self.virtual_by_key.get(&key))
+            .map(String::as_str)
     }
 
     pub(crate) fn contains(&self, path: &Path) -> bool {
@@ -117,7 +125,9 @@ impl DocCache {
         if let Some(src) = self.lookup_virtual(path) {
             return Ok(src.to_owned());
         }
-        if let Ok(canon) = fs::canonicalize(path)
+        if !ends_with_dir_marker(path)
+            && fs::metadata(path).is_ok()
+            && let Ok(canon) = fs::canonicalize(path)
             && let Some(src) = self.disk_by_canon.get(&canon)
         {
             return Ok(src.clone());
@@ -142,7 +152,13 @@ impl DocCache {
         if let Some(src) = self.lookup_virtual(parse_path) {
             return Ok(src.to_owned());
         }
-        let canon = fs::canonicalize(parse_path).ok();
+        let canon = if ends_with_dir_marker(parse_path) {
+            None
+        } else {
+            fs::metadata(parse_path)
+                .and_then(|_| fs::canonicalize(parse_path))
+                .ok()
+        };
         if let Some(key) = &canon
             && let Some(src) = self.disk_by_canon.get(key)
         {
@@ -164,11 +180,109 @@ fn ends_with_dir_marker(path: &Path) -> bool {
         || bytes.ends_with(b"\\.")
 }
 
+fn is_traversable_dir(path: &Path) -> bool {
+    path.is_dir() && fs::metadata(path.join(".")).is_ok_and(|m| m.is_dir())
+}
+
+fn absolutize(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    }
+}
+
+enum PathStep {
+    Root(OsString),
+    Cur,
+    Parent,
+    Normal(OsString),
+}
+
+fn push_steps(queue: &mut VecDeque<PathStep>, path: &Path, front: bool) {
+    let steps: Vec<PathStep> = path
+        .components()
+        .map(|comp| match comp {
+            Component::CurDir => PathStep::Cur,
+            Component::ParentDir => PathStep::Parent,
+            Component::RootDir | Component::Prefix(_) => {
+                PathStep::Root(comp.as_os_str().to_os_string())
+            }
+            Component::Normal(part) => PathStep::Normal(part.to_os_string()),
+        })
+        .collect();
+    if front {
+        for step in steps.into_iter().rev() {
+            queue.push_front(step);
+        }
+    } else {
+        queue.extend(steps);
+    }
+}
+
+fn normalize_virtual_lookup(path: &Path, follow_leaf: bool) -> Option<PathBuf> {
+    let abs = absolutize(path);
+    let mut cur = PathBuf::new();
+    let mut queue = VecDeque::new();
+    push_steps(&mut queue, &abs, false);
+    let mut traversable = true;
+    let mut hops = 0usize;
+    while let Some(step) = queue.pop_front() {
+        match step {
+            PathStep::Cur => {
+                if !traversable {
+                    cur.push(".");
+                }
+            }
+            PathStep::Parent => {
+                if traversable {
+                    cur.pop();
+                } else {
+                    cur.push("..");
+                }
+            }
+            PathStep::Root(root) => cur.push(root),
+            PathStep::Normal(part) => {
+                cur.push(part);
+                if traversable {
+                    match fs::metadata(&cur).and_then(|_| fs::canonicalize(&cur)) {
+                        Ok(canon) => {
+                            traversable = is_traversable_dir(&canon);
+                            cur = canon;
+                        }
+                        Err(_) => {
+                            let can_follow = follow_leaf || !queue.is_empty();
+                            if can_follow && let Ok(target) = fs::read_link(&cur) {
+                                if hops >= 40 {
+                                    return None;
+                                }
+                                hops += 1;
+                                cur.pop();
+                                if target.is_absolute() {
+                                    cur.clear();
+                                }
+                                push_steps(&mut queue, &target, true);
+                            } else {
+                                traversable = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(cur)
+}
+
 fn normalize_traversable(path: &Path) -> PathBuf {
-    if let Ok(canon) = fs::canonicalize(path) {
+    if fs::metadata(path).is_ok()
+        && let Ok(canon) = fs::canonicalize(path)
+    {
         return canon;
     }
-    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let abs = absolutize(path);
     let mut cur = PathBuf::new();
     let mut traversable = true;
     for comp in abs.components() {
@@ -189,9 +303,9 @@ fn normalize_traversable(path: &Path) -> PathBuf {
             Component::Normal(part) => {
                 cur.push(part);
                 if traversable {
-                    match fs::canonicalize(&cur) {
+                    match fs::metadata(&cur).and_then(|_| fs::canonicalize(&cur)) {
                         Ok(canon) => {
-                            traversable = canon.is_dir();
+                            traversable = is_traversable_dir(&canon);
                             cur = canon;
                         }
                         Err(_) => {
@@ -217,7 +331,12 @@ pub(crate) fn resolve_virtual_path(raw: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn canonicalize_or_virtual(raw: &str) -> Option<PathBuf> {
-    fs::canonicalize(raw)
+    let path = Path::new(raw);
+    if ends_with_dir_marker(path) {
+        return None;
+    }
+    fs::metadata(path)
+        .and_then(|_| fs::canonicalize(path))
         .ok()
         .or_else(|| resolve_virtual_path(raw))
 }

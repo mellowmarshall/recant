@@ -1931,3 +1931,244 @@ fn test_cache_rejects_invalid_import_paths_and_reuses_bad_manifests_and_imports(
         );
     }
 }
+
+#[test]
+fn test_cache_handles_virtual_absent_dirs_pkg_markers_and_dangling_symlinks() {
+    let helper = "edition \"2027\"\nconst STEP: u32 = 2\n";
+    let tree = Tree::new(
+        "test-virtual-absent-dir",
+        &[
+            ("helper.rc", helper),
+            ("regular.rc", helper),
+            (
+                "a.rc",
+                "// run: [1] -> [3]\nedition \"2027\"\nimport \"helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n",
+            ),
+            (
+                "single_missing.rc",
+                "// run: [1] -> [5]\nedition \"2027\"\nimport \"helper.rc\" as A\nimport \"./missing/../helper.rc\" as B\nx: u32\nfn main() { x += A::STEP + B::STEP }\n",
+            ),
+            (
+                "single_dot.rc",
+                "// run: [1] -> [5]\nedition \"2027\"\nimport \"helper.rc\" as A\nimport \"helper.rc/.\" as B\nx: u32\nfn main() { x += A::STEP + B::STEP }\n",
+            ),
+        ],
+    );
+
+    let ok_virt = test_in(
+        tree.path(),
+        &[
+            "--json",
+            "a.rc",
+            "-",
+            "--stdin-filepath",
+            "dir/new/virtual.rc",
+        ],
+        "// run: [1] -> [3]\nedition \"2027\"\nimport \"../../helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n",
+    );
+    assert_eq!(ok_virt.code, Some(Exit::Ok as i32), "{}", ok_virt.show());
+    assert!(
+        ok_virt.out.contains("\"vectors_passed\":2"),
+        "{}",
+        ok_virt.show()
+    );
+
+    for bad_import in [
+        "../../missing/../helper.rc",
+        "../../regular.rc/../helper.rc",
+        "../../helper.rc/.",
+    ] {
+        let src = format!(
+            "// run: [1] -> [3]\nedition \"2027\"\nimport \"{bad_import}\" as H\nx: u32\nfn main() {{ x += H::STEP }}\n"
+        );
+        let res = test_in(
+            tree.path(),
+            &[
+                "--json",
+                "a.rc",
+                "-",
+                "--stdin-filepath",
+                "dir/new/virtual.rc",
+            ],
+            &src,
+        );
+        assert_eq!(
+            res.code,
+            Some(Exit::Diagnostics as i32),
+            "{bad_import}: {}",
+            res.show()
+        );
+        assert!(
+            res.out
+                .contains("\"path\":\"dir/new/virtual.rc\",\"kind\":\"program\",\"passed\":false")
+                && res.out.contains("R-WF-025"),
+            "{bad_import}: {}",
+            res.show()
+        );
+    }
+
+    for single in ["single_missing.rc", "single_dot.rc"] {
+        let res = test_in(tree.path(), &["--json", single], "");
+        assert_eq!(
+            res.code,
+            Some(Exit::Diagnostics as i32),
+            "{single}: {}",
+            res.show()
+        );
+        assert!(res.out.contains("R-WF-025"), "{single}: {}", res.show());
+    }
+
+    let pkg_manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\npkg = { path = \"vendor\" }\n";
+    let pkg_tree = Tree::new(
+        "test-pkg-virtual-dir-marker",
+        &[
+            ("recant.toml", pkg_manifest),
+            (
+                "ok.rc",
+                "// run: [1] -> [3]\nedition \"2027\"\nimport \"pkg/lib.rc\" as L\nx: u32\nfn main() { x += L::STEP }\n",
+            ),
+            (
+                "bad_dot.rc",
+                "// run: [1] -> [3]\nedition \"2027\"\nimport \"pkg/lib.rc/.\" as L\nx: u32\nfn main() { x += L::STEP }\n",
+            ),
+            (
+                "bad_slash.rc",
+                "// run: [1] -> [3]\nedition \"2027\"\nimport \"pkg/lib.rc/\" as L\nx: u32\nfn main() { x += L::STEP }\n",
+            ),
+        ],
+    );
+    fs::create_dir_all(pkg_tree.path().join("vendor")).expect("vendor dir");
+    let pkg_ok = test_in(
+        pkg_tree.path(),
+        &["--json", "ok.rc", "-", "--stdin-filepath", "vendor/lib.rc"],
+        helper,
+    );
+    assert_eq!(pkg_ok.code, Some(Exit::Ok as i32), "{}", pkg_ok.show());
+    for bad in ["bad_dot.rc", "bad_slash.rc"] {
+        let res = test_in(
+            pkg_tree.path(),
+            &["--json", bad, "-", "--stdin-filepath", "vendor/lib.rc"],
+            helper,
+        );
+        assert_eq!(
+            res.code,
+            Some(Exit::Diagnostics as i32),
+            "{bad}: {}",
+            res.show()
+        );
+        assert!(res.out.contains("R-WF-025"), "{bad}: {}", res.show());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RestoreMode(PathBuf);
+        impl Drop for RestoreMode {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+            }
+        }
+
+        let sym_tree = Tree::new(
+            "test-dangling-dir-symlink",
+            &[
+                ("helper.rc", helper),
+                (
+                    "good.rc",
+                    "// run: [1] -> [3]\nedition \"2027\"\nimport \"./alias/helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "bad_parent.rc",
+                    "// run: [1] -> [3]\nedition \"2027\"\nimport \"./alias/../helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "bad_perm.rc",
+                    "// run: [1] -> [3]\nedition \"2027\"\nimport \"./locked/../helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "cache_seed.rc",
+                    "// run: [1] -> [3]\nedition \"2027\"\nimport \"helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n",
+                ),
+            ],
+        );
+        std::os::unix::fs::symlink("missing-dir", sym_tree.path().join("alias"))
+            .expect("dangling dir symlink");
+        let locked = sym_tree.path().join("locked");
+        fs::create_dir_all(&locked).expect("locked dir");
+        let _restore = RestoreMode(locked.clone());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod 000");
+
+        let ok_alias = test_in(
+            sym_tree.path(),
+            &[
+                "--json",
+                "good.rc",
+                "-",
+                "--stdin-filepath",
+                "alias/helper.rc",
+            ],
+            helper,
+        );
+        assert_eq!(ok_alias.code, Some(Exit::Ok as i32), "{}", ok_alias.show());
+
+        let bad_parent = test_in(
+            sym_tree.path(),
+            &[
+                "--json",
+                "bad_parent.rc",
+                "-",
+                "--stdin-filepath",
+                "helper.rc",
+            ],
+            helper,
+        );
+        assert_eq!(
+            bad_parent.code,
+            Some(Exit::Diagnostics as i32),
+            "{}",
+            bad_parent.show()
+        );
+        assert!(bad_parent.out.contains("R-WF-025"), "{}", bad_parent.show());
+
+        let bad_perm_disk = test_in(
+            sym_tree.path(),
+            &["--json", "cache_seed.rc", "bad_perm.rc"],
+            "",
+        );
+        assert_eq!(
+            bad_perm_disk.code,
+            Some(Exit::Diagnostics as i32),
+            "{}",
+            bad_perm_disk.show()
+        );
+        assert!(
+            bad_perm_disk.out.contains("R-WF-025"),
+            "{}",
+            bad_perm_disk.show()
+        );
+
+        let bad_perm_virt = test_in(
+            sym_tree.path(),
+            &[
+                "--json",
+                "bad_perm.rc",
+                "-",
+                "--stdin-filepath",
+                "helper.rc",
+            ],
+            helper,
+        );
+        assert_eq!(
+            bad_perm_virt.code,
+            Some(Exit::Diagnostics as i32),
+            "{}",
+            bad_perm_virt.show()
+        );
+        assert!(
+            bad_perm_virt.out.contains("R-WF-025"),
+            "{}",
+            bad_perm_virt.show()
+        );
+    }
+}

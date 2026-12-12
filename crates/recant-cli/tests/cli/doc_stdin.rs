@@ -1742,3 +1742,203 @@ fn doc_cache_rejects_invalid_import_paths_and_reuses_manifests_and_imports() {
         );
     }
 }
+
+#[test]
+fn doc_cache_handles_virtual_absent_dirs_pkg_markers_and_dangling_symlinks() {
+    let helper = "//! Helper.\nedition \"2027\"\n/// Step.\nconst STEP: u32 = 2\n";
+    let tree = Tree::new(
+        "doc-virtual-absent-dir",
+        &[
+            ("helper.rc", helper),
+            ("regular.rc", helper),
+            (
+                "a.rc",
+                "//! A.\nedition \"2027\"\nimport \"helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+            ),
+            (
+                "single_missing.rc",
+                "//! Single missing.\nedition \"2027\"\nimport \"helper.rc\" as A\nimport \"./missing/../helper.rc\" as B\n/// State.\nx: u32\n/// Entry.\nfn main() { x += A::STEP + B::STEP }\n",
+            ),
+            (
+                "single_dot.rc",
+                "//! Single dot.\nedition \"2027\"\nimport \"helper.rc\" as A\nimport \"helper.rc/.\" as B\n/// State.\nx: u32\n/// Entry.\nfn main() { x += A::STEP + B::STEP }\n",
+            ),
+        ],
+    );
+
+    let ok_virt = doc_pipe(
+        tree.path(),
+        &[
+            "--json",
+            "a.rc",
+            "-",
+            "--stdin-filepath",
+            "dir/new/virtual.rc",
+        ],
+        "//! Virtual.\nedition \"2027\"\nimport \"../../helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+    );
+    ok_virt.ok();
+
+    for bad_import in [
+        "../../missing/../helper.rc",
+        "../../regular.rc/../helper.rc",
+        "../../helper.rc/.",
+    ] {
+        let src = format!(
+            "//! Virtual.\nedition \"2027\"\nimport \"{bad_import}\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() {{ x += H::STEP }}\n"
+        );
+        let res = doc_pipe(
+            tree.path(),
+            &[
+                "--json",
+                "a.rc",
+                "-",
+                "--stdin-filepath",
+                "dir/new/virtual.rc",
+            ],
+            &src,
+        );
+        res.says(Exit::Diagnostics, "dir/new/virtual.rc:");
+        assert!(res.err.contains("R-WF-025"), "{bad_import}: {}", res.show());
+    }
+
+    for single in ["single_missing.rc", "single_dot.rc"] {
+        let res = doc_pipe(tree.path(), &["--json", single], "");
+        res.says(Exit::Diagnostics, &format!("{single}:"));
+        assert!(res.err.contains("R-WF-025"), "{single}: {}", res.show());
+    }
+
+    let pkg_manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\npkg = { path = \"vendor\" }\n";
+    let pkg_tree = Tree::new(
+        "doc-pkg-virtual-dir-marker",
+        &[
+            ("recant.toml", pkg_manifest),
+            (
+                "ok.rc",
+                "//! Ok.\nedition \"2027\"\nimport \"pkg/lib.rc\" as L\n/// State.\nx: u32\n/// Entry.\nfn main() { x += L::STEP }\n",
+            ),
+            (
+                "bad_dot.rc",
+                "//! Bad dot.\nedition \"2027\"\nimport \"pkg/lib.rc/.\" as L\n/// State.\nx: u32\n/// Entry.\nfn main() { x += L::STEP }\n",
+            ),
+            (
+                "bad_slash.rc",
+                "//! Bad slash.\nedition \"2027\"\nimport \"pkg/lib.rc/\" as L\n/// State.\nx: u32\n/// Entry.\nfn main() { x += L::STEP }\n",
+            ),
+        ],
+    );
+    fs::create_dir_all(pkg_tree.path().join("vendor")).expect("vendor dir");
+    let pkg_ok = doc_pipe(
+        pkg_tree.path(),
+        &["--json", "ok.rc", "-", "--stdin-filepath", "vendor/lib.rc"],
+        helper,
+    );
+    pkg_ok.ok();
+    for bad in ["bad_dot.rc", "bad_slash.rc"] {
+        let res = doc_pipe(
+            pkg_tree.path(),
+            &["--json", bad, "-", "--stdin-filepath", "vendor/lib.rc"],
+            helper,
+        );
+        res.says(Exit::Diagnostics, &format!("{bad}:"));
+        assert!(res.err.contains("R-WF-025"), "{bad}: {}", res.show());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RestoreMode(PathBuf);
+        impl Drop for RestoreMode {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+            }
+        }
+
+        let sym_tree = Tree::new(
+            "doc-dangling-dir-symlink",
+            &[
+                ("helper.rc", helper),
+                (
+                    "good.rc",
+                    "//! Good.\nedition \"2027\"\nimport \"./alias/helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "bad_parent.rc",
+                    "//! Bad parent.\nedition \"2027\"\nimport \"./alias/../helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "bad_perm.rc",
+                    "//! Bad perm.\nedition \"2027\"\nimport \"./locked/../helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "cache_seed.rc",
+                    "//! Seed.\nedition \"2027\"\nimport \"helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+                ),
+            ],
+        );
+        std::os::unix::fs::symlink("missing-dir", sym_tree.path().join("alias"))
+            .expect("dangling dir symlink");
+        let locked = sym_tree.path().join("locked");
+        fs::create_dir_all(&locked).expect("locked dir");
+        let _restore = RestoreMode(locked.clone());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod 000");
+
+        let ok_alias = doc_pipe(
+            sym_tree.path(),
+            &[
+                "--json",
+                "good.rc",
+                "-",
+                "--stdin-filepath",
+                "alias/helper.rc",
+            ],
+            helper,
+        );
+        ok_alias.ok();
+
+        let bad_parent = doc_pipe(
+            sym_tree.path(),
+            &[
+                "--json",
+                "bad_parent.rc",
+                "-",
+                "--stdin-filepath",
+                "helper.rc",
+            ],
+            helper,
+        );
+        bad_parent.says(Exit::Diagnostics, "bad_parent.rc:");
+        assert!(bad_parent.err.contains("R-WF-025"), "{}", bad_parent.show());
+
+        let bad_perm_disk = doc_pipe(
+            sym_tree.path(),
+            &["--json", "cache_seed.rc", "bad_perm.rc"],
+            "",
+        );
+        bad_perm_disk.says(Exit::Diagnostics, "bad_perm.rc:");
+        assert!(
+            bad_perm_disk.err.contains("R-WF-025"),
+            "{}",
+            bad_perm_disk.show()
+        );
+
+        let bad_perm_virt = doc_pipe(
+            sym_tree.path(),
+            &[
+                "--json",
+                "bad_perm.rc",
+                "-",
+                "--stdin-filepath",
+                "helper.rc",
+            ],
+            helper,
+        );
+        bad_perm_virt.says(Exit::Diagnostics, "bad_perm.rc:");
+        assert!(
+            bad_perm_virt.err.contains("R-WF-025"),
+            "{}",
+            bad_perm_virt.show()
+        );
+    }
+}

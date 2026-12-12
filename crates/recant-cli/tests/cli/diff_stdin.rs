@@ -1455,10 +1455,35 @@ fn diff_help_man_and_completions_list_stdin() {
 fn diff_stdin_same_path_keeps_stdin_and_on_disk_sources_distinct() {
     let tree = Tree::new(
         "diff-stdin-same-path",
-        &[("a.rc", CLEAN_BASE), ("b.rc", CLEAN_TARGET)],
+        &[
+            ("a.rc", CLEAN_BASE),
+            ("b.rc", CLEAN_TARGET),
+            ("helper.rc", LIB),
+            (
+                "base_good.rc",
+                "edition \"2027\"\nimport \"helper.rc\" as L\nx: u32\nfn main() {\n  x += L::K\n}\n",
+            ),
+            (
+                "target_missing_dir.rc",
+                "edition \"2027\"\nimport \"./missing/../helper.rc\" as L\nx: u32\nfn main() {\n  x += L::K\n}\n",
+            ),
+            (
+                "target_trailing_dot.rc",
+                "edition \"2027\"\nimport \"helper.rc/.\" as L\nx: u32\nfn main() {\n  x += L::K\n}\n",
+            ),
+        ],
     );
     let expected_fwd = diff_pipe(tree.path(), &["--json", "a.rc", "b.rc"], "");
     assert_eq!(expected_fwd.code, Some(Exit::Ok as i32));
+    let expected_rev = diff_pipe(tree.path(), &["--json", "b.rc", "a.rc"], "");
+    assert_eq!(expected_rev.code, Some(Exit::Ok as i32));
+    let same_file = diff_pipe(tree.path(), &["--json", "a.rc", "a.rc"], "");
+    assert_eq!(
+        same_file.code,
+        Some(Exit::Ok as i32),
+        "{}",
+        same_file.show()
+    );
 
     let stdin_as_target = diff_pipe(
         tree.path(),
@@ -1471,11 +1496,15 @@ fn diff_stdin_same_path_keeps_stdin_and_on_disk_sources_distinct() {
         "{}",
         stdin_as_target.show()
     );
-    assert!(
-        stdin_as_target.out.contains("\"delta\"") && !stdin_as_target.out.contains("\"same\":true"),
-        "{}",
-        stdin_as_target.show()
+    assert_eq!(
+        stdin_as_target.out,
+        expected_fwd.out.replace(
+            "\"base\":\"a.rc\",\"target\":\"b.rc\"",
+            "\"base\":\"a.rc\",\"target\":\"a.rc\""
+        ),
+        "stdin as target must match a.rc vs b.rc"
     );
+    assert_ne!(stdin_as_target.out, same_file.out);
 
     let stdin_as_base = diff_pipe(
         tree.path(),
@@ -1488,15 +1517,33 @@ fn diff_stdin_same_path_keeps_stdin_and_on_disk_sources_distinct() {
         "{}",
         stdin_as_base.show()
     );
-    assert_ne!(stdin_as_base.out, stdin_as_target.out);
-
-    let same_file = diff_pipe(tree.path(), &["--json", "a.rc", "a.rc"], "");
     assert_eq!(
-        same_file.code,
-        Some(Exit::Ok as i32),
-        "{}",
-        same_file.show()
+        stdin_as_base.out,
+        expected_rev.out.replace(
+            "\"base\":\"b.rc\",\"target\":\"a.rc\"",
+            "\"base\":\"a.rc\",\"target\":\"a.rc\""
+        ),
+        "stdin as base must match b.rc vs a.rc"
     );
+    assert_ne!(stdin_as_base.out, same_file.out);
+
+    diff_pipe(tree.path(), &["--json", "a.rc", "missing/../a.rc"], "")
+        .says(Exit::Io, "recant: missing/../a.rc:");
+    diff_pipe(tree.path(), &["--json", "a.rc", "a.rc/"], "").says(Exit::Io, "recant: a.rc/:");
+    let bad_dir = diff_pipe(
+        tree.path(),
+        &["--json", "base_good.rc", "target_missing_dir.rc"],
+        "",
+    );
+    bad_dir.says(Exit::Diagnostics, "target_missing_dir.rc:");
+    assert!(bad_dir.err.contains("R-WF-025"), "{}", bad_dir.show());
+    let bad_dot = diff_pipe(
+        tree.path(),
+        &["--json", "base_good.rc", "target_trailing_dot.rc"],
+        "",
+    );
+    bad_dot.says(Exit::Diagnostics, "target_trailing_dot.rc:");
+    assert!(bad_dot.err.contains("R-WF-025"), "{}", bad_dot.show());
 }
 
 #[cfg(unix)]
@@ -1749,5 +1796,72 @@ fn diff_fifo_probes_open_manifest_and_shared_imports_once() {
     assert!(
         r_stdout.contains("\"base\":\"a.rc\",\"target\":\"b.rc\""),
         "retarget: stdout={r_stdout}"
+    );
+
+    let abs_swap_tree = Tree::new(
+        "diff-fifo-abs-symlink-swap",
+        &[
+            (
+                "a.rc",
+                "edition \"2027\"\nimport \"shared.rc\" as shared\nx: u32\nfn main() {\n  x += shared::OLD\n}\n",
+            ),
+            (
+                "b.rc",
+                "edition \"2027\"\nimport \"shared.rc\" as shared\nx: u32\nfn main() {\n  x += shared::NEW\n}\n",
+            ),
+            (
+                "shared.rc",
+                "edition \"2027\"\nimport \"gate1.rc\" as g1\nimport \"gate2.rc\" as g2\nconst OLD: u32 = g1::A + g2::B\n",
+            ),
+            ("new.rc", "edition \"2027\"\nconst NEW: u32 = 7\n"),
+        ],
+    );
+    let gate1_fifo = abs_swap_tree.path().join("gate1.rc");
+    mkfifo(&gate1_fifo);
+    let gate2_fifo = abs_swap_tree.path().join("gate2.rc");
+    mkfifo(&gate2_fifo);
+    let abs_a = abs_swap_tree.path().join("a.rc");
+    let abs_b = abs_swap_tree.path().join("b.rc");
+    let abs_shared = abs_swap_tree.path().join("shared.rc");
+    let abs_new = abs_swap_tree.path().join("new.rc");
+    let mut abs_child = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .args([
+            "diff",
+            "--json",
+            abs_a.to_str().expect("utf8 a"),
+            abs_b.to_str().expect("utf8 b"),
+        ])
+        .current_dir(abs_swap_tree.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn recant diff abs swap");
+    write_fifo_bounded(
+        &gate1_fifo,
+        b"edition \"2027\"\nconst A: u32 = 1\n",
+        &mut abs_child,
+    )
+    .expect("feed gate1 FIFO");
+    fs::remove_file(&abs_shared).expect("remove shared.rc");
+    std::os::unix::fs::symlink(&abs_new, &abs_shared).expect("replace shared.rc with symlink");
+    write_fifo_bounded(
+        &gate2_fifo,
+        b"edition \"2027\"\nconst B: u32 = 2\n",
+        &mut abs_child,
+    )
+    .expect("feed gate2 FIFO");
+    let abs_out = wait_output_bounded(abs_child).expect("wait recant diff abs swap");
+    let abs_stdout = String::from_utf8_lossy(&abs_out.stdout);
+    let abs_stderr = String::from_utf8_lossy(&abs_out.stderr);
+    assert_eq!(
+        abs_out.status.code(),
+        Some(Exit::Ok as i32),
+        "abs swap: stdout={abs_stdout}\nstderr={abs_stderr}"
+    );
+    assert_eq!(abs_stderr, "", "abs swap: stderr={abs_stderr}");
+    assert!(
+        abs_stdout.contains("\"base\""),
+        "abs swap: stdout={abs_stdout}"
     );
 }

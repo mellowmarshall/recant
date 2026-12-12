@@ -7,7 +7,7 @@
 use super::summary::DirBound;
 use super::{Costs, Events, ProcId, Step, Worst, own_events, proc, statement, writes};
 use crate::interp::Site;
-use crate::ir::{Dir, Module, Proc};
+use crate::ir::{Dir, Instr, Module, Proc};
 
 fn callee(costs: &Costs, p: ProcId) -> impl Fn(usize) -> Option<Worst> + '_ {
     move |q| match Some(q) == p {
@@ -36,12 +36,23 @@ pub fn statements(m: &Module, costs: &Costs, p: ProcId) -> Vec<(Site, Worst)> {
     out
 }
 
+fn has_self_call(p: &Proc, me: usize) -> bool {
+    p.blocks.iter().any(|blk| {
+        blk.body
+            .iter()
+            .any(|instr| matches!(instr, Instr::Call { proc, .. } if *proc == me))
+    })
+}
+
 /// For each block of a recursive `p` and each class, the passes of the
 /// block in the class's worst run (module doc; a block off it, 1). Empty
 /// when `p` makes no self call the rule bounds.
 fn times(m: &Module, p: ProcId, callee: &dyn Fn(usize) -> Option<Worst>) -> Vec<[u64; 6]> {
-    let pr = proc(m, p);
     let Some(i) = p else { return Vec::new() };
+    let pr = proc(m, p);
+    if !has_self_call(pr, i) {
+        return Vec::new();
+    }
     let Ok(own) = own_events(pr, callee) else {
         return Vec::new();
     };

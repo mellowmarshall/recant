@@ -95,11 +95,7 @@ pub(crate) fn span(
                 }
             }
         }
-        let mut out = vec![Delta::Off(0); n];
-        let into = match range.contains(&j) {
-            true => &mut d,
-            false => &mut out,
-        };
+        let into = range.contains(&j).then_some(d.as_mut_slice());
         step(i, &mut at, into, writes);
     }
     // the same at the block's end: each slot of the tail must pass its own
@@ -124,23 +120,24 @@ fn any(d: &mut [Delta], k: Option<usize>) {
 
 /// One statement `i` of a forward pass: its slots moved in `at`, its
 /// changes added to `d`.
-fn step(i: &Instr, at: &mut HashMap<Value, usize>, d: &mut [Delta], writes: &[Vec<bool>]) {
-    let n = d.len();
+fn step(i: &Instr, at: &mut HashMap<Value, usize>, d: Option<&mut [Delta]>, writes: &[Vec<bool>]) {
     match i {
         Instr::Update { op, dst, src, e } => {
             let k = at.remove(src);
             if let Some(k) = k {
                 at.insert(*dst, k);
             }
-            let add = match (op, e) {
-                (UpdateOp::Add, Expr::Lit(c)) => Some(*c),
-                (UpdateOp::Sub, Expr::Lit(c)) => Some(c.wrapping_neg()),
-                (UpdateOp::Xor | UpdateOp::Rotl | UpdateOp::Rotr, Expr::Lit(0)) => Some(0),
-                _ => None,
-            };
-            match (k.and_then(|k| d.get_mut(k)), add) {
-                (Some(Delta::Off(o)), Some(c)) => *o = o.wrapping_add(c),
-                _ => any(d, k),
+            if let Some(d) = d {
+                let add = match (op, e) {
+                    (UpdateOp::Add, Expr::Lit(c)) => Some(*c),
+                    (UpdateOp::Sub, Expr::Lit(c)) => Some(c.wrapping_neg()),
+                    (UpdateOp::Xor | UpdateOp::Rotl | UpdateOp::Rotr, Expr::Lit(0)) => Some(0),
+                    _ => None,
+                };
+                match (k.and_then(|k| d.get_mut(k)), add) {
+                    (Some(Delta::Off(o)), Some(c)) => *o = o.wrapping_add(c),
+                    _ => any(d, k),
+                }
             }
         }
         Instr::Swap { dst, src } => {
@@ -149,8 +146,10 @@ fn step(i: &Instr, at: &mut HashMap<Value, usize>, d: &mut [Delta], writes: &[Ve
                 at.insert(dst.0, a);
                 at.insert(dst.1, b);
             }
-            any(d, a);
-            any(d, b);
+            if let Some(d) = d {
+                any(d, a);
+                any(d, b);
+            }
         }
         Instr::Call {
             proc,
@@ -158,34 +157,35 @@ fn step(i: &Instr, at: &mut HashMap<Value, usize>, d: &mut [Delta], writes: &[Ve
             results,
             ..
         } => {
-            // an argument out of its slot moves a word to another
-            // variable: that variable is written
-            for (i, v) in args.iter().enumerate() {
-                if at.get(v) != Some(&i) {
-                    any(d, Some(i));
+            if let Some(d) = d {
+                for (i, v) in args.iter().enumerate() {
+                    if at.get(v) != Some(&i) {
+                        any(d, Some(i));
+                    }
+                }
+                for (k, x) in d.iter_mut().enumerate() {
+                    if writes.get(*proc).is_none_or(|w| w[k]) {
+                        *x = Delta::Any;
+                    }
                 }
             }
-            *at = results.iter().enumerate().map(|(i, v)| (*v, i)).collect();
-            for (k, x) in d.iter_mut().enumerate().take(n) {
-                if writes.get(*proc).is_none_or(|w| w[k]) {
-                    *x = Delta::Any;
-                }
-            }
+            at.clear();
+            at.extend(results.iter().enumerate().map(|(i, v)| (*v, i)));
         }
         Instr::Mem { dst, src, .. } | Instr::Flag { dst, src, .. } => {
             let k = at.remove(src);
             if let Some(k) = k {
                 at.insert(*dst, k);
             }
-            // a park or wake keeps the word; a memory access or a burn
-            // writes it
-            if !matches!(
-                i,
-                Instr::Flag {
-                    op: FlagOp::Park { .. } | FlagOp::Wake { .. },
-                    ..
-                }
-            ) {
+            if let Some(d) = d
+                && !matches!(
+                    i,
+                    Instr::Flag {
+                        op: FlagOp::Park { .. } | FlagOp::Wake { .. },
+                        ..
+                    }
+                )
+            {
                 any(d, k);
             }
         }
@@ -539,4 +539,43 @@ pub(crate) fn dominates(l: &Level, v: usize, backs: &[usize]) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Delta::*, span, writes};
+
+    #[test]
+    fn span_tracks_slots_around_partial_ranges_and_call_boundaries() {
+        let parse = |call, tail| {
+            crate::parse::parse(&format!(
+                "vars k a b\nproc helper\nbegin(%0, %1, %2)\n  %3 := %1 += 1\n  end(%0, %3, %2)\n\
+                 proc r\nbegin(%0, %1, %2)\n  %3 := %0 -= 1\n  %4 := %1 += 5\n  ({call})\n\
+                 \x20 %8 := %5 += 2\n  end({tail})\n\
+                 proc main\nbegin(%0, %1, %2)\n  (%3, %4, %5) := call r(%0, %1, %2)\n  end(%3, %4, %5)\n"
+            ))
+            .expect("R-MIR")
+        };
+        let m = parse("%5, %6, %7) := call helper(%3, %4, %2", "%8, %6, %7");
+        let (w, blk) = (writes(&m), &m.procs[1].blocks[0]);
+        assert_eq!(
+            span(blk, 3, &w, 0..2, false),
+            [Off(u32::MAX), Off(5), Off(0)]
+        );
+        assert_eq!(span(blk, 3, &w, 3..4, true), [Off(2), Off(0), Off(0)]);
+        assert_eq!(
+            span(blk, 3, &w, 0..1, true),
+            [Off(u32::MAX), Off(0), Off(0)]
+        );
+        assert_eq!(span(blk, 3, &w, 0..4, true), [Off(1), Any, Off(0)]);
+
+        let moved = parse("%5, %6, %7) := call helper(%4, %3, %2", "%6, %8, %7");
+        let (wm, mb) = (writes(&moved), &moved.procs[1].blocks[0]);
+        assert_eq!(span(mb, 3, &wm, 0..2, false), [Any, Any, Off(0)]);
+        assert_eq!(
+            span(mb, 3, &wm, 0..1, false),
+            [Off(u32::MAX), Off(0), Off(0)]
+        );
+        assert_eq!(span(mb, 3, &wm, 0..1, true), [Any, Any, Off(0)]);
+    }
 }

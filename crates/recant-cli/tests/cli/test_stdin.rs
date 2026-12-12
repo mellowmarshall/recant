@@ -2090,10 +2090,22 @@ fn test_cache_handles_virtual_absent_dirs_pkg_markers_and_dangling_symlinks() {
                     "cache_seed.rc",
                     "// run: [1] -> [3]\nedition \"2027\"\nimport \"helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n",
                 ),
+                (
+                    "marked_dot_imp.rc",
+                    "// run: [1] -> [3]\nedition \"2027\"\nimport \"./marked_dot.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "marked_slash_imp.rc",
+                    "// run: [1] -> [3]\nedition \"2027\"\nimport \"./marked_slash.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n",
+                ),
             ],
         );
         std::os::unix::fs::symlink("missing-dir", sym_tree.path().join("alias"))
             .expect("dangling dir symlink");
+        std::os::unix::fs::symlink("helper.rc/.", sym_tree.path().join("marked_dot.rc"))
+            .expect("marked dot symlink");
+        std::os::unix::fs::symlink("helper.rc/", sym_tree.path().join("marked_slash.rc"))
+            .expect("marked slash symlink");
         let locked = sym_tree.path().join("locked");
         fs::create_dir_all(&locked).expect("locked dir");
         let _restore = RestoreMode(locked.clone());
@@ -2111,6 +2123,21 @@ fn test_cache_handles_virtual_absent_dirs_pkg_markers_and_dangling_symlinks() {
             helper,
         );
         assert_eq!(ok_alias.code, Some(Exit::Ok as i32), "{}", ok_alias.show());
+
+        for marked in ["marked_dot_imp.rc", "marked_slash_imp.rc"] {
+            let res = test_in(
+                sym_tree.path(),
+                &["--json", marked, "-", "--stdin-filepath", "helper.rc"],
+                helper,
+            );
+            assert_eq!(
+                res.code,
+                Some(Exit::Diagnostics as i32),
+                "{marked}: {}",
+                res.show()
+            );
+            assert!(res.out.contains("R-WF-025"), "{marked}: {}", res.show());
+        }
 
         let bad_parent = test_in(
             sym_tree.path(),
@@ -2131,44 +2158,46 @@ fn test_cache_handles_virtual_absent_dirs_pkg_markers_and_dangling_symlinks() {
         );
         assert!(bad_parent.out.contains("R-WF-025"), "{}", bad_parent.show());
 
-        let bad_perm_disk = test_in(
-            sym_tree.path(),
-            &["--json", "cache_seed.rc", "bad_perm.rc"],
-            "",
-        );
-        assert_eq!(
-            bad_perm_disk.code,
-            Some(Exit::Diagnostics as i32),
-            "{}",
-            bad_perm_disk.show()
-        );
-        assert!(
-            bad_perm_disk.out.contains("R-WF-025"),
-            "{}",
-            bad_perm_disk.show()
-        );
+        if fs::read_to_string(sym_tree.path().join("locked/../helper.rc")).is_err() {
+            let bad_perm_disk = test_in(
+                sym_tree.path(),
+                &["--json", "cache_seed.rc", "bad_perm.rc"],
+                "",
+            );
+            assert_eq!(
+                bad_perm_disk.code,
+                Some(Exit::Diagnostics as i32),
+                "{}",
+                bad_perm_disk.show()
+            );
+            assert!(
+                bad_perm_disk.out.contains("R-WF-025"),
+                "{}",
+                bad_perm_disk.show()
+            );
 
-        let bad_perm_virt = test_in(
-            sym_tree.path(),
-            &[
-                "--json",
-                "bad_perm.rc",
-                "-",
-                "--stdin-filepath",
-                "helper.rc",
-            ],
-            helper,
-        );
-        assert_eq!(
-            bad_perm_virt.code,
-            Some(Exit::Diagnostics as i32),
-            "{}",
-            bad_perm_virt.show()
-        );
-        assert!(
-            bad_perm_virt.out.contains("R-WF-025"),
-            "{}",
-            bad_perm_virt.show()
-        );
+            let bad_perm_virt = test_in(
+                sym_tree.path(),
+                &[
+                    "--json",
+                    "bad_perm.rc",
+                    "-",
+                    "--stdin-filepath",
+                    "helper.rc",
+                ],
+                helper,
+            );
+            assert_eq!(
+                bad_perm_virt.code,
+                Some(Exit::Diagnostics as i32),
+                "{}",
+                bad_perm_virt.show()
+            );
+            assert!(
+                bad_perm_virt.out.contains("R-WF-025"),
+                "{}",
+                bad_perm_virt.show()
+            );
+        }
     }
 }

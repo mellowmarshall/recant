@@ -255,6 +255,13 @@ fn normalize_virtual_lookup(path: &Path, follow_leaf: bool) -> Option<PathBuf> {
                         Err(_) => {
                             let can_follow = follow_leaf || !queue.is_empty();
                             if can_follow && let Ok(target) = fs::read_link(&cur) {
+                                if queue.is_empty()
+                                    && (ends_with_dir_marker(&target)
+                                        || target == Path::new(".")
+                                        || target == Path::new(".."))
+                                {
+                                    return None;
+                                }
                                 if hops >= 40 {
                                     return None;
                                 }

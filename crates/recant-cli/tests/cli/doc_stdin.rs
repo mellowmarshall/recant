@@ -1875,10 +1875,22 @@ fn doc_cache_handles_virtual_absent_dirs_pkg_markers_and_dangling_symlinks() {
                     "cache_seed.rc",
                     "//! Seed.\nedition \"2027\"\nimport \"helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
                 ),
+                (
+                    "marked_dot_imp.rc",
+                    "//! Marked dot.\nedition \"2027\"\nimport \"./marked_dot.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "marked_slash_imp.rc",
+                    "//! Marked slash.\nedition \"2027\"\nimport \"./marked_slash.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+                ),
             ],
         );
         std::os::unix::fs::symlink("missing-dir", sym_tree.path().join("alias"))
             .expect("dangling dir symlink");
+        std::os::unix::fs::symlink("helper.rc/.", sym_tree.path().join("marked_dot.rc"))
+            .expect("marked dot symlink");
+        std::os::unix::fs::symlink("helper.rc/", sym_tree.path().join("marked_slash.rc"))
+            .expect("marked slash symlink");
         let locked = sym_tree.path().join("locked");
         fs::create_dir_all(&locked).expect("locked dir");
         let _restore = RestoreMode(locked.clone());
@@ -1897,6 +1909,16 @@ fn doc_cache_handles_virtual_absent_dirs_pkg_markers_and_dangling_symlinks() {
         );
         ok_alias.ok();
 
+        for marked in ["marked_dot_imp.rc", "marked_slash_imp.rc"] {
+            let res = doc_pipe(
+                sym_tree.path(),
+                &["--json", marked, "-", "--stdin-filepath", "helper.rc"],
+                helper,
+            );
+            res.says(Exit::Diagnostics, &format!("{marked}:"));
+            assert!(res.err.contains("R-WF-025"), "{marked}: {}", res.show());
+        }
+
         let bad_parent = doc_pipe(
             sym_tree.path(),
             &[
@@ -1911,34 +1933,36 @@ fn doc_cache_handles_virtual_absent_dirs_pkg_markers_and_dangling_symlinks() {
         bad_parent.says(Exit::Diagnostics, "bad_parent.rc:");
         assert!(bad_parent.err.contains("R-WF-025"), "{}", bad_parent.show());
 
-        let bad_perm_disk = doc_pipe(
-            sym_tree.path(),
-            &["--json", "cache_seed.rc", "bad_perm.rc"],
-            "",
-        );
-        bad_perm_disk.says(Exit::Diagnostics, "bad_perm.rc:");
-        assert!(
-            bad_perm_disk.err.contains("R-WF-025"),
-            "{}",
-            bad_perm_disk.show()
-        );
+        if fs::read_to_string(sym_tree.path().join("locked/../helper.rc")).is_err() {
+            let bad_perm_disk = doc_pipe(
+                sym_tree.path(),
+                &["--json", "cache_seed.rc", "bad_perm.rc"],
+                "",
+            );
+            bad_perm_disk.says(Exit::Diagnostics, "bad_perm.rc:");
+            assert!(
+                bad_perm_disk.err.contains("R-WF-025"),
+                "{}",
+                bad_perm_disk.show()
+            );
 
-        let bad_perm_virt = doc_pipe(
-            sym_tree.path(),
-            &[
-                "--json",
-                "bad_perm.rc",
-                "-",
-                "--stdin-filepath",
-                "helper.rc",
-            ],
-            helper,
-        );
-        bad_perm_virt.says(Exit::Diagnostics, "bad_perm.rc:");
-        assert!(
-            bad_perm_virt.err.contains("R-WF-025"),
-            "{}",
-            bad_perm_virt.show()
-        );
+            let bad_perm_virt = doc_pipe(
+                sym_tree.path(),
+                &[
+                    "--json",
+                    "bad_perm.rc",
+                    "-",
+                    "--stdin-filepath",
+                    "helper.rc",
+                ],
+                helper,
+            );
+            bad_perm_virt.says(Exit::Diagnostics, "bad_perm.rc:");
+            assert!(
+                bad_perm_virt.err.contains("R-WF-025"),
+                "{}",
+                bad_perm_virt.show()
+            );
+        }
     }
 }

@@ -140,6 +140,9 @@ impl Terms<'_, '_> {
                     BinOp::Eq => "EEq",
                     BinOp::Lt => "ELt",
                     BinOp::Mul => "EMul",
+                    BinOp::Shl => "EShlw",
+                    BinOp::Shr => "EShrw",
+                    BinOp::Sar => "ESarw",
                     _ => {
                         return Err(Diagnostic::new(
                             Code::Syntax,

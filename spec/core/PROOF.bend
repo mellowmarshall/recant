@@ -1021,6 +1021,24 @@ def eval_upd(+op: C.Op, +e: C.Exp, +s: C.Store, +x: Nat, +k: Word(32n), +no: {C.
       %eval_upd(op, a, s, x, k, or_false_l(C.occurs(x, a), C.occurs(x, b), no)) :
         {Word.mul(32n, C.eval(a, C.upd(op, s, x, k)), C.eval(b, C.upd(op, s, x, k))) == Word.mul(32n, _, C.eval(b, C.upd(op, s, x, k))) : Word(32n)}
       {==}
+    case C.EShlw{a, b}:
+      %eval_upd(op, b, s, x, k, or_false_r(C.occurs(x, a), C.occurs(x, b), no)) :
+        {C.shlk(C.shamt(C.eval(b, C.upd(op, s, x, k))), C.eval(a, C.upd(op, s, x, k))) == C.shlk(C.shamt(_), C.eval(a, s)) : Word(32n)}
+      %eval_upd(op, a, s, x, k, or_false_l(C.occurs(x, a), C.occurs(x, b), no)) :
+        {C.shlk(C.shamt(C.eval(b, C.upd(op, s, x, k))), C.eval(a, C.upd(op, s, x, k))) == C.shlk(C.shamt(C.eval(b, C.upd(op, s, x, k))), _) : Word(32n)}
+      {==}
+    case C.EShrw{a, b}:
+      %eval_upd(op, b, s, x, k, or_false_r(C.occurs(x, a), C.occurs(x, b), no)) :
+        {C.shrk(C.shamt(C.eval(b, C.upd(op, s, x, k))), C.eval(a, C.upd(op, s, x, k))) == C.shrk(C.shamt(_), C.eval(a, s)) : Word(32n)}
+      %eval_upd(op, a, s, x, k, or_false_l(C.occurs(x, a), C.occurs(x, b), no)) :
+        {C.shrk(C.shamt(C.eval(b, C.upd(op, s, x, k))), C.eval(a, C.upd(op, s, x, k))) == C.shrk(C.shamt(C.eval(b, C.upd(op, s, x, k))), _) : Word(32n)}
+      {==}
+    case C.ESarw{a, b}:
+      %eval_upd(op, b, s, x, k, or_false_r(C.occurs(x, a), C.occurs(x, b), no)) :
+        {C.sark(C.shamt(C.eval(b, C.upd(op, s, x, k))), C.eval(a, C.upd(op, s, x, k))) == C.sark(C.shamt(_), C.eval(a, s)) : Word(32n)}
+      %eval_upd(op, a, s, x, k, or_false_l(C.occurs(x, a), C.occurs(x, b), no)) :
+        {C.sark(C.shamt(C.eval(b, C.upd(op, s, x, k))), C.eval(a, C.upd(op, s, x, k))) == C.sark(C.shamt(C.eval(b, C.upd(op, s, x, k))), _) : Word(32n)}
+      {==}
     case C.EShl{a, sh}:
       %eval_upd(op, a, s, x, k, no) :
         {C.shlk(sh, C.eval(a, C.upd(op, s, x, k))) == C.shlk(sh, _) : Word(32n)}
@@ -1090,6 +1108,24 @@ def eval_vset(+e: C.Exp, +s: C.Store, +x: Nat, +k: Word(32n), +no: {C.occurs(x, 
       %eval_vset(a, s, x, k, or_false_l(C.occurs(x, a), C.occurs(x, b), no)) :
         {Word.mul(32n, C.eval(a, C.vset(s, x, k)), C.eval(b, C.vset(s, x, k))) == Word.mul(32n, _, C.eval(b, C.vset(s, x, k))) : Word(32n)}
       {==}
+    case C.EShlw{a, b}:
+      %eval_vset(b, s, x, k, or_false_r(C.occurs(x, a), C.occurs(x, b), no)) :
+        {C.shlk(C.shamt(C.eval(b, C.vset(s, x, k))), C.eval(a, C.vset(s, x, k))) == C.shlk(C.shamt(_), C.eval(a, s)) : Word(32n)}
+      %eval_vset(a, s, x, k, or_false_l(C.occurs(x, a), C.occurs(x, b), no)) :
+        {C.shlk(C.shamt(C.eval(b, C.vset(s, x, k))), C.eval(a, C.vset(s, x, k))) == C.shlk(C.shamt(C.eval(b, C.vset(s, x, k))), _) : Word(32n)}
+      {==}
+    case C.EShrw{a, b}:
+      %eval_vset(b, s, x, k, or_false_r(C.occurs(x, a), C.occurs(x, b), no)) :
+        {C.shrk(C.shamt(C.eval(b, C.vset(s, x, k))), C.eval(a, C.vset(s, x, k))) == C.shrk(C.shamt(_), C.eval(a, s)) : Word(32n)}
+      %eval_vset(a, s, x, k, or_false_l(C.occurs(x, a), C.occurs(x, b), no)) :
+        {C.shrk(C.shamt(C.eval(b, C.vset(s, x, k))), C.eval(a, C.vset(s, x, k))) == C.shrk(C.shamt(C.eval(b, C.vset(s, x, k))), _) : Word(32n)}
+      {==}
+    case C.ESarw{a, b}:
+      %eval_vset(b, s, x, k, or_false_r(C.occurs(x, a), C.occurs(x, b), no)) :
+        {C.sark(C.shamt(C.eval(b, C.vset(s, x, k))), C.eval(a, C.vset(s, x, k))) == C.sark(C.shamt(_), C.eval(a, s)) : Word(32n)}
+      %eval_vset(a, s, x, k, or_false_l(C.occurs(x, a), C.occurs(x, b), no)) :
+        {C.sark(C.shamt(C.eval(b, C.vset(s, x, k))), C.eval(a, C.vset(s, x, k))) == C.sark(C.shamt(C.eval(b, C.vset(s, x, k))), _) : Word(32n)}
+      {==}
     case C.EShl{a, sh}:
       %eval_vset(a, s, x, k, no) :
         {C.shlk(sh, C.eval(a, C.vset(s, x, k))) == C.shlk(sh, _) : Word(32n)}
@@ -1158,6 +1194,24 @@ def eval_mset(+e: C.Exp, +s: C.Store, +x: Word(32n), +k: Word(32n)) ->
         {Word.mul(32n, C.eval(a, C.mset(s, x, k)), C.eval(b, C.mset(s, x, k))) == Word.mul(32n, C.eval(a, s), _) : Word(32n)}
       %eval_mset(a, s, x, k) :
         {Word.mul(32n, C.eval(a, C.mset(s, x, k)), C.eval(b, C.mset(s, x, k))) == Word.mul(32n, _, C.eval(b, C.mset(s, x, k))) : Word(32n)}
+      {==}
+    case C.EShlw{a, b}:
+      %eval_mset(b, s, x, k) :
+        {C.shlk(C.shamt(C.eval(b, C.mset(s, x, k))), C.eval(a, C.mset(s, x, k))) == C.shlk(C.shamt(_), C.eval(a, s)) : Word(32n)}
+      %eval_mset(a, s, x, k) :
+        {C.shlk(C.shamt(C.eval(b, C.mset(s, x, k))), C.eval(a, C.mset(s, x, k))) == C.shlk(C.shamt(C.eval(b, C.mset(s, x, k))), _) : Word(32n)}
+      {==}
+    case C.EShrw{a, b}:
+      %eval_mset(b, s, x, k) :
+        {C.shrk(C.shamt(C.eval(b, C.mset(s, x, k))), C.eval(a, C.mset(s, x, k))) == C.shrk(C.shamt(_), C.eval(a, s)) : Word(32n)}
+      %eval_mset(a, s, x, k) :
+        {C.shrk(C.shamt(C.eval(b, C.mset(s, x, k))), C.eval(a, C.mset(s, x, k))) == C.shrk(C.shamt(C.eval(b, C.mset(s, x, k))), _) : Word(32n)}
+      {==}
+    case C.ESarw{a, b}:
+      %eval_mset(b, s, x, k) :
+        {C.sark(C.shamt(C.eval(b, C.mset(s, x, k))), C.eval(a, C.mset(s, x, k))) == C.sark(C.shamt(_), C.eval(a, s)) : Word(32n)}
+      %eval_mset(a, s, x, k) :
+        {C.sark(C.shamt(C.eval(b, C.mset(s, x, k))), C.eval(a, C.mset(s, x, k))) == C.sark(C.shamt(C.eval(b, C.mset(s, x, k))), _) : Word(32n)}
       {==}
     case C.EShl{a, sh}:
       %eval_mset(a, s, x, k) :
@@ -2717,6 +2771,15 @@ def fnone_flive(+f: C.Flags, +e: C.Exp, +h: {C.fnone(f) == True{} : Bool}) -> {C
     case C.EMul{a, b}:
       %Equal.sym(Bool, C.flive(f, a), True{}, fnone_flive(f, a, h)) : {Bool.and(_, C.flive(f, b)) == True{} : Bool}
       fnone_flive(f, b, h)
+    case C.EShlw{a, b}:
+      %Equal.sym(Bool, C.flive(f, a), True{}, fnone_flive(f, a, h)) : {Bool.and(_, C.flive(f, b)) == True{} : Bool}
+      fnone_flive(f, b, h)
+    case C.EShrw{a, b}:
+      %Equal.sym(Bool, C.flive(f, a), True{}, fnone_flive(f, a, h)) : {Bool.and(_, C.flive(f, b)) == True{} : Bool}
+      fnone_flive(f, b, h)
+    case C.ESarw{a, b}:
+      %Equal.sym(Bool, C.flive(f, a), True{}, fnone_flive(f, a, h)) : {Bool.and(_, C.flive(f, b)) == True{} : Bool}
+      fnone_flive(f, b, h)
     case C.ENot{a}:
       fnone_flive(f, a, h)
     case C.EShl{a, k}:
@@ -3427,13 +3490,13 @@ def Laws.upd_def(op, h, t, p, x, k, z, m):
   ({==}, {==}, {==}, {==}, {==}, {==})
 
 def Laws.eval_def(v, x, k, a, b, s):
-  ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
+  ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
 
 def Laws.occurs_def(x, v, y, k, a, b):
-  ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
+  ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
 
 def Laws.vars_in_def(n, v, y, k, a, b):
-  ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
+  ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
 
 def Laws.upd_ok_def(x, e, s):
   {==}
@@ -3940,7 +4003,10 @@ def Laws.length_kept(ps, k, c, it, first, st):
 # --------------------------------------
 
 def Laws.shift_def(p, w):
-  ({==}, {==}, {==}, {==})
+  ({==}, {==}, {==}, {==}, {==}, {==})
+
+def Laws.sar1_def(b, t):
+  {==}
 
 def Laws.rot_def(p, b, h, t, u, w):
   ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
@@ -3950,6 +4016,72 @@ def Laws.rotr1_def(b, t):
 
 def Laws.amt_def(n, m, h, t, w, v):
   ({==}, {==}, {==})
+
+def Laws.shamt_def(n, m, h, t, w, v):
+  ({==}, {==}, {==}, {==}, {==})
+
+def Laws.shamt_high(w, h):
+  %Equal.sym(Bool, C.nonzero(27n, C.whi(5n, 27n, w)), True{}, h) : {C.shsel(_, w) == 32n : Nat}
+  {==}
+
+def Laws.shamt_low(w, h):
+  %Equal.sym(Bool, C.nonzero(27n, C.whi(5n, 27n, w)), False{}, h) : {C.shsel(_, w) == C.amt(w) : Nat}
+  {==}
+
+def peel0(+w: Word(0n), P: Word(0n) -> Type, f: P(WNil{})) -> P(w):
+  match w:
+    case WNil{}:
+      f
+
+def peel8(-n: Nat, +w: Word(8n+n), P: Word(8n+n) -> Type,
+  f: @b0:Bool -> @b1:Bool -> @b2:Bool -> @b3:Bool -> @b4:Bool -> @b5:Bool -> @b6:Bool -> @b7:Bool -> @r:Word(n) ->
+    P(WCon{b0, WCon{b1, WCon{b2, WCon{b3, WCon{b4, WCon{b5, WCon{b6, WCon{b7, r}}}}}}}})) -> P(w):
+  match w:
+    case WCon{b0, t1}:
+      match t1:
+        case WCon{b1, t2}:
+          match t2:
+            case WCon{b2, t3}:
+              match t3:
+                case WCon{b3, t4}:
+                  match t4:
+                    case WCon{b4, t5}:
+                      match t5:
+                        case WCon{b5, t6}:
+                          match t6:
+                            case WCon{b6, t7}:
+                              match t7:
+                                case WCon{b7, r}:
+                                  f(b0, b1, b2, b3, b4, b5, b6, b7, r)
+
+def w32_sat_ty(+a: Word(32n)) -> Type:
+  {C.shlk(32n, a) == Word.zero(32n) : Word(32n)} &
+    {C.shrk(32n, a) == Word.zero(32n) : Word(32n)} &
+    {C.sark(32n, a) == Laws.wfill(32n, C.wlast(31n, a)) : Word(32n)} &
+    {C.sark(31n, a) == Laws.wfill(32n, C.wlast(31n, a)) : Word(32n)}
+
+def w32_sat(+a: Word(32n)) -> w32_sat_ty(a):
+  peel8(24n, a, w => w32_sat_ty(w),
+    +b0 => +b1 => +b2 => +b3 => +b4 => +b5 => +b6 => +b7 => +r1 =>
+      peel8(16n, r1, r => w32_sat_ty(WCon{b0, WCon{b1, WCon{b2, WCon{b3, WCon{b4, WCon{b5, WCon{b6, WCon{b7, r}}}}}}}}),
+        +b8 => +b9 => +b10 => +b11 => +b12 => +b13 => +b14 => +b15 => +r2 =>
+          peel8(8n, r2, r => w32_sat_ty(WCon{b0, WCon{b1, WCon{b2, WCon{b3, WCon{b4, WCon{b5, WCon{b6, WCon{b7, WCon{b8, WCon{b9, WCon{b10, WCon{b11, WCon{b12, WCon{b13, WCon{b14, WCon{b15, r}}}}}}}}}}}}}}}}),
+            +b16 => +b17 => +b18 => +b19 => +b20 => +b21 => +b22 => +b23 => +r3 =>
+              peel8(0n, r3, r => w32_sat_ty(WCon{b0, WCon{b1, WCon{b2, WCon{b3, WCon{b4, WCon{b5, WCon{b6, WCon{b7, WCon{b8, WCon{b9, WCon{b10, WCon{b11, WCon{b12, WCon{b13, WCon{b14, WCon{b15, WCon{b16, WCon{b17, WCon{b18, WCon{b19, WCon{b20, WCon{b21, WCon{b22, WCon{b23, r}}}}}}}}}}}}}}}}}}}}}}}}),
+                +b24 => +b25 => +b26 => +b27 => +b28 => +b29 => +b30 => +b31 => +r4 =>
+                  peel0(r4, r => w32_sat_ty(WCon{b0, WCon{b1, WCon{b2, WCon{b3, WCon{b4, WCon{b5, WCon{b6, WCon{b7, WCon{b8, WCon{b9, WCon{b10, WCon{b11, WCon{b12, WCon{b13, WCon{b14, WCon{b15, WCon{b16, WCon{b17, WCon{b18, WCon{b19, WCon{b20, WCon{b21, WCon{b22, WCon{b23, WCon{b24, WCon{b25, WCon{b26, WCon{b27, WCon{b28, WCon{b29, WCon{b30, WCon{b31, r}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}),
+                    ({==}, {==}, {==}, {==}))))))
+
+def Laws.wshift_sat(a, k, h):
+  %Equal.sym(Bool, C.nonzero(27n, C.whi(5n, 27n, k)), True{}, h) :
+    {C.shlk(C.shsel(_, k), a) == Word.zero(32n) : Word(32n)} &
+      {C.shrk(C.shsel(_, k), a) == Word.zero(32n) : Word(32n)} &
+      {C.sark(C.shsel(_, k), a) == Laws.wfill(32n, C.wlast(31n, a)) : Word(32n)} &
+      {C.sark(31n, a) == Laws.wfill(32n, C.wlast(31n, a)) : Word(32n)}
+  w32_sat(a)
+
+def Laws.wshift_runs():
+  ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
 
 def Laws.example_mac_def(x, y, z):
   ({==}, {==}, {==}, {==})
@@ -4125,7 +4257,7 @@ def Laws.exch_def(s, x, a):
   {==}
 
 def Laws.flags_def(z, h, t, m, p, f, q, y, x, v, a, b, k, e, s):
-  ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
+  ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
 
 def Laws.park_def(z, y, h, t, m, p, x):
   ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})

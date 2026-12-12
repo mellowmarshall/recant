@@ -37,6 +37,9 @@ pub fn eval(e: &Exp, store: &[String]) -> Option<String> {
                 Bin::Eq => b2w(&eq(&a, &b)),
                 Bin::Lt => b2w(&app("bvult", &[&a, &b])),
                 Bin::Mul => mul(32, &a, &b),
+                Bin::Shl => app("bvshl", &[&a, &b]),
+                Bin::Shr => app("bvlshr", &[&a, &b]),
+                Bin::Sar => app("bvashr", &[&a, &b]),
             }
         }
         Exp::Not(a) => b2w(&not(&truth(&eval(a, store)?))),

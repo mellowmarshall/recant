@@ -6,13 +6,13 @@ use crate::args::Engine;
 use crate::args_test::Engines;
 use crate::named_enum::{self, Value};
 use crate::{named_store, named_store_render};
-use recant_syntax::host_layout::{self, Layout};
+use recant_syntax::host_layout::Layout;
 use recant_syntax::render::string;
 use std::path::Path;
 
 pub(super) enum Typed {
     Set(Store, String),
-    Raw(Option<String>),
+    Raw(Option<Result<Box<Built>, String>>, Option<String>),
 }
 
 pub(super) struct Live {
@@ -22,9 +22,12 @@ pub(super) struct Live {
 }
 
 pub(super) fn live(defs: &Defs, store: &Store) -> Result<Live, String> {
-    let built = check::defs(defs)?;
-    let layout = host_layout::read_file_tagged(&defs.path(), &defs.source(None, None), false)
-        .map_err(|ds| check::diagnostics(&ds))?;
+    let mut built = check::defs_with_layout(defs)?;
+    let layout = match built.layout.take() {
+        Some(Ok(layout)) => layout,
+        Some(Err(ds)) => return Err(check::diagnostics(&ds)),
+        None => return Err("the host layout of this program could not be read".into()),
+    };
     let mut words: Vec<u32> = built
         .module
         .vars
@@ -67,15 +70,22 @@ pub(super) fn set(defs: &Defs, store: &Store, target: &str, value: &str) -> Resu
         ));
     }
     if target.starts_with("m[") {
-        return Ok(Typed::Raw(None));
+        return Ok(Typed::Raw(None, None));
     }
-    let Ok(live) = live(defs, store) else {
-        return Ok(Typed::Raw(None));
+    let mut built = match check::defs_with_layout(defs) {
+        Ok(built) => built,
+        Err(err) => return Ok(Typed::Raw(Some(Err(err)), None)),
     };
-    let (ty, slots) = match named_store::slots(&live.layout, &live.built.module.vars, target) {
+    let Some(Ok(layout)) = built.layout.take() else {
+        return Ok(Typed::Raw(Some(Ok(Box::new(built))), None));
+    };
+    let (ty, slots) = match named_store::slots(&layout, &built.module.vars, target) {
         Ok(found) => found,
         Err(e) if e.starts_with("unknown variable `") => {
-            return Ok(Typed::Raw(Some(format!("`{target}`: {e}"))));
+            return Ok(Typed::Raw(
+                Some(Ok(Box::new(built))),
+                Some(format!("`{target}`: {e}")),
+            ));
         }
         Err(e) => return Err(format!("`{target}`: {e}")),
     };
@@ -99,9 +109,15 @@ pub(super) fn set(defs: &Defs, store: &Store, target: &str, value: &str) -> Resu
             )
         }
     };
-    let mut flat = live.words;
+    let mut flat: Vec<u32> = built
+        .module
+        .vars
+        .iter()
+        .map(|n| store.var(n).unwrap_or(0))
+        .collect();
+    flat.extend(store.memory(&built));
     named_store::write(&mut flat, &slots, &words)?;
-    Ok(Typed::Set(sync(store, &live.built, &flat), text))
+    Ok(Typed::Set(sync(store, &built, &flat), text))
 }
 
 pub(super) fn with(text: String, fields: String) -> Result<Reply, String> {

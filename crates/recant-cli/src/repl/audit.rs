@@ -1,7 +1,7 @@
 #![doc = "Static R-MIR site audits for `recant repl`: `:parks`, `:ios`, `:calls`, `:branches`, `:mems`, `:swaps`, `:burns`, `:updates`, `:horizons`, `:ins`, and `:outs`."]
 
 use super::exec::Limits;
-use super::inspect::{procedures, session, with};
+use super::inspect::{procedures, session, session_with_layout, with};
 use super::session::Defs;
 use super::{Reply, render};
 use recant_mir::ir::{Dir, FlagOp, Instr, Link, MemOp, Module, Proc, Region, UpdateOp, Value};
@@ -14,15 +14,15 @@ fn carry(slot: &mut HashMap<Value, usize>, dst: Value, src: Value) -> Option<usi
     at
 }
 
-fn label_map(defs: &Defs) -> Option<HashMap<String, String>> {
-    let layout =
-        recant_syntax::host_layout::read_file_tagged(&defs.path(), &defs.source(None, None), false)
-            .ok()?;
-    let mut map: HashMap<String, String> = layout.scalar_leaves.into_iter().collect();
-    for wide in layout.wide_scalars {
-        let [lo, hi] = wide.words;
-        map.insert(lo, format!("{}.lo", wide.path));
-        map.insert(hi, format!("{}.hi", wide.path));
+fn label_map(
+    layout: Option<&recant_syntax::contracts::CapturedLayout>,
+) -> Option<HashMap<String, String>> {
+    let layout = layout?.as_ref().ok()?;
+    let mut map: HashMap<String, String> = layout.scalar_leaves.iter().cloned().collect();
+    for wide in &layout.wide_scalars {
+        let [lo, hi] = &wide.words;
+        map.insert(lo.clone(), format!("{}.lo", wide.path));
+        map.insert(hi.clone(), format!("{}.hi", wide.path));
     }
     Some(map)
 }
@@ -78,8 +78,8 @@ fn flag_sites(
     empty: &str,
     op_name: fn(FlagOp) -> Option<&'static str>,
 ) -> Result<Reply, String> {
-    let (_, module) = session(defs, limits.opt)?;
-    let labels = label_map(defs);
+    let (built, module) = session_with_layout(defs, limits.opt)?;
+    let labels = label_map(built.layout.as_ref());
     let procs = defs.has_main().then_some(&module.main);
     let mut sites: Vec<(&str, &str, String)> = Vec::new();
     for p in procs.into_iter().chain(&module.procs) {
@@ -149,22 +149,34 @@ pub(super) fn ios(defs: &Defs, limits: Limits) -> Result<Reply, String> {
     })
 }
 
-#[doc = "The session's module and the optional `[PROC]` of procedure-filtered audits: more than one argument is refused before the session compiles, and a name must be one `:procs` lists."]
+type ProcTarget<'a> = (Module, Option<HashMap<String, String>>, Option<&'a str>);
+
+#[doc = "The session's module, optional host label map, and optional `[PROC]` of procedure-filtered audits: more than one argument is refused before the session compiles, and a name must be one `:procs` lists."]
 fn proc_target<'a>(
     cmd: &str,
     defs: &Defs,
     limits: Limits,
     rest: &'a str,
-) -> Result<(Module, Option<&'a str>), String> {
+    need_layout: bool,
+) -> Result<ProcTarget<'a>, String> {
     let args: Vec<&str> = rest.split_whitespace().collect();
     if args.len() > 1 {
         return Err(format!("expected :{cmd} [PROC]"));
     }
-    let (_, module) = session(defs, limits.opt)?;
+    let (built, module) = match need_layout {
+        true => session_with_layout(defs, limits.opt)?,
+        false => session(defs, limits.opt)?,
+    };
     let target = args.first().copied();
     match target.filter(|t| !procedures(defs, &module).iter().any(|p| p == t)) {
         Some(name) => Err(format!("unknown procedure `{name}`")),
-        None => Ok((module, target)),
+        None => Ok((
+            module,
+            need_layout
+                .then(|| label_map(built.layout.as_ref()))
+                .flatten(),
+            target,
+        )),
     }
 }
 
@@ -198,7 +210,7 @@ fn audit(
 
 #[doc = "`:calls [PROC]`: every `call` and `uncall` of the session, by calling procedure in the order of `:procs` and then in block and instruction order, or only those whose callee is `PROC`; nothing is changed."]
 pub(super) fn calls(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
-    let (module, target) = proc_target("calls", defs, limits, rest)?;
+    let (module, _, target) = proc_target("calls", defs, limits, rest, false)?;
     let procs = defs.has_main().then_some(&module.main);
     let mut sites: Vec<(String, String)> = Vec::new();
     for p in procs.into_iter().chain(&module.procs) {
@@ -229,7 +241,7 @@ pub(super) fn calls(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, St
 
 #[doc = "`:branches [PROC]`: every block of the session that ends in a fork, by procedure in the order of `:procs` and then in block order, or only those of `PROC`, with its region and the labels a true and a false condition go to; nothing is changed."]
 pub(super) fn branches(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
-    let (module, target) = proc_target("branches", defs, limits, rest)?;
+    let (module, _, target) = proc_target("branches", defs, limits, rest, false)?;
     let procs = defs.has_main().then_some(&module.main);
     let mut sites: Vec<(String, String)> = Vec::new();
     let chosen = procs.into_iter().chain(&module.procs);
@@ -260,8 +272,7 @@ pub(super) fn branches(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply,
 
 #[doc = "`:mems [PROC]`: every R-MIR memory exchange or XOR instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
 pub(super) fn mems(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
-    let (module, target) = proc_target("mems", defs, limits, rest)?;
-    let labels = label_map(defs);
+    let (module, labels, target) = proc_target("mems", defs, limits, rest, true)?;
     let procs = defs.has_main().then_some(&module.main);
     let mut sites: Vec<(String, String)> = Vec::new();
     let chosen = procs.into_iter().chain(&module.procs);
@@ -291,8 +302,7 @@ pub(super) fn mems(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, Str
 
 #[doc = "`:swaps [PROC]`: every R-MIR swap instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
 pub(super) fn swaps(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
-    let (module, target) = proc_target("swaps", defs, limits, rest)?;
-    let labels = label_map(defs);
+    let (module, labels, target) = proc_target("swaps", defs, limits, rest, true)?;
     let procs = defs.has_main().then_some(&module.main);
     let mut sites: Vec<(String, String)> = Vec::new();
     let chosen = procs.into_iter().chain(&module.procs);
@@ -325,8 +335,7 @@ fn flag_audit(
     rest: &str,
     op_name: fn(FlagOp) -> Option<&'static str>,
 ) -> Result<Reply, String> {
-    let (module, target) = proc_target(cmd, defs, limits, rest)?;
-    let labels = label_map(defs);
+    let (module, labels, target) = proc_target(cmd, defs, limits, rest, true)?;
     let procs = defs.has_main().then_some(&module.main);
     let mut sites: Vec<(String, String)> = Vec::new();
     let chosen = procs.into_iter().chain(&module.procs);
@@ -402,8 +411,7 @@ pub(super) fn outs(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, Str
 
 #[doc = "`:updates [PROC]`: every R-MIR arithmetic or rotate update instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
 pub(super) fn updates(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
-    let (module, target) = proc_target("updates", defs, limits, rest)?;
-    let labels = label_map(defs);
+    let (module, labels, target) = proc_target("updates", defs, limits, rest, true)?;
     let procs = defs.has_main().then_some(&module.main);
     let mut sites: Vec<(String, String)> = Vec::new();
     let chosen = procs.into_iter().chain(&module.procs);

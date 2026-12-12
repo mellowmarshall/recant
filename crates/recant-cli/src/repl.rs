@@ -406,9 +406,12 @@ impl Repl {
                 next.store = store;
                 text
             }
-            tools::Typed::Raw(typed) => {
+            tools::Typed::Raw(built, typed) => {
                 let raw = exec::parse_value(value).and_then(|value| {
-                    let built = check::defs(&self.now.defs)?;
+                    let built = match built {
+                        Some(built) => *built?,
+                        None => check::defs(&self.now.defs)?,
+                    };
                     let name = next.store.set(target, value, &built)?;
                     Ok(format!("{name} = {value} (0x{value:08x})\n"))
                 });

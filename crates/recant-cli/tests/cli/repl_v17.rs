@@ -190,3 +190,180 @@ fn repl_v17_help_documents_ins_and_outs() {
         assert!(help.contains(line), "{line:?} not in {help}");
     }
 }
+
+#[test]
+fn repl_manifest_dependencies_tools_and_audits_preserve_labels() {
+    use crate::lint_uncompute::TempDir;
+    use std::fs;
+    use std::process::Command;
+
+    let dir = TempDir::new("repl-single-pass");
+    fs::create_dir_all(dir.path().join("vendor/dep/src")).unwrap();
+    fs::write(
+        dir.path().join("recant.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = \"vendor/dep\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("vendor/dep/src/leaf.rc"),
+        "edition \"2027\"\nstruct Inner { v: u32 }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("vendor/dep/src/lib.rc"),
+        "edition \"2027\"\nimport \"leaf.rc\"\nstruct Pair { inner: Inner, b: u32 }\nconst STEP: u32 = 3\n",
+    )
+    .unwrap();
+    let script = concat!(
+        "import \"dep/lib.rc\" as dep; ",
+        "p: dep::Pair; w: u64; arr: [u32; 2]; ",
+        "fn helper() { p.inner.v += dep::STEP; p.inner.v <=> p.b; p.b <=> arr[0]; park p.b; wake p.b }; ",
+        "fn main() { local tmp__word: u32 = 0 { tmp__word += 1; in_exch tmp__word; burn tmp__word; out_commit p.inner.v; w += 1; call helper() } delocal tmp__word = 0 }; ",
+        ":set p.inner.v = 7; :p p; :vars; ",
+        ":updates; :mems; :swaps; :burns; :parks; :horizons; :ins; :outs; :ios; :calls; :branches"
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .current_dir(dir.path())
+        .args(["repl", "--commands", script])
+        .output()
+        .expect("run recant repl");
+    assert!(
+        out.status.success(),
+        "status={:?}\nstdout={}\nstderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for want in [
+        "p.inner.v = 7 (0x00000007)\n",
+        "p = { inner: { v: 7 }, b: 0 }\n",
+        "  main: add tmp__word\n",
+        "  main: add w.lo\n",
+        "  main: add w.hi\n",
+        "  helper: add p.inner.v\n",
+        "  helper: exch p.b\n",
+        "  helper: swap p.inner.v, p.b\n",
+        "  helper: park p.b\n",
+        "  helper: wake p.b\n",
+        "  main: in_exch tmp__word\n",
+        "  main: burn tmp__word\n",
+        "  main: out_commit p.inner.v\n",
+        "  main: call helper\n",
+        "branches (3):\n",
+    ] {
+        assert!(stdout.contains(want), "missing {want:?} in:\n{stdout}");
+    }
+
+    let raw_script = concat!(
+        "import \"dep/lib.rc\" as dep; ",
+        "p: dep::Pair; w: u64; ",
+        ":set p__inner__v 8; :set w__lo 7; :set ghost 7; :p p; :p w"
+    );
+    let raw_out = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .current_dir(dir.path())
+        .args(["repl", "--commands", raw_script])
+        .output()
+        .expect("run raw :set");
+    assert!(raw_out.status.success(), "{raw_out:?}");
+    let raw_stdout = String::from_utf8_lossy(&raw_out.stdout);
+    for want in [
+        "p.inner.v = 8 (0x00000008)\n",
+        "w.lo = 7 (0x00000007)\n",
+        "error: `ghost`: unknown variable `ghost`\n",
+        "p = { inner: { v: 8 }, b: 0 }\n",
+        "w = 7\n",
+    ] {
+        assert!(
+            raw_stdout.contains(want),
+            "missing {want:?} in:\n{raw_stdout}"
+        );
+    }
+}
+
+#[test]
+fn repl_broken_transitive_import_reports_diagnostic_and_preserves_state() {
+    use crate::lint_uncompute::TempDir;
+    use std::fs;
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    let dir = TempDir::new("repl-broken-import");
+    fs::create_dir_all(dir.path().join("vendor/dep/src")).unwrap();
+    fs::write(
+        dir.path().join("recant.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = \"vendor/dep\"\n",
+    )
+    .unwrap();
+    let leaf = dir.path().join("vendor/dep/src/leaf.rc");
+    let valid_leaf = "edition \"2027\"\nstruct Inner { v: u32 }\n";
+    let broken_leaf = "edition \"2027\"\nstruct Inner { v: Missing }\n";
+    fs::write(&leaf, valid_leaf).unwrap();
+    fs::write(
+        dir.path().join("vendor/dep/src/lib.rc"),
+        "edition \"2027\"\nimport \"leaf.rc\"\nstruct Pair { inner: Inner, b: u32 }\n",
+    )
+    .unwrap();
+
+    for probe in [":state", ":p p", ":set p.inner.v 7", ":updates"] {
+        fs::write(&leaf, valid_leaf).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .current_dir(dir.path())
+            .args(["repl", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant repl");
+        let mut stdin = child.stdin.take().unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains("\"event\":\"start\""), "{line}");
+
+        let send = |stdin: &mut std::process::ChildStdin,
+                    reader: &mut BufReader<std::process::ChildStdout>,
+                    cmd: &str|
+         -> String {
+            writeln!(stdin, "{cmd}").unwrap();
+            stdin.flush().unwrap();
+            let mut resp = String::new();
+            reader.read_line(&mut resp).unwrap();
+            resp
+        };
+
+        for setup in [
+            "import \"dep/lib.rc\" as dep",
+            "p: dep::Pair",
+            ":mark m0",
+            ":set p.inner.v 3",
+            ":undo",
+        ] {
+            let r = send(&mut stdin, &mut reader, setup);
+            assert!(r.contains("\"ok\":true"), "{setup}: {r}");
+        }
+
+        fs::write(&leaf, broken_leaf).unwrap();
+        let err = send(&mut stdin, &mut reader, probe);
+        assert!(
+            err.contains("\"ok\":false") && err.contains("R-WF-018"),
+            "{probe}: {err}"
+        );
+
+        fs::write(&leaf, valid_leaf).unwrap();
+        let marks = send(&mut stdin, &mut reader, ":marks");
+        assert!(marks.contains("m0"), "{probe} marks: {marks}");
+        let redo = send(&mut stdin, &mut reader, ":redo");
+        assert!(redo.contains("\"ok\":true"), "{probe} redo: {redo}");
+        let after = send(&mut stdin, &mut reader, ":p p");
+        assert!(
+            after.contains("\"ok\":true") && after.contains("v: 3"),
+            "{probe} after redo: {after}"
+        );
+
+        let _ = send(&mut stdin, &mut reader, ":quit");
+        drop(stdin);
+        let status = child.wait().unwrap();
+        assert!(status.success(), "{probe} exit: {status:?}");
+    }
+}

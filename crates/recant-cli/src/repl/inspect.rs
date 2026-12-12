@@ -79,7 +79,18 @@ pub(super) fn type_of(defs: &Defs, expr: &str) -> Result<Reply, String> {
 }
 
 pub(super) fn session(defs: &Defs, opt: bool) -> Result<(Built, Module), String> {
-    let built = check::defs(defs)?;
+    session_with(defs, opt, false)
+}
+
+pub(super) fn session_with_layout(defs: &Defs, opt: bool) -> Result<(Built, Module), String> {
+    session_with(defs, opt, true)
+}
+
+fn session_with(defs: &Defs, opt: bool, with_layout: bool) -> Result<(Built, Module), String> {
+    let built = match with_layout {
+        true => check::defs_with_layout(defs)?,
+        false => check::defs(defs)?,
+    };
     let module = match opt {
         true => crate::certify::optimized(&built.module),
         false => built.module.clone(),

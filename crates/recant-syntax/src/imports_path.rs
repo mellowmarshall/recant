@@ -78,13 +78,18 @@ pub(crate) fn resolve_with(
         }
         if manifest.is_some()
             && !matches!(name, "." | "..")
-            && !candidate.is_file()
-            && !has_virtual(&candidate)
+            && (ends_with_dir_marker(relative)
+                || (!candidate.is_file() && !has_virtual(&candidate)))
         {
             return Err(format!(
                 "unknown dependency {name:?} in import {raw:?}; declare it in recant.toml or use an explicit relative path"
             ));
         }
+    }
+    if ends_with_dir_marker(relative) || matches!(raw, "." | "..") {
+        return Err(format!(
+            "import path {raw:?} must name a file, not a directory"
+        ));
     }
     Ok(candidate)
 }
@@ -132,7 +137,13 @@ fn resolve_virtual_relative(dir: &Path, relative: &Path) -> PathBuf {
                             cur = canon;
                         }
                         Err(_) => {
-                            virtual_depth = 1;
+                            if fs::symlink_metadata(&cur)
+                                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                            {
+                                virtual_depth = 1;
+                            } else {
+                                traversable = false;
+                            }
                         }
                     }
                 }

@@ -181,3 +181,110 @@ fn cost_blames_each_statement_and_its_events_add_up() {
         Some(Entry::Bounded(_))
     ));
 }
+
+#[test]
+fn passing_and_failing_budgets_match_over_across_fixtures() {
+    use recant_cli::energy_programs::native;
+    use recant_mir::cost::{CLASSES, over, statements};
+
+    let mut paths: Vec<String> = std::fs::read_dir(root().join("crates/recant-cli/tests/cost"))
+        .expect("cost fixtures")
+        .filter_map(|e| {
+            let p = e.ok()?.path();
+            (p.extension().and_then(|s| s.to_str()) == Some("rc")).then(|| {
+                p.strip_prefix(root())
+                    .expect("rel")
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+        })
+        .collect();
+    paths.sort();
+    paths.extend(
+        [
+            "spec/lang/examples/dot_product.rc",
+            "spec/lang/examples/sum_loop.rc",
+            "spec/lang/examples/fibonacci.rc",
+            "spec/lang/examples/rec_in_loop.rc",
+            "spec/lang/examples/scoped/fft8_q15.rc",
+            "spec/lang/examples/memory/burn.rc",
+            "spec/lang/examples/memory/call_park.rc",
+        ]
+        .into_iter()
+        .map(String::from),
+    );
+
+    for id in paths {
+        let c = native(&id, &root().join(&id))
+            .expect("read")
+            .unwrap_or_else(|| panic!("{id} compiles"));
+        for (p, name) in c.procs() {
+            match c.costs.of(p) {
+                Ok(worst) => {
+                    for (k, class) in CLASSES.iter().enumerate() {
+                        for lim in [worst.0[k], u64::MAX] {
+                            let bs =
+                                budgets(&format!("{id} {name} {class}<={lim}\n"), "b").expect("b");
+                            assert!(check(&c, &bs).expect("check").is_empty(), "{id} {name}");
+                            assert_eq!(over(&c.module, &c.costs, p, k, lim), None, "{id} {name}");
+                        }
+                        if worst.0[k] > 0 {
+                            let lim = worst.0[k] - 1;
+                            let bs =
+                                budgets(&format!("{id} {name} {class}<={lim}\n"), "b").expect("b");
+                            let notes = check(&c, &bs).expect("check");
+                            let (site, at) =
+                                over(&c.module, &c.costs, p, k, lim).expect("over site");
+                            assert_eq!(notes.len(), 1, "{id} {name} {class}");
+                            assert_eq!(notes[0].line, c.line(p, site), "{id} {name} {class}");
+                            assert!(
+                                notes[0].message.contains(&format!("takes {class} to {at}")),
+                                "{}",
+                                notes[0].message
+                            );
+                        }
+                    }
+                }
+                Err(_) => {
+                    let bs = budgets(
+                        &format!("{id} {name} data<=10\n{id} {name} control<=10\n"),
+                        "b",
+                    )
+                    .expect("b");
+                    let notes = check(&c, &bs).expect("check");
+                    assert_eq!(notes.len(), 1, "{id} {name}");
+                    assert_eq!(notes[0].code, recant_ast::diag::Code::Unbounded);
+                }
+            }
+            let _ = statements(&c.module, &c.costs, p);
+        }
+        let absent = budgets(&format!("{id} missing_proc data<=0\n"), "b").expect("b");
+        assert!(check(&c, &absent).is_err(), "{id}");
+    }
+
+    let bh_id = "crates/recant-cli/tests/cost/rec_back_heavy.rc";
+    let bh = native(bh_id, &root().join(bh_id))
+        .expect("read")
+        .expect("compiles");
+    let r_id = bh.procs().find(|(_, n)| *n == "r").expect("r").0;
+    assert_eq!(
+        bh.costs.of(r_id).as_ref().expect("bounded").0[0],
+        8_589_934_596
+    );
+    let pass = budgets(&format!("{bh_id} r data<=8589934596\n"), "b").expect("b");
+    assert!(check(&bh, &pass).expect("check").is_empty());
+    let fail = budgets(&format!("{bh_id} r data<=8589934595\n"), "b").expect("b");
+    let notes = check(&bh, &fail).expect("check");
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].line, Some(27));
+
+    let unreach = Temp::with(
+        "unreach_self.rc",
+        "k a\n\nprocedure r\n  if 0 then\n    call r\n  else\n    a += 1\n  fi 0\n\nprocedure main\n  call r\n",
+    );
+    let u = native("unreach_self.rc", unreach.path())
+        .expect("read")
+        .expect("compiles");
+    let ur = u.procs().find(|(_, n)| *n == "r").expect("r").0;
+    assert!(!statements(&u.module, &u.costs, ur).is_empty());
+}

@@ -152,6 +152,9 @@ pub fn check(c: &Costed, budgets: &[Budget]) -> Result<Vec<Note>, String> {
             }
         };
         for &(k, limit) in &b.limits {
+            if worst.0[k] <= limit {
+                continue;
+            }
             let Some((site, at)) = over(&c.module, &c.costs, p, k, limit) else {
                 continue;
             };

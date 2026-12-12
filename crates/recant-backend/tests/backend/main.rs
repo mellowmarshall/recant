@@ -11,6 +11,7 @@ mod limits;
 mod scratch;
 mod select_cswap;
 mod size;
+mod spill_assign;
 mod spill_cache;
 mod weighted_regs;
 mod worst;

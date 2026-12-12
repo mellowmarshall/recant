@@ -69,6 +69,16 @@ fn targets(m: &Module) -> Vec<Target> {
 fn agrees(what: &str, e: &Emitted, c: &Emitted, t: Target) {
     let (labels, len) = extent(&e.text).unwrap_or_else(|x| panic!("{what}: {x}"));
     assert_eq!(e.len, len, "{what}: instructions");
+    let mut rest = e.text.as_str();
+    for step in &e.steps {
+        let label = step.target.step(step.block, step.at);
+        let (_, body) = rest
+            .split_once(&format!("{label}:\n"))
+            .unwrap_or_else(|| panic!("{what}: missing step {label}"));
+        rest = body
+            .strip_prefix(&recant_backend::op::lines(&step.insts))
+            .unwrap_or_else(|| panic!("{what}: rule text disagrees at {label}"));
+    }
     for (l, at) in &e.labels {
         assert_eq!(labels.get(l), Some(at), "{what}: label {l}");
     }

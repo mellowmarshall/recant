@@ -33,6 +33,7 @@
 //! - Ties break deterministically by variable index ascending.
 
 use super::MAX_BASE;
+use super::pressure::{self, Piece};
 use crate::flow::mem::expr_range;
 use crate::{Target, callees};
 use recant_mir::ids::IdMap;
@@ -239,8 +240,19 @@ fn charge_expr(e: &Expr, val_to_var: &IdMap<Value, usize>, touched: &mut Vec<usi
     });
 }
 
-fn map_values(vals: &[Value]) -> IdMap<Value, usize> {
-    vals.iter().enumerate().map(|(i, &v)| (v, i)).collect()
+fn charge_expr_slice(e: &Expr, vals: &[Value], touched: &mut Vec<usize>) {
+    e.each_value(&mut |v| {
+        if let Some(idx) = vals.iter().rposition(|w| *w == v) {
+            push_unique(touched, idx);
+        }
+    });
+}
+
+fn fill_values(vals: &[Value], map: &mut IdMap<Value, usize>) {
+    map.clear();
+    for (i, &v) in vals.iter().enumerate() {
+        map.insert(v, i);
+    }
 }
 
 /// What [`walk`] shows of one piece of code of a reachable block, with the
@@ -292,11 +304,11 @@ pub(super) fn target_block_weights(m: &Module) -> Vec<(Target, Vec<Arc<Block>>, 
         .collect()
 }
 
-/// Show `visit` every piece of code of block `blk` with effective weight `w`.
-pub(super) fn walk_block(
+pub(super) fn walk_block_with(
     blk: &Block,
     w: u64,
     touched: &mut Vec<usize>,
+    val_to_var: &mut IdMap<Value, usize>,
     visit: &mut dyn FnMut(Visit<'_>),
 ) {
     let has_work = !blk.body.is_empty()
@@ -305,11 +317,10 @@ pub(super) fn walk_block(
     if w == 0 || !has_work {
         return;
     }
-    let mut val_to_var = map_values(blk.head.values());
 
     if let Link::Fork(f) = &blk.head {
         touched.clear();
-        charge_expr(&f.cond, &val_to_var, touched);
+        charge_expr_slice(&f.cond, &f.values, touched);
         visit(Visit::Cond {
             w,
             touched,
@@ -317,67 +328,147 @@ pub(super) fn walk_block(
         });
     }
 
-    for (j, instr) in blk.body.iter().enumerate() {
-        touched.clear();
-        let mut straight = true;
-        match instr {
-            Instr::Update { dst, src, e, .. } => {
-                if let Some(&d) = val_to_var.get(src) {
-                    push_unique(touched, d);
-                    charge_expr(e, &val_to_var, touched);
-                    val_to_var.insert(*dst, d);
+    if blk.body.is_empty() {
+        visit(Visit::End);
+    } else if blk.body.len() <= 4 {
+        let mut base = blk.head.values();
+        let mut ov = [(Value(0), 0usize); 8];
+        let mut ov_len = 0usize;
+        let lookup = |v: Value, base: &[Value], ov: &[(Value, usize)], ov_len: usize| {
+            for i in (0..ov_len).rev() {
+                if ov[i].0 == v {
+                    return Some(ov[i].1);
                 }
             }
-            Instr::Swap { dst, src } => {
-                let a = val_to_var.get(&src.0).copied();
-                let b = val_to_var.get(&src.1).copied();
-                if let Some(a) = a {
-                    push_unique(touched, a);
-                    val_to_var.insert(dst.0, a);
+            base.iter().rposition(|w| *w == v)
+        };
+        for (j, instr) in blk.body.iter().enumerate() {
+            touched.clear();
+            let mut straight = true;
+            match instr {
+                Instr::Update { dst, src, e, .. } => {
+                    if let Some(d) = lookup(*src, base, &ov, ov_len) {
+                        push_unique(touched, d);
+                        e.each_value(&mut |v| {
+                            if let Some(idx) = lookup(v, base, &ov, ov_len) {
+                                push_unique(touched, idx);
+                            }
+                        });
+                        ov[ov_len] = (*dst, d);
+                        ov_len += 1;
+                    }
                 }
-                if let Some(b) = b {
-                    push_unique(touched, b);
-                    val_to_var.insert(dst.1, b);
+                Instr::Swap { dst, src } => {
+                    let a = lookup(src.0, base, &ov, ov_len);
+                    let b = lookup(src.1, base, &ov, ov_len);
+                    if let Some(a) = a {
+                        push_unique(touched, a);
+                        ov[ov_len] = (dst.0, a);
+                        ov_len += 1;
+                    }
+                    if let Some(b) = b {
+                        push_unique(touched, b);
+                        ov[ov_len] = (dst.1, b);
+                        ov_len += 1;
+                    }
+                }
+                Instr::Mem { dst, src, addr, .. } => {
+                    straight = expr_range(addr).1 < MAX_BASE;
+                    if let Some(d) = lookup(*src, base, &ov, ov_len) {
+                        push_unique(touched, d);
+                        addr.each_value(&mut |v| {
+                            if let Some(idx) = lookup(v, base, &ov, ov_len) {
+                                push_unique(touched, idx);
+                            }
+                        });
+                        ov[ov_len] = (*dst, d);
+                        ov_len += 1;
+                    }
+                }
+                Instr::Flag { dst, src, .. } => {
+                    straight = false;
+                    if let Some(d) = lookup(*src, base, &ov, ov_len) {
+                        push_unique(touched, d);
+                        ov[ov_len] = (*dst, d);
+                        ov_len += 1;
+                    }
+                }
+                Instr::Call { results, .. } => {
+                    straight = false;
+                    if j + 1 < blk.body.len() {
+                        base = results;
+                        ov_len = 0;
+                    }
                 }
             }
-            Instr::Mem { dst, src, addr, .. } => {
-                // a guarded access is a stretch boundary; the layout's
-                // memory size is not known here, so an address with a
-                // static bound below `MAX_BASE` stands for a proven one
-                straight = expr_range(addr).1 < MAX_BASE;
-                if let Some(&d) = val_to_var.get(src) {
-                    push_unique(touched, d);
-                    charge_expr(addr, &val_to_var, touched);
-                    val_to_var.insert(*dst, d);
-                }
-            }
-            Instr::Flag { dst, src, .. } => {
-                straight = false;
-                if let Some(&d) = val_to_var.get(src) {
-                    push_unique(touched, d);
-                    val_to_var.insert(*dst, d);
-                }
-            }
-            Instr::Call { results, .. } => {
-                straight = false;
-                if j + 1 < blk.body.len() {
-                    val_to_var = map_values(results);
-                }
-            }
+            visit(Visit::Stmt {
+                w,
+                touched,
+                instr,
+                straight,
+            });
         }
-        visit(Visit::Stmt {
-            w,
-            touched,
-            instr,
-            straight,
-        });
+        visit(Visit::End);
+    } else {
+        fill_values(blk.head.values(), val_to_var);
+        for (j, instr) in blk.body.iter().enumerate() {
+            touched.clear();
+            let mut straight = true;
+            match instr {
+                Instr::Update { dst, src, e, .. } => {
+                    if let Some(&d) = val_to_var.get(src) {
+                        push_unique(touched, d);
+                        charge_expr(e, val_to_var, touched);
+                        val_to_var.insert(*dst, d);
+                    }
+                }
+                Instr::Swap { dst, src } => {
+                    let a = val_to_var.get(&src.0).copied();
+                    let b = val_to_var.get(&src.1).copied();
+                    if let Some(a) = a {
+                        push_unique(touched, a);
+                        val_to_var.insert(dst.0, a);
+                    }
+                    if let Some(b) = b {
+                        push_unique(touched, b);
+                        val_to_var.insert(dst.1, b);
+                    }
+                }
+                Instr::Mem { dst, src, addr, .. } => {
+                    straight = expr_range(addr).1 < MAX_BASE;
+                    if let Some(&d) = val_to_var.get(src) {
+                        push_unique(touched, d);
+                        charge_expr(addr, val_to_var, touched);
+                        val_to_var.insert(*dst, d);
+                    }
+                }
+                Instr::Flag { dst, src, .. } => {
+                    straight = false;
+                    if let Some(&d) = val_to_var.get(src) {
+                        push_unique(touched, d);
+                        val_to_var.insert(*dst, d);
+                    }
+                }
+                Instr::Call { results, .. } => {
+                    straight = false;
+                    if j + 1 < blk.body.len() {
+                        fill_values(results, val_to_var);
+                    }
+                }
+            }
+            visit(Visit::Stmt {
+                w,
+                touched,
+                instr,
+                straight,
+            });
+        }
+        visit(Visit::End);
     }
-    visit(Visit::End);
 
     if let Link::Fork(f) = &blk.tail {
-        let tail_map = map_values(&f.values);
         touched.clear();
-        charge_expr(&f.cond, &tail_map, touched);
+        charge_expr_slice(&f.cond, &f.values, touched);
         visit(Visit::Cond {
             w,
             touched,
@@ -392,6 +483,7 @@ pub(super) fn walk(m: &Module, visit: &mut dyn FnMut(Visit<'_>)) {
     let procs = reachable(m);
     let pweights = proc_weights(&procs);
     let mut touched = Vec::with_capacity(16);
+    let mut val_to_var: IdMap<Value, usize> = IdMap::default();
 
     for ((_, code, depths), pw) in procs.iter().zip(pweights) {
         if pw == 0 {
@@ -399,9 +491,49 @@ pub(super) fn walk(m: &Module, visit: &mut dyn FnMut(Visit<'_>)) {
         }
         for (b, blk) in code.blocks.iter().enumerate() {
             let w = pw.saturating_mul(depth_weight(depths[b])).min(MAX_WEIGHT);
-            walk_block(blk, w, &mut touched, visit);
+            walk_block_with(blk, w, &mut touched, &mut val_to_var, visit);
         }
     }
+}
+
+pub(super) fn rank_and_stretches(m: &Module) -> (Vec<usize>, usize, Vec<Vec<Piece>>) {
+    let n = m.vars.len();
+    let mut scores = vec![0u64; n];
+    let mut parked = vec![false; n];
+    let mut stretches: Vec<Vec<Piece>> = Vec::new();
+    let mut cur: Vec<Piece> = Vec::new();
+    walk(m, &mut |v| {
+        match &v {
+            Visit::Cond { w, touched, .. } => {
+                let cw = w.saturating_mul(2);
+                for &i in *touched {
+                    scores[i] = scores[i].saturating_add(cw);
+                }
+            }
+            Visit::Stmt {
+                w, touched, instr, ..
+            } => {
+                if let Instr::Flag { op, .. } = instr
+                    && matches!(op, FlagOp::Park { .. } | FlagOp::Wake { .. })
+                    && let Some(&d) = touched.first()
+                {
+                    parked[d] = true;
+                }
+                for &i in *touched {
+                    scores[i] = scores[i].saturating_add(*w);
+                }
+            }
+            Visit::End => {}
+        }
+        pressure::push_visit(&mut stretches, &mut cur, v);
+    });
+    if !cur.is_empty() {
+        stretches.push(cur);
+    }
+    let mut ranked: Vec<usize> = (0..n).collect();
+    ranked.sort_by_key(|&i| (Reverse(parked[i]), Reverse(scores[i]), i));
+    let forced = parked.iter().filter(|p| **p).count();
+    (ranked, forced, stretches)
 }
 
 /// Loop-depth-weighted access score and `park`/`wake` residency flag for every
@@ -439,16 +571,4 @@ fn score_module(m: &Module) -> (Vec<u64>, Vec<bool>) {
 /// Loop-depth-weighted access score for every variable `0..m.vars.len()`.
 pub fn weights(m: &Module) -> Vec<u64> {
     score_module(m).0
-}
-
-/// Every variable of `m` in residency order (`park`/`wake` targets first,
-/// then by descending score, then by index), and the number of `park`/`wake`
-/// targets (they must be resident: PISA-T park flags exist only on
-/// registers).
-pub(super) fn rank(m: &Module) -> (Vec<usize>, usize) {
-    let n = m.vars.len();
-    let (scores, parked) = score_module(m);
-    let mut ranked: Vec<usize> = (0..n).collect();
-    ranked.sort_by_key(|&i| (Reverse(parked[i]), Reverse(scores[i]), i));
-    (ranked, parked.iter().filter(|p| **p).count())
 }

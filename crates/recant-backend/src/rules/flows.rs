@@ -6,6 +6,7 @@
 //! ([`crate::FlowStep`]), and recant-smt matches and composes them
 //! (its README, Structural backend check).
 
+use super::asm;
 use recant_emu::isa::Reg;
 
 /// What a flow template's code does with the condition register on one
@@ -527,14 +528,8 @@ impl FlowInst {
 
     /// The asm text of piece `i`, its labels by name.
     pub fn piece(&self, i: usize) -> Option<String> {
-        let lines = self.piece_with(i, &|_, _, name| name.to_string())?;
-        let mut out = String::new();
-        for (def, ins) in lines {
-            match def {
-                Some(d) => out += &format!("{d}: {ins}\n"),
-                None => out += &format!("    {ins}\n"),
-            }
-        }
+        let mut out = String::with_capacity(64);
+        asm::write_flow_piece(self, i, &mut out, 0, None)?;
         Some(out)
     }
 }

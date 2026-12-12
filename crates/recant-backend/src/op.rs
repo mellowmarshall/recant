@@ -5,12 +5,91 @@
 //! registers with `R`: selection's names ([`crate::spill::V`]) until
 //! [`crate::spill::assign`] gives each a PISA-T register ([`Reg`]).
 
-use crate::rules::Inst;
+use crate::rules::{Inst, asm};
 use recant_emu::asm::assemble;
 use recant_emu::encoding::decode;
 use recant_emu::isa::{Instr, Reg};
 use recant_mir::ir::{FlagOp, MemOp};
 use std::fmt;
+use std::ops::Deref;
+
+#[derive(Clone, Copy)]
+pub(crate) struct SmallRegs<R> {
+    arr: [R; 4],
+    len: u8,
+}
+
+impl<R: Copy> SmallRegs<R> {
+    #[inline]
+    pub(crate) fn empty(dummy: R) -> Self {
+        Self {
+            arr: [dummy; 4],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn from1(a: R) -> Self {
+        Self {
+            arr: [a, a, a, a],
+            len: 1,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn from2(a: R, b: R) -> Self {
+        Self {
+            arr: [a, b, a, a],
+            len: 2,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn from3(a: R, b: R, c: R) -> Self {
+        Self {
+            arr: [a, b, c, a],
+            len: 3,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn from4(a: R, b: R, c: R, d: R) -> Self {
+        Self {
+            arr: [a, b, c, d],
+            len: 4,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, r: R) {
+        self.arr[self.len as usize] = r;
+        self.len += 1;
+    }
+
+    #[inline]
+    pub(crate) fn remove(&mut self, idx: usize) -> R {
+        let out = self.arr[idx];
+        let last = self.len as usize - 1;
+        for i in idx..last {
+            self.arr[i] = self.arr[i + 1];
+        }
+        self.len -= 1;
+        out
+    }
+
+    #[inline]
+    pub(crate) fn as_slice(&self) -> &[R] {
+        &self.arr[..self.len as usize]
+    }
+}
+
+impl<R: Copy> Deref for SmallRegs<R> {
+    type Target = [R];
+    #[inline]
+    fn deref(&self) -> &[R] {
+        self.as_slice()
+    }
+}
 
 /// One straight-line operation: one rule instance ([`Op::inst`]). Spilling
 /// moves never come between the instructions of one operation.
@@ -107,74 +186,100 @@ pub enum Op<R = Reg> {
 }
 
 impl<R: Copy> Op<R> {
-    /// The operations that undo this one, in run order.
-    pub fn inverse(self) -> Vec<Op<R>> {
+    #[inline]
+    pub(crate) fn push_inverse(self, out: &mut Vec<Op<R>>) {
         match self {
-            Op::Add(d, s) => vec![Op::Sub(d, s)],
-            Op::Sub(d, s) => vec![Op::Add(d, s)],
-            // -(-32768) does not fit: add 32768 in two halves
-            Op::Addi(d, i16::MIN) => vec![Op::Addi(d, 16384), Op::Addi(d, 16384)],
-            Op::Addi(d, k) => vec![Op::Addi(d, -k)],
-            Op::Mac(d, a, b) => vec![Op::Neg(d), Op::Mac(d, a, b), Op::Neg(d)],
-            Op::Rot { d, left, sh } => vec![Op::Rot { d, left: !left, sh }],
-            Op::Flag(op, d, w) => vec![Op::Flag(recant_mir::invert::flag(op), d, w)],
-            Op::RotV { d, a, c, left } => vec![Op::RotV {
+            Op::Add(d, s) => out.push(Op::Sub(d, s)),
+            Op::Sub(d, s) => out.push(Op::Add(d, s)),
+            Op::Addi(d, i16::MIN) => {
+                out.push(Op::Addi(d, 16384));
+                out.push(Op::Addi(d, 16384));
+            }
+            Op::Addi(d, k) => out.push(Op::Addi(d, -k)),
+            Op::Mac(d, a, b) => {
+                out.push(Op::Neg(d));
+                out.push(Op::Mac(d, a, b));
+                out.push(Op::Neg(d));
+            }
+            Op::Rot { d, left, sh } => out.push(Op::Rot { d, left: !left, sh }),
+            Op::Flag(op, d, w) => out.push(Op::Flag(recant_mir::invert::flag(op), d, w)),
+            Op::RotV { d, a, c, left } => out.push(Op::RotV {
                 d,
                 a,
                 c,
                 left: !left,
-            }],
-            Op::Xor(..)
-            | Op::Neg(_)
-            | Op::Xori(..)
-            | Op::Andx(..)
-            | Op::Orx(..)
-            | Op::Sltux(..)
-            | Op::Shift { .. }
-            | Op::Swap(..)
-            | Op::Cswap(..)
-            | Op::Exch(..)
-            | Op::Mxor(..)
-            | Op::Guarded { .. }
-            | Op::XorHi(..)
-            | Op::Not(..)
-            | Op::AssertZero(..) => vec![self],
+            }),
+            _ => out.push(self),
         }
     }
 
-    /// The registers the operation names, in field order.
-    pub fn regs(self) -> Vec<R> {
+    #[inline]
+    pub(crate) fn regs_small(self) -> SmallRegs<R> {
         match self {
             Op::AssertZero(d)
             | Op::Neg(d)
             | Op::Addi(d, _)
             | Op::Xori(d, _)
             | Op::XorHi(d, _)
-            | Op::Rot { d, .. } => {
-                vec![d]
-            }
+            | Op::Rot { d, .. } => SmallRegs::from1(d),
             Op::Add(d, s)
             | Op::Sub(d, s)
             | Op::Xor(d, s)
             | Op::Swap(d, s)
             | Op::Exch(d, s)
-            | Op::Mxor(d, s) => {
-                vec![d, s]
-            }
-            Op::Guarded { d, a, t, m, .. } => vec![d, a, t, m],
-            Op::Flag(FlagOp::Burn, d, w) => vec![d, w],
-            Op::Flag(_, d, _) => vec![d],
-            Op::Shift { d, a, .. } => vec![d, a],
-            Op::RotV { d, a, c, .. } => vec![d, a, c],
-            Op::Cswap(a, b, c) => vec![a, b, c],
+            | Op::Mxor(d, s) => SmallRegs::from2(d, s),
+            Op::Guarded { d, a, t, m, .. } => SmallRegs::from4(d, a, t, m),
+            Op::Flag(FlagOp::Burn, d, w) => SmallRegs::from2(d, w),
+            Op::Flag(_, d, _) => SmallRegs::from1(d),
+            Op::Shift { d, a, .. } => SmallRegs::from2(d, a),
+            Op::RotV { d, a, c, .. } => SmallRegs::from3(d, a, c),
+            Op::Cswap(a, b, c) => SmallRegs::from3(a, b, c),
             Op::Andx(d, a, b)
             | Op::Orx(d, a, b)
             | Op::Mac(d, a, b)
             | Op::Sltux(d, a, b)
-            | Op::Not(d, a, b) => {
-                vec![d, a, b]
-            }
+            | Op::Not(d, a, b) => SmallRegs::from3(d, a, b),
         }
+    }
+
+    #[inline]
+    pub(crate) fn named_small(self) -> SmallRegs<R> {
+        match self {
+            Op::RotV { a, c, .. } => SmallRegs::from2(a, c),
+            _ => self.regs_small(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn writes_small(self) -> SmallRegs<R> {
+        match self {
+            Op::Flag(FlagOp::OutCommit, d, _) | Op::AssertZero(d) => SmallRegs::empty(d),
+            Op::Swap(a, b) | Op::Cswap(a, b, _) => SmallRegs::from2(a, b),
+            _ => SmallRegs::from1(self.dst()),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn insn_count(self) -> u32 {
+        match self {
+            Op::XorHi(..) | Op::Not(..) | Op::AssertZero(_) => 3,
+            Op::Flag(FlagOp::Burn, ..) => 2,
+            Op::Guarded { .. } => 15,
+            Op::RotV { .. } => 24,
+            _ => 1,
+        }
+    }
+
+    /// The operations that undo this one, in run order.
+    pub fn inverse(self) -> Vec<Op<R>> {
+        let mut out = Vec::with_capacity(3);
+        self.push_inverse(&mut out);
+        out
+    }
+
+    /// The registers the operation names, in field order.
+    pub fn regs(self) -> Vec<R> {
+        self.regs_small().as_slice().to_vec()
     }
 
     /// The registers an instruction of the operation names on every path
@@ -185,26 +290,19 @@ impl<R: Copy> Op<R> {
     /// stub's `EXCH`). PISA-T's `TPark` comes only from an instruction
     /// that names the parked register ([`crate::select`], Parked variables).
     pub fn named(self) -> Vec<R> {
-        match self {
-            Op::RotV { a, c, .. } => vec![a, c],
-            _ => self.regs(),
-        }
+        self.named_small().as_slice().to_vec()
     }
 
     /// The registers the operation writes (`SWAP` and `CSWAP` write both
     /// `a` and `b`; every other operation writes [`Op::dst`]).
     pub fn writes(self) -> Vec<R> {
-        match self {
-            Op::Flag(FlagOp::OutCommit, ..) | Op::AssertZero(_) => Vec::new(),
-            Op::Swap(a, b) | Op::Cswap(a, b, _) => vec![a, b],
-            _ => vec![self.dst()],
-        }
+        self.writes_small().as_slice().to_vec()
     }
 
     /// The register the operation writes (`SWAP`, `CSWAP` and `EXCH` write
     /// both; this is the first).
     pub fn dst(self) -> R {
-        self.regs()[0]
+        self.regs_small()[0]
     }
 
     /// The same operation with each register `r` renamed `f(r)`.
@@ -290,6 +388,10 @@ impl Op {
         Inst::of(name, regs, k)
     }
 
+    pub(crate) fn write_asm(self, out: &mut String) {
+        asm::write_op_asm(self, out);
+    }
+
     /// The PISA-T asm lines of the operation: its rule's template.
     pub fn text(self) -> String {
         text(&self.inst())
@@ -339,7 +441,12 @@ fn line(i: &Inst) -> String {
 /// The asm lines of the operations whose rule instances are `insts`, one
 /// operation's display per line ([`crate::flow`]'s steps).
 pub fn lines(insts: &[Inst]) -> String {
-    insts.iter().map(|i| line(i) + "\n").collect()
+    let mut out = String::with_capacity(insts.len() * 24);
+    for i in insts {
+        let ok = i.write_text(&mut out);
+        assert!(ok, "every operation is an instance of a rule of the table");
+    }
+    out
 }
 
 impl fmt::Display for Op {
@@ -348,8 +455,17 @@ impl fmt::Display for Op {
     }
 }
 
+pub(crate) fn extend_inverse<R: Copy>(seq: &[Op<R>], out: &mut Vec<Op<R>>) {
+    out.reserve(seq.len());
+    for &o in seq.iter().rev() {
+        o.push_inverse(out);
+    }
+}
+
 /// The code that undoes `seq`: the inverses of its operations in reverse
 /// order.
 pub fn inverse<R: Copy>(seq: &[Op<R>]) -> Vec<Op<R>> {
-    seq.iter().rev().flat_map(|o| o.inverse()).collect()
+    let mut out = Vec::with_capacity(seq.len());
+    extend_inverse(seq, &mut out);
+    out
 }

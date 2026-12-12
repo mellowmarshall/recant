@@ -12,10 +12,10 @@
 //! selection that fails is not kept: its error is found again.
 
 use super::ProcCode;
-use crate::op::{self, Op};
+use crate::op::Op;
 use crate::regs::Layout;
-use crate::rules::Inst;
-use crate::spill::V;
+use crate::select::{Mode, Sel};
+use crate::spill::{V, assign};
 use crate::{At, Error};
 use recant_mir::ir::{Expr, UpdateOp, Value};
 use std::cell::RefCell;
@@ -37,15 +37,9 @@ struct Key {
     e: Expr,
 }
 
-/// A statement's code.
 struct Code {
-    /// Its operations' asm lines.
-    lines: String,
-    /// Their instructions ([`super::out::measure`]).
+    ops: Vec<Op>,
     len: u32,
-    /// Their rule instances.
-    insts: Vec<Inst>,
-    /// Its temporary slots.
     slots: u32,
 }
 
@@ -79,7 +73,7 @@ impl ProcCode<'_> {
     ) -> Result<(), Error> {
         let d = self.reg(src);
         let key = Key {
-            layout: self.layout,
+            layout: self.layout.without_slots(),
             op,
             d,
             e: by_register(e, &self.slots),
@@ -98,7 +92,7 @@ impl ProcCode<'_> {
             }
         };
         self.temp_slots = self.temp_slots.max(code.slots);
-        self.put(At::Stmt(j), (&code.lines, code.len), &code.insts);
+        self.step_with_len(At::Stmt(j), &code.ops, code.len);
         self.slots[d] = dst;
         Ok(())
     }
@@ -113,7 +107,7 @@ impl ProcCode<'_> {
         e: &Expr,
     ) -> Result<Rc<Vec<Op<V>>>, Error> {
         let key = Key {
-            layout: self.layout,
+            layout: self.layout.without_slots(),
             op,
             d,
             e: by_register(e, &self.slots),
@@ -147,14 +141,78 @@ impl ProcCode<'_> {
             s.update(op, V::Var(d), e)
         });
         let slots = std::mem::replace(&mut self.temp_slots, before);
-        let insts: Vec<Inst> = ops?.iter().map(|o| o.inst()).collect();
-        let lines = op::lines(&insts);
-        let (_, len) = super::out::measure(&lines)?;
-        Ok(Code {
-            lines,
-            len,
-            insts,
-            slots,
-        })
+        let ops = ops?;
+        let len = ops.iter().map(|o| o.insn_count()).sum();
+        Ok(Code { ops, len, slots })
+    }
+
+    pub(super) fn select_vops(
+        &self,
+        reg: &dyn Fn(Value) -> V,
+        sel: impl Fn(&mut Sel),
+    ) -> Result<Vec<Op<V>>, Error> {
+        let mut s = Sel::new(reg, Mode::Keep);
+        sel(&mut s);
+        let (peak_depth, used_with_temp) = (s.peak_depth, s.used_with_temp);
+        let keep = s.finish().expect("Mode::Keep never exceeds a cap");
+        let cap = self.layout.temp_regs();
+        let mut keep_temps = 0u32;
+        for o in &keep {
+            for &v in o.regs_small().iter() {
+                if let V::Temp(j) = v {
+                    keep_temps = keep_temps.max(j + 1);
+                }
+            }
+        }
+        if !used_with_temp {
+            if peak_depth <= cap || self.layout.is_spilled() || keep_temps <= cap {
+                return Ok(keep);
+            }
+            return Err(Error::TooManyTemporaries {
+                vars: self.layout.vars(),
+                need: cap + 1,
+            });
+        }
+        let keep_cap = if self.layout.is_spilled() {
+            cap.saturating_sub(2)
+        } else {
+            cap
+        };
+        let max_uncompute_ops = keep.len().saturating_mul(4).max(64);
+        let uncompute = {
+            let mut s = Sel::new(reg, Mode::Uncompute { cap }).with_max_ops(max_uncompute_ops);
+            sel(&mut s);
+            s.finish()
+        };
+        match uncompute {
+            Ok(u) => {
+                if keep_temps <= keep_cap && keep.len() < u.len() {
+                    Ok(keep)
+                } else {
+                    Ok(u)
+                }
+            }
+            Err(_) if self.layout.is_spilled() => Ok(keep),
+            Err(_) if keep_temps <= cap => Ok(keep),
+            Err(need) => Err(Error::TooManyTemporaries {
+                vars: self.layout.vars(),
+                need,
+            }),
+        }
+    }
+
+    pub(super) fn select(
+        &mut self,
+        reg: &dyn Fn(Value) -> V,
+        sel: impl Fn(&mut Sel),
+    ) -> Result<Vec<Op>, Error> {
+        let code = self.select_vops(reg, sel)?;
+        self.assign(&code)
+    }
+
+    pub(super) fn assign(&mut self, code: &[Op<V>]) -> Result<Vec<Op>, Error> {
+        let a = assign(code, self.layout)?;
+        self.temp_slots = self.temp_slots.max(a.slots);
+        Ok(a.ops)
     }
 }

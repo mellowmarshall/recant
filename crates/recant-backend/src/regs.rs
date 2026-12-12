@@ -242,8 +242,8 @@ impl Layout {
         if vars <= MAX_RESIDENT {
             return Layout::spilled(vars, slots);
         }
-        let (ranked, forced) = weight::rank(m);
-        let k = pressure::resident_count(m, &ranked, forced.max(min_resident));
+        let (ranked, forced, stretches) = weight::rank_and_stretches(m);
+        let k = pressure::resident_count_from(vars, &stretches, &ranked, forced.max(min_resident));
         let mut chosen = ranked[..k].to_vec();
         chosen.sort_unstable();
         let resident = chosen.len();
@@ -280,6 +280,27 @@ impl Layout {
             true => Ok(l),
             false => Err(Error::TooManyTemporaries { vars, need: slots }),
         }
+    }
+
+    pub(crate) fn without_slots(self) -> Layout {
+        Layout { slots: 0, ..self }
+    }
+
+    pub(crate) fn with_slots(self, slots: u32) -> Result<Layout, Error> {
+        let l = Layout { slots, ..self };
+        if l.frame() > MAX_FRAME {
+            return Err(Error::TooManyTemporaries {
+                vars: self.vars,
+                need: slots,
+            });
+        }
+        if u64::from(l.msize) + u64::from(l.frame()) > u64::from(MAX_BASE) {
+            return Err(Error::TooMuchMemory {
+                msize: l.msize,
+                frame: l.frame(),
+            });
+        }
+        Ok(l)
     }
 
     /// The layout with the program's data memory of `msize` words below

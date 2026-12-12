@@ -10,7 +10,8 @@ use super::pressure::{self, K_COUNT, Piece, WIDEST};
 use super::weight::{self, Visit};
 use super::{LAST_FREE, Layout, MAX_RESIDENT};
 use crate::{Error, Target};
-use recant_mir::ir::{Block, FlagOp, Instr, Module};
+use recant_mir::ids::IdMap;
+use recant_mir::ir::{Block, Dir, FlagOp, Instr, Module, Value};
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,6 +30,7 @@ struct BlockData {
 struct TargetModel {
     target: Target,
     blocks: Vec<Arc<BlockData>>,
+    src_blocks: Vec<Arc<Block>>,
 }
 
 /// Cached per-block spill scoring and pressure model for a spilled module with
@@ -44,13 +46,27 @@ pub(crate) struct SpillModel {
     moves_total: [u64; K_COUNT],
 }
 
-fn block_scores_and_parked(blk: &Block, w: u64) -> (Vec<(usize, u64)>, Vec<usize>) {
+type AnalyzedBlock = (Vec<(usize, u64)>, Vec<usize>, Vec<Vec<Piece>>);
+
+fn analyze_block(
+    blk: &Block,
+    w: u64,
+    touched: &mut Vec<usize>,
+    val_to_var: &mut IdMap<Value, usize>,
+) -> AnalyzedBlock {
     let mut map: HashMap<usize, u64> = HashMap::new();
     let mut parked: Vec<usize> = Vec::new();
-    let mut touched = Vec::with_capacity(16);
-    weight::walk_block(blk, w, &mut touched, &mut |v| {
-        let (cw, ts) = match v {
-            Visit::Cond { w, touched, .. } => (w.saturating_mul(2), touched),
+    let mut stretches: Vec<Vec<Piece>> = Vec::new();
+    let mut cur: Vec<Piece> = Vec::new();
+    weight::walk_block_with(blk, w, touched, val_to_var, &mut |v| {
+        match &v {
+            Visit::Cond { w, touched, .. } => {
+                let cw = w.saturating_mul(2);
+                for &i in *touched {
+                    let e = map.entry(i).or_insert(0);
+                    *e = e.saturating_add(cw);
+                }
+            }
             Visit::Stmt {
                 w, touched, instr, ..
             } => {
@@ -61,18 +77,21 @@ fn block_scores_and_parked(blk: &Block, w: u64) -> (Vec<(usize, u64)>, Vec<usize
                 {
                     parked.push(d);
                 }
-                (w, touched)
+                for &i in *touched {
+                    let e = map.entry(i).or_insert(0);
+                    *e = e.saturating_add(*w);
+                }
             }
-            Visit::End => return,
-        };
-        for &i in ts {
-            let e = map.entry(i).or_insert(0);
-            *e = e.saturating_add(cw);
+            Visit::End => {}
         }
+        pressure::push_visit(&mut stretches, &mut cur, v);
     });
+    if !cur.is_empty() {
+        stretches.push(cur);
+    }
     let mut scores: Vec<(usize, u64)> = map.into_iter().collect();
     scores.sort_unstable_by_key(|&(v, _)| v);
-    (scores, parked)
+    (scores, parked, stretches)
 }
 
 fn block_moves_for_top(
@@ -130,25 +149,32 @@ impl SpillModel {
         let mut scores_total = vec![0u64; nvars];
         let mut parked_counts = vec![0u32; nvars];
         let mut raw_blocks = Vec::with_capacity(raw.len());
+        let mut touched = Vec::with_capacity(16);
+        let mut val_to_var: IdMap<Value, usize> = IdMap::default();
         for (target, blocks, weights) in raw {
+            let src_blocks = match target {
+                Target::Proc(i, Dir::Backward) => m.procs[i].blocks.iter().rev().cloned().collect(),
+                _ => Vec::new(),
+            };
             let mut bvec = Vec::with_capacity(blocks.len());
             for (blk, w) in blocks.into_iter().zip(weights) {
-                let (scores, parked) = block_scores_and_parked(&blk, w);
+                let (scores, parked, stretches) =
+                    analyze_block(&blk, w, &mut touched, &mut val_to_var);
                 for &(v, s) in &scores {
                     scores_total[v] = scores_total[v].saturating_add(s);
                 }
                 for &v in &parked {
                     parked_counts[v] += 1;
                 }
-                let stretches = Arc::new(pressure::block_stretches(&blk, w));
+                let stretches = Arc::new(stretches);
                 bvec.push((blk, w, scores, parked, stretches));
             }
-            raw_blocks.push((target, bvec));
+            raw_blocks.push((target, bvec, src_blocks));
         }
         let (ranked_top, forced) = top_ranked(&scores_total, &parked_counts);
         let mut moves_total = [0u64; K_COUNT];
         let mut targets = Vec::with_capacity(raw_blocks.len());
-        for (target, bvec) in raw_blocks {
+        for (target, bvec, src_blocks) in raw_blocks {
             let mut blocks = Vec::with_capacity(bvec.len());
             for (block, w, scores, parked, stretches) in bvec {
                 let moves_by_k = block_moves_for_top(&stretches, &ranked_top, nvars);
@@ -164,7 +190,11 @@ impl SpillModel {
                     moves_by_k,
                 }));
             }
-            targets.push(TargetModel { target, blocks });
+            targets.push(TargetModel {
+                target,
+                blocks,
+                src_blocks,
+            });
         }
         Some(SpillModel {
             nvars,
@@ -210,18 +240,47 @@ impl SpillModel {
         if m.vars.len() != self.nvars {
             return Err(());
         }
-        let mut diffs: Vec<(usize, usize, Arc<Block>)> = Vec::new();
+        let mut diffs = Vec::new();
         for (ti, tm) in self.targets.iter().enumerate() {
             if !target_changed(tm.target, proc) {
                 continue;
             }
-            let code = tm.target.code(m).ok_or(())?;
-            if code.blocks.len() != tm.blocks.len() {
-                return Err(());
-            }
-            for (bi, (old_bd, new_blk)) in tm.blocks.iter().zip(&code.blocks).enumerate() {
-                if !Arc::ptr_eq(&old_bd.block, new_blk) {
-                    diffs.push((ti, bi, Arc::clone(new_blk)));
+            match tm.target {
+                Target::Proc(i, Dir::Backward) => {
+                    let fwd = m.procs.get(i).ok_or(())?;
+                    let n = fwd.blocks.len();
+                    if n != tm.blocks.len() {
+                        return Err(());
+                    }
+                    for bi in 0..n {
+                        let fwd_blk = &fwd.blocks[n - 1 - bi];
+                        if !Arc::ptr_eq(&tm.src_blocks[bi], fwd_blk) {
+                            let inv_blk = Arc::new(recant_mir::invert::block(fwd_blk));
+                            diffs.push((ti, bi, inv_blk, Some(Arc::clone(fwd_blk))));
+                        }
+                    }
+                }
+                Target::Main => {
+                    if m.main.blocks.len() != tm.blocks.len() {
+                        return Err(());
+                    }
+                    for (bi, (old_bd, new_blk)) in tm.blocks.iter().zip(&m.main.blocks).enumerate()
+                    {
+                        if !Arc::ptr_eq(&old_bd.block, new_blk) {
+                            diffs.push((ti, bi, Arc::clone(new_blk), None));
+                        }
+                    }
+                }
+                Target::Proc(i, Dir::Forward) => {
+                    let fwd = m.procs.get(i).ok_or(())?;
+                    if fwd.blocks.len() != tm.blocks.len() {
+                        return Err(());
+                    }
+                    for (bi, (old_bd, new_blk)) in tm.blocks.iter().zip(&fwd.blocks).enumerate() {
+                        if !Arc::ptr_eq(&old_bd.block, new_blk) {
+                            diffs.push((ti, bi, Arc::clone(new_blk), None));
+                        }
+                    }
                 }
             }
         }
@@ -233,7 +292,9 @@ impl SpillModel {
         let mut next = self.clone();
         let mut need_resum_scores = false;
         let mut need_resum_moves = [false; K_COUNT];
-        for (ti, bi, new_blk) in diffs {
+        let mut touched = Vec::with_capacity(16);
+        let mut val_to_var: IdMap<Value, usize> = IdMap::default();
+        for (ti, bi, new_blk, src_blk) in diffs {
             let old_bd = &self.targets[ti].blocks[bi];
             let w = old_bd.w;
             for &(v, s) in &old_bd.scores {
@@ -248,14 +309,15 @@ impl SpillModel {
             for &v in &old_bd.parked {
                 next.parked_counts[v] -= 1;
             }
-            let (scores, parked) = block_scores_and_parked(&new_blk, w);
+            let (scores, parked, stretches) =
+                analyze_block(&new_blk, w, &mut touched, &mut val_to_var);
             for &(v, s) in &scores {
                 next.scores_total[v] = next.scores_total[v].saturating_add(s);
             }
             for &v in &parked {
                 next.parked_counts[v] += 1;
             }
-            let stretches = Arc::new(pressure::block_stretches(&new_blk, w));
+            let stretches = Arc::new(stretches);
             let moves_by_k = block_moves_for_top(&stretches, &self.ranked_top, self.nvars);
             for ki in 0..K_COUNT {
                 if next.moves_total[ki] == u64::MAX {
@@ -265,6 +327,9 @@ impl SpillModel {
                 } else {
                     need_resum_moves[ki] = true;
                 }
+            }
+            if let Some(sb) = src_blk {
+                next.targets[ti].src_blocks[bi] = sb;
             }
             next.targets[ti].blocks[bi] = Arc::new(BlockData {
                 block: new_blk,

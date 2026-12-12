@@ -48,16 +48,15 @@ use crate::cancel::Cancel;
 use crate::emitted::{Ask, Emitted};
 use crate::far::Far;
 use crate::long::{self, Long};
-use crate::op::{self, Op};
+use crate::op::Op;
 use crate::regs::{Layout, link};
 use crate::rules::{Inst, flows::FlowInst};
-use crate::select::{Mode, Sel};
-use crate::spill::{V, assign, assign_stretch};
-use crate::{At, BlockCode, Error, FlowStep, Step, Target};
+use crate::spill::{V, assign_stretch};
+use crate::{At, BlockCode, Error, Step, Target};
 use out::Out;
+use recant_mir::ids::IdMap;
 use recant_mir::ir::{Block, Instr, Label, Proc, Value};
 use std::borrow::Cow;
-use std::collections::HashMap;
 mod link;
 pub mod mem;
 pub mod order;
@@ -122,9 +121,9 @@ pub struct Graph {
     /// all the calls).
     sites_before: Vec<usize>,
     /// The emission position of the block each label jumps from.
-    src: HashMap<Label, usize>,
+    src: IdMap<Label, usize>,
     /// The emission position of the block each label lands on.
-    dst: HashMap<Label, usize>,
+    dst: IdMap<Label, usize>,
 }
 
 impl Graph {
@@ -133,7 +132,7 @@ impl Graph {
     pub fn of(p: &Proc, stops: bool) -> Graph {
         let order = order::emission_order(p, stops);
         let mut pos = vec![0; order.len()];
-        let (mut src, mut dst) = (HashMap::new(), HashMap::new());
+        let (mut src, mut dst) = (IdMap::default(), IdMap::default());
         let mut sites_before = vec![0];
         for (k, b) in order.iter().map(|b| &p.blocks[*b]).enumerate() {
             pos[order[k]] = k;
@@ -193,14 +192,46 @@ impl<'a> ProcCode<'a> {
         far: (&'a Far, &'a Long),
         (zeros, unmasked): (&'a [Vec<usize>], &'a [(usize, usize)]),
     ) -> Result<Emitted, Error> {
-        let mut c = ProcCode::new(p, target, layout, far);
+        let mut all = Emitted::default();
+        ProcCode::emit_into_with(p, target, layout, far, (zeros, unmasked), true, &mut all)?;
+        Ok(all)
+    }
+
+    pub(crate) fn emit_into(
+        p: &'a Proc,
+        target: Target,
+        layout: Layout,
+        far: (&'a Far, &'a Long),
+        (zeros, unmasked): (&'a [Vec<usize>], &'a [(usize, usize)]),
+        dst: &mut Emitted,
+    ) -> Result<(), Error> {
+        ProcCode::emit_into_with(p, target, layout, far, (zeros, unmasked), false, dst)
+    }
+
+    fn emit_into_with(
+        p: &'a Proc,
+        target: Target,
+        layout: Layout,
+        far: (&'a Far, &'a Long),
+        (zeros, unmasked): (&'a [Vec<usize>], &'a [(usize, usize)]),
+        record_reads: bool,
+        dst: &mut Emitted,
+    ) -> Result<(), Error> {
+        let mut c = ProcCode::on(
+            p,
+            Cow::Owned(Graph::of(p, layout.stops())),
+            target,
+            layout,
+            far,
+            true,
+            record_reads,
+        );
         c.zeros = zeros;
         c.unmasked = unmasked;
-        let mut all = Emitted::default();
         for k in 0..c.order().len() {
-            all.push(c.block(k)?);
+            c.block_into(k, dst)?;
         }
-        Ok(all)
+        Ok(())
     }
 
     /// The emitter of `p` as [`ProcCode::emit`] emits it.
@@ -217,6 +248,7 @@ impl<'a> ProcCode<'a> {
             layout,
             far,
             true,
+            true,
         )
     }
 
@@ -230,7 +262,7 @@ impl<'a> ProcCode<'a> {
         layout: Layout,
         far: (&'a Far, &'a Long),
     ) -> ProcCode<'a> {
-        ProcCode::on(p, Cow::Borrowed(graph), target, layout, far, false)
+        ProcCode::on(p, Cow::Borrowed(graph), target, layout, far, false, true)
     }
 
     fn on(
@@ -240,6 +272,7 @@ impl<'a> ProcCode<'a> {
         layout: Layout,
         (far, long): (&'a Far, &'a Long),
         write: bool,
+        record_reads: bool,
     ) -> ProcCode<'a> {
         ProcCode {
             prefix: target.prefix(),
@@ -251,7 +284,11 @@ impl<'a> ProcCode<'a> {
             sites: 0,
             out: Out::new(write),
             links: Vec::new(),
-            ask: Ask::new(far, long),
+            ask: if record_reads {
+                Ask::new(far, long)
+            } else {
+                Ask::no_record(far, long)
+            },
             calls_out: Vec::new(),
             shorts: Vec::new(),
             slots: Vec::new(),
@@ -280,24 +317,22 @@ impl<'a> ProcCode<'a> {
         self.graph.sites_before.last().is_some_and(|n| *n > 0)
     }
 
-    /// The code of the block at emission position `k` alone: what
-    /// [`ProcCode::emit`] emits for it. No state crosses a block: the
-    /// head sets the registers' values, each statement's code is assigned
-    /// on its own ([`crate::spill::assign`]), and the call sites before it
-    /// are counted from the blocks before it.
-    pub fn block(&mut self, k: usize) -> Result<Emitted, Error> {
+    fn emit_block_body(&mut self, k: usize) -> Result<bool, Error> {
         let b = self.at(k);
         self.block = self.graph.order[k];
         // a threaded block has no code: its pair is its neighbours' (#791)
         if self.thread(k).is_some() {
-            return Ok(self.threaded_block());
+            return Ok(false);
         }
         self.sites = self.graph.sites_before[k];
-        self.live_zero = self.zeros.get(self.block).cloned().unwrap_or_default();
+        self.live_zero.clear();
+        if let Some(z) = self.zeros.get(self.block) {
+            self.live_zero.extend_from_slice(z);
+        }
         self.head(&b.head)?;
         // where the block's own code starts (cut points, crate README)
-        let body = self.target.body(self.block);
-        self.out.label(|| body);
+        let (target, block) = (self.target, self.block);
+        self.out.label(|| target.body(block));
         if !self.layout.is_spilled() {
             for (j, i) in b.body.iter().enumerate() {
                 self.instr(j, i)?;
@@ -320,6 +355,46 @@ impl<'a> ProcCode<'a> {
             self.flush_stretch(&mut pending)?;
         }
         self.tail(&b.tail)?;
+        Ok(true)
+    }
+
+    fn block_into(&mut self, k: usize, dst: &mut Emitted) -> Result<(), Error> {
+        let start = dst.len;
+        if !self.emit_block_body(k)? {
+            dst.reads.extend(self.ask.take());
+            dst.blocks.push(BlockCode {
+                target: self.target,
+                block: self.block,
+                start,
+                len: 0,
+            });
+            return Ok(());
+        }
+        let len = self.out.flush_into(dst);
+        dst.links.append(&mut self.links);
+        dst.calls.append(&mut self.calls_out);
+        dst.slots = dst.slots.max(std::mem::take(&mut self.temp_slots));
+        dst.shorts.append(&mut self.shorts);
+        dst.reads.extend(self.ask.take());
+        dst.cancels.append(&mut self.cancels);
+        dst.blocks.push(BlockCode {
+            target: self.target,
+            block: self.block,
+            start,
+            len,
+        });
+        Ok(())
+    }
+
+    /// The code of the block at emission position `k` alone: what
+    /// [`ProcCode::emit`] emits for it. No state crosses a block: the
+    /// head sets the registers' values, each statement's code is assigned
+    /// on its own ([`crate::spill::assign`]), and the call sites before it
+    /// are counted from the blocks before it.
+    pub fn block(&mut self, k: usize) -> Result<Emitted, Error> {
+        if !self.emit_block_body(k)? {
+            return Ok(self.threaded_block());
+        }
         let (len, labels, w) = self.out.take();
         Ok(Emitted {
             text: w.text,
@@ -359,112 +434,29 @@ impl<'a> ProcCode<'a> {
     /// Piece `i` of the flow template instance `f`; the instance is
     /// recorded with its piece 0.
     fn flow(&mut self, f: FlowInst, i: usize) -> Result<(), Error> {
-        let piece = f.piece(i).unwrap_or_default();
-        let step = (i == 0).then_some(FlowStep {
-            target: self.target,
-            inst: f,
-        });
-        self.out.piece(&piece, step)
-    }
-
-    /// The code `sel` selects, on PISA-T registers: compares
-    /// [`Mode::Uncompute`] (bounded to `cap` temporaries) against linear
-    /// [`Mode::Keep`] (#648) and picks `Mode::Keep` whenever its peak
-    /// temporaries fit without adding spill pressure and it emits strictly
-    /// fewer operations; falls back to `Mode::Keep` in a spilled layout when
-    /// `Mode::Uncompute` exceeds `cap`.
-    pub(super) fn select_vops(
-        &self,
-        reg: &dyn Fn(Value) -> V,
-        sel: impl Fn(&mut Sel),
-    ) -> Result<Vec<Op<V>>, Error> {
-        let cap = self.layout.temp_regs();
-        let keep = {
-            let mut s = Sel::new(reg, Mode::Keep);
-            sel(&mut s);
-            s.finish().expect("Mode::Keep never exceeds a cap")
-        };
-        let keep_temps = keep
-            .iter()
-            .flat_map(|o| o.regs())
-            .filter_map(|v| match v {
-                V::Temp(j) => Some(j + 1),
-                _ => None,
-            })
-            .max()
-            .unwrap_or(0);
-        // In a spilled layout, leave headroom in the pool for loaded spilled
-        // variables so preferring Mode::Keep never induces temp-slot spilling.
-        let keep_cap = if self.layout.is_spilled() {
-            cap.saturating_sub(2)
-        } else {
-            cap
-        };
-        // Bound Mode::Uncompute so deep trees (e.g., 16-bit bitreverse) cannot
-        // explode exponentially when register-rich layouts raise `cap`.
-        let max_uncompute_ops = keep.len().saturating_mul(4).max(64);
-        let uncompute = {
-            let mut s = Sel::new(reg, Mode::Uncompute { cap }).with_max_ops(max_uncompute_ops);
-            sel(&mut s);
-            s.finish()
-        };
-        match uncompute {
-            Ok(u) => {
-                if keep_temps <= keep_cap && keep.len() < u.len() {
-                    Ok(keep)
-                } else {
-                    Ok(u)
-                }
-            }
-            Err(_) if self.layout.is_spilled() => Ok(keep),
-            Err(_) if keep_temps <= cap => Ok(keep),
-            Err(need) => Err(Error::TooManyTemporaries {
-                vars: self.layout.vars(),
-                need,
-            }),
-        }
-    }
-
-    fn select(
-        &mut self,
-        reg: &dyn Fn(Value) -> V,
-        sel: impl Fn(&mut Sel),
-    ) -> Result<Vec<Op>, Error> {
-        let code = self.select_vops(reg, sel)?;
-        self.assign(&code)
-    }
-
-    /// `code` on PISA-T registers ([`crate::spill::assign`]).
-    fn assign(&mut self, code: &[Op<V>]) -> Result<Vec<Op>, Error> {
-        let a = assign(code, self.layout)?;
-        self.temp_slots = self.temp_slots.max(a.slots);
-        Ok(a.ops)
+        self.out.flow_piece(f, i, self.target)
     }
 
     /// The code of a step at `at` of the block being emitted: its asm
     /// label ([`Target::step`]), then the operations, recorded as rule
     /// instances.
     fn step(&mut self, at: At, ops: &[Op]) -> Result<(), Error> {
-        let insts: Vec<_> = ops.iter().map(|o| o.inst()).collect();
-        let lines = op::lines(&insts);
-        let (_, len) = out::measure(&lines)?;
-        self.put(at, (&lines, len), &insts);
+        let len = ops.iter().map(|o| o.insn_count()).sum();
+        self.step_with_len(at, ops, len);
         Ok(())
     }
 
-    /// A step of the operations whose asm lines are `lines` (of `len`
-    /// instructions, their extent) and rule instances `insts`
-    /// ([`ProcCode::step`]).
-    fn put(&mut self, at: At, (lines, len): (&str, u32), insts: &[Inst]) {
+    pub(super) fn step_with_len(&mut self, at: At, ops: &[Op], len: u32) {
         let (target, block) = (self.target, self.block);
-        self.out.step(
+        self.out.step_ops(
             || target.step(block, at),
-            (lines, len),
+            ops,
+            len,
             || Step {
                 target,
                 block,
                 at,
-                insts: insts.to_vec(),
+                insts: ops.iter().map(|o| o.inst()).collect::<Vec<Inst>>(),
             },
         );
     }

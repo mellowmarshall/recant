@@ -59,6 +59,16 @@ impl Piece {
         }
     }
 
+    pub(super) fn from_emitted(e: Emitted) -> Piece {
+        Piece {
+            len: e.len,
+            labels: e.labels,
+            shorts: e.shorts,
+            links: e.links,
+            reads: e.reads,
+        }
+    }
+
     /// The index of label `l` from the block's start.
     fn at(&self, l: &str) -> Option<u32> {
         self.labels.iter().find(|(m, _)| m == l).map(|(_, o)| *o)
@@ -68,7 +78,11 @@ impl Piece {
 /// A block emitted under a pass's far labels, charged as compiled
 /// instructions (so a target with far labels is charged once a pass).
 pub(super) fn charge(e: &Emitted) {
-    recant_meter::charge(recant_meter::Unit::Compile, u64::from(e.len));
+    charge_len(e.len);
+}
+
+pub(super) fn charge_len(len: u32) {
+    recant_meter::charge(recant_meter::Unit::Compile, u64::from(len));
 }
 
 /// One end of a near pair: its block's emission position and its label's
@@ -111,18 +125,40 @@ impl Pass {
         far: &Far,
     ) -> Result<Pass, (Error, usize)> {
         let mut pc = ProcCode::counting(code, graph, t, layout, (far, long::NONE));
-        let mut raw = Vec::new();
+        let mut pieces = Vec::with_capacity(graph.order().len());
         for k in 0..graph.order().len() {
             let e = pc.block(k).map_err(|e| (e, k))?;
             charge(&e);
-            raw.push(e);
+            pieces.push(Arc::new(Piece::from_emitted(e)));
         }
-        let pieces = raw.iter().map(|e| Arc::new(Piece::of(e))).collect();
+        Ok(Pass::new(Arc::new(far.clone()), pieces))
+    }
+
+    pub(super) fn emit_from_prev(
+        prev: &Pass,
+        code: &Proc,
+        graph: &Graph,
+        t: Target,
+        layout: Layout,
+        far: &Far,
+    ) -> Result<Pass, (Error, usize)> {
+        let mut pc = ProcCode::counting(code, graph, t, layout, (far, long::NONE));
+        let mut pieces = Vec::with_capacity(graph.order().len());
+        for (k, old) in prev.pieces.iter().enumerate() {
+            if old.reads.hold(far, long::NONE) {
+                charge_len(old.len);
+                pieces.push(Arc::clone(old));
+            } else {
+                let e = pc.block(k).map_err(|e| (e, k))?;
+                charge(&e);
+                pieces.push(Arc::new(Piece::from_emitted(e)));
+            }
+        }
         Ok(Pass::new(Arc::new(far.clone()), pieces))
     }
 
     /// The pass under `far` of the blocks `pieces`.
-    fn new(far: Arc<Far>, pieces: Vec<Arc<Piece>>) -> Pass {
+    pub(super) fn new(far: Arc<Far>, pieces: Vec<Arc<Piece>>) -> Pass {
         let spans = spans(&pieces).map(Arc::new);
         Pass { far, pieces, spans }
     }

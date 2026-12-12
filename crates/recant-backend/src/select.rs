@@ -78,7 +78,7 @@ mod patterns;
 
 pub(crate) use patterns::{is_nonzero_eq, is_zero_eq, match_branch_ne};
 
-use crate::op::{Op, inverse};
+use crate::op::{Op, extend_inverse};
 use crate::regs::{Home, Layout};
 use crate::spill::V;
 use patterns::{
@@ -105,6 +105,8 @@ pub struct Sel<'a> {
     mode: Mode,
     /// The temporaries live now.
     depth: u32,
+    pub(crate) peak_depth: u32,
+    pub(crate) used_with_temp: bool,
     /// Upper bound on emitted operations in [`Mode::Uncompute`] before giving up.
     max_ops: usize,
     /// More than the cap (or `max_ops`) were needed: the selection is given up.
@@ -125,6 +127,8 @@ impl<'a> Sel<'a> {
         Sel {
             mode,
             depth: 0,
+            peak_depth: 0,
+            used_with_temp: false,
             max_ops: usize::MAX,
             over: false,
             reg,
@@ -152,10 +156,18 @@ impl<'a> Sel<'a> {
         if !layout.stops() {
             return;
         }
-        let mut vars: Vec<V> = d.into_iter().collect();
-        e.each_value(&mut |v| vars.push((self.reg)(v)));
-        let parkable = |v: &V| !matches!(v, V::Var(i) if matches!(layout.home(*i), Home::Word(_)));
-        self.named.extend(vars.into_iter().filter(parkable));
+        let parkable = |v: V| !matches!(v, V::Var(i) if matches!(layout.home(i), Home::Word(_)));
+        if let Some(v) = d
+            && parkable(v)
+        {
+            self.named.push(v);
+        }
+        e.each_value(&mut |v| {
+            let r = (self.reg)(v);
+            if parkable(r) {
+                self.named.push(r);
+            }
+        });
     }
 
     /// The code: in [`Mode::Keep`] with the inverse of every operation that
@@ -169,11 +181,15 @@ impl<'a> Sel<'a> {
             return Err(cap + 1);
         }
         if self.mode == Mode::Keep {
-            self.out.extend(inverse(&self.undo));
+            extend_inverse(&self.undo, &mut self.out);
         }
-        let (first, last) = self.checks();
-        self.out.extend(last);
-        self.out.splice(0..0, first);
+        if !self.named.is_empty() {
+            let (first, last) = self.checks();
+            self.out.extend(last);
+            if !first.is_empty() {
+                self.out.splice(0..0, first);
+            }
+        }
         Ok(self.out)
     }
 
@@ -188,12 +204,12 @@ impl<'a> Sel<'a> {
     fn checks(&mut self) -> (Vec<Op<V>>, Vec<Op<V>>) {
         let (mut first, mut last): (Vec<Op<V>>, Vec<Op<V>>) = (Vec::new(), Vec::new());
         for v in std::mem::take(&mut self.named) {
-            let named = |o: &Op<V>| o.named().contains(&v);
+            let named = |o: &Op<V>| o.named_small().contains(&v);
             let other = |o: &Op<V>| {
                 matches!(o, Op::AssertZero(_))
-                    || o.writes()
-                        .into_iter()
-                        .any(|w| matches!(w, V::Var(_)) && w != v)
+                    || o.writes_small()
+                        .iter()
+                        .any(|&w| matches!(w, V::Var(_)) && w != v)
             };
             let upto = self
                 .out
@@ -227,6 +243,7 @@ impl<'a> Sel<'a> {
     /// The next free temporary (it holds 0).
     fn alloc(&mut self) -> V {
         self.depth += 1;
+        self.peak_depth = self.peak_depth.max(self.depth);
         if let Mode::Uncompute { cap } = self.mode {
             self.over |= self.depth > cap;
         }
@@ -244,6 +261,7 @@ impl<'a> Sel<'a> {
         if self.over {
             return;
         }
+        self.used_with_temp = true;
         let t = self.alloc();
         if self.mode == Mode::Keep {
             self.in_compute += 1;
@@ -257,16 +275,20 @@ impl<'a> Sel<'a> {
         if self.over {
             return;
         }
-        let code = self.out[start..].to_vec();
+        let end = self.out.len();
         then(self, t);
         if self.over {
             return;
         }
-        if self.out.len().saturating_add(code.len()) > self.max_ops {
+        let count = end - start;
+        if self.out.len().saturating_add(count) > self.max_ops {
             self.over = true;
             return;
         }
-        self.out.extend(inverse(&code));
+        self.out.reserve(count);
+        for i in (start..end).rev() {
+            self.out[i].push_inverse(&mut self.out);
+        }
         self.free();
     }
 

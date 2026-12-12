@@ -129,13 +129,22 @@ impl Costed {
     /// may change emitted again when that is exact (`recant_backend::size`).
     /// The result shares `m`.
     pub fn changed(&self, m: &Arc<Module>, place: Place) -> Option<Costed> {
+        self.changed_checked(m, place).map(|(c, _)| c)
+    }
+
+    pub(crate) fn changed_checked<'m>(
+        &self,
+        m: &'m Arc<Module>,
+        place: Place,
+    ) -> Option<(Costed, wf::Checked<'m>)> {
         let c = self.check(m, place).0.ok()?;
         let sizes = match &self.sizes {
             Some(s) => s.recount(&c, place.index()),
             None => Sizes::of(&c),
         };
         let kept = self.kept.next(&c, Arc::clone(m));
-        Some(Costed::new(&c, sizes.ok(), kept))
+        let costed = Costed::new(&c, sizes.ok(), kept);
+        Some((costed, c))
     }
 }
 
@@ -179,17 +188,13 @@ pub fn estimate(s: &Step) -> u32 {
     total
 }
 
-/// The backend's selection of the update `d op= e` in a module of `vars`
-/// store variables, as the backend selects it (`recant_backend::flow`):
-/// temporaries uncomputed after each use, with as many as fit in the
-/// registers (those of the registers-only layout, or of the spilled one
-/// when the variables do not fit); when more are needed, all kept to the
-/// end. The number of PISA-T operations; `u32::MAX` when neither works.
-pub fn update(vars: usize, op: UpdateOp, e: &Expr) -> u32 {
+pub(crate) fn update_cap(vars: usize) -> u32 {
     let layout = Layout::registers(vars).or_else(|_| Layout::spilled(vars, 0));
-    let cap = layout.map_or(0, |l| l.temp_regs());
+    layout.map_or(0, |l| l.temp_regs())
+}
+
+pub(crate) fn update_with_cap(cap: u32, op: UpdateOp, e: &Expr) -> u32 {
     let reg = |v: Value| V::Var(v.0 as usize);
-    // the target is a register no value of `e` reads (core R-CHK)
     let target = V::Var(usize::MAX);
     for mode in [Mode::Uncompute { cap }, Mode::Keep] {
         let mut sel = Sel::new(&reg, mode);
@@ -199,4 +204,14 @@ pub fn update(vars: usize, op: UpdateOp, e: &Expr) -> u32 {
         }
     }
     u32::MAX
+}
+
+/// The backend's selection of the update `d op= e` in a module of `vars`
+/// store variables, as the backend selects it (`recant_backend::flow`):
+/// temporaries uncomputed after each use, with as many as fit in the
+/// registers (those of the registers-only layout, or of the spilled one
+/// when the variables do not fit); when more are needed, all kept to the
+/// end. The number of PISA-T operations; `u32::MAX` when neither works.
+pub fn update(vars: usize, op: UpdateOp, e: &Expr) -> u32 {
+    update_with_cap(update_cap(vars), op, e)
 }

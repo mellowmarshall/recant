@@ -27,7 +27,7 @@ use crate::rules::flows::{self, FlowInst};
 use recant_emu::asm::labels;
 use recant_emu::asm_operand::Labels;
 use recant_emu::isa::Reg;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The long calls of a program: each long call site's asm label (`P_cN`)
 /// and its chunks `k`, signed (positive: the callee lies after the site).
@@ -77,14 +77,20 @@ fn needs(d: i64, x: i64, now: Option<i64>) -> Option<i64> {
 /// The calls of `calls` that do not fit under `long`, with the chunks
 /// they need, from the label indices `at`.
 pub fn grows(long: &Long, calls: &[Site], at: &Labels) -> Result<Long, Error> {
+    grows_with(long, calls, |l| at.get(l).copied())
+}
+
+fn grows_with(
+    long: &Long,
+    calls: &[Site],
+    at: impl Fn(&str) -> Option<u32>,
+) -> Result<Long, Error> {
     let mut add = Long::new();
     for [entry, exit, site] in calls {
         let pos = |l: &String| {
-            at.get(l)
-                .map(|&i| i64::from(i))
-                .ok_or_else(|| Error::TooFar {
-                    msg: format!("no label {l}"),
-                })
+            at(l).map(i64::from).ok_or_else(|| Error::TooFar {
+                msg: format!("no label {l}"),
+            })
         };
         let (c, e, p) = (pos(entry)?, pos(exit)?, pos(site)?);
         if let Some(k) = needs(c - p, e - p, long.get(site).copied()) {
@@ -124,16 +130,41 @@ pub fn check(long: &Long, calls: &[Site], at: &Labels) -> Result<(), Error> {
 pub fn fixpoint(
     mut emit: impl FnMut(&Far, &Long) -> Result<Emitted, Error>,
 ) -> Result<(Emitted, Long), Error> {
+    let first = emit(&Far::new(), NONE)?;
+    fixpoint_from(first, emit)
+}
+
+pub(crate) fn fixpoint_from(
+    first: Emitted,
+    mut emit: impl FnMut(&Far, &Long) -> Result<Emitted, Error>,
+) -> Result<(Emitted, Long), Error> {
     let (mut far, mut long) = (Far::new(), Long::new());
+    let mut e = first;
     loop {
-        let e = emit(&far, &long)?;
-        let at = labels(&e.text).map_err(|e| Error::TooFar { msg: e.to_string() })?;
-        let add_far = far::grows(&far, &e.shorts, |l| at.get(l).copied())?;
-        let add_long = grows(&long, &e.calls, &at)?;
+        let (add_far, add_long) =
+            if e.labels.is_empty() && (!e.shorts.is_empty() || !e.calls.is_empty()) {
+                let at = labels(&e.text).map_err(|e| Error::TooFar { msg: e.to_string() })?;
+                let af = far::grows(&far, &e.shorts, |l| at.get(l).copied())?;
+                let al = grows(&long, &e.calls, &at)?;
+                (af, al)
+            } else {
+                let mut at: HashMap<&str, u32> = HashMap::with_capacity(e.labels.len());
+                for (l, o) in &e.labels {
+                    if at.insert(l.as_str(), *o).is_some() {
+                        return Err(Error::TooFar {
+                            msg: format!("label `{l}` defined twice"),
+                        });
+                    }
+                }
+                let af = far::grows(&far, &e.shorts, |l| at.get(l).copied())?;
+                let al = grows_with(&long, &e.calls, |l| at.get(l).copied())?;
+                (af, al)
+            };
         if add_far.is_empty() && add_long.is_empty() {
             return Ok((e, long));
         }
         far.extend(add_far);
         long.extend(add_long);
+        e = emit(&far, &long)?;
     }
 }

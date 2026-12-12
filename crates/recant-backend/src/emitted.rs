@@ -73,6 +73,7 @@ pub struct Ask<'a> {
     far: &'a Far,
     long: &'a Long,
     reads: Reads,
+    record: bool,
 }
 
 impl<'a> Ask<'a> {
@@ -82,20 +83,34 @@ impl<'a> Ask<'a> {
             far,
             long,
             reads: Reads::default(),
+            record: true,
+        }
+    }
+
+    pub(crate) fn no_record(far: &'a Far, long: &'a Long) -> Ask<'a> {
+        Ask {
+            far,
+            long,
+            reads: Reads::default(),
+            record: false,
         }
     }
 
     /// Whether `s` (`P_sL`) is a far label, recorded.
     pub fn far(&mut self, s: &str) -> bool {
         let r = self.far.contains(s);
-        self.reads.far.push((s.to_string(), r));
+        if self.record {
+            self.reads.far.push((s.to_string(), r));
+        }
         r
     }
 
     /// The chunks of the call at `site`, `None` when it is near, recorded.
     pub fn long(&mut self, site: &str) -> Option<i64> {
         let r = self.long.get(site).copied();
-        self.reads.long.push((site.to_string(), r));
+        if self.record {
+            self.reads.long.push((site.to_string(), r));
+        }
         r
     }
 
@@ -119,6 +134,11 @@ pub struct Reads {
 }
 
 impl Reads {
+    pub(crate) fn extend(&mut self, other: Reads) {
+        self.far.extend(other.far);
+        self.long.extend(other.long);
+    }
+
     /// Whether `far` and `long` answer every read as it was answered.
     pub fn hold(&self, far: &Far, long: &Long) -> bool {
         self.far.iter().all(|(s, r)| far.contains(s) == *r)

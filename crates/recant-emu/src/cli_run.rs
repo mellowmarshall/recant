@@ -8,7 +8,7 @@ use recant_emu::trace;
 
 use crate::cli_args::Opts;
 use crate::cli_json::{self as json, Obj};
-use crate::stats::Stats;
+use crate::stats::{Stats, StepCapture};
 
 /// The trace events of one or more runs, each as a text line or a JSON
 /// object. Only the first `limit` are kept; the rest are counted.
@@ -30,9 +30,17 @@ impl Tracer {
         })
     }
 
+    fn captures(&self) -> bool {
+        self.limit.is_none_or(|l| (self.lines.len() as u64) < l)
+    }
+
+    fn skip(&mut self) {
+        self.events += 1;
+    }
+
     fn record(&mut self, n: u64, before: &Machine, outcome: Result<&Machine, Trap>) {
         self.events += 1;
-        if self.limit.is_some_and(|l| self.lines.len() as u64 >= l) {
+        if !self.captures() {
             return;
         }
         self.lines.push(if self.json {
@@ -115,24 +123,52 @@ impl Outcome {
     }
 }
 
+fn run_plain(m: &mut Machine, limit: u64) -> Outcome {
+    let mut n = 0;
+    let trap = loop {
+        if n == limit {
+            break None;
+        }
+        let r = step(m);
+        n += 1;
+        if let Err(t) = r {
+            break Some(t);
+        }
+    };
+    let steps = if trap.is_some() { n - 1 } else { n };
+    Outcome {
+        trap,
+        steps,
+        stats: None,
+    }
+}
+
 /// Step `m` in its direction until a step stops, at most `limit` attempts.
 pub fn run(m: &mut Machine, limit: u64, mut tracer: Option<&mut Tracer>, stats: bool) -> Outcome {
+    if tracer.is_none() && !stats {
+        return run_plain(m, limit);
+    }
     let mut stats = stats.then(|| Stats::new(m));
     let mut n = 0;
     let trap = loop {
         if n == limit {
             break None;
         }
-        let before = (tracer.is_some() || stats.is_some()).then(|| m.clone());
+        let before = tracer
+            .as_deref()
+            .is_some_and(Tracer::captures)
+            .then(|| m.clone());
+        let captured = stats.as_ref().map(|_| StepCapture::of(m));
         let r = step(m);
         n += 1;
-        if let Some(b) = &before {
-            if let Some(t) = tracer.as_deref_mut() {
-                t.record(n, b, r.map(|()| &*m));
+        if let Some(t) = tracer.as_deref_mut() {
+            match &before {
+                Some(b) => t.record(n, b, r.map(|()| &*m)),
+                None => t.skip(),
             }
-            if let (Ok(()), Some(s)) = (r, stats.as_mut()) {
-                s.record(b, m);
-            }
+        }
+        if let (Ok(()), Some(s), Some(c)) = (r, stats.as_mut(), captured) {
+            s.commit(c, m);
         }
         if let Err(t) = r {
             break Some(t);

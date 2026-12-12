@@ -2,11 +2,9 @@
 //! family of each, park pressure, the data words a run changed, and the
 //! words it wrote to the output log.
 
-use std::collections::BTreeSet;
-
 use recant_emu::encoding::decode;
 use recant_emu::family::{FAMILIES, Family};
-use recant_emu::isa::Instr;
+use recant_emu::isa::{Instr, Reg};
 use recant_emu::machine::{LIVE, Machine};
 use recant_emu::trace::step_pc;
 
@@ -17,13 +15,58 @@ fn parked(m: &Machine) -> usize {
     m.park.iter().filter(|&&f| f != LIVE).count()
 }
 
+#[derive(Clone, Copy)]
+enum Effect {
+    None,
+    Exch { addr: usize, prev: u32 },
+    Park { reg: Reg, was_parked: bool },
+    Out { prev_len: usize },
+}
+
+#[derive(Clone, Copy)]
+pub struct StepCapture {
+    family: Family,
+    effect: Effect,
+}
+
+impl StepCapture {
+    pub fn of(m: &Machine) -> StepCapture {
+        let instr = m
+            .prog
+            .get(step_pc(m) as usize)
+            .map_or(Instr::Illegal, |&w| decode(w));
+        let family = Family::of(instr);
+        let effect = match instr {
+            Instr::Exch { a, .. } if m.exists(a) => {
+                let addr = m.reg(a) as usize;
+                m.mem
+                    .get(addr)
+                    .copied()
+                    .map_or(Effect::None, |prev| Effect::Exch { addr, prev })
+            }
+            Instr::Park { d } | Instr::Wake { d } | Instr::Parkz { d } | Instr::Wakez { d } => {
+                Effect::Park {
+                    reg: d,
+                    was_parked: m.park_flag(d) != LIVE,
+                }
+            }
+            Instr::Out { .. } => Effect::Out {
+                prev_len: m.output.len(),
+            },
+            _ => Effect::None,
+        };
+        StepCapture { family, effect }
+    }
+}
+
 /// Statistics of one run.
 pub struct Stats {
     steps: u64,
     ops: [u64; FAMILIES.len()],
     peak_parked: usize,
     final_parked: usize,
-    mem_touched: BTreeSet<usize>,
+    mem_seen: Vec<u64>,
+    mem_touched: usize,
     output_words: usize,
 }
 
@@ -36,25 +79,45 @@ impl Stats {
             ops: [0; FAMILIES.len()],
             peak_parked: p,
             final_parked: p,
-            mem_touched: BTreeSet::new(),
+            mem_seen: vec![0; m.mem.len().div_ceil(64)],
+            mem_touched: 0,
             output_words: 0,
         }
     }
 
-    /// Count one completed step from `before` to `after`.
-    pub fn record(&mut self, before: &Machine, after: &Machine) {
+    fn touch_mem(&mut self, addr: usize) {
+        if let Some(slot) = self.mem_seen.get_mut(addr / 64) {
+            let bit = 1u64 << (addr % 64);
+            if *slot & bit == 0 {
+                *slot |= bit;
+                self.mem_touched += 1;
+            }
+        }
+    }
+
+    pub fn commit(&mut self, step: StepCapture, after: &Machine) {
         self.steps += 1;
-        let instr = before
-            .prog
-            .get(step_pc(before) as usize)
-            .map_or(Instr::Illegal, |&w| decode(w));
-        self.ops[Family::of(instr) as usize] += 1;
-        self.final_parked = parked(after);
-        self.peak_parked = self.peak_parked.max(self.final_parked);
-        let changed = before.mem.iter().zip(&after.mem).enumerate();
-        self.mem_touched
-            .extend(changed.filter(|(_, (x, y))| x != y).map(|(k, _)| k));
-        self.output_words += after.output.len().saturating_sub(before.output.len());
+        self.ops[step.family as usize] += 1;
+        match step.effect {
+            Effect::None => {}
+            Effect::Exch { addr, prev } => {
+                if after.mem.get(addr).is_some_and(|&w| w != prev) {
+                    self.touch_mem(addr);
+                }
+            }
+            Effect::Park { reg, was_parked } => {
+                let now_parked = after.park_flag(reg) != LIVE;
+                if !was_parked && now_parked {
+                    self.final_parked += 1;
+                    self.peak_parked = self.peak_parked.max(self.final_parked);
+                } else if was_parked && !now_parked {
+                    self.final_parked -= 1;
+                }
+            }
+            Effect::Out { prev_len } => {
+                self.output_words += after.output.len().saturating_sub(prev_len);
+            }
+        }
     }
 
     fn ops(&self) -> impl Iterator<Item = (&'static str, u64)> + '_ {
@@ -70,7 +133,7 @@ impl Stats {
             ops.join(" "),
             self.peak_parked,
             self.final_parked,
-            self.mem_touched.len(),
+            self.mem_touched,
             self.output_words
         )
     }
@@ -83,7 +146,7 @@ impl Stats {
             .raw("ops", ops.end())
             .raw("peak_parked", self.peak_parked)
             .raw("final_parked", self.final_parked)
-            .raw("mem_touched", self.mem_touched.len())
+            .raw("mem_touched", self.mem_touched)
             .raw("output_words", self.output_words)
             .end()
     }

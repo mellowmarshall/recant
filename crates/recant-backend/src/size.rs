@@ -71,12 +71,12 @@
 //!   than their field reaches. The immediates the selection emits are typed
 //!   to their fields ([`crate::op`]).
 
+mod long;
 mod pass;
 mod target;
 
 use crate::far::Far;
 use crate::flow::{Graph, ProcCode};
-use crate::long;
 use crate::regs::{Layout, MAX_RESIDENT, SpillModel};
 use crate::{Error, Target, callees, compile};
 use pass::{Pass, Piece, charge_len};
@@ -175,7 +175,7 @@ impl Sizes {
             let mut most = 0u32;
             for (t, code, _) in &targets {
                 let graph = Arc::new(Graph::of(code, stops));
-                let mut pc = ProcCode::counting(code, &graph, *t, zero, (&none, long::NONE));
+                let mut pc = ProcCode::counting(code, &graph, *t, zero, (&none, crate::long::NONE));
                 let nblocks = pc.order().len();
                 let mut pieces = Vec::with_capacity(nblocks);
                 let mut slots_t = Vec::with_capacity(nblocks);
@@ -197,7 +197,8 @@ impl Sizes {
                         .iter()
                         .any(|b| b.body.iter().any(|i| matches!(i, Instr::Call { .. })));
                     if main_calls {
-                        let mut pc = ProcCode::counting(code, &graph, *t, l, (&none, long::NONE));
+                        let mut pc =
+                            ProcCode::counting(code, &graph, *t, l, (&none, crate::long::NONE));
                         for (k, &bi) in graph.order().iter().enumerate() {
                             let b = &code.blocks[bi];
                             if matches!(b.head, Link::Ends(_)) || matches!(b.tail, Link::Ends(_)) {
@@ -255,10 +256,19 @@ impl Sizes {
             Ok(true) => Ok(s),
             // a link that does not fit (a long call), or a program longer
             // than `NEAR`: the whole compile decides, and gives the count
-            _ => compile(c).map(|p| Sizes {
-                whole: Some(p.program.machine.prog.len()),
-                ..s
-            }),
+            _ => {
+                if let Some(len) = s.long_len() {
+                    charge_len(len);
+                    return Ok(Sizes {
+                        whole: Some(len as usize),
+                        ..s
+                    });
+                }
+                compile(c).map(|p| Sizes {
+                    whole: Some(p.program.machine.prog.len()),
+                    ..s
+                })
+            }
         }
     }
 
@@ -279,12 +289,38 @@ impl Sizes {
     /// compile's count (module docs); else the whole compile
     /// ([`Sizes::of`]).
     pub fn recount(&self, c: &Checked, proc: Option<usize>) -> Result<Sizes, Error> {
-        self.local(c.module(), proc).or_else(|_| Sizes::of(c))
+        match self.local_parts(c.module(), proc) {
+            Ok(sizes) => match sizes.links_fit() {
+                Ok(true) => Ok(sizes),
+                _ => {
+                    let no_reg_probe = !sizes.layout.is_spilled()
+                        || Layout::registers(c.module().vars.len()).is_err();
+                    if no_reg_probe && let Some(len) = sizes.long_len() {
+                        sizes.charge_passes();
+                        charge_len(len);
+                        return Ok(Sizes {
+                            whole: Some(len as usize),
+                            ..sizes
+                        });
+                    }
+                    Sizes::of(c)
+                }
+            },
+            Err(_) => Sizes::of(c),
+        }
     }
 
     /// [`Sizes::recount`] without the whole compile: where the counts kept
     /// may not be the whole compile's, why ([`Whole`]).
     pub fn local(&self, m: &Module, proc: Option<usize>) -> Result<Sizes, Whole> {
+        let sizes = self.local_parts(m, proc)?;
+        match sizes.links_fit() {
+            Ok(true) => Ok(sizes),
+            _ => Err(Whole::Links),
+        }
+    }
+
+    fn local_parts(&self, m: &Module, proc: Option<usize>) -> Result<Sizes, Whole> {
         let changed = |t: Target| match (t, proc) {
             (Target::Main, None) => true,
             (Target::Proc(i, _), Some(j)) => i == j,
@@ -393,17 +429,29 @@ impl Sizes {
         {
             return Err(Whole::Slots);
         }
-        let sizes = Sizes {
+        Ok(Sizes {
             layout: self.layout,
             parts,
             first_spill,
             spill: next_spill,
             whole: None,
-        };
-        match sizes.links_fit() {
-            Ok(true) => Ok(sizes),
-            _ => Err(Whole::Links),
+        })
+    }
+
+    fn long_len(&self) -> Option<u32> {
+        self::long::count(self.layout, &self.parts)
+    }
+
+    fn charge_passes(&self) {
+        let mut total = 0u64;
+        for part in &self.parts {
+            for pass in &part.passes {
+                for piece in &pass.pieces {
+                    total += u64::from(piece.len);
+                }
+            }
         }
+        recant_meter::charge(recant_meter::Unit::Compile, total);
     }
 
     /// Whether every call and return offset fits its signed 16-bit

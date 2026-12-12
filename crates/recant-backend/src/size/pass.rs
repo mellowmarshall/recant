@@ -43,6 +43,7 @@ pub(super) struct Piece {
     pub(super) shorts: Vec<(String, String)>,
     /// Its call and return offsets ([`Emitted::links`]).
     pub(super) links: Vec<(String, String)>,
+    pub(super) calls: Vec<long::Site>,
     /// The far labels it read ([`Emitted::reads`]).
     pub(super) reads: Reads,
 }
@@ -55,6 +56,7 @@ impl Piece {
             labels: e.labels.clone(),
             shorts: e.shorts.clone(),
             links: e.links.clone(),
+            calls: e.calls.clone(),
             reads: e.reads.clone(),
         }
     }
@@ -65,6 +67,7 @@ impl Piece {
             labels: e.labels,
             shorts: e.shorts,
             links: e.links,
+            calls: e.calls,
             reads: e.reads,
         }
     }
@@ -171,6 +174,10 @@ impl Pass {
             pieces[k] = p;
         }
         Pass::new(far, pieces)
+    }
+
+    pub(super) fn spans_ok(&self) -> bool {
+        self.spans.is_ok()
     }
 
     /// The labels this pass adds to its far labels ([`far::grows`] on its

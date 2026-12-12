@@ -1928,6 +1928,8 @@ fn diff_fifo_probes_open_manifest_and_shared_imports_once() {
     for alias_name in ["alias\\", "alias\\."] {
         let bs_tree = Tree::new("diff-unix-backslash-alias", &[]);
         let src_fifo = bs_tree.path().join("a.rc");
+        let replacement = bs_tree.path().join("replacement.rc");
+        fs::write(&replacement, "broken syntax").expect("write broken replacement");
         mkfifo(&src_fifo);
         std::os::unix::fs::symlink("a.rc", bs_tree.path().join(alias_name))
             .expect("create backslash symlink");
@@ -1939,14 +1941,40 @@ fn diff_fifo_probes_open_manifest_and_shared_imports_once() {
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn recant diff backslash alias");
-        write_fifo_bounded(
-            &src_fifo,
-            b"edition \"2027\"\nx: u32\nfn main() { x += 1 }\n",
-            &mut bs_child,
-        )
-        .expect("feed a.rc FIFO once");
-        fs::remove_file(&src_fifo).expect("remove a.rc FIFO");
-        fs::write(&src_fifo, "broken syntax").expect("replace a.rc with broken syntax");
+        {
+            use std::sync::mpsc;
+
+            let fifo_path = src_fifo.clone();
+            let repl_path = replacement.clone();
+            let (tx, rx) = mpsc::channel();
+            let handle = std::thread::spawn(recant_meter::carry(move || {
+                let res = (|| -> io::Result<()> {
+                    let mut file = fs::OpenOptions::new().write(true).open(&fifo_path)?;
+                    file.write_all(b"edition \"2027\"\nx: u32\nfn main() { x += 1 }\n")?;
+                    file.flush()?;
+                    fs::rename(&repl_path, &fifo_path)?;
+                    drop(file);
+                    Ok(())
+                })();
+                let _ = tx.send(res.map_err(|e| e.to_string()));
+            }));
+            match rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(res) => {
+                    let _ = handle.join();
+                    res.expect("feed and atomically replace a.rc FIFO");
+                }
+                Err(_) => {
+                    let _ = bs_child.kill();
+                    let _ = bs_child.wait();
+                    let _drain = fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&src_fifo);
+                    let _ = handle.join();
+                    panic!("timed out feeding a.rc FIFO for {alias_name:?}");
+                }
+            }
+        }
         let bs_out = wait_output_bounded(bs_child).expect("wait recant diff backslash alias");
         let bs_stdout = String::from_utf8_lossy(&bs_out.stdout);
         let bs_stderr = String::from_utf8_lossy(&bs_out.stderr);

@@ -6,7 +6,7 @@ use crate::args::Engine;
 use crate::args_test::Engines;
 use crate::named_enum::{self, Value};
 use crate::{named_store, named_store_render};
-use recant_syntax::host_layout::{self, Layout};
+use recant_syntax::host_layout::Layout;
 use recant_syntax::render::string;
 use std::path::Path;
 
@@ -22,9 +22,12 @@ pub(super) struct Live {
 }
 
 pub(super) fn live(defs: &Defs, store: &Store) -> Result<Live, String> {
-    let built = check::defs(defs)?;
-    let layout = host_layout::read_file_tagged(&defs.path(), &defs.source(None, None), false)
-        .map_err(|ds| check::diagnostics(&ds))?;
+    let mut built = check::defs_with_layout(defs)?;
+    let layout = match built.layout.take() {
+        Some(Ok(layout)) => layout,
+        Some(Err(ds)) => return Err(check::diagnostics(&ds)),
+        None => return Err("the host layout of this program could not be read".into()),
+    };
     let mut words: Vec<u32> = built
         .module
         .vars

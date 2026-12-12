@@ -190,3 +190,86 @@ fn repl_v17_help_documents_ins_and_outs() {
         assert!(help.contains(line), "{line:?} not in {help}");
     }
 }
+
+#[test]
+fn repl_manifest_dependencies_tools_and_audits_preserve_labels() {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let pid = std::process::id();
+    let dir = loop {
+        let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("recant-repl-single-pass-{pid}-{seq}"));
+        match fs::create_dir(&path) {
+            Ok(()) => break TempDir(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("create {}: {e}", path.display()),
+        }
+    };
+    fs::create_dir_all(dir.0.join("vendor/dep/src")).unwrap();
+    fs::write(
+        dir.0.join("recant.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = \"vendor/dep\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.0.join("vendor/dep/src/leaf.rc"),
+        "edition \"2027\"\nstruct Inner { v: u32 }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.0.join("vendor/dep/src/lib.rc"),
+        "edition \"2027\"\nimport \"leaf.rc\"\nstruct Pair { inner: Inner, b: u32 }\nconst STEP: u32 = 3\n",
+    )
+    .unwrap();
+    let script = concat!(
+        "import \"dep/lib.rc\" as dep; ",
+        "p: dep::Pair; w: u64; arr: [u32; 2]; ",
+        "fn helper() { p.inner.v += dep::STEP; p.inner.v <=> p.b; p.b <=> arr[0]; park p.b; wake p.b }; ",
+        "fn main() { local tmp__word: u32 = 0 { tmp__word += 1; in_exch tmp__word; burn tmp__word; out_commit p.inner.v; w += 1; call helper() } delocal tmp__word = 0 }; ",
+        ":set p.inner.v = 7; :p p; :vars; ",
+        ":updates; :mems; :swaps; :burns; :parks; :horizons; :ins; :outs; :ios; :calls; :branches"
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .current_dir(&dir.0)
+        .args(["repl", "--commands", script])
+        .output()
+        .expect("run recant repl");
+    assert!(
+        out.status.success(),
+        "status={:?}\nstdout={}\nstderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for want in [
+        "p.inner.v = 7 (0x00000007)\n",
+        "p = { inner: { v: 7 }, b: 0 }\n",
+        "  main: add tmp__word\n",
+        "  main: add w.lo\n",
+        "  main: add w.hi\n",
+        "  helper: add p.inner.v\n",
+        "  helper: exch p.b\n",
+        "  helper: swap p.inner.v, p.b\n",
+        "  helper: park p.b\n",
+        "  helper: wake p.b\n",
+        "  main: in_exch tmp__word\n",
+        "  main: burn tmp__word\n",
+        "  main: out_commit p.inner.v\n",
+        "  main: call helper\n",
+        "branches (3):\n",
+    ] {
+        assert!(stdout.contains(want), "missing {want:?} in:\n{stdout}");
+    }
+}

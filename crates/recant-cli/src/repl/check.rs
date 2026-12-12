@@ -14,6 +14,7 @@ pub(super) struct Built {
     pub(super) words: Vec<String>,
     pub(super) arrays: Vec<Region>,
     pub(super) origins: HashMap<String, String>,
+    pub(super) layout: Option<recant_syntax::contracts::CapturedLayout>,
 }
 
 impl Built {
@@ -34,8 +35,14 @@ pub(super) fn diagnostics(ds: &[Diagnostic]) -> String {
 }
 
 pub(super) fn build(path: &Path, src: &str) -> Result<Built, String> {
+    build_with_layout(path, src, false)
+}
+
+fn build_with_layout(path: &Path, src: &str, with_layout: bool) -> Result<Built, String> {
     let fail = |ds: Vec<Diagnostic>| diagnostics(&ds);
-    let parsed = recant_syntax::contracts::parse_file(path, src).map_err(fail)?;
+    let (parsed, layout, _) =
+        recant_syntax::contracts::parse_file_with_layout_result(path, src, with_layout)
+            .map_err(fail)?;
     let (module, map) = lower_contracted(&parsed).map_err(fail)?;
     let checked = wf::check(&module)
         .map_err(|_| "the lowered R-MIR is not well formed (a compiler bug)".to_string())?;
@@ -49,11 +56,16 @@ pub(super) fn build(path: &Path, src: &str) -> Result<Built, String> {
         words,
         arrays: parsed.arrays,
         origins: parsed.origins,
+        layout,
     })
 }
 
 pub(super) fn defs(d: &Defs) -> Result<Built, String> {
     build(&d.path(), &d.source(None, None))
+}
+
+pub(super) fn defs_with_layout(d: &Defs) -> Result<Built, String> {
+    build_with_layout(&d.path(), &d.source(None, None), true)
 }
 
 fn read_import(path: &Path) -> std::io::Result<String> {

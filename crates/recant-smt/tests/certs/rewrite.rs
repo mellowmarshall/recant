@@ -404,3 +404,6 @@ fn park_rewrite_with_changed_tail_condition_is_refuted_backward() {
         v.outcome
     );
 }
+
+#[path = "rewrite_mem.rs"]
+mod mem;

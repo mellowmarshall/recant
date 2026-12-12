@@ -128,8 +128,10 @@ pub fn rewrite(
     // a module that parks: the reading with flags and memory, both ways
     // (`crate::rewrite_cert_park`), once the park-flag check passes both
     let parks = park::parks(a) || park::parks(b);
+    let mut park_checked = false;
     if parks {
         park::checked(before, after)?;
+        park_checked = true;
     }
     let pairs = a.procs.iter().zip(&b.procs).chain([(&a.main, &b.main)]);
     let mut out = Vec::new();
@@ -148,8 +150,14 @@ pub fn rewrite(
                 ));
             }
             let at = format!("{name} {} b{k}", p.name);
-            match parks {
-                true => out.extend(park::both(p, x, y, &at)?),
+            match parks || park::has_mem(x) || park::has_mem(y) {
+                true => {
+                    if !park_checked {
+                        park::checked(before, after)?;
+                        park_checked = true;
+                    }
+                    out.extend(park::both(p, x, y, &at)?);
+                }
                 false => out.push(block(p, x, y, &at)?),
             }
         }

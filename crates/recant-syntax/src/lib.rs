@@ -233,6 +233,8 @@ mod const_fn_iter_eval;
 mod const_fn_match;
 mod const_fn_parse;
 mod const_fn_pattern;
+mod const_fn_range_blocks;
+mod const_fn_range_bounds;
 mod const_fn_scalar;
 mod const_fn_seq_ascii;
 mod const_if_let;

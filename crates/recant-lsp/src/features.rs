@@ -3,7 +3,7 @@ use crate::json::{Json, number, object, string};
 use crate::symbols::{self, Class, Symbol};
 use crate::utf16::{self, Position};
 use recant_ast::span::Span;
-use recant_syntax::grammar::{KW_EDITION, KW_LEN};
+use recant_syntax::grammar::KW_EDITION;
 use recant_syntax::laws::laws_of;
 use recant_syntax::lexer::Kind;
 use std::collections::BTreeSet;
@@ -93,11 +93,7 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
                 "mut" | "while" | "break" | "continue" | "true" | "false"
             )
             && (index == 0 || !matches!(root.tokens[index - 1].text.as_str(), "." | "::")))
-        || (token.matches_terminal(KW_LEN)
-            && root
-                .tokens
-                .get(index + 1)
-                .is_some_and(|next| next.text == "("))
+        || crate::keyword_docs::len_call(&root.tokens, index)
         || (index == 0
             && token.matches_terminal(KW_EDITION)
             && root

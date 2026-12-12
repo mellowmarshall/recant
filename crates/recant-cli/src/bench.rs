@@ -44,14 +44,20 @@ pub(crate) fn engine_name(e: Engine) -> &'static str {
 pub fn command(a: &Args) -> Result<Exit, Exit> {
     let loaded = load_baseline(a)?;
     let name = a.path();
-    let src = if a.stdin {
-        crate::project::configuration(name)?;
-        crate::check_gate::read_stdin()?
+    let (src, manifest) = if a.stdin {
+        let m = crate::project::configuration(name)?;
+        (crate::check_gate::read_stdin()?, Some(m))
     } else {
-        stages::read(&a.file)?
+        (stages::read(&a.file)?, None)
     };
-    let compiled =
-        stages::compile_native(name, &src, a.variants == Variants::Opt, !a.sets.is_empty())?;
+    let compiled = stages::compile_native_with_manifest(
+        name,
+        std::path::Path::new(name),
+        &src,
+        a.variants == Variants::Opt,
+        !a.sets.is_empty(),
+        manifest,
+    )?;
     let run_opts = RunOpts {
         store: a.store.clone(),
         backward: false,

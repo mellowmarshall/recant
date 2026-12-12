@@ -37,11 +37,11 @@ pub(crate) fn command(args: &args::Args) -> Result<Exit, Exit> {
     } else {
         None
     };
-    let src = if args.stdin {
-        crate::project::configuration(name)?;
-        crate::check_gate::read_stdin()?
+    let (src, manifest) = if args.stdin {
+        let m = crate::project::configuration(name)?;
+        (crate::check_gate::read_stdin()?, Some(m))
     } else {
-        stages::read(&args.file)?
+        (stages::read(&args.file)?, None)
     };
     let unnamed_stdin = args.stdin && args.stdin_filepath.is_none();
     let parse_path = if unnamed_stdin {
@@ -49,7 +49,8 @@ pub(crate) fn command(args: &args::Args) -> Result<Exit, Exit> {
     } else {
         std::path::Path::new(name)
     };
-    let compiled = stages::compile_native_at(name, parse_path, &src, args.opt, true)?;
+    let compiled =
+        stages::compile_native_with_manifest(name, parse_path, &src, args.opt, true, manifest)?;
     let module = compiled.module;
     let map = (!args.opt).then_some(compiled.map);
     if args.zero_burn {

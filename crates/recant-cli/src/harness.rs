@@ -33,8 +33,9 @@
 
 use crate::args::EnergyOpts;
 use crate::args_harness::HarnessCmd;
-use crate::check_gate::{Budgets, budgeted_prepared};
+use crate::check_gate::{Budgets, budgeted_prepared_located};
 use crate::check_prove::{Proofs, prove_contracted};
+use crate::cost;
 use crate::energy_budget;
 use crate::exit::Exit;
 use crate::harness_json::{human, json};
@@ -114,11 +115,12 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
         cmos_ops: None,
         cmos_rv32: None,
     })?;
-    let src = if c.stdin {
-        crate::project::configuration(name)?;
-        crate::check_gate::read_stdin()?
+    let (src, manifest_res) = if c.stdin {
+        let m = crate::project::configuration(name)?;
+        (crate::check_gate::read_stdin()?, Ok(m))
     } else {
-        stages::read(&c.candidate)?
+        let src = stages::read(&c.candidate)?;
+        (src, crate::project::for_file(name))
     };
     let unnamed_stdin = c.stdin && c.stdin_filepath.is_none();
     let parse_path = if unnamed_stdin {
@@ -126,21 +128,42 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
     } else {
         Path::new(name)
     };
-    let (ds, clean) =
-        match recant_syntax::contracts::parse_file_with_layout(parse_path, &src, is_named_vecs) {
+    let (manifest, parsed) = match manifest_res {
+        Ok(m) => {
+            let parsed = recant_syntax::contracts::parse_file_with_layout_manifest(
+                parse_path,
+                &src,
+                is_named_vecs,
+                m.clone(),
+            );
+            (m, parsed)
+        }
+        Err(e) => (
+            None,
+            Err(vec![recant_ast::diag::Diagnostic::new(
+                recant_ast::diag::Code::Import,
+                recant_ast::span::Span::default(),
+                e,
+            )]),
+        ),
+    };
+    let (ds, clean) = match parsed {
+        Err(ds) => (ds, None),
+        Ok((contracted, layout, _imports)) => match lower_contracted(&contracted) {
             Err(ds) => (ds, None),
-            Ok((contracted, layout, _imports)) => match lower_contracted(&contracted) {
-                Err(ds) => (ds, None),
-                Ok((m, map)) => {
-                    let park_ds = stages::checked(&m, |ch| Ok(park::diagnostics(ch, &map)))?;
-                    if park_ds.is_empty() {
-                        (Vec::new(), Some((contracted, layout, m, map)))
-                    } else {
-                        (park_ds, None)
-                    }
+            Ok((m, map)) => {
+                let park_ds = stages::checked(&m, |ch| Ok(park::diagnostics(ch, &map)))?;
+                if park_ds.is_empty() {
+                    (
+                        Vec::new(),
+                        Some((contracted, layout.and_then(Result::ok), m, map)),
+                    )
+                } else {
+                    (park_ds, None)
                 }
-            },
-        };
+            }
+        },
+    };
     if !c.json {
         stages::report(name, &ds, &src);
     }
@@ -187,9 +210,12 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
                 procedures,
             });
         }
-        v.budgets = Some(budgeted_prepared(
+        let (id, root) = cost::located_path_with_manifest(name, unnamed_stdin, manifest.as_ref());
+        v.budgets = Some(budgeted_prepared_located(
             name,
-            unnamed_stdin,
+            id,
+            root,
+            None,
             &src,
             &contracted,
             m,

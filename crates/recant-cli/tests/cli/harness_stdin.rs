@@ -2,7 +2,7 @@
 #![doc = "`--stdin-filepath PATH` names it and resolves imports and projects,"]
 #![doc = "and `-- -` is a file named `-` that never reads standard input."]
 
-use crate::support::{no_tools, recant_in};
+use crate::support::{Temp, no_tools, recant_in};
 use recant_cli::exit::Exit;
 use std::fs;
 use std::io::{self, Write};
@@ -1162,4 +1162,187 @@ fn harness_help_man_and_completions_list_stdin() {
         "{}",
         fish.out
     );
+}
+
+#[test]
+fn harness_bench_debug_and_fuzz_reuse_manifest_and_stay_single_pass() {
+    let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\npkg = { path = \"vendor/pkg\" }\n";
+    let helper = "edition \"2027\"\nconst STEP: u32 = 3\nstruct Boxed { v: u32 }\n";
+    let main_src = "edition \"2027\"\nimport \"pkg/helper.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n}\n";
+    let tree = Tree::new(
+        "manifest-reuse-four",
+        &[
+            ("recant.toml", manifest),
+            ("vendor/pkg/src/helper.rc", helper),
+            ("main.rc", main_src),
+            ("named.vec", "// run: { b.v = 4 } -> { b.v = 7 }\n"),
+            ("task.budgets", "main.rc main data<=20\n"),
+            ("virtual.budgets", "virtual.rc main data<=20\n"),
+            ("dbg.script", "continue\nprint b.v\nquit\n"),
+        ],
+    );
+    let expected_parse = (main_src.len() + helper.len()) as u64;
+    let run_metered =
+        |args: &[&str], stdin_src: Option<&str>| -> (Option<i32>, String, String, u64) {
+            let meter = Temp::new("manifest-reuse-meter");
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_recant"));
+            cmd.args(args)
+                .current_dir(tree.path())
+                .env("RECANT_METER_OUT", meter.path());
+            let stdin_file = stdin_src.map(|s| {
+                let f = Temp::new("manifest-reuse-stdin");
+                fs::write(f.path(), s).expect("stdin file");
+                cmd.stdin(fs::File::open(f.path()).expect("open stdin"));
+                f
+            });
+            let out = cmd.output().expect("run recant");
+            drop(stdin_file);
+            let raw = fs::read_to_string(meter.path()).expect("read meter");
+            let work = recant_meter::read_work(&raw).expect("parse meter");
+            (
+                out.status.code(),
+                String::from_utf8(out.stdout).expect("utf8 stdout"),
+                String::from_utf8(out.stderr).expect("utf8 stderr"),
+                work.get(recant_meter::Unit::Parse),
+            )
+        };
+
+    for (args, stdin_src) in [
+        (
+            vec![
+                "bench",
+                "main.rc",
+                "--iterations",
+                "1",
+                "--warmup",
+                "0",
+                "--set",
+                "b.v=4",
+                "--json",
+            ],
+            None,
+        ),
+        (
+            vec![
+                "bench",
+                "-",
+                "--stdin-filepath",
+                "virtual.rc",
+                "--iterations",
+                "1",
+                "--warmup",
+                "0",
+                "--set",
+                "b.v=4",
+                "--json",
+            ],
+            Some(main_src),
+        ),
+        (
+            vec![
+                "debug",
+                "main.rc",
+                "--set",
+                "b.v=4",
+                "--script",
+                "dbg.script",
+            ],
+            None,
+        ),
+        (
+            vec![
+                "debug",
+                "-",
+                "--stdin-filepath",
+                "virtual.rc",
+                "--set",
+                "b.v=4",
+                "--script",
+                "dbg.script",
+            ],
+            Some(main_src),
+        ),
+        (
+            vec!["fuzz", "main.rc", "--iterations", "2", "--set", "b.v=4"],
+            None,
+        ),
+        (
+            vec![
+                "fuzz",
+                "-",
+                "--stdin-filepath",
+                "virtual.rc",
+                "--iterations",
+                "2",
+                "--set",
+                "b.v=4",
+            ],
+            Some(main_src),
+        ),
+        (
+            vec![
+                "harness",
+                "main.rc",
+                "--vectors",
+                "named.vec",
+                "--budgets",
+                "task.budgets",
+                "--json",
+            ],
+            None,
+        ),
+        (
+            vec![
+                "harness",
+                "-",
+                "--stdin-filepath",
+                "virtual.rc",
+                "--vectors",
+                "named.vec",
+                "--budgets",
+                "virtual.budgets",
+                "--json",
+            ],
+            Some(main_src),
+        ),
+    ] {
+        let (code, out, err, parse_bytes) = run_metered(&args, stdin_src);
+        assert_eq!(
+            code,
+            Some(Exit::Ok as i32),
+            "{args:?}\nstdout={out}\nstderr={err}"
+        );
+        assert_eq!(
+            parse_bytes, expected_parse,
+            "single-pass parse bytes for {args:?}"
+        );
+    }
+
+    let bad = Tree::new(
+        "harness-bad-manifest-file",
+        &[
+            ("recant.toml", "[unknown]\n"),
+            ("main.rc", CLEAN_2027),
+            ("flat.vec", FLAT_VEC),
+            ("task.budgets", "main.rc main data<=20\n"),
+        ],
+    );
+    let bad_file = harness_pipe(
+        &bad,
+        &[
+            "main.rc",
+            "--vectors",
+            "flat.vec",
+            "--budgets",
+            "task.budgets",
+            "--json",
+        ],
+        "",
+    );
+    let bad_out = bad_file.expect_code(Exit::Diagnostics);
+    assert!(bad_out.contains("\"ok\":false"), "{bad_out}");
+    assert!(bad_out.contains("\"reason\":\"1 diagnostics:"), "{bad_out}");
+    assert!(bad_out.contains("R-WF-025"), "{bad_out}");
+    assert!(bad_out.contains("recant.toml"), "{bad_out}");
+    assert_eq!(bad_file.err, "");
 }

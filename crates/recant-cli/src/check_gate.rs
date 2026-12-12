@@ -317,26 +317,6 @@ pub(crate) fn proofs_json(c: &CheckCmd, g: &Gate) -> String {
     (g.proofs.as_ref()).map_or("null".to_string(), |p| p.json_explained(c.explain))
 }
 
-#[doc = "The budget verdict of an already-parsed and lowered native program without re-reading candidate, imports, budgets, or params."]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn budgeted_prepared(
-    file: &str,
-    unnamed_stdin: bool,
-    src: &str,
-    contracted: &recant_ast::contracts::Contracted,
-    m: recant_mir::ir::Module,
-    map: recant_mir::lower::SourceMap,
-    budgets: &str,
-    bs: Vec<crate::energy_budget::Budget>,
-    params: &recant_energy::Params,
-    in_source: bool,
-) -> Result<Budgets, Exit> {
-    let (id, root) = cost::located_path(file, unnamed_stdin);
-    budgeted_prepared_located(
-        file, id, root, None, src, contracted, m, map, budgets, bs, params, in_source,
-    )
-}
-
 #[doc = "The budget verdict of an already-located, parsed, and lowered native program without re-opening `recant.toml`."]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn budgeted_prepared_located(

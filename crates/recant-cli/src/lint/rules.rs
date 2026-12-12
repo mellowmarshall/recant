@@ -27,7 +27,7 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
         tokens: &tokens,
         modern: recant_syntax::edition::is_modern(&tokens),
     };
-    let uncompute = uncompute::Analyzer::new(&source, &tree);
+    let uncompute = uncompute::Analyzer::new(&source, &tree, &checked.consts);
     let mut nodes = vec![&tree];
     while let Some(node) = nodes.pop() {
         match node.rule {

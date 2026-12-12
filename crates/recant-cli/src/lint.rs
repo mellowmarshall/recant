@@ -14,6 +14,7 @@ mod rules;
 mod sarif;
 mod statement_edit;
 mod uncompute;
+mod uncompute_const;
 mod uncompute_scope;
 mod uncompute_walk;
 
@@ -28,6 +29,7 @@ use recant_mir::lower::{SourceMap, lower_contracted};
 use recant_mir::{park, wf};
 use recant_syntax::contracts;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -81,6 +83,7 @@ struct Checked {
     map: SourceMap,
     library: bool,
     budgets_ok: bool,
+    consts: BTreeMap<String, String>,
 }
 
 enum Invalid {
@@ -90,19 +93,31 @@ enum Invalid {
 
 impl Checked {
     fn read(path: &Path, src: &str) -> Result<Self, Invalid> {
-        let (contracted, parse_src, library) = match contracts::parse_file(path, src) {
-            Ok(parsed) => (parsed, Cow::Borrowed(src), false),
-            Err(original) => {
-                let Some(stub) = crate::source_entry::library_stub(src) else {
-                    return Err(Invalid::Source(original));
-                };
-                let shimmed = format!("{src}{stub}");
-                match contracts::parse_file(path, &shimmed) {
-                    Ok(parsed) => (parsed, Cow::Owned(shimmed), true),
-                    Err(_) => return Err(Invalid::Source(original)),
-                }
-            }
+        let stub = crate::source_entry::library_stub(src);
+        let read = |p: &Path| std::fs::read_to_string(p);
+        let opts = contracts::ParseFileOptions {
+            read: &read,
+            has_virtual: None,
+            manifest: None,
+            known_manifests: &[],
+            capture_layout: false,
+            capture_doc: true,
+            library_stub: stub,
+            keep_orig_err: true,
         };
+        let parsed = contracts::parse_file_configured(path, src, &opts)
+            .map_err(|err| Invalid::Source(err.diagnostics))?;
+        let library = parsed.used_stub;
+        let parse_src = if library {
+            Cow::Owned(format!("{src}{}", stub.unwrap_or_default()))
+        } else {
+            Cow::Borrowed(src)
+        };
+        let consts = parsed
+            .doc_surface
+            .map(|surface| surface.const_values)
+            .unwrap_or_default();
+        let contracted = parsed.contracted;
         let (mir, map) = lower_contracted(&contracted).map_err(Invalid::Source)?;
         let checked = wf::check(&mir).map_err(Invalid::Mir)?;
         let diagnostics = park::diagnostics(&checked, &map);
@@ -129,6 +144,7 @@ impl Checked {
             map,
             library,
             budgets_ok,
+            consts,
         })
     }
 }

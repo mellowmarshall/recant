@@ -37,6 +37,8 @@ pub(super) struct Scope {
 #[derive(Clone, Default)]
 pub(super) struct Context {
     pub(super) impl_type: Option<String>,
+    pub(super) const_params: BTreeSet<String>,
+    pub(super) runtime_bindings: BTreeSet<String>,
     pub(super) shared_params: BTreeSet<String>,
     pub(super) var_types: BTreeMap<String, String>,
     pub(super) scope: Scope,
@@ -64,6 +66,7 @@ pub(super) struct ParamInfo {
 
 pub(super) struct ProcInfo<'a> {
     pub(super) impl_type: Option<String>,
+    pub(super) const_params: BTreeSet<String>,
     pub(super) params: Vec<ParamInfo>,
     pub(super) body: Option<&'a Cst>,
 }
@@ -71,6 +74,7 @@ pub(super) struct ProcInfo<'a> {
 pub(super) struct Analyzer<'a> {
     pub(super) source: &'a Surface<'a>,
     pub(super) tree: &'a Cst,
+    pub(super) consts: &'a BTreeMap<String, String>,
     pub(super) type_aliases: BTreeMap<String, String>,
     pub(super) global_types: BTreeMap<String, String>,
     pub(super) struct_fields: BTreeMap<(String, String), String>,
@@ -80,10 +84,15 @@ pub(super) struct Analyzer<'a> {
 }
 
 impl<'a> Analyzer<'a> {
-    pub(super) fn new(source: &'a Surface<'a>, tree: &'a Cst) -> Self {
+    pub(super) fn new(
+        source: &'a Surface<'a>,
+        tree: &'a Cst,
+        consts: &'a BTreeMap<String, String>,
+    ) -> Self {
         let mut analyzer = Self {
             source,
             tree,
+            consts,
             type_aliases: BTreeMap::new(),
             global_types: BTreeMap::new(),
             struct_fields: BTreeMap::new(),
@@ -101,10 +110,10 @@ impl<'a> Analyzer<'a> {
         let Some(name) = self.local_name(node) else {
             return false;
         };
-        if has_array_read(init) {
+        let ctx = self.context_at(node);
+        if self.has_runtime_array_read(init, &ctx) {
             return false;
         }
-        let ctx = self.context_at(node);
         let mut setup = Effects::default();
         self.walk_expr(init, &ctx, &mut setup);
         let temp = Location::Place(vec![name.clone()]);
@@ -130,10 +139,13 @@ impl<'a> Analyzer<'a> {
         let Some(name) = self.local_name(node) else {
             return false;
         };
-        if name != self.ident_text(name_node) || has_array_read(operand) {
+        if name != self.ident_text(name_node) {
             return false;
         }
         let ctx = self.context_at(node);
+        if self.has_runtime_array_read(operand, &ctx) {
+            return false;
+        }
         let mut setup = Effects::default();
         self.walk_expr(operand, &ctx, &mut setup);
         let temp = Location::Place(vec![name.clone()]);
@@ -249,19 +261,6 @@ pub(super) fn read_borrow(node: &Cst) -> Borrow {
         Borrow::Shared
     } else {
         Borrow::Bare
-    }
-}
-
-fn has_array_read(node: &Cst) -> bool {
-    match node.rule {
-        Syntax::ByteLength
-        | Syntax::ByteLiteralRead
-        | Syntax::ScalarLimit
-        | Syntax::VariantTag
-        | Syntax::ConstCall
-        | Syntax::OldValue => false,
-        Syntax::ArrayRead | Syntax::ArrayElement => true,
-        _ => node.kids.iter().any(has_array_read),
     }
 }
 

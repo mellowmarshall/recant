@@ -122,13 +122,15 @@ impl<'a> Analyzer<'a> {
     pub(super) fn collect_procs(&mut self) {
         for child in &self.tree.kids {
             match child.rule {
-                Syntax::Procedure => self.add_proc(child, None),
+                Syntax::Procedure => self.add_proc(child, None, BTreeSet::new()),
                 Syntax::ImplBlock => {
                     let impl_ty = children(child, Syntax::Identifier)
                         .next()
                         .map(|id| self.resolve_alias(&self.ident_text(id)));
+                    let mut impl_const_params = BTreeSet::new();
+                    self.collect_const_params(child, &mut impl_const_params);
                     for proc in children(child, Syntax::Procedure) {
-                        self.add_proc(proc, impl_ty.clone());
+                        self.add_proc(proc, impl_ty.clone(), impl_const_params.clone());
                     }
                 }
                 _ => {}
@@ -137,7 +139,22 @@ impl<'a> Analyzer<'a> {
         self.sums = vec![Summary::default(); self.procs.len()];
     }
 
-    fn add_proc(&mut self, proc: &'a Cst, impl_type: Option<String>) {
+    fn collect_const_params(&self, node: &Cst, out: &mut BTreeSet<String>) {
+        for params in children(node, Syntax::ConstParameters) {
+            for param in children(params, Syntax::ConstParameter) {
+                if let Some(id) = children(param, Syntax::Identifier).next() {
+                    out.insert(self.ident_text(id));
+                }
+            }
+        }
+    }
+
+    fn add_proc(
+        &mut self,
+        proc: &'a Cst,
+        impl_type: Option<String>,
+        mut const_params: BTreeSet<String>,
+    ) {
         let Some(name_node) = children(proc, Syntax::Identifier).next() else {
             return;
         };
@@ -146,6 +163,7 @@ impl<'a> Analyzer<'a> {
             Some(ty) => format!("{ty}::{name}"),
             None => name,
         };
+        self.collect_const_params(proc, &mut const_params);
         let mut params = Vec::new();
         for list in children(proc, Syntax::ParameterList) {
             for param in &list.kids {
@@ -170,6 +188,7 @@ impl<'a> Analyzer<'a> {
         let idx = self.procs.len();
         self.procs.push(ProcInfo {
             impl_type,
+            const_params,
             params,
             body,
         });
@@ -211,11 +230,15 @@ impl<'a> Analyzer<'a> {
         let proc = &self.procs[proc_idx];
         let mut ctx = Context {
             impl_type: proc.impl_type.clone(),
+            const_params: proc.const_params.clone(),
+            runtime_bindings: BTreeSet::new(),
             shared_params: BTreeSet::new(),
             var_types: self.global_types.clone(),
             scope: Scope::default(),
         };
         for p in &proc.params {
+            ctx.const_params.remove(&p.name);
+            ctx.runtime_bindings.insert(p.name.clone());
             if p.borrow == Borrow::Shared {
                 ctx.shared_params.insert(p.name.clone());
             }
@@ -231,6 +254,8 @@ impl<'a> Analyzer<'a> {
     pub(super) fn context_at(&self, target: &Cst) -> Context {
         let mut ctx = Context {
             impl_type: None,
+            const_params: BTreeSet::new(),
+            runtime_bindings: BTreeSet::new(),
             shared_params: BTreeSet::new(),
             var_types: self.global_types.clone(),
             scope: Scope::default(),
@@ -253,15 +278,11 @@ impl<'a> Analyzer<'a> {
                     .map(|id| self.resolve_alias(&self.ident_text(id)));
             }
             Syntax::Procedure => {
-                if let Some(name_node) = children(node, Syntax::Identifier).next() {
-                    let name = self.ident_text(name_node);
-                    let key = match &ctx.impl_type {
-                        Some(ty) => format!("{ty}::{name}"),
-                        None => name,
-                    };
-                    if let Some(&idx) = self.by_name.get(&key) {
-                        *ctx = self.proc_context(idx);
-                    }
+                if let Some(idx) = self.procs.iter().position(|p| {
+                    p.body
+                        .is_some_and(|b| b.start >= node.start && b.end <= node.end)
+                }) {
+                    *ctx = self.proc_context(idx);
                 }
             }
             Syntax::LocalStatement => {
@@ -273,6 +294,8 @@ impl<'a> Analyzer<'a> {
             Syntax::ForStatement => {
                 if let Some(name) = children(node, Syntax::Identifier).next() {
                     let name = self.ident_text(name);
+                    ctx.const_params.remove(&name);
+                    ctx.runtime_bindings.insert(name.clone());
                     ctx.shared_params.remove(&name);
                     ctx.scope.bindings.remove(&name);
                     ctx.var_types.remove(&name);
@@ -354,6 +377,8 @@ impl<'a> Analyzer<'a> {
     }
 
     pub(super) fn update_local_type(&self, node: &Cst, name: &str, ctx: &mut Context) {
+        ctx.const_params.remove(name);
+        ctx.runtime_bindings.insert(name.to_string());
         ctx.shared_params.remove(name);
         ctx.scope.bindings.remove(name);
         if let Some(ty) = self.extract_named_type(node) {
@@ -418,6 +443,8 @@ impl<'a> Analyzer<'a> {
                         None => Binding::Shadowed,
                     };
                     ctx.scope.bindings.insert(name.clone(), binding);
+                    ctx.const_params.remove(&name);
+                    ctx.runtime_bindings.insert(name.clone());
                     ctx.shared_params.remove(&name);
                     ctx.var_types.remove(&name);
                 }

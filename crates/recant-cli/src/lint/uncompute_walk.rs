@@ -122,6 +122,8 @@ impl Analyzer<'_> {
                 let mut inner = ctx.clone();
                 if let Some(id) = children(node, Syntax::Identifier).next() {
                     let name = self.ident_text(id);
+                    inner.const_params.remove(&name);
+                    inner.runtime_bindings.insert(name.clone());
                     inner.scope.bindings.insert(name.clone(), Binding::Shadowed);
                     inner.shared_params.remove(&name);
                     inner.var_types.remove(&name);

@@ -4,16 +4,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-struct TempDir(PathBuf);
+pub(super) struct TempDir(PathBuf);
 
 impl TempDir {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         let dir = Temp::new(tag).path().to_path_buf();
         fs::create_dir_all(&dir).unwrap();
         Self(dir)
     }
 
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -24,7 +24,7 @@ impl Drop for TempDir {
     }
 }
 
-fn json(result: &Ran, assertions: &str) {
+pub(super) fn json(result: &Ran, assertions: &str) {
     let file = Temp::with("lint-uncompute.json", &result.out);
     let parsed = Command::new("python3")
         .args([
@@ -48,7 +48,7 @@ fn mir_vars(dir: &Path, file: &str) -> String {
     r.out.lines().next().unwrap_or_default().to_string()
 }
 
-fn lint_l1(path: &Path, extra: &[&str]) -> Ran {
+pub(super) fn lint_l1(path: &Path, extra: &[&str]) -> Ran {
     let mut args = vec!["lint", "--rule", "LINT-001"];
     args.extend_from_slice(extra);
     args.push(path.to_str().unwrap());

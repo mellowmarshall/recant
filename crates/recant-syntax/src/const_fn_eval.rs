@@ -1,6 +1,6 @@
 use crate::const_expr::{ConstExpr, ConstValue};
 use crate::const_fn::{MAX_CONST_STEPS, Statement, invalid};
-use crate::const_fn_scalar::{self as scalar, coerce, integer, parts};
+use crate::const_fn_scalar::{self as scalar, coerce_range_bound, integer, parts};
 use crate::structs::StructLayout;
 use crate::types::ScalarType;
 use recant_ast::ast::Name;
@@ -355,12 +355,12 @@ impl<'a> Evaluator<'a> {
             _ => ta.or(tb),
         };
         let lo = if let Some(t) = ty {
-            coerce(t, lo, span)?
+            coerce_range_bound(t, lo, span)?
         } else {
             lo
         };
         let hi = if let Some(t) = ty {
-            coerce(t, hi, span)?
+            coerce_range_bound(t, hi, span)?
         } else {
             hi
         };

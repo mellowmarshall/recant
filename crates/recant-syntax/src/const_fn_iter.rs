@@ -191,6 +191,15 @@ pub(crate) fn check_for(
     {
         return Err(invalid(span, "strided range requires integer bounds"));
     }
+    if let Source::Range(lo, hi, _) = &iteration.source {
+        for bound in [lo, hi] {
+            if !reads_local(bound, &|name| open_generic(layout, name))
+                && let Some(value) = locals.constant(bound, layout)
+            {
+                coerce_bound(value, &ty, span)?;
+            }
+        }
+    }
     let mut inner = locals.clone();
     iteration.pattern.check(ty, layout, &mut inner)?;
     let _ = block(body, result, layout, &mut inner, true)?;
@@ -211,7 +220,7 @@ fn open_generic(layout: &StructLayout, name: &str) -> bool {
 
 fn coerce_bound(value: ConstValue, ty: &ExprType, span: Span) -> Result<ConstValue, Diagnostic> {
     if let ExprType::Scalar(scalar) = ty {
-        crate::const_fn_scalar::coerce(*scalar, value, span)
+        crate::const_fn_scalar::coerce_range_bound(*scalar, value, span)
     } else {
         Ok(value)
     }

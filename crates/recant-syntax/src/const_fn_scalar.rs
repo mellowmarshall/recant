@@ -67,6 +67,20 @@ pub(crate) fn coerce(
     ))
 }
 
+pub(crate) fn coerce_range_bound(
+    ty: ScalarType,
+    value: ConstValue,
+    span: Span,
+) -> Result<ConstValue, Diagnostic> {
+    let value = match value {
+        ConstValue::Scalar(ScalarType::Word, bits) if ty != ScalarType::Word => {
+            ConstValue::Word(bits as u32)
+        }
+        value => value,
+    };
+    coerce(ty, value, span)
+}
+
 fn untag(value: ConstValue) -> ConstValue {
     match value {
         ConstValue::Tag(_, tag) => ConstValue::Word(tag),

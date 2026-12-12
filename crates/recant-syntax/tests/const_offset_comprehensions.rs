@@ -276,3 +276,99 @@ fn main() { out += V[2] }
     recant_syntax::contracts::parse_file_with(std::path::Path::new("main.rc"), main, &read)
         .unwrap_or_else(|e| panic!("{e:?}"));
 }
+
+#[test]
+fn word_range_bounds_valid_cases_explicit_casts_and_const_for() {
+    accept(
+        r#"
+const WORD_ZERO: word = 0
+const WORD_5: word = 5
+const WORD_127: word = 127
+const WORD_128: word = 128
+const WORD_200: word = 200
+const WORD_55: word = 55
+const WORD_254: word = 254
+const WORD_255: word = 255
+const WORD_256: word = 256
+const WORD_32767: word = 32767
+const WORD_I32_MAX: word = 2147483647
+const WORD_U32_MAX: word = 4294967295
+const fn mk_word(k: word) -> word { k + 1 }
+const fn keep_word(w: word) -> word { w + 1 }
+const fn cast_u8(w: word) -> u8 { w as u8 }
+const fn u8_inc_hi<const START: u32>() -> [u8; 16] { [i for i in (START as u8)..=WORD_255] }
+const fn u8_exc_hi<const START: u32>() -> [u8; 2] { [i for i in (START as u8)..WORD_255] }
+const fn u8_inc_lo<const END: u32>() -> [u8; 2] { [i for i in WORD_254..=(END as u8)] }
+const fn u8_exc_lo<const END: u32>() -> [u8; 1] { [i for i in WORD_254..(END as u8)] }
+const fn u8_computed_hi<const START: u32>() -> [u8; 2] { [i for i in (START as u8)..=(WORD_200 + WORD_55)] }
+const fn u8_computed_lo<const END: u32>() -> [u8; 2] { [i for i in (WORD_200 + 54)..=(END as u8)] }
+const fn u8_call_hi<const START: u32>() -> [u8; 2] { [i for i in (START as u8)..=mk_word(254)] }
+const fn u16_inc_hi<const START: u32>() -> [u16; 16] { [i for i in (START as u16)..=WORD_256] }
+const fn u16_exc_hi<const START: u32>() -> [u16; 2] { [i for i in (START as u16)..WORD_256] }
+const fn u16_inc_lo<const END: u32>() -> [u16; 2] { [i for i in WORD_256..=(END as u16)] }
+const fn u16_cast_hi<const START: u32>() -> [u16; 16] { [i for i in (START as u16)..=(256 as u16)] }
+const fn u8_explicit_wrap<const START: u32>() -> [u8; 1] { [i for i in (START as u8)..=(WORD_256 as u8)] }
+const fn i8_inc_hi<const START: u32>() -> [i8; 2] { [i for i in (START as i8)..=WORD_127] }
+const fn i8_inc_lo<const END: u32>() -> [i8; 2] { [i for i in WORD_5..=(END as i8)] }
+const fn i8_exc_lo<const END: u32>() -> [i8; 1] { [i for i in WORD_5..(END as i8)] }
+const fn i8_neg_to_word() -> [i8; 4] { [i for i in (-2 as i8)..=(1 as word)] }
+const fn i8_explicit_wrap() -> [i8; 1] { [i for i in (-128 as i8)..=(WORD_128 as i8)] }
+const fn i16_top() -> [i16; 2] { [i for i in (32766 as i16)..=WORD_32767] }
+const fn i32_top() -> [i32; 2] { [i for i in (2147483646 as i32)..=WORD_I32_MAX] }
+const fn u32_top() -> [u32; 2] { [i for i in (4294967294 as u32)..=WORD_U32_MAX] }
+const fn zero_word_exact<const N: u32>() -> [u32; N] { [i for i in WORD_ZERO..N] }
+const fn for_u8_hi<const START: u32>() -> u32 {
+  let mut s: u32 = 0
+  for i in (START as u8)..=WORD_255 { s += (i as u32) }
+  s
+}
+const fn for_i8_lo<const END: u32>() -> i32 {
+  let mut s: i32 = 0
+  for i in WORD_5..=(END as i8) { s += (i as i32) }
+  s
+}
+const fn for_u8_param(start: u8, last: word) -> u32 {
+  let mut s: u32 = 0
+  for i in start..=last { s += (i as u32) }
+  s
+}
+const fn for_u16_hi<const START: u32>() -> u32 {
+  let mut s: u32 = 0
+  for i in (START as u16)..=WORD_256 { s += (i as u32) }
+  s
+}
+const FIXED_U8: [u8; 2] = [i for i in (254 as u8)..=WORD_255]
+const FIXED_U16: [u16; 2] = [i for i in (255 as u16)..=WORD_256]
+const KEEP_W: word = keep_word(WORD_256)
+const assert u8_inc_hi::<240>()[0] == 240 && u8_inc_hi::<240>()[15] == 255
+const assert u8_exc_hi::<253>() == [253, 254]
+const assert u8_inc_lo::<255>() == [254, 255]
+const assert u8_exc_lo::<255>() == [254]
+const assert u8_computed_hi::<254>() == [254, 255]
+const assert u8_computed_lo::<255>() == [254, 255]
+const assert u8_call_hi::<254>() == [254, 255]
+const assert u16_inc_hi::<241>()[0] == 241 && u16_inc_hi::<241>()[15] == 256
+const assert u16_exc_hi::<254>() == [254, 255]
+const assert u16_inc_lo::<257>() == [256, 257]
+const assert u16_cast_hi::<241>()[15] == 256
+const assert u8_explicit_wrap::<0>() == [0]
+const assert i8_inc_hi::<126>() == [126, 127]
+const assert i8_inc_lo::<6>() == [5, 6]
+const assert i8_exc_lo::<6>() == [5]
+const assert i8_neg_to_word() == [-2, -1, 0, 1]
+const assert i8_explicit_wrap() == [-128]
+const assert i16_top() == [32766, 32767]
+const assert i32_top() == [2147483646, 2147483647]
+const assert u32_top() == [4294967294, 4294967295]
+const assert zero_word_exact::<3>() == [0, 1, 2]
+const assert FIXED_U8 == [254, 255]
+const assert FIXED_U16 == [255, 256]
+const assert for_u8_hi::<254>() == 509
+const assert for_i8_lo::<6>() == 11
+const assert for_u8_param(254, 255) == 509
+const assert for_u16_hi::<255>() == 511
+const assert KEEP_W == 257
+const assert cast_u8(WORD_256) == 0
+"#,
+    );
+}

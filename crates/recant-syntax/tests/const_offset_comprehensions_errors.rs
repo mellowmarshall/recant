@@ -288,3 +288,147 @@ fn specialization_enforces_empty_mismatch_bounds_overflow_and_limits() {
         reject(decl, needle);
     }
 }
+
+#[test]
+fn word_range_bounds_reject_out_of_width_values() {
+    for (decl, needle) in [
+        (
+            "const LAST: word = 256\nconst fn f<const N: u32>() -> [u8; 2] { [i for i in (N as u8)..=LAST] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 256\nconst fn f<const N: u32>() -> [u8; 2] { [i for i in (N as u8)..LAST] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const FIRST: word = 256\nconst fn f<const N: u32>() -> [u8; 2] { [i for i in FIRST..=(N as u8)] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const FIRST: word = 256\nconst fn f<const N: u32>() -> [u8; 2] { [i for i in FIRST..(N as u8)] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 128\nconst fn f<const N: u32>() -> [i8; 2] { [i for i in (N as i8)..=LAST] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 128\nconst fn f<const N: u32>() -> [i8; 2] { [i for i in (N as i8)..LAST] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const FIRST: word = 255\nconst fn f<const N: u32>() -> [i8; 2] { [i for i in FIRST..=(N as i8)] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const FIRST: word = 128\nconst fn f<const N: u32>() -> [i8; 2] { [i for i in FIRST..(N as i8)] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 65536\nconst fn f<const N: u32>() -> [u16; 2] { [i for i in (N as u16)..=LAST] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 32768\nconst fn f<const N: u32>() -> [i16; 2] { [i for i in (N as i16)..=LAST] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 2147483648\nconst fn f<const N: u32>() -> [i32; 2] { [i for i in (N as i32)..=LAST] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 2\nconst fn f<const N: u32>() -> [bool; 2] { [b for b in (N == 0)..=LAST] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const A: word = 200\nconst B: word = 56\nconst fn f<const N: u32>() -> [u8; 2] { [i for i in (N as u8)..=(A + B)] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const A: word = 200\nconst fn f<const N: u32>() -> [u8; 2] { [i for i in (A + 56)..(N as u8)] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const fn w() -> word { 256 }\nconst fn f<const N: u32>() -> [u8; 2] { [i for i in (N as u8)..=w()] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const fn f<const N: u32>() -> [u8; 2] { let w: word = 256; [i for i in (N as u8)..=w] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const fn f<const N: u32>() -> [u8; 2] { [i for i in ((N as u8)..=(256 as word)).rev().step_by(2)] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 256\nconst V: [u8; 2] = [i for i in (255 as u8)..=LAST]",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 256\nconst V = [i for i in (255 as u8)..=LAST]",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 256\nconst V = [i for i in (255 as u8)..LAST]",
+            "outside the scalar type range",
+        ),
+        (
+            "const FIRST: word = 256\nconst V = [i for i in FIRST..=(255 as u8)]",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 128\nconst V: [i8; 2] = [i for i in (127 as i8)..=LAST]",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 256\nconst fn f() -> [u8; 2] { [i for i in (255 as u8)..=LAST] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const fn w<const K: u32>() -> word { K as word }\nconst fn f<const N: u32, const K: u32>() -> [u8; 2] { [i for i in (N as u8)..=w::<K>()] }\nconst V: [u8; 2] = f::<255, 256>()",
+            "outside the scalar type range",
+        ),
+        (
+            "const fn f<const N: u32, const K: u32>() -> [u8; 2] { [i for i in (K as word)..=(N as u8)] }\nconst V: [u8; 2] = f::<255, 256>()",
+            "outside the scalar type range",
+        ),
+        (
+            "const fn f<const N: u32, const K: u32>() -> [i8; 2] { [i for i in (N as i8)..=(K as word)] }\nconst fn dead() -> [i8; 2] { if false { return f::<127, 128>() }; [0; 2] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 256\nconst fn f<const N: u32>() -> u32 { let mut s: u32 = 0; for i in (N as u8)..=LAST { s += (i as u32) }; s }",
+            "outside the scalar type range",
+        ),
+        (
+            "const FIRST: word = 256\nconst fn f<const N: u32>() -> u32 { let mut s: u32 = 0; for i in FIRST..(N as u8) { s += (i as u32) }; s }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 128\nconst fn f(n: i8) -> i32 { let mut s: i32 = 0; for i in n..=LAST { s += (i as i32) }; s }",
+            "outside the scalar type range",
+        ),
+        (
+            "const fn f<const N: u32, const K: u32>() -> u32 { let mut s: u32 = 0; for i in (N as u8)..=(K as word) { s += (i as u32) }; s }\nconst X: u32 = f::<255, 256>()",
+            "outside the scalar type range",
+        ),
+        (
+            "const fn f(lo: u8, hi: word) -> u32 { let mut s: u32 = 0; for i in lo..=hi { s += (i as u32) }; s }\nconst X: u32 = f(255, 256)",
+            "outside the scalar type range",
+        ),
+        (
+            "const fn f(lo: word, hi: i8) -> i32 { let mut s: i32 = 0; for i in lo..hi { s += (i as i32) }; s }\nconst X: i32 = f(128, 127)",
+            "outside the scalar type range",
+        ),
+        (
+            "const fn f() -> u32 { let mut s: u32 = 0; let mut hi: word = 256; for i in (255 as u8)..=hi { s += (i as u32) }; s }\nconst X: u32 = f()",
+            "outside the scalar type range",
+        ),
+        (
+            "const ZERO: word = 0\nconst fn f<const N: u32, const M: u32>() -> [u32; M] { [i for i in ZERO..N] }",
+            "mismatch",
+        ),
+    ] {
+        reject(decl, needle);
+    }
+}

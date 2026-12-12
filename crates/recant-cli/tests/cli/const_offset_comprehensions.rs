@@ -243,6 +243,42 @@ fn const_offset_comprehensions_cli_diagnostics() {
             "const fn bad<const N: u32, const P: u32, const S: u32>(b: [i32; N]) -> [i32; 6] { [b[i] for i in (P..=N).step_by(S)] }\nconst X = bad::<16, 1, 3>([0; 16])",
             "out of bounds",
         ),
+        (
+            "const LAST: word = 256\nconst fn bad<const START: u32>() -> [u8; 16] { [i for i in (START as u8)..=LAST] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 256\nconst fn bad<const START: u32>() -> [u8; 16] { [i for i in (START as u8)..LAST] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const FIRST: word = 256\nconst fn bad<const END: u32>() -> [u8; 2] { [i for i in FIRST..=(END as u8)] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const FIRST: word = 256\nconst fn bad<const END: u32>() -> [u8; 2] { [i for i in FIRST..(END as u8)] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const A: word = 200\nconst B: word = 56\nconst fn bad<const START: u32>() -> [u8; 2] { [i for i in (START as u8)..=(A + B)] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const A: word = 200\nconst B: word = 56\nconst fn bad<const END: u32>() -> [u8; 2] { [i for i in (A + B)..=(END as u8)] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 128\nconst fn bad<const START: u32>() -> [i8; 2] { [i for i in (START as i8)..=LAST] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 256\nconst V: [u8; 2] = [i for i in (255 as u8)..=LAST]",
+            "outside the scalar type range",
+        ),
+        (
+            "const LAST: word = 256\nconst fn bad<const START: u32>() -> u32 { let mut s: u32 = 0; for i in (START as u8)..=LAST { s += (i as u32) }; s }",
+            "outside the scalar type range",
+        ),
     ] {
         let source = format!("edition \"2027\"\n{decls}\nout: u32\nfn main() {{ out += 1 }}\n");
         let file = Temp::with("const-offset-bad.rc", &source);
@@ -250,5 +286,137 @@ fn const_offset_comprehensions_cli_diagnostics() {
         assert_eq!(result.code, Exit::Diagnostics, "{decls}: {result:?}");
         assert!(result.err.contains("R-WF-017"), "{decls}: {result:?}");
         assert!(result.err.contains(needle), "{decls}: {result:?}");
+    }
+}
+
+const FIR_WORD_FRAME_BAD: &str = r#"edition "2027"
+const LAST: word = 256
+const fn positions<const START: u32>() -> [u8; 16] {
+  [i for i in (START as u8)..=LAST]
+}
+const POS: [u8; 16] = positions::<241>()
+const assert POS[15] > u8::MAX
+const SIGNAL: [i32; 16] = [-11400, -2700, -7800, 900, -4200, -9300, -600, -5700, 3000, -2100, -7200, 1500, -3600, 5100, 0, -5100]
+const H: [i32; 16] = [-300, -200, 0, 500, 1300, 2300, 3200, 3700, 3700, 3200, 2300, 1300, 500, 0, -200, -300]
+acc: i32
+last: u32
+fn main() {
+  last += (POS[15] as u32)
+  for j in 0..16 {
+    acc += SIGNAL[j] * H[15 - j]
+  }
+}
+"#;
+
+const FIR_WORD_FRAME_SMALL: &str = r#"edition "2027"
+const LAST: word = 255
+const fn positions<const START: u32>() -> [u8; 16] {
+  [i for i in (START as u8)..=LAST]
+}
+const POS: [u8; 16] = positions::<240>()
+const assert POS[15] == 255
+const SIGNAL: [i32; 16] = [-11400, -2700, -7800, 900, -4200, -9300, -600, -5700, 3000, -2100, -7200, 1500, -3600, 5100, 0, -5100]
+const H: [i32; 16] = [-300, -200, 0, 500, 1300, 2300, 3200, 3700, 3700, 3200, 2300, 1300, 500, 0, -200, -300]
+acc: i32
+last: u32
+fn main() {
+  last += (POS[15] as u32)
+  for j in 0..16 {
+    acc += SIGNAL[j] * H[15 - j]
+  }
+}
+"#;
+
+const FIR_WORD_FRAME_OK: &str = r#"edition "2027"
+const LAST: word = 256
+const fn positions<const START: u32>() -> [u16; 16] {
+  [i for i in (START as u16)..=LAST]
+}
+const POS: [u16; 16] = positions::<241>()
+const assert POS[15] > 255
+const SIGNAL: [i32; 16] = [-11400, -2700, -7800, 900, -4200, -9300, -600, -5700, 3000, -2100, -7200, 1500, -3600, 5100, 0, -5100]
+const H: [i32; 16] = [-300, -200, 0, 500, 1300, 2300, 3200, 3700, 3700, 3200, 2300, 1300, 500, 0, -200, -300]
+acc: i32
+last: u32
+fn main() {
+  last += (POS[15] as u32)
+  for j in 0..16 {
+    acc += SIGNAL[j] * H[15 - j]
+  }
+}
+"#;
+
+#[test]
+fn fir_word_frame_bounds_reject_bad_and_match_engines_on_controls() {
+    let taps: [i32; 16] = [
+        -300, -200, 0, 500, 1300, 2300, 3200, 3700, 3700, 3200, 2300, 1300, 500, 0, -200, -300,
+    ];
+    let signal: [i32; 16] = [
+        -11400, -2700, -7800, 900, -4200, -9300, -600, -5700, 3000, -2100, -7200, 1500, -3600,
+        5100, 0, -5100,
+    ];
+    let expected_acc: i32 = (0..16).map(|j| signal[j] * taps[15 - j]).sum();
+
+    let bad = Temp::with("word-frame-bad.rc", FIR_WORD_FRAME_BAD);
+    let bad_check = recant(&["check", bad.path().to_str().unwrap()]);
+    assert_eq!(bad_check.code, Exit::Diagnostics, "{bad_check:?}");
+    assert!(bad_check.err.contains("R-WF-017"), "{bad_check:?}");
+    assert!(
+        bad_check.err.contains("outside the scalar type range"),
+        "{bad_check:?}"
+    );
+
+    for (name, src, expected_last) in [
+        ("word-frame-small.rc", FIR_WORD_FRAME_SMALL, 255u32),
+        ("word-frame-ok.rc", FIR_WORD_FRAME_OK, 256u32),
+    ] {
+        let file = Temp::with(name, src);
+        let path = file.path().to_str().unwrap();
+        let check = recant(&["check", path, "--json"]);
+        assert_eq!(check.code, Exit::Ok, "{name}: {check:?}");
+        assert_eq!(check.out.trim(), "[]", "{name}: {check:?}");
+
+        for opt in [false, true] {
+            for engine in ["mir", "emu"] {
+                let mut fwd_args = vec!["run", path, "--engine", engine, "--named"];
+                if opt {
+                    fwd_args.push("--opt");
+                }
+                let fwd = recant(&fwd_args);
+                assert_eq!(fwd.code, Exit::Ok, "{name} {engine} opt={opt}: {fwd:?}");
+                assert!(
+                    fwd.out.contains(&format!("acc = {expected_acc}")),
+                    "{name} {engine} opt={opt}: {fwd:?}"
+                );
+                assert!(
+                    fwd.out.contains(&format!("last = {expected_last}")),
+                    "{name} {engine} opt={opt}: {fwd:?}"
+                );
+
+                let acc_set = format!("acc={expected_acc}");
+                let last_set = format!("last={expected_last}");
+                let mut bwd_args = vec![
+                    "run",
+                    path,
+                    "--engine",
+                    engine,
+                    "--backward",
+                    "--named",
+                    "--set",
+                    &acc_set,
+                    "--set",
+                    &last_set,
+                ];
+                if opt {
+                    bwd_args.push("--opt");
+                }
+                let bwd = recant(&bwd_args);
+                assert_eq!(bwd.code, Exit::Ok, "{name} {engine} opt={opt} bwd: {bwd:?}");
+                assert!(
+                    bwd.out.contains("acc = 0") && bwd.out.contains("last = 0"),
+                    "{name} {engine} opt={opt} bwd: {bwd:?}"
+                );
+            }
+        }
     }
 }

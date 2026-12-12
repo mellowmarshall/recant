@@ -286,3 +286,486 @@ fn with_the_solver_check_prove_proves_the_stdlib_and_refutes_a_broken_contract()
         assert!(r.out.contains(&one), "{p}: {}", r.out);
     }
 }
+
+#[cfg(unix)]
+fn mkfifo(path: &Path) {
+    let status = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("mkfifo runs");
+    assert!(status.success(), "mkfifo failed for {}", path.display());
+}
+
+#[cfg(unix)]
+fn write_fifo_bounded(
+    fifo: &Path,
+    data: &[u8],
+    child: &mut std::process::Child,
+) -> Result<(), String> {
+    use std::io::Write;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let path = fifo.to_path_buf();
+    let payload = data.to_vec();
+    let (tx, rx) = mpsc::channel();
+    let handle = std::thread::spawn(recant_meter::carry(move || {
+        let res = (|| -> std::io::Result<()> {
+            let mut file = std::fs::OpenOptions::new().write(true).open(&path)?;
+            file.write_all(&payload)?;
+            Ok(())
+        })();
+        let _ = tx.send(res.map_err(|e| e.to_string()));
+    }));
+    match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(res) => {
+            let _ = handle.join();
+            res
+        }
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _drain = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(fifo);
+            let _ = handle.join();
+            Err(format!("timed out feeding FIFO {}", fifo.display()))
+        }
+    }
+}
+
+#[cfg(unix)]
+fn wait_output_bounded(mut child: std::process::Child) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
+    let stdout_pipe = child.stdout.take().expect("piped stdout");
+    let stderr_pipe = child.stderr.take().expect("piped stderr");
+    let out_reader = std::thread::spawn(recant_meter::carry(move || {
+        let mut buf = Vec::new();
+        let mut pipe = stdout_pipe;
+        let _ = pipe.read_to_end(&mut buf);
+        buf
+    }));
+    let err_reader = std::thread::spawn(recant_meter::carry(move || {
+        let mut buf = Vec::new();
+        let mut pipe = stderr_pipe;
+        let _ = pipe.read_to_end(&mut buf);
+        buf
+    }));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = out_reader.join().unwrap_or_default();
+                let stderr = err_reader.join().unwrap_or_default();
+                return Ok(std::process::Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err("timed out waiting for child process".into());
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err(format!("wait failed: {e}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn check_batch_cache_isolates_untraversable_keys_and_guards_permissions() {
+    use crate::support::recant_in;
+
+    let helper = "edition \"2027\"\nconst STEP: u32 = 2\n";
+    let valid_src = "edition \"2027\"\nimport \"../vendor/helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n";
+    let missing_src = "edition \"2027\"\nimport \"./missing/../../vendor/helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n";
+    let regular_src = "edition \"2027\"\nimport \"./regular.txt/../../vendor/helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n";
+    let dot_src = "edition \"2027\"\nimport \"../vendor/helper.rc/.\" as H\nx: u32\nfn main() { x += H::STEP }\n";
+    let dir = crate::lint_uncompute::TempDir::new("check-batch-keys");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).expect("src");
+    std::fs::create_dir_all(root.join("vendor")).expect("vendor");
+    std::fs::write(root.join("vendor/helper.rc"), helper).expect("helper");
+    std::fs::write(root.join("src/regular.txt"), "not a dir\n").expect("regular");
+    std::fs::write(root.join("src/a_missing.rc"), missing_src).expect("a_missing");
+    std::fs::write(root.join("src/a_regular.rc"), regular_src).expect("a_regular");
+    std::fs::write(root.join("src/a_dot.rc"), dot_src).expect("a_dot");
+    std::fs::write(root.join("src/a_valid.rc"), valid_src).expect("a_valid");
+    std::fs::write(root.join("src/z_missing.rc"), missing_src).expect("z_missing");
+    std::fs::write(root.join("src/z_regular.rc"), regular_src).expect("z_regular");
+    std::fs::write(root.join("src/z_dot.rc"), dot_src).expect("z_dot");
+    std::fs::write(root.join("src/z_valid.rc"), valid_src).expect("z_valid");
+
+    for bad in ["src/a_missing.rc", "src/a_regular.rc", "src/a_dot.rc"] {
+        let inv_first = recant_in(root, &["check", "--json", bad, "src/z_valid.rc"]);
+        assert_eq!(inv_first.code, Exit::Diagnostics, "{bad}: {inv_first:?}");
+        assert!(
+            inv_first
+                .out
+                .contains("\"files_passed\":1,\"files_failed\":1")
+                && inv_first
+                    .out
+                    .contains("\"file\":\"src/z_valid.rc\",\"ok\":true")
+                && inv_first
+                    .out
+                    .contains(&format!("\"file\":\"{bad}\",\"ok\":false"))
+                && inv_first.out.contains("R-WF-025"),
+            "{bad}: {inv_first:?}"
+        );
+    }
+
+    for bad in ["src/z_missing.rc", "src/z_regular.rc", "src/z_dot.rc"] {
+        let valid_first = recant_in(root, &["check", "--json", "src/a_valid.rc", bad]);
+        assert_eq!(
+            valid_first.code,
+            Exit::Diagnostics,
+            "{bad}: {valid_first:?}"
+        );
+        assert!(
+            valid_first
+                .out
+                .contains("\"files_passed\":1,\"files_failed\":1")
+                && valid_first
+                    .out
+                    .contains("\"file\":\"src/a_valid.rc\",\"ok\":true")
+                && valid_first
+                    .out
+                    .contains(&format!("\"file\":\"{bad}\",\"ok\":false"))
+                && valid_first.out.contains("R-WF-025"),
+            "{bad}: {valid_first:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Command, Stdio};
+
+        struct RestoreMode(PathBuf);
+        impl Drop for RestoreMode {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+
+        let locked_src = "edition \"2027\"\nimport \"../locked/../vendor/helper.rc\" as H\nx: u32\nfn main() { x += H::STEP }\n";
+        let perm_dir = crate::lint_uncompute::TempDir::new("check-perm-guard");
+        let proot = perm_dir.path();
+        std::fs::create_dir_all(proot.join("src")).expect("src");
+        std::fs::create_dir_all(proot.join("vendor")).expect("vendor");
+        std::fs::create_dir_all(proot.join("locked")).expect("locked");
+        std::fs::write(proot.join("vendor/helper.rc"), helper).expect("helper");
+        std::fs::write(proot.join("src/a_locked.rc"), locked_src).expect("a_locked");
+        std::fs::write(proot.join("src/a_valid.rc"), valid_src).expect("a_valid");
+        std::fs::write(proot.join("src/z_locked.rc"), locked_src).expect("z_locked");
+        std::fs::write(proot.join("src/z_valid.rc"), valid_src).expect("z_valid");
+        let locked = proot.join("locked");
+        let _restore = RestoreMode(locked.clone());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod 000");
+
+        if std::fs::read_to_string(proot.join("locked/../vendor/helper.rc")).is_err() {
+            let direct = recant_in(proot, &["check", "./locked/../src/a_valid.rc"]);
+            assert_eq!(direct.code, Exit::Io, "direct chmod 000 bypass: {direct:?}");
+
+            let locked_first = recant_in(
+                proot,
+                &["check", "--json", "src/a_locked.rc", "src/z_valid.rc"],
+            );
+            assert_eq!(locked_first.code, Exit::Diagnostics, "{locked_first:?}");
+            assert!(
+                locked_first
+                    .out
+                    .contains("\"files_passed\":1,\"files_failed\":1")
+                    && locked_first
+                        .out
+                        .contains("\"file\":\"src/z_valid.rc\",\"ok\":true")
+                    && locked_first.out.contains("R-WF-025"),
+                "{locked_first:?}"
+            );
+
+            let valid_first = recant_in(
+                proot,
+                &["check", "--json", "src/a_valid.rc", "src/z_locked.rc"],
+            );
+            assert_eq!(valid_first.code, Exit::Diagnostics, "{valid_first:?}");
+            assert!(
+                valid_first
+                    .out
+                    .contains("\"files_passed\":1,\"files_failed\":1")
+                    && valid_first
+                        .out
+                        .contains("\"file\":\"src/z_locked.rc\",\"ok\":false")
+                    && valid_first.out.contains("R-WF-025"),
+                "{valid_first:?}"
+            );
+        }
+
+        let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\npkg = { path = \"vendor\" }\n";
+        let vendor_manifest =
+            "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2027\"\n";
+        let leaf = "edition \"2027\"\nconst fn step() -> u32 { 1 }\n";
+        let lib = "edition \"2027\"\nimport \"leaf.rc\" as leaf\nconst STEP: u32 = leaf::step()\n";
+        let prog = "edition \"2027\"\nimport \"pkg/lib.rc\" as pkg\nx: u32\nfn main() { x += pkg::STEP }\n";
+
+        let fifo_dir = crate::lint_uncompute::TempDir::new("check-batch-fifo-shared");
+        let froot = fifo_dir.path();
+        std::fs::create_dir_all(froot.join("vendor")).expect("vendor");
+        std::fs::write(froot.join("a.rc"), prog).expect("a.rc");
+        std::fs::write(froot.join("b.rc"), prog).expect("b.rc");
+        let root_m = froot.join("recant.toml");
+        let vendor_m = froot.join("vendor/recant.toml");
+        let lib_fifo = froot.join("vendor/lib.rc");
+        let leaf_fifo = froot.join("vendor/leaf.rc");
+        mkfifo(&root_m);
+        mkfifo(&vendor_m);
+        mkfifo(&lib_fifo);
+        mkfifo(&leaf_fifo);
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args(["check", "--json", "a.rc", "b.rc"])
+            .current_dir(froot)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant check batch");
+
+        write_fifo_bounded(&root_m, manifest.as_bytes(), &mut child).expect("feed root manifest");
+        std::fs::remove_file(&root_m).expect("rm root manifest fifo");
+        std::fs::write(&root_m, "[broken\n").expect("replace root manifest");
+
+        write_fifo_bounded(&lib_fifo, lib.as_bytes(), &mut child).expect("feed lib fifo");
+        std::fs::remove_file(&lib_fifo).expect("rm lib fifo");
+        std::fs::write(&lib_fifo, "broken syntax").expect("replace lib");
+
+        write_fifo_bounded(&vendor_m, vendor_manifest.as_bytes(), &mut child)
+            .expect("feed vendor manifest");
+        std::fs::remove_file(&vendor_m).expect("rm vendor manifest fifo");
+        std::fs::write(&vendor_m, "[broken\n").expect("replace vendor manifest");
+
+        write_fifo_bounded(&leaf_fifo, leaf.as_bytes(), &mut child).expect("feed leaf fifo");
+
+        let out = wait_output_bounded(child).expect("wait recant check batch");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(Exit::Ok as i32),
+            "batch fifo: stdout={stdout}\nstderr={stderr}"
+        );
+        assert!(
+            stdout.contains("\"files_checked\":2,\"files_passed\":2,\"files_failed\":0"),
+            "batch fifo: stdout={stdout}"
+        );
+
+        let lib_bad_dir = crate::lint_uncompute::TempDir::new("check-library-bad-vendor-fifo");
+        let lroot = lib_bad_dir.path();
+        std::fs::create_dir_all(lroot.join("vendor")).expect("vendor");
+        std::fs::write(lroot.join("recant.toml"), manifest).expect("manifest");
+        std::fs::write(lroot.join("vendor/lib.rc"), lib).expect("lib");
+        std::fs::write(lroot.join("vendor/leaf.rc"), leaf).expect("leaf");
+        std::fs::write(
+            lroot.join("lib_only.rc"),
+            "edition \"2027\"\nimport \"pkg/lib.rc\" as pkg\nconst N: u32 = pkg::STEP\n",
+        )
+        .expect("lib_only");
+        let bad_vendor_m = lroot.join("vendor/recant.toml");
+        mkfifo(&bad_vendor_m);
+
+        let mut lib_child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args(["check", "--library", "--json", "lib_only.rc"])
+            .current_dir(lroot)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant check --library bad vendor");
+        write_fifo_bounded(&bad_vendor_m, b"[broken\n", &mut lib_child)
+            .expect("feed bad vendor manifest once on --library retry");
+        let lib_out = wait_output_bounded(lib_child).expect("wait recant check --library");
+        let lib_stdout = String::from_utf8_lossy(&lib_out.stdout);
+        assert_eq!(
+            lib_out.status.code(),
+            Some(Exit::Diagnostics as i32),
+            "library bad vendor: stdout={lib_stdout}"
+        );
+        assert!(lib_stdout.contains("R-WF-025"), "{lib_stdout}");
+
+        let retarget_dir = crate::lint_uncompute::TempDir::new("check-batch-retarget-symlink");
+        let rroot = retarget_dir.path();
+        std::fs::create_dir_all(rroot.join("src")).expect("src");
+        std::fs::create_dir_all(rroot.join("vendor")).expect("vendor");
+        std::fs::write(
+            rroot.join("src/a.rc"),
+            "edition \"2027\"\nimport \"link.rc\" as dep\nx: u32\nfn main() { x += dep::STEP }\n",
+        )
+        .expect("a.rc");
+        std::fs::write(
+            rroot.join("src/b.rc"),
+            "edition \"2027\"\nx: u32\nfn main() { x += missing_var }\n",
+        )
+        .expect("b.rc");
+        let rlib_fifo = rroot.join("vendor/lib.rc");
+        let rleaf_fifo = rroot.join("vendor/leaf.rc");
+        mkfifo(&rlib_fifo);
+        mkfifo(&rleaf_fifo);
+        let rlink = rroot.join("src/link.rc");
+        std::os::unix::fs::symlink(&rlib_fifo, &rlink).expect("create symlink");
+
+        let mut rchild = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args(["check", "--json", "src/a.rc", "src/b.rc"])
+            .current_dir(rroot)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant check retarget");
+        let rlib = "edition \"2027\"\nimport \"../vendor/leaf.rc\" as leaf\nconst STEP: u32 = leaf::step()\n";
+        write_fifo_bounded(&rlib_fifo, rlib.as_bytes(), &mut rchild).expect("feed lib fifo");
+        std::fs::remove_file(&rlink).expect("rm link");
+        std::os::unix::fs::symlink(rroot.join("src/b.rc"), &rlink).expect("retarget link");
+        write_fifo_bounded(&rleaf_fifo, leaf.as_bytes(), &mut rchild).expect("feed leaf fifo");
+        let rout = wait_output_bounded(rchild).expect("wait recant check retarget");
+        let rstdout = String::from_utf8_lossy(&rout.stdout);
+        assert_eq!(
+            rout.status.code(),
+            Some(Exit::Diagnostics as i32),
+            "retarget: stdout={rstdout}"
+        );
+        assert!(
+            rstdout.contains("\"file\":\"src/a.rc\",\"ok\":true")
+                && rstdout.contains("\"file\":\"src/b.rc\",\"ok\":false"),
+            "retarget poisoned src/b.rc: {rstdout}"
+        );
+
+        let swap_dir = crate::lint_uncompute::TempDir::new("check-batch-abs-symlink-swap");
+        let sroot = swap_dir.path();
+        std::fs::write(
+            sroot.join("a.rc"),
+            "edition \"2027\"\nimport \"shared.rc\" as shared\nx: u32\nfn main() { x += shared::OLD }\n",
+        )
+        .expect("a.rc");
+        std::fs::write(
+            sroot.join("b.rc"),
+            "edition \"2027\"\nimport \"shared.rc\" as shared\nx: u32\nfn main() { x += shared::NEW }\n",
+        )
+        .expect("b.rc");
+        std::fs::write(
+            sroot.join("shared.rc"),
+            "edition \"2027\"\nimport \"gate1.rc\" as g1\nimport \"gate2.rc\" as g2\nconst OLD: u32 = g1::A + g2::B\n",
+        )
+        .expect("shared.rc");
+        std::fs::write(
+            sroot.join("new.rc"),
+            "edition \"2027\"\nconst NEW: u32 = 7\n",
+        )
+        .expect("new.rc");
+        let gate1 = sroot.join("gate1.rc");
+        let gate2 = sroot.join("gate2.rc");
+        mkfifo(&gate1);
+        mkfifo(&gate2);
+        let abs_a = sroot.join("a.rc");
+        let abs_b = sroot.join("b.rc");
+        let abs_shared = sroot.join("shared.rc");
+        let abs_new = sroot.join("new.rc");
+        let mut schild = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args([
+                "check",
+                "--json",
+                abs_a.to_str().expect("utf8 a"),
+                abs_b.to_str().expect("utf8 b"),
+            ])
+            .current_dir(sroot)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant check swap");
+        write_fifo_bounded(&gate1, b"edition \"2027\"\nconst A: u32 = 1\n", &mut schild)
+            .expect("feed gate1");
+        std::fs::remove_file(&abs_shared).expect("rm shared");
+        std::os::unix::fs::symlink(&abs_new, &abs_shared).expect("swap shared");
+        write_fifo_bounded(&gate2, b"edition \"2027\"\nconst B: u32 = 2\n", &mut schild)
+            .expect("feed gate2");
+        let sout = wait_output_bounded(schild).expect("wait recant check swap");
+        let sstdout = String::from_utf8_lossy(&sout.stdout);
+        let sstderr = String::from_utf8_lossy(&sout.stderr);
+        assert_eq!(
+            sout.status.code(),
+            Some(Exit::Ok as i32),
+            "swap: stdout={sstdout}\nstderr={sstderr}"
+        );
+        assert!(
+            sstdout.contains("\"files_checked\":2,\"files_passed\":2,\"files_failed\":0"),
+            "swap: stdout={sstdout}"
+        );
+
+        let vanished_dir = crate::lint_uncompute::TempDir::new("check-batch-utf8-vanished");
+        let vroot = vanished_dir.path();
+        std::fs::create_dir_all(vroot.join("vendor")).expect("vendor");
+        std::fs::write(
+            vroot.join("a.rc"),
+            "edition \"2027\"\nimport \"./vendor/lib.rc\" as dep\nimport \"./vendor/gate.rc\" as gate\nx: u32\nfn main() { x += dep::STEP + gate::OK }\n",
+        )
+        .expect("a.rc");
+        std::fs::write(
+            vroot.join("b.rc"),
+            "edition \"2027\"\nimport \"./vendor/lib.rc\" as dep\nx: u32\nfn main() { x += dep::STEP }\n",
+        )
+        .expect("b.rc");
+        let vlib = vroot.join("vendor/lib.rc");
+        let vgate = vroot.join("vendor/gate.rc");
+        mkfifo(&vlib);
+        mkfifo(&vgate);
+        let mut vchild = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args(["check", "--json", "a.rc", "b.rc"])
+            .current_dir(vroot)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant check vanished utf8");
+        write_fifo_bounded(&vlib, &[0xff, 0xfe, b'\n'], &mut vchild)
+            .expect("feed invalid UTF-8 FIFO once");
+        std::fs::remove_file(&vlib).expect("remove vanished FIFO before record_snapshot");
+        write_fifo_bounded(
+            &vgate,
+            b"edition \"2027\"\nconst OK: u32 = 1\n",
+            &mut vchild,
+        )
+        .expect("release gate FIFO after removal");
+        let vout = wait_output_bounded(vchild).expect("wait recant check vanished");
+        let vstdout = String::from_utf8_lossy(&vout.stdout);
+        assert_eq!(
+            vout.status.code(),
+            Some(Exit::Diagnostics as i32),
+            "vanished: stdout={vstdout}"
+        );
+        let split_at = vstdout.find("\"file\":\"b.rc\"").expect("b.rc json entry");
+        let (a_part, b_part) = vstdout.split_at(split_at);
+        assert!(
+            a_part.contains("UTF-8"),
+            "a.rc should report UTF-8: {vstdout}"
+        );
+        assert!(
+            !b_part.contains("UTF-8") && b_part.contains("cannot read imported file"),
+            "b.rc reused UTF-8 error for vanished file: {vstdout}"
+        );
+    }
+}

@@ -30,50 +30,90 @@ pub(crate) fn check(
             layout,
             errors,
         );
+        if i > 0
+            && args[i - 1].indexed.as_ref().is_some_and(|prev| {
+                prev.group == indexed.group
+                    && callee.params[i - 1].borrow == callee.params[i].borrow
+            })
+        {
+            continue;
+        }
         let footprint = layout.arg_footprint(&source);
-        let mut reads = Vec::new();
-        index_reads(&indexed.index, &mut reads);
+        let i_shared = arg.borrow.shared() && callee.params[i].borrow.shared();
+        let reads = all_index_reads(indexed);
         if footprint.iter().any(|key| globals.contains(key)) {
             errors.push(Diagnostic::new(
                 Code::BorrowConflict,
                 arg.name.span,
-                "indexed record argument aliases an array accessed by the callee (L2)",
+                "indexed argument aliases an array accessed by the callee (L2)",
             ));
         }
-        if reads.iter().any(|key| writes.contains(*key)) {
+        if reads.iter().any(|key| writes.contains(key)) {
             errors.push(Diagnostic::new(
                 Code::BorrowConflict,
                 arg.name.span,
-                "callee writes a variable used by the record index (L2)",
+                "callee writes a variable used by the array index (L2)",
             ));
         }
+        if !i_shared && footprint.iter().any(|key| reads.contains(key)) {
+            errors.push(Diagnostic::new(
+                Code::BorrowConflict,
+                arg.name.span,
+                "indexed argument mutates an array read by its own index (L2)",
+            ));
+        }
+        let mut alias_conflict = false;
+        let mut index_conflict = false;
         for (j, other) in args.iter().enumerate() {
-            if i == j {
+            if i == j
+                || other
+                    .indexed
+                    .as_ref()
+                    .is_some_and(|other_idx| other_idx.group == indexed.group)
+            {
                 continue;
             }
-            let other = other.indexed.as_ref().map_or(other, |x| &x.array);
-            let other_footprint = layout.arg_footprint(other);
-            if other_footprint.iter().any(|key| footprint.contains(key)) {
+            let other_target = other.indexed.as_ref().map_or(other, |x| &x.array);
+            let other_footprint = layout.arg_footprint(other_target);
+            let j_shared = other.indexed.as_ref().is_none_or(|_| other.borrow.shared())
+                && callee.params[j].borrow.shared();
+            if !alias_conflict
+                && !(i_shared && j_shared)
+                && other_footprint.iter().any(|key| footprint.contains(key))
+            {
+                alias_conflict = true;
                 errors.push(Diagnostic::new(
                     Code::BorrowConflict,
                     arg.name.span,
-                    "indexed record argument aliases another argument from the same array (L2)",
+                    "indexed argument aliases another argument from the same array (L2)",
                 ));
             }
-            if !callee.params[j].borrow.shared()
-                && other_footprint
-                    .iter()
-                    .any(|key| reads.contains(&key.as_str()))
+            if !index_conflict && !j_shared && other_footprint.iter().any(|key| reads.contains(key))
             {
-                errors.push(Diagnostic::new(Code::BorrowConflict, arg.name.span, "record index is shared-borrowed across the call and conflicts with an exclusive argument (L2)"));
+                index_conflict = true;
+                errors.push(Diagnostic::new(
+                    Code::BorrowConflict,
+                    arg.name.span,
+                    "array index is shared-borrowed across the call and conflicts with an exclusive argument (L2)",
+                ));
             }
         }
     }
 }
 
-fn index_reads<'a>(expr: &'a Expr, out: &mut Vec<&'a str>) {
+fn all_index_reads(indexed: &crate::indexed_calls::IndexedBorrow) -> Vec<String> {
+    let mut out = indexed.index_reads.clone();
+    index_reads(&indexed.index, &mut out);
+    out
+}
+
+fn index_reads(expr: &Expr, out: &mut Vec<String>) {
     match &expr.kind {
-        ExprKind::Var(n) => out.push(&n.text),
+        ExprKind::Var(n) => {
+            if !out.contains(&n.text) {
+                out.push(n.text.clone());
+            }
+        }
         ExprKind::Bin(_, a, b) => {
             index_reads(a, out);
             index_reads(b, out);

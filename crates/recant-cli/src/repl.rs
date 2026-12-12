@@ -27,6 +27,10 @@ use std::path::{Path, PathBuf};
 
 const HISTORY: usize = 256;
 
+pub(crate) fn help() -> &'static str {
+    render::HELP
+}
+
 pub(crate) struct Reply {
     text: String,
     value: Option<String>,

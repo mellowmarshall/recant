@@ -160,6 +160,21 @@ fn man_pages_render_valid_roff_for_all_four_tools_and_out_dir() {
             spec.name
         );
     }
+    for needle in [
+        ".SH DEBUGGER\n.nf\n",
+        "return, rreturn: run to the next or previous procedure return step (hit return).",
+        "returns [PROC]: list every return step of the trace, or only those in PROC,",
+        ".SH REPL\n.nf\n",
+        ":horizons [PROC]",
+        ":ins [PROC]",
+        ":outs [PROC]",
+        ":zero\\-burn",
+    ] {
+        assert!(
+            rendered[0].1.contains(needle),
+            "recant.1 missing `{needle}`"
+        );
+    }
 
     assert!(
         rendered[1]
@@ -214,6 +229,15 @@ fn man_pages_render_valid_roff_for_all_four_tools_and_out_dir() {
         ".TP\n.B \\-\\-stdio\n",
         ".TP\n.B \\-\\-version\n",
         ".TP\n.BR \\-h \", \" \\-\\-help\n",
+        ".SH CAPABILITIES\n",
+        "textDocument/diagnostic",
+        "workspace/diagnostic",
+        "textDocument/onTypeFormatting",
+        "textDocument/semanticTokens/full/delta",
+        "workspace/didChangeWatchedFiles",
+        "textDocument/inlayHint",
+        "callHierarchy/incomingCalls",
+        "callHierarchy/outgoingCalls",
         ".TP\n.B 0\n",
         ".TP\n.B 1\n",
         ".TP\n.B 2\nCommand\\-line usage error",
@@ -253,6 +277,23 @@ fn man_pages_render_valid_roff_for_all_four_tools_and_out_dir() {
         assert_eq!(&written, expected, "{tool}.1 mismatch");
     }
     let _ = fs::remove_dir_all(dir.path());
+
+    let one_dir = Temp::new("man-one");
+    let one_arg = one_dir.path().to_str().expect("UTF-8");
+    let one = recant(&["man", "recant-lsp", "--out", one_arg]);
+    assert_eq!(
+        (one.code, one.out.as_str(), one.err.as_str()),
+        (Exit::Ok, "", "")
+    );
+    let written = fs::read_to_string(one_dir.path().join("recant-lsp.1")).expect("lsp man file");
+    assert_eq!(written, rendered[3].1);
+    for other in ["recant.1", "recant-emu.1", "recant-fmt.1"] {
+        assert!(
+            !one_dir.path().join(other).exists(),
+            "single-tool --out must not write {other}"
+        );
+    }
+    let _ = fs::remove_dir_all(one_dir.path());
 
     for bad in [
         &["man", "unknown-tool"][..],

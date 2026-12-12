@@ -5,6 +5,7 @@ use super::{Check, Status};
 use crate::{energy_budget, energy_lock, profile_energy, project, test_runner};
 use recant_syntax::edition::DEFAULT_EDITION;
 use recant_syntax::manifest::{FILE, Manifest};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::ErrorKind;
@@ -41,23 +42,48 @@ fn count(n: usize, one: &str, many: &str) -> String {
 }
 
 fn sources(dir: &Path) -> usize {
+    let mut visited_dirs = HashSet::new();
+    let root = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned());
+    visited_dirs.insert(root.clone());
+    let mut files = HashSet::new();
+    collect_sources(&root, &mut visited_dirs, &mut files);
+    files.len()
+}
+
+fn collect_sources(dir: &Path, visited_dirs: &mut HashSet<PathBuf>, files: &mut HashSet<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
+        return;
     };
-    entries
-        .flatten()
-        .map(|entry| match entry.file_type() {
-            Ok(kind) if kind.is_dir() => {
-                let name = entry.file_name();
-                let skip = name == "target" || name.as_encoded_bytes().starts_with(b".");
-                if skip { 0 } else { sources(&entry.path()) }
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let target = if kind.is_symlink() {
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            meta.file_type()
+        } else {
+            kind
+        };
+        if target.is_dir() {
+            let name = entry.file_name();
+            if name == "target" || name.as_encoded_bytes().starts_with(b".") {
+                continue;
             }
-            Ok(kind) if kind.is_file() => {
-                usize::from(entry.path().extension() == Some(OsStr::new("rc")))
+            let Ok(canon) = fs::canonicalize(&path) else {
+                continue;
+            };
+            if visited_dirs.insert(canon.clone()) {
+                collect_sources(&canon, visited_dirs, files);
             }
-            _ => 0,
-        })
-        .sum()
+        } else if target.is_file() && path.extension() == Some(OsStr::new("rc")) {
+            files.insert(fs::canonicalize(&path).unwrap_or(path));
+        }
+    }
 }
 
 fn manifest(path: &Path) -> Result<Manifest, String> {
@@ -178,12 +204,12 @@ fn test_roots(root: &Path, roots: &[PathBuf]) -> Check {
     }
     let total = if missing.is_empty() && bad.is_empty() {
         let mut errors = Vec::new();
-        let found = test_runner::discover(&valid, None, &mut errors);
-        if found.is_empty() {
+        let found = test_runner::discover_any(&valid, &mut errors);
+        bad.extend(errors);
+        if bad.is_empty() && found.is_empty() {
             let hint = format!("test.roots contains no .rc files. {TEST_ROOTS}");
             return check("test_roots", Status::Mismatch, None, None, hint);
         }
-        bad.extend(errors);
         found.len()
     } else {
         0
@@ -205,9 +231,10 @@ fn test_roots(root: &Path, roots: &[PathBuf]) -> Check {
 }
 
 fn dependencies(m: &Manifest) -> Check {
+    let base = fs::canonicalize(m.root()).unwrap_or_else(|_| m.root().to_owned());
     let (mut missing, mut bad) = (Vec::new(), Vec::new());
     for (name, rel) in &m.dependencies {
-        let path = m.root().join(rel);
+        let path = base.join(rel);
         let Ok(meta) = fs::metadata(&path) else {
             missing.push(format!("{name} ({})", rel.display()));
             continue;

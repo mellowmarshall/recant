@@ -469,3 +469,158 @@ assert all(checks[n]["path"] is None for n in project[4:]), doc
         assert!(text.contains(expected), "{expected}: {text}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn doctor_project_follows_symlinked_sources_and_dependencies_with_cycle_safety() {
+    let scratch = Dir::new();
+    let shared = scratch.path().join("shared");
+    write(&shared, "only.rc", SOURCE);
+    write(&shared, "dep_dir/mod.rc", SOURCE);
+    write(&shared, "skip_target/hidden.rc", SOURCE);
+
+    let file_proj = scratch.path().join("symlink_file");
+    write(
+        &file_proj,
+        "recant.toml",
+        &format!(
+            "{PACKAGE}[test]\nroots = ['src']\n[dependencies]\n\
+             linked_file = 'vendor/file_dep'\nlinked_dir = 'vendor/dir_dep'\n"
+        ),
+    );
+    fs::create_dir_all(file_proj.join("src")).expect("create src");
+    std::os::unix::fs::symlink(shared.join("only.rc"), file_proj.join("src/main.rc"))
+        .expect("symlink main.rc");
+    std::os::unix::fs::symlink(shared.join("only.rc"), file_proj.join("src/alias.rc"))
+        .expect("symlink alias.rc");
+    std::os::unix::fs::symlink(file_proj.clone(), file_proj.join("src/loop_self"))
+        .expect("symlink cycle");
+    std::os::unix::fs::symlink(shared.join("missing.rc"), file_proj.join("src/dangling.rc"))
+        .expect("dangling rc symlink");
+    std::os::unix::fs::symlink(shared.join("skip_target"), file_proj.join("target"))
+        .expect("symlink target dir");
+    std::os::unix::fs::symlink(shared.join("skip_target"), file_proj.join(".hidden"))
+        .expect("symlink hidden dir");
+
+    fs::create_dir_all(file_proj.join("vendor/file_dep")).expect("create file_dep");
+    std::os::unix::fs::symlink(
+        shared.join("only.rc"),
+        file_proj.join("vendor/file_dep/lib.rc"),
+    )
+    .expect("symlink dep file");
+    std::os::unix::fs::symlink(
+        file_proj.join("vendor/file_dep"),
+        file_proj.join("vendor/file_dep/cycle"),
+    )
+    .expect("symlink dep cycle");
+
+    fs::create_dir_all(file_proj.join("vendor/dir_dep")).expect("create dir_dep");
+    std::os::unix::fs::symlink(shared.join("dep_dir"), file_proj.join("vendor/dir_dep/src"))
+        .expect("symlink dep subdir");
+
+    json(
+        &scratch,
+        &file_proj,
+        1,
+        r#"
+assert checks["manifest"]["status"] == "ok", checks["manifest"]
+assert checks["sources"]["status"] == "ok" and checks["sources"]["version"] == "2 .rc files", checks["sources"]
+assert checks["dependencies"]["status"] == "ok" and checks["dependencies"]["version"] == "2 dependencies", checks["dependencies"]
+assert checks["test_roots"]["status"] == "mismatch", checks["test_roots"]
+assert "bad test roots:" in checks["test_roots"]["hint"] and "dangling.rc" in checks["test_roots"]["hint"], checks["test_roots"]
+"#,
+    );
+    fs::remove_file(file_proj.join("src/dangling.rc")).expect("remove dangling symlink");
+    passing(
+        &scratch,
+        &file_proj,
+        r#"
+assert checks["sources"]["status"] == "ok" and checks["sources"]["version"] == "2 .rc files", checks["sources"]
+assert checks["dependencies"]["status"] == "ok" and checks["dependencies"]["version"] == "2 dependencies", checks["dependencies"]
+assert checks["test_roots"]["status"] == "ok" and checks["test_roots"]["version"] == "1 root, 1 .rc file", checks["test_roots"]
+"#,
+    );
+
+    let dir_proj = scratch.path().join("symlink_dir");
+    write(&dir_proj, "recant.toml", PACKAGE);
+    std::os::unix::fs::symlink(shared.join("dep_dir"), dir_proj.join("src"))
+        .expect("symlink project src dir");
+    passing(
+        &scratch,
+        &dir_proj,
+        r#"
+assert checks["sources"]["status"] == "ok" and checks["sources"]["version"] == "1 .rc file", checks["sources"]
+"#,
+    );
+
+    let deep_proj = scratch.path().join("deep_alias");
+    write(&deep_proj, "recant.toml", PACKAGE);
+    fs::create_dir_all(deep_proj.join("zsrc")).expect("create zsrc");
+    std::os::unix::fs::symlink(shared.join("only.rc"), deep_proj.join("zsrc/main.rc"))
+        .expect("symlink zsrc/main.rc");
+    let hops = scratch.path().join("hops");
+    fs::create_dir_all(&hops).expect("create hops");
+    let mut prev = deep_proj.join("zsrc");
+    for i in 0..39 {
+        let next = hops.join(format!("hop_{i:02}"));
+        std::os::unix::fs::symlink(&prev, &next).expect("create hop symlink");
+        prev = next;
+    }
+    std::os::unix::fs::symlink(&prev, deep_proj.join("a_alias")).expect("create 40-hop alias");
+    passing(
+        &scratch,
+        &deep_proj,
+        r#"
+assert checks["sources"]["status"] == "ok" and checks["sources"]["version"] == "1 .rc file", checks["sources"]
+"#,
+    );
+
+    let chained_dep = scratch.path().join("chained_dep_proj");
+    write(
+        &chained_dep,
+        "recant.toml",
+        &format!("{PACKAGE}[dependencies]\nlib = 'vendor/lib'\n"),
+    );
+    write(&chained_dep, "src/main.rc", SOURCE);
+    fs::create_dir_all(chained_dep.join("vendor")).expect("create vendor");
+    std::os::unix::fs::symlink(shared.join("dep_dir"), chained_dep.join("vendor/lib"))
+        .expect("symlink vendor/lib");
+    let proj_hops = scratch.path().join("proj_hops");
+    fs::create_dir_all(&proj_hops).expect("create proj_hops");
+    let mut proj_prev = chained_dep;
+    for i in 0..40 {
+        let next = proj_hops.join(format!("proj_{i:02}"));
+        std::os::unix::fs::symlink(&proj_prev, &next).expect("create project hop symlink");
+        proj_prev = next;
+    }
+    passing(
+        &scratch,
+        &proj_prev,
+        r#"
+assert checks["sources"]["status"] == "ok" and checks["sources"]["version"] == "2 .rc files", checks["sources"]
+assert checks["dependencies"]["status"] == "ok" and checks["dependencies"]["version"] == "1 dependency", checks["dependencies"]
+"#,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_project_surfaces_test_roots_discovery_errors_when_no_files_found() {
+    let scratch = Dir::new();
+    let dir = project(&scratch, "broken_root", "[test]\nroots = ['broken']\n");
+    fs::create_dir_all(dir.join("broken")).expect("create broken root");
+    std::os::unix::fs::symlink(dir.join("missing.rc"), dir.join("broken/dangling.rc"))
+        .expect("create broken rc symlink");
+    json(
+        &scratch,
+        &dir,
+        1,
+        r#"
+c = checks["test_roots"]
+assert c["status"] == "mismatch" and c["path"] is None and c["version"] is None, c
+assert "bad test roots:" in c["hint"] and "dangling.rc" in c["hint"], c
+assert "contains no .rc files" not in c["hint"], c
+assert c["hint"].endswith("Fix test.roots in recant.toml."), c
+"#,
+    );
+}

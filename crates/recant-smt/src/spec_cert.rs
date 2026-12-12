@@ -180,7 +180,13 @@ pub(crate) fn build<'a>(
         Some(fb) => Some(fb),
         None => Exec::new(&core, &mut s).need(&core.main).map(|k| (k, 0)),
     };
-    let start = Out::with(x.clone(), vec![machine::live(); x.len()], mem.clone());
+    let mut start_words = x.clone();
+    for &i in &sub.zero {
+        if let Some(slot) = start_words.get_mut(i) {
+            *slot = lit(32, 0);
+        }
+    }
+    let start = Out::with(start_words, vec![machine::live(); x.len()], mem.clone());
     let entry = State {
         names,
         words: &x,

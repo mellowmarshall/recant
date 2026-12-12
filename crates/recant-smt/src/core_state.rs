@@ -11,8 +11,8 @@
 //! It shares no code with recant-mir nor with the R-MIR side
 //! (`crate::rmir_state`); the words are `crate::core_word`.
 
-use crate::core_terms::{Exp, Stmt};
-use crate::core_word::{apply, eval, truth};
+use crate::core_terms::{Exp, Op, Stmt};
+use crate::core_word::{apply, bv32, eval, not_bool, truth};
 use crate::machine::{self, Code, Event, Mem};
 use crate::smtlib::{app, eq, lit, not};
 
@@ -82,7 +82,13 @@ impl Store<'_> {
     fn inmem(&self, w: &str) -> (String, Option<&String>) {
         match self.mem {
             None => ("true".to_string(), None),
-            Some(m) => (app("bvuge", &[w, &m.size]), Some(&m.array)),
+            Some(m) => {
+                let out = match (bv32(w), bv32(&m.size)) {
+                    (Some(addr), Some(size)) => (addr >= size).to_string(),
+                    _ => app("bvuge", &[w, &m.size]),
+                };
+                (out, Some(&m.array))
+            }
         }
     }
 
@@ -116,7 +122,7 @@ impl Store<'_> {
                 };
                 let (word, mem) = match c {
                     Stmt::Exch(..) => (at, array.map(|a| app("store", &[a, &w, h]))),
-                    _ => (app("bvxor", &[h, &at]), None),
+                    _ => (apply(Op::Xor, h, &at), None),
                 };
                 Effect {
                     events,
@@ -175,8 +181,17 @@ pub(crate) fn check(
 ) -> Option<Vec<Event>> {
     let mut events = vec![(parked_read(e, parks)?, Code::Parked.lit())];
     if let Some(want) = want {
-        let holds = eq(&truth(&eval(e, words)?), want);
-        events.push((not(&holds), Code::Assert.lit()));
+        let got = truth(&eval(e, words)?);
+        let fail = match (got.as_str(), want) {
+            ("true", "true") | ("false", "false") => "false".to_string(),
+            ("true", "false") | ("false", "true") => "true".to_string(),
+            (_, "true") => not_bool(&got),
+            (_, "false") => got,
+            ("true", _) => not_bool(want),
+            ("false", _) => want.to_string(),
+            _ => not(&eq(&got, want)),
+        };
+        events.push((fail, Code::Assert.lit()));
     }
     Some(events)
 }

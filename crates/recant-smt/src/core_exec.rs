@@ -20,10 +20,10 @@
 //! It shares no code with recant-mir; the words are `crate::core_word`.
 
 use crate::core_state::{Store, check};
-use crate::core_terms::{Core, Stmt, inv};
-use crate::core_word::{eval, truth};
+use crate::core_terms::{Core, Exp, Stmt, inv};
+use crate::core_word::{eval, is_bv_lit, not_bool, truth};
 use crate::machine::{self, Code, Event, Mem};
-use crate::smtlib::{Script, Sort, and, ite};
+use crate::smtlib::{Script, Sort, and, ite, or};
 use std::fmt;
 
 /// The state a statement runs on and produces (core.bend `Outcome`).
@@ -105,7 +105,7 @@ impl<'c, 's> Exec<'c, 's> {
     }
 
     fn define(&mut self, sort: Sort, term: String) -> Result<String, ExecError> {
-        if term == "true" || term == "false" {
+        if is_atom(&term) {
             return Ok(term);
         }
         self.terms += 1;
@@ -138,14 +138,55 @@ impl<'c, 's> Exec<'c, 's> {
 
     /// `ite(g, a, b)` of two terms of sort `sort`, defined when they differ.
     fn pick(&mut self, sort: Sort, g: &str, a: &str, b: &str) -> Result<String, ExecError> {
-        match a == b {
-            true => Ok(a.to_string()),
-            false => self.define(sort, ite(g, a, b)),
+        if g == "true" || a == b {
+            return Ok(a.to_string());
         }
+        if g == "false" {
+            return Ok(b.to_string());
+        }
+        if sort == Sort::Bool {
+            return self.bool(fold_ite_bool(g, a, b));
+        }
+        self.define(sort, ite(g, a, b))
     }
 
     /// `ite(g, a, b)` of two states.
     pub(crate) fn choose(&mut self, g: &str, a: &Out, b: &Out) -> Result<Out, ExecError> {
+        if g == "true" {
+            return Ok(a.clone());
+        }
+        if g == "false" {
+            return Ok(b.clone());
+        }
+        if a.ok == "false" && b.ok == "false" {
+            return Ok(Out {
+                ok: "false".to_string(),
+                stop: self.pick(machine::CODE, g, &a.stop, &b.stop)?,
+                ..a.clone()
+            });
+        }
+        if a.ok == "false" {
+            let stop = match b.ok.as_str() {
+                "true" => a.stop.clone(),
+                _ => self.pick(machine::CODE, g, &a.stop, &b.stop)?,
+            };
+            return Ok(Out {
+                ok: self.pick(Sort::Bool, g, "false", &b.ok)?,
+                stop,
+                ..b.clone()
+            });
+        }
+        if b.ok == "false" {
+            let stop = match a.ok.as_str() {
+                "true" => b.stop.clone(),
+                _ => self.pick(machine::CODE, g, &a.stop, &b.stop)?,
+            };
+            return Ok(Out {
+                ok: self.pick(Sort::Bool, g, &a.ok, "false")?,
+                stop,
+                ..a.clone()
+            });
+        }
         let mut store = Vec::new();
         for (x, y) in a.store.iter().zip(&b.store) {
             store.push(self.pick(Sort::Bv(32), g, x, y)?);
@@ -161,9 +202,15 @@ impl<'c, 's> Exec<'c, 's> {
             }),
             _ => a.mem.clone(),
         };
+        let stop = match (a.ok.as_str(), b.ok.as_str()) {
+            ("true", "true") => a.stop.clone(),
+            ("true", _) => b.stop.clone(),
+            (_, "true") => a.stop.clone(),
+            _ => self.pick(machine::CODE, g, &a.stop, &b.stop)?,
+        };
         Ok(Out {
-            ok: self.bool(ite(g, &a.ok, &b.ok))?,
-            stop: self.pick(machine::CODE, g, &a.stop, &b.stop)?,
+            ok: self.pick(Sort::Bool, g, &a.ok, &b.ok)?,
+            stop,
             store,
             parks,
             mem,
@@ -175,9 +222,16 @@ impl<'c, 's> Exec<'c, 's> {
         if st.ok == "true" {
             return Ok(r);
         }
+        if st.ok == "false" {
+            return Ok(st.clone());
+        }
+        let stop = match r.ok.as_str() {
+            "true" => st.stop.clone(),
+            _ => self.pick(machine::CODE, &st.ok, &r.stop, &st.stop)?,
+        };
         Ok(Out {
-            ok: self.bool(and(&[st.ok.clone(), r.ok]))?,
-            stop: self.pick(machine::CODE, &st.ok, &r.stop, &st.stop)?,
+            ok: self.bool(fold_and_bool(&st.ok, &r.ok))?,
+            stop,
             ..r
         })
     }
@@ -199,6 +253,7 @@ impl<'c, 's> Exec<'c, 's> {
             return Ok(then);
         }
         let stops = self.bool(stops)?;
+        let code = self.define(machine::CODE, code)?;
         let stopped = Out {
             ok: "false".to_string(),
             stop: code,
@@ -216,8 +271,10 @@ impl<'c, 's> Exec<'c, 's> {
         first: bool,
         st: &Out,
     ) -> Result<Out, ExecError> {
+        if st.ok == "false" {
+            return Ok(st.clone());
+        }
         let Some(j) = k.checked_sub(1) else {
-            // halt: an ok state stops with SFuel, a stopped one stays
             let stop = self.pick(machine::CODE, &st.ok, &Code::Fuel.lit(), &st.stop)?;
             return Ok(Out {
                 ok: "false".to_string(),
@@ -234,14 +291,26 @@ impl<'c, 's> Exec<'c, 's> {
                 return self.exec(k, b, it, true, &one);
             }
             Stmt::If { c, t, f, d, .. } => {
-                let cond = self.bool(truth(&self.eval(c, s)?))?;
-                let rt = self.exec(k, t, it, true, &here)?;
-                let rt = self.exit(true, d, &rt)?;
-                let rf = self.exec(k, f, it, true, &here)?;
-                let rf = self.exit(false, d, &rf)?;
-                let picked = self.choose(&cond, &rt, &rf)?;
                 let events = self.check(c, &here, None)?;
-                self.gate(&here, &events, picked)?
+                if machine::first(&events).0 == "true" {
+                    self.gate(&here, &events, here.clone())?
+                } else {
+                    let cond = self.bool(truth(&self.eval(c, s)?))?;
+                    let picked = if cond == "true" {
+                        let rt = self.exec(k, t, it, true, &here)?;
+                        self.exit(true, d, &rt)?
+                    } else if cond == "false" {
+                        let rf = self.exec(k, f, it, true, &here)?;
+                        self.exit(false, d, &rf)?
+                    } else {
+                        let rt = self.exec(k, t, it, true, &here)?;
+                        let rt = self.exit(true, d, &rt)?;
+                        let rf = self.exec(k, f, it, true, &here)?;
+                        let rf = self.exit(false, d, &rf)?;
+                        self.choose(&cond, &rt, &rf)?
+                    };
+                    self.gate(&here, &events, picked)?
+                }
             }
             Stmt::Call(p) | Stmt::Uncall(p) => {
                 let body = self
@@ -257,26 +326,7 @@ impl<'c, 's> Exec<'c, 's> {
             }
             Stmt::Loop {
                 a, b, r, c: cond, ..
-            } => {
-                // entry: the assertion must have the value `first`
-                let body = self.exec(j, b, j, true, &here)?;
-                // lb: after the body, the exit condition ends the loop
-                let y = body.fresh();
-                let done = self.bool(truth(&self.eval(cond, &y.store)?))?;
-                let again = match it.checked_sub(1) {
-                    None => self.stop(Code::Fuel, &y),
-                    Some(i) => {
-                        let back = self.exec(j, r, j, true, &y)?;
-                        self.exec(k, c, i, false, &back)?
-                    }
-                };
-                let lb = self.choose(&done, &y, &again)?;
-                let events = self.check(cond, &y, None)?;
-                let lb = self.gate(&y, &events, lb)?;
-                let lb = self.choose(&body.ok, &lb, &body)?;
-                let events = self.check(a, &here, Some(first))?;
-                self.gate(&here, &events, lb)?
-            }
+            } => self.exec_loop(j, (a, b, r, cond), it, first, &here)?,
             _ => {
                 let store = Store {
                     words: s,
@@ -286,21 +336,92 @@ impl<'c, 's> Exec<'c, 's> {
                 let fx = store
                     .effect(c)
                     .ok_or_else(|| ExecError::Unchecked(format!("{c:?} on the store")))?;
-                let mut next = here.clone();
-                if let Some((x, w, p)) = fx.set {
-                    next.store[x] = self.word(w)?;
-                    next.parks[x] = match p == st.parks[x] || p == machine::live() {
-                        true => p,
-                        false => self.define(machine::PARK, p)?,
-                    };
+                if machine::first(&fx.events).0 == "true" {
+                    self.gate(&here, &fx.events, here.clone())?
+                } else {
+                    let mut next = here.clone();
+                    if let Some((x, w, p)) = fx.set {
+                        next.store[x] = self.word(w)?;
+                        next.parks[x] = match p == st.parks[x] || p == machine::live() {
+                            true => p,
+                            false => self.define(machine::PARK, p)?,
+                        };
+                    }
+                    if let (Some(a), Some(m)) = (fx.mem, next.mem.as_mut()) {
+                        m.array = self.define(Sort::Mem, a)?;
+                    }
+                    self.gate(&here, &fx.events, next)?
                 }
-                if let (Some(a), Some(m)) = (fx.mem, next.mem.as_mut()) {
-                    m.array = self.define(Sort::Mem, a)?;
-                }
-                self.gate(&here, &fx.events, next)?
             }
         };
         self.after(st, r)
+    }
+
+    fn exec_loop(
+        &mut self,
+        j: u32,
+        (a, b, r, cond): (&Exp, &Stmt, &Stmt, &Exp),
+        it: u32,
+        mut first: bool,
+        st: &Out,
+    ) -> Result<Out, ExecError> {
+        let mut cur = st.clone();
+        let mut exits: Vec<(String, Out)> = Vec::new();
+        let mut rem = it;
+        let mut tail = loop {
+            if cur.ok == "false" {
+                break cur;
+            }
+            let top = cur.fresh();
+            let entry_events = self.check(a, &top, Some(first))?;
+            let entered = self.gate(&top, &entry_events, top.clone())?;
+            let entered = self.after(&cur, entered)?;
+            if entered.ok == "false" {
+                break entered;
+            }
+            let body_raw = self.exec(j, b, j, true, &top)?;
+            let body = self.after(&entered, body_raw)?;
+            if body.ok == "false" {
+                break body;
+            }
+            let y = body.fresh();
+            let cond_events = self.check(cond, &y, None)?;
+            let y_checked = self.gate(&y, &cond_events, y.clone())?;
+            let y_checked = self.after(&body, y_checked)?;
+            if y_checked.ok == "false" {
+                break y_checked;
+            }
+            let done = self.bool(truth(&self.eval(cond, &y_checked.store)?))?;
+            if done == "true" {
+                break y_checked;
+            }
+            if done == "false" {
+                let Some(next_rem) = rem.checked_sub(1) else {
+                    let stopped = self.stop(Code::Fuel, &y_checked);
+                    break self.after(&y_checked, stopped)?;
+                };
+                let back_raw = self.exec(j, r, j, true, &y)?;
+                cur = self.after(&y_checked, back_raw)?;
+                rem = next_rem;
+                first = false;
+                continue;
+            }
+            let Some(next_rem) = rem.checked_sub(1) else {
+                let stopped = self.stop(Code::Fuel, &y);
+                let picked = self.choose(&done, &y, &stopped)?;
+                break self.after(&y_checked, picked)?;
+            };
+            exits.push((done, y_checked));
+            cur = self.exec(j, r, j, true, &y)?;
+            rem = next_rem;
+            first = false;
+        };
+        for (done, y_checked) in exits.into_iter().rev() {
+            let y_ok = y_checked.fresh();
+            let picked = self.choose(&done, &y_ok, &tail)?;
+            tail = self.after(&y_checked, picked)?;
+        }
+        Ok(tail)
     }
 
     /// The events of a check of `e` on `st` (`crate::core_state::check`).
@@ -323,9 +444,12 @@ impl<'c, 's> Exec<'c, 's> {
         d: &crate::core_terms::Exp,
         r: &Out,
     ) -> Result<Out, ExecError> {
+        if r.ok == "false" {
+            return Ok(r.clone());
+        }
         let events = self.check(d, r, Some(expect))?;
         let kept = self.gate(r, &events, r.fresh())?;
-        self.choose(&r.ok, &kept, r)
+        self.after(r, kept)
     }
 
     /// The fuel a run of `c` needs when it has no loop and no recursion:
@@ -359,6 +483,44 @@ impl<'c, 's> Exec<'c, 's> {
             }
             Stmt::Loop { .. } => None,
         }
+    }
+}
+
+fn is_atom(term: &str) -> bool {
+    term == "true"
+        || term == "false"
+        || is_bv_lit(term)
+        || (!term.is_empty() && !term.contains(['(', ')', ' ']))
+}
+
+fn fold_and_bool(a: &str, b: &str) -> String {
+    if a == "false" || b == "false" {
+        return "false".to_string();
+    }
+    if a == "true" || a == b {
+        return b.to_string();
+    }
+    if b == "true" {
+        return a.to_string();
+    }
+    and(&[a.to_string(), b.to_string()])
+}
+
+fn fold_ite_bool(g: &str, a: &str, b: &str) -> String {
+    if g == "true" || a == b {
+        return a.to_string();
+    }
+    if g == "false" {
+        return b.to_string();
+    }
+    match (a, b) {
+        ("true", "false") => g.to_string(),
+        ("false", "true") => not_bool(g),
+        ("true", b) => or(&[g.to_string(), b.to_string()]),
+        ("false", b) => and(&[not_bool(g), b.to_string()]),
+        (a, "false") => and(&[g.to_string(), a.to_string()]),
+        (a, "true") => or(&[not_bool(g), a.to_string()]),
+        _ => ite(g, a, b),
     }
 }
 

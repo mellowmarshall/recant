@@ -39,14 +39,15 @@ fn element(value: &ConstValue, method: &str, span: Span) -> Result<ConstValue, D
     }
 }
 
-fn sized(
+fn sized_value(
     element: ConstValue,
     length: &Length,
     method: &str,
     span: Span,
-) -> Result<ExprType, Diagnostic> {
-    Ok(ExprType::Aggregate(match length {
-        Length::Symbolic(name) => ConstValue::SymbolicArray(Arc::new(element), name.clone()),
+) -> Result<ConstValue, Diagnostic> {
+    Ok(match length {
+        Length::Symbolic(name) => ConstValue::SymbolicArray(Arc::new(element), Some(name.clone())),
+        Length::Deferred => ConstValue::SymbolicArray(Arc::new(element), None),
         Length::Known(n) if *n > 1024 => {
             return Err(invalid(
                 span,
@@ -54,7 +55,20 @@ fn sized(
             ));
         }
         Length::Known(n) => pack(vec![element; *n as usize], &None, method, span)?,
-    }))
+    })
+}
+
+fn sized(
+    element: ConstValue,
+    length: &Length,
+    method: &str,
+    span: Span,
+) -> Result<ExprType, Diagnostic> {
+    sized_value(element, length, method, span).map(ExprType::Aggregate)
+}
+
+fn deferred(element: ConstValue) -> ExprType {
+    ExprType::Aggregate(ConstValue::SymbolicArray(Arc::new(element), None))
 }
 
 fn symbolic(
@@ -69,34 +83,88 @@ fn symbolic(
         ("transpose", ..) => crate::const_fn_array_transpose::symbolic(receiver, span),
         ("take", ..) => sized(first, &consts[0], method, span),
         ("slice", ..) => sized(first, &consts[1], method, span),
+        ("chunks" | "windows", ..) if consts[0] == Length::Known(0) => Err(invalid(
+            span,
+            format!("`.{method}::<0>()` requires a length of at least 1"),
+        )),
+        ("chunks" | "windows", ..) => Ok(deferred(sized_value(first, &consts[0], method, span)?)),
+        ("flatten", ConstValue::RecordArray(rows), _)
+            if rows
+                .iter()
+                .any(crate::const_fn_array_transpose::byte_string) =>
+        {
+            Ok(ExprType::Unknown)
+        }
+        ("flatten", ..) => {
+            let item = match &first {
+                ConstValue::SymbolicArray(item, _) => (**item).clone(),
+                ConstValue::Array(..) | ConstValue::RecordArray(_) => {
+                    element(&first, method, span)?
+                }
+                ConstValue::Bytes(_) => ConstValue::Scalar(ScalarType::U8, 0),
+                _ => return Err(grid_error(method, span)),
+            };
+            Ok(deferred(item))
+        }
         ("repeat", ..) if consts[0] == Length::Known(0) => Err(invalid(
             span,
             "`.repeat::<0>()` would produce a zero-length array",
         )),
+        ("repeat", ..) => Ok(deferred(first)),
         ("split_at", ..) if consts[0] == Length::Known(0) => Err(invalid(
             span,
             "`.split_at::<0>()` would produce a zero-length array",
         )),
+        ("split_at", ..) => Ok(ExprType::Aggregate(tuple(
+            sized_value(first.clone(), &consts[0], method, span)?,
+            ConstValue::SymbolicArray(Arc::new(first), None),
+        ))),
+        ("split_first", ..) => Ok(ExprType::Aggregate(tuple(
+            first.clone(),
+            ConstValue::SymbolicArray(Arc::new(first), None),
+        ))),
+        ("split_last", ..) => Ok(ExprType::Aggregate(tuple(
+            ConstValue::SymbolicArray(Arc::new(first.clone()), None),
+            first,
+        ))),
         ("skip", ConstValue::SymbolicArray(..), _) if consts[0] == Length::Known(0) => {
             Ok(ExprType::Aggregate(receiver.clone()))
         }
-        ("enumerate", ConstValue::SymbolicArray(_, length), _) => {
+        ("skip", ..) => Ok(deferred(first)),
+        ("enumerate", ..) => {
+            let length = match receiver {
+                ConstValue::SymbolicArray(_, length) => length.clone(),
+                _ => None,
+            };
             Ok(ExprType::Aggregate(ConstValue::SymbolicArray(
                 Arc::new(tuple(ConstValue::Scalar(ScalarType::U32, 0), first)),
-                length.clone(),
+                length,
             )))
         }
-        (
-            "zip",
-            ConstValue::SymbolicArray(_, length),
-            Some(ConstValue::SymbolicArray(other, same)),
-        ) if length == same => Ok(ExprType::Aggregate(ConstValue::SymbolicArray(
-            Arc::new(tuple(first, (**other).clone())),
-            length.clone(),
-        ))),
+        ("zip", _, Some(other)) => {
+            let right = element(other, method, span)?;
+            let length = match (receiver, other) {
+                (ConstValue::SymbolicArray(_, a), ConstValue::SymbolicArray(_, b))
+                    if a.is_none() || b.is_none() || a == b =>
+                {
+                    a.clone().or_else(|| b.clone())
+                }
+                _ => None,
+            };
+            Ok(ExprType::Aggregate(ConstValue::SymbolicArray(
+                Arc::new(tuple(first, right)),
+                length,
+            )))
+        }
         ("concat", _, Some(other)) => {
-            compatible(method, &first, &element(other, method, span)?, span)?;
-            Ok(ExprType::Unknown)
+            let right = element(other, method, span)?;
+            compatible(method, &first, &right, span)?;
+            let item =
+                crate::const_value_check::unify(value_type(&first), value_type(&right), span)
+                    .ok()
+                    .and_then(|ty| crate::const_fn_records::placeholder(ty, span).ok())
+                    .unwrap_or(first);
+            Ok(deferred(item))
         }
         _ => Ok(ExprType::Unknown),
     }
@@ -148,7 +216,7 @@ pub(crate) fn check(
         .iter()
         .map(|length| match length {
             Length::Known(n) => Some(*n),
-            Length::Symbolic(_) => None,
+            Length::Symbolic(_) | Length::Deferred => None,
         })
         .collect::<Option<Vec<_>>>();
     let open = |value: &ConstValue| match value {

@@ -9,7 +9,7 @@ use recant_ast::span::Span;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Shape {
     Scalar(ScalarType),
-    SymbolicArray(Box<Shape>, String),
+    SymbolicArray(Box<Shape>, Option<String>),
     Array(Box<Shape>, usize),
     Record(String, Vec<(String, Shape)>),
 }

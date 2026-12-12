@@ -122,8 +122,36 @@ pub(crate) fn expect(target: &ExprType, actual: &ExprType, span: Span) -> Result
 
 fn expect_value(target: &ConstValue, actual: &ConstValue, span: Span) -> Result<(), Diagnostic> {
     match (target, actual) {
-        (ConstValue::SymbolicArray(a, al), ConstValue::SymbolicArray(b, bl)) if al == bl => {
+        (ConstValue::SymbolicArray(a, al), ConstValue::SymbolicArray(b, bl))
+            if al.is_none() || bl.is_none() || al == bl =>
+        {
             expect_value(a, b, span)
+        }
+        (
+            ConstValue::RecordArray(_) | ConstValue::Array(..),
+            ConstValue::SymbolicArray(b, None),
+        ) => {
+            let a = crate::const_record_reads::elements(target, span)?;
+            if a.is_empty() {
+                return Err(invalid(span, "empty constant array"));
+            }
+            for item in &a {
+                expect_value(item, b, span)?;
+            }
+            Ok(())
+        }
+        (
+            ConstValue::SymbolicArray(a, None),
+            ConstValue::RecordArray(_) | ConstValue::Array(..),
+        ) => {
+            let b = crate::const_record_reads::elements(actual, span)?;
+            if b.is_empty() {
+                return Err(invalid(span, "empty constant array"));
+            }
+            for item in &b {
+                expect_value(a, item, span)?;
+            }
+            Ok(())
         }
         (ConstValue::Record(a, af), ConstValue::Record(b, bf))
             if (a == b
@@ -291,6 +319,9 @@ pub(crate) fn refine(
                 {
                     value(field, actual);
                 }
+            }
+            (ConstValue::SymbolicArray(target, _), ConstValue::SymbolicArray(actual, _)) => {
+                value(std::sync::Arc::make_mut(target), actual);
             }
             (ConstValue::Word(_) | ConstValue::Wide(_) | ConstValue::Integer(_), _) => {
                 *target = actual.clone()

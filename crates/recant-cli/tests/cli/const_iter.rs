@@ -577,8 +577,8 @@ fn const_iter_rejects_invalid_comprehensions() {
             "step_by stride must not depend",
         ),
         (
-            "[n for n in ns.step_by(2)]",
-            "symbolic comprehension requires an array without a stride",
+            "[n for n in ns.step_by(0)]",
+            "step_by requires a positive constant integer",
         ),
         (
             "[b for b in b\"\"]",

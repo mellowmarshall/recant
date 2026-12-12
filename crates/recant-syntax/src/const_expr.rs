@@ -27,7 +27,7 @@ use std::sync::Arc;
 pub(crate) enum ConstValue {
     Record(String, Arc<[(String, ConstValue)]>),
     RecordArray(Arc<[ConstValue]>),
-    SymbolicArray(Arc<ConstValue>, String),
+    SymbolicArray(Arc<ConstValue>, Option<String>),
     Integer(i128),
     Word(u32),
     Wide(u64),

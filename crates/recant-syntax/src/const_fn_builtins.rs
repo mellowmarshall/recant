@@ -286,7 +286,9 @@ pub(crate) fn eval(
             .iter()
             .map(|length| match length {
                 Length::Known(n) => Ok(*n),
-                Length::Symbolic(_) => Err(invalid(span, "const fn argument must be constant")),
+                Length::Symbolic(_) | Length::Deferred => {
+                    Err(invalid(span, "const fn argument must be constant"))
+                }
             })
             .collect::<Result<Vec<_>, _>>()?;
         return crate::const_fn_array_combinators::eval(

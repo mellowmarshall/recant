@@ -114,10 +114,29 @@ pub(crate) fn unify(a: ExprType, b: ExprType, span: Span) -> Result<ExprType, Di
 
 fn unify_value(a: ConstValue, b: ConstValue, span: Span) -> Result<ConstValue, Diagnostic> {
     match (a, b) {
-        (ConstValue::SymbolicArray(a, al), ConstValue::SymbolicArray(b, bl)) if al == bl => {
+        (ConstValue::SymbolicArray(a, al), ConstValue::SymbolicArray(b, bl))
+            if al.is_none() || bl.is_none() || al == bl =>
+        {
             Ok(ConstValue::SymbolicArray(
                 std::sync::Arc::new(unify_value((*a).clone(), (*b).clone(), span)?),
-                al,
+                al.or(bl),
+            ))
+        }
+        (
+            concrete @ (ConstValue::Array(..) | ConstValue::RecordArray(_)),
+            ConstValue::SymbolicArray(other, None),
+        )
+        | (
+            ConstValue::SymbolicArray(other, None),
+            concrete @ (ConstValue::Array(..) | ConstValue::RecordArray(_)),
+        ) => {
+            let items = crate::const_record_reads::elements(&concrete, span)?;
+            Ok(ConstValue::RecordArray(
+                items
+                    .into_iter()
+                    .map(|item| unify_value(item, (*other).clone(), span))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into(),
             ))
         }
         (ConstValue::Record(ak, af), ConstValue::Record(bk, bf))

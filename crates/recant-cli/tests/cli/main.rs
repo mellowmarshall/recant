@@ -257,6 +257,7 @@ mod const_iter;
 mod const_match_guards;
 mod const_postfix_receivers;
 mod const_records;
+mod const_strided_comprehensions;
 mod const_struct_assign;
 mod const_tuple_aliases;
 mod const_typed_array_refs;

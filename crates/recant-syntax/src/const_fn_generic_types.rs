@@ -12,34 +12,43 @@ use recant_ast::span::Span;
 pub(crate) enum Length {
     Known(u32),
     Symbolic(String),
+    Deferred,
 }
 
-pub(crate) fn symbolic(expr: &ConstExpr, layout: &StructLayout) -> Option<String> {
-    fn spelling(expr: &ConstExpr, layout: &StructLayout) -> Option<(String, bool)> {
+pub(crate) fn symbolic(expr: &ConstExpr, layout: &StructLayout) -> Option<Option<String>> {
+    fn spelling(expr: &ConstExpr, layout: &StructLayout) -> Option<(Option<String>, bool)> {
         match expr {
             ConstExpr::Name(n) => match layout.generic_consts.get(&n.text) {
-                Some(Length::Symbolic(s)) => Some((s.clone(), true)),
-                Some(Length::Known(n)) => Some((n.to_string(), false)),
+                Some(Length::Symbolic(s)) => Some((Some(s.clone()), true)),
+                Some(Length::Deferred) => Some((None, true)),
+                Some(Length::Known(n)) => Some((Some(n.to_string()), false)),
                 None => layout
                     .consts
                     .get(&n.text)?
                     .word()
-                    .map(|n| (n.to_string(), false)),
+                    .map(|n| (Some(n.to_string()), false)),
             },
             ConstExpr::Lit(v) => Some((
-                crate::const_fn_scalar::integer(v, Span::default())
-                    .ok()?
-                    .to_string(),
+                Some(
+                    crate::const_fn_scalar::integer(v, Span::default())
+                        .ok()?
+                        .to_string(),
+                ),
                 false,
             )),
             ConstExpr::Bin(op, _, a, b) => {
                 let (a, sa) = spelling(a, layout)?;
                 let (b, sb) = spelling(b, layout)?;
-                Some((format!("({a}{}{b})", op.terminal()?), sa || sb))
+                let terminal = op.terminal()?;
+                Some((
+                    a.zip(b).map(|(a, b)| format!("({a}{terminal}{b})")),
+                    sa || sb,
+                ))
             }
             ConstExpr::Unary(op, _, v) => {
                 let (v, s) = spelling(v, layout)?;
-                Some((format!("({}{v})", op.terminal()?), s))
+                let terminal = op.terminal()?;
+                Some((v.map(|v| format!("({terminal}{v})")), s))
             }
             _ => None,
         }
@@ -111,7 +120,8 @@ fn shape_name(shape: &Shape) -> String {
         Shape::Scalar(ty) => ty.name().into(),
         Shape::Record(name, _) => name.clone(),
         Shape::Array(element, n) => format!("[{};{n}]", shape_name(element)),
-        Shape::SymbolicArray(element, n) => format!("[{};{n}]", shape_name(element)),
+        Shape::SymbolicArray(element, Some(n)) => format!("[{};{n}]", shape_name(element)),
+        Shape::SymbolicArray(element, None) => format!("[{};?]", shape_name(element)),
     }
 }
 
@@ -139,9 +149,10 @@ pub(crate) fn infer(
     match kind {
         AliasKind::Array(element, length) => {
             let (len, value) = match actual {
-                ConstValue::SymbolicArray(element, n) => {
+                ConstValue::SymbolicArray(element, Some(n)) => {
                     (Length::Symbolic(n.clone()), (**element).clone())
                 }
+                ConstValue::SymbolicArray(element, None) => (Length::Deferred, (**element).clone()),
                 _ => {
                     let values = crate::const_record_reads::elements(actual, span)?;
                     let value = values
@@ -153,10 +164,19 @@ pub(crate) fn infer(
             };
             if let ConstExpr::Name(name) = dimension(length, span)?
                 && params.iter().any(|p| p.text == name.text)
-                && let Some(previous) = bound.insert(name.text, len.clone())
-                && previous != len
             {
-                return Err(invalid(span, "conflicting inferred const fn array lengths"));
+                match bound.get(&name.text) {
+                    None => {
+                        bound.insert(name.text, len);
+                    }
+                    Some(Length::Deferred) if len != Length::Deferred => {
+                        bound.insert(name.text, len);
+                    }
+                    Some(previous) if *previous != len && len != Length::Deferred => {
+                        return Err(invalid(span, "conflicting inferred const fn array lengths"));
+                    }
+                    _ => {}
+                }
             }
             infer(element, &value, params, bound, layout, span, depth + 1)?;
         }

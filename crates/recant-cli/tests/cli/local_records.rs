@@ -87,7 +87,7 @@ fn local_records_imported_private_types_and_padded_diagnostics() {
     assert_eq!(result.code, Exit::Ok, "{result:?}");
     for bad in [
         "cant p[1].absent()",
-        "cant private::Point::add(&mut p[1], &p[0].x)",
+        "cant private::Point::add(&mut p[1], &p[1].x)",
     ] {
         std::fs::write(
             &mid_path,

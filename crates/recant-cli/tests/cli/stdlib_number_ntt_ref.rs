@@ -178,3 +178,27 @@ fn stdlib_number_ntt_composite_moduli_transform_and_convolution_match_references
         );
     }
 }
+
+#[test]
+fn stdlib_number_ntt_radix2_halves_twiddle_memory_and_emits_no_cswap() {
+    let source = concat!(
+        "edition \"2027\"\n",
+        "import \"std/number.rc\" as num\n",
+        "a: [u32; 64]\n",
+        "#[budget(erased_bits <= 0)]\n",
+        "fn main() {\n",
+        "  cant num::ntt_radix2::<64, 3329, 56>(&mut a)\n",
+        "}\n",
+    );
+    let file = Temp::with("std-number-ntt64-shape.rc", source);
+    let path = file.path().to_str().unwrap();
+    let stats = recant(&["build", "--stats", "--json", "--zero-burn", path]);
+    assert_eq!(stats.code, Exit::Ok, "{stats:?}");
+    assert!(stats.out.contains("\"msize\":96"), "{stats:?}");
+    let asm = recant(&["build", "--zero-burn", path]);
+    assert_eq!(asm.code, Exit::Ok, "{asm:?}");
+    assert!(
+        !asm.out.contains("CSWAP"),
+        "unexpected barrel shifter in ntt_radix2"
+    );
+}

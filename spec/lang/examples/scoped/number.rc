@@ -59,6 +59,16 @@ const fn mod_inv(a: u32, q: u32) -> u32 {
   t0 as u32
 }
 
+/// Whether `top` fits in 31-bit double-and-add (`top <= 30`).
+const fn top_valid(top: u32) -> bool {
+  top <= 30
+}
+
+/// Whether `(n, q, root)` is a valid radix-2 NTT domain.
+const fn ntt_valid(n: u32, q: u32, root: u32) -> bool {
+  n >= 2 && (n & (n - 1)) == 0 && q >= 3 && q <= 0x7FFFFFFF && (q & 1) == 1 && root > 0 && root < q && mod_pow(root, n, q.max(1)) == 1 && mod_pow(root, n >> 1, q.max(1)) == q.max(1) - 1
+}
+
 /// Reference `O(N^2)` DFT over `Z_Q`: `out[k] = sum arr[j] * ROOT^(j*k)`.
 const fn ntt_ref<const N: u32, const Q: u32, const ROOT: u32>(arr: [u32; N]) -> [u32; N] {
   let pows = [mod_pow(ROOT, e, Q) for e in 0..N]
@@ -113,36 +123,34 @@ fn mod_neg(a: &mut u32, q: &u32) {
 /// `a < q`; both directions stop with SAssert otherwise. `recant` halves.
 #[budget(erased_bits <= 0)]
 fn mod_dbl(a: &mut u32, q: &u32) {
-  assert q >= 3 && q <= 0x7FFFFFFF && (q & 1) == 1 && a < q
+  assert q >= 3 && (q >> 31) == 0 && (q & 1) == 1 && a < q
   a rotl= 1
   if a >= q {
     a -= q
   } fi (a & 1) == 1
-  assert q >= 3 && q <= 0x7FFFFFFF && (q & 1) == 1 && a < q
+  assert q >= 3 && (q >> 31) == 0 && (q & 1) == 1 && a < q
 }
 
-/// `dst = (dst + c * x) mod q` in place by double-and-add. Requires an odd
-/// `3 <= q <= 0x7FFFFFFF` and `dst, c, x < q`; both directions stop with
-/// SAssert otherwise. `recant` subtracts.
+/// `dst = (dst + c * x) mod q` in `TOP + 1` bit steps (`TOP <= 30`,
+/// `c < 2^(TOP + 1)`). Requires odd `3 <= q <= 0x7FFFFFFF` and `dst, c, x < q`;
+/// both directions stop with SAssert otherwise. `recant` subtracts.
 #[budget(erased_bits <= 0)]
-fn mod_mul_add(dst: &mut u32, c: &u32, x: &u32, q: &u32) {
-  assert q >= 3 && q <= 0x7FFFFFFF && (q & 1) == 1 && dst < q && c < q && x < q
+fn mod_mul_add_bits<const TOP: u32>(dst: &mut u32, c: &u32, x: &u32, q: &u32) {
+  assert top_valid(TOP) && q >= 3 && (q >> 31) == 0 && (q & 1) == 1 && dst < q && c < q && x < q && (c >> TOP) <= 1
   with {
     let p: u32 = 0
-    let bit: u32 = 0x40000000
-    for i in 0..31 {
-      if bit <= q {
-        p rotl= 1
-        if p >= q {
-          p -= q
-        } fi (p & 1) == 1
-        if (c & bit) != 0 {
-          if p >= q - x {
-            p -= q - x
-          } else {
-            p += x
-          } fi p < x
-        }
+    let bit: u32 = 1 << TOP
+    for i in 0..(TOP + 1) {
+      p rotl= 1
+      if p >= q {
+        p -= q
+      } fi (p & 1) == 1
+      if (c & bit) != 0 {
+        if p >= q - x {
+          p -= q - x
+        } else {
+          p += x
+        } fi p < x
       }
       bit rotr= 1
     }
@@ -153,7 +161,15 @@ fn mod_mul_add(dst: &mut u32, c: &u32, x: &u32, q: &u32) {
       dst += p
     } fi dst < p
   }
-  assert q >= 3 && q <= 0x7FFFFFFF && (q & 1) == 1 && dst < q && c < q && x < q
+  assert top_valid(TOP) && q >= 3 && (q >> 31) == 0 && (q & 1) == 1 && dst < q && c < q && x < q && (c >> TOP) <= 1
+}
+
+/// `dst = (dst + c * x) mod q` in place by double-and-add. Requires an odd
+/// `3 <= q <= 0x7FFFFFFF` and `dst, c, x < q`; both directions stop with
+/// SAssert otherwise. `recant` subtracts.
+#[budget(erased_bits <= 0)]
+fn mod_mul_add(dst: &mut u32, c: &u32, x: &u32, q: &u32) {
+  cant mod_mul_add_bits::<30>(dst, c, x, q)
 }
 
 /// `x = (c * x) mod q` in place. Requires an odd `3 <= q <= 0x7FFFFFFF`,
@@ -196,14 +212,13 @@ fn ntt_butterfly(u: &mut u32, v: &mut u32, w: &u32, w_inv: &u32, q: &u32) {
 /// otherwise. `recant` is the exact inverse NTT, scaling included.
 #[budget(erased_bits <= 0)]
 fn ntt_radix2<const N: u32, const Q: u32, const ROOT: u32>(arr: &mut [u32; N]) {
-  assert N >= 2 && (N & (N - 1)) == 0 && ROOT < Q && Q <= 0x7FFFFFFF
-  assert mod_pow(ROOT, N, Q) == 1 && mod_pow(ROOT, N >> 1, Q) == Q - 1
+  assert ntt_valid(N, Q, ROOT)
   for i in 0..N {
     with {
       let t: u32 = 0
       let lb: u32 = 1
       let hb: u32 = N >> 1
-      for b in 0..N.next_power_of_two().ilog2() {
+      for b in 0..N.max(2).next_power_of_two().ilog2() {
         if ((i as u32) & lb) != 0 {
           t += hb
         }
@@ -216,47 +231,64 @@ fn ntt_radix2<const N: u32, const Q: u32, const ROOT: u32>(arr: &mut [u32; N]) {
       }
     }
   }
-  local u: u32 = 0 {
-    local v: u32 = 0 {
-      with {
-        let r: u32 = ROOT
-        let ri: u32 = 1
-        let q: u32 = Q
-        let tw: [u32; N];
-        let w: u32 = 0
-        for k in 0..(N >> 1) {
-          tw[k] ^= ri
-          if (k as u32) + 1 < (N >> 1) {
-            cant mod_mul_add(&mut w, &r, &ri, &q)
-            ri ^= tw[k]
-            w <=> ri
-          }
-        }
-      } do {
-        for s in 0..N.next_power_of_two().ilog2() {
-          for p in 0..(N >> 1) {
-            with {
-              let j: u32 = (p as u32) & ((1 << s) - 1)
-              let lo: u32 = (p as u32) + (p as u32) - j
-              let hi: u32 = lo + (1 << s)
-              let e: u32 = j * (N >> (s + 1))
-              let c: u32 = tw[e]
-              let ci: u32 = 1
-              if e != 0 {
-                ci += Q - 1 - tw[(N >> 1) - e]
-              }
-            } do {
-              u <=> arr[lo]
-              v <=> arr[hi]
-              cant ntt_butterfly(&mut u, &mut v, &c, &ci, &q)
-              v <=> arr[hi]
-              u <=> arr[lo]
-            }
-          }
-        }
+  with {
+    let q: u32 = Q
+    let r: u32 = ROOT
+    let ri: u32 = 1
+    let tw: [u32; (N >> 1).max(1)];
+    let w: u32 = 0
+    for k in 0..(N >> 1).max(1) {
+      tw[k] ^= ri
+      if (k as u32) + 1 < (N >> 1) {
+        cant mod_mul_add_bits::<Q.max(1).ilog2().min(30)>(&mut w, &r, &ri, &q)
+        ri ^= tw[k]
+        w <=> ri
       }
-    } delocal v = 0
-  } delocal u = 0
+    }
+  } do {
+    local u: u32 = 0 {
+      local v: u32 = 0 {
+        local half: u32 = 1 {
+          local step: u32 = N >> 1 {
+            for s in 0..N.max(2).next_power_of_two().ilog2() {
+              for p in 0..(N >> 1).max(1) {
+                with {
+                  let j: u32 = (p as u32) & (half - 1)
+                  let lo: u32 = (p as u32) + (p as u32) - j
+                  let hi: u32 = lo + half
+                  let e: u32 = j * step
+                } do {
+                  u <=> arr[lo]
+                  v <=> arr[hi]
+                  if e != 0 {
+                    with {
+                      let c: u32 = tw[e]
+                      let ci: u32 = q - tw[(N >> 1) - e]
+                    } do {
+                      local tmp: u32 = 0 {
+                        cant mod_mul_add_bits::<Q.max(1).ilog2().min(30)>(&mut tmp, &c, &v, &q)
+                        v <=> tmp
+                        recant mod_mul_add_bits::<Q.max(1).ilog2().min(30)>(&mut tmp, &ci, &v, &q)
+                      } delocal tmp = 0
+                    }
+                  }
+                  cant mod_add(&mut u, &v, &q)
+                  cant mod_dbl(&mut v, &q)
+                  cant mod_neg(&mut v, &q)
+                  cant mod_add(&mut v, &u, &q)
+                  v <=> arr[hi]
+                  u <=> arr[lo]
+                }
+              }
+              half rotl= 1
+              step rotr= 1
+            }
+          } delocal step = ((N >> 1) as u32).rotate_right(N.max(2).next_power_of_two().ilog2())
+        } delocal half = (1 as u32).rotate_left(N.max(2).next_power_of_two().ilog2())
+      } delocal v = 0
+    } delocal u = 0
+  }
+  assert ntt_valid(N, Q, ROOT)
 }
 
 /// 8-point NTT over the Kyber prime `Q = 3329` with `ROOT = 749`. Requires

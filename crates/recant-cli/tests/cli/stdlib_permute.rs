@@ -280,12 +280,19 @@ fn stdlib_permute_involutions_and_recant_restore_every_input() {
 
 #[test]
 fn stdlib_permute_bad_lengths_and_swap_schedules_stop_with_sassert() {
-    for n in [6, 12] {
+    for n in [1, 3, 6, 12] {
         let h = Harness::new(&[("a", "u32", n)], "  cant lib::bitrev_permute(&mut a)");
         let words: Vec<u32> = (0..n as u32).collect();
         h.stops(&words, false);
         h.stops(&words, true);
     }
+    let h = Harness::new(
+        &[("a", "u32", 8)],
+        "  cant lib::bitrev_shifted::<8, 28>(&mut a)",
+    );
+    let words: Vec<u32> = (0..8).collect();
+    h.stops(&words, false);
+    h.stops(&words, true);
     let h = Harness::new(
         &[("fa", "u32", 4), ("fs", "u32", 4)],
         "  cant lib::fisher_yates_permute(&mut fa, &fs)",
@@ -360,6 +367,7 @@ fn stdlib_permute_sources_are_canonical_lint_clean_and_documented() {
         "bit_transpose_8x8",
         "bit_transpose_32x32",
         "byte_shuffle_u32_4",
+        "bitrev_shifted",
         "bitrev_permute",
         "mtf_encode",
         "fisher_yates_permute",
@@ -368,7 +376,17 @@ fn stdlib_permute_sources_are_canonical_lint_clean_and_documented() {
     ] {
         assert!(docs.out.contains(&format!("\"{name}\"")), "{name} missing");
     }
-    assert!(docs.out.matches("erased_bits").count() >= 7, "{docs:?}");
+    assert!(docs.out.matches("erased_bits").count() >= 8, "{docs:?}");
     let source = std::fs::read_to_string(&lib).unwrap();
     assert!(source.lines().count() <= 300 && source.len() < 8704);
+    let probe = Temp::with(
+        "std-permute-bitrev8.rc",
+        "edition \"2027\"\nimport \"std/permute.rc\" as lib\na: [u32; 8]\nfn main() { cant lib::bitrev_permute(&mut a) }\n",
+    );
+    let asm = recant(&["build", "--zero-burn", probe.path().to_str().unwrap()]);
+    assert_eq!(asm.code, Exit::Ok, "{asm:?}");
+    assert!(
+        !asm.out.contains("CSWAP"),
+        "unexpected barrel shifter in bitrev_permute"
+    );
 }

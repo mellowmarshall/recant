@@ -319,16 +319,30 @@ fn stdlib_number_domain_errors_stop_with_sassert_in_both_directions() {
     for s in [[3329, 5, 0, 0], [3329, 5, 17, 1176], [3329, 3329, 17, 1175]] {
         h.stops(&h.store(&s, &[]));
     }
+    let body = "  cant lib::mod_mul_add_bits::<10>(&mut d, &c, &x, &q)";
+    let h = Harness::new(&["q", "d", "c", "x"], &[], body);
+    for s in [[3329, 0, 2048, 1], [3328, 0, 1, 1], [3329, 0, 1, 3329]] {
+        h.stops(&h.store(&s, &[]));
+    }
+    let body = "  cant lib::mod_mul_add_bits::<31>(&mut d, &c, &x, &q)";
+    let h = Harness::new(&["q", "d", "c", "x"], &[], body);
+    h.stops(&h.store(&[3329, 0, 1, 1], &[]));
     for (n, q, root, arr) in [
-        (3, 3329u32, 749, vec![1, 2, 3]),
+        (1, 3329u32, 1, vec![0]),
+        (3, 3329, 749, vec![1, 2, 3]),
         (5, 3329, 749, vec![1, 2, 3, 4, 5]),
         (6, 3329, 749, vec![1, 2, 3, 4, 5, 6]),
         (7, 3329, 749, vec![1, 2, 3, 4, 5, 6, 7]),
-        (4, 3328, 1729, vec![1; 4]),
+        (4, 0, 0, vec![0; 4]),
         (4, 1, 0, vec![0; 4]),
+        (4, 2, 1, vec![0, 1, 0, 1]),
+        (4, 16, 3, vec![1; 4]),
+        (4, 3328, 1729, vec![1; 4]),
         (4, 0x8000_0001, 1, vec![0; 4]),
         (4, 3329, 0, vec![1; 4]),
         (4, 3329, 1, vec![1; 4]),
+        (4, 3329, 3328, vec![1; 4]),
+        (8, 3329, 1729, vec![1; 8]),
         (4, 3329, 3329, vec![1; 4]),
         (4, 3329, 5, vec![1; 4]),
         (2, 3329, 5, vec![1, 2]),
@@ -398,6 +412,7 @@ fn stdlib_number_sources_are_canonical_lint_clean_and_documented() {
         "mod_add",
         "mod_neg",
         "mod_dbl",
+        "mod_mul_add_bits",
         "mod_mul_add",
         "mod_mul_inplace",
         "ntt_butterfly",
@@ -406,9 +421,9 @@ fn stdlib_number_sources_are_canonical_lint_clean_and_documented() {
     ] {
         assert!(docs.out.contains(&format!("\"{name}\"")), "{name} missing");
     }
-    assert!(docs.out.matches("erased_bits").count() >= 8, "{docs:?}");
+    assert!(docs.out.matches("erased_bits").count() >= 9, "{docs:?}");
     let source = std::fs::read_to_string(&lib).unwrap();
-    assert!(source.lines().count() <= 300 && source.len() <= 8000);
+    assert!(source.lines().count() <= 300 && source.len() <= 9700);
 }
 
 #[path = "stdlib_number_ntt_ref.rs"]

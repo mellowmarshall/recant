@@ -20,6 +20,7 @@ pub(crate) struct Input {
     pub(crate) display: String,
     pub(crate) context: PathBuf,
     pub(crate) identity: PathBuf,
+    pub(crate) identity_canonical: bool,
     pub(crate) src: String,
     pub(crate) stdin: bool,
     pub(crate) unnamed_stdin: bool,
@@ -27,13 +28,14 @@ pub(crate) struct Input {
 
 impl Input {
     pub(crate) fn read_file(file: &str) -> Result<Self, Exit> {
-        let (context, identity) = pin(file, false, false);
+        let (context, identity, identity_canonical) = pin(file, false, false);
         let src = std::fs::read_to_string(&identity)
             .map_err(|e| stages::fail(Exit::Io, format!("{file}: {e}")))?;
         Ok(Self {
             display: file.to_owned(),
             context,
             identity,
+            identity_canonical,
             src,
             stdin: false,
             unnamed_stdin: false,
@@ -41,12 +43,13 @@ impl Input {
     }
 
     pub(crate) fn read_stdin(file: &str, unnamed_stdin: bool) -> Result<Self, Exit> {
-        let (context, identity) = pin(file, true, unnamed_stdin);
+        let (context, identity, identity_canonical) = pin(file, true, unnamed_stdin);
         let src = crate::check_gate::read_stdin()?;
         Ok(Self {
             display: file.to_owned(),
             context,
             identity,
+            identity_canonical,
             src,
             stdin: true,
             unnamed_stdin,
@@ -55,11 +58,12 @@ impl Input {
 
     #[cfg(test)]
     pub(crate) fn from_source(file: &str, src: &str, stdin: bool, unnamed_stdin: bool) -> Self {
-        let (context, identity) = pin(file, stdin, unnamed_stdin);
+        let (context, identity, identity_canonical) = pin(file, stdin, unnamed_stdin);
         Self {
             display: file.to_owned(),
             context,
             identity,
+            identity_canonical,
             src: src.to_owned(),
             stdin,
             unnamed_stdin,
@@ -203,14 +207,14 @@ pub(crate) struct PreparedCheck {
     pub(crate) snapshot: Option<Snapshot>,
 }
 
-struct CompilePass {
-    contracted: Contracted,
-    module: Module,
-    map: SourceMap,
-    host_layout: Option<CapturedLayout>,
+pub(crate) struct CompilePass {
+    pub(crate) contracted: Contracted,
+    pub(crate) module: Module,
+    pub(crate) map: SourceMap,
+    pub(crate) host_layout: Option<CapturedLayout>,
 }
 
-fn compile_once(
+pub(crate) fn compile_once(
     path: &Path,
     text: &str,
     read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
@@ -325,20 +329,21 @@ pub(crate) fn prepare(c: &CheckCmd, input: &Input) -> Result<PreparedCheck, Exit
     })
 }
 
-fn context_dir(path: &Path) -> &Path {
+pub(crate) fn context_dir(path: &Path) -> &Path {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
 }
 
-fn pin(file: &str, stdin: bool, unnamed_stdin: bool) -> (PathBuf, PathBuf) {
+fn pin(file: &str, stdin: bool, unnamed_stdin: bool) -> (PathBuf, PathBuf, bool) {
     let context = pin_context(file, stdin);
-    let identity = if stdin && unnamed_stdin {
-        context.clone()
-    } else {
-        std::fs::canonicalize(&context).unwrap_or_else(|_| context.clone())
-    };
-    (context, identity)
+    if stdin && unnamed_stdin {
+        return (context.clone(), context, false);
+    }
+    match std::fs::canonicalize(&context) {
+        Ok(identity) => (context, identity, true),
+        Err(_) => (context.clone(), context, false),
+    }
 }
 
 fn pin_context(file: &str, virtual_parent: bool) -> PathBuf {

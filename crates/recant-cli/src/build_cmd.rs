@@ -3,10 +3,19 @@
 //! ([`crate::build_stats`]) and the `--zero-burn` gate.
 
 use crate::build_stats::{Report, Stats, json};
+use crate::check_snapshot::{self, Input};
+use crate::energy_programs::Costed;
 use crate::exit::Exit;
 use crate::stages;
+use recant_ast::contracts::{Contracted, Region};
+use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::runs::word;
-use std::path::Path;
+use recant_ast::span::Span;
+use recant_backend::Compiled;
+use recant_mir::ir::Module;
+use recant_mir::lower::SourceMap;
+use recant_syntax::manifest::Manifest;
+use std::path::{Path, PathBuf};
 
 /// `build FILE|- [-o OUT] [--opt] [--msize N] [--budgets FILE] [--stats] [--json] [--zero-burn] [--stdin-filepath PATH]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,21 +105,119 @@ pub(crate) fn parse<'a>(
     })
 }
 
-/// The data memory size the declared arrays of `file` need: the end of
-/// the last region, hidden local arrays included; `None` with no array.
-fn declared(file: &str, src: &str) -> Option<u32> {
-    recant_syntax::contracts::parse_file(Path::new(file), src)
-        .ok()?
-        .arrays
+pub(crate) struct PreparedBuild {
+    pub(crate) contracted: Contracted,
+    pub(crate) module: Module,
+    pub(crate) map: SourceMap,
+    pub(crate) manifest: Option<Manifest>,
+}
+
+fn read_input(a: &BuildArgs) -> Result<Input, Exit> {
+    if a.stdin {
+        Input::read_stdin(a.path(), a.stdin_filepath.is_none())
+    } else {
+        Input::read_file(&a.file)
+    }
+}
+
+pub(crate) fn prepare(input: &Input) -> Result<PreparedBuild, Exit> {
+    let dir = check_snapshot::context_dir(&input.context);
+    let manifest = match Manifest::discover(dir) {
+        Ok(m) => m,
+        Err(e) => {
+            let ds = [Diagnostic::new(
+                Code::Import,
+                Span::default(),
+                e.to_string(),
+            )];
+            stages::report(&input.display, &ds, &input.src);
+            return Err(Exit::Diagnostics);
+        }
+    };
+    let read_fs = |p: &Path| std::fs::read_to_string(p);
+    match check_snapshot::compile_once(
+        &input.context,
+        &input.src,
+        &read_fs,
+        manifest.clone(),
+        &[],
+        false,
+    )? {
+        Ok(pass) => Ok(PreparedBuild {
+            contracted: pass.contracted,
+            module: pass.module,
+            map: pass.map,
+            manifest,
+        }),
+        Err((ds, _)) => {
+            stages::report(&input.display, &ds, &input.src);
+            Err(Exit::Diagnostics)
+        }
+    }
+}
+
+fn locate(input: &Input, manifest: Option<&Manifest>) -> (String, Option<PathBuf>) {
+    if input.unnamed_stdin {
+        return ("-".to_owned(), None);
+    }
+    let located = crate::energy_budget::locate_resolved(&input.identity, manifest);
+    if located.1.is_some() {
+        return located;
+    }
+    if input.stdin && !input.identity_canonical {
+        return (input.display.clone(), None);
+    }
+    located
+}
+
+fn declared(arrays: &[Region]) -> Option<u32> {
+    arrays
         .iter()
         .map(|r| r.base.saturating_add(r.len))
         .max()
         .filter(|&n| n > 0)
 }
 
-/// The data memory size: the declared arrays' unless `given` is larger;
-/// with no array in use, [`stages::msize`].
-fn msize(m: &recant_mir::ir::Module, given: Option<u32>, need: Option<u32>) -> Result<u32, Exit> {
+fn gate_budgets(
+    input: Input,
+    prepared: PreparedBuild,
+    budgets_file: Option<&str>,
+) -> Result<(Module, Option<u32>), Exit> {
+    let need = declared(&prepared.contracted.arrays);
+    let (id, root) = locate(&input, prepared.manifest.as_ref());
+    let path = crate::project::defaults(
+        prepared.manifest.as_ref(),
+        budgets_file.map(String::from),
+        |m| m.energy.budgets.as_ref(),
+    )
+    .map_err(|e| stages::fail(Exit::Usage, e))?;
+    let mut bs = crate::cost::budgets(path.as_deref(), root.as_deref())?;
+    let has_external = bs.iter().any(|b| b.program == id);
+    let has_source = !prepared.contracted.budgets.is_empty();
+    if !has_external && !has_source {
+        return Ok((prepared.module, need));
+    }
+    let costed = Costed::new(id, prepared.module, Some((input.src, prepared.map)));
+    if has_source {
+        let src = costed.source.as_ref().map_or("", |(s, _)| s.as_str());
+        bs.extend(crate::source_budget::read_contracted(
+            &input.display,
+            src,
+            &prepared.contracted,
+            &costed,
+        ));
+    }
+    let notes = crate::cost::refused(&costed, &bs)?;
+    for n in &notes {
+        warn!("{}", n.human());
+    }
+    if !notes.is_empty() {
+        return Err(Exit::Diagnostics);
+    }
+    Ok((costed.module, need))
+}
+
+fn msize(m: &Module, given: Option<u32>, need: Option<u32>) -> Result<u32, Exit> {
     match (need.filter(|_| stages::uses_memory(m)), given) {
         (None, given) => stages::msize(m, given),
         (Some(req), None) => Ok(req),
@@ -125,23 +232,28 @@ fn msize(m: &recant_mir::ir::Module, given: Option<u32>, need: Option<u32>) -> R
     }
 }
 
+pub(crate) fn compile_prepared(
+    a: &BuildArgs,
+    input: Input,
+    prepared: PreparedBuild,
+) -> Result<(Compiled, u32), Exit> {
+    let (raw, need) = gate_budgets(input, prepared, a.budgets.as_deref())?;
+    let m = if a.opt {
+        crate::certify::optimized(&raw)
+    } else {
+        raw
+    };
+    let msize = msize(&m, a.msize, need)?;
+    let compiled = stages::checked(&m, |c| stages::build_mem(c, msize))?;
+    Ok((compiled, msize))
+}
+
 /// `recant build`.
 pub fn command(a: &BuildArgs) -> Result<Exit, Exit> {
     let name = a.path();
-    let src = if a.stdin {
-        crate::check_gate::read_stdin()?
-    } else {
-        stages::read(&a.file)?
-    };
-    let m = stages::module(name, &src, a.opt)?;
-    if a.stdin {
-        let named = a.stdin_filepath.is_some();
-        crate::cost::gate_src(name, src.clone(), named, a.budgets.as_deref())?;
-    } else {
-        crate::cost::gate(&a.file, a.budgets.as_deref())?;
-    }
-    let msize = msize(&m, a.msize, declared(name, &src))?;
-    let compiled = stages::checked(&m, |c| stages::build_mem(c, msize))?;
+    let input = read_input(a)?;
+    let prepared = prepare(&input)?;
+    let (compiled, msize) = compile_prepared(a, input, prepared)?;
     let stats = Stats::of(&compiled);
     let refused = a.zero_burn && stats.burns() > 0;
     if !refused && let Some(o) = &a.out {
@@ -181,3 +293,6 @@ pub fn command(a: &BuildArgs) -> Result<Exit, Exit> {
         false => Ok(Exit::Ok),
     }
 }
+
+#[cfg(test)]
+mod tests;

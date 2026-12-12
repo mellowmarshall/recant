@@ -1,4 +1,4 @@
-use super::{cmd::ClearTarget, engine::Session, events, render::View, watch};
+use super::{cmd_types::ClearTarget, engine::Session, events, render::View, watch};
 use recant_mir::interp::Cell;
 use recant_syntax::render::string;
 

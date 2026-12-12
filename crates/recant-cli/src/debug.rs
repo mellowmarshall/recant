@@ -2,6 +2,7 @@
 pub mod args;
 mod audit;
 mod cmd;
+mod cmd_types;
 mod cond;
 mod cond_enum;
 mod cond_lex;
@@ -15,7 +16,7 @@ mod watch;
 
 use crate::{exit::Exit, stages};
 use audit::Reply;
-use cmd::{Command, ToggleTarget};
+use cmd_types::{Command, ToggleTarget};
 use engine::Session;
 use recant_ast::span::Lines;
 use recant_mir::{
@@ -286,6 +287,8 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply,
         Command::Branches(proc) => return events::branches(s, view, proc.as_deref()),
         Command::Updates(proc) => return events::updates(s, view, proc.as_deref()),
         Command::Horizons(proc) => return events::horizons(s, view, proc.as_deref()),
+        Command::Ins(proc) => return events::ins(s, view, proc.as_deref()),
+        Command::Outs(proc) => return events::outs(s, view, proc.as_deref()),
         Command::Move(nav, count) => s.navigate(nav, count, &view.locations),
         Command::Goto(target) => {
             let step = s.resolve_step(&target)?;

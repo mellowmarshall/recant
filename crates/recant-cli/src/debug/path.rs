@@ -1,4 +1,5 @@
-use super::cmd::{Format, index};
+use super::cmd::index;
+use super::cmd_types::Format;
 use super::engine::Session;
 use crate::named_store::{self, At, Segment, Tree};
 use crate::named_store_render::{self as render, Part};

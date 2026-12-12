@@ -1,4 +1,5 @@
-use super::cmd::{Nav, StepRef, index};
+use super::cmd::index;
+use super::cmd_types::{Nav, StepRef};
 use super::{cond::Condition, display::DisplayEntry, events, watch};
 use crate::run_trace::Locations;
 use recant_mir::interp::{State, TraceDelta, TraceFrame, TraceReport, TraceSite};
@@ -280,6 +281,8 @@ impl Session {
                 | Nav::Swap
                 | Nav::Update
                 | Nav::Horizon
+                | Nav::In
+                | Nav::Out
         );
         for _ in 0..count {
             let depth = self.depth();
@@ -324,7 +327,11 @@ impl Session {
                     | Nav::Update
                     | Nav::Rupdate
                     | Nav::Horizon
-                    | Nav::Rhorizon => false,
+                    | Nav::Rhorizon
+                    | Nav::In
+                    | Nav::Rin
+                    | Nav::Out
+                    | Nav::Rout => false,
                 };
                 if done {
                     break;

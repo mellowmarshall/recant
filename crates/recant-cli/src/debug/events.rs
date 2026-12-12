@@ -2,7 +2,7 @@
 
 use super::{
     audit::{Reply, reply},
-    cmd::Nav,
+    cmd_types::Nav,
     engine::Session,
     render::View,
 };
@@ -64,6 +64,14 @@ fn is_update(op: &str) -> bool {
     op.starts_with("update ")
 }
 
+fn is_in(op: &str) -> bool {
+    matches!(op, "flag InExch" | "flag UnInExch")
+}
+
+fn is_out(op: &str) -> bool {
+    matches!(op, "flag OutCommit" | "flag UnOutCommit")
+}
+
 pub(super) fn is_horizon(op: &str) -> bool {
     is_burn(op) || is_io(op)
 }
@@ -79,6 +87,8 @@ pub(super) fn mark(nav: Nav, op: &str) -> Option<&'static str> {
         Nav::Swap | Nav::Rswap => is_swap(op).then_some("swap"),
         Nav::Update | Nav::Rupdate => is_update(op).then_some("update"),
         Nav::Horizon | Nav::Rhorizon => is_horizon(op).then_some("horizon"),
+        Nav::In | Nav::Rin => is_in(op).then_some("in"),
+        Nav::Out | Nav::Rout => is_out(op).then_some("out"),
         _ => None,
     }
 }
@@ -276,6 +286,14 @@ pub(super) fn updates(s: &Session, view: &View<'_>, proc: Option<&str>) -> Resul
 
 pub(super) fn horizons(s: &Session, view: &View<'_>, proc: Option<&str>) -> Result<Reply, String> {
     proc_events(s, view, proc, "horizons", is_horizon)
+}
+
+pub(super) fn ins(s: &Session, view: &View<'_>, proc: Option<&str>) -> Result<Reply, String> {
+    proc_events(s, view, proc, "ins", is_in)
+}
+
+pub(super) fn outs(s: &Session, view: &View<'_>, proc: Option<&str>) -> Result<Reply, String> {
+    proc_events(s, view, proc, "outs", is_out)
 }
 
 fn proc_events(

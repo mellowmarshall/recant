@@ -278,30 +278,98 @@ fn test_file(
 pub(crate) fn test_source(
     c: &TestCmd,
     file: &mut FileResult,
+    src: String,
+    budgets: Option<&str>,
+    params: Option<&str>,
+) -> Result<(), (String, bool)> {
+    let path = PathBuf::from(&file.path);
+    test_source_at(c, file, &path, None, None, src, budgets, params)
+}
+
+#[doc = "Check `src` using `parse_path`, an optional pre-validated manifest, and an optional shared source/manifest cache, then run its vectors."]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn test_source_at(
+    c: &TestCmd,
+    file: &mut FileResult,
+    parse_path: &Path,
+    manifest: Option<&Option<recant_syntax::manifest::Manifest>>,
+    cache: Option<&mut crate::doc_cache::DocCache>,
     mut src: String,
     budgets: Option<&str>,
     params: Option<&str>,
 ) -> Result<(), (String, bool)> {
     let path = &file.path;
-    let lower = |src: &str| {
-        recant_syntax::contracts::parse_file(Path::new(path), src).and_then(|p| {
-            recant_mir::lower::lower_contracted(&p).map(|(m, map)| (m, map, p.origins))
-        })
+    let need_layout = named_runs::has_named(&src);
+    let stub = crate::source_entry::library_stub(&src);
+    let parsed = match cache {
+        Some(cache) => {
+            let result = {
+                let read = |p: &Path| cache.read(p);
+                let has_virtual = |p: &Path| cache.contains(p);
+                let opts = recant_syntax::contracts::ParseFileOptions {
+                    read: &read,
+                    has_virtual: Some(&has_virtual),
+                    manifest: manifest.cloned(),
+                    known_manifests: cache.manifests(),
+                    capture_layout: need_layout,
+                    capture_doc: false,
+                    library_stub: stub,
+                    keep_orig_err: false,
+                };
+                recant_syntax::contracts::parse_file_configured(parse_path, &src, &opts)
+            };
+            match result {
+                Ok(parsed) => {
+                    cache.merge(&parsed.imports);
+                    Ok(parsed)
+                }
+                Err(err) => {
+                    cache.merge(&err.imports);
+                    Err(err.diagnostics)
+                }
+            }
+        }
+        None => {
+            let read = |p: &Path| fs::read_to_string(p);
+            let opts = recant_syntax::contracts::ParseFileOptions {
+                read: &read,
+                has_virtual: None,
+                manifest: manifest.cloned(),
+                known_manifests: &[],
+                capture_layout: need_layout,
+                capture_doc: false,
+                library_stub: stub,
+                keep_orig_err: false,
+            };
+            recant_syntax::contracts::parse_file_configured(parse_path, &src, &opts)
+                .map_err(|err| err.diagnostics)
+        }
     };
-    let mut module = lower(&src);
-    if module.is_err()
-        && let Some(stub) = crate::source_entry::library_stub(&src)
-    {
-        file.library = true;
-        src.push_str(stub);
-        module = lower(&src);
-    }
+    let module = match parsed {
+        Ok(parsed) => {
+            if parsed.used_stub
+                && let Some(stub) = stub
+            {
+                file.library = true;
+                src.push_str(stub);
+            }
+            recant_mir::lower::lower_contracted(&parsed.contracted)
+                .map(|(m, map)| (m, map, parsed.contracted.origins, parsed.host_layout))
+        }
+        Err(ds) => {
+            if let Some(stub) = stub {
+                file.library = true;
+                src.push_str(stub);
+            }
+            Err(ds)
+        }
+    };
     let diagnostics = |ds: &[recant_ast::diag::Diagnostic]| {
         recant_syntax::render::human_all(ds, &src)
             .trim_end()
             .to_owned()
     };
-    let (module, map, origins) = match module {
+    let (module, map, origins, captured_layout) = match module {
         Ok(ok) => ok,
         Err(ds) => {
             if c.format == TestFormat::Sarif {
@@ -371,7 +439,15 @@ pub(crate) fn test_source(
         let names = match (named, file.library) {
             (true, false) => Some(
                 names
-                    .get_or_insert_with(|| Names::new(path, &src, checked.module()))
+                    .get_or_insert_with(|| match captured_layout.as_ref() {
+                        Some(Ok(layout)) => {
+                            Ok(Names::from_layout(layout.clone(), checked.module()))
+                        }
+                        Some(Err(ds)) => Err(recant_syntax::render::human_all(ds, &src)
+                            .trim_end()
+                            .to_owned()),
+                        None => Names::new(path, &src, checked.module()),
+                    })
                     .as_ref()
                     .map_err(Clone::clone),
             ),

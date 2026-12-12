@@ -6,7 +6,7 @@ use recant_ast::diag::Code;
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::imports_exports::merge_exports;
-use crate::imports_path::{directory, resolve};
+use crate::imports_path::{directory, resolve_with};
 use crate::imports_span::anchor;
 use crate::lexer::Token;
 use crate::parse::{FileContext, Parsed, parse_tokens};
@@ -25,6 +25,7 @@ const MAX_MODULES: usize = 256;
 pub(crate) struct LoadedModule {
     pub(crate) path: PathBuf,
     pub(crate) key: PathBuf,
+    pub(crate) manifest: Option<crate::manifest::Manifest>,
     pub(crate) display: String,
     pub(crate) root_span: Span,
     pub(crate) src: String,
@@ -43,29 +44,9 @@ pub(crate) struct LoadedModule {
     pub(crate) visible_layout: StructLayout,
 }
 
-/// Canonicalize `path` when possible, falling back to lexical normalization.
+/// Canonicalize `path` when possible, falling back to virtual ancestor resolution.
 pub(crate) fn normalize_key(path: &Path) -> PathBuf {
-    if let Ok(canon) = std::fs::canonicalize(path) {
-        return canon;
-    }
-    let abs = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(path))
-            .unwrap_or_else(|_| path.to_path_buf())
-    };
-    let mut out = PathBuf::new();
-    for comp in abs.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
+    crate::imports_path::resolve_virtual_path(path)
 }
 
 /// Format `target` as a clean normalized display path relative to `root_dir`
@@ -111,18 +92,27 @@ pub(crate) fn load_graph(
     file: &FileContext<'_>,
     root_imports: &[crate::imports_alias::Import],
 ) -> (Vec<LoadedModule>, Vec<Diagnostic>) {
-    let from_dir = directory(file.path);
-    let mut loader = Loader::new(file.path, from_dir);
-    loader.load_many(file, root_imports, None, "", None);
-    (loader.modules, loader.errors)
+    let (modules, errors, _) = load_graph_snapshot(file, root_imports);
+    (modules, errors)
 }
 
-pub(crate) fn snapshot(modules: &[LoadedModule]) -> crate::contracts::ImportSnapshot {
-    crate::contracts::ImportSnapshot::from_entries(
-        modules
-            .iter()
-            .map(|m| (m.path.clone(), m.key.clone(), m.src.clone())),
-    )
+pub(crate) fn load_graph_snapshot(
+    file: &FileContext<'_>,
+    root_imports: &[crate::imports_alias::Import],
+) -> (
+    Vec<LoadedModule>,
+    Vec<Diagnostic>,
+    crate::contracts::ImportSnapshot,
+) {
+    let from_dir = directory(file.path);
+    let mut loader = Loader::new(file.path, from_dir, file.known_manifests.clone());
+    loader.load_many(file, root_imports, None, "", None);
+    let snapshot = crate::contracts::ImportSnapshot::from_loaded_with_sources(
+        &loader.known_manifests,
+        &loader.modules,
+        &loader.sources,
+    );
+    (loader.modules, loader.errors, snapshot)
 }
 
 struct Loader {
@@ -131,13 +121,18 @@ struct Loader {
     by_key: HashMap<(PathBuf, String), usize>,
     sources: HashMap<PathBuf, Result<String, String>>,
     parsed: HashMap<PathBuf, Result<Parsed, Vec<Diagnostic>>>,
+    known_manifests: Vec<crate::manifest::Manifest>,
     visiting: Vec<(PathBuf, String)>,
     next_scope: usize,
     errors: Vec<Diagnostic>,
 }
 
 impl Loader {
-    fn new(root_path: &Path, root_dir: &Path) -> Self {
+    fn new(
+        root_path: &Path,
+        root_dir: &Path,
+        known_manifests: Vec<crate::manifest::Manifest>,
+    ) -> Self {
         let root_key = normalize_key(root_path);
         let root_label = root_path
             .file_name()
@@ -149,6 +144,7 @@ impl Loader {
             by_key: HashMap::new(),
             sources: HashMap::new(),
             parsed: HashMap::new(),
+            known_manifests,
             visiting: vec![(root_key, root_label)],
             next_scope: 0,
             errors: Vec::new(),
@@ -195,7 +191,8 @@ impl Loader {
         prefix: &str,
     ) -> Option<usize> {
         let from_dir = directory(file.path);
-        let target = match resolve(from_dir, file.manifest.as_ref(), raw) {
+        let has_virtual = |p: &Path| file.has_virtual.is_some_and(|check| check(p));
+        let target = match resolve_with(from_dir, file.manifest.as_ref(), raw, &has_virtual) {
             Ok(path) => path,
             Err(e) => {
                 self.errors
@@ -287,15 +284,17 @@ impl Loader {
                 }
             }
         };
-        let child = match file.child(&target).and_then(|child| {
-            let manifest = child.manifest.as_ref().filter(|m| {
-                file.manifest
-                    .as_ref()
-                    .is_none_or(|parent| parent.path() != m.path())
-            });
-            parsed.project_edition(manifest)?;
-            Ok(child)
-        }) {
+        let child = match file
+            .child_reusing(&target, &mut self.known_manifests)
+            .and_then(|child| {
+                let manifest = child.manifest.as_ref().filter(|m| {
+                    file.manifest
+                        .as_ref()
+                        .is_none_or(|parent| parent.path() != m.path())
+                });
+                parsed.project_edition(manifest)?;
+                Ok(child)
+            }) {
             Ok(child) => child,
             Err(d) => {
                 self.errors.push(anchor(d, &display, &src, root_span));
@@ -339,10 +338,12 @@ impl Loader {
             return None;
         }
         crate::imports_alias::qualify(&mut cst, &mut tokens, prefix, &exports, &private_aliases);
+        let manifest = child.manifest;
         self.by_key.insert((key.clone(), prefix.to_owned()), id);
         self.modules.push(LoadedModule {
             path: target,
             key,
+            manifest,
             display,
             root_span,
             src,

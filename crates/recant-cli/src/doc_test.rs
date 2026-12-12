@@ -6,8 +6,10 @@ use crate::args_test::{Engines, TestCmd, TestFormat};
 use crate::doc::DocSet;
 use crate::doc_check::owner;
 use crate::doc_links::{Kind, comment_lines, opener};
-use crate::test_runner::{FileResult, test_source};
+use crate::test_runner::{FileResult, test_source_at};
 use recant_ast::diag::CODES;
+use recant_syntax::manifest::Manifest;
+use std::path::PathBuf;
 
 /// The reason an unclosed `recant` / `rc` fence fails.
 pub(crate) const UNCLOSED: &str = "unclosed fenced doc-test block";
@@ -32,6 +34,8 @@ pub(crate) struct Report {
 /// One `recant` / `rc` fenced block of a source file.
 pub(crate) struct DocTest {
     pub(crate) file: String,
+    pub(crate) parse_path: PathBuf,
+    pub(crate) manifest: Option<Option<Manifest>>,
     pub(crate) line: u32,
     pub(crate) item: String,
     pub(crate) modifiers: Vec<String>,
@@ -167,6 +171,8 @@ pub(crate) fn discover(file: &str, src: &str, item: &dyn Fn(u32, bool) -> String
                 let at = modifiers(info).map(|modifiers| {
                     out.push(DocTest {
                         file: file.to_owned(),
+                        parse_path: PathBuf::from(file),
+                        manifest: None,
                         line: d.line,
                         item: item(d.line, d.inner),
                         modifiers,
@@ -221,7 +227,11 @@ fn command(o: Options) -> TestCmd {
 /// `compile_fail` requires the check to fail and `compile_fail(CODE, ...)`
 /// requires it to report every listed code. A block that is not ignored fails
 /// on an unknown modifier, and on `compile_fail` combined with `zero_burn`.
-pub(crate) fn run_one(t: &DocTest, o: Options) -> Outcome {
+pub(crate) fn run_one(
+    t: &DocTest,
+    o: Options,
+    cache: Option<&mut crate::doc_cache::DocCache>,
+) -> Outcome {
     if t.unclosed {
         return Outcome::Failed(UNCLOSED.into());
     }
@@ -263,7 +273,16 @@ pub(crate) fn run_one(t: &DocTest, o: Options) -> Outcome {
         path: t.file.clone(),
         ..FileResult::default()
     };
-    let result = test_source(&command(o), &mut file, body, None, None);
+    let result = test_source_at(
+        &command(o),
+        &mut file,
+        &t.parse_path,
+        t.manifest.as_ref(),
+        cache,
+        body,
+        None,
+        None,
+    );
     let reason = match expected {
         Some(codes) if codes.is_empty() => file
             .check_ok
@@ -303,13 +322,15 @@ pub(crate) fn run_one(t: &DocTest, o: Options) -> Outcome {
 
 /// Run every doc-test of `set` with the options `o`. A block is checked as the
 /// text of its module's own path, so relative imports resolve beside the module.
-pub(crate) fn run(set: &DocSet, o: Options) -> Report {
+pub(crate) fn run(set: &DocSet, o: Options, cache: &mut crate::doc_cache::DocCache) -> Report {
     let mut report = Report::default();
     for m in &set.modules {
         let item = |line, inner| owner(m, line, inner);
-        for t in discover(&m.file, &m.source, &item) {
+        for mut t in discover(&m.file, &m.source, &item) {
+            t.parse_path = m.parse_path.clone();
+            t.manifest = m.manifest.clone();
             report.total += 1;
-            match run_one(&t, o) {
+            match run_one(&t, o, Some(cache)) {
                 Outcome::Passed => report.passed += 1,
                 Outcome::Ignored => report.ignored += 1,
                 Outcome::Failed(reason) => report.failures.push(Failure {

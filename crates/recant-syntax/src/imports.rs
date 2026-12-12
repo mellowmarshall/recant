@@ -11,7 +11,7 @@
 use crate::arrays::ParamKind;
 use crate::engine::Cst;
 use crate::grammar::Rule;
-use crate::imports_load::{LoadedModule, load_graph, resolve_module_decls};
+use crate::imports_load::{LoadedModule, load_graph_snapshot, resolve_module_decls};
 use crate::imports_span::{anchor, reanchor_proc};
 use crate::lexer::Token;
 use crate::params::{self, RawProc};
@@ -71,12 +71,14 @@ fn build_program_inner(
     file: &FileContext<'_>,
 ) -> Result<Program, Vec<Diagnostic>> {
     crate::imports_alias::check(root_cst, root.toks, root_imports).map_err(|d| vec![d])?;
-    let (mut modules, mut errors) = load_graph(file, root_imports);
+    let (mut modules, mut errors, snap) = load_graph_snapshot(file, root_imports);
+    root.contracts.borrow_mut().imported_sources = snap;
     if errors.iter().any(|d| d.code == Code::UnknownEdition) {
         return Err(recant_ast::diag::sorted_unique(errors));
     }
     let mut tokens = root.toks.to_vec();
     let mut tree = root_cst.clone();
+    let doc_types = crate::doc_surface::generic_names(file.capture_doc, &tree, &tokens, &modules);
     crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
     crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
     let mut initial_layout = resolve_module_decls(&mut modules, &mut errors);
@@ -86,11 +88,11 @@ fn build_program_inner(
     let host = crate::host_layout::capture(Some(file), &tokens, &tree, &initial_layout, &modules);
     crate::method_calls::prepare(&mut tree, &mut tokens, &initial_layout, &mut modules)?;
     crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial_layout, &mut modules)?;
-    let snapshot = crate::imports_load::snapshot(&modules);
-    let reader = Reader::new(&tokens);
+    let reader = Reader::with_doc(&tokens, file.capture_doc, doc_types);
     let result = build_loaded(&reader, &tree, modules, initial_layout, errors);
+    let snap = root.contracts.borrow().imported_sources.clone();
     root.contracts
-        .replace(reader.contracts.take().with_parsed(snapshot, host));
+        .replace(reader.contracts.take().with_parsed(snap, host));
     result
 }
 

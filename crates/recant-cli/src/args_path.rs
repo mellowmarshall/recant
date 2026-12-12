@@ -35,7 +35,7 @@ pub(crate) fn same_file(a: &str, b: &str) -> bool {
     false
 }
 
-fn resolve_path(raw: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_path(raw: &str) -> Option<PathBuf> {
     if raw.is_empty() {
         return None;
     }

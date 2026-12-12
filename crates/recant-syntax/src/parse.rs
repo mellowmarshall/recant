@@ -150,54 +150,130 @@ pub(crate) fn parse_file_contracted_layout_manifest(
     manifest: Option<Option<crate::manifest::Manifest>>,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
     let read = |path: &Path| std::fs::read_to_string(path);
+    parse_file_contracted_configured(
+        path,
+        src,
+        &read,
+        None,
+        capture_layout,
+        false,
+        manifest,
+        Vec::new(),
+    )
+    .map_err(|err| err.diagnostics)
+}
+
+#[doc = "Parse `src` as `path` with a custom reader, optional virtual overlay predicate, optional pre-validated manifest, cached manifests, and layout/doc capture flags."]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn parse_file_contracted_configured(
+    path: &Path,
+    src: &str,
+    read: &ReadImport<'_>,
+    has_virtual: Option<&HasVirtual<'_>>,
+    capture_layout: bool,
+    capture_doc: bool,
+    manifest: Option<Option<crate::manifest::Manifest>>,
+    known_manifests: Vec<crate::manifest::Manifest>,
+) -> Result<(Program, Found, &'static str), Box<crate::contracts::ParseFileError>> {
     let mut file = match manifest {
-        Some(manifest) => FileContext::with_manifest(path, &read, manifest, capture_layout),
-        None => FileContext::new(path, &read).map_err(|d| vec![d])?,
+        Some(manifest) => FileContext::with_manifests(
+            path,
+            read,
+            has_virtual,
+            manifest,
+            known_manifests,
+            capture_layout,
+            capture_doc,
+        ),
+        None => {
+            FileContext::new_reusing(path, read, has_virtual, known_manifests).map_err(|d| {
+                Box::new(crate::contracts::ParseFileError {
+                    diagnostics: vec![d],
+                    imports: Default::default(),
+                })
+            })?
+        }
     };
     file.capture_layout = capture_layout;
-    run_on_parse_stack(src, Some(&file))
+    file.capture_doc = capture_doc;
+    run_on_parse_stack_full(src, Some(&file))
 }
 
 pub(crate) type ReadImport<'a> = dyn Fn(&Path) -> std::io::Result<String> + Sync + 'a;
+pub(crate) type HasVirtual<'a> = dyn Fn(&Path) -> bool + Sync + 'a;
 
 pub(crate) struct FileContext<'a> {
     pub(crate) path: &'a Path,
     pub(crate) read: &'a ReadImport<'a>,
+    pub(crate) has_virtual: Option<&'a HasVirtual<'a>>,
     pub(crate) manifest: Option<crate::manifest::Manifest>,
     pub(crate) known_manifests: Vec<crate::manifest::Manifest>,
     pub(crate) capture_layout: bool,
+    pub(crate) capture_doc: bool,
 }
 
 impl<'a> FileContext<'a> {
     pub(crate) fn new(path: &'a Path, read: &'a ReadImport<'a>) -> Result<Self, Diagnostic> {
-        let manifest = crate::manifest::Manifest::discover(crate::imports_path::directory(path))
-            .map_err(|e| Diagnostic::new(Code::Import, Span::default(), e.to_string()))?;
-        Ok(Self::with_manifest(path, read, manifest, false))
+        Self::new_reusing(path, read, None, Vec::new())
     }
 
-    pub(crate) fn with_manifest(
+    pub(crate) fn new_reusing(
         path: &'a Path,
         read: &'a ReadImport<'a>,
+        has_virtual: Option<&'a HasVirtual<'a>>,
+        known_manifests: Vec<crate::manifest::Manifest>,
+    ) -> Result<Self, Diagnostic> {
+        let manifest = crate::manifest::Manifest::discover_reusing(
+            crate::imports_path::directory(path),
+            &known_manifests,
+        )
+        .map_err(|e| Diagnostic::new(Code::Import, Span::default(), e.to_string()))?;
+        Ok(Self::with_manifests(
+            path,
+            read,
+            has_virtual,
+            manifest,
+            known_manifests,
+            false,
+            false,
+        ))
+    }
+
+    pub(crate) fn with_manifests(
+        path: &'a Path,
+        read: &'a ReadImport<'a>,
+        has_virtual: Option<&'a HasVirtual<'a>>,
         manifest: Option<crate::manifest::Manifest>,
+        mut known_manifests: Vec<crate::manifest::Manifest>,
         capture_layout: bool,
+        capture_doc: bool,
     ) -> Self {
-        let known_manifests = manifest.iter().cloned().collect();
+        if let Some(m) = &manifest
+            && !known_manifests.iter().any(|k| k.path() == m.path())
+        {
+            known_manifests.push(m.clone());
+        }
         Self {
             path,
             read,
+            has_virtual,
             manifest,
             known_manifests,
             capture_layout,
+            capture_doc,
         }
     }
 
-    pub(crate) fn child(&self, path: &'a Path) -> Result<Self, Diagnostic> {
+    pub(crate) fn child_reusing(
+        &self,
+        path: &'a Path,
+        known_manifests: &mut Vec<crate::manifest::Manifest>,
+    ) -> Result<Self, Diagnostic> {
         let manifest = crate::manifest::Manifest::discover_reusing(
             crate::imports_path::directory(path),
-            &self.known_manifests,
+            known_manifests,
         )
         .map_err(|e| Diagnostic::new(Code::Import, Span::default(), e.to_string()))?;
-        let mut known_manifests = self.known_manifests.clone();
         if let Some(m) = &manifest
             && !known_manifests.iter().any(|k| k.path() == m.path())
         {
@@ -206,9 +282,11 @@ impl<'a> FileContext<'a> {
         Ok(Self {
             path,
             read: self.read,
+            has_virtual: self.has_virtual,
             manifest,
-            known_manifests,
+            known_manifests: known_manifests.clone(),
             capture_layout: false,
+            capture_doc: false,
         })
     }
 }
@@ -226,7 +304,14 @@ fn run_on_parse_stack(
     src: &str,
     file: Option<&FileContext<'_>>,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
-    on_parse_stack(src, || parse_here(src, file))
+    run_on_parse_stack_full(src, file).map_err(|err| err.diagnostics)
+}
+
+fn run_on_parse_stack_full(
+    src: &str,
+    file: Option<&FileContext<'_>>,
+) -> Result<(Program, Found, &'static str), Box<crate::contracts::ParseFileError>> {
+    on_parse_stack(src, || parse_here_full(src, file))
 }
 
 fn on_parse_stack<T: Send>(src: &str, read: impl Fn() -> T + Send + Copy) -> T {
@@ -371,19 +456,44 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
     }
 }
 
-fn parse_here(
+fn parse_here_full(
     src: &str,
     file: Option<&FileContext<'_>>,
-) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
-    let parsed = parse_tokens(src, false)?;
+) -> Result<(Program, Found, &'static str), Box<crate::contracts::ParseFileError>> {
+    let fail_with = |diagnostics, imports| {
+        Box::new(crate::contracts::ParseFileError {
+            diagnostics,
+            imports,
+        })
+    };
+    let base_snapshot = || {
+        file.map_or_else(Default::default, |f| {
+            crate::contracts::ImportSnapshot::from_loaded(&f.known_manifests, &[])
+        })
+    };
+    let parsed = parse_tokens(src, false).map_err(|ds| fail_with(ds, base_snapshot()))?;
     let edition = parsed
         .project_edition(file.and_then(|s| s.manifest.as_ref()))
-        .map_err(|d| vec![d])?;
+        .map_err(|d| fail_with(vec![d], base_snapshot()))?;
     let reader = Reader::new(&parsed.tokens);
-    let p = reader
-        .program(&parsed.tree, file)
-        .map_err(|ds| bound(ds, false))?;
-    Ok((p, reader.contracts.take(), edition))
+    let p = match reader.program(&parsed.tree, file) {
+        Ok(p) => p,
+        Err(ds) => {
+            let mut snap = reader.contracts.take().imported_sources;
+            snap.merge(base_snapshot());
+            return Err(fail_with(bound(ds, false), snap));
+        }
+    };
+    let mut found = reader.contracts.take();
+    if file.is_some_and(|f| f.capture_doc) {
+        found.doc_surface = Some(crate::doc_surface::DocSurface {
+            tokens: parsed.tokens,
+            tree: parsed.tree,
+            const_values: std::mem::take(&mut found.doc_consts),
+            type_names: std::mem::take(&mut found.doc_types),
+        });
+    }
+    Ok((p, found, edition))
 }
 
 /// The diagnostic of a syntax error: what could come where it was found,

@@ -17,11 +17,15 @@ pub fn read(
     read: &ReadImport<'_>,
 ) -> Result<BTreeMap<String, String>, Vec<Diagnostic>> {
     let (_, layout) = evaluate(path, src, read)?;
-    Ok(layout
+    Ok(format_consts(&layout))
+}
+
+pub(crate) fn format_consts(layout: &StructLayout) -> BTreeMap<String, String> {
+    layout
         .consts
         .iter()
-        .map(|(name, value)| (name.clone(), display(&layout, value, 0)))
-        .collect())
+        .map(|(name, value)| (name.clone(), display(layout, value, 0)))
+        .collect()
 }
 
 #[doc = "Evaluate the root module's host-exportable constants in source order."]

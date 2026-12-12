@@ -67,6 +67,7 @@ pub mod contracts;
 mod contracts_read;
 mod contracts_template;
 mod derived_ops;
+pub mod doc_surface;
 pub mod ebnf;
 mod ed2027_lower;
 mod ed2027_parse;
@@ -144,7 +145,10 @@ mod wide_stmt;
 mod with_invert;
 mod with_uncompute;
 
-pub use imports_path::{resolve_import, stdlib_roots};
+pub use imports_path::{
+    resolve_import, resolve_import_with_manifest, resolve_import_with_manifest_overlay,
+    stdlib_roots,
+};
 pub use literals::decode_byte_string;
 pub use parse::{parse, parse_file};
 

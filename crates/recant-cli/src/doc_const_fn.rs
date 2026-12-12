@@ -3,28 +3,11 @@
 
 use crate::doc::{ConstAssertDoc, ConstDoc, ConstFnDoc};
 use crate::doc_extract::{header_kids, kid, kids, leading_doc, strip_quotes, tok_text};
-use recant_ast::diag::Diagnostic;
 use recant_ast::span::Lines;
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::Token;
-use recant_syntax::parse::with_concrete;
 use std::collections::BTreeMap;
-use std::path::Path;
-
-pub(crate) type Parsed = (Vec<Token>, Cst, BTreeMap<String, String>);
-
-fn read_import(path: &Path) -> std::io::Result<String> {
-    std::fs::read_to_string(path)
-}
-
-pub(crate) fn parse(path: &Path, src: &str) -> Result<Parsed, Vec<Diagnostic>> {
-    with_concrete(src, move |tokens, tree| {
-        let values =
-            recant_syntax::const_values::read(Some(path), src, &read_import).unwrap_or_default();
-        (tokens, tree, values)
-    })
-}
 
 pub(crate) fn attach_values(consts: &mut [ConstDoc], values: &BTreeMap<String, String>) {
     for constant in consts {

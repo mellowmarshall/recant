@@ -288,6 +288,13 @@ fn render_recant() -> String {
                     names standard input in the output and resolves its imports from the\n\
                     directory of PATH.\n";
         }
+        if spec.name == "doc" {
+            out += "Passing \\- instead of a path documents, checks or doc-tests one source\n\
+                    from standard input (once, after files); after \\-\\- it is a file named \\-.\n\
+                    .BI \\-\\-stdin\\-filepath \" PATH\"\n\
+                    names that module in output, diagnostics and doc-tests and resolves\n\
+                    its imports, intra-doc links and project from the directory of PATH.\n";
+        }
     }
     out += ".SH OPTIONS\n\
             .TP\n\

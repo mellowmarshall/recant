@@ -345,38 +345,51 @@ fn zero_burn(c: &Costed, proc: &str) -> Budget {
 
 /// `recant cost`.
 pub fn command(a: &CostCmd, params: &Params) -> Result<Exit, Exit> {
-    let manifest = crate::project::configuration(a.path())?;
-    command_with_manifest(a, params, manifest)
+    command_with_manifest(a, params, None)
 }
 
 pub(crate) fn command_with_manifest(
     a: &CostCmd,
     params: &Params,
-    manifest: Option<recant_syntax::manifest::Manifest>,
+    pre_manifest: Option<Option<recant_syntax::manifest::Manifest>>,
 ) -> Result<Exit, Exit> {
     let name = a.path();
-    let (src, where_at) = if a.stdin {
-        let src = crate::check_gate::read_stdin()?;
-        let where_at = if a.stdin_filepath.is_some() {
-            located_path_with_manifest(name, false, manifest.as_ref())
+    let src = if a.stdin {
+        crate::check_gate::read_stdin()?
+    } else {
+        stages::read(&a.file)?
+    };
+    let manifest_res = match pre_manifest {
+        Some(m) => Ok(m),
+        None => crate::project::for_file(name),
+    };
+    let manifest_opt = manifest_res.as_ref().ok().and_then(Option::as_ref);
+    let where_at = if a.stdin {
+        if a.stdin_filepath.is_some() {
+            located_path_with_manifest(name, false, manifest_opt)
         } else {
             ("-".to_owned(), None)
-        };
-        (src, where_at)
+        }
     } else {
-        (
-            stages::read(&a.file)?,
-            energy_budget::locate_with_manifest(&a.file, manifest.as_ref()),
-        )
+        energy_budget::locate_with_manifest(&a.file, manifest_opt)
     };
-    let (c, root, contracted) = costed_prepared(
-        name,
-        src,
-        a.lift.as_deref(),
-        a.opt,
-        where_at,
-        Some(manifest.clone()),
-    )?;
+    let (c, root, contracted) = match (a.lift.as_deref(), &manifest_res) {
+        (None, Err(e)) => {
+            stages::report(
+                name,
+                &[recant_ast::diag::Diagnostic::new(
+                    Code::Import,
+                    recant_ast::span::Span::default(),
+                    e.clone(),
+                )],
+                &src,
+            );
+            return Err(Exit::Diagnostics);
+        }
+        (lift, res) => {
+            costed_prepared(name, src, lift, a.opt, where_at, res.as_ref().ok().cloned())?
+        }
+    };
     let names: Vec<&str> = c.procs().map(|(_, n)| n).collect();
     if let Some(p) = a.proc.as_deref()
         && !names.contains(&p)
@@ -388,6 +401,7 @@ pub(crate) fn command_with_manifest(
         );
         return Err(fail(Exit::Usage, msg));
     }
+    let manifest = manifest_res.map_err(|e| fail(Exit::Diagnostics, e))?;
     let picked = |n: &str| a.proc.as_deref().is_none_or(|p| p == n);
     let mut bs = with_source_prepared(
         name,

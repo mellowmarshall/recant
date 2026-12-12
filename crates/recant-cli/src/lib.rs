@@ -306,10 +306,16 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         Cmd::Completions(c) => completions::command(&c),
         Cmd::Man(c) => man::command(&c),
         Cmd::Cost(c) => {
-            let manifest = project::configuration(c.path())?;
-            let params_path = project::defaults(manifest.as_ref(), c.params.clone(), |m| {
-                m.energy.params.as_ref()
-            })
+            let manifest = if c.params.is_none() || c.stdin {
+                Some(project::configuration(c.path())?)
+            } else {
+                None
+            };
+            let params_path = project::defaults(
+                manifest.as_ref().and_then(Option::as_ref),
+                c.params.clone(),
+                |m| m.energy.params.as_ref(),
+            )
             .map_err(|e| stages::fail(Exit::Usage, e))?;
             let (params, _) = profile_energy::params(&args::EnergyOpts {
                 params: params_path,

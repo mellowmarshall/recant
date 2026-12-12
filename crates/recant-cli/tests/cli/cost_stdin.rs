@@ -665,7 +665,12 @@ fn cost_manifest_dependencies_and_source_budgets_stay_single_pass() {
 
     let bad = Tree::new(
         "cost-bad-manifest",
-        &[("recant.toml", "[unknown]\n"), ("one.params", PARAMS_1MHZ)],
+        &[
+            ("recant.toml", "[unknown]\n"),
+            ("one.params", PARAMS_1MHZ),
+            ("main.rc", CLEAN_2027),
+            ("bad.ll", "not llvm ir\n"),
+        ],
     );
     for args in [
         vec!["-"],
@@ -684,4 +689,47 @@ fn cost_manifest_dependencies_and_source_budgets_stay_single_pass() {
         assert_eq!(r.out, "", "{args:?}: {}", r.show());
         assert!(r.err.contains("recant.toml"), "{args:?}: {}", r.show());
     }
+
+    cost(&bad, &["main.rc", "--params", "missing.params"], "")
+        .says(Exit::Io, "recant: missing.params: ");
+    cost(&bad, &["missing.rc", "--params", "one.params"], "")
+        .says(Exit::Io, "recant: missing.rc: ");
+    cost(
+        &bad,
+        &["bad.ll", "--lift", "f", "--params", "one.params"],
+        "",
+    )
+    .says(Exit::Compile, "recant: bad.ll: f: ");
+    cost(&bad, &["main.rc", "--params", "one.params"], "")
+        .says(Exit::Diagnostics, "main.rc:1:1: R-WF-025 import: ");
+
+    let params = recant_energy::params::parse(PARAMS_1MHZ).expect("parse params");
+    let make_cmd = |file: PathBuf, lift: Option<String>| recant_cli::args_cost::CostCmd {
+        file: file.to_string_lossy().into_owned(),
+        stdin: false,
+        stdin_filepath: None,
+        lift,
+        format: recant_cli::args_cost::CostFormat::Human,
+        budgets: None,
+        params: None,
+        opt: false,
+        proc: None,
+        summary: false,
+        zero_burn: false,
+    };
+    assert_eq!(
+        recant_cli::cost::command(&make_cmd(bad.path().join("missing.rc"), None), &params),
+        Err(Exit::Io)
+    );
+    assert_eq!(
+        recant_cli::cost::command(&make_cmd(bad.path().join("main.rc"), None), &params),
+        Err(Exit::Diagnostics)
+    );
+    assert_eq!(
+        recant_cli::cost::command(
+            &make_cmd(bad.path().join("bad.ll"), Some("f".to_string())),
+            &params
+        ),
+        Err(Exit::Compile)
+    );
 }

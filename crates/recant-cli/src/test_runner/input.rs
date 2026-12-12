@@ -64,6 +64,7 @@ pub(super) fn load_source(
 fn walk(
     path: &Path,
     explicit: bool,
+    allow_dash: bool,
     stdin_virtual: Option<&Path>,
     paths: &mut BTreeSet<PathBuf>,
     errors: &mut Vec<String>,
@@ -75,7 +76,7 @@ fn walk(
     }
     let kind = fs::symlink_metadata(path)?.file_type();
     let rc = path.extension().is_some_and(|e| e == "rc")
-        || (explicit && path.file_name().is_some_and(|n| n == "-"));
+        || (explicit && allow_dash && path.file_name().is_some_and(|n| n == "-"));
     if kind.is_symlink() && !explicit && !rc {
         return Ok(());
     }
@@ -93,7 +94,7 @@ fn walk(
         }
         for entry in fs::read_dir(path)? {
             let child = entry?.path();
-            if let Err(e) = walk(&child, false, stdin_virtual, paths, errors) {
+            if let Err(e) = walk(&child, false, allow_dash, stdin_virtual, paths, errors) {
                 errors.push(format!("{}: {e}", child.display()));
             }
         }
@@ -113,7 +114,7 @@ pub(crate) fn discover(
     filter: Option<&str>,
     errors: &mut Vec<String>,
 ) -> Vec<String> {
-    discover_entries(args, filter, None, true, errors)
+    discover_entries(args, filter, false, None, true, errors)
         .into_iter()
         .map(|(name, _)| name)
         .collect()
@@ -122,13 +123,21 @@ pub(crate) fn discover(
 fn discover_entries(
     args: &[String],
     filter: Option<&str>,
+    allow_dash: bool,
     stdin_virtual: Option<&Path>,
     require_non_empty: bool,
     errors: &mut Vec<String>,
 ) -> Vec<(String, PathBuf)> {
     let mut paths = BTreeSet::new();
     for arg in args {
-        if let Err(e) = walk(Path::new(arg), true, stdin_virtual, &mut paths, errors) {
+        if let Err(e) = walk(
+            Path::new(arg),
+            true,
+            allow_dash,
+            stdin_virtual,
+            &mut paths,
+            errors,
+        ) {
             errors.push(format!("{arg}: {e}"));
         }
     }
@@ -279,6 +288,7 @@ pub(super) fn prepare(c: &TestCmd) -> Result<PreparedSuite, Exit> {
         discover_entries(
             &args,
             c.filter.as_deref(),
+            true,
             stdin_virtual.as_deref(),
             !c.stdin,
             &mut errors,

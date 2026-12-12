@@ -1245,14 +1245,14 @@ fn stdin_single_open_manifest_fifo_bounded() {
 
     let run_once = |args: &[&str], stdin: &str| {
         let fifo_writer = fifo.clone();
-        let writer = std::thread::spawn(move || {
+        let writer = std::thread::spawn(recant_meter::carry(move || {
             let mut file = fs::OpenOptions::new()
                 .write(true)
                 .open(&fifo_writer)
                 .expect("open fifo for write");
             file.write_all(manifest_text.as_bytes())
                 .expect("write manifest once");
-        });
+        }));
         let res = test_in(d, args, stdin);
         writer.join().expect("fifo writer finished cleanly");
         res

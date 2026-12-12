@@ -582,7 +582,7 @@ fn check_batch_cache_isolates_untraversable_keys_and_guards_permissions() {
         std::fs::write(lroot.join("vendor/leaf.rc"), leaf).expect("leaf");
         std::fs::write(
             lroot.join("lib_only.rc"),
-            "edition \"2027\"\nimport \"pkg/lib.rc\" as pkg\nconst N: u32 = pkg::STEP\n",
+            "edition \"2027\"\nimport \"pkg/lib.rc\" as pkg\nfn helper(x: &mut u32) { x += pkg::STEP }\n",
         )
         .expect("lib_only");
         let bad_vendor_m = lroot.join("vendor/recant.toml");
@@ -606,6 +606,64 @@ fn check_batch_cache_isolates_untraversable_keys_and_guards_permissions() {
             "library bad vendor: stdout={lib_stdout}"
         );
         assert!(lib_stdout.contains("R-WF-025"), "{lib_stdout}");
+
+        for batch in [false, true] {
+            let tag = if batch {
+                "check-library-rename-batch"
+            } else {
+                "check-library-rename-single"
+            };
+            let lib_rename_dir = crate::lint_uncompute::TempDir::new(tag);
+            let lrroot = lib_rename_dir.path();
+            std::fs::write(
+                lrroot.join("lib_only.rc"),
+                "edition \"2027\"\nimport \"dep.rc\" as dep\nimport \"gate.rc\" as gate\nfn helper(x: &mut u32) { x += dep::STEP + gate::OK }\n",
+            )
+            .expect("lib_only.rc");
+            std::fs::write(
+                lrroot.join("ok.rc"),
+                "edition \"2027\"\nx: u32\nfn main() { x += 1 }\n",
+            )
+            .expect("ok.rc");
+            let lr_dep = lrroot.join("dep.rc");
+            let lr_gate = lrroot.join("gate.rc");
+            mkfifo(&lr_dep);
+            mkfifo(&lr_gate);
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_recant"));
+            cmd.args(["check", "--library", "--json", "lib_only.rc"]);
+            if batch {
+                cmd.arg("ok.rc");
+            }
+            let mut lr_child = cmd
+                .current_dir(lrroot)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn recant check --library rename import");
+            write_fifo_bounded(
+                &lr_dep,
+                b"edition \"2027\"\nconst STEP: u32 = 2\n",
+                &mut lr_child,
+            )
+            .expect("feed dep.rc FIFO in pass 1");
+            std::fs::rename(&lr_dep, lrroot.join("dep_moved.rc"))
+                .expect("rename dep.rc before stub retry");
+            write_fifo_bounded(
+                &lr_gate,
+                b"edition \"2027\"\nconst OK: u32 = 1\n",
+                &mut lr_child,
+            )
+            .expect("release gate.rc after rename");
+            let lr_out = wait_output_bounded(lr_child).expect("wait recant check --library rename");
+            let lr_stdout = String::from_utf8_lossy(&lr_out.stdout);
+            let lr_stderr = String::from_utf8_lossy(&lr_out.stderr);
+            assert_eq!(
+                lr_out.status.code(),
+                Some(Exit::Ok as i32),
+                "library rename import (batch={batch}) failed: stdout={lr_stdout}\nstderr={lr_stderr}"
+            );
+        }
 
         let retarget_dir = crate::lint_uncompute::TempDir::new("check-batch-retarget-symlink");
         let rroot = retarget_dir.path();

@@ -364,7 +364,12 @@ pub(crate) fn prepare_cached(
             {
                 let shimmed = format!("{src}{s}");
                 let retry = {
-                    let read = |p: &Path| cache.read_import(p);
+                    let read = |p: &Path| {
+                        if let Some(src) = snap.by_path().get(p) {
+                            return Ok(src.clone());
+                        }
+                        cache.read_import(p)
+                    };
                     compile_cached(
                         path,
                         &shimmed,

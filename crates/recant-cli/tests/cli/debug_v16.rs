@@ -305,5 +305,5 @@ for j in r[6:8]:
     );
     let added = "horizon, rhorizon: run to the next or previous irreversible horizon step\n(burn, unburn, input, or output; hit horizon). They repeat on empty input, and\na breakpoint or watch stops them first.\nhorizons [PROC]: list every horizon step of the trace, or only those in PROC,\nwithout moving the cursor, changing prev, or repeating on empty input.\n";
     let shown = human(NO_HORIZONS, &["--store", "3,4"], "help");
-    assert!(shown.ends_with(added), "{shown}");
+    assert!(shown.contains(added), "{shown}");
 }

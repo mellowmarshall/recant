@@ -1,162 +1,4 @@
-#[derive(Clone, Copy)]
-pub(super) enum Nav {
-    Step,
-    Back,
-    Next,
-    Rnext,
-    Finish,
-    Rfinish,
-    Continue,
-    Rcontinue,
-    Burn,
-    Rburn,
-    Park,
-    Rpark,
-    Io,
-    Rio,
-    Branch,
-    Rbranch,
-    Call,
-    Rcall,
-    Memory,
-    Rmemory,
-    Swap,
-    Rswap,
-    Update,
-    Rupdate,
-    Horizon,
-    Rhorizon,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Format {
-    Hex,
-    Unsigned,
-    Signed,
-    Binary,
-}
-
-impl Format {
-    pub fn spec(self) -> char {
-        match self {
-            Format::Hex => 'x',
-            Format::Unsigned => 'u',
-            Format::Signed => 'd',
-            Format::Binary => 'b',
-        }
-    }
-
-    fn parse(kind: &str, verb: &str) -> Result<Self, String> {
-        match verb.split_once('/') {
-            Some((_, "x")) => Ok(Format::Hex),
-            Some((_, "u")) => Ok(Format::Unsigned),
-            Some((_, "d")) => Ok(Format::Signed),
-            Some((_, "b")) => Ok(Format::Binary),
-            _ => Err(format!(
-                "unknown {kind} format in `{verb}`: use /x, /u, /d, or /b"
-            )),
-        }
-    }
-}
-
-pub(super) enum StepRef {
-    Step(usize),
-    Mark(String),
-    Prev,
-    Now,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum ClearTarget {
-    Breaks,
-    Watches,
-    Displays,
-    Marks,
-    All,
-}
-
-impl ClearTarget {
-    fn parse(rest: &[&str]) -> Option<Self> {
-        let [target] = rest else {
-            return None;
-        };
-        Some(match target.to_ascii_lowercase().as_str() {
-            "breaks" | "b" => Self::Breaks,
-            "watches" | "w" => Self::Watches,
-            "displays" | "d" => Self::Displays,
-            "marks" | "m" => Self::Marks,
-            "all" => Self::All,
-            _ => return None,
-        })
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum ToggleTarget {
-    Breaks,
-    Watches,
-    Displays,
-    All,
-}
-
-impl ToggleTarget {
-    fn parse(arg: &str) -> Option<Self> {
-        Some(match arg.to_ascii_lowercase().as_str() {
-            "breaks" => Self::Breaks,
-            "watches" => Self::Watches,
-            "displays" => Self::Displays,
-            "all" => Self::All,
-            _ => return None,
-        })
-    }
-}
-
-pub(super) enum Command {
-    Clear(ClearTarget),
-    ToggleAll(ToggleTarget, bool),
-    Calls(Option<String>),
-    Branches(Option<String>),
-    Updates(Option<String>),
-    Horizons(Option<String>),
-    Eval(String),
-    ToggleBreak(u64, bool),
-    ToggleWatch(String, bool),
-    PrintAs(Format, String),
-    Display(Option<Format>, String),
-    Displays,
-    Undisplay(u64),
-    ToggleDisplay(u64, bool),
-    Move(Nav, u64),
-    Goto(StepRef),
-    Mark(String),
-    Marks,
-    Unmark(String),
-    Until(bool, String),
-    Break(String, Option<String>),
-    Breaks,
-    Delete(u64),
-    Watch(String, Option<String>),
-    Watches,
-    Unwatch(String),
-    Print(Option<String>),
-    State(Option<String>),
-    Mem(Option<Format>, usize, Option<usize>),
-    Procs,
-    Burns,
-    Parks,
-    Ios,
-    Mems,
-    Swaps,
-    Flags(Option<String>),
-    History(Option<String>),
-    Diff(StepRef, Option<StepRef>),
-    Stats,
-    Backtrace,
-    List(usize),
-    Status,
-    Help,
-    Quit,
-}
+use super::cmd_types::{ClearTarget, Command, Format, Nav, StepRef, ToggleTarget};
 
 fn number(s: &str) -> Result<u64, String> {
     if s.is_empty() || !s.bytes().all(|c| c.is_ascii_digit()) {
@@ -252,7 +94,7 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
         }
         "burn" | "rburn" | "park" | "rpark" | "io" | "rio" | "branch" | "rbranch" | "call"
         | "rcall" | "memory" | "rmemory" | "swap" | "rswap" | "update" | "rupdate" | "horizon"
-        | "rhorizon" => {
+        | "rhorizon" | "in" | "rin" | "out" | "rout" => {
             none()?;
             Some(match verb.as_str() {
                 "burn" => Nav::Burn,
@@ -272,7 +114,11 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
                 "update" => Nav::Update,
                 "rupdate" => Nav::Rupdate,
                 "horizon" => Nav::Horizon,
-                _ => Nav::Rhorizon,
+                "rhorizon" => Nav::Rhorizon,
+                "in" => Nav::In,
+                "rin" => Nav::Rin,
+                "out" => Nav::Out,
+                _ => Nav::Rout,
             })
         }
         _ => None,
@@ -427,6 +273,16 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             [arg] => Some((*arg).into()),
             _ => return Err("expected at most one procedure".into()),
         }),
+        "ins" => Command::Ins(match rest {
+            [] => None,
+            [arg] => Some((*arg).into()),
+            _ => return Err("expected at most one procedure".into()),
+        }),
+        "outs" => Command::Outs(match rest {
+            [] => None,
+            [arg] => Some((*arg).into()),
+            _ => return Err("expected at most one procedure".into()),
+        }),
         "diff" => match rest {
             [a] => Command::Diff(step_ref(a)?, None),
             [a, b] => Command::Diff(step_ref(a)?, Some(step_ref(b)?)),
@@ -489,7 +345,11 @@ pub(super) fn repeats(c: &Command) -> bool {
                     | Nav::Update
                     | Nav::Rupdate
                     | Nav::Horizon
-                    | Nav::Rhorizon,
+                    | Nav::Rhorizon
+                    | Nav::In
+                    | Nav::Rin
+                    | Nav::Out
+                    | Nav::Rout,
                 _
             )
     )

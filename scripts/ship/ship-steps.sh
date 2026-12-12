@@ -35,9 +35,9 @@ ci() (
   # Skip DWARF debuginfo on CI dev/test builds to cut compile and link time
   # without altering incremental compilation or workload IR emission.
   export CARGO_PROFILE_DEV_DEBUG=0
-  # Each worktree keeps its own Cargo target directory so fingerprints and
-  # compile-time `CARGO_MANIFEST_DIR` paths stay isolated across jobs; only
-  # `$ci_data_root/recant-tools` (pinned Z3 + content-addressed cert cache) is shared.
+  # Under ship-queue (`SHIP_QUEUE_CI=1` + `SHIP_QUEUE_JOB`), honor the leased
+  # `CARGO_TARGET_DIR` (`slot-0` or ephemeral) and clean workspace members on
+  # worktree path changes so third-party crates stay warm with zero stale hits.
   ci_data_root="${SHIP_QUEUE_DATA_ROOT:-/data/Dev}"
 
   # Adaptive selection (PLAYBOOK §15, #750, #887): select suites and affected
@@ -79,21 +79,27 @@ if isinstance(pkgs, list) and pkgs:
     kill_pids
     rm -rf "$work"
     if [ -n "$ci_target" ]; then
-      rm -rf "$ci_target"
+      rm -rf "$ci_target" 2>/dev/null || { chmod -R u+rwX "$ci_target" 2>/dev/null || true; rm -rf "$ci_target"; }
+    elif [ -n "${CARGO_TARGET_DIR:-}" ] && [ -d "$CARGO_TARGET_DIR/tmp" ]; then
+      chmod -R u+rwX "$CARGO_TARGET_DIR/tmp" 2>/dev/null || true
     fi
   }
   trap cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
-  case "$PWD" in
-    /home/*)
-      mkdir -p "$ci_data_root/recant/ci-targets" || return $?
-      ci_target=$(mktemp -d "$ci_data_root/recant/ci-targets/job.XXXXXX") || return $?
-      export CARGO_TARGET_DIR="$ci_target"
-      ;;
-    *) unset CARGO_TARGET_DIR ;;
-  esac
+  if [ "${SHIP_QUEUE_CI:-}" = "1" ] && [ -n "${SHIP_QUEUE_JOB:-}" ] && [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    :
+  else
+    case "$PWD" in
+      /home/*)
+        mkdir -p "$ci_data_root/recant/ci-targets" || return $?
+        ci_target=$(mktemp -d "$ci_data_root/recant/ci-targets/job.XXXXXX") || return $?
+        export CARGO_TARGET_DIR="$ci_target"
+        ;;
+      *) unset CARGO_TARGET_DIR ;;
+    esac
+  fi
 
   manifest="$work/test-bins.json"
   setup_log="$work/setup.log"
@@ -112,6 +118,29 @@ if isinstance(pkgs, list) and pkgs:
   # §15 names its tiers by kind of check; recant treats the compile as
   # setup, not as a tier (#171, scripts/ship/tiers.md).
   if [ "$need_t1" -eq 1 ] || [ "$need_t2" -eq 1 ] || [ "$need_t3" -eq 1 ]; then
+    if [ "${SHIP_QUEUE_CI:-}" = "1" ] && [ -n "${SHIP_QUEUE_JOB:-}" ] && [ -n "${CARGO_TARGET_DIR:-}" ]; then
+      local last_wt=""
+      if [ -f "$CARGO_TARGET_DIR/.last-worktree" ]; then
+        IFS= read -r last_wt < "$CARGO_TARGET_DIR/.last-worktree" || true
+      fi
+      if [ "$last_wt" != "$PWD" ]; then
+        rm -f "$CARGO_TARGET_DIR/.last-worktree"
+        local clean_args=() pkg pkg_list
+        pkg_list=$(python3 -c 'import json, subprocess
+meta = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"], text=True))
+for p in meta.get("packages", []):
+    print(p["name"])') || return $?
+        while IFS= read -r pkg; do
+          [ -n "$pkg" ] && clean_args+=(-p "$pkg")
+        done <<< "$pkg_list"
+        if [ "${#clean_args[@]}" -gt 0 ]; then
+          cargo clean "${clean_args[@]}" || return $?
+        fi
+        mkdir -p "$CARGO_TARGET_DIR" || return $?
+        printf '%s\n' "$PWD" > "$CARGO_TARGET_DIR/.last-worktree" || return $?
+      fi
+    fi
+
     if [ "$need_t3" -eq 1 ]; then
       timeout 300 env RECANT_TOOLS="$tools" bash scripts/smt/setup.sh >"$setup_log" 2>&1 &
       setup_pid=$!

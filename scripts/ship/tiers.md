@@ -16,10 +16,21 @@ split by index modulo two. Single-test binaries alternate between shards;
 empty selections run nothing. Doc tests run in shard 0; scoped CLI invariants
 run in shard 1.
 
-For worktrees under `/home/`, CI creates a fresh target directory under
-`$SHIP_QUEUE_DATA_ROOT/recant/ci-targets/` (default `/data/Dev`) and removes it
-on exit. Other worktrees use their own `target/`. CI overrides inherited
-`CARGO_TARGET_DIR` in both cases so no jobs share Cargo output.
+Under `ship-queue` (`SHIP_QUEUE_CI=1` with `SHIP_QUEUE_JOB`), CI honors the
+exclusively leased `CARGO_TARGET_DIR` (`slot-0` warm target — guarded by
+`flock` and a lease on remote hosts, or an `O_EXCL` PID/TTL lease locally — or
+a job-private ephemeral target when `slot-0` is busy) so concurrent jobs never
+share Cargo output. A `.last-worktree` marker in `$CARGO_TARGET_DIR` tracks the
+checkout path that last compiled workspace crates: remote `slot-0` jobs run in
+one fixed checkout path and reuse both third-party dependencies and unchanged
+workspace crates warm, whereas local jobs whose worktree path differs run
+`cargo clean -p` on all workspace members before Stage 1 so third-party crates
+stay warm without serving stale mtime-fresh binaries or wrong
+`CARGO_MANIFEST_DIR` paths. Outside `ship-queue` (local manual runs), `/home/`
+worktrees create a fresh target directory under
+`$SHIP_QUEUE_DATA_ROOT/recant/ci-targets/` (default `/data/Dev`) and remove it
+on exit, and other worktrees use their own `target/`, overriding any ambient
+`CARGO_TARGET_DIR`.
 
 When `ci_select.py` returns
 a scoped package list that omits `recant-cli`, Stage 1 still pre-builds

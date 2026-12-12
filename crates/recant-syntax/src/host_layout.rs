@@ -153,14 +153,17 @@ fn read_with(
     initial.aliases =
         crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial).map_err(|d| vec![d])?;
     let import_span = imports.first().map(|(_, s, _)| *s).unwrap_or_default();
-    let mut out = from_prepared(
+    let (mut out, _) = from_prepared(
         &tokens,
         &tree,
         initial,
         borrowed_imports,
         import_span,
-        tagged_enums,
-        cpp,
+        LayoutFlags {
+            tagged_enums,
+            cpp,
+            capture_consts: false,
+        },
     )?;
     let parsed = match file {
         Some(file) => crate::contracts::parse_file_with(file.path, src, file.read),
@@ -175,17 +178,15 @@ fn read_with(
     Ok(out)
 }
 
-#[doc = "Capture a tagged host layout from an already-parsed CST and imported module set without re-parsing."]
+#[doc = "Capture a tagged host layout and optional root constants from an already-parsed CST and imported module set without re-parsing."]
 pub(crate) fn capture(
     file: Option<&crate::parse::FileContext<'_>>,
     tokens: &[Token],
     tree: &Cst,
     initial: &structs::StructLayout,
     modules: &[crate::imports_load::LoadedModule],
-) -> Option<crate::contracts::CapturedLayout> {
-    if !file.is_some_and(|f| f.capture_layout) {
-        return None;
-    }
+) -> Option<crate::contracts::CapturedHost> {
+    let file = file.filter(|f| f.capture_layout)?;
     let mut borrowed_imports = HashSet::new();
     for module in modules {
         borrowed_imports.extend(borrowed_records(
@@ -194,23 +195,38 @@ pub(crate) fn capture(
             &module.visible_layout,
         ));
     }
-    Some(
-        from_prepared(
-            tokens,
-            tree,
-            initial.clone(),
-            borrowed_imports,
-            Span::default(),
-            true,
-            false,
-        )
-        .map_err(|mut ds| {
+    match from_prepared(
+        tokens,
+        tree,
+        initial.clone(),
+        borrowed_imports,
+        Span::default(),
+        LayoutFlags {
+            tagged_enums: true,
+            cpp: file.layout_cpp,
+            capture_consts: file.capture_consts,
+        },
+    ) {
+        Ok((layout, typed_consts)) => Some(crate::contracts::CapturedHost {
+            layout: Ok(layout),
+            typed_consts,
+        }),
+        Err(mut ds) => {
             for d in &mut ds {
                 d.message = crate::imports_span::strip_private_scope(&d.message);
             }
-            ds
-        }),
-    )
+            Some(crate::contracts::CapturedHost {
+                layout: Err(ds),
+                typed_consts: Vec::new(),
+            })
+        }
+    }
+}
+
+struct LayoutFlags {
+    tagged_enums: bool,
+    cpp: bool,
+    capture_consts: bool,
 }
 
 fn from_prepared(
@@ -219,9 +235,13 @@ fn from_prepared(
     initial: structs::StructLayout,
     borrowed_imports: HashSet<String>,
     import_span: Span,
-    tagged_enums: bool,
-    cpp: bool,
-) -> Result<Layout, Vec<Diagnostic>> {
+    flags: LayoutFlags,
+) -> Result<(Layout, Vec<crate::const_typed::TypedConst>), Vec<Diagnostic>> {
+    let LayoutFlags {
+        tagged_enums,
+        cpp,
+        capture_consts,
+    } = flags;
     let imported_names: HashSet<String> = initial.types.keys().cloned().collect();
     let reader = Reader::new(tokens);
     let decls = header_kids(tree, Rule::Declaration)
@@ -235,6 +255,11 @@ fn from_prepared(
         .map_err(|d| vec![d])?;
     let mut errors = Vec::new();
     let (_, arrays, mut layout) = structs::build_decls(&decls, &reserved, initial, &mut errors);
+    let typed_consts = if capture_consts {
+        crate::const_values::extract_typed(&decls, &layout)
+    } else {
+        Vec::new()
+    };
     crate::const_word::validate_aliases(&layout, &mut errors);
     crate::record_arrays::prepare_params(tree, tokens, &mut layout, &mut errors);
     if !errors.is_empty() {
@@ -398,5 +423,5 @@ fn from_prepared(
         .map(|(name, a)| (name, a.base, a.len * a.elem_ty.words()))
         .collect();
     out.arrays.sort_by_key(|a| a.1);
-    Ok(out)
+    Ok((out, typed_consts))
 }

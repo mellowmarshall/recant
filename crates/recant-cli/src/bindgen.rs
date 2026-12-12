@@ -76,9 +76,10 @@ pub fn command(args: &args::Args) -> Result<Exit, Exit> {
     } else {
         stages::read(&args.file)?
     };
-    let module = stages::module(name, &src, args.opt)?;
     let path = std::path::Path::new(name);
-    let layout = recant_syntax::host_layout::read_file_tagged(path, &src, true).map_err(|ds| {
+    let compiled = stages::compile_bindgen_at(name, path, &src, args.opt, args.consts)?;
+    let module = compiled.module;
+    let layout = compiled.layout.map_err(|ds| {
         stages::report(name, &ds, &src);
         Exit::Diagnostics
     })?;
@@ -105,7 +106,7 @@ pub fn command(args: &args::Args) -> Result<Exit, Exit> {
         python::generate(&kernel)
     };
     let text = if args.consts {
-        let exported = exported(path, &src, name)?;
+        let exported = compiled.typed_consts;
         stats.consts = exported.len();
         consts::attach(text, &exported, &args.lang, &args.name)
     } else {
@@ -141,22 +142,6 @@ fn check(path: &str, text: &str, diff: bool) -> Result<Status, Exit> {
         + 1;
     let diff = diff.then(|| recant_fmt::unified_diff(path, &String::from_utf8_lossy(&old), text));
     Ok(Status::OutOfDate { line, diff })
-}
-
-fn exported(
-    path: &std::path::Path,
-    src: &str,
-    file: &str,
-) -> Result<Vec<recant_syntax::const_typed::TypedConst>, Exit> {
-    let read = |p: &std::path::Path| std::fs::read_to_string(p);
-    recant_syntax::parse::with_concrete(src, move |_, _| {
-        recant_syntax::const_values::typed(Some(path), src, &read)
-    })
-    .and_then(|r| r)
-    .map_err(|ds| {
-        stages::report(file, &ds, src);
-        Exit::Diagnostics
-    })
 }
 
 struct Kernel {

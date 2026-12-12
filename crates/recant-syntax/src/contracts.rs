@@ -95,6 +95,11 @@ impl ImportSnapshot {
 #[doc = "Result of capturing a tagged host layout during a single parse."]
 pub type CapturedLayout = Result<crate::host_layout::Layout, Vec<Diagnostic>>;
 
+pub(crate) struct CapturedHost {
+    pub(crate) layout: CapturedLayout,
+    pub(crate) typed_consts: Vec<crate::const_typed::TypedConst>,
+}
+
 /// What one reading finds: the declared store words (before the slots),
 /// the contracts, the procedures under `#[deny(thermodynamic_loss)]` and
 /// the `#[budget(...)]` limits ([`crate::attrs`]).
@@ -111,6 +116,7 @@ pub(crate) struct Found {
     pub(crate) loops: Loops,
     pub(crate) imported_sources: ImportSnapshot,
     pub(crate) host_layout: Option<CapturedLayout>,
+    pub(crate) typed_consts: Vec<crate::const_typed::TypedConst>,
     pub(crate) capture_doc: bool,
     pub(crate) doc_consts: BTreeMap<String, String>,
     pub(crate) doc_types: HashSet<String>,
@@ -121,24 +127,27 @@ impl Found {
     pub(crate) fn with_parsed(
         mut self,
         imports: ImportSnapshot,
-        mut host: Option<CapturedLayout>,
+        host: Option<CapturedHost>,
     ) -> Self {
-        if let Some(Ok(layout)) = &mut host {
-            for region in &self.arrays {
-                if !layout
-                    .arrays
-                    .iter()
-                    .any(|(name, _, _)| name == &region.name)
-                {
-                    layout
-                        .arrays
-                        .push((region.name.clone(), region.base, region.len));
-                }
-            }
-            layout.arrays.sort_by_key(|a| a.1);
-        }
         self.imported_sources = imports;
-        self.host_layout = host;
+        if let Some(mut captured) = host {
+            if let Ok(layout) = &mut captured.layout {
+                for region in &self.arrays {
+                    if !layout
+                        .arrays
+                        .iter()
+                        .any(|(name, _, _)| name == &region.name)
+                    {
+                        layout
+                            .arrays
+                            .push((region.name.clone(), region.base, region.len));
+                    }
+                }
+                layout.arrays.sort_by_key(|a| a.1);
+            }
+            self.host_layout = Some(captured.layout);
+            self.typed_consts = captured.typed_consts;
+        }
         self
     }
 }
@@ -221,6 +230,47 @@ pub fn parse_file_with_layout_manifest(
         with_layout,
         Some(manifest),
     )?)
+}
+
+#[doc = "Single-pass checked parse output for host binding generation."]
+pub struct BindgenParsed {
+    #[doc = "Checked program and extracted contracts/attributes."]
+    pub contracted: Contracted,
+    #[doc = "Single-pass C++-ordered tagged host layout."]
+    pub host_layout: Option<CapturedLayout>,
+    #[doc = "Root module's host-exportable constants, populated when requested."]
+    pub typed_consts: Vec<crate::const_typed::TypedConst>,
+    #[doc = "Snapshot of all imported sources and manifests loaded during the parse."]
+    pub imports: ImportSnapshot,
+}
+
+#[doc = "Parse and check `src` as `path` in one pass for host binding generation."]
+pub fn parse_file_for_bindgen(
+    path: &Path,
+    src: &str,
+    capture_consts: bool,
+) -> Result<BindgenParsed, Vec<Diagnostic>> {
+    parse_file_for_bindgen_with(path, src, capture_consts, &|p| std::fs::read_to_string(p))
+}
+
+#[doc = "Parse and check `src` as `path` in one pass for host binding generation, reading imports with `read`."]
+pub fn parse_file_for_bindgen_with(
+    path: &Path,
+    src: &str,
+    capture_consts: bool,
+    read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
+) -> Result<BindgenParsed, Vec<Diagnostic>> {
+    let (program, mut found, edition) =
+        crate::parse::parse_file_contracted_bindgen(path, src, capture_consts, read)?;
+    check(&program)?;
+    let typed_consts = std::mem::take(&mut found.typed_consts);
+    let parsed = pack_parsed_file(program, found, edition);
+    Ok(BindgenParsed {
+        contracted: parsed.contracted,
+        host_layout: parsed.host_layout,
+        typed_consts,
+        imports: parsed.imports,
+    })
 }
 
 #[doc = "Options for a single-pass file parse with custom import reader, optional virtual-overlay check, cached manifests, optional layout/doc capture, and optional library stub."]

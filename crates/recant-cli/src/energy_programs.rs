@@ -15,15 +15,14 @@
 //! touches arrays, else the scalar program. Its id is `CRATE_ROOT@PATH`.
 
 use crate::energy_budget::Budget;
+use crate::energy_cache::ProgramCache;
 use crate::energy_lock::{Entry, Lock, Under};
 use recant_mir::cost::{Costs, Joint, ProcId, Worst, infer, under};
 use recant_mir::interp::Site;
 use recant_mir::ir::Module;
-use recant_mir::lower::{SourceMap, lower_contracted};
-use recant_syntax::contracts::{self, ImportSnapshot, ParseFileOptions};
-use recant_syntax::manifest::{Error as ManifestError, Manifest};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use recant_mir::lower::SourceMap;
+use recant_syntax::manifest::Manifest;
+use std::path::Path;
 use std::process::Command;
 
 /// The examples' directory, from the repository root.
@@ -167,188 +166,6 @@ pub struct ProgramBudgets {
     pub costed: Costed,
     #[doc = "In-source `#[budget(...)]` limits for `costed`."]
     pub budgets: Vec<Budget>,
-}
-
-#[derive(Default)]
-struct ProgramCache {
-    manifests: HashMap<PathBuf, Manifest>,
-    dir_manifests: HashMap<PathBuf, Result<Option<Manifest>, String>>,
-    bad_manifests: HashMap<PathBuf, ManifestError>,
-    by_canon: HashMap<PathBuf, String>,
-    read_errors: HashMap<PathBuf, String>,
-}
-
-impl ProgramCache {
-    fn with_project(project: &Manifest) -> Self {
-        let mut cache = Self::default();
-        cache
-            .manifests
-            .insert(project.path().to_path_buf(), project.clone());
-        cache
-    }
-
-    fn normalize_key(path: &Path) -> PathBuf {
-        if let Ok(canon) = std::fs::canonicalize(path) {
-            return canon;
-        }
-        let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        let mut cur = PathBuf::new();
-        for comp in abs.components() {
-            match comp {
-                std::path::Component::CurDir => {}
-                std::path::Component::ParentDir => {
-                    cur.pop();
-                }
-                other => {
-                    cur.push(other.as_os_str());
-                    if let Ok(canon) = std::fs::canonicalize(&cur) {
-                        cur = canon;
-                    }
-                }
-            }
-        }
-        cur
-    }
-
-    fn record_snapshot(&mut self, snap: &ImportSnapshot) {
-        for manifest in snap.manifests() {
-            self.manifests
-                .entry(manifest.path().to_path_buf())
-                .or_insert_with(|| manifest.clone());
-        }
-        for (path, err) in snap.bad_manifests() {
-            self.bad_manifests
-                .entry(path.clone())
-                .or_insert_with(|| err.clone());
-        }
-        for (key, err) in snap.read_errors() {
-            self.read_errors
-                .entry(key.clone())
-                .or_insert_with(|| err.clone());
-        }
-        for (key, src) in snap.by_key() {
-            self.by_canon
-                .entry(key.clone())
-                .or_insert_with(|| src.clone());
-        }
-    }
-
-    fn lookup_key(&self, key: &Path) -> Option<Result<String, String>> {
-        if let Some(src) = self.by_canon.get(key) {
-            return Some(Ok(src.clone()));
-        }
-        self.read_errors.get(key).cloned().map(Err)
-    }
-
-    fn read_import(&self, path: &Path) -> std::io::Result<String> {
-        let key = Self::normalize_key(path);
-        match self.lookup_key(&key) {
-            Some(Ok(src)) => Ok(src),
-            Some(Err(err)) => Err(std::io::Error::other(err)),
-            None => std::fs::read_to_string(path),
-        }
-    }
-
-    fn read_source(&mut self, path: &Path) -> std::io::Result<String> {
-        let key = Self::normalize_key(path);
-        if let Some(hit) = self.lookup_key(&key) {
-            return hit.map_err(std::io::Error::other);
-        }
-        match std::fs::read_to_string(path) {
-            Ok(src) => {
-                self.by_canon.insert(key, src.clone());
-                Ok(src)
-            }
-            Err(err) => {
-                self.read_errors.insert(key, err.to_string());
-                Err(err)
-            }
-        }
-    }
-
-    fn discover(&mut self, path: &Path) -> Result<Option<Manifest>, String> {
-        let dir = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let abs = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-        let key = std::fs::canonicalize(&abs).unwrap_or(abs);
-        if let Some(cached) = self.dir_manifests.get(&key) {
-            return cached.clone();
-        }
-        let res = match Manifest::discover_cached(
-            &key,
-            &[],
-            Some(&self.manifests),
-            None,
-            &mut self.bad_manifests,
-        ) {
-            Ok(found) => {
-                if let Some(manifest) = &found {
-                    self.manifests
-                        .entry(manifest.path().to_path_buf())
-                        .or_insert_with(|| manifest.clone());
-                }
-                Ok(found)
-            }
-            Err(err) => Err(err.to_string()),
-        };
-        self.dir_manifests.insert(key, res.clone());
-        res
-    }
-
-    fn load_native(&mut self, id: &str, file: &Path) -> Result<Option<ProgramBudgets>, String> {
-        let src = self
-            .read_source(file)
-            .map_err(|e| format!("{}: {e}", file.display()))?;
-        let Ok(manifest) = self.discover(file) else {
-            return Ok(None);
-        };
-        let parsed = {
-            let read = |p: &Path| self.read_import(p);
-            let opts = ParseFileOptions {
-                read: &read,
-                has_virtual: None,
-                manifest: Some(manifest),
-                known_manifests: &[],
-                capture_layout: false,
-                capture_doc: false,
-                library_stub: None,
-                keep_orig_err: false,
-            };
-            contracts::parse_file_configured_cached(
-                file,
-                &src,
-                &opts,
-                &self.manifests,
-                &self.bad_manifests,
-            )
-        };
-        let parsed = match parsed {
-            Ok(parsed) => {
-                self.record_snapshot(&parsed.imports);
-                parsed
-            }
-            Err(err) => {
-                self.record_snapshot(&err.imports);
-                return Ok(None);
-            }
-        };
-        let Ok((m, map)) = lower_contracted(&parsed.contracted) else {
-            return Ok(None);
-        };
-        let clean = recant_mir::wf::check_links(&m)
-            .ok()
-            .is_some_and(|c| recant_mir::park::diagnostics_links(&c, &map).is_empty());
-        if !clean {
-            return Ok(None);
-        }
-        let costed = Costed::new(id.to_string(), m, Some((src, map)));
-        let source_text = costed.source.as_ref().map_or("", |(s, _)| s.as_str());
-        let budgets =
-            crate::source_budget::read_contracted(id, source_text, &parsed.contracted, &costed);
-        Ok(Some(ProgramBudgets { costed, budgets }))
-    }
 }
 
 /// The native program `file` (its id `id`), or `None` when the compiler

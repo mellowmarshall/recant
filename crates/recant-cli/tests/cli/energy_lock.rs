@@ -629,3 +629,180 @@ fn energy_lock_fifo_probes_open_manifest_and_shared_imports_once() {
         "{sym_lock}"
     );
 }
+
+#[test]
+fn energy_lock_keeps_untraversable_and_valid_import_keys_distinct() {
+    let invalid_first_dir = crate::lint_uncompute::TempDir::new("energy-lock-invalid-first");
+    let root = invalid_first_dir.path();
+    std::fs::create_dir_all(root.join("src")).expect("src");
+    std::fs::create_dir_all(root.join("vendor")).expect("vendor");
+    std::fs::write(root.join("recant.toml"), LOCK_PROJECT_MANIFEST).expect("manifest");
+    std::fs::write(root.join("vendor/leaf.rc"), LOCK_VENDOR_LEAF).expect("leaf");
+    std::fs::write(root.join("vendor/lib.rc"), LOCK_VENDOR_LIB).expect("lib");
+    std::fs::write(
+        root.join("src/a.rc"),
+        "edition \"2027\"\nimport \"./missing/../../vendor/lib.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n}\n",
+    )
+    .expect("a.rc");
+    std::fs::write(
+        root.join("src/b.rc"),
+        "edition \"2027\"\nimport \"../vendor/lib.rc\" as pkg\nb: pkg::Boxed\n#[budget(data <= 0)]\nfn main() {\n  b.v += pkg::STEP\n}\n",
+    )
+    .expect("b.rc");
+
+    let generated = Command::new(env!("CARGO_BIN_EXE_recant-energy-lock"))
+        .current_dir(root)
+        .output()
+        .expect("recant-energy-lock generate");
+    let gen_err = String::from_utf8_lossy(&generated.stderr);
+    assert!(
+        !generated.status.success()
+            && gen_err.contains("R-NRG-003")
+            && gen_err.contains("src/b.rc:4"),
+        "invalid-first generate hid src/b.rc budget: out={} err={gen_err}",
+        String::from_utf8_lossy(&generated.stdout)
+    );
+    let lock_text = std::fs::read_to_string(root.join("energy.lock")).expect("energy.lock");
+    assert!(
+        !lock_text.contains("src/a.rc") && lock_text.contains("src/b.rc"),
+        "{lock_text}"
+    );
+    let check = Command::new(env!("CARGO_BIN_EXE_recant-energy-lock"))
+        .arg("--check")
+        .current_dir(root)
+        .output()
+        .expect("recant-energy-lock check");
+    let check_err = String::from_utf8_lossy(&check.stderr);
+    assert!(
+        !check.status.success()
+            && check_err.contains("R-NRG-003")
+            && check_err.contains("src/b.rc:4"),
+        "invalid-first check hid src/b.rc budget: out={} err={check_err}",
+        String::from_utf8_lossy(&check.stdout)
+    );
+
+    let valid_first_dir = crate::lint_uncompute::TempDir::new("energy-lock-valid-first");
+    let vroot = valid_first_dir.path();
+    std::fs::create_dir_all(vroot.join("src")).expect("src");
+    std::fs::create_dir_all(vroot.join("vendor")).expect("vendor");
+    std::fs::write(vroot.join("recant.toml"), LOCK_PROJECT_MANIFEST).expect("manifest");
+    std::fs::write(vroot.join("vendor/leaf.rc"), LOCK_VENDOR_LEAF).expect("leaf");
+    std::fs::write(vroot.join("vendor/lib.rc"), LOCK_VENDOR_LIB).expect("lib");
+    std::fs::write(vroot.join("src/regular.txt"), "not a dir\n").expect("regular file");
+    std::fs::write(
+        vroot.join("src/a.rc"),
+        "edition \"2027\"\nimport \"../vendor/lib.rc\" as pkg\nb: pkg::Boxed\n#[budget(data <= 20)]\nfn main() {\n  b.v += pkg::STEP\n}\n",
+    )
+    .expect("a.rc");
+    std::fs::write(
+        vroot.join("src/b.rc"),
+        "edition \"2027\"\nimport \"./missing/../../vendor/lib.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n}\n",
+    )
+    .expect("b.rc");
+    std::fs::write(
+        vroot.join("src/c.rc"),
+        "edition \"2027\"\nimport \"./regular.txt/../../vendor/lib.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n}\n",
+    )
+    .expect("c.rc");
+    std::fs::write(
+        vroot.join("src/d.rc"),
+        "edition \"2027\"\nimport \"../vendor/lib.rc/.\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n}\n",
+    )
+    .expect("d.rc");
+
+    let vgen = Command::new(env!("CARGO_BIN_EXE_recant-energy-lock"))
+        .current_dir(vroot)
+        .output()
+        .expect("recant-energy-lock valid-first");
+    assert!(
+        vgen.status.success(),
+        "valid-first failed: out={} err={}",
+        String::from_utf8_lossy(&vgen.stdout),
+        String::from_utf8_lossy(&vgen.stderr)
+    );
+    let vlock = std::fs::read_to_string(vroot.join("energy.lock")).expect("energy.lock");
+    assert!(
+        vlock.contains("src/a.rc")
+            && !vlock.contains("src/b.rc")
+            && !vlock.contains("src/c.rc")
+            && !vlock.contains("src/d.rc"),
+        "valid-first accepted invalid imports: {vlock}"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RestoreMode(std::path::PathBuf);
+        impl Drop for RestoreMode {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+
+        let perm_dir = crate::lint_uncompute::TempDir::new("energy-lock-unsearchable-dir");
+        let proot = perm_dir.path();
+        std::fs::create_dir_all(proot.join("src")).expect("src dir");
+        std::fs::create_dir_all(proot.join("locked")).expect("locked dir");
+        std::fs::create_dir_all(proot.join("vendor")).expect("vendor");
+        std::fs::write(proot.join("recant.toml"), LOCK_PROJECT_MANIFEST).expect("manifest");
+        std::fs::write(proot.join("vendor/leaf.rc"), LOCK_VENDOR_LEAF).expect("leaf");
+        std::fs::write(proot.join("vendor/lib.rc"), LOCK_VENDOR_LIB).expect("lib");
+        std::fs::write(
+            proot.join("src/a.rc"),
+            "edition \"2027\"\nimport \"../locked/../vendor/lib.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n}\n",
+        )
+        .expect("a.rc");
+        std::fs::write(
+            proot.join("src/b.rc"),
+            "edition \"2027\"\nimport \"../vendor/lib.rc\" as pkg\nb: pkg::Boxed\n#[budget(data <= 0)]\nfn main() {\n  b.v += pkg::STEP\n}\n",
+        )
+        .expect("b.rc");
+        let locked = proot.join("locked");
+        let _restore = RestoreMode(locked.clone());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod 000");
+
+        let pgen = Command::new(env!("CARGO_BIN_EXE_recant-energy-lock"))
+            .current_dir(proot)
+            .output()
+            .expect("recant-energy-lock unsearchable invalid-first");
+        let perr = String::from_utf8_lossy(&pgen.stderr);
+        assert!(
+            !pgen.status.success() && perr.contains("R-NRG-003") && perr.contains("src/b.rc:4"),
+            "unsearchable invalid-first hid src/b.rc: out={} err={perr}",
+            String::from_utf8_lossy(&pgen.stdout)
+        );
+        let plock = std::fs::read_to_string(proot.join("energy.lock")).expect("energy.lock");
+        assert!(
+            !plock.contains("src/a.rc") && plock.contains("src/b.rc"),
+            "{plock}"
+        );
+
+        std::fs::write(
+            proot.join("src/a.rc"),
+            "edition \"2027\"\nimport \"../vendor/lib.rc\" as pkg\nb: pkg::Boxed\n#[budget(data <= 20)]\nfn main() {\n  b.v += pkg::STEP\n}\n",
+        )
+        .expect("a.rc valid");
+        std::fs::write(
+            proot.join("src/b.rc"),
+            "edition \"2027\"\nimport \"../locked/../vendor/lib.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n}\n",
+        )
+        .expect("b.rc invalid");
+        let pvgen = Command::new(env!("CARGO_BIN_EXE_recant-energy-lock"))
+            .current_dir(proot)
+            .output()
+            .expect("recant-energy-lock unsearchable valid-first");
+        assert!(
+            pvgen.status.success(),
+            "unsearchable valid-first failed: out={} err={}",
+            String::from_utf8_lossy(&pvgen.stdout),
+            String::from_utf8_lossy(&pvgen.stderr)
+        );
+        let pvlock = std::fs::read_to_string(proot.join("energy.lock")).expect("energy.lock");
+        assert!(
+            pvlock.contains("src/a.rc") && !pvlock.contains("src/b.rc"),
+            "unsearchable valid-first accepted src/b.rc: {pvlock}"
+        );
+    }
+}

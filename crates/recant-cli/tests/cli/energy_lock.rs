@@ -763,46 +763,50 @@ fn energy_lock_keeps_untraversable_and_valid_import_keys_distinct() {
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))
             .expect("chmod 000");
 
-        let pgen = Command::new(env!("CARGO_BIN_EXE_recant-energy-lock"))
-            .current_dir(proot)
-            .output()
-            .expect("recant-energy-lock unsearchable invalid-first");
-        let perr = String::from_utf8_lossy(&pgen.stderr);
-        assert!(
-            !pgen.status.success() && perr.contains("R-NRG-003") && perr.contains("src/b.rc:4"),
-            "unsearchable invalid-first hid src/b.rc: out={} err={perr}",
-            String::from_utf8_lossy(&pgen.stdout)
-        );
-        let plock = std::fs::read_to_string(proot.join("energy.lock")).expect("energy.lock");
-        assert!(
-            !plock.contains("src/a.rc") && plock.contains("src/b.rc"),
-            "{plock}"
-        );
+        if std::fs::read_to_string(proot.join("locked/../vendor/lib.rc"))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+        {
+            let pgen = Command::new(env!("CARGO_BIN_EXE_recant-energy-lock"))
+                .current_dir(proot)
+                .output()
+                .expect("recant-energy-lock unsearchable invalid-first");
+            let perr = String::from_utf8_lossy(&pgen.stderr);
+            assert!(
+                !pgen.status.success() && perr.contains("R-NRG-003") && perr.contains("src/b.rc:4"),
+                "unsearchable invalid-first hid src/b.rc: out={} err={perr}",
+                String::from_utf8_lossy(&pgen.stdout)
+            );
+            let plock = std::fs::read_to_string(proot.join("energy.lock")).expect("energy.lock");
+            assert!(
+                !plock.contains("src/a.rc") && plock.contains("src/b.rc"),
+                "{plock}"
+            );
 
-        std::fs::write(
-            proot.join("src/a.rc"),
-            "edition \"2027\"\nimport \"../vendor/lib.rc\" as pkg\nb: pkg::Boxed\n#[budget(data <= 20)]\nfn main() {\n  b.v += pkg::STEP\n}\n",
-        )
-        .expect("a.rc valid");
-        std::fs::write(
-            proot.join("src/b.rc"),
-            "edition \"2027\"\nimport \"../locked/../vendor/lib.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n}\n",
-        )
-        .expect("b.rc invalid");
-        let pvgen = Command::new(env!("CARGO_BIN_EXE_recant-energy-lock"))
-            .current_dir(proot)
-            .output()
-            .expect("recant-energy-lock unsearchable valid-first");
-        assert!(
-            pvgen.status.success(),
-            "unsearchable valid-first failed: out={} err={}",
-            String::from_utf8_lossy(&pvgen.stdout),
-            String::from_utf8_lossy(&pvgen.stderr)
-        );
-        let pvlock = std::fs::read_to_string(proot.join("energy.lock")).expect("energy.lock");
-        assert!(
-            pvlock.contains("src/a.rc") && !pvlock.contains("src/b.rc"),
-            "unsearchable valid-first accepted src/b.rc: {pvlock}"
-        );
+            std::fs::write(
+                proot.join("src/a.rc"),
+                "edition \"2027\"\nimport \"../vendor/lib.rc\" as pkg\nb: pkg::Boxed\n#[budget(data <= 20)]\nfn main() {\n  b.v += pkg::STEP\n}\n",
+            )
+            .expect("a.rc valid");
+            std::fs::write(
+                proot.join("src/b.rc"),
+                "edition \"2027\"\nimport \"../locked/../vendor/lib.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n}\n",
+            )
+            .expect("b.rc invalid");
+            let pvgen = Command::new(env!("CARGO_BIN_EXE_recant-energy-lock"))
+                .current_dir(proot)
+                .output()
+                .expect("recant-energy-lock unsearchable valid-first");
+            assert!(
+                pvgen.status.success(),
+                "unsearchable valid-first failed: out={} err={}",
+                String::from_utf8_lossy(&pvgen.stdout),
+                String::from_utf8_lossy(&pvgen.stderr)
+            );
+            let pvlock = std::fs::read_to_string(proot.join("energy.lock")).expect("energy.lock");
+            assert!(
+                pvlock.contains("src/a.rc") && !pvlock.contains("src/b.rc"),
+                "unsearchable valid-first accepted src/b.rc: {pvlock}"
+            );
+        }
     }
 }

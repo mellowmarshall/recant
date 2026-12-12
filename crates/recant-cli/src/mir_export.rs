@@ -228,7 +228,6 @@ fn lower_once(
                 Exit::Diagnostics
             })?;
     let declared = contracted
-        .main_subject()
         .arrays
         .iter()
         .map(|a| (a.base + a.len) as usize)

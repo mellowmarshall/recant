@@ -411,7 +411,6 @@ fn mir_manifest_dependencies_stats_and_json_match_file_and_stdin() {
         &["--stats"][..],
         &["--json"],
         &["--stats", "--json"],
-        &["--opt", "--stats"],
         &["--invert", "--json"],
         &["--zero-burn", "--stats"],
     ] {
@@ -423,6 +422,21 @@ fn mir_manifest_dependencies_stats_and_json_match_file_and_stdin() {
         let from_stdin = mir(&tree, &s_args, main);
         assert_eq!(from_stdin.ok(), from_file.ok(), "{extra:?}");
     }
+    let opt_file = mir(&tree, &["main.rc", "--opt", "--stats"], "");
+    let opt_stdin = mir(
+        &tree,
+        &["-", "--stdin-filepath", "virtual.rc", "--opt", "--stats"],
+        main,
+    );
+    assert_eq!(opt_file.code, Some(Exit::Ok as i32), "{}", opt_file.show());
+    assert_eq!(opt_stdin.code, opt_file.code, "{}", opt_stdin.show());
+    assert_eq!(opt_stdin.out, opt_file.out, "{}", opt_stdin.show());
+    assert_eq!(opt_stdin.err, opt_file.err, "{}", opt_stdin.show());
+    assert!(
+        opt_file.err.is_empty() || opt_file.err.starts_with(recant_cli::certify::NO_Z3),
+        "{}",
+        opt_file.show()
+    );
     let json = mir(&tree, &["main.rc", "--json"], "");
     assert!(json.ok().contains("\"memory\":6"), "{}", json.show());
     let stats = mir(&tree, &["main.rc", "--stats", "--json"], "");

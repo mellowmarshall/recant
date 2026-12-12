@@ -8,7 +8,7 @@
 use crate::support::{Temp, examples, examples_dir, no_tools, recant, recant_tools};
 use recant_cli::certify::{NO_Z3, proves};
 use recant_cli::exit::Exit;
-use recant_mir::ir::{Expr, Instr, Module};
+use recant_mir::ir::{BinOp, Expr, Instr, Module};
 use recant_mir::{lower::lower, print::print};
 use recant_opt::pipeline::{optimize, optimize_checked};
 use recant_smt::solver::Z3;
@@ -127,6 +127,147 @@ fn with_the_solver_every_kept_rewrite_is_proved() {
     ]);
     let want = "[113465480, 269338240, 100673541, 8392192]\n";
     assert_eq!((run.out.as_str(), run.err.as_str()), (want, ""));
+
+    for rel in ["scoped/fir.rc", "../ed2027/runtime_for_loops.rc"] {
+        let p = examples_dir().join(rel);
+        let src = std::fs::read_to_string(&p).expect("readable");
+        let m = lower(&recant_syntax::parse_checked(&src).expect("parses")).expect("checks");
+        let r = recant(&["mir", p.to_str().expect("UTF-8"), "--opt"]);
+        assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{rel}");
+        assert_eq!(r.out, print(&optimize(&m).0), "{rel}");
+    }
+    let fir = examples_dir().join("scoped/fir.rc");
+    let fir_p = fir.to_str().expect("UTF-8");
+    let out = Temp::new("fir-opt-z3.s");
+    let built = recant(&[
+        "build",
+        fir_p,
+        "--msize",
+        "4",
+        "--stats",
+        "--opt",
+        "-o",
+        out.path().to_str().expect("UTF-8"),
+    ]);
+    assert_eq!(
+        (built.code, built.err.as_str()),
+        (Exit::Ok, ""),
+        "{built:?}"
+    );
+    assert!(built.out.contains("82 instructions"), "{built:?}");
+    for (args, code, want) in [
+        (
+            &[
+                "run",
+                fir_p,
+                "--store",
+                "0,0,0 m 1,2,3,4",
+                "--budget",
+                "3",
+                "--opt",
+            ][..],
+            Exit::Ok,
+            "[30, 0, 0, 1, 2, 3, 4]\n",
+        ),
+        (
+            &[
+                "run",
+                fir_p,
+                "--store",
+                "30,0,0 m 1,2,3,4",
+                "--budget",
+                "3",
+                "--backward",
+                "--opt",
+            ][..],
+            Exit::Ok,
+            "[0, 0, 0, 1, 2, 3, 4]\n",
+        ),
+        (
+            &[
+                "run",
+                fir_p,
+                "--store",
+                "0,0,0 m 1,2,3,4",
+                "--engine",
+                "emu",
+                "--opt",
+            ][..],
+            Exit::Ok,
+            "[30, 0, 0, 1, 2, 3, 4]\n",
+        ),
+        (
+            &[
+                "run",
+                fir_p,
+                "--store",
+                "30,0,0 m 1,2,3,4",
+                "--engine",
+                "emu",
+                "--backward",
+                "--opt",
+            ][..],
+            Exit::Ok,
+            "[0, 0, 0, 1, 2, 3, 4]\n",
+        ),
+        (
+            &[
+                "run",
+                fir_p,
+                "--store",
+                "0,0,0 m 1,2",
+                "--budget",
+                "3",
+                "--opt",
+            ][..],
+            Exit::Stop,
+            "stop SMem\n",
+        ),
+        (
+            &[
+                "run",
+                fir_p,
+                "--store",
+                "0,0,0 m 1,2",
+                "--engine",
+                "emu",
+                "--backward",
+                "--opt",
+            ][..],
+            Exit::Stop,
+            "stop SMem\n",
+        ),
+        (
+            &[
+                "run",
+                fir_p,
+                "--store",
+                "0,1,0 m 1,2,3,4",
+                "--budget",
+                "3",
+                "--opt",
+            ][..],
+            Exit::Stop,
+            "stop SAssert\n",
+        ),
+        (
+            &[
+                "run",
+                fir_p,
+                "--store",
+                "0,1,0 m 1,2,3,4",
+                "--engine",
+                "emu",
+                "--backward",
+                "--opt",
+            ][..],
+            Exit::Stop,
+            "stop SAssert\n",
+        ),
+    ] {
+        let r = recant(args);
+        assert_eq!((r.code, r.out.as_str()), (code, want), "{args:?}: {r:?}");
+    }
 }
 
 /// The first literal of `m`'s `main`, plus one.
@@ -178,5 +319,145 @@ fn with_the_solver_a_rewrite_that_does_not_prove_is_refused() {
             real > 0 && real == refused,
             "{file}: {real} proved, {refused} refused"
         );
+    }
+    let fir = lowered("scoped/fir.rc");
+    let mut bad_mem = fir.clone();
+    let hit = bad_mem
+        .main
+        .blocks
+        .iter_mut()
+        .map(Arc::make_mut)
+        .flat_map(|b| &mut b.body)
+        .find_map(|i| match i {
+            Instr::Mem { addr, .. } => Some(addr),
+            _ => None,
+        })
+        .expect("fir memory op");
+    *hit = Expr::Bin(BinOp::Xor, Box::new(hit.clone()), Box::new(Expr::Lit(1)));
+    let why = proves(&z3, &fir, &bad_mem).expect_err("corrupt memory address refuted");
+    assert!(why.contains("Refuted"), "{why}");
+}
+
+#[test]
+fn fir_and_runtime_for_loops_opt_preserve_runs_stops_and_memory_certs() {
+    let fir = examples_dir().join("scoped/fir.rc");
+    let fir_p = fir.to_str().expect("UTF-8");
+    let no_z3 = no_tools();
+    let base_out = Temp::new("fir-noopt.s");
+    let opt_out = Temp::new("fir-opt.s");
+    let b0 = recant(&[
+        "build",
+        fir_p,
+        "--msize",
+        "4",
+        "--stats",
+        "-o",
+        base_out.path().to_str().expect("UTF-8"),
+    ]);
+    let b1 = recant_tools(
+        &[
+            "build",
+            fir_p,
+            "--msize",
+            "4",
+            "--stats",
+            "--opt",
+            "-o",
+            opt_out.path().to_str().expect("UTF-8"),
+        ],
+        &no_z3,
+    );
+    assert_eq!(b0.code, Exit::Ok, "{b0:?}");
+    assert_eq!(b1.code, Exit::Ok, "{b1:?}");
+    assert!(b0.out.contains("87 instructions"), "{b0:?}");
+    assert!(b1.out.contains("82 instructions"), "{b1:?}");
+
+    for (store, extra, code, want) in [
+        (
+            "0,0,0 m 1,2,3,4",
+            &[][..],
+            Exit::Ok,
+            "[30, 0, 0, 1, 2, 3, 4]\n",
+        ),
+        (
+            "30,0,0 m 1,2,3,4",
+            &["--backward"][..],
+            Exit::Ok,
+            "[0, 0, 0, 1, 2, 3, 4]\n",
+        ),
+        (
+            "5,0,0 m 10,0,0,1",
+            &[][..],
+            Exit::Ok,
+            "[19, 0, 0, 10, 0, 0, 1]\n",
+        ),
+        (
+            "19,0,0 m 10,0,0,1",
+            &["--backward"][..],
+            Exit::Ok,
+            "[5, 0, 0, 10, 0, 0, 1]\n",
+        ),
+        ("0,0,0 m 1,2", &[][..], Exit::Stop, "stop SMem\n"),
+        (
+            "0,0,0 m 1,2",
+            &["--backward"][..],
+            Exit::Stop,
+            "stop SMem\n",
+        ),
+        ("0,1,0 m 1,2,3,4", &[][..], Exit::Stop, "stop SAssert\n"),
+        (
+            "0,1,0 m 1,2,3,4",
+            &["--backward"][..],
+            Exit::Stop,
+            "stop SAssert\n",
+        ),
+    ] {
+        for eng in [&["--budget", "3"][..], &["--engine", "emu"][..]] {
+            let base = [&["run", fir_p, "--store", store][..], extra, eng].concat();
+            let opt = [&base[..], &["--opt"]].concat();
+            let r0 = recant(&base);
+            let r1 = recant_tools(&opt, &no_z3);
+            assert_eq!((r0.code, r0.out.as_str()), (code, want), "{base:?}: {r0:?}");
+            assert_eq!((r1.code, r1.out.as_str()), (code, want), "{opt:?}: {r1:?}");
+        }
+    }
+
+    let rfl = examples_dir().join("../ed2027/runtime_for_loops.rc");
+    let rfl_src = std::fs::read_to_string(&rfl).expect("readable");
+    let rfl_mod = lower(&recant_syntax::parse_checked(&rfl_src).expect("parses")).expect("checks");
+    let cert = crate::opt_corpus::certified("runtime_for_loops", &rfl_mod);
+    assert!(cert.refused.is_empty(), "{:?}", cert.refused);
+    assert!(!cert.kept.is_empty());
+    let rfl_p = rfl.to_str().expect("UTF-8");
+    let zeros = format!(
+        "{} m {}",
+        vec!["0"; rfl_mod.vars.len()].join(","),
+        ["0"; 8].join(",")
+    );
+    let mut bad = vec!["0"; rfl_mod.vars.len()];
+    bad[9] = "1";
+    let bad_assert = format!("{} m {}", bad.join(","), ["0"; 8].join(","));
+    let ok_out = format!("{:?}\n", vec![0u32; rfl_mod.vars.len() + 8]);
+    for (store, extra, code, want) in [
+        (zeros.as_str(), &[][..], Exit::Ok, ok_out.as_str()),
+        (
+            zeros.as_str(),
+            &["--backward"][..],
+            Exit::Ok,
+            ok_out.as_str(),
+        ),
+        (bad_assert.as_str(), &[][..], Exit::Stop, "stop SAssert\n"),
+    ] {
+        for eng in [
+            &["--fuel", "4096", "--budget", "4096"][..],
+            &["--engine", "emu"][..],
+        ] {
+            let base = [&["run", rfl_p, "--store", store][..], extra, eng].concat();
+            let opt = [&base[..], &["--opt"]].concat();
+            let r0 = recant(&base);
+            let r1 = recant_tools(&opt, &no_z3);
+            assert_eq!((r0.code, r0.out.as_str()), (code, want), "{base:?}: {r0:?}");
+            assert_eq!((r1.code, r1.out.as_str()), (code, want), "{opt:?}: {r1:?}");
+        }
     }
 }

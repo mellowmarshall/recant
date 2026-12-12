@@ -54,6 +54,10 @@ pub(crate) fn parks(m: &Module) -> bool {
     })
 }
 
+pub(crate) fn has_mem(b: &Block) -> bool {
+    b.body.iter().any(|i| matches!(i, Instr::Mem { .. }))
+}
+
 /// `Ok` when the park-flag check finds no fault in either module.
 pub(crate) fn checked(before: &Checked, after: &Checked) -> Result<(), EncodeError> {
     for (c, which) in [(before, "first"), (after, "rewritten")] {

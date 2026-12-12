@@ -205,7 +205,8 @@ fn resolve_virtual_relative(dir: &Path, relative: &Path) -> PathBuf {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ImportKey {
-    File(PathBuf),
+    Existing(PathBuf),
+    Missing(PathBuf),
     DirMarker(PathBuf),
 }
 
@@ -219,28 +220,26 @@ pub(crate) fn ends_with_dir_marker(path: &Path) -> bool {
 
 pub(crate) fn resolve_import_key(path: &Path) -> ImportKey {
     let dir_marker = ends_with_dir_marker(path);
-    let resolved = if !dir_marker
+    if !dir_marker
         && fs::metadata(path).is_ok()
         && let Ok(canon) = fs::canonicalize(path)
     {
-        canon
-    } else {
-        let mut cur = PathBuf::new();
-        let mut virtual_depth = 0usize;
-        let mut traversable = true;
-        walk_components(
-            &mut cur,
-            &absolutize(path),
-            &mut virtual_depth,
-            &mut traversable,
-            false,
-        );
-        cur
-    };
+        return ImportKey::Existing(canon);
+    }
+    let mut cur = PathBuf::new();
+    let mut virtual_depth = 0usize;
+    let mut traversable = true;
+    walk_components(
+        &mut cur,
+        &absolutize(path),
+        &mut virtual_depth,
+        &mut traversable,
+        false,
+    );
     if dir_marker {
-        ImportKey::DirMarker(resolved)
+        ImportKey::DirMarker(cur)
     } else {
-        ImportKey::File(resolved)
+        ImportKey::Missing(cur)
     }
 }
 
@@ -381,12 +380,14 @@ fn within(
             "named import {raw:?} requires a path inside its module root"
         ));
     }
-    let root = fs::canonicalize(root).map_err(|e| {
-        format!(
-            "cannot resolve import root {} for {raw:?}: {e}",
-            root.display()
-        )
-    })?;
+    let root = fs::metadata(root)
+        .and_then(|_| fs::canonicalize(root))
+        .map_err(|e| {
+            format!(
+                "cannot resolve import root {} for {raw:?}: {e}",
+                root.display()
+            )
+        })?;
     if !root.is_dir() {
         return Err(format!(
             "import root {} for {raw:?} is not a directory",
@@ -404,7 +405,7 @@ fn within(
     };
     let resolve_one = |cand: &Path| -> Result<Result<PathBuf, io::Error>, String> {
         match fs::symlink_metadata(cand) {
-            Ok(_) => match fs::canonicalize(cand) {
+            Ok(_) => match fs::metadata(cand).and_then(|_| fs::canonicalize(cand)) {
                 Ok(target) => check_within(target).map(Ok),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     let virt = resolve_virtual_path(cand);

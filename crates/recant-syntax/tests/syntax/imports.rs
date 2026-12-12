@@ -943,6 +943,91 @@ fn import_keys_and_virtual_paths_preserve_untraversable_hops_and_dir_markers() {
                 "virtual unsearchable: {:?}",
                 err.diagnostics
             );
+
+            let pkg_unsearchable_link = dir.path.join("vendor/unsearchable_link.rc");
+            std::os::unix::fs::symlink("../unsearchable/../vendor/lib.rc", &pkg_unsearchable_link)
+                .expect("symlink vendor/unsearchable_link.rc");
+            let pkg_unsearchable_src = "edition \"2027\"\nimport \"pkg/unsearchable_link.rc\" as P\nx: u32\nfn main() { x += P::STEP }\n";
+            let pkg_check_caller = dir.path.join("src/pkg_unsearchable.rc");
+            for mode in [0o000, 0o444] {
+                std::fs::set_permissions(&unsearchable, std::fs::Permissions::from_mode(mode))
+                    .expect("chmod unsearchable");
+                let err =
+                    parse_file_configured(&pkg_check_caller, pkg_unsearchable_src, &virt_opts)
+                        .err()
+                        .unwrap_or_else(|| {
+                            panic!("pkg/unsearchable_link.rc must fail at mode {mode:o}")
+                        });
+                assert!(
+                    err.diagnostics.iter().any(|d| d.code == Code::Import),
+                    "pkg unsearchable mode {mode:o}: {:?}",
+                    err.diagnostics
+                );
+            }
+            std::fs::set_permissions(&unsearchable, std::fs::Permissions::from_mode(0o755))
+                .expect("restore unsearchable");
+        }
+
+        let hops_dir = dir.path.join("hops");
+        std::fs::create_dir_all(&hops_dir).expect("create hops dir");
+        std::os::unix::fs::symlink("../vendor", hops_dir.join("d0")).expect("symlink d0");
+        for i in 1..40 {
+            std::os::unix::fs::symlink(format!("d{}", i - 1), hops_dir.join(format!("d{i}")))
+                .expect("symlink chain");
+        }
+        std::os::unix::fs::symlink("d39/lib.rc", hops_dir.join("f41.rc")).expect("symlink f41");
+        if std::fs::read_to_string(hops_dir.join("d39/lib.rc")).is_ok()
+            && std::fs::read_to_string(hops_dir.join("f41.rc")).is_err()
+        {
+            let ctrl = dir.write(
+                "src/eloop_ctrl.rc",
+                "edition \"2027\"\nimport \"../hops/d39/lib.rc\" as C\nx: u32\nfn main() { x += C::STEP }\n",
+            );
+            let ctrl_src = std::fs::read_to_string(&ctrl).expect("read eloop_ctrl");
+            parse_file_configured(&ctrl, &ctrl_src, &virt_opts)
+                .map_err(|e| e.diagnostics)
+                .expect("40-hop control must pass");
+
+            let eloop_valid_first = dir.write(
+                "src/eloop_valid_first.rc",
+                "edition \"2027\"\nimport \"../vendor/lib.rc\" as B\nimport \"../hops/f41.rc\" as A\nx: u32\nfn main() { x += A::STEP + B::STEP }\n",
+            );
+            let src = std::fs::read_to_string(&eloop_valid_first).expect("read eloop_valid_first");
+            let err = parse_file_configured(&eloop_valid_first, &src, &virt_opts)
+                .err()
+                .expect("41-hop ELOOP valid-first must fail");
+            assert!(
+                err.diagnostics.iter().any(|d| d.code == Code::Import),
+                "41-hop valid-first: {:?}",
+                err.diagnostics
+            );
+            assert!(
+                err.imports.read(&dir.path.join("hops/f41.rc")).is_err(),
+                "ImportSnapshot::read must reject 41-hop ELOOP path"
+            );
+
+            let eloop_invalid_first = dir.write(
+                "src/eloop_invalid_first.rc",
+                "edition \"2027\"\nimport \"../hops/f41.rc\" as A\nimport \"../vendor/lib.rc\" as B\nx: u32\nfn main() { x += B::STEP }\n",
+            );
+            let src =
+                std::fs::read_to_string(&eloop_invalid_first).expect("read eloop_invalid_first");
+            let err = parse_file_configured(&eloop_invalid_first, &src, &virt_opts)
+                .err()
+                .expect("41-hop ELOOP invalid-first must fail");
+            let import_errs: Vec<_> = err
+                .diagnostics
+                .iter()
+                .filter(|d| d.code == Code::Import)
+                .collect();
+            assert_eq!(
+                import_errs.len(),
+                1,
+                "41-hop invalid-first must not poison valid import: {:?}",
+                err.diagnostics
+            );
+            assert!(err.imports.by_key().contains_key(&lib_canon));
+            assert!(!err.imports.read_errors().contains_key(&lib_canon));
         }
     }
 
@@ -974,19 +1059,38 @@ fn import_keys_and_virtual_paths_preserve_untraversable_hops_and_dir_markers() {
         .into_iter()
         .find(|p| p.is_dir())
         .expect("active stdlib root");
+    fn find_nested_rc(
+        root: &std::path::Path,
+        cur: &std::path::Path,
+    ) -> Option<(String, std::path::PathBuf)> {
+        let mut entries: Vec<_> = std::fs::read_dir(cur)
+            .ok()?
+            .filter_map(Result::ok)
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let p = entry.path();
+            if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("rc") {
+                let rel = p
+                    .strip_prefix(root)
+                    .ok()?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                return Some((rel, p));
+            }
+            if p.is_dir()
+                && let Some(found) = find_nested_rc(root, &p)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
     let std_file = ["mod.rc", "bits.rc"]
         .into_iter()
         .map(|name| (name.to_owned(), std_root.join(name)))
         .find(|(_, p)| p.is_file())
-        .or_else(|| {
-            std::fs::read_dir(&std_root).ok()?.find_map(|entry| {
-                let p = entry.ok()?.path();
-                (p.extension().and_then(|e| e.to_str()) == Some("rc")).then(|| {
-                    let name = p.file_name().unwrap().to_string_lossy().into_owned();
-                    (name, p)
-                })
-            })
-        })
+        .or_else(|| find_nested_rc(&std_root, &std_root))
         .expect("at least one .rc file in active stdlib root");
     let std_name = format!("std/{}", std_file.0);
     let std_bad_dot = format!("{std_name}/.");

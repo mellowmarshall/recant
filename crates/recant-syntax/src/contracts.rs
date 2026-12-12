@@ -35,21 +35,22 @@ impl ImportSnapshot {
         let mut read_errors = HashMap::new();
         let mut manifests = file_known.to_vec();
         for (key, res) in sources {
-            let ImportKey::File(path) = key else {
-                continue;
-            };
-            match res {
-                Ok(src) => {
+            match (key, res) {
+                (ImportKey::Existing(path) | ImportKey::Missing(path), Ok(src)) => {
                     by_key.insert(path.clone(), src.clone());
                 }
-                Err(err) => {
+                (ImportKey::Existing(path), Err(err)) => {
                     read_errors.insert(path.clone(), err.clone());
                 }
+                (ImportKey::Missing(path), Err(err)) if !path.exists() => {
+                    read_errors.insert(path.clone(), err.clone());
+                }
+                _ => {}
             }
         }
         for m in modules {
             by_path.insert(m.path.clone(), m.src.clone());
-            if let ImportKey::File(path) = &m.key {
+            if let ImportKey::Existing(path) | ImportKey::Missing(path) = &m.key {
                 by_key.insert(path.clone(), m.src.clone());
             }
             if let Some(manifest) = &m.manifest
@@ -127,8 +128,10 @@ impl ImportSnapshot {
         if let Some(src) = self.by_path.get(path) {
             return Some(Ok(src.clone()));
         }
-        let ImportKey::File(key) = resolve_import_key(path) else {
-            return None;
+        let key = match resolve_import_key(path) {
+            ImportKey::Existing(key) => key,
+            ImportKey::Missing(key) if !key.exists() => key,
+            ImportKey::Missing(_) | ImportKey::DirMarker(_) => return None,
         };
         self.by_key
             .get(&key)

@@ -1,7 +1,7 @@
 //! Project manifest discovery and the subset of TOML used by Recant.
 
 use crate::edition::{self, DEFAULT_EDITION};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -40,7 +40,7 @@ pub struct Manifest {
 }
 
 /// A manifest read, parse or validation error.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Error {
     /// The manifest path, or the directory where discovery failed.
     pub path: PathBuf,
@@ -80,6 +80,18 @@ impl Manifest {
 
     #[doc = "Find the closest manifest up to the first Git root, reusing any matching manifest in `existing` without re-reading it."]
     pub fn discover_reusing(start_dir: &Path, existing: &[Self]) -> Result<Option<Self>, Error> {
+        let mut failed = HashMap::new();
+        Self::discover_cached(start_dir, existing, None, None, &mut failed)
+    }
+
+    #[doc = "Find the closest manifest up to the first Git root, reusing valid manifests and failed manifest errors without re-reading `recant.toml`."]
+    pub fn discover_cached(
+        start_dir: &Path,
+        existing: &[Self],
+        shared_known: Option<&HashMap<PathBuf, Self>>,
+        shared_failed: Option<&HashMap<PathBuf, Error>>,
+        failed: &mut HashMap<PathBuf, Error>,
+    ) -> Result<Option<Self>, Error> {
         let io_error = |path: &Path, error: io::Error| Error {
             path: path.to_owned(),
             line: None,
@@ -90,19 +102,46 @@ impl Manifest {
         loop {
             let dir = fs::canonicalize(&cursor).unwrap_or_else(|_| cursor.clone());
             let path = dir.join(FILE);
-            if let Some(known) = existing.iter().find(|m| m.path == path) {
+            if let Some(known) = shared_known
+                .and_then(|map| map.get(&path))
+                .or_else(|| existing.iter().find(|m| m.path == path))
+            {
                 return Ok(Some(known.clone()));
             }
+            if let Some(err) = shared_failed
+                .and_then(|map| map.get(&path))
+                .or_else(|| failed.get(&path))
+            {
+                return Err(err.clone());
+            }
             match fs::read_to_string(&path) {
-                Ok(src) => return Self::parse(&path, &src).map(Some),
+                Ok(src) => match Self::parse(&path, &src) {
+                    Ok(manifest) => return Ok(Some(manifest)),
+                    Err(err) => {
+                        failed.insert(path, err.clone());
+                        return Err(err);
+                    }
+                },
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     match fs::symlink_metadata(&path) {
-                        Ok(_) => return Err(io_error(&path, e)),
+                        Ok(_) => {
+                            let err = io_error(&path, e);
+                            failed.insert(path, err.clone());
+                            return Err(err);
+                        }
                         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(io_error(&path, e)),
+                        Err(e) => {
+                            let err = io_error(&path, e);
+                            failed.insert(path, err.clone());
+                            return Err(err);
+                        }
                     }
                 }
-                Err(e) => return Err(io_error(&path, e)),
+                Err(e) => {
+                    let err = io_error(&path, e);
+                    failed.insert(path, err.clone());
+                    return Err(err);
+                }
             }
             match fs::symlink_metadata(dir.join(".git")) {
                 Ok(_) => break,

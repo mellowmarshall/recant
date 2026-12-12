@@ -1,7 +1,7 @@
 #![doc = "Compact evaluated constants for source tools."]
 use crate::const_expr::ConstValue;
+use crate::file_context::{FileContext, ReadImport};
 use crate::grammar::Rule;
-use crate::parse::{FileContext, ReadImport};
 use crate::read::Reader;
 use crate::structs::{self, StructLayout};
 use crate::types::ScalarType;

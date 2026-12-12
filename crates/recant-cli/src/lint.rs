@@ -28,10 +28,9 @@ use recant_mir::ir::Module;
 use recant_mir::lower::{SourceMap, lower_contracted};
 use recant_mir::{park, wf};
 use recant_syntax::contracts;
-use recant_syntax::manifest::{FILE as MANIFEST_FILE, Manifest};
+use recant_syntax::manifest::{Error as ManifestError, Manifest};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -98,28 +97,25 @@ enum Invalid {
 
 #[derive(Default)]
 struct LintCache {
-    known_manifests: Vec<Manifest>,
+    manifests: HashMap<PathBuf, Manifest>,
     dir_manifests: HashMap<PathBuf, Result<Option<Manifest>, String>>,
-    bad_manifests: HashMap<PathBuf, String>,
+    bad_manifests: HashMap<PathBuf, ManifestError>,
     by_path: HashMap<PathBuf, String>,
     by_key: HashMap<PathBuf, String>,
 }
 
 impl LintCache {
-    fn record_manifests(&mut self, manifests: &[Manifest]) {
-        for manifest in manifests {
-            if !self
-                .known_manifests
-                .iter()
-                .any(|known| known.path() == manifest.path())
-            {
-                self.known_manifests.push(manifest.clone());
-            }
-        }
-    }
-
     fn record_snapshot(&mut self, snap: &contracts::ImportSnapshot) {
-        self.record_manifests(snap.manifests());
+        for manifest in snap.manifests() {
+            self.manifests
+                .entry(manifest.path().to_path_buf())
+                .or_insert_with(|| manifest.clone());
+        }
+        for (path, err) in snap.bad_manifests() {
+            self.bad_manifests
+                .entry(path.clone())
+                .or_insert_with(|| err.clone());
+        }
         for (path, src) in snap.by_path() {
             self.by_path
                 .entry(path.clone())
@@ -132,7 +128,14 @@ impl LintCache {
         }
     }
 
-    fn invalidate_path(&mut self, path: &Path) {
+    fn record_source(&mut self, path: &Path, src: &str) {
+        self.by_path.insert(path.to_path_buf(), src.to_owned());
+        if let Ok(canon) = std::fs::canonicalize(path) {
+            self.by_key.insert(canon, src.to_owned());
+        }
+    }
+
+    fn replace_source(&mut self, path: &Path, src: &str) {
         self.by_path.remove(path);
         self.by_key.remove(path);
         if let Ok(canon) = std::fs::canonicalize(path) {
@@ -141,25 +144,40 @@ impl LintCache {
                 .retain(|cached, _| std::fs::canonicalize(cached).ok().as_deref() != Some(&canon));
             self.by_key
                 .retain(|cached, _| std::fs::canonicalize(cached).ok().as_deref() != Some(&canon));
+            self.by_path.insert(path.to_path_buf(), src.to_owned());
+            self.by_key.insert(canon, src.to_owned());
         } else {
             self.by_path.clear();
             self.by_key.clear();
         }
     }
 
-    fn read_import(&self, path: &Path) -> std::io::Result<String> {
+    fn read_cached(&self, path: &Path) -> Option<String> {
         if let Some(src) = self.by_path.get(path) {
-            return Ok(src.clone());
+            return Some(src.clone());
         }
         if let Some(src) = self.by_key.get(path) {
-            return Ok(src.clone());
+            return Some(src.clone());
         }
-        if let Ok(canon) = std::fs::canonicalize(path)
-            && let Some(src) = self.by_key.get(&canon)
-        {
-            return Ok(src.clone());
+        std::fs::canonicalize(path)
+            .ok()
+            .and_then(|canon| self.by_key.get(&canon).cloned())
+    }
+
+    fn read_import(&self, path: &Path) -> std::io::Result<String> {
+        if let Some(src) = self.read_cached(path) {
+            return Ok(src);
         }
         std::fs::read_to_string(path)
+    }
+
+    fn read_source(&mut self, path: &Path) -> std::io::Result<String> {
+        if let Some(src) = self.read_cached(path) {
+            return Ok(src);
+        }
+        let src = std::fs::read_to_string(path)?;
+        self.record_source(path, &src);
+        Ok(src)
     }
 
     fn discover(&mut self, path: &Path) -> Result<Option<Manifest>, String> {
@@ -172,43 +190,22 @@ impl LintCache {
         if let Some(cached) = self.dir_manifests.get(&key) {
             return cached.clone();
         }
-        let mut cursor = key.clone();
-        loop {
-            let dir_cur = std::fs::canonicalize(&cursor).unwrap_or_else(|_| cursor.clone());
-            let candidate = dir_cur.join(MANIFEST_FILE);
-            if std::fs::symlink_metadata(&candidate).is_ok() {
-                if let Some(err) = self.bad_manifests.get(&candidate) {
-                    let res = Err(err.clone());
-                    self.dir_manifests.insert(key, res.clone());
-                    return res;
-                }
-                break;
-            }
-            if std::fs::symlink_metadata(dir_cur.join(".git")).is_ok() {
-                break;
-            }
-            let Some(parent) = dir_cur.parent() else {
-                break;
-            };
-            if parent == dir_cur {
-                break;
-            }
-            cursor = parent.to_path_buf();
-        }
-        let res = match Manifest::discover_reusing(&key, &self.known_manifests) {
+        let res = match Manifest::discover_cached(
+            &key,
+            &[],
+            Some(&self.manifests),
+            None,
+            &mut self.bad_manifests,
+        ) {
             Ok(found) => {
                 if let Some(manifest) = &found {
-                    self.record_manifests(std::slice::from_ref(manifest));
+                    self.manifests
+                        .entry(manifest.path().to_path_buf())
+                        .or_insert_with(|| manifest.clone());
                 }
                 Ok(found)
             }
-            Err(err) => {
-                let msg = err.to_string();
-                if err.path.file_name() == Some(OsStr::new(MANIFEST_FILE)) {
-                    self.bad_manifests.insert(err.path, msg.clone());
-                }
-                Err(msg)
-            }
+            Err(err) => Err(err.to_string()),
         };
         self.dir_manifests.insert(key, res.clone());
         res
@@ -283,13 +280,19 @@ impl Checked {
                 read: &read,
                 has_virtual: None,
                 manifest: Some(manifest.clone()),
-                known_manifests: &cache.known_manifests,
+                known_manifests: &[],
                 capture_layout: need_layout && crate::named_runs::has_named(src),
                 capture_doc: true,
                 library_stub: stub,
                 keep_orig_err: true,
             };
-            contracts::parse_file_configured(path, src, &opts)
+            contracts::parse_file_configured_cached(
+                path,
+                src,
+                &opts,
+                &cache.manifests,
+                &cache.bad_manifests,
+            )
         };
         let parsed = match parsed {
             Ok(parsed) => {
@@ -322,8 +325,15 @@ impl Checked {
             library_stub: stub,
             keep_orig_err: true,
         };
-        let parsed = contracts::parse_file_configured(path, src, &opts)
-            .map_err(|err| Invalid::Source(err.diagnostics))?;
+        let empty = HashMap::new();
+        let parsed = contracts::parse_file_configured_cached(
+            path,
+            src,
+            &opts,
+            &empty,
+            self.imports.bad_manifests(),
+        )
+        .map_err(|err| Invalid::Source(err.diagnostics))?;
         Self::from_parsed(path, src, stub, self.manifest.clone(), parsed)
     }
 }
@@ -352,7 +362,8 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
                 .map_err(|e| stages::fail(Exit::Io, format!("stdin: {e}")))?;
             source
         } else {
-            std::fs::read_to_string(path)
+            cache
+                .read_source(path)
                 .map_err(|e| stages::fail(Exit::Io, format!("{filename}: {e}")))?
         };
         let checked = match Checked::read_in(path, &original, &mut cache, need_layout) {
@@ -377,7 +388,7 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
             }
             Some(src) if !c.diff && !stdin => {
                 files::replace(path, &original, &src)?;
-                cache.invalidate_path(path);
+                cache.replace_source(path, &src);
             }
             _ => {}
         }

@@ -67,7 +67,7 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
     let mut files = Vec::new();
     let mut budget_files: BTreeMap<String, Option<Vec<energy_budget::Budget>>> = BTreeMap::new();
     let mut param_files: BTreeMap<Option<String>, Result<Params, Exit>> = BTreeMap::new();
-    let mut has_budgets = c.budgets.is_some();
+    let mut has_budgets = suite.has_budgets;
     let stdin_budget_id = suite.sources.iter().find(|s| s.is_stdin).map(|s| {
         let manifest = s
             .manifest
@@ -85,20 +85,27 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
             path: source.label.clone(),
             ..FileResult::default()
         };
-        let result = (|| -> Result<(), (String, bool)> {
-            let manifest = match source.manifest {
-                Some(Ok(m)) => m,
-                Some(Err(e)) => return Err((e, false)),
-                None => project::for_file(&file.path).map_err(|e| (e, false))?,
+        let result = (|| -> Result<Result<(), (String, bool)>, Exit> {
+            let manifest = match &source.manifest {
+                Some(Ok(m)) => m.clone(),
+                Some(Err(e)) => return Ok(Err((e.clone(), false))),
+                None => match project::for_file(&file.path) {
+                    Ok(m) => m,
+                    Err(e) => return Ok(Err((e, false))),
+                },
             };
-            let budgets = project::defaults(manifest.as_ref(), c.budgets.clone(), |m| {
+            let budgets = match project::defaults(manifest.as_ref(), c.budgets.clone(), |m| {
                 m.energy.budgets.as_ref()
-            })
-            .map_err(|e| (e, false))?;
-            let params_path = project::defaults(manifest.as_ref(), c.params.clone(), |m| {
+            }) {
+                Ok(b) => b,
+                Err(e) => return Ok(Err((e, false))),
+            };
+            let params_path = match project::defaults(manifest.as_ref(), c.params.clone(), |m| {
                 m.energy.params.as_ref()
-            })
-            .map_err(|e| (e, false))?;
+            }) {
+                Ok(p) => p,
+                Err(e) => return Ok(Err((e, false))),
+            };
             let prepared_budget = if let Some(budgets_path) = budgets.as_deref() {
                 has_budgets = true;
                 load_params(params_path.as_deref(), &mut param_files, &mut suite.errors);
@@ -131,17 +138,11 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
             } else {
                 None
             };
-            let src = suite
-                .cache
-                .load_path(
-                    &source.label,
-                    &source.parse_path,
-                    source.display_path.as_deref(),
-                    source.lookup_key.as_deref(),
-                    source.src.as_deref(),
-                )
-                .map_err(|e| (e, false))?;
-            test_source_at(
+            let src = match input::load_source(&source, &mut suite.cache)? {
+                Ok(src) => src,
+                Err(e) => return Ok(Err((e, false))),
+            };
+            Ok(test_source_at(
                 c,
                 &mut file,
                 &source.parse_path,
@@ -149,8 +150,8 @@ pub(crate) fn command(c: &TestCmd) -> Result<Exit, Exit> {
                 Some(&mut suite.cache),
                 src,
                 prepared_budget,
-            )
-        })();
+            ))
+        })()?;
         if let Err((e, recorded)) = result {
             if c.format == TestFormat::Sarif && !recorded {
                 file.sarif_results.push(sarif::test_failure(
@@ -239,7 +240,10 @@ pub(crate) fn test_source_at(
 ) -> Result<(), (String, bool)> {
     let path = &file.path;
     let need_layout = named_runs::has_named(&src);
-    let stub = crate::source_entry::library_stub(&src);
+    if let Some(stub) = crate::source_entry::library_stub(&src) {
+        file.library = true;
+        src.push_str(stub);
+    }
     let parsed = match cache {
         Some(cache) => {
             let result = {
@@ -252,7 +256,7 @@ pub(crate) fn test_source_at(
                     known_manifests: cache.manifests(),
                     capture_layout: need_layout,
                     capture_doc: false,
-                    library_stub: stub,
+                    library_stub: None,
                     keep_orig_err: false,
                 };
                 recant_syntax::contracts::parse_file_configured(parse_path, &src, &opts)
@@ -277,34 +281,19 @@ pub(crate) fn test_source_at(
                 known_manifests: &[],
                 capture_layout: need_layout,
                 capture_doc: false,
-                library_stub: stub,
+                library_stub: None,
                 keep_orig_err: false,
             };
             recant_syntax::contracts::parse_file_configured(parse_path, &src, &opts)
                 .map_err(|err| err.diagnostics)
         }
     };
-    let module = match parsed {
-        Ok(parsed) => {
-            if parsed.used_stub
-                && let Some(stub) = stub
-            {
-                file.library = true;
-                src.push_str(stub);
-            }
-            let contracted = parsed.contracted;
-            let host_layout = parsed.host_layout;
-            recant_mir::lower::lower_contracted(&contracted)
-                .map(|(m, map)| (m, map, contracted, host_layout))
-        }
-        Err(ds) => {
-            if let Some(stub) = stub {
-                file.library = true;
-                src.push_str(stub);
-            }
-            Err(ds)
-        }
-    };
+    let module = parsed.and_then(|parsed| {
+        let contracted = parsed.contracted;
+        let host_layout = parsed.host_layout;
+        recant_mir::lower::lower_contracted(&contracted)
+            .map(|(m, map)| (m, map, contracted, host_layout))
+    });
     let diagnostics = |ds: &[recant_ast::diag::Diagnostic]| {
         recant_syntax::render::human_all(ds, &src)
             .trim_end()

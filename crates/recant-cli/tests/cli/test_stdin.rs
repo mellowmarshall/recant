@@ -972,7 +972,7 @@ x: u32
 /// ```
 fn main() { x += 1 }
 ";
-    let doc_ff = test_in(
+    let doc_ff_open = test_open_pipe(
         d,
         &[
             "bad/a.rc",
@@ -983,18 +983,241 @@ fn main() { x += 1 }
             "-x",
             "--json",
         ],
+    );
+    assert_eq!(
+        doc_ff_open.code,
+        Some(Exit::Diagnostics as i32),
+        "{}",
+        doc_ff_open.show()
+    );
+    assert!(
+        doc_ff_open.out.contains("\"doctests_total\":0")
+            && doc_ff_open.out.contains("unknown table"),
+        "--doc -x should stop at earlier manifest error without reading stdin: {}",
+        doc_ff_open.show()
+    );
+
+    let doc_no_ff = test_in(
+        d,
+        &[
+            "bad/a.rc",
+            "-",
+            "--stdin-filepath",
+            "ok/b.rc",
+            "--doc",
+            "--json",
+        ],
         doc_src,
     );
     assert_eq!(
-        doc_ff.code,
+        doc_no_ff.code,
         Some(Exit::Diagnostics as i32),
         "{}",
-        doc_ff.show()
+        doc_no_ff.show()
     );
     assert!(
-        doc_ff.out.contains("\"doctests_passed\":1") && doc_ff.out.contains("unknown table"),
-        "--doc -x should still read stdin and run ok/b.rc doc-tests after bad/a.rc manifest error: {}",
-        doc_ff.show()
+        doc_no_ff.out.contains("\"doctests_passed\":1") && doc_no_ff.out.contains("unknown table"),
+        "without -x, --doc should still run ok/b.rc after bad/a.rc manifest error: {}",
+        doc_no_ff.show()
+    );
+}
+
+#[test]
+fn stdin_r1_regressions_overlay_lazy_dash_order_params_and_single_parse() {
+    let tree = Tree::new(
+        "r1",
+        &[
+            ("lib.rc", "edition \"2027\"\nconst STEP: u32 = 1\n"),
+            (
+                "a.rc",
+                "// run: [1] -> [3]\nedition \"2027\"\nimport \"lib.rc\" as L\nx: u32\nfn main() { x += L::STEP }\n",
+            ),
+            ("00.rc", "edition \"2027\"\nfn main() {}\n"),
+            ("fail.rc", FAILING_PROG),
+            ("doc_fail.rc", DOC_BURN_AND_FAIL),
+            ("bad/recant.toml", "[unknown]\n"),
+            ("bad/a.rc", SIMPLE_PROG),
+            ("bad/b.rc", SIMPLE_PROG),
+            ("bad/sub/d.rc", SIMPLE_PROG),
+            (
+                "later/recant.toml",
+                "[package]\nname = \"later\"\nversion = \"0.1.0\"\n\n[energy]\nbudgets = \"b.budgets\"\n",
+            ),
+            ("later/b.budgets", ""),
+        ],
+    );
+    let d = tree.path();
+    let overlay = "edition \"2027\"\nconst STEP: u32 = 2\n";
+
+    let keep_overlay = test_in(
+        d,
+        &[
+            "-x",
+            "--json",
+            "a.rc",
+            "bad/a.rc",
+            "-",
+            "--stdin-filepath",
+            "lib.rc",
+        ],
+        overlay,
+    );
+    assert_eq!(
+        keep_overlay.code,
+        Some(Exit::Diagnostics as i32),
+        "{}",
+        keep_overlay.show()
+    );
+    assert!(
+        keep_overlay
+            .out
+            .contains("\"path\":\"a.rc\",\"kind\":\"program\",\"passed\":true")
+            && keep_overlay
+                .out
+                .contains("\"path\":\"bad/a.rc\",\"kind\":\"program\",\"passed\":false")
+            && keep_overlay.out.contains("unknown table"),
+        "-x with a later malformed manifest must still apply the stdin overlay for earlier a.rc: {}",
+        keep_overlay.show()
+    );
+
+    let lazy_std_open = test_open_pipe(d, &["-x", "--json", "fail.rc", "-"]);
+    assert_eq!(
+        lazy_std_open.code,
+        Some(Exit::Diagnostics as i32),
+        "{}",
+        lazy_std_open.show()
+    );
+    assert!(
+        lazy_std_open.out.contains("\"files_total\":1")
+            && lazy_std_open.out.contains("\"path\":\"fail.rc\""),
+        "-x must stop on failing disk file without reading bare stdin: {}",
+        lazy_std_open.show()
+    );
+
+    let lazy_std_utf8 = test_bytes(d, &["-x", "--json", "fail.rc", "-"], INVALID_UTF8);
+    assert_eq!(
+        lazy_std_utf8.code,
+        Some(Exit::Diagnostics as i32),
+        "invalid UTF-8 on unreached bare stdin must not mask disk failure: {}",
+        lazy_std_utf8.show()
+    );
+    assert!(lazy_std_utf8.out.contains("\"path\":\"fail.rc\""));
+
+    let lazy_doc_bad = test_open_pipe(d, &["--doc", "-x", "--json", "bad/a.rc", "-"]);
+    assert_eq!(
+        lazy_doc_bad.code,
+        Some(Exit::Diagnostics as i32),
+        "{}",
+        lazy_doc_bad.show()
+    );
+    assert!(lazy_doc_bad.out.contains("unknown table"));
+
+    let lazy_doc_fail = test_open_pipe(d, &["--doc", "-x", "--json", "doc_fail.rc", "-"]);
+    assert_eq!(
+        lazy_doc_fail.code,
+        Some(Exit::Diagnostics as i32),
+        "{}",
+        lazy_doc_fail.show()
+    );
+    assert!(
+        lazy_doc_fail.out.contains("\"doctests_failed\":1"),
+        "--doc -x must stop on failing disk doc-test without reading bare stdin: {}",
+        lazy_doc_fail.show()
+    );
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(d.join("00.rc"), d.join("link.rc")).expect("symlink link.rc");
+        let sym_order = test_in(
+            d,
+            &[
+                "-x",
+                "--json",
+                "00.rc",
+                "fail.rc",
+                "-",
+                "--stdin-filepath",
+                "link.rc",
+            ],
+            FAILING_PROG,
+        );
+        assert_eq!(
+            sym_order.code,
+            Some(Exit::Diagnostics as i32),
+            "{}",
+            sym_order.show()
+        );
+        assert!(
+            sym_order.out.contains("\"files_total\":1")
+                && sym_order.out.contains("\"path\":\"fail.rc\""),
+            "symlink override must stay after disk files rather than taking target slot: {}",
+            sym_order.show()
+        );
+    }
+
+    let params_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../recant-energy/params/stage2_1mhz.params");
+    let params_arg = params_path.to_str().expect("utf-8 params path");
+    let valid_params_ff = test_in(
+        d,
+        &[
+            "-x",
+            "--json",
+            "fail.rc",
+            "-",
+            "--stdin-filepath",
+            "later/c.rc",
+            "--params",
+            params_arg,
+        ],
+        SIMPLE_PROG,
+    );
+    assert_eq!(
+        valid_params_ff.code,
+        Some(Exit::Diagnostics as i32),
+        "{}",
+        valid_params_ff.show()
+    );
+    assert!(
+        valid_params_ff
+            .out
+            .contains("\"schema\":\"recant.test.v1\"")
+            && valid_params_ff.out.contains("\"path\":\"fail.rc\""),
+        "-x stopping before manifest-budgeted source must preserve JSON failure report: {}",
+        valid_params_ff.show()
+    );
+
+    let meter_path = d.join("meter.json");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .current_dir(d)
+        .env("RECANT_METER_OUT", &meter_path)
+        .args(["test", "-", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run recant test with meter");
+    let mut pipe = child.stdin.take().expect("piped stdin");
+    pipe.write_all(LIB_ONLY.as_bytes()).expect("write library");
+    drop(pipe);
+    let meter_res = wait_bounded(
+        Reap(Some(child)),
+        Instant::now() + Duration::from_secs(30),
+        "library single-parse meter",
+    );
+    assert!(
+        meter_res.ok().contains("\"kind\":\"library\""),
+        "{}",
+        meter_res.show()
+    );
+    let meter_text = fs::read_to_string(&meter_path).expect("read meter file");
+    let stub_len = "\nfn main() {}\n".len();
+    let expected_bytes = LIB_ONLY.len() + stub_len;
+    assert!(
+        meter_text
+            .lines()
+            .any(|line| line == format!("Parse {expected_bytes}")),
+        "valid stdin library must be parsed once (`Parse {expected_bytes}`), not twice:\n{meter_text}"
     );
 }
 
@@ -1167,6 +1390,10 @@ fn stdin_open_pipe_errors_invalid_utf8_and_literal_dash() {
             ],
             "recant: `--params` needs --budgets",
         ),
+        (
+            &["--list", "--params", "one.params", "-"],
+            "recant: `--params` needs --budgets",
+        ),
     ];
 
     for &(args, prefix) in usage_cases {
@@ -1184,6 +1411,45 @@ fn stdin_open_pipe_errors_invalid_utf8_and_literal_dash() {
         bad_manifest.out.contains("unknown table"),
         "{}",
         bad_manifest.show()
+    );
+
+    let bad_list_manifest = test_open_pipe(
+        d,
+        &["--list", "-", "--stdin-filepath", "bad/a.rc", "--json"],
+    );
+    assert_eq!(
+        bad_list_manifest.code,
+        Some(Exit::Diagnostics as i32),
+        "{}",
+        bad_list_manifest.show()
+    );
+    assert!(
+        bad_list_manifest.out.contains("unknown table"),
+        "--list must reject malformed manifest before reading stdin: {}",
+        bad_list_manifest.show()
+    );
+
+    let bad_doc_list_manifest = test_open_pipe(
+        d,
+        &[
+            "--doc",
+            "--list",
+            "-",
+            "--stdin-filepath",
+            "bad/a.rc",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        bad_doc_list_manifest.code,
+        Some(Exit::Diagnostics as i32),
+        "{}",
+        bad_doc_list_manifest.show()
+    );
+    assert!(
+        bad_doc_list_manifest.out.contains("unknown table"),
+        "--doc --list must reject malformed manifest before reading stdin: {}",
+        bad_doc_list_manifest.show()
     );
 
     let bad_doc_manifest =
@@ -1233,7 +1499,7 @@ fn stdin_open_pipe_errors_invalid_utf8_and_literal_dash() {
         list_filtered.show()
     );
 
-    let literal_missing = test_open_pipe(d, &["--", "-", "--json"]);
+    let literal_missing = test_open_pipe(d, &["--json", "--", "-"]);
     assert_eq!(
         literal_missing.code,
         Some(Exit::Diagnostics as i32),
@@ -1242,18 +1508,13 @@ fn stdin_open_pipe_errors_invalid_utf8_and_literal_dash() {
     );
 
     fs::write(d.join("-"), SIMPLE_PROG).expect("write literal - file");
-    let literal_present = test_open_pipe(d, &["--", "-", "--json"]);
-    assert_eq!(
-        literal_present.code,
-        Some(Exit::Diagnostics as i32),
-        "literal `-` has no .rc extension and is rejected by walk without reading stdin: {}",
-        literal_present.show()
-    );
+    let literal_present = test_open_pipe(d, &["--json", "--", "-"]);
     assert!(
         literal_present
-            .out
-            .contains("expected a .rc file or directory"),
-        "{}",
+            .ok()
+            .contains("\"path\":\"-\",\"kind\":\"program\",\"passed\":true")
+            && literal_present.out.contains("\"vectors_passed\":2"),
+        "literal `-- -` must run existing valid file named `-` without reading stdin: {}",
         literal_present.show()
     );
 

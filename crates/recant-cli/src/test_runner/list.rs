@@ -1,4 +1,4 @@
-use super::input::TestSource;
+use super::input::{self, TestSource};
 use crate::args_test::{TestCmd, TestFormat};
 use crate::doc_cache::DocCache;
 use crate::exit::Exit;
@@ -14,14 +14,16 @@ struct Entry {
     error: Option<String>,
 }
 
-fn entry(source: &TestSource, cache: &mut DocCache) -> Entry {
-    match cache.load_path(
-        &source.label,
-        &source.parse_path,
-        source.display_path.as_deref(),
-        source.lookup_key.as_deref(),
-        source.src.as_deref(),
-    ) {
+fn entry(source: &TestSource, cache: &mut DocCache) -> Result<Entry, Exit> {
+    if let Some(Err(err)) = &source.manifest {
+        return Ok(Entry {
+            path: source.label.clone(),
+            library: false,
+            vectors: 0,
+            error: Some(format!("{}: {err}", source.label)),
+        });
+    }
+    Ok(match input::load_source(source, cache)? {
         Ok(src) => Entry {
             path: source.label.clone(),
             library: library_stub(&src).is_some(),
@@ -34,7 +36,7 @@ fn entry(source: &TestSource, cache: &mut DocCache) -> Entry {
             vectors: 0,
             error: Some(msg),
         },
-    }
+    })
 }
 
 fn json(e: &Entry) -> String {
@@ -62,7 +64,10 @@ pub(super) fn command(
     cache: &mut DocCache,
     errors: &[String],
 ) -> Result<Exit, Exit> {
-    let mut entries: Vec<Entry> = sources.iter().map(|s| entry(s, cache)).collect();
+    let mut entries = Vec::with_capacity(sources.len());
+    for source in sources {
+        entries.push(entry(source, cache)?);
+    }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     let files_total = entries.len();
     let vectors_total: usize = entries.iter().map(|e| e.vectors).sum();

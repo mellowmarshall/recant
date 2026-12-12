@@ -150,7 +150,11 @@ pub(crate) fn fixpoint_from(
             } else {
                 let mut at: HashMap<&str, u32> = HashMap::with_capacity(e.labels.len());
                 for (l, o) in &e.labels {
-                    at.insert(l.as_str(), *o);
+                    if at.insert(l.as_str(), *o).is_some() {
+                        return Err(Error::TooFar {
+                            msg: format!("label `{l}` defined twice"),
+                        });
+                    }
                 }
                 let af = far::grows(&far, &e.shorts, |l| at.get(l).copied())?;
                 let al = grows_with(&long, &e.calls, |l| at.get(l).copied())?;

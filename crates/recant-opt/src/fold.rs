@@ -259,7 +259,9 @@ pub(crate) fn optimize_parked(
                     };
                     let flags_ok = after.cost.improves(&base.cost)
                         && guard.is_none_or(|g| {
-                            (place == Place::Main && !g.main_borrowed) || g.allows(&chk, place)
+                            let preserved = place == Place::Main && !g.main_borrowed;
+                            debug_assert!(!preserved || g.allows(&chk, place));
+                            preserved || g.allows(&chk, place)
                         });
                     drop(chk);
                     if flags_ok && accept(&cur, &cand) {

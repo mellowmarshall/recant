@@ -127,7 +127,7 @@ pub fn assign(code: &[Op<V>], l: Layout) -> Result<Assigned, Error> {
         for o in code {
             for &v in o.regs_small().iter() {
                 if let V::Temp(j) = v {
-                    need = need.max(j + 1);
+                    need = need.max(j.saturating_add(1));
                 }
             }
         }
@@ -136,7 +136,8 @@ pub fn assign(code: &[Op<V>], l: Layout) -> Result<Assigned, Error> {
             need,
         });
     }
-    let stmt = [code];
+    let compacted = compact_sparse_temps(code);
+    let stmt = [compacted.as_deref().unwrap_or(code)];
     let mut sp = Spiller::new(&stmt, l);
     let empty: [Vec<usize>; 1] = [Vec::new()];
     sp.writes = &empty;
@@ -146,6 +147,37 @@ pub fn assign(code: &[Op<V>], l: Layout) -> Result<Assigned, Error> {
         ops: a.ops.pop().unwrap_or_default(),
         slots: a.slots,
     })
+}
+
+fn compact_sparse_temps(code: &[Op<V>]) -> Option<Vec<Op<V>>> {
+    let limit = code.len().saturating_mul(4).min(u32::MAX as usize);
+    let sparse = code.iter().any(|o| {
+        o.regs_small()
+            .iter()
+            .any(|&v| matches!(v, V::Temp(t) if (t as usize) >= limit))
+    });
+    if !sparse {
+        return None;
+    }
+    let mut map: BTreeMap<u32, u32> = BTreeMap::new();
+    for o in code {
+        for &v in o.regs_small().iter() {
+            if let V::Temp(t) = v {
+                let next = map.len() as u32;
+                map.entry(t).or_insert(next);
+            }
+        }
+    }
+    Some(
+        code.iter()
+            .map(|o| {
+                o.map(|v| match v {
+                    V::Temp(t) => map.get(&t).copied().map_or(V::Zero, V::Temp),
+                    other => other,
+                })
+            })
+            .collect(),
+    )
 }
 
 /// Assign PISA-T registers across a contiguous straight-line stretch of body

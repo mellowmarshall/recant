@@ -72,25 +72,21 @@ impl Out {
     ) -> Result<(), Error> {
         let at = self.len;
         if let Some(w) = &mut self.written {
-            let before_text = w.text.len();
-            let before_labels = self.labels.len();
             let len = write_flow_piece(&inst, i, &mut w.text, at, Some(&mut self.labels))
-                .unwrap_or_else(|| {
-                    w.text.truncate(before_text);
-                    self.labels.truncate(before_labels);
-                    0
-                });
+                .ok_or_else(|| Error::TooFar {
+                    msg: format!("invalid flow piece {}[{i}]", inst.flow),
+                })?;
             self.len += len;
             if i == 0 {
                 w.flows.push(FlowStep { target, inst });
             }
         } else {
-            let before_labels = self.labels.len();
             let len =
-                count_flow_piece(&mut inst, i, at, &mut self.labels, true).unwrap_or_else(|| {
-                    self.labels.truncate(before_labels);
-                    0
-                });
+                count_flow_piece(&mut inst, i, at, &mut self.labels, true).ok_or_else(|| {
+                    Error::TooFar {
+                        msg: format!("invalid flow piece {}[{i}]", inst.flow),
+                    }
+                })?;
             self.len += len;
         }
         Ok(())

@@ -349,9 +349,11 @@ fn run(
                     entry.after = Some(after.cost);
                     let flags_ok = verdict.is_ok()
                         && guard.is_none_or(|g| {
-                            choice.as_ref().is_some_and(|ch| {
+                            let preserved = choice.as_ref().is_some_and(|ch| {
                                 reads_preserved(place, &c.old, ch, g.main_borrowed)
-                            }) || g.allows(&chk, place)
+                            });
+                            debug_assert!(!preserved || g.allows(&chk, place));
+                            preserved || g.allows(&chk, place)
                         });
                     drop(chk);
                     entry.accepted = flags_ok && accept(&cur, &c.module);

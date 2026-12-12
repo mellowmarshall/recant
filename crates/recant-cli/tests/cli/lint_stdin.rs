@@ -1108,59 +1108,54 @@ fn lint_fifo_probes_open_manifest_and_dependency_once() {
 #[test]
 fn lint_cache_isolates_untraversable_import_keys_and_dir_markers() {
     let helper = "edition \"2027\"\nconst STEP: u32 = 2\n";
+    let valid_src = "edition \"2027\"\nimport \"../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n  x += 0\n}\n";
+    let missing_src = "edition \"2027\"\nimport \"./missing/../../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n}\n";
+    let regular_src = "edition \"2027\"\nimport \"./regular.txt/../../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n}\n";
+    let dot_src = "edition \"2027\"\nimport \"../vendor/helper.rc/.\" as H\nx: u32\nfn main() {\n  x += H::STEP\n}\n";
     let tree = Tree::new(
         "lint-cache-keys",
         &[
             ("vendor/helper.rc", helper),
             ("src/regular.txt", "not a dir\n"),
-            (
-                "src/a_missing.rc",
-                "edition \"2027\"\nimport \"./missing/../../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n}\n",
-            ),
-            (
-                "src/b_valid_lint.rc",
-                "edition \"2027\"\nimport \"../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n  x += 0\n}\n",
-            ),
-            (
-                "src/c_regular.rc",
-                "edition \"2027\"\nimport \"./regular.txt/../../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n}\n",
-            ),
-            (
-                "src/d_dot.rc",
-                "edition \"2027\"\nimport \"../vendor/helper.rc/.\" as H\nx: u32\nfn main() {\n  x += H::STEP\n}\n",
-            ),
+            ("src/a_missing.rc", missing_src),
+            ("src/a_regular.rc", regular_src),
+            ("src/a_dot.rc", dot_src),
+            ("src/a_valid.rc", valid_src),
+            ("src/z_missing.rc", missing_src),
+            ("src/z_regular.rc", regular_src),
+            ("src/z_dot.rc", dot_src),
+            ("src/z_valid.rc", valid_src),
         ],
     );
 
-    let invalid_first = lint(&tree, &["src/a_missing.rc", "src/b_valid_lint.rc"], "");
-    assert!(
-        invalid_first.is(Exit::Diagnostics),
-        "{}",
-        invalid_first.show()
-    );
-    assert!(
-        invalid_first.err.contains("src/a_missing.rc:2:1: R-WF-025")
-            && !invalid_first.err.contains("src/b_valid_lint.rc")
-            && invalid_first
-                .out
-                .contains("src/b_valid_lint.rc:6:3: LINT-007"),
-        "{}",
-        invalid_first.show()
-    );
+    for bad in ["src/a_missing.rc", "src/a_regular.rc", "src/a_dot.rc"] {
+        let invalid_first = lint(&tree, &[bad, "src/z_valid.rc"], "");
+        assert!(
+            invalid_first.is(Exit::Diagnostics),
+            "invalid-first {bad}: {}",
+            invalid_first.show()
+        );
+        assert!(
+            invalid_first.err.contains(&format!("{bad}:2:1: R-WF-025"))
+                && !invalid_first.err.contains("src/z_valid.rc")
+                && invalid_first.out.contains("src/z_valid.rc:6:3: LINT-007"),
+            "invalid-first {bad}: {}",
+            invalid_first.show()
+        );
+    }
 
-    for bad in ["src/a_missing.rc", "src/c_regular.rc", "src/d_dot.rc"] {
-        let valid_first = lint(&tree, &["src/b_valid_lint.rc", bad], "");
+    for bad in ["src/z_missing.rc", "src/z_regular.rc", "src/z_dot.rc"] {
+        let valid_first = lint(&tree, &["src/a_valid.rc", bad], "");
         assert!(
             valid_first.is(Exit::Diagnostics),
-            "{bad}: {}",
+            "valid-first {bad}: {}",
             valid_first.show()
         );
         assert!(
             valid_first.err.contains(&format!("{bad}:2:1: R-WF-025"))
-                && valid_first
-                    .out
-                    .contains("src/b_valid_lint.rc:6:3: LINT-007"),
-            "{bad}: {}",
+                && !valid_first.err.contains("src/a_valid.rc")
+                && valid_first.out.contains("src/a_valid.rc:6:3: LINT-007"),
+            "valid-first {bad}: {}",
             valid_first.show()
         );
     }
@@ -1170,18 +1165,15 @@ fn lint_cache_isolates_untraversable_import_keys_and_dir_markers() {
         use std::os::unix::fs::PermissionsExt;
         use std::process::Stdio;
 
+        let locked_src = "edition \"2027\"\nimport \"../locked/../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n}\n";
         let perm_tree = Tree::new(
             "lint-cache-unsearchable",
             &[
                 ("vendor/helper.rc", helper),
-                (
-                    "src/a_locked.rc",
-                    "edition \"2027\"\nimport \"../locked/../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n}\n",
-                ),
-                (
-                    "src/b_valid.rc",
-                    "edition \"2027\"\nimport \"../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n  x += 0\n}\n",
-                ),
+                ("src/a_locked.rc", locked_src),
+                ("src/a_valid.rc", valid_src),
+                ("src/z_locked.rc", locked_src),
+                ("src/z_valid.rc", valid_src),
             ],
         );
         let locked = perm_tree.path().join("locked");
@@ -1189,7 +1181,7 @@ fn lint_cache_isolates_untraversable_import_keys_and_dir_markers() {
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod 000");
 
         if fs::read_to_string(perm_tree.path().join("locked/../vendor/helper.rc")).is_err() {
-            let locked_first = lint(&perm_tree, &["src/a_locked.rc", "src/b_valid.rc"], "");
+            let locked_first = lint(&perm_tree, &["src/a_locked.rc", "src/z_valid.rc"], "");
             assert!(
                 locked_first.is(Exit::Diagnostics),
                 "{}",
@@ -1197,22 +1189,78 @@ fn lint_cache_isolates_untraversable_import_keys_and_dir_markers() {
             );
             assert!(
                 locked_first.err.contains("src/a_locked.rc:2:1: R-WF-025")
-                    && !locked_first.err.contains("src/b_valid.rc")
-                    && locked_first.out.contains("src/b_valid.rc:6:3: LINT-007"),
+                    && !locked_first.err.contains("src/z_valid.rc")
+                    && locked_first.out.contains("src/z_valid.rc:6:3: LINT-007"),
                 "{}",
                 locked_first.show()
             );
 
-            let valid_first = lint(&perm_tree, &["src/b_valid.rc", "src/a_locked.rc"], "");
+            let valid_first = lint(&perm_tree, &["src/a_valid.rc", "src/z_locked.rc"], "");
             assert!(valid_first.is(Exit::Diagnostics), "{}", valid_first.show());
             assert!(
-                valid_first.err.contains("src/a_locked.rc:2:1: R-WF-025")
-                    && !valid_first.err.contains("src/b_valid.rc")
-                    && valid_first.out.contains("src/b_valid.rc:6:3: LINT-007"),
+                valid_first.err.contains("src/z_locked.rc:2:1: R-WF-025")
+                    && !valid_first.err.contains("src/a_valid.rc")
+                    && valid_first.out.contains("src/a_valid.rc:6:3: LINT-007"),
                 "{}",
                 valid_first.show()
             );
         }
+
+        let vanished_importer_a = "edition \"2027\"\nimport \"./vendor/lib.rc\" as dep\nimport \"./vendor/gate.rc\" as gate\nx: u32\nfn main() {\n  x += dep::STEP + gate::OK\n}\n";
+        let vanished_importer_b = "edition \"2027\"\nimport \"./vendor/lib.rc\" as dep\nx: u32\nfn main() {\n  x += dep::STEP\n}\n";
+        let vanished_tree = Tree::new(
+            "lint-fifo-utf8-then-removed",
+            &[("a.rc", vanished_importer_a)],
+        );
+        fs::create_dir_all(vanished_tree.path().join("vendor")).expect("vendor dir");
+        let vanished_fifo = vanished_tree.path().join("vendor/lib.rc");
+        let gate_fifo = vanished_tree.path().join("vendor/gate.rc");
+        mkfifo(&vanished_fifo);
+        mkfifo(&gate_fifo);
+        let mut vanished_child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args(["lint", "a.rc", "-"])
+            .current_dir(vanished_tree.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant lint vanished utf8 dep");
+        write_fifo_bounded(&vanished_fifo, &[0xff, 0xfe, b'\n'], &mut vanished_child)
+            .expect("feed invalid UTF-8 FIFO once");
+        fs::remove_file(&vanished_fifo).expect("remove vanished FIFO before record_snapshot");
+        write_fifo_bounded(
+            &gate_fifo,
+            b"edition \"2027\"\nconst OK: u32 = 1\n",
+            &mut vanished_child,
+        )
+        .expect("release gate FIFO after removal");
+        {
+            use std::io::Write;
+            let mut stdin = vanished_child.stdin.take().expect("piped stdin");
+            stdin
+                .write_all(vanished_importer_b.as_bytes())
+                .expect("write stdin");
+        }
+        let vanished_out = wait_output_bounded(vanished_child).expect("wait vanished dep");
+        let vanished_stderr = String::from_utf8_lossy(&vanished_out.stderr);
+        assert_eq!(
+            vanished_out.status.code(),
+            Some(Exit::Diagnostics as i32),
+            "{vanished_stderr}"
+        );
+        let a_line = vanished_stderr
+            .lines()
+            .find(|l| l.starts_with("a.rc:2:1: R-WF-025"))
+            .expect("a.rc diagnostic");
+        let stdin_line = vanished_stderr
+            .lines()
+            .find(|l| l.starts_with("-:2:1: R-WF-025"))
+            .expect("stdin diagnostic");
+        assert!(a_line.contains("UTF-8"), "{vanished_stderr}");
+        assert!(
+            !stdin_line.contains("UTF-8") && stdin_line.contains("cannot read imported file"),
+            "vanished file wrongly reused UTF-8 error: {vanished_stderr}"
+        );
 
         let retarget_tree = Tree::new(
             "lint-fifo-retarget-symlink",

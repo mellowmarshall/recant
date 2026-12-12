@@ -98,16 +98,15 @@ impl LintCache {
                 .entry(path.clone())
                 .or_insert_with(|| err.clone());
         }
-        for (key, err) in snap.read_errors() {
-            if fs::metadata(key).is_ok() {
-                self.existing_errors
-                    .entry(key.clone())
-                    .or_insert_with(|| err.clone());
-            } else {
-                self.missing_errors
-                    .entry(key.clone())
-                    .or_insert_with(|| err.clone());
-            }
+        for (key, err) in snap.existing_read_errors() {
+            self.existing_errors
+                .entry(key.clone())
+                .or_insert_with(|| err.clone());
+        }
+        for (key, err) in snap.missing_read_errors() {
+            self.missing_errors
+                .entry(key.clone())
+                .or_insert_with(|| err.clone());
         }
         for (key, src) in snap.by_key() {
             self.by_canon

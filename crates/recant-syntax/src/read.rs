@@ -161,6 +161,15 @@ impl<'a> Reader<'a> {
         reader
     }
 
+    pub(crate) fn save_imports(
+        &self,
+        known: &[crate::manifest::Manifest],
+        modules: &[crate::imports_load::LoadedModule],
+    ) {
+        self.contracts.borrow_mut().imported_sources =
+            crate::contracts::ImportSnapshot::from_loaded(known, modules);
+    }
+
     /// The program of `n`, or every diagnostic of its reading.
     pub(crate) fn program(
         &self,

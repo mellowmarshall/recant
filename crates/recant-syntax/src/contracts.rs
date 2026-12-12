@@ -53,6 +53,20 @@ impl ImportSnapshot {
         &self.by_key
     }
 
+    pub(crate) fn merge(&mut self, other: Self) {
+        for (path, src) in other.by_path {
+            self.by_path.entry(path).or_insert(src);
+        }
+        for (key, src) in other.by_key {
+            self.by_key.entry(key).or_insert(src);
+        }
+        for m in other.manifests {
+            if !self.manifests.iter().any(|k| k.path() == m.path()) {
+                self.manifests.push(m);
+            }
+        }
+    }
+
     #[doc = "Read `path` from the captured snapshot, falling back to the filesystem if absent."]
     pub fn read(&self, path: &Path) -> std::io::Result<String> {
         if let Some(src) = self.by_path.get(path) {
@@ -196,10 +210,12 @@ pub fn parse_file_with_layout_manifest(
     )?)
 }
 
-#[doc = "Options for a single-pass file parse with custom import reader, cached manifests, optional layout/doc capture, and optional library stub."]
+#[doc = "Options for a single-pass file parse with custom import reader, optional virtual-overlay check, cached manifests, optional layout/doc capture, and optional library stub."]
 pub struct ParseFileOptions<'a> {
     #[doc = "Reader invoked for imported `.rc` files."]
     pub read: &'a (dyn Fn(&Path) -> std::io::Result<String> + Sync),
+    #[doc = "Optional predicate identifying virtual overlay paths absent on disk."]
+    pub has_virtual: Option<&'a (dyn Fn(&Path) -> bool + Sync)>,
     #[doc = "Optional pre-validated manifest for the root file (`Some(None)` means no manifest)."]
     pub manifest: Option<Option<crate::manifest::Manifest>>,
     #[doc = "Already-loaded manifests to reuse when resolving imported modules."]
@@ -212,6 +228,14 @@ pub struct ParseFileOptions<'a> {
     pub library_stub: Option<&'a str>,
     #[doc = "When true, preserve the unstubbed diagnostics if the stub retry also fails."]
     pub keep_orig_err: bool,
+}
+
+#[doc = "Diagnostics plus any imported sources/manifests loaded before [`parse_file_configured`] failed."]
+pub struct ParseFileError {
+    #[doc = "Compiler diagnostics explaining why parsing or checking failed."]
+    pub diagnostics: Vec<Diagnostic>,
+    #[doc = "Imported sources and manifests loaded before the failure, for cache reuse."]
+    pub imports: ImportSnapshot,
 }
 
 #[doc = "Result of [`parse_file_configured`]."]
@@ -233,7 +257,7 @@ pub fn parse_file_configured(
     path: &Path,
     src: &str,
     opts: &ParseFileOptions<'_>,
-) -> Result<ParsedFile, Vec<Diagnostic>> {
+) -> Result<ParsedFile, Box<ParseFileError>> {
     let parse_pass = |text: &str,
                       read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
                       known: Vec<crate::manifest::Manifest>| {
@@ -241,60 +265,80 @@ pub fn parse_file_configured(
             path,
             text,
             read,
+            opts.has_virtual,
             opts.capture_layout,
             opts.capture_doc,
             opts.manifest.clone(),
             known,
         )
     };
-    let finish_stub = |mut parsed: ParsedFile| {
+    let finish_stub = |mut parsed: ParsedFile, prev: ImportSnapshot| {
         if let Some(surface) = &mut parsed.doc_surface {
             crate::doc_surface::trim_stub(surface, src.len());
         }
+        parsed.imports.merge(prev);
         parsed.used_stub = true;
         parsed
     };
+    let merged_known = |snap: &ImportSnapshot| {
+        let mut known = opts.known_manifests.to_vec();
+        for m in snap.manifests() {
+            if !known.iter().any(|k| k.path() == m.path()) {
+                known.push(m.clone());
+            }
+        }
+        known
+    };
+    let retry_with_stub =
+        |orig_ds: Vec<Diagnostic>, first_snap: ImportSnapshot| match opts.library_stub {
+            Some(stub) => {
+                let stubbed = format!("{src}{stub}");
+                let read = |p: &Path| {
+                    if let Some(s) = first_snap.by_path().get(p) {
+                        return Ok(s.clone());
+                    }
+                    let key = crate::imports_load::normalize_key(p);
+                    if let Some(s) = first_snap.by_key().get(&key) {
+                        return Ok(s.clone());
+                    }
+                    (opts.read)(p)
+                };
+                let known = merged_known(&first_snap);
+                match parse_pass(&stubbed, &read, known).and_then(finish_parsed_file_snap) {
+                    Ok(parsed) => Ok(finish_stub(parsed, first_snap)),
+                    Err(mut retry_err) => {
+                        retry_err.imports.merge(first_snap);
+                        if opts.keep_orig_err {
+                            retry_err.diagnostics = orig_ds;
+                        }
+                        Err(retry_err)
+                    }
+                }
+            }
+            None => Err(Box::new(ParseFileError {
+                diagnostics: orig_ds,
+                imports: first_snap,
+            })),
+        };
     match parse_pass(src, opts.read, opts.known_manifests.to_vec()) {
         Ok((program, found, edition)) => match check(&program) {
             Ok(_) => Ok(pack_parsed_file(program, found, edition)),
-            Err(orig_ds) => match opts.library_stub {
-                Some(stub) => {
-                    let stubbed = format!("{src}{stub}");
-                    let read = |p: &Path| {
-                        if let Some(s) = found.imported_sources.by_path().get(p) {
-                            return Ok(s.clone());
-                        }
-                        let key = crate::imports_load::normalize_key(p);
-                        if let Some(s) = found.imported_sources.by_key().get(&key) {
-                            return Ok(s.clone());
-                        }
-                        (opts.read)(p)
-                    };
-                    let mut known = opts.known_manifests.to_vec();
-                    for m in found.imported_sources.manifests() {
-                        if !known.iter().any(|k| k.path() == m.path()) {
-                            known.push(m.clone());
-                        }
-                    }
-                    parse_pass(&stubbed, &read, known)
-                        .and_then(finish_parsed_file)
-                        .map(finish_stub)
-                        .map_err(|e| if opts.keep_orig_err { orig_ds } else { e })
-                }
-                None => Err(orig_ds),
-            },
+            Err(orig_ds) => retry_with_stub(orig_ds, found.imported_sources),
         },
-        Err(orig_ds) => match opts.library_stub {
-            Some(stub) => {
-                let stubbed = format!("{src}{stub}");
-                parse_pass(&stubbed, opts.read, opts.known_manifests.to_vec())
-                    .and_then(finish_parsed_file)
-                    .map(finish_stub)
-                    .map_err(|e| if opts.keep_orig_err { orig_ds } else { e })
-            }
-            None => Err(orig_ds),
-        },
+        Err(err) => retry_with_stub(err.diagnostics, err.imports),
     }
+}
+
+fn finish_parsed_file_snap(
+    (program, found, edition): (recant_ast::ast::Program, Found, &'static str),
+) -> Result<ParsedFile, Box<ParseFileError>> {
+    if let Err(diagnostics) = check(&program) {
+        return Err(Box::new(ParseFileError {
+            diagnostics,
+            imports: found.imported_sources,
+        }));
+    }
+    Ok(pack_parsed_file(program, found, edition))
 }
 
 fn finish_parsed_file(

@@ -1366,5 +1366,110 @@ fn doc_stdin_overlay_cache_manifest_safety_and_flag_forms() {
         );
         let rel_json = rel_res.ok();
         assert!(rel_json.contains("\"value\":\"4\""), "{rel_json}");
+
+        let out_sym = Tree::new("out-symlink", &[("outside/keep.txt", "keep\n")]);
+        fs::create_dir_all(out_sym.path().join("out_dir_link")).expect("create out_dir_link");
+        symlink(
+            out_sym.path().join("outside"),
+            out_sym.path().join("out_dir_link/modules"),
+        )
+        .expect("create modules symlink");
+        let dir_sym_res = doc_pipe(
+            out_sym.path(),
+            &[
+                "-",
+                "--stdin-filepath",
+                "sub/sample.rc",
+                "--out",
+                "out_dir_link",
+            ],
+            DOC_MOD,
+        );
+        dir_sym_res.says(Exit::Usage, "recant: documentation output path");
+        assert!(dir_sym_res.err.contains("traverses a symlink"));
+        assert!(!out_sym.path().join("outside/sub").exists());
+        assert!(!out_sym.path().join("out_dir_link/index.md").exists());
+
+        fs::create_dir_all(out_sym.path().join("out_file_link/modules"))
+            .expect("create out_file_link/modules");
+        symlink(
+            out_sym.path().join("outside/pwn.md"),
+            out_sym.path().join("out_file_link/modules/sample.md"),
+        )
+        .expect("create destination file symlink");
+        let file_sym_res = doc_pipe(
+            out_sym.path(),
+            &[
+                "-",
+                "--stdin-filepath",
+                "sample.rc",
+                "--out",
+                "out_file_link",
+            ],
+            DOC_MOD,
+        );
+        file_sym_res.says(Exit::Usage, "recant: documentation output path");
+        assert!(
+            file_sym_res
+                .err
+                .contains("refuses to write through a symlink")
+        );
+        assert!(!out_sym.path().join("outside/pwn.md").exists());
+        assert!(!out_sym.path().join("out_file_link/index.md").exists());
     }
+
+    let pkg_unsaved = Tree::new(
+        "pkg-unsaved",
+        &[
+            (
+                "proj/recant.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2027\"\n[dependencies]\npkg = \"vendor/pkg\"\n",
+            ),
+            (
+                "proj/vendor/pkg/recant.toml",
+                "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
+            ),
+            (
+                "proj/consumer.rc",
+                "//! Uses unsaved package module [`P::STEP`].\nedition \"2027\"\nimport \"pkg/unsaved.rc\" as P\n/// Copied step.\nconst RESULT: u32 = P::STEP\n/// State.\nx: u32\n/// Entry.\nfn main() { x += RESULT }\n",
+            ),
+        ],
+    );
+    let pkg_direct = doc_pipe(
+        pkg_unsaved.path(),
+        &[
+            "proj/consumer.rc",
+            "-",
+            "--stdin-filepath",
+            "proj/vendor/pkg/unsaved.rc",
+            "--json",
+        ],
+        "//! Unsaved package root module.\nedition \"2027\"\n/// Step.\nconst STEP: u32 = 3\n",
+    );
+    let pkg_direct_out = pkg_direct.ok();
+    assert!(
+        pkg_direct_out.contains("\"value\":\"3\""),
+        "{pkg_direct_out}"
+    );
+    assert!(
+        pkg_direct_out.contains("\"target\":\"vendor/pkg/unsaved.rc\""),
+        "{pkg_direct_out}"
+    );
+    let pkg_src = doc_pipe(
+        pkg_unsaved.path(),
+        &[
+            "proj/consumer.rc",
+            "-",
+            "--stdin-filepath",
+            "proj/vendor/pkg/src/unsaved.rc",
+            "--json",
+        ],
+        "//! Unsaved package src module.\nedition \"2027\"\n/// Step.\nconst STEP: u32 = 5\n",
+    );
+    let pkg_src_out = pkg_src.ok();
+    assert!(pkg_src_out.contains("\"value\":\"5\""), "{pkg_src_out}");
+    assert!(
+        pkg_src_out.contains("\"target\":\"vendor/pkg/src/unsaved.rc\""),
+        "{pkg_src_out}"
+    );
 }

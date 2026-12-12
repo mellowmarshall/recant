@@ -6,7 +6,7 @@ use recant_ast::diag::Code;
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::imports_exports::merge_exports;
-use crate::imports_path::{directory, resolve};
+use crate::imports_path::{directory, resolve_with};
 use crate::imports_span::anchor;
 use crate::lexer::Token;
 use crate::parse::{FileContext, Parsed, parse_tokens};
@@ -174,7 +174,8 @@ impl Loader {
         prefix: &str,
     ) -> Option<usize> {
         let from_dir = directory(file.path);
-        let target = match resolve(from_dir, file.manifest.as_ref(), raw) {
+        let has_virtual = |p: &Path| file.has_virtual.is_some_and(|check| check(p));
+        let target = match resolve_with(from_dir, file.manifest.as_ref(), raw, &has_virtual) {
             Ok(path) => path,
             Err(e) => {
                 self.errors

@@ -329,13 +329,14 @@ pub(crate) fn command(args: &Args) -> Result<Exit, Exit> {
     Ok(Exit::Ok)
 }
 
-fn safe_dest(root: &Path, rel: &str) -> Result<PathBuf, Exit> {
+fn validate_rel_segments(rel: &str) -> Result<Vec<&str>, Exit> {
     if rel.is_empty() || rel.contains(['\\', '\0']) {
         return Err(fail(
             Exit::Usage,
             format!("invalid documentation output path `{rel}`"),
         ));
     }
+    let mut segs = Vec::new();
     let mut clean = PathBuf::new();
     for seg in rel.split('/') {
         if matches!(seg, "" | "." | "..") {
@@ -344,68 +345,172 @@ fn safe_dest(root: &Path, rel: &str) -> Result<PathBuf, Exit> {
                 format!("invalid documentation output path `{rel}`"),
             ));
         }
+        segs.push(seg);
         clean.push(seg);
     }
-    if !clean
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    if segs.is_empty()
+        || !clean
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
     {
         return Err(fail(
             Exit::Usage,
             format!("invalid documentation output path `{rel}`"),
         ));
     }
-    let dest = root.join(&clean);
-    let parent = dest
-        .parent()
-        .ok_or_else(|| fail(Exit::Usage, format!("invalid output path `{rel}`")))?;
-    fs::create_dir_all(parent).map_err(|e| fail(Exit::Io, format!("{}: {e}", parent.display())))?;
-    let canon_parent = fs::canonicalize(parent)
-        .map_err(|e| fail(Exit::Io, format!("{}: {e}", parent.display())))?;
-    if !canon_parent.starts_with(root) {
-        return Err(fail(
+    Ok(segs)
+}
+
+fn check_existing_dest(root: &Path, rel: &str, segs: &[&str]) -> Result<PathBuf, Exit> {
+    let (file_seg, parent_segs) = segs.split_last().ok_or_else(|| {
+        fail(
             Exit::Usage,
-            format!("documentation output path `{rel}` escapes output directory"),
-        ));
+            format!("invalid documentation output path `{rel}`"),
+        )
+    })?;
+    let mut cur = root.to_path_buf();
+    let mut missing = false;
+    for seg in parent_segs {
+        cur.push(seg);
+        if missing {
+            continue;
+        }
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(fail(
+                        Exit::Usage,
+                        format!("documentation output path `{rel}` traverses a symlink"),
+                    ));
+                }
+                if !meta.file_type().is_dir() {
+                    return Err(fail(
+                        Exit::Io,
+                        format!("{}: not a directory", cur.display()),
+                    ));
+                }
+                let canon = fs::canonicalize(&cur)
+                    .map_err(|e| fail(Exit::Io, format!("{}: {e}", cur.display())))?;
+                if !canon.starts_with(root) {
+                    return Err(fail(
+                        Exit::Usage,
+                        format!("documentation output path `{rel}` escapes output directory"),
+                    ));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing = true,
+            Err(e) => return Err(fail(Exit::Io, format!("{}: {e}", cur.display()))),
+        }
     }
-    Ok(dest)
+    cur.push(file_seg);
+    if !missing {
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(fail(
+                    Exit::Usage,
+                    format!("documentation output path `{rel}` refuses to write through a symlink"),
+                ));
+            }
+            Ok(meta) if !meta.file_type().is_file() => {
+                return Err(fail(
+                    Exit::Io,
+                    format!("{}: expected a regular file", cur.display()),
+                ));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(fail(Exit::Io, format!("{}: {e}", cur.display()))),
+        }
+    }
+    Ok(cur)
+}
+
+fn create_safe_parents(root: &Path, rel: &str, segs: &[&str]) -> Result<(), Exit> {
+    let (_, parent_segs) = segs.split_last().ok_or_else(|| {
+        fail(
+            Exit::Usage,
+            format!("invalid documentation output path `{rel}`"),
+        )
+    })?;
+    let mut cur = root.to_path_buf();
+    for seg in parent_segs {
+        cur.push(seg);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(fail(
+                    Exit::Usage,
+                    format!("documentation output path `{rel}` traverses a symlink"),
+                ));
+            }
+            Ok(meta) if !meta.file_type().is_dir() => {
+                return Err(fail(
+                    Exit::Io,
+                    format!("{}: not a directory", cur.display()),
+                ));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&cur)
+                    .map_err(|e| fail(Exit::Io, format!("{}: {e}", cur.display())))?;
+            }
+            Err(e) => return Err(fail(Exit::Io, format!("{}: {e}", cur.display()))),
+        }
+    }
+    Ok(())
 }
 
 fn write_tree(dir: &Path, format: Format, json: bool, set: &DocSet) -> Result<(), Exit> {
-    fs::create_dir_all(dir).map_err(|e| fail(Exit::Io, format!("{}: {e}", dir.display())))?;
-    let root =
-        fs::canonicalize(dir).map_err(|e| fail(Exit::Io, format!("{}: {e}", dir.display())))?;
-    let mut written = std::collections::HashSet::new();
-    let mut put = |rel: &str, body: String| -> Result<(), Exit> {
-        let dest = safe_dest(&root, rel)?;
-        if !written.insert(dest.clone()) {
+    let mut entries: Vec<(String, String)> = Vec::new();
+    if matches!(format, Format::Md | Format::Both) {
+        entries.push(("index.md".into(), doc_render::render_index_md(set)));
+        for m in &set.modules {
+            entries.push((
+                doc_render::mod_file(&m.path, "md"),
+                doc_render::render_module_md(m, set),
+            ));
+        }
+    }
+    if matches!(format, Format::Html | Format::Both) {
+        entries.push(("index.html".into(), doc_render::render_index_html(set)));
+        for m in &set.modules {
+            entries.push((
+                doc_render::mod_file(&m.path, "html"),
+                doc_render::render_module_html(m, set),
+            ));
+        }
+    }
+    if json {
+        entries.push(("doc.json".into(), doc_json::render(set)));
+    }
+    let validated: Vec<Vec<&str>> = entries
+        .iter()
+        .map(|(rel, _)| validate_rel_segments(rel))
+        .collect::<Result<_, _>>()?;
+    let mut seen_rel = std::collections::HashSet::new();
+    for (rel, _) in &entries {
+        if !seen_rel.insert(rel.as_str()) {
             return Err(fail(
                 Exit::Usage,
                 format!("duplicate documentation output path `{rel}`"),
             ));
         }
-        fs::write(&dest, body).map_err(|e| fail(Exit::Io, format!("{}: {e}", dest.display())))
-    };
-    if matches!(format, Format::Md | Format::Both) {
-        put("index.md", doc_render::render_index_md(set))?;
-        for m in &set.modules {
-            put(
-                &doc_render::mod_file(&m.path, "md"),
-                doc_render::render_module_md(m, set),
-            )?;
-        }
     }
-    if matches!(format, Format::Html | Format::Both) {
-        put("index.html", doc_render::render_index_html(set))?;
-        for m in &set.modules {
-            put(
-                &doc_render::mod_file(&m.path, "html"),
-                doc_render::render_module_html(m, set),
-            )?;
-        }
+    fs::create_dir_all(dir).map_err(|e| fail(Exit::Io, format!("{}: {e}", dir.display())))?;
+    let root =
+        fs::canonicalize(dir).map_err(|e| fail(Exit::Io, format!("{}: {e}", dir.display())))?;
+    let mut dests = Vec::with_capacity(entries.len());
+    for ((rel, _), segs) in entries.iter().zip(&validated) {
+        dests.push(check_existing_dest(&root, rel, segs)?);
     }
-    if json {
-        put("doc.json", doc_json::render(set))?;
+    for (((rel, body), segs), dest) in entries.iter().zip(&validated).zip(&dests) {
+        create_safe_parents(&root, rel, segs)?;
+        if fs::symlink_metadata(dest).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(fail(
+                Exit::Usage,
+                format!("documentation output path `{rel}` refuses to write through a symlink"),
+            ));
+        }
+        fs::write(dest, body).map_err(|e| fail(Exit::Io, format!("{}: {e}", dest.display())))?;
     }
     Ok(())
 }

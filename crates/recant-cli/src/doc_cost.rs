@@ -25,8 +25,10 @@ pub(crate) fn check_and_cost(
     let stub = crate::source_entry::library_stub(src);
     let parsed = {
         let read = |p: &Path| cache.read(p);
+        let has_virtual = |p: &Path| cache.contains(p);
         let opts = ParseFileOptions {
             read: &read,
+            has_virtual: Some(&has_virtual),
             manifest,
             known_manifests: cache.manifests(),
             capture_layout: false,
@@ -35,12 +37,18 @@ pub(crate) fn check_and_cost(
             keep_orig_err: true,
         };
         contracts::parse_file_configured(raw, src, &opts)
-    }
-    .map_err(|ds| {
-        stages::report(label, &ds, src);
-        Exit::Diagnostics
-    })?;
-    cache.merge(&parsed.imports);
+    };
+    let parsed = match parsed {
+        Ok(parsed) => {
+            cache.merge(&parsed.imports);
+            parsed
+        }
+        Err(err) => {
+            cache.merge(&err.imports);
+            stages::report(label, &err.diagnostics, src);
+            return Err(Exit::Diagnostics);
+        }
+    };
     let owned = match (parsed.used_stub, stub) {
         (true, Some(stub)) => format!("{src}{stub}"),
         _ => src.to_string(),

@@ -424,10 +424,18 @@ pub(crate) fn extract_imports(
         .filter_map(|imp| {
             let lit = kid(imp, Rule::StringLiteral)?;
             let raw = strip_quotes(&toks.get(lit.start)?.text)?;
+            let has_virtual = |p: &Path| {
+                canon_map.contains_key(p)
+                    || resolve_virtual_path(&p.to_string_lossy())
+                        .is_some_and(|v| canon_map.contains_key(&v))
+            };
             let path = match manifest {
-                Some(m) => {
-                    recant_syntax::resolve_import_with_manifest(parse_path, m.as_ref(), &raw)
-                }
+                Some(m) => recant_syntax::resolve_import_with_manifest_overlay(
+                    parse_path,
+                    m.as_ref(),
+                    &raw,
+                    &has_virtual,
+                ),
                 None => recant_syntax::resolve_import(link_base, &raw),
             }
             .unwrap_or_else(|_| parent.join(&raw));

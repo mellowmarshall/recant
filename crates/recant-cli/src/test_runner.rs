@@ -305,8 +305,10 @@ pub(crate) fn test_source_at(
         Some(cache) => {
             let result = {
                 let read = |p: &Path| cache.read(p);
+                let has_virtual = |p: &Path| cache.contains(p);
                 let opts = recant_syntax::contracts::ParseFileOptions {
                     read: &read,
+                    has_virtual: Some(&has_virtual),
                     manifest: manifest.cloned(),
                     known_manifests: cache.manifests(),
                     capture_layout: need_layout,
@@ -316,15 +318,22 @@ pub(crate) fn test_source_at(
                 };
                 recant_syntax::contracts::parse_file_configured(parse_path, &src, &opts)
             };
-            if let Ok(parsed) = &result {
-                cache.merge(&parsed.imports);
+            match result {
+                Ok(parsed) => {
+                    cache.merge(&parsed.imports);
+                    Ok(parsed)
+                }
+                Err(err) => {
+                    cache.merge(&err.imports);
+                    Err(err.diagnostics)
+                }
             }
-            result
         }
         None => {
             let read = |p: &Path| fs::read_to_string(p);
             let opts = recant_syntax::contracts::ParseFileOptions {
                 read: &read,
+                has_virtual: None,
                 manifest: manifest.cloned(),
                 known_manifests: &[],
                 capture_layout: need_layout,
@@ -333,6 +342,7 @@ pub(crate) fn test_source_at(
                 keep_orig_err: false,
             };
             recant_syntax::contracts::parse_file_configured(parse_path, &src, &opts)
+                .map_err(|err| err.diagnostics)
         }
     };
     let module = match parsed {

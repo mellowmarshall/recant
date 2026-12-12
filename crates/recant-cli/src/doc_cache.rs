@@ -61,6 +61,19 @@ impl DocCache {
         }
     }
 
+    pub(crate) fn contains(&self, path: &Path) -> bool {
+        if self.by_path.contains_key(path) {
+            return true;
+        }
+        let raw = path.to_string_lossy();
+        if let Some(virt) = resolve_virtual_path(&raw)
+            && self.by_key.contains_key(&virt)
+        {
+            return true;
+        }
+        canonicalize_or_virtual(&raw).is_some_and(|canon| self.by_key.contains_key(&canon))
+    }
+
     pub(crate) fn read(&self, path: &Path) -> std::io::Result<String> {
         if let Some(src) = self.by_path.get(path) {
             return Ok(src.clone());

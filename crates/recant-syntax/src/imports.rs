@@ -72,6 +72,7 @@ fn build_program_inner(
 ) -> Result<Program, Vec<Diagnostic>> {
     crate::imports_alias::check(root_cst, root.toks, root_imports).map_err(|d| vec![d])?;
     let (mut modules, mut errors) = load_graph(file, root_imports);
+    root.save_imports(&file.known_manifests, &modules);
     if errors.iter().any(|d| d.code == Code::UnknownEdition) {
         return Err(recant_ast::diag::sorted_unique(errors));
     }
@@ -87,11 +88,11 @@ fn build_program_inner(
     let host = crate::host_layout::capture(Some(file), &tokens, &tree, &initial_layout, &modules);
     crate::method_calls::prepare(&mut tree, &mut tokens, &initial_layout, &mut modules)?;
     crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial_layout, &mut modules)?;
-    let snapshot = crate::contracts::ImportSnapshot::from_loaded(&file.known_manifests, &modules);
     let reader = Reader::with_doc(&tokens, file.capture_doc, doc_types);
     let result = build_loaded(&reader, &tree, modules, initial_layout, errors);
+    let snap = root.contracts.borrow().imported_sources.clone();
     root.contracts
-        .replace(reader.contracts.take().with_parsed(snapshot, host));
+        .replace(reader.contracts.take().with_parsed(snap, host));
     result
 }
 

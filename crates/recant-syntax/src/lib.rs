@@ -145,7 +145,10 @@ mod wide_stmt;
 mod with_invert;
 mod with_uncompute;
 
-pub use imports_path::{resolve_import, resolve_import_with_manifest, stdlib_roots};
+pub use imports_path::{
+    resolve_import, resolve_import_with_manifest, resolve_import_with_manifest_overlay,
+    stdlib_roots,
+};
 pub use literals::decode_byte_string;
 pub use parse::{parse, parse_file};
 

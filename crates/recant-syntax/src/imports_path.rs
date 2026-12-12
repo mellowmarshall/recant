@@ -34,10 +34,29 @@ pub fn resolve_import_with_manifest(
     resolve(directory(from), manifest, raw)
 }
 
+#[doc = "Resolve an import from `from` using a pre-validated optional manifest and a virtual-file overlay predicate."]
+pub fn resolve_import_with_manifest_overlay(
+    from: &Path,
+    manifest: Option<&Manifest>,
+    raw: &str,
+    has_virtual: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, String> {
+    resolve_with(directory(from), manifest, raw, has_virtual)
+}
+
 pub(crate) fn resolve(
     dir: &Path,
     manifest: Option<&Manifest>,
     raw: &str,
+) -> Result<PathBuf, String> {
+    resolve_with(dir, manifest, raw, &|_| false)
+}
+
+pub(crate) fn resolve_with(
+    dir: &Path,
+    manifest: Option<&Manifest>,
+    raw: &str,
+    has_virtual: &dyn Fn(&Path) -> bool,
 ) -> Result<PathBuf, String> {
     if raw.is_empty() {
         return Err("import path cannot be empty".into());
@@ -50,14 +69,18 @@ pub(crate) fn resolve(
     if let Some((name, suffix)) = raw.split_once('/') {
         let module = Path::new(suffix);
         if name == "std" {
-            return within(&stdlib(dir, manifest)?, module, raw, false);
+            return within(&stdlib(dir, manifest)?, module, raw, false, has_virtual);
         }
         if let Some(project) = manifest
             && let Some(root) = project.dependencies.get(name)
         {
-            return within(&project.root().join(root), module, raw, true);
+            return within(&project.root().join(root), module, raw, true, has_virtual);
         }
-        if manifest.is_some() && !matches!(name, "." | "..") && !candidate.is_file() {
+        if manifest.is_some()
+            && !matches!(name, "." | "..")
+            && !candidate.is_file()
+            && !has_virtual(&candidate)
+        {
             return Err(format!(
                 "unknown dependency {name:?} in import {raw:?}; declare it in recant.toml or use an explicit relative path"
             ));
@@ -181,7 +204,13 @@ fn stdlib_in(
         })
 }
 
-fn within(root: &Path, module: &Path, raw: &str, src_fallback: bool) -> Result<PathBuf, String> {
+fn within(
+    root: &Path,
+    module: &Path,
+    raw: &str,
+    src_fallback: bool,
+    has_virtual: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, String> {
     if module.as_os_str().is_empty()
         || module.as_os_str().as_encoded_bytes().contains(&b'\\')
         || module
@@ -204,26 +233,67 @@ fn within(root: &Path, module: &Path, raw: &str, src_fallback: bool) -> Result<P
             root.display()
         ));
     }
-    let primary = root.join(module);
-    let candidate = match fs::symlink_metadata(&primary) {
-        Err(e) if src_fallback && e.kind() == io::ErrorKind::NotFound => {
-            root.join("src").join(module)
+    let check_within = |target: PathBuf| -> Result<PathBuf, String> {
+        if !target.starts_with(&root) {
+            return Err(format!(
+                "named import {raw:?} escapes its module root {}",
+                root.display()
+            ));
         }
-        _ => primary,
+        Ok(target)
     };
-    let target = fs::canonicalize(&candidate).map_err(|e| {
-        format!(
-            "cannot resolve named import {raw:?} at {}: {e}",
-            candidate.display()
-        )
-    })?;
-    if !target.starts_with(&root) {
-        return Err(format!(
-            "named import {raw:?} escapes its module root {}",
-            root.display()
-        ));
+    let resolve_one = |cand: &Path| -> Result<Option<PathBuf>, String> {
+        match fs::symlink_metadata(cand) {
+            Ok(_) => match fs::canonicalize(cand) {
+                Ok(target) => check_within(target).map(Some),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    let virt = resolve_virtual_path(cand);
+                    if has_virtual(&virt) || has_virtual(cand) {
+                        return check_within(virt).map(Some);
+                    }
+                    Err(format!(
+                        "cannot resolve named import {raw:?} at {}: {e}",
+                        cand.display()
+                    ))
+                }
+                Err(e) => Err(format!(
+                    "cannot resolve named import {raw:?} at {}: {e}",
+                    cand.display()
+                )),
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let virt = resolve_virtual_path(cand);
+                if has_virtual(&virt) || has_virtual(cand) {
+                    return check_within(virt).map(Some);
+                }
+                Ok(None)
+            }
+            Err(e) => Err(format!(
+                "cannot resolve named import {raw:?} at {}: {e}",
+                cand.display()
+            )),
+        }
+    };
+    let primary = root.join(module);
+    if let Some(found) = resolve_one(&primary)? {
+        return Ok(found);
     }
-    Ok(target)
+    if src_fallback {
+        let alt = root.join("src").join(module);
+        if let Some(found) = resolve_one(&alt)? {
+            return Ok(found);
+        }
+    }
+    let missing = if src_fallback {
+        root.join("src").join(module)
+    } else {
+        primary
+    };
+    let err = fs::canonicalize(&missing).unwrap_err();
+    Err(format!(
+        "cannot resolve named import {raw:?} at {}: {err}",
+        missing.display()
+    ))
 }
 
 #[cfg(test)]

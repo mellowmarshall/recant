@@ -417,3 +417,52 @@ fn stdlib_galois_doc_lint_fmt_and_showcase() {
     run_source(text, 2, &paths, &[(start, Some(want))], false);
     run_source("edition \"2027\"\nimport \"std/galois.rc\"\nx: u8\ny: u8\n#[budget(erased_bits <= 0)]\nfn main() { assert SBOX[0x53] == 0xed; cant gf256_xtime_acc(&mut y,&x) }".into(),2,&["x","y"],&[(vec![0x80,0x5a],Some(vec![0x80,0x41]))],true);
 }
+
+#[test]
+fn stdlib_galois_indexed_scalar_borrows_and_mix_column_cases() {
+    let mix_ref = |c: [u32; 4]| -> Vec<u32> {
+        (0..4)
+            .map(|i| {
+                product(c[i], 2) ^ product(c[(i + 1) & 3], 3) ^ c[(i + 2) & 3] ^ c[(i + 3) & 3]
+            })
+            .collect()
+    };
+    let cols: [[u32; 4]; 6] = [
+        [SHIFT[0], SHIFT[1], SHIFT[2], SHIFT[3]],
+        [SHIFT[4], SHIFT[5], SHIFT[6], SHIFT[7]],
+        [SHIFT[8], SHIFT[9], SHIFT[10], SHIFT[11]],
+        [SHIFT[12], SHIFT[13], SHIFT[14], SHIFT[15]],
+        [0x01, 0x02, 0x04, 0x08],
+        [0x80, 0x7f, 0xfe, 0x01],
+    ];
+    let mix_cases: Vec<_> = cols
+        .iter()
+        .map(|&c| (c.to_vec(), Some(mix_ref(c))))
+        .collect();
+    suite(
+        "col: [u8; 4]",
+        "cant g::aes_mix_column(&mut col)",
+        &["col[0]", "col[1]", "col[2]", "col[3]"],
+        &mix_cases,
+    );
+    let (sbox, _) = sbox_vectors();
+    let before = vec![0x00, 0x53, 0x80, 0xff, 0xa5, 0x5a, 0x3c, 0x96];
+    let after = vec![
+        sbox[0x00],
+        sbox[0x53],
+        sbox[0x80],
+        sbox[0xff],
+        0xa5 ^ product(sbox[0x00], 2),
+        0x5a ^ product(sbox[0x53], 2),
+        0x3c ^ product(sbox[0x80], 2),
+        0x96 ^ product(sbox[0xff], 2),
+    ];
+    suite(
+        "blk: [u8; 4]\nout: [u8; 4]",
+        "for i in 0..4 { cant g::aes_sub_byte(&mut blk[i]); cant g::gf256_xtime_acc(&mut out[i], &blk[i]) }",
+        &[
+            "blk[0]", "blk[1]", "blk[2]", "blk[3]", "out[0]", "out[1]", "out[2]", "out[3]",
+        ],
+        &[(before, Some(after))],
+    );
+}

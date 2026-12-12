@@ -129,12 +129,7 @@ fn crc8_smbus_byte(crc: &mut u8, byte: &u8) {
 fn crc8_smbus_block<const N: u32>(crc: &mut u8, data: &[u8; N], n: &u32) {
   assert n <= len(data)
   for i in 0..n {
-    with {
-      let byte: u8 = 0;
-      byte ^= data[i]
-    } do {
-      cant crc8_smbus_byte(crc, &byte)
-    }
+    cant crc8_smbus_byte(crc, &data[i])
   }
   assert n <= len(data)
 }
@@ -160,12 +155,7 @@ fn crc16_ccitt_byte(crc: &mut u16, byte: &u8) {
 fn crc16_ccitt_block<const N: u32>(crc: &mut u16, data: &[u8; N], n: &u32) {
   assert n <= len(data)
   for i in 0..n {
-    with {
-      let byte: u8 = 0;
-      byte ^= data[i]
-    } do {
-      cant crc16_ccitt_byte(crc, &byte)
-    }
+    cant crc16_ccitt_byte(crc, &data[i])
   }
   assert n <= len(data)
 }
@@ -193,12 +183,7 @@ fn fletcher16_byte(sum1: &mut u32, sum2: &mut u32, byte: &u8) {
 fn fletcher16_block<const N: u32>(sum1: &mut u32, sum2: &mut u32, data: &[u8; N], n: &u32) {
   assert n <= len(data)
   for i in 0..n {
-    with {
-      let byte: u8 = 0;
-      byte ^= data[i]
-    } do {
-      cant fletcher16_byte(sum1, sum2, &byte)
-    }
+    cant fletcher16_byte(sum1, sum2, &data[i])
   }
   assert n <= len(data)
 }
@@ -226,12 +211,7 @@ fn adler32_byte(a: &mut u32, b: &mut u32, byte: &u8) {
 fn adler32_block<const N: u32>(a: &mut u32, b: &mut u32, data: &[u8; N], n: &u32) {
   assert n <= len(data)
   for i in 0..n {
-    with {
-      let byte: u8 = 0;
-      byte ^= data[i]
-    } do {
-      cant adler32_byte(a, b, &byte)
-    }
+    cant adler32_byte(a, b, &data[i])
   }
   assert n <= len(data)
 }
@@ -254,17 +234,16 @@ fn xor8_block<const N: u32>(acc: &mut u8, data: &[u8; N], n: &u32) {
 #[budget(erased_bits <= 0)]
 fn lrc8_block<const N: u32>(acc: &mut u8, data: &[u8; N], n: &u32) {
   assert n <= len(data) && acc <= 255
-  for i in 0..n {
-    with {
-      let byte: u8 = 0;
+  local byte: u8 = 0 {
+    for i in 0..n {
       byte ^= data[i]
-    } do {
       acc -= byte
       if acc > 255 {
         acc += 255
         acc += 1
       } fi acc + byte > 255
+      byte ^= data[i]
     }
-  }
+  } delocal byte = 0
   assert n <= len(data) && acc <= 255
 }

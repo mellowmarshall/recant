@@ -61,10 +61,11 @@ const fn mod_inv(a: u32, q: u32) -> u32 {
 
 /// Reference `O(N^2)` DFT over `Z_Q`: `out[k] = sum arr[j] * ROOT^(j*k)`.
 const fn ntt_ref<const N: u32, const Q: u32, const ROOT: u32>(arr: [u32; N]) -> [u32; N] {
+  let pows = [mod_pow(ROOT, e, Q) for e in 0..N]
   let mut out: [u32; N] = [0; N]
   for k in 0..N {
     for j in 0..N {
-      out[k] = (out[k] + mod_mul(arr[j], mod_pow(ROOT, (j * k) % N, Q), Q)) % Q
+      out[k] = (out[k] + mod_mul(arr[j], pows[(j * k) % N], Q)) % Q
     }
   }
   out

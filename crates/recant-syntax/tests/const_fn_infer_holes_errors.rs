@@ -261,7 +261,8 @@ fn non_user_const_fn_positions_and_imported_bindings_stay_rejected() {
         "const X = missing::<_>(H)",
         "struct Box<const N: u32> { data: [u32; N] }\nb: Box<_>",
         "struct Box<const N: u32> { data: [u32; N] }\nconst X = Box::<_>::VAL\nimpl<const N: u32> Box<N> { const VAL: u32 = N }\nfn main() {}",
-        "x: [i32; 16]\nfn work<const N: u32, const K: u32>(a: &mut [i32; N]) { a[0] += (K as i32) }\nfn main() { cant work::<_, 1>(&mut x) }",
+        "x: [i32; 16]\nfn work<const N: u32, const K: u32>(a: &mut [i32; N]) { a[0] += (K as i32) }\nfn main() { cant work::<16, _>(&mut x) }",
+        "x: [i32; 16]\nfn work<const N: u32, const K: u32>(a: &mut [i32; N]) { a[0] += (K as i32) }\nfn main() { cant work::<(_), 1>(&mut x) }",
     ] {
         let source = if extra.contains("fn main()") {
             format!("{HEADER}{extra}\n")

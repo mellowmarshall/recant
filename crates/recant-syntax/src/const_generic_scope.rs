@@ -2,11 +2,43 @@ use crate::const_generic_procs::Scope;
 use crate::const_generic_types::{Expansion, Failure};
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
-use crate::read::kids;
+use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
 use recant_ast::diag::Code;
 
 impl Expansion {
+    pub fn refresh_constants(&mut self, unit: usize) {
+        let u = &mut self.units[unit];
+        crate::assoc_consts::seed(&u.tree, &u.tokens, &mut u.layout);
+        let reader = Reader::new(&u.tokens);
+        for declaration in header_kids(&u.tree, Declaration) {
+            let d = &declaration.kids[0];
+            if d.rule == ArrayDeclaration
+                && let (Ok(name), Some(size)) = (
+                    reader.name(kids(d, Identifier)[0]),
+                    kids(d, ConstWord).first(),
+                )
+                && let Ok(word) = reader.const_word(size)
+                && let Some(len) = crate::structs::resolve_const(&word, &u.layout, &mut Vec::new())
+            {
+                if let Ok(dims) = crate::const_generics_infer::axis_words(d, &u.tokens, &u.layout) {
+                    u.layout.array_dims.insert(name.text.clone(), dims);
+                }
+                u.layout.array_lengths.insert(name.text, len);
+            }
+            if d.rule != ConstDeclaration {
+                continue;
+            }
+            if let (Ok(name), Ok(expr)) = (
+                reader.name(kids(d, Identifier)[0]),
+                reader.const_initializer(d),
+            ) && let Some(value) = expr.eval(&u.layout, &mut Vec::new())
+            {
+                u.layout.consts.insert(name.text, value);
+            }
+        }
+    }
+
     pub fn global_scope(&self, unit: usize) -> Result<Scope, Failure> {
         let mut scope = Scope::new();
         for d in header_kids(&self.units[unit].tree, Declaration) {

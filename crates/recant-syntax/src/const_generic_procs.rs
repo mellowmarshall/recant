@@ -80,7 +80,9 @@ impl Expansion {
         for list in kids(tree, ParameterList) {
             self.bind_scope(unit, list, &mut scope)?;
         }
-        self.proc_calls(unit, tree, &mut scope)
+        let mut bound_underscore =
+            crate::specialize_holes::params_bind_underscore(tree, &self.units[unit].tokens);
+        self.proc_calls(unit, tree, &mut scope, &mut bound_underscore)
     }
 
     fn proc_calls(
@@ -88,6 +90,7 @@ impl Expansion {
         unit: usize,
         node: &mut Cst,
         scope: &mut Scope,
+        bound_underscore: &mut bool,
     ) -> Result<(), Failure> {
         self.pattern_subject(unit, node, scope)?;
         if matches!(node.rule, CallStatement | UncallStatement) {
@@ -113,7 +116,14 @@ impl Expansion {
             else {
                 return Ok(());
             };
-            let values = self.infer_proc(unit, node, &template, scope, receiver.as_deref())?;
+            let values = self.infer_proc(
+                unit,
+                node,
+                &template,
+                scope,
+                receiver.as_deref(),
+                *bound_underscore,
+            )?;
             let concrete = self.instantiate_proc(&name, &template, values, unit, node)?;
             node.kids.retain(|n| n.rule != ConstArguments);
             if receiver.is_some() {
@@ -141,14 +151,19 @@ impl Expansion {
             return Ok(());
         }
         let mut inner = scope.clone();
+        let mut inner_bound = *bound_underscore;
         if matches!(node.rule, LocalStatement | LetStatement) {
             self.bind_scope(unit, node, &mut inner)?;
         }
+        if crate::specialize_holes::stmt_binds_underscore(node, &self.units[unit].tokens) {
+            inner_bound = true;
+        }
         for child in &mut node.kids {
-            self.proc_calls(unit, child, &mut inner)?;
+            self.proc_calls(unit, child, &mut inner, &mut inner_bound)?;
         }
         if matches!(node.rule, Statements | Statement | LetStatement) {
             *scope = inner;
+            *bound_underscore = inner_bound;
         }
         Ok(())
     }
@@ -160,6 +175,7 @@ impl Expansion {
         template: &Template,
         scope: &Scope,
         receiver: Option<&str>,
+        bound_underscore: bool,
     ) -> Result<Vec<u32>, Failure> {
         let mut values = HashMap::new();
         if let Some(args) = kids(call, ConstArguments).first() {
@@ -173,7 +189,14 @@ impl Expansion {
                 ));
             }
             for (p, w) in template.params.iter().zip(words) {
-                values.insert(p.text.clone(), self.word(unit, w)?);
+                if !crate::specialize_holes::is_unbound_hole(
+                    w,
+                    &self.units[unit].tokens,
+                    &self.units[unit].layout,
+                    bound_underscore,
+                ) {
+                    values.insert(p.text.clone(), self.word(unit, w)?);
+                }
             }
         }
         let formals: Vec<_> = kids(&template.tree, ParameterList)

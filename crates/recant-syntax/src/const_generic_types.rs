@@ -59,17 +59,24 @@ pub(crate) fn prepare(
             visible.extend(units[*dep].visible.iter().copied());
         }
         units.push(Unit {
+            layout: crate::specialize_holes::unit_layout(&m.cst, &m.tokens, &visible, modules, i),
             tree: m.cst.clone(),
             tokens: m.tokens.clone(),
-            layout: StructLayout::default(),
             visible,
         });
     }
+    let visible: HashSet<usize> = (0..=modules.len()).collect();
     units.push(Unit {
+        layout: crate::specialize_holes::unit_layout(
+            tree,
+            tokens,
+            &visible,
+            modules,
+            modules.len(),
+        ),
         tree: tree.clone(),
         tokens: tokens.clone(),
-        layout: StructLayout::default(),
-        visible: (0..=modules.len()).collect(),
+        visible,
     });
     let mut ex = Expansion {
         units,
@@ -113,6 +120,7 @@ impl Expansion {
             for j in visible {
                 base.consts.extend(self.units[j].layout.consts.clone());
             }
+            base.bound_underscore = self.units[i].layout.bound_underscore;
             self.units[i].layout = base;
             self.refresh_constants(i);
             self.taken.extend(
@@ -449,38 +457,6 @@ impl Expansion {
         self.instantiate_impls(name, &concrete, &values)?;
         self.active.remove(name);
         Ok(concrete)
-    }
-
-    pub fn refresh_constants(&mut self, unit: usize) {
-        let u = &mut self.units[unit];
-        crate::assoc_consts::seed(&u.tree, &u.tokens, &mut u.layout);
-        let reader = Reader::new(&u.tokens);
-        for declaration in header_kids(&u.tree, Declaration) {
-            let d = &declaration.kids[0];
-            if d.rule == ArrayDeclaration
-                && let (Ok(name), Some(size)) = (
-                    reader.name(kids(d, Identifier)[0]),
-                    kids(d, ConstWord).first(),
-                )
-                && let Ok(word) = reader.const_word(size)
-                && let Some(len) = crate::structs::resolve_const(&word, &u.layout, &mut Vec::new())
-            {
-                if let Ok(dims) = crate::const_generics_infer::axis_words(d, &u.tokens, &u.layout) {
-                    u.layout.array_dims.insert(name.text.clone(), dims);
-                }
-                u.layout.array_lengths.insert(name.text, len);
-            }
-            if d.rule != ConstDeclaration {
-                continue;
-            }
-            if let (Ok(name), Ok(expr)) = (
-                reader.name(kids(d, Identifier)[0]),
-                reader.const_initializer(d),
-            ) && let Some(value) = expr.eval(&u.layout, &mut Vec::new())
-            {
-                u.layout.consts.insert(name.text, value);
-            }
-        }
     }
 
     pub fn add_decl(&mut self, unit: usize, node: Cst) {

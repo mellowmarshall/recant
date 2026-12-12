@@ -2,6 +2,7 @@ use crate::analysis::Analysis;
 use crate::symbols::{Class, Symbol};
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
+use recant_syntax::lexer::Kind;
 
 impl Analysis {
     pub(crate) fn scalar_type<'a>(&'a self, file: usize, symbol: &'a Symbol) -> Option<&'a str> {
@@ -46,10 +47,51 @@ impl Analysis {
             .map(|ty| ty.unwrap_or("word"))
     }
 
-    fn call_result<'a>(&'a self, file: usize, expr: &Cst) -> Option<&'a str> {
+    fn sequence_receiver(&self, file: usize, base: usize) -> bool {
+        let tokens = &self.graph.files[file].tokens;
+        let offset = tokens[base].span.start;
+        if file == 0
+            && crate::const_receiver::receiver(self, base, offset)
+                .is_some_and(crate::const_receiver::Receiver::sequence)
+        {
+            return true;
+        }
+        if tokens[base].kind == Kind::ByteString
+            || self
+                .chain(file, base, offset)
+                .is_some_and(|(_, layers)| layers > 0)
+            || (tokens[base].text == "]"
+                && crate::const_receiver::opener(tokens, base).is_some_and(|open| {
+                    open == 0 || !crate::const_receiver::operand(&tokens[open - 1])
+                }))
+        {
+            return true;
+        }
+        if tokens[base].kind == Kind::Identifier
+            && let Some(hit) = self.resolve(file, base)
+        {
+            if crate::const_receiver::sequence(self, hit.file, hit.symbol, 0).is_some() {
+                return true;
+            }
+            if matches!(
+                self.const_pattern_type(hit.file, hit.symbol, 32),
+                Some(
+                    crate::const_pattern_symbols::ValueType::Array(_)
+                        | crate::const_pattern_symbols::ValueType::Rows(..)
+                )
+            ) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn call_result<'a>(&'a self, file: usize, expr: &Cst) -> Option<Option<&'a str>> {
         let tokens = &self.graph.files[file].tokens;
         let close = expr.end.checked_sub(1)?;
-        if !matches!(expr.rule, Rule::ConstCall | Rule::Primary) || tokens.get(close)?.text != ")" {
+        if !matches!(expr.rule, Rule::ConstCall | Rule::Primary | Rule::ConstAtom)
+            || tokens.get(close)?.text != ")"
+        {
             return None;
         }
         let open = crate::const_receiver::opener(tokens, close)?;
@@ -57,18 +99,43 @@ impl Analysis {
             return None;
         }
         let callee = crate::const_generics::callee(tokens, open)?;
-        if callee > expr.start && tokens[callee - 1].text == "." {
-            return (tokens[callee].text == "len"
-                && open + 1 == close
-                && self.resolve(file, callee).is_none())
-            .then_some("u32");
+        if callee < expr.start {
+            return None;
         }
-        if expr.rule != Rule::ConstCall || callee < expr.start {
+        if callee > expr.start && tokens[callee - 1].text == "." {
+            if let Some(hit) = self.resolve(file, callee) {
+                if hit.symbol.class != Class::ConstFunction {
+                    return None;
+                }
+                let ty = hit
+                    .symbol
+                    .scalar
+                    .as_deref()
+                    .filter(|ty| crate::symbols::scalar(ty));
+                return Some(ty);
+            }
+            if tokens[callee].text == "len" {
+                let builtin = callee + 1 == open
+                    && open + 1 == close
+                    && callee >= expr.start + 2
+                    && self.sequence_receiver(file, callee - 2);
+                return Some(builtin.then_some("u32"));
+            }
+            return None;
+        }
+        if expr.rule != Rule::ConstCall {
             return None;
         }
         let hit = self.resolve(file, callee)?;
-        let ty = hit.symbol.scalar.as_deref()?;
-        (hit.symbol.class == Class::ConstFunction && crate::symbols::scalar(ty)).then_some(ty)
+        if hit.symbol.class != Class::ConstFunction {
+            return None;
+        }
+        let ty = hit
+            .symbol
+            .scalar
+            .as_deref()
+            .filter(|ty| crate::symbols::scalar(ty));
+        Some(ty)
     }
 
     pub(crate) fn expression_type<'a>(
@@ -121,7 +188,7 @@ impl Analysis {
             | Rule::ByteStringLiteral => Some(None),
             _ => {
                 if let Some(ty) = self.call_result(file, expr) {
-                    return Some(Some(ty));
+                    return ty.map(Some);
                 }
                 let mut known = None;
                 for child in expr

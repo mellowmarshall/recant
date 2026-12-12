@@ -170,6 +170,10 @@ fn const_builtins_completion_hover_signature_and_diagnostics() {
         at(user_len_uri, user_len, user_len.find("Q.len").unwrap() + 3),
     );
     assert!(
+        q_hover.encode().contains("const fn len(self) -> u32"),
+        "user struct method len must show its own hover: {q_hover:?}"
+    );
+    assert!(
         !q_hover.encode().contains("built-in const method"),
         "user struct method len must not show array built-in hover: {q_hover:?}"
     );
@@ -178,7 +182,13 @@ fn const_builtins_completion_hover_signature_and_diagnostics() {
         at(user_len_uri, user_len, user_len.find("Q.len(").unwrap() + 6),
     );
     assert!(
-        !q_sig.encode().contains("fn len() -> u32"),
+        q_sig
+            .encode()
+            .contains("\"label\":\"const fn len() -> u32\""),
+        "user struct method len must show its own signature: {q_sig:?}"
+    );
+    assert!(
+        !q_sig.encode().contains("\"label\":\"fn len() -> u32\""),
         "user struct method len must not show array built-in signature: {q_sig:?}"
     );
     client.close();

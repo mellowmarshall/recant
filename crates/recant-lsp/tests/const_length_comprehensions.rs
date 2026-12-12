@@ -71,8 +71,9 @@ fn const_length_comprehensions_lsp_features_and_clean_diagnostics() {
     for name in ["ch_len", "ch_method", "ch_inc", "ch_arith", "grid_method"] {
         assert!(symbols.contains(name), "{name}: {symbols}");
     }
-    assert!(
-        client.diagnostics[URI].array().unwrap().is_empty(),
+    assert_eq!(
+        client.diagnostics.get(URI).map(Json::encode).as_deref(),
+        Some("[]"),
         "{:?}",
         client.diagnostics
     );
@@ -178,9 +179,226 @@ fn const_length_comprehensions_lsp_publishes_invalid_bound_diagnostics() {
         client.initialize();
         client.open(URI, &source);
         client.result("textDocument/documentSymbol", doc(URI));
-        let diagnostics = client.diagnostics[URI].encode();
+        let diagnostics = client
+            .diagnostics
+            .get(URI)
+            .expect("published diagnostics")
+            .encode();
         assert!(diagnostics.contains("R-WF-017"), "{decls}: {diagnostics}");
         assert!(diagnostics.contains(needle), "{decls}: {diagnostics}");
         client.close();
     }
+}
+
+#[test]
+fn user_impl_len_methods_are_not_misclassified_as_u32() {
+    let uri = "file:///const-length-comprehensions/user_len.rc";
+    let source = concat!(
+        "edition \"2027\"\n",
+        "struct S { x: u8 }\n",
+        "struct Signed { v: i16 }\n",
+        "struct Wrap { v: u8 }\n",
+        "struct WithArg { x: u8 }\n",
+        "struct WithGen { x: i16 }\n",
+        "const fn g(s: S) -> u8 {\n",
+        "  let n = s.len()\n",
+        "  let mut acc: u8 = n\n",
+        "  for k in 0..s.len() {\n",
+        "    acc += k\n",
+        "  }\n",
+        "  acc\n",
+        "}\n",
+        "const fn g_signed(s: Signed) -> i16 {\n",
+        "  let sv = s.len()\n",
+        "  sv\n",
+        "}\n",
+        "const fn g_wrap(r: Wrap) -> Wrap {\n",
+        "  let w = r.len()\n",
+        "  w\n",
+        "}\n",
+        "const fn g_arg(p: WithArg) -> u8 {\n",
+        "  let a = p.len(1)\n",
+        "  a\n",
+        "}\n",
+        "const fn g_gen(p: WithGen) -> i16 {\n",
+        "  let d = p.len::<2>()\n",
+        "  d\n",
+        "}\n",
+        "const fn g_qual(s: S) -> u8 {\n",
+        "  let q = S::len(s)\n",
+        "  q\n",
+        "}\n",
+        "const fn g_arr(arr: [S; 2]) -> u32 {\n",
+        "  let outer = arr.len()\n",
+        "  let inner = arr[0].len()\n",
+        "  let bl = b\"abc\".len()\n",
+        "  let bs = [b for b in 0..b\"abc\".len()]\n",
+        "  outer + (inner as u32) + bl + bs[0]\n",
+        "}\n",
+        "const S0: S = S { x: 3 }\n",
+        "const R0: u8 = g(S0)\n",
+        "const R1: i16 = g_signed(Signed { v: -4 })\n",
+        "const R2: Wrap = g_wrap(Wrap { v: 7 })\n",
+        "const R3: u8 = g_arg(WithArg { x: 2 })\n",
+        "const R4: i16 = g_gen(WithGen { x: 5 })\n",
+        "const R5: u8 = g_qual(S0)\n",
+        "const R6: u32 = g_arr([S0, S0])\n",
+        "out: u32\n",
+        "impl S {\n",
+        "  const fn len(self) -> u8 { self.x }\n",
+        "}\n",
+        "impl Signed {\n",
+        "  const fn len(self) -> i16 { self.v }\n",
+        "}\n",
+        "impl Wrap {\n",
+        "  const fn len(self) -> Wrap { self }\n",
+        "}\n",
+        "impl WithArg {\n",
+        "  const fn len(self, k: u8) -> u8 { self.x + k }\n",
+        "}\n",
+        "impl WithGen {\n",
+        "  const fn len<const K: u32>(self) -> i16 { self.x + (K as i16) }\n",
+        "}\n",
+        "fn main() {\n",
+        "  out += (R0 as u32) + (R1 as u32) + (R2.v as u32) + (R3 as u32) + (R4 as u32) + (R5 as u32) + R6\n",
+        "}\n",
+    );
+    recant_syntax::parse_checked(source).unwrap();
+    let mut client = Client::start();
+    client.initialize();
+    client.open(uri, source);
+    client.result("textDocument/documentSymbol", doc(uri));
+    assert_eq!(
+        client.diagnostics.get(uri).map(Json::encode).as_deref(),
+        Some("[]"),
+        "{:?}",
+        client.diagnostics
+    );
+
+    for (marker, name_offset, want, forbid) in [
+        ("let n = s.len()", 4, "variable · u8", Some("u32")),
+        ("for k in 0..s.len()", 4, "variable · u8", Some("u32")),
+        ("let sv = s.len()", 4, "variable · i16", Some("u32")),
+        ("let w = r.len()", 4, "variable · Wrap", Some("u32")),
+        ("let a = p.len(1)", 4, "variable · u8", Some("u32")),
+        ("let d = p.len::<2>()", 4, "variable · i16", Some("u32")),
+        ("let q = S::len(s)", 4, "variable · u8", Some("u32")),
+        ("let outer = arr.len()", 4, "variable · u32", None),
+        ("let inner = arr[0].len()", 4, "variable · u8", Some("u32")),
+        ("let bl = b\"abc\".len()", 4, "variable · u32", None),
+        ("b in 0..b\"abc\".len()", 0, "variable · u32", None),
+    ] {
+        let offset = source.find(marker).unwrap() + name_offset;
+        let hover = client.result("textDocument/hover", at(uri, source, offset));
+        let text = field(field(&hover, "contents"), "value").str().unwrap();
+        assert!(text.contains(want), "{marker}: {text}");
+        if let Some(bad) = forbid {
+            assert!(!text.contains(bad), "{marker}: {text}");
+        }
+    }
+
+    let user_dot = source.find("s.len()").unwrap() + "s.".len();
+    let user_hover = client
+        .result("textDocument/hover", at(uri, source, user_dot))
+        .encode();
+    assert!(
+        user_hover.contains("const fn len(self) -> u8"),
+        "{user_hover}"
+    );
+    assert!(
+        !user_hover.contains("built-in const method"),
+        "{user_hover}"
+    );
+    let user_def = client.result("textDocument/definition", at(uri, source, user_dot));
+    let def_start = byte(source, field(field(&user_def, "range"), "start"));
+    assert!(
+        source[def_start..].starts_with("len(self) -> u8"),
+        "{user_def:?}"
+    );
+
+    let elem_dot = source.find("arr[0].len()").unwrap() + "arr[0].".len();
+    let elem_hover = client
+        .result("textDocument/hover", at(uri, source, elem_dot))
+        .encode();
+    assert!(
+        elem_hover.contains("const fn len(self) -> u8"),
+        "{elem_hover}"
+    );
+
+    let arr_dot = source.find("arr.len()").unwrap() + "arr.".len();
+    let arr_hover = client
+        .result("textDocument/hover", at(uri, source, arr_dot))
+        .encode();
+    assert!(arr_hover.contains("fn len(self) -> u32"), "{arr_hover}");
+
+    let mut hint_params = doc(uri);
+    put(
+        &mut hint_params,
+        "range",
+        object([
+            ("start", position(source, 0)),
+            ("end", position(source, source.len())),
+        ]),
+    );
+    let hints = client.result("textDocument/inlayHint", hint_params);
+    let hint_pairs: Vec<(usize, String)> = hints
+        .array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            (
+                byte(source, field(h, "position")),
+                field(h, "label").str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    for (marker, want) in [
+        ("let n", ": u8"),
+        ("let sv", ": i16"),
+        ("let w", ": Wrap"),
+        ("let a", ": u8"),
+        ("let d", ": i16"),
+        ("let q", ": u8"),
+        ("let outer", ": u32"),
+        ("let inner", ": u8"),
+        ("let bl", ": u32"),
+    ] {
+        let end = source.find(marker).unwrap() + marker.len();
+        assert!(
+            hint_pairs
+                .iter()
+                .any(|(at, label)| *at == end && label == want),
+            "{marker} ({end}) expected {want}: {hint_pairs:?}"
+        );
+    }
+
+    let lit_uri = "file:///const-length-comprehensions/lit_len.rc";
+    let lit_source = concat!(
+        "edition \"2027\"\n",
+        "struct S { x: u8 }\n",
+        "const fn g() -> u8 {\n",
+        "  let n = S { x: 1 }.len()\n",
+        "  n\n",
+        "}\n",
+        "const R: u8 = g()\n",
+        "out: u32\n",
+        "impl S { const fn len(self) -> u8 { self.x } }\n",
+        "fn main() { out += R as u32 }\n",
+    );
+    recant_syntax::parse_checked(lit_source).unwrap();
+    client.open(lit_uri, lit_source);
+    client.result("textDocument/documentSymbol", doc(lit_uri));
+    assert_eq!(
+        client.diagnostics.get(lit_uri).map(Json::encode).as_deref(),
+        Some("[]"),
+        "{:?}",
+        client.diagnostics
+    );
+    let lit_n = lit_source.find("let n = S { x: 1 }.len()").unwrap() + 4;
+    let lit_hover = client
+        .result("textDocument/hover", at(lit_uri, lit_source, lit_n))
+        .encode();
+    assert!(!lit_hover.contains("u32"), "{lit_hover}");
+
+    client.close();
 }

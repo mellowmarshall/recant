@@ -5,7 +5,7 @@ use crate::utf16::Lines;
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 use recant_mir::{interp::Site, lower, park, wf};
-use recant_syntax::grammar::{KW_EDITION, KW_LEN};
+use recant_syntax::grammar::KW_EDITION;
 use recant_syntax::lexer::Kind;
 use std::cell::Cell;
 
@@ -216,7 +216,7 @@ impl Analysis {
         {
             return None;
         }
-        if token.matches_terminal(KW_LEN) && tokens.get(index + 1).is_some_and(|t| t.text == "(") {
+        if crate::keyword_docs::len_call(tokens, index) {
             return None;
         }
         if crate::keyword_docs::impl_header(tokens, index) {

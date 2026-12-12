@@ -1,4 +1,4 @@
-use recant_syntax::grammar::TERMINALS;
+use recant_syntax::grammar::{KW_LEN, TERMINALS};
 use recant_syntax::lexer::{Kind, Token};
 
 pub(crate) fn keywords(modern: bool) -> impl Iterator<Item = &'static str> {
@@ -94,6 +94,18 @@ pub(crate) fn retag(tokens: &[Token], index: usize) -> bool {
         && tokens
             .get(index + 1)
             .is_some_and(|next| next.kind == Kind::Identifier)
+}
+
+pub(crate) fn len_call(tokens: &[Token], index: usize) -> bool {
+    tokens
+        .get(index)
+        .is_some_and(|token| token.matches_terminal(KW_LEN))
+        && tokens.get(index + 1).is_some_and(|next| next.text == "(")
+        && (index == 0
+            || !matches!(
+                tokens[index - 1].text.as_str(),
+                "." | "::" | "fn" | "procedure" | "call" | "uncall" | "cant" | "recant"
+            ))
 }
 
 pub(crate) fn impl_header(tokens: &[Token], index: usize) -> bool {

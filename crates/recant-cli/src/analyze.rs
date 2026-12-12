@@ -314,22 +314,32 @@ fn analyze_gated(
 ) -> Result<(Analysis, Exit), Exit> {
     let src = stages::read(file)?;
     let (analysis, exit, _) =
-        analyze_gated_src((file, &src), lift, None, (opt, zero_burn), o, start)?;
+        analyze_gated_src((file, &src), lift, None, None, (opt, zero_burn), o, start)?;
     Ok((analysis, exit))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn analyze_gated_src(
     (file, src): (&str, &str),
     lift: Option<&str>,
     prelifted: Option<&recant_lift::Lifted>,
+    manifest: Option<Option<recant_syntax::manifest::Manifest>>,
     (opt, zero_burn): (bool, bool),
     o: &RunOpts,
     (input_words, sets): (&[u32], &[crate::named_store::Set]),
 ) -> Result<(Analysis, Exit, crate::analyze_deny::Denied), Exit> {
     let (prepared, store, lines, denied, ll) = match lift {
         Some(func) => {
-            let (prepared, store) =
-                crate::profile_input::input_src(file, src, Some(func), prelifted, o, opt, sets)?;
+            let (prepared, store) = crate::profile_input::input_src(
+                file,
+                src,
+                Some(func),
+                prelifted,
+                manifest,
+                o,
+                opt,
+                sets,
+            )?;
             (
                 prepared,
                 store,
@@ -339,7 +349,14 @@ fn analyze_gated_src(
             )
         }
         None => {
-            let compiled = stages::compile_native(file, src, opt, !sets.is_empty())?;
+            let compiled = stages::compile_native_with_manifest(
+                file,
+                std::path::Path::new(file),
+                src,
+                opt,
+                !sets.is_empty(),
+                manifest,
+            )?;
             let named = crate::named_store::resolve_prepared(
                 file,
                 src,
@@ -559,6 +576,7 @@ pub fn command(
         (file, &src),
         lift,
         None,
+        None,
         opt,
         start,
         json,
@@ -582,6 +600,7 @@ pub fn command_src(
         (file, src),
         lift,
         None,
+        None,
         opt,
         start,
         json,
@@ -595,6 +614,7 @@ pub(crate) fn command_prepared(
     (file, src): (&str, &str),
     lift: Option<&str>,
     prelifted: Option<&recant_lift::Lifted>,
+    manifest: Option<Option<recant_syntax::manifest::Manifest>>,
     opt: bool,
     (o, input, sets): (&RunOpts, &[u32], &[crate::named_store::Set]),
     json: bool,
@@ -606,6 +626,7 @@ pub(crate) fn command_prepared(
         (file, src),
         lift,
         prelifted,
+        manifest,
         (opt, zero_burn),
         o,
         (input, sets),

@@ -243,9 +243,19 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         }
         Cmd::Profile(mut a) => {
             let name = a.path().to_owned();
+            let manifest = match a.energy.as_ref() {
+                Some(e) if e.params.is_none() => Some(project::configuration(&name)?),
+                _ if a.stdin => Some(project::configuration(&name)?),
+                _ => None,
+            };
             let parsed_energy = match a.energy.as_mut() {
                 Some(e) => {
-                    e.params = project::energy_params(&name, e.params.take())?;
+                    e.params = project::defaults(
+                        manifest.as_ref().and_then(Option::as_ref),
+                        e.params.take(),
+                        |m| m.energy.params.as_ref(),
+                    )
+                    .map_err(|e| stages::fail(Exit::Usage, e))?;
                     Some(profile_energy::params(e)?)
                 }
                 None => None,
@@ -267,6 +277,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 (&name, &src),
                 a.lift.as_deref(),
                 prelifted.as_ref(),
+                manifest,
                 &a.opts,
                 (&a.input, &a.sets),
                 (a.opt, a.json, a.zero_burn),
@@ -292,6 +303,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 (&name, &src),
                 a.lift.as_deref(),
                 prelifted.as_ref(),
+                Some(manifest),
                 a.opt,
                 (&a.opts, &a.input, &a.sets),
                 a.json,

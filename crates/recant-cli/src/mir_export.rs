@@ -116,7 +116,9 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     } else {
         stages::read(&a.file)?
     };
-    let mut module = stages::lowered(name, &src, a.opt)?;
+    let need_layout =
+        !a.callgraph && (a.stats || (!a.dot && a.json)) && crate::named_runs::has_named(&src);
+    let (mut module, declared, layout) = lower_once(name, &src, a.opt, need_layout)?;
     stages::checked(&module, |_| Ok(()))?;
     let only = a.proc.as_deref().map(|n| select(&module, n)).transpose()?;
     if a.invert {
@@ -132,12 +134,16 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let output = if a.callgraph {
         crate::mir_stats::callgraph(&module, only, a.opt, a.dot, a.json)
     } else if a.stats {
-        let memory = memory(name, &src, &module)?;
+        let memory = memory(&src, &module, declared, layout.as_ref())?;
         crate::mir_stats::stats(&module, only, a.opt, memory, a.json)
     } else if a.dot {
         graph(&module, only)
     } else if a.json {
-        structured(&module, memory(name, &src, &module)?, only)
+        structured(
+            &module,
+            memory(&src, &module, declared, layout.as_ref())?,
+            only,
+        )
     } else if let Some(k) = only {
         listing(&module, all(&module)[k])
     } else {
@@ -202,21 +208,53 @@ fn listing(m: &Module, p: &Proc) -> String {
     out
 }
 
-fn memory(file: &str, src: &str, m: &Module) -> Result<Option<usize>, Exit> {
-    let parsed = recant_syntax::contracts::parse_file(Path::new(file), src).map_err(|ds| {
-        stages::report(file, &ds, src);
-        Exit::Diagnostics
-    })?;
-    let declared = parsed
-        .main_subject()
+fn lower_once(
+    file: &str,
+    src: &str,
+    opt: bool,
+    need_layout: bool,
+) -> Result<
+    (
+        Module,
+        Option<usize>,
+        Option<recant_syntax::contracts::CapturedLayout>,
+    ),
+    Exit,
+> {
+    let (contracted, layout, _) =
+        recant_syntax::contracts::parse_file_with_layout_result(Path::new(file), src, need_layout)
+            .map_err(|ds| {
+                stages::report(file, &ds, src);
+                Exit::Diagnostics
+            })?;
+    let declared = contracted
         .arrays
         .iter()
         .map(|a| (a.base + a.len) as usize)
         .max();
+    let (module, _) = recant_mir::lower::lower_contracted(&contracted).map_err(|ds| {
+        stages::report(file, &ds, src);
+        Exit::Diagnostics
+    })?;
+    let module = if opt {
+        crate::certify::optimized(&module)
+    } else {
+        module
+    };
+    Ok((module, declared, layout))
+}
+
+fn memory(
+    src: &str,
+    m: &Module,
+    declared: Option<usize>,
+    layout: Option<&recant_syntax::contracts::CapturedLayout>,
+) -> Result<Option<usize>, Exit> {
     if declared.is_some() || !stages::uses_memory(m) {
         return Ok(Some(declared.unwrap_or(0)));
     }
-    let runs = crate::named_runs::runs(file, src).map_err(|e| stages::fail(Exit::Usage, e))?;
+    let runs = crate::named_runs::runs_prepared(src, m, layout)
+        .map_err(|e| stages::fail(Exit::Usage, e))?;
     Ok(runs
         .iter()
         .filter_map(|r| r.start.len().checked_sub(m.vars.len()))

@@ -390,3 +390,90 @@ fn mir_help_man_and_completions_list_stdin() {
     }
     assert!(tree.names().is_empty(), "{:?}", tree.names());
 }
+
+#[test]
+fn mir_manifest_dependencies_stats_and_json_match_file_and_stdin() {
+    let manifest =
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = \"vendor/dep\"\n";
+    let leaf = "edition \"2027\"\nconst BASE: u32 = 10\nstruct Inner { v: u32 }\n";
+    let lib = "edition \"2027\"\nimport \"leaf.rc\"\nconst fn offset(k: u32) -> u32 { BASE + k }\nstruct Pair { a: Inner, b: u32 }\nfn bump(x: &mut u32) {\n  x += BASE\n}\n";
+    let main = "edition \"2027\"\nimport \"dep/lib.rc\" as dep\nconst N: u32 = dep::offset(5)\np: dep::Pair\narr: [u32; 4]\nfn main() {\n  local scratch: [u32; 2] {\n    cant dep::bump(&mut p.b)\n    arr[0] += N\n    scratch[0] += 1\n    scratch[0] -= 1\n  } delocal scratch\n}\n";
+    let tree = Tree::new(
+        "mir-manifest-deps",
+        &[
+            ("recant.toml", manifest),
+            ("vendor/dep/src/leaf.rc", leaf),
+            ("vendor/dep/src/lib.rc", lib),
+            ("main.rc", main),
+        ],
+    );
+    for extra in [
+        &["--stats"][..],
+        &["--json"],
+        &["--stats", "--json"],
+        &["--invert", "--json"],
+        &["--zero-burn", "--stats"],
+    ] {
+        let mut f_args = vec!["main.rc"];
+        f_args.extend_from_slice(extra);
+        let mut s_args = vec!["-", "--stdin-filepath", "virtual.rc"];
+        s_args.extend_from_slice(extra);
+        let from_file = mir(&tree, &f_args, "");
+        let from_stdin = mir(&tree, &s_args, main);
+        assert_eq!(from_stdin.ok(), from_file.ok(), "{extra:?}");
+    }
+    let opt_file = mir(&tree, &["main.rc", "--opt", "--stats"], "");
+    let opt_stdin = mir(
+        &tree,
+        &["-", "--stdin-filepath", "virtual.rc", "--opt", "--stats"],
+        main,
+    );
+    assert_eq!(opt_file.code, Some(Exit::Ok as i32), "{}", opt_file.show());
+    assert_eq!(opt_stdin.code, opt_file.code, "{}", opt_stdin.show());
+    assert_eq!(opt_stdin.out, opt_file.out, "{}", opt_stdin.show());
+    assert_eq!(opt_stdin.err, opt_file.err, "{}", opt_stdin.show());
+    assert!(
+        opt_file.err.is_empty() || opt_file.err.starts_with(recant_cli::certify::NO_Z3),
+        "{}",
+        opt_file.show()
+    );
+    let json = mir(&tree, &["main.rc", "--json"], "");
+    assert!(json.ok().contains("\"memory\":6"), "{}", json.show());
+    let stats = mir(&tree, &["main.rc", "--stats", "--json"], "");
+    assert!(stats.ok().contains("\"memory\":6"), "{}", stats.show());
+    assert!(!tree.path().join("virtual.rc").exists());
+}
+
+#[test]
+fn mir_raw_memory_with_named_and_flat_runs_computes_memory_once() {
+    let manifest =
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = \"vendor/dep\"\n";
+    let lib = "const STEP = 1\n";
+    let raw = "// run: { r = 0 } -> { r = 0 }\n// run: [0, 0, 0] m [5, 6, 7] -> [12, 0, 0] m [5, 6, 7]\nimport \"dep/lib.rc\"\nr s t\nprocedure main\n  s ^= m[0];\n  t ^= m[2];\n  r += s + t;\n  t ^= m[2];\n  s ^= m[0]\n";
+    let tree = Tree::new(
+        "mir-raw-named-runs",
+        &[
+            ("recant.toml", manifest),
+            ("vendor/dep/src/lib.rc", lib),
+            ("raw.rc", raw),
+        ],
+    );
+    for extra in [&["--json"][..], &["--stats"], &["--stats", "--json"]] {
+        let mut f_args = vec!["raw.rc"];
+        f_args.extend_from_slice(extra);
+        let mut s_args = vec!["-", "--stdin-filepath", "virtual.rc"];
+        s_args.extend_from_slice(extra);
+        let from_file = mir(&tree, &f_args, "");
+        let from_stdin = mir(&tree, &s_args, raw);
+        assert_eq!(from_stdin.ok(), from_file.ok(), "{extra:?}");
+    }
+    let json = mir(&tree, &["raw.rc", "--json"], "");
+    assert!(json.ok().contains("\"memory\":3"), "{}", json.show());
+    let stats_json = mir(&tree, &["raw.rc", "--stats", "--json"], "");
+    assert!(
+        stats_json.ok().contains("\"memory\":3"),
+        "{}",
+        stats_json.show()
+    );
+    assert!(!tree.path().join("virtual.rc").exists());
+}

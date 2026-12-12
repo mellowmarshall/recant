@@ -32,6 +32,8 @@ pub(super) enum Nav {
     Rin,
     Out,
     Rout,
+    Return,
+    Rreturn,
 }
 
 #[derive(Clone, Copy)]
@@ -126,6 +128,7 @@ pub(super) enum Command {
     Horizons(Option<String>),
     Ins(Option<String>),
     Outs(Option<String>),
+    Returns(Option<String>),
     Eval(String),
     ToggleBreak(u64, bool),
     ToggleWatch(String, bool),

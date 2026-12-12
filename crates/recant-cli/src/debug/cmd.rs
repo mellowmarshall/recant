@@ -94,7 +94,7 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
         }
         "burn" | "rburn" | "park" | "rpark" | "io" | "rio" | "branch" | "rbranch" | "call"
         | "rcall" | "memory" | "rmemory" | "swap" | "rswap" | "update" | "rupdate" | "horizon"
-        | "rhorizon" | "in" | "rin" | "out" | "rout" => {
+        | "rhorizon" | "in" | "rin" | "out" | "rout" | "return" | "rreturn" => {
             none()?;
             Some(match verb.as_str() {
                 "burn" => Nav::Burn,
@@ -118,7 +118,9 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
                 "in" => Nav::In,
                 "rin" => Nav::Rin,
                 "out" => Nav::Out,
-                _ => Nav::Rout,
+                "rout" => Nav::Rout,
+                "return" => Nav::Return,
+                _ => Nav::Rreturn,
             })
         }
         _ => None,
@@ -283,6 +285,11 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             [arg] => Some((*arg).into()),
             _ => return Err("expected at most one procedure".into()),
         }),
+        "returns" => Command::Returns(match rest {
+            [] => None,
+            [arg] => Some((*arg).into()),
+            _ => return Err("expected at most one procedure".into()),
+        }),
         "diff" => match rest {
             [a] => Command::Diff(step_ref(a)?, None),
             [a, b] => Command::Diff(step_ref(a)?, Some(step_ref(b)?)),
@@ -349,7 +356,9 @@ pub(super) fn repeats(c: &Command) -> bool {
                     | Nav::In
                     | Nav::Rin
                     | Nav::Out
-                    | Nav::Rout,
+                    | Nav::Rout
+                    | Nav::Return
+                    | Nav::Rreturn,
                 _
             )
     )

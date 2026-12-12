@@ -283,6 +283,7 @@ impl Session {
                 | Nav::Horizon
                 | Nav::In
                 | Nav::Out
+                | Nav::Return
         );
         for _ in 0..count {
             let depth = self.depth();
@@ -331,7 +332,9 @@ impl Session {
                     | Nav::In
                     | Nav::Rin
                     | Nav::Out
-                    | Nav::Rout => false,
+                    | Nav::Rout
+                    | Nav::Return
+                    | Nav::Rreturn => false,
                 };
                 if done {
                     break;

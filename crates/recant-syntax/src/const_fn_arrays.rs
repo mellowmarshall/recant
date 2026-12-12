@@ -18,10 +18,10 @@ impl ConstExpr {
                 .all(|e| e.is_closed(layout)),
             Self::Field(e, _) => e.is_closed(layout),
             Self::Call(name, const_args, args) => {
-                let allow_holes = crate::const_fn_generics::can_infer_holes(name, layout);
                 args.iter().all(|e| e.is_closed(layout))
                     && const_args.iter().flatten().all(|arg| {
-                        (allow_holes && arg.is_hole(layout, |_| false))
+                        (arg.is_hole(layout, |_| false)
+                            && crate::const_fn_generics::can_infer_holes(name, layout))
                             || arg.expr.is_closed(layout)
                     })
             }

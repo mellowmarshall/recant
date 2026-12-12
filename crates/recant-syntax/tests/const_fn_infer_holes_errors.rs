@@ -52,6 +52,33 @@ fn reject_with_lib(lib: &str, source: &str, needle: &str) {
 }
 
 #[test]
+fn omitted_const_arguments_keep_byte_literal_diagnostics() {
+    let source = format!(
+        r#"{HEADER}
+const fn taps<const M: u32>(cfg: [u8; 8], h: [i32; M]) -> [i32; M] {{ h }}
+const fn pair<const M: u32>(arg: ([u8; 8], [i32; M])) -> [i32; M] {{ arg.1 }}
+"#
+    );
+    for (call, reason) in [
+        (
+            r#"taps(b"FIR_Q15_", H)"#,
+            "unsupported constant literal element",
+        ),
+        (
+            r#"pair((b"FIR_Q15_", H))"#,
+            "index requires a constant array",
+        ),
+    ] {
+        let body = format!("{source}const BANK = {call}\nfn main() {{}}\n");
+        reject(&body, reason);
+        let partial = body
+            .replace(" = taps(", " = taps::<_>(")
+            .replace(" = pair(", " = pair::<_>(");
+        parse_checked(&partial).unwrap_or_else(|e| panic!("{partial}\n{e:?}"));
+    }
+}
+
+#[test]
 fn conflicts_missing_evidence_arity_and_no_guessing() {
     for (call, needle) in [
         ("same::<_, 5>([1, 2], [1, 2, 3])", "conflicting"),

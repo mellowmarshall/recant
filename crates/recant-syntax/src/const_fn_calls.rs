@@ -31,13 +31,14 @@ impl Evaluator<'_> {
         if self.depth >= MAX_CONST_CALL_DEPTH {
             return Err(invalid(name.span, "MAX_CONST_CALL_DEPTH (64) exceeded"));
         }
-        let allow_holes = can_infer_holes(name, self.layout);
         let mut first_hole = None;
         let explicit = const_args
             .map(|args| {
                 args.iter()
                     .map(|a| {
-                        if allow_holes && a.is_hole(self.layout, |n| self.locals.contains_key(n)) {
+                        if a.is_hole(self.layout, |n| self.locals.contains_key(n))
+                            && can_infer_holes(name, self.layout)
+                        {
                             first_hole.get_or_insert(&a.expr);
                             Ok(None)
                         } else {

@@ -1,8 +1,8 @@
 use crate::const_expr::{ConstArg, ConstExpr, ConstValue};
 use crate::const_fn::{Function, invalid};
 use crate::const_fn_check::{ExprType, Locals, expr};
-use crate::const_fn_generic_types::{Length, infer, symbolic};
-use crate::const_fn_records::{expect, member, signature};
+use crate::const_fn_generic_types::{Inference, Length, infer, symbolic};
+use crate::const_fn_records::{expect, member, placeholder, signature};
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::lexer::Token;
@@ -153,6 +153,7 @@ pub(crate) fn bindings(
         return Ok(HashMap::new());
     }
     let mut bound = HashMap::new();
+    let partial = explicit.is_some();
     let infer_needed = if let Some(values) = explicit {
         if function.const_params.is_empty() || values.len() != function.const_params.len() {
             return Err(invalid(span, "const fn const argument arity mismatch"));
@@ -170,11 +171,16 @@ pub(crate) fn bindings(
         true
     };
     if infer_needed {
+        let mode = Inference {
+            params: &function.const_params,
+            partial,
+        };
+        let value = if partial { member } else { placeholder };
         for ((_, alias), arg) in function.params.iter().zip(args) {
             infer(
                 &alias.kind,
-                &member(arg.clone(), span)?,
-                &function.const_params,
+                &value(arg.clone(), span)?,
+                mode,
                 &mut bound,
                 function.environment.as_deref().unwrap_or(layout),
                 span,

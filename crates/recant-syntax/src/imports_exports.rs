@@ -12,6 +12,9 @@ pub(crate) fn merge_exports(
     reported_dups: &mut HashSet<(usize, String)>,
     errors: &mut Vec<Diagnostic>,
 ) {
+    if m.prefix.is_empty() && m.exports.contains("_") {
+        target.bound_underscore = true;
+    }
     for name in &m.own_const_fns {
         if let Some(previous) = origins.get(name) {
             if reported_dups.insert((mod_idx, name.clone())) {

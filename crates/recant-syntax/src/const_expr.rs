@@ -47,13 +47,27 @@ impl ConstValue {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ConstArg {
+    pub(crate) expr: ConstExpr,
+    pub(crate) bare_underscore: bool,
+}
+
+impl ConstArg {
+    pub(crate) fn is_hole(&self, layout: &StructLayout, has_local: impl Fn(&str) -> bool) -> bool {
+        self.bare_underscore
+            && !has_local("_")
+            && !crate::const_fn_generics::layout_binds_underscore(layout)
+    }
+}
+
 /// A `const` expression as written, its operators by their productions.
 #[derive(Clone, Debug)]
 pub(crate) enum ConstExpr {
     Branch(Box<crate::const_value_expr::Branch>),
     Record(Option<Name>, Vec<(Name, Self)>, Option<Box<Self>>, Span),
     Field(Box<Self>, Name),
-    Call(Name, Option<Vec<Self>>, Vec<Self>),
+    Call(Name, Option<Vec<ConstArg>>, Vec<Self>),
     Comprehension(Box<crate::const_fn_iter::Iteration>, Box<Self>),
     /// A number.
     Lit(ConstValue),

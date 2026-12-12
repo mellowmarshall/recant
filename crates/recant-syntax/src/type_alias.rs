@@ -36,6 +36,7 @@ pub(crate) fn prepare(
     tokens: &mut Vec<Token>,
     layout: &mut StructLayout,
 ) -> Result<HashMap<String, Alias>, Diagnostic> {
+    layout.bound_underscore |= crate::const_fn_generics::binds_underscore(tree, tokens);
     let reader = Reader::new(tokens);
     let mut raw = HashMap::new();
     let mut const_functions = HashSet::new();

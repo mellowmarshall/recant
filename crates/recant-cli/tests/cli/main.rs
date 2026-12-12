@@ -255,6 +255,7 @@ mod const_fn_arrays_match;
 mod const_fn_destructure;
 mod const_fn_enums;
 mod const_fn_generics;
+mod const_fn_infer_holes;
 mod const_fn_records;
 mod const_fn_while_control;
 mod const_from_bytes;

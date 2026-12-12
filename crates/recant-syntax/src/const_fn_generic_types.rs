@@ -148,6 +148,9 @@ pub(crate) fn infer(
     }
     match kind {
         AliasKind::Array(element, length) => {
+            if matches!(actual, ConstValue::Bytes(_)) {
+                return Ok(());
+            }
             let (len, value) = match actual {
                 ConstValue::SymbolicArray(element, Some(n)) => {
                     (Length::Symbolic(n.clone()), (**element).clone())

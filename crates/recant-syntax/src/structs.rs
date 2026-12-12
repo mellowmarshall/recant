@@ -172,6 +172,7 @@ pub(crate) struct StructInstance {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StructLayout {
     pub(crate) const_fn_environment: Option<std::sync::Arc<StructLayout>>,
+    pub(crate) bound_underscore: bool,
     pub(crate) generic_records: HashMap<String, Vec<(String, crate::type_alias::Alias)>>,
     pub(crate) generic_consts: HashMap<String, crate::const_fn_generic_types::Length>,
     pub(crate) const_fns: HashMap<String, crate::const_fn::Function>,
@@ -332,6 +333,7 @@ pub(crate) fn build_decls(
     errors: &mut Vec<Diagnostic>,
 ) -> (Vec<Name>, ArrayLayout, StructLayout) {
     crate::const_fn::register(decls, &mut layout, errors);
+    layout.bound_underscore |= crate::const_fn_generics::decls_bind_underscore(decls);
     let mut vars = Vec::new();
     let mut arrays: HashMap<String, ArrayInfo> = HashMap::new();
     let mut taken_store: HashSet<String> = reserved_store.clone();

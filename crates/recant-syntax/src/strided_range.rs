@@ -123,7 +123,7 @@ pub(crate) fn reads_local(expr: &ConstExpr, local: &dyn Fn(&str) -> bool) -> boo
             .any(|e| reads_local(e, local)),
         ConstExpr::Call(_, const_args, args) => args
             .iter()
-            .chain(const_args.iter().flatten())
+            .chain(const_args.iter().flatten().map(|a| &a.expr))
             .any(|e| reads_local(e, local)),
         ConstExpr::Typed(_, e, _)
         | ConstExpr::Cast(_, e, _)

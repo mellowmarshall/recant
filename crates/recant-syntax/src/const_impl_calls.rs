@@ -1,4 +1,4 @@
-use crate::const_expr::ConstExpr;
+use crate::const_expr::{ConstArg, ConstExpr};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
 use crate::read::{Reader, kids, too_deep};
@@ -88,12 +88,27 @@ impl Reader<'_> {
         name: Name,
         receiver: Option<ConstExpr>,
     ) -> Result<ConstExpr, Diagnostic> {
+        let proc_bound = {
+            let locals = self.locals.borrow();
+            locals.is_param("_")
+                || locals.open.iter().any(|o| o.source == "_")
+                || locals.arm_bindings.iter().any(|(n, _, _)| n == "_")
+        };
         let const_args = kids(node, Rule::ConstArguments)
             .first()
             .map(|args| {
                 kids(args, Rule::ConstWord)
                     .into_iter()
-                    .map(|n| self.const_expr(n))
+                    .map(|n| {
+                        let expr = self.const_expr(n)?;
+                        let bare_underscore = !proc_bound
+                            && n.end == n.start + 1
+                            && matches!(&expr, ConstExpr::Name(name) if name.text == "_");
+                        Ok(ConstArg {
+                            expr,
+                            bare_underscore,
+                        })
+                    })
                     .collect::<Result<Vec<_>, _>>()
             })
             .transpose()?;

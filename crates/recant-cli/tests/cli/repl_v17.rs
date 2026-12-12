@@ -193,42 +193,24 @@ fn repl_v17_help_documents_ins_and_outs() {
 
 #[test]
 fn repl_manifest_dependencies_tools_and_audits_preserve_labels() {
+    use crate::lint_uncompute::TempDir;
     use std::fs;
-    use std::path::PathBuf;
     use std::process::Command;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
-    struct TempDir(PathBuf);
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    let pid = std::process::id();
-    let dir = loop {
-        let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("recant-repl-single-pass-{pid}-{seq}"));
-        match fs::create_dir(&path) {
-            Ok(()) => break TempDir(path),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => panic!("create {}: {e}", path.display()),
-        }
-    };
-    fs::create_dir_all(dir.0.join("vendor/dep/src")).unwrap();
+    let dir = TempDir::new("repl-single-pass");
+    fs::create_dir_all(dir.path().join("vendor/dep/src")).unwrap();
     fs::write(
-        dir.0.join("recant.toml"),
+        dir.path().join("recant.toml"),
         "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = \"vendor/dep\"\n",
     )
     .unwrap();
     fs::write(
-        dir.0.join("vendor/dep/src/leaf.rc"),
+        dir.path().join("vendor/dep/src/leaf.rc"),
         "edition \"2027\"\nstruct Inner { v: u32 }\n",
     )
     .unwrap();
     fs::write(
-        dir.0.join("vendor/dep/src/lib.rc"),
+        dir.path().join("vendor/dep/src/lib.rc"),
         "edition \"2027\"\nimport \"leaf.rc\"\nstruct Pair { inner: Inner, b: u32 }\nconst STEP: u32 = 3\n",
     )
     .unwrap();
@@ -241,7 +223,7 @@ fn repl_manifest_dependencies_tools_and_audits_preserve_labels() {
         ":updates; :mems; :swaps; :burns; :parks; :horizons; :ins; :outs; :ios; :calls; :branches"
     );
     let out = Command::new(env!("CARGO_BIN_EXE_recant"))
-        .current_dir(&dir.0)
+        .current_dir(dir.path())
         .args(["repl", "--commands", script])
         .output()
         .expect("run recant repl");
@@ -279,7 +261,7 @@ fn repl_manifest_dependencies_tools_and_audits_preserve_labels() {
         ":set p__inner__v 8; :set w__lo 7; :set ghost 7; :p p; :p w"
     );
     let raw_out = Command::new(env!("CARGO_BIN_EXE_recant"))
-        .current_dir(&dir.0)
+        .current_dir(dir.path())
         .args(["repl", "--commands", raw_script])
         .output()
         .expect("run raw :set");
@@ -301,42 +283,24 @@ fn repl_manifest_dependencies_tools_and_audits_preserve_labels() {
 
 #[test]
 fn repl_broken_transitive_import_reports_diagnostic_and_preserves_state() {
+    use crate::lint_uncompute::TempDir;
     use std::fs;
     use std::io::{BufRead, BufReader, Write};
-    use std::path::PathBuf;
     use std::process::{Command, Stdio};
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
-    struct TempDir(PathBuf);
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    let pid = std::process::id();
-    let dir = loop {
-        let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("recant-repl-broken-import-{pid}-{seq}"));
-        match fs::create_dir(&path) {
-            Ok(()) => break TempDir(path),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => panic!("create {}: {e}", path.display()),
-        }
-    };
-    fs::create_dir_all(dir.0.join("vendor/dep/src")).unwrap();
+    let dir = TempDir::new("repl-broken-import");
+    fs::create_dir_all(dir.path().join("vendor/dep/src")).unwrap();
     fs::write(
-        dir.0.join("recant.toml"),
+        dir.path().join("recant.toml"),
         "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = \"vendor/dep\"\n",
     )
     .unwrap();
-    let leaf = dir.0.join("vendor/dep/src/leaf.rc");
+    let leaf = dir.path().join("vendor/dep/src/leaf.rc");
     let valid_leaf = "edition \"2027\"\nstruct Inner { v: u32 }\n";
     let broken_leaf = "edition \"2027\"\nstruct Inner { v: Missing }\n";
     fs::write(&leaf, valid_leaf).unwrap();
     fs::write(
-        dir.0.join("vendor/dep/src/lib.rc"),
+        dir.path().join("vendor/dep/src/lib.rc"),
         "edition \"2027\"\nimport \"leaf.rc\"\nstruct Pair { inner: Inner, b: u32 }\n",
     )
     .unwrap();
@@ -344,7 +308,7 @@ fn repl_broken_transitive_import_reports_diagnostic_and_preserves_state() {
     for probe in [":state", ":p p", ":set p.inner.v 7", ":updates"] {
         fs::write(&leaf, valid_leaf).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
-            .current_dir(&dir.0)
+            .current_dir(dir.path())
             .args(["repl", "--json"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

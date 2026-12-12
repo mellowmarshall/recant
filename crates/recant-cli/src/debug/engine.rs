@@ -279,6 +279,7 @@ impl Session {
                 | Nav::Memory
                 | Nav::Swap
                 | Nav::Update
+                | Nav::Horizon
         );
         for _ in 0..count {
             let depth = self.depth();
@@ -321,7 +322,9 @@ impl Session {
                     | Nav::Swap
                     | Nav::Rswap
                     | Nav::Update
-                    | Nav::Rupdate => false,
+                    | Nav::Rupdate
+                    | Nav::Horizon
+                    | Nav::Rhorizon => false,
                 };
                 if done {
                     break;

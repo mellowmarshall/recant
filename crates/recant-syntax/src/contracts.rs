@@ -1,4 +1,5 @@
 #![doc = "Parse and check procedure contracts and attributes."]
+use crate::imports_path::{ImportKey, ends_with_dir_marker, resolve_import_key};
 use recant_ast::ast::Name;
 use recant_ast::check::check;
 use recant_ast::contracts::{Contract, Contracted, Loops, ProcBudget, Region};
@@ -27,25 +28,31 @@ impl ImportSnapshot {
     pub(crate) fn from_loaded_with_sources(
         file_known: &[crate::manifest::Manifest],
         modules: &[crate::imports_load::LoadedModule],
-        sources: &HashMap<PathBuf, Result<String, String>>,
+        sources: &HashMap<ImportKey, Result<String, String>>,
     ) -> Self {
         let mut by_path = HashMap::new();
         let mut by_key = HashMap::new();
         let mut read_errors = HashMap::new();
         let mut manifests = file_known.to_vec();
         for (key, res) in sources {
-            match res {
-                Ok(src) => {
-                    by_key.insert(key.clone(), src.clone());
+            match (key, res) {
+                (ImportKey::Existing(path) | ImportKey::Missing(path), Ok(src)) => {
+                    by_key.insert(path.clone(), src.clone());
                 }
-                Err(err) => {
-                    read_errors.insert(key.clone(), err.clone());
+                (ImportKey::Existing(path), Err(err)) => {
+                    read_errors.insert(path.clone(), err.clone());
                 }
+                (ImportKey::Missing(path), Err(err)) if !path.exists() => {
+                    read_errors.insert(path.clone(), err.clone());
+                }
+                _ => {}
             }
         }
         for m in modules {
             by_path.insert(m.path.clone(), m.src.clone());
-            by_key.insert(m.key.clone(), m.src.clone());
+            if let ImportKey::Existing(path) | ImportKey::Missing(path) = &m.key {
+                by_key.insert(path.clone(), m.src.clone());
+            }
             if let Some(manifest) = &m.manifest
                 && !manifests.iter().any(|k| k.path() == manifest.path())
             {
@@ -114,19 +121,32 @@ impl ImportSnapshot {
         }
     }
 
+    fn lookup(&self, path: &Path) -> Option<std::io::Result<String>> {
+        if ends_with_dir_marker(path) {
+            return None;
+        }
+        if let Some(src) = self.by_path.get(path) {
+            return Some(Ok(src.clone()));
+        }
+        let key = match resolve_import_key(path) {
+            ImportKey::Existing(key) => key,
+            ImportKey::Missing(key) if !key.exists() => key,
+            ImportKey::Missing(_) | ImportKey::DirMarker(_) => return None,
+        };
+        self.by_key
+            .get(&key)
+            .map(|src| Ok(src.clone()))
+            .or_else(|| {
+                self.read_errors
+                    .get(&key)
+                    .map(|err| Err(std::io::Error::other(err.clone())))
+            })
+    }
+
     #[doc = "Read `path` from the captured snapshot, falling back to the filesystem if absent."]
     pub fn read(&self, path: &Path) -> std::io::Result<String> {
-        if let Some(src) = self.by_path.get(path) {
-            return Ok(src.clone());
-        }
-        let key = crate::imports_load::normalize_key(path);
-        if let Some(src) = self.by_key.get(&key) {
-            return Ok(src.clone());
-        }
-        if let Some(err) = self.read_errors.get(&key) {
-            return Err(std::io::Error::other(err.clone()));
-        }
-        std::fs::read_to_string(path)
+        self.lookup(path)
+            .unwrap_or_else(|| std::fs::read_to_string(path))
     }
 }
 
@@ -193,21 +213,7 @@ impl Found {
 /// Parse and check `src`, keeping its contracts: [`crate::parse_checked`]
 /// and what it erases.
 pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
-    let (program, found, edition) = crate::parse::parse_contracted(src)?;
-    check(&program)?;
-    Ok(Contracted {
-        program,
-        edition,
-        contracts: found.list,
-        denied: found.denied,
-        budgets: found.budgets,
-        origins: found.origins,
-        borrows: found.borrows,
-        declared: found.declared,
-        enum_tags: found.enum_tags,
-        arrays: found.arrays,
-        loops: found.loops,
-    })
+    Ok(finish_parsed_file(crate::parse::parse_contracted(src)?)?.contracted)
 }
 
 /// Parse and check `src` as the file at `path` (resolving project imports),
@@ -431,19 +437,7 @@ fn parse_file_configured_with_maps(
             }
             Some(stub) => {
                 let stubbed = format!("{src}{stub}");
-                let read = |p: &Path| {
-                    if let Some(s) = first_snap.by_path().get(p) {
-                        return Ok(s.clone());
-                    }
-                    let key = crate::imports_load::normalize_key(p);
-                    if let Some(s) = first_snap.by_key().get(&key) {
-                        return Ok(s.clone());
-                    }
-                    if let Some(err) = first_snap.read_errors().get(&key) {
-                        return Err(std::io::Error::other(err.clone()));
-                    }
-                    (opts.read)(p)
-                };
+                let read = |p: &Path| first_snap.lookup(p).unwrap_or_else(|| (opts.read)(p));
                 let known = merged_known(&first_snap);
                 let bad = first_snap.bad_manifests().clone();
                 match parse_pass(&stubbed, &read, known, bad).and_then(finish_parsed_file_snap) {

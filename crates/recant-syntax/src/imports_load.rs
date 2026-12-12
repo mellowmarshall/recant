@@ -5,7 +5,9 @@ use crate::engine::Cst;
 use crate::file_context::{FileContext, ManifestState};
 use crate::grammar::Rule;
 use crate::imports_exports::merge_exports;
-use crate::imports_path::{directory, resolve_with};
+use crate::imports_path::{
+    ImportKey, directory, resolve_import_key, resolve_root_key, resolve_with,
+};
 use crate::imports_span::anchor;
 use crate::lexer::Token;
 use crate::parse::{Parsed, parse_tokens};
@@ -23,7 +25,7 @@ const MAX_MODULES: usize = 256;
 /// One loaded imported module in topological post-order (dependencies first).
 pub(crate) struct LoadedModule {
     pub(crate) path: PathBuf,
-    pub(crate) key: PathBuf,
+    pub(crate) key: ImportKey,
     pub(crate) manifest: Option<crate::manifest::Manifest>,
     pub(crate) display: String,
     pub(crate) root_span: Span,
@@ -41,11 +43,6 @@ pub(crate) struct LoadedModule {
     pub(crate) own_types: Vec<(String, StructDef, Span)>,
     pub(crate) own_bad_types: Vec<String>,
     pub(crate) visible_layout: StructLayout,
-}
-
-/// Canonicalize `path` when possible, falling back to virtual ancestor resolution.
-pub(crate) fn normalize_key(path: &Path) -> PathBuf {
-    crate::imports_path::resolve_virtual_path(path)
 }
 
 /// Format `target` as a clean normalized display path relative to `root_dir`
@@ -118,18 +115,18 @@ pub(crate) fn load_graph_snapshot(
 struct Loader {
     root_dir: PathBuf,
     modules: Vec<LoadedModule>,
-    by_key: HashMap<(PathBuf, String), usize>,
-    sources: HashMap<PathBuf, Result<String, String>>,
-    parsed: HashMap<PathBuf, Result<Parsed, Vec<Diagnostic>>>,
+    by_key: HashMap<(ImportKey, String), usize>,
+    sources: HashMap<ImportKey, Result<String, String>>,
+    parsed: HashMap<ImportKey, Result<Parsed, Vec<Diagnostic>>>,
     manifests: ManifestState,
-    visiting: Vec<(PathBuf, String)>,
+    visiting: Vec<(ImportKey, String)>,
     next_scope: usize,
     errors: Vec<Diagnostic>,
 }
 
 impl Loader {
     fn new(file: &FileContext<'_>, root_dir: &Path) -> Self {
-        let root_key = normalize_key(file.path);
+        let root_key = resolve_root_key(file.path);
         let root_label = file
             .path
             .file_name()
@@ -202,7 +199,7 @@ impl Loader {
         } else {
             raw.to_owned()
         };
-        let key = normalize_key(&target);
+        let key = resolve_import_key(&target);
         if let Some(pos) = self.visiting.iter().position(|(k, _)| k == &key) {
             let mut chain: Vec<&str> = self.visiting[pos..]
                 .iter()

@@ -78,22 +78,180 @@ pub(crate) fn resolve_with(
         }
         if manifest.is_some()
             && !matches!(name, "." | "..")
-            && !candidate.is_file()
-            && !has_virtual(&candidate)
+            && (ends_with_dir_marker(relative)
+                || (!candidate.is_file() && !has_virtual(&candidate)))
         {
             return Err(format!(
                 "unknown dependency {name:?} in import {raw:?}; declare it in recant.toml or use an explicit relative path"
             ));
         }
     }
+    if ends_with_dir_marker(relative) || matches!(raw, "." | "..") {
+        return Err(format!(
+            "import path {raw:?} must name a file, not a directory"
+        ));
+    }
     Ok(candidate)
+}
+
+fn is_traversable_dir(path: &Path) -> bool {
+    path.is_dir() && fs::metadata(path.join(".")).is_ok_and(|m| m.is_dir())
+}
+
+fn absolutize(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    }
+}
+
+fn walk_components(
+    cur: &mut PathBuf,
+    path: &Path,
+    virtual_depth: &mut usize,
+    traversable: &mut bool,
+    allow_virtual: bool,
+) {
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {
+                if !*traversable && *virtual_depth == 0 {
+                    cur.push(comp.as_os_str());
+                }
+            }
+            Component::ParentDir => {
+                if *virtual_depth > 0 {
+                    cur.pop();
+                    *virtual_depth -= 1;
+                } else if *traversable {
+                    cur.pop();
+                } else {
+                    cur.push(comp.as_os_str());
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => cur.push(comp.as_os_str()),
+            Component::Normal(part) => {
+                cur.push(part);
+                if *virtual_depth > 0 {
+                    if allow_virtual {
+                        *virtual_depth += 1;
+                    } else {
+                        *virtual_depth = 0;
+                        *traversable = false;
+                    }
+                } else if *traversable {
+                    match fs::metadata(&*cur).and_then(|_| fs::canonicalize(&*cur)) {
+                        Ok(canon) => {
+                            *traversable = is_traversable_dir(&canon);
+                            *cur = canon;
+                        }
+                        Err(_) => {
+                            if allow_virtual
+                                && fs::symlink_metadata(&*cur)
+                                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                            {
+                                *virtual_depth = 1;
+                            } else {
+                                *traversable = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn resolve_relative(dir: &Path, relative: &Path) -> PathBuf {
     if dir.is_dir() {
         return dir.join(relative);
     }
-    resolve_virtual_path(&dir.join(relative))
+    resolve_virtual_relative(dir, relative)
+}
+
+fn resolve_virtual_relative(dir: &Path, relative: &Path) -> PathBuf {
+    let mut cur = PathBuf::new();
+    let mut virtual_depth = 0usize;
+    let mut traversable = true;
+    walk_components(
+        &mut cur,
+        &absolutize(dir),
+        &mut virtual_depth,
+        &mut traversable,
+        true,
+    );
+    walk_components(
+        &mut cur,
+        relative,
+        &mut virtual_depth,
+        &mut traversable,
+        false,
+    );
+    if ends_with_dir_marker(relative) {
+        let mut os = cur.into_os_string();
+        let bytes = relative.as_os_str().as_encoded_bytes();
+        if bytes.ends_with(b"/.") || bytes.ends_with(b"\\.") {
+            os.push("/.");
+        } else {
+            os.push("/");
+        }
+        return PathBuf::from(os);
+    }
+    cur
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ImportKey {
+    Existing(PathBuf),
+    Missing(PathBuf),
+    DirMarker(PathBuf),
+}
+
+pub(crate) fn ends_with_dir_marker(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes.ends_with(b"/")
+        || bytes.ends_with(b"\\")
+        || bytes.ends_with(b"/.")
+        || bytes.ends_with(b"\\.")
+}
+
+pub(crate) fn resolve_import_key(path: &Path) -> ImportKey {
+    let dir_marker = ends_with_dir_marker(path);
+    if !dir_marker
+        && fs::metadata(path).is_ok()
+        && let Ok(canon) = fs::canonicalize(path)
+    {
+        return ImportKey::Existing(canon);
+    }
+    let mut cur = PathBuf::new();
+    let mut virtual_depth = 0usize;
+    let mut traversable = true;
+    walk_components(
+        &mut cur,
+        &absolutize(path),
+        &mut virtual_depth,
+        &mut traversable,
+        false,
+    );
+    if dir_marker {
+        ImportKey::DirMarker(cur)
+    } else {
+        ImportKey::Missing(cur)
+    }
+}
+
+pub(crate) fn resolve_root_key(path: &Path) -> ImportKey {
+    let dir = directory(path);
+    if is_traversable_dir(dir) {
+        return resolve_import_key(path);
+    }
+    match path.file_name() {
+        Some(name) => resolve_import_key(&resolve_virtual_relative(dir, Path::new(name))),
+        None => resolve_import_key(path),
+    }
 }
 
 pub(crate) fn resolve_virtual_path(path: &Path) -> PathBuf {
@@ -212,6 +370,7 @@ fn within(
     has_virtual: &dyn Fn(&Path) -> bool,
 ) -> Result<PathBuf, String> {
     if module.as_os_str().is_empty()
+        || ends_with_dir_marker(module)
         || module.as_os_str().as_encoded_bytes().contains(&b'\\')
         || module
             .components()
@@ -221,12 +380,14 @@ fn within(
             "named import {raw:?} requires a path inside its module root"
         ));
     }
-    let root = fs::canonicalize(root).map_err(|e| {
-        format!(
-            "cannot resolve import root {} for {raw:?}: {e}",
-            root.display()
-        )
-    })?;
+    let root = fs::metadata(root)
+        .and_then(|_| fs::canonicalize(root))
+        .map_err(|e| {
+            format!(
+                "cannot resolve import root {} for {raw:?}: {e}",
+                root.display()
+            )
+        })?;
     if !root.is_dir() {
         return Err(format!(
             "import root {} for {raw:?} is not a directory",
@@ -244,7 +405,7 @@ fn within(
     };
     let resolve_one = |cand: &Path| -> Result<Result<PathBuf, io::Error>, String> {
         match fs::symlink_metadata(cand) {
-            Ok(_) => match fs::canonicalize(cand) {
+            Ok(_) => match fs::metadata(cand).and_then(|_| fs::canonicalize(cand)) {
                 Ok(target) => check_within(target).map(Ok),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     let virt = resolve_virtual_path(cand);

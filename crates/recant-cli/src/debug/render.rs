@@ -270,4 +270,8 @@ out, rout: run to the next or previous output step (hit out). Both pairs repeat
 on empty input, and a breakpoint or watch stops them first.
 ins [PROC], outs [PROC]: list input or output steps, or only those in PROC,
 without moving the cursor, changing prev, or repeating on empty input.
+return, rreturn: run to the next or previous procedure return step (hit return).
+They repeat on empty input, and a breakpoint or watch stops them first.
+returns [PROC]: list every return step of the trace, or only those in PROC,
+without moving the cursor, changing prev, or repeating on empty input.
 ";

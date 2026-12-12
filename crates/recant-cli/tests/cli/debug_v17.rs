@@ -374,5 +374,5 @@ for j in r[10:12]:
     );
     let added = "in, rin: run to the next or previous input step (hit in).\nout, rout: run to the next or previous output step (hit out). Both pairs repeat\non empty input, and a breakpoint or watch stops them first.\nins [PROC], outs [PROC]: list input or output steps, or only those in PROC,\nwithout moving the cursor, changing prev, or repeating on empty input.\n";
     let shown = human(NO_IO, &["--store", "3,4"], "help");
-    assert!(shown.ends_with(added), "{shown}");
+    assert!(shown.contains(added), "{shown}");
 }

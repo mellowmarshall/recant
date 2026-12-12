@@ -65,11 +65,15 @@ fn is_update(op: &str) -> bool {
 }
 
 fn is_in(op: &str) -> bool {
-    matches!(op, "flag InExch" | "flag UnInExch")
+    io_kind(op) == Some("in")
 }
 
 fn is_out(op: &str) -> bool {
-    matches!(op, "flag OutCommit" | "flag UnOutCommit")
+    io_kind(op) == Some("out")
+}
+
+fn is_return(op: &str) -> bool {
+    op == "return"
 }
 
 pub(super) fn is_horizon(op: &str) -> bool {
@@ -89,6 +93,7 @@ pub(super) fn mark(nav: Nav, op: &str) -> Option<&'static str> {
         Nav::Horizon | Nav::Rhorizon => is_horizon(op).then_some("horizon"),
         Nav::In | Nav::Rin => is_in(op).then_some("in"),
         Nav::Out | Nav::Rout => is_out(op).then_some("out"),
+        Nav::Return | Nav::Rreturn => is_return(op).then_some("return"),
         _ => None,
     }
 }
@@ -294,6 +299,10 @@ pub(super) fn ins(s: &Session, view: &View<'_>, proc: Option<&str>) -> Result<Re
 
 pub(super) fn outs(s: &Session, view: &View<'_>, proc: Option<&str>) -> Result<Reply, String> {
     proc_events(s, view, proc, "outs", is_out)
+}
+
+pub(super) fn returns(s: &Session, view: &View<'_>, proc: Option<&str>) -> Result<Reply, String> {
+    proc_events(s, view, proc, "returns", is_return)
 }
 
 fn proc_events(

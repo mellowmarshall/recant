@@ -247,3 +247,112 @@ fn const_generics_reject_record_enum_and_aliased_global_collisions() {
         );
     }
 }
+
+#[test]
+fn const_generics_bare_method_receivers_specialize_like_parenthesized() {
+    for expr in [
+        "N.ilog2()",
+        "N.trailing_zeros()",
+        "N.next_power_of_two().ilog2()",
+    ] {
+        for source in [
+            format!(
+                "i: u32\nj: u32\nfn f<const N: u32>(v: &u32, z: &mut u32) {{\n  for b in 0..{expr} {{ z ^= ((v >> (b as u32)) & 1) << (2 - (b as u32)) }}\n}}\nfn main() {{ cant f::<8>(&i, &mut j) }}"
+            ),
+            format!(
+                "i: u32\nj: u32\nfn f<const N: u32>(v: &u32, z: &mut u32) {{\n  for b in 0..3 {{ z ^= ((v >> (b as u32)) & 1) << ({expr} - 1 - (b as u32)) }}\n}}\nfn main() {{ cant f::<8>(&i, &mut j) }}"
+            ),
+            format!(
+                "i: u32\nj: u32\n#[budget(erased_bits <= 0)]\nfn perm<const N: u32>(v: &u32, z: &mut u32) {{\n  assert v < N\n  for b in 0..{expr} {{\n    z ^= ((v >> (b as u32)) & 1) << ({expr} - 1 - (b as u32))\n  }}\n}}\n#[budget(erased_bits <= 0)]\nfn main() {{ cant perm::<8>(&i, &mut j) }}"
+            ),
+            format!(
+                "ga: [u32; 8]\ngb: [u32; 3]\nkey: u32\ngout: u32\nfn f<const N: u32>(a: &[u32; N], b: &[u32; {expr}], k: &u32, out: &mut u32) requires out < {expr} ensures out == old(out) + {expr} {{\n  match k {{ 0..{expr} => {{ out += {expr} }}, _ => {{}} }}\n}}\nfn main() {{ cant f(&ga, &gb, &key, &mut gout) }}"
+            ),
+        ] {
+            parse_checked(&format!("edition \"2027\"\n{source}"))
+                .unwrap_or_else(|e| panic!("{source}: {e:?}"));
+        }
+    }
+    let multi = "edition \"2027\"\na4: [u32; 4]\na8: [u32; 8]\ngout: u32\nconst C: [u32; 4] = [2, 4, 8, 16]\nstruct Boxed { N: u32 }\nconst S: Boxed = Boxed { N: 16 }\nimpl Boxed { const fn N(self) -> u32 { self.N } }\nfn bits<const N: u32>(a: &[u32; N], out: &mut u32) {\n  out += N.ilog2() + N.next_power_of_two().min(N.trailing_zeros()) + C[N.ilog2()].ilog2() + S.N.ilog2() + S.N()\n}\nfn main() {\n  cant bits(&a4, &mut gout)\n  cant bits(&a8, &mut gout)\n}";
+    parse_checked(multi).unwrap();
+    let tup = "edition \"2027\"\ngp: (u32, u32)\ngout: u32\nfn g<const N: u32>(p: &(u32, u32), out: &mut u32) {\n  for b in 0..N.next_power_of_two().ilog2() { out += p.0 + N.ilog2() }\n}\nfn main() { cant g::<6>(&gp, &mut gout) }";
+    parse_checked(tup).unwrap();
+}
+
+#[test]
+fn const_generics_bare_method_receivers_preserve_checks_and_reject_invalid() {
+    for (source, code, fragment) in [
+        (
+            "gx: u32\nfn f<const N: u32>(x: &mut u32) { x += N.ilog2() }\nfn main() { cant f::<0>(&mut gx) }",
+            Code::InvalidConst,
+            "`.ilog2()` of zero is undefined",
+        ),
+        (
+            "gx: u32\nfn f<const N: u32>(x: &mut u32) { x += N.abs() }\nfn main() { cant f::<8>(&mut gx) }",
+            Code::InvalidConst,
+            "requires a signed",
+        ),
+        (
+            "gx: u32\nfn f<const N: u32>(x: &mut u32) { x += N.nope() }\nfn main() { cant f::<8>(&mut gx) }",
+            Code::InvalidConst,
+            "unknown built-in const method `.nope`",
+        ),
+        (
+            "gx: u32\nfn f<const N: u32>(x: &mut u32) { x += N.ilog2(1) }\nfn main() { cant f::<8>(&mut gx) }",
+            Code::InvalidConst,
+            "expects 0 argument(s), found 1",
+        ),
+        (
+            "gx: u32\nfn f<const N: u32>(x: &mut u32) { x += N.ilog2::<1>() }\nfn main() { cant f::<8>(&mut gx) }",
+            Code::InvalidConst,
+            "takes no const arguments",
+        ),
+        (
+            "gx: u32\nfn f<const N: u32>(x: &mut u32) { x += N.a.ilog2() }\nfn main() { cant f::<8>(&mut gx) }",
+            Code::InvalidConst,
+            "field selection requires a constant record or tuple",
+        ),
+        (
+            "gx: u32\nfn f<const N: u32>(x: &mut u32) { x += N.0.ilog2() }\nfn main() { cant f::<8>(&mut gx) }",
+            Code::InvalidConst,
+            "field selection requires a constant record or tuple",
+        ),
+        (
+            "gx: u32\nfn f<const N: u32>(x: &mut u32) { x += N[0].ilog2() }\nfn main() { cant f::<8>(&mut gx) }",
+            Code::InvalidConst,
+            "cannot be used as a place",
+        ),
+        (
+            "gx: u32\nfn f<const N: u32>(x: &mut u32) { x += x.ilog2() }\nfn main() { cant f::<8>(&mut gx) }",
+            Code::InvalidConst,
+            "not constant",
+        ),
+        (
+            "gx: u32\nfn f<const N: u32>(x: &mut u32) { cant N.foo() }\nfn main() { cant f::<8>(&mut gx) }",
+            Code::UnknownStruct,
+            "method receiver must be a known struct or enum place",
+        ),
+        (
+            "gx: u8\nfn f<const N: u32>(x: &mut u8) { x += N.ilog2() }\nfn main() { cant f::<8>(&mut gx) }",
+            Code::TypeMismatch,
+            "u8",
+        ),
+        (
+            "struct S { x: u32 }\ngs: S\nimpl S { fn N(&mut self) { self.x += 1 } }\nfn f<const N: u32>(s: &mut S) { cant s.N() }\nfn main() { cant f::<8>(&mut gs) }",
+            Code::InvalidConst,
+            "",
+        ),
+    ] {
+        let full = format!("edition \"2027\"\n{source}");
+        if fragment.is_empty() {
+            parse_checked(&full).unwrap_or_else(|e| panic!("{full}: {e:?}"));
+            continue;
+        }
+        let errs = parse_checked(&full).expect_err(&full);
+        assert!(
+            errs.iter()
+                .any(|e| e.code == code && e.message.contains(fragment)),
+            "{full}: {errs:?}"
+        );
+    }
+}

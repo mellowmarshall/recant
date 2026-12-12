@@ -109,3 +109,72 @@ fn stdlib_number_ntt_ref_64_cyclic_fir_and_edge_cases_match_references() {
     let result = recant(&["check", file.path().to_str().unwrap()]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");
 }
+
+#[test]
+fn stdlib_number_ntt_composite_moduli_transform_and_convolution_match_references() {
+    for (n, q, root, a, b) in [
+        (
+            4usize,
+            65u64,
+            8u64,
+            vec![1u64, 12, 37, 64],
+            vec![9u64, 0, 15, 22],
+        ),
+        (
+            8usize,
+            289u64,
+            155u64,
+            vec![1u64, 17, 34, 85, 120, 200, 255, 288],
+            vec![5u64, 11, 0, 17, 29, 43, 60, 100],
+        ),
+        (
+            8usize,
+            697u64,
+            495u64,
+            vec![0u64, 17, 41, 100, 250, 400, 550, 696],
+            vec![3u64, 0, 82, 19, 300, 12, 7, 695],
+        ),
+    ] {
+        let (fa_ref, fb_ref, conv_ref) = (dft(&a, q, root), dft(&b, q, root), cyclic(&a, &b, q));
+        let (aw, bw, faw, fbw, cw) = (
+            words(&a),
+            words(&b),
+            words(&fa_ref),
+            words(&fb_ref),
+            words(&conv_ref),
+        );
+        let source = format!(
+            "edition \"2027\"\nimport \"std/number.rc\" as num\nconst A: [u32; {n}] = {aw:?}\nconst B: [u32; {n}] = {bw:?}\nconst FA: [u32; {n}] = num::ntt_ref::<{n}, {q}, {root}>(A)\nconst FB: [u32; {n}] = num::ntt_ref::<{n}, {q}, {root}>(B)\nconst assert FA == {faw:?}\nconst assert FB == {fbw:?}\nfa: [u32; {n}]\nfb: [u32; {n}]\nfc: [u32; {n}]\n#[budget(erased_bits <= 0)]\nfn main() {{\n  fa ^= A\n  fb ^= B\n  cant num::ntt_radix2::<{n}, {q}, {root}>(&mut fa)\n  cant num::ntt_radix2::<{n}, {q}, {root}>(&mut fb)\n  for i in 0..{n} {{\n    with {{\n      let x: u32 = fa[i]\n      let y: u32 = fb[i]\n      let md: u32 = {q}\n    }} do {{\n      local z: u32 = 0 {{\n        z <=> fc[i]\n        cant num::mod_mul_add(&mut z, &x, &y, &md)\n        z <=> fc[i]\n      }} delocal z = 0\n    }}\n  }}\n  fa ^= FA\n  fb ^= FB\n  recant num::ntt_radix2::<{n}, {q}, {root}>(&mut fc)\n}}\n"
+        );
+        let zeros = vec![0u32; n];
+        check_ntt_ref_run(
+            &source,
+            &[
+                format!("fa = {zeros:?}"),
+                format!("fb = {zeros:?}"),
+                format!("fc = {cw:?}"),
+            ],
+        );
+        let file = Temp::with("std-number-composite-opt.rc", &source);
+        let path = file.path().to_str().unwrap();
+        let mut args = vec![
+            "run",
+            path,
+            "--opt",
+            "--engine",
+            "both",
+            "--round-trip",
+            "--zero-burn",
+            "--named",
+        ];
+        args.extend(LARGE_LIMITS);
+        let opt = recant(&args);
+        assert_eq!(opt.code, Exit::Ok, "composite q={q} opt: {opt:?}");
+        assert_eq!(opt.out.matches("roundtrip: ok").count(), 2, "{opt:?}");
+        assert!(opt.out.contains("engines: match"), "{opt:?}");
+        assert!(
+            opt.out.lines().any(|got| got == format!("fc = {cw:?}")),
+            "{opt:?}"
+        );
+    }
+}

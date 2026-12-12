@@ -11,7 +11,11 @@ impl Reader<'_> {
             .find(|n| matches!(n.rule, Rule::ConstReceiver | Rule::ConstFieldReceiver));
         if let Some(receiver) = receiver {
             let (head, steps) = receiver.kids.split_first().ok_or_else(|| self.odd(node))?;
-            let mut value = self.const_name(self.name(head)?);
+            let mut value = if head.rule == Rule::Number {
+                ConstExpr::Lit(self.number_value(head)?)
+            } else {
+                self.const_name(self.name(head)?)
+            };
             let suffixes = kids(node, Rule::ConstPostfixSuffix);
             let step = |n: &'_ Cst| matches!(n.rule, Rule::ConstIndexStep | Rule::ConstFieldStep);
             let steps = steps.iter().flat_map(|n| match step(n) {
@@ -30,8 +34,11 @@ impl Reader<'_> {
         let (name, receiver) = if let Some(target) = kids(node, Rule::MethodTarget).first() {
             let ids = kids(target, Rule::Identifier);
             let method = self.name(ids.last().ok_or_else(|| self.odd(target))?)?;
+            let number_receiver = target.kids.first().is_some_and(|n| n.rule == Rule::Number);
             let mut value = if let Some(place) = kids(target, Rule::Place).first() {
                 self.const_path(place)?
+            } else if number_receiver {
+                ConstExpr::Lit(self.number_value(&target.kids[0])?)
             } else {
                 ConstExpr::Name(self.name(ids[0])?)
             };
@@ -45,7 +52,7 @@ impl Reader<'_> {
                     value = ConstExpr::Field(Box::new(value), self.name(id)?);
                 }
             } else {
-                for id in &ids[1..ids.len() - 1] {
+                for id in &ids[usize::from(!number_receiver)..ids.len() - 1] {
                     value = ConstExpr::Field(Box::new(value), self.name(id)?);
                 }
             }

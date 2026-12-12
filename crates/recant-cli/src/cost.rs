@@ -50,7 +50,7 @@ use crate::stages::{self, fail};
 use recant_ast::diag::Code;
 use recant_energy::{Params, Range, Reference, WORD_BITS, estimate, label};
 use recant_mir::cost::Events;
-use recant_mir::lower::{SourceMap, lower_contracted};
+use recant_mir::lower::SourceMap;
 use std::path::{Path, PathBuf};
 
 /// The aJ range of `e` under `p`, and the figure's label.
@@ -102,47 +102,62 @@ pub fn costed_src(
     lift: Option<&str>,
     opt: bool,
 ) -> Result<(Costed, Option<PathBuf>), Exit> {
-    costed_with(file, src, lift, opt, located(file))
+    let manifest = crate::project::for_file(file).ok();
+    let where_at =
+        located_path_with_manifest(file, false, manifest.as_ref().and_then(Option::as_ref));
+    let (c, root, _) = costed_prepared(file, src, lift, opt, where_at, manifest)?;
+    Ok((c, root))
 }
 
-fn costed_with(
+fn costed_prepared(
     file: &str,
     src: String,
     lift: Option<&str>,
     opt: bool,
     (id, root): (String, Option<PathBuf>),
-) -> Result<(Costed, Option<PathBuf>), Exit> {
+    manifest: Option<Option<recant_syntax::manifest::Manifest>>,
+) -> Result<
+    (
+        Costed,
+        Option<PathBuf>,
+        Option<recant_ast::contracts::Contracted>,
+    ),
+    Exit,
+> {
     let Some(func) = lift else {
-        let m = stages::module(file, &src, opt)?;
+        let compiled = stages::compile_native_with_manifest(
+            file,
+            Path::new(file),
+            &src,
+            opt,
+            false,
+            manifest,
+        )?;
         let map = match opt {
             true => SourceMap {
                 main: Vec::new(),
                 procs: Vec::new(),
             },
-            false => {
-                let p = recant_syntax::contracts::parse_file(Path::new(file), &src)
-                    .map_err(|_| Exit::Internal)?;
-                lower_contracted(&p).map_err(|_| Exit::Internal)?.1
-            }
+            false => compiled.map,
         };
-        return Ok((Costed::new(id, m, Some((src, map))), root));
+        return Ok((
+            Costed::new(id, compiled.module, Some((src, map))),
+            root,
+            Some(compiled.contracted),
+        ));
     };
     let l = recant_lift::lift(&src, func)
         .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
     let id = format!("{id}@{func}");
     if !opt {
-        return Ok((Costed::lifted(id, l), root));
+        return Ok((Costed::lifted(id, l), root, None));
     }
     let m = l.memory.map_or(l.module, |w| w.module);
-    Ok((Costed::new(id, crate::certify::optimized(&m), None), root))
-}
-
-/// The id and repository root of the program named `file`
-/// (`energy_budget::locate`). A name with no file (standard input's) is
-/// looked for under its nearest real directory, so that in a project its id
-/// is the one a file there has; outside a project it stays the name as given.
-fn located(file: &str) -> (String, Option<PathBuf>) {
-    located_path(file, false)
+    Ok((
+        Costed::new(id, crate::certify::optimized(&m), None),
+        root,
+        None,
+    ))
 }
 
 #[doc = "The id and repository root of the program named `file`; with `unnamed_stdin`, never canonicalize or inspect an unrelated on-disk file or symlink named `file`."]
@@ -229,18 +244,40 @@ pub fn with_source(
     root: Option<&Path>,
 ) -> Result<Vec<Budget>, Exit> {
     let manifest = crate::project::configuration(file)?;
-    let path = crate::project::defaults(manifest.as_ref(), path.map(String::from), |m| {
+    with_source_prepared(file, c, None, path, root, manifest.as_ref())
+}
+
+fn with_source_prepared(
+    file: &str,
+    c: &Costed,
+    contracted: Option<&recant_ast::contracts::Contracted>,
+    path: Option<&str>,
+    root: Option<&Path>,
+    manifest: Option<&recant_syntax::manifest::Manifest>,
+) -> Result<Vec<Budget>, Exit> {
+    let path = crate::project::defaults(manifest, path.map(String::from), |m| {
         m.energy.budgets.as_ref()
     })
     .map_err(|e| fail(Exit::Usage, e))?;
     let mut bs = budgets(path.as_deref(), root)?;
-    bs.extend(crate::source_budget::read(file, c));
+    if let Some(k) = contracted {
+        if let Some((src, _)) = c.source.as_ref() {
+            bs.extend(crate::source_budget::read_contracted(file, src, k, c));
+        }
+    } else if c.source.is_some() {
+        bs.extend(crate::source_budget::read(file, c));
+    }
     Ok(bs)
 }
 
 /// `recant build`'s budget gate for the native program `file`.
 pub fn gate(file: &str, budgets_file: Option<&str>) -> Result<(), Exit> {
-    gated(file, costed(file, None, false)?, budgets_file)
+    let src = stages::read(file)?;
+    let manifest = crate::project::for_file(file).ok();
+    let where_at =
+        located_path_with_manifest(file, false, manifest.as_ref().and_then(Option::as_ref));
+    let prepared = costed_prepared(file, src, None, false, where_at, manifest.clone())?;
+    gated_prepared(file, prepared, budgets_file, manifest)
 }
 
 /// [`gate`] for standard input's text `src`, named `file`, which is never
@@ -252,24 +289,38 @@ pub fn gate_src(
     named_stdin: bool,
     budgets_file: Option<&str>,
 ) -> Result<(), Exit> {
+    let manifest = crate::project::for_file(file).ok();
     let where_at = if named_stdin {
-        located(file)
+        located_path_with_manifest(file, false, manifest.as_ref().and_then(Option::as_ref))
     } else {
         ("-".to_owned(), None)
     };
-    gated(
-        file,
-        costed_with(file, src, None, false, where_at)?,
-        budgets_file,
-    )
+    let prepared = costed_prepared(file, src, None, false, where_at, manifest.clone())?;
+    gated_prepared(file, prepared, budgets_file, manifest)
 }
 
-fn gated(
+fn gated_prepared(
     file: &str,
-    (c, root): (Costed, Option<PathBuf>),
+    (c, root, contracted): (
+        Costed,
+        Option<PathBuf>,
+        Option<recant_ast::contracts::Contracted>,
+    ),
     budgets_file: Option<&str>,
+    manifest: Option<Option<recant_syntax::manifest::Manifest>>,
 ) -> Result<(), Exit> {
-    let bs = with_source(file, &c, budgets_file, root.as_deref())?;
+    let manifest = match manifest {
+        Some(m) => m,
+        None => crate::project::configuration(file)?,
+    };
+    let bs = with_source_prepared(
+        file,
+        &c,
+        contracted.as_ref(),
+        budgets_file,
+        root.as_deref(),
+        manifest.as_ref(),
+    )?;
     let notes = refused(&c, &bs)?;
     for n in &notes {
         warn!("{}", n.human());
@@ -294,19 +345,51 @@ fn zero_burn(c: &Costed, proc: &str) -> Budget {
 
 /// `recant cost`.
 pub fn command(a: &CostCmd, params: &Params) -> Result<Exit, Exit> {
+    command_with_manifest(a, params, None)
+}
+
+pub(crate) fn command_with_manifest(
+    a: &CostCmd,
+    params: &Params,
+    pre_manifest: Option<Option<recant_syntax::manifest::Manifest>>,
+) -> Result<Exit, Exit> {
     let name = a.path();
-    let (src, where_at) = if a.stdin {
-        let src = crate::check_gate::read_stdin()?;
-        let where_at = if a.stdin_filepath.is_some() {
-            located(name)
+    let src = if a.stdin {
+        crate::check_gate::read_stdin()?
+    } else {
+        stages::read(&a.file)?
+    };
+    let manifest_res = match pre_manifest {
+        Some(m) => Ok(m),
+        None => crate::project::for_file(name),
+    };
+    let manifest_opt = manifest_res.as_ref().ok().and_then(Option::as_ref);
+    let where_at = if a.stdin {
+        if a.stdin_filepath.is_some() {
+            located_path_with_manifest(name, false, manifest_opt)
         } else {
             ("-".to_owned(), None)
-        };
-        (src, where_at)
+        }
     } else {
-        (stages::read(&a.file)?, energy_budget::locate(&a.file))
+        energy_budget::locate_with_manifest(&a.file, manifest_opt)
     };
-    let (c, root) = costed_with(name, src, a.lift.as_deref(), a.opt, where_at)?;
+    let (c, root, contracted) = match (a.lift.as_deref(), &manifest_res) {
+        (None, Err(e)) => {
+            stages::report(
+                name,
+                &[recant_ast::diag::Diagnostic::new(
+                    Code::Import,
+                    recant_ast::span::Span::default(),
+                    e.clone(),
+                )],
+                &src,
+            );
+            return Err(Exit::Diagnostics);
+        }
+        (lift, res) => {
+            costed_prepared(name, src, lift, a.opt, where_at, res.as_ref().ok().cloned())?
+        }
+    };
     let names: Vec<&str> = c.procs().map(|(_, n)| n).collect();
     if let Some(p) = a.proc.as_deref()
         && !names.contains(&p)
@@ -318,8 +401,16 @@ pub fn command(a: &CostCmd, params: &Params) -> Result<Exit, Exit> {
         );
         return Err(fail(Exit::Usage, msg));
     }
+    let manifest = manifest_res.map_err(|e| fail(Exit::Diagnostics, e))?;
     let picked = |n: &str| a.proc.as_deref().is_none_or(|p| p == n);
-    let mut bs = with_source(name, &c, a.budgets.as_deref(), root.as_deref())?;
+    let mut bs = with_source_prepared(
+        name,
+        &c,
+        contracted.as_ref(),
+        a.budgets.as_deref(),
+        root.as_deref(),
+        manifest.as_ref(),
+    )?;
     if a.zero_burn {
         bs.extend(names.iter().filter(|n| picked(n)).map(|n| zero_burn(&c, n)));
     }

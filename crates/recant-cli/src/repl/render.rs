@@ -86,6 +86,10 @@ Recant REPL (edition \"2027\")
   :updates [PROC]      list the update sites (add, sub, xor, rotl, rotr) of the session
                        by procedure, in the order of :procs, or only those of PROC, each
                        with its variable (optimized with :opt on); nothing is changed
+  :horizons [PROC]     list the lowered irreversible R-MIR horizon sites (burn, unburn,
+                       in_exch, out_commit, and their inverses) of the session by
+                       procedure, in the order of :procs, or only those of PROC, each
+                       with its variable (optimized with :opt on); nothing is changed
   :items | :list       list the session's imports and definitions
   :drop NAME           remove one definition; the store keeps the other values
   :show NAME           print one definition's source as the session holds it

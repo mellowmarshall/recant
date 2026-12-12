@@ -73,6 +73,9 @@
 
 mod long;
 mod pass;
+mod recount;
+mod recount_spill;
+mod shape;
 mod target;
 
 use crate::far::Far;
@@ -120,7 +123,7 @@ pub enum Whole {
 pub struct Sizes {
     layout: Layout,
     /// The targets in emission order.
-    parts: Vec<Part>,
+    parts: Vec<Arc<Part>>,
     /// For a spilled program, the first block that does not fit the
     /// registers, as (target, emission position) (`None`: the variables
     /// alone do not fit them).
@@ -222,7 +225,7 @@ impl Sizes {
                     slots_t,
                 )
                 .map_err(|(e, _)| e)?;
-                out.push(part);
+                out.push(Arc::new(part));
             }
             Sizes::checked(l, out, first_spill, spill.clone(), c)
         };
@@ -240,7 +243,7 @@ impl Sizes {
     /// The sizes, where the whole compile gives no error.
     fn checked(
         layout: Layout,
-        parts: Vec<Part>,
+        parts: Vec<Arc<Part>>,
         first_spill: Option<(usize, usize)>,
         spill: Option<SpillModel>,
         c: &Checked,
@@ -289,25 +292,7 @@ impl Sizes {
     /// compile's count (module docs); else the whole compile
     /// ([`Sizes::of`]).
     pub fn recount(&self, c: &Checked, proc: Option<usize>) -> Result<Sizes, Error> {
-        match self.local_parts(c.module(), proc) {
-            Ok(sizes) => match sizes.links_fit() {
-                Ok(true) => Ok(sizes),
-                _ => {
-                    let no_reg_probe = !sizes.layout.is_spilled()
-                        || Layout::registers(c.module().vars.len()).is_err();
-                    if no_reg_probe && let Some(len) = sizes.long_len() {
-                        sizes.charge_passes();
-                        charge_len(len);
-                        return Ok(Sizes {
-                            whole: Some(len as usize),
-                            ..sizes
-                        });
-                    }
-                    Sizes::of(c)
-                }
-            },
-            Err(_) => Sizes::of(c),
-        }
+        self.recount_incremental(c, proc)
     }
 
     /// [`Sizes::recount`] without the whole compile: where the counts kept
@@ -399,7 +384,7 @@ impl Sizes {
         let mut parts = self.parts.clone();
         let mut first_spill = self.first_spill;
         for (i, p) in parts.iter_mut().enumerate() {
-            if !changed(p.target) {
+            if !target_changed(p.target, proc) {
                 continue;
             }
             // in a spilled program, a target at or before the first block
@@ -413,7 +398,7 @@ impl Sizes {
             };
             let (code, src_blocks) = resolved[i].take().ok_or(Whole::Calls)?;
             let (part, first) = p.again(&code, src_blocks, self.layout, fit)?;
-            *p = part;
+            *p = Arc::new(part);
             if let Some(k) = first {
                 first_spill = Some((i, k));
             }
@@ -459,21 +444,49 @@ impl Sizes {
     /// within [`NEAR`] (`Err`: a label an offset names is missing).
     fn links_fit(&self) -> Result<bool, ()> {
         let mut start = 0u32;
-        let mut at = HashMap::new();
+        let mut starts = Vec::with_capacity(self.parts.len());
+        let mut fit = true;
+        let mut has_ext = false;
         for p in &self.parts {
-            for (l, o) in &p.at {
-                at.insert(l.as_str(), i64::from(start + o));
+            starts.push(start);
+            match p.own_links_fit {
+                Ok(ok) => fit &= ok,
+                Err(()) => return Err(()),
             }
+            has_ext |= !p.ext_links.is_empty();
             start += p.len;
         }
-        let mut fit = start <= NEAR;
-        for (to, from) in self.parts.iter().flat_map(|p| &p.links) {
-            let (Some(a), Some(b)) = (at.get(to.as_str()), at.get(from.as_str())) else {
-                return Err(());
-            };
-            fit &= i16::try_from(a - b).is_ok();
+        fit &= start <= NEAR;
+        if !has_ext {
+            return Ok(fit);
+        }
+        let mut at = HashMap::with_capacity(self.parts.len() * 2);
+        for (p, &s) in self.parts.iter().zip(&starts) {
+            if let Some(o) = p.entry_off {
+                at.insert(p.entry_label.as_str(), i64::from(s + o));
+            }
+            if let Some(o) = p.exit_off {
+                at.insert(p.exit_label.as_str(), i64::from(s + o));
+            }
+        }
+        for (p, &s) in self.parts.iter().zip(&starts) {
+            for (to, lo, hi) in &p.ext_links {
+                let Some(&a) = at.get(to.as_str()) else {
+                    return Err(());
+                };
+                fit &= i16::try_from(a - i64::from(s + *lo)).is_ok()
+                    && i16::try_from(a - i64::from(s + *hi)).is_ok();
+            }
         }
         Ok(fit)
+    }
+}
+
+pub(super) fn target_changed(t: Target, proc: Option<usize>) -> bool {
+    match (t, proc) {
+        (Target::Main, None) => true,
+        (Target::Proc(i, _), Some(j)) => i == j,
+        _ => false,
     }
 }
 
@@ -502,6 +515,8 @@ fn targets(m: &Module) -> Vec<(Target, Proc, Vec<Arc<Block>>)> {
     out
 }
 
+type PartsResult = Result<Vec<Arc<Part>>, (Error, (usize, usize))>;
+
 /// Each target's code under `layout` (with each block's slots of the
 /// first spilled emission), or the first error, with the (target,
 /// emission position) of the block that fails.
@@ -509,15 +524,15 @@ fn parts(
     targets: &[(Target, Proc, Vec<Arc<Block>>)],
     layout: Layout,
     slots: Option<Vec<Vec<u32>>>,
-) -> Result<Vec<Part>, (Error, (usize, usize))> {
+) -> PartsResult {
     let mut slots = slots.map(Vec::into_iter);
     let mut out = Vec::new();
     for (i, (t, code, src_blocks)) in targets.iter().enumerate() {
         let s = slots.as_mut().and_then(Iterator::next).unwrap_or_default();
-        out.push(
+        out.push(Arc::new(
             Part::emit(code.clone(), src_blocks.clone(), *t, layout, s)
                 .map_err(|(e, k)| (e, (i, k)))?,
-        );
+        ));
     }
     Ok(out)
 }

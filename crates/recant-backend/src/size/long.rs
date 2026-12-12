@@ -4,6 +4,7 @@ use crate::far;
 use crate::long;
 use crate::regs::Layout;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 struct CallInfo<'a> {
     entry: &'a str,
@@ -54,7 +55,7 @@ fn shift_pos(
     Some(out)
 }
 
-pub(super) fn count(layout: Layout, parts: &[Part]) -> Option<u32> {
+pub(super) fn count(layout: Layout, parts: &[Arc<Part>]) -> Option<u32> {
     if layout.is_scratch() {
         return None;
     }

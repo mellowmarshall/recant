@@ -198,7 +198,10 @@ fn ambiguous_missing_scratch_and_limit_fall_back() {
     assert_eq!(count(scratch, &base.parts), None);
 
     let mut dup_parts = base.parts.clone();
-    let pass = dup_parts[0].passes.last_mut().expect("pass");
+    let pass = Arc::make_mut(&mut dup_parts[0])
+        .passes
+        .last_mut()
+        .expect("pass");
     let first_piece = pass.pieces[0].as_ref();
     let mut dup_labels = first_piece.labels.clone();
     let any_label = base.parts[1]
@@ -224,7 +227,10 @@ fn ambiguous_missing_scratch_and_limit_fall_back() {
     assert_eq!(count(base.layout, &dup_parts), None);
 
     let mut miss_parts = base.parts.clone();
-    let pass = miss_parts[1].passes.last_mut().expect("p1");
+    let pass = Arc::make_mut(&mut miss_parts[1])
+        .passes
+        .last_mut()
+        .expect("p1");
     for piece in &mut pass.pieces {
         if !piece.labels.is_empty() {
             let mut ls = piece.labels.clone();
@@ -260,7 +266,10 @@ fn ambiguous_missing_scratch_and_limit_fall_back() {
         .expect("site offset");
     for delta in [-1i32, 0, 1] {
         let mut coll_parts = base.parts.clone();
-        let pass = coll_parts[0].passes.last_mut().expect("p0");
+        let pass = Arc::make_mut(&mut coll_parts[0])
+            .passes
+            .last_mut()
+            .expect("p0");
         let old = pass.pieces[call_piece_idx].as_ref();
         let mut ls = old.labels.clone();
         ls.push((
@@ -279,7 +288,8 @@ fn ambiguous_missing_scratch_and_limit_fall_back() {
     }
 
     let mut over_parts = base.parts.clone();
-    let pass = over_parts[0].passes.last_mut().expect("p0");
+    let over0 = Arc::make_mut(&mut over_parts[0]);
+    let pass = over0.passes.last_mut().expect("p0");
     let old = pass.pieces[0].as_ref();
     let bump = NEAR + 1;
     pass.pieces[0] = Arc::new(Piece {
@@ -290,6 +300,6 @@ fn ambiguous_missing_scratch_and_limit_fall_back() {
         calls: old.calls.clone(),
         reads: old.reads.clone(),
     });
-    over_parts[0].len += bump;
+    over0.len += bump;
     assert_eq!(count(base.layout, &over_parts), None);
 }

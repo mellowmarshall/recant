@@ -59,9 +59,11 @@
 
 mod pressure;
 pub(crate) mod spill_cache;
+mod spill_shape;
 mod weight;
+mod weight_graph;
 pub(crate) use spill_cache::SpillModel;
-pub(crate) use weight::single_trip;
+pub(crate) use weight_graph::single_trip;
 
 use crate::Error;
 use recant_emu::isa::Reg;
@@ -353,6 +355,34 @@ impl Layout {
     /// The number of resident variables kept in registers (`r1..=r{resident}`).
     pub fn resident_vars(self) -> usize {
         self.resident
+    }
+
+    /// Sorted variable indices whose residency (`Home::Reg` vs `Home::Word`)
+    /// differs between two spilled layouts.
+    pub(crate) fn residency_diff(self, other: Layout) -> Vec<usize> {
+        let a = &self.res[..self.resident];
+        let b = &other.res[..other.resident];
+        let mut out = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() && j < b.len() {
+            match a[i].cmp(&b[j]) {
+                std::cmp::Ordering::Equal => {
+                    i += 1;
+                    j += 1;
+                }
+                std::cmp::Ordering::Less => {
+                    out.push(usize::from(a[i]));
+                    i += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    out.push(usize::from(b[j]));
+                    j += 1;
+                }
+            }
+        }
+        out.extend(a[i..].iter().map(|&v| usize::from(v)));
+        out.extend(b[j..].iter().map(|&v| usize::from(v)));
+        out
     }
 
     /// Is this a spilled layout?

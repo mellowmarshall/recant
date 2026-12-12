@@ -1,4 +1,4 @@
-#![doc = "Static R-MIR site audits for `recant repl`: `:parks`, `:ios`, `:calls`, `:branches`, `:mems`, and `:swaps`."]
+#![doc = "Static R-MIR site audits for `recant repl`: `:parks`, `:ios`, `:calls`, `:branches`, `:mems`, `:swaps`, `:burns`, `:updates`, and `:horizons`."]
 
 use super::exec::Limits;
 use super::inspect::{procedures, session, with};
@@ -14,25 +14,23 @@ fn carry(slot: &mut HashMap<Value, usize>, dst: Value, src: Value) -> Option<usi
     at
 }
 
-fn label_map(defs: &Defs) -> HashMap<String, String> {
-    let Ok(layout) =
+fn label_map(defs: &Defs) -> Option<HashMap<String, String>> {
+    let layout =
         recant_syntax::host_layout::read_file_tagged(&defs.path(), &defs.source(None, None), false)
-    else {
-        return HashMap::new();
-    };
+            .ok()?;
     let mut map: HashMap<String, String> = layout.scalar_leaves.into_iter().collect();
     for wide in layout.wide_scalars {
         let [lo, hi] = wide.words;
         map.insert(lo, format!("{}.lo", wide.path));
         map.insert(hi, format!("{}.hi", wide.path));
     }
-    map
+    Some(map)
 }
 
 fn slot_name(
     slot: &HashMap<Value, usize>,
     vars: &[String],
-    labels: &HashMap<String, String>,
+    labels: Option<&HashMap<String, String>>,
     value: Value,
 ) -> String {
     slot.get(&value)
@@ -40,7 +38,10 @@ fn slot_name(
         .and_then(|i| vars.get(i))
         .map_or_else(
             || format!("%{}", value.0),
-            |n| labels.get(n).cloned().unwrap_or_else(|| render::label(n)),
+            |n| match labels {
+                Some(map) => map.get(n).cloned().unwrap_or_else(|| n.clone()),
+                None => render::label(n),
+            },
         )
 }
 
@@ -92,7 +93,7 @@ fn flag_sites(
             sites.push((
                 p.name.as_str(),
                 name,
-                slot_name(slot, &module.vars, &labels, *src),
+                slot_name(slot, &module.vars, labels.as_ref(), *src),
             ));
         });
     }
@@ -273,7 +274,7 @@ pub(super) fn mems(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, Str
                 MemOp::Exch => "exch",
                 MemOp::Xor => "xor",
             };
-            let var = slot_name(slot, &module.vars, &labels, *src);
+            let var = slot_name(slot, &module.vars, labels.as_ref(), *src);
             sites.push((
                 format!("  {}: {op} {var}\n", p.name),
                 format!(
@@ -300,8 +301,8 @@ pub(super) fn swaps(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, St
             let Instr::Swap { src, .. } = instr else {
                 return;
             };
-            let left = slot_name(slot, &module.vars, &labels, src.0);
-            let right = slot_name(slot, &module.vars, &labels, src.1);
+            let left = slot_name(slot, &module.vars, labels.as_ref(), src.0);
+            let right = slot_name(slot, &module.vars, labels.as_ref(), src.1);
             sites.push((
                 format!("  {}: swap {left}, {right}\n", p.name),
                 format!(
@@ -316,9 +317,15 @@ pub(super) fn swaps(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, St
     audit("swaps in", target, limits.opt, &sites)
 }
 
-#[doc = "`:burns [PROC]`: every lowered R-MIR burn or unburn instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
-pub(super) fn burns(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
-    let (module, target) = proc_target("burns", defs, limits, rest)?;
+fn flag_audit(
+    defs: &Defs,
+    limits: Limits,
+    cmd: &str,
+    scope: &str,
+    rest: &str,
+    op_name: fn(FlagOp) -> Option<&'static str>,
+) -> Result<Reply, String> {
+    let (module, target) = proc_target(cmd, defs, limits, rest)?;
     let labels = label_map(defs);
     let procs = defs.has_main().then_some(&module.main);
     let mut sites: Vec<(String, String)> = Vec::new();
@@ -328,12 +335,10 @@ pub(super) fn burns(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, St
             let Instr::Flag { op, src, .. } = instr else {
                 return;
             };
-            let op = match op {
-                FlagOp::Burn => "burn",
-                FlagOp::Unburn => "unburn",
-                _ => return,
+            let Some(op) = op_name(*op) else {
+                return;
             };
-            let var = slot_name(slot, &module.vars, &labels, *src);
+            let var = slot_name(slot, &module.vars, labels.as_ref(), *src);
             sites.push((
                 format!("  {}: {op} {var}\n", p.name),
                 format!(
@@ -345,7 +350,36 @@ pub(super) fn burns(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, St
             ));
         });
     }
-    audit("burns in", target, limits.opt, &sites)
+    audit(scope, target, limits.opt, &sites)
+}
+
+#[doc = "`:burns [PROC]`: every lowered R-MIR burn or unburn instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
+pub(super) fn burns(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    flag_audit(defs, limits, "burns", "burns in", rest, |op| match op {
+        FlagOp::Burn => Some("burn"),
+        FlagOp::Unburn => Some("unburn"),
+        _ => None,
+    })
+}
+
+#[doc = "`:horizons [PROC]`: every lowered irreversible R-MIR horizon instruction (`burn`, `unburn`, `in_exch`, `out_commit`, `un_in_exch`, `un_out_commit`) of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
+pub(super) fn horizons(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    flag_audit(
+        defs,
+        limits,
+        "horizons",
+        "horizons in",
+        rest,
+        |op| match op {
+            FlagOp::Burn => Some("burn"),
+            FlagOp::Unburn => Some("unburn"),
+            FlagOp::InExch => Some("in_exch"),
+            FlagOp::OutCommit => Some("out_commit"),
+            FlagOp::UnInExch => Some("un_in_exch"),
+            FlagOp::UnOutCommit => Some("un_out_commit"),
+            _ => None,
+        },
+    )
 }
 
 #[doc = "`:updates [PROC]`: every R-MIR arithmetic or rotate update instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
@@ -367,7 +401,7 @@ pub(super) fn updates(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, 
                 UpdateOp::Rotl => "rotl",
                 UpdateOp::Rotr => "rotr",
             };
-            let var = slot_name(slot, &module.vars, &labels, *src);
+            let var = slot_name(slot, &module.vars, labels.as_ref(), *src);
             sites.push((
                 format!("  {}: {op} {var}\n", p.name),
                 format!(

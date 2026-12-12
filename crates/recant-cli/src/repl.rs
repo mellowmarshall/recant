@@ -292,6 +292,10 @@ impl Repl {
             "swaps" => ("swaps", audit::swaps(&self.now.defs, self.limits, rest)),
             "burns" => ("burns", audit::burns(&self.now.defs, self.limits, rest)),
             "updates" => ("updates", audit::updates(&self.now.defs, self.limits, rest)),
+            "horizons" => (
+                "horizons",
+                audit::horizons(&self.now.defs, self.limits, rest),
+            ),
             _ if format::verb(verb) => (
                 "print",
                 format::print(&self.now.defs, &self.now.store, verb, rest),

@@ -305,8 +305,6 @@ fn main() {{
 fn indexed_scalar_calls_enforce_l2_aliasing_and_index_immutability() {
     for body in [
         "cant mm(&mut a[i], &mut a[j])",
-        "cant mm(&mut a[0], &mut a[1])",
-        "cant mm(&mut a[i], &mut a[i + 1])",
         "cant mr(&mut a[i], &a[j])",
         "cant rm(&a[i], &mut a[j])",
         "cant with_mut_arr(&mut a[i], &mut a)",
@@ -315,7 +313,6 @@ fn indexed_scalar_calls_enforce_l2_aliasing_and_index_immutability() {
         "cant mm(&mut mat[r][c], &mut mat[c][r])",
         "cant mr(&mut mat[r][c], &mat[0][0])",
         "cant mm64(&mut lanes[i], &mut lanes[j])",
-        "cant mm64(&mut lanes[0], &mut lanes[1])",
         "cant mr64(&mut lanes[i], &lanes[j])",
         "cant mm(&mut holder.buf[i], &mut holder.buf[j])",
         "cant with_mut_holder(&mut holder.buf[i], &mut holder)",

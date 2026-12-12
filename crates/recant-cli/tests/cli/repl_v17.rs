@@ -61,20 +61,23 @@ fn repl_v17_ins_and_outs_list_sites_filter_by_proc_and_track_drops() {
 
 #[test]
 fn repl_v17_opt_and_validation_leave_session_state_intact() {
-    let status = "items: 7, vars: 4, arrays: 0, runs: 0, undo: 8, redo: 0, marks: 1\n";
+    let status = "items: 7, vars: 4, arrays: 0, runs: 0, undo: 8, redo: 1, marks: 1\n";
     assert_eq!(
         session(
-            ":set x 7; :mark m0; :status; :ins; :outs; :opt on; :ins; :outs; :opt off; \
-             :ins a b; :ins ghost; :outs a b; :outs ghost; :status; :limits"
+            ":set x 7; :mark m0; :set x 11; :undo; :status; :ins; :outs; :opt on; :ins; :outs; \
+             :opt off; :ins a b; :ins ghost; :outs a b; :outs ghost; :status; :limits; \
+             :p x; :redo; :p x; :restore @m0; :p x"
         ),
         format!(
-            "x = 7 (0x00000007)\nmarked m0 (7 items)\n{status}{LIMITS}{INS}{OUTS}\
+            "x = 7 (0x00000007)\nmarked m0 (7 items)\nx = 11 (0x0000000b)\nundone\n\
+             {status}{LIMITS}{INS}{OUTS}\
              opt is on\n{INS}{OUTS}opt is off\n\
              error: expected :ins [PROC]\n\
              error: unknown procedure `ghost`\n\
              error: expected :outs [PROC]\n\
              error: unknown procedure `ghost`\n\
-             {status}{LIMITS}fuel = 4\nbudget = 0\nsteps = 1000000\nengine = mir\nopt = off\n"
+             {status}{LIMITS}fuel = 4\nbudget = 0\nsteps = 1000000\nengine = mir\nopt = off\n\
+             x = 7\nredone\nx = 11\nrestored @m0 (7 items)\nx = 7\n"
         )
     );
 }
@@ -128,18 +131,22 @@ assert not outs[5]['ok'] and outs[5]['error'] == 'unknown procedure `ghost`'
 }
 
 #[test]
-fn repl_v17_preserves_double_underscore_local_names_and_nested_record_paths() {
-    let setup = "struct Inner { v: u32 }; struct Outer { inner: Inner }; o: Outer; \
+fn repl_v17_preserves_local_names_nested_records_and_wide_labels() {
+    let setup = "struct Inner { v: u32 }; struct Outer { inner: Inner }; o: Outer; w: u64; \
         fn main() { local tmp__word: u32 = 0 { in_exch tmp__word; out_commit tmp__word; burn tmp__word } \
-        delocal tmp__word = 0; in_exch o.inner.v; out_commit o.inner.v }; ";
+        delocal tmp__word = 0; in_exch o.inner.v; out_commit o.inner.v; in_exch w__lo; out_commit w__hi }; ";
     let out = repl(&[], &format!("{setup}:ins; :outs"));
     assert!(
-        out.contains("ins (2):\n  main: in_exch tmp__word\n  main: in_exch o.inner.v\n"),
-        "local `__` and nested record path failed in :ins: {out}"
+        out.contains(
+            "ins (3):\n  main: in_exch tmp__word\n  main: in_exch o.inner.v\n  main: in_exch w.lo\n"
+        ),
+        "local `__`, nested record, and wide `.lo` labels failed in :ins: {out}"
     );
     assert!(
-        out.contains("outs (2):\n  main: out_commit tmp__word\n  main: out_commit o.inner.v\n"),
-        "local `__` and nested record path failed in :outs: {out}"
+        out.contains(
+            "outs (3):\n  main: out_commit tmp__word\n  main: out_commit o.inner.v\n  main: out_commit w.hi\n"
+        ),
+        "local `__`, nested record, and wide `.hi` labels failed in :outs: {out}"
     );
     json(
         &repl(
@@ -153,6 +160,7 @@ for row in ins:
     assert row['sites'] == [
         {'proc': 'main', 'op': 'in_exch', 'var': 'tmp__word'},
         {'proc': 'main', 'op': 'in_exch', 'var': 'o.inner.v'},
+        {'proc': 'main', 'op': 'in_exch', 'var': 'w.lo'},
     ], row
 outs = [j for j in r if j.get('kind') == 'outs']
 assert len(outs) == 2 and all(j['ok'] for j in outs), outs
@@ -160,6 +168,7 @@ for row in outs:
     assert row['sites'] == [
         {'proc': 'main', 'op': 'out_commit', 'var': 'tmp__word'},
         {'proc': 'main', 'op': 'out_commit', 'var': 'o.inner.v'},
+        {'proc': 'main', 'op': 'out_commit', 'var': 'w.hi'},
     ], row
 "#,
     );

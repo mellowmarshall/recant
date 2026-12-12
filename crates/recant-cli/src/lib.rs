@@ -71,6 +71,7 @@ mod doc_render;
 mod doc_search;
 mod doc_test;
 pub mod energy_budget;
+mod energy_cache;
 pub mod energy_lock;
 pub mod energy_notes;
 pub mod energy_programs;

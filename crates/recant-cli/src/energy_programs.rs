@@ -14,11 +14,14 @@
 //! program with the data memory (`recant_lift::wrap`) for a function that
 //! touches arrays, else the scalar program. Its id is `CRATE_ROOT@PATH`.
 
+use crate::energy_budget::Budget;
+use crate::energy_cache::ProgramCache;
 use crate::energy_lock::{Entry, Lock, Under};
 use recant_mir::cost::{Costs, Joint, ProcId, Worst, infer, under};
 use recant_mir::interp::Site;
 use recant_mir::ir::Module;
-use recant_mir::lower::{SourceMap, lower_contracted};
+use recant_mir::lower::SourceMap;
+use recant_syntax::manifest::Manifest;
 use std::path::Path;
 use std::process::Command;
 
@@ -157,20 +160,19 @@ impl Costed {
     }
 }
 
+#[doc = "A costed program paired with any in-source `#[budget(...)]` limits captured during its single parse."]
+pub struct ProgramBudgets {
+    #[doc = "The costed program."]
+    pub costed: Costed,
+    #[doc = "In-source `#[budget(...)]` limits for `costed`."]
+    pub budgets: Vec<Budget>,
+}
+
 /// The native program `file` (its id `id`), or `None` when the compiler
 /// refuses it.
 pub fn native(id: &str, file: &Path) -> Result<Option<Costed>, String> {
-    let src = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let Ok(p) = recant_syntax::contracts::parse_file(file, &src) else {
-        return Ok(None);
-    };
-    let Ok((m, map)) = lower_contracted(&p) else {
-        return Ok(None);
-    };
-    let clean = recant_mir::wf::check_links(&m)
-        .ok()
-        .is_some_and(|c| recant_mir::park::diagnostics_links(&c, &map).is_empty());
-    Ok(clean.then(|| Costed::new(id.to_string(), m, Some((src, map)))))
+    let mut cache = ProgramCache::default();
+    Ok(cache.load_native(id, file)?.map(|p| p.costed))
 }
 
 /// The examples under `root`, by id (the path from `root`), sorted.
@@ -293,14 +295,42 @@ pub fn lifted(root: &Path) -> Result<Vec<Costed>, String> {
     Ok(out)
 }
 
-/// Every program the lock holds, under `root`.
-pub fn all(root: &Path) -> Result<Vec<Costed>, String> {
+#[doc = "Every native program under `project` with its single-pass in-source budgets, reusing `project`, dependency manifests, and shared imports."]
+pub fn project_with_budgets(project: &Manifest) -> Result<Vec<ProgramBudgets>, String> {
+    let mut cache = ProgramCache::with_project(project);
+    let mut out = Vec::new();
+    for path in crate::test_runner::project_sources(project)? {
+        let file = Path::new(&path);
+        let id = file.strip_prefix(project.root()).unwrap_or(file);
+        if let Some(program) = cache.load_native(&id.to_string_lossy().replace('\\', "/"), file)? {
+            out.push(program);
+        }
+    }
+    Ok(out)
+}
+
+#[doc = "Every program the lock holds under `root`, paired with any single-pass in-source budgets."]
+pub fn all_with_budgets(root: &Path) -> Result<Vec<ProgramBudgets>, String> {
+    let mut cache = ProgramCache::default();
     let mut out = Vec::new();
     for id in examples(root)? {
-        out.extend(native(&id, &root.join(&id))?);
+        out.extend(cache.load_native(&id, &root.join(&id))?);
     }
-    out.extend(lifted(root)?);
+    for costed in lifted(root)? {
+        out.push(ProgramBudgets {
+            costed,
+            budgets: Vec::new(),
+        });
+    }
     Ok(out)
+}
+
+/// Every program the lock holds, under `root`.
+pub fn all(root: &Path) -> Result<Vec<Costed>, String> {
+    Ok(all_with_budgets(root)?
+        .into_iter()
+        .map(|p| p.costed)
+        .collect())
 }
 
 /// The lock of `programs`.

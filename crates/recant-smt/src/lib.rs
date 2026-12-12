@@ -157,6 +157,7 @@ mod llvm_slice_field;
 mod llvm_slice_field_alias;
 mod llvm_slice_field_guard;
 mod llvm_slice_field_i16;
+mod llvm_slice_field_i16_clear;
 mod llvm_slice_field_i16_guard;
 mod llvm_slice_field_i16_loop;
 mod llvm_slice_field_wide;

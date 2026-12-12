@@ -286,13 +286,19 @@ pub(super) fn attach_scopes(
 /// separation across declarations on any multi-slice or mutable struct region.
 /// Returns, per declaration key, the union of every OTHER declaration's
 /// `!alias.scope` IDs on the same struct region.
+pub(super) type ScopeMaps<'a> = (
+    BTreeMap<&'a str, BTreeSet<u32>>,
+    BTreeMap<&'a str, BTreeSet<u32>>,
+);
+
 pub(super) fn check_isolation<'a>(
     ir: &str,
     head: &str,
     raw_by_line: &BTreeMap<usize, &str>,
     scope_lists: &BTreeMap<u32, BTreeSet<u32>>,
     decls: &[FieldDecl<'a>],
-) -> Result<BTreeMap<&'a str, BTreeSet<u32>>, String> {
+    clear_keys: &BTreeSet<&str>,
+) -> Result<ScopeMaps<'a>, String> {
     if let Some(m) = decls.iter().find(|d| d.mutable)
         && !heap_writable(ir, head)
     {
@@ -306,12 +312,14 @@ pub(super) fn check_isolation<'a>(
         by_arr.entry(d.arr_idx).or_default().push(d);
     }
     let mut other_scopes: BTreeMap<&'a str, BTreeSet<u32>> = BTreeMap::new();
+    let mut own_scopes: BTreeMap<&'a str, BTreeSet<u32>> = BTreeMap::new();
     for group in by_arr.values() {
         if group.len() <= 1 && !group.iter().any(|d| d.mutable) {
             continue;
         }
         let mut decl_scopes: Vec<(&'a str, BTreeSet<u32>)> = Vec::new();
         for d in group {
+            let need_noalias = d.mutable && (group.len() > 1 || !clear_keys.contains(d.key));
             let mut ptr_sc = BTreeSet::new();
             for &ln in &d.ptr_lines {
                 let raw = raw_by_line.get(&ln).copied().unwrap_or("");
@@ -321,7 +329,7 @@ pub(super) fn check_isolation<'a>(
                         d.key
                     ));
                 };
-                if d.mutable {
+                if need_noalias {
                     let na =
                         attach_scopes(raw, "noalias", scope_lists).filter(|na| sc.is_disjoint(na));
                     if na.is_none() {
@@ -330,6 +338,14 @@ pub(super) fn check_isolation<'a>(
                             d.key
                         ));
                     }
+                } else if d.mutable
+                    && let Some(na) = attach_scopes(raw, "noalias", scope_lists)
+                    && !sc.is_disjoint(&na)
+                {
+                    return Err(format!(
+                        "line {ln}: missing `!noalias` separation on mutable field slice `%{}`",
+                        d.key
+                    ));
                 }
                 ptr_sc.extend(sc);
             }
@@ -347,7 +363,7 @@ pub(super) fn check_isolation<'a>(
                         d.key
                     ));
                 }
-                if d.mutable {
+                if need_noalias {
                     let lna =
                         attach_scopes(raw, "noalias", scope_lists).filter(|na| lsc.is_disjoint(na));
                     if lna.is_none() {
@@ -356,8 +372,18 @@ pub(super) fn check_isolation<'a>(
                             d.key
                         ));
                     }
+                } else if d.mutable
+                    && let Some(lna) = attach_scopes(raw, "noalias", scope_lists)
+                    && !lsc.is_disjoint(&lna)
+                {
+                    return Err(format!(
+                        "line {lln}: missing `!noalias` separation on mutable field slice `%{}` length load",
+                        d.key
+                    ));
                 }
+                ptr_sc.extend(lsc);
             }
+            own_scopes.insert(d.key, ptr_sc.clone());
             decl_scopes.push((d.key, ptr_sc));
         }
         for (i, (k1, s1)) in decl_scopes.iter().enumerate() {
@@ -376,5 +402,5 @@ pub(super) fn check_isolation<'a>(
             other_scopes.insert(*k1, others);
         }
     }
-    Ok(other_scopes)
+    Ok((other_scopes, own_scopes))
 }

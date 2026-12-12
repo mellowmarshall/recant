@@ -8,7 +8,7 @@
 //! soundness invariant on the gated token/line stream, and binds virtual slice
 //! arrays in [`crate::llvm_mem::Reader`].
 
-use crate::llvm_ir::{Ins, Phi, split_top};
+use crate::llvm_ir::{Blk, Ins, Phi, split_top};
 use crate::llvm_mem::Reader;
 use crate::llvm_slice::Slice;
 use crate::llvm_slice_field_alias::{check_isolation, parse_decls, parse_scope_lists};
@@ -17,6 +17,9 @@ use crate::llvm_slice_field_guard::{
     verify_uses_and_guards,
 };
 use crate::llvm_slice_field_i16::{I16State, analyze_i16};
+use crate::llvm_slice_field_i16_clear::{
+    ClearState, analyze_clear, classify_clear, clear_keys, is_memset_stmt, verify_memsets_owned,
+};
 use crate::llvm_slice_field_i16_guard::{classify_i16, verify_stores_owned};
 use crate::llvm_slice_field_wide::{WideState, analyze_wide};
 use crate::llvm_slice_field_wide_guard::{classify_wide, non_panic_graph, path_exists};
@@ -29,22 +32,24 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct FieldState {
     wide: WideState,
     i16s: I16State,
+    clears: ClearState,
 }
 
 impl FieldState {
-    /// Lower one field-slice instruction; returns `Ok(false)` when not ours.
     pub(crate) fn line(
         &self,
         mem: &mut Reader<'_>,
-        name: Option<&str>,
-        op: &str,
-        tail: &str,
-        (phis, insts): (&mut Vec<Phi>, &mut Vec<Ins>),
+        (line_no, name, op, tail): (usize, Option<&str>, &str, &str),
+        (label, phis, insts, blocks): (&mut String, &mut Vec<Phi>, &mut Vec<Ins>, &mut Vec<Blk>),
     ) -> Result<bool, String> {
         if self.wide.line(mem, name, op, tail, (phis, insts))? {
             return Ok(true);
         }
-        self.i16s.line(mem, name, op, tail, insts)
+        if self.i16s.line(mem, name, op, tail, insts)? {
+            return Ok(true);
+        }
+        self.clears
+            .line(mem, (line_no, name, op, tail), (label, phis, insts, blocks))
     }
 }
 
@@ -149,9 +154,15 @@ pub(crate) fn analyze<'a>(
     let any_mutable = decls.iter().any(|d| d.mutable);
     if !any_mutable {
         for &(ln, raw) in &cleaned {
-            if raw.trim().starts_with("store ") {
+            let trimmed = raw.trim();
+            if trimmed.starts_with("store ") {
                 return Err(format!(
                     "line {ln}: a `store` in a function with a read-only field slice"
+                ));
+            }
+            if is_memset_stmt(trimmed) {
+                return Err(format!(
+                    "line {ln}: an `llvm.memset` write in a function with a read-only field slice"
                 ));
             }
         }
@@ -315,13 +326,23 @@ pub(crate) fn analyze<'a>(
         }
     }
     let scope_lists = parse_scope_lists(mem.ir);
-    let other_scopes = check_isolation(mem.ir, head, &raw_by_line, &scope_lists, &decls)?;
+    let clears_set = clear_keys(&cleaned, &decls);
+    let (other_scopes, own_scopes) = check_isolation(
+        mem.ir,
+        head,
+        &raw_by_line,
+        &scope_lists,
+        &decls,
+        &clears_set,
+    )?;
     let (_, adj) = non_panic_graph(&blocks, &panics);
     let mut state = FieldState::default();
     let mut claimed_stores: BTreeSet<usize> = BTreeSet::new();
+    let mut claimed_memsets: BTreeSet<usize> = BTreeSet::new();
     let empty_scopes: BTreeSet<u32> = BTreeSet::new();
     for d in &decls {
         let len_ssa = d.len_val.as_deref().expect("checked len_val");
+        let len_blk = d.len_blk.expect("checked len_blk");
         for (i, (b1, n1)) in d.ptr_loads.iter().enumerate() {
             for (b2, n2) in d.ptr_loads.iter().skip(i + 1) {
                 if *b1 == *b2 || path_exists(&adj, *b1, *b2) || path_exists(&adj, *b2, *b1) {
@@ -333,7 +354,40 @@ pub(crate) fn analyze<'a>(
             }
         }
         let virt = mem.arrays.len();
-        if let Some(stride) = classify_i16(&blocks, &d.ptr_loads, d.mutable) {
+        if classify_clear(&blocks, &d.ptr_loads) {
+            let own = own_scopes.get(d.key).unwrap_or(&empty_scopes);
+            let others = other_scopes.get(d.key).unwrap_or(&empty_scopes);
+            let bytes = analyze_clear(
+                &blocks,
+                &panics,
+                &raw_by_line,
+                &scope_lists,
+                own,
+                others,
+                (
+                    d.key, d.len_off, d.capacity, len_ssa, len_blk, virt, d.mutable,
+                ),
+                &d.ptr_loads,
+                &mut state.clears,
+                &mut claimed_memsets,
+            )?;
+            mem.arrays.push((d.key.to_string(), bytes, Some(16), None));
+            if d.mutable {
+                mem.mutable_slices.push(virt);
+            }
+            mem.slices.push(Slice {
+                ptr: d.key.to_string(),
+                len: len_ssa.to_string(),
+                capacity: d.capacity,
+            });
+            mem.spans
+                .entry(d.arr_idx)
+                .or_default()
+                .push((d.ptr_off, 32));
+            for (_, p) in &d.ptr_loads {
+                mem.field_ptr_loads.push(p.clone());
+            }
+        } else if let Some(stride) = classify_i16(&blocks, &d.ptr_loads, d.mutable) {
             let others = other_scopes.get(d.key).unwrap_or(&empty_scopes);
             let bytes = analyze_i16(
                 &blocks,
@@ -418,6 +472,7 @@ pub(crate) fn analyze<'a>(
     }
     if any_mutable {
         verify_stores_owned(&cleaned, &claimed_stores)?;
+        verify_memsets_owned(&cleaned, &claimed_memsets)?;
     }
     Ok(state)
 }

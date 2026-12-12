@@ -100,22 +100,42 @@ pub(crate) fn lifetime(c: &mut Cur) -> bool {
 /// index type (`Target::memset`) or `i64` on every target (#1031: rustc
 /// zeroes `expand_key`'s `[[u8; 16]; 11]` so on RV32IM).
 pub(crate) fn memset(c: &mut Cur) -> bool {
-    let wide = c.attempt(|c| c.w("call void") && c.global_is("llvm.memset.p0.i64"));
-    (wide || (c.w("call void") && c.global_is(c.target.memset())))
-        && c.p('(')
-        && c.w("ptr noundef nonnull align")
-        && c.pow2()
-        && c.wn("dereferenceable")
-        && c.local()
-        && c.p(',')
-        && c.w("i8")
-        && c.int_of(8)
-        && c.p(',')
-        && (if wide { c.w("i64") } else { c.index() })
-        && c.nat()
-        && c.p(',')
-        && c.w("i1 false")
-        && c.p(')')
+    let fixed = c.attempt(|c| {
+        let wide = c.attempt(|c| c.w("call void") && c.global_is("llvm.memset.p0.i64"));
+        (wide || (c.w("call void") && c.global_is(c.target.memset())))
+            && c.p('(')
+            && c.w("ptr noundef nonnull align")
+            && c.pow2()
+            && c.wn("dereferenceable")
+            && c.local()
+            && c.p(',')
+            && c.w("i8")
+            && c.int_of(8)
+            && c.p(',')
+            && (if wide { c.w("i64") } else { c.index() })
+            && c.nat()
+            && c.p(',')
+            && c.w("i1 false")
+            && c.p(')')
+    });
+    fixed
+        || (c.target == crate::target::Target::Riscv32
+            && c.opt("tail")
+            && c.w("call void")
+            && c.global_is("llvm.memset.p0.i32")
+            && c.p('(')
+            && c.w("ptr nonnull align")
+            && c.pow2()
+            && c.local()
+            && c.p(',')
+            && c.w("i8")
+            && c.int_of(8)
+            && c.p(',')
+            && c.w("i32")
+            && c.local()
+            && c.p(',')
+            && c.w("i1 false")
+            && c.p(')'))
 }
 
 /// A copy's side: `ptr noundef nonnull align N dereferenceable(N) %v|@g`.

@@ -158,6 +158,19 @@ enum Use<'a> {
 
 fn classify(text: &str) -> Option<Use<'_>> {
     let text = text.trim();
+    if let Some(after) = text
+        .strip_prefix("tail ")
+        .unwrap_or(text)
+        .strip_prefix("call void @llvm.memset.")
+        && let Some((_, args)) = after.split_once('(')
+        && let Some(first) = args.split(',').next()
+        && let Some(p) = first
+            .split_whitespace()
+            .last()
+            .and_then(|t| t.strip_prefix('%'))
+    {
+        return Some(Use::Store(p.trim_matches('"')));
+    }
     if text.starts_with("store ") {
         // the pointer stored through is the last operand
         let i = text.rfind(", ptr %")?;

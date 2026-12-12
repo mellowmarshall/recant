@@ -276,15 +276,20 @@ pub(super) fn attach_scopes<'a>(
 /// separation across declarations on any multi-slice or mutable struct region.
 /// Returns, per declaration key, the union of all OTHER declarations'
 /// `!alias.scope` IDs on the same struct region.
+pub(super) type Isolation<'a> = (
+    HashMap<&'a str, HashSet<String>>,
+    HashMap<&'a str, HashSet<String>>,
+);
+
 pub(super) fn check_isolation<'a>(
     r: &Reader,
-    def_line: usize,
-    def_text: &str,
+    (def_line, def_text): (usize, &str),
     ir: &'a str,
     raw_by_line: &HashMap<usize, &str>,
     scope_lists: &HashMap<&'a str, Vec<&'a str>>,
     decls: &[Decl<'a>],
-) -> Result<HashMap<&'a str, HashSet<String>>, Error> {
+    clear_keys: &HashSet<&str>,
+) -> Result<Isolation<'a>, Error> {
     if let Some(m) = decls.iter().find(|d| d.mutable)
         && !heap_writable(ir, def_text)
     {
@@ -301,12 +306,14 @@ pub(super) fn check_isolation<'a>(
         by_arr.entry(d.self_arr).or_default().push(d);
     }
     let mut other_scopes: HashMap<&'a str, HashSet<String>> = HashMap::new();
+    let mut own_scopes: HashMap<&'a str, HashSet<String>> = HashMap::new();
     for group in by_arr.values() {
         if group.len() <= 1 && !group.iter().any(|d| d.mutable) {
             continue;
         }
         let mut decl_scopes: Vec<(&'a str, HashSet<String>)> = Vec::new();
         for d in group {
+            let need_noalias = d.mutable && (group.len() > 1 || !clear_keys.contains(d.key));
             let mut ptr_sc = HashSet::new();
             for &ln in &d.ptr_lines {
                 let raw = raw_by_line.get(&ln).copied().unwrap_or("");
@@ -319,7 +326,7 @@ pub(super) fn check_isolation<'a>(
                         ),
                     ));
                 };
-                if d.mutable {
+                if need_noalias {
                     let na =
                         attach_scopes(raw, "noalias", scope_lists).filter(|na| sc.is_disjoint(na));
                     if na.is_none() {
@@ -331,6 +338,17 @@ pub(super) fn check_isolation<'a>(
                             ),
                         ));
                     }
+                } else if d.mutable
+                    && let Some(na) = attach_scopes(raw, "noalias", scope_lists)
+                    && !sc.is_disjoint(&na)
+                {
+                    return Err(r.unsupported(
+                        ln,
+                        format!(
+                            "missing `!noalias` separation on mutable field slice `%{}`",
+                            d.key
+                        ),
+                    ));
                 }
                 ptr_sc.extend(sc);
             }
@@ -354,7 +372,7 @@ pub(super) fn check_isolation<'a>(
                         ),
                     ));
                 }
-                if d.mutable {
+                if need_noalias {
                     let lna =
                         attach_scopes(raw, "noalias", scope_lists).filter(|na| lsc.is_disjoint(na));
                     if lna.is_none() {
@@ -366,8 +384,21 @@ pub(super) fn check_isolation<'a>(
                             ),
                         ));
                     }
+                } else if d.mutable
+                    && let Some(lna) = attach_scopes(raw, "noalias", scope_lists)
+                    && !lsc.is_disjoint(&lna)
+                {
+                    return Err(r.unsupported(
+                        lln,
+                        format!(
+                            "missing `!noalias` separation on mutable field slice `%{}` length load",
+                            d.key
+                        ),
+                    ));
                 }
+                ptr_sc.extend(lsc);
             }
+            own_scopes.insert(d.key, ptr_sc.clone());
             decl_scopes.push((d.key, ptr_sc));
         }
         for (i, (k1, s1)) in decl_scopes.iter().enumerate() {
@@ -389,5 +420,5 @@ pub(super) fn check_isolation<'a>(
             other_scopes.insert(*k1, others);
         }
     }
-    Ok(other_scopes)
+    Ok((other_scopes, own_scopes))
 }

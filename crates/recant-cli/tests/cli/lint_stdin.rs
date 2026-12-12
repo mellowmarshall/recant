@@ -1104,3 +1104,229 @@ fn lint_fifo_probes_open_manifest_and_dependency_once() {
         "{stderr}"
     );
 }
+
+#[test]
+fn lint_cache_isolates_untraversable_import_keys_and_dir_markers() {
+    let helper = "edition \"2027\"\nconst STEP: u32 = 2\n";
+    let tree = Tree::new(
+        "lint-cache-keys",
+        &[
+            ("vendor/helper.rc", helper),
+            ("src/regular.txt", "not a dir\n"),
+            (
+                "src/a_missing.rc",
+                "edition \"2027\"\nimport \"./missing/../../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n}\n",
+            ),
+            (
+                "src/b_valid_lint.rc",
+                "edition \"2027\"\nimport \"../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n  x += 0\n}\n",
+            ),
+            (
+                "src/c_regular.rc",
+                "edition \"2027\"\nimport \"./regular.txt/../../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n}\n",
+            ),
+            (
+                "src/d_dot.rc",
+                "edition \"2027\"\nimport \"../vendor/helper.rc/.\" as H\nx: u32\nfn main() {\n  x += H::STEP\n}\n",
+            ),
+        ],
+    );
+
+    let invalid_first = lint(&tree, &["src/a_missing.rc", "src/b_valid_lint.rc"], "");
+    assert!(
+        invalid_first.is(Exit::Diagnostics),
+        "{}",
+        invalid_first.show()
+    );
+    assert!(
+        invalid_first.err.contains("src/a_missing.rc:2:1: R-WF-025")
+            && !invalid_first.err.contains("src/b_valid_lint.rc")
+            && invalid_first
+                .out
+                .contains("src/b_valid_lint.rc:6:3: LINT-007"),
+        "{}",
+        invalid_first.show()
+    );
+
+    for bad in ["src/a_missing.rc", "src/c_regular.rc", "src/d_dot.rc"] {
+        let valid_first = lint(&tree, &["src/b_valid_lint.rc", bad], "");
+        assert!(
+            valid_first.is(Exit::Diagnostics),
+            "{bad}: {}",
+            valid_first.show()
+        );
+        assert!(
+            valid_first.err.contains(&format!("{bad}:2:1: R-WF-025"))
+                && valid_first
+                    .out
+                    .contains("src/b_valid_lint.rc:6:3: LINT-007"),
+            "{bad}: {}",
+            valid_first.show()
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Stdio;
+
+        let perm_tree = Tree::new(
+            "lint-cache-unsearchable",
+            &[
+                ("vendor/helper.rc", helper),
+                (
+                    "src/a_locked.rc",
+                    "edition \"2027\"\nimport \"../locked/../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n}\n",
+                ),
+                (
+                    "src/b_valid.rc",
+                    "edition \"2027\"\nimport \"../vendor/helper.rc\" as H\nx: u32\nfn main() {\n  x += H::STEP\n  x += 0\n}\n",
+                ),
+            ],
+        );
+        let locked = perm_tree.path().join("locked");
+        fs::create_dir_all(&locked).expect("locked dir");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod 000");
+
+        if fs::read_to_string(perm_tree.path().join("locked/../vendor/helper.rc")).is_err() {
+            let locked_first = lint(&perm_tree, &["src/a_locked.rc", "src/b_valid.rc"], "");
+            assert!(
+                locked_first.is(Exit::Diagnostics),
+                "{}",
+                locked_first.show()
+            );
+            assert!(
+                locked_first.err.contains("src/a_locked.rc:2:1: R-WF-025")
+                    && !locked_first.err.contains("src/b_valid.rc")
+                    && locked_first.out.contains("src/b_valid.rc:6:3: LINT-007"),
+                "{}",
+                locked_first.show()
+            );
+
+            let valid_first = lint(&perm_tree, &["src/b_valid.rc", "src/a_locked.rc"], "");
+            assert!(valid_first.is(Exit::Diagnostics), "{}", valid_first.show());
+            assert!(
+                valid_first.err.contains("src/a_locked.rc:2:1: R-WF-025")
+                    && !valid_first.err.contains("src/b_valid.rc")
+                    && valid_first.out.contains("src/b_valid.rc:6:3: LINT-007"),
+                "{}",
+                valid_first.show()
+            );
+        }
+
+        let retarget_tree = Tree::new(
+            "lint-fifo-retarget-symlink",
+            &[
+                (
+                    "src/a.rc",
+                    "edition \"2027\"\nimport \"link.rc\" as dep\nx: u32\nfn main() {\n  x += dep::STEP\n}\n",
+                ),
+                (
+                    "src/b.rc",
+                    "edition \"2027\"\nx: u32\nfn main() {\n  x += 0\n}\n",
+                ),
+            ],
+        );
+        fs::create_dir_all(retarget_tree.path().join("vendor")).expect("vendor dir");
+        let lib_fifo = retarget_tree.path().join("vendor/lib.rc");
+        let leaf_fifo = retarget_tree.path().join("vendor/leaf.rc");
+        mkfifo(&lib_fifo);
+        mkfifo(&leaf_fifo);
+        let link_path = retarget_tree.path().join("src/link.rc");
+        std::os::unix::fs::symlink(&lib_fifo, &link_path).expect("create initial symlink");
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args(["lint", "src/a.rc", "src/b.rc"])
+            .current_dir(retarget_tree.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant lint retarget");
+
+        let retarget_lib = "edition \"2027\"\nimport \"../vendor/leaf.rc\" as leaf\nconst STEP: u32 = leaf::bump()\n";
+        write_fifo_bounded(&lib_fifo, retarget_lib.as_bytes(), &mut child)
+            .expect("feed lib FIFO through initial symlink");
+        fs::remove_file(&link_path).expect("remove initial symlink");
+        std::os::unix::fs::symlink(retarget_tree.path().join("src/b.rc"), &link_path)
+            .expect("retarget symlink to src/b.rc");
+        write_fifo_bounded(&leaf_fifo, VENDOR_LEAF.as_bytes(), &mut child)
+            .expect("feed leaf FIFO once");
+
+        let out = wait_output_bounded(child).expect("wait recant lint retarget");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(Exit::Diagnostics as i32),
+            "retarget: stdout={stdout}\nstderr={stderr}"
+        );
+        assert_eq!(stderr, "", "retarget: stderr={stderr}");
+        assert!(
+            stdout.contains("src/b.rc:4:3: LINT-007"),
+            "retargeted symlink poisoned src/b.rc: stdout={stdout}"
+        );
+
+        let swap_tree = Tree::new(
+            "lint-fifo-abs-symlink-swap",
+            &[
+                (
+                    "a.rc",
+                    "edition \"2027\"\nimport \"shared.rc\" as shared\nx: u32\nfn main() {\n  x += shared::OLD\n}\n",
+                ),
+                (
+                    "b.rc",
+                    "edition \"2027\"\nimport \"shared.rc\" as shared\nx: u32\nfn main() {\n  x += shared::NEW\n}\n",
+                ),
+                (
+                    "shared.rc",
+                    "edition \"2027\"\nimport \"gate1.rc\" as g1\nimport \"gate2.rc\" as g2\nconst OLD: u32 = g1::A + g2::B\n",
+                ),
+                ("new.rc", "edition \"2027\"\nconst NEW: u32 = 7\n"),
+            ],
+        );
+        let gate1 = swap_tree.path().join("gate1.rc");
+        let gate2 = swap_tree.path().join("gate2.rc");
+        mkfifo(&gate1);
+        mkfifo(&gate2);
+        let abs_a = swap_tree.path().join("a.rc");
+        let abs_b = swap_tree.path().join("b.rc");
+        let abs_shared = swap_tree.path().join("shared.rc");
+        let abs_new = swap_tree.path().join("new.rc");
+        let mut swap_child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args([
+                "lint",
+                abs_a.to_str().expect("utf8 a"),
+                abs_b.to_str().expect("utf8 b"),
+            ])
+            .current_dir(swap_tree.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant lint abs symlink swap");
+        write_fifo_bounded(
+            &gate1,
+            b"edition \"2027\"\nconst A: u32 = 1\n",
+            &mut swap_child,
+        )
+        .expect("feed gate1");
+        fs::remove_file(&abs_shared).expect("remove shared.rc");
+        std::os::unix::fs::symlink(&abs_new, &abs_shared).expect("replace shared.rc with symlink");
+        write_fifo_bounded(
+            &gate2,
+            b"edition \"2027\"\nconst B: u32 = 2\n",
+            &mut swap_child,
+        )
+        .expect("feed gate2");
+        let swap_out = wait_output_bounded(swap_child).expect("wait recant lint swap");
+        let swap_stdout = String::from_utf8_lossy(&swap_out.stdout);
+        let swap_stderr = String::from_utf8_lossy(&swap_out.stderr);
+        assert_eq!(
+            swap_out.status.code(),
+            Some(Exit::Ok as i32),
+            "lint swap: stdout={swap_stdout}\nstderr={swap_stderr}"
+        );
+        assert_eq!(swap_stderr, "", "lint swap: stderr={swap_stderr}");
+    }
+}

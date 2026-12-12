@@ -1,5 +1,6 @@
 mod algebraic;
 mod burn;
+mod cache;
 mod cast_types;
 mod catalog;
 pub(crate) use catalog::RULE_VALUES;
@@ -21,6 +22,7 @@ mod uncompute_walk;
 use crate::args_lint::LintCmd;
 use crate::exit::Exit;
 use crate::stages;
+use cache::LintCache;
 use recant_ast::ast::Program;
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
@@ -28,7 +30,7 @@ use recant_mir::ir::Module;
 use recant_mir::lower::{SourceMap, lower_contracted};
 use recant_mir::{park, wf};
 use recant_syntax::contracts;
-use recant_syntax::manifest::{Error as ManifestError, Manifest};
+use recant_syntax::manifest::Manifest;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
@@ -93,153 +95,6 @@ struct Checked {
 enum Invalid {
     Source(Vec<Diagnostic>),
     Mir(Vec<wf::WfError>),
-}
-
-#[derive(Default)]
-struct LintCache {
-    manifests: HashMap<PathBuf, Manifest>,
-    dir_manifests: HashMap<PathBuf, Result<Option<Manifest>, String>>,
-    bad_manifests: HashMap<PathBuf, ManifestError>,
-    by_canon: HashMap<PathBuf, String>,
-    path_to_canon: HashMap<PathBuf, PathBuf>,
-    read_errors: HashMap<PathBuf, String>,
-}
-
-impl LintCache {
-    fn canonical_key(path: &Path) -> PathBuf {
-        std::fs::canonicalize(path)
-            .or_else(|_| std::path::absolute(path))
-            .unwrap_or_else(|_| path.to_path_buf())
-    }
-
-    fn record_snapshot(&mut self, snap: &contracts::ImportSnapshot) {
-        for manifest in snap.manifests() {
-            self.manifests
-                .entry(manifest.path().to_path_buf())
-                .or_insert_with(|| manifest.clone());
-        }
-        for (path, err) in snap.bad_manifests() {
-            self.bad_manifests
-                .entry(path.clone())
-                .or_insert_with(|| err.clone());
-        }
-        for (key, err) in snap.read_errors() {
-            self.read_errors
-                .entry(key.clone())
-                .or_insert_with(|| err.clone());
-        }
-        for (key, src) in snap.by_key() {
-            self.by_canon
-                .entry(key.clone())
-                .or_insert_with(|| src.clone());
-        }
-        for (path, src) in snap.by_path() {
-            let canon = match self.path_to_canon.get(path) {
-                Some(canon) => canon.clone(),
-                None => {
-                    let canon = Self::canonical_key(path);
-                    self.path_to_canon.insert(path.clone(), canon.clone());
-                    canon
-                }
-            };
-            self.by_canon.entry(canon).or_insert_with(|| src.clone());
-        }
-    }
-
-    fn record_source(&mut self, path: &Path, src: &str) {
-        let canon = Self::canonical_key(path);
-        self.path_to_canon.insert(path.to_path_buf(), canon.clone());
-        self.by_canon.insert(canon, src.to_owned());
-    }
-
-    fn replace_source(&mut self, path: &Path, src: &str) {
-        let canon = self
-            .path_to_canon
-            .get(path)
-            .cloned()
-            .unwrap_or_else(|| Self::canonical_key(path));
-        self.read_errors.remove(&canon);
-        self.by_canon.insert(canon.clone(), src.to_owned());
-        self.path_to_canon.insert(path.to_path_buf(), canon);
-    }
-
-    fn lookup_key(&self, key: &Path) -> Option<Result<String, String>> {
-        if let Some(src) = self.by_canon.get(key) {
-            return Some(Ok(src.clone()));
-        }
-        self.read_errors.get(key).cloned().map(Err)
-    }
-
-    fn read_cached(&self, path: &Path) -> Option<Result<String, String>> {
-        if let Some(canon) = self.path_to_canon.get(path)
-            && let Some(hit) = self.lookup_key(canon)
-        {
-            return Some(hit);
-        }
-        if let Some(hit) = self.lookup_key(path) {
-            return Some(hit);
-        }
-        self.lookup_key(&Self::canonical_key(path))
-    }
-
-    fn read_import(&self, path: &Path) -> std::io::Result<String> {
-        match self.read_cached(path) {
-            Some(Ok(src)) => Ok(src),
-            Some(Err(err)) => Err(std::io::Error::other(err)),
-            None => std::fs::read_to_string(path),
-        }
-    }
-
-    fn read_source(&mut self, path: &Path) -> std::io::Result<String> {
-        match self.read_cached(path) {
-            Some(Ok(src)) => return Ok(src),
-            Some(Err(err)) => return Err(std::io::Error::other(err)),
-            None => {}
-        }
-        match std::fs::read_to_string(path) {
-            Ok(src) => {
-                self.record_source(path, &src);
-                Ok(src)
-            }
-            Err(err) => {
-                let canon = Self::canonical_key(path);
-                self.path_to_canon.insert(path.to_path_buf(), canon.clone());
-                self.read_errors.insert(canon, err.to_string());
-                Err(err)
-            }
-        }
-    }
-
-    fn discover(&mut self, path: &Path) -> Result<Option<Manifest>, String> {
-        let dir = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let abs = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-        let key = std::fs::canonicalize(&abs).unwrap_or(abs);
-        if let Some(cached) = self.dir_manifests.get(&key) {
-            return cached.clone();
-        }
-        let res = match Manifest::discover_cached(
-            &key,
-            &[],
-            Some(&self.manifests),
-            None,
-            &mut self.bad_manifests,
-        ) {
-            Ok(found) => {
-                if let Some(manifest) = &found {
-                    self.manifests
-                        .entry(manifest.path().to_path_buf())
-                        .or_insert_with(|| manifest.clone());
-                }
-                Ok(found)
-            }
-            Err(err) => Err(err.to_string()),
-        };
-        self.dir_manifests.insert(key, res.clone());
-        res
-    }
 }
 
 impl Checked {
@@ -320,8 +175,8 @@ impl Checked {
                 path,
                 src,
                 &opts,
-                &cache.manifests,
-                &cache.bad_manifests,
+                cache.manifests(),
+                cache.bad_manifests(),
             )
         };
         let parsed = match parsed {

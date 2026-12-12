@@ -856,13 +856,100 @@ fn import_keys_and_virtual_paths_preserve_untraversable_hops_and_dir_markers() {
             "must resolve real/vendor/lib.rc (STEP=9), got {:?}",
             surface.const_values
         );
+
+        std::os::unix::fs::symlink(dir.path.join("absent-target"), dir.path.join("broken"))
+            .expect("create broken symlink");
+        let broken_root = dir.path.join("broken/../vendor/lib.rc");
+        let broken_root_src =
+            "edition \"2027\"\nimport \"pkg/lib.rc\" as P\nx: u32\nfn main() { x += P::STEP }\n";
+        let broken_root_opts = ParseFileOptions {
+            read: &read_fs,
+            has_virtual: None,
+            manifest: Some(
+                recant_syntax::manifest::Manifest::discover(&dir.path)
+                    .expect("discover root manifest"),
+            ),
+            known_manifests: &[],
+            capture_layout: false,
+            capture_doc: false,
+            library_stub: None,
+            keep_orig_err: false,
+        };
+        parse_file_configured(&broken_root, broken_root_src, &broken_root_opts)
+            .map_err(|e| e.diagnostics)
+            .expect("dangling-symlink virtual root must not false-cycle with pkg/lib.rc");
+
+        use std::os::unix::fs::PermissionsExt;
+        struct RestoreMode(std::path::PathBuf);
+        impl Drop for RestoreMode {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let unsearchable = dir.path.join("unsearchable");
+        std::fs::create_dir_all(&unsearchable).expect("create unsearchable dir");
+        std::fs::set_permissions(&unsearchable, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod 000 unsearchable");
+        let _restore = RestoreMode(unsearchable.clone());
+        if std::fs::read_to_string(dir.path.join("unsearchable/../vendor/lib.rc")).is_err() {
+            let valid_first = dir.write(
+                "src/unsearchable_valid_first.rc",
+                "edition \"2027\"\nimport \"../vendor/lib.rc\" as B\nimport \"../unsearchable/../vendor/lib.rc\" as A\nx: u32\nfn main() { x += A::STEP + B::STEP }\n",
+            );
+            let src = std::fs::read_to_string(&valid_first).expect("read valid_first");
+            let err = parse_file_configured(&valid_first, &src, &virt_opts)
+                .err()
+                .expect("valid-first must reject unsearchable/../vendor/lib.rc");
+            assert!(
+                err.diagnostics.iter().any(|d| d.code == Code::Import),
+                "unsearchable valid-first: {:?}",
+                err.diagnostics
+            );
+            assert!(
+                err.imports
+                    .read(&dir.path.join("src/../unsearchable/../vendor/lib.rc"))
+                    .is_err(),
+                "ImportSnapshot::read must reject unsearchable/../vendor/lib.rc"
+            );
+
+            let invalid_first = dir.write(
+                "src/unsearchable_invalid_first.rc",
+                "edition \"2027\"\nimport \"../unsearchable/../vendor/lib.rc\" as A\nimport \"../vendor/lib.rc\" as B\nx: u32\nfn main() { x += B::STEP }\n",
+            );
+            let src = std::fs::read_to_string(&invalid_first).expect("read invalid_first");
+            let err = parse_file_configured(&invalid_first, &src, &virt_opts)
+                .err()
+                .expect("invalid-first must reject unsearchable/../vendor/lib.rc");
+            let import_errs: Vec<_> = err
+                .diagnostics
+                .iter()
+                .filter(|d| d.code == Code::Import)
+                .collect();
+            assert_eq!(
+                import_errs.len(),
+                1,
+                "unsearchable invalid-first must not poison valid import: {:?}",
+                err.diagnostics
+            );
+            assert!(err.imports.by_key().contains_key(&lib_canon));
+            assert!(!err.imports.read_errors().contains_key(&lib_canon));
+
+            let virt_unsearchable = "edition \"2027\"\nimport \"../../unsearchable/../vendor/lib.rc\" as A\nx: u32\nfn main() { x += A::STEP }\n";
+            let err = parse_file_configured(&virtual_path, virt_unsearchable, &virt_opts)
+                .err()
+                .expect("absent virtual source must reject ../../unsearchable/../vendor/lib.rc");
+            assert!(
+                err.diagnostics.iter().any(|d| d.code == Code::Import),
+                "virtual unsearchable: {:?}",
+                err.diagnostics
+            );
+        }
     }
 
-    let std_mod = dir.write(
+    dir.write(
         "spec/lang/examples/scoped/mod.rc",
         "edition \"2027\"\nconst STEP: u32 = 3\n",
     );
-    let std_canon = std::fs::canonicalize(&std_mod).expect("canonicalize std mod");
     let virt_pkg_file = dir.path.canonicalize().unwrap().join("vendor/unsaved.rc");
     let has_virt = |p: &std::path::Path| p == virt_pkg_file;
     let read_virt = |p: &std::path::Path| {
@@ -883,6 +970,28 @@ fn import_keys_and_virtual_paths_preserve_untraversable_hops_and_dir_markers() {
         keep_orig_err: false,
     };
     let pkg_caller = dir.path.join("src/pkg_caller.rc");
+    let std_root = recant_syntax::stdlib_roots(&pkg_caller)
+        .into_iter()
+        .find(|p| p.is_dir())
+        .expect("active stdlib root");
+    let std_file = ["mod.rc", "bits.rc"]
+        .into_iter()
+        .map(|name| (name.to_owned(), std_root.join(name)))
+        .find(|(_, p)| p.is_file())
+        .or_else(|| {
+            std::fs::read_dir(&std_root).ok()?.find_map(|entry| {
+                let p = entry.ok()?.path();
+                (p.extension().and_then(|e| e.to_str()) == Some("rc")).then(|| {
+                    let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                    (name, p)
+                })
+            })
+        })
+        .expect("at least one .rc file in active stdlib root");
+    let std_name = format!("std/{}", std_file.0);
+    let std_bad_dot = format!("{std_name}/.");
+    let std_bad_slash = format!("{std_name}/");
+    let std_canon = std::fs::canonicalize(&std_file.1).expect("canonicalize active stdlib mod");
     let pkg_ok =
         "edition \"2027\"\nimport \"pkg/unsaved.rc\" as P\nx: u32\nfn main() { x += P::STEP }\n";
     parse_file_configured(&pkg_caller, pkg_ok, &pkg_opts)
@@ -893,11 +1002,11 @@ fn import_keys_and_virtual_paths_preserve_untraversable_hops_and_dir_markers() {
         ("pkg/unsaved.rc", &virt_pkg_file, "pkg/unsaved.rc/"),
         ("pkg/lib.rc", &lib_canon, "pkg/lib.rc/."),
         ("pkg/lib.rc", &lib_canon, "pkg/lib.rc/"),
-        ("std/mod.rc", &std_canon, "std/mod.rc/."),
-        ("std/mod.rc", &std_canon, "std/mod.rc/"),
+        (std_name.as_str(), &std_canon, std_bad_dot.as_str()),
+        (std_name.as_str(), &std_canon, std_bad_slash.as_str()),
     ] {
         let valid_first = format!(
-            "edition \"2027\"\nimport \"{good_named}\" as B\nimport \"{bad_named}\" as A\nx: u32\nfn main() {{ x += A::STEP + B::STEP }}\n"
+            "edition \"2027\"\nimport \"{good_named}\" as B\nimport \"{bad_named}\" as A\nx: u32\nfn main() {{ x += 1 }}\n"
         );
         let err = parse_file_configured(&pkg_caller, &valid_first, &pkg_opts)
             .err()
@@ -909,7 +1018,7 @@ fn import_keys_and_virtual_paths_preserve_untraversable_hops_and_dir_markers() {
         );
 
         let invalid_first = format!(
-            "edition \"2027\"\nimport \"{bad_named}\" as A\nimport \"{good_named}\" as B\nx: u32\nfn main() {{ x += B::STEP }}\n"
+            "edition \"2027\"\nimport \"{bad_named}\" as A\nimport \"{good_named}\" as B\nx: u32\nfn main() {{ x += 1 }}\n"
         );
         let err = parse_file_configured(&pkg_caller, &invalid_first, &pkg_opts)
             .err()

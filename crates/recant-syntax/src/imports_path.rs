@@ -94,6 +94,77 @@ pub(crate) fn resolve_with(
     Ok(candidate)
 }
 
+fn is_traversable_dir(path: &Path) -> bool {
+    path.is_dir() && fs::metadata(path.join(".")).is_ok_and(|m| m.is_dir())
+}
+
+fn absolutize(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    }
+}
+
+fn walk_components(
+    cur: &mut PathBuf,
+    path: &Path,
+    virtual_depth: &mut usize,
+    traversable: &mut bool,
+    allow_virtual: bool,
+) {
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {
+                if !*traversable && *virtual_depth == 0 {
+                    cur.push(comp.as_os_str());
+                }
+            }
+            Component::ParentDir => {
+                if *virtual_depth > 0 {
+                    cur.pop();
+                    *virtual_depth -= 1;
+                } else if *traversable {
+                    cur.pop();
+                } else {
+                    cur.push(comp.as_os_str());
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => cur.push(comp.as_os_str()),
+            Component::Normal(part) => {
+                cur.push(part);
+                if *virtual_depth > 0 {
+                    if allow_virtual {
+                        *virtual_depth += 1;
+                    } else {
+                        *virtual_depth = 0;
+                        *traversable = false;
+                    }
+                } else if *traversable {
+                    match fs::metadata(&*cur).and_then(|_| fs::canonicalize(&*cur)) {
+                        Ok(canon) => {
+                            *traversable = is_traversable_dir(&canon);
+                            *cur = canon;
+                        }
+                        Err(_) => {
+                            if allow_virtual
+                                && fs::symlink_metadata(&*cur)
+                                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                            {
+                                *virtual_depth = 1;
+                            } else {
+                                *traversable = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn resolve_relative(dir: &Path, relative: &Path) -> PathBuf {
     if dir.is_dir() {
         return dir.join(relative);
@@ -102,91 +173,23 @@ fn resolve_relative(dir: &Path, relative: &Path) -> PathBuf {
 }
 
 fn resolve_virtual_relative(dir: &Path, relative: &Path) -> PathBuf {
-    let abs_dir = if dir.is_absolute() {
-        dir.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(dir))
-            .unwrap_or_else(|_| dir.to_path_buf())
-    };
     let mut cur = PathBuf::new();
     let mut virtual_depth = 0usize;
     let mut traversable = true;
-    for comp in abs_dir.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if virtual_depth > 0 {
-                    cur.pop();
-                    virtual_depth -= 1;
-                } else if traversable {
-                    cur.pop();
-                } else {
-                    cur.push(comp.as_os_str());
-                }
-            }
-            Component::RootDir | Component::Prefix(_) => cur.push(comp.as_os_str()),
-            Component::Normal(part) => {
-                cur.push(part);
-                if virtual_depth > 0 {
-                    virtual_depth += 1;
-                } else if traversable {
-                    match fs::canonicalize(&cur) {
-                        Ok(canon) => {
-                            traversable = canon.is_dir();
-                            cur = canon;
-                        }
-                        Err(_) => {
-                            if fs::symlink_metadata(&cur)
-                                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-                            {
-                                virtual_depth = 1;
-                            } else {
-                                traversable = false;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    for comp in relative.components() {
-        match comp {
-            Component::CurDir => {
-                if !traversable && virtual_depth == 0 {
-                    cur.push(comp.as_os_str());
-                }
-            }
-            Component::ParentDir => {
-                if virtual_depth > 0 {
-                    cur.pop();
-                    virtual_depth -= 1;
-                } else if traversable {
-                    cur.pop();
-                } else {
-                    cur.push(comp.as_os_str());
-                }
-            }
-            Component::RootDir | Component::Prefix(_) => cur.push(comp.as_os_str()),
-            Component::Normal(part) => {
-                cur.push(part);
-                if virtual_depth > 0 {
-                    virtual_depth = 0;
-                    traversable = false;
-                } else if traversable {
-                    match fs::canonicalize(&cur) {
-                        Ok(canon) => {
-                            traversable = canon.is_dir();
-                            cur = canon;
-                        }
-                        Err(_) => {
-                            traversable = false;
-                        }
-                    }
-                }
-            }
-        }
-    }
+    walk_components(
+        &mut cur,
+        &absolutize(dir),
+        &mut virtual_depth,
+        &mut traversable,
+        true,
+    );
+    walk_components(
+        &mut cur,
+        relative,
+        &mut virtual_depth,
+        &mut traversable,
+        false,
+    );
     if ends_with_dir_marker(relative) {
         let mut os = cur.into_os_string();
         let bytes = relative.as_os_str().as_encoded_bytes();
@@ -216,55 +219,39 @@ pub(crate) fn ends_with_dir_marker(path: &Path) -> bool {
 
 pub(crate) fn resolve_import_key(path: &Path) -> ImportKey {
     let dir_marker = ends_with_dir_marker(path);
-    let resolved = if !dir_marker && let Ok(canon) = fs::canonicalize(path) {
+    let resolved = if !dir_marker
+        && fs::metadata(path).is_ok()
+        && let Ok(canon) = fs::canonicalize(path)
+    {
         canon
     } else {
-        let abs = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            std::env::current_dir()
-                .map(|cwd| cwd.join(path))
-                .unwrap_or_else(|_| path.to_path_buf())
-        };
         let mut cur = PathBuf::new();
+        let mut virtual_depth = 0usize;
         let mut traversable = true;
-        for comp in abs.components() {
-            match comp {
-                Component::CurDir => {
-                    if !traversable {
-                        cur.push(comp.as_os_str());
-                    }
-                }
-                Component::ParentDir => {
-                    if traversable {
-                        cur.pop();
-                    } else {
-                        cur.push(comp.as_os_str());
-                    }
-                }
-                Component::RootDir | Component::Prefix(_) => cur.push(comp.as_os_str()),
-                Component::Normal(part) => {
-                    cur.push(part);
-                    if traversable {
-                        match fs::canonicalize(&cur) {
-                            Ok(canon) => {
-                                traversable = canon.is_dir();
-                                cur = canon;
-                            }
-                            Err(_) => {
-                                traversable = false;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        walk_components(
+            &mut cur,
+            &absolutize(path),
+            &mut virtual_depth,
+            &mut traversable,
+            false,
+        );
         cur
     };
     if dir_marker {
         ImportKey::DirMarker(resolved)
     } else {
         ImportKey::File(resolved)
+    }
+}
+
+pub(crate) fn resolve_root_key(path: &Path) -> ImportKey {
+    let dir = directory(path);
+    if is_traversable_dir(dir) {
+        return resolve_import_key(path);
+    }
+    match path.file_name() {
+        Some(name) => resolve_import_key(&resolve_virtual_relative(dir, Path::new(name))),
+        None => resolve_import_key(path),
     }
 }
 

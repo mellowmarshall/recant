@@ -6,7 +6,7 @@ use crate::file_context::{FileContext, ManifestState};
 use crate::grammar::Rule;
 use crate::imports_exports::merge_exports;
 use crate::imports_path::{
-    ImportKey, directory, resolve_import_key, resolve_virtual_path, resolve_with,
+    ImportKey, directory, resolve_import_key, resolve_root_key, resolve_with,
 };
 use crate::imports_span::anchor;
 use crate::lexer::Token;
@@ -126,11 +126,7 @@ struct Loader {
 
 impl Loader {
     fn new(file: &FileContext<'_>, root_dir: &Path) -> Self {
-        let root_key = if root_dir.is_dir() {
-            resolve_import_key(file.path)
-        } else {
-            ImportKey::File(resolve_virtual_path(file.path))
-        };
+        let root_key = resolve_root_key(file.path);
         let root_label = file
             .path
             .file_name()

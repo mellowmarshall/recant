@@ -50,7 +50,7 @@
 //! value twice among them, and none of their values is defined by an
 //! unchanged block.
 
-use super::{Checked, ProcInfo, Walk, WfError};
+use super::{Checked, Full, ProcInfo, Walk, WfError, slots};
 use crate::ir::{Block, Link, Module, Proc, Value};
 use recant_meter::Once;
 use std::collections::HashMap;
@@ -316,19 +316,18 @@ impl Kept {
             unreachable!("the model has the procedure");
         };
         let info = &self.infos[i];
-        let mut w = Walk::new(m, new);
+        let mut w = Walk::<Full>::new(m, new);
         for &k in changed {
             w.block = k;
             w.arity(&new.blocks[k].head);
             w.arity(&new.blocks[k].tail);
             w.block_lin(k);
         }
-        // fact 2: no value of a changed block is defined by another one
         let index = self.index[i].get(info);
         let mut twice: Vec<(Value, usize)> = w
             .defined
             .iter()
-            .filter_map(|v| index.get(v).map(|b| (*v, *b)))
+            .filter_map(|v| index.get(&v).map(|b| (v, *b)))
             .filter(|(_, b)| !changed.contains(b))
             .collect();
         twice.sort_unstable();
@@ -341,7 +340,7 @@ impl Kept {
         let mut lifetimes = info.lifetimes.clone();
         let mut values = info.values;
         for &k in changed {
-            let new = std::mem::take(&mut w.lifetimes[k]);
+            let new = std::mem::take(&mut w.mode.0[k]);
             values = values - lifetimes[k].len() + new.len();
             lifetimes[k] = Arc::new(new);
         }
@@ -352,7 +351,7 @@ impl Kept {
                 .iter()
                 .all(|&k| !info.lifetimes[k].contains_key(&Value(old_max as u32)))
         {
-            let new_max = w.defined.iter().map(|v| v.0 as usize).max().unwrap_or(0);
+            let new_max = w.defined.max_id().unwrap_or(0);
             Some(old_max.max(new_max))
         } else {
             lifetimes
@@ -361,18 +360,18 @@ impl Kept {
                 .map(|v| v.0 as usize)
                 .max()
         };
-        let value_cap = super::dense_cap(values, max_id);
-        let active_slots = super::active_slots(new, m.vars.len(), proc.is_none());
+        let value_cap = slots::dense_cap(values, max_id);
+        let active_slots = slots::active_slots(new, m.vars.len(), proc.is_none());
         let block_touched = if active_slots == info.active_slots {
             let mut bt = info.block_touched.clone();
             for &k in changed {
-                bt[k] = super::block_touched_for(&new.blocks[k], m.vars.len(), &active_slots);
+                bt[k] = slots::block_touched_for(&new.blocks[k], m.vars.len(), &active_slots);
             }
             bt
         } else {
             new.blocks
                 .iter()
-                .map(|b| super::block_touched_for(b, m.vars.len(), &active_slots))
+                .map(|b| slots::block_touched_for(b, m.vars.len(), &active_slots))
                 .collect()
         };
         let mut infos = self.infos.clone();

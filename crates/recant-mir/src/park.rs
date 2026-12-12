@@ -57,7 +57,7 @@
 use crate::interp::Site;
 use crate::ir::Dir;
 use crate::lower::SourceMap;
-use crate::wf::Checked;
+use crate::wf::{Checked, CheckedFlow, CheckedLinks};
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 use std::fmt;
@@ -206,7 +206,10 @@ pub fn round(c: &Checked, sums: &Sums) -> Sums {
     round_with_faults(c, sums).0
 }
 
-fn round_with_faults(c: &Checked, sums: &Sums) -> (Sums, Vec<Vec<Fault>>, Vec<Vec<Fault>>) {
+fn round_with_faults(
+    c: &impl CheckedFlow,
+    sums: &Sums,
+) -> (Sums, Vec<Vec<Fault>>, Vec<Vec<Fault>>) {
     let np = c.module().procs.len();
     let mut call = Vec::with_capacity(np);
     let mut uncall = Vec::with_capacity(np);
@@ -236,7 +239,7 @@ pub fn summaries(c: &Checked) -> (Sums, Vec<usize>) {
 
 type SettledFaults = (Vec<Vec<Fault>>, Vec<Vec<Fault>>);
 
-fn summaries_settled(c: &Checked) -> (Sums, Vec<usize>, Option<SettledFaults>) {
+fn summaries_settled(c: &impl CheckedFlow) -> (Sums, Vec<usize>, Option<SettledFaults>) {
     let m = c.module();
     let (n, np) = (m.vars.len(), m.procs.len());
     let mut sums = Sums {
@@ -271,7 +274,7 @@ pub fn mirror(c: &Checked) -> Vec<Fault> {
 /// although no test has a fault that only it finds: in every generated
 /// program so far, a fault there came with one in a procedure's backward
 /// walk. It states the rule for `main` directly instead of resting on that.
-fn backward(c: &Checked, sums: &Sums) -> Vec<Fault> {
+fn backward(c: &impl CheckedFlow, sums: &Sums) -> Vec<Fault> {
     let np = c.module().procs.len();
     (0..np)
         .map(Some)
@@ -287,7 +290,7 @@ enum MainMode {
     Barriers,
 }
 
-fn check_with(c: &Checked, mode: MainMode) -> Result<Option<Trace>, Vec<Fault>> {
+fn check_with(c: &impl CheckedFlow, mode: MainMode) -> Result<Option<Trace>, Vec<Fault>> {
     let m = c.module();
     let (sums, moved, settled) = summaries_settled(c);
     let mut faults = Vec::new();
@@ -298,14 +301,14 @@ fn check_with(c: &Checked, mode: MainMode) -> Result<Option<Trace>, Vec<Fault>> 
         }
         settled_bwd = Some(bwd_faults);
     } else {
-        for p in 0..m.procs.len() {
+        for (p, proc_def) in m.procs.iter().enumerate() {
             faults.extend(walk::proc(c, Some(p), Dir::Forward, &sums).0);
             if moved.contains(&p) {
                 faults.push(Fault {
                     code: Code::CallFlags,
                     proc: Some(p),
-                    site: Site::Head(c.procs[p].begin),
-                    name: m.procs[p].name.clone(),
+                    site: Site::Head(c.proc_flow(Some(p)).begin),
+                    name: proc_def.name.clone(),
                     message:
                         "the park flags of this recursive procedure do not settle: its calls of \
                               itself see other flags at each round of the summary"
@@ -418,14 +421,25 @@ pub fn main_barriers_with_sums(
     Ok(blocks)
 }
 
+/// Check `c` (links-only well-formed module) with the exact same rules and
+/// fault order as [`check`].
+pub fn check_links(c: &CheckedLinks) -> Result<(), Vec<Fault>> {
+    check_with(c, MainMode::Check).map(|_| ())
+}
+
 /// [`check`] on a lowered program: the diagnostics, in source order.
 pub fn diagnostics(c: &Checked, map: &SourceMap) -> Vec<Diagnostic> {
-    let mut ds: Vec<Diagnostic> = check(c)
-        .err()
-        .unwrap_or_default()
-        .iter()
-        .map(|f| f.diagnostic(map))
-        .collect();
+    faults_to_diagnostics(check(c).err().unwrap_or_default(), map)
+}
+
+/// [`check_links`] on a lowered program: the diagnostics, in source order,
+/// identical to [`diagnostics`].
+pub fn diagnostics_links(c: &CheckedLinks, map: &SourceMap) -> Vec<Diagnostic> {
+    faults_to_diagnostics(check_links(c).err().unwrap_or_default(), map)
+}
+
+fn faults_to_diagnostics(faults: Vec<Fault>, map: &SourceMap) -> Vec<Diagnostic> {
+    let mut ds: Vec<Diagnostic> = faults.iter().map(|f| f.diagnostic(map)).collect();
     ds.sort_by_key(|d| (d.span.start, d.span.end));
     recant_ast::diag::bound(ds, false)
 }

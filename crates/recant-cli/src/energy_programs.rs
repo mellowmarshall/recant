@@ -167,9 +167,9 @@ pub fn native(id: &str, file: &Path) -> Result<Option<Costed>, String> {
     let Ok((m, map)) = lower_contracted(&p) else {
         return Ok(None);
     };
-    let clean = recant_mir::wf::check(&m)
+    let clean = recant_mir::wf::check_links(&m)
         .ok()
-        .is_some_and(|c| recant_mir::park::diagnostics(&c, &map).is_empty());
+        .is_some_and(|c| recant_mir::park::diagnostics_links(&c, &map).is_empty());
     Ok(clean.then(|| Costed::new(id.to_string(), m, Some((src, map)))))
 }
 

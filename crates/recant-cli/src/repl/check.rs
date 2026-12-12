@@ -44,9 +44,9 @@ fn build_with_layout(path: &Path, src: &str, with_layout: bool) -> Result<Built,
         recant_syntax::contracts::parse_file_with_layout_result(path, src, with_layout)
             .map_err(fail)?;
     let (module, map) = lower_contracted(&parsed).map_err(fail)?;
-    let checked = wf::check(&module)
+    let checked = wf::check_links(&module)
         .map_err(|_| "the lowered R-MIR is not well formed (a compiler bug)".to_string())?;
-    let ds = park::diagnostics(&checked, &map);
+    let ds = park::diagnostics_links(&checked, &map);
     if !ds.is_empty() {
         return Err(fail(ds));
     }

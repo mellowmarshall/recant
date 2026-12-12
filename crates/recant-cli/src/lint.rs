@@ -119,8 +119,8 @@ impl Checked {
             .unwrap_or_default();
         let contracted = parsed.contracted;
         let (mir, map) = lower_contracted(&contracted).map_err(Invalid::Source)?;
-        let checked = wf::check(&mir).map_err(Invalid::Mir)?;
-        let diagnostics = park::diagnostics(&checked, &map);
+        let checked = wf::check_links(&mir).map_err(Invalid::Mir)?;
+        let diagnostics = park::diagnostics_links(&checked, &map);
         if !diagnostics.is_empty() {
             return Err(Invalid::Source(diagnostics));
         }

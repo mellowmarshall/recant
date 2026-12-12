@@ -113,40 +113,45 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
             format!("`--explain` needs `--prove` {HINT}"),
         ));
     }
-    let (file, src) = match c.files.as_slice() {
-        [] if c.stdin => (c.stdin_filepath.as_deref().unwrap_or("-"), read_stdin()?),
+    let input = match c.files.as_slice() {
+        [] if c.stdin => check_snapshot::Input::read_stdin(
+            c.stdin_filepath.as_deref().unwrap_or("-"),
+            c.stdin_filepath.is_none(),
+        )?,
         [one] if !c.stdin && !std::fs::metadata(one).is_ok_and(|m| m.is_dir()) => {
-            (one.as_str(), stages::read(one)?)
+            check_snapshot::Input::read_file(one)?
         }
         _ => return crate::check_batch::command(c),
     };
-    let d = diagnose(c, file, &src, c.stdin)?;
+    let file = input.display.as_str();
+    let src = input.src.as_str();
+    let d = diagnose_input(c, &input)?;
     let ds = &d.ds;
     let gated = d.gated(c);
     match (c.format, gated) {
-        (OutputFormat::Json, false) => stages::say(&format!("{}\n", json_all(ds, &src)))?,
+        (OutputFormat::Json, false) => stages::say(&format!("{}\n", json_all(ds, src)))?,
         (OutputFormat::Sarif, false) => {
-            stages::say(&sarif::report_check(file, &src, ds, None, None))?;
+            stages::say(&sarif::report_check(file, src, ds, None, None))?;
         }
         (OutputFormat::Sarif, true) => {}
-        _ => stages::report(file, ds, &src),
+        _ => stages::report(file, ds, src),
     }
     if !gated {
         return Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ds.is_empty())]);
     }
-    let g = gate(c, file, &src, &d)?;
+    let g = gate(c, file, src, &d)?;
     let text = match c.format {
         OutputFormat::Json => format!(
             "{{\"ok\":{},\"file\":{},\"laws_checked\":{},\"diagnostics\":{},\"proofs\":{},\"budgets\":{}}}\n",
             g.ok,
             string(file),
             strings(&g.laws),
-            json_all(ds, &src).replace('\n', ""),
+            json_all(ds, src).replace('\n', ""),
             proofs_json(c, &g),
             g.budgets.as_ref().map_or("null".to_string(), budgets_json),
         ),
         OutputFormat::Sarif => {
-            sarif::report_check(file, &src, ds, g.proofs.as_ref(), g.budgets.as_ref())
+            sarif::report_check(file, src, ds, g.proofs.as_ref(), g.budgets.as_ref())
         }
         OutputFormat::Human => human(file, &g),
     };
@@ -160,14 +165,14 @@ pub(crate) fn read_stdin() -> Result<String, Exit> {
         .map_err(|e| stages::fail(Exit::Io, format!("stdin: {e}")))
 }
 
-#[doc = "The diagnostics of `src`, named `file`; `stdin` is a source that is not `file` on disk."]
-pub(crate) fn diagnose(
+pub(crate) fn diagnose_input(
     c: &CheckCmd,
-    file: &str,
-    src: &str,
-    stdin: bool,
+    input: &check_snapshot::Input,
 ) -> Result<Diagnosed, Exit> {
-    let mut prepared = check_snapshot::prepare(c, file, src, stdin)?;
+    let file = input.display.as_str();
+    let src = input.src.as_str();
+    let stdin = input.stdin;
+    let mut prepared = check_snapshot::prepare(c, input)?;
     let clean = prepared.snapshot.is_some();
     let budgets = project::defaults(prepared.manifest.as_ref(), c.budgets.clone(), |m| {
         m.energy.budgets.as_ref()
@@ -216,7 +221,7 @@ pub(crate) fn diagnose(
         Some(s) if prepared.library => Cow::Owned(format!("{src}{s}")),
         _ => Cow::Borrowed(src),
     };
-    let unnamed_stdin = stdin && c.stdin_filepath.is_none();
+    let unnamed_stdin = input.unnamed_stdin;
     let in_source = prepared
         .snapshot
         .as_ref()

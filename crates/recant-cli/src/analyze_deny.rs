@@ -359,7 +359,6 @@ pub fn diagnostics(
     Ok(out)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn diagnostics_checked(
     file: &str,
     src: &str,

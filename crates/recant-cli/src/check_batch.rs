@@ -1,5 +1,6 @@
 use crate::args::CheckCmd;
 use crate::check_gate::{self, Diagnosed, Gate, budgets_json, proofs_json};
+use crate::check_snapshot::Input;
 use crate::exit::Exit;
 use crate::lint::files::discover;
 use crate::sarif::{self, OutputFormat};
@@ -23,24 +24,25 @@ pub(crate) fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     let (mut checked, mut failed) = (0, 0);
     let (mut objects, mut results) = (Vec::new(), Vec::new());
     for (file, stdin) in &inputs {
-        let src = match stdin {
-            true => check_gate::read_stdin()?,
-            false => stages::read(file)?,
+        let input = match stdin {
+            true => Input::read_stdin(file, c.stdin_filepath.is_none())?,
+            false => Input::read_file(file)?,
         };
-        let d = check_gate::diagnose(c, file, &src, *stdin)?;
+        let src = input.src.as_str();
+        let d = check_gate::diagnose_input(c, &input)?;
         if c.format == OutputFormat::Human {
-            stages::report(file, &d.ds, &src);
+            stages::report(file, &d.ds, src);
         }
-        let g = check_gate::gate(c, file, &src, &d)?;
+        let g = check_gate::gate(c, file, src, &d)?;
         checked += 1;
         failed += usize::from(!g.ok);
         match c.format {
             OutputFormat::Human if d.gated(c) => stages::say(&check_gate::human(file, &g))?,
             OutputFormat::Human => {}
-            OutputFormat::Json => objects.push(file_json(c, file, &src, &d, &g)),
+            OutputFormat::Json => objects.push(file_json(c, file, src, &d, &g)),
             OutputFormat::Sarif => results.extend(sarif::check_results(
                 file,
-                &src,
+                src,
                 &d.ds,
                 g.proofs.as_ref(),
                 g.budgets.as_ref(),

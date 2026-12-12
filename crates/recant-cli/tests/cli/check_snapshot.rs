@@ -308,3 +308,177 @@ fn named_io_vectors_preserve_input_words_in_check_deny_and_prove() {
     assert_eq!(unk.code, Exit::Usage, "{unk:?}");
     assert!(unk.err.contains("unknown variable `x77`"), "{}", unk.err);
 }
+
+#[cfg(unix)]
+#[test]
+fn settled_symlink_batch_and_stdin_fir_preserve_display_and_refusal() {
+    let base = BANK.replace("#[budget(data <= 16)]\n", "");
+    let lib_src = format!(
+        "{}\n",
+        base.replace("fn main()", "fn run_fir()")
+            .split("\n// run:")
+            .next()
+            .expect("lib body")
+    );
+    let manifest = "[package]\nname = 'fir'\nversion = '1'\n[energy]\nbudgets = 'limits'\n";
+    let tree = Tree::new(
+        "check-snap-sym",
+        &[
+            ("proj/recant.toml", manifest),
+            (
+                "proj/limits",
+                "real/full.rc main data<=15\nreal/lib_user.rc run_fir data<=16\n",
+            ),
+            ("proj/dir/filter.rc", FULL_FILTER),
+            ("proj/real/full.rc", &base),
+            ("proj/real/lib_user.rc", &lib_src),
+            (
+                "proj/z.rc",
+                "edition \"2027\"\nx: u32\nfn main() {\n  x += 1\n}\n",
+            ),
+            ("full/recant.toml", manifest),
+            ("full/limits", "bank.rc main data<=15\n"),
+            ("full/filter.rc", FULL_FILTER),
+            ("full/bank.rc", &base),
+            (
+                "z.rc",
+                "edition \"2027\"\nx: u32\nfn main() {\n  x += 1\n}\n",
+            ),
+        ],
+    );
+    let d = tree.path();
+    std::os::unix::fs::symlink("../real/full.rc", d.join("proj/dir/bank.rc"))
+        .expect("relative leaf symlink");
+    std::os::unix::fs::symlink("../real/lib_user.rc", d.join("proj/dir/lib_link.rc"))
+        .expect("relative lib symlink");
+    std::os::unix::fs::symlink("full", d.join("current")).expect("dir symlink");
+
+    let (rel, p_rel) = metered_check(&d.join("proj"), &["dir/bank.rc", "--prove", "--json"], None);
+    assert_eq!(rel.code, Exit::Diagnostics, "{rel:?}");
+    assert!(rel.out.contains("\"file\":\"dir/bank.rc\""), "{}", rel.out);
+    assert!(
+        rel.out.contains("\"program\":\"real/full.rc\""),
+        "{}",
+        rel.out
+    );
+    assert!(rel.out.contains("\"outcome\":\"proved\""), "{}", rel.out);
+    assert!(rel.out.contains("\"ok\":false"), "{}", rel.out);
+    assert_eq!(p_rel, (base.len() + FULL_FILTER.len()) as u64);
+
+    let lib = recant_in(
+        &d.join("proj"),
+        &["check", "dir/lib_link.rc", "--library", "--prove", "--json"],
+    );
+    assert_eq!(lib.code, Exit::Ok, "{lib:?}");
+    assert!(
+        lib.out.contains("\"file\":\"dir/lib_link.rc\""),
+        "{}",
+        lib.out
+    );
+    assert!(
+        lib.out.contains("\"program\":\"real/lib_user.rc\""),
+        "{}",
+        lib.out
+    );
+    assert!(lib.out.contains("\"outcome\":\"proved\""), "{}", lib.out);
+
+    let batch_leaf = recant_in(&d.join("proj"), &["check", "dir/bank.rc", "z.rc", "--json"]);
+    assert_eq!(batch_leaf.code, Exit::Usage, "{batch_leaf:?}");
+    assert!(
+        batch_leaf.err.contains("symbolic links are excluded"),
+        "{}",
+        batch_leaf.err
+    );
+
+    let dir_sym = recant_in(d, &["check", "current", "--json"]);
+    assert_eq!(dir_sym.code, Exit::Usage, "{dir_sym:?}");
+    assert!(
+        dir_sym.err.contains("symbolic links are excluded"),
+        "{}",
+        dir_sym.err
+    );
+
+    let (single, p_single) = metered_check(d, &["current/bank.rc", "--prove", "--json"], None);
+    assert_eq!(single.code, Exit::Diagnostics, "{single:?}");
+    assert!(
+        single.out.contains("\"file\":\"current/bank.rc\""),
+        "{}",
+        single.out
+    );
+    assert!(
+        single.out.contains("\"program\":\"bank.rc\""),
+        "{}",
+        single.out
+    );
+    assert!(
+        single.out.contains("\"outcome\":\"proved\""),
+        "{}",
+        single.out
+    );
+    assert_eq!(p_single, (base.len() + FULL_FILTER.len()) as u64);
+
+    let batch = recant_in(
+        d,
+        &["check", "current/bank.rc", "z.rc", "--prove", "--json"],
+    );
+    assert_eq!(batch.code, Exit::Diagnostics, "{batch:?}");
+    assert!(
+        batch
+            .out
+            .contains("\"file\":\"current/bank.rc\",\"ok\":false"),
+        "{}",
+        batch.out
+    );
+    assert!(
+        batch.out.contains("\"program\":\"bank.rc\""),
+        "{}",
+        batch.out
+    );
+    assert!(
+        batch.out.contains("\"outcome\":\"proved\""),
+        "{}",
+        batch.out
+    );
+    assert!(
+        batch.out.contains("\"file\":\"z.rc\",\"ok\":true"),
+        "{}",
+        batch.out
+    );
+
+    let (stdin_r, p_stdin) = metered_check(
+        d,
+        &[
+            "-",
+            "--stdin-filepath",
+            "current/bank.rc",
+            "--prove",
+            "--json",
+        ],
+        Some(&base),
+    );
+    assert_eq!(stdin_r.code, Exit::Diagnostics, "{stdin_r:?}");
+    assert!(
+        stdin_r.out.contains("\"file\":\"current/bank.rc\""),
+        "{}",
+        stdin_r.out
+    );
+    assert!(
+        stdin_r.out.contains("\"program\":\"bank.rc\""),
+        "{}",
+        stdin_r.out
+    );
+    assert!(
+        stdin_r.out.contains("\"outcome\":\"proved\""),
+        "{}",
+        stdin_r.out
+    );
+    assert_eq!(p_stdin, (base.len() + FULL_FILTER.len()) as u64);
+
+    let missing = recant_in(d, &["check", "current/missing.rc"]);
+    assert_eq!(missing.code, Exit::Io, "{missing:?}");
+    assert!(
+        missing.err.starts_with("recant: current/missing.rc: "),
+        "{}",
+        missing.err
+    );
+}

@@ -1,9 +1,16 @@
+use super::Input;
 use crate::args::CheckCmd;
-use crate::check_gate::{diagnose, gate};
+use crate::check_gate::{Diagnosed, diagnose_input, gate};
+use crate::exit::Exit;
 use crate::sarif::OutputFormat;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+fn diagnose(cmd: &CheckCmd, file: &str, src: &str, stdin: bool) -> Result<Diagnosed, Exit> {
+    let input = Input::from_source(file, src, stdin, stdin && cmd.stdin_filepath.is_none());
+    diagnose_input(cmd, &input)
+}
 
 const FULL_FILTER: &str = "\
 edition \"2027\"
@@ -289,4 +296,165 @@ fn broken_or_removed_import_between_diagnose_and_gate_keeps_initial_snapshot() {
 
     let d_missing = diagnose(&lib_cmd, &lib_s, LIB_IMPORTER, false).expect("fresh sees missing");
     assert!(!d_missing.ds.is_empty());
+}
+
+#[cfg(unix)]
+fn replace_symlink(target: &str, link: &Path) {
+    let tmp = link.with_extension("next");
+    let _ = fs::remove_file(&tmp);
+    std::os::unix::fs::symlink(target, &tmp).expect("create temp symlink");
+    fs::rename(&tmp, link).expect("replace symlink");
+}
+
+#[cfg(unix)]
+#[test]
+fn leaf_symlink_fir_keeps_initial_identity_across_read_diagnose_and_gate() {
+    let dir = Scratch::new("fir-leaf-sym");
+    dir.write("config/energy.budgets", "");
+    let base = BANK_EXTERNAL.replace("#[budget(erased_bits <= 0)]\n", "");
+    dir.write(
+        "full.rc",
+        &base.replace("\"filter.rc\"", "\"full-filter.rc\""),
+    );
+    dir.write("full-filter.rc", FULL_FILTER);
+    dir.write(
+        "short.rc",
+        &base.replace("\"filter.rc\"", "\"short-filter.rc\""),
+    );
+    dir.write("short-filter.rc", SHORT_FILTER);
+    let limits = dir.write("limits", "full.rc main data<=15\nshort.rc main data<=16\n");
+    let bank = dir.path().join("bank.rc");
+    let bank_s = bank.to_string_lossy().into_owned();
+    let cmd = check_cmd(
+        Some(limits.to_string_lossy().into_owned()),
+        true,
+        false,
+        false,
+    );
+
+    for (initial, other, outcome, worst, refused) in [
+        ("full", "short", "proved", 16, true),
+        ("short", "full", "refuted", 15, false),
+    ] {
+        for swap_before_diagnose in [true, false] {
+            replace_symlink(&format!("{initial}.rc"), &bank);
+            let input = Input::read_file(&bank_s).expect("read initial symlink");
+            if swap_before_diagnose {
+                replace_symlink(&format!("{other}.rc"), &bank);
+            }
+            let d = diagnose_input(&cmd, &input).expect("diagnose initial");
+            assert!(d.ds.is_empty(), "{:?}", d.ds);
+            if !swap_before_diagnose {
+                replace_symlink(&format!("{other}.rc"), &bank);
+            }
+            let g = gate(&cmd, &input.display, &input.src, &d).expect("gate initial");
+            assert!(!g.ok);
+            assert_eq!(
+                g.proofs.as_ref().expect("proofs").results[0].outcome,
+                outcome
+            );
+            let b = g.budgets.as_ref().expect("budgets");
+            assert_eq!(b.program, format!("{initial}.rc"));
+            assert_eq!(b.entries[0].worst.expect("worst").0[0], worst);
+            assert_eq!(!b.refusals.is_empty(), refused);
+        }
+    }
+
+    replace_symlink("short.rc", &bank);
+    let fresh = Input::read_file(&bank_s).expect("read fresh short");
+    let d_fresh = diagnose_input(&cmd, &fresh).expect("diagnose fresh short");
+    let g_fresh = gate(&cmd, &fresh.display, &fresh.src, &d_fresh).expect("gate fresh short");
+    assert!(!g_fresh.ok);
+    assert_eq!(
+        g_fresh.proofs.as_ref().expect("proofs").results[0].outcome,
+        "refuted"
+    );
+    assert_eq!(
+        g_fresh.budgets.as_ref().expect("budgets").program,
+        "short.rc"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn project_dir_symlink_fir_keeps_initial_manifest_import_and_budget() {
+    let dir = Scratch::new("fir-dir-sym");
+    let base = BANK_EXTERNAL.replace("#[budget(erased_bits <= 0)]\n", "");
+    let manifest = "[package]\nname = 'fir'\nversion = '1'\n[energy]\nbudgets = 'limits'\n";
+    for (name, filter, limit) in [("full", FULL_FILTER, 15), ("short", SHORT_FILTER, 16)] {
+        dir.write(&format!("{name}/filter.rc"), filter);
+        dir.write(&format!("{name}/bank.rc"), &base);
+        dir.write(&format!("{name}/recant.toml"), manifest);
+        dir.write(
+            &format!("{name}/limits"),
+            &format!("bank.rc main data<={limit}\n"),
+        );
+    }
+    let current = dir.path().join("current");
+    let bank_s = current.join("bank.rc").to_string_lossy().into_owned();
+    let cmd = check_cmd(None, true, false, false);
+
+    for (initial, other, outcome, worst, refused) in [
+        ("full", "short", "proved", 16, true),
+        ("short", "full", "refuted", 15, false),
+    ] {
+        for swap_before_diagnose in [true, false] {
+            replace_symlink(initial, &current);
+            let input = Input::read_file(&bank_s).expect("read initial dir symlink");
+            if swap_before_diagnose {
+                replace_symlink(other, &current);
+            }
+            let d = diagnose_input(&cmd, &input).expect("diagnose initial");
+            assert!(d.ds.is_empty(), "{:?}", d.ds);
+            if !swap_before_diagnose {
+                replace_symlink(other, &current);
+            }
+            let g = gate(&cmd, &input.display, &input.src, &d).expect("gate initial");
+            assert!(!g.ok);
+            assert_eq!(
+                g.proofs.as_ref().expect("proofs").results[0].outcome,
+                outcome
+            );
+            let b = g.budgets.as_ref().expect("budgets");
+            assert_eq!(b.program, "bank.rc");
+            assert!(
+                b.file.ends_with(&format!("/{initial}/limits")),
+                "{}",
+                b.file
+            );
+            assert_eq!(b.entries[0].worst.expect("worst").0[0], worst);
+            assert_eq!(!b.refusals.is_empty(), refused);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn settled_relative_leaf_symlink_keeps_symlink_dir_imports_and_target_budget() {
+    let dir = Scratch::new("fir-rel-sym");
+    let base = BANK_EXTERNAL.replace("#[budget(erased_bits <= 0)]\n", "");
+    let manifest = "[package]\nname = 'fir'\nversion = '1'\n[energy]\nbudgets = 'limits'\n";
+    dir.write("proj/recant.toml", manifest);
+    dir.write("proj/limits", "real/full.rc main data<=15\n");
+    dir.write("proj/dir/filter.rc", FULL_FILTER);
+    dir.write("proj/real/full.rc", &base);
+    let link = dir.path().join("proj/dir/bank.rc");
+    std::os::unix::fs::symlink("../real/full.rc", &link).expect("create relative symlink");
+    let link_s = link.to_string_lossy().into_owned();
+    let cmd = check_cmd(None, true, false, false);
+
+    let input = Input::read_file(&link_s).expect("read relative symlink");
+    assert_eq!(input.display, link_s);
+    let d = diagnose_input(&cmd, &input).expect("diagnose relative symlink");
+    assert!(d.ds.is_empty(), "{:?}", d.ds);
+    let g = gate(&cmd, &input.display, &input.src, &d).expect("gate relative symlink");
+    assert!(!g.ok);
+    assert_eq!(
+        g.proofs.as_ref().expect("proofs").results[0].outcome,
+        "proved"
+    );
+    let b = g.budgets.as_ref().expect("budgets");
+    assert_eq!(b.program, "real/full.rc");
+    assert_eq!(b.entries[0].worst.expect("worst").0[0], 16);
+    assert!(!b.refusals.is_empty());
 }

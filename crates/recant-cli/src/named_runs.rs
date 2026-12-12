@@ -263,7 +263,7 @@ pub(crate) fn runs_with_io(file: &str, src: &str) -> Result<Vec<IoRun>, String> 
     runs_with_io_names(src, &names)
 }
 
-pub(crate) fn runs_with_io_names(src: &str, names: &Names) -> Result<Vec<IoRun>, String> {
+fn runs_with_io_names(src: &str, names: &Names) -> Result<Vec<IoRun>, String> {
     let lines = src.lines().filter(|l| l.starts_with(PREFIX));
     Ok(lines
         .map(|l| line(l, names))

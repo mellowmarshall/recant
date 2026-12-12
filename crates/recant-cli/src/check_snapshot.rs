@@ -3,7 +3,6 @@ use crate::args::{CheckCmd, EnergyOpts};
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
 use crate::profile_energy;
-use crate::project;
 use crate::source_budget;
 use crate::stages;
 use recant_ast::contracts::Contracted;
@@ -15,7 +14,65 @@ use recant_mir::lower::{SourceMap, lower_contracted};
 use recant_mir::park;
 use recant_syntax::contracts::{self, CapturedLayout, ImportSnapshot, ParseFileOptions};
 use recant_syntax::manifest::Manifest;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+
+pub(crate) struct Input {
+    pub(crate) display: String,
+    pub(crate) context: PathBuf,
+    pub(crate) identity: PathBuf,
+    pub(crate) src: String,
+    pub(crate) stdin: bool,
+    pub(crate) unnamed_stdin: bool,
+}
+
+impl Input {
+    pub(crate) fn read_file(file: &str) -> Result<Self, Exit> {
+        let context = pin_context(file, false);
+        let identity = std::fs::canonicalize(&context).unwrap_or_else(|_| context.clone());
+        let src = std::fs::read_to_string(&identity)
+            .map_err(|e| stages::fail(Exit::Io, format!("{file}: {e}")))?;
+        Ok(Self {
+            display: file.to_owned(),
+            context,
+            identity,
+            src,
+            stdin: false,
+            unnamed_stdin: false,
+        })
+    }
+
+    pub(crate) fn read_stdin(file: &str, unnamed_stdin: bool) -> Result<Self, Exit> {
+        let (context, identity) = pin_stdin(file, unnamed_stdin);
+        let src = crate::check_gate::read_stdin()?;
+        Ok(Self {
+            display: file.to_owned(),
+            context,
+            identity,
+            src,
+            stdin: true,
+            unnamed_stdin,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_source(file: &str, src: &str, stdin: bool, unnamed_stdin: bool) -> Self {
+        let (context, identity) = if stdin {
+            pin_stdin(file, unnamed_stdin)
+        } else {
+            let context = pin_context(file, false);
+            let identity = std::fs::canonicalize(&context).unwrap_or_else(|_| context.clone());
+            (context, identity)
+        };
+        Self {
+            display: file.to_owned(),
+            context,
+            identity,
+            src: src.to_owned(),
+            stdin,
+            unnamed_stdin,
+        }
+    }
+}
 
 pub(crate) struct Snapshot {
     pub(crate) contracted: Contracted,
@@ -23,6 +80,7 @@ pub(crate) struct Snapshot {
     pub(crate) map: SourceMap,
     pub(crate) host_layout: Option<CapturedLayout>,
     pub(crate) manifest: Option<Manifest>,
+    pub(crate) identity: PathBuf,
     pub(crate) runs: Option<Vec<IoRun>>,
     pub(crate) energy_params: Option<recant_energy::Params>,
     pub(crate) costed: Option<(Costed, Option<PathBuf>)>,
@@ -67,7 +125,7 @@ impl Snapshot {
         effective: &str,
         unnamed_stdin: bool,
     ) -> Result<Vec<Diagnostic>, Exit> {
-        let (id, root) = locate(file, unnamed_stdin, self.manifest.as_ref());
+        let (id, root) = self.locate(file, unnamed_stdin);
         let costed = Costed::new(
             id,
             self.module.clone(),
@@ -119,7 +177,7 @@ impl Snapshot {
         let (costed, root) = match &self.costed {
             Some((c, root)) => (c, root.as_deref()),
             None => {
-                let (id, root) = locate(file, unnamed_stdin, self.manifest.as_ref());
+                let (id, root) = self.locate(file, unnamed_stdin);
                 owned_costed = (
                     Costed::new(
                         id,
@@ -132,6 +190,15 @@ impl Snapshot {
             }
         };
         f(costed, root, energy_params)
+    }
+
+    fn locate(&self, file: &str, unnamed_stdin: bool) -> (String, Option<PathBuf>) {
+        let located = crate::energy_budget::locate_resolved(&self.identity, self.manifest.as_ref());
+        if unnamed_stdin && located.1.is_none() {
+            (file.to_owned(), None)
+        } else {
+            located
+        }
     }
 }
 
@@ -188,13 +255,10 @@ fn compile_once(
     }))
 }
 
-pub(crate) fn prepare(
-    c: &CheckCmd,
-    file: &str,
-    src: &str,
-    stdin: bool,
-) -> Result<PreparedCheck, Exit> {
-    let manifest = match project::for_file(file) {
+pub(crate) fn prepare(c: &CheckCmd, input: &Input) -> Result<PreparedCheck, Exit> {
+    let src = input.src.as_str();
+    let dir = context_dir(&input.context);
+    let manifest = match Manifest::discover(dir).map_err(|e| e.to_string()) {
         Ok(m) => m,
         Err(e) => {
             let stub = c
@@ -211,8 +275,8 @@ pub(crate) fn prepare(
         }
     };
     let need_layout = crate::named_runs::has_named(src)
-        && (c.prove || (!stdin && (src.contains('#') || src.contains("import"))));
-    let path = Path::new(file);
+        && (c.prove || (!input.stdin && (src.contains('#') || src.contains("import"))));
+    let path = input.context.as_path();
     let read_fs = |p: &Path| std::fs::read_to_string(p);
     let first = compile_once(path, src, &read_fs, manifest.clone(), &[], need_layout)?;
     let (ds, library, stub, pass) = match first {
@@ -254,6 +318,7 @@ pub(crate) fn prepare(
         map: p.map,
         host_layout: p.host_layout,
         manifest: manifest.clone(),
+        identity: input.identity.clone(),
         runs: None,
         energy_params: None,
         costed: None,
@@ -267,24 +332,48 @@ pub(crate) fn prepare(
     })
 }
 
-pub(crate) fn locate(
-    file: &str,
-    unnamed_stdin: bool,
-    manifest: Option<&Manifest>,
-) -> (String, Option<PathBuf>) {
-    if unnamed_stdin {
-        return crate::cost::located_path_with_manifest(file, true, manifest);
-    }
-    crate::energy_budget::locate_with_manifest(&anchored(file), manifest)
+fn context_dir(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
-fn anchored(file: &str) -> String {
+fn pin_stdin(file: &str, unnamed_stdin: bool) -> (PathBuf, PathBuf) {
+    let context = pin_context(file, true);
+    let identity = if unnamed_stdin {
+        context.clone()
+    } else {
+        std::fs::canonicalize(&context).unwrap_or_else(|_| context.clone())
+    };
+    (context, identity)
+}
+
+fn pin_context(file: &str, virtual_parent: bool) -> PathBuf {
     let path = Path::new(file);
-    let dir = (path.parent().filter(|d| !d.as_os_str().is_empty())).unwrap_or(".".as_ref());
-    match (path.exists(), std::fs::canonicalize(dir), path.file_name()) {
-        (false, Ok(dir), Some(name)) => dir.join(name).to_string_lossy().into_owned(),
-        _ => file.to_owned(),
+    if file.ends_with('/')
+        || file.ends_with('\\')
+        || file == "."
+        || file == ".."
+        || file.ends_with("/.")
+        || file.ends_with("\\.")
+        || !matches!(path.components().next_back(), Some(Component::Normal(_)))
+    {
+        return path.to_path_buf();
     }
+    let dir = context_dir(path);
+    let Some(leaf) = path.file_name() else {
+        return path.to_path_buf();
+    };
+    if let Ok(parent) = std::fs::canonicalize(dir) {
+        return parent.join(leaf);
+    }
+    if virtual_parent
+        && let Some(dir_text) = dir.to_str()
+        && let Some(parent) = crate::args_path::resolve_path(dir_text)
+    {
+        return parent.join(leaf);
+    }
+    path.to_path_buf()
 }
 
 #[cfg(test)]

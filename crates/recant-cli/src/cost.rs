@@ -160,12 +160,6 @@ fn costed_prepared(
     ))
 }
 
-#[doc = "The id and repository root of the program named `file`; with `unnamed_stdin`, never canonicalize or inspect an unrelated on-disk file or symlink named `file`."]
-pub(crate) fn located_path(file: &str, unnamed_stdin: bool) -> (String, Option<PathBuf>) {
-    let manifest = crate::project::for_file(file).ok().flatten();
-    located_path_with_manifest(file, unnamed_stdin, manifest.as_ref())
-}
-
 #[doc = "The id and repository root of `file`, reusing a pre-validated optional manifest without re-opening `recant.toml`."]
 pub(crate) fn located_path_with_manifest(
     file: &str,

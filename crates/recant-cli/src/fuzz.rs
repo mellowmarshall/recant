@@ -225,20 +225,23 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
 
 pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let name = a.path();
-    let src = if a.stdin {
-        crate::project::configuration(name)?;
+    let (src, manifest) = if a.stdin {
+        let m = crate::project::configuration(name)?;
         if let Some(dir) = &a.corpus {
             corpus::check_dir(dir).map_err(|e| stages::fail(Exit::Usage, e))?;
         }
-        crate::check_gate::read_stdin()?
+        (crate::check_gate::read_stdin()?, Some(m))
     } else {
-        stages::read(&a.file)?
+        (stages::read(&a.file)?, None)
     };
-    let (contracted, layout, imports) =
-        contracts::parse_file_with_layout(Path::new(name), &src, true).map_err(|ds| {
-            stages::report(name, &ds, &src);
-            Exit::Diagnostics
-        })?;
+    let parsed = match manifest {
+        Some(m) => contracts::parse_file_with_layout_manifest(Path::new(name), &src, true, m),
+        None => contracts::parse_file_with_layout_result(Path::new(name), &src, true),
+    };
+    let (contracted, layout, imports) = parsed.map_err(|ds| {
+        stages::report(name, &ds, &src);
+        Exit::Diagnostics
+    })?;
     let (module, map) = recant_mir::lower::lower_contracted(&contracted).map_err(|ds| {
         stages::report(name, &ds, &src);
         Exit::Diagnostics
@@ -294,7 +297,7 @@ pub(crate) fn session(file: &Path, src: &str, s: &Session) -> Result<SessionFuzz
             .join("\n")
     };
     let (contracted, layout, imports) =
-        contracts::parse_file_with_layout(file, src, true).map_err(shown)?;
+        contracts::parse_file_with_layout_result(file, src, true).map_err(shown)?;
     let (module, map) = recant_mir::lower::lower_contracted(&contracted).map_err(shown)?;
     let checked = recant_mir::wf::check(&module)
         .map_err(|_| "the lowered R-MIR is not well formed (a compiler bug)".to_string())?;

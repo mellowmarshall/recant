@@ -64,6 +64,7 @@ pub mod const_values;
 mod const_word;
 mod contract_consts;
 pub mod contracts;
+mod contracts_parse;
 mod contracts_read;
 mod contracts_template;
 mod derived_ops;

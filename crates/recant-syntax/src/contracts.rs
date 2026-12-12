@@ -1,9 +1,12 @@
 #![doc = "Parse and check procedure contracts and attributes."]
+use crate::contracts_parse::{
+    finish_layout_parse, finish_parsed_file, pack_parsed_file, parse_file_configured_with_maps,
+};
 use crate::imports_path::{ImportKey, ends_with_dir_marker, resolve_import_key};
 use recant_ast::ast::Name;
 use recant_ast::check::check;
 use recant_ast::contracts::{Contract, Contracted, Loops, ProcBudget, Region};
-use recant_ast::diag::{Code, Diagnostic};
+use recant_ast::diag::Diagnostic;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -13,6 +16,8 @@ pub struct ImportSnapshot {
     by_path: HashMap<PathBuf, String>,
     by_key: HashMap<PathBuf, String>,
     read_errors: HashMap<PathBuf, String>,
+    existing_errors: HashMap<PathBuf, String>,
+    missing_errors: HashMap<PathBuf, String>,
     manifests: Vec<crate::manifest::Manifest>,
     bad_manifests: HashMap<PathBuf, crate::manifest::Error>,
 }
@@ -33,6 +38,8 @@ impl ImportSnapshot {
         let mut by_path = HashMap::new();
         let mut by_key = HashMap::new();
         let mut read_errors = HashMap::new();
+        let mut existing_errors = HashMap::new();
+        let mut missing_errors = HashMap::new();
         let mut manifests = file_known.to_vec();
         for (key, res) in sources {
             match (key, res) {
@@ -41,9 +48,11 @@ impl ImportSnapshot {
                 }
                 (ImportKey::Existing(path), Err(err)) => {
                     read_errors.insert(path.clone(), err.clone());
+                    existing_errors.insert(path.clone(), err.clone());
                 }
                 (ImportKey::Missing(path), Err(err)) if !path.exists() => {
                     read_errors.insert(path.clone(), err.clone());
+                    missing_errors.insert(path.clone(), err.clone());
                 }
                 _ => {}
             }
@@ -63,6 +72,8 @@ impl ImportSnapshot {
             by_path,
             by_key,
             read_errors,
+            existing_errors,
+            missing_errors,
             manifests,
             bad_manifests: HashMap::new(),
         }
@@ -101,6 +112,16 @@ impl ImportSnapshot {
         &self.read_errors
     }
 
+    #[doc = "Imported source read errors recorded for existing paths, keyed by canonical path."]
+    pub fn existing_read_errors(&self) -> &HashMap<PathBuf, String> {
+        &self.existing_errors
+    }
+
+    #[doc = "Imported source read errors recorded for missing paths, keyed by normalized path."]
+    pub fn missing_read_errors(&self) -> &HashMap<PathBuf, String> {
+        &self.missing_errors
+    }
+
     pub(crate) fn merge(&mut self, other: Self) {
         for (path, src) in other.by_path {
             self.by_path.entry(path).or_insert(src);
@@ -110,6 +131,12 @@ impl ImportSnapshot {
         }
         for (key, err) in other.read_errors {
             self.read_errors.entry(key).or_insert(err);
+        }
+        for (key, err) in other.existing_errors {
+            self.existing_errors.entry(key).or_insert(err);
+        }
+        for (key, err) in other.missing_errors {
+            self.missing_errors.entry(key).or_insert(err);
         }
         for m in other.manifests {
             if !self.manifests.iter().any(|k| k.path() == m.path()) {
@@ -121,26 +148,35 @@ impl ImportSnapshot {
         }
     }
 
-    fn lookup(&self, path: &Path) -> Option<std::io::Result<String>> {
+    pub(crate) fn lookup(&self, path: &Path) -> Option<std::io::Result<String>> {
         if ends_with_dir_marker(path) {
             return None;
         }
         if let Some(src) = self.by_path.get(path) {
             return Some(Ok(src.clone()));
         }
-        let key = match resolve_import_key(path) {
-            ImportKey::Existing(key) => key,
-            ImportKey::Missing(key) if !key.exists() => key,
-            ImportKey::Missing(_) | ImportKey::DirMarker(_) => return None,
-        };
-        self.by_key
-            .get(&key)
-            .map(|src| Ok(src.clone()))
-            .or_else(|| {
-                self.read_errors
+        match resolve_import_key(path) {
+            ImportKey::Existing(key) => {
+                self.by_key
                     .get(&key)
-                    .map(|err| Err(std::io::Error::other(err.clone())))
-            })
+                    .map(|src| Ok(src.clone()))
+                    .or_else(|| {
+                        self.existing_errors
+                            .get(&key)
+                            .map(|err| Err(std::io::Error::other(err.clone())))
+                    })
+            }
+            ImportKey::Missing(key) if !key.exists() => self
+                .by_key
+                .get(&key)
+                .map(|src| Ok(src.clone()))
+                .or_else(|| {
+                    self.missing_errors
+                        .get(&key)
+                        .map(|err| Err(std::io::Error::other(err.clone())))
+                }),
+            ImportKey::Missing(_) | ImportKey::DirMarker(_) => None,
+        }
     }
 
     #[doc = "Read `path` from the captured snapshot, falling back to the filesystem if absent."]
@@ -383,147 +419,6 @@ pub fn parse_file_configured_cached(
         Some(shared_manifests),
         Some(shared_bad_manifests),
     )
-}
-
-fn parse_file_configured_with_maps(
-    path: &Path,
-    src: &str,
-    opts: &ParseFileOptions<'_>,
-    shared_manifests: Option<&HashMap<PathBuf, crate::manifest::Manifest>>,
-    shared_bad_manifests: Option<&HashMap<PathBuf, crate::manifest::Error>>,
-) -> Result<ParsedFile, Box<ParseFileError>> {
-    let parse_pass = |text: &str,
-                      read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
-                      known: Vec<crate::manifest::Manifest>,
-                      bad: HashMap<PathBuf, crate::manifest::Error>| {
-        crate::parse::parse_file_contracted_configured(
-            path,
-            text,
-            read,
-            opts.has_virtual,
-            opts.capture_layout,
-            opts.capture_doc,
-            opts.manifest.clone(),
-            known,
-            shared_manifests,
-            shared_bad_manifests,
-            bad,
-        )
-    };
-    let finish_stub = |mut parsed: ParsedFile, prev: ImportSnapshot| {
-        if let Some(surface) = &mut parsed.doc_surface {
-            crate::doc_surface::trim_stub(surface, src.len());
-        }
-        parsed.imports.merge(prev);
-        parsed.used_stub = true;
-        parsed
-    };
-    let merged_known = |snap: &ImportSnapshot| {
-        let mut known = opts.known_manifests.to_vec();
-        for m in snap.manifests() {
-            if !known.iter().any(|k| k.path() == m.path()) {
-                known.push(m.clone());
-            }
-        }
-        known
-    };
-    let retry_with_stub =
-        |orig_ds: Vec<Diagnostic>, first_snap: ImportSnapshot| match opts.library_stub {
-            Some(_) if opts.keep_orig_err && orig_ds.iter().any(|d| d.code == Code::Import) => {
-                Err(Box::new(ParseFileError {
-                    diagnostics: orig_ds,
-                    imports: first_snap,
-                }))
-            }
-            Some(stub) => {
-                let stubbed = format!("{src}{stub}");
-                let read = |p: &Path| first_snap.lookup(p).unwrap_or_else(|| (opts.read)(p));
-                let known = merged_known(&first_snap);
-                let bad = first_snap.bad_manifests().clone();
-                match parse_pass(&stubbed, &read, known, bad).and_then(finish_parsed_file_snap) {
-                    Ok(parsed) => Ok(finish_stub(parsed, first_snap)),
-                    Err(mut retry_err) => {
-                        retry_err.imports.merge(first_snap);
-                        if opts.keep_orig_err {
-                            retry_err.diagnostics = orig_ds;
-                        }
-                        Err(retry_err)
-                    }
-                }
-            }
-            None => Err(Box::new(ParseFileError {
-                diagnostics: orig_ds,
-                imports: first_snap,
-            })),
-        };
-    match parse_pass(
-        src,
-        opts.read,
-        opts.known_manifests.to_vec(),
-        HashMap::new(),
-    ) {
-        Ok((program, found, edition)) => match check(&program) {
-            Ok(_) => Ok(pack_parsed_file(program, found, edition)),
-            Err(orig_ds) => retry_with_stub(orig_ds, found.imported_sources),
-        },
-        Err(err) => retry_with_stub(err.diagnostics, err.imports),
-    }
-}
-
-fn finish_parsed_file_snap(
-    (program, found, edition): (recant_ast::ast::Program, Found, &'static str),
-) -> Result<ParsedFile, Box<ParseFileError>> {
-    if let Err(diagnostics) = check(&program) {
-        return Err(Box::new(ParseFileError {
-            diagnostics,
-            imports: found.imported_sources,
-        }));
-    }
-    Ok(pack_parsed_file(program, found, edition))
-}
-
-fn finish_parsed_file(
-    (program, found, edition): (recant_ast::ast::Program, Found, &'static str),
-) -> Result<ParsedFile, Vec<Diagnostic>> {
-    check(&program)?;
-    Ok(pack_parsed_file(program, found, edition))
-}
-
-fn pack_parsed_file(
-    program: recant_ast::ast::Program,
-    found: Found,
-    edition: &'static str,
-) -> ParsedFile {
-    let imports = found.imported_sources;
-    let host_layout = found.host_layout;
-    let doc_surface = found.doc_surface;
-    let contracted = Contracted {
-        program,
-        edition,
-        contracts: found.list,
-        denied: found.denied,
-        budgets: found.budgets,
-        origins: found.origins,
-        borrows: found.borrows,
-        declared: found.declared,
-        enum_tags: found.enum_tags,
-        arrays: found.arrays,
-        loops: found.loops,
-    };
-    ParsedFile {
-        contracted,
-        host_layout,
-        doc_surface,
-        imports,
-        used_stub: false,
-    }
-}
-
-fn finish_layout_parse(
-    (program, found, edition): (recant_ast::ast::Program, Found, &'static str),
-) -> Result<(Contracted, Option<CapturedLayout>, ImportSnapshot), Vec<Diagnostic>> {
-    let parsed = finish_parsed_file((program, found, edition))?;
-    Ok((parsed.contracted, parsed.host_layout, parsed.imports))
 }
 
 /// Parse and check a file, reading imported text through the supplied reader.

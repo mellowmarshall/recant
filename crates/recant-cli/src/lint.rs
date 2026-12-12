@@ -239,13 +239,13 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
     let need_layout = c.fix || c.diff;
     for (path, stdin) in &inputs {
         let filename = path.to_string_lossy();
-        let original = if *stdin {
+        let (original, source_canon) = if *stdin {
             let mut source = String::new();
             std::io::stdin()
                 .lock()
                 .read_to_string(&mut source)
                 .map_err(|e| stages::fail(Exit::Io, format!("stdin: {e}")))?;
-            source
+            (source, None)
         } else {
             cache
                 .read_source(path)
@@ -273,7 +273,7 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
             }
             Some(src) if !c.diff && !stdin => {
                 files::replace(path, &original, &src)?;
-                cache.replace_source(path, &src);
+                cache.replace_source(source_canon, &src);
             }
             _ => {}
         }

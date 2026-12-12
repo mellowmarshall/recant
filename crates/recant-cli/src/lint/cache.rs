@@ -115,11 +115,8 @@ impl LintCache {
         }
     }
 
-    pub(super) fn replace_source(&mut self, path: &Path, src: &str) {
-        if !ends_with_dir_marker(path)
-            && fs::metadata(path).is_ok()
-            && let Ok(canon) = fs::canonicalize(path)
-        {
+    pub(super) fn replace_source(&mut self, canon: Option<PathBuf>, src: &str) {
+        if let Some(canon) = canon {
             self.existing_errors.remove(&canon);
             self.missing_errors.remove(&canon);
             self.by_canon.insert(canon, src.to_owned());
@@ -150,23 +147,26 @@ impl LintCache {
         fs::read_to_string(path)
     }
 
-    pub(super) fn read_source(&mut self, path: &Path) -> std::io::Result<String> {
+    pub(super) fn read_source(
+        &mut self,
+        path: &Path,
+    ) -> std::io::Result<(String, Option<PathBuf>)> {
         if ends_with_dir_marker(path) {
-            return fs::read_to_string(path);
+            return fs::read_to_string(path).map(|src| (src, None));
         }
         if fs::metadata(path).is_ok()
             && let Ok(canon) = fs::canonicalize(path)
         {
             if let Some(src) = self.by_canon.get(&canon) {
-                return Ok(src.clone());
+                return Ok((src.clone(), Some(canon)));
             }
             if let Some(err) = self.existing_errors.get(&canon) {
                 return Err(std::io::Error::other(err.clone()));
             }
             return match fs::read_to_string(path) {
                 Ok(src) => {
-                    self.by_canon.insert(canon, src.clone());
-                    Ok(src)
+                    self.by_canon.insert(canon.clone(), src.clone());
+                    Ok((src, Some(canon)))
                 }
                 Err(err) => {
                     self.existing_errors.insert(canon, err.to_string());
@@ -181,7 +181,7 @@ impl LintCache {
             return Err(std::io::Error::other(err.clone()));
         }
         match fs::read_to_string(path) {
-            Ok(src) => Ok(src),
+            Ok(src) => Ok((src, None)),
             Err(err) => {
                 if !key.exists() {
                     self.missing_errors.insert(key, err.to_string());
@@ -222,5 +222,48 @@ impl LintCache {
         };
         self.dir_manifests.insert(key, res.clone());
         res
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::LintCache;
+    use std::fs;
+    use std::path::PathBuf;
+
+    struct Guard(PathBuf);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn replace_source_uses_pre_write_canonical_key_after_symlink_swap() {
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        let dir = (0..1024u32)
+            .find_map(|i| {
+                let cand = base.join(format!("recant-lint-cache-swap-{pid}-{i}"));
+                fs::create_dir(&cand).ok().map(|()| cand)
+            })
+            .expect("create unique temp dir");
+        let _guard = Guard(dir.clone());
+        let a = dir.join("a.rc");
+        let b = dir.join("b.rc");
+        fs::write(&a, "old-a").expect("write a.rc");
+        fs::write(&b, "broken-b").expect("write b.rc");
+
+        let mut cache = LintCache::default();
+        let (orig_a, canon_a) = cache.read_source(&a).expect("read a.rc");
+        assert_eq!(orig_a, "old-a");
+
+        fs::remove_file(&a).expect("remove a.rc");
+        std::os::unix::fs::symlink(&b, &a).expect("retarget a.rc to b.rc");
+
+        cache.replace_source(canon_a, "edited-a");
+        let (read_b, _) = cache.read_source(&b).expect("read b.rc");
+        assert_eq!(read_b, "broken-b");
     }
 }

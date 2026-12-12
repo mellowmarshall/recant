@@ -144,7 +144,59 @@ pub(crate) fn compile_native_with_manifest(
         origins: contracted.origins.clone(),
     };
     let arrays = contracted.arrays.clone();
-    let (m, map) = match lower_contracted(&contracted) {
+    let (module, map) = lower_checked_module(display, src, opt, &contracted)?;
+    Ok(CompiledNative {
+        contracted,
+        module,
+        map,
+        denied,
+        arrays,
+        layout,
+        imports,
+    })
+}
+
+#[doc = "Checked native compilation products returned from a single bindgen parse."]
+pub(crate) struct CompiledBindgen {
+    pub(crate) module: Module,
+    pub(crate) layout: recant_syntax::contracts::CapturedLayout,
+    pub(crate) typed_consts: Vec<recant_syntax::const_typed::TypedConst>,
+}
+
+#[doc = "Compile `src` once for host binding generation, capturing its layout and optional root constants in the same pass."]
+pub(crate) fn compile_bindgen_at(
+    display: &str,
+    parse_path: &Path,
+    src: &str,
+    opt: bool,
+    capture_consts: bool,
+) -> Result<CompiledBindgen, Exit> {
+    let parsed =
+        match recant_syntax::contracts::parse_file_for_bindgen(parse_path, src, capture_consts) {
+            Ok(p) => p,
+            Err(ds) => {
+                report(display, &ds, src);
+                return Err(Exit::Diagnostics);
+            }
+        };
+    let (module, _) = lower_checked_module(display, src, opt, &parsed.contracted)?;
+    let layout = parsed
+        .host_layout
+        .ok_or_else(|| fail(Exit::Internal, "missing host layout for bindgen"))?;
+    Ok(CompiledBindgen {
+        module,
+        layout,
+        typed_consts: parsed.typed_consts,
+    })
+}
+
+fn lower_checked_module(
+    display: &str,
+    src: &str,
+    opt: bool,
+    contracted: &recant_ast::contracts::Contracted,
+) -> Result<(Module, recant_mir::lower::SourceMap), Exit> {
+    let (m, map) = match lower_contracted(contracted) {
         Ok(x) => x,
         Err(ds) => {
             report(display, &ds, src);
@@ -161,15 +213,7 @@ pub(crate) fn compile_native_with_manifest(
     } else {
         m
     };
-    Ok(CompiledNative {
-        contracted,
-        module,
-        map,
-        denied,
-        arrays,
-        layout,
-        imports,
-    })
+    Ok((module, map))
 }
 
 /// [`module`] without the park-flag check: `recant mir`, a view of the

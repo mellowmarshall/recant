@@ -516,3 +516,111 @@ fn bindgen_help_man_and_completions_list_stdin() {
     );
     assert!(tree.names().is_empty(), "{:?}", tree.names());
 }
+
+#[test]
+fn bindgen_manifest_dependencies_and_consts_match_file_and_stdin() {
+    let manifest =
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = \"vendor/dep\"\n";
+    let leaf = "edition \"2027\"\nconst BASE: u32 = 10\nenum Mode { Idle, Active }\nstruct Inner { v: u32 }\n";
+    let lib = "edition \"2027\"\nimport \"leaf.rc\"\nconst fn offset(k: u32) -> u32 { BASE + k }\nstruct Pair { a: Inner, b: u32 }\nfn bump(x: &mut u32) {\n  x += BASE\n}\n";
+    let main = "edition \"2027\"\nimport \"dep/lib.rc\" as dep\nconst N: u32 = dep::offset(5)\nconst M: dep::Mode = dep::Mode::Active\nconst P: dep::Pair = dep::Pair { a: dep::Inner { v: 7 }, b: 9 }\np: dep::Pair\nmode: dep::Mode\narr: [u32; 4]\nfn main() {\n  local scratch: [u32; 2] {\n    cant dep::bump(&mut p.b)\n    arr[0] += N\n    scratch[0] += 1\n    scratch[0] -= 1\n  } delocal scratch\n}\n";
+    let tree = Tree::new(
+        "bindgen-manifest-deps",
+        &[
+            ("recant.toml", manifest),
+            ("vendor/dep/src/leaf.rc", leaf),
+            ("vendor/dep/src/lib.rc", lib),
+            ("main.rc", main),
+        ],
+    );
+    for lang in ["c", "rust", "py", "cpp", "go", "ts", "js"] {
+        let from_file = bindgen(&tree, &["main.rc", "--lang", lang, "--consts"], "");
+        let from_stdin = bindgen(
+            &tree,
+            &[
+                "-",
+                "--lang",
+                lang,
+                "--consts",
+                "--stdin-filepath",
+                "virtual.rc",
+            ],
+            main,
+        );
+        assert_eq!(from_stdin.ok(), from_file.ok(), "{lang}");
+    }
+    for extra in [&["--opt", "--consts"][..], &["--zero-burn", "--consts"]] {
+        let mut f_args = vec!["main.rc", "--lang", "c"];
+        f_args.extend_from_slice(extra);
+        let mut s_args = vec!["-", "--lang", "c", "--stdin-filepath", "virtual.rc"];
+        s_args.extend_from_slice(extra);
+        assert_eq!(
+            bindgen(&tree, &s_args, main).ok(),
+            bindgen(&tree, &f_args, "").ok(),
+            "{extra:?}"
+        );
+    }
+    let f_json = bindgen(&tree, &["main.rc", "--lang", "c", "--consts", "--json"], "");
+    let s_json = bindgen(
+        &tree,
+        &[
+            "-",
+            "--lang",
+            "c",
+            "--consts",
+            "--json",
+            "--stdin-filepath",
+            "virtual.rc",
+        ],
+        main,
+    );
+    assert_eq!(
+        s_json.ok(),
+        f_json
+            .ok()
+            .replace("\"file\":\"main.rc\"", "\"file\":\"virtual.rc\"")
+    );
+    assert!(f_json.ok().contains("\"consts\":3"), "{}", f_json.show());
+    assert!(!tree.path().join("virtual.rc").exists());
+
+    fs::write(
+        tree.path().join("vendor/dep/src/leaf.rc"),
+        "edition \"2027\"\nconst BASE: u32 = 10\nenum Mode { Idle, Active }\nstruct Inner { v: Missing }\n",
+    )
+    .expect("break imported record");
+    let broken_file = bindgen(&tree, &["main.rc", "--lang", "c", "--consts"], "");
+    assert_eq!(
+        broken_file.code,
+        Some(Exit::Diagnostics as i32),
+        "{}",
+        broken_file.show()
+    );
+    assert!(
+        broken_file.err.contains("R-WF-018"),
+        "{}",
+        broken_file.show()
+    );
+    let broken_stdin = bindgen(
+        &tree,
+        &[
+            "-",
+            "--lang",
+            "c",
+            "--consts",
+            "--stdin-filepath",
+            "virtual.rc",
+        ],
+        main,
+    );
+    assert_eq!(
+        broken_stdin.code,
+        Some(Exit::Diagnostics as i32),
+        "{}",
+        broken_stdin.show()
+    );
+    assert!(
+        broken_stdin.err.contains("R-WF-018"),
+        "{}",
+        broken_stdin.show()
+    );
+}

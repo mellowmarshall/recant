@@ -163,6 +163,20 @@ pub(crate) fn parse_file_contracted_layout_manifest(
     .map_err(|err| err.diagnostics)
 }
 
+#[doc = "Parse `src` as `path` once for host binding generation, capturing its C++-ordered layout and optional root constants."]
+pub(crate) fn parse_file_contracted_bindgen(
+    path: &Path,
+    src: &str,
+    capture_consts: bool,
+    read: &ReadImport<'_>,
+) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
+    let mut file = FileContext::new(path, read).map_err(|d| vec![d])?;
+    file.capture_layout = true;
+    file.layout_cpp = true;
+    file.capture_consts = capture_consts;
+    run_on_parse_stack(src, Some(&file))
+}
+
 #[doc = "Parse `src` as `path` with a custom reader, optional virtual overlay predicate, optional pre-validated manifest, cached manifests, and layout/doc capture flags."]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn parse_file_contracted_configured(
@@ -209,6 +223,8 @@ pub(crate) struct FileContext<'a> {
     pub(crate) manifest: Option<crate::manifest::Manifest>,
     pub(crate) known_manifests: Vec<crate::manifest::Manifest>,
     pub(crate) capture_layout: bool,
+    pub(crate) layout_cpp: bool,
+    pub(crate) capture_consts: bool,
     pub(crate) capture_doc: bool,
 }
 
@@ -260,6 +276,8 @@ impl<'a> FileContext<'a> {
             manifest,
             known_manifests,
             capture_layout,
+            layout_cpp: false,
+            capture_consts: false,
             capture_doc,
         }
     }
@@ -286,6 +304,8 @@ impl<'a> FileContext<'a> {
             manifest,
             known_manifests: known_manifests.clone(),
             capture_layout: false,
+            layout_cpp: false,
+            capture_consts: false,
             capture_doc: false,
         })
     }

@@ -67,6 +67,22 @@ pub fn read_typed(
     Ok((values, typed))
 }
 
+pub(crate) fn extract_typed(
+    decls: &[structs::TopDecl],
+    layout: &StructLayout,
+) -> Vec<crate::const_typed::TypedConst> {
+    decls
+        .iter()
+        .filter_map(|d| match d {
+            structs::TopDecl::Const { name, .. } => {
+                let value = layout.consts.get(&name.text)?;
+                crate::const_typed::TypedConst::new(name.text.clone(), value, layout)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn evaluate(
     path: Option<&Path>,
     src: &str,

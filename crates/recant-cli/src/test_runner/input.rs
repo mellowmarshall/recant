@@ -4,9 +4,8 @@ use crate::args_test::TestCmd;
 use crate::doc_cache::{DocCache, canonicalize_or_virtual, resolve_virtual_path};
 use crate::exit::Exit;
 use crate::{project, stages};
-use recant_syntax::manifest::{FILE as MANIFEST_FILE, Manifest};
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ffi::OsStr;
+use recant_syntax::manifest::Manifest;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -52,13 +51,7 @@ pub(super) fn load_source(
     if source.is_stdin && source.src.is_none() {
         return read_stdin(&source.label).map(Ok);
     }
-    Ok(cache.load_path(
-        &source.label,
-        &source.parse_path,
-        source.display_path.as_deref(),
-        source.lookup_key.as_deref(),
-        source.src.as_deref(),
-    ))
+    Ok(cache.load_path(&source.label, &source.parse_path, source.src.as_deref()))
 }
 
 fn walk(
@@ -199,59 +192,6 @@ pub fn project_sources(manifest: &Manifest) -> Result<Vec<String>, String> {
     }
 }
 
-fn discover_manifest(
-    dir: &Path,
-    cache: &mut DocCache,
-    dir_manifests: &mut HashMap<PathBuf, Result<Option<Manifest>, String>>,
-    bad_manifests: &mut HashMap<PathBuf, String>,
-) -> Result<Option<Manifest>, String> {
-    let abs = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let key = fs::canonicalize(&abs).unwrap_or(abs);
-    if let Some(cached) = dir_manifests.get(&key) {
-        return cached.clone();
-    }
-    let mut cursor = key.clone();
-    loop {
-        let dir_cur = fs::canonicalize(&cursor).unwrap_or_else(|_| cursor.clone());
-        let candidate = dir_cur.join(MANIFEST_FILE);
-        if fs::symlink_metadata(&candidate).is_ok() {
-            if let Some(err) = bad_manifests.get(&candidate) {
-                let res = Err(err.clone());
-                dir_manifests.insert(key, res.clone());
-                return res;
-            }
-            break;
-        }
-        if fs::symlink_metadata(dir_cur.join(".git")).is_ok() {
-            break;
-        }
-        let Some(parent) = dir_cur.parent() else {
-            break;
-        };
-        if parent == dir_cur {
-            break;
-        }
-        cursor = parent.to_path_buf();
-    }
-    let res = match Manifest::discover_reusing(&key, cache.manifests()) {
-        Ok(found) => {
-            if let Some(m) = &found {
-                cache.insert_manifest(m.clone());
-            }
-            Ok(found)
-        }
-        Err(err) => {
-            let msg = err.to_string();
-            if err.path.file_name() == Some(OsStr::new(MANIFEST_FILE)) {
-                bad_manifests.insert(err.path, msg.clone());
-            }
-            Err(msg)
-        }
-    };
-    dir_manifests.insert(key, res.clone());
-    res
-}
-
 pub(super) fn prepare(c: &TestCmd) -> Result<PreparedSuite, Exit> {
     if let Some(path) = c.stdin_filepath.as_deref()
         && fs::metadata(path).is_ok_and(|m| m.is_dir())
@@ -265,10 +205,7 @@ pub(super) fn prepare(c: &TestCmd) -> Result<PreparedSuite, Exit> {
     let mut errors = Vec::new();
     let mut cache = DocCache::default();
     let default_roots = |cache: &mut DocCache| -> Result<Vec<String>, String> {
-        let project = Manifest::discover(Path::new(".")).map_err(|e| e.to_string())?;
-        if let Some(m) = &project {
-            cache.insert_manifest(m.clone());
-        }
+        let project = cache.discover_manifest(Path::new("."))?;
         Ok(project
             .as_ref()
             .map(roots)
@@ -341,20 +278,13 @@ pub(super) fn prepare(c: &TestCmd) -> Result<PreparedSuite, Exit> {
         errors.push("no .rc files matched the selected paths and filter".into());
     }
 
-    let mut dir_manifests = HashMap::new();
-    let mut bad_manifests = HashMap::new();
     for source in &mut sources {
         let dir = if source.parse_path.as_os_str().is_empty() {
             Path::new(".")
         } else {
             dir_of(&source.parse_path)
         };
-        source.manifest = Some(discover_manifest(
-            dir,
-            &mut cache,
-            &mut dir_manifests,
-            &mut bad_manifests,
-        ));
+        source.manifest = Some(cache.discover_manifest(dir));
     }
 
     let has_budgets = c.budgets.is_some()
@@ -388,8 +318,7 @@ pub(super) fn prepare(c: &TestCmd) -> Result<PreparedSuite, Exit> {
                 .any(|s| !s.is_stdin && !matches!(s.manifest, Some(Err(_))));
         if stdin_runnable || disk_overlay_needed {
             let stdin_src = read_stdin(stdin_name)?;
-            cache.insert_source(
-                &stdin_parse_path,
+            cache.insert_virtual(
                 stdin_virtual.as_deref(),
                 stdin_lookup.as_deref(),
                 stdin_src.clone(),

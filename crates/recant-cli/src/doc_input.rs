@@ -17,7 +17,6 @@ pub(crate) struct Source {
     pub(crate) label: String,
     pub(crate) parse_path: PathBuf,
     pub(crate) display_path: Option<PathBuf>,
-    pub(crate) lookup_key: Option<PathBuf>,
     pub(crate) rel: String,
     pub(crate) src: Option<String>,
     pub(crate) manifest: Option<Option<Manifest>>,
@@ -126,7 +125,7 @@ pub(crate) fn load(args: &Args) -> Result<Loaded, Exit> {
     let rels = assign_rel_paths(&entries);
     check_unique_outputs(&entries, &rels)?;
 
-    let mut known: Vec<Manifest> = Vec::new();
+    let mut cache = DocCache::default();
     let mut entry_manifests: Vec<Option<Manifest>> = Vec::with_capacity(entries.len());
     let mut stdin_manifest: Option<Option<Manifest>> = None;
     for entry in &entries {
@@ -135,20 +134,16 @@ pub(crate) fn load(args: &Args) -> Result<Loaded, Exit> {
         } else {
             dir_of(&entry.parse_path)
         };
-        let found = Manifest::discover_reusing(dir, &known)
-            .map_err(|e| fail(Exit::Diagnostics, e.to_string()))?;
-        if let Some(m) = &found
-            && !known.iter().any(|k| k.path() == m.path())
-        {
-            known.push(m.clone());
-        }
+        let found = cache
+            .discover_manifest(dir)
+            .map_err(|e| fail(Exit::Diagnostics, e))?;
         if entry.is_stdin {
             stdin_manifest = Some(found.clone());
         }
         entry_manifests.push(found);
     }
 
-    let params_path = manifest_params(args, &entries, stdin_manifest.as_ref(), &mut known)?;
+    let params_path = manifest_params(args, &entries, stdin_manifest.as_ref(), &mut cache)?;
     let (params, _) = profile_energy::params(&crate::args::EnergyOpts {
         params: params_path,
         cmos_ops: None,
@@ -173,18 +168,13 @@ pub(crate) fn load(args: &Args) -> Result<Loaded, Exit> {
         }
     }
 
-    let mut cache = DocCache::default();
-    for m in known {
-        cache.insert_manifest(m);
-    }
     let mut sources = Vec::with_capacity(entries.len());
     for ((entry, rel), manifest) in entries.into_iter().zip(rels).zip(entry_manifests) {
         let src = if entry.is_stdin {
             if args.stdin_filepath.is_some()
                 && let Some(text) = &stdin_src
             {
-                cache.insert_source(
-                    &entry.parse_path,
+                cache.insert_virtual(
                     entry.display_path.as_deref(),
                     entry.lookup_key.as_deref(),
                     text.clone(),
@@ -198,7 +188,6 @@ pub(crate) fn load(args: &Args) -> Result<Loaded, Exit> {
             label: entry.label,
             parse_path: entry.parse_path,
             display_path: entry.display_path,
-            lookup_key: entry.lookup_key,
             rel,
             src,
             manifest: Some(manifest),
@@ -234,7 +223,7 @@ fn manifest_params(
     args: &Args,
     entries: &[Entry],
     stdin_manifest: Option<&Option<Manifest>>,
-    known: &mut Vec<Manifest>,
+    cache: &mut DocCache,
 ) -> Result<Option<String>, Exit> {
     if args.params.is_some() || args.check || args.test {
         return Ok(args.params.clone());
@@ -262,13 +251,9 @@ fn manifest_params(
     } else {
         common_dir(&dirs)
     };
-    let manifest = Manifest::discover_reusing(&root, known)
-        .map_err(|e| fail(Exit::Diagnostics, e.to_string()))?;
-    if let Some(m) = &manifest
-        && !known.iter().any(|k| k.path() == m.path())
-    {
-        known.push(m.clone());
-    }
+    let manifest = cache
+        .discover_manifest(&root)
+        .map_err(|e| fail(Exit::Diagnostics, e))?;
     if let Some(path) = from_manifest(manifest.as_ref())? {
         return Ok(Some(path));
     }

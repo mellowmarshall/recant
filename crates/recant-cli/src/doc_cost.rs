@@ -30,13 +30,19 @@ pub(crate) fn check_and_cost(
             read: &read,
             has_virtual: Some(&has_virtual),
             manifest,
-            known_manifests: cache.manifests(),
+            known_manifests: &[],
             capture_layout: false,
             capture_doc: true,
             library_stub: stub,
             keep_orig_err: true,
         };
-        contracts::parse_file_configured(raw, src, &opts)
+        contracts::parse_file_configured_cached(
+            raw,
+            src,
+            &opts,
+            cache.manifests(),
+            cache.bad_manifests(),
+        )
     };
     let parsed = match parsed {
         Ok(parsed) => {

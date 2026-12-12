@@ -253,13 +253,19 @@ pub(crate) fn test_source_at(
                     read: &read,
                     has_virtual: Some(&has_virtual),
                     manifest: manifest.cloned(),
-                    known_manifests: cache.manifests(),
+                    known_manifests: &[],
                     capture_layout: need_layout,
                     capture_doc: false,
                     library_stub: None,
                     keep_orig_err: false,
                 };
-                recant_syntax::contracts::parse_file_configured(parse_path, &src, &opts)
+                recant_syntax::contracts::parse_file_configured_cached(
+                    parse_path,
+                    &src,
+                    &opts,
+                    cache.manifests(),
+                    cache.bad_manifests(),
+                )
             };
             match result {
                 Ok(parsed) => {

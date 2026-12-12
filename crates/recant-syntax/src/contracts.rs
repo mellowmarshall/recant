@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub struct ImportSnapshot {
     by_path: HashMap<PathBuf, String>,
     by_key: HashMap<PathBuf, String>,
+    read_errors: HashMap<PathBuf, String>,
     manifests: Vec<crate::manifest::Manifest>,
     bad_manifests: HashMap<PathBuf, crate::manifest::Error>,
 }
@@ -30,10 +31,16 @@ impl ImportSnapshot {
     ) -> Self {
         let mut by_path = HashMap::new();
         let mut by_key = HashMap::new();
+        let mut read_errors = HashMap::new();
         let mut manifests = file_known.to_vec();
         for (key, res) in sources {
-            if let Ok(src) = res {
-                by_key.insert(key.clone(), src.clone());
+            match res {
+                Ok(src) => {
+                    by_key.insert(key.clone(), src.clone());
+                }
+                Err(err) => {
+                    read_errors.insert(key.clone(), err.clone());
+                }
             }
         }
         for m in modules {
@@ -48,6 +55,7 @@ impl ImportSnapshot {
         Self {
             by_path,
             by_key,
+            read_errors,
             manifests,
             bad_manifests: HashMap::new(),
         }
@@ -81,12 +89,20 @@ impl ImportSnapshot {
         &self.by_key
     }
 
+    #[doc = "Imported source read errors keyed by canonical or virtual path."]
+    pub fn read_errors(&self) -> &HashMap<PathBuf, String> {
+        &self.read_errors
+    }
+
     pub(crate) fn merge(&mut self, other: Self) {
         for (path, src) in other.by_path {
             self.by_path.entry(path).or_insert(src);
         }
         for (key, src) in other.by_key {
             self.by_key.entry(key).or_insert(src);
+        }
+        for (key, err) in other.read_errors {
+            self.read_errors.entry(key).or_insert(err);
         }
         for m in other.manifests {
             if !self.manifests.iter().any(|k| k.path() == m.path()) {
@@ -103,8 +119,12 @@ impl ImportSnapshot {
         if let Some(src) = self.by_path.get(path) {
             return Ok(src.clone());
         }
-        if let Some(src) = self.by_key.get(&crate::imports_load::normalize_key(path)) {
+        let key = crate::imports_load::normalize_key(path);
+        if let Some(src) = self.by_key.get(&key) {
             return Ok(src.clone());
+        }
+        if let Some(err) = self.read_errors.get(&key) {
+            return Err(std::io::Error::other(err.clone()));
         }
         std::fs::read_to_string(path)
     }
@@ -419,6 +439,9 @@ fn parse_file_configured_with_maps(
                     if let Some(s) = first_snap.by_key().get(&key) {
                         return Ok(s.clone());
                     }
+                    if let Some(err) = first_snap.read_errors().get(&key) {
+                        return Err(std::io::Error::other(err.clone()));
+                    }
                     (opts.read)(p)
                 };
                 let known = merged_known(&first_snap);
@@ -517,19 +540,5 @@ pub fn parse_file_with(
     src: &str,
     read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
 ) -> Result<Contracted, Vec<Diagnostic>> {
-    let (program, found, edition) = crate::parse::parse_file_with(path, src, read)?;
-    check(&program)?;
-    Ok(Contracted {
-        program,
-        edition,
-        contracts: found.list,
-        denied: found.denied,
-        budgets: found.budgets,
-        origins: found.origins,
-        borrows: found.borrows,
-        declared: found.declared,
-        enum_tags: found.enum_tags,
-        arrays: found.arrays,
-        loops: found.loops,
-    })
+    Ok(finish_parsed_file(crate::parse::parse_file_with(path, src, read)?)?.contracted)
 }

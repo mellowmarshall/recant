@@ -100,11 +100,18 @@ struct LintCache {
     manifests: HashMap<PathBuf, Manifest>,
     dir_manifests: HashMap<PathBuf, Result<Option<Manifest>, String>>,
     bad_manifests: HashMap<PathBuf, ManifestError>,
-    by_path: HashMap<PathBuf, String>,
-    by_key: HashMap<PathBuf, String>,
+    by_canon: HashMap<PathBuf, String>,
+    path_to_canon: HashMap<PathBuf, PathBuf>,
+    read_errors: HashMap<PathBuf, String>,
 }
 
 impl LintCache {
+    fn canonical_key(path: &Path) -> PathBuf {
+        std::fs::canonicalize(path)
+            .or_else(|_| std::path::absolute(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    }
+
     fn record_snapshot(&mut self, snap: &contracts::ImportSnapshot) {
         for manifest in snap.manifests() {
             self.manifests
@@ -116,68 +123,91 @@ impl LintCache {
                 .entry(path.clone())
                 .or_insert_with(|| err.clone());
         }
-        for (path, src) in snap.by_path() {
-            self.by_path
-                .entry(path.clone())
-                .or_insert_with(|| src.clone());
+        for (key, err) in snap.read_errors() {
+            self.read_errors
+                .entry(key.clone())
+                .or_insert_with(|| err.clone());
         }
         for (key, src) in snap.by_key() {
-            self.by_key
+            self.by_canon
                 .entry(key.clone())
                 .or_insert_with(|| src.clone());
+        }
+        for (path, src) in snap.by_path() {
+            let canon = match self.path_to_canon.get(path) {
+                Some(canon) => canon.clone(),
+                None => {
+                    let canon = Self::canonical_key(path);
+                    self.path_to_canon.insert(path.clone(), canon.clone());
+                    canon
+                }
+            };
+            self.by_canon.entry(canon).or_insert_with(|| src.clone());
         }
     }
 
     fn record_source(&mut self, path: &Path, src: &str) {
-        self.by_path.insert(path.to_path_buf(), src.to_owned());
-        if let Ok(canon) = std::fs::canonicalize(path) {
-            self.by_key.insert(canon, src.to_owned());
-        }
+        let canon = Self::canonical_key(path);
+        self.path_to_canon.insert(path.to_path_buf(), canon.clone());
+        self.by_canon.insert(canon, src.to_owned());
     }
 
     fn replace_source(&mut self, path: &Path, src: &str) {
-        self.by_path.remove(path);
-        self.by_key.remove(path);
-        if let Ok(canon) = std::fs::canonicalize(path) {
-            self.by_key.remove(&canon);
-            self.by_path
-                .retain(|cached, _| std::fs::canonicalize(cached).ok().as_deref() != Some(&canon));
-            self.by_key
-                .retain(|cached, _| std::fs::canonicalize(cached).ok().as_deref() != Some(&canon));
-            self.by_path.insert(path.to_path_buf(), src.to_owned());
-            self.by_key.insert(canon, src.to_owned());
-        } else {
-            self.by_path.clear();
-            self.by_key.clear();
-        }
+        let canon = self
+            .path_to_canon
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| Self::canonical_key(path));
+        self.read_errors.remove(&canon);
+        self.by_canon.insert(canon.clone(), src.to_owned());
+        self.path_to_canon.insert(path.to_path_buf(), canon);
     }
 
-    fn read_cached(&self, path: &Path) -> Option<String> {
-        if let Some(src) = self.by_path.get(path) {
-            return Some(src.clone());
+    fn lookup_key(&self, key: &Path) -> Option<Result<String, String>> {
+        if let Some(src) = self.by_canon.get(key) {
+            return Some(Ok(src.clone()));
         }
-        if let Some(src) = self.by_key.get(path) {
-            return Some(src.clone());
+        self.read_errors.get(key).cloned().map(Err)
+    }
+
+    fn read_cached(&self, path: &Path) -> Option<Result<String, String>> {
+        if let Some(canon) = self.path_to_canon.get(path)
+            && let Some(hit) = self.lookup_key(canon)
+        {
+            return Some(hit);
         }
-        std::fs::canonicalize(path)
-            .ok()
-            .and_then(|canon| self.by_key.get(&canon).cloned())
+        if let Some(hit) = self.lookup_key(path) {
+            return Some(hit);
+        }
+        self.lookup_key(&Self::canonical_key(path))
     }
 
     fn read_import(&self, path: &Path) -> std::io::Result<String> {
-        if let Some(src) = self.read_cached(path) {
-            return Ok(src);
+        match self.read_cached(path) {
+            Some(Ok(src)) => Ok(src),
+            Some(Err(err)) => Err(std::io::Error::other(err)),
+            None => std::fs::read_to_string(path),
         }
-        std::fs::read_to_string(path)
     }
 
     fn read_source(&mut self, path: &Path) -> std::io::Result<String> {
-        if let Some(src) = self.read_cached(path) {
-            return Ok(src);
+        match self.read_cached(path) {
+            Some(Ok(src)) => return Ok(src),
+            Some(Err(err)) => return Err(std::io::Error::other(err)),
+            None => {}
         }
-        let src = std::fs::read_to_string(path)?;
-        self.record_source(path, &src);
-        Ok(src)
+        match std::fs::read_to_string(path) {
+            Ok(src) => {
+                self.record_source(path, &src);
+                Ok(src)
+            }
+            Err(err) => {
+                let canon = Self::canonical_key(path);
+                self.path_to_canon.insert(path.to_path_buf(), canon.clone());
+                self.read_errors.insert(canon, err.to_string());
+                Err(err)
+            }
+        }
     }
 
     fn discover(&mut self, path: &Path) -> Result<Option<Manifest>, String> {

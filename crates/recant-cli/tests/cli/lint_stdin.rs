@@ -1056,4 +1056,51 @@ fn lint_fifo_probes_open_manifest_and_dependency_once() {
             && stderr.contains("unknown table [broken]"),
         "{stderr}"
     );
+
+    let utf8_tree = Tree::new(
+        "lint-fifo-invalid-utf8-dep",
+        &[
+            ("recant.toml", VALID_MANIFEST),
+            ("a.rc", SECOND_FIXABLE),
+            ("vendor/leaf.rc", VENDOR_LEAF),
+        ],
+    );
+    let bad_utf8_fifo = utf8_tree.path().join("vendor/lib.rc");
+    mkfifo(&bad_utf8_fifo);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .args(["lint", "a.rc", "-"])
+        .current_dir(utf8_tree.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn recant lint invalid UTF-8 dependency");
+
+    write_fifo_bounded(&bad_utf8_fifo, &[0xff, 0xfe, b'\n'], &mut child)
+        .expect("feed invalid UTF-8 FIFO once");
+    fs::remove_file(&bad_utf8_fifo).expect("remove invalid UTF-8 FIFO");
+    fs::write(&bad_utf8_fifo, VENDOR_LIB).expect("replace invalid UTF-8 FIFO with valid dep");
+
+    {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        stdin
+            .write_all(SECOND_FIXABLE.as_bytes())
+            .expect("write stdin");
+    }
+
+    let out = wait_output_bounded(child).expect("wait invalid UTF-8 dependency");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(Exit::Diagnostics as i32),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("a.rc:2:1: R-WF-025")
+            && stderr.contains("-:2:1: R-WF-025")
+            && stderr.contains("UTF-8"),
+        "{stderr}"
+    );
 }

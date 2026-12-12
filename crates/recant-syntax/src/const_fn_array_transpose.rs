@@ -36,7 +36,7 @@ pub(crate) fn eval(receiver: &ConstValue, span: Span) -> Result<ConstValue, Diag
 }
 
 pub(crate) fn symbolic(receiver: &ConstValue, span: Span) -> Result<ExprType, Diagnostic> {
-    let open = |item: &Arc<ConstValue>, length: &String| {
+    let open = |item: &Arc<ConstValue>, length: &Option<String>| {
         ConstValue::SymbolicArray(item.clone(), length.clone())
     };
     Ok(ExprType::Aggregate(match receiver {

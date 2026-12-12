@@ -4,6 +4,7 @@ use crate::const_fn_array_ops::{checked_array, leaves};
 use crate::const_fn_bindings::merge_locals;
 use crate::const_fn_check::{ExprType, Locals, block, expr, value_type};
 use crate::const_fn_eval::{Control, Evaluator};
+use crate::const_fn_generic_types::Length;
 use crate::const_fn_pattern::Pattern;
 use crate::const_fn_records::placeholder;
 use crate::const_fn_types::{range_type, require_scalar};
@@ -37,7 +38,7 @@ pub(crate) struct Iteration {
 
 enum Extent {
     Count(i128),
-    Symbolic(String),
+    Symbolic(Option<String>),
     Unknown,
 }
 
@@ -100,15 +101,32 @@ fn stride(
     locals: &Locals,
     depth: usize,
     message: &str,
-) -> Result<i128, Diagnostic> {
+) -> Result<Option<i128>, Diagnostic> {
     let Some(stride) = &iteration.mods.stride else {
-        return Ok(1);
+        return Ok(Some(1));
     };
-    if reads_local(stride, &|name| locals.contains_key(name)) {
+    if reads_local(stride, &|name| {
+        locals.contains_key(name) && !layout.generic_consts.contains_key(name)
+    }) {
         return Err(invalid(iteration.span, message));
     }
-    require_scalar(&expr(stride, layout, locals, depth)?, iteration.span)?;
-    iteration.mods.stride(layout, iteration.span)
+    let ty = expr(stride, layout, locals, depth)?;
+    require_scalar(&ty, iteration.span)?;
+    if ty == ExprType::Scalar(ScalarType::Bool) {
+        return Err(invalid(
+            iteration.span,
+            "step_by requires a positive constant integer",
+        ));
+    }
+    if reads_local(stride, &|name| {
+        matches!(
+            layout.generic_consts.get(name),
+            Some(Length::Symbolic(_) | Length::Deferred)
+        )
+    }) {
+        return Ok(None);
+    }
+    iteration.mods.stride(layout, iteration.span).map(Some)
 }
 
 fn element(
@@ -186,7 +204,7 @@ pub(crate) fn check_for(
 
 fn range_extent(
     iteration: &Iteration,
-    stride: i128,
+    stride: Option<i128>,
     layout: &StructLayout,
     locals: &Locals,
 ) -> Result<Extent, Diagnostic> {
@@ -195,16 +213,18 @@ fn range_extent(
         unreachable!()
     };
     if let Some(length) = crate::const_fn_generic_types::symbolic(hi, layout) {
-        if !matches!(locals.constant(lo, layout), Some(ConstValue::Word(0)))
-            || *inclusive
-            || iteration.mods.stride.is_some()
+        if !matches!(
+            locals.constant(lo, layout),
+            Some(ConstValue::Word(0) | ConstValue::Scalar(ScalarType::U32 | ScalarType::Word, 0))
+        ) || *inclusive
         {
-            return Err(invalid(
-                span,
-                "symbolic comprehension requires 0..N without a stride",
-            ));
+            return Err(invalid(span, "symbolic comprehension requires 0..N"));
         }
-        return Ok(Extent::Symbolic(length));
+        return Ok(Extent::Symbolic(if iteration.mods.stride.is_some() {
+            None
+        } else {
+            length
+        }));
     }
     let bound = |value: &ConstExpr| {
         locals
@@ -214,6 +234,13 @@ fn range_extent(
     };
     let (start, end, _) =
         Evaluator::new(layout).range(&bound(lo)?, &bound(hi)?, *inclusive, span)?;
+    let Some(stride) = stride else {
+        return Ok(if start < end {
+            Extent::Symbolic(None)
+        } else {
+            Extent::Count(0)
+        });
+    };
     Ok(Extent::Count(
         iteration.mods.sequence(start, end, stride).count,
     ))
@@ -235,6 +262,12 @@ pub(crate) fn comprehension(
         "comprehension shadows a binding",
     )?;
     let (ty, extent) = element(iteration, layout, locals, depth)?;
+    if matches!(iteration.source, Source::Range(..))
+        && iteration.mods.stride.is_some()
+        && ty == ExprType::Scalar(ScalarType::Bool)
+    {
+        return Err(invalid(span, "strided range requires integer bounds"));
+    }
     let step = stride(
         iteration,
         layout,
@@ -242,22 +275,30 @@ pub(crate) fn comprehension(
         depth,
         "step_by stride must not depend on locals",
     )?;
-    let extent = match (&iteration.source, extent) {
-        (Source::Range(..), _) => range_extent(iteration, step, layout, locals)?,
-        (_, Extent::Count(length)) => Extent::Count(iteration.mods.sequence(0, length, step).count),
-        (_, Extent::Symbolic(_)) if iteration.mods.stride.is_some() => {
-            return Err(invalid(
-                span,
-                "symbolic comprehension requires an array without a stride",
-            ));
+    let extent = match (&iteration.source, extent, step) {
+        (Source::Range(..), _, step) => range_extent(iteration, step, layout, locals)?,
+        (_, Extent::Count(length), Some(step)) => {
+            Extent::Count(iteration.mods.sequence(0, length, step).count)
         }
-        (_, Extent::Unknown) if ty != ExprType::Unknown => {
+        (_, Extent::Count(length), None) => {
+            if length > 0 {
+                Extent::Symbolic(None)
+            } else {
+                Extent::Count(0)
+            }
+        }
+        (_, Extent::Symbolic(length), _) => Extent::Symbolic(if iteration.mods.stride.is_some() {
+            None
+        } else {
+            length
+        }),
+        (_, Extent::Unknown, _) if ty != ExprType::Unknown => {
             return Err(invalid(
                 span,
                 "comprehension byte string must have a constant value",
             ));
         }
-        (_, extent) => extent,
+        (_, extent, _) => extent,
     };
     if matches!(extent, Extent::Count(count) if !(1..=1024).contains(&count)) {
         return Err(invalid(span, ELEMENT_COUNT));
@@ -267,10 +308,15 @@ pub(crate) fn comprehension(
     let element = placeholder(expr(value, layout, &inner, depth)?, span)?;
     match extent {
         Extent::Unknown => Ok(ExprType::Unknown),
-        Extent::Symbolic(length) => Ok(ExprType::Aggregate(ConstValue::SymbolicArray(
-            std::sync::Arc::new(element),
-            length,
-        ))),
+        Extent::Symbolic(length) => {
+            if leaves(&element) > 1024 {
+                return Err(invalid(span, "constant array exceeds 1024 scalar leaves"));
+            }
+            Ok(ExprType::Aggregate(ConstValue::SymbolicArray(
+                std::sync::Arc::new(element),
+                length,
+            )))
+        }
         Extent::Count(count) => {
             if leaves(&element).saturating_mul(count as usize) > 1024 {
                 return Err(invalid(span, "constant array exceeds 1024 scalar leaves"));

@@ -170,7 +170,8 @@ pub(crate) fn display(layout: &StructLayout, value: &ConstValue, depth: usize) -
         return text;
     }
     match value {
-        ConstValue::SymbolicArray(_, length) => format!("[...; {length}]"),
+        ConstValue::SymbolicArray(_, Some(length)) => format!("[...; {length}]"),
+        ConstValue::SymbolicArray(_, None) => "[...]".into(),
         ConstValue::Word(v) | ConstValue::Tag(_, v) => v.to_string(),
         ConstValue::Wide(v) => v.to_string(),
         ConstValue::Integer(v) => v.to_string(),

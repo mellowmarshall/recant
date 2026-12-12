@@ -214,7 +214,10 @@ fn lengths(
             let ty = expr(arg, layout, locals, depth)?;
             crate::const_fn_types::expect_scalar(ScalarType::U32, &ty, span)?;
             if let Some(s) = symbolic(arg, layout) {
-                return Ok(Length::Symbolic(s));
+                return Ok(match s {
+                    Some(s) => Length::Symbolic(s),
+                    None => Length::Deferred,
+                });
             }
             argument(arg, span, &mut |e| {
                 locals

@@ -68,6 +68,7 @@ pub(crate) fn leaves(value: &ConstValue) -> usize {
         ConstValue::Record(_, fields) => fields.iter().map(|(_, v)| leaves(v)).sum(),
         ConstValue::RecordArray(values) => values.iter().map(leaves).sum(),
         ConstValue::Array(_, values, _) => values.len(),
+        ConstValue::SymbolicArray(element, _) => leaves(element),
         _ => 1,
     }
 }

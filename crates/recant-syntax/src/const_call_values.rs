@@ -193,8 +193,23 @@ fn mask_bindings(node: &Cst, tokens: &[crate::lexer::Token], layout: &mut Struct
         for child in &node.kids {
             if matches!(child.rule, Rule::Identifier | Rule::ConstNamePattern) {
                 let name = &tokens[child.start].text;
-                layout.consts.remove(name);
-                layout.const_exprs.remove(name);
+                if name == "_" {
+                    if !matches!(
+                        node.rule,
+                        Rule::ConstNamePattern
+                            | Rule::ConstFunctionParameter
+                            | Rule::ConstLet
+                            | Rule::ConstFor
+                    ) && child.rule != Rule::ConstNamePattern
+                    {
+                        layout.consts.remove(name);
+                        layout.const_exprs.remove(name);
+                        layout.bound_underscore = true;
+                    }
+                } else {
+                    layout.consts.remove(name);
+                    layout.const_exprs.remove(name);
+                }
             }
         }
     }

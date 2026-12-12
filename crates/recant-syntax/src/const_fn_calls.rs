@@ -1,9 +1,9 @@
-use crate::const_expr::{ConstExpr, ConstValue};
+use crate::const_expr::{ConstArg, ConstExpr, ConstValue};
 use crate::const_fn::{MAX_CONST_CALL_DEPTH, invalid};
 use crate::const_fn_check::value_type;
 use crate::const_fn_eval::{Control, Evaluator};
 use crate::const_fn_generic_types::Length;
-use crate::const_fn_generics::{argument, bind, bindings};
+use crate::const_fn_generics::{argument, bind, bindings, can_infer_holes};
 use recant_ast::ast::Name;
 use recant_ast::diag::Diagnostic;
 
@@ -11,7 +11,7 @@ impl Evaluator<'_> {
     pub(crate) fn call(
         &mut self,
         name: &Name,
-        const_args: Option<&[ConstExpr]>,
+        const_args: Option<&[ConstArg]>,
         args: &[ConstExpr],
     ) -> Result<ConstValue, Diagnostic> {
         self.step(name.span)?;
@@ -31,10 +31,21 @@ impl Evaluator<'_> {
         if self.depth >= MAX_CONST_CALL_DEPTH {
             return Err(invalid(name.span, "MAX_CONST_CALL_DEPTH (64) exceeded"));
         }
+        let mut first_hole = None;
         let explicit = const_args
             .map(|args| {
                 args.iter()
-                    .map(|a| argument(a, name.span, &mut |e| self.expr(e)).map(Length::Known))
+                    .map(|a| {
+                        if a.is_hole(self.layout, |n| self.locals.contains_key(n))
+                            && can_infer_holes(name, self.layout)
+                        {
+                            first_hole.get_or_insert(&a.expr);
+                            Ok(None)
+                        } else {
+                            argument(&a.expr, name.span, &mut |e| self.expr(e))
+                                .map(|n| Some(Length::Known(n)))
+                        }
+                    })
                     .collect::<Result<Vec<_>, Diagnostic>>()
             })
             .transpose()?;
@@ -46,6 +57,14 @@ impl Evaluator<'_> {
             && let Some(receiver) = values.first()
             && crate::const_fn_builtins::applies_value(receiver)
         {
+            if let Some(hole) = first_hole {
+                let _ = self.expr(hole)?;
+            }
+            let explicit = explicit.map(|args| {
+                args.into_iter()
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default()
+            });
             return crate::const_fn_builtins::eval(name, explicit.as_deref(), &values);
         }
         let name = &crate::const_impl_fns::method_name(name, values.first(), self.layout)?;

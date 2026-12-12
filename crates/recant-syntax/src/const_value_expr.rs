@@ -140,7 +140,7 @@ impl ConstExpr {
                 .any(|e| e.has_value_branch()),
             Self::Call(_, const_args, args) => args
                 .iter()
-                .chain(const_args.iter().flatten())
+                .chain(const_args.iter().flatten().map(|a| &a.expr))
                 .any(Self::has_value_branch),
             Self::Comprehension(iteration, value) => {
                 value.has_value_branch() || iteration.any(&Self::has_value_branch)

@@ -86,10 +86,12 @@ impl Locals {
             }
             ConstExpr::Call(name, const_args, args) => {
                 !self.type_calls.contains(&name.text)
-                    && args
-                        .iter()
-                        .chain(const_args.iter().flatten())
-                        .all(|e| self.type_value(e, layout))
+                    && args.iter().all(|e| self.type_value(e, layout))
+                    && const_args.iter().flatten().all(|arg| {
+                        (arg.is_hole(layout, |n| self.contains_key(n))
+                            && crate::const_fn_generics::can_infer_holes(name, layout))
+                            || self.type_value(&arg.expr, layout)
+                    })
             }
             ConstExpr::Branch(_) | ConstExpr::Comprehension(..) => true,
             ConstExpr::Record(_, fields, base, _) => fields

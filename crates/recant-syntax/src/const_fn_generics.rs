@@ -1,9 +1,14 @@
-use crate::const_expr::{ConstExpr, ConstValue};
+use crate::const_expr::{ConstArg, ConstExpr, ConstValue};
 use crate::const_fn::{Function, invalid};
 use crate::const_fn_check::{ExprType, Locals, expr};
-use crate::const_fn_generic_types::{Length, infer, symbolic};
-use crate::const_fn_records::{expect, placeholder, signature};
-use crate::structs::StructLayout;
+use crate::const_fn_generic_types::{Inference, Length, infer, symbolic};
+use crate::const_fn_records::{expect, member, placeholder, signature};
+use crate::engine::Cst;
+use crate::grammar::Rule;
+use crate::lexer::Token;
+use crate::read::{Reader, kids};
+use crate::read_decl::header_kids;
+use crate::structs::{StructLayout, TopDecl};
 use crate::types::ScalarType;
 use recant_ast::ast::Name;
 use recant_ast::diag::Diagnostic;
@@ -55,9 +60,88 @@ pub(crate) fn bind<'a>(
     Cow::Owned(layout)
 }
 
+pub(crate) fn can_infer_holes(name: &Name, layout: &StructLayout) -> bool {
+    if let Some(method) = name.text.strip_prefix('.') {
+        layout.const_fns.iter().any(|(key, function)| {
+            function.receiver.is_some()
+                && key
+                    .rsplit_once("::")
+                    .is_some_and(|(_, member)| member == method)
+        })
+    } else {
+        layout.const_fns.contains_key(&name.text)
+    }
+}
+
+pub(crate) fn layout_binds_underscore(layout: &StructLayout) -> bool {
+    layout.bound_underscore
+        || layout.consts.contains_key("_")
+        || layout.const_exprs.contains_key("_")
+        || layout.bad_consts.contains("_")
+        || layout.generic_consts.contains_key("_")
+        || layout.const_fns.contains_key("_")
+        || layout.aliases.contains_key("_")
+        || layout.types.contains_key("_")
+        || layout.types.contains_key("enum _")
+        || layout.bad_types.contains("_")
+        || layout.bad_types.contains("enum _")
+        || layout.generic_records.contains_key("_")
+        || layout.scalar_vars.contains("_")
+        || layout.array_lengths.contains_key("_")
+        || layout.array_dims.contains_key("_")
+        || layout.vars.contains("_")
+        || layout.bad_vars.contains("_")
+}
+
+pub(crate) fn binds_underscore(tree: &Cst, tokens: &[Token]) -> bool {
+    let reader = Reader::new(tokens);
+    header_kids(tree, Rule::Declaration)
+        .into_iter()
+        .filter_map(|d| d.kids.first())
+        .filter(|d| {
+            matches!(
+                d.rule,
+                Rule::ConstDeclaration
+                    | Rule::ConstFunction
+                    | Rule::TypeAlias
+                    | Rule::StructDefinition
+                    | Rule::EnumDefinition
+                    | Rule::VariableDeclaration
+                    | Rule::ArrayDeclaration
+                    | Rule::StructDeclaration
+                    | Rule::EnumDeclaration
+            )
+        })
+        .chain(header_kids(tree, Rule::ImportDeclaration))
+        .chain(kids(tree, Rule::Procedure))
+        .any(|node| {
+            let ids = kids(node, Rule::Identifier);
+            let id = if matches!(node.rule, Rule::StructDeclaration | Rule::EnumDeclaration) {
+                ids.last()
+            } else {
+                ids.first()
+            };
+            id.and_then(|id| reader.name(id).ok())
+                .is_some_and(|name| name.text == "_")
+        })
+}
+
+pub(crate) fn decls_bind_underscore(decls: &[TopDecl]) -> bool {
+    decls.iter().any(|decl| match decl {
+        TopDecl::ConstFunction(f) => f.name.text == "_",
+        TopDecl::EnumDef { name, .. }
+        | TopDecl::Const { name, .. }
+        | TopDecl::StructDef { name, .. }
+        | TopDecl::StructVar { name, .. }
+        | TopDecl::Array { name, .. }
+        | TopDecl::Scalar { name, .. } => name.text == "_",
+        TopDecl::ConstAssert(_) => false,
+    })
+}
+
 pub(crate) fn bindings(
     function: &Function,
-    explicit: Option<Vec<Length>>,
+    explicit: Option<Vec<Option<Length>>>,
     args: &[ExprType],
     layout: &StructLayout,
     span: Span,
@@ -69,23 +153,34 @@ pub(crate) fn bindings(
         return Ok(HashMap::new());
     }
     let mut bound = HashMap::new();
-    if let Some(values) = explicit {
+    let partial = explicit.is_some();
+    let infer_needed = if let Some(values) = explicit {
         if function.const_params.is_empty() || values.len() != function.const_params.len() {
             return Err(invalid(span, "const fn const argument arity mismatch"));
         }
-        bound.extend(
-            function
-                .const_params
-                .iter()
-                .map(|n| n.text.clone())
-                .zip(values),
-        );
+        let mut missing = false;
+        for (name, value) in function.const_params.iter().zip(values) {
+            if let Some(value) = value {
+                bound.insert(name.text.clone(), value);
+            } else {
+                missing = true;
+            }
+        }
+        missing
     } else {
+        true
+    };
+    if infer_needed {
+        let mode = Inference {
+            params: &function.const_params,
+            partial,
+        };
+        let value = if partial { member } else { placeholder };
         for ((_, alias), arg) in function.params.iter().zip(args) {
             infer(
                 &alias.kind,
-                &placeholder(arg.clone(), span)?,
-                &function.const_params,
+                &value(arg.clone(), span)?,
+                mode,
                 &mut bound,
                 function.environment.as_deref().unwrap_or(layout),
                 span,
@@ -109,7 +204,7 @@ pub(crate) fn bindings(
 
 pub(crate) fn call_type(
     name: &Name,
-    const_args: Option<&[ConstExpr]>,
+    const_args: Option<&[ConstArg]>,
     args: &[ConstExpr],
     layout: &StructLayout,
     locals: &Locals,
@@ -177,7 +272,7 @@ pub(crate) fn call_type(
         .get(&name.text)
         .ok_or_else(|| invalid(name.span, "constant expressions can call only const fn"))?;
     let explicit = const_args
-        .map(|args| lengths(args, name.span, layout, locals, depth))
+        .map(|args| user_lengths(args, name.span, layout, locals, depth))
         .transpose()?;
     let args = args
         .iter()
@@ -202,29 +297,55 @@ pub(crate) fn call_type(
     Ok(result)
 }
 
+fn length(
+    arg: &ConstExpr,
+    span: Span,
+    layout: &StructLayout,
+    locals: &Locals,
+    depth: usize,
+) -> Result<Length, Diagnostic> {
+    let ty = expr(arg, layout, locals, depth)?;
+    crate::const_fn_types::expect_scalar(ScalarType::U32, &ty, span)?;
+    if let Some(s) = symbolic(arg, layout) {
+        return Ok(match s {
+            Some(s) => Length::Symbolic(s),
+            None => Length::Deferred,
+        });
+    }
+    argument(arg, span, &mut |e| {
+        locals
+            .constant(e, layout)
+            .ok_or_else(|| invalid(span, "const fn argument must be constant"))
+    })
+    .map(Length::Known)
+}
+
 fn lengths(
-    args: &[ConstExpr],
+    args: &[ConstArg],
     span: Span,
     layout: &StructLayout,
     locals: &Locals,
     depth: usize,
 ) -> Result<Vec<Length>, Diagnostic> {
     args.iter()
+        .map(|arg| length(&arg.expr, span, layout, locals, depth))
+        .collect()
+}
+
+fn user_lengths(
+    args: &[ConstArg],
+    span: Span,
+    layout: &StructLayout,
+    locals: &Locals,
+    depth: usize,
+) -> Result<Vec<Option<Length>>, Diagnostic> {
+    args.iter()
         .map(|arg| {
-            let ty = expr(arg, layout, locals, depth)?;
-            crate::const_fn_types::expect_scalar(ScalarType::U32, &ty, span)?;
-            if let Some(s) = symbolic(arg, layout) {
-                return Ok(match s {
-                    Some(s) => Length::Symbolic(s),
-                    None => Length::Deferred,
-                });
+            if arg.is_hole(layout, |n| locals.contains_key(n)) {
+                Ok(None)
+            } else {
+                length(&arg.expr, span, layout, locals, depth).map(Some)
             }
-            argument(arg, span, &mut |e| {
-                locals
-                    .constant(e, layout)
-                    .ok_or_else(|| invalid(span, "const fn argument must be constant"))
-            })
-            .map(Length::Known)
         })
         .collect()
 }

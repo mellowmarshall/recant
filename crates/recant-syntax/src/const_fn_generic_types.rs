@@ -134,10 +134,16 @@ pub(crate) fn dimension(
     Reader::new(&tokens).const_expr(&tree)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Inference<'a> {
+    pub(crate) params: &'a [recant_ast::ast::Name],
+    pub(crate) partial: bool,
+}
+
 pub(crate) fn infer(
     kind: &AliasKind,
     actual: &ConstValue,
-    params: &[recant_ast::ast::Name],
+    mode: Inference<'_>,
     bound: &mut std::collections::HashMap<String, Length>,
     layout: &StructLayout,
     span: Span,
@@ -148,6 +154,9 @@ pub(crate) fn infer(
     }
     match kind {
         AliasKind::Array(element, length) => {
+            if mode.partial && matches!(actual, ConstValue::Bytes(_)) {
+                return Ok(());
+            }
             let (len, value) = match actual {
                 ConstValue::SymbolicArray(element, Some(n)) => {
                     (Length::Symbolic(n.clone()), (**element).clone())
@@ -163,7 +172,7 @@ pub(crate) fn infer(
                 }
             };
             if let ConstExpr::Name(name) = dimension(length, span)?
-                && params.iter().any(|p| p.text == name.text)
+                && mode.params.iter().any(|p| p.text == name.text)
             {
                 match bound.get(&name.text) {
                     None => {
@@ -178,7 +187,7 @@ pub(crate) fn infer(
                     _ => {}
                 }
             }
-            infer(element, &value, params, bound, layout, span, depth + 1)?;
+            infer(element, &value, mode, bound, layout, span, depth + 1)?;
         }
         AliasKind::Named(name, _) if name.starts_with('(') => {
             let ConstValue::Record(_, values) = actual else {
@@ -196,7 +205,7 @@ pub(crate) fn infer(
                 infer(
                     &alias(text, span)?.kind,
                     &value.1,
-                    params,
+                    mode,
                     bound,
                     layout,
                     span,
@@ -206,7 +215,7 @@ pub(crate) fn infer(
         }
         AliasKind::Named(name, _) => {
             if let Some(alias) = layout.aliases.get(name) {
-                infer(&alias.kind, actual, params, bound, layout, span, depth + 1)?;
+                infer(&alias.kind, actual, mode, bound, layout, span, depth + 1)?;
             }
         }
         _ => {}

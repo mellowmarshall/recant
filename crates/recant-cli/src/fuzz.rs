@@ -242,7 +242,6 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
         stages::report(name, &ds, &src);
         Exit::Diagnostics
     })?;
-    let layout = layout.and_then(Result::ok);
     let (module, map) = recant_mir::lower::lower_contracted(&contracted).map_err(|ds| {
         stages::report(name, &ds, &src);
         Exit::Diagnostics
@@ -298,7 +297,7 @@ pub(crate) fn session(file: &Path, src: &str, s: &Session) -> Result<SessionFuzz
             .join("\n")
     };
     let (contracted, layout, imports) =
-        contracts::parse_file_with_layout(file, src, true).map_err(shown)?;
+        contracts::parse_file_with_layout_result(file, src, true).map_err(shown)?;
     let (module, map) = recant_mir::lower::lower_contracted(&contracted).map_err(shown)?;
     let checked = recant_mir::wf::check(&module)
         .map_err(|_| "the lowered R-MIR is not well formed (a compiler bug)".to_string())?;

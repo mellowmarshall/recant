@@ -1345,4 +1345,255 @@ fn harness_bench_debug_and_fuzz_reuse_manifest_and_stay_single_pass() {
     assert!(bad_out.contains("R-WF-025"), "{bad_out}");
     assert!(bad_out.contains("recant.toml"), "{bad_out}");
     assert_eq!(bad_file.err, "");
+
+    let layout_err_src = "edition \"2027\"\nimport \"pkg/helper.rc\" as pkg\nb: pkg::Boxed\nfn work<const N: u32>(x: &mut u32) {\n  local scratch: [pkg::Boxed; N] {\n    x += pkg::STEP\n  } delocal scratch\n}\nfn main() {\n  b.v += pkg::STEP\n}\n";
+    fs::write(tree.path().join("layout_err.rc"), layout_err_src).expect("write layout_err.rc");
+    fs::write(
+        tree.path().join("layout_err.budgets"),
+        "layout_err.rc main data<=20\n",
+    )
+    .expect("write layout_err.budgets");
+    let expected_layout_err_parse = (layout_err_src.len() + helper.len()) as u64;
+    for (args, stdin_src, want_code, want_err) in [
+        (
+            vec![
+                "harness",
+                "layout_err.rc",
+                "--vectors",
+                "named.vec",
+                "--budgets",
+                "layout_err.budgets",
+                "--json",
+            ],
+            None,
+            Exit::Usage,
+            "R-WF-017",
+        ),
+        (
+            vec![
+                "harness",
+                "-",
+                "--stdin-filepath",
+                "virtual.rc",
+                "--vectors",
+                "named.vec",
+                "--budgets",
+                "virtual.budgets",
+                "--json",
+            ],
+            Some(layout_err_src),
+            Exit::Usage,
+            "R-WF-017",
+        ),
+        (
+            vec!["fuzz", "layout_err.rc", "--iterations", "2"],
+            None,
+            Exit::Ok,
+            "",
+        ),
+        (
+            vec![
+                "fuzz",
+                "-",
+                "--stdin-filepath",
+                "virtual.rc",
+                "--iterations",
+                "2",
+            ],
+            Some(layout_err_src),
+            Exit::Ok,
+            "",
+        ),
+        (
+            vec!["fuzz", "layout_err.rc", "--iterations", "2", "--named"],
+            None,
+            Exit::Diagnostics,
+            "R-WF-017",
+        ),
+        (
+            vec![
+                "fuzz",
+                "-",
+                "--stdin-filepath",
+                "virtual.rc",
+                "--iterations",
+                "2",
+                "--named",
+            ],
+            Some(layout_err_src),
+            Exit::Diagnostics,
+            "R-WF-017",
+        ),
+    ] {
+        let (code, out, err, parse_bytes) = run_metered(&args, stdin_src);
+        assert_eq!(
+            code,
+            Some(want_code as i32),
+            "{args:?}\nstdout={out}\nstderr={err}"
+        );
+        if !want_err.is_empty() {
+            assert!(err.contains(want_err), "{args:?}: stderr={err}");
+        }
+        assert_eq!(
+            parse_bytes, expected_layout_err_parse,
+            "layout-error path must stay single-pass for {args:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        for (tag, args) in [
+            (
+                "bench",
+                vec![
+                    "bench",
+                    "-",
+                    "--stdin-filepath",
+                    "virtual.rc",
+                    "--iterations",
+                    "1",
+                    "--warmup",
+                    "0",
+                    "--set",
+                    "b.v=4",
+                    "--json",
+                ],
+            ),
+            (
+                "debug",
+                vec![
+                    "debug",
+                    "-",
+                    "--stdin-filepath",
+                    "virtual.rc",
+                    "--set",
+                    "b.v=4",
+                    "--script",
+                    "dbg.script",
+                ],
+            ),
+            (
+                "fuzz",
+                vec![
+                    "fuzz",
+                    "-",
+                    "--stdin-filepath",
+                    "virtual.rc",
+                    "--iterations",
+                    "2",
+                    "--set",
+                    "b.v=4",
+                ],
+            ),
+            (
+                "harness",
+                vec![
+                    "harness",
+                    "-",
+                    "--stdin-filepath",
+                    "virtual.rc",
+                    "--vectors",
+                    "named.vec",
+                    "--budgets",
+                    "virtual.budgets",
+                    "--json",
+                ],
+            ),
+        ] {
+            let fifo_tree = Tree::new(
+                &format!("manifest-once-{tag}"),
+                &[
+                    ("vendor/pkg/src/helper.rc", helper),
+                    ("named.vec", "// run: { b.v = 4 } -> { b.v = 7 }\n"),
+                    ("virtual.budgets", "virtual.rc main data<=20\n"),
+                    ("dbg.script", "continue\nprint b.v\nquit\n"),
+                ],
+            );
+            let toml_fifo = fifo_tree.path().join("recant.toml");
+            assert!(
+                Command::new("mkfifo")
+                    .arg(&toml_fifo)
+                    .status()
+                    .expect("mkfifo recant.toml")
+                    .success()
+            );
+            let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+                .current_dir(fifo_tree.path())
+                .args(&args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("start recant stdin manifest-once probe");
+            fs::write(&toml_fifo, manifest).expect("feed first manifest open");
+            fs::remove_file(&toml_fifo).expect("remove manifest fifo");
+            fs::write(&toml_fifo, "[broken]\n").expect("poison manifest after first open");
+            let mut pipe = child.stdin.take().expect("piped stdin");
+            pipe.write_all(main_src.as_bytes()).expect("write stdin");
+            drop(pipe);
+            let out = child.wait_with_output().expect("collect output");
+            assert_eq!(
+                out.status.code(),
+                Some(Exit::Ok as i32),
+                "{tag} reopened recant.toml after pre-stdin discovery:\nstdout={}\nstderr={}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            );
+        }
+
+        let file_tree = Tree::new(
+            "manifest-once-harness-file",
+            &[
+                ("main.rc", main_src),
+                ("named.vec", "// run: { b.v = 4 } -> { b.v = 7 }\n"),
+                ("task.budgets", "main.rc main data<=20\n"),
+            ],
+        );
+        let toml_fifo = file_tree.path().join("recant.toml");
+        let helper_fifo = file_tree.path().join("vendor/pkg/src/helper.rc");
+        fs::create_dir_all(helper_fifo.parent().unwrap()).expect("vendor dir");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&toml_fifo)
+                .status()
+                .expect("mkfifo recant.toml")
+                .success()
+        );
+        assert!(
+            Command::new("mkfifo")
+                .arg(&helper_fifo)
+                .status()
+                .expect("mkfifo helper.rc")
+                .success()
+        );
+        let child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .current_dir(file_tree.path())
+            .args([
+                "harness",
+                "main.rc",
+                "--vectors",
+                "named.vec",
+                "--budgets",
+                "task.budgets",
+                "--json",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start recant harness file manifest-once probe");
+        fs::write(&toml_fifo, manifest).expect("feed first manifest open");
+        fs::remove_file(&toml_fifo).expect("remove manifest fifo");
+        fs::write(&toml_fifo, "[broken]\n").expect("poison manifest after first open");
+        fs::write(&helper_fifo, helper).expect("feed dependency open");
+        let out = child
+            .wait_with_output()
+            .expect("collect harness file output");
+        assert_eq!(
+            out.status.code(),
+            Some(Exit::Ok as i32),
+            "harness file mode reopened recant.toml:\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
 }

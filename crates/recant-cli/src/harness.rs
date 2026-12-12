@@ -154,10 +154,7 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
             Ok((m, map)) => {
                 let park_ds = stages::checked(&m, |ch| Ok(park::diagnostics(ch, &map)))?;
                 if park_ds.is_empty() {
-                    (
-                        Vec::new(),
-                        Some((contracted, layout.and_then(Result::ok), m, map)),
-                    )
+                    (Vec::new(), Some((contracted, layout, m, map)))
                 } else {
                     (park_ds, None)
                 }
@@ -185,8 +182,15 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
         let lines = match flat_lines {
             Some(lines) => lines,
             None => match layout {
-                Some(layout) => {
+                Some(Ok(layout)) => {
                     harness_vectors::parse_named_with_layout(&c.vectors, &vec_text, layout, &m)?
+                }
+                Some(Err(ds)) => {
+                    let msg = recant_syntax::render::human_all(&ds, &src);
+                    return Err(fail(
+                        Exit::Usage,
+                        format!("{}: {}", c.vectors, msg.trim_end()),
+                    ));
                 }
                 None => harness_vectors::parse_named(&c.vectors, &vec_text, name, &src, &m)?,
             },

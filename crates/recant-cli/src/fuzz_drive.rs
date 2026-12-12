@@ -101,7 +101,7 @@ pub(super) fn run(
     a: &Args,
     src: &str,
     contracted: &Contracted,
-    captured_layout: Option<recant_syntax::host_layout::Layout>,
+    captured_layout: Option<recant_syntax::contracts::CapturedLayout>,
     imports: &recant_syntax::contracts::ImportSnapshot,
     module: &Module,
     optimized: Option<&Module>,
@@ -112,7 +112,16 @@ pub(super) fn run(
     let has_memory = uses_memory || sub.clauses.iter().any(|c| reads_memory(&c.term));
     let needs_names = a.named || !a.sets.is_empty() || a.named_replay.is_some();
     let names = match captured_layout {
-        Some(layout) => Some(Names::from_layout(layout, module).with_memory(has_memory)),
+        Some(Ok(layout)) => Some(Names::from_layout(layout, module).with_memory(has_memory)),
+        Some(Err(ds)) if needs_names => {
+            return Err(Stop(
+                Exit::Diagnostics,
+                recant_syntax::render::human_all(&ds, src)
+                    .trim_end()
+                    .to_owned(),
+            ));
+        }
+        Some(Err(_)) => None,
         None => match Names::new_with(a.path(), src, module, &|p| imports.read(p)) {
             Ok(names) => Some(names.with_memory(has_memory)),
             Err(e) if needs_names => return Err(Stop(Exit::Diagnostics, e)),

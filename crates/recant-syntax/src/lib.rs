@@ -75,6 +75,7 @@ pub mod edition;
 pub mod engine;
 mod enum_operands;
 mod enums;
+mod file_context;
 mod if_reads;
 mod record_array_host;
 mod record_array_ops;

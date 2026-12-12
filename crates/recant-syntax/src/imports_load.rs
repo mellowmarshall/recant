@@ -1,19 +1,18 @@
 //! Filesystem import graph loader and topological `const`/`struct` export
 //! resolver for [`crate::imports`] (#1023).
 
-use recant_ast::diag::Code;
-
 use crate::engine::Cst;
+use crate::file_context::FileContext;
 use crate::grammar::Rule;
 use crate::imports_exports::merge_exports;
 use crate::imports_path::{directory, resolve_with};
 use crate::imports_span::anchor;
 use crate::lexer::Token;
-use crate::parse::{FileContext, Parsed, parse_tokens};
+use crate::parse::{Parsed, parse_tokens};
 use crate::read::Reader;
 use crate::read_decl::header_kids;
 use crate::structs::{self, StructDef, StructLayout, TopDecl};
-use recant_ast::diag::Diagnostic;
+use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -105,13 +104,14 @@ pub(crate) fn load_graph_snapshot(
     crate::contracts::ImportSnapshot,
 ) {
     let from_dir = directory(file.path);
-    let mut loader = Loader::new(file.path, from_dir, file.known_manifests.clone());
+    let mut loader = Loader::new(file, from_dir);
     loader.load_many(file, root_imports, None, "", None);
     let snapshot = crate::contracts::ImportSnapshot::from_loaded_with_sources(
         &loader.known_manifests,
         &loader.modules,
         &loader.sources,
-    );
+    )
+    .with_bad_manifests(loader.bad_manifests);
     (loader.modules, loader.errors, snapshot)
 }
 
@@ -122,29 +122,28 @@ struct Loader {
     sources: HashMap<PathBuf, Result<String, String>>,
     parsed: HashMap<PathBuf, Result<Parsed, Vec<Diagnostic>>>,
     known_manifests: Vec<crate::manifest::Manifest>,
+    bad_manifests: HashMap<PathBuf, crate::manifest::Error>,
     visiting: Vec<(PathBuf, String)>,
     next_scope: usize,
     errors: Vec<Diagnostic>,
 }
 
 impl Loader {
-    fn new(
-        root_path: &Path,
-        root_dir: &Path,
-        known_manifests: Vec<crate::manifest::Manifest>,
-    ) -> Self {
-        let root_key = normalize_key(root_path);
-        let root_label = root_path
+    fn new(file: &FileContext<'_>, root_dir: &Path) -> Self {
+        let root_key = normalize_key(file.path);
+        let root_label = file
+            .path
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| root_path.display().to_string());
+            .unwrap_or_else(|| file.path.display().to_string());
         Loader {
             root_dir: root_dir.to_path_buf(),
             modules: Vec::new(),
             by_key: HashMap::new(),
             sources: HashMap::new(),
             parsed: HashMap::new(),
-            known_manifests,
+            known_manifests: file.known_manifests.clone(),
+            bad_manifests: file.bad_manifests.clone(),
             visiting: vec![(root_key, root_label)],
             next_scope: 0,
             errors: Vec::new(),
@@ -285,7 +284,7 @@ impl Loader {
             }
         };
         let child = match file
-            .child_reusing(&target, &mut self.known_manifests)
+            .child_reusing(&target, &mut self.known_manifests, &mut self.bad_manifests)
             .and_then(|child| {
                 let manifest = child.manifest.as_ref().filter(|m| {
                     file.manifest

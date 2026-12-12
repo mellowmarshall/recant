@@ -1,7 +1,7 @@
 use crate::const_fn_eval::Evaluator;
 use crate::engine::Cst;
+use crate::file_context::{FileContext, ReadImport};
 use crate::grammar::Rule;
-use crate::parse::{FileContext, ReadImport};
 use crate::read::Reader;
 use crate::structs::{self, StructLayout};
 use recant_ast::diag::Diagnostic;

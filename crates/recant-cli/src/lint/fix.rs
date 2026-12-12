@@ -44,7 +44,7 @@ pub(super) fn lint(
             for (i, finding) in candidates.findings.iter().enumerate() {
                 let Some(edit) = &finding.edit else { continue };
                 let next_src = edit.apply(&src);
-                let Ok(next) = Checked::read(path, &next_src) else {
+                let Ok(next) = checked.recheck(path, &next_src, true) else {
                     continue;
                 };
                 let valid = match finding.rule {
@@ -56,14 +56,13 @@ pub(super) fn lint(
                                 .and_then(|proof| proof.normalized(&checked.ast, finding.span))
                                 .and_then(|program| lower::lower(&program).ok())
                                 .is_some_and(|normalized| {
-                                    normalized == next.mir
-                                        && verify_burn((&filename, &src), &checked.mir, &next.mir)
+                                    normalized == next.mir && verify_burn(&src, &checked, &next.mir)
                                 })
                     }
                     Rule::UnusedLocal => {
                         (!checked.budgets_ok || next.budgets_ok)
                             && count_burns(&next.mir) <= count_burns(&checked.mir)
-                            && verify_projected((&filename, &src), &checked.mir, &next.mir)
+                            && verify_projected(&src, &checked, &next.mir)
                     }
                     Rule::ZeroUpdate
                     | Rule::InversePair
@@ -82,7 +81,7 @@ pub(super) fn lint(
                     | Rule::NoopConstAssign => {
                         (!checked.budgets_ok || next.budgets_ok)
                             && count_burns(&next.mir) <= count_burns(&checked.mir)
-                            && verify_execution((&filename, &src), &checked.mir, &next.mir, false)
+                            && verify_execution(&src, &checked, &next.mir, false)
                     }
                     _ => same_control_and_data(&checked, &next),
                 };
@@ -138,16 +137,21 @@ fn count_burns(m: &Module) -> usize {
         .count()
 }
 
-fn verify_burn(src: (&str, &str), original: &Module, fixed: &Module) -> bool {
-    if count_burns(fixed) >= count_burns(original) {
+fn verify_burn(src: &str, original: &Checked, fixed: &Module) -> bool {
+    if count_burns(fixed) >= count_burns(&original.mir) {
         return false;
     }
     verify_execution(src, original, fixed, true)
 }
 
-fn verify_execution(src: (&str, &str), original: &Module, fixed: &Module, burn: bool) -> bool {
-    let vectors = crate::named_runs::runs(src.0, src.1);
-    let (Ok(original), Ok(fixed), Ok(vectors)) = (wf::check(original), wf::check(fixed), vectors)
+fn verify_execution(src: &str, original: &Checked, fixed: &Module, burn: bool) -> bool {
+    let vectors = if original.library && crate::named_runs::has_named(src) {
+        Err(crate::named_runs::NO_MAIN.into())
+    } else {
+        crate::named_runs::runs_prepared(src, &original.mir, original.layout.as_ref())
+    };
+    let (Ok(original), Ok(fixed), Ok(vectors)) =
+        (wf::check(&original.mir), wf::check(fixed), vectors)
     else {
         return false;
     };
@@ -202,22 +206,22 @@ fn execution_matches(
         && (vector.is_none() || recovers)
 }
 
-fn verify_projected(src: (&str, &str), original: &Module, fixed: &Module) -> bool {
-    if original.vars == fixed.vars {
+fn verify_projected(src: &str, original: &Checked, fixed: &Module) -> bool {
+    if original.mir.vars == fixed.vars {
         return verify_execution(src, original, fixed, false);
     }
-    if src.1.lines().any(|line| line.starts_with("// run:")) {
+    if src.lines().any(|line| line.starts_with("// run:")) {
         return false;
     }
     let Some(map) = fixed
         .vars
         .iter()
-        .map(|name| original.vars.iter().position(|v| v == name))
+        .map(|name| original.mir.vars.iter().position(|v| v == name))
         .collect::<Option<Vec<_>>>()
     else {
         return false;
     };
-    let (Ok(original), Ok(fixed)) = (wf::check(original), wf::check(fixed)) else {
+    let (Ok(original), Ok(fixed)) = (wf::check(&original.mir), wf::check(fixed)) else {
         return false;
     };
     let n = original.module().vars.len();

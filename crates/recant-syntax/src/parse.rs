@@ -6,6 +6,7 @@
 use crate::contracts::Found;
 use crate::edition::{self, DEFAULT_EDITION};
 use crate::engine::{self, Cst, Expected, Rules, Special, Stream};
+use crate::file_context::{FileContext, HasVirtual, ReadImport};
 use crate::grammar::{
     HASH, KW_DELOCAL, KW_DO, KW_ELSE, KW_END, KW_FI, KW_FOR, KW_FROM, KW_IF, KW_LOCAL, KW_LOOP,
     KW_PROCEDURE, KW_ROF, KW_UNTIL, KW_WITH, Rule, SEMICOLON,
@@ -15,7 +16,8 @@ use crate::read::{Reader, too_deep};
 use recant_ast::ast::Program;
 use recant_ast::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, bound};
 use recant_ast::span::Span;
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 /// The reading rules of recovery (spec/lang/README.md, Diagnostics): a
 /// broken statement is skipped to a statement boundary, a broken procedure
@@ -159,6 +161,9 @@ pub(crate) fn parse_file_contracted_layout_manifest(
         false,
         manifest,
         Vec::new(),
+        None,
+        None,
+        HashMap::new(),
     )
     .map_err(|err| err.diagnostics)
 }
@@ -188,6 +193,9 @@ pub(crate) fn parse_file_contracted_configured(
     capture_doc: bool,
     manifest: Option<Option<crate::manifest::Manifest>>,
     known_manifests: Vec<crate::manifest::Manifest>,
+    shared_manifests: Option<&HashMap<PathBuf, crate::manifest::Manifest>>,
+    shared_bad_manifests: Option<&HashMap<PathBuf, crate::manifest::Error>>,
+    mut bad_manifests: HashMap<PathBuf, crate::manifest::Error>,
 ) -> Result<(Program, Found, &'static str), Box<crate::contracts::ParseFileError>> {
     let mut file = match manifest {
         Some(manifest) => FileContext::with_manifests(
@@ -196,119 +204,32 @@ pub(crate) fn parse_file_contracted_configured(
             has_virtual,
             manifest,
             known_manifests,
+            shared_manifests,
+            shared_bad_manifests,
+            bad_manifests,
             capture_layout,
             capture_doc,
         ),
-        None => {
-            FileContext::new_reusing(path, read, has_virtual, known_manifests).map_err(|d| {
-                Box::new(crate::contracts::ParseFileError {
-                    diagnostics: vec![d],
-                    imports: Default::default(),
-                })
-            })?
-        }
+        None => FileContext::new_reusing(
+            path,
+            read,
+            has_virtual,
+            known_manifests,
+            shared_manifests,
+            shared_bad_manifests,
+            &mut bad_manifests,
+        )
+        .map_err(|d| {
+            Box::new(crate::contracts::ParseFileError {
+                diagnostics: vec![d],
+                imports: crate::contracts::ImportSnapshot::default()
+                    .with_bad_manifests(bad_manifests),
+            })
+        })?,
     };
     file.capture_layout = capture_layout;
     file.capture_doc = capture_doc;
     run_on_parse_stack_full(src, Some(&file))
-}
-
-pub(crate) type ReadImport<'a> = dyn Fn(&Path) -> std::io::Result<String> + Sync + 'a;
-pub(crate) type HasVirtual<'a> = dyn Fn(&Path) -> bool + Sync + 'a;
-
-pub(crate) struct FileContext<'a> {
-    pub(crate) path: &'a Path,
-    pub(crate) read: &'a ReadImport<'a>,
-    pub(crate) has_virtual: Option<&'a HasVirtual<'a>>,
-    pub(crate) manifest: Option<crate::manifest::Manifest>,
-    pub(crate) known_manifests: Vec<crate::manifest::Manifest>,
-    pub(crate) capture_layout: bool,
-    pub(crate) layout_cpp: bool,
-    pub(crate) capture_consts: bool,
-    pub(crate) capture_doc: bool,
-}
-
-impl<'a> FileContext<'a> {
-    pub(crate) fn new(path: &'a Path, read: &'a ReadImport<'a>) -> Result<Self, Diagnostic> {
-        Self::new_reusing(path, read, None, Vec::new())
-    }
-
-    pub(crate) fn new_reusing(
-        path: &'a Path,
-        read: &'a ReadImport<'a>,
-        has_virtual: Option<&'a HasVirtual<'a>>,
-        known_manifests: Vec<crate::manifest::Manifest>,
-    ) -> Result<Self, Diagnostic> {
-        let manifest = crate::manifest::Manifest::discover_reusing(
-            crate::imports_path::directory(path),
-            &known_manifests,
-        )
-        .map_err(|e| Diagnostic::new(Code::Import, Span::default(), e.to_string()))?;
-        Ok(Self::with_manifests(
-            path,
-            read,
-            has_virtual,
-            manifest,
-            known_manifests,
-            false,
-            false,
-        ))
-    }
-
-    pub(crate) fn with_manifests(
-        path: &'a Path,
-        read: &'a ReadImport<'a>,
-        has_virtual: Option<&'a HasVirtual<'a>>,
-        manifest: Option<crate::manifest::Manifest>,
-        mut known_manifests: Vec<crate::manifest::Manifest>,
-        capture_layout: bool,
-        capture_doc: bool,
-    ) -> Self {
-        if let Some(m) = &manifest
-            && !known_manifests.iter().any(|k| k.path() == m.path())
-        {
-            known_manifests.push(m.clone());
-        }
-        Self {
-            path,
-            read,
-            has_virtual,
-            manifest,
-            known_manifests,
-            capture_layout,
-            layout_cpp: false,
-            capture_consts: false,
-            capture_doc,
-        }
-    }
-
-    pub(crate) fn child_reusing(
-        &self,
-        path: &'a Path,
-        known_manifests: &mut Vec<crate::manifest::Manifest>,
-    ) -> Result<Self, Diagnostic> {
-        let manifest = crate::manifest::Manifest::discover_reusing(
-            crate::imports_path::directory(path),
-            known_manifests,
-        )
-        .map_err(|e| Diagnostic::new(Code::Import, Span::default(), e.to_string()))?;
-        if let Some(m) = &manifest
-            && !known_manifests.iter().any(|k| k.path() == m.path())
-        {
-            known_manifests.push(m.clone());
-        }
-        Ok(Self {
-            path,
-            read: self.read,
-            has_virtual: self.has_virtual,
-            manifest,
-            known_manifests: known_manifests.clone(),
-            capture_layout: false,
-            layout_cpp: false,
-            capture_consts: false,
-            capture_doc: false,
-        })
-    }
 }
 
 pub(crate) fn parse_file_with(

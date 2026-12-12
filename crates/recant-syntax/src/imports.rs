@@ -10,12 +10,12 @@
 
 use crate::arrays::ParamKind;
 use crate::engine::Cst;
+use crate::file_context::FileContext;
 use crate::grammar::Rule;
 use crate::imports_load::{LoadedModule, load_graph_snapshot, resolve_module_decls};
 use crate::imports_span::{anchor, reanchor_proc};
 use crate::lexer::Token;
 use crate::params::{self, RawProc};
-use crate::parse::FileContext;
 use crate::read::{Reader, kids};
 use crate::read_decl::{header_kids, proc_has_array_param};
 use crate::scoped::Locals;

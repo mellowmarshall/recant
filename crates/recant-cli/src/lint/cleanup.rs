@@ -137,7 +137,8 @@ pub(super) fn scan(
             .map(|(span, replacement)| Edit { span, replacement });
         if rule == Rule::UnusedConstMut
             && !edit.as_ref().is_some_and(|edit| {
-                Checked::read(path, &edit.apply(src))
+                checked
+                    .recheck(path, &edit.apply(src), false)
                     .is_ok_and(|next| fix::same_control_and_data(checked, &next))
             })
         {
@@ -146,7 +147,8 @@ pub(super) fn scan(
         let edit = edit.filter(|edit| {
             rule != Rule::UnusedLocal
                 || !src.lines().any(|line| line.starts_with("// run:"))
-                || Checked::read(path, &edit.apply(src))
+                || checked
+                    .recheck(path, &edit.apply(src), false)
                     .is_ok_and(|next| next.mir.vars == checked.mir.vars)
         });
         findings.push(Finding {

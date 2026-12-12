@@ -2,7 +2,7 @@
 use recant_ast::ast::Name;
 use recant_ast::check::check;
 use recant_ast::contracts::{Contract, Contracted, Loops, ProcBudget, Region};
-use recant_ast::diag::Diagnostic;
+use recant_ast::diag::{Code, Diagnostic};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 pub struct ImportSnapshot {
     by_path: HashMap<PathBuf, String>,
     by_key: HashMap<PathBuf, String>,
+    read_errors: HashMap<PathBuf, String>,
     manifests: Vec<crate::manifest::Manifest>,
+    bad_manifests: HashMap<PathBuf, crate::manifest::Error>,
 }
 
 impl ImportSnapshot {
@@ -29,10 +31,16 @@ impl ImportSnapshot {
     ) -> Self {
         let mut by_path = HashMap::new();
         let mut by_key = HashMap::new();
+        let mut read_errors = HashMap::new();
         let mut manifests = file_known.to_vec();
         for (key, res) in sources {
-            if let Ok(src) = res {
-                by_key.insert(key.clone(), src.clone());
+            match res {
+                Ok(src) => {
+                    by_key.insert(key.clone(), src.clone());
+                }
+                Err(err) => {
+                    read_errors.insert(key.clone(), err.clone());
+                }
             }
         }
         for m in modules {
@@ -47,13 +55,28 @@ impl ImportSnapshot {
         Self {
             by_path,
             by_key,
+            read_errors,
             manifests,
+            bad_manifests: HashMap::new(),
         }
+    }
+
+    pub(crate) fn with_bad_manifests(
+        mut self,
+        bad_manifests: HashMap<PathBuf, crate::manifest::Error>,
+    ) -> Self {
+        self.bad_manifests = bad_manifests;
+        self
     }
 
     #[doc = "All manifests loaded during this parse, for reuse without re-reading `recant.toml`."]
     pub fn manifests(&self) -> &[crate::manifest::Manifest] {
         &self.manifests
+    }
+
+    #[doc = "Manifest discovery failures recorded during this parse, keyed by manifest path."]
+    pub fn bad_manifests(&self) -> &HashMap<PathBuf, crate::manifest::Error> {
+        &self.bad_manifests
     }
 
     #[doc = "Imported source texts keyed by resolved path."]
@@ -66,6 +89,11 @@ impl ImportSnapshot {
         &self.by_key
     }
 
+    #[doc = "Imported source read errors keyed by canonical or virtual path."]
+    pub fn read_errors(&self) -> &HashMap<PathBuf, String> {
+        &self.read_errors
+    }
+
     pub(crate) fn merge(&mut self, other: Self) {
         for (path, src) in other.by_path {
             self.by_path.entry(path).or_insert(src);
@@ -73,10 +101,16 @@ impl ImportSnapshot {
         for (key, src) in other.by_key {
             self.by_key.entry(key).or_insert(src);
         }
+        for (key, err) in other.read_errors {
+            self.read_errors.entry(key).or_insert(err);
+        }
         for m in other.manifests {
             if !self.manifests.iter().any(|k| k.path() == m.path()) {
                 self.manifests.push(m);
             }
+        }
+        for (path, err) in other.bad_manifests {
+            self.bad_manifests.entry(path).or_insert(err);
         }
     }
 
@@ -85,8 +119,12 @@ impl ImportSnapshot {
         if let Some(src) = self.by_path.get(path) {
             return Ok(src.clone());
         }
-        if let Some(src) = self.by_key.get(&crate::imports_load::normalize_key(path)) {
+        let key = crate::imports_load::normalize_key(path);
+        if let Some(src) = self.by_key.get(&key) {
             return Ok(src.clone());
+        }
+        if let Some(err) = self.read_errors.get(&key) {
+            return Err(std::io::Error::other(err.clone()));
         }
         std::fs::read_to_string(path)
     }
@@ -321,9 +359,37 @@ pub fn parse_file_configured(
     src: &str,
     opts: &ParseFileOptions<'_>,
 ) -> Result<ParsedFile, Box<ParseFileError>> {
+    parse_file_configured_with_maps(path, src, opts, None, None)
+}
+
+#[doc = "Parse and check `src` as `path` using [`ParseFileOptions`] while borrowing shared valid and failed manifest caches in O(1)."]
+pub fn parse_file_configured_cached(
+    path: &Path,
+    src: &str,
+    opts: &ParseFileOptions<'_>,
+    shared_manifests: &HashMap<PathBuf, crate::manifest::Manifest>,
+    shared_bad_manifests: &HashMap<PathBuf, crate::manifest::Error>,
+) -> Result<ParsedFile, Box<ParseFileError>> {
+    parse_file_configured_with_maps(
+        path,
+        src,
+        opts,
+        Some(shared_manifests),
+        Some(shared_bad_manifests),
+    )
+}
+
+fn parse_file_configured_with_maps(
+    path: &Path,
+    src: &str,
+    opts: &ParseFileOptions<'_>,
+    shared_manifests: Option<&HashMap<PathBuf, crate::manifest::Manifest>>,
+    shared_bad_manifests: Option<&HashMap<PathBuf, crate::manifest::Error>>,
+) -> Result<ParsedFile, Box<ParseFileError>> {
     let parse_pass = |text: &str,
                       read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
-                      known: Vec<crate::manifest::Manifest>| {
+                      known: Vec<crate::manifest::Manifest>,
+                      bad: HashMap<PathBuf, crate::manifest::Error>| {
         crate::parse::parse_file_contracted_configured(
             path,
             text,
@@ -333,6 +399,9 @@ pub fn parse_file_configured(
             opts.capture_doc,
             opts.manifest.clone(),
             known,
+            shared_manifests,
+            shared_bad_manifests,
+            bad,
         )
     };
     let finish_stub = |mut parsed: ParsedFile, prev: ImportSnapshot| {
@@ -354,6 +423,12 @@ pub fn parse_file_configured(
     };
     let retry_with_stub =
         |orig_ds: Vec<Diagnostic>, first_snap: ImportSnapshot| match opts.library_stub {
+            Some(_) if opts.keep_orig_err && orig_ds.iter().any(|d| d.code == Code::Import) => {
+                Err(Box::new(ParseFileError {
+                    diagnostics: orig_ds,
+                    imports: first_snap,
+                }))
+            }
             Some(stub) => {
                 let stubbed = format!("{src}{stub}");
                 let read = |p: &Path| {
@@ -364,10 +439,14 @@ pub fn parse_file_configured(
                     if let Some(s) = first_snap.by_key().get(&key) {
                         return Ok(s.clone());
                     }
+                    if let Some(err) = first_snap.read_errors().get(&key) {
+                        return Err(std::io::Error::other(err.clone()));
+                    }
                     (opts.read)(p)
                 };
                 let known = merged_known(&first_snap);
-                match parse_pass(&stubbed, &read, known).and_then(finish_parsed_file_snap) {
+                let bad = first_snap.bad_manifests().clone();
+                match parse_pass(&stubbed, &read, known, bad).and_then(finish_parsed_file_snap) {
                     Ok(parsed) => Ok(finish_stub(parsed, first_snap)),
                     Err(mut retry_err) => {
                         retry_err.imports.merge(first_snap);
@@ -383,7 +462,12 @@ pub fn parse_file_configured(
                 imports: first_snap,
             })),
         };
-    match parse_pass(src, opts.read, opts.known_manifests.to_vec()) {
+    match parse_pass(
+        src,
+        opts.read,
+        opts.known_manifests.to_vec(),
+        HashMap::new(),
+    ) {
         Ok((program, found, edition)) => match check(&program) {
             Ok(_) => Ok(pack_parsed_file(program, found, edition)),
             Err(orig_ds) => retry_with_stub(orig_ds, found.imported_sources),
@@ -456,19 +540,5 @@ pub fn parse_file_with(
     src: &str,
     read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
 ) -> Result<Contracted, Vec<Diagnostic>> {
-    let (program, found, edition) = crate::parse::parse_file_with(path, src, read)?;
-    check(&program)?;
-    Ok(Contracted {
-        program,
-        edition,
-        contracts: found.list,
-        denied: found.denied,
-        budgets: found.budgets,
-        origins: found.origins,
-        borrows: found.borrows,
-        declared: found.declared,
-        enum_tags: found.enum_tags,
-        arrays: found.arrays,
-        loops: found.loops,
-    })
+    Ok(finish_parsed_file(crate::parse::parse_file_with(path, src, read)?)?.contracted)
 }

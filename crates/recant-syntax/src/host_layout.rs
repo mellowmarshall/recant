@@ -87,7 +87,7 @@ pub fn read(src: &str) -> Result<Layout, Vec<Diagnostic>> {
 
 #[doc = "Read host layouts with file-relative imports and type aliases."]
 pub fn read_file(path: &std::path::Path, src: &str) -> Result<Layout, Vec<Diagnostic>> {
-    let file = crate::parse::FileContext::new(path, &|p| std::fs::read_to_string(p))
+    let file = crate::file_context::FileContext::new(path, &|p| std::fs::read_to_string(p))
         .map_err(|d| vec![d])?;
     read_with(src, Some(&file), false, false)
 }
@@ -108,13 +108,13 @@ pub fn read_file_tagged_with(
     cpp: bool,
     read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
 ) -> Result<Layout, Vec<Diagnostic>> {
-    let file = crate::parse::FileContext::new(path, read).map_err(|d| vec![d])?;
+    let file = crate::file_context::FileContext::new(path, read).map_err(|d| vec![d])?;
     read_with(src, Some(&file), true, cpp)
 }
 
 fn read_with(
     src: &str,
-    file: Option<&crate::parse::FileContext<'_>>,
+    file: Option<&crate::file_context::FileContext<'_>>,
     tagged_enums: bool,
     cpp: bool,
 ) -> Result<Layout, Vec<Diagnostic>> {
@@ -180,7 +180,7 @@ fn read_with(
 
 #[doc = "Capture a tagged host layout and optional root constants from an already-parsed CST and imported module set without re-parsing."]
 pub(crate) fn capture(
-    file: Option<&crate::parse::FileContext<'_>>,
+    file: Option<&crate::file_context::FileContext<'_>>,
     tokens: &[Token],
     tree: &Cst,
     initial: &structs::StructLayout,

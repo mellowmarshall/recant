@@ -1,9 +1,101 @@
 use crate::exit::Exit;
 use crate::stages::{self, fail};
-use std::collections::BTreeSet;
+use recant_syntax::contracts::ImportSnapshot;
+use recant_syntax::manifest::{Error as ManifestError, Manifest};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Default)]
+pub(super) struct DiffCache {
+    pub manifests: HashMap<PathBuf, Manifest>,
+    pub bad_manifests: HashMap<PathBuf, ManifestError>,
+    by_canon: HashMap<PathBuf, String>,
+    read_errors: HashMap<PathBuf, String>,
+}
+
+impl DiffCache {
+    fn normalize_key(path: &Path) -> PathBuf {
+        if let Ok(canon) = std::fs::canonicalize(path) {
+            return canon;
+        }
+        let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut cur = PathBuf::new();
+        for comp in abs.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    cur.pop();
+                }
+                other => {
+                    cur.push(other.as_os_str());
+                    if let Ok(canon) = std::fs::canonicalize(&cur) {
+                        cur = canon;
+                    }
+                }
+            }
+        }
+        cur
+    }
+
+    pub fn record_manifest(&mut self, manifest: Option<&Manifest>) {
+        if let Some(m) = manifest {
+            self.manifests
+                .entry(m.path().to_path_buf())
+                .or_insert_with(|| m.clone());
+        }
+    }
+
+    pub fn record_source_key(&mut self, key: PathBuf, src: &str) {
+        self.by_canon.insert(key, src.to_owned());
+    }
+
+    pub fn record_snapshot(&mut self, snap: &ImportSnapshot) {
+        for manifest in snap.manifests() {
+            self.manifests
+                .entry(manifest.path().to_path_buf())
+                .or_insert_with(|| manifest.clone());
+        }
+        for (path, err) in snap.bad_manifests() {
+            self.bad_manifests
+                .entry(path.clone())
+                .or_insert_with(|| err.clone());
+        }
+        for (key, err) in snap.read_errors() {
+            self.read_errors
+                .entry(key.clone())
+                .or_insert_with(|| err.clone());
+        }
+        for (key, src) in snap.by_key() {
+            self.by_canon
+                .entry(key.clone())
+                .or_insert_with(|| src.clone());
+        }
+    }
+
+    fn lookup_key(&self, key: &Path) -> Option<Result<String, String>> {
+        if let Some(src) = self.by_canon.get(key) {
+            return Some(Ok(src.clone()));
+        }
+        self.read_errors.get(key).cloned().map(Err)
+    }
+
+    fn read_cached(&self, path: &Path) -> Option<Result<String, String>> {
+        if let Some(hit) = self.lookup_key(path) {
+            return Some(hit);
+        }
+        self.lookup_key(&Self::normalize_key(path))
+    }
+
+    pub fn read_import(&self, path: &Path) -> std::io::Result<String> {
+        match self.read_cached(path) {
+            Some(Ok(src)) => Ok(src),
+            Some(Err(err)) => Err(std::io::Error::other(err)),
+            None => std::fs::read_to_string(path),
+        }
+    }
+}
 
 pub(super) struct Input {
     pub display: String,
@@ -91,11 +183,15 @@ fn materialize(
 }
 
 impl Input {
+    pub fn is_materialized(&self) -> bool {
+        self.temp.is_some()
+    }
+
     pub fn from_stdin(
         display: &str,
         unnamed: bool,
         src: String,
-        manifest: Option<recant_syntax::manifest::Manifest>,
+        manifest: Option<Manifest>,
     ) -> Self {
         Self {
             display: display.to_owned(),
@@ -110,7 +206,7 @@ impl Input {
         }
     }
 
-    pub fn load(name: &str) -> Result<Self, Exit> {
+    pub fn load_cached(name: &str, cache: &mut DiffCache) -> Result<Self, Exit> {
         let mut input = Self {
             display: name.into(),
             parse_path: PathBuf::from(name),
@@ -142,6 +238,17 @@ impl Input {
             let path = relative(Path::new(path))?;
             materialize(&dir, rev.trim(), &path, &mut BTreeSet::new())?;
             input.parse_path = dir.join(path);
+        }
+        if input.temp.is_none() {
+            let key = DiffCache::normalize_key(&input.parse_path);
+            if let Some(Ok(cached)) = cache.lookup_key(&key) {
+                input.src = cached;
+                return Ok(input);
+            }
+            let read_path = input.parse_path.to_string_lossy();
+            input.src = stages::read(&read_path)?;
+            cache.record_source_key(key, &input.src);
+            return Ok(input);
         }
         let read_path = input.parse_path.to_string_lossy();
         input.src = stages::read(&read_path)?;

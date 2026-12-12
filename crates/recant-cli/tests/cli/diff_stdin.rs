@@ -1450,3 +1450,304 @@ fn diff_help_man_and_completions_list_stdin() {
         fish.out
     );
 }
+
+#[test]
+fn diff_stdin_same_path_keeps_stdin_and_on_disk_sources_distinct() {
+    let tree = Tree::new(
+        "diff-stdin-same-path",
+        &[("a.rc", CLEAN_BASE), ("b.rc", CLEAN_TARGET)],
+    );
+    let expected_fwd = diff_pipe(tree.path(), &["--json", "a.rc", "b.rc"], "");
+    assert_eq!(expected_fwd.code, Some(Exit::Ok as i32));
+
+    let stdin_as_target = diff_pipe(
+        tree.path(),
+        &["--json", "a.rc", "-", "--stdin-filepath", "a.rc"],
+        CLEAN_TARGET,
+    );
+    assert_eq!(
+        stdin_as_target.code,
+        Some(Exit::Ok as i32),
+        "{}",
+        stdin_as_target.show()
+    );
+    assert!(
+        stdin_as_target.out.contains("\"delta\"") && !stdin_as_target.out.contains("\"same\":true"),
+        "{}",
+        stdin_as_target.show()
+    );
+
+    let stdin_as_base = diff_pipe(
+        tree.path(),
+        &["--json", "-", "a.rc", "--stdin-filepath", "a.rc"],
+        CLEAN_TARGET,
+    );
+    assert_eq!(
+        stdin_as_base.code,
+        Some(Exit::Ok as i32),
+        "{}",
+        stdin_as_base.show()
+    );
+    assert_ne!(stdin_as_base.out, stdin_as_target.out);
+
+    let same_file = diff_pipe(tree.path(), &["--json", "a.rc", "a.rc"], "");
+    assert_eq!(
+        same_file.code,
+        Some(Exit::Ok as i32),
+        "{}",
+        same_file.show()
+    );
+}
+
+#[cfg(unix)]
+fn mkfifo(path: &Path) {
+    let status = Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("mkfifo runs");
+    assert!(status.success(), "mkfifo failed for {}", path.display());
+}
+
+#[cfg(unix)]
+fn write_fifo_bounded(
+    fifo: &Path,
+    data: &[u8],
+    child: &mut std::process::Child,
+) -> Result<(), String> {
+    use std::sync::mpsc;
+
+    let path = fifo.to_path_buf();
+    let payload = data.to_vec();
+    let (tx, rx) = mpsc::channel();
+    let handle = std::thread::spawn(recant_meter::carry(move || {
+        let res = (|| -> io::Result<()> {
+            let mut file = fs::OpenOptions::new().write(true).open(&path)?;
+            file.write_all(&payload)?;
+            Ok(())
+        })();
+        let _ = tx.send(res.map_err(|e| e.to_string()));
+    }));
+    match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(res) => {
+            let _ = handle.join();
+            res
+        }
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _drain = fs::OpenOptions::new().read(true).write(true).open(fifo);
+            let _ = handle.join();
+            Err(format!("timed out feeding FIFO {}", fifo.display()))
+        }
+    }
+}
+
+#[cfg(unix)]
+fn wait_output_bounded(mut child: std::process::Child) -> Result<std::process::Output, String> {
+    use std::io::Read;
+
+    let stdout_pipe = child.stdout.take().expect("piped stdout");
+    let stderr_pipe = child.stderr.take().expect("piped stderr");
+    let out_reader = std::thread::spawn(recant_meter::carry(move || {
+        let mut buf = Vec::new();
+        let mut pipe = stdout_pipe;
+        let _ = pipe.read_to_end(&mut buf);
+        buf
+    }));
+    let err_reader = std::thread::spawn(recant_meter::carry(move || {
+        let mut buf = Vec::new();
+        let mut pipe = stderr_pipe;
+        let _ = pipe.read_to_end(&mut buf);
+        buf
+    }));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = out_reader.join().unwrap_or_default();
+                let stderr = err_reader.join().unwrap_or_default();
+                return Ok(std::process::Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err("timed out waiting for child process".into());
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err(format!("wait failed: {e}"));
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn diff_fifo_probes_open_manifest_and_shared_imports_once() {
+    let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\npkg = { path = \"vendor\" }\n";
+    let leaf = "edition \"2027\"\nconst fn step() -> u32 { 1 }\n";
+    let lib = "edition \"2027\"\nimport \"leaf.rc\" as leaf\nstruct Boxed { v: u32 }\nconst STEP: u32 = leaf::step()\n";
+    let base_src = "// run: { b.v = 4 } -> { b.v = 5 }\nedition \"2027\"\nimport \"pkg/lib.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n}\n";
+    let target_src = "// run: { b.v = 4 } -> { b.v = 6 }\nedition \"2027\"\nimport \"pkg/lib.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n  b.v += pkg::STEP\n}\n";
+
+    for (tag, args, stdin_payload) in [
+        (
+            "diff-fifo-files",
+            vec!["diff", "--json", "a.rc", "b.rc"],
+            None,
+        ),
+        (
+            "diff-fifo-base-stdin",
+            vec!["diff", "--json", "-", "b.rc", "--stdin-filepath", "a.rc"],
+            Some(base_src),
+        ),
+        (
+            "diff-fifo-target-stdin",
+            vec!["diff", "--json", "a.rc", "-", "--stdin-filepath", "b.rc"],
+            Some(target_src),
+        ),
+    ] {
+        let tree = Tree::new(tag, &[("a.rc", base_src), ("b.rc", target_src)]);
+        fs::create_dir_all(tree.path().join("vendor")).expect("vendor dir");
+        let m_fifo = tree.path().join("recant.toml");
+        mkfifo(&m_fifo);
+        let lib_fifo = tree.path().join("vendor/lib.rc");
+        mkfifo(&lib_fifo);
+        let leaf_fifo = tree.path().join("vendor/leaf.rc");
+        mkfifo(&leaf_fifo);
+
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_recant"));
+        cmd.args(&args)
+            .current_dir(tree.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if stdin_payload.is_some() {
+            cmd.stdin(Stdio::piped());
+        } else {
+            cmd.stdin(Stdio::null());
+        }
+        let mut child = cmd.spawn().expect("spawn recant diff");
+
+        write_fifo_bounded(&m_fifo, manifest.as_bytes(), &mut child)
+            .expect("feed manifest FIFO once");
+        fs::remove_file(&m_fifo).expect("remove manifest FIFO");
+        fs::write(&m_fifo, "[broken]\n").expect("replace manifest with malformed file");
+
+        if let Some(payload) = stdin_payload {
+            let mut stdin = child.stdin.take().expect("piped stdin");
+            stdin
+                .write_all(payload.as_bytes())
+                .expect("write diff stdin");
+        }
+
+        write_fifo_bounded(&lib_fifo, lib.as_bytes(), &mut child).expect("feed lib FIFO once");
+        fs::remove_file(&lib_fifo).expect("remove lib FIFO");
+        fs::write(&lib_fifo, "broken syntax").expect("replace lib with invalid syntax");
+
+        write_fifo_bounded(&leaf_fifo, leaf.as_bytes(), &mut child).expect("feed leaf FIFO once");
+
+        let out = wait_output_bounded(child).expect("wait recant diff");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(Exit::Ok as i32),
+            "{tag}: stdout={stdout}\nstderr={stderr}"
+        );
+        assert_eq!(stderr, "", "{tag}: stderr={stderr}");
+        assert!(stdout.contains("\"base\""), "{tag}: stdout={stdout}");
+    }
+
+    let alias_tree = Tree::new("diff-fifo-same-file-alias", &[]);
+    let a_fifo = alias_tree.path().join("a.rc");
+    mkfifo(&a_fifo);
+    let mut alias_child = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .args(["diff", "--json", "a.rc", "./a.rc"])
+        .current_dir(alias_tree.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn recant diff alias");
+    write_fifo_bounded(&a_fifo, CLEAN_BASE.as_bytes(), &mut alias_child)
+        .expect("feed same-file FIFO once");
+    let alias_out = wait_output_bounded(alias_child).expect("wait recant diff alias");
+    let alias_stdout = String::from_utf8_lossy(&alias_out.stdout);
+    let alias_stderr = String::from_utf8_lossy(&alias_out.stderr);
+    assert_eq!(
+        alias_out.status.code(),
+        Some(Exit::Ok as i32),
+        "alias: stdout={alias_stdout}\nstderr={alias_stderr}"
+    );
+    assert_eq!(alias_stderr, "", "alias: stderr={alias_stderr}");
+    assert!(
+        alias_stdout.contains("\"base\":\"a.rc\",\"target\":\"./a.rc\""),
+        "alias: stdout={alias_stdout}"
+    );
+
+    let retarget_tree = Tree::new(
+        "diff-fifo-symlink-retarget",
+        &[
+            (
+                "a.rc",
+                "edition \"2027\"\nimport \"link.rc\" as lib\nx: u32\nfn main() {\n  x += lib::STEP\n}\n",
+            ),
+            (
+                "b.rc",
+                "edition \"2027\"\nimport \"vendor/other.rc\" as other\nx: u32\nfn main() {\n  x += other::OTHER\n}\n",
+            ),
+            (
+                "vendor/other.rc",
+                "edition \"2027\"\nconst OTHER: u32 = 2\n",
+            ),
+        ],
+    );
+    let r_lib_fifo = retarget_tree.path().join("vendor/lib.rc");
+    mkfifo(&r_lib_fifo);
+    let r_leaf_fifo = retarget_tree.path().join("vendor/leaf.rc");
+    mkfifo(&r_leaf_fifo);
+    let r_link = retarget_tree.path().join("link.rc");
+    std::os::unix::fs::symlink("vendor/lib.rc", &r_link).expect("symlink link.rc -> vendor/lib.rc");
+    let r_lib_src =
+        "edition \"2027\"\nimport \"vendor/leaf.rc\" as leaf\nconst STEP: u32 = leaf::step()\n";
+    let mut r_child = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .args(["diff", "--json", "a.rc", "b.rc"])
+        .current_dir(retarget_tree.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn recant diff retarget");
+    write_fifo_bounded(&r_lib_fifo, r_lib_src.as_bytes(), &mut r_child)
+        .expect("feed retarget lib FIFO once");
+    fs::remove_file(&r_link).expect("remove link.rc");
+    std::os::unix::fs::symlink("vendor/other.rc", &r_link)
+        .expect("retarget link.rc -> vendor/other.rc");
+    write_fifo_bounded(&r_leaf_fifo, leaf.as_bytes(), &mut r_child)
+        .expect("feed retarget leaf FIFO once");
+    let r_out = wait_output_bounded(r_child).expect("wait recant diff retarget");
+    let r_stdout = String::from_utf8_lossy(&r_out.stdout);
+    let r_stderr = String::from_utf8_lossy(&r_out.stderr);
+    assert_eq!(
+        r_out.status.code(),
+        Some(Exit::Ok as i32),
+        "retarget: stdout={r_stdout}\nstderr={r_stderr}"
+    );
+    assert_eq!(r_stderr, "", "retarget: stderr={r_stderr}");
+    assert!(
+        r_stdout.contains("\"base\":\"a.rc\",\"target\":\"b.rc\""),
+        "retarget: stdout={r_stdout}"
+    );
+}

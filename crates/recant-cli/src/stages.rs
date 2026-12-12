@@ -100,24 +100,63 @@ pub(crate) fn compile_native_with_manifest(
     need_layout: bool,
     manifest: Option<Option<recant_syntax::manifest::Manifest>>,
 ) -> Result<CompiledNative, Exit> {
-    let parsed = match manifest {
-        Some(manifest) => recant_syntax::contracts::parse_file_with_layout_manifest(
-            parse_path,
-            src,
-            need_layout,
-            manifest,
-        ),
-        None => {
-            recant_syntax::contracts::parse_file_with_layout_result(parse_path, src, need_layout)
-        }
+    let empty_manifests = std::collections::HashMap::new();
+    let empty_bad = std::collections::HashMap::new();
+    compile_native_cached(
+        display,
+        parse_path,
+        src,
+        opt,
+        need_layout,
+        manifest,
+        &empty_manifests,
+        &empty_bad,
+        &|p| std::fs::read_to_string(p),
+    )
+}
+
+#[doc = "Compile `src` once with shared manifest and import caches."]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compile_native_cached(
+    display: &str,
+    parse_path: &Path,
+    src: &str,
+    opt: bool,
+    need_layout: bool,
+    manifest: Option<Option<recant_syntax::manifest::Manifest>>,
+    known_manifests: &std::collections::HashMap<
+        std::path::PathBuf,
+        recant_syntax::manifest::Manifest,
+    >,
+    bad_manifests: &std::collections::HashMap<std::path::PathBuf, recant_syntax::manifest::Error>,
+    read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
+) -> Result<CompiledNative, Exit> {
+    let opts = recant_syntax::contracts::ParseFileOptions {
+        read,
+        has_virtual: None,
+        manifest,
+        known_manifests: &[],
+        capture_layout: need_layout,
+        capture_doc: false,
+        library_stub: None,
+        keep_orig_err: false,
     };
-    let (contracted, layout, imports) = match parsed {
-        Ok(x) => x,
-        Err(ds) => {
-            report(display, &ds, src);
+    let parsed = match recant_syntax::contracts::parse_file_configured_cached(
+        parse_path,
+        src,
+        &opts,
+        known_manifests,
+        bad_manifests,
+    ) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            report(display, &err.diagnostics, src);
             return Err(Exit::Diagnostics);
         }
     };
+    let contracted = parsed.contracted;
+    let layout = parsed.host_layout;
+    let imports = parsed.imports;
     let denied = crate::analyze_deny::Denied {
         names: contracted.denied.clone(),
         origins: contracted.origins.clone(),

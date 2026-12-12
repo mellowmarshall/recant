@@ -14,7 +14,7 @@ use crate::bench::args::Pct;
 use crate::check_prove::{Proofs, prove_contracted};
 use crate::exit::Exit;
 use crate::stages::{self, fail};
-use input::Input;
+use input::{DiffCache, Input};
 use recant_ast::contracts::Contracted;
 use recant_ast::runs::Run;
 use recant_mir::ir::Module;
@@ -204,16 +204,36 @@ struct Report {
     proof: Option<(Proofs, Proofs)>,
 }
 
-fn compile_side(a: &Args, i: &Input) -> Result<(stages::CompiledNative, Vec<Run>), Exit> {
+fn compile_side(
+    a: &Args,
+    i: &Input,
+    cache: &mut DiffCache,
+) -> Result<(stages::CompiledNative, Vec<Run>), Exit> {
     let need_layout = !a.sets.is_empty() || crate::named_runs::has_named(&i.src);
-    let compiled = stages::compile_native_with_manifest(
-        &i.display,
-        &i.parse_path,
-        &i.src,
-        a.opt,
-        need_layout,
-        i.manifest.clone(),
-    )?;
+    let compiled = if i.is_materialized() {
+        stages::compile_native_with_manifest(
+            &i.display,
+            &i.parse_path,
+            &i.src,
+            a.opt,
+            need_layout,
+            i.manifest.clone(),
+        )?
+    } else {
+        let compiled = stages::compile_native_cached(
+            &i.display,
+            &i.parse_path,
+            &i.src,
+            a.opt,
+            need_layout,
+            i.manifest.clone(),
+            &cache.manifests,
+            &cache.bad_manifests,
+            &|p| cache.read_import(p),
+        )?;
+        cache.record_snapshot(&compiled.imports);
+        compiled
+    };
     let runs = crate::named_runs::runs_prepared(&i.src, &compiled.module, compiled.layout.as_ref())
         .map_err(|e| fail(Exit::Diagnostics, format!("{}: {e}", i.display)))?;
     Ok((compiled, runs))
@@ -372,9 +392,11 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     } else {
         (None, None)
     };
+    let mut cache = DiffCache::default();
+    cache.record_manifest(stdin_manifest.as_ref());
     let (base, target) = match (a.base_stdin, a.target_stdin) {
         (true, false) => {
-            let target = Input::load(&a.target)?;
+            let target = Input::load_cached(&a.target, &mut cache)?;
             let src = read_stdin(a.base_display())?;
             let base = Input::from_stdin(
                 a.base_display(),
@@ -385,7 +407,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
             (base, target)
         }
         (false, true) => {
-            let base = Input::load(&a.base)?;
+            let base = Input::load_cached(&a.base, &mut cache)?;
             let src = read_stdin(a.target_display())?;
             let target = Input::from_stdin(
                 a.target_display(),
@@ -395,11 +417,14 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
             );
             (base, target)
         }
-        (false, false) => (Input::load(&a.base)?, Input::load(&a.target)?),
+        (false, false) => (
+            Input::load_cached(&a.base, &mut cache)?,
+            Input::load_cached(&a.target, &mut cache)?,
+        ),
         (true, true) => unreachable!("parse rejects stdin for both sides"),
     };
-    let (bc, bl) = compile_side(a, &base)?;
-    let (tc, tl) = compile_side(a, &target)?;
+    let (bc, bl) = compile_side(a, &base, &mut cache)?;
+    let (tc, tl) = compile_side(a, &target, &mut cache)?;
     if a.zero_burn {
         crate::zero_burn_gate::refuse(a.target_display(), &tc.module)?;
     }

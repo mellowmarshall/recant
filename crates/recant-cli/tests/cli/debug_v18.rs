@@ -256,14 +256,17 @@ fn debug_v18_rejects_bad_arguments_and_updates_help() {
     script(
         WORK,
         FLAGS,
-        "return; return 1; rreturn 2; returns main helper; returns ghost; help; HELP",
+        "return; return 1; rreturn 2; returns main helper; returns ghost; returns HELPER; RETURNS helper; help; HELP",
         r#"
 assert r[1]['ok'] and r[1]['step'] == 4
 for idx in (2, 3):
   assert not r[idx]['ok'] and r[idx]['error'] == 'too many arguments' and r[idx]['step'] == 4
 assert not r[4]['ok'] and r[4]['error'] == 'expected at most one procedure' and r[4]['step'] == 4
 assert not r[5]['ok'] and r[5]['error'] == 'unknown procedure `ghost`' and r[5]['step'] == 4
-for j in r[6:8]:
+assert not r[6]['ok'] and r[6]['error'] == 'unknown procedure `HELPER`' and r[6]['step'] == 4
+assert r[7]['ok'] and r[7]['step'] == 4 and r[7]['audit']['target'] == 'helper'
+assert [e['step'] for e in r[7]['audit']['events']] == [6, 12]
+for j in r[8:10]:
   assert j['ok'] and j['step'] == 4 and 'audit' not in j
   assert 'return, rreturn: run to the next or previous procedure return step (hit return).' in j['output']
   assert 'returns [PROC]: list every return step of the trace, or only those in PROC,' in j['output']

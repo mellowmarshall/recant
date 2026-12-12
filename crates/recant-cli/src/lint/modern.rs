@@ -1,5 +1,5 @@
 use super::rules::{Surface, children};
-use super::{Checked, Edit, Finding, Rule, cast_types, fix};
+use super::{Checked, Edit, Finding, Rule, cast_types, fix, uncompute};
 use recant_ast::span::Span;
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule as Syntax;
@@ -9,6 +9,7 @@ pub(super) fn scan(
     path: &Path,
     source: &Surface<'_>,
     tree: &Cst,
+    uncompute: &uncompute::Analyzer<'_>,
     checked: &Checked,
     findings: &mut Vec<Finding>,
 ) {
@@ -23,9 +24,9 @@ pub(super) fn scan(
     while let Some(node) = nodes.pop() {
         match node.rule {
             Syntax::LocalStatement => candidates.extend(
-                manual(source, node)
+                manual(source, node, uncompute)
                     .filter(&valid)
-                    .or_else(|| source.manual_uncompute(node, &valid)),
+                    .or_else(|| source.manual_uncompute(node, uncompute, &valid)),
             ),
             Syntax::Statements => skips(source, node, &mut candidates),
             _ => {}
@@ -88,7 +89,11 @@ pub(super) fn with_setup(
     }
 }
 
-fn manual(source: &Surface<'_>, node: &Cst) -> Option<Finding> {
+fn manual(
+    source: &Surface<'_>,
+    node: &Cst,
+    uncompute: &uncompute::Analyzer<'_>,
+) -> Option<Finding> {
     let [init, close]: [&Cst; 2] = children(node, Syntax::Expression)
         .collect::<Vec<_>>()
         .try_into()
@@ -97,6 +102,9 @@ fn manual(source: &Surface<'_>, node: &Cst) -> Option<Finding> {
         return None;
     }
     let body = children(node, Syntax::Statements).next()?;
+    if !uncompute.manual_safe(node, init, body) {
+        return None;
+    }
     let span = source.span(node);
     let local = &source.tokens[node.start];
     let init_end = source.span(init).end;

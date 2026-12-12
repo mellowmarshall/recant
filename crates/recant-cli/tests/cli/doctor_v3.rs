@@ -574,6 +574,33 @@ assert checks["sources"]["status"] == "ok" and checks["sources"]["version"] == "
 assert checks["sources"]["status"] == "ok" and checks["sources"]["version"] == "1 .rc file", checks["sources"]
 "#,
     );
+
+    let chained_dep = scratch.path().join("chained_dep_proj");
+    write(
+        &chained_dep,
+        "recant.toml",
+        &format!("{PACKAGE}[dependencies]\nlib = 'vendor/lib'\n"),
+    );
+    write(&chained_dep, "src/main.rc", SOURCE);
+    fs::create_dir_all(chained_dep.join("vendor")).expect("create vendor");
+    std::os::unix::fs::symlink(shared.join("dep_dir"), chained_dep.join("vendor/lib"))
+        .expect("symlink vendor/lib");
+    let proj_hops = scratch.path().join("proj_hops");
+    fs::create_dir_all(&proj_hops).expect("create proj_hops");
+    let mut proj_prev = chained_dep;
+    for i in 0..40 {
+        let next = proj_hops.join(format!("proj_{i:02}"));
+        std::os::unix::fs::symlink(&proj_prev, &next).expect("create project hop symlink");
+        proj_prev = next;
+    }
+    passing(
+        &scratch,
+        &proj_prev,
+        r#"
+assert checks["sources"]["status"] == "ok" and checks["sources"]["version"] == "2 .rc files", checks["sources"]
+assert checks["dependencies"]["status"] == "ok" and checks["dependencies"]["version"] == "1 dependency", checks["dependencies"]
+"#,
+    );
 }
 
 #[cfg(unix)]

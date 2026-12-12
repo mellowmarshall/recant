@@ -231,9 +231,10 @@ fn test_roots(root: &Path, roots: &[PathBuf]) -> Check {
 }
 
 fn dependencies(m: &Manifest) -> Check {
+    let base = fs::canonicalize(m.root()).unwrap_or_else(|_| m.root().to_owned());
     let (mut missing, mut bad) = (Vec::new(), Vec::new());
     for (name, rel) in &m.dependencies {
-        let path = m.root().join(rel);
+        let path = base.join(rel);
         let Ok(meta) = fs::metadata(&path) else {
             missing.push(format!("{name} ({})", rel.display()));
             continue;

@@ -27,6 +27,12 @@ panic = "abort"
 codegen-units = 1
 lto = true
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # The test-time engines (the R-MIR interpreter, the PISA-T emulator, the
 # backend, the lifter, the optimizer, the certificate builder and the
 # layout router) are

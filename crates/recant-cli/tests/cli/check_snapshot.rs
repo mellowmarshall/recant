@@ -482,3 +482,271 @@ fn settled_symlink_batch_and_stdin_fir_preserve_display_and_refusal() {
         missing.err
     );
 }
+
+fn json_string_after<'a>(json: &'a str, needle: &str) -> &'a str {
+    let start = json.find(needle).expect(needle) + needle.len();
+    let bytes = json.as_bytes();
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return &json[start..i],
+            _ => i += 1,
+        }
+    }
+    panic!("unterminated JSON string after {needle}");
+}
+
+#[test]
+fn deny_thermodynamic_loss_on_declared_arrays_with_and_without_run_lines() {
+    let single =
+        "edition \"2027\"\na: [u32; 4]\n#[deny(thermodynamic_loss)]\nfn main() { a[2] += 9 }\n";
+    let helper = "edition \"2027\"\nfn bump(arr: &mut [u32; 4], out: &mut u32) {\n  local tmp: [u32; 2] {\n    tmp[1] += 3\n    arr[3] += tmp[1]\n    out += arr[3]\n    tmp[1] -= 3\n  } delocal tmp\n}\n";
+    let multi_imp = "edition \"2027\"\nimport \"helper.rc\" as helper\nstruct Pair { x: u32, y: u32 }\na: [u32; 4]\nb: [Pair; 2]\ntotal: u32\n#[deny(thermodynamic_loss)]\nfn main() {\n  b[1].y += 4\n  cant helper::bump(&mut a, &mut total)\n}\n";
+    let imp_denied = "edition \"2027\"\n#[deny(thermodynamic_loss)]\nfn touch(arr: &mut [u32; 4]) {\n  arr[2] += 9\n}\n";
+    let imp_root = "edition \"2027\"\nimport \"imp_denied.rc\" as imp\na: [u32; 4]\nfn main() {\n  cant imp::touch(&mut a)\n}\n";
+    let tier_a = "edition \"2027\"\na: [u32; 4]\nx0: u32\nx1: u32\nx2: u32\nx3: u32\n#[deny(thermodynamic_loss)]\nfn main() {\n  x0 += 1; x1 += 2; x2 += 3; x3 += 4\n  x0 += x1; x1 ^= x2; x2 += x3; x3 ^= x0\n  x0 += x1; x1 ^= x2; x2 += x3; x3 ^= x0\n  x0 += x1; x1 ^= x2; x2 += x3; x3 ^= x0\n  x0 += x1; x1 ^= x2; x2 += x3; x3 ^= x0\n  x0 += x1; x1 ^= x2; x2 += x3; x3 ^= x0\n  x0 += x1; x1 ^= x2; x2 += x3; x3 ^= x0\n  x0 += x1; x1 ^= x2; x2 += x3; x3 ^= x0\n  x0 += x1; x1 ^= x2; x2 += x3; x3 ^= x0\n  a[2] += x0\n}\n";
+    let named_run = format!("{single}// run: {{ a[2] = 1 }} -> {{ a[2] = 10 }}\n");
+    let flat_run = format!("{single}// run: [0] m [0, 0, 1, 0] -> [0] m [0, 0, 10, 0]\n");
+    let tree = Tree::new(
+        "check-snap-arr-deny",
+        &[
+            ("single.rc", single),
+            ("helper.rc", helper),
+            ("multi_imp.rc", multi_imp),
+            ("imp_denied.rc", imp_denied),
+            ("imp_root.rc", imp_root),
+            ("tier_a.rc", tier_a),
+            ("named_run.rc", &named_run),
+            ("flat_run.rc", &flat_run),
+        ],
+    );
+    let d = tree.path();
+
+    let human = recant_in(d, &["check", "single.rc"]);
+    assert_eq!(human.code, Exit::Diagnostics, "{human:?}");
+    assert!(human.out.is_empty(), "{human:?}");
+    assert!(human.err.contains("R-NRG-004"), "{human:?}");
+    assert!(human.err.contains("on the all-zero store:"), "{human:?}");
+    assert!(
+        !human.err.contains("SMem") && !human.err.contains("TMem"),
+        "{human:?}"
+    );
+
+    for (file, want_parse) in [
+        ("single.rc", single.len()),
+        ("multi_imp.rc", multi_imp.len() + helper.len()),
+        ("imp_root.rc", imp_root.len() + imp_denied.len()),
+    ] {
+        let (cj, parsed) = metered_check(d, &[file, "--json"], None);
+        assert_eq!(cj.code, Exit::Diagnostics, "{file}: {cj:?}");
+        assert!(cj.err.is_empty(), "{file}: {cj:?}");
+        assert!(
+            cj.out.contains("\"code\":\"R-NRG-004\""),
+            "{file}: {}",
+            cj.out
+        );
+        assert_eq!(parsed, want_parse as u64, "{file}");
+
+        let aj = recant_in(d, &["analyze", file, "--json"]);
+        assert_eq!(aj.code, Exit::Diagnostics, "{file}: {aj:?}");
+        assert!(aj.err.is_empty(), "{file}: {aj:?}");
+        let refusals = aj
+            .out
+            .split("\"refusals\":[{")
+            .nth(1)
+            .expect("analyze refusal");
+        let analyze_msg = json_string_after(refusals, "\"message\":\"");
+        let check_msg = json_string_after(&cj.out, "\"message\":\"");
+        assert_eq!(
+            check_msg,
+            format!("on the all-zero store: {analyze_msg}"),
+            "{file}"
+        );
+    }
+
+    let tier_a_an = recant_in(d, &["analyze", "tier_a.rc", "--json"]);
+    assert_eq!(tier_a_an.code, Exit::Ok, "{tier_a_an:?}");
+    assert!(tier_a_an.err.is_empty(), "{tier_a_an:?}");
+    assert!(
+        tier_a_an.out.contains("\"tier\":\"A\""),
+        "{}",
+        tier_a_an.out
+    );
+    assert!(
+        tier_a_an.out.contains("\"stopped\":null"),
+        "{}",
+        tier_a_an.out
+    );
+    let (tier_a_ck, p_tier_a) = metered_check(d, &["tier_a.rc", "--json"], None);
+    assert_eq!(tier_a_ck.code, Exit::Ok, "{tier_a_ck:?}");
+    assert_eq!(tier_a_ck.out, "[]\n");
+    assert!(tier_a_ck.err.is_empty(), "{tier_a_ck:?}");
+    assert_eq!(p_tier_a, tier_a.len() as u64);
+
+    for (file, want_parse) in [
+        ("named_run.rc", named_run.len()),
+        ("flat_run.rc", flat_run.len()),
+    ] {
+        let (cj, parsed) = metered_check(d, &[file, "--json"], None);
+        assert_eq!(cj.code, Exit::Diagnostics, "{file}: {cj:?}");
+        assert!(cj.err.is_empty(), "{file}: {cj:?}");
+        assert!(
+            cj.out.contains("\"code\":\"R-NRG-004\""),
+            "{file}: {}",
+            cj.out
+        );
+        assert!(
+            cj.out
+                .contains("\"message\":\"on the run from [0x0, 0x0, 0x0, 0x1, 0x0]: "),
+            "{file}: {}",
+            cj.out
+        );
+        assert!(!cj.out.contains("all-zero store"), "{file}: {}", cj.out);
+        assert_eq!(parsed, want_parse as u64, "{file}");
+    }
+}
+
+#[cfg(unix)]
+fn replace_symlink(target: &str, link: &Path, tmp: &Path) {
+    let _ = fs::remove_file(tmp);
+    std::os::unix::fs::symlink(target, tmp).expect("create temp symlink");
+    fs::rename(tmp, link).expect("replace symlink");
+}
+
+#[cfg(unix)]
+#[test]
+fn concurrent_symlink_swap_never_mixes_full_and_short_outcomes() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let full_helper =
+        "edition \"2027\"\nfn step(x: &mut u32, y: &mut u32) {\n  y += x\n  y += 1\n}\n";
+    let short_helper =
+        "edition \"2027\"\nfn step(x: &mut u32, y: &mut u32) {\n  y += x\n  burn x\n}\n";
+    let bank = "edition \"2027\"\nimport \"helper.rc\" as h\nx: u32\ny: u32\nfn main() {\n  cant h::step(&mut x, &mut y)\n}\n";
+    let manifest = "[package]\nname = 'swap'\nversion = '1'\n[energy]\nbudgets = 'limits'\n";
+    let tree = Tree::new(
+        "check-snap-swap",
+        &[
+            ("leaf/config/energy.budgets", ""),
+            ("leaf/full-helper.rc", full_helper),
+            ("leaf/short-helper.rc", short_helper),
+            (
+                "leaf/full.rc",
+                &bank.replace("\"helper.rc\"", "\"full-helper.rc\""),
+            ),
+            (
+                "leaf/short.rc",
+                &bank.replace("\"helper.rc\"", "\"short-helper.rc\""),
+            ),
+            (
+                "leaf/limits",
+                "full.rc main data<=1\nshort.rc main data<=2\n",
+            ),
+            ("dir/full/recant.toml", manifest),
+            ("dir/full/limits", "bank.rc main data<=1\n"),
+            ("dir/full/helper.rc", full_helper),
+            ("dir/full/bank.rc", bank),
+            ("dir/short/recant.toml", manifest),
+            ("dir/short/limits", "bank.rc main data<=2\n"),
+            ("dir/short/helper.rc", short_helper),
+            ("dir/short/bank.rc", bank),
+        ],
+    );
+    let d = tree.path();
+
+    struct SwapCase<'a> {
+        work: &'a Path,
+        link: &'a Path,
+        tmp: &'a Path,
+        first: &'static str,
+        second: &'static str,
+        args: &'a [&'a str],
+        want_file: &'a str,
+        full_marker: &'a str,
+        short_marker: &'a str,
+        program_marker: Option<&'a str>,
+    }
+
+    let run_swapped = |case: SwapCase<'_>| {
+        replace_symlink(case.first, case.link, case.tmp);
+        let stop = Arc::new(AtomicBool::new(false));
+        let swaps = Arc::new(AtomicUsize::new(0));
+        let stop_t = Arc::clone(&stop);
+        let swaps_t = Arc::clone(&swaps);
+        let link_t = case.link.to_path_buf();
+        let tmp_t = case.tmp.to_path_buf();
+        let first = case.first;
+        let second = case.second;
+        let flipper = std::thread::spawn(recant_meter::carry(move || {
+            let mut flip = true;
+            while !stop_t.load(Ordering::Relaxed) {
+                replace_symlink(if flip { second } else { first }, &link_t, &tmp_t);
+                flip = !flip;
+                swaps_t.fetch_add(1, Ordering::Relaxed);
+                std::thread::yield_now();
+            }
+        }));
+        while swaps.load(Ordering::Relaxed) == 0 {
+            std::thread::yield_now();
+        }
+        for _ in 0..16 {
+            let r = recant_in(case.work, case.args);
+            assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+            assert!(r.out.contains("\"ok\":false"), "{}", r.out);
+            assert!(r.out.contains(case.want_file), "{}", r.out);
+            if let Some(prog) = case.program_marker {
+                assert!(r.out.contains(prog), "{}", r.out);
+            }
+            let is_full = r.out.contains(case.full_marker)
+                && r.out.contains("\"diagnostics\":[]")
+                && r.out.contains("\"worst\":{\"data\":2,\"erased_bits\":0,")
+                && r.out.contains("\"refusals\":[{\"code\":\"R-NRG-003\"");
+            let is_short = r.out.contains(case.short_marker)
+                && r.out
+                    .contains("contains a burn/unburn instruction (--zero-burn)")
+                && r.out.contains("\"worst\":{\"data\":1,\"erased_bits\":32,")
+                && r.out.contains("\"refusals\":[]");
+            assert!(is_full ^ is_short, "mixed or unexpected verdict: {r:?}");
+        }
+        stop.store(true, Ordering::Relaxed);
+        flipper.join().expect("flipper thread");
+        assert!(swaps.load(Ordering::Relaxed) > 0);
+    };
+
+    let leaf_dir = d.join("leaf");
+    run_swapped(SwapCase {
+        work: &leaf_dir,
+        link: &leaf_dir.join("bank.rc"),
+        tmp: &leaf_dir.join(".bank-swap"),
+        first: "full.rc",
+        second: "short.rc",
+        args: &[
+            "check",
+            "bank.rc",
+            "--zero-burn",
+            "--budgets",
+            "limits",
+            "--json",
+        ],
+        want_file: "\"file\":\"bank.rc\"",
+        full_marker: "\"program\":\"full.rc\"",
+        short_marker: "\"program\":\"short.rc\"",
+        program_marker: None,
+    });
+
+    let dir_root = d.join("dir");
+    run_swapped(SwapCase {
+        work: &dir_root,
+        link: &dir_root.join("current"),
+        tmp: &dir_root.join(".current-swap"),
+        first: "full",
+        second: "short",
+        args: &["check", "current/bank.rc", "--zero-burn", "--json"],
+        want_file: "\"file\":\"current/bank.rc\"",
+        full_marker: "/full/limits\"",
+        short_marker: "/short/limits\"",
+        program_marker: Some("\"program\":\"bank.rc\""),
+    });
+}

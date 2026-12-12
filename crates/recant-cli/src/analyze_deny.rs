@@ -360,10 +360,10 @@ pub fn diagnostics(
 }
 
 pub(crate) fn diagnostics_checked(
-    file: &str,
-    src: &str,
+    (file, src): (&str, &str),
     module: &recant_mir::ir::Module,
     map: &recant_mir::lower::SourceMap,
+    arrays: &[recant_ast::contracts::Region],
     denied: &Denied,
     lines: &[recant_ast::runs::IoRun],
     set: Option<&str>,
@@ -416,7 +416,17 @@ pub(crate) fn diagnostics_checked(
             budget,
             steps: DEFAULT_STEPS,
         };
-        let start = crate::stages::start(module, &o)?;
+        let resolved = crate::named_store::resolve_prepared(
+            file,
+            src,
+            module,
+            &[],
+            &o,
+            arrays,
+            None,
+            &|_| Err(std::io::Error::other("unexpected layout read")),
+        )?;
+        let start = crate::stages::start(module, &resolved)?;
         analyzer.reset();
         let (profile, exit) = crate::profile::watched_input(
             file,
@@ -424,7 +434,7 @@ pub(crate) fn diagnostics_checked(
             &prepared,
             (&start, &input),
             &[],
-            &o,
+            &resolved,
             &mut analyzer,
             &mut cache,
         )?;

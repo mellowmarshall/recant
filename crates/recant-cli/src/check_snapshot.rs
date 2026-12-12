@@ -27,8 +27,7 @@ pub(crate) struct Input {
 
 impl Input {
     pub(crate) fn read_file(file: &str) -> Result<Self, Exit> {
-        let context = pin_context(file, false);
-        let identity = std::fs::canonicalize(&context).unwrap_or_else(|_| context.clone());
+        let (context, identity) = pin(file, false, false);
         let src = std::fs::read_to_string(&identity)
             .map_err(|e| stages::fail(Exit::Io, format!("{file}: {e}")))?;
         Ok(Self {
@@ -42,7 +41,7 @@ impl Input {
     }
 
     pub(crate) fn read_stdin(file: &str, unnamed_stdin: bool) -> Result<Self, Exit> {
-        let (context, identity) = pin_stdin(file, unnamed_stdin);
+        let (context, identity) = pin(file, true, unnamed_stdin);
         let src = crate::check_gate::read_stdin()?;
         Ok(Self {
             display: file.to_owned(),
@@ -56,13 +55,7 @@ impl Input {
 
     #[cfg(test)]
     pub(crate) fn from_source(file: &str, src: &str, stdin: bool, unnamed_stdin: bool) -> Self {
-        let (context, identity) = if stdin {
-            pin_stdin(file, unnamed_stdin)
-        } else {
-            let context = pin_context(file, false);
-            let identity = std::fs::canonicalize(&context).unwrap_or_else(|_| context.clone());
-            (context, identity)
-        };
+        let (context, identity) = pin(file, stdin, unnamed_stdin);
         Self {
             display: file.to_owned(),
             context,
@@ -105,10 +98,10 @@ impl Snapshot {
             crate::named_runs::runs_with_io_prepared(src, &self.module, self.host_layout.as_ref())
                 .map_err(|e| stages::fail(Exit::Usage, format!("{file}: {e}")))?;
         let (deny_ds, energy_params) = analyze_deny::diagnostics_checked(
-            file,
-            src,
+            (file, src),
             &self.module,
             &self.map,
+            &self.contracted.arrays,
             denied,
             &runs,
             params,
@@ -338,9 +331,9 @@ fn context_dir(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-fn pin_stdin(file: &str, unnamed_stdin: bool) -> (PathBuf, PathBuf) {
-    let context = pin_context(file, true);
-    let identity = if unnamed_stdin {
+fn pin(file: &str, stdin: bool, unnamed_stdin: bool) -> (PathBuf, PathBuf) {
+    let context = pin_context(file, stdin);
+    let identity = if stdin && unnamed_stdin {
         context.clone()
     } else {
         std::fs::canonicalize(&context).unwrap_or_else(|_| context.clone())

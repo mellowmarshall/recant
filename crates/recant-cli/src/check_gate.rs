@@ -217,26 +217,30 @@ pub(crate) fn diagnose_input(
                 .extend(snap.run_deny(file, src, &denied, params.as_deref())?);
         }
     }
-    let effective = match prepared.stub {
-        Some(s) if prepared.library => Cow::Owned(format!("{src}{s}")),
-        _ => Cow::Borrowed(src),
+    let mut d = Diagnosed {
+        ds: prepared.ds,
+        library: prepared.library,
+        stub: prepared.stub,
+        unnamed_stdin: input.unnamed_stdin,
+        denied: !denied.names.is_empty(),
+        budgets,
+        params,
+        in_source: prepared
+            .snapshot
+            .as_ref()
+            .is_some_and(|snap| !snap.contracted.budgets.is_empty()),
+        snapshot: prepared.snapshot,
     };
-    let unnamed_stdin = input.unnamed_stdin;
-    let in_source = prepared
-        .snapshot
-        .as_ref()
-        .is_some_and(|snap| !snap.contracted.budgets.is_empty());
-    if let Some(snap) = prepared.snapshot.as_mut()
-        && in_source
+    let effective = d.effective(src);
+    if d.in_source
+        && let Some(snap) = d.snapshot.as_mut()
     {
-        prepared
-            .ds
-            .extend(snap.run_source_budgets(file, src, &effective, unnamed_stdin)?);
+        d.ds.extend(snap.run_source_budgets(file, src, &effective, d.unnamed_stdin)?);
     }
-    if let Some(snap) = &prepared.snapshot
-        && c.zero_burn
+    if c.zero_burn
+        && let Some(snap) = &d.snapshot
     {
-        prepared.ds.extend(crate::zero_burn::diagnostics(
+        d.ds.extend(crate::zero_burn::diagnostics(
             src,
             &effective,
             &snap.module,
@@ -244,17 +248,7 @@ pub(crate) fn diagnose_input(
             &snap.contracted.origins,
         ));
     }
-    Ok(Diagnosed {
-        ds: prepared.ds,
-        library: prepared.library,
-        stub: prepared.stub,
-        unnamed_stdin,
-        denied: !denied.names.is_empty(),
-        budgets,
-        params,
-        in_source,
-        snapshot: prepared.snapshot,
-    })
+    Ok(d)
 }
 
 pub(crate) fn gate(c: &CheckCmd, file: &str, src: &str, d: &Diagnosed) -> Result<Gate, Exit> {

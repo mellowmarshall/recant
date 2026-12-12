@@ -400,3 +400,6 @@ fn stdlib_number_sources_are_canonical_lint_clean_and_documented() {
     let source = std::fs::read_to_string(&lib).unwrap();
     assert!(source.lines().count() <= 300 && source.len() <= 8000);
 }
+
+#[path = "stdlib_number_ntt_ref.rs"]
+mod ntt_ref;

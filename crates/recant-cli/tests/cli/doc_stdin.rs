@@ -1473,3 +1473,496 @@ fn doc_stdin_overlay_cache_manifest_safety_and_flag_forms() {
         "{pkg_src_out}"
     );
 }
+
+#[cfg(unix)]
+fn mkfifo(path: &Path) {
+    let status = Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("mkfifo runs");
+    assert!(status.success(), "mkfifo failed for {}", path.display());
+}
+
+#[cfg(unix)]
+fn write_fifo_bounded(
+    fifo: &Path,
+    data: &[u8],
+    child: &mut std::process::Child,
+) -> Result<(), String> {
+    use std::sync::mpsc;
+
+    let path = fifo.to_path_buf();
+    let payload = data.to_vec();
+    let (tx, rx) = mpsc::channel();
+    let handle = std::thread::spawn(recant_meter::carry(move || {
+        let res = (|| -> io::Result<()> {
+            let mut file = fs::OpenOptions::new().write(true).open(&path)?;
+            file.write_all(&payload)?;
+            Ok(())
+        })();
+        let _ = tx.send(res.map_err(|e| e.to_string()));
+    }));
+    match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(res) => {
+            let _ = handle.join();
+            res
+        }
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _drain = fs::OpenOptions::new().read(true).write(true).open(fifo);
+            let _ = handle.join();
+            Err(format!("timed out feeding FIFO {}", fifo.display()))
+        }
+    }
+}
+
+#[cfg(unix)]
+fn wait_output_bounded(mut child: std::process::Child) -> Result<std::process::Output, String> {
+    use std::io::Read;
+
+    let stdout_pipe = child.stdout.take().expect("piped stdout");
+    let stderr_pipe = child.stderr.take().expect("piped stderr");
+    let out_reader = std::thread::spawn(recant_meter::carry(move || {
+        let mut buf = Vec::new();
+        let mut pipe = stdout_pipe;
+        let _ = pipe.read_to_end(&mut buf);
+        buf
+    }));
+    let err_reader = std::thread::spawn(recant_meter::carry(move || {
+        let mut buf = Vec::new();
+        let mut pipe = stderr_pipe;
+        let _ = pipe.read_to_end(&mut buf);
+        buf
+    }));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = out_reader.join().unwrap_or_default();
+                let stderr = err_reader.join().unwrap_or_default();
+                return Ok(std::process::Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err("timed out waiting for child process".into());
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err(format!("wait failed: {e}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn doc_cache_rejects_invalid_import_paths_and_reuses_manifests_and_imports() {
+    let helper = "//! Helper.\nedition \"2027\"\n/// Step.\nconst STEP: u32 = 2\n";
+    let tree = Tree::new(
+        "doc-cache-paths",
+        &[
+            ("helper.rc", helper),
+            (
+                "a.rc",
+                "//! Good.\nedition \"2027\"\nimport \"helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+            ),
+            (
+                "b_missing.rc",
+                "//! Missing dir.\nedition \"2027\"\nimport \"./missing/../helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+            ),
+            (
+                "b_dot.rc",
+                "//! Trailing dot.\nedition \"2027\"\nimport \"helper.rc/.\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+            ),
+        ],
+    );
+
+    for bad in ["b_missing.rc", "b_dot.rc"] {
+        let disk_res = doc_pipe(tree.path(), &["--json", "a.rc", bad], "");
+        disk_res.says(Exit::Diagnostics, &format!("{bad}:"));
+        assert!(
+            disk_res.err.contains("R-WF-025"),
+            "disk {bad}: {}",
+            disk_res.show()
+        );
+
+        let virt_res = doc_pipe(
+            tree.path(),
+            &["--json", bad, "-", "--stdin-filepath", "helper.rc"],
+            helper,
+        );
+        virt_res.says(Exit::Diagnostics, &format!("{bad}:"));
+        assert!(
+            virt_res.err.contains("R-WF-025"),
+            "virtual {bad}: {}",
+            virt_res.show()
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\npkg = { path = \"vendor\" }\n";
+        let vendor_manifest =
+            "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2027\"\n";
+        let leaf = "//! Leaf.\nedition \"2027\"\n/// Step.\nconst fn step() -> u32 { 1 }\n";
+        let lib = "//! Lib.\nedition \"2027\"\nimport \"leaf.rc\" as leaf\n/// Step.\nconst STEP: u32 = leaf::step()\n";
+        let a_src = "//! A.\nedition \"2027\"\nimport \"pkg/lib.rc\" as pkg\n/// State.\nx: u32\n/// Entry.\nfn main() { x += pkg::STEP }\n";
+        let b_src = "//! B.\nedition \"2027\"\nimport \"pkg/lib.rc\" as pkg\n/// State.\ny: u32\n/// Entry.\nfn main() { y += pkg::STEP }\n";
+
+        let fifo_tree = Tree::new("doc-fifo-shared", &[("a.rc", a_src), ("b.rc", b_src)]);
+        fs::create_dir_all(fifo_tree.path().join("vendor")).expect("vendor dir");
+        let root_m = fifo_tree.path().join("recant.toml");
+        let vendor_m = fifo_tree.path().join("vendor/recant.toml");
+        let lib_fifo = fifo_tree.path().join("vendor/lib.rc");
+        let leaf_fifo = fifo_tree.path().join("vendor/leaf.rc");
+        mkfifo(&root_m);
+        mkfifo(&vendor_m);
+        mkfifo(&lib_fifo);
+        mkfifo(&leaf_fifo);
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args(["doc", "--json", "a.rc", "b.rc"])
+            .current_dir(fifo_tree.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant doc");
+
+        write_fifo_bounded(&root_m, manifest.as_bytes(), &mut child).expect("feed root manifest");
+        fs::remove_file(&root_m).expect("remove root manifest fifo");
+        fs::write(&root_m, "[broken\n").expect("replace root manifest with malformed file");
+
+        write_fifo_bounded(&lib_fifo, lib.as_bytes(), &mut child).expect("feed lib fifo");
+        fs::remove_file(&lib_fifo).expect("remove lib fifo");
+        fs::write(&lib_fifo, "broken syntax").expect("replace lib with invalid syntax");
+
+        write_fifo_bounded(&vendor_m, vendor_manifest.as_bytes(), &mut child)
+            .expect("feed vendor manifest");
+        fs::remove_file(&vendor_m).expect("remove vendor manifest fifo");
+        fs::write(&vendor_m, "[broken\n").expect("replace vendor manifest with malformed file");
+
+        write_fifo_bounded(&leaf_fifo, leaf.as_bytes(), &mut child).expect("feed leaf fifo");
+
+        let out = wait_output_bounded(child).expect("wait recant doc");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(Exit::Ok as i32),
+            "fifo doc: stdout={stdout}\nstderr={stderr}"
+        );
+        assert_eq!(stderr, "", "fifo doc: stderr={stderr}");
+        assert!(
+            stdout.contains("\"path\":\"a.rc\"") && stdout.contains("\"path\":\"b.rc\""),
+            "fifo doc: stdout={stdout}"
+        );
+
+        let swap_tree = Tree::new(
+            "doc-fifo-abs-symlink-swap",
+            &[
+                (
+                    "a.rc",
+                    "//! A.\nedition \"2027\"\nimport \"shared.rc\" as shared\n/// State.\nx: u32\n/// Entry.\nfn main() { x += shared::OLD }\n",
+                ),
+                (
+                    "b.rc",
+                    "//! B.\nedition \"2027\"\nimport \"shared.rc\" as shared\n/// State.\nx: u32\n/// Entry.\nfn main() { x += shared::NEW }\n",
+                ),
+                (
+                    "shared.rc",
+                    "//! Shared.\nedition \"2027\"\nimport \"gate1.rc\" as g1\nimport \"gate2.rc\" as g2\n/// Old.\nconst OLD: u32 = g1::A + g2::B\n",
+                ),
+                (
+                    "new.rc",
+                    "//! New.\nedition \"2027\"\n/// New.\nconst NEW: u32 = 7\n",
+                ),
+            ],
+        );
+        let gate1 = swap_tree.path().join("gate1.rc");
+        let gate2 = swap_tree.path().join("gate2.rc");
+        mkfifo(&gate1);
+        mkfifo(&gate2);
+        let abs_a = swap_tree.path().join("a.rc");
+        let abs_b = swap_tree.path().join("b.rc");
+        let abs_shared = swap_tree.path().join("shared.rc");
+        let abs_new = swap_tree.path().join("new.rc");
+        let mut swap_child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args([
+                "doc",
+                "--json",
+                abs_a.to_str().expect("utf8 a"),
+                abs_b.to_str().expect("utf8 b"),
+            ])
+            .current_dir(swap_tree.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant doc swap");
+        write_fifo_bounded(
+            &gate1,
+            b"//! G1.\nedition \"2027\"\n/// A.\nconst A: u32 = 1\n",
+            &mut swap_child,
+        )
+        .expect("feed gate1");
+        fs::remove_file(&abs_shared).expect("remove shared.rc");
+        std::os::unix::fs::symlink(&abs_new, &abs_shared).expect("replace shared.rc with symlink");
+        write_fifo_bounded(
+            &gate2,
+            b"//! G2.\nedition \"2027\"\n/// B.\nconst B: u32 = 2\n",
+            &mut swap_child,
+        )
+        .expect("feed gate2");
+        let swap_out = wait_output_bounded(swap_child).expect("wait recant doc swap");
+        let swap_stdout = String::from_utf8_lossy(&swap_out.stdout);
+        let swap_stderr = String::from_utf8_lossy(&swap_out.stderr);
+        assert_eq!(
+            swap_out.status.code(),
+            Some(Exit::Ok as i32),
+            "doc swap: stdout={swap_stdout}\nstderr={swap_stderr}"
+        );
+        assert_eq!(swap_stderr, "", "doc swap: stderr={swap_stderr}");
+        assert!(
+            swap_stdout.contains("\"path\":\"a.rc\"") && swap_stdout.contains("\"path\":\"b.rc\""),
+            "doc swap: stdout={swap_stdout}"
+        );
+    }
+}
+
+#[test]
+fn doc_cache_handles_virtual_absent_dirs_pkg_markers_and_dangling_symlinks() {
+    let helper = "//! Helper.\nedition \"2027\"\n/// Step.\nconst STEP: u32 = 2\n";
+    let tree = Tree::new(
+        "doc-virtual-absent-dir",
+        &[
+            ("helper.rc", helper),
+            ("regular.rc", helper),
+            (
+                "a.rc",
+                "//! A.\nedition \"2027\"\nimport \"helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+            ),
+            (
+                "single_missing.rc",
+                "//! Single missing.\nedition \"2027\"\nimport \"helper.rc\" as A\nimport \"./missing/../helper.rc\" as B\n/// State.\nx: u32\n/// Entry.\nfn main() { x += A::STEP + B::STEP }\n",
+            ),
+            (
+                "single_dot.rc",
+                "//! Single dot.\nedition \"2027\"\nimport \"helper.rc\" as A\nimport \"helper.rc/.\" as B\n/// State.\nx: u32\n/// Entry.\nfn main() { x += A::STEP + B::STEP }\n",
+            ),
+        ],
+    );
+
+    let ok_virt = doc_pipe(
+        tree.path(),
+        &[
+            "--json",
+            "a.rc",
+            "-",
+            "--stdin-filepath",
+            "dir/new/virtual.rc",
+        ],
+        "//! Virtual.\nedition \"2027\"\nimport \"../../helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+    );
+    ok_virt.ok();
+
+    for bad_import in [
+        "../../missing/../helper.rc",
+        "../../regular.rc/../helper.rc",
+        "../../helper.rc/.",
+    ] {
+        let src = format!(
+            "//! Virtual.\nedition \"2027\"\nimport \"{bad_import}\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() {{ x += H::STEP }}\n"
+        );
+        let res = doc_pipe(
+            tree.path(),
+            &[
+                "--json",
+                "a.rc",
+                "-",
+                "--stdin-filepath",
+                "dir/new/virtual.rc",
+            ],
+            &src,
+        );
+        res.says(Exit::Diagnostics, "dir/new/virtual.rc:");
+        assert!(res.err.contains("R-WF-025"), "{bad_import}: {}", res.show());
+    }
+
+    for single in ["single_missing.rc", "single_dot.rc"] {
+        let res = doc_pipe(tree.path(), &["--json", single], "");
+        res.says(Exit::Diagnostics, &format!("{single}:"));
+        assert!(res.err.contains("R-WF-025"), "{single}: {}", res.show());
+    }
+
+    let pkg_manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\npkg = { path = \"vendor\" }\n";
+    let pkg_tree = Tree::new(
+        "doc-pkg-virtual-dir-marker",
+        &[
+            ("recant.toml", pkg_manifest),
+            (
+                "ok.rc",
+                "//! Ok.\nedition \"2027\"\nimport \"pkg/lib.rc\" as L\n/// State.\nx: u32\n/// Entry.\nfn main() { x += L::STEP }\n",
+            ),
+            (
+                "bad_dot.rc",
+                "//! Bad dot.\nedition \"2027\"\nimport \"pkg/lib.rc/.\" as L\n/// State.\nx: u32\n/// Entry.\nfn main() { x += L::STEP }\n",
+            ),
+            (
+                "bad_slash.rc",
+                "//! Bad slash.\nedition \"2027\"\nimport \"pkg/lib.rc/\" as L\n/// State.\nx: u32\n/// Entry.\nfn main() { x += L::STEP }\n",
+            ),
+        ],
+    );
+    fs::create_dir_all(pkg_tree.path().join("vendor")).expect("vendor dir");
+    let pkg_ok = doc_pipe(
+        pkg_tree.path(),
+        &["--json", "ok.rc", "-", "--stdin-filepath", "vendor/lib.rc"],
+        helper,
+    );
+    pkg_ok.ok();
+    for bad in ["bad_dot.rc", "bad_slash.rc"] {
+        let res = doc_pipe(
+            pkg_tree.path(),
+            &["--json", bad, "-", "--stdin-filepath", "vendor/lib.rc"],
+            helper,
+        );
+        res.says(Exit::Diagnostics, &format!("{bad}:"));
+        assert!(res.err.contains("R-WF-025"), "{bad}: {}", res.show());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RestoreMode(PathBuf);
+        impl Drop for RestoreMode {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+            }
+        }
+
+        let sym_tree = Tree::new(
+            "doc-dangling-dir-symlink",
+            &[
+                ("helper.rc", helper),
+                (
+                    "good.rc",
+                    "//! Good.\nedition \"2027\"\nimport \"./alias/helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "bad_parent.rc",
+                    "//! Bad parent.\nedition \"2027\"\nimport \"./alias/../helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "bad_perm.rc",
+                    "//! Bad perm.\nedition \"2027\"\nimport \"./locked/../helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "cache_seed.rc",
+                    "//! Seed.\nedition \"2027\"\nimport \"helper.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "marked_dot_imp.rc",
+                    "//! Marked dot.\nedition \"2027\"\nimport \"./marked_dot.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+                ),
+                (
+                    "marked_slash_imp.rc",
+                    "//! Marked slash.\nedition \"2027\"\nimport \"./marked_slash.rc\" as H\n/// State.\nx: u32\n/// Entry.\nfn main() { x += H::STEP }\n",
+                ),
+            ],
+        );
+        std::os::unix::fs::symlink("missing-dir", sym_tree.path().join("alias"))
+            .expect("dangling dir symlink");
+        std::os::unix::fs::symlink("helper.rc/.", sym_tree.path().join("marked_dot.rc"))
+            .expect("marked dot symlink");
+        std::os::unix::fs::symlink("helper.rc/", sym_tree.path().join("marked_slash.rc"))
+            .expect("marked slash symlink");
+        let locked = sym_tree.path().join("locked");
+        fs::create_dir_all(&locked).expect("locked dir");
+        let _restore = RestoreMode(locked.clone());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod 000");
+
+        let ok_alias = doc_pipe(
+            sym_tree.path(),
+            &[
+                "--json",
+                "good.rc",
+                "-",
+                "--stdin-filepath",
+                "alias/helper.rc",
+            ],
+            helper,
+        );
+        ok_alias.ok();
+
+        for marked in ["marked_dot_imp.rc", "marked_slash_imp.rc"] {
+            let res = doc_pipe(
+                sym_tree.path(),
+                &["--json", marked, "-", "--stdin-filepath", "helper.rc"],
+                helper,
+            );
+            res.says(Exit::Diagnostics, &format!("{marked}:"));
+            assert!(res.err.contains("R-WF-025"), "{marked}: {}", res.show());
+        }
+
+        let bad_parent = doc_pipe(
+            sym_tree.path(),
+            &[
+                "--json",
+                "bad_parent.rc",
+                "-",
+                "--stdin-filepath",
+                "helper.rc",
+            ],
+            helper,
+        );
+        bad_parent.says(Exit::Diagnostics, "bad_parent.rc:");
+        assert!(bad_parent.err.contains("R-WF-025"), "{}", bad_parent.show());
+
+        if fs::read_to_string(sym_tree.path().join("locked/../helper.rc")).is_err() {
+            let bad_perm_disk = doc_pipe(
+                sym_tree.path(),
+                &["--json", "cache_seed.rc", "bad_perm.rc"],
+                "",
+            );
+            bad_perm_disk.says(Exit::Diagnostics, "bad_perm.rc:");
+            assert!(
+                bad_perm_disk.err.contains("R-WF-025"),
+                "{}",
+                bad_perm_disk.show()
+            );
+
+            let bad_perm_virt = doc_pipe(
+                sym_tree.path(),
+                &[
+                    "--json",
+                    "bad_perm.rc",
+                    "-",
+                    "--stdin-filepath",
+                    "helper.rc",
+                ],
+                helper,
+            );
+            bad_perm_virt.says(Exit::Diagnostics, "bad_perm.rc:");
+            assert!(
+                bad_perm_virt.err.contains("R-WF-025"),
+                "{}",
+                bad_perm_virt.show()
+            );
+        }
+    }
+}

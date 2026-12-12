@@ -21,8 +21,8 @@ mod junit;
 mod list;
 mod vectors;
 
-pub(crate) use input::discover;
 pub use input::project_sources;
+pub(crate) use input::{discover, discover_any};
 
 #[derive(Default)]
 pub(crate) struct FileResult {

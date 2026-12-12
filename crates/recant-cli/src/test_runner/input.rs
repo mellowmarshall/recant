@@ -120,6 +120,13 @@ pub(crate) fn discover(
         .collect()
 }
 
+pub(crate) fn discover_any(args: &[String], errors: &mut Vec<String>) -> Vec<String> {
+    discover_entries(args, None, false, None, false, errors)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
 fn discover_entries(
     args: &[String],
     filter: Option<&str>,

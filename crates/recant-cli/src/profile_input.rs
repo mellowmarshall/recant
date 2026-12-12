@@ -72,17 +72,26 @@ pub(crate) fn prepare_lifted(
 }
 
 #[doc = "Prepare in-memory source `src` named `file` (native or `--lift FUNC`, reusing `prelifted` if present) and its start store."]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn input_src(
     file: &str,
     src: &str,
     lift: Option<&str>,
     prelifted: Option<&recant_lift::Lifted>,
+    manifest: Option<Option<recant_syntax::manifest::Manifest>>,
     o: &RunOpts,
     opt: bool,
     sets: &[crate::named_store::Set],
 ) -> Result<(Prepared, Vec<u32>), Exit> {
     let Some(func) = lift else {
-        let compiled = stages::compile_native(file, src, opt, !sets.is_empty())?;
+        let compiled = stages::compile_native_with_manifest(
+            file,
+            std::path::Path::new(file),
+            src,
+            opt,
+            !sets.is_empty(),
+            manifest,
+        )?;
         let named = crate::named_store::resolve_prepared(
             file,
             src,

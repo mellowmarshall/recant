@@ -91,27 +91,6 @@ pub(crate) struct CompiledNative {
     pub(crate) imports: recant_syntax::contracts::ImportSnapshot,
 }
 
-#[doc = "Compile `src` named `file` once, returning the module, source map, deny list, array regions, optional host layout, and import snapshot."]
-pub(crate) fn compile_native(
-    file: &str,
-    src: &str,
-    opt: bool,
-    need_layout: bool,
-) -> Result<CompiledNative, Exit> {
-    compile_native_at(file, Path::new(file), src, opt, need_layout)
-}
-
-#[doc = "Compile `src` with display name `display` and import-resolution root `parse_path` once."]
-pub(crate) fn compile_native_at(
-    display: &str,
-    parse_path: &Path,
-    src: &str,
-    opt: bool,
-    need_layout: bool,
-) -> Result<CompiledNative, Exit> {
-    compile_native_with_manifest(display, parse_path, src, opt, need_layout, None)
-}
-
 #[doc = "Compile `src` once with display name `display`, import root `parse_path`, and optional pre-validated manifest."]
 pub(crate) fn compile_native_with_manifest(
     display: &str,

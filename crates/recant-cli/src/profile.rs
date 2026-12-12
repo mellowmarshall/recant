@@ -379,20 +379,22 @@ pub(crate) fn watched_io(
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
     let src = stages::read(file)?;
-    watched_io_src((file, &src), lift, None, o, start, flags, w)
+    watched_io_src((file, &src), lift, None, None, o, start, flags, w)
 }
 
 #[doc = "Run [`watched_io`] on in-memory source `src` named `file` without opening `file`."]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn watched_io_src(
     (file, src): (&str, &str),
     lift: Option<&str>,
     prelifted: Option<&recant_lift::Lifted>,
+    manifest: Option<Option<recant_syntax::manifest::Manifest>>,
     o: &RunOpts,
     (input_words, sets): (&[u32], &[crate::named_store::Set]),
     (opt, zero_burn): (bool, bool),
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
-    let (i, store) = input_src(file, src, lift, prelifted, o, opt, sets)?;
+    let (i, store) = input_src(file, src, lift, prelifted, manifest, o, opt, sets)?;
     if zero_burn {
         let place = lift.map_or_else(|| file.to_owned(), |f| format!("{file}: {f}"));
         crate::zero_burn_gate::refuse(&place, &i.module)?;
@@ -518,6 +520,7 @@ pub fn command(
         (file, &src),
         lift,
         None,
+        None,
         o,
         start,
         flags,
@@ -539,6 +542,7 @@ pub fn command_src(
         (file, src),
         lift,
         None,
+        None,
         o,
         start,
         flags,
@@ -546,10 +550,12 @@ pub fn command_src(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn command_prepared(
     (file, src): (&str, &str),
     lift: Option<&str>,
     prelifted: Option<&recant_lift::Lifted>,
+    manifest: Option<Option<recant_syntax::manifest::Manifest>>,
     o: &RunOpts,
     start: (&[u32], &[(String, String)]),
     (opt, json, zero_burn): (bool, bool, bool),
@@ -559,6 +565,7 @@ pub(crate) fn command_prepared(
         (file, src),
         lift,
         prelifted,
+        manifest,
         o,
         start,
         (opt, zero_burn),

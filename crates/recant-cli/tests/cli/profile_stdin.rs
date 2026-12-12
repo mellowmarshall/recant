@@ -559,3 +559,244 @@ fn profile_public_api_and_import_array_set_parity() {
         Ok(Exit::Ok)
     );
 }
+
+#[test]
+fn profile_and_analyze_reuse_manifest_without_reopening() {
+    let bad = Tree::new(
+        "profile-bad-manifest",
+        &[
+            ("recant.toml", "[unknown]\n"),
+            ("one.params", PARAMS_1MHZ),
+            ("main.rc", CLEAN_2027),
+            ("bad.ll", "not llvm ir\n"),
+        ],
+    );
+    for args in [
+        &["-"][..],
+        &["-", "--stdin-filepath", "virtual.rc"],
+        &["-", "--stdin-filepath", "virtual.rc", "--energy"],
+        &[
+            "-",
+            "--stdin-filepath",
+            "virtual.rc",
+            "--energy",
+            "--params",
+            "one.params",
+        ],
+        &[
+            "-",
+            "--stdin-filepath",
+            "virtual.rc",
+            "--lift",
+            "f",
+            "--energy",
+            "--cmos-ops",
+            "4",
+            "--params",
+            "one.params",
+        ],
+    ] {
+        profile_unread_stdin(&bad, args).says(Exit::Diagnostics, "recant: ");
+    }
+
+    profile_pipe(&bad, &["missing.rc"], "").says(Exit::Io, "recant: missing.rc: ");
+    profile_pipe(
+        &bad,
+        &["main.rc", "--energy", "--params", "nope.params"],
+        "",
+    )
+    .says(Exit::Io, "recant: nope.params: ");
+    profile_pipe(
+        &bad,
+        &["missing.rc", "--energy", "--params", "one.params"],
+        "",
+    )
+    .says(Exit::Io, "recant: missing.rc: ");
+    profile_pipe(
+        &bad,
+        &[
+            "bad.ll",
+            "--lift",
+            "f",
+            "--energy",
+            "--cmos-ops",
+            "4",
+            "--params",
+            "one.params",
+        ],
+        "",
+    )
+    .says(Exit::Compile, "recant: bad.ll: f: ");
+    for args in [
+        &["main.rc"][..],
+        &["main.rc", "--energy", "--params", "one.params"],
+    ] {
+        profile_pipe(&bad, args, "").says(Exit::Diagnostics, "main.rc:1:1: R-WF-025 import: ");
+    }
+}
+
+#[cfg(unix)]
+fn write_fifo_bounded(fifo: &Path, data: &str, child: &mut std::process::Child, tag: &str) {
+    let path = fifo.to_path_buf();
+    let bytes = data.as_bytes().to_vec();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(recant_meter::carry(move || {
+        let res = fs::write(&path, &bytes);
+        let _ = tx.send(res);
+    }));
+    match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(res) => {
+            handle.join().expect("fifo writer thread");
+            res.unwrap_or_else(|e| panic!("{tag}: write fifo {}: {e}", fifo.display()));
+        }
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _drain = fs::OpenOptions::new().read(true).write(true).open(fifo);
+            let _ = handle.join();
+            drop(_drain);
+            panic!("{tag}: timed out waiting for reader on {}", fifo.display());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn profile_and_analyze_fifo_probes_open_manifest_once() {
+    use std::io::Write;
+    let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\npkg = { path = \"vendor/pkg\" }\n\n[energy]\nparams = \"p.params\"\n";
+    let helper = "edition \"2027\"\nconst STEP: u32 = 3\nstruct Boxed { v: u32 }\n";
+    let main_src = "edition \"2027\"\nimport \"pkg/helper.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n}\n";
+
+    for (tag, args) in [
+        (
+            "profile-stdin",
+            vec![
+                "profile",
+                "-",
+                "--stdin-filepath",
+                "virtual.rc",
+                "--set",
+                "b.v=4",
+                "--json",
+            ],
+        ),
+        (
+            "profile-stdin-energy",
+            vec![
+                "profile",
+                "-",
+                "--stdin-filepath",
+                "virtual.rc",
+                "--set",
+                "b.v=4",
+                "--energy",
+                "--json",
+            ],
+        ),
+        (
+            "analyze-stdin",
+            vec![
+                "analyze",
+                "-",
+                "--stdin-filepath",
+                "virtual.rc",
+                "--set",
+                "b.v=4",
+                "--json",
+            ],
+        ),
+    ] {
+        let fifo_tree = Tree::new(
+            &format!("manifest-once-{tag}"),
+            &[
+                ("p.params", PARAMS_1MHZ),
+                ("vendor/pkg/src/helper.rc", helper),
+            ],
+        );
+        let toml_fifo = fifo_tree.path().join("recant.toml");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&toml_fifo)
+                .status()
+                .expect("mkfifo recant.toml")
+                .success()
+        );
+        let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .current_dir(fifo_tree.path())
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start stdin manifest-once probe");
+        write_fifo_bounded(&toml_fifo, manifest, &mut child, tag);
+        fs::remove_file(&toml_fifo).expect("remove manifest fifo");
+        fs::write(&toml_fifo, "[broken]\n").expect("poison manifest after first open");
+        let mut pipe = child.stdin.take().expect("piped stdin");
+        pipe.write_all(main_src.as_bytes()).expect("write stdin");
+        drop(pipe);
+        let out = child.wait_with_output().expect("collect output");
+        assert_eq!(
+            out.status.code(),
+            Some(Exit::Ok as i32),
+            "{tag} reopened recant.toml:\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
+
+    for (tag, args) in [
+        (
+            "profile-file-energy",
+            vec!["profile", "main.rc", "--set", "b.v=4", "--energy", "--json"],
+        ),
+        (
+            "analyze-file",
+            vec!["analyze", "main.rc", "--set", "b.v=4", "--json"],
+        ),
+    ] {
+        let fifo_tree = Tree::new(
+            &format!("manifest-once-{tag}"),
+            &[
+                ("p.params", PARAMS_1MHZ),
+                ("vendor/pkg/src/helper.rc", helper),
+            ],
+        );
+        let toml_fifo = fifo_tree.path().join("recant.toml");
+        let main_fifo = fifo_tree.path().join("main.rc");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&toml_fifo)
+                .status()
+                .expect("mkfifo recant.toml")
+                .success()
+        );
+        assert!(
+            Command::new("mkfifo")
+                .arg(&main_fifo)
+                .status()
+                .expect("mkfifo main.rc")
+                .success()
+        );
+        let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .current_dir(fifo_tree.path())
+            .args(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start file manifest-once probe");
+        write_fifo_bounded(&toml_fifo, manifest, &mut child, tag);
+        fs::remove_file(&toml_fifo).expect("remove manifest fifo");
+        fs::write(&toml_fifo, "[broken]\n").expect("poison manifest after first open");
+        write_fifo_bounded(&main_fifo, main_src, &mut child, tag);
+        let out = child.wait_with_output().expect("collect file output");
+        assert_eq!(
+            out.status.code(),
+            Some(Exit::Ok as i32),
+            "{tag} reopened recant.toml:\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
+}

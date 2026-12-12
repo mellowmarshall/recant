@@ -34,13 +34,3 @@ pub(crate) fn defaults(
         .map(path_text)
         .transpose()
 }
-
-pub(crate) fn energy_params(file: &str, explicit: Option<String>) -> Result<Option<String>, Exit> {
-    if explicit.is_some() {
-        return Ok(explicit);
-    }
-    defaults(configuration(file)?.as_ref(), None, |m| {
-        m.energy.params.as_ref()
-    })
-    .map_err(|e| stages::fail(Exit::Usage, e))
-}

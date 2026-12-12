@@ -84,6 +84,7 @@ pub mod init;
 pub mod init_templates;
 mod lint;
 pub mod man;
+mod man_pages;
 pub mod mir_export;
 mod mir_stats;
 mod named_enum;

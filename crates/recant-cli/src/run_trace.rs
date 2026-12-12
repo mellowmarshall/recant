@@ -56,22 +56,16 @@ pub(crate) fn direction(dir: Dir) -> &'static str {
 pub(crate) struct Flags {
     pub trace: Option<usize>,
     pub json: bool,
-    pub named: bool,
 }
 
 pub(crate) fn command(
-    file: &str,
     src: &str,
     (m, map): (&Module, Option<&SourceMap>),
     opts: &RunOpts,
     input: &[u32],
-    sets: &[crate::named_store::Set],
-    Flags { trace, json, named }: Flags,
+    layout: Option<&recant_syntax::host_layout::Layout>,
+    Flags { trace, json }: Flags,
 ) -> Result<Exit, Exit> {
-    let opts = &crate::named_store::resolve_src(file, src, m, sets, opts)?;
-    let layout = named
-        .then(|| crate::named_store::layout_src(file, src))
-        .transpose()?;
     let store = stages::start(m, opts)?;
     let start = State::flat(m.vars.len(), &store).ok_or(Exit::Internal)?;
     let dir = if opts.backward {
@@ -118,7 +112,7 @@ pub(crate) fn command(
         };
         Ok((text, exit, report.result.as_ref().ok().map(State::words)))
     })?;
-    let text = match &layout {
+    let text = match layout {
         None => text,
         Some(layout) => {
             let named = crate::named_store_render::report(layout, &m.vars, last.as_deref(), json)?;

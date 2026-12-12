@@ -2,7 +2,7 @@
 //! resolver for [`crate::imports`] (#1023).
 
 use crate::engine::Cst;
-use crate::file_context::FileContext;
+use crate::file_context::{FileContext, ManifestState};
 use crate::grammar::Rule;
 use crate::imports_exports::merge_exports;
 use crate::imports_path::{directory, resolve_with};
@@ -107,11 +107,11 @@ pub(crate) fn load_graph_snapshot(
     let mut loader = Loader::new(file, from_dir);
     loader.load_many(file, root_imports, None, "", None);
     let snapshot = crate::contracts::ImportSnapshot::from_loaded_with_sources(
-        &loader.known_manifests,
+        &loader.manifests.known,
         &loader.modules,
         &loader.sources,
     )
-    .with_bad_manifests(loader.bad_manifests);
+    .with_bad_manifests(loader.manifests.bad);
     (loader.modules, loader.errors, snapshot)
 }
 
@@ -121,8 +121,7 @@ struct Loader {
     by_key: HashMap<(PathBuf, String), usize>,
     sources: HashMap<PathBuf, Result<String, String>>,
     parsed: HashMap<PathBuf, Result<Parsed, Vec<Diagnostic>>>,
-    known_manifests: Vec<crate::manifest::Manifest>,
-    bad_manifests: HashMap<PathBuf, crate::manifest::Error>,
+    manifests: ManifestState,
     visiting: Vec<(PathBuf, String)>,
     next_scope: usize,
     errors: Vec<Diagnostic>,
@@ -142,8 +141,7 @@ impl Loader {
             by_key: HashMap::new(),
             sources: HashMap::new(),
             parsed: HashMap::new(),
-            known_manifests: file.known_manifests.clone(),
-            bad_manifests: file.bad_manifests.clone(),
+            manifests: file.manifest_state(),
             visiting: vec![(root_key, root_label)],
             next_scope: 0,
             errors: Vec::new(),
@@ -284,7 +282,7 @@ impl Loader {
             }
         };
         let child = match file
-            .child_reusing(&target, &mut self.known_manifests, &mut self.bad_manifests)
+            .child_reusing(&target, &mut self.manifests)
             .and_then(|child| {
                 let manifest = child.manifest.as_ref().filter(|m| {
                     file.manifest

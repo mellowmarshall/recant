@@ -204,3 +204,68 @@ fn checks_imported_source_editions_and_contracts_with_import_diagnostics() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn malformed_and_absent_dependency_manifests_are_cached_per_parse() {
+    let dir = TempDir::new("manifest-cache-errors");
+    project(
+        &dir,
+        "edition = \"2027\"\n[dependencies]\ndep = { path = \"vendor/dep\" }\n",
+    );
+    let dep_manifest = dir.write("vendor/dep/recant.toml", "[first]\n");
+    dir.write(
+        "vendor/dep/src/a.rc",
+        "edition \"2027\"\nconst A: u32 = 1\n",
+    );
+    dir.write(
+        "vendor/dep/src/b.rc",
+        "edition \"2027\"\nconst B: u32 = 2\n",
+    );
+    let main_src = "edition \"2027\"\nimport \"dep/a.rc\" as a\nimport \"dep/b.rc\" as b\nx: u32\nfn main() {\n  x += a::A + b::B\n}\n";
+    let app = dir.write("main.rc", main_src);
+
+    let errors = recant_syntax::contracts::parse_file_with(&app, main_src, &|path| {
+        if path.ends_with("b.rc") {
+            std::fs::write(&dep_manifest, "[second]\n")?;
+        }
+        std::fs::read_to_string(path)
+    })
+    .expect_err("malformed dependency manifest must fail");
+    let import_errors: Vec<&str> = errors
+        .iter()
+        .filter(|d| d.code == Code::Import)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(import_errors.len(), 2, "{errors:?}");
+    for msg in &import_errors {
+        assert!(msg.contains("first"), "{msg}");
+        assert!(!msg.contains("second"), "{msg}");
+    }
+
+    std::fs::remove_file(&dep_manifest).expect("remove malformed manifest");
+    let ok = recant_syntax::contracts::parse_file_with(&app, main_src, &|path| {
+        if path.ends_with("b.rc") {
+            std::fs::write(&dep_manifest, "[second]\n")?;
+        }
+        std::fs::read_to_string(path)
+    });
+    assert!(ok.is_ok(), "absent manifest cache missed: {ok:?}");
+
+    let sub_dir = TempDir::new("manifest-root-absent");
+    project(&sub_dir, "edition = \"2027\"\n");
+    sub_dir.write("src/a.rc", "edition \"2027\"\nconst A: u32 = 1\n");
+    sub_dir.write("src/b.rc", "edition \"2027\"\nconst B: u32 = 2\n");
+    let sub_main = "edition \"2027\"\nimport \"a.rc\" as a\nimport \"b.rc\" as b\nx: u32\nfn main() {\n  x += a::A + b::B\n}\n";
+    let sub_app = sub_dir.write("src/main.rc", sub_main);
+    let sub_manifest = sub_app.with_file_name("recant.toml");
+    let root_cached = recant_syntax::contracts::parse_file_with(&sub_app, sub_main, &|path| {
+        if path.ends_with("a.rc") {
+            std::fs::write(&sub_manifest, "[second]\n")?;
+        }
+        std::fs::read_to_string(path)
+    });
+    assert!(
+        root_cached.is_ok(),
+        "root discovery absent manifest must stay cached during imports: {root_cached:?}"
+    );
+}

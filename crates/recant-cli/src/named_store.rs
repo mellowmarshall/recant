@@ -34,10 +34,6 @@ fn parse_set(spec: &str) -> Result<Set, String> {
     Ok((path.trim().to_owned(), value.trim().to_owned()))
 }
 
-pub(crate) fn layout_src(file: &str, src: &str) -> Result<Layout, Exit> {
-    layout_src_with(file, src, &|p| std::fs::read_to_string(p))
-}
-
 fn layout_src_with(
     file: &str,
     src: &str,
@@ -48,16 +44,6 @@ fn layout_src_with(
             stages::report(file, &ds, src);
             Exit::Diagnostics
         })
-}
-
-pub(crate) fn resolve_src(
-    file: &str,
-    src: &str,
-    m: &Module,
-    sets: &[Set],
-    o: &RunOpts,
-) -> Result<RunOpts, Exit> {
-    resolve_src_on("", file, src, m, sets, o, &|p| std::fs::read_to_string(p))
 }
 
 #[doc = "Resolve `--set` and declared array storage from single-pass compilation products without re-parsing."]
@@ -114,29 +100,6 @@ pub(crate) fn resolve_prepared_on(
     apply_sets(side, layout, m, sets, o)
 }
 
-fn resolve_src_on(
-    side: &str,
-    file: &str,
-    src: &str,
-    m: &Module,
-    sets: &[Set],
-    o: &RunOpts,
-    read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
-) -> Result<RunOpts, Exit> {
-    if sets.is_empty() {
-        if o.store.is_some() || !stages::uses_memory(m) {
-            return Ok(o.clone());
-        }
-        return Ok(memory_store(
-            m,
-            o,
-            declared_memory_src_with(file, src, read),
-        ));
-    }
-    let layout = layout_src_with(file, src, read)?;
-    apply_sets(side, &layout, m, sets, o)
-}
-
 fn memory_store(m: &Module, o: &RunOpts, words: u32) -> RunOpts {
     let store = (words > 0).then(|| vec![0; m.vars.len() + words as usize]);
     RunOpts { store, ..o.clone() }
@@ -158,15 +121,6 @@ fn apply_sets(
         store: Some(store),
         ..o.clone()
     })
-}
-
-fn declared_memory_src_with(
-    file: &str,
-    src: &str,
-    read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
-) -> u32 {
-    recant_syntax::host_layout::read_file_tagged_with(std::path::Path::new(file), src, false, read)
-        .map_or(0, |layout| memory(&layout))
 }
 
 fn memory(layout: &Layout) -> u32 {

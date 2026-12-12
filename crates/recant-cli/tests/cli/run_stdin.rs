@@ -103,6 +103,34 @@ fn run_bytes(dir: &Path, args: &[&str], input: &[u8]) -> Piped {
     }
 }
 
+fn run_bytes_metered(dir: &Path, args: &[&str], input: &[u8]) -> (Piped, u64) {
+    let source = Temp::new("run-stdin-input");
+    let meter = Temp::new("run-stdin-meter");
+    fs::write(source.path(), input).expect("stdin file");
+    let o = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .arg("run")
+        .args(args)
+        .current_dir(dir)
+        .env("RECANT_METER_OUT", meter.path())
+        .stdin(fs::File::open(source.path()).expect("stdin file"))
+        .output()
+        .expect("the binary runs");
+    let raw = fs::read_to_string(meter.path()).expect("read meter");
+    let work = recant_meter::read_work(&raw).expect("parse meter");
+    (
+        Piped {
+            code: o.status.code(),
+            out: String::from_utf8_lossy(&o.stdout).into_owned(),
+            err: String::from_utf8_lossy(&o.stderr).into_owned(),
+        },
+        work.get(recant_meter::Unit::Parse),
+    )
+}
+
+fn run_pipe_metered(tree: &Tree, args: &[&str], src: &str) -> (Piped, u64) {
+    run_bytes_metered(tree.path(), args, src.as_bytes())
+}
+
 fn run_pipe(tree: &Tree, args: &[&str], src: &str) -> Piped {
     run_bytes(tree.path(), args, src.as_bytes())
 }
@@ -391,4 +419,137 @@ fn run_help_man_and_completions_list_stdin() {
         "zsh run branch: {branch}"
     );
     assert!(tree.names().is_empty(), "{:?}", tree.names());
+}
+
+#[test]
+fn run_manifest_dependencies_set_named_trace_and_round_trip_match_file_and_stdin() {
+    let manifest =
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = \"vendor/dep\"\n";
+    let leaf = "edition \"2027\"\nconst BASE: u32 = 4\nstruct Inner { v: u32 }\n";
+    let lib = "edition \"2027\"\nimport \"leaf.rc\"\nconst fn offset(k: u32) -> u32 { BASE + k }\nstruct Pair { inner: Inner, b: u32 }\nfn bump(x: &mut u32) {\n  x += BASE\n}\n";
+    let main = "edition \"2027\"\nimport \"dep/lib.rc\" as dep\nconst N: u32 = dep::offset(3)\np: dep::Pair\narr: [u32; 4]\nfn main() {\n  local scratch: [u32; 2] {\n    cant dep::bump(&mut p.b)\n    arr[1] += N\n    scratch[0] += 1\n    scratch[0] -= 1\n  } delocal scratch\n}\n";
+    let tree = Tree::new(
+        "run-manifest-deps",
+        &[
+            ("recant.toml", manifest),
+            ("vendor/dep/src/leaf.rc", leaf),
+            ("vendor/dep/src/lib.rc", lib),
+            ("main.rc", main),
+        ],
+    );
+    let expected_parse = (main.len() + lib.len() + leaf.len()) as u64;
+    for extra in [
+        &[][..],
+        &["--named"],
+        &["--set", "p.inner.v=9", "--set", "arr[1]=2", "--named"],
+        &["--set", "p.inner.v=9", "--trace", "--named"],
+        &["--set", "p.inner.v=9", "--json", "--named"],
+        &["--set", "p.inner.v=9", "--round-trip", "--named"],
+        &["--set", "p.inner.v=9", "--engine", "both", "--named"],
+        &[
+            "--set",
+            "p.inner.v=9",
+            "--round-trip",
+            "--engine",
+            "both",
+            "--json",
+            "--named",
+        ],
+        &["--set", "p.inner.v=9", "--zero-burn", "--named"],
+    ] {
+        let mut f_args = vec!["main.rc", "--budget", "8"];
+        f_args.extend_from_slice(extra);
+        let mut s_args = vec!["-", "--stdin-filepath", "virtual.rc", "--budget", "8"];
+        s_args.extend_from_slice(extra);
+        let (from_file, file_parse) = run_pipe_metered(&tree, &f_args, "");
+        let (from_stdin, stdin_parse) = run_pipe_metered(&tree, &s_args, main);
+        assert_eq!(from_stdin.ok(), from_file.ok(), "{extra:?}");
+        assert_eq!(file_parse, expected_parse, "file parse bytes {extra:?}");
+        assert_eq!(stdin_parse, expected_parse, "stdin parse bytes {extra:?}");
+    }
+    let named = run_pipe(
+        &tree,
+        &[
+            "main.rc",
+            "--budget",
+            "8",
+            "--set",
+            "p.inner.v=9",
+            "--set",
+            "arr[1]=2",
+            "--named",
+        ],
+        "",
+    );
+    assert!(
+        named.ok().contains("p = { inner: { v: 9 }, b: 4 }\n")
+            && named.ok().contains("arr = [0, 9, 0, 0]\n"),
+        "{}",
+        named.show()
+    );
+    let (opt_file, opt_file_parse) = run_pipe_metered(
+        &tree,
+        &[
+            "main.rc",
+            "--budget",
+            "8",
+            "--opt",
+            "--set",
+            "p.inner.v=9",
+            "--named",
+        ],
+        "",
+    );
+    let (opt_stdin, opt_stdin_parse) = run_pipe_metered(
+        &tree,
+        &[
+            "-",
+            "--stdin-filepath",
+            "virtual.rc",
+            "--budget",
+            "8",
+            "--opt",
+            "--set",
+            "p.inner.v=9",
+            "--named",
+        ],
+        main,
+    );
+    assert_eq!(opt_file.code, Some(Exit::Ok as i32), "{}", opt_file.show());
+    assert_eq!(opt_stdin.code, opt_file.code, "{}", opt_stdin.show());
+    assert_eq!(opt_stdin.out, opt_file.out, "{}", opt_stdin.show());
+    assert_eq!(opt_stdin.err, opt_file.err, "{}", opt_stdin.show());
+    assert_eq!(opt_file_parse, expected_parse, "opt file parse bytes");
+    assert_eq!(opt_stdin_parse, expected_parse, "opt stdin parse bytes");
+    assert!(
+        opt_file.err.is_empty()
+            || (opt_file.err.starts_with(recant_cli::certify::NO_Z3)
+                && opt_file.err.lines().count() == 1),
+        "{}",
+        opt_file.show()
+    );
+    assert!(!tree.path().join("virtual.rc").exists());
+
+    fs::write(
+        tree.path().join("vendor/dep/src/leaf.rc"),
+        "edition \"2027\"\nconst BASE: u32 = 4\nstruct Inner { v: Missing }\n",
+    )
+    .expect("break imported record");
+    for args in [
+        vec!["main.rc", "--budget", "8", "--set", "p.b=1", "--named"],
+        vec![
+            "-",
+            "--stdin-filepath",
+            "virtual.rc",
+            "--budget",
+            "8",
+            "--set",
+            "p.b=1",
+            "--named",
+        ],
+    ] {
+        let r = run_pipe(&tree, &args, main);
+        assert_eq!(r.code, Some(Exit::Diagnostics as i32), "{}", r.show());
+        assert!(r.err.contains("R-WF-018"), "{}", r.show());
+    }
 }

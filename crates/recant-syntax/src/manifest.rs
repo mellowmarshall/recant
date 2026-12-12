@@ -1,7 +1,7 @@
 //! Project manifest discovery and the subset of TOML used by Recant.
 
 use crate::edition::{self, DEFAULT_EDITION};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -92,6 +92,25 @@ impl Manifest {
         shared_failed: Option<&HashMap<PathBuf, Error>>,
         failed: &mut HashMap<PathBuf, Error>,
     ) -> Result<Option<Self>, Error> {
+        let mut absent = HashSet::new();
+        Self::discover_cached_absent(
+            start_dir,
+            existing,
+            shared_known,
+            shared_failed,
+            failed,
+            &mut absent,
+        )
+    }
+
+    pub(crate) fn discover_cached_absent(
+        start_dir: &Path,
+        existing: &[Self],
+        shared_known: Option<&HashMap<PathBuf, Self>>,
+        shared_failed: Option<&HashMap<PathBuf, Error>>,
+        failed: &mut HashMap<PathBuf, Error>,
+        absent: &mut HashSet<PathBuf>,
+    ) -> Result<Option<Self>, Error> {
         let io_error = |path: &Path, error: io::Error| Error {
             path: path.to_owned(),
             line: None,
@@ -114,33 +133,37 @@ impl Manifest {
             {
                 return Err(err.clone());
             }
-            match fs::read_to_string(&path) {
-                Ok(src) => match Self::parse(&path, &src) {
-                    Ok(manifest) => return Ok(Some(manifest)),
-                    Err(err) => {
+            if !absent.contains(&path) {
+                match fs::read_to_string(&path) {
+                    Ok(src) => match Self::parse(&path, &src) {
+                        Ok(manifest) => return Ok(Some(manifest)),
+                        Err(err) => {
+                            failed.insert(path, err.clone());
+                            return Err(err);
+                        }
+                    },
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        match fs::symlink_metadata(&path) {
+                            Ok(_) => {
+                                let err = io_error(&path, e);
+                                failed.insert(path, err.clone());
+                                return Err(err);
+                            }
+                            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                                absent.insert(path);
+                            }
+                            Err(e) => {
+                                let err = io_error(&path, e);
+                                failed.insert(path, err.clone());
+                                return Err(err);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let err = io_error(&path, e);
                         failed.insert(path, err.clone());
                         return Err(err);
                     }
-                },
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    match fs::symlink_metadata(&path) {
-                        Ok(_) => {
-                            let err = io_error(&path, e);
-                            failed.insert(path, err.clone());
-                            return Err(err);
-                        }
-                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                        Err(e) => {
-                            let err = io_error(&path, e);
-                            failed.insert(path, err.clone());
-                            return Err(err);
-                        }
-                    }
-                }
-                Err(e) => {
-                    let err = io_error(&path, e);
-                    failed.insert(path, err.clone());
-                    return Err(err);
                 }
             }
             match fs::symlink_metadata(dir.join(".git")) {

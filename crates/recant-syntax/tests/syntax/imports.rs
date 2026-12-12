@@ -563,3 +563,216 @@ fn imported_private_slots_cannot_leak_into_root_and_const_proc_collisions_are_re
         "{ds:?}"
     );
 }
+
+#[test]
+fn import_keys_and_virtual_paths_preserve_untraversable_hops_and_dir_markers() {
+    use recant_syntax::contracts::{ParseFileOptions, parse_file_configured};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = TempDir::new("import_key_collisions");
+    let lib_path = dir.write("vendor/lib.rc", "edition \"2027\"\nconst STEP: u32 = 1\n");
+    let lib_canon = std::fs::canonicalize(&lib_path).expect("canonicalize lib");
+    dir.write("regular.txt", "not a dir\n");
+    dir.write(
+        "recant.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\npkg = \"vendor\"\n",
+    );
+    std::fs::create_dir_all(dir.path.join("src")).expect("create src");
+    std::fs::create_dir_all(dir.path.join("sub")).expect("create sub");
+
+    let bad_spellings = [
+        "./missing/../../vendor/lib.rc",
+        "../vendor/lib.rc/.",
+        "../vendor/lib.rc/",
+        "../vendor/lib.rc/../lib.rc",
+        "../regular.txt/../vendor/lib.rc",
+    ];
+    for bad in bad_spellings {
+        let valid_first = dir.write(
+            "src/valid_first.rc",
+            &format!(
+                "edition \"2027\"\nimport \"../vendor/lib.rc\" as B\nimport \"{bad}\" as A\nx: u32\nfn main() {{ x += A::STEP + B::STEP }}\n"
+            ),
+        );
+        let ds = parse_temp(&valid_first)
+            .err()
+            .unwrap_or_else(|| panic!("valid-first must reject {bad}"));
+        assert!(
+            ds.iter().any(|d| d.code == Code::Import),
+            "valid-first {bad}: {ds:?}"
+        );
+
+        let invalid_first = dir.write(
+            "src/invalid_first.rc",
+            &format!(
+                "edition \"2027\"\nimport \"{bad}\" as A\nimport \"../vendor/lib.rc\" as B\nx: u32\nfn main() {{ x += B::STEP }}\n"
+            ),
+        );
+        let read_fs = |p: &std::path::Path| std::fs::read_to_string(p);
+        let opts = ParseFileOptions {
+            read: &read_fs,
+            has_virtual: None,
+            manifest: None,
+            known_manifests: &[],
+            capture_layout: false,
+            capture_doc: false,
+            library_stub: None,
+            keep_orig_err: false,
+        };
+        let src = std::fs::read_to_string(&invalid_first).expect("read invalid_first");
+        let err = parse_file_configured(&invalid_first, &src, &opts)
+            .err()
+            .unwrap_or_else(|| panic!("invalid-first must reject {bad}"));
+        let import_errs: Vec<_> = err
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == Code::Import)
+            .collect();
+        assert_eq!(
+            import_errs.len(),
+            1,
+            "invalid-first {bad} must not poison valid import: {:?}",
+            err.diagnostics
+        );
+        assert!(
+            !err.imports.read_errors().contains_key(&lib_canon),
+            "read_errors must not contain valid lib for {bad}: {:?}",
+            err.imports.read_errors()
+        );
+        assert!(
+            err.imports.by_key().contains_key(&lib_canon),
+            "valid lib must load cleanly alongside {bad}"
+        );
+        assert!(
+            err.imports.read(&dir.path.join("src").join(bad)).is_err(),
+            "ImportSnapshot::read must reject {bad}"
+        );
+    }
+
+    let absent_opens = AtomicUsize::new(0);
+    let counting_read = |p: &std::path::Path| {
+        if p.file_name().and_then(|n| n.to_str()) == Some("absent.rc") {
+            absent_opens.fetch_add(1, Ordering::Relaxed);
+        }
+        std::fs::read_to_string(p)
+    };
+    let absent_src = "edition \"2027\"\nimport \"../vendor/absent.rc\" as A\nimport \"../sub/../vendor/absent.rc\" as B\nx: u32\nfn main() { x += 1 }\n";
+    let absent_file = dir.write("src/absent_user.rc", absent_src);
+    let opts = ParseFileOptions {
+        read: &counting_read,
+        has_virtual: None,
+        manifest: None,
+        known_manifests: &[],
+        capture_layout: false,
+        capture_doc: false,
+        library_stub: None,
+        keep_orig_err: false,
+    };
+    let err = parse_file_configured(&absent_file, absent_src, &opts)
+        .err()
+        .expect("missing import must fail");
+    assert_eq!(
+        absent_opens.load(Ordering::Relaxed),
+        1,
+        "repeated traversable missing import must open once"
+    );
+    assert!(
+        err.imports
+            .read_errors()
+            .contains_key(&dir.path.canonicalize().unwrap().join("vendor/absent.rc")),
+        "missing import key: {:?}",
+        err.imports.read_errors()
+    );
+
+    let virtual_path = dir.path.join("dir/new/virtual.rc");
+    let read_fs = |p: &std::path::Path| std::fs::read_to_string(p);
+    let virt_opts = ParseFileOptions {
+        read: &read_fs,
+        has_virtual: None,
+        manifest: None,
+        known_manifests: &[],
+        capture_layout: false,
+        capture_doc: false,
+        library_stub: None,
+        keep_orig_err: false,
+    };
+    let virt_ok_src = "edition \"2027\"\nimport \"../../vendor/lib.rc\" as L\nx: u32\nfn main() { x += L::STEP }\n";
+    parse_file_configured(&virtual_path, virt_ok_src, &virt_opts)
+        .map_err(|e| e.diagnostics)
+        .expect("valid relative import from absent virtual directory must pass");
+    for bad in [
+        "../../missing/../vendor/lib.rc",
+        "../../regular.txt/../vendor/lib.rc",
+        "../../vendor/lib.rc/.",
+        "../../vendor/lib.rc/",
+    ] {
+        let src = format!(
+            "edition \"2027\"\nimport \"{bad}\" as L\nx: u32\nfn main() {{ x += L::STEP }}\n"
+        );
+        let err = parse_file_configured(&virtual_path, &src, &virt_opts)
+            .err()
+            .unwrap_or_else(|| panic!("absent virtual dir must reject {bad}"));
+        assert!(
+            err.diagnostics.iter().any(|d| d.code == Code::Import),
+            "absent virtual dir {bad}: {:?}",
+            err.diagnostics
+        );
+    }
+    let self_cycle_src =
+        "edition \"2027\"\nimport \"../new/virtual.rc\" as S\nx: u32\nfn main() { x += 1 }\n";
+    let cycle_err = parse_file_configured(&virtual_path, self_cycle_src, &virt_opts)
+        .err()
+        .expect("self-cycle in absent virtual dir must fail");
+    assert!(
+        cycle_err
+            .diagnostics
+            .iter()
+            .any(|d| d.code == Code::Import && d.message.contains("import cycle")),
+        "self-cycle diagnostics: {:?}",
+        cycle_err.diagnostics
+    );
+
+    let virt_pkg_file = dir.path.canonicalize().unwrap().join("vendor/unsaved.rc");
+    let has_virt = |p: &std::path::Path| p == virt_pkg_file;
+    let read_virt = |p: &std::path::Path| {
+        if p == virt_pkg_file {
+            Ok("edition \"2027\"\nconst STEP: u32 = 5\n".to_owned())
+        } else {
+            std::fs::read_to_string(p)
+        }
+    };
+    let pkg_opts = ParseFileOptions {
+        read: &read_virt,
+        has_virtual: Some(&has_virt),
+        manifest: None,
+        known_manifests: &[],
+        capture_layout: false,
+        capture_doc: false,
+        library_stub: None,
+        keep_orig_err: false,
+    };
+    let pkg_caller = dir.path.join("src/pkg_caller.rc");
+    let pkg_ok =
+        "edition \"2027\"\nimport \"pkg/unsaved.rc\" as P\nx: u32\nfn main() { x += P::STEP }\n";
+    parse_file_configured(&pkg_caller, pkg_ok, &pkg_opts)
+        .map_err(|e| e.diagnostics)
+        .expect("valid virtual package import must pass");
+    for bad_pkg in [
+        "pkg/unsaved.rc/.",
+        "pkg/unsaved.rc/",
+        "pkg/lib.rc/.",
+        "pkg/lib.rc/",
+    ] {
+        let src = format!(
+            "edition \"2027\"\nimport \"{bad_pkg}\" as P\nx: u32\nfn main() {{ x += P::STEP }}\n"
+        );
+        let err = parse_file_configured(&pkg_caller, &src, &pkg_opts)
+            .err()
+            .unwrap_or_else(|| panic!("package import must reject {bad_pkg}"));
+        assert!(
+            err.diagnostics.iter().any(|d| d.code == Code::Import),
+            "package import {bad_pkg}: {:?}",
+            err.diagnostics
+        );
+    }
+}

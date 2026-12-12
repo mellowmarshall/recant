@@ -117,9 +117,13 @@ impl Manifest {
             message: error.to_string(),
         };
         let abs = std::path::absolute(start_dir).map_err(|e| io_error(start_dir, e))?;
-        let mut cursor = fs::canonicalize(&abs).unwrap_or(abs);
+        let mut cursor = fs::metadata(&abs)
+            .and_then(|_| fs::canonicalize(&abs))
+            .unwrap_or(abs);
         loop {
-            let dir = fs::canonicalize(&cursor).unwrap_or_else(|_| cursor.clone());
+            let dir = fs::metadata(&cursor)
+                .and_then(|_| fs::canonicalize(&cursor))
+                .unwrap_or_else(|_| cursor.clone());
             let path = dir.join(FILE);
             if let Some(known) = shared_known
                 .and_then(|map| map.get(&path))

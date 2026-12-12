@@ -14,6 +14,13 @@ pub(super) struct DiffCache {
     by_canon: HashMap<PathBuf, String>,
 }
 
+fn ends_with_dir_marker(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes.ends_with(b"/")
+        || bytes.ends_with(b"/.")
+        || (cfg!(windows) && (bytes.ends_with(b"\\") || bytes.ends_with(b"\\.")))
+}
+
 impl DiffCache {
     pub fn record_manifest(&mut self, manifest: Option<&Manifest>) {
         if let Some(m) = manifest {
@@ -50,7 +57,9 @@ impl DiffCache {
     }
 
     pub fn read_import(&self, path: &Path) -> std::io::Result<String> {
-        if let Ok(canon) = std::fs::canonicalize(path)
+        if !ends_with_dir_marker(path)
+            && std::fs::metadata(path).is_ok()
+            && let Ok(canon) = std::fs::canonicalize(path)
             && let Some(src) = self.by_canon.get(&canon)
         {
             return Ok(src.clone());
@@ -202,6 +211,8 @@ impl Input {
             input.parse_path = dir.join(path);
         }
         if input.temp.is_none()
+            && !ends_with_dir_marker(&input.parse_path)
+            && std::fs::metadata(&input.parse_path).is_ok()
             && let Ok(key) = std::fs::canonicalize(&input.parse_path)
         {
             if let Some(cached) = cache.read_canonical(&key) {

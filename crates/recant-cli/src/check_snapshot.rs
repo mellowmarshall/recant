@@ -240,7 +240,7 @@ pub(crate) fn compile_once(
         Ok(x) => x,
         Err(ds) => return Ok(Err((ds, parsed.imports))),
     };
-    let park_ds = stages::checked(&module, |c| Ok(park::diagnostics(c, &map)))?;
+    let park_ds = stages::checked_links(&module, |c| Ok(park::diagnostics_links(c, &map)))?;
     if !park_ds.is_empty() {
         return Ok(Err((park_ds, parsed.imports)));
     }

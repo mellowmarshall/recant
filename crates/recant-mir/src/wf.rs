@@ -17,21 +17,24 @@
 //! A checked module is a [`Checked`]: the interpreter runs only these, and
 //! the check also gives each value its [`Lifetime`]. A candidate that
 //! changes some blocks of a checked module is checked by [`Kept::recheck`]
-//! (`local`), with the same verdict.
+//! (`local`), with the same verdict. A diagnostic-only pass that reads only
+//! block links uses [`check_links`] and [`CheckedLinks`].
 
 use crate::charge::{Lifetime, Pos};
-use crate::ids::{IdHasher, IdMap};
+use crate::ids::IdMap;
 use crate::ir::{Instr, Label, Link, Module, Proc, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
-use std::hash::BuildHasherDefault;
 use std::sync::Arc;
 
+mod defined;
 mod local;
+mod slots;
 
+use defined::DefinedSet;
 pub use local::{Kept, Path, Whole};
+pub(crate) use slots::BlockTouched;
 
-/// The block on one side of each label.
 type Landing = IdMap<Label, usize>;
 
 /// A well-formedness error.
@@ -54,10 +57,6 @@ impl fmt::Display for WfError {
     }
 }
 
-/// Per-block `(store_idx, link_slot)` pairs touched by a block (sorted by
-/// `store_idx`); `None` falls back to moving all slots through `Env`.
-pub(crate) type BlockTouched = Option<Arc<Vec<(usize, usize)>>>;
-
 /// What the check found out about a well-formed procedure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcInfo {
@@ -79,14 +78,26 @@ pub struct ProcInfo {
     pub(crate) block_touched: Vec<BlockTouched>,
 }
 
-/// A well-formed module, with what the check found out. Only [`check`]
-/// makes one.
+/// Block and link metadata of a well-formed procedure, without per-value
+/// lifetimes or execution-only tables.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcLinks {
+    /// The block each label lands on (its head).
+    pub heads: Landing,
+    /// The block that jumps to each label (its tail).
+    pub tails: Landing,
+    /// The block with the `begin` head.
+    pub begin: usize,
+    /// The block with the `end` tail.
+    pub end: usize,
+}
+
+/// A well-formed module, with what the check found out. Only [`check`] and
+/// [`Kept::recheck`] make one.
 #[derive(Clone, Debug)]
 pub struct Checked<'m> {
     pub(crate) module: &'m Module,
-    /// The table's procedures.
     pub(crate) procs: Vec<Arc<ProcInfo>>,
-    /// `main`.
     pub(crate) main: Arc<ProcInfo>,
 }
 
@@ -107,8 +118,106 @@ impl<'m> Checked<'m> {
     }
 }
 
+/// A well-formed module carrying block and link metadata only. Only
+/// [`check_links`] makes one.
+#[derive(Clone, Debug)]
+pub struct CheckedLinks<'m> {
+    pub(crate) module: &'m Module,
+    pub(crate) procs: Vec<ProcLinks>,
+    pub(crate) main: ProcLinks,
+}
+
+impl<'m> CheckedLinks<'m> {
+    /// The module.
+    pub fn module(&self) -> &'m Module {
+        self.module
+    }
+
+    /// Every procedure with its block links: the table, then `main`.
+    pub fn procs(&self) -> impl Iterator<Item = (&'m Proc, &ProcLinks)> {
+        let m = self.module;
+        m.procs
+            .iter()
+            .chain([&m.main])
+            .zip(self.procs.iter().chain([&self.main]))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ProcFlow<'a> {
+    pub(crate) heads: &'a Landing,
+    pub(crate) tails: &'a Landing,
+    pub(crate) begin: usize,
+    pub(crate) end: usize,
+}
+
+pub(crate) trait CheckedFlow {
+    fn module(&self) -> &Module;
+    fn proc_flow(&self, proc: Option<usize>) -> ProcFlow<'_>;
+}
+
+impl CheckedFlow for Checked<'_> {
+    fn module(&self) -> &Module {
+        self.module
+    }
+
+    fn proc_flow(&self, proc: Option<usize>) -> ProcFlow<'_> {
+        let info = match proc {
+            Some(p) => &*self.procs[p],
+            None => &*self.main,
+        };
+        ProcFlow {
+            heads: &info.heads,
+            tails: &info.tails,
+            begin: info.begin,
+            end: info.end,
+        }
+    }
+}
+
+impl CheckedFlow for CheckedLinks<'_> {
+    fn module(&self) -> &Module {
+        self.module
+    }
+
+    fn proc_flow(&self, proc: Option<usize>) -> ProcFlow<'_> {
+        let info = match proc {
+            Some(p) => &self.procs[p],
+            None => &self.main,
+        };
+        ProcFlow {
+            heads: &info.heads,
+            tails: &info.tails,
+            begin: info.begin,
+            end: info.end,
+        }
+    }
+}
+
 /// Check every procedure of `m`.
 pub fn check(m: &Module) -> Result<Checked<'_>, Vec<WfError>> {
+    let (procs, main) = check_all::<Full>(m)?;
+    Ok(Checked {
+        module: m,
+        procs,
+        main,
+    })
+}
+
+/// Check every procedure of `m` using the full well-formedness walk without
+/// building per-value lifetime or execution tables.
+pub fn check_links(m: &Module) -> Result<CheckedLinks<'_>, Vec<WfError>> {
+    let (procs, main) = check_all::<LinksOnly>(m)?;
+    Ok(CheckedLinks {
+        module: m,
+        procs,
+        main,
+    })
+}
+
+type CheckedParts<T> = (Vec<T>, T);
+
+fn check_all<M: Mode>(m: &Module) -> Result<CheckedParts<M::Out>, Vec<WfError>> {
     let mut errs = Vec::new();
     let mut infos = Vec::new();
     for p in m.procs.iter().chain([&m.main]) {
@@ -123,48 +232,142 @@ pub fn check(m: &Module) -> Result<Checked<'_>, Vec<WfError>> {
                     .into(),
             });
         }
-        match Walk::new(m, p).run() {
-            Ok(i) => infos.push(Arc::new(i)),
+        match Walk::<M>::new(m, p).run() {
+            Ok(i) => infos.push(i),
             Err(e) => errs.extend(e),
         }
     }
     let main = infos.pop();
     match main {
-        Some(main) if errs.is_empty() => Ok(Checked {
-            module: m,
-            procs: infos,
-            main,
-        }),
+        Some(main) if errs.is_empty() => Ok((infos, main)),
         _ => Err(errs),
     }
 }
 
-/// The check of one procedure.
-struct Walk<'a> {
+trait Mode: Sized {
+    type Live: Copy;
+    type Out;
+
+    fn new(blocks: usize) -> Self;
+    fn live_pos(at: Pos) -> Self::Live;
+    fn record(&mut self, block: usize, v: Value, def: Self::Live, last_use: Pos);
+    fn finish(
+        self,
+        p: &Proc,
+        width: usize,
+        is_main: bool,
+        links: ProcLinks,
+        defined: &DefinedSet,
+    ) -> Self::Out;
+}
+
+struct Full(Vec<HashMap<Value, Lifetime>>);
+
+impl Mode for Full {
+    type Live = Pos;
+    type Out = Arc<ProcInfo>;
+
+    fn new(blocks: usize) -> Self {
+        Self(vec![HashMap::new(); blocks])
+    }
+
+    #[inline]
+    fn live_pos(at: Pos) -> Pos {
+        at
+    }
+
+    #[inline]
+    fn record(&mut self, block: usize, v: Value, def: Pos, last_use: Pos) {
+        self.0[block].insert(
+            v,
+            Lifetime {
+                block,
+                def,
+                last_use,
+            },
+        );
+    }
+
+    fn finish(
+        self,
+        p: &Proc,
+        width: usize,
+        is_main: bool,
+        links: ProcLinks,
+        defined: &DefinedSet,
+    ) -> Arc<ProcInfo> {
+        let values = defined.len();
+        let max_id = defined.max_id();
+        let active = slots::active_slots(p, width, is_main);
+        let block_touched = p
+            .blocks
+            .iter()
+            .map(|b| slots::block_touched_for(b, width, &active))
+            .collect();
+        Arc::new(ProcInfo {
+            heads: links.heads,
+            tails: links.tails,
+            begin: links.begin,
+            end: links.end,
+            values,
+            lifetimes: self.0.into_iter().map(Arc::new).collect(),
+            value_cap: slots::dense_cap(values, max_id),
+            active_slots: active,
+            block_touched,
+        })
+    }
+}
+
+struct LinksOnly;
+
+impl Mode for LinksOnly {
+    type Live = ();
+    type Out = ProcLinks;
+
+    fn new(_blocks: usize) -> Self {
+        Self
+    }
+
+    #[inline]
+    fn live_pos(_at: Pos) {}
+
+    #[inline]
+    fn record(&mut self, _block: usize, _v: Value, _def: (), _last_use: Pos) {}
+
+    fn finish(
+        self,
+        _p: &Proc,
+        _width: usize,
+        _is_main: bool,
+        links: ProcLinks,
+        _defined: &DefinedSet,
+    ) -> ProcLinks {
+        links
+    }
+}
+
+struct Walk<'a, M: Mode> {
     width: usize,
     procs: usize,
     is_main: bool,
     p: &'a Proc,
     errs: Vec<(Option<usize>, String)>,
-    defined: HashSet<Value, BuildHasherDefault<IdHasher>>,
-    /// The lifetimes of the values of each block.
-    lifetimes: Vec<HashMap<Value, Lifetime>>,
-    /// The live values of the block being checked, with where each was
-    /// defined.
-    live: IdMap<Value, Pos>,
+    defined: DefinedSet,
+    mode: M,
+    live: IdMap<Value, M::Live>,
     block: usize,
 }
 
-impl<'a> Walk<'a> {
-    fn new(m: &Module, p: &'a Proc) -> Walk<'a> {
-        Walk {
+impl<'a, M: Mode> Walk<'a, M> {
+    fn new(m: &Module, p: &'a Proc) -> Self {
+        Self {
             width: m.vars.len(),
             procs: m.procs.len(),
             is_main: std::ptr::eq(p, &m.main),
             p,
             errs: Vec::new(),
-            defined: HashSet::default(),
-            lifetimes: vec![HashMap::new(); p.blocks.len()],
+            defined: DefinedSet::default(),
+            mode: M::new(p.blocks.len()),
             live: IdMap::default(),
             block: 0,
         }
@@ -174,7 +377,7 @@ impl<'a> Walk<'a> {
         self.errs.push((Some(self.block), msg));
     }
 
-    fn run(mut self) -> Result<ProcInfo, Vec<WfError>> {
+    fn run(mut self) -> Result<M::Out, Vec<WfError>> {
         let (heads, tails, ends) = self.links();
         for b in 0..self.p.blocks.len() {
             self.block_lin(b);
@@ -184,32 +387,24 @@ impl<'a> Walk<'a> {
             crate::regions::check(self.p, &heads, begin, &mut rs);
             self.errs.extend(rs.into_iter().map(|(b, m)| (Some(b), m)));
             if self.errs.is_empty() {
-                let values = self.defined.len();
-                let max_id = self.defined.iter().map(|v| v.0 as usize).max();
-                let active = active_slots(self.p, self.width, self.is_main);
-                let block_touched = self
-                    .p
-                    .blocks
-                    .iter()
-                    .map(|b| block_touched_for(b, self.width, &active))
-                    .collect();
-                return Ok(ProcInfo {
+                let links = ProcLinks {
                     heads,
                     tails,
                     begin,
                     end,
-                    values,
-                    lifetimes: self.lifetimes.into_iter().map(Arc::new).collect(),
-                    value_cap: dense_cap(values, max_id),
-                    active_slots: active,
-                    block_touched,
-                });
+                };
+                return Ok(self.mode.finish(
+                    self.p,
+                    self.width,
+                    self.is_main,
+                    links,
+                    &self.defined,
+                ));
             }
         }
         Err(self.errors())
     }
 
-    /// The errors found, as [`WfError`]s.
     fn errors(self) -> Vec<WfError> {
         let name = &self.p.name;
         self.errs
@@ -222,7 +417,6 @@ impl<'a> Walk<'a> {
             .collect()
     }
 
-    /// A link of block `self.block` passes one value per store variable.
     fn arity(&mut self, link: &Link) {
         if link.values().len() != self.width {
             self.err(format!(
@@ -233,7 +427,6 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The label maps and the `begin` and `end` blocks.
     fn links(&mut self) -> (Landing, Landing, [Option<usize>; 2]) {
         let (mut heads, mut tails) = (Landing::default(), Landing::default());
         let mut ends = [Vec::new(), Vec::new()];
@@ -281,26 +474,18 @@ impl<'a> Walk<'a> {
         (heads, tails, found)
     }
 
+    #[inline]
     fn define(&mut self, v: Value, at: Pos) {
         if !self.defined.insert(v) {
             self.err(format!("%{} is defined twice", v.0));
         }
-        self.live.insert(v, at);
+        self.live.insert(v, M::live_pos(at));
     }
 
+    #[inline]
     fn consume(&mut self, v: Value, at: Pos) {
         match self.live.remove(&v) {
-            Some(def) => {
-                let block = self.block;
-                self.lifetimes[block].insert(
-                    v,
-                    Lifetime {
-                        block,
-                        def,
-                        last_use: at,
-                    },
-                );
-            }
+            Some(def) => self.mode.record(self.block, v, def, at),
             None => self.err(format!("%{} is consumed but not live", v.0)),
         }
     }
@@ -320,7 +505,6 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// SSA and linearity in block `b`.
     fn block_lin(&mut self, b: usize) {
         self.block = b;
         self.live.clear();
@@ -391,132 +575,4 @@ impl<'a> Walk<'a> {
             self.err(format!("%{v} is never consumed"));
         }
     }
-}
-
-/// Maximum slot table size for `Env::Dense` (32 KiB at 8 bytes/slot); larger
-/// procedures use a compact `IdMap` over only the current block's active values
-/// so each run avoids multi-megabyte zeroed allocations.
-const MAX_DENSE_CAP: usize = 4096;
-
-pub(super) fn dense_cap(values: usize, max_id: Option<usize>) -> Option<usize> {
-    match max_id {
-        None => Some(0),
-        Some(m) => {
-            let cap = m + 1;
-            (cap <= MAX_DENSE_CAP && m < values.saturating_mul(4).saturating_add(64)).then_some(cap)
-        }
-    }
-}
-
-pub(super) fn block_touched_for(
-    b: &crate::ir::Block,
-    width: usize,
-    active: &Option<(Vec<usize>, Vec<bool>)>,
-) -> Option<Arc<Vec<(usize, usize)>>> {
-    let store_len = active.as_ref().map_or(width, |(slots, _)| slots.len());
-    if store_len <= 16 || b.head.values().len() != width || b.tail.values().len() != width {
-        return None;
-    }
-    if b.body.iter().any(|i| matches!(i, Instr::Call { .. })) {
-        return None;
-    }
-    let head = b.head.values();
-    let tail = b.tail.values();
-    let mut touched = vec![false; store_len];
-    let mut head_slot: IdMap<Value, usize> = IdMap::default();
-    for st_idx in 0..store_len {
-        let s = active.as_ref().map_or(st_idx, |(slots, _)| slots[st_idx]);
-        if head[s] != tail[s] {
-            touched[st_idx] = true;
-        } else {
-            head_slot.insert(head[s], st_idx);
-        }
-    }
-    let mut mark = |v: Value| {
-        if let Some(&st_idx) = head_slot.get(&v) {
-            touched[st_idx] = true;
-        }
-    };
-    if let Link::Fork(f) = &b.head {
-        f.cond.each_value(&mut mark);
-    }
-    for ins in &b.body {
-        match ins {
-            Instr::Update { src, e, .. } => {
-                mark(*src);
-                e.each_value(&mut mark);
-            }
-            Instr::Mem { src, addr, .. } => {
-                mark(*src);
-                addr.each_value(&mut mark);
-            }
-            Instr::Swap { src, .. } => {
-                mark(src.0);
-                mark(src.1);
-            }
-            Instr::Flag { src, .. } => mark(*src),
-            Instr::Call { .. } => {}
-        }
-    }
-    if let Link::Fork(f) = &b.tail {
-        f.cond.each_value(&mut mark);
-    }
-    let pairs: Vec<(usize, usize)> = (0..store_len)
-        .filter(|&st_idx| touched[st_idx])
-        .map(|st_idx| {
-            (
-                st_idx,
-                active.as_ref().map_or(st_idx, |(slots, _)| slots[st_idx]),
-            )
-        })
-        .collect();
-    (pairs.len() * 2 < store_len).then(|| Arc::new(pairs))
-}
-
-pub(super) fn active_slots(
-    p: &Proc,
-    width: usize,
-    is_main: bool,
-) -> Option<(Vec<usize>, Vec<bool>)> {
-    if is_main || width <= 32 {
-        return None;
-    }
-    if p.blocks
-        .iter()
-        .flat_map(|b| &b.body)
-        .any(|i| matches!(i, Instr::Call { .. }))
-    {
-        return None;
-    }
-    let mut active = vec![false; width];
-    let mut head_slot: IdMap<Value, usize> = IdMap::default();
-    for b in &p.blocks {
-        head_slot.clear();
-        for (s, &v) in b.head.values().iter().enumerate() {
-            if b.tail.values()[s] != v {
-                active[s] = true;
-            } else if !active[s] {
-                head_slot.insert(v, s);
-            }
-        }
-        let mut mark = |v: Value| {
-            if let Some(&s) = head_slot.get(&v) {
-                active[s] = true;
-            }
-        };
-        if let Link::Fork(f) = &b.head {
-            f.cond.each_value(&mut mark);
-        }
-        for ins in &b.body {
-            match ins {
-                Instr::Update { e, .. } | Instr::Mem { addr: e, .. } => e.each_value(&mut mark),
-                Instr::Swap { .. } | Instr::Flag { .. } | Instr::Call { .. } => {}
-            }
-        }
-        if let Link::Fork(f) = &b.tail {
-            f.cond.each_value(&mut mark);
-        }
-    }
-    let slots: Vec<usize> = (0..width).filter(|&s| active[s]).collect();
-    (slots.len() * 2 < width).then_some((slots, active))
 }

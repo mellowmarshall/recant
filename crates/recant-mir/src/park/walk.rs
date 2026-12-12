@@ -19,8 +19,8 @@ use super::charge::{Access, ChargeState};
 use super::{BlockFlags, Fault, Flag, Gives, Need, Summary, Sums};
 use crate::interp::Site;
 use crate::invert::{self, Oriented};
-use crate::ir::{Dir, Expr, Instr, Link, Proc, Region, Value};
-use crate::wf::{Checked, ProcInfo};
+use crate::ir::{Dir, Expr, Instr, Link, Module, Proc, Region, Value};
+use crate::wf::{CheckedFlow, ProcFlow};
 use recant_ast::diag::Code;
 
 mod env;
@@ -60,8 +60,8 @@ enum Entered {
 
 /// The state of one walk.
 struct Walk<'c> {
-    c: &'c Checked<'c>,
-    info: &'c ProcInfo,
+    module: &'c Module,
+    flow: ProcFlow<'c>,
     proc: Option<usize>,
     dir: Dir,
     sums: &'c Sums,
@@ -85,46 +85,53 @@ struct Walk<'c> {
 /// Walk procedure `proc` (`None`: `main`) of `c` in direction `dir` with
 /// the summaries `sums`: its faults and its summary.
 pub(super) fn proc(
-    c: &Checked,
+    c: &impl CheckedFlow,
     proc: Option<usize>,
     dir: Dir,
     sums: &Sums,
 ) -> (Vec<Fault>, Summary) {
-    let (faults, summary, _) = run(c, proc, dir, sums, Record::None);
+    let (faults, summary, _) = run(c.module(), c.proc_flow(proc), proc, dir, sums, Record::None);
     (faults, summary)
 }
 
-/// Walk `main` forward with `sums`, recording concrete park flags at entry and
-/// after every instruction of each reachable block.
-pub(super) fn main_forward(c: &Checked, sums: &Sums) -> (Vec<Fault>, ProcBlocks) {
-    let (faults, _, trace) = run(c, None, Dir::Forward, sums, Record::Full);
+pub(super) fn main_forward(c: &impl CheckedFlow, sums: &Sums) -> (Vec<Fault>, ProcBlocks) {
+    let (faults, _, trace) = run(
+        c.module(),
+        c.proc_flow(None),
+        None,
+        Dir::Forward,
+        sums,
+        Record::Full,
+    );
     (faults, trace.expect("trace recorded"))
 }
 
-/// Walk `main` forward with `sums`, recording concrete park flags only at
-/// barriers: block entry, after each flag/call instruction, and block end.
-pub(super) fn main_barriers(c: &Checked, sums: &Sums) -> (Vec<Fault>, ProcBlocks) {
-    let (faults, _, trace) = run(c, None, Dir::Forward, sums, Record::Barriers);
+pub(super) fn main_barriers(c: &impl CheckedFlow, sums: &Sums) -> (Vec<Fault>, ProcBlocks) {
+    let (faults, _, trace) = run(
+        c.module(),
+        c.proc_flow(None),
+        None,
+        Dir::Forward,
+        sums,
+        Record::Barriers,
+    );
     (faults, trace.expect("barriers recorded"))
 }
 
 fn run(
-    c: &Checked,
+    module: &Module,
+    flow: ProcFlow<'_>,
     proc: Option<usize>,
     dir: Dir,
     sums: &Sums,
     record: Record,
 ) -> (Vec<Fault>, Summary, Option<ProcBlocks>) {
-    let n = c.module().vars.len();
+    let n = module.vars.len();
     assert!(u32::try_from(n).is_ok());
-    let info = match proc {
-        Some(p) => &*c.procs[p],
-        None => &*c.main,
-    };
-    let n_blocks = body(c, proc).blocks.len();
+    let n_blocks = body(module, proc).blocks.len();
     let mut w = Walk {
-        c,
-        info,
+        module,
+        flow,
         proc,
         dir,
         sums,
@@ -141,14 +148,14 @@ fn run(
         Some(_) => (0..n).map(|k| F::Start(k as u32)).collect(),
         None => vec![F::Is(ChargeState::Live); n],
     };
-    for &slot in &body(c, proc).borrowed {
+    for &slot in &body(module, proc).borrowed {
         start[slot] = F::Is(ChargeState::Borrowed);
         w.needs[slot] = Some(ChargeState::Live);
         w.access[slot] = Access::Borrow;
     }
     let first = match dir {
-        Dir::Forward => info.begin,
-        Dir::Backward => info.end,
+        Dir::Forward => flow.begin,
+        Dir::Backward => flow.end,
     };
     let mut todo = vec![(first, start)];
     while let Some((b, flags)) = todo.pop() {
@@ -186,8 +193,7 @@ fn run(
 type Todo = Vec<(usize, Vec<F>)>;
 
 /// Procedure `proc` of `c` (`None`: `main`).
-fn body<'m>(c: &Checked<'m>, proc: Option<usize>) -> &'m Proc {
-    let m = c.module();
+fn body(m: &Module, proc: Option<usize>) -> &Proc {
     proc.map_or(&m.main, |p| &m.procs[p])
 }
 
@@ -226,7 +232,7 @@ impl Walk<'_> {
     }
 
     fn fault(&mut self, code: Code, site: Site, message: String) {
-        let name = body(self.c, self.proc).name.clone();
+        let name = body(self.module, self.proc).name.clone();
         self.faults.push(Fault {
             code,
             proc: self.proc,
@@ -237,7 +243,7 @@ impl Walk<'_> {
     }
 
     fn var(&self, k: usize) -> &str {
-        &self.c.module().vars[k]
+        &self.module.vars[k]
     }
 
     #[inline]
@@ -286,7 +292,7 @@ impl Walk<'_> {
     }
 
     fn block(&mut self, b: usize, flags: Vec<F>, todo: &mut Todo) {
-        let block = &body(self.c, self.proc).blocks[b];
+        let block = &body(self.module, self.proc).blocks[b];
         let (head, tail) = invert::oriented(block, self.dir);
         let site = self.site(b, true);
         let join = matches!(head, Link::Fork(f) if f.region == Region::If);
@@ -429,8 +435,8 @@ impl Walk<'_> {
             return;
         }
         let lands = match self.dir {
-            Dir::Forward => &self.info.heads,
-            Dir::Backward => &self.info.tails,
+            Dir::Forward => self.flow.heads,
+            Dir::Backward => self.flow.tails,
         };
         let labels = tail.labels();
         if let [l] = labels {
@@ -501,7 +507,7 @@ impl Walk<'_> {
             .map(|(k, f)| format!("`{}` ({})", self.var(k), shown(self.known(*f))))
             .collect();
         if !parked.is_empty() {
-            let site = self.site(self.info.end, false);
+            let site = self.site(self.flow.end, false);
             let msg = format!(
                 "`main` ends with {} parked; a run ends with every variable live",
                 parked.join(", ")

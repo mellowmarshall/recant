@@ -246,7 +246,9 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
         stages::report(name, &ds, &src);
         Exit::Diagnostics
     })?;
-    let ds = stages::checked(&module, |c| Ok(recant_mir::park::diagnostics(c, &map)))?;
+    let ds = stages::checked_links(&module, |c| {
+        Ok(recant_mir::park::diagnostics_links(c, &map))
+    })?;
     if !ds.is_empty() {
         stages::report(name, &ds, &src);
         return Err(Exit::Diagnostics);
@@ -299,9 +301,9 @@ pub(crate) fn session(file: &Path, src: &str, s: &Session) -> Result<SessionFuzz
     let (contracted, layout, imports) =
         contracts::parse_file_with_layout_result(file, src, true).map_err(shown)?;
     let (module, map) = recant_mir::lower::lower_contracted(&contracted).map_err(shown)?;
-    let checked = recant_mir::wf::check(&module)
+    let checked = recant_mir::wf::check_links(&module)
         .map_err(|_| "the lowered R-MIR is not well formed (a compiler bug)".to_string())?;
-    let ds = recant_mir::park::diagnostics(&checked, &map);
+    let ds = recant_mir::park::diagnostics_links(&checked, &map);
     if !ds.is_empty() {
         return Err(shown(ds));
     }

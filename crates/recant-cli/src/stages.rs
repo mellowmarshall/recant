@@ -70,7 +70,7 @@ fn diagnosed(
     if !flags {
         return Ok(Ok(m));
     }
-    let ds = checked(&m, |c| Ok(park::diagnostics(c, &map)))?;
+    let ds = checked_links(&m, |c| Ok(park::diagnostics_links(c, &map)))?;
     Ok(if ds.is_empty() { Ok(m) } else { Err(ds) })
 }
 
@@ -203,7 +203,7 @@ fn lower_checked_module(
             return Err(Exit::Diagnostics);
         }
     };
-    let ds = checked(&m, |c| Ok(park::diagnostics(c, &map)))?;
+    let ds = checked_links(&m, |c| Ok(park::diagnostics_links(c, &map)))?;
     if !ds.is_empty() {
         report(display, &ds, src);
         return Err(Exit::Diagnostics);
@@ -243,7 +243,7 @@ fn finish(
 /// `file`): it has no source, so each fault names its procedure and R-MIR
 /// site, with no line.
 pub fn lifted_flags(file: &str, func: &str, m: &Module) -> Result<(), Exit> {
-    let faults = checked(m, |c| Ok(park::check(c).err().unwrap_or_default()))?;
+    let faults = checked_links(m, |c| Ok(park::check_links(c).err().unwrap_or_default()))?;
     for f in &faults {
         warn!("{file}: {func}: {f}");
     }
@@ -253,20 +253,34 @@ pub fn lifted_flags(file: &str, func: &str, m: &Module) -> Result<(), Exit> {
     }
 }
 
+fn report_wf_errors(es: &[wf::WfError]) -> Exit {
+    for e in es {
+        warn!("recant: R-MIR: {e}");
+    }
+    fail(
+        Exit::Internal,
+        "the lowered R-MIR is not well formed (a compiler bug)",
+    )
+}
+
 /// Run `f` on the checked form of `m`; a lowered module that is not well
 /// formed is a compiler bug.
 pub fn checked<T>(m: &Module, f: impl FnOnce(&wf::Checked) -> Result<T, Exit>) -> Result<T, Exit> {
     match wf::check(m) {
         Ok(c) => f(&c),
-        Err(es) => {
-            for e in &es {
-                warn!("recant: R-MIR: {e}");
-            }
-            Err(fail(
-                Exit::Internal,
-                "the lowered R-MIR is not well formed (a compiler bug)",
-            ))
-        }
+        Err(es) => Err(report_wf_errors(&es)),
+    }
+}
+
+/// Run `f` on the link-checked form of `m` (without per-value lifetimes); a
+/// lowered module that is not well formed is a compiler bug.
+pub fn checked_links<T>(
+    m: &Module,
+    f: impl FnOnce(&wf::CheckedLinks) -> Result<T, Exit>,
+) -> Result<T, Exit> {
+    match wf::check_links(m) {
+        Ok(c) => f(&c),
+        Err(es) => Err(report_wf_errors(&es)),
     }
 }
 
@@ -475,7 +489,7 @@ pub fn module_mapped(
             return Err(Exit::Diagnostics);
         }
     };
-    let ds = checked(&m, |c| Ok(park::diagnostics(c, &map)))?;
+    let ds = checked_links(&m, |c| Ok(park::diagnostics_links(c, &map)))?;
     if !ds.is_empty() {
         report(file, &ds, src);
         return Err(Exit::Diagnostics);

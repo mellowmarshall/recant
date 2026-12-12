@@ -235,7 +235,7 @@ impl Walk<'_> {
         let passed: Vec<(F, usize)> = args.iter().map(|v| self.take(*v)).collect();
         let mut differ = Vec::new();
         let mut wrong = vec![false; results.len()];
-        let callee = &self.c.module().procs[proc].name;
+        let callee = &self.module.procs[proc].name;
         let how = ["call", "uncall"][usize::from(dir == Dir::Backward)];
         for (k, (&need, &access)) in sum.needs.iter().zip(&sum.access).enumerate() {
             let Some(&(f, from)) = passed.get(k) else {
@@ -296,7 +296,7 @@ mod tests {
     use super::super::{BlockEnv, Entered, Record, Summary, Sums};
     use super::*;
     use crate::ir::{Block, Module, Proc};
-    use crate::wf;
+    use crate::wf::{self, CheckedFlow};
     use std::sync::Arc;
 
     #[test]
@@ -328,8 +328,8 @@ mod tests {
             uncall: vec![Summary::identity(2)],
         };
         let mut w = Walk {
-            c: &c,
-            info: &c.procs[0],
+            module: c.module(),
+            flow: c.proc_flow(Some(0)),
             proc: Some(0),
             dir: Dir::Forward,
             sums: &sums,

@@ -381,13 +381,18 @@ pub(crate) fn prepare_cached(
                         need_layout,
                     )?
                 };
+                let reuse_pass1 = !snap.by_path().is_empty();
                 match retry {
-                    CompileOutcome::Ok(p, snap) => {
-                        cache.record_snapshot(&snap);
+                    CompileOutcome::Ok(p, retry_snap) => {
+                        if !reuse_pass1 {
+                            cache.record_snapshot(&retry_snap);
+                        }
                         (Vec::new(), true, Some(s), Some(*p))
                     }
-                    CompileOutcome::Err(stubbed, snap) => {
-                        cache.record_snapshot(&snap);
+                    CompileOutcome::Err(stubbed, retry_snap) => {
+                        if !reuse_pass1 {
+                            cache.record_snapshot(&retry_snap);
+                        }
                         let real: Vec<_> = stubbed
                             .iter()
                             .filter(|d| d.span.end <= src.len())

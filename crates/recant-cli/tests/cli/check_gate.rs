@@ -665,6 +665,119 @@ fn check_batch_cache_isolates_untraversable_keys_and_guards_permissions() {
             );
         }
 
+        let lib_retarget_bad =
+            crate::lint_uncompute::TempDir::new("check-library-retarget-invalid-next");
+        let lbr = lib_retarget_bad.path();
+        std::fs::write(
+            lbr.join("a_lib.rc"),
+            "edition \"2027\"\nimport \"link.rc\" as dep\nimport \"gate.rc\" as gate\nfn helper(x: &mut u32) { x += dep::STEP + gate::OK }\n",
+        )
+        .expect("a_lib.rc");
+        std::fs::write(
+            lbr.join("z_bad.rc"),
+            "edition \"2027\"\nx: u32\nfn main() { x += }\n",
+        )
+        .expect("z_bad.rc");
+        let lb_good = lbr.join("good.rc");
+        let lb_gate = lbr.join("gate.rc");
+        mkfifo(&lb_good);
+        mkfifo(&lb_gate);
+        let lb_link = lbr.join("link.rc");
+        std::os::unix::fs::symlink(&lb_good, &lb_link).expect("symlink link -> good");
+        let mut lb_child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args(["check", "--library", "--json", "a_lib.rc", "z_bad.rc"])
+            .current_dir(lbr)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant check --library retarget bad");
+        write_fifo_bounded(
+            &lb_good,
+            b"edition \"2027\"\nconst STEP: u32 = 2\n",
+            &mut lb_child,
+        )
+        .expect("feed good.rc FIFO");
+        std::fs::remove_file(&lb_link).expect("rm link");
+        std::os::unix::fs::symlink(lbr.join("z_bad.rc"), &lb_link).expect("retarget to z_bad.rc");
+        write_fifo_bounded(
+            &lb_gate,
+            b"edition \"2027\"\nconst OK: u32 = 1\n",
+            &mut lb_child,
+        )
+        .expect("release gate");
+        let lb_out = wait_output_bounded(lb_child).expect("wait recant check retarget bad");
+        let lb_stdout = String::from_utf8_lossy(&lb_out.stdout);
+        assert_eq!(
+            lb_out.status.code(),
+            Some(Exit::Diagnostics as i32),
+            "library retry poisoned z_bad.rc: stdout={lb_stdout}"
+        );
+        assert!(
+            lb_stdout.contains("\"file\":\"a_lib.rc\",\"ok\":true")
+                && lb_stdout.contains("\"file\":\"z_bad.rc\",\"ok\":false"),
+            "library retry poisoned z_bad.rc: stdout={lb_stdout}"
+        );
+
+        let lib_retarget_new =
+            crate::lint_uncompute::TempDir::new("check-library-retarget-new-export");
+        let lnr = lib_retarget_new.path();
+        std::fs::write(
+            lnr.join("a_lib.rc"),
+            "edition \"2027\"\nimport \"link.rc\" as dep\nimport \"gate.rc\" as gate\nfn helper(x: &mut u32) { x += dep::STEP + gate::OK }\n",
+        )
+        .expect("a_lib.rc");
+        std::fs::write(
+            lnr.join("new_dep.rc"),
+            "edition \"2027\"\nconst NEW_VAL: u32 = 9\n",
+        )
+        .expect("new_dep.rc");
+        std::fs::write(
+            lnr.join("z_user.rc"),
+            "edition \"2027\"\nimport \"new_dep.rc\" as nd\nx: u32\nfn main() { x += nd::NEW_VAL }\n",
+        )
+        .expect("z_user.rc");
+        let ln_good = lnr.join("good.rc");
+        let ln_gate = lnr.join("gate.rc");
+        mkfifo(&ln_good);
+        mkfifo(&ln_gate);
+        let ln_link = lnr.join("link.rc");
+        std::os::unix::fs::symlink(&ln_good, &ln_link).expect("symlink link -> good");
+        let mut ln_child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args(["check", "--library", "--json", "a_lib.rc", "z_user.rc"])
+            .current_dir(lnr)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn recant check --library retarget new export");
+        write_fifo_bounded(
+            &ln_good,
+            b"edition \"2027\"\nconst STEP: u32 = 2\n",
+            &mut ln_child,
+        )
+        .expect("feed good.rc FIFO");
+        std::fs::remove_file(&ln_link).expect("rm link");
+        std::os::unix::fs::symlink(lnr.join("new_dep.rc"), &ln_link)
+            .expect("retarget to new_dep.rc");
+        write_fifo_bounded(
+            &ln_gate,
+            b"edition \"2027\"\nconst OK: u32 = 1\n",
+            &mut ln_child,
+        )
+        .expect("release gate");
+        let ln_out = wait_output_bounded(ln_child).expect("wait recant check retarget new");
+        let ln_stdout = String::from_utf8_lossy(&ln_out.stdout);
+        assert_eq!(
+            ln_out.status.code(),
+            Some(Exit::Ok as i32),
+            "library retry poisoned new_dep.rc: stdout={ln_stdout}"
+        );
+        assert!(
+            ln_stdout.contains("\"files_checked\":2,\"files_passed\":2,\"files_failed\":0"),
+            "library retry poisoned new_dep.rc: stdout={ln_stdout}"
+        );
+
         let retarget_dir = crate::lint_uncompute::TempDir::new("check-batch-retarget-symlink");
         let rroot = retarget_dir.path();
         std::fs::create_dir_all(rroot.join("src")).expect("src");

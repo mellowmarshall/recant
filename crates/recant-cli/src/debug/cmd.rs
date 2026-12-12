@@ -24,6 +24,8 @@ pub(super) enum Nav {
     Rswap,
     Update,
     Rupdate,
+    Horizon,
+    Rhorizon,
 }
 
 #[derive(Clone, Copy)]
@@ -115,6 +117,7 @@ pub(super) enum Command {
     Calls(Option<String>),
     Branches(Option<String>),
     Updates(Option<String>),
+    Horizons(Option<String>),
     Eval(String),
     ToggleBreak(u64, bool),
     ToggleWatch(String, bool),
@@ -248,7 +251,8 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             Some(Nav::Rfinish)
         }
         "burn" | "rburn" | "park" | "rpark" | "io" | "rio" | "branch" | "rbranch" | "call"
-        | "rcall" | "memory" | "rmemory" | "swap" | "rswap" | "update" | "rupdate" => {
+        | "rcall" | "memory" | "rmemory" | "swap" | "rswap" | "update" | "rupdate" | "horizon"
+        | "rhorizon" => {
             none()?;
             Some(match verb.as_str() {
                 "burn" => Nav::Burn,
@@ -266,7 +270,9 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
                 "swap" => Nav::Swap,
                 "rswap" => Nav::Rswap,
                 "update" => Nav::Update,
-                _ => Nav::Rupdate,
+                "rupdate" => Nav::Rupdate,
+                "horizon" => Nav::Horizon,
+                _ => Nav::Rhorizon,
             })
         }
         _ => None,
@@ -416,6 +422,11 @@ pub(super) fn parse(text: &str) -> Result<Command, String> {
             [arg] => Some((*arg).into()),
             _ => return Err("expected at most one procedure".into()),
         }),
+        "horizons" => Command::Horizons(match rest {
+            [] => None,
+            [arg] => Some((*arg).into()),
+            _ => return Err("expected at most one procedure".into()),
+        }),
         "diff" => match rest {
             [a] => Command::Diff(step_ref(a)?, None),
             [a, b] => Command::Diff(step_ref(a)?, Some(step_ref(b)?)),
@@ -476,7 +487,9 @@ pub(super) fn repeats(c: &Command) -> bool {
                     | Nav::Swap
                     | Nav::Rswap
                     | Nav::Update
-                    | Nav::Rupdate,
+                    | Nav::Rupdate
+                    | Nav::Horizon
+                    | Nav::Rhorizon,
                 _
             )
     )

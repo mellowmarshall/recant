@@ -64,6 +64,10 @@ fn is_update(op: &str) -> bool {
     op.starts_with("update ")
 }
 
+pub(super) fn is_horizon(op: &str) -> bool {
+    is_burn(op) || is_io(op)
+}
+
 pub(super) fn mark(nav: Nav, op: &str) -> Option<&'static str> {
     match nav {
         Nav::Burn | Nav::Rburn => is_burn(op).then_some("burn"),
@@ -74,6 +78,7 @@ pub(super) fn mark(nav: Nav, op: &str) -> Option<&'static str> {
         Nav::Memory | Nav::Rmemory => is_memory(op).then_some("memory"),
         Nav::Swap | Nav::Rswap => is_swap(op).then_some("swap"),
         Nav::Update | Nav::Rupdate => is_update(op).then_some("update"),
+        Nav::Horizon | Nav::Rhorizon => is_horizon(op).then_some("horizon"),
         _ => None,
     }
 }
@@ -266,6 +271,20 @@ pub(super) fn branches(s: &Session, view: &View<'_>, proc: Option<&str>) -> Resu
 }
 
 pub(super) fn updates(s: &Session, view: &View<'_>, proc: Option<&str>) -> Result<Reply, String> {
+    proc_events(s, view, proc, "updates", is_update)
+}
+
+pub(super) fn horizons(s: &Session, view: &View<'_>, proc: Option<&str>) -> Result<Reply, String> {
+    proc_events(s, view, proc, "horizons", is_horizon)
+}
+
+fn proc_events(
+    s: &Session,
+    view: &View<'_>,
+    proc: Option<&str>,
+    command: &str,
+    keep: fn(&str) -> bool,
+) -> Result<Reply, String> {
     if let Some(name) = proc
         && !s.procedures.iter().any(|p| p == name)
     {
@@ -274,7 +293,7 @@ pub(super) fn updates(s: &Session, view: &View<'_>, proc: Option<&str>) -> Resul
     let mut text = String::new();
     let mut json = Vec::new();
     for (i, e) in s.report.events.iter().enumerate() {
-        if !is_update(&e.op) || proc.is_some_and(|name| e.proc != name) {
+        if !keep(&e.op) || proc.is_some_and(|name| e.proc != name) {
             continue;
         }
         text += &format!(
@@ -291,10 +310,10 @@ pub(super) fn updates(s: &Session, view: &View<'_>, proc: Option<&str>) -> Resul
         json.push(event_json(view, i, e, &e.deltas.iter().collect::<Vec<_>>()));
     }
     let text = match (json.len(), proc) {
-        (0, Some(name)) => format!("no updates in {name}\n"),
-        (0, None) => "no updates\n".into(),
-        (n, Some(name)) => format!("updates in {name} ({n}):\n{text}"),
-        (n, None) => format!("updates ({n}):\n{text}"),
+        (0, Some(name)) => format!("no {command} in {name}\n"),
+        (0, None) => format!("no {command}\n"),
+        (n, Some(name)) => format!("{command} in {name} ({n}):\n{text}"),
+        (n, None) => format!("{command} ({n}):\n{text}"),
     };
     let fields = format!(
         "\"target\":{},\"count\":{},\"events\":[{}]",
@@ -302,5 +321,5 @@ pub(super) fn updates(s: &Session, view: &View<'_>, proc: Option<&str>) -> Resul
         json.len(),
         json.join(",")
     );
-    Ok(reply(text, "updates", fields))
+    Ok(reply(text, command, fields))
 }

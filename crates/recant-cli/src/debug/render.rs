@@ -260,4 +260,10 @@ update, rupdate: run to the next or previous update step (hit update). They
 repeat on empty input, and a breakpoint or watch stops them first.
 updates [PROC]: list every update step of the trace, or only those in PROC,
 without moving the cursor, changing prev, or repeating on empty input.
+horizon, rhorizon: run to the next or previous irreversible horizon step
+(burn, unburn, input, or output; hit horizon). They repeat on empty input, and
+a breakpoint or watch stops them first.
+horizons [PROC]: list every irreversible horizon step of the trace, or only
+those in PROC, without moving the cursor, changing prev, or repeating on empty
+input.
 ";

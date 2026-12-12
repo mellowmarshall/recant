@@ -263,5 +263,5 @@ for j in r[6:8]:
     );
     let added = "update, rupdate: run to the next or previous update step (hit update). They\nrepeat on empty input, and a breakpoint or watch stops them first.\nupdates [PROC]: list every update step of the trace, or only those in PROC,\nwithout moving the cursor, changing prev, or repeating on empty input.\n";
     let shown = human(NO_UPDATES, &["--store", "3,4"], "help");
-    assert!(shown.ends_with(added), "{shown}");
+    assert!(shown.contains(added), "{shown}");
 }

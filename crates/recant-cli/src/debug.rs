@@ -285,6 +285,7 @@ fn dispatch(command: Command, s: &mut Session, view: &View<'_>) -> Result<Reply,
         Command::Calls(proc) => return events::calls(s, view, proc.as_deref()),
         Command::Branches(proc) => return events::branches(s, view, proc.as_deref()),
         Command::Updates(proc) => return events::updates(s, view, proc.as_deref()),
+        Command::Horizons(proc) => return events::horizons(s, view, proc.as_deref()),
         Command::Move(nav, count) => s.navigate(nav, count, &view.locations),
         Command::Goto(target) => {
             let step = s.resolve_step(&target)?;

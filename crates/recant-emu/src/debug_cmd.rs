@@ -69,7 +69,7 @@ pub fn run_commands(
     }
 }
 
-const REPEATABLE: [&str; 26] = [
+const REPEATABLE: [&str; 30] = [
     "s",
     "step",
     "sb",
@@ -94,6 +94,10 @@ const REPEATABLE: [&str; 26] = [
     "ralu",
     "horizon",
     "rhorizon",
+    "in",
+    "rin",
+    "out",
+    "rout",
     "until",
     "runtil",
 ];
@@ -146,7 +150,8 @@ fn dispatch(
         }
         [
             "burn" | "rburn" | "park" | "rpark" | "branch" | "rbranch" | "memory" | "rmemory"
-            | "swap" | "rswap" | "shift" | "rshift" | "alu" | "ralu" | "horizon" | "rhorizon",
+            | "swap" | "rswap" | "shift" | "rshift" | "alu" | "ralu" | "horizon" | "rhorizon"
+            | "in" | "rin" | "out" | "rout",
         ] => {
             session.record_previous();
             let report = match tokens[0] {
@@ -165,7 +170,11 @@ fn dispatch(
                 "alu" => session.run_to_alu(),
                 "ralu" => session.run_to_ralu(),
                 "horizon" => session.run_to_horizon(),
-                _ => session.run_to_rhorizon(),
+                "rhorizon" => session.run_to_rhorizon(),
+                "in" => session.run_to_in(),
+                "rin" => session.run_to_rin(),
+                "out" => session.run_to_out(),
+                _ => session.run_to_rout(),
             };
             debug_fmt::stop(out, session, report)?;
         }

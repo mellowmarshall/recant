@@ -122,6 +122,10 @@ pub enum Stop {
     Alu(u32),
     #[doc = "Forward, a `BURN`, `IN_EXCH` or `OUT_COMMIT` at this PC completed. Backward, one of those horizons at this PC trapped with `THorizon` and left the machine unchanged."]
     Horizon(u32),
+    #[doc = "Forward, an `IN_EXCH` at this PC completed. Backward, the `IN_EXCH` at this PC is the horizon: the step trapped with `THorizon` and left the machine unchanged."]
+    In(u32),
+    #[doc = "Forward, an `OUT_COMMIT` at this PC completed. Backward, the `OUT_COMMIT` at this PC is the horizon: the step trapped with `THorizon` and left the machine unchanged."]
+    Out(u32),
     #[doc = "A step landed at this one-shot `until` or `runtil` target PC."]
     Until(u32),
     #[doc = "A step made this one-shot `until` or `runtil` condition hold. The text is the condition's canonical form."]

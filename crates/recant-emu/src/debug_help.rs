@@ -20,6 +20,10 @@ alu                            continue forward until an ALU word (ADD..SLTUX) c
 ralu                           continue backward until an ALU word (ADD..SLTUX) is undone
 horizon                        continue forward until a BURN, IN_EXCH or OUT_COMMIT completes
 rhorizon                       continue backward to a BURN, IN_EXCH or OUT_COMMIT horizon
+in                             continue forward until an IN_EXCH completes
+rin                            continue backward to an IN_EXCH horizon
+out                            continue forward until an OUT_COMMIT completes
+rout                           continue backward to an OUT_COMMIT horizon
 until PC|LABEL | if COND       continue forward to PC, or until COND holds
 runtil PC|LABEL | if COND      continue backward to PC, or until COND holds
 goto STEP|init|prev|now|@NAME  travel to step STEP from the start, to the start, the previous stop, the current step or mark NAME, ignoring breaks and watches
@@ -65,6 +69,8 @@ swaps                          list every SWAP and CSWAP in the program by PC wi
 shifts                         list every SLLX, SRLX, ROTL and ROTR in the program by PC with its labels
 alus                           list every ALU word (ADD, SUB, XOR, NEG, ADDI, XORI, ANDX, ORX, MAC, SLTUX) in the program by PC with its labels
 horizons                       list every BURN, IN_EXCH and OUT_COMMIT in the program by PC with its labels
+ins                            list every IN_EXCH in the program by PC with its labels
+outs                           list every OUT_COMMIT in the program by PC with its labels
 find MNEMONIC|rN               list every program word with that mnemonic, or ILLEGAL, or with register rN as an operand
 stats                          show executed step counts by direction and family
 steps [N|reset]                show the step limit per command, set it to N, or restore the startup limit
@@ -126,6 +132,12 @@ backward at its THorizon boundary). Each is a stop, repeats on an empty line in 
 the state that diff prev and goto prev use. A watchpoint or breakpoint hit wins over a horizon stop
 on the same step.
 horizons lists every BURN, IN_EXCH and OUT_COMMIT in the program by PC, reached or not, and only inspects.
+in and rin stop at an IN_EXCH word (forward after it completes, backward at its THorizon boundary).
+out and rout stop at an OUT_COMMIT word (forward after it completes, backward at its THorizon boundary).
+Each is a stop, repeats on an empty line in a terminal and sets the state that diff prev and goto prev
+use. A watchpoint or breakpoint hit wins over an in or out stop on the same step.
+ins lists every IN_EXCH in the program by PC, reached or not, and only inspects.
+outs lists every OUT_COMMIT in the program by PC, reached or not, and only inspects.
 
 Execution skips the breakpoint at the starting PC and checks where each step lands.
 A watchpoint or breakpoint hit wins over a burn, park or until stop on the same step.

@@ -39,15 +39,25 @@ impl Locals {
     }
 
     pub(crate) fn constant(&self, expr: &ConstExpr, layout: &StructLayout) -> Option<ConstValue> {
-        if crate::strided_range::reads_local(expr, &|name| {
-            self.types.contains_key(name)
-                && !self.known.contains_key(name)
-                && !layout.generic_consts.contains_key(name)
-        }) {
-            return self.array_length(expr);
+        self.eval_constant(expr, layout).ok().flatten()
+    }
+
+    pub(crate) fn is_unknown_local(&self, name: &str, layout: &StructLayout) -> bool {
+        self.types.contains_key(name)
+            && !self.known.contains_key(name)
+            && !layout.generic_consts.contains_key(name)
+    }
+
+    pub(crate) fn eval_constant(
+        &self,
+        expr: &ConstExpr,
+        layout: &StructLayout,
+    ) -> Result<Option<ConstValue>, Diagnostic> {
+        if crate::strided_range::reads_local(expr, &|name| self.is_unknown_local(name, layout)) {
+            return Ok(self.array_length(expr));
         }
         if self.inference && !self.type_value(expr, layout) {
-            return self.array_length(expr);
+            return Ok(self.array_length(expr));
         }
         let mut evaluator = Evaluator::new(layout);
         evaluator.type_calls = self.type_calls.clone();
@@ -57,10 +67,13 @@ impl Locals {
             .iter()
             .map(|(n, v)| (n.clone(), (v.clone(), false)))
             .collect();
-        evaluator
-            .expr(expr)
-            .ok()
-            .or_else(|| self.array_length(expr))
+        match evaluator.expr(expr) {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => match self.array_length(expr) {
+                Some(value) => Ok(Some(value)),
+                None => Err(error),
+            },
+        }
     }
 
     fn type_value(&self, expr: &ConstExpr, layout: &StructLayout) -> bool {
@@ -103,7 +116,7 @@ impl Locals {
         }
     }
 
-    fn array_length(&self, expr: &ConstExpr) -> Option<ConstValue> {
+    pub(crate) fn array_length(&self, expr: &ConstExpr) -> Option<ConstValue> {
         let ConstExpr::ArrayLength(path, indices, span) = expr else {
             return None;
         };

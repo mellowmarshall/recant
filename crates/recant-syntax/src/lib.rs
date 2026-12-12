@@ -229,6 +229,7 @@ mod const_fn_int_sign_cast;
 mod const_fn_int_signed;
 mod const_fn_int_widening;
 mod const_fn_iter;
+mod const_fn_iter_eval;
 mod const_fn_match;
 mod const_fn_parse;
 mod const_fn_pattern;

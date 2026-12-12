@@ -318,16 +318,16 @@ fn unused_generic_functions_reject_invalid_strides_and_ranges() {
             "step_by stride must not depend on locals",
         ),
         (
-            "const fn f<const N: u32>() -> [u32; 1] { [i for i in (1..N).step_by(2)] }",
-            "symbolic comprehension requires 0..N",
-        ),
-        (
-            "const fn f<const N: u32>() -> [u32; 1] { [i for i in (0..=N).step_by(2)] }",
-            "symbolic comprehension requires 0..N",
-        ),
-        (
-            "const fn f<const N: u32>() -> [u32; 1] { [i for i in (N..10).step_by(2)] }",
+            "const fn f<const N: u32>(k: u32) -> [u32; 1] { [i for i in (k..N).step_by(2)] }",
             "comprehension bound must have a constant value",
+        ),
+        (
+            "const fn f<const N: u32>() -> [u32; 1] { [i for i in (-1..N).step_by(2)] }",
+            "outside the scalar type range",
+        ),
+        (
+            "const fn f<const N: u32, const M: u32>() -> [u32; M] { [i for i in 0..N] }",
+            "mismatch",
         ),
         (
             "const fn f<const S: u32>() -> [u32; 1] { [i for i in (0..0).step_by(S)] }",
@@ -423,6 +423,26 @@ fn specialization_enforces_exact_lengths_strides_bounds_and_limits() {
         ),
         (
             "const fn dec<const N: u32>(a: [u32; N]) -> [u32; N] { [x for x in a.step_by(2)] }\nconst X = dec([1, 2])",
+            "length mismatch",
+        ),
+        (
+            "const fn off<const N: u32>() -> [u32; 1] { [i for i in (1..N).step_by(2)] }\nconst X = off::<1>()",
+            "1..=1024 elements",
+        ),
+        (
+            "const fn off<const N: u32>() -> [u32; 1] { [i for i in (1..N).step_by(2)] }\nconst X = off::<4>()",
+            "length mismatch",
+        ),
+        (
+            "const fn inc<const N: u32>() -> [u32; 1] { [i for i in (0..=N).step_by(2)] }\nconst X = inc::<2>()",
+            "length mismatch",
+        ),
+        (
+            "const fn tail<const N: u32>() -> [u32; 1] { [i for i in (N..10).step_by(2)] }\nconst X = tail::<10>()",
+            "1..=1024 elements",
+        ),
+        (
+            "const fn tail<const N: u32>() -> [u32; 1] { [i for i in (N..10).step_by(2)] }\nconst X = tail::<6>()",
             "length mismatch",
         ),
     ] {

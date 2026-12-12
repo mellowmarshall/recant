@@ -1,9 +1,9 @@
 use crate::const_expr::{ConstExpr, ConstValue};
 use crate::const_fn::{Statement, invalid};
-use crate::const_fn_array_ops::{checked_array, leaves};
+use crate::const_fn_array_ops::leaves;
 use crate::const_fn_bindings::merge_locals;
 use crate::const_fn_check::{ExprType, Locals, block, expr, value_type};
-use crate::const_fn_eval::{Control, Evaluator};
+use crate::const_fn_eval::Evaluator;
 use crate::const_fn_generic_types::Length;
 use crate::const_fn_pattern::Pattern;
 use crate::const_fn_records::placeholder;
@@ -12,15 +12,15 @@ use crate::const_record_reads::elements;
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::read::{Reader, kids};
-use crate::strided_range::{Modifiers, Sequence, reads_local};
+use crate::strided_range::{Modifiers, reads_local};
 use crate::structs::StructLayout;
 use crate::types::ScalarType;
 use recant_ast::diag::Diagnostic;
 use recant_ast::span::Span;
 use std::collections::HashSet;
 
-const NOT_ITERABLE: &str = "iteration requires a constant array or byte string";
-const ELEMENT_COUNT: &str = "constant comprehension requires 1..=1024 elements";
+pub(crate) const NOT_ITERABLE: &str = "iteration requires a constant array or byte string";
+pub(crate) const ELEMENT_COUNT: &str = "constant comprehension requires 1..=1024 elements";
 
 #[derive(Clone, Debug)]
 pub(crate) enum Source {
@@ -118,12 +118,7 @@ fn stride(
             "step_by requires a positive constant integer",
         ));
     }
-    if reads_local(stride, &|name| {
-        matches!(
-            layout.generic_consts.get(name),
-            Some(Length::Symbolic(_) | Length::Deferred)
-        )
-    }) {
+    if reads_local(stride, &|name| open_generic(layout, name)) {
         return Ok(None);
     }
     iteration.mods.stride(layout, iteration.span).map(Some)
@@ -196,14 +191,72 @@ pub(crate) fn check_for(
     {
         return Err(invalid(span, "strided range requires integer bounds"));
     }
+    if let Source::Range(lo, hi, _) = &iteration.source {
+        for bound in [lo, hi] {
+            if !reads_local(bound, &|name| open_generic(layout, name))
+                && let Some(value) = locals.constant(bound, layout)
+            {
+                coerce_bound(value, &ty, span)?;
+            }
+        }
+    }
     let mut inner = locals.clone();
     iteration.pattern.check(ty, layout, &mut inner)?;
     let _ = block(body, result, layout, &mut inner, true)?;
     merge_locals(locals, &inner, span)
 }
 
+enum RangeBound {
+    Value(ConstValue),
+    Deferred,
+}
+
+fn open_generic(layout: &StructLayout, name: &str) -> bool {
+    matches!(
+        layout.generic_consts.get(name),
+        Some(Length::Symbolic(_) | Length::Deferred)
+    )
+}
+
+fn coerce_bound(value: ConstValue, ty: &ExprType, span: Span) -> Result<ConstValue, Diagnostic> {
+    if let ExprType::Scalar(scalar) = ty {
+        crate::const_fn_scalar::coerce_range_bound(*scalar, value, span)
+    } else {
+        Ok(value)
+    }
+}
+
+fn range_bound(
+    value: &ConstExpr,
+    ty: &ExprType,
+    layout: &StructLayout,
+    locals: &Locals,
+    span: Span,
+) -> Result<RangeBound, Diagnostic> {
+    if reads_local(value, &|name| locals.is_unknown_local(name, layout)) {
+        let Some(found) = locals.array_length(value) else {
+            return Err(invalid(
+                span,
+                "comprehension bound must have a constant value",
+            ));
+        };
+        return coerce_bound(found, ty, span).map(RangeBound::Value);
+    }
+    if reads_local(value, &|name| open_generic(layout, name)) {
+        return Ok(RangeBound::Deferred);
+    }
+    let Some(found) = locals.eval_constant(value, layout)? else {
+        return Err(invalid(
+            span,
+            "comprehension bound must have a constant value",
+        ));
+    };
+    coerce_bound(found, ty, span).map(RangeBound::Value)
+}
+
 fn range_extent(
     iteration: &Iteration,
+    ty: &ExprType,
     stride: Option<i128>,
     layout: &StructLayout,
     locals: &Locals,
@@ -212,38 +265,47 @@ fn range_extent(
     let Source::Range(lo, hi, inclusive) = &iteration.source else {
         unreachable!()
     };
-    if let Some(length) = crate::const_fn_generic_types::symbolic(hi, layout) {
-        if !matches!(
-            locals.constant(lo, layout),
-            Some(ConstValue::Word(0) | ConstValue::Scalar(ScalarType::U32 | ScalarType::Word, 0))
-        ) || *inclusive
-        {
-            return Err(invalid(span, "symbolic comprehension requires 0..N"));
+    let lo_bound = range_bound(lo, ty, layout, locals, span)?;
+    let hi_bound = range_bound(hi, ty, layout, locals, span)?;
+    match (lo_bound, hi_bound) {
+        (RangeBound::Value(start), RangeBound::Value(end)) => {
+            let (start, end, _) = Evaluator::new(layout).range(
+                &ConstExpr::Lit(start),
+                &ConstExpr::Lit(end),
+                *inclusive,
+                span,
+            )?;
+            let Some(stride) = stride else {
+                return Ok(if start < end {
+                    Extent::Symbolic(None)
+                } else {
+                    Extent::Count(0)
+                });
+            };
+            Ok(Extent::Count(
+                iteration.mods.sequence(start, end, stride).count,
+            ))
         }
-        return Ok(Extent::Symbolic(if iteration.mods.stride.is_some() {
-            None
-        } else {
-            length
-        }));
+        (lo_bound, _) => {
+            if *ty == ExprType::Scalar(ScalarType::Bool) {
+                return Err(invalid(span, "comprehension range requires integer bounds"));
+            }
+            if !*inclusive
+                && iteration.mods.stride.is_none()
+                && matches!(
+                    lo_bound,
+                    RangeBound::Value(
+                        ConstValue::Word(0)
+                            | ConstValue::Scalar(ScalarType::U32 | ScalarType::Word, 0)
+                    )
+                )
+                && let Some(length) = crate::const_fn_generic_types::symbolic(hi, layout)
+            {
+                return Ok(Extent::Symbolic(length));
+            }
+            Ok(Extent::Symbolic(None))
+        }
     }
-    let bound = |value: &ConstExpr| {
-        locals
-            .constant(value, layout)
-            .map(ConstExpr::Lit)
-            .ok_or_else(|| invalid(span, "comprehension bound must have a constant value"))
-    };
-    let (start, end, _) =
-        Evaluator::new(layout).range(&bound(lo)?, &bound(hi)?, *inclusive, span)?;
-    let Some(stride) = stride else {
-        return Ok(if start < end {
-            Extent::Symbolic(None)
-        } else {
-            Extent::Count(0)
-        });
-    };
-    Ok(Extent::Count(
-        iteration.mods.sequence(start, end, stride).count,
-    ))
 }
 
 pub(crate) fn comprehension(
@@ -276,7 +338,7 @@ pub(crate) fn comprehension(
         "step_by stride must not depend on locals",
     )?;
     let extent = match (&iteration.source, extent, step) {
-        (Source::Range(..), _, step) => range_extent(iteration, step, layout, locals)?,
+        (Source::Range(..), _, step) => range_extent(iteration, &ty, step, layout, locals)?,
         (_, Extent::Count(length), Some(step)) => {
             Extent::Count(iteration.mods.sequence(0, length, step).count)
         }
@@ -325,127 +387,5 @@ pub(crate) fn comprehension(
                 vec![element; count as usize].into(),
             )))
         }
-    }
-}
-
-pub(crate) enum Items {
-    Range(Sequence, Option<ScalarType>),
-    Values(Vec<ConstValue>, Sequence),
-}
-
-impl Items {
-    pub(crate) fn count(&self) -> i128 {
-        match self {
-            Self::Range(sequence, _) | Self::Values(_, sequence) => sequence.count,
-        }
-    }
-
-    pub(crate) fn at(&self, index: i128) -> ConstValue {
-        match self {
-            Self::Values(values, sequence) => values[sequence.at(index) as usize].clone(),
-            Self::Range(sequence, ty) => {
-                let value = sequence.at(index);
-                match ty {
-                    Some(t) if t.is_wide() => ConstValue::Scalar(*t, value as u64),
-                    Some(t) => ConstValue::Scalar(*t, value as u32 as u64),
-                    None if value < 0 => ConstValue::Integer(value),
-                    None if value > i128::from(u32::MAX) => ConstValue::Wide(value as u64),
-                    None => ConstValue::Word(value as u32),
-                }
-            }
-        }
-    }
-}
-
-impl Evaluator<'_> {
-    pub(crate) fn items(&mut self, iteration: &Iteration) -> Result<Items, Diagnostic> {
-        let span = iteration.span;
-        let mods = &iteration.mods;
-        match &iteration.source {
-            Source::Range(lo, hi, inclusive) => {
-                let (start, end, ty) = self.range(lo, hi, *inclusive, span)?;
-                let stride = self.stride(mods, span)?;
-                Ok(Items::Range(mods.sequence(start, end, stride), ty))
-            }
-            Source::Values(values) => {
-                let values = match self.expr(values)? {
-                    ConstValue::Bytes(bytes) => bytes
-                        .iter()
-                        .map(|byte| ConstValue::Word(u32::from(*byte)))
-                        .collect(),
-                    value @ (ConstValue::RecordArray(_) | ConstValue::Array(..)) => {
-                        elements(&value, span)?
-                    }
-                    _ => return Err(invalid(span, NOT_ITERABLE)),
-                };
-                let stride = self.stride(mods, span)?;
-                let sequence = mods.sequence(0, values.len() as i128, stride);
-                Ok(Items::Values(values, sequence))
-            }
-        }
-    }
-
-    pub(crate) fn bind_item(
-        &mut self,
-        pattern: &Pattern,
-        value: &ConstValue,
-    ) -> Result<Vec<String>, Diagnostic> {
-        let mut bound = Vec::new();
-        let result = pattern.values(value, self.layout, &mut |name, mutable, value| {
-            self.bind(name, value, mutable)?;
-            bound.push(name.text.clone());
-            Ok(())
-        });
-        if let Err(error) = result {
-            self.unbind(bound);
-            return Err(error);
-        }
-        Ok(bound)
-    }
-
-    pub(crate) fn for_each(
-        &mut self,
-        iteration: &Iteration,
-        body: &[Statement],
-    ) -> Result<Control, Diagnostic> {
-        let items = self.items(iteration)?;
-        for index in 0..items.count() {
-            self.step(iteration.span)?;
-            let bound = self.bind_item(&iteration.pattern, &items.at(index))?;
-            let result = self.block(body);
-            self.unbind(bound);
-            match result? {
-                Control::Break => break,
-                Control::Return(value) => return Ok(Control::Return(value)),
-                Control::Next | Control::Continue => {}
-            }
-        }
-        Ok(Control::Next)
-    }
-
-    pub(crate) fn comprehension(&mut self, expr: &ConstExpr) -> Result<ConstValue, Diagnostic> {
-        let ConstExpr::Comprehension(iteration, value) = expr else {
-            unreachable!()
-        };
-        let span = iteration.span;
-        let items = self.items(iteration)?;
-        let count = items.count();
-        if !(1..=1024).contains(&count) {
-            return Err(invalid(span, ELEMENT_COUNT));
-        }
-        let mut out = Vec::new();
-        for index in 0..count {
-            self.step(span)?;
-            let bound = self.bind_item(&iteration.pattern, &items.at(index))?;
-            let item = self.expr(value);
-            self.unbind(bound);
-            let item = item?;
-            if leaves(&item).saturating_mul(count as usize) > 1024 {
-                return Err(invalid(span, "constant array exceeds 1024 scalar leaves"));
-            }
-            out.push(item);
-        }
-        crate::const_fn_array_ops::byte_rows(&out, span)?;
-        checked_array(out, span)
     }
 }

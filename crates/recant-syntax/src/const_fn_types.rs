@@ -55,7 +55,11 @@ pub(crate) fn range_type(lo: &ExprType, hi: &ExprType, span: Span) -> Result<Exp
             if a != b && *a != ScalarType::Word && *b != ScalarType::Word {
                 Err(invalid(span, "const fn scalar type mismatch"))
             } else {
-                Ok(ExprType::Scalar(*a))
+                Ok(ExprType::Scalar(if *a == ScalarType::Word {
+                    *b
+                } else {
+                    *a
+                }))
             }
         }
         (ExprType::Scalar(a), ExprType::UntypedInt) => Ok(ExprType::Scalar(*a)),

@@ -186,12 +186,16 @@ fn const_strided_comprehensions_cli_diagnostics() {
             "step_by stride must not depend on locals",
         ),
         (
-            "const fn bad<const N: u32>() -> [u32; 1] { [i for i in (1..N).step_by(2)] }",
-            "symbolic comprehension requires 0..N",
+            "const fn bad<const N: u32>(k: u32) -> [u32; 1] { [i for i in (k..N).step_by(2)] }",
+            "comprehension bound must have a constant value",
         ),
         (
-            "const fn bad<const N: u32>() -> [u32; 1] { [i for i in (0..=N).step_by(2)] }",
-            "symbolic comprehension requires 0..N",
+            "const fn bad<const N: u32>() -> [u32; 1] { [i for i in (1..N).step_by(2)] }\nconst X = bad::<1>()",
+            "1..=1024 elements",
+        ),
+        (
+            "const fn bad<const N: u32>() -> [u32; 1] { [i for i in (0..=N).step_by(2)] }\nconst X = bad::<2>()",
+            "length mismatch",
         ),
         (
             "const fn other<const N: u32>(bank: [i32; N]) -> [bool; N] { [v for v in [u for u in bank.step_by(2)].repeat::<2>()] }",

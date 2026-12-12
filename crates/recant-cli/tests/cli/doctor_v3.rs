@@ -552,6 +552,28 @@ assert checks["test_roots"]["status"] == "ok" and checks["test_roots"]["version"
 assert checks["sources"]["status"] == "ok" and checks["sources"]["version"] == "1 .rc file", checks["sources"]
 "#,
     );
+
+    let deep_proj = scratch.path().join("deep_alias");
+    write(&deep_proj, "recant.toml", PACKAGE);
+    fs::create_dir_all(deep_proj.join("zsrc")).expect("create zsrc");
+    std::os::unix::fs::symlink(shared.join("only.rc"), deep_proj.join("zsrc/main.rc"))
+        .expect("symlink zsrc/main.rc");
+    let hops = scratch.path().join("hops");
+    fs::create_dir_all(&hops).expect("create hops");
+    let mut prev = deep_proj.join("zsrc");
+    for i in 0..39 {
+        let next = hops.join(format!("hop_{i:02}"));
+        std::os::unix::fs::symlink(&prev, &next).expect("create hop symlink");
+        prev = next;
+    }
+    std::os::unix::fs::symlink(&prev, deep_proj.join("a_alias")).expect("create 40-hop alias");
+    passing(
+        &scratch,
+        &deep_proj,
+        r#"
+assert checks["sources"]["status"] == "ok" and checks["sources"]["version"] == "1 .rc file", checks["sources"]
+"#,
+    );
 }
 
 #[cfg(unix)]

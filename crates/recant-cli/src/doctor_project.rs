@@ -43,11 +43,10 @@ fn count(n: usize, one: &str, many: &str) -> String {
 
 fn sources(dir: &Path) -> usize {
     let mut visited_dirs = HashSet::new();
-    if let Ok(canon) = fs::canonicalize(dir) {
-        visited_dirs.insert(canon);
-    }
+    let root = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned());
+    visited_dirs.insert(root.clone());
     let mut files = HashSet::new();
-    collect_sources(dir, &mut visited_dirs, &mut files);
+    collect_sources(&root, &mut visited_dirs, &mut files);
     files.len()
 }
 
@@ -78,8 +77,8 @@ fn collect_sources(dir: &Path, visited_dirs: &mut HashSet<PathBuf>, files: &mut 
             let Ok(canon) = fs::canonicalize(&path) else {
                 continue;
             };
-            if visited_dirs.insert(canon) {
-                collect_sources(&path, visited_dirs, files);
+            if visited_dirs.insert(canon.clone()) {
+                collect_sources(&canon, visited_dirs, files);
             }
         } else if target.is_file() && path.extension() == Some(OsStr::new("rc")) {
             files.insert(fs::canonicalize(&path).unwrap_or(path));

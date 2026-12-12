@@ -14,7 +14,7 @@ use recant_mir::ir::Module;
 use recant_mir::wf;
 use recant_opt::pipeline::{optimize, optimize_checked};
 use recant_smt::cert::{self, Outcome};
-use recant_smt::rewrite_cert::rewrite;
+use recant_smt::rewrite_cert::{self, StepError, rewrite};
 use recant_smt::solver::Z3;
 
 /// How the warning starts when `--opt` runs without Z3.
@@ -36,18 +36,54 @@ pub fn proves(z3: &Z3, before: &Module, after: &Module) -> Result<(), String> {
     Ok(())
 }
 
+#[doc = "Session-scoped incremental `--opt` rewrite certifier backed by `wf::Kept`."]
+#[derive(Default)]
+pub struct Session {
+    inner: rewrite_cert::Session,
+}
+
+impl Session {
+    #[doc = "Create an empty incremental certification session."]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[doc = "Verify `after` against `before` incrementally and advance session state only on `Outcome::Proved`."]
+    pub fn proves(&mut self, z3: &Z3, before: &Module, after: &Module) -> Result<(), String> {
+        let step = self
+            .inner
+            .prepare(before, after, "--opt")
+            .map_err(|e| match e {
+                StepError::BeforeWf(errs) => format!("{errs:?}"),
+                StepError::AfterWf(errs) => format!("the rewrite is not well formed: {errs:?}"),
+                StepError::Encode(err) => err.to_string(),
+            })?;
+        for c in step.certs() {
+            match cert::prove(z3, c)?.outcome {
+                Outcome::Proved => {}
+                other => return Err(format!("{}: {other:?}", c.name)),
+            }
+        }
+        self.inner.commit(step);
+        Ok(())
+    }
+}
+
 /// `m` optimized: each kept rewrite proved when Z3 is there, else
 /// sampled only (with a warning).
 pub fn optimized(m: &Module) -> Module {
     match Z3::from_env() {
         Ok(z3) => {
-            optimize_checked(m, &mut |before, after| match proves(&z3, before, after) {
-                Ok(()) => true,
-                Err(why) => {
-                    warn!(
-                        "recant: --opt: a rewrite is refused, its certificate does not prove: {why}"
-                    );
-                    false
+            let mut session = Session::new();
+            optimize_checked(m, &mut |before, after| {
+                match session.proves(&z3, before, after) {
+                    Ok(()) => true,
+                    Err(why) => {
+                        warn!(
+                            "recant: --opt: a rewrite is refused, its certificate does not prove: {why}"
+                        );
+                        false
+                    }
                 }
             })
             .0

@@ -17,14 +17,16 @@
 
 use super::charge::{Access, ChargeState};
 use super::{BlockFlags, Fault, Flag, Gives, Need, Summary, Sums};
-use crate::ids::IdMap;
 use crate::interp::Site;
 use crate::invert::{self, Oriented};
 use crate::ir::{Dir, Expr, Instr, Link, Proc, Region, Value};
 use crate::wf::{Checked, ProcInfo};
 use recant_ast::diag::Code;
 
+mod env;
 mod steps;
+
+use env::BlockEnv;
 
 /// A flag during a walk: known, or the start flag of variable `k`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +34,7 @@ enum F {
     /// Known.
     Is(ChargeState),
     /// The flag variable `k` had at the procedure's start.
-    Start(usize),
+    Start(u32),
     /// Lost: the arms of an `if` left different flags (a fault already
     /// says so); no rule needs anything of it, so the mistake is reported
     /// once.
@@ -49,6 +51,13 @@ enum Record {
     Barriers,
 }
 
+#[derive(Clone)]
+enum Entered {
+    Unseen,
+    Visited,
+    With(Vec<F>),
+}
+
 /// The state of one walk.
 struct Walk<'c> {
     c: &'c Checked<'c>,
@@ -60,10 +69,10 @@ struct Walk<'c> {
     needs: Vec<Option<ChargeState>>,
     access: Vec<Access>,
     /// The flag and the variable (its store position) of each live value.
-    env: IdMap<Value, (F, usize)>,
+    env: BlockEnv,
     /// The flags each block was entered with, once it was; for an `if`
     /// join, the first arm's flags until the second arm arrives.
-    entered: Vec<Option<Vec<F>>>,
+    entered: Vec<Entered>,
     /// The flags at the procedure's end, once it was reached.
     end: Option<Vec<F>>,
     /// How forward flag states are recorded for each block.
@@ -107,6 +116,7 @@ fn run(
     record: Record,
 ) -> (Vec<Fault>, Summary, Option<ProcBlocks>) {
     let n = c.module().vars.len();
+    assert!(u32::try_from(n).is_ok());
     let info = match proc {
         Some(p) => &*c.procs[p],
         None => &*c.main,
@@ -120,15 +130,15 @@ fn run(
         sums,
         needs: vec![None; n],
         access: vec![Access::Idle; n],
-        env: IdMap::default(),
-        entered: vec![None; n_blocks],
+        env: BlockEnv::new(n),
+        entered: vec![Entered::Unseen; n_blocks],
         end: None,
         record,
         trace: (record != Record::None).then(|| vec![None; n_blocks]),
         faults: Vec::new(),
     };
     let mut start = match proc {
-        Some(_) => (0..n).map(F::Start).collect(),
+        Some(_) => (0..n).map(|k| F::Start(k as u32)).collect(),
         None => vec![F::Is(ChargeState::Live); n],
     };
     for &slot in &body(c, proc).borrowed {
@@ -147,7 +157,7 @@ fn run(
     let end = w
         .end
         .take()
-        .unwrap_or_else(|| (0..n).map(F::Start).collect());
+        .unwrap_or_else(|| (0..n).map(|k| F::Start(k as u32)).collect());
     if proc.is_none() {
         w.end_live(&end);
     }
@@ -163,7 +173,7 @@ fn run(
             .map(|(k, f)| match w.known(*f) {
                 F::Is(ChargeState::Borrowed) => Gives::Keeps(k),
                 F::Is(g) => Gives::Is(g.flag()),
-                F::Start(k) => Gives::Keeps(k),
+                F::Start(k) => Gives::Keeps(k as usize),
                 F::Lost => Gives::Is(None),
             })
             .collect(),
@@ -182,10 +192,10 @@ fn body<'m>(c: &Checked<'m>, proc: Option<usize>) -> &'m Proc {
 }
 
 impl Walk<'_> {
-    /// `f` with what the walk fixed so far.
+    #[inline]
     fn known(&self, f: F) -> F {
         match f {
-            F::Start(k) => self.needs[k].map_or(f, F::Is),
+            F::Start(k) => self.needs[k as usize].map_or(f, F::Is),
             _ => f,
         }
     }
@@ -198,7 +208,7 @@ impl Walk<'_> {
             F::Is(g) => Err(g),
             F::Lost => Ok(()),
             F::Start(k) => {
-                self.needs[k] = Some(want);
+                self.needs[k as usize] = Some(want);
                 Ok(())
             }
         }
@@ -230,88 +240,30 @@ impl Walk<'_> {
         &self.c.module().vars[k]
     }
 
+    #[inline]
     fn take(&mut self, v: Value) -> (F, usize) {
-        self.env.remove(&v).unwrap_or((F::Is(ChargeState::Live), 0))
+        self.env.remove(v).unwrap_or((F::Is(ChargeState::Live), 0))
     }
 
     /// Concrete park flags of every store slot currently live in `self.env`.
     fn current_flags(&self, n: usize) -> Vec<Flag> {
         let mut out = vec![None; n];
-        for &(f, k) in self.env.values() {
+        self.env.for_each_value(|(f, k)| {
             if let F::Is(g) = self.known(f) {
                 out[k] = g.flag();
             }
-        }
+        });
         out
     }
 
-    /// Need every value `e` reads live, for `what` at `site`.
-    fn reads(&mut self, e: &Expr, what: &str, site: Site) {
-        let mut vs = Vec::new();
-        e.each_value(&mut |v| vs.push(v));
-        for v in vs {
-            if let Some(&(f, k)) = self.env.get(&v) {
-                self.read(f, k, what, site);
-            }
-        }
-    }
-
-    fn record(&mut self, k: usize, access: Access) {
-        self.access[k] = self.access[k].max(access);
-    }
-
-    fn read(&mut self, f: F, k: usize, what: &str, site: Site) {
-        self.record(k, Access::Read);
-        if self.known(f) != F::Is(ChargeState::Borrowed) {
-            self.live(f, k, what, site);
-        }
-    }
-
-    fn live(&mut self, f: F, k: usize, what: &str, site: Site) {
-        if let Err(g) = self.need(f, ChargeState::Live) {
-            let x = self.var(k);
-            let msg = format!(
-                "{x} is {} here, and {what} reads or writes it",
-                g.description()
-            );
-            self.fault(Code::ParkedAccess, site, msg);
-        }
-    }
-
-    fn keep_borrow(&mut self, f: F, from: usize, to: usize, site: Site) {
-        if from != to {
-            self.record(from, Access::Write);
-            self.record(to, Access::Write);
-            if self.known(f) == F::Is(ChargeState::Borrowed) {
-                let x = self.var(from);
-                let y = self.var(to);
-                self.fault(
-                    Code::BorrowMutation,
-                    site,
-                    format!("shared borrow {x} moves into {y}"),
-                );
-            }
-        }
-        if let F::Start(origin) = f
-            && origin != to
-        {
-            self.record(origin, Access::Write);
-            self.record(to, Access::Write);
-        }
-    }
-
-    fn mutation(&mut self, f: F, k: usize, what: &str, site: Site) -> bool {
-        self.record(k, Access::Write);
-        if self.known(f) != F::Is(ChargeState::Borrowed) {
-            return true;
-        }
-        let x = self.var(k);
-        self.fault(
-            Code::BorrowMutation,
-            site,
-            format!("{what} writes shared borrow {x}"),
-        );
-        false
+    fn concrete_flags(&self, flags: &[F]) -> Vec<Flag> {
+        flags
+            .iter()
+            .map(|&f| match self.known(f) {
+                F::Is(g) => g.flag(),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The site of block `b`'s head or tail, as the run meets it.
@@ -338,123 +290,194 @@ impl Walk<'_> {
         let (head, tail) = invert::oriented(block, self.dir);
         let site = self.site(b, true);
         let join = matches!(head, Link::Fork(f) if f.region == Region::If);
-        let flags = match self.entered[b].clone() {
-            // an `if` join is walked once both arms arrived
-            None if join => return self.entered[b] = Some(flags),
-            None => flags,
-            Some(had) if join => self.join(head, site, &had, &flags),
-            Some(had) => return drop(self.join(head, site, &had, &flags)),
+        let mut flags = match std::mem::replace(&mut self.entered[b], Entered::Visited) {
+            Entered::Unseen if join => {
+                self.entered[b] = Entered::With(flags);
+                return;
+            }
+            Entered::Unseen => {
+                if matches!(head, Link::Fork(_)) {
+                    self.entered[b] = Entered::With(flags.clone());
+                }
+                flags
+            }
+            Entered::With(mut had) if join => {
+                self.join_check(head, site, &mut had, &flags, true);
+                had
+            }
+            Entered::With(mut had) => {
+                self.join_check(head, site, &mut had, &flags, false);
+                self.entered[b] = Entered::With(had);
+                return;
+            }
+            Entered::Visited => return,
         };
-        self.entered[b] = Some(flags.clone());
         debug_assert!(self.env.is_empty(), "block entry expects empty value env");
-        for (k, (v, f)) in head.values().iter().zip(flags).enumerate() {
-            self.env.insert(*v, (f, k));
-        }
-        if let Link::Fork(f) = head {
-            let what = self.cond_name(f.region, site);
-            self.reads(&f.cond, what, site);
-        }
-        debug_assert!(self.record == Record::None || self.proc.is_none());
-        let n_vars = self.needs.len();
-        let mut cur_flags = (self.record != Record::None).then(|| self.current_flags(n_vars));
-        let mut states = match self.record {
-            Record::None => None,
-            Record::Full => {
-                let mut v = Vec::with_capacity(block.body.len() + 1);
-                v.push(cur_flags.as_ref().unwrap().clone());
-                Some(v)
+        let head_vals = head.values();
+        let tail_vals = tail.values();
+        if block.body.is_empty()
+            && head_vals == tail_vals
+            && head_vals.len() == flags.len()
+            && steps::link_small(head)
+            && steps::link_small(tail)
+        {
+            if let Link::Fork(f) = head {
+                let what = self.cond_name(f.region, site);
+                self.reads_head(&f.cond, head_vals, &flags, what, site);
             }
-            Record::Barriers => Some(vec![cur_flags.as_ref().unwrap().clone()]),
-        };
-        let n = block.body.len();
-        for i in 0..n {
-            let k = match self.dir {
-                Dir::Forward => i,
-                Dir::Backward => n - 1 - i,
+            debug_assert!(self.record == Record::None || self.proc.is_none());
+            if self.record != Record::None {
+                let cf = self.concrete_flags(&flags);
+                let st = match self.record {
+                    Record::Full => vec![cf],
+                    Record::Barriers => vec![cf.clone(), cf],
+                    Record::None => Vec::new(),
+                };
+                if let Some(trace) = &mut self.trace {
+                    trace[b] = Some(st);
+                }
+            }
+            let site = self.site(b, false);
+            if let Link::Fork(f) = tail {
+                let what = self.cond_name(f.region, site);
+                self.reads_head(&f.cond, head_vals, &flags, what, site);
+            }
+            for (to, &f) in flags.iter().enumerate() {
+                self.keep_borrow(f, to, to, site);
+            }
+        } else {
+            self.env.prepare_block(head_vals, tail_vals);
+            for (k, (&v, &f)) in head_vals.iter().zip(&flags).enumerate() {
+                self.env.insert(v, (f, k));
+            }
+            if let Link::Fork(f) = head {
+                let what = self.cond_name(f.region, site);
+                self.reads(&f.cond, what, site);
+            }
+            debug_assert!(self.record == Record::None || self.proc.is_none());
+            let n_vars = self.needs.len();
+            let mut cur_flags = (self.record != Record::None).then(|| self.current_flags(n_vars));
+            let mut states = match self.record {
+                Record::None => None,
+                Record::Full => {
+                    let mut v = Vec::with_capacity(block.body.len() + 1);
+                    v.push(cur_flags.as_ref().unwrap().clone());
+                    Some(v)
+                }
+                Record::Barriers => Some(vec![cur_flags.as_ref().unwrap().clone()]),
             };
-            let ins = &block.body[k];
-            self.instr(Oriented::of(ins, self.dir), Site::Instr(b, k));
-            if let Some(cf) = &mut cur_flags {
-                match ins {
-                    Instr::Flag { dst, .. } => {
-                        if let Some(&(f, slot)) = self.env.get(dst) {
-                            cf[slot] = match self.known(f) {
-                                F::Is(g) => g.flag(),
-                                _ => None,
-                            };
+            let n = block.body.len();
+            for i in 0..n {
+                let k = match self.dir {
+                    Dir::Forward => i,
+                    Dir::Backward => n - 1 - i,
+                };
+                let ins = &block.body[k];
+                self.instr(Oriented::of(ins, self.dir), Site::Instr(b, k));
+                if let Some(cf) = &mut cur_flags {
+                    match ins {
+                        Instr::Flag { dst, .. } => {
+                            if let Some((f, slot)) = self.env.get(*dst) {
+                                cf[slot] = match self.known(f) {
+                                    F::Is(g) => g.flag(),
+                                    _ => None,
+                                };
+                            }
                         }
-                    }
-                    Instr::Call { results, .. } => {
-                        for (slot, v) in results.iter().enumerate() {
-                            cf[slot] = self.env.get(v).and_then(|&(f, _)| match self.known(f) {
-                                F::Is(g) => g.flag(),
-                                _ => None,
-                            });
+                        Instr::Call { results, .. } => {
+                            for (slot, v) in results.iter().enumerate() {
+                                cf[slot] =
+                                    self.env.get(*v).and_then(|(f, _)| match self.known(f) {
+                                        F::Is(g) => g.flag(),
+                                        _ => None,
+                                    });
+                            }
                         }
+                        Instr::Update { .. } | Instr::Swap { .. } | Instr::Mem { .. } => {}
                     }
-                    Instr::Update { .. } | Instr::Swap { .. } | Instr::Mem { .. } => {}
+                    if let Some(st) = &mut states
+                        && (self.record == Record::Full
+                            || matches!(ins, Instr::Flag { .. } | Instr::Call { .. }))
+                    {
+                        st.push(cf.clone());
+                    }
                 }
-                if let Some(st) = &mut states
-                    && (self.record == Record::Full
-                        || matches!(ins, Instr::Flag { .. } | Instr::Call { .. }))
+            }
+            if let (Some(trace), Some(mut st)) = (&mut self.trace, states) {
+                if self.record == Record::Barriers
+                    && let Some(cf) = cur_flags
                 {
-                    st.push(cf.clone());
+                    st.push(cf);
                 }
+                trace[b] = Some(st);
             }
-        }
-        if let (Some(trace), Some(mut st)) = (&mut self.trace, states) {
-            if self.record == Record::Barriers
-                && let Some(cf) = cur_flags
-            {
-                st.push(cf);
+            let site = self.site(b, false);
+            if let Link::Fork(f) = tail {
+                let what = self.cond_name(f.region, site);
+                self.reads(&f.cond, what, site);
             }
-            trace[b] = Some(st);
-        }
-        let site = self.site(b, false);
-        if let Link::Fork(f) = tail {
-            let what = self.cond_name(f.region, site);
-            self.reads(&f.cond, what, site);
-        }
-        let out: Vec<F> = tail
-            .values()
-            .iter()
-            .enumerate()
-            .map(|(to, v)| {
-                let (f, from) = self.take(*v);
+            flags.clear();
+            flags.reserve(tail_vals.len());
+            for (to, &v) in tail_vals.iter().enumerate() {
+                let (f, from) = self.take(v);
                 self.keep_borrow(f, from, to, site);
-                f
-            })
-            .collect();
+                flags.push(f);
+            }
+        }
         if let Link::Ends(_) = tail {
-            self.end = Some(out);
+            self.end = Some(flags);
             return;
         }
         let lands = match self.dir {
             Dir::Forward => &self.info.heads,
             Dir::Backward => &self.info.tails,
         };
-        for l in tail.labels() {
+        let labels = tail.labels();
+        if let [l] = labels {
             if let Some(&next) = lands.get(l) {
-                todo.push((next, out.clone()));
+                todo.push((next, flags));
+            }
+        } else {
+            for (i, l) in labels.iter().enumerate() {
+                if let Some(&next) = lands.get(l) {
+                    let next_flags = if i + 1 == labels.len() {
+                        std::mem::take(&mut flags)
+                    } else {
+                        flags.clone()
+                    };
+                    todo.push((next, next_flags));
+                }
             }
         }
     }
 
     /// The second label of a conditional entry: its flags must be the
     /// first's. The flags to walk on: the first's, lost where they differ.
-    fn join(&mut self, head: &Link, site: Site, had: &[F], flags: &[F]) -> Vec<F> {
-        let mut out = had.to_vec();
-        let Link::Fork(f) = head else { return out };
+    fn join_check(&mut self, head: &Link, site: Site, had: &mut [F], flags: &[F], mark_lost: bool) {
+        let Link::Fork(f) = head else { return };
+        if had == flags {
+            return;
+        }
         let mut differ = Vec::new();
-        for (k, (a, b)) in had.iter().zip(flags).enumerate() {
+        for (k, (a, b)) in had.iter_mut().zip(flags).enumerate() {
+            if *a == *b {
+                continue;
+            }
             if !self.same(*a, *b) {
-                let (a, b) = (self.known(*a), self.known(*b));
-                differ.push(format!("`{}` ({} and {})", self.var(k), shown(a), shown(b)));
-                out[k] = F::Lost;
+                let (ka, kb) = (self.known(*a), self.known(*b));
+                differ.push(format!(
+                    "`{}` ({} and {})",
+                    self.var(k),
+                    shown(ka),
+                    shown(kb)
+                ));
+                if mark_lost {
+                    *a = F::Lost;
+                }
             }
         }
         if differ.is_empty() {
-            return out;
+            return;
         }
         let (code, msg) = match f.region {
             Region::If => (
@@ -467,7 +490,6 @@ impl Walk<'_> {
             ),
         };
         self.fault(code, site, format!("{msg}{}", differ.join(", ")));
-        out
     }
 
     /// `main` ends with every variable live.

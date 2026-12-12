@@ -13,6 +13,9 @@ mod render;
 mod rules;
 mod sarif;
 mod statement_edit;
+mod uncompute;
+mod uncompute_scope;
+mod uncompute_walk;
 
 use crate::args_lint::LintCmd;
 use crate::exit::Exit;

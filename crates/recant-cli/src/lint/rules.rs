@@ -1,4 +1,6 @@
-use super::{Checked, Edit, Finding, Rule, algebraic, burn, cleanup, fix, modern, statement_edit};
+use super::{
+    Checked, Edit, Finding, Rule, algebraic, burn, cleanup, fix, modern, statement_edit, uncompute,
+};
 use recant_ast::span::Span;
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule as Syntax;
@@ -25,6 +27,7 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
         tokens: &tokens,
         modern: recant_syntax::edition::is_modern(&tokens),
     };
+    let uncompute = uncompute::Analyzer::new(&source, &tree);
     let mut nodes = vec![&tree];
     while let Some(node) = nodes.pop() {
         match node.rule {
@@ -38,7 +41,7 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
                 let found = if node.rule == Syntax::IfStatement {
                     source.redundant_fi(node).filter(valid)
                 } else if !source.modern {
-                    source.manual_uncompute(node, &valid)
+                    source.manual_uncompute(node, &uncompute, &valid)
                 } else {
                     None
                 };
@@ -53,7 +56,14 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
         nodes.extend(node.kids.iter().rev());
     }
     if source.modern {
-        modern::scan(path, &source, &tree, checked, &mut candidates.findings);
+        modern::scan(
+            path,
+            &source,
+            &tree,
+            &uncompute,
+            checked,
+            &mut candidates.findings,
+        );
     }
     cleanup::scan(path, src, &tokens, &tree, checked, &mut candidates.findings);
     let effects = algebraic::effects(&checked.ast);
@@ -159,6 +169,7 @@ impl Surface<'_> {
     pub(super) fn manual_uncompute(
         &self,
         node: &Cst,
+        uncompute: &uncompute::Analyzer<'_>,
         valid: &impl Fn(&Finding) -> bool,
     ) -> Option<Finding> {
         let [init, close]: [&Cst; 2] = children(node, Syntax::Expression)
@@ -183,6 +194,17 @@ impl Surface<'_> {
         }
         let name = children(node, Syntax::Identifier).next()?;
         let operand = self.let_operand(init, name, statements[0])?;
+        let (setup_stmts, body_stmts) = if self.modern {
+            (&[][..], &statements[1..statements.len() - 1])
+        } else {
+            (
+                &statements[1..split],
+                &statements[split..statements.len() - split],
+            )
+        };
+        if !uncompute.with_setup_safe(node, name, operand, setup_stmts, body_stmts) {
+            return None;
+        }
         let finding = self.with_block(node, &statements, init, name, split, operand);
         valid(&finding).then_some(finding)
     }

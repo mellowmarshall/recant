@@ -90,6 +90,14 @@ Recant REPL (edition \"2027\")
                        in_exch, out_commit, and their inverses) of the session by
                        procedure, in the order of :procs, or only those of PROC, each
                        with its variable (optimized with :opt on); nothing is changed
+  :ins [PROC]          list the lowered R-MIR input sites (in_exch and un_in_exch) of
+                       the session by procedure, in the order of :procs, or only those
+                       of PROC, each with its variable (optimized with :opt on);
+                       nothing is changed
+  :outs [PROC]         list the lowered R-MIR output sites (out_commit and
+                       un_out_commit) of the session by procedure, in the order of
+                       :procs, or only those of PROC, each with its variable (optimized
+                       with :opt on); nothing is changed
   :items | :list       list the session's imports and definitions
   :drop NAME           remove one definition; the store keeps the other values
   :show NAME           print one definition's source as the session holds it

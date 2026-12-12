@@ -296,6 +296,8 @@ impl Repl {
                 "horizons",
                 audit::horizons(&self.now.defs, self.limits, rest),
             ),
+            "ins" => ("ins", audit::ins(&self.now.defs, self.limits, rest)),
+            "outs" => ("outs", audit::outs(&self.now.defs, self.limits, rest)),
             _ if format::verb(verb) => (
                 "print",
                 format::print(&self.now.defs, &self.now.store, verb, rest),

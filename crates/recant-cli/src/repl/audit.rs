@@ -1,4 +1,4 @@
-#![doc = "Static R-MIR site audits for `recant repl`: `:parks`, `:ios`, `:calls`, `:branches`, `:mems`, `:swaps`, `:burns`, `:updates`, and `:horizons`."]
+#![doc = "Static R-MIR site audits for `recant repl`: `:parks`, `:ios`, `:calls`, `:branches`, `:mems`, `:swaps`, `:burns`, `:updates`, `:horizons`, `:ins`, and `:outs`."]
 
 use super::exec::Limits;
 use super::inspect::{procedures, session, with};
@@ -380,6 +380,24 @@ pub(super) fn horizons(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply,
             _ => None,
         },
     )
+}
+
+#[doc = "`:ins [PROC]`: every lowered R-MIR input instruction (`in_exch`, `un_in_exch`) of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
+pub(super) fn ins(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    flag_audit(defs, limits, "ins", "ins in", rest, |op| match op {
+        FlagOp::InExch => Some("in_exch"),
+        FlagOp::UnInExch => Some("un_in_exch"),
+        _ => None,
+    })
+}
+
+#[doc = "`:outs [PROC]`: every lowered R-MIR output instruction (`out_commit`, `un_out_commit`) of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
+pub(super) fn outs(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
+    flag_audit(defs, limits, "outs", "outs in", rest, |op| match op {
+        FlagOp::OutCommit => Some("out_commit"),
+        FlagOp::UnOutCommit => Some("un_out_commit"),
+        _ => None,
+    })
 }
 
 #[doc = "`:updates [PROC]`: every R-MIR arithmetic or rotate update instruction of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]

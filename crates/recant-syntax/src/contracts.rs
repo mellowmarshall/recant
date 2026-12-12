@@ -19,9 +19,22 @@ impl ImportSnapshot {
         file_known: &[crate::manifest::Manifest],
         modules: &[crate::imports_load::LoadedModule],
     ) -> Self {
+        Self::from_loaded_with_sources(file_known, modules, &HashMap::new())
+    }
+
+    pub(crate) fn from_loaded_with_sources(
+        file_known: &[crate::manifest::Manifest],
+        modules: &[crate::imports_load::LoadedModule],
+        sources: &HashMap<PathBuf, Result<String, String>>,
+    ) -> Self {
         let mut by_path = HashMap::new();
         let mut by_key = HashMap::new();
         let mut manifests = file_known.to_vec();
+        for (key, res) in sources {
+            if let Ok(src) = res {
+                by_key.insert(key.clone(), src.clone());
+            }
+        }
         for m in modules {
             by_path.insert(m.path.clone(), m.src.clone());
             by_key.insert(m.key.clone(), m.src.clone());

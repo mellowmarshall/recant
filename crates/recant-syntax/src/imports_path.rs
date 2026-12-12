@@ -242,14 +242,14 @@ fn within(
         }
         Ok(target)
     };
-    let resolve_one = |cand: &Path| -> Result<Option<PathBuf>, String> {
+    let resolve_one = |cand: &Path| -> Result<Result<PathBuf, io::Error>, String> {
         match fs::symlink_metadata(cand) {
             Ok(_) => match fs::canonicalize(cand) {
-                Ok(target) => check_within(target).map(Some),
+                Ok(target) => check_within(target).map(Ok),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     let virt = resolve_virtual_path(cand);
                     if has_virtual(&virt) || has_virtual(cand) {
-                        return check_within(virt).map(Some);
+                        return check_within(virt).map(Ok);
                     }
                     Err(format!(
                         "cannot resolve named import {raw:?} at {}: {e}",
@@ -264,9 +264,9 @@ fn within(
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let virt = resolve_virtual_path(cand);
                 if has_virtual(&virt) || has_virtual(cand) {
-                    return check_within(virt).map(Some);
+                    return check_within(virt).map(Ok);
                 }
-                Ok(None)
+                Ok(Err(e))
             }
             Err(e) => Err(format!(
                 "cannot resolve named import {raw:?} at {}: {e}",
@@ -275,21 +275,19 @@ fn within(
         }
     };
     let primary = root.join(module);
-    if let Some(found) = resolve_one(&primary)? {
-        return Ok(found);
-    }
-    if src_fallback {
-        let alt = root.join("src").join(module);
-        if let Some(found) = resolve_one(&alt)? {
-            return Ok(found);
-        }
-    }
-    let missing = if src_fallback {
-        root.join("src").join(module)
-    } else {
-        primary
+    let first_err = match resolve_one(&primary)? {
+        Ok(found) => return Ok(found),
+        Err(err) => err,
     };
-    let err = fs::canonicalize(&missing).unwrap_err();
+    let (missing, err) = if src_fallback {
+        let alt = root.join("src").join(module);
+        match resolve_one(&alt)? {
+            Ok(found) => return Ok(found),
+            Err(err) => (alt, err),
+        }
+    } else {
+        (primary, first_err)
+    };
     Err(format!(
         "cannot resolve named import {raw:?} at {}: {err}",
         missing.display()

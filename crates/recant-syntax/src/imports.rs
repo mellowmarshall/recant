@@ -11,7 +11,7 @@
 use crate::arrays::ParamKind;
 use crate::engine::Cst;
 use crate::grammar::Rule;
-use crate::imports_load::{LoadedModule, load_graph, resolve_module_decls};
+use crate::imports_load::{LoadedModule, load_graph_snapshot, resolve_module_decls};
 use crate::imports_span::{anchor, reanchor_proc};
 use crate::lexer::Token;
 use crate::params::{self, RawProc};
@@ -71,8 +71,8 @@ fn build_program_inner(
     file: &FileContext<'_>,
 ) -> Result<Program, Vec<Diagnostic>> {
     crate::imports_alias::check(root_cst, root.toks, root_imports).map_err(|d| vec![d])?;
-    let (mut modules, mut errors) = load_graph(file, root_imports);
-    root.save_imports(&file.known_manifests, &modules);
+    let (mut modules, mut errors, snap) = load_graph_snapshot(file, root_imports);
+    root.contracts.borrow_mut().imported_sources = snap;
     if errors.iter().any(|d| d.code == Code::UnknownEdition) {
         return Err(recant_ast::diag::sorted_unique(errors));
     }

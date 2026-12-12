@@ -92,10 +92,27 @@ pub(crate) fn load_graph(
     file: &FileContext<'_>,
     root_imports: &[crate::imports_alias::Import],
 ) -> (Vec<LoadedModule>, Vec<Diagnostic>) {
+    let (modules, errors, _) = load_graph_snapshot(file, root_imports);
+    (modules, errors)
+}
+
+pub(crate) fn load_graph_snapshot(
+    file: &FileContext<'_>,
+    root_imports: &[crate::imports_alias::Import],
+) -> (
+    Vec<LoadedModule>,
+    Vec<Diagnostic>,
+    crate::contracts::ImportSnapshot,
+) {
     let from_dir = directory(file.path);
     let mut loader = Loader::new(file.path, from_dir, file.known_manifests.clone());
     loader.load_many(file, root_imports, None, "", None);
-    (loader.modules, loader.errors)
+    let snapshot = crate::contracts::ImportSnapshot::from_loaded_with_sources(
+        &loader.known_manifests,
+        &loader.modules,
+        &loader.sources,
+    );
+    (loader.modules, loader.errors, snapshot)
 }
 
 struct Loader {

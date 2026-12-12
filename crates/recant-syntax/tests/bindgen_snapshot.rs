@@ -304,4 +304,15 @@ fn main() {
     let err_layout = parse_file_with_layout(&path, src, true)
         .expect_err("parse_file_with_layout must also report diagnostics without panicking");
     assert!(!err_layout.is_empty());
+
+    let two_err_src =
+        "edition \"2027\"\ntype Empty = [u32; 0]\nconst BAD: u32 = nope\nfn main() {}\n";
+    let two_err_path = dir.write("two_errors.rc", two_err_src);
+    let tagged_errs = read_file_tagged(&two_err_path, two_err_src, true)
+        .expect_err("read_file_tagged must keep both const and array-alias diagnostics");
+    let codes: Vec<String> = tagged_errs.iter().map(|d| d.code.id()).collect();
+    assert!(
+        codes.iter().any(|c| c == "R-WF-017") && codes.iter().any(|c| c == "R-WF-014"),
+        "expected both R-WF-017 and R-WF-014, got {codes:?}: {tagged_errs:?}"
+    );
 }

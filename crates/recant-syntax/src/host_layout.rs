@@ -261,6 +261,8 @@ fn from_prepared(
         .map_err(|d| vec![d])?;
     let mut errors = Vec::new();
     let (_, arrays, mut layout) = structs::build_decls(&decls, &reserved, initial, &mut errors);
+    crate::const_word::validate_aliases(&layout, &mut errors);
+    crate::record_arrays::prepare_params(tree, tokens, &mut layout, &mut errors);
     if !errors.is_empty()
         || !layout.bad_vars.is_empty()
         || !layout.bad_types.is_empty()
@@ -273,11 +275,6 @@ fn from_prepared(
     } else {
         Vec::new()
     };
-    crate::const_word::validate_aliases(&layout, &mut errors);
-    crate::record_arrays::prepare_params(tree, tokens, &mut layout, &mut errors);
-    if !errors.is_empty() {
-        return Err(errors);
-    }
     let mut borrowed_types = borrowed_records(&proc_csts, tokens, &layout);
     borrowed_types.extend(borrowed_imports);
     let used_types = used_records(&decls, &borrowed_types, &layout, import_span, true);

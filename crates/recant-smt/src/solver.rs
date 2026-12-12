@@ -255,7 +255,7 @@ pub fn verified_version(bin: &Path) -> Result<String, String> {
     let io_err = |e| format!("{}: {e}", bin.display());
     let mut file = File::open(bin).map_err(io_err)?;
     let mut hasher = crate::sha256::Hasher::new();
-    let mut buf = [0; 32 * 1024];
+    let mut buf = vec![0u8; 128 * 1024];
     loop {
         let n = file.read(&mut buf).map_err(io_err)?;
         if n == 0 {
@@ -390,9 +390,9 @@ impl Z3 {
             .wait_with_output()
             .map_err(|e| format!("waiting for z3: {e}"))?;
         let written = writer.join().map_err(|_| "the writer thread panicked")?;
-        let raw = String::from_utf8_lossy(&out.stdout).into_owned();
+        let raw = String::from_utf8_lossy(&out.stdout);
         let mut spent = 0;
-        let mut stdout = String::new();
+        let mut stdout = String::with_capacity(raw.len());
         for l in raw.lines() {
             match l
                 .trim()
@@ -400,7 +400,10 @@ impl Z3 {
                 .and_then(|r| r.strip_suffix(')'))
             {
                 Some(n) => spent = spent.max(n.trim().parse().unwrap_or(0)),
-                None => stdout += &format!("{l}\n"),
+                None => {
+                    stdout.push_str(l);
+                    stdout.push('\n');
+                }
             }
         }
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -451,10 +454,50 @@ mod tests {
         assert!(killed.is_err(), "{killed:?}");
         let guard = fake("guard", "timeout\\n", 0).run_for("(check-sat)\n", 10);
         assert!(guard.is_err(), "{guard:?}");
-        let fine = fake("fine", "sat\\n", 0).run_for("(check-sat)\n", 10);
-        assert_eq!(fine.expect("a clean run").stdout, "sat\n");
+        let fine = fake(
+            "fine",
+            "sat\\n(:rlimit 120)\\nunsat\\n(:rlimit 450)\\n((x #x04))\\n",
+            0,
+        )
+        .run_for("(check-sat)\n", 10)
+        .expect("a clean run");
+        assert_eq!(fine.stdout, "sat\nunsat\n((x #x04))\n");
+        assert_eq!(fine.rlimit, 450);
         let dir = std::env::temp_dir().join(format!("recant-fake-z3-{}", std::process::id()));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn verified_version_checks_missing_mismatch_and_pinned_binary() {
+        let dir = std::env::temp_dir().join(format!("recant-verify-z3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a temporary dir");
+
+        let missing = dir.join("missing-z3");
+        let missing_err = super::verified_version(&missing).expect_err("missing binary fails");
+        assert!(missing_err.contains("is missing"), "{missing_err}");
+
+        let fake_bin = dir.join("fake-z3");
+        let payload = b"#!/bin/sh\necho Z3 version 5.3.3 fake\n";
+        std::fs::write(&fake_bin, payload).expect("write fake binary");
+        let mismatch_err = super::verified_version(&fake_bin).expect_err("mismatch binary fails");
+        assert!(
+            mismatch_err.contains(&crate::sha256::hex(payload)),
+            "{mismatch_err}"
+        );
+        assert!(
+            mismatch_err.contains(super::binary_sha256()),
+            "{mismatch_err}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let live = super::binary_path();
+        if live.is_file() {
+            let line = super::verified_version(&live).expect("pinned Z3 binary verifies");
+            let want = format!("Z3 version {} ", super::version());
+            assert!(line.starts_with(&want), "{line}");
+        }
     }
 
     #[test]

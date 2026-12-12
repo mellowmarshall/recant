@@ -147,6 +147,7 @@ mod local_arrays;
 mod local_records;
 mod onnx;
 mod opt;
+mod opt_certify_incremental;
 mod opt_certs;
 mod opt_certs_z3;
 mod opt_corpus;

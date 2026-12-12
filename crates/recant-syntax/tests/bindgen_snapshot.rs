@@ -270,3 +270,38 @@ fn main() {
     assert_layout_matches(&got_layout, &want_layout);
     assert_eq!(parsed.typed_consts, want_consts);
 }
+
+#[test]
+fn bindgen_single_pass_reports_diagnostics_without_panicking_on_broken_imports() {
+    let dir = TempDir::create("broken-imports");
+    dir.write("recant.toml", MANIFEST);
+    dir.write(
+        "vendor/dep/src/leaf.rc",
+        "edition \"2027\"\nstruct Inner { v: Missing }\nconst BAD: u32 = nope\n",
+    );
+    dir.write(
+        "vendor/dep/src/lib.rc",
+        "edition \"2027\"\nimport \"leaf.rc\"\nstruct Pair { inner: Inner, b: u32 }\nconst LEN: u32 = BAD\n",
+    );
+    let src = "edition \"2027\"
+import \"dep/lib.rc\" as dep
+p: dep::Pair
+arr: [u32; dep::LEN]
+fn main() {
+  p.b += 1
+}
+";
+    let path = dir.write("main.rc", src);
+
+    let err = parse_file_for_bindgen(&path, src, true)
+        .err()
+        .expect("broken imported type and const must report diagnostics");
+    assert!(
+        err.iter()
+            .any(|d| d.message.contains("Missing") || d.message.contains("unknown")),
+        "{err:?}"
+    );
+    let err_layout = parse_file_with_layout(&path, src, true)
+        .expect_err("parse_file_with_layout must also report diagnostics without panicking");
+    assert!(!err_layout.is_empty());
+}

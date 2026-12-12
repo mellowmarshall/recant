@@ -187,6 +187,12 @@ pub(crate) fn capture(
     modules: &[crate::imports_load::LoadedModule],
 ) -> Option<crate::contracts::CapturedHost> {
     let file = file.filter(|f| f.capture_layout)?;
+    if !initial.bad_types.is_empty()
+        || !initial.bad_consts.is_empty()
+        || !initial.bad_vars.is_empty()
+    {
+        return None;
+    }
     let mut borrowed_imports = HashSet::new();
     for module in modules {
         borrowed_imports.extend(borrowed_records(
@@ -255,6 +261,13 @@ fn from_prepared(
         .map_err(|d| vec![d])?;
     let mut errors = Vec::new();
     let (_, arrays, mut layout) = structs::build_decls(&decls, &reserved, initial, &mut errors);
+    if !errors.is_empty()
+        || !layout.bad_vars.is_empty()
+        || !layout.bad_types.is_empty()
+        || !layout.bad_consts.is_empty()
+    {
+        return Err(errors);
+    }
     let typed_consts = if capture_consts {
         crate::const_values::extract_typed(&decls, &layout)
     } else {
@@ -343,7 +356,9 @@ fn from_prepared(
             }
             TopDecl::StructDef { .. } | TopDecl::EnumDef { .. } => continue,
             TopDecl::StructVar { name, .. } => {
-                let inst = &layout.instances[&name.text];
+                let Some(inst) = layout.instances.get(&name.text) else {
+                    return Err(errors);
+                };
                 let mut scalars: Vec<_> = inst.scalars.iter().collect();
                 scalars.sort_by_key(|(rel, _)| *rel);
                 for (rel, core) in scalars {
@@ -386,13 +401,16 @@ fn from_prepared(
                     out.wide_arrays
                         .push((name.text.clone(), elem_ty.is_signed()));
                 }
-                let len = arrays.arrays[&name.text].len;
+                let Some(arr) = arrays.arrays.get(&name.text) else {
+                    return Err(errors);
+                };
+                let Some(dims) = layout.array_dims.get(&name.text) else {
+                    return Err(errors);
+                };
+                let len = arr.len;
                 out.array_leaves
                     .push((name.text.clone(), name.text.clone(), len));
-                (
-                    name.clone(),
-                    array_kind(&layout.array_dims[&name.text], elem_ty.name()),
-                )
+                (name.clone(), array_kind(dims, elem_ty.name()))
             }
             TopDecl::Scalar { name, ty, .. } => {
                 if ty.is_wide() {

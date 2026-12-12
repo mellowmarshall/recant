@@ -582,4 +582,45 @@ fn bindgen_manifest_dependencies_and_consts_match_file_and_stdin() {
     );
     assert!(f_json.ok().contains("\"consts\":3"), "{}", f_json.show());
     assert!(!tree.path().join("virtual.rc").exists());
+
+    fs::write(
+        tree.path().join("vendor/dep/src/leaf.rc"),
+        "edition \"2027\"\nconst BASE: u32 = 10\nenum Mode { Idle, Active }\nstruct Inner { v: Missing }\n",
+    )
+    .expect("break imported record");
+    let broken_file = bindgen(&tree, &["main.rc", "--lang", "c", "--consts"], "");
+    assert_eq!(
+        broken_file.code,
+        Some(Exit::Diagnostics as i32),
+        "{}",
+        broken_file.show()
+    );
+    assert!(
+        broken_file.err.contains("R-WF-018"),
+        "{}",
+        broken_file.show()
+    );
+    let broken_stdin = bindgen(
+        &tree,
+        &[
+            "-",
+            "--lang",
+            "c",
+            "--consts",
+            "--stdin-filepath",
+            "virtual.rc",
+        ],
+        main,
+    );
+    assert_eq!(
+        broken_stdin.code,
+        Some(Exit::Diagnostics as i32),
+        "{}",
+        broken_stdin.show()
+    );
+    assert!(
+        broken_stdin.err.contains("R-WF-018"),
+        "{}",
+        broken_stdin.show()
+    );
 }

@@ -1,7 +1,9 @@
 #![doc = "`recant test --doc`: the doc-tests of the selected files, run with the engine of `recant doc --test`."]
 
 use super::doc_report;
+use super::input::TestSource;
 use crate::args_test::TestCmd;
+use crate::doc_cache::DocCache;
 use crate::doc_extract::{cst_span, header_kids, kid, kids, tok_text};
 use crate::doc_param::decl_name_ty;
 use crate::doc_test::{self, DocTest, Options, Outcome};
@@ -13,7 +15,6 @@ use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::Token;
 use recant_syntax::parse::with_concrete;
 use std::collections::HashSet;
-use std::fs;
 
 /// One doc-test and what it gave.
 pub(super) struct Ran {
@@ -239,23 +240,45 @@ fn guess(src: &str, line: u32) -> String {
 
 pub(super) fn command(
     c: &TestCmd,
-    paths: &[String],
+    sources: &[TestSource],
+    cache: &mut DocCache,
     mut errors: Vec<String>,
 ) -> Result<Exit, Exit> {
     let mut tests = Vec::new();
-    for path in paths {
-        match fs::read_to_string(path) {
+    for source in sources {
+        if !c.list
+            && let Some(Err(err)) = &source.manifest
+        {
+            errors.push(format!("{}: {err}", source.label));
+            continue;
+        }
+        match cache.load_path(
+            &source.label,
+            &source.parse_path,
+            source.display_path.as_deref(),
+            source.lookup_key.as_deref(),
+            source.src.as_deref(),
+        ) {
             Ok(src) => {
                 let owners = owners(&src);
                 let item = |l, i| item(owners.as_ref(), &src, l, i);
-                tests.extend(doc_test::discover(path, &src, &item));
+                let manifest = source
+                    .manifest
+                    .as_ref()
+                    .and_then(|r| r.as_ref().ok())
+                    .cloned();
+                for mut t in doc_test::discover(&source.label, &src, &item) {
+                    t.parse_path = source.parse_path.clone();
+                    t.manifest = manifest.clone();
+                    tests.push(t);
+                }
             }
-            Err(e) => errors.push(format!("{path}: {e}")),
+            Err(msg) => errors.push(msg),
         }
     }
     let ok = errors.is_empty();
     if c.list {
-        let report = doc_report::list(c, paths.len(), &tests, &errors);
+        let report = doc_report::list(c, sources.len(), &tests, &errors);
         stages::say(&report)?;
         let unclosed = tests.iter().any(|t| t.unclosed);
         return Ok(if ok && !unclosed {
@@ -271,7 +294,7 @@ pub(super) fn command(
     };
     let mut ran = Vec::new();
     for test in tests {
-        let outcome = doc_test::run_one(&test, o, None);
+        let outcome = doc_test::run_one(&test, o, Some(cache));
         let stop = c.fail_fast && matches!(outcome, Outcome::Failed(_));
         ran.push(Ran { test, outcome });
         if stop {
@@ -279,6 +302,6 @@ pub(super) fn command(
         }
     }
     let passed = ok && !ran.iter().any(|r| matches!(r.outcome, Outcome::Failed(_)));
-    stages::say(&doc_report::report(c, paths.len(), &ran, &errors, passed))?;
+    stages::say(&doc_report::report(c, sources.len(), &ran, &errors, passed))?;
     Ok(if passed { Exit::Ok } else { Exit::Diagnostics })
 }

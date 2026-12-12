@@ -100,6 +100,14 @@ impl Check<'_> {
                         let access = at("acc").ok_or("no access")?;
                         Some((at("SLTUX").ok_or("no SLTUX")?, stub as u32, access))
                     }
+                    Meaning::GuardedPow2(_) => {
+                        let stubs = r.stub_lines();
+                        if stubs.len() != 1 {
+                            return Err("expected one guard trap site".into());
+                        }
+                        let stub = stubs[0] as u32;
+                        Some((at("SRLX").ok_or("no SRLX")?, stub, stub))
+                    }
                     _ => None,
                 };
                 if let Meaning::Flag(FlagOp::Park { .. } | FlagOp::Wake { .. }) = r.meaning {

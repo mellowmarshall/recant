@@ -84,7 +84,8 @@ impl<'p> Trace<'p> {
         };
         let l = self.p.layout;
         let spill = l.is_spilled() && a == l.addr();
-        let allowed = spill || a == stack() || self.stubs.contains(&pc);
+        let trap_site = self.stubs.contains(&pc) && (m.reg(a) as usize) >= m.mem.len();
+        let allowed = spill || a == stack() || trap_site;
         if m.reg(a) >= l.msize() && !allowed && self.broken.is_none() {
             self.broken = Some(format!("{ins:?} at {pc} with address {}", m.reg(a)));
         }

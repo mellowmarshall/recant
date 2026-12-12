@@ -264,7 +264,13 @@ impl<R: Copy> Op<R> {
         match self {
             Op::XorHi(..) | Op::Not(..) | Op::AssertZero(_) => 3,
             Op::Flag(FlagOp::Burn, ..) => 2,
-            Op::Guarded { .. } => 15,
+            Op::Guarded { k, .. } => {
+                if crate::rules::is_pow2_msize(u32::from(k)) {
+                    7
+                } else {
+                    15
+                }
+            }
             Op::RotV { .. } => 24,
             _ => 1,
         }
@@ -375,10 +381,10 @@ impl Op {
             Op::Cswap(..) => ("cswap", 0),
             Op::Exch(..) => ("exch", 0),
             Op::Mxor(..) => ("mxor", 0),
-            Op::Guarded {
-                op: MemOp::Exch, k, ..
-            } => ("exch-guarded", k.into()),
-            Op::Guarded { k, .. } => ("mxor-guarded", k.into()),
+            Op::Guarded { op, k, .. } => (
+                crate::rules::guarded_rule_name(op, u32::from(k)),
+                u32::from(k),
+            ),
             Op::Flag(op, ..) => (flag_rule(op), 0),
             Op::Not(..) => ("not", 0),
             Op::AssertZero(_) => ("assert-zero", 0),

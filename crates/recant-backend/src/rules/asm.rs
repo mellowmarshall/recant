@@ -44,9 +44,20 @@ pub(crate) fn write_rule_text(r: &Rule, regs: &[Reg], k: u32, out: &mut String) 
     if r.roles.len() != regs.len() {
         return false;
     }
+    let pow2_shift = match r.meaning {
+        super::Meaning::GuardedPow2(_) => {
+            if !super::is_pow2_msize(k) {
+                return false;
+            }
+            Some(k.trailing_zeros())
+        }
+        _ => None,
+    };
     let put = |out: &mut String, name: &str| {
         if name == "k" {
-            if r.signed() {
+            if let Some(sh) = pow2_shift {
+                push_u32(out, sh);
+            } else if r.signed() {
                 push_i32(out, k as i32);
             } else {
                 push_u32(out, k);
@@ -208,11 +219,9 @@ pub(crate) fn write_op_asm(op: Op, out: &mut String) {
             m,
             k,
         } => {
-            let name = match mop {
-                recant_mir::ir::MemOp::Exch => "exch-guarded",
-                recant_mir::ir::MemOp::Xor => "mxor-guarded",
-            };
-            let ok = rule(name).is_some_and(|r| write_rule_text(r, &[d, a, t, m], k.into(), out));
+            let k = u32::from(k);
+            let name = super::guarded_rule_name(mop, k);
+            let ok = rule(name).is_some_and(|r| write_rule_text(r, &[d, a, t, m], k, out));
             assert!(ok, "every operation is an instance of a rule of the table");
         }
         Op::RotV { d, a, c, left } => {

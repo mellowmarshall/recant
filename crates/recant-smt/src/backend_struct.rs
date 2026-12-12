@@ -630,7 +630,7 @@ impl<'a> Check<'a> {
                 st.regs[d] = crate::backend_terms::xor(&st.regs[d], &delta);
                 st.regs[n[1]] = crate::backend_terms::xor(&st.regs[n[1]], &delta);
             }
-            Meaning::Mxor | Meaning::Guarded(_) | Meaning::Flag(_) => {
+            Meaning::Mxor | Meaning::Guarded(_) | Meaning::GuardedPow2(_) | Meaning::Flag(_) => {
                 return self.mem_inst(r, i, &n, st, pc + want.len() as u32);
             }
             Meaning::AssertZero => {

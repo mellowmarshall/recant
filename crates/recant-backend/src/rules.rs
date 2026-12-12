@@ -57,6 +57,8 @@ pub enum Meaning {
     /// when `a` < `k`, else a stop on the trap stub (`TPark` when `d` is
     /// parked, else `TMem`), in both directions.
     Guarded(MemOp),
+    #[doc = "Guarded memory access on a positive power-of-two memory size."]
+    GuardedPow2(MemOp),
     /// R-MIR's `Flag` instruction on `d`: `PARK`, `PARKZ`, `WAKE`, `WAKEZ`,
     /// or `BURN` (with the zero temporary `w`, whose `BURN` stops a
     /// backward run first: crate README, Burn).
@@ -70,7 +72,10 @@ impl Meaning {
     /// memory, park or burn statement)? Its lemma is over the program's
     /// memory and the park flags (recant-smt `backend_rules_mem`).
     pub fn is_memory(&self) -> bool {
-        matches!(self, Meaning::Mxor | Meaning::Guarded(_) | Meaning::Flag(_))
+        matches!(
+            self,
+            Meaning::Mxor | Meaning::Guarded(_) | Meaning::GuardedPow2(_) | Meaning::Flag(_)
+        )
     }
 
     /// `d op= e` for the immediate `k`, an expression (the literal of an
@@ -129,11 +134,24 @@ impl Rule {
     /// rule).
     pub fn stub_lines(&self) -> Vec<usize> {
         let lines = self.code.iter().flat_map(|c| c.lines());
-        lines
-            .enumerate()
-            .filter(|(_, l)| *l == "EXCH {d}, [{t}]")
-            .map(|(i, _)| i)
-            .collect()
+        match self.meaning {
+            Meaning::GuardedPow2(op) => {
+                let want = match op {
+                    MemOp::Exch => "EXCH {d}, [{m}]",
+                    MemOp::Xor => "MXOR {d}, [{m}]",
+                };
+                lines
+                    .enumerate()
+                    .filter(|(_, l)| *l == want)
+                    .map(|(i, _)| i)
+                    .collect()
+            }
+            _ => lines
+                .enumerate()
+                .filter(|(_, l)| *l == "EXCH {d}, [{t}]")
+                .map(|(i, _)| i)
+                .collect(),
+        }
     }
 
     /// Is its immediate written as a signed number (an `ADDI` immediate,
@@ -217,6 +235,31 @@ macro_rules! guarded {
             "\nSLTUX {t}, {a}, {m}\nXORI {m}, {k}"
         )
     };
+}
+
+macro_rules! guarded_pow2 {
+    ($ins:literal) => {
+        concat!(
+            "SRLX {t}, {a}, {k}\nNEG {t}\nORX {m}, {a}, {t}\n",
+            $ins,
+            " {d}, [{m}]\nORX {m}, {a}, {t}\nNEG {t}\nSRLX {t}, {a}, {k}"
+        )
+    };
+}
+
+#[doc = "Whether msize uses the power-of-two reversible guard."]
+pub fn is_pow2_msize(msize: u32) -> bool {
+    msize.is_power_of_two() && msize <= crate::regs::MAX_BASE
+}
+
+#[doc = "The guarded access rule name for op at msize."]
+pub fn guarded_rule_name(op: MemOp, msize: u32) -> &'static str {
+    match (op, is_pow2_msize(msize)) {
+        (MemOp::Exch, true) => "exch-pow2-guarded",
+        (MemOp::Xor, true) => "mxor-pow2-guarded",
+        (MemOp::Exch, false) => "exch-guarded",
+        (MemOp::Xor, false) => "mxor-guarded",
+    }
 }
 
 /// The lowering rules.
@@ -372,6 +415,18 @@ pub const RULES: &[Rule] = &[
         roles: &["d", "a", "t", "m"],
         meaning: Meaning::Guarded(MemOp::Xor),
         code: &[guarded!("MXOR")],
+    },
+    Rule {
+        name: "exch-pow2-guarded",
+        roles: &["d", "a", "t", "m"],
+        meaning: Meaning::GuardedPow2(MemOp::Exch),
+        code: &[guarded_pow2!("EXCH")],
+    },
+    Rule {
+        name: "mxor-pow2-guarded",
+        roles: &["d", "a", "t", "m"],
+        meaning: Meaning::GuardedPow2(MemOp::Xor),
+        code: &[guarded_pow2!("MXOR")],
     },
     Rule {
         name: "park",

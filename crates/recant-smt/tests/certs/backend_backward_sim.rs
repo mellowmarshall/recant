@@ -140,25 +140,14 @@ fn proved(certs: &[Result<Certificate, recant_smt::backend_cert::BackendError>])
     }
 }
 
-/// `array_reverse.rc` without the second trap stub of its last `t <=>
-/// m[i]` (the backward run's check before the access; without the first
-/// statement's, the program is still right: backward, the last one,
-/// undone first, checks the same `i`): the forward run is unchanged,
-/// so `backend-sim` and `backend-back-sim` of its words still prove (a
-/// backward run from where a forward run stops retraces it; their
-/// structural check refuses the edited step), and no whole-run
-/// certificate is made of a loop; the backward form, from a body end with
-/// `i` past the memory, reaches the access and is refuted.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_loop_without_its_backward_stub_is_refuted_backward() {
     let m = module("array_reverse.rc");
     let c = wf::check(&m).expect("checked");
-    let p = compile_mem(&c, 4).expect("compiles");
-    let near = changed(&p, &|a| {
+    let p5 = compile_mem(&c, 5).expect("compiles");
+    let near5 = changed(&p5, &|a| {
         let ls: Vec<&str> = a.lines().collect();
-        // the last statement's: s0's stub is not needed backward, where s2
-        // (the same `m[i]`) is undone first
         let at = ls
             .iter()
             .rposition(|l| l.trim() == "EXCH r3, [r1]")
@@ -168,14 +157,37 @@ fn a_loop_without_its_backward_stub_is_refuted_backward() {
         out.extend(&ls[at + 6..]);
         out.join("\n") + "\n"
     });
-    let what = "near: array_reverse.rc, no backward stub";
+    let what5 = "near: array_reverse.rc msize 5, no backward stub";
     proved(&[
-        backend_words(&c, &near, what),
-        backend_back_words(&c, &near, what),
+        backend_words(&c, &near5, what5),
+        backend_back_words(&c, &near5, what5),
     ]);
-    refuted(&backend_backward_words(&c, &near, what).expect("built"));
+    refuted(&backend_backward_words(&c, &near5, what5).expect("built"));
     assert!(
-        backend_backward(&c, &near, what).is_err(),
+        backend_backward(&c, &near5, what5).is_err(),
+        "the structural check"
+    );
+
+    let p1 = compile_mem(&c, 1).expect("compiles");
+    let near1 = changed(&p1, &|a| {
+        let ls: Vec<&str> = a.lines().collect();
+        let at = ls
+            .iter()
+            .rposition(|l| l.trim() == "EXCH r3, [r7]")
+            .expect("the pow2 access");
+        assert_eq!(ls[at + 1].trim(), "ORX r7, r1, r6");
+        let mut out: Vec<&str> = ls[..=at].to_vec();
+        out.extend(&ls[at + 2..]);
+        out.join("\n") + "\n"
+    });
+    let what1 = "near: array_reverse.rc msize 1, missing trailing ORX";
+    proved(&[
+        backend_words(&c, &near1, what1),
+        backend_back_words(&c, &near1, what1),
+    ]);
+    refuted(&backend_backward_words(&c, &near1, what1).expect("built"));
+    assert!(
+        backend_backward(&c, &near1, what1).is_err(),
         "the structural check"
     );
 }

@@ -338,13 +338,9 @@ fn stop_discipline_mode_keep_and_uses_memory() {
     let m_mem = module(&mem_src);
     let chk_mem = wf::check(&m_mem).expect("checked");
     let c_mem = compile_mem(&chk_mem, 4).expect("mem compiles");
-    // In block 3: v21 stays cached across `v22 ^= m[v24 & 3]` (2 EXCH), then
-    // flushes before guarded `m[v2]` and reloads after (2 EXCH); v22 (2 EXCH),
-    // v24 (2 EXCH), v23 (2 EXCH), plus 2 guard-trap EXCH in `m[v2]` => 12 EXCH
-    // (would be 14 if v21 flushed around proven-in-bounds `m[v24 & 3]`).
     assert_eq!(
         count_exch(&block_insts(&c_mem, Target::Main, 3)),
-        12,
+        10,
         "proven-in-bounds Mem should keep v21 cached:\n{}",
         c_mem.asm
     );

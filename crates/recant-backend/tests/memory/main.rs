@@ -12,6 +12,7 @@ mod effect;
 mod first;
 mod guard;
 mod moved;
+mod pow2_guard;
 mod stops;
 
 use recant_backend::exec::Outcome;
@@ -239,9 +240,7 @@ fn every_memory_example_runs_as_r_mir_both_ways() {
 #[test]
 fn memory_example_sizes() {
     let want = [
-        // 76 before #770 defers the `until i == h` return part (`i ^ h`);
-        // 61 and 14 before #784 branches directly on resident variables
-        ("array_reverse.rc", 58, 3),
+        ("array_reverse.rc", 34, 3),
         ("burn.rc", 8, 0),
         ("call_memory.rc", 62, 3),
         ("call_park.rc", 13, 0),
@@ -249,20 +248,24 @@ fn memory_example_sizes() {
         ("park_cross.rc", 3, 0),
         ("park_stops.rc", 3, 0),
         ("park_wake.rc", 6, 0),
-        // 51 before #769 branches on `p ^ 1` for `p == 1`
-        ("parked_bounds.rc", 33, 1),
+        ("parked_bounds.rc", 25, 1),
     ];
     let mut got = Vec::new();
     for ex in memory_examples() {
         let m = module(&ex.file, &ex.src);
         let r = &ex.runs[0];
-        let b = build(&ex.file, &m, msize(&m, &r.start));
+        let mem_size = msize(&m, &r.start);
+        let b = build(&ex.file, &m, mem_size);
         let n = b.p.program.lines.len();
         let insts = b.p.steps.iter().flat_map(|s| &s.insts);
         let guarded: Vec<_> = insts.filter(|i| i.rule.ends_with("-guarded")).collect();
+        let pow2 = recant_backend::rules::is_pow2_msize(mem_size);
+        let expected_lines = if pow2 { 7 } else { 15 };
         for i in &guarded {
+            assert_eq!(i.k, mem_size, "{}: actual msize in Inst.k", ex.file);
+            assert_eq!(i.rule.contains("-pow2-"), pow2, "{}: {}", ex.file, i.rule);
             let text = i.text().expect("a rule of the table");
-            assert_eq!(text.lines().count(), 15, "{}: {text}", ex.file);
+            assert_eq!(text.lines().count(), expected_lines, "{}: {text}", ex.file);
         }
         println!(
             "{}: {n} instructions, {} guarded accesses",

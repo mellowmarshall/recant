@@ -137,6 +137,14 @@ impl Check<'_> {
                         let stub = *r.stub_lines().last().ok_or("no trap stub")?;
                         Some((check, stub as u32))
                     }
+                    Meaning::GuardedPow2(_) => {
+                        let stubs = r.stub_lines();
+                        if stubs.len() != 1 {
+                            return Err("expected one guard trap site".into());
+                        }
+                        let check = last_named(r, "SRLX").ok_or("no SRLX")?;
+                        Some((check, stubs[0] as u32))
+                    }
                     _ => None,
                 };
                 out.push(Back::Inst(guard));

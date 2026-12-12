@@ -87,6 +87,30 @@ impl Check<'_> {
                 }
                 access(op, st)
             }
+            Meaning::GuardedPow2(op) => {
+                if i.k != msize {
+                    return Err(format!(
+                        "{}: a guard against {}, not msize {msize}",
+                        i.rule, i.k
+                    ));
+                }
+                if !recant_backend::rules::is_pow2_msize(msize) {
+                    return Err(format!(
+                        "{}: msize {msize} is not a legal power of two",
+                        i.rule
+                    ));
+                }
+                let max_mem =
+                    recant_backend::regs::MAX_BASE as usize + recant_backend::regs::DATA_WORDS;
+                if self.p.program.machine.mem.len() > max_mem {
+                    return Err(format!(
+                        "{}: physical memory {} exceeds {max_mem}",
+                        i.rule,
+                        self.p.program.machine.mem.len()
+                    ));
+                }
+                access(op, st)
+            }
             Meaning::Flag(op) => {
                 let before = st.regs[d].clone();
                 if op == FlagOp::Burn {

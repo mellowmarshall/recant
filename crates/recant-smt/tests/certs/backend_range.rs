@@ -606,7 +606,16 @@ fn native_array_kernels_leave_out_asserted_guards() {
         assert_eq!(guarded(&plain), left_out + want.2, "{name}: plain");
         let words = (p.program.lines.len(), plain.program.lines.len());
         println!("{name}: {left_out} accesses unguarded, {words:?} words");
-        assert_eq!(words.0 + 14 * left_out, words.1, "{name}: 14 words each");
+        let per_guard = if recant_backend::rules::is_pow2_msize(msize) {
+            6
+        } else {
+            14
+        };
+        assert_eq!(
+            words.0 + per_guard * left_out,
+            words.1,
+            "{name}: {per_guard} words each"
+        );
         backend_struct::check(&c, &p).expect("the structural check passes");
         for back in [false, true] {
             let f = sim_backend::fallbacks(&c, &p, back).expect("fallbacks");

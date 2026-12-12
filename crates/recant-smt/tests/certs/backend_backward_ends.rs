@@ -240,15 +240,18 @@ fn wrong_flag_code_is_refused_or_refuted_backward() {
         ..inst("xori", &[r])
     };
     let exch = |regs: &[u32]| Inst {
-        k: 4,
+        k: 5,
         ..inst("exch-guarded", regs)
+    };
+    let exch_pow2 = |regs: &[u32]| Inst {
+        k: 4,
+        ..inst("exch-pow2-guarded", regs)
     };
     let (wakes, abc) = (
         "a b\nprocedure main\n  park b;\n  wake b;\n  wake b",
         "a b c\nprocedure main\n  park b;\n  a += b + c",
     );
     let pc = "a b c\nprocedure main\n  park c;\n  a += b + c";
-    // (program, msize, statement, its code, whether the words are wrong)
     let cases: Vec<(&str, u32, usize, Vec<Inst>, bool)> = vec![
         (wakes, 0, 2, vec![x(2), inst("wake", &[2])], true),
         (
@@ -281,16 +284,30 @@ fn wrong_flag_code_is_refused_or_refuted_backward() {
         ),
         (
             "a b\nprocedure main\n  a <=> m[b]",
-            4,
+            5,
             0,
             vec![exch(&[1, 1, 4, 5])],
             true,
         ),
         (
             "a b c\nprocedure main\n  a <=> m[b]",
-            4,
+            5,
             0,
             vec![exch(&[1, 2, 3, 5])],
+            true,
+        ),
+        (
+            "a b\nprocedure main\n  a <=> m[b]",
+            4,
+            0,
+            vec![exch_pow2(&[1, 1, 4, 5])],
+            true,
+        ),
+        (
+            "a b c\nprocedure main\n  a <=> m[b]",
+            4,
+            0,
+            vec![exch_pow2(&[1, 2, 3, 5])],
             true,
         ),
     ];

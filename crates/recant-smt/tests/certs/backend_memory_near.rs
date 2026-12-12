@@ -78,27 +78,26 @@ pub fn refuted(c: &Certificate) {
     assert!(matches!(o, Outcome::Refuted(_)), "{}: {o:?}", c.name);
 }
 
-/// A guard `a ≤ msize` lets the access run at `a = msize`, a word past the
-/// program's memory: the R-MIR run stops with `SMem` there.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_guard_off_by_one_is_refuted() {
     let m = module("parked_bounds.rc");
     let c = wf::check(&m).expect("checked");
-    let p = compile_mem(&c, 4).expect("compiles");
-    let near = changed(&p, &|a| lines(a, "XORI r6, 4", "XORI r6, 5"));
-    refuted(&backend(&c, &near, "near: guard a <= msize").expect("built"));
+    let p4 = compile_mem(&c, 4).expect("compiles");
+    let near4 = changed(&p4, &|a| lines(a, "SRLX r5, r2, 2", "SRLX r5, r2, 3"));
+    refuted(&backend(&c, &near4, "near: pow2 guard shift too large").expect("built"));
+    let p5 = compile_mem(&c, 5).expect("compiles");
+    let near5 = changed(&p5, &|a| lines(a, "XORI r6, 5", "XORI r6, 6"));
+    refuted(&backend(&c, &near5, "near: guard a <= msize").expect("built"));
 }
 
-/// Without the second trap stub, a forward run is unchanged, but a
-/// backward run reaches the access with an address past the memory.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_missing_backward_stub_is_refuted() {
     let m = module("parked_bounds.rc");
     let c = wf::check(&m).expect("checked");
-    let p = compile_mem(&c, 4).expect("compiles");
-    let near = changed(&p, &|a| {
+    let p5 = compile_mem(&c, 5).expect("compiles");
+    let near5 = changed(&p5, &|a| {
         let ls: Vec<&str> = a.lines().collect();
         let at = ls
             .iter()
@@ -108,9 +107,27 @@ fn a_missing_backward_stub_is_refuted() {
         out.extend(&ls[at + 6..]);
         out.join("\n") + "\n"
     });
-    let fwd = backend(&c, &near, "near: no backward stub").expect("built");
-    assert_eq!(outcome(&fwd), Outcome::Proved, "the forward claim holds");
-    refuted(&backend_backward(&c, &near, "near: no backward stub").expect("built"));
+    let fwd5 = backend(&c, &near5, "near: no backward stub").expect("built");
+    assert_eq!(outcome(&fwd5), Outcome::Proved, "the forward claim holds");
+    refuted(&backend_backward(&c, &near5, "near: no backward stub").expect("built"));
+
+    let p1 = compile_mem(&c, 1).expect("compiles");
+    let near1 = changed(&p1, &|a| {
+        let ls: Vec<&str> = a.lines().collect();
+        let at = ls
+            .iter()
+            .position(|l| l.trim() == "MXOR r1, [r6]")
+            .expect("the access");
+        assert_eq!(ls[at + 1].trim(), "ORX r6, r2, r5");
+        let mut out: Vec<&str> = ls[..=at].to_vec();
+        out.extend(&ls[at + 2..]);
+        out.join("\n") + "\n"
+    });
+    let fwd1 = backend(&c, &near1, "near: pow2 msize 1 missing trailing ORX").expect("built");
+    assert_eq!(outcome(&fwd1), Outcome::Proved, "forward msize 1 holds");
+    refuted(
+        &backend_backward(&c, &near1, "near: pow2 msize 1 missing trailing ORX").expect("built"),
+    );
 }
 
 /// `MXOR` for the exchange of `t` with `m[a]`: `t` gets the word, the
@@ -162,19 +179,25 @@ fn a_frame_below_msize_is_refuted() {
     refuted(&backend(&c, &near, "near: frame below msize").expect("built"));
 }
 
-/// `PISA-T traps TMem outside a stub`: an `XORI r7, 0` before
-/// parked_bounds' guarded `MXOR` moves every line of the guard one down,
-/// so the trapping `EXCH` is no longer at a recorded stub position.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_tmem_outside_a_trap_stub_is_refuted() {
     let m = module("parked_bounds.rc");
     let c = wf::check(&m).expect("checked");
-    let p = compile_mem(&c, 4).expect("compiles");
-    let near = changed(&p, &|a| {
-        a.replacen("    XORI r6, 4\n", "    XORI r7, 0\n    XORI r6, 4\n", 1)
+    let p4 = compile_mem(&c, 4).expect("compiles");
+    let near4 = changed(&p4, &|a| {
+        a.replacen(
+            "    SRLX r5, r2, 2\n",
+            "    XORI r7, 0\n    SRLX r5, r2, 2\n",
+            1,
+        )
     });
-    refuted(&backend(&c, &near, "near: TMem outside a stub").expect("built"));
+    refuted(&backend(&c, &near4, "near: pow2 TMem outside a trap site").expect("built"));
+    let p5 = compile_mem(&c, 5).expect("compiles");
+    let near5 = changed(&p5, &|a| {
+        a.replacen("    XORI r6, 5\n", "    XORI r7, 0\n    XORI r6, 5\n", 1)
+    });
+    refuted(&backend(&c, &near5, "near: TMem outside a stub").expect("built"));
 }
 
 /// Double-fault (b): without `BURN w`, a backward run meets `BURN a` with

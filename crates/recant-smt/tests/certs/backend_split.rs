@@ -135,12 +135,10 @@ fn the_kernel_backward_form_proves_by_its_parts() {
     );
 }
 
-/// `parked_bounds.rc` at `msize` 4 without its access's backward stub
-/// (`a_missing_backward_stub_is_refuted`).
 fn no_stub() -> (Module, Compiled) {
     let m = module("parked_bounds.rc");
     let c = wf::check(&m).expect("checked");
-    let p = compile_mem(&c, 4).expect("compiles");
+    let p = compile_mem(&c, 5).expect("compiles");
     let near = changed(&p, &|a| without_stub(a, "MXOR r1, [r2]"));
     (m, near)
 }

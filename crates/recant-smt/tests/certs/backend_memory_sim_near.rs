@@ -80,16 +80,38 @@ pub fn swapped(asm: &str, a: &str, b: &str) -> String {
 fn the_near_misses_of_332_are_refuted_by_the_simulation() {
     let m = module("parked_bounds.rc");
     let c = wf::check(&m).expect("checked");
-    let p = compile_mem(&c, 4).expect("compiles");
+    let p4 = compile_mem(&c, 4).expect("compiles");
     near(
         &c,
-        &p,
-        &changed(&p, &|a| lines(a, "XORI r6, 4", "XORI r6, 5")),
+        &p4,
+        &changed(&p4, &|a| lines(a, "SRLX r5, r2, 2", "SRLX r5, r2, 3")),
+        false,
+        "pow2 guard shift too large",
+    );
+    let stub4 = |a: &str| {
+        a.replacen(
+            "    SRLX r5, r2, 2\n",
+            "    XORI r7, 0\n    SRLX r5, r2, 2\n",
+            1,
+        )
+    };
+    near(
+        &c,
+        &p4,
+        &changed(&p4, &stub4),
+        false,
+        "pow2 TMem outside trap site",
+    );
+    let p5 = compile_mem(&c, 5).expect("compiles");
+    near(
+        &c,
+        &p5,
+        &changed(&p5, &|a| lines(a, "XORI r6, 5", "XORI r6, 6")),
         false,
         "guard a <= msize",
     );
-    let stub = |a: &str| a.replacen("    XORI r6, 4\n", "    XORI r7, 0\n    XORI r6, 4\n", 1);
-    near(&c, &p, &changed(&p, &stub), false, "TMem outside a stub");
+    let stub5 = |a: &str| a.replacen("    XORI r6, 5\n", "    XORI r7, 0\n    XORI r6, 5\n", 1);
+    near(&c, &p5, &changed(&p5, &stub5), false, "TMem outside a stub");
     let m = module("call_memory.rc");
     let c = wf::check(&m).expect("checked");
     let p = compile_mem(&c, 3).expect("compiles");
@@ -122,30 +144,56 @@ fn the_near_misses_of_332_are_refuted_by_the_simulation() {
 fn a_guard_against_another_size_is_refused_and_refuted() {
     let m = module("parked_bounds.rc");
     let c = wf::check(&m).expect("checked");
-    let (p4, p5) = (
+    let (p3, p4, p5, p8) = (
+        compile_mem(&c, 3).expect("3"),
         compile_mem(&c, 4).expect("4"),
         compile_mem(&c, 5).expect("5"),
+        compile_mem(&c, 8).expect("8"),
     );
-    let n = Compiled {
-        layout: p4.layout,
-        ..p5
-    };
-    let e = recant_smt::backend_struct::check(&c, &n)
-        .err()
-        .unwrap_or_default();
-    assert!(e.contains("a guard against 5, not msize 4"), "{e}");
-    refuted(&backend_words(&c, &n, "near: a guard against msize 5").expect("built"));
+    for (bad, layout, want, what) in [
+        (
+            p5,
+            p4.layout,
+            "a guard against 5, not msize 4",
+            "near: a guard against msize 5",
+        ),
+        (
+            p8,
+            p4.layout,
+            "a guard against 8, not msize 4",
+            "near: a pow2 guard against msize 8",
+        ),
+        (
+            p4,
+            p3.layout,
+            "a guard against 4, not msize 3",
+            "near: a pow2 guard against msize 4 on 3",
+        ),
+    ] {
+        let n = Compiled { layout, ..bad };
+        let e = recant_smt::backend_struct::check(&c, &n)
+            .err()
+            .unwrap_or_default();
+        assert!(e.contains(want), "{e}");
+        refuted(&backend_words(&c, &n, what).expect("built"));
+    }
 }
 
-/// `burn t; t <=> m[a]` with the access as `MXOR`: `t` is 0 at it, so
-/// the words agree and only the memory differs (`m[a]` keeps its word).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_difference_in_memory_alone_is_refuted_by_the_simulation() {
     let m = parsed("t a\nprocedure main\n  burn t;\n  t <=> m[a]");
     let c = wf::check(&m).expect("checked");
     let p = compile_mem(&c, 4).expect("compiles");
-    let mx = |a: &str| lines(a, "EXCH r1, [r2]", "MXOR r1, [r2]");
+    let exch_line = p
+        .asm
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("EXCH r1, ["))
+        .expect("EXCH line")
+        .to_string();
+    let mxor_line = exch_line.replacen("EXCH ", "MXOR ", 1);
+    let mx = |a: &str| lines(a, &exch_line, &mxor_line);
     near(
         &c,
         &p,

@@ -344,7 +344,7 @@ fn stop_discipline_mode_keep_and_uses_memory() {
     // (would be 14 if v21 flushed around proven-in-bounds `m[v24 & 3]`).
     assert_eq!(
         count_exch(&block_insts(&c_mem, Target::Main, 3)),
-        12,
+        10,
         "proven-in-bounds Mem should keep v21 cached:\n{}",
         c_mem.asm
     );

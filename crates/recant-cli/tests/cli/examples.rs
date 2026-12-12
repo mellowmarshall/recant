@@ -342,8 +342,16 @@ fn build_of_a_memory_program_needs_msize() {
     let sized = recant(&["build", p, "--msize", "4"]);
     assert_eq!(sized.code, Exit::Ok, "{sized:?}");
     assert!(
-        sized.out.contains(".mem 4100\n") && sized.out.contains("SLTUX"),
+        sized.out.contains(".mem 4100\n")
+            && sized.out.contains("SRLX")
+            && sized.out.contains("ORX"),
         "{sized:?}"
+    );
+    let non_pow2 = recant(&["build", p, "--msize", "5"]);
+    assert_eq!(non_pow2.code, Exit::Ok, "{non_pow2:?}");
+    assert!(
+        non_pow2.out.contains(".mem 4101\n") && non_pow2.out.contains("SLTUX"),
+        "{non_pow2:?}"
     );
     let parks = dir.join("park_wake.rc");
     let r = recant(&["build", parks.to_str().expect("UTF-8 path")]);

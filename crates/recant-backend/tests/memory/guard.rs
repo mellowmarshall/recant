@@ -334,7 +334,7 @@ const KERNELS: [(&str, &str, u32, u64); 5] = [
         "fir_array",
         include_str!("../../../../spec/lang/examples/scoped/fir_array.rc"),
         8,
-        136,
+        102,
     ),
     (
         "pid_struct",
@@ -346,13 +346,13 @@ const KERNELS: [(&str, &str, u32, u64); 5] = [
         "crc32_byte",
         include_str!("../../../../spec/lang/examples/scoped/crc32_byte.rc"),
         4,
-        64,
+        48,
     ),
     (
         "array_mix_proc",
         include_str!("../../../../spec/lang/examples/scoped/array_mix_proc.rc"),
         8,
-        584,
+        438,
     ),
     (
         "frame_struct",

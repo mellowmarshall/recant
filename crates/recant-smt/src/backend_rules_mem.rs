@@ -62,15 +62,39 @@ pub fn lemma(i: &Inst) -> Result<Certificate, String> {
 /// The lemma of `i` with the code of rule `r` (the table's, or a wrong
 /// one: a near miss).
 pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum GuardKind {
+        None,
+        Compare,
+        Pow2,
+    }
     let access = match r.meaning {
-        Meaning::Mxor => Some((MemOp::Xor, false)),
-        Meaning::Exch => Some((MemOp::Exch, false)),
-        Meaning::Guarded(op) => Some((op, true)),
+        Meaning::Mxor => Some((MemOp::Xor, GuardKind::None)),
+        Meaning::Exch => Some((MemOp::Exch, GuardKind::None)),
+        Meaning::Guarded(op) => Some((op, GuardKind::Compare)),
+        Meaning::GuardedPow2(op) => Some((op, GuardKind::Pow2)),
         Meaning::Flag(_) => None,
         _ => return Err(format!("rule {}: not a memory or flag rule", r.name)),
     };
     let msize = i.k;
     let name = format!("rule {} {:?} msize {msize}", i.rule, i.regs);
+    if matches!(access, Some((_, GuardKind::Pow2))) && !recant_backend::rules::is_pow2_msize(msize)
+    {
+        return Err(format!("{name}: msize {msize} is not a legal power of two"));
+    }
+    if r.roles.len() != i.regs.len() {
+        return Err(format!("{name}: {} operands", i.regs.len()));
+    }
+    for (k, &t) in i.regs.iter().enumerate().filter(|(k, _)| r.is_temp(*k)) {
+        if i.regs.iter().enumerate().any(|(j, &o)| j != k && o == t) {
+            return Err(format!("{name}: temporary {t} is shared"));
+        }
+    }
+    let max_mem = recant_backend::regs::MAX_BASE as usize + recant_backend::regs::DATA_WORDS;
+    let mem_words = match access {
+        Some((_, GuardKind::Pow2)) => max_mem,
+        _ => msize as usize + 2,
+    };
     let code = words_of(r, i)?;
     let names: Vec<&str> = code
         .iter()
@@ -86,8 +110,12 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
     let end = prog.len() as u32;
     prog.push(halt);
     let mut s = Script::new();
+    let mem_note = match access {
+        Some((_, GuardKind::Pow2)) => format!(" in a physical memory of {mem_words} words"),
+        _ => String::new(),
+    };
     s.comment(&format!(
-        "recant-smt backend memory rule lemma: {name}\nclaim: from any machine (free registers and flags, the temporaries 0 and live, a free program memory of msize words) at the code's start, and at its end backward, the run reaches the other end with the rule's meaning, or stops with the trap of the core stop at the stated instruction with the machine unchanged but the temporaries\nthe first check-sat must be sat, the second unsat"
+        "recant-smt backend memory rule lemma: {name}\nclaim: from any machine (free registers and flags, the temporaries 0 and live, a free program memory of msize words{mem_note}) at the code's start, and at its end backward, the run reaches the other end with the rule's meaning, or stops with the trap of the core stop at the stated instruction with the machine unchanged but the temporaries\nthe first check-sat must be sat, the second unsat"
     ));
     let temps: Vec<usize> = (0..r.roles.len())
         .filter(|k| r.is_temp(*k))
@@ -131,55 +159,78 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
             let done = || Want::End(regs2.clone(), park.clone(), Some(mem2.clone()));
             let inside = app("bvult", &[&regs[a], &lit(32, u64::from(msize))]);
             let either = machine::any(&[parked(d), parked(a)]);
-            if !guarded {
-                // the premise: the address is below msize
-                s.assert(&inside);
-                for dir in [Dir::Forward, Dir::Backward] {
-                    cases.push((either.clone(), Want::Stop(Why::TPark, 0), dir));
-                    cases.push((not(&either), done(), dir));
-                }
-            } else {
-                let at = |n: &str, last: bool| {
-                    let mut it = names.iter().enumerate().filter(|(_, x)| **x == n);
-                    match last {
-                        true => it.next_back(),
-                        false => it.next(),
+            match guarded {
+                GuardKind::None => {
+                    s.assert(&inside);
+                    for dir in [Dir::Forward, Dir::Backward] {
+                        cases.push((either.clone(), Want::Stop(Why::TPark, 0), dir));
+                        cases.push((not(&either), done(), dir));
                     }
-                    .map(|(j, _)| j)
-                };
-                let stubs = r.stub_lines();
-                let ins = match op {
-                    MemOp::Xor => "IMxor",
-                    MemOp::Exch => "IExch",
-                };
-                let line = names
-                    .iter()
-                    .enumerate()
-                    .position(|(j, n)| *n == ins && !stubs.contains(&j))
-                    .ok_or_else(|| format!("{name}: no access"))?;
-                let (pa, pd) = (parked(a), parked(d));
-                for (dir, check, stub) in [
-                    (Dir::Forward, at("ISltux", false), stubs.first()),
-                    (Dir::Backward, at("ISltux", true), stubs.last()),
-                ] {
-                    let check = check.ok_or_else(|| format!("{name}: no SLTUX"))?;
-                    let stub = *stub.ok_or_else(|| format!("{name}: no trap stub"))?;
-                    let live_a = not(&pa);
-                    cases.push((pa.clone(), Want::Stop(Why::TPark, check), dir));
-                    let out = and(&[live_a.clone(), not(&inside)]);
-                    cases.push((
-                        and(&[out.clone(), pd.clone()]),
-                        Want::Stop(Why::TPark, stub),
-                        dir,
-                    ));
-                    cases.push((and(&[out, not(&pd)]), Want::Stop(Why::TMem, stub), dir));
-                    let ok = and(&[live_a, inside.clone()]);
-                    cases.push((
-                        and(&[ok.clone(), pd.clone()]),
-                        Want::Stop(Why::TPark, line),
-                        dir,
-                    ));
-                    cases.push((and(&[ok, not(&pd)]), done(), dir));
+                }
+                GuardKind::Compare | GuardKind::Pow2 => {
+                    let at = |n: &str, last: bool| {
+                        let mut it = names.iter().enumerate().filter(|(_, x)| **x == n);
+                        match last {
+                            true => it.next_back(),
+                            false => it.next(),
+                        }
+                        .map(|(j, _)| j)
+                    };
+                    let stubs = r.stub_lines();
+                    let ins = match op {
+                        MemOp::Xor => "IMxor",
+                        MemOp::Exch => "IExch",
+                    };
+                    let (check_name, line) = match guarded {
+                        GuardKind::Compare => {
+                            let line = names
+                                .iter()
+                                .enumerate()
+                                .position(|(j, n)| *n == ins && !stubs.contains(&j))
+                                .ok_or_else(|| format!("{name}: no access"))?;
+                            ("ISltux", line)
+                        }
+                        GuardKind::Pow2 => {
+                            if stubs.len() != 1 {
+                                return Err(format!("{name}: expected one guard trap site"));
+                            }
+                            let acc: Vec<usize> = names
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, n)| **n == "IExch" || **n == "IMxor")
+                                .map(|(j, _)| j)
+                                .collect();
+                            if acc.as_slice() != [stubs[0]] || names[stubs[0]] != ins {
+                                return Err(format!("{name}: no matching access at trap site"));
+                            }
+                            ("ISrlx", stubs[0])
+                        }
+                        GuardKind::None => unreachable!(),
+                    };
+                    let (pa, pd) = (parked(a), parked(d));
+                    for (dir, check, stub) in [
+                        (Dir::Forward, at(check_name, false), stubs.first()),
+                        (Dir::Backward, at(check_name, true), stubs.last()),
+                    ] {
+                        let check = check.ok_or_else(|| format!("{name}: no {check_name}"))?;
+                        let stub = *stub.ok_or_else(|| format!("{name}: no trap stub"))?;
+                        let live_a = not(&pa);
+                        cases.push((pa.clone(), Want::Stop(Why::TPark, check), dir));
+                        let out = and(&[live_a.clone(), not(&inside)]);
+                        cases.push((
+                            and(&[out.clone(), pd.clone()]),
+                            Want::Stop(Why::TPark, stub),
+                            dir,
+                        ));
+                        cases.push((and(&[out, not(&pd)]), Want::Stop(Why::TMem, stub), dir));
+                        let ok = and(&[live_a, inside.clone()]);
+                        cases.push((
+                            and(&[ok.clone(), pd.clone()]),
+                            Want::Stop(Why::TPark, line),
+                            dir,
+                        ));
+                        cases.push((and(&[ok, not(&pd)]), done(), dir));
+                    }
                 }
             }
         }
@@ -188,7 +239,6 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
     }
     let mut w = Words::new(&mut s);
     let mut claim = Vec::new();
-    let mem_words = msize as usize + 2;
     for dir in [Dir::Forward, Dir::Backward] {
         let mut m = Mach::new(
             if dir == Dir::Forward { BASE } else { end },

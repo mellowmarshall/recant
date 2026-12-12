@@ -114,6 +114,14 @@ impl Locals {
             ConstExpr::Bin(_, _, a, b) | ConstExpr::ByteIndex(a, b, _) => {
                 self.type_value(a, layout) && self.type_value(b, layout)
             }
+            ConstExpr::ArrayLength(path, indices, _) => {
+                (self.known.contains_key(&path[0].text)
+                    || layout.consts.contains_key(&path[0].text)
+                    || layout.array_dims.contains_key(&path[0].text)
+                    || layout.array_lengths.contains_key(&path[0].text)
+                    || layout.instances.contains_key(&path[0].text))
+                    && indices.iter().all(|e| self.type_value(e, layout))
+            }
             _ => false,
         }
     }

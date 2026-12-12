@@ -177,14 +177,6 @@ fn unused_offset_comprehensions_reject_nonconstant_params_and_locals() {
             "comprehension bound must have a constant value",
         ),
         (
-            "const fn f<const N: u32>(a: [u32; N]) -> [u32; 1] { [i for i in 0..len(a)] }",
-            "comprehension bound must have a constant value",
-        ),
-        (
-            "const fn f<const N: u32>(a: [u32; N]) -> [u32; 1] { [i for i in 0..a.len()] }",
-            "comprehension bound must have a constant value",
-        ),
-        (
             "const fn f<const N: u32>() -> [u32; 1] { let mut p: u32 = 1; p += 1; [i for i in p..N] }",
             "comprehension bound must have a constant value",
         ),

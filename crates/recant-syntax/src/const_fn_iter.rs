@@ -4,8 +4,8 @@ use crate::const_fn_array_ops::leaves;
 use crate::const_fn_bindings::merge_locals;
 use crate::const_fn_check::{ExprType, Locals, block, expr, value_type};
 use crate::const_fn_eval::Evaluator;
-use crate::const_fn_generic_types::Length;
 use crate::const_fn_pattern::Pattern;
+use crate::const_fn_range_bounds::{RangeBound, coerce_bound, open_generic, range_bound};
 use crate::const_fn_records::placeholder;
 use crate::const_fn_types::{range_type, require_scalar};
 use crate::const_record_reads::elements;
@@ -206,54 +206,6 @@ pub(crate) fn check_for(
     merge_locals(locals, &inner, span)
 }
 
-enum RangeBound {
-    Value(ConstValue),
-    Deferred,
-}
-
-fn open_generic(layout: &StructLayout, name: &str) -> bool {
-    matches!(
-        layout.generic_consts.get(name),
-        Some(Length::Symbolic(_) | Length::Deferred)
-    )
-}
-
-fn coerce_bound(value: ConstValue, ty: &ExprType, span: Span) -> Result<ConstValue, Diagnostic> {
-    if let ExprType::Scalar(scalar) = ty {
-        crate::const_fn_scalar::coerce_range_bound(*scalar, value, span)
-    } else {
-        Ok(value)
-    }
-}
-
-fn range_bound(
-    value: &ConstExpr,
-    ty: &ExprType,
-    layout: &StructLayout,
-    locals: &Locals,
-    span: Span,
-) -> Result<RangeBound, Diagnostic> {
-    if reads_local(value, &|name| locals.is_unknown_local(name, layout)) {
-        let Some(found) = locals.array_length(value) else {
-            return Err(invalid(
-                span,
-                "comprehension bound must have a constant value",
-            ));
-        };
-        return coerce_bound(found, ty, span).map(RangeBound::Value);
-    }
-    if reads_local(value, &|name| open_generic(layout, name)) {
-        return Ok(RangeBound::Deferred);
-    }
-    let Some(found) = locals.eval_constant(value, layout)? else {
-        return Err(invalid(
-            span,
-            "comprehension bound must have a constant value",
-        ));
-    };
-    coerce_bound(found, ty, span).map(RangeBound::Value)
-}
-
 fn range_extent(
     iteration: &Iteration,
     ty: &ExprType,
@@ -286,7 +238,7 @@ fn range_extent(
                 iteration.mods.sequence(start, end, stride).count,
             ))
         }
-        (lo_bound, _) => {
+        (lo_bound, hi_bound) => {
             if *ty == ExprType::Scalar(ScalarType::Bool) {
                 return Err(invalid(span, "comprehension range requires integer bounds"));
             }
@@ -296,12 +248,18 @@ fn range_extent(
                     lo_bound,
                     RangeBound::Value(
                         ConstValue::Word(0)
-                            | ConstValue::Scalar(ScalarType::U32 | ScalarType::Word, 0)
+                            | ConstValue::Integer(0)
+                            | ConstValue::Wide(0)
+                            | ConstValue::Scalar(_, 0)
                     )
                 )
-                && let Some(length) = crate::const_fn_generic_types::symbolic(hi, layout)
             {
-                return Ok(Extent::Symbolic(length));
+                if let RangeBound::Deferred(Some(length)) = hi_bound {
+                    return Ok(Extent::Symbolic(Some(length)));
+                }
+                if let Some(length) = crate::const_fn_generic_types::symbolic(hi, layout) {
+                    return Ok(Extent::Symbolic(length));
+                }
             }
             Ok(Extent::Symbolic(None))
         }

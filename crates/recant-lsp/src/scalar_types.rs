@@ -49,12 +49,21 @@ impl Analysis {
     fn call_result<'a>(&'a self, file: usize, expr: &Cst) -> Option<&'a str> {
         let tokens = &self.graph.files[file].tokens;
         let close = expr.end.checked_sub(1)?;
-        if expr.rule != Rule::ConstCall || tokens.get(close)?.text != ")" {
+        if !matches!(expr.rule, Rule::ConstCall | Rule::Primary) || tokens.get(close)?.text != ")" {
             return None;
         }
         let open = crate::const_receiver::opener(tokens, close)?;
+        if open <= expr.start {
+            return None;
+        }
         let callee = crate::const_generics::callee(tokens, open)?;
-        if callee > 0 && tokens[callee - 1].text == "." {
+        if callee > expr.start && tokens[callee - 1].text == "." {
+            return (tokens[callee].text == "len"
+                && open + 1 == close
+                && self.resolve(file, callee).is_none())
+            .then_some("u32");
+        }
+        if expr.rule != Rule::ConstCall || callee < expr.start {
             return None;
         }
         let hit = self.resolve(file, callee)?;

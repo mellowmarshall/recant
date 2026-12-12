@@ -234,6 +234,14 @@ pub(crate) fn stop(out: &mut impl Write, session: &Session, report: RunReport) -
                 "horizon at {horizon} after {steps} steps | machine {at}"
             )
         }
+        Stop::In(pc) => {
+            let site = location(session, pc);
+            writeln!(out, "in at {site} after {steps} steps | machine {at}")
+        }
+        Stop::Out(pc) => {
+            let site = location(session, pc);
+            writeln!(out, "out at {site} after {steps} steps | machine {at}")
+        }
         Stop::Until(_) => writeln!(out, "until reached {at} after {steps} steps"),
         Stop::UntilCond(cond) => {
             writeln!(out, "until {cond} reached at {at} after {steps} steps")

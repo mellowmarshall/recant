@@ -23,6 +23,8 @@ pub(super) enum Goal<'a> {
     Shift,
     Alu,
     Horizon,
+    In,
+    Out,
     Until(u32),
     Cond(&'a Cond),
 }
@@ -36,6 +38,8 @@ impl Goal<'_> {
         match self {
             Self::Burn if matches!(instr, Instr::Burn { .. }) => Some(Stop::Burn(pc)),
             Self::Horizon if is_horizon(instr) => Some(Stop::Horizon(pc)),
+            Self::In if matches!(instr, Instr::In { .. }) => Some(Stop::In(pc)),
+            Self::Out if matches!(instr, Instr::Out { .. }) => Some(Stop::Out(pc)),
             _ => None,
         }
     }
@@ -67,6 +71,8 @@ impl Goal<'_> {
             ) => Some(Stop::Shift(pc)),
             (Self::Alu, instr) if Family::of(instr) == Family::Alu => Some(Stop::Alu(pc)),
             (Self::Horizon, instr) if is_horizon(instr) => Some(Stop::Horizon(pc)),
+            (Self::In, Instr::In { .. }) => Some(Stop::In(pc)),
+            (Self::Out, Instr::Out { .. }) => Some(Stop::Out(pc)),
             (Self::Until(target), _) if at == target => Some(Stop::Until(target)),
             (Self::Cond(cond), _) if cond.holds(machine) => Some(Stop::UntilCond(cond.to_string())),
             _ => None,
@@ -153,6 +159,26 @@ impl Session {
     #[doc = "Continue backward until a `BURN`, `IN_EXCH` or `OUT_COMMIT` horizon blocks the step with `THorizon`. Stop earlier like `rcont`."]
     pub fn run_to_rhorizon(&mut self) -> RunReport {
         self.go(Dir::Backward, Goal::Horizon)
+    }
+
+    #[doc = "Continue forward until an `IN_EXCH` completes. A watchpoint or breakpoint hit by the same step wins."]
+    pub fn run_to_in(&mut self) -> RunReport {
+        self.go(Dir::Forward, Goal::In)
+    }
+
+    #[doc = "Continue backward until an `IN_EXCH` horizon blocks the step with `THorizon`. Stop earlier like `rcont`."]
+    pub fn run_to_rin(&mut self) -> RunReport {
+        self.go(Dir::Backward, Goal::In)
+    }
+
+    #[doc = "Continue forward until an `OUT_COMMIT` completes. A watchpoint or breakpoint hit by the same step wins."]
+    pub fn run_to_out(&mut self) -> RunReport {
+        self.go(Dir::Forward, Goal::Out)
+    }
+
+    #[doc = "Continue backward until an `OUT_COMMIT` horizon blocks the step with `THorizon`. Stop earlier like `rcont`."]
+    pub fn run_to_rout(&mut self) -> RunReport {
+        self.go(Dir::Backward, Goal::Out)
     }
 
     #[doc = "Continue forward until a step lands at `target`, without a permanent breakpoint. The starting PC does not match."]

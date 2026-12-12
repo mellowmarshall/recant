@@ -281,6 +281,9 @@ impl Reader {
             "EEq" => bin(Bin::Eq),
             "ELt" => bin(Bin::Lt),
             "EMul" => bin(Bin::Mul),
+            "EShlw" => bin(Bin::Shl),
+            "EShrw" => bin(Bin::Shr),
+            "ESarw" => bin(Bin::Sar),
             _ => None,
         };
         if let Some(b) = kind {

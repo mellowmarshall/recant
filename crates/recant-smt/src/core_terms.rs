@@ -68,6 +68,12 @@ pub enum Bin {
     Lt,
     /// `EMul`
     Mul,
+    #[doc = "`EShlw`"]
+    Shl,
+    #[doc = "`EShrw`"]
+    Shr,
+    #[doc = "`ESarw`"]
+    Sar,
 }
 
 /// An expression (core.bend `Exp`).

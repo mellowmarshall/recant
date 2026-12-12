@@ -263,7 +263,7 @@ fn term_type(head: &str) -> Option<&'static str> {
         "SSkip" | "SUpd" | "SSeq" | "SIf" | "SCall" | "SUncall" | "SLoop" | "SExch" | "SMxor"
         | "SPark" | "SWake" | "SBurn" | "SUnburn" | "swap" => Some("Stmt"),
         "ELit" | "EVar" | "EAdd" | "ESub" | "EXor" | "EAnd" | "EOr" | "ENot" | "EEq" | "ELt"
-        | "EMul" | "EShl" | "EShr" => Some("Exp"),
+        | "EMul" | "EShlw" | "EShrw" | "ESarw" | "EShl" | "EShr" => Some("Exp"),
         _ => None,
     }
 }

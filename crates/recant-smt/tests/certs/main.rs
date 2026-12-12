@@ -227,6 +227,8 @@ mod two64_div;
 mod two64_mul;
 mod two64_whole;
 mod wide128;
+mod word_shifts;
+mod word_shifts_spec;
 mod words;
 mod x25519;
 mod xcorr_fft_len;

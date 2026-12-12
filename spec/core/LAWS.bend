@@ -125,6 +125,13 @@ def Straight(c: C.Stmt) -> Type:
     case C.SUnburn{x}:
       Empty
 
+def wfill(n: Nat, +b: Bool) -> Word(n):
+  match n:
+    case 0n:
+      WNil{}
+    case 1n+p:
+      WCon{b, wfill(p, b)}
+
 # Main laws
 # ---------
 
@@ -792,6 +799,9 @@ law eval_def:
     {C.eval(C.EEq{a, b}, s) == C.b2w(Cmp.is_eq(Word.cmp(32n, C.eval(a, s), C.eval(b, s)))) : Word(32n)} &
     {C.eval(C.ELt{a, b}, s) == C.b2w(Cmp.is_lt(Word.cmp(32n, C.eval(a, s), C.eval(b, s)))) : Word(32n)} &
     {C.eval(C.EMul{a, b}, s) == Word.mul(32n, C.eval(a, s), C.eval(b, s)) : Word(32n)} &
+    {C.eval(C.EShlw{a, b}, s) == C.shlk(C.shamt(C.eval(b, s)), C.eval(a, s)) : Word(32n)} &
+    {C.eval(C.EShrw{a, b}, s) == C.shrk(C.shamt(C.eval(b, s)), C.eval(a, s)) : Word(32n)} &
+    {C.eval(C.ESarw{a, b}, s) == C.sark(C.shamt(C.eval(b, s)), C.eval(a, s)) : Word(32n)} &
     {C.eval(C.EShl{a, k}, s) == C.shlk(k, C.eval(a, s)) : Word(32n)} &
     {C.eval(C.EShr{a, k}, s) == C.shrk(k, C.eval(a, s)) : Word(32n)}
 
@@ -814,6 +824,9 @@ law occurs_def:
     {C.occurs(x, C.EEq{a, b}) == Bool.or(C.occurs(x, a), C.occurs(x, b)) : Bool} &
     {C.occurs(x, C.ELt{a, b}) == Bool.or(C.occurs(x, a), C.occurs(x, b)) : Bool} &
     {C.occurs(x, C.EMul{a, b}) == Bool.or(C.occurs(x, a), C.occurs(x, b)) : Bool} &
+    {C.occurs(x, C.EShlw{a, b}) == Bool.or(C.occurs(x, a), C.occurs(x, b)) : Bool} &
+    {C.occurs(x, C.EShrw{a, b}) == Bool.or(C.occurs(x, a), C.occurs(x, b)) : Bool} &
+    {C.occurs(x, C.ESarw{a, b}) == Bool.or(C.occurs(x, a), C.occurs(x, b)) : Bool} &
     {C.occurs(x, C.EShl{a, k}) == C.occurs(x, a) : Bool} &
     {C.occurs(x, C.EShr{a, k}) == C.occurs(x, a) : Bool}
 
@@ -836,6 +849,9 @@ law vars_in_def:
     {C.vars_in(n, C.EEq{a, b}) == Bool.and(C.vars_in(n, a), C.vars_in(n, b)) : Bool} &
     {C.vars_in(n, C.ELt{a, b}) == Bool.and(C.vars_in(n, a), C.vars_in(n, b)) : Bool} &
     {C.vars_in(n, C.EMul{a, b}) == Bool.and(C.vars_in(n, a), C.vars_in(n, b)) : Bool} &
+    {C.vars_in(n, C.EShlw{a, b}) == Bool.and(C.vars_in(n, a), C.vars_in(n, b)) : Bool} &
+    {C.vars_in(n, C.EShrw{a, b}) == Bool.and(C.vars_in(n, a), C.vars_in(n, b)) : Bool} &
+    {C.vars_in(n, C.ESarw{a, b}) == Bool.and(C.vars_in(n, a), C.vars_in(n, b)) : Bool} &
     {C.vars_in(n, C.EShl{a, k}) == C.vars_in(n, a) : Bool} &
     {C.vars_in(n, C.EShr{a, k}) == C.vars_in(n, a) : Bool}
 
@@ -985,7 +1001,14 @@ law shift_def:
   {C.shlk(0n, w) == w : Word(32n)} &
     {C.shlk(1n+p, w) == C.shlk(p, Word.shl(32n, w)) : Word(32n)} &
     {C.shrk(0n, w) == w : Word(32n)} &
-    {C.shrk(1n+p, w) == C.shrk(p, Word.shr(32n, w)) : Word(32n)}
+    {C.shrk(1n+p, w) == C.shrk(p, Word.shr(32n, w)) : Word(32n)} &
+    {C.sark(0n, w) == w : Word(32n)} &
+    {C.sark(1n+p, w) == C.sark(p, C.sar1(w)) : Word(32n)}
+
+law sar1_def:
+  for +b: Bool
+  for +t: Word(31n)
+  {C.sar1(WCon{b, t}) == C.wsnoc(31n, t, C.wlast(30n, t)) : Word(32n)}
 
 # [R-ROT] Rotation by one bit: left moves bit i to bit i + 1 and the most
 # significant bit (wlast) to bit 0; right moves bit 0 to the top (wsnoc).
@@ -1026,6 +1049,61 @@ law amt_def:
   {C.amt(w) == Word.to_nat(5n, C.wlo(5n, 27n, w)) : Nat} &
     {C.wlo(0n, m, v) == WNil{} : Word(0n)} &
     {C.wlo(1n+n, m, WCon{h, t}) == WCon{h, C.wlo(n, m, t)} : Word(1n+n)}
+
+law shamt_def:
+  for +n: Nat
+  for +m: Nat
+  for +h: Bool
+  for +t: Word(Nat.add(n, m))
+  for +w: Word(32n)
+  for +v: Word(m)
+  {C.whi(0n, m, v) == v : Word(m)} &
+    {C.whi(1n+n, m, WCon{h, t}) == C.whi(n, m, t) : Word(m)} &
+    {C.shsel(True{}, w) == 32n : Nat} &
+    {C.shsel(False{}, w) == C.amt(w) : Nat} &
+    {C.shamt(w) == C.shsel(C.nonzero(27n, C.whi(5n, 27n, w)), w) : Nat}
+
+law shamt_high:
+  for +w: Word(32n)
+  for +h: {C.nonzero(27n, C.whi(5n, 27n, w)) == True{} : Bool}
+  {C.shamt(w) == 32n : Nat}
+
+law shamt_low:
+  for +w: Word(32n)
+  for +h: {C.nonzero(27n, C.whi(5n, 27n, w)) == False{} : Bool}
+  {C.shamt(w) == C.amt(w) : Nat}
+
+law wshift_sat:
+  for +a: Word(32n)
+  for +k: Word(32n)
+  for +h: {C.nonzero(27n, C.whi(5n, 27n, k)) == True{} : Bool}
+  {C.shlk(C.shamt(k), a) == Word.zero(32n) : Word(32n)} &
+    {C.shrk(C.shamt(k), a) == Word.zero(32n) : Word(32n)} &
+    {C.sark(C.shamt(k), a) == wfill(32n, C.wlast(31n, a)) : Word(32n)} &
+    {C.sark(31n, a) == wfill(32n, C.wlast(31n, a)) : Word(32n)}
+
+law wshift_runs:
+  {C.eval(C.EShlw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(0)}}, C.StNil{}) == C.lit(2147483649) : Word(32n)} &
+    {C.eval(C.EShlw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(1)}}, C.StNil{}) == C.lit(2) : Word(32n)} &
+    {C.eval(C.EShlw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(31)}}, C.StNil{}) == C.lit(2147483648) : Word(32n)} &
+    {C.eval(C.EShlw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(32)}}, C.StNil{}) == C.lit(0) : Word(32n)} &
+    {C.eval(C.EShlw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(33)}}, C.StNil{}) == C.lit(0) : Word(32n)} &
+    {C.eval(C.EShlw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(4294967295)}}, C.StNil{}) == C.lit(0) : Word(32n)} &
+    {C.eval(C.EShrw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(0)}}, C.StNil{}) == C.lit(2147483649) : Word(32n)} &
+    {C.eval(C.EShrw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(1)}}, C.StNil{}) == C.lit(1073741824) : Word(32n)} &
+    {C.eval(C.EShrw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(31)}}, C.StNil{}) == C.lit(1) : Word(32n)} &
+    {C.eval(C.EShrw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(32)}}, C.StNil{}) == C.lit(0) : Word(32n)} &
+    {C.eval(C.EShrw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(33)}}, C.StNil{}) == C.lit(0) : Word(32n)} &
+    {C.eval(C.EShrw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(4294967295)}}, C.StNil{}) == C.lit(0) : Word(32n)} &
+    {C.eval(C.ESarw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(0)}}, C.StNil{}) == C.lit(2147483649) : Word(32n)} &
+    {C.eval(C.ESarw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(1)}}, C.StNil{}) == C.lit(3221225472) : Word(32n)} &
+    {C.eval(C.ESarw{C.ELit{C.lit(4239033680)}, C.ELit{C.lit(15)}}, C.StNil{}) == C.lit(4294965589) : Word(32n)} &
+    {C.eval(C.ESarw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(31)}}, C.StNil{}) == C.lit(4294967295) : Word(32n)} &
+    {C.eval(C.ESarw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(32)}}, C.StNil{}) == C.lit(4294967295) : Word(32n)} &
+    {C.eval(C.ESarw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(33)}}, C.StNil{}) == C.lit(4294967295) : Word(32n)} &
+    {C.eval(C.ESarw{C.ELit{C.lit(2147483649)}, C.ELit{C.lit(4294967295)}}, C.StNil{}) == C.lit(4294967295) : Word(32n)} &
+    {C.eval(C.ESarw{C.ELit{C.lit(2147483647)}, C.ELit{C.lit(32)}}, C.StNil{}) == C.lit(0) : Word(32n)} &
+    {C.eval(C.ESarw{C.ELit{C.lit(2147483647)}, C.ELit{C.lit(4294967295)}}, C.StNil{}) == C.lit(0) : Word(32n)}
 
 # The MAC example in core.bend: procedure 0 is the dot product x6 += x0 *
 # x3; x6 += x1 * x4; x6 += x2 * x5, and `call 0; x7 ^= x6; uncall 0`
@@ -1562,6 +1640,9 @@ law flags_def:
     {C.flive(f, C.EEq{a, b}) == Bool.and(C.flive(f, a), C.flive(f, b)) : Bool} &
     {C.flive(f, C.ELt{a, b}) == Bool.and(C.flive(f, a), C.flive(f, b)) : Bool} &
     {C.flive(f, C.EMul{a, b}) == Bool.and(C.flive(f, a), C.flive(f, b)) : Bool} &
+    {C.flive(f, C.EShlw{a, b}) == Bool.and(C.flive(f, a), C.flive(f, b)) : Bool} &
+    {C.flive(f, C.EShrw{a, b}) == Bool.and(C.flive(f, a), C.flive(f, b)) : Bool} &
+    {C.flive(f, C.ESarw{a, b}) == Bool.and(C.flive(f, a), C.flive(f, b)) : Bool} &
     {C.flive(f, C.EShl{a, k}) == C.flive(f, a) : Bool} &
     {C.flive(f, C.EShr{a, k}) == C.flive(f, a) : Bool}
 

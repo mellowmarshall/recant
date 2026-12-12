@@ -64,6 +64,9 @@ type Exp is Data:
   EEq{a: Exp, b: Exp}
   ELt{a: Exp, b: Exp}
   EMul{a: Exp, b: Exp}
+  EShlw{a: Exp, b: Exp}
+  EShrw{a: Exp, b: Exp}
+  ESarw{a: Exp, b: Exp}
   EShl{a: Exp, k: Nat}
   EShr{a: Exp, k: Nat}
 
@@ -224,6 +227,18 @@ def wsnoc(+n: Nat, +w: Word(n), +b: Bool) -> Word(1n+n):
         case WCon{h, t}:
           WCon{h, wsnoc(p, t, b)}
 
+def sar1(+w: Word(32n)) -> Word(32n):
+  match w:
+    case WCon{b, t}:
+      wsnoc(31n, t, wlast(30n, t))
+
+def sark(+k: Nat, +w: Word(32n)) -> Word(32n):
+  match k:
+    case 0n:
+      w
+    case 1n+p:
+      sark(p, sar1(w))
+
 # [R-ROT] rotate left / right by one bit: left moves bit i to bit i + 1 and
 # bit 31 to bit 0; right is its inverse (as PISA-T's rotl1 and rotr1)
 def rotl1(+w: Word(32n)) -> Word(32n):
@@ -259,10 +274,29 @@ def wlo(+n: Nat, +m: Nat, +w: Word(Nat.add(n, m))) -> Word(n):
         case WCon{h, t}:
           WCon{h, wlo(p, m, t)}
 
+def whi(+n: Nat, +m: Nat, +w: Word(Nat.add(n, m))) -> Word(m):
+  match n:
+    case 0n:
+      w
+    case 1n+p:
+      match w:
+        case WCon{h, t}:
+          whi(p, m, t)
+
 # [R-ROT] a rotation amount: the low 5 bits of the word (0..31), as the
 # 5-bit sh field of PISA-T ROTL and ROTR
 def amt(+w: Word(32n)) -> Nat:
   Word.to_nat(5n, wlo(5n, 27n, w))
+
+def shsel(hi: Bool, +w: Word(32n)) -> Nat:
+  match hi:
+    case True{}:
+      32n
+    case False{}:
+      amt(w)
+
+def shamt(+w: Word(32n)) -> Nat:
+  shsel(nonzero(27n, whi(5n, 27n, w)), w)
 
 # Strict order on variable indices.
 def lt(x: Nat, n: Nat) -> Bool:
@@ -392,6 +426,12 @@ def eval(e: Exp, +s: Store) -> Word(32n):
       b2w(Cmp.is_lt(Word.cmp(32n, eval(a, s), eval(b, s))))
     case EMul{a, b}:
       Word.mul(32n, eval(a, s), eval(b, s))
+    case EShlw{a, b}:
+      shlk(shamt(eval(b, s)), eval(a, s))
+    case EShrw{a, b}:
+      shrk(shamt(eval(b, s)), eval(a, s))
+    case ESarw{a, b}:
+      sark(shamt(eval(b, s)), eval(a, s))
     case EShl{a, k}:
       shlk(k, eval(a, s))
     case EShr{a, k}:
@@ -554,6 +594,12 @@ def flive(+f: Flags, e: Exp) -> Bool:
       Bool.and(flive(f, a), flive(f, b))
     case EMul{a, b}:
       Bool.and(flive(f, a), flive(f, b))
+    case EShlw{a, b}:
+      Bool.and(flive(f, a), flive(f, b))
+    case EShrw{a, b}:
+      Bool.and(flive(f, a), flive(f, b))
+    case ESarw{a, b}:
+      Bool.and(flive(f, a), flive(f, b))
     case EShl{a, k}:
       flive(f, a)
     case EShr{a, k}:
@@ -667,6 +713,12 @@ def occurs(+x: Nat, e: Exp) -> Bool:
       Bool.or(occurs(x, a), occurs(x, b))
     case EMul{a, b}:
       Bool.or(occurs(x, a), occurs(x, b))
+    case EShlw{a, b}:
+      Bool.or(occurs(x, a), occurs(x, b))
+    case EShrw{a, b}:
+      Bool.or(occurs(x, a), occurs(x, b))
+    case ESarw{a, b}:
+      Bool.or(occurs(x, a), occurs(x, b))
     case EShl{a, k}:
       occurs(x, a)
     case EShr{a, k}:
@@ -696,6 +748,12 @@ def vars_in(+n: Nat, e: Exp) -> Bool:
     case ELt{a, b}:
       Bool.and(vars_in(n, a), vars_in(n, b))
     case EMul{a, b}:
+      Bool.and(vars_in(n, a), vars_in(n, b))
+    case EShlw{a, b}:
+      Bool.and(vars_in(n, a), vars_in(n, b))
+    case EShrw{a, b}:
+      Bool.and(vars_in(n, a), vars_in(n, b))
+    case ESarw{a, b}:
       Bool.and(vars_in(n, a), vars_in(n, b))
     case EShl{a, k}:
       vars_in(n, a)

@@ -46,6 +46,11 @@ const fn bitrev_ref<const N: u32>(a: [u32; N]) -> [u32; N] {
   out
 }
 
+/// Whether `n` is a power of two `>= 2` with bit-reversal shift `32 - log2(n)`.
+const fn bitrev_valid(n: u32, shift: u32) -> bool {
+  n >= 2 && (n & (n - 1)) == 0 && shift == 32 - n.max(2).next_power_of_two().ilog2()
+}
+
 /// Reference Move-to-Front coding of `data` over the alphabet `alpha`.
 const fn mtf_ref<const N: u32, const M: u32>(data: [u8; N], alpha: [u8; M]) -> [u8; N] {
   let mut out: [u8; N] = data
@@ -169,36 +174,35 @@ fn byte_shuffle_u32_4(words: &mut [u32; 4]) {
   cant transpose_u32::<4, 2>(words)
 }
 
+/// Bit-reversal permutation in place with constant shift `SHIFT = 32 - log2(N)`.
+/// Requires a power-of-two `N >= 2` and `SHIFT == 32 - log2(N)`; both directions
+/// stop with SAssert otherwise. An involution.
+#[budget(erased_bits <= 0)]
+fn bitrev_shifted<const N: u32, const SHIFT: u32>(arr: &mut [u32; N]) {
+  assert bitrev_valid(N, SHIFT)
+  for i in 0..N {
+    with {
+      let x0: u32 = i as u32
+      let x1: u32 = ((x0 >> 1) & 0x55555555) | ((x0 & 0x55555555) << 1)
+      let x2: u32 = ((x1 >> 2) & 0x33333333) | ((x1 & 0x33333333) << 2)
+      let x3: u32 = ((x2 >> 4) & 0x0F0F0F0F) | ((x2 & 0x0F0F0F0F) << 4)
+      let x4: u32 = ((x3 >> 8) & 0x00FF00FF) | ((x3 & 0x00FF00FF) << 8)
+      let r: u32 = ((x4 >> 16) | (x4 << 16)) >> SHIFT
+    } do {
+      if (i as u32) < r {
+        arr[i] <=> arr[r]
+      }
+    }
+  }
+  assert bitrev_valid(N, SHIFT)
+}
+
 /// Cooley-Tukey bit-reversal permutation in place: `arr[i]` swaps with
 /// `arr[rev(i)]`, `rev` reversing the low `log2(N)` bits. Requires a power-of-two
 /// `N >= 2`; both directions stop with SAssert otherwise. An involution.
 #[budget(erased_bits <= 0)]
 fn bitrev_permute<const N: u32>(arr: &mut [u32; N]) {
-  assert len(arr) >= 2 && (len(arr) & (len(arr) - 1)) == 0
-  with {
-    let bits: u32 = 0
-    for b in 0..32 {
-      if (1 << b) < N {
-        bits += 1
-      }
-    }
-  } do {
-    for i in 0..N {
-      with {
-        let x0: u32 = i as u32
-        let x1: u32 = ((x0 >> 1) & 0x55555555) | ((x0 & 0x55555555) << 1)
-        let x2: u32 = ((x1 >> 2) & 0x33333333) | ((x1 & 0x33333333) << 2)
-        let x3: u32 = ((x2 >> 4) & 0x0F0F0F0F) | ((x2 & 0x0F0F0F0F) << 4)
-        let x4: u32 = ((x3 >> 8) & 0x00FF00FF) | ((x3 & 0x00FF00FF) << 8)
-        let r: u32 = ((x4 >> 16) | (x4 << 16)) >> (32 - bits)
-      } do {
-        if (i as u32) < r {
-          arr[i] <=> arr[r]
-        }
-      }
-    }
-  }
-  assert len(arr) >= 2 && (len(arr) & (len(arr) - 1)) == 0
+  cant bitrev_shifted::<N, 32 - N.max(2).next_power_of_two().ilog2()>(arr)
 }
 
 /// Move-to-Front coding in place: each `data[i]` becomes the index `pos` of

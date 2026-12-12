@@ -458,6 +458,7 @@ fn tier2_a_block_whose_own_label_becomes_far_is_emitted_again() {
 /// through its reads: under long calls that answer them the same it is
 /// the same code, and making its own call site long changes its code
 /// and its reads do not hold (so a recount cannot reuse it).
+mod long;
 mod reads;
 
 /// A recount's sizes are the base of the next recount (the optimizer

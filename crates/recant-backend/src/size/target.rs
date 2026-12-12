@@ -67,7 +67,7 @@ pub(super) struct Part {
     /// How they are joined, shared by a recount that keeps it.
     graph: Arc<Graph>,
     /// Its far fixpoint's passes; the last is its code.
-    passes: Vec<Pass>,
+    pub(super) passes: Vec<Pass>,
     /// The temporary slots of each block's first spilled emission, in
     /// emission order (no far labels; empty in a registers-only program).
     pub(super) slots: Vec<u32>,
@@ -271,7 +271,9 @@ impl Part {
                 // a guard: under the old pass's far labels, the shape and
                 // calls checks give the same pairs and offsets
                 if let Some(o) = old
-                    && (e.shorts != o.pieces[k].shorts || e.links != o.pieces[k].links)
+                    && (e.shorts != o.pieces[k].shorts
+                        || e.links != o.pieces[k].links
+                        || e.calls != o.pieces[k].calls)
                 {
                     return Err(Whole::Far);
                 }

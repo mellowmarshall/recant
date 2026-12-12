@@ -55,14 +55,14 @@ pub fn inst(lk: Reg, site: &Site, long: Option<i64>) -> FlowInst {
 }
 
 /// Whether `v` fits a signed 16-bit immediate.
-fn fits(v: i64) -> bool {
+pub(crate) fn fits(v: i64) -> bool {
     i16::try_from(v).is_ok()
 }
 
 /// The chunks a call needs, by its entry offset `d` and exit offset `x`
 /// under its chunks now (`now`): `None` when it fits as it is, else the
 /// fewest chunks whose rest `d - k` fits.
-fn needs(d: i64, x: i64, now: Option<i64>) -> Option<i64> {
+pub(crate) fn needs(d: i64, x: i64, now: Option<i64>) -> Option<i64> {
     let ok = match now {
         None => fits(d) && fits(x),
         Some(k) => fits(d - k),
@@ -72,6 +72,15 @@ fn needs(d: i64, x: i64, now: Option<i64>) -> Option<i64> {
     }
     let n = ((d.abs() - CHUNK).max(1) + CHUNK - 1) / CHUNK;
     Some(if d > 0 { n * CHUNK } else { -n * CHUNK })
+}
+
+pub(crate) fn delta(k: i64) -> Option<(u32, u32)> {
+    let abs = u32::try_from(k.unsigned_abs()).ok()?;
+    if abs == 0 || !abs.is_multiple_of(flows::CHUNK) {
+        return None;
+    }
+    let n = abs / flows::CHUNK;
+    Some((n, n.checked_mul(2)?.checked_add(1)?))
 }
 
 /// The calls of `calls` that do not fit under `long`, with the chunks

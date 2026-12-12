@@ -333,7 +333,7 @@ fn energy_lock_enforces_in_source_budgets_with_imports_from_subdirectory() {
     std::fs::write(root.join("recant.toml"), LOCK_PROJECT_MANIFEST).expect("manifest");
     std::fs::write(root.join("vendor/leaf.rc"), LOCK_VENDOR_LEAF).expect("leaf");
     std::fs::write(root.join("vendor/lib.rc"), LOCK_VENDOR_LIB).expect("lib");
-    let over = "edition \"2027\"\nimport \"pkg/lib.rc\" as pkg\nb: pkg::Boxed\n#[budget(data <= 0)]\nfn main() {\n  b.v += pkg::STEP\n}\n";
+    let over = "edition \"2027\"\nimport \"../vendor/lib.rc\" as pkg\nb: pkg::Boxed\n#[budget(data <= 0)]\nfn main() {\n  b.v += pkg::STEP\n}\n";
     std::fs::write(root.join("src/main.rc"), over).expect("main");
 
     let refused = Command::new(env!("CARGO_BIN_EXE_recant-energy-lock"))
@@ -349,6 +349,22 @@ fn energy_lock_enforces_in_source_budgets_with_imports_from_subdirectory() {
     assert!(
         err.contains("R-NRG-003") && err.contains("src/main.rc:4"),
         "missing R-NRG-003 diagnostic from subdir: {err}"
+    );
+
+    let refused_check = Command::new(env!("CARGO_BIN_EXE_recant-energy-lock"))
+        .arg("--check")
+        .current_dir(&sub)
+        .output()
+        .expect("recant-energy-lock --check runs");
+    let check_err = String::from_utf8_lossy(&refused_check.stderr);
+    assert!(
+        !refused_check.status.success(),
+        "expected --check budget refusal from subdir: out={} err={check_err}",
+        String::from_utf8_lossy(&refused_check.stdout)
+    );
+    assert!(
+        check_err.contains("R-NRG-003") && check_err.contains("src/main.rc:4"),
+        "missing R-NRG-003 diagnostic on --check from subdir: {check_err}"
     );
 
     let ok_src = over.replace("data <= 0", "data <= 20");
@@ -564,5 +580,52 @@ fn energy_lock_fifo_probes_open_manifest_and_shared_imports_once() {
     assert!(
         !bad_lock.contains("src/a.rc") && !bad_lock.contains("src/b.rc"),
         "{bad_lock}"
+    );
+
+    let sym_dir = crate::lint_uncompute::TempDir::new("energy-lock-fifo-retarget-symlink");
+    let sym_root = sym_dir.path();
+    std::fs::create_dir_all(sym_root.join("src")).expect("src");
+    std::fs::create_dir_all(sym_root.join("vendor")).expect("vendor");
+    std::fs::write(sym_root.join("recant.toml"), LOCK_PROJECT_MANIFEST).expect("manifest");
+    let lib_fifo = sym_root.join("vendor/lib.rc");
+    mkfifo(&lib_fifo);
+    let leaf_fifo = sym_root.join("vendor/leaf.rc");
+    mkfifo(&leaf_fifo);
+    let link_path = sym_root.join("src/link.rc");
+    std::os::unix::fs::symlink(&lib_fifo, &link_path).expect("create initial symlink");
+    let a_src = "edition \"2027\"\nimport \"link.rc\" as pkg\nb: pkg::Boxed\nfn main() {\n  b.v += pkg::STEP\n}\n";
+    let b_over = "edition \"2027\"\nx: u32\n#[budget(data <= 0)]\nfn main() {\n  x += 1\n}\n";
+    std::fs::write(sym_root.join("src/a.rc"), a_src).expect("a.rc");
+    std::fs::write(sym_root.join("src/b.rc"), b_over).expect("b.rc");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recant-energy-lock"))
+        .current_dir(sym_root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn recant-energy-lock retarget test");
+
+    let retarget_lib = "edition \"2027\"\nimport \"../vendor/leaf.rc\" as leaf\nstruct Boxed { v: u32 }\nconst STEP: u32 = leaf::step()\n";
+    write_fifo_bounded(&lib_fifo, retarget_lib.as_bytes(), &mut child)
+        .expect("feed lib FIFO through initial symlink");
+
+    std::fs::remove_file(&link_path).expect("remove initial symlink");
+    std::os::unix::fs::symlink(sym_root.join("src/b.rc"), &link_path)
+        .expect("retarget symlink to src/b.rc");
+
+    write_fifo_bounded(&leaf_fifo, LOCK_VENDOR_LEAF.as_bytes(), &mut child)
+        .expect("feed leaf FIFO once");
+    let out = wait_output_bounded(child).expect("wait recant-energy-lock retarget");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("R-NRG-003") && stderr.contains("src/b.rc:3"),
+        "retargeted symlink poisoned src/b.rc: status={:?} err={stderr}",
+        out.status
+    );
+    let sym_lock = std::fs::read_to_string(sym_root.join("energy.lock")).expect("energy.lock");
+    assert!(
+        sym_lock.contains("src/a.rc") && sym_lock.contains("src/b.rc"),
+        "{sym_lock}"
     );
 }

@@ -1595,5 +1595,63 @@ fn harness_bench_debug_and_fuzz_reuse_manifest_and_stay_single_pass() {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr),
         );
+
+        let raw_mem_src = "edition \"2027\"\nimport \"pkg/helper.rc\" as pkg\nb: pkg::Boxed\nfn work<const N: u32>(x: &mut u32) {\n  local scratch: [pkg::Boxed; N] {\n    x += pkg::STEP\n  } delocal scratch\n}\nfn main()\n  ensures m[0] == m[0]\n{\n  b.v += pkg::STEP\n}\n// run: { b.v = 4 } -> { b.v = 7 }\n";
+        let raw_mem_tree = Tree::new(
+            "manifest-once-fuzz-raw-mem",
+            &[("vendor/pkg/src/helper.rc", helper)],
+        );
+        let toml_fifo = raw_mem_tree.path().join("recant.toml");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&toml_fifo)
+                .status()
+                .expect("mkfifo recant.toml")
+                .success()
+        );
+        let meter = Temp::new("fuzz-raw-mem-meter");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
+            .current_dir(raw_mem_tree.path())
+            .env("RECANT_METER_OUT", meter.path())
+            .args([
+                "fuzz",
+                "-",
+                "--stdin-filepath",
+                "virtual.rc",
+                "--iterations",
+                "2",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start fuzz raw-memory probe");
+        fs::write(&toml_fifo, manifest).expect("feed first manifest open");
+        fs::remove_file(&toml_fifo).expect("remove manifest fifo");
+        fs::write(&toml_fifo, "[broken]\n").expect("poison manifest after first open");
+        let mut pipe = child.stdin.take().expect("piped stdin");
+        pipe.write_all(raw_mem_src.as_bytes()).expect("write stdin");
+        drop(pipe);
+        let out = child
+            .wait_with_output()
+            .expect("collect fuzz raw-mem output");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(Exit::Usage as i32),
+            "stdout={}\nstderr={stderr}",
+            String::from_utf8_lossy(&out.stdout),
+        );
+        assert!(stderr.contains("R-WF-017"), "stderr={stderr}");
+        assert!(
+            !stderr.contains("R-WF-025"),
+            "reopened poisoned manifest: {stderr}"
+        );
+        let raw = fs::read_to_string(meter.path()).expect("read meter");
+        let work = recant_meter::read_work(&raw).expect("parse meter");
+        assert_eq!(
+            work.get(recant_meter::Unit::Parse),
+            (raw_mem_src.len() + helper.len()) as u64
+        );
     }
 }

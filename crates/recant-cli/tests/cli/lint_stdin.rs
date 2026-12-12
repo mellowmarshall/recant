@@ -49,15 +49,32 @@ impl Tree {
     }
 }
 
-impl Drop for Tree {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Ok(entries) = fs::read_dir(self.path()) {
-            use std::os::unix::fs::PermissionsExt;
+fn writable(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return;
+        };
+        if meta.file_type().is_symlink() {
+            return;
+        }
+        let dir = meta.is_dir();
+        let mode = if dir { 0o755 } else { 0o644 };
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+        if dir && let Ok(entries) = fs::read_dir(path) {
             for entry in entries.flatten() {
-                let _ = fs::set_permissions(entry.path(), fs::Permissions::from_mode(0o644));
+                writable(&entry.path());
             }
         }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        writable(self.path());
         let _ = fs::remove_dir_all(self.path());
     }
 }
@@ -454,4 +471,36 @@ fn lint_help_man_and_completions_list_stdin() {
         assert_eq!(r.code, Exit::Ok, "{r:?}");
         assert!(r.out.contains(want), "{shell}: {}", r.out);
     }
+}
+
+#[test]
+fn lint_stdin_tree_drop_removes_nested_dirs_and_readonly_files() {
+    let tree = Tree::new(
+        "lint-stdin-drop-clean",
+        &[
+            ("dir/sub/lib.rc", LIB),
+            ("dir/ro.rc", FIXABLE),
+            ("dir/rodir/nested.rc", CLEAN),
+        ],
+    );
+    let root = tree.path().to_path_buf();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(root.join("dir/ro.rc"), fs::Permissions::from_mode(0o444))
+            .expect("read-only file");
+        fs::set_permissions(
+            root.join("dir/rodir/nested.rc"),
+            fs::Permissions::from_mode(0o444),
+        )
+        .expect("read-only nested file");
+        fs::set_permissions(root.join("dir/rodir"), fs::Permissions::from_mode(0o555))
+            .expect("read-only dir");
+    }
+    drop(tree);
+    assert!(
+        !root.exists(),
+        "Tree::drop left scratch directory behind: {}",
+        root.display()
+    );
 }

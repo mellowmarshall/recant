@@ -467,11 +467,49 @@ pub(crate) fn compile_ranged(
     // or long calls do not change (they add no temporaries)
     let try_spilled = |min_res: usize| -> Result<Compiled, Error> {
         let first_l = mem(Layout::spilled_for_min(m, 0, min_res)?)?;
-        let first = emit_with(&codes, first_l, (&far::Far::new(), long::NONE), ranged)?;
-        let l = mem(Layout::spilled_for_min(m, first.slots, min_res)?)?;
-        let second = emit(&codes, l, ranged)?;
+        let none = far::Far::new();
+        let (first, l) = match codes.split_first() {
+            Some(((main_t, main_code), rest)) => {
+                let mut main_e = emitted::Emitted::default();
+                emit_target(
+                    *main_t,
+                    main_code,
+                    first_l,
+                    (&none, long::NONE),
+                    ranged,
+                    &mut main_e,
+                )?;
+                let mut procs_e = emitted::Emitted::default();
+                for (t, code) in rest {
+                    emit_target(*t, code, first_l, (&none, long::NONE), ranged, &mut procs_e)?;
+                }
+                let slots = main_e.slots.max(procs_e.slots);
+                let l = first_l.with_slots(slots)?;
+                let main_calls = main_code
+                    .blocks
+                    .iter()
+                    .any(|b| b.body.iter().any(|i| matches!(i, Instr::Call { .. })));
+                if slots > 0 && main_calls {
+                    main_e = emitted::Emitted::default();
+                    emit_target(
+                        *main_t,
+                        main_code,
+                        l,
+                        (&none, long::NONE),
+                        ranged,
+                        &mut main_e,
+                    )?;
+                }
+                main_e.push(procs_e);
+                (main_e, l)
+            }
+            None => (emitted::Emitted::default(), first_l),
+        };
+        let slots = first.slots;
+        let second =
+            long::fixpoint_from(first, |far, long| emit_with(&codes, l, (far, long), ranged))?;
         // the slots' addresses do not change the code, so neither its slots
-        assert_eq!(second.0.slots, first.slots, "the frame changed the code");
+        assert_eq!(second.0.slots, slots, "the frame changed the code");
         finish(l, second)
     };
     let min_res = Layout::min_resident_for(n, msize);
@@ -534,20 +572,35 @@ fn emit(
 /// the far form and the calls in `long` long; `main`'s blocks under the
 /// entry-zero sets and unmasked accesses `ranged`, and each called code's
 /// under its asserted accesses there.
+fn emit_target(
+    t: Target,
+    code: &Proc,
+    layout: Layout,
+    far: (&far::Far, &long::Long),
+    (zeros, unmasked, called): ranges::Under<'_>,
+    dst: &mut emitted::Emitted,
+) -> Result<(), Error> {
+    dst.text.push_str("; ");
+    dst.text.push_str(&t.prefix());
+    dst.text.push_str(" (");
+    dst.text.push_str(&code.name);
+    dst.text.push_str(")\n");
+    let zs = match t {
+        Target::Main => (zeros, unmasked),
+        _ => (&[][..], ranges::assertion::listed(called, t)),
+    };
+    flow::ProcCode::emit_into(code, t, layout, far, zs, dst)
+}
+
 fn emit_with(
     codes: &[(Target, Cow<'_, Proc>)],
     layout: Layout,
     far: (&far::Far, &long::Long),
-    (zeros, unmasked, called): ranges::Under<'_>,
+    ranged: ranges::Under<'_>,
 ) -> Result<emitted::Emitted, Error> {
     let mut all = emitted::Emitted::default();
     for (t, code) in codes {
-        all.text += &format!("; {} ({})\n", t.prefix(), code.name);
-        let zs = match t {
-            Target::Main => (zeros, unmasked),
-            _ => (&[][..], ranges::assertion::listed(called, *t)),
-        };
-        all.push(flow::ProcCode::emit_under(code, *t, layout, far, zs)?);
+        emit_target(*t, code, layout, far, ranged, &mut all)?;
     }
     Ok(all)
 }

@@ -5,12 +5,13 @@
 use super::Whole;
 use super::pass::{Pass, Piece, charge};
 use crate::emitted::Emitted;
-use crate::far::{self, Far};
+use crate::far::Far;
 use crate::flow::{Graph, ProcCode};
 use crate::long;
 use crate::regs::Layout;
 use crate::{Error, Target, callees};
-use recant_mir::ir::{Block, Link, Proc, Region};
+use recant_mir::ir::{Block, Dir, Link, Module, Proc, Region};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -62,6 +63,7 @@ pub(super) struct Part {
     /// Its R-MIR code's blocks (a recount shares the blocks that do not
     /// change).
     blocks: Vec<Arc<Block>>,
+    src_blocks: Vec<Arc<Block>>,
     /// How they are joined, shared by a recount that keeps it.
     graph: Arc<Graph>,
     /// Its far fixpoint's passes; the last is its code.
@@ -84,33 +86,89 @@ impl Part {
     /// position of the block that fails).
     pub(super) fn emit(
         code: Proc,
+        src_blocks: Vec<Arc<Block>>,
         t: Target,
         layout: Layout,
         slots: Vec<u32>,
     ) -> Result<Part, (Error, usize)> {
-        let mut passes = Vec::new();
-        let mut failed = 0;
         let graph = Arc::new(Graph::of(&code, layout.stops()));
-        far::fixpoint_by(
-            |far| {
-                Pass::emit(&code, &graph, t, layout, far).map_err(|(e, k)| {
-                    failed = k;
-                    e
-                })
-            },
-            |_, p| {
-                passes.push(p.clone());
-                p.grows()
-            },
-        )
-        .map_err(|e| (e, failed))?;
+        let pass0 = Pass::emit(&code, &graph, t, layout, &Far::new())?;
+        Part::emit_from_pass0(code, src_blocks, graph, t, layout, pass0, slots)
+    }
+
+    pub(super) fn emit_from_pass0(
+        code: Proc,
+        src_blocks: Vec<Arc<Block>>,
+        graph: Arc<Graph>,
+        t: Target,
+        layout: Layout,
+        pass0: Pass,
+        slots: Vec<u32>,
+    ) -> Result<Part, (Error, usize)> {
+        let mut passes = vec![pass0];
+        let mut far = Far::new();
+        loop {
+            let add = passes.last().unwrap().grows().map_err(|e| (e, 0))?;
+            if add.is_empty() {
+                break;
+            }
+            far.extend(add);
+            let prev = passes.last().unwrap();
+            let next = Pass::emit_from_prev(prev, &code, &graph, t, layout, &far)?;
+            passes.push(next);
+        }
         let calls = callees(&code).collect();
-        Ok(Part::new(t, (code.blocks, graph), calls, passes, slots))
+        Ok(Part::new(
+            t,
+            (code.blocks, src_blocks, graph),
+            calls,
+            passes,
+            slots,
+        ))
+    }
+
+    pub(super) fn resolve_code<'a>(
+        &self,
+        m: &'a Module,
+    ) -> Option<(Cow<'a, Proc>, Vec<Arc<Block>>)> {
+        match self.target {
+            Target::Main => Some((Cow::Borrowed(&m.main), Vec::new())),
+            Target::Proc(i, Dir::Forward) => m.procs.get(i).map(|p| (Cow::Borrowed(p), Vec::new())),
+            Target::Proc(i, Dir::Backward) => {
+                let fwd = m.procs.get(i)?;
+                let n = fwd.blocks.len();
+                let new_src: Vec<Arc<Block>> = fwd.blocks.iter().rev().cloned().collect();
+                let blocks = if n == self.src_blocks.len() && n == self.blocks.len() {
+                    (0..n)
+                        .map(|bi| {
+                            if Arc::ptr_eq(&self.src_blocks[bi], &new_src[bi]) {
+                                Arc::clone(&self.blocks[bi])
+                            } else {
+                                Arc::new(recant_mir::invert::block(&new_src[bi]))
+                            }
+                        })
+                        .collect()
+                } else {
+                    new_src
+                        .iter()
+                        .map(|b| Arc::new(recant_mir::invert::block(b)))
+                        .collect()
+                };
+                Some((
+                    Cow::Owned(Proc {
+                        borrowed: fwd.borrowed.clone(),
+                        name: fwd.name.clone(),
+                        blocks,
+                    }),
+                    new_src,
+                ))
+            }
+        }
     }
 
     fn new(
         target: Target,
-        (blocks, graph): (Vec<Arc<Block>>, Arc<Graph>),
+        (blocks, src_blocks, graph): (Vec<Arc<Block>>, Vec<Arc<Block>>, Arc<Graph>),
         calls: Vec<Target>,
         passes: Vec<Pass>,
         slots: Vec<u32>,
@@ -134,6 +192,7 @@ impl Part {
         Part {
             target,
             blocks,
+            src_blocks,
             graph,
             passes,
             slots,
@@ -161,6 +220,7 @@ impl Part {
     pub(super) fn again(
         &self,
         code: &Proc,
+        src_blocks: Vec<Arc<Block>>,
         layout: Layout,
         fit: Option<Fit>,
     ) -> Result<(Part, Option<usize>), Whole> {
@@ -233,7 +293,7 @@ impl Part {
         // the code's blocks, shared with it (`recant_mir::ir::Proc`)
         let part = Part::new(
             self.target,
-            (code.blocks.clone(), Arc::clone(&self.graph)),
+            (code.blocks.clone(), src_blocks, Arc::clone(&self.graph)),
             self.calls.clone(),
             passes,
             slots,

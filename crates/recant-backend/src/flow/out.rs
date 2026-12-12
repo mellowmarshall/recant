@@ -20,8 +20,10 @@
 //! `count::a_block_count_is_its_texts_extent` (`tests/count.rs`) holds
 //! this against the assembler.
 
-use crate::{Error, FlowStep, Step};
-use recant_emu::asm::extent;
+use crate::op::Op;
+use crate::rules::asm::{count_flow_piece, write_flow_piece};
+use crate::rules::flows::FlowInst;
+use crate::{Error, FlowStep, Step, Target};
 
 /// What a writing emitter keeps besides the count.
 #[derive(Default)]
@@ -44,11 +46,6 @@ pub(super) struct Out {
     written: Option<Written>,
 }
 
-/// The extent of `text`, a part of a block's code (module docs).
-pub(super) fn measure(text: &str) -> Result<(recant_emu::asm_operand::Labels, u32), Error> {
-    extent(text).map_err(|e| Error::TooFar { msg: e.to_string() })
-}
-
 impl Out {
     /// An empty block's code; `write`: with its text.
     pub(super) fn new(write: bool) -> Out {
@@ -62,40 +59,74 @@ impl Out {
     /// A step or body label `name` (not counted: module docs).
     pub(super) fn label(&mut self, name: impl FnOnce() -> String) {
         if let Some(w) = &mut self.written {
-            w.text += &name();
-            w.text += ":\n";
+            w.text.push_str(&name());
+            w.text.push_str(":\n");
         }
     }
 
-    /// A flow piece `piece`, the instance `flow` recorded with it.
-    pub(super) fn piece(&mut self, piece: &str, flow: Option<FlowStep>) -> Result<(), Error> {
-        let (labels, len) = measure(piece)?;
+    pub(super) fn flow_piece(
+        &mut self,
+        mut inst: FlowInst,
+        i: usize,
+        target: Target,
+    ) -> Result<(), Error> {
         let at = self.len;
-        self.labels
-            .extend(labels.into_iter().map(|(l, o)| (l, at + o)));
-        self.len += len;
         if let Some(w) = &mut self.written {
-            w.text += piece;
-            w.flows.extend(flow);
+            let before_text = w.text.len();
+            let before_labels = self.labels.len();
+            let len = write_flow_piece(&inst, i, &mut w.text, at, Some(&mut self.labels))
+                .unwrap_or_else(|| {
+                    w.text.truncate(before_text);
+                    self.labels.truncate(before_labels);
+                    0
+                });
+            self.len += len;
+            if i == 0 {
+                w.flows.push(FlowStep { target, inst });
+            }
+        } else {
+            let before_labels = self.labels.len();
+            let len =
+                count_flow_piece(&mut inst, i, at, &mut self.labels, true).unwrap_or_else(|| {
+                    self.labels.truncate(before_labels);
+                    0
+                });
+            self.len += len;
         }
         Ok(())
     }
 
-    /// A step: its label `name`, its lines `lines` of `len` instructions
-    /// (their extent, no labels), and its rule instances `insts`.
-    pub(super) fn step(
+    pub(super) fn step_ops(
         &mut self,
         name: impl FnOnce() -> String,
-        (lines, len): (&str, u32),
+        ops: &[Op],
+        len: u32,
         step: impl FnOnce() -> Step,
     ) {
         self.len += len;
         if let Some(w) = &mut self.written {
-            w.text += &name();
-            w.text += ":\n";
-            w.text += lines;
+            w.text.push_str(&name());
+            w.text.push_str(":\n");
+            for &o in ops {
+                o.write_asm(&mut w.text);
+            }
             w.steps.push(step());
         }
+    }
+
+    pub(super) fn flush_into(&mut self, dst: &mut crate::emitted::Emitted) -> u32 {
+        let len = std::mem::take(&mut self.len);
+        let at = dst.len;
+        dst.labels
+            .extend(self.labels.drain(..).map(|(l, o)| (l, at + o)));
+        dst.len += len;
+        if let Some(w) = &mut self.written {
+            dst.text.push_str(&w.text);
+            w.text.clear();
+            dst.steps.append(&mut w.steps);
+            dst.flows.append(&mut w.flows);
+        }
+        len
     }
 
     /// The count and the rest, and an empty code for the next block.

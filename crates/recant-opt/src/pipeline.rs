@@ -86,9 +86,19 @@ fn both(
     if m.any_expr(recant_mir::ir::Expr::can_assert) {
         return (m.clone(), Report::default());
     }
-    let (a, updates) = updates::optimize_parked(m, accept);
-    let (b, regions) = pass::optimize_parked(&a, zero, &mut |before, c| accept(before, &c.module));
-    let (c, folds) = fold::optimize_parked(&b, accept);
+    let guard = if tracks_charge(m) {
+        let Some(g) = FlagGuard::new(m) else {
+            return (m.clone(), Report::default());
+        };
+        Some(g)
+    } else {
+        None
+    };
+    let (a, updates) = updates::optimize_parked(m, guard.as_ref(), accept);
+    let (b, regions) = pass::optimize_parked(&a, zero, guard.as_ref(), &mut |before, c| {
+        accept(before, &c.module)
+    });
+    let (c, folds) = fold::optimize_parked(&b, guard.as_ref(), accept);
     (
         c,
         Report {
@@ -144,6 +154,7 @@ pub(crate) struct FlagGuard {
     sums: park::Sums,
     barriers: Barriers,
     recursive_reached: Vec<bool>,
+    pub(crate) main_borrowed: bool,
 }
 
 impl FlagGuard {
@@ -196,6 +207,7 @@ impl FlagGuard {
             sums,
             barriers,
             recursive_reached,
+            main_borrowed: !m.main.borrowed.is_empty(),
         })
     }
 

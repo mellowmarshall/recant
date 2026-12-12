@@ -51,7 +51,7 @@
 //! in its home; run backward, its inverse does the same.
 
 use crate::Error;
-use crate::op::Op;
+use crate::op::{Op, SmallRegs};
 use crate::regs::{Home, Layout};
 use recant_emu::isa::Reg;
 use std::collections::{BTreeMap, BTreeSet};
@@ -114,7 +114,7 @@ fn direct(l: Layout, v: V) -> Option<Reg> {
 pub fn assign(code: &[Op<V>], l: Layout) -> Result<Assigned, Error> {
     let fits = code
         .iter()
-        .all(|o| o.regs().iter().all(|v| direct(l, *v).is_some()));
+        .all(|o| o.regs_small().iter().all(|v| direct(l, *v).is_some()));
     if fits {
         let ops = code
             .iter()
@@ -123,22 +123,25 @@ pub fn assign(code: &[Op<V>], l: Layout) -> Result<Assigned, Error> {
         return Ok(Assigned { ops, slots: 0 });
     }
     if !l.is_spilled() {
-        let need = code
-            .iter()
-            .flat_map(|o| o.regs())
-            .filter_map(|v| match v {
-                V::Temp(j) => Some(j + 1),
-                _ => None,
-            })
-            .max()
-            .unwrap_or(0);
+        let mut need = 0u32;
+        for o in code {
+            for &v in o.regs_small().iter() {
+                if let V::Temp(j) = v {
+                    need = need.max(j + 1);
+                }
+            }
+        }
         return Err(Error::TooManyTemporaries {
             vars: l.vars(),
             need,
         });
     }
-    let stmt = [code.to_vec()];
-    let mut a = assign_stretch(&stmt, l, &[], (&[Vec::new()], &[Vec::new()]));
+    let stmt = [code];
+    let mut sp = Spiller::new(&stmt, l);
+    let empty: [Vec<usize>; 1] = [Vec::new()];
+    sp.writes = &empty;
+    sp.rezero = &empty;
+    let mut a = sp.run();
     Ok(Assigned {
         ops: a.ops.pop().unwrap_or_default(),
         slots: a.slots,
@@ -166,13 +169,13 @@ pub(crate) fn assign_stretch(
 }
 
 /// The state of a spilled assignment across one or more statements.
-struct Spiller<'a> {
-    stmts: &'a [Vec<Op<V>>],
+struct Spiller<'a, S: AsRef<[Op<V>]>> {
+    stmts: &'a [S],
     l: Layout,
     /// Global op indices for each spilled variable `V::Var(i)`.
     var_uses: BTreeMap<usize, Vec<usize>>,
     /// Per-statement global op indices for each temporary `V::Temp(t)`.
-    temp_uses: Vec<BTreeMap<u32, Vec<usize>>>,
+    temp_uses: Vec<Vec<Vec<usize>>>,
     /// Maps global op index `k` to its owning statement index `s`.
     stmt_of_op: Vec<usize>,
     /// Last statement index containing any non-fixed `V` (`None` if all direct).
@@ -180,7 +183,7 @@ struct Spiller<'a> {
     /// What each pool register holds.
     held: Vec<(Reg, Option<V>)>,
     /// The slot of each temporary moved out (within the current statement).
-    parked: BTreeMap<V, u32>,
+    parked: Vec<Option<u32>>,
     /// Which temporary slots hold a value.
     full: Vec<bool>,
     /// The address in r29.
@@ -196,18 +199,19 @@ struct Spiller<'a> {
     cur: usize,
 }
 
-impl<'a> Spiller<'a> {
-    fn new(stmts: &'a [Vec<Op<V>>], l: Layout) -> Spiller<'a> {
+impl<'a, S: AsRef<[Op<V>]>> Spiller<'a, S> {
+    fn new(stmts: &'a [S], l: Layout) -> Spiller<'a, S> {
         let mut var_uses: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        let mut temp_uses: Vec<BTreeMap<u32, Vec<usize>>> = Vec::with_capacity(stmts.len());
-        let mut stmt_of_op: Vec<usize> = Vec::new();
+        let mut temp_uses: Vec<Vec<Vec<usize>>> = Vec::with_capacity(stmts.len());
+        let total_ops: usize = stmts.iter().map(|ops| ops.as_ref().len()).sum();
+        let mut stmt_of_op: Vec<usize> = Vec::with_capacity(total_ops);
         let mut last_spilled_stmt: Option<usize> = None;
         let mut k = 0usize;
         for (s, ops) in stmts.iter().enumerate() {
-            let mut t_uses: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
-            for o in ops {
+            let mut t_uses: Vec<Vec<usize>> = Vec::new();
+            for o in ops.as_ref() {
                 stmt_of_op.push(s);
-                for v in o.regs() {
+                for &v in o.regs_small().iter() {
                     if fixed(l, v).is_none() {
                         last_spilled_stmt = Some(s);
                         match v {
@@ -218,7 +222,11 @@ impl<'a> Spiller<'a> {
                                 }
                             }
                             V::Temp(t) => {
-                                let at = t_uses.entry(t).or_default();
+                                let idx = t as usize;
+                                if t_uses.len() <= idx {
+                                    t_uses.resize_with(idx + 1, Vec::new);
+                                }
+                                let at = &mut t_uses[idx];
                                 if at.last() != Some(&k) {
                                     at.push(k);
                                 }
@@ -239,7 +247,7 @@ impl<'a> Spiller<'a> {
             stmt_of_op,
             last_spilled_stmt,
             held: l.pool().into_iter().map(|r| (r, None)).collect(),
-            parked: BTreeMap::new(),
+            parked: Vec::new(),
             full: Vec::new(),
             at: 0,
             out: Vec::new(),
@@ -255,7 +263,7 @@ impl<'a> Spiller<'a> {
         match v {
             V::Temp(t) => {
                 let s = self.stmt_of_op[k];
-                let list = self.temp_uses[s].get(&t)?;
+                let list = self.temp_uses[s].get(t as usize)?;
                 let pos = list.partition_point(|&u| u <= k);
                 list.get(pos).copied()
             }
@@ -315,7 +323,13 @@ impl<'a> Spiller<'a> {
                     self.full.push(false);
                 }
                 self.full[s] = true;
-                self.parked.insert(v, s as u32);
+                if let V::Temp(t) = v {
+                    let idx = t as usize;
+                    if self.parked.len() <= idx {
+                        self.parked.resize(idx + 1, None);
+                    }
+                    self.parked[idx] = Some(s as u32);
+                }
                 self.l.slot(s as u32)
             }
         };
@@ -354,7 +368,10 @@ impl<'a> Spiller<'a> {
             // its register and its word are both 0 already
         } else if let Some(a) = self.word(v) {
             self.exch(r, a);
-        } else if let Some(s) = self.parked.remove(&v) {
+        } else if let V::Temp(t) = v
+            && let Some(slot) = self.parked.get_mut(t as usize)
+            && let Some(s) = slot.take()
+        {
             self.exch(r, self.l.slot(s));
             self.full[s as usize] = false;
         }
@@ -386,46 +403,49 @@ impl<'a> Spiller<'a> {
         let mut k = 0usize;
         for (s, ops) in self.stmts.iter().enumerate() {
             self.cur = s;
-            for o in ops {
+            for o in ops.as_ref() {
                 if matches!(o, Op::AssertZero(_)) {
                     self.restore_store_homes();
                 }
-                let mut need: Vec<V> = Vec::new();
-                for v in o.regs() {
+                let mut need = SmallRegs::empty(V::Zero);
+                for &v in o.regs_small().iter() {
                     if fixed(self.l, v).is_none() && !need.contains(&v) {
                         need.push(v);
                     }
                 }
                 // Load unheld operands; if one is already at `self.at`, load it
                 // first to avoid a redundant `XORI r29`.
-                let mut missing: Vec<V> = need
-                    .iter()
-                    .copied()
-                    .filter(|v| !self.held.iter().any(|(_, h)| *h == Some(*v)))
-                    .collect();
+                let mut missing = SmallRegs::empty(V::Zero);
+                for &v in need.iter() {
+                    if !self.held.iter().any(|(_, h)| *h == Some(v)) {
+                        missing.push(v);
+                    }
+                }
                 if let Some(pos) = missing.iter().position(|v| self.word(*v) == Some(self.at)) {
                     let first = missing.remove(pos);
                     self.take(first, k, &need);
                 }
-                for v in missing {
+                for &v in missing.iter() {
                     self.take(v, k, &need);
                 }
                 let op = o.map(|v| self.reg(v));
                 self.out.push(op);
                 // a written variable is no longer 0 once an operation
                 // names it (module doc, Entry zeros)
-                let writes = o.writes();
-                for v in o.regs() {
-                    if let V::Var(i) = v
-                        && (self.writes[s].contains(&i) || writes.contains(&v))
-                    {
-                        self.live_zero.remove(&i);
+                if !self.live_zero.is_empty() {
+                    let writes = o.writes_small();
+                    for &v in o.regs_small().iter() {
+                        if let V::Var(i) = v
+                            && (self.writes[s].contains(&i) || writes.contains(&v))
+                        {
+                            self.live_zero.remove(&i);
+                        }
                     }
                 }
                 // Flush dead operands: drop dead temporaries immediately, then
                 // flush the dead spilled variable matching `self.at` first.
-                let mut dead_vars: Vec<V> = Vec::new();
-                for v in need {
+                let mut dead_vars = SmallRegs::empty(V::Zero);
+                for &v in need.iter() {
                     if self.next_use(v, k).is_some() || self.is_reserved(v) {
                         continue;
                     }
@@ -444,15 +464,17 @@ impl<'a> Spiller<'a> {
                         self.move_out(p, first);
                     }
                 }
-                for v in dead_vars {
+                for &v in dead_vars.iter() {
                     if let Some(p) = self.held.iter().position(|(_, h)| *h == Some(v)) {
                         self.move_out(p, v);
                     }
                 }
                 k += 1;
             }
-            for i in &self.writes[s] {
-                self.live_zero.remove(i);
+            if !self.live_zero.is_empty() {
+                for i in &self.writes[s] {
+                    self.live_zero.remove(i);
+                }
             }
             // a cancel's variable is 0 again (module doc, Exit zeros)
             for &i in &self.rezero[s] {
@@ -467,7 +489,7 @@ impl<'a> Spiller<'a> {
                     self.held[p].1 = None;
                 }
             }
-            debug_assert!(self.parked.is_empty());
+            debug_assert!(self.parked.iter().all(|s| s.is_none()));
             debug_assert!(
                 self.held
                     .iter()

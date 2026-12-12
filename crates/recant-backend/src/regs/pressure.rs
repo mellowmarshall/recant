@@ -38,11 +38,11 @@
 //! [`super::Layout`] the backend and its certificates already handle, so it
 //! changes cost, never meaning.
 
-use super::weight::{Visit, walk, walk_block};
+use super::weight::Visit;
 use super::{LAST_FREE, MAX_RESIDENT, MAX_SPILL_POOL, POOL};
 use crate::select::{Mode, Sel};
 use crate::spill::V;
-use recant_mir::ir::{Block, Expr, Instr, Module, Value};
+use recant_mir::ir::{Expr, Instr, Value};
 use std::collections::HashMap;
 
 /// The narrowest resident count considered by [`resident_count`].
@@ -75,14 +75,15 @@ impl Temps {
 
 /// The most temporaries live at once in `code`.
 fn peak_of(code: &[crate::op::Op<V>]) -> u32 {
-    code.iter()
-        .flat_map(|o| o.regs())
-        .filter_map(|v| match v {
-            V::Temp(j) => Some(j + 1),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(0)
+    let mut max = 0u32;
+    for o in code {
+        for &v in o.regs_small().iter() {
+            if let V::Temp(j) = v {
+                max = max.max(j + 1);
+            }
+        }
+    }
+    max
 }
 
 /// The [`Temps`] of the code [`crate::select`] gives `sel` (the variables
@@ -91,8 +92,15 @@ fn peak(sel: impl Fn(&mut Sel)) -> Temps {
     let reg = |v: Value| V::Var(v.0 as usize);
     let mut s = Sel::new(&reg, Mode::Keep);
     sel(&mut s);
+    let used_with_temp = s.used_with_temp;
     let kept = s.finish().unwrap_or_default();
     let keep = peak_of(&kept);
+    if !used_with_temp || keep <= 1 {
+        return Temps {
+            keep,
+            uncompute: keep,
+        };
+    }
     let most = kept.len().saturating_mul(4).max(64);
     let mut s = Sel::new(&reg, Mode::Uncompute { cap: keep }).with_max_ops(most);
     sel(&mut s);
@@ -129,7 +137,7 @@ pub(super) struct Piece {
 }
 
 /// Push one visited piece into the stretch builder.
-fn push_visit(out: &mut Vec<Vec<Piece>>, cur: &mut Vec<Piece>, v: Visit<'_>) {
+pub(super) fn push_visit(out: &mut Vec<Vec<Piece>>, cur: &mut Vec<Piece>, v: Visit<'_>) {
     let (piece, straight) = match v {
         Visit::Cond { w, touched, cond } => (
             Piece {
@@ -169,42 +177,30 @@ fn push_visit(out: &mut Vec<Vec<Piece>>, cur: &mut Vec<Piece>, v: Visit<'_>) {
     }
 }
 
-/// The stretches of one block with effective weight `w`.
-pub(super) fn block_stretches(blk: &Block, w: u64) -> Vec<Vec<Piece>> {
-    let mut out: Vec<Vec<Piece>> = Vec::new();
-    let mut cur: Vec<Piece> = Vec::new();
-    let mut touched = Vec::with_capacity(16);
-    walk_block(blk, w, &mut touched, &mut |v| {
-        push_visit(&mut out, &mut cur, v);
-    });
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-/// The module's code as straight-line stretches, each assigned on its own.
-fn stretches(m: &Module) -> Vec<Vec<Piece>> {
-    let mut out: Vec<Vec<Piece>> = Vec::new();
-    let mut cur: Vec<Piece> = Vec::new();
-    walk(m, &mut |v| {
-        push_visit(&mut out, &mut cur, v);
-    });
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
 /// The estimated moves of one stretch with a pool of `pool` registers, where
 /// `resident[i]` says variable i is in a register.
 pub(super) fn stretch_moves(s: &[Piece], pool: usize, resident: &[bool]) -> u64 {
+    if let [p] = s {
+        let frame_len = p.touched.iter().filter(|&&i| !resident[i]).count();
+        let temps = p.temps.with(pool);
+        let over = (frame_len + temps).saturating_sub(pool) as u64;
+        let cost = (over + frame_len as u64) * 2 * MOVE;
+        return p.w.saturating_mul(cost);
+    }
     // the positions of each frame variable's uses, last first
     let mut uses: HashMap<usize, Vec<usize>> = HashMap::new();
     for (k, p) in s.iter().enumerate().rev() {
         for &i in p.touched.iter().filter(|i| !resident[**i]) {
             uses.entry(i).or_default().push(k);
         }
+    }
+    if uses.is_empty() {
+        let mut moves = 0u64;
+        for p in s {
+            let over = p.temps.with(pool).saturating_sub(pool) as u64;
+            moves = moves.saturating_add(p.w.saturating_mul(over * 2 * MOVE));
+        }
+        return moves;
     }
     let mut held: Vec<usize> = Vec::with_capacity(pool);
     let mut moves = 0u64;
@@ -252,27 +248,28 @@ pub(super) fn stretch_moves(s: &[Piece], pool: usize, resident: &[bool]) -> u64 
     moves
 }
 
-/// The number of resident variables for module `m` (module doc): the k in
-/// `forced ..= MAX_RESIDENT`, with a pool of at most [`MAX_SPILL_POOL`]
-/// registers, whose estimated moves are fewest, the larger on a tie, with
-/// the residents `ranked[..k]`.
-pub(super) fn resident_count(m: &Module, ranked: &[usize], forced: usize) -> usize {
+pub(super) fn resident_count_from(
+    nvars: usize,
+    s: &[Vec<Piece>],
+    ranked: &[usize],
+    forced: usize,
+) -> usize {
     let widest = MAX_RESIDENT - (MAX_SPILL_POOL - POOL) as usize;
     let lo = forced.max(widest).min(MAX_RESIDENT);
-    let s = stretches(m);
     let mut best = (u64::MAX, MAX_RESIDENT);
-    for k in (lo..=MAX_RESIDENT).rev() {
-        let mut resident = vec![false; m.vars.len()];
-        for &i in &ranked[..k.min(ranked.len())] {
-            resident[i] = true;
+    let mut resident = vec![false; nvars];
+    for &i in &ranked[..lo.min(ranked.len())] {
+        resident[i] = true;
+    }
+    for k in lo..=MAX_RESIDENT {
+        if k > lo && k - 1 < ranked.len() {
+            resident[ranked[k - 1]] = true;
         }
-        // r(k + 2) ..= r28: the registers after the residents and the
-        // condition register, before the address register
         let pool = (LAST_FREE as usize - 1) - (k + 1);
         let moves = s.iter().fold(0u64, |a, st| {
             a.saturating_add(stretch_moves(st, pool, &resident))
         });
-        if moves < best.0 {
+        if moves <= best.0 {
             best = (moves, k);
         }
     }

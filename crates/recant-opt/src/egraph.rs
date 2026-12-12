@@ -139,6 +139,10 @@ impl EGraph {
             .collect()
     }
 
+    pub(crate) fn class_slots(&self) -> usize {
+        self.parent.len()
+    }
+
     /// The number of nodes added.
     pub fn size(&self) -> usize {
         self.size

@@ -17,11 +17,11 @@
 //!
 //! The control-flow templates are the table's other part, [`flows`].
 
+pub(crate) mod asm;
 pub mod flows;
 
 use recant_emu::isa::Reg;
 use recant_mir::ir::{BinOp, Expr, FlagOp, MemOp, ShiftOp, UpdateOp, Value};
-use std::fmt::Write;
 
 /// What a rule's code does, in R-MIR terms, to the registers of its roles.
 #[derive(Clone, Copy)]
@@ -455,54 +455,12 @@ impl Inst {
     /// The asm lines of the instance under rule `r` (its own, or another
     /// for a near miss).
     pub fn text_of(&self, r: &Rule) -> Option<String> {
-        if r.roles.len() != self.regs.len() {
-            return None;
-        }
-        let put = |out: &mut String, name: &str| {
-            let result = if name == "k" {
-                if r.signed() {
-                    write!(out, "{}", self.k as i32)
-                } else {
-                    write!(out, "{}", self.k)
-                }
-            } else if let Some((_, reg)) = r
-                .roles
-                .iter()
-                .zip(&self.regs)
-                .find(|(role, _)| **role == name)
-            {
-                write!(out, "{reg}")
-            } else {
-                return false;
-            };
-            result.expect("writing to a string");
-            true
-        };
-        let mut out = String::new();
-        for line in r.code.iter().flat_map(|c| c.lines()) {
-            out += "    ";
-            let mut rest = line;
-            while let Some(i) = rest.find('{') {
-                out += &rest[..i];
-                rest = &rest[i..];
-                let filled = rest[1..]
-                    .find(['{', '}'])
-                    .filter(|j| rest[1 + j..].starts_with('}'))
-                    .filter(|j| put(&mut out, &rest[1..1 + j]));
-                match filled {
-                    Some(j) => {
-                        rest = &rest[j + 2..];
-                    }
-                    None => {
-                        out += "{";
-                        rest = &rest[1..];
-                    }
-                }
-            }
-            out += rest;
-            out += "\n";
-        }
-        Some(out)
+        let mut out = String::with_capacity(r.code.len() * 24);
+        asm::write_rule_text(r, &self.regs, self.k, &mut out).then_some(out)
+    }
+
+    pub(crate) fn write_text(&self, out: &mut String) -> bool {
+        rule(&self.rule).is_some_and(|r| asm::write_rule_text(r, &self.regs, self.k, out))
     }
 }
 

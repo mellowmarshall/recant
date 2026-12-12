@@ -79,9 +79,11 @@ use crate::flow::{Graph, ProcCode};
 use crate::long;
 use crate::regs::{Layout, MAX_RESIDENT, SpillModel};
 use crate::{Error, Target, callees, compile};
-use recant_mir::ir::{Module, Proc};
+use pass::{Pass, Piece, charge_len};
+use recant_mir::ir::{Block, Dir, Instr, Link, Module, Proc};
 use recant_mir::wf::Checked;
 use std::collections::HashMap;
+use std::sync::Arc;
 use target::{Fit, Part};
 
 /// A program at most this long has every `BRA`/`CBRA` offset in its
@@ -169,19 +171,59 @@ impl Sizes {
             };
             let zero = mem(layout_for(0)?)?;
             let none = Far::new();
-            let mut slots = Vec::new();
-            for (t, code) in &targets {
-                let graph = Graph::of(code, stops);
+            let mut counted = Vec::with_capacity(targets.len());
+            let mut most = 0u32;
+            for (t, code, _) in &targets {
+                let graph = Arc::new(Graph::of(code, stops));
                 let mut pc = ProcCode::counting(code, &graph, *t, zero, (&none, long::NONE));
-                let s: Result<Vec<u32>, Error> = (0..pc.order().len())
-                    .map(|k| pc.block(k).map(|e| e.slots))
-                    .collect();
-                slots.push(s?);
+                let nblocks = pc.order().len();
+                let mut pieces = Vec::with_capacity(nblocks);
+                let mut slots_t = Vec::with_capacity(nblocks);
+                for k in 0..nblocks {
+                    let e = pc.block(k)?;
+                    most = most.max(e.slots);
+                    slots_t.push(e.slots);
+                    pieces.push(Arc::new(Piece::from_emitted(e)));
+                }
+                counted.push((graph, pieces, slots_t));
             }
-            let most = slots.iter().flatten().copied().max().unwrap_or(0);
             let l = mem(layout_for(most)?)?;
-            let parts = parts(&targets, l, Some(slots)).map_err(|(e, _)| e)?;
-            Sizes::checked(l, parts, first_spill, spill.clone(), c)
+            let mut out = Vec::with_capacity(targets.len());
+            for ((t, code, src_blocks), (graph, mut pieces, slots_t)) in targets.iter().zip(counted)
+            {
+                if *t == Target::Main && most > 0 && zero.stack_start() == 0 {
+                    let main_calls = code
+                        .blocks
+                        .iter()
+                        .any(|b| b.body.iter().any(|i| matches!(i, Instr::Call { .. })));
+                    if main_calls {
+                        let mut pc = ProcCode::counting(code, &graph, *t, l, (&none, long::NONE));
+                        for (k, &bi) in graph.order().iter().enumerate() {
+                            let b = &code.blocks[bi];
+                            if matches!(b.head, Link::Ends(_)) || matches!(b.tail, Link::Ends(_)) {
+                                let e = pc.block(k)?;
+                                pieces[k] = Arc::new(Piece::from_emitted(e));
+                            }
+                        }
+                    }
+                }
+                for p in &pieces {
+                    charge_len(p.len);
+                }
+                let pass0 = Pass::new(Arc::new(Far::new()), pieces);
+                let part = Part::emit_from_pass0(
+                    code.clone(),
+                    src_blocks.clone(),
+                    graph,
+                    *t,
+                    l,
+                    pass0,
+                    slots_t,
+                )
+                .map_err(|(e, _)| e)?;
+                out.push(part);
+            }
+            Sizes::checked(l, out, first_spill, spill.clone(), c)
         };
         let min_res = Layout::min_resident_for(n, 0);
         match try_spilled(min_res) {
@@ -267,14 +309,25 @@ impl Sizes {
                 .map(|l| l.with_stops(stops))
                 .map_err(|_| Whole::Spill)
         };
+        let mut resolved = vec![None; self.parts.len()];
+        for (i, p) in self.parts.iter().enumerate() {
+            if changed(p.target) {
+                resolved[i] = p.resolve_code(m);
+            }
+        }
         let mut next_spill = None;
         if self.layout.is_spilled() {
             let fast_ok = self.spill.as_ref().is_some()
-                && self.parts.iter().filter(|p| changed(p.target)).all(|p| {
-                    p.target
-                        .code(m)
-                        .is_some_and(|code| p.same_shape_and_calls(&code, stops))
-                });
+                && self
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| changed(p.target))
+                    .all(|(i, p)| {
+                        resolved[i]
+                            .as_ref()
+                            .is_some_and(|(code, _)| p.same_shape_and_calls(code, stops))
+                    });
             let (layout_ok, updated) = if fast_ok {
                 match self
                     .spill
@@ -322,8 +375,8 @@ impl Sizes {
                 }),
                 _ => None,
             };
-            let code = p.target.code(m).ok_or(Whole::Calls)?;
-            let (part, first) = p.again(&code, self.layout, fit)?;
+            let (code, src_blocks) = resolved[i].take().ok_or(Whole::Calls)?;
+            let (part, first) = p.again(&code, src_blocks, self.layout, fit)?;
             *p = part;
             if let Some(k) = first {
                 first_spill = Some((i, k));
@@ -378,7 +431,7 @@ impl Sizes {
 
 /// The targets of `m` with their code, in the order [`crate::compile`]
 /// finds them from `main`.
-fn targets(m: &Module) -> Vec<(Target, Proc)> {
+fn targets(m: &Module) -> Vec<(Target, Proc, Vec<Arc<Block>>)> {
     let mut found = vec![Target::Main];
     let mut out = Vec::new();
     let mut k = 0;
@@ -392,7 +445,11 @@ fn targets(m: &Module) -> Vec<(Target, Proc)> {
                 found.push(c);
             }
         }
-        out.push((t, code.into_owned()));
+        let src_blocks = match t {
+            Target::Proc(i, Dir::Backward) => m.procs[i].blocks.iter().rev().cloned().collect(),
+            _ => Vec::new(),
+        };
+        out.push((t, code.into_owned(), src_blocks));
     }
     out
 }
@@ -401,15 +458,18 @@ fn targets(m: &Module) -> Vec<(Target, Proc)> {
 /// first spilled emission), or the first error, with the (target,
 /// emission position) of the block that fails.
 fn parts(
-    targets: &[(Target, Proc)],
+    targets: &[(Target, Proc, Vec<Arc<Block>>)],
     layout: Layout,
     slots: Option<Vec<Vec<u32>>>,
 ) -> Result<Vec<Part>, (Error, (usize, usize))> {
     let mut slots = slots.map(Vec::into_iter);
     let mut out = Vec::new();
-    for (i, (t, code)) in targets.iter().enumerate() {
+    for (i, (t, code, src_blocks)) in targets.iter().enumerate() {
         let s = slots.as_mut().and_then(Iterator::next).unwrap_or_default();
-        out.push(Part::emit(code.clone(), *t, layout, s).map_err(|(e, k)| (e, (i, k)))?);
+        out.push(
+            Part::emit(code.clone(), src_blocks.clone(), *t, layout, s)
+                .map_err(|(e, k)| (e, (i, k)))?,
+        );
     }
     Ok(out)
 }

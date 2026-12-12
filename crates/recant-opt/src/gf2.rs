@@ -31,6 +31,10 @@ impl Bits {
         self.len
     }
 
+    pub(crate) fn as_words(&self) -> &[u64] {
+        &self.w
+    }
+
     /// Is every bit 0?
     pub fn is_zero(&self) -> bool {
         self.w.iter().all(|w| *w == 0)
@@ -266,7 +270,14 @@ pub fn compose32(a: &Mat32, b: &Mat32) -> Mat32 {
 
 /// The rotation `t` is, as its left amount in `0..32`, if it is one.
 pub fn rotation(t: &Mat32) -> Option<u32> {
-    (0..32).find(|k| *t == rotl32(*k))
+    let row0 = t[0];
+    if row0.count_ones() != 1 {
+        return None;
+    }
+    let k = (32 - row0.trailing_zeros()) & 31;
+    (1..32)
+        .all(|r| t[r] == 1u32 << ((r as u32 + 32 - k) & 31))
+        .then_some(k)
 }
 
 #[cfg(test)]

@@ -192,7 +192,7 @@ fn verdict(before: &Costed, agrees: bool, after: Option<&Costed>) -> Result<(), 
 /// [`optimize_with`] with no hook: the module, and what was done with each
 /// update. A module that is not well formed is given back as it is.
 pub fn optimize(m: &Module) -> (Module, Vec<Saturated>) {
-    run(m, false, &mut |_, _| {}, &mut |_, _| true)
+    run(m, None, &mut |_, _| {}, &mut |_, _| true)
 }
 
 /// [`optimize`], showing `seen` every well-formed candidate module with
@@ -201,7 +201,7 @@ pub fn optimize_with(
     m: &Module,
     seen: &mut dyn FnMut(&Module, &Module),
 ) -> (Module, Vec<Saturated>) {
-    run(m, false, seen, &mut |_, _| true)
+    run(m, None, seen, &mut |_, _| true)
 }
 
 /// [`optimize`], keeping a candidate only when `accept` also takes it
@@ -210,7 +210,7 @@ pub fn optimize_checked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Vec<Saturated>) {
-    run(m, false, &mut |_, _| {}, accept)
+    run(m, None, &mut |_, _| {}, accept)
 }
 
 /// [`optimize_checked`] for `crate::pipeline` (#26): a module with a park
@@ -219,9 +219,10 @@ pub fn optimize_checked(
 /// park flags at every barrier (`crate::pipeline::flags_kept`, #1049).
 pub(crate) fn optimize_parked(
     m: &Module,
+    guard: Option<&pipeline::FlagGuard>,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Vec<Saturated>) {
-    run(m, true, &mut |_, _| {}, accept)
+    run(m, guard, &mut |_, _| {}, accept)
 }
 
 /// What the pass found for an operand's shape (`crate::shape`): why
@@ -268,12 +269,29 @@ fn agrees_as(shape: &Shape, found: &mut Found, c: &Candidate) -> bool {
     }
 }
 
+fn reads_preserved(place: Place, old: &Instr, choice: &Choice, main_borrowed: bool) -> bool {
+    let Instr::Update { e, .. } = old else {
+        return false;
+    };
+    match choice {
+        Choice::Drop => place == Place::Main && !main_borrowed,
+        Choice::Operand(t) => {
+            let old_r = reads(e);
+            let new_r = reads(t);
+            match place {
+                Place::Main if !main_borrowed => new_r.iter().all(|v| old_r.contains(v)),
+                _ => old_r.len() == new_r.len() && old_r.iter().all(|v| new_r.contains(v)),
+            }
+        }
+    }
+}
+
 /// The pass, with the hooks of [`optimize_with`] and [`optimize_checked`].
 /// Each operand's shape is saturated once, and its sampled check run once
 /// (`crate::shape`).
 fn run(
     m: &Module,
-    parked: bool,
+    guard: Option<&pipeline::FlagGuard>,
     seen: &mut dyn FnMut(&Module, &Module),
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Vec<Saturated>) {
@@ -281,18 +299,9 @@ fn run(
     // the pass models no park flags: a module that parks is given back as
     // it is (#319), but by the pipeline's entry, which rewrites it while
     // the park-flag check finds no fault (`crate::pipeline`, #26)
-    let flagged = pipeline::tracks_charge(m);
-    let guard = if flagged {
-        if !parked {
-            return (m.clone(), log);
-        }
-        let Some(g) = pipeline::FlagGuard::new(m) else {
-            return (m.clone(), log);
-        };
-        Some(g)
-    } else {
-        None
-    };
+    if pipeline::tracks_charge(m) && guard.is_none() {
+        return (m.clone(), log);
+    }
     let Some(mut before) = cost::costed(m) else {
         return (m.clone(), log);
     };
@@ -331,20 +340,21 @@ fn run(
                 };
                 let cand = choice.as_ref().and_then(|c| rewrite(&cur, place, k, at, c));
                 // costed once: `None` exactly where it is not well formed
-                let costed = cand.and_then(|c| Some((before.changed(&c.module, c.place)?, c)));
-                if let Some((after, c)) = costed {
+                if let Some(c) = cand
+                    && let Some((after, chk)) = before.changed_checked(&c.module, c.place)
+                {
                     seen(&cur, &c.module);
                     let agrees = agrees_as(&shape, found, &c);
                     let verdict = verdict(&before, agrees, Some(&after));
                     entry.after = Some(after.cost);
-                    entry.accepted = verdict.is_ok()
-                        && guard.as_ref().is_none_or(|g| {
-                            before
-                                .check(&c.module, place)
-                                .0
-                                .is_ok_and(|chk| g.allows(&chk, place))
-                        })
-                        && accept(&cur, &c.module);
+                    let flags_ok = verdict.is_ok()
+                        && guard.is_none_or(|g| {
+                            choice.as_ref().is_some_and(|ch| {
+                                reads_preserved(place, &c.old, ch, g.main_borrowed)
+                            }) || g.allows(&chk, place)
+                        });
+                    drop(chk);
+                    entry.accepted = flags_ok && accept(&cur, &c.module);
                     if entry.accepted {
                         cur = c.module;
                         before = after;

@@ -233,7 +233,7 @@ pub fn optimize_checked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    run(m, &[], false, &mut |_, _| {}, accept)
+    run(m, &[], None, &mut |_, _| {}, accept)
 }
 
 /// [`optimize`] under `main`'s entry contract: bit `r` of variable `s` is
@@ -253,7 +253,7 @@ pub fn optimize_under_checked(
     zero: &[u32],
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    run(m, zero, false, &mut |_, _| {}, accept)
+    run(m, zero, None, &mut |_, _| {}, accept)
 }
 
 /// [`optimize_under_checked`] for `crate::pipeline` (#26): a module with
@@ -263,9 +263,10 @@ pub fn optimize_under_checked(
 pub(crate) fn optimize_parked(
     m: &Module,
     zero: &[u32],
+    guard: Option<&pipeline::FlagGuard>,
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    run(m, zero, true, &mut |_, _| {}, accept)
+    run(m, zero, guard, &mut |_, _| {}, accept)
 }
 
 /// [`optimize`], showing `seen` every candidate with the module it
@@ -274,7 +275,7 @@ pub fn optimize_with(
     m: &Module,
     seen: &mut dyn FnMut(&Module, &Candidate),
 ) -> (Module, Vec<Rewrite>) {
-    run(m, &[], false, seen, &mut |_, _| true)
+    run(m, &[], None, seen, &mut |_, _| true)
 }
 
 /// The acceptance rule on one region's candidates, each with its
@@ -318,7 +319,7 @@ pub fn pick<T>(
 fn run(
     m: &Module,
     zero: &[u32],
-    parked: bool,
+    guard: Option<&pipeline::FlagGuard>,
     seen: &mut dyn FnMut(&Module, &Candidate),
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
@@ -328,21 +329,9 @@ fn run(
     if m.any_expr(recant_mir::ir::Expr::can_assert) {
         return (m.clone(), Vec::new());
     }
-    let flagged = pipeline::tracks_charge(m);
-    let guard = if flagged {
-        if !parked {
-            return (m.clone(), Vec::new());
-        }
-        let Some(g) = pipeline::FlagGuard::new(m) else {
-            return (m.clone(), Vec::new());
-        };
-        Some(g)
-    } else {
-        if recant_mir::wf::check(m).is_err() {
-            return (m.clone(), Vec::new());
-        }
-        None
-    };
+    if pipeline::tracks_charge(m) && guard.is_none() {
+        return (m.clone(), Vec::new());
+    }
     let mut log = Vec::new();
     let Some(mut base) = cost::costed(m) else {
         return (m.clone(), log);
@@ -353,37 +342,43 @@ fn run(
         // the last region first, so the earlier ones keep their indices
         for r in regions_under(&cur, place, zero).into_iter().rev() {
             let before = base.cost;
-            let all = candidates(&cur, place, &r);
+            let mut all = candidates(&cur, place, &r);
             all.iter().for_each(|c| seen(&cur, c));
             let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
-            let scored: Vec<(Costed, Candidate)> = all
-                .into_iter()
-                .filter_map(|c| base.changed(&c.module, place).map(|k| (k, c)))
-                .collect();
             let (i, o) = (&r.inputs, &r.outputs);
-            let (best, accepted) = pick(
-                scored,
-                |(k, _)| k.cost,
-                &before,
-                &mut |(_, c)| sample::agrees_under(i, o, old, &c.code, &c.ends, &r.zero),
-                &mut |(_, c)| {
-                    guard.as_ref().is_none_or(|g| {
-                        base.check(&c.module, place)
-                            .0
-                            .is_ok_and(|chk| g.allows(&chk, place))
-                    }) && accept(&cur, c)
-                },
-            );
+            let (picked, accepted) = {
+                let scored: Vec<(usize, Costed, recant_mir::wf::Checked<'_>)> = all
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, c)| {
+                        base.changed_checked(&c.module, place)
+                            .map(|(k, chk)| (idx, k, chk))
+                    })
+                    .collect();
+                let (best, accepted) = pick(
+                    scored,
+                    |(_, k, _)| k.cost,
+                    &before,
+                    &mut |(idx, _, _)| {
+                        let c = &all[*idx];
+                        sample::agrees_under(i, o, old, &c.code, &c.ends, &r.zero)
+                    },
+                    &mut |(idx, _, chk)| {
+                        guard.is_none_or(|g| g.allows(chk, place)) && accept(&cur, &all[*idx])
+                    },
+                );
+                (best.map(|(idx, k, _)| (idx, k)), accepted)
+            };
             log.push(Rewrite {
                 proc: place.of(&cur).name.clone(),
                 aligned: synth::word_matrix(&r.map, r.slots.len()).is_some(),
                 region: r,
                 before,
-                best: best.as_ref().map(|(k, c)| (c.method, k.cost)),
+                best: picked.as_ref().map(|(idx, k)| (all[*idx].method, k.cost)),
                 accepted,
             });
-            if let (true, Some((k, c))) = (accepted, best) {
-                cur = c.module;
+            if let (true, Some((idx, k))) = (accepted, picked) {
+                cur = all.swap_remove(idx).module;
                 base = k;
             }
         }

@@ -165,10 +165,10 @@ impl<'a> ProcCode<'a> {
             (true, c) => Expr::Not(Box::new(c.clone())),
             (false, c) => c.clone(),
         };
-        let vals = f.values.clone();
+        let vals = f.values.as_slice();
         let reg = move |v: Value| V::Var(vals.iter().position(|w| *w == v).unwrap_or(0));
         let layout = self.layout;
-        self.select(&reg, |s| {
+        let vops = self.select_vops(&reg, |s| {
             s.names(layout, None, &x);
             // `!(a == b)` (no zero side) branches on `a ^ b`, its parts in
             // turn, never one `Xor` node (no `CSWAP` on a condition, #769)
@@ -179,7 +179,8 @@ impl<'a> ProcCode<'a> {
                 }
                 None => s.xor_into(V::Cond, &x),
             }
-        })
+        })?;
+        self.assign(&vops)
     }
 
     pub(super) fn head(&mut self, head: &Link) -> Result<(), Error> {
@@ -209,7 +210,11 @@ impl<'a> ProcCode<'a> {
                 if let Link::Fork(f) = &self.at(self.graph.src[l]).tail {
                     let plan = self.plan(f.labels);
                     let code = self.cond_code(f, &plan)?;
-                    self.step(At::Head, &inverse(&code))?;
+                    if code.is_empty() {
+                        self.step_with_len(At::Head, &[], 0);
+                    } else {
+                        self.step(At::Head, &inverse(&code))?;
+                    }
                 }
             }
             Link::Fork(g) => {
@@ -228,7 +233,11 @@ impl<'a> ProcCode<'a> {
                 }
                 let (f, _, at) = self.pair(plan.jump);
                 self.flow(f, at)?;
-                self.step(At::Head, &inverse(&code))?;
+                if code.is_empty() {
+                    self.step_with_len(At::Head, &[], 0);
+                } else {
+                    self.step(At::Head, &inverse(&code))?;
+                }
             }
         }
         Ok(())

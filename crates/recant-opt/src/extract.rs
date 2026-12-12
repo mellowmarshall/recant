@@ -60,30 +60,114 @@ pub fn term(g: &EGraph, best: &Best, n: &Node) -> Option<Expr> {
     })
 }
 
-/// The cheapest term of every class of `g`, in a module of `vars` store
-/// variables.
-pub fn cheapest(g: &EGraph, vars: usize) -> Best {
-    let mut best = Best::new();
-    let fresh =
-        |e: &Expr| cost::update(vars, UpdateOp::Xor, e).min(cost::update(vars, UpdateOp::Add, e));
+fn term_from_vec(
+    g: &EGraph,
+    best: &[Option<(u32, usize, Expr)>],
+    n: &Node,
+) -> Option<(Expr, usize)> {
+    Some(match n {
+        Node::Lit(k) => (Expr::Lit(*k), 1),
+        Node::Val(v) => (Expr::Val(*v), 1),
+        Node::Bin(op, a, b) => {
+            let ba = best[g.find(*a)].as_ref()?;
+            let bb = best[g.find(*b)].as_ref()?;
+            match (*op, &bb.2) {
+                (BinOp::Shl, Expr::Lit(k)) => (
+                    Expr::Shift(ShiftOp::Left, Box::new(ba.2.clone()), *k),
+                    1 + ba.1,
+                ),
+                (BinOp::Shr, Expr::Lit(k)) => (
+                    Expr::Shift(ShiftOp::Right, Box::new(ba.2.clone()), *k),
+                    1 + ba.1,
+                ),
+                _ => (
+                    Expr::Bin(*op, Box::new(ba.2.clone()), Box::new(bb.2.clone())),
+                    1 + ba.1 + bb.1,
+                ),
+            }
+        }
+        Node::Not(a) => {
+            let ba = best[g.find(*a)].as_ref()?;
+            (Expr::Not(Box::new(ba.2.clone())), 1 + ba.1)
+        }
+        Node::Shift(op, a, k) => {
+            let ba = best[g.find(*a)].as_ref()?;
+            (Expr::Shift(*op, Box::new(ba.2.clone()), *k), 1 + ba.1)
+        }
+    })
+}
+
+fn cheapest_vec(g: &EGraph, cap: u32) -> Vec<Option<(u32, usize, Expr)>> {
+    let slots = g.class_slots();
+    let mut best: Vec<Option<(u32, usize, Expr)>> = vec![None; slots];
+    let mut changed_at: Vec<u32> = vec![0; slots];
+    let mut prev_visit: Vec<u32> = vec![0; slots];
+    let classes = g.classes();
+    let mut tick = 1u32;
+    let mut pass = 0u32;
+    let fresh = |e: &Expr| {
+        cost::update_with_cap(cap, UpdateOp::Xor, e).min(cost::update_with_cap(
+            cap,
+            UpdateOp::Add,
+            e,
+        ))
+    };
     loop {
         let mut changed = false;
-        for a in g.classes() {
+        for &a in &classes {
+            let start_tick = tick;
+            let last_seen = prev_visit[a];
             for n in g.nodes(a) {
-                let Some(t) = term(g, &best, n) else {
+                if pass > 0 {
+                    let dirty = match n {
+                        Node::Lit(_) | Node::Val(_) => false,
+                        Node::Bin(_, x, y) => {
+                            let (cx, cy) = (g.find(*x), g.find(*y));
+                            best[cx].is_some()
+                                && best[cy].is_some()
+                                && (changed_at[cx] > last_seen || changed_at[cy] > last_seen)
+                        }
+                        Node::Not(x) | Node::Shift(_, x, _) => {
+                            let cx = g.find(*x);
+                            best[cx].is_some() && changed_at[cx] > last_seen
+                        }
+                    };
+                    if !dirty {
+                        continue;
+                    }
+                }
+                let Some((t, sz)) = term_from_vec(g, &best, n) else {
                     continue;
                 };
-                let k = (fresh(&t), size(&t));
-                if best.get(&a).is_none_or(|b| k < (b.0, b.1)) {
-                    best.insert(a, (k.0, k.1, t));
+                let k = (fresh(&t), sz);
+                if best[a].as_ref().is_none_or(|b| k < (b.0, b.1)) {
+                    best[a] = Some((k.0, k.1, t));
+                    tick += 1;
+                    changed_at[a] = tick;
                     changed = true;
                 }
             }
+            prev_visit[a] = start_tick;
         }
         if !changed {
             return best;
         }
+        pass += 1;
     }
+}
+
+/// The cheapest term of every class of `g`, in a module of `vars` store
+/// variables.
+pub fn cheapest(g: &EGraph, vars: usize) -> Best {
+    let cap = cost::update_cap(vars);
+    let table = cheapest_vec(g, cap);
+    let mut out = Best::new();
+    for (id, entry) in table.into_iter().enumerate() {
+        if let Some(v) = entry {
+            out.insert(id, v);
+        }
+    }
+    out
 }
 
 /// The best operand for the update `x op= old` from the class `root` of
@@ -97,13 +181,14 @@ pub fn best(g: &EGraph, root: Id, vars: usize, op: UpdateOp, old: &Expr) -> Opti
     {
         return Some(Choice::Drop);
     }
-    let best = cheapest(g, vars);
-    let cost = |e: &Expr| (cost::update(vars, op, e), size(e));
-    let mut top = cost(old);
+    let cap = cost::update_cap(vars);
+    let best = cheapest_vec(g, cap);
+    let cost = |e: &Expr, sz: usize| (cost::update_with_cap(cap, op, e), sz);
+    let mut top = cost(old, size(old));
     let mut out = None;
     for n in g.nodes(root) {
-        if let Some(t) = term(g, &best, n) {
-            let k = cost(&t);
+        if let Some((t, sz)) = term_from_vec(g, &best, n) {
+            let k = cost(&t, sz);
             if k.0 < top.0 || (k.0 == top.0 && out.is_some() && k.1 < top.1) {
                 top = k;
                 out = Some(Choice::Operand(t));

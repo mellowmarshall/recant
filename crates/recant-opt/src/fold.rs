@@ -232,17 +232,12 @@ fn try_fold_at(
 
 pub(crate) fn optimize_parked(
     m: &Module,
+    guard: Option<&pipeline::FlagGuard>,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, usize) {
-    let flagged = pipeline::tracks_charge(m);
-    let guard = if flagged {
-        let Some(g) = pipeline::FlagGuard::new(m) else {
-            return (m.clone(), 0);
-        };
-        Some(g)
-    } else {
-        None
-    };
+    if pipeline::tracks_charge(m) && guard.is_none() {
+        return (m.clone(), 0);
+    }
     let Some(mut base) = cost::costed(m) else {
         return (m.clone(), 0);
     };
@@ -259,17 +254,15 @@ pub(crate) fn optimize_parked(
                     let Some(cand) = try_fold_at(&cur, place, block, i, &uses, &span) else {
                         continue;
                     };
-                    let Some(after) = base.changed(&cand, place) else {
+                    let Some((after, chk)) = base.changed_checked(&cand, place) else {
                         continue;
                     };
-                    if after.cost.improves(&base.cost)
-                        && guard.as_ref().is_none_or(|g| {
-                            base.check(&cand, place)
-                                .0
-                                .is_ok_and(|chk| g.allows(&chk, place))
-                        })
-                        && accept(&cur, &cand)
-                    {
+                    let flags_ok = after.cost.improves(&base.cost)
+                        && guard.is_none_or(|g| {
+                            (place == Place::Main && !g.main_borrowed) || g.allows(&chk, place)
+                        });
+                    drop(chk);
+                    if flags_ok && accept(&cur, &cand) {
                         cur = cand;
                         base = after;
                         kept += 1;

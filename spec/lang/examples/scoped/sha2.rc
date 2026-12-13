@@ -1,0 +1,166 @@
+//! SHA-256 block compression (FIPS 180-4) with zero erasure. The message
+//! schedule lives in a `with` setup and is uncomputed after the 64 rounds.
+//! The rounds run in place on the output words, so no working variable is
+//! copied or burned. `sha256_block` updates a chaining value in place and
+//! burns the previous one: the feed-forward is not a bijection.
+//! Padding and the length block are the caller's; a block is sixteen
+//! big-endian message words and a digest is eight big-endian words.
+//! The run lines hash `abc` and the empty string as one block, and the
+//! 448-bit FIPS 180-4 message and a 896-bit message as two blocks.
+edition "2027"
+
+/// SHA-256 round constants `K_0` to `K_63`.
+const SHA256_K: [u32; 64] = [0x428A2F98, 0x71374491, 0xB5C0FBCF, 0xE9B5DBA5, 0x3956C25B, 0x59F111F1, 0x923F82A4, 0xAB1C5ED5, 0xD807AA98, 0x12835B01, 0x243185BE, 0x550C7DC3, 0x72BE5D74, 0x80DEB1FE, 0x9BDC06A7, 0xC19BF174, 0xE49B69C1, 0xEFBE4786, 0x0FC19DC6, 0x240CA1CC, 0x2DE92C6F, 0x4A7484AA, 0x5CB0A9DC, 0x76F988DA, 0x983E5152, 0xA831C66D, 0xB00327C8, 0xBF597FC7, 0xC6E00BF3, 0xD5A79147, 0x06CA6351, 0x14292967, 0x27B70A85, 0x2E1B2138, 0x4D2C6DFC, 0x53380D13, 0x650A7354, 0x766A0ABB, 0x81C2C92E, 0x92722C85, 0xA2BFE8A1, 0xA81A664B, 0xC24B8B70, 0xC76C51A3, 0xD192E819, 0xD6990624, 0xF40E3585, 0x106AA070, 0x19A4C116, 0x1E376C08, 0x2748774C, 0x34B0BCB5, 0x391C0CB3, 0x4ED8AA4A, 0x5B9CCA4F, 0x682E6FF3, 0x748F82EE, 0x78A5636F, 0x84C87814, 0x8CC70208, 0x90BEFFFA, 0xA4506CEB, 0xBEF9A3F7, 0xC67178F2]
+/// SHA-256 initial hash value `H(0)`.
+const SHA256_IV: [u32; 8] = [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19]
+
+/// Reference SHA-256 compression of chaining value `h` with `block`.
+const fn sha256_compress_ref(h: [u32; 8], block: [u32; 16]) -> [u32; 8] {
+  let mut w: [u32; 64] = [0; 64]
+  for t in 0..16 {
+    w[t] = block[t]
+  }
+  for t in 16..64 {
+    let s0 = w[t - 15].rotate_right(7) ^ w[t - 15].rotate_right(18) ^ (w[t - 15] >> 3)
+    let s1 = w[t - 2].rotate_right(17) ^ w[t - 2].rotate_right(19) ^ (w[t - 2] >> 10)
+    w[t] = s1.wrapping_add(w[t - 7]).wrapping_add(s0).wrapping_add(w[t - 16])
+  }
+  let mut v = h
+  for t in 0..64 {
+    let e = v[4]
+    let a = v[0]
+    let t1 = v[7].wrapping_add(e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25)).wrapping_add((e & v[5]) ^ (~e & v[6])).wrapping_add(SHA256_K[t]).wrapping_add(w[t])
+    let t2 = (a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22)).wrapping_add((a & v[1]) ^ (a & v[2]) ^ (v[1] & v[2]))
+    v = [t1.wrapping_add(t2), a, v[1], v[2], v[3].wrapping_add(t1), e, v[5], v[6]]
+  }
+  [h[i].wrapping_add(v[i]) for i in 0..8]
+}
+
+/// The padded one-block message `abc` (FIPS 180-4 example).
+const ABC: [u32; 16] = [0x61626380, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x18]
+/// The first block of the 448-bit message `abcdbcdecdef...nopq`.
+const ABCDBCDE: [u32; 16] = [0x61626364, 0x62636465, 0x63646566, 0x64656667, 0x65666768, 0x66676869, 0x6768696A, 0x68696A6B, 0x696A6B6C, 0x6A6B6C6D, 0x6B6C6D6E, 0x6C6D6E6F, 0x6D6E6F70, 0x6E6F7071, 0x80000000, 0]
+/// The length block of the 448-bit message.
+const LEN448: [u32; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1C0]
+
+const assert sha256_compress_ref(SHA256_IV, ABC) == [0xBA7816BF, 0x8F01CFEA, 0x414140DE, 0x5DAE2223, 0xB00361A3, 0x96177A9C, 0xB410FF61, 0xF20015AD]
+const assert sha256_compress_ref(SHA256_IV, ABCDBCDE) == [0x85E655D6, 0x417A1795, 0x3363376A, 0x624CDE5C, 0x76E09589, 0xCAC5F811, 0xCC4B32C1, 0xF20E533A]
+const assert sha256_compress_ref(sha256_compress_ref(SHA256_IV, ABCDBCDE), LEN448) == [0x248D6A61, 0xD20638B8, 0xE5C02693, 0x0C3E6039, 0xA33CE459, 0x64FF2167, 0xF6ECEDD4, 0x19DB06C1]
+
+/// A padded one-block message.
+one: [u32; 16]
+/// The first block of a padded two-block message.
+first: [u32; 16]
+/// The second block of the two-block message.
+second: [u32; 16]
+/// The digest of `one`.
+digest: [u32; 8]
+/// The chaining value after `first`.
+mid: [u32; 8]
+/// The digest of `first` and `second`.
+digest2: [u32; 8]
+
+/// Message schedule: with `w` at zero, `w[t]` receives `W_t` for `t < 64`.
+/// Each `W_t` for `t >= 16` is computed in a local word and swapped into
+/// `w[t]`, so a nonzero `w[t]` for `t >= 16` stops with SAssert.
+#[budget(erased_bits <= 0)]
+fn sha256_schedule(w: &mut [u32; 64], block: &[u32; 16]) {
+  for t in 0..16 {
+    w[t] ^= block[t]
+  }
+  for t in 16..64 {
+    local x: u32 = w[t - 15] {
+      local y: u32 = w[t - 2] {
+        local s: u32 = (((y >> 17) | (y << 15)) ^ ((y >> 19) | (y << 13)) ^ (y >> 10)) + w[t - 7] + (((x >> 7) | (x << 25)) ^ ((x >> 18) | (x << 14)) ^ (x >> 3)) + w[t - 16] {
+          s <=> w[t]
+        } delocal s = 0
+      } delocal y = w[t - 2]
+    } delocal x = w[t - 15]
+  }
+}
+
+/// One SHA-256 round on the working words `(a, ..., h)` with
+/// `kw = K_t + W_t`. `h` becomes `T1 + T2`, the next `a`, and `d` becomes
+/// `d + T1`, the next `e`. The caller renames the words; no word is copied.
+#[budget(erased_bits <= 0)]
+fn sha256_round(a: &u32, b: &u32, c: &u32, d: &mut u32, e: &u32, f: &u32, g: &u32, h: &mut u32, kw: &u32) {
+  h += (((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7))) + ((e & f) ^ (~e & g)) + kw
+  d += h
+  h += (((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19)) ^ ((a >> 22) | (a << 10))) + ((a & b) ^ (a & c) ^ (b & c))
+}
+
+/// SHA-256 compression: `next` must start at zero and receives the chaining
+/// value that follows `prev` after `block`. A nonzero `next` stops with
+/// SAssert. `recant` returns `next` to zero.
+#[budget(erased_bits <= 0)]
+fn sha256_compress(next: &mut [u32; 8], prev: &[u32; 8], block: &[u32; 16]) {
+  with {
+    let kw: [u32; 64]
+    cant sha256_schedule(&mut kw, block)
+    kw += SHA256_K
+  } do {
+    local v: (u32, u32, u32, u32, u32, u32, u32, u32) {
+      v.0 ^= prev[0]
+      v.1 ^= prev[1]
+      v.2 ^= prev[2]
+      v.3 ^= prev[3]
+      v.4 ^= prev[4]
+      v.5 ^= prev[5]
+      v.6 ^= prev[6]
+      v.7 ^= prev[7]
+      for i in 0..8 {
+        cant sha256_round(&v.0, &v.1, &v.2, &mut v.3, &v.4, &v.5, &v.6, &mut v.7, &kw[i << 3])
+        cant sha256_round(&v.7, &v.0, &v.1, &mut v.2, &v.3, &v.4, &v.5, &mut v.6, &kw[(i << 3) + 1])
+        cant sha256_round(&v.6, &v.7, &v.0, &mut v.1, &v.2, &v.3, &v.4, &mut v.5, &kw[(i << 3) + 2])
+        cant sha256_round(&v.5, &v.6, &v.7, &mut v.0, &v.1, &v.2, &v.3, &mut v.4, &kw[(i << 3) + 3])
+        cant sha256_round(&v.4, &v.5, &v.6, &mut v.7, &v.0, &v.1, &v.2, &mut v.3, &kw[(i << 3) + 4])
+        cant sha256_round(&v.3, &v.4, &v.5, &mut v.6, &v.7, &v.0, &v.1, &mut v.2, &kw[(i << 3) + 5])
+        cant sha256_round(&v.2, &v.3, &v.4, &mut v.5, &v.6, &v.7, &v.0, &mut v.1, &kw[(i << 3) + 6])
+        cant sha256_round(&v.1, &v.2, &v.3, &mut v.4, &v.5, &v.6, &v.7, &mut v.0, &kw[(i << 3) + 7])
+      }
+      v.0 <=> next[0]
+      v.1 <=> next[1]
+      v.2 <=> next[2]
+      v.3 <=> next[3]
+      v.4 <=> next[4]
+      v.5 <=> next[5]
+      v.6 <=> next[6]
+      v.7 <=> next[7]
+    } delocal v
+    next += prev
+  }
+}
+
+/// In-place SHA-256 block update: `state` becomes the next chaining value.
+/// The previous value cannot be computed from the new one, so its 256 bits
+/// are burned and `recant` stops with SHorizon. Use `sha256_compress` to
+/// keep each chaining value and erase nothing.
+#[budget(erased_bits <= 256)]
+fn sha256_block(state: &mut [u32; 8], block: &[u32; 16]) {
+  local next: [u32; 8] {
+    cant sha256_compress(&mut next, state, block)
+    next <=> state
+    for i in 0..8 {
+      local t: u32 = 0 {
+        t <=> next[i]
+        burn t
+      } delocal t = 0
+    }
+  } delocal next
+}
+
+/// Hashes `one` from `H(0)` into `digest`, and `first` then `second` into
+/// `mid` and `digest2`, with zero erasure.
+#[budget(erased_bits <= 0)]
+fn main() {
+  with {
+    let iv: [u32; 8] = SHA256_IV
+  } do {
+    cant sha256_compress(&mut digest, &iv, &one)
+    cant sha256_compress(&mut mid, &iv, &first)
+  }
+  cant sha256_compress(&mut digest2, &mid, &second)
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x61626380, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x18, 0x61626364, 0x62636465, 0x63646566, 0x64656667, 0x65666768, 0x66676869, 0x6768696A, 0x68696A6B, 0x696A6B6C, 0x6A6B6C6D, 0x6B6C6D6E, 0x6C6D6E6F, 0x6D6E6F70, 0x6E6F7071, 0x80000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1C0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x61626380, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x18, 0x61626364, 0x62636465, 0x63646566, 0x64656667, 0x65666768, 0x66676869, 0x6768696A, 0x68696A6B, 0x696A6B6C, 0x6A6B6C6D, 0x6B6C6D6E, 0x6C6D6E6F, 0x6D6E6F70, 0x6E6F7071, 0x80000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1C0, 0xBA7816BF, 0x8F01CFEA, 0x414140DE, 0x5DAE2223, 0xB00361A3, 0x96177A9C, 0xB410FF61, 0xF20015AD, 0x85E655D6, 0x417A1795, 0x3363376A, 0x624CDE5C, 0x76E09589, 0xCAC5F811, 0xCC4B32C1, 0xF20E533A, 0x248D6A61, 0xD20638B8, 0xE5C02693, 0xC3E6039, 0xA33CE459, 0x64FF2167, 0xF6ECEDD4, 0x19DB06C1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 4000000 with budget 4000000
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x61626364, 0x65666768, 0x62636465, 0x66676869, 0x63646566, 0x6768696A, 0x64656667, 0x68696A6B, 0x65666768, 0x696A6B6C, 0x66676869, 0x6A6B6C6D, 0x6768696A, 0x6B6C6D6E, 0x68696A6B, 0x6C6D6E6F, 0x696A6B6C, 0x6D6E6F70, 0x6A6B6C6D, 0x6E6F7071, 0x6B6C6D6E, 0x6F707172, 0x6C6D6E6F, 0x70717273, 0x6D6E6F70, 0x71727374, 0x6E6F7071, 0x72737475, 0x80000000, 0, 0, 0x380, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x61626364, 0x65666768, 0x62636465, 0x66676869, 0x63646566, 0x6768696A, 0x64656667, 0x68696A6B, 0x65666768, 0x696A6B6C, 0x66676869, 0x6A6B6C6D, 0x6768696A, 0x6B6C6D6E, 0x68696A6B, 0x6C6D6E6F, 0x696A6B6C, 0x6D6E6F70, 0x6A6B6C6D, 0x6E6F7071, 0x6B6C6D6E, 0x6F707172, 0x6C6D6E6F, 0x70717273, 0x6D6E6F70, 0x71727374, 0x6E6F7071, 0x72737475, 0x80000000, 0, 0, 0x380, 0xE3B0C442, 0x98FC1C14, 0x9AFBF4C8, 0x996FB924, 0x27AE41E4, 0x649B934C, 0xA495991B, 0x7852B855, 0x4F197DDB, 0xFE54901E, 0xD6F6A0E1, 0xFC0CDB7B, 0xDCBCCD69, 0x120B4536, 0x5B08D4E6, 0x22EEC70, 0xCF5B16A7, 0x78AF8380, 0x36CE59E, 0x7B049237, 0xB249B11, 0xE8F07A51, 0xAFAC4503, 0x7AFEE9D1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 4000000 with budget 4000000

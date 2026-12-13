@@ -1,0 +1,153 @@
+//! AES-128 (FIPS 197) key expansion, encryption and decryption with
+//! zero erasure, built on the S-box, ShiftRows and MixColumns of
+//! `std/galois.rc`. Every step is a bijection of the state for fixed round
+//! keys, so `aes128_decrypt_block` is `recant aes128_encrypt_block`. States
+//! and keys are sixteen bytes in the FIPS 197 column-major order. This is
+//! the block cipher only, with no mode of operation; keys are not marked
+//! secret. The run lines expand the FIPS 197 Appendix A.1 and C.1 keys; the
+//! const asserts check the Appendix B and C.1 ciphertexts.
+edition "2027"
+
+import "std/galois.rc" as galois
+
+/// AES key-schedule round constants `rcon_1` to `rcon_10`.
+const AES_RCON: [u8; 10] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36]
+
+/// Reference AES-128 key expansion: round key `r` is `rk[16 * r .. 16 * r + 16]`.
+const fn aes128_expand_ref(key: [u8; 16]) -> [u8; 176] {
+  let mut rk: [u8; 176] = [0; 176]
+  for i in 0..16 {
+    rk[i] = key[i]
+  }
+  for i in 4..44 {
+    for j in 0..4 {
+      let mut t = rk[4 * i - 4 + j]
+      if (i & 3) == 0 {
+        t = galois::SBOX[rk[4 * i - 4 + ((j + 1) & 3)]]
+        if j == 0 {
+          t ^= AES_RCON[(i >> 2) - 1]
+        }
+      }
+      rk[4 * i + j] = rk[4 * i - 16 + j] ^ t
+    }
+  }
+  rk
+}
+
+/// Reference AES-128 encryption of `block` with round keys `rk`.
+const fn aes128_encrypt_ref(block: [u8; 16], rk: [u8; 176]) -> [u8; 16] {
+  let mut s: [u8; 16] = [block[i] ^ rk[i] for i in 0..16]
+  for r in 1..11 {
+    let t: [u8; 16] = [galois::SBOX[s[(i + 4 * (i & 3)) & 15]] for i in 0..16]
+    for c in 0..4 {
+      for j in 0..4 {
+        let a = t[4 * c + j]
+        let b = t[4 * c + ((j + 1) & 3)]
+        if r < 10 {
+          s[4 * c + j] = galois::gf256_xtime(a ^ b) ^ b ^ t[4 * c + ((j + 2) & 3)] ^ t[4 * c + ((j + 3) & 3)] ^ rk[16 * r + 4 * c + j]
+        } else {
+          s[4 * c + j] = a ^ rk[16 * r + 4 * c + j]
+        }
+      }
+    }
+  }
+  s
+}
+
+/// FIPS 197 Appendix A.1 and B cipher key.
+const KEY_B: [u8; 16] = [0x2B, 0x7E, 0x15, 0x16, 0x28, 0xAE, 0xD2, 0xA6, 0xAB, 0xF7, 0x15, 0x88, 0x09, 0xCF, 0x4F, 0x3C]
+/// FIPS 197 Appendix C.1 cipher key.
+const KEY_C1: [u8; 16] = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F]
+
+const assert aes128_expand_ref(KEY_B)[160] == 0xD0 && aes128_expand_ref(KEY_B)[175] == 0xA6
+const assert aes128_encrypt_ref([0x32, 0x43, 0xF6, 0xA8, 0x88, 0x5A, 0x30, 0x8D, 0x31, 0x31, 0x98, 0xA2, 0xE0, 0x37, 0x07, 0x34], aes128_expand_ref(KEY_B)) == [0x39, 0x25, 0x84, 0x1D, 0x02, 0xDC, 0x09, 0xFB, 0xDC, 0x11, 0x85, 0x97, 0x19, 0x6A, 0x0B, 0x32]
+const assert aes128_encrypt_ref([0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF], aes128_expand_ref(KEY_C1)) == [0x69, 0xC4, 0xE0, 0xD8, 0x6A, 0x7B, 0x04, 0x30, 0xD8, 0xCD, 0xB7, 0x80, 0x70, 0xB4, 0xC5, 0x5A]
+
+/// The cipher key that `main` expands.
+cipher_key: [u8; 16]
+/// The round keys of `cipher_key`, sixteen bytes per round.
+round_keys: [u8; 176]
+
+/// One AES-128 key-schedule step in place: round key `r - 1` becomes round
+/// key `r`, with `rcon = rcon_r`. Word 0 takes `SubWord(RotWord(word 3))`
+/// and `rcon`, and each later word the updated word to its left, all by
+/// XOR, so `recant` returns the previous round key.
+#[budget(erased_bits <= 0)]
+fn aes128_key_step(k: &mut [u8; 16], rcon: &u8) {
+  for j in 0..4 {
+    local t: u8 = k[12 + ((j + 1) & 3)] {
+      cant galois::aes_sbox_acc(&mut k[j], &t)
+    } delocal t = k[12 + ((j + 1) & 3)]
+  }
+  k[0] ^= rcon
+  for i in 4..16 {
+    local t: u8 = k[i - 4] {
+      k[i] ^= t
+    } delocal t = k[i - 4]
+  }
+}
+
+/// AES-128 key expansion: `rk` must start at zero and receives round key
+/// `r` in `rk[16 * r .. 16 * r + 16]` for `r <= 10`. Only the last sixteen
+/// bytes are checked: a nonzero byte before them gives wrong round keys and
+/// no stop. `recant` returns `rk` to zero.
+#[budget(erased_bits <= 0)]
+fn aes128_expand_key(rk: &mut [u8; 176], key: &[u8; 16]) {
+  local k: [u8; 16] {
+    k ^= key
+    for i in 0..16 {
+      rk[i] ^= k[i]
+    }
+    for r in 1..11 {
+      with {
+        let rcon: u8 = AES_RCON[r - 1]
+      } do {
+        cant aes128_key_step(&mut k, &rcon)
+      }
+      for i in 0..16 {
+        rk[(r << 4) + i] ^= k[i]
+      }
+    }
+    for i in 0..16 {
+      k[i] ^= rk[160 + i]
+    }
+  } delocal k
+}
+
+/// AES-128 encryption of `state` in place with round keys `rk` from
+/// `aes128_expand_key`.
+#[budget(erased_bits <= 0)]
+fn aes128_encrypt_block(state: &mut [u8; 16], rk: &[u8; 176]) {
+  for i in 0..16 {
+    state[i] ^= rk[i]
+  }
+  for r in 1..10 {
+    cant galois::aes_sub_bytes(state)
+    cant galois::aes_shift_rows(state)
+    cant galois::aes_mix_columns(state)
+    for i in 0..16 {
+      state[i] ^= rk[(r << 4) + i]
+    }
+  }
+  cant galois::aes_sub_bytes(state)
+  cant galois::aes_shift_rows(state)
+  for i in 0..16 {
+    state[i] ^= rk[160 + i]
+  }
+}
+
+/// AES-128 decryption of `state` in place: the inverse cipher is the
+/// reverse run of `aes128_encrypt_block` with the same round keys.
+#[budget(erased_bits <= 0)]
+fn aes128_decrypt_block(state: &mut [u8; 16], rk: &[u8; 176]) {
+  recant aes128_encrypt_block(state, rk)
+}
+
+/// Expands `cipher_key` into `round_keys` with zero erasure.
+#[budget(erased_bits <= 0)]
+fn main() {
+  cant aes128_expand_key(&mut round_keys, &cipher_key)
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x2B, 0x7E, 0x15, 0x16, 0x28, 0xAE, 0xD2, 0xA6, 0xAB, 0xF7, 0x15, 0x88, 0x9, 0xCF, 0x4F, 0x3C, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x2B, 0x7E, 0x15, 0x16, 0x28, 0xAE, 0xD2, 0xA6, 0xAB, 0xF7, 0x15, 0x88, 0x9, 0xCF, 0x4F, 0x3C, 0x2B, 0x7E, 0x15, 0x16, 0x28, 0xAE, 0xD2, 0xA6, 0xAB, 0xF7, 0x15, 0x88, 0x9, 0xCF, 0x4F, 0x3C, 0xA0, 0xFA, 0xFE, 0x17, 0x88, 0x54, 0x2C, 0xB1, 0x23, 0xA3, 0x39, 0x39, 0x2A, 0x6C, 0x76, 0x5, 0xF2, 0xC2, 0x95, 0xF2, 0x7A, 0x96, 0xB9, 0x43, 0x59, 0x35, 0x80, 0x7A, 0x73, 0x59, 0xF6, 0x7F, 0x3D, 0x80, 0x47, 0x7D, 0x47, 0x16, 0xFE, 0x3E, 0x1E, 0x23, 0x7E, 0x44, 0x6D, 0x7A, 0x88, 0x3B, 0xEF, 0x44, 0xA5, 0x41, 0xA8, 0x52, 0x5B, 0x7F, 0xB6, 0x71, 0x25, 0x3B, 0xDB, 0xB, 0xAD, 0, 0xD4, 0xD1, 0xC6, 0xF8, 0x7C, 0x83, 0x9D, 0x87, 0xCA, 0xF2, 0xB8, 0xBC, 0x11, 0xF9, 0x15, 0xBC, 0x6D, 0x88, 0xA3, 0x7A, 0x11, 0xB, 0x3E, 0xFD, 0xDB, 0xF9, 0x86, 0x41, 0xCA, 0, 0x93, 0xFD, 0x4E, 0x54, 0xF7, 0xE, 0x5F, 0x5F, 0xC9, 0xF3, 0x84, 0xA6, 0x4F, 0xB2, 0x4E, 0xA6, 0xDC, 0x4F, 0xEA, 0xD2, 0x73, 0x21, 0xB5, 0x8D, 0xBA, 0xD2, 0x31, 0x2B, 0xF5, 0x60, 0x7F, 0x8D, 0x29, 0x2F, 0xAC, 0x77, 0x66, 0xF3, 0x19, 0xFA, 0xDC, 0x21, 0x28, 0xD1, 0x29, 0x41, 0x57, 0x5C, 0, 0x6E, 0xD0, 0x14, 0xF9, 0xA8, 0xC9, 0xEE, 0x25, 0x89, 0xE1, 0x3F, 0xC, 0xC8, 0xB6, 0x63, 0xC, 0xA6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 4000000 with budget 4000000
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9, 0xA, 0xB, 0xC, 0xD, 0xE, 0xF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9, 0xA, 0xB, 0xC, 0xD, 0xE, 0xF, 0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9, 0xA, 0xB, 0xC, 0xD, 0xE, 0xF, 0xD6, 0xAA, 0x74, 0xFD, 0xD2, 0xAF, 0x72, 0xFA, 0xDA, 0xA6, 0x78, 0xF1, 0xD6, 0xAB, 0x76, 0xFE, 0xB6, 0x92, 0xCF, 0xB, 0x64, 0x3D, 0xBD, 0xF1, 0xBE, 0x9B, 0xC5, 0, 0x68, 0x30, 0xB3, 0xFE, 0xB6, 0xFF, 0x74, 0x4E, 0xD2, 0xC2, 0xC9, 0xBF, 0x6C, 0x59, 0xC, 0xBF, 0x4, 0x69, 0xBF, 0x41, 0x47, 0xF7, 0xF7, 0xBC, 0x95, 0x35, 0x3E, 0x3, 0xF9, 0x6C, 0x32, 0xBC, 0xFD, 0x5, 0x8D, 0xFD, 0x3C, 0xAA, 0xA3, 0xE8, 0xA9, 0x9F, 0x9D, 0xEB, 0x50, 0xF3, 0xAF, 0x57, 0xAD, 0xF6, 0x22, 0xAA, 0x5E, 0x39, 0xF, 0x7D, 0xF7, 0xA6, 0x92, 0x96, 0xA7, 0x55, 0x3D, 0xC1, 0xA, 0xA3, 0x1F, 0x6B, 0x14, 0xF9, 0x70, 0x1A, 0xE3, 0x5F, 0xE2, 0x8C, 0x44, 0xA, 0xDF, 0x4D, 0x4E, 0xA9, 0xC0, 0x26, 0x47, 0x43, 0x87, 0x35, 0xA4, 0x1C, 0x65, 0xB9, 0xE0, 0x16, 0xBA, 0xF4, 0xAE, 0xBF, 0x7A, 0xD2, 0x54, 0x99, 0x32, 0xD1, 0xF0, 0x85, 0x57, 0x68, 0x10, 0x93, 0xED, 0x9C, 0xBE, 0x2C, 0x97, 0x4E, 0x13, 0x11, 0x1D, 0x7F, 0xE3, 0x94, 0x4A, 0x17, 0xF3, 0x7, 0xA7, 0x8B, 0x4D, 0x2B, 0x30, 0xC5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 4000000 with budget 4000000

@@ -121,15 +121,17 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // alone (2_800_000)
             // #25 raised Emu, Interp, Query, Egraph, Compile, Lift, Core and
             // LiftIr by its lifted `--opt` energy test's budget alone
+            // #2000 raised Parse, Compile and Core by its example-run sweep's
+            // raise alone (scoped/sha2.rc and scoped/aes.rc)
             (Interp, 154_000_000),
             (Query, 2_617_000_000),
             (Egraph, 3_300_000),
-            (Parse, 49_446_000),
-            (Compile, 311_548_000),
+            (Parse, 49_534_000),
+            (Compile, 311_758_000),
             (Lift, 800_100),
             (Deflate, 1_400_000),
             (Extern, 2_200_000),
-            (Core, 30_898_000),
+            (Core, 33_372_000),
             (Route, 110_000_000),
             (Sweep, 27_000_000),
             (LiftIr, 1_125_500_000),

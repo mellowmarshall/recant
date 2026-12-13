@@ -92,8 +92,8 @@ fn every_end_of_the_backward_form_is_undone_as_its_effect_or_lemma() {
     // spans (259 -> 226). #784 does so in memory modules too: fewer
     // condition spans stop by lemma (91 -> 80), and the path ends on a
     // home register split on its flag (`backend_flow_park`), so none runs
-    // its words.
-    assert_eq!((words.taken, words.guarded, words.stopped), (226, 0, 20));
+    // its words. contract_main.rc (#2017) adds its 2 spans (226 -> 228).
+    assert_eq!((words.taken, words.guarded, words.stopped), (228, 0, 20));
     assert_eq!((memory.taken, memory.guarded, memory.stopped), (62, 0, 80));
 }
 

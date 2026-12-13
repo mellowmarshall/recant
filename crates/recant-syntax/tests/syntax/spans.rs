@@ -1,7 +1,7 @@
 //! The span of every node of every example is its source text: a name's
-//! span is the name; a statement's, an expression's or a procedure's span
-//! parses back to the same node; the program's span parses back to the
-//! program. Lines and columns agree with a count of the characters, for
+//! span is the name; a statement's or an expression's span parses back to
+//! the same node, and a procedure's span, after the program's declarations,
+//! to the same procedure; the program's span parses back to the program. Lines and columns agree with a count of the characters, for
 //! every kind of line end.
 
 use recant_ast::ast::{Expr, ExprKind, Name, Procedure, Program, Stmt, StmtKind, UpdateOp};
@@ -132,10 +132,12 @@ fn every_span_is_its_source_text() {
         assert_eq!(reparse(lines.text(p.span)).unspanned(), flat, "{file}");
         let mut n = Nodes::default();
         n.names.extend(&p.vars);
+        let decls: Vec<&str> = p.vars.iter().map(|x| x.text.as_str()).collect();
+        let decls = decls.join(" ");
         for (q, flat) in p.procs.iter().zip(&flat.procs) {
             n.names.push(&q.name);
             n.body(&q.body);
-            let alone = reparse(lines.text(q.span)).unspanned();
+            let alone = reparse(&format!("{decls}\n\n{}", lines.text(q.span))).unspanned();
             assert_eq!(alone.procs, vec![flat.clone()], "{file}");
         }
         for x in &n.names {

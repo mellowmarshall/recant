@@ -701,6 +701,7 @@ Each example states its results in `// run: START -> RESULT` lines (a store is `
 | `called_loop.rc` | a loop inside a called procedure: its budget is the callee's fuel, not the run's budget |
 | `assert_call.rc` | an `if` whose exit assertion can be false (`SAssert`), with a `call` in one arm |
 | `spill_call.rc` | thirty variables, more than fit in registers, across nested calls: the backend spills nine to its frame below the stack |
+| `contract_main.rc` | a `requires` and an `ensures` on `main` that name the declared variables (erased before the run; `recant check --prove` proves them) |
 | `rec_in_loop.rc` | a recursive call inside a loop: the loop, the call and the saved link in one procedure; a nested loop entry that stops with `SAssert` |
 | `scoped/popcount.rc` | `for`: a bit kernel, the population count by 32 rotations; a run that stops with `SFuel` and one whose slot is not zero (`SAssert`) |
 | `scoped/fir.rc` | `local` inside `for`: a four-tap FIR filter over the data memory, the index as address and weight |

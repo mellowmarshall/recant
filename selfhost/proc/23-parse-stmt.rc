@@ -149,6 +149,10 @@ procedure pcompound
     burn res;
     burn vcm
   fi kc == T_FOR;
+  if kc == T_WITH then
+    nk[sq] ^= S_WITH;
+    nt[sq] ^= pp - 1
+  fi kc == T_WITH;
   if kc == T_FOR || kc == T_LOCAL then
     want ^= T_DO;
     call expect;
@@ -170,7 +174,7 @@ procedure pcompound
   fsp += 1
 
 procedure pstart
-  sk ^= (cur == C_NAME) + 2 * (cur == T_SKIP || cur == T_CALL || cur == T_UNCALL || (cur >= T_BURN && cur <= T_ASSERT)) + 3 * (cur == T_IF || cur == T_FROM || cur == T_FOR || cur == T_LOCAL);
+  sk ^= (cur == C_NAME) + 2 * (cur == T_SKIP || cur == T_CALL || cur == T_UNCALL || (cur >= T_BURN && cur <= T_ASSERT)) + 3 * (cur == T_IF || cur == T_FROM || cur == T_FOR || cur == T_LOCAL || cur == T_WITH) + 4 * (cur == T_LET);
   if sk == 0 then
     call refuse
   fi sk == 0;
@@ -185,6 +189,10 @@ procedure pstart
   if sk == 3 then
     call pcompound
   fi sk == 3;
+  if sk == 4 then
+    call plet;
+    mode ^= 1
+  fi sk == 4;
   burn sk
 
 procedure pafter

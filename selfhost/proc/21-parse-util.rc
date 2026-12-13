@@ -142,6 +142,14 @@ procedure new_node
   nn += 1
 
 procedure append
+  if fsp != 0 then
+    jza ^= fnd[fsp - 1];
+    npt[sn] ^= jza;
+    burn jza;
+    jza ^= fph[fsp - 1];
+    npp[sn] ^= jza;
+    burn jza
+  fi fsp != 0;
   if lh == 0 then
     lh ^= sn
   else

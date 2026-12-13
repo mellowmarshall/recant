@@ -14,6 +14,14 @@ procedure ppop
   call append
 
 procedure pfi
+  lim ^= nifo + 1 >= NODE_MAX;
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
+  ifo[nifo] ^= fnode;
+  ift[nifo] ^= pp;
+  nifo += 1;
   want ^= T_FI;
   call expect;
   burn want;
@@ -59,7 +67,7 @@ procedure pclose
   lst ^= lh;
   burn lh;
   burn lt;
-  kc ^= (fkind == S_IF) * fphase + (fkind == S_FROM) * (2 + fphase) + 5 * (fkind == S_FOR) + 6 * (fkind == S_LOCAL);
+  kc ^= (fkind == S_IF) * fphase + (fkind == S_FROM) * (2 + fphase) + 5 * (fkind == S_FOR) + 6 * (fkind == S_LOCAL) + (fkind == S_WITH) * (6 + fphase);
   if kc == 1 || kc == 3 then
     nb[fnode] ^= lst;
     hasel ^= (kc == 1 && cur == T_ELSE) || (kc == 3 && cur == T_LOOP);
@@ -96,6 +104,9 @@ procedure pclose
     nb[fnode] ^= lst;
     call pdelocal
   fi kc == 6;
+  if kc == 7 || kc == 8 then
+    call pwclose
+  fi kc == 7 || kc == 8;
   burn kc;
   burn lst;
   burn fkind;

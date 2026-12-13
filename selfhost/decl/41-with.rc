@@ -1,0 +1,30 @@
+const S_WITH = 23
+const S_LET = 24
+const T_WITH = 70
+const T_END = 71
+const T_LET = 72
+const T_COLON = 99
+const WITH_LIMIT = 8192
+const WITH_SAT = 16384
+const WSH_MAX = 14
+const MAX_BITS = 8192
+const T_BAR = 52
+const T_AMP = 54
+const T_SHL = 55
+const T_PLUS = 58
+const T_STAR = 60
+
+array wl[NODE_MAX]
+array wn2[NODE_MAX]
+array qtr[PAR_MAX]
+array qtw[PAR_MAX]
+array wcl[NODE_MAX]
+array wab[NODE_MAX]
+array npt[NODE_MAX]
+array npp[NODE_MAX]
+array ifo[NODE_MAX]
+array ift[NODE_MAX]
+array nbt[NODE_MAX]
+array wlp[NODE_MAX]
+
+nwl jwa jwb jwc jwd jwe jwf jwg jwh jwi jwj jwk jwl jwm jwn jwo jwp jwq jwr jws jwt jwu jwv jww jwx jwy jwz jxa jxb jxc jxd jxe jxf jxg jxh jxi jxj jxk jxl jxm jxn jxo jxp jxq jya wmo jyb jyc jyd jye jyf jyg jyh jyi jyj jyk jyl jym jyn jyo jyp jyq jyr jys jyt jyu jyv nifo jza jzb jzc jzd jze jzf jzg jzh jzi jzj jzk jzl jzm jzn jzo jzp jzq jzr jzs jzt jzu jzv jzw jzx jzy kza kzb kzc kzd kze kzf kzg kzh kzi kzj kzk kzl kzm kzn kzo kzp

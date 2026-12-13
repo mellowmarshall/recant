@@ -1,0 +1,291 @@
+procedure wctx
+  from jze == 0 do
+    skip
+  loop
+    jze += 1;
+    jzf ^= npt[jzd];
+    jzg ^= npp[jzd];
+    jzh ^= nk[jzf];
+    jzc ^= (jzh == S_WITH && jzg == 1) * jzf;
+    jzi ^= jzf == 0 || jzh == S_FROM || jzc != 0;
+    if jzh == S_FOR && jzi == 0 && jzj then
+      wlp[jzp] ^= jzf;
+      jzp += 1
+    fi jzh == S_FOR && jzi == 0 && jzj;
+    burn jzh;
+    burn jzg;
+    burn jzd;
+    jzd <=> jzf
+  until jzi;
+  burn jzi;
+  burn jzd;
+  burn jze
+
+procedure znew
+  call new_node;
+  nk[sn] ^= jzk;
+  na[sn] ^= jzl;
+  nb[sn] ^= jzm;
+  nt[sn] ^= jzn;
+  nv[sn] ^= jzq;
+  burn jzk;
+  burn jzl;
+  burn jzm;
+  burn jzn;
+  burn jzq;
+  jzr <=> sn
+
+procedure zlit
+  jzk ^= N_NUM;
+  call znew
+
+procedure zname
+  jzk ^= N_NAME;
+  call znew
+
+procedure zbin
+  jzk ^= N_BIN;
+  jzn ^= jzt + jzu;
+  burn jzu;
+  call znew
+
+procedure zloop
+  jzp -= 1;
+  jzf ^= wlp[jzp];
+  wlp[jzp] ^= jzf;
+  jzg ^= na[jzf];
+  jzq ^= nv[jzg];
+  call zlit;
+  kzp <=> jzr;
+  jzq ^= nv[jzf];
+  call zname;
+  jzl <=> jzr;
+  jzm <=> kzp;
+  jzu ^= 5;
+  call zbin;
+  jzi ^= nv[jzg];
+  burn jzg;
+  jzg ^= nb[jzf];
+  jzh ^= nv[jzg];
+  burn jzg;
+  jzh -= jzi;
+  burn jzi;
+  jzi ^= jzh > MAX_BITS;
+  if jzi then
+    burn jzh;
+    jzh ^= MAX_BITS
+  fi jzi;
+  burn jzi;
+  jzh += 1;
+  if jzs == 1 then
+    burn jzo;
+    jzo <=> jzr
+  else
+    kza <=> jzr;
+    jzq ^= jzh;
+    call zlit;
+    jzm <=> jzr;
+    jzl <=> jzo;
+    jzu ^= 6;
+    call zbin;
+    jzl <=> jzr;
+    jzm <=> kza;
+    jzu ^= 4;
+    call zbin;
+    jzo <=> jzr
+  fi jzs == 1;
+  kza ^= jzs * jzh;
+  burn jzs;
+  jzs <=> kza;
+  jzi ^= jzs > MAX_BITS;
+  if jzi then
+    burn jzs;
+    jzs ^= MAX_BITS + 1
+  fi jzi;
+  burn jzi;
+  burn jzh;
+  burn jzf
+
+procedure zword
+  kzb ^= nd[jzc];
+  from kzc == 0 do
+    skip
+  loop
+    kzd ^= nx[kzb];
+    burn kzb;
+    kzb <=> kzd;
+    kzc += 1
+  until kzc == jzy;
+  burn kzc
+
+procedure zmask
+  kze ^= jzw - 32 * jzy;
+  if jzs == 1 then
+    jzq ^= 1 << kze;
+    call zlit
+  else
+    jzq ^= 1;
+    call zlit;
+    kzp <=> jzr;
+    jzq ^= kze;
+    call zlit;
+    jzm <=> jzr;
+    jzl ^= jzo;
+    jzu ^= 4;
+    call zbin;
+    jzm <=> jzr;
+    jzl <=> kzp;
+    jzu ^= 3;
+    call zbin
+  fi jzs == 1;
+  burn kze
+
+procedure ztail
+  kzd ^= nx[kzg];
+  from kzc == 0 do
+    skip
+  loop
+    burn kzg;
+    kzg <=> kzd;
+    kzd ^= nx[kzg];
+    kzc += 1
+  until kzd == 0;
+  burn kzc;
+  nx[kzg] ^= jzr;
+  burn jzr;
+  burn kzg
+
+procedure zchain
+  kzg ^= nd[jzc];
+  kzi ^= kzg == 0;
+  if kzi then
+    nd[jzc] ^= jzr;
+    burn jzr
+  else
+    call ztail
+  fi kzi;
+  burn kzi;
+  burn kzg
+
+procedure zbit
+  call zword;
+  call zmask;
+  kzf <=> jzr;
+  jzq ^= nv[kzb];
+  call zname;
+  jzl <=> jzr;
+  jzm ^= kzf;
+  jzn ^= jzt;
+  jzk ^= S_UPD;
+  call znew;
+  kzg ^= nb[jza];
+  call ztail;
+  jzq ^= nv[kzb];
+  call zname;
+  jzl <=> jzr;
+  jzm <=> kzf;
+  jzu ^= 1;
+  call zbin;
+  kzi ^= kzh == 0;
+  if kzi then
+    kzh <=> jzr
+  else
+    jzl <=> kzh;
+    jzm <=> jzr;
+    jzu ^= 2;
+    call zbin;
+    kzh <=> jzr
+  fi kzi;
+  burn kzi;
+  burn kzb
+
+procedure zinit
+  lim ^= ntok + 8 >= TOK_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  jzt ^= ntok + 1;
+  tc[jzt] ^= T_XOR;
+  tc[jzt + 1] ^= T_AMP;
+  tc[jzt + 2] ^= T_BAR;
+  tc[jzt + 3] ^= T_SHL;
+  tc[jzt + 4] ^= T_PLUS;
+  tc[jzt + 5] ^= T_MINUS;
+  tc[jzt + 6] ^= T_STAR
+
+procedure wpebble
+  kzo ^= jzt == 0;
+  if kzo then
+    call zinit
+  fi kzo;
+  burn kzo;
+  jzd ^= jza;
+  jzj ^= 1;
+  call wctx;
+  burn jzj;
+  jzs ^= 1;
+  from jzv == 0 do
+    skip
+  loop
+    jzv += 1;
+    call zloop
+  until jzp == 0;
+  burn jzv;
+  jzw ^= nw[jzc];
+  jzx ^= jzw + jzs;
+  if jzx > MAX_BITS then
+    rt ^= ift[jzb];
+    call refuse_at
+  fi jzx > MAX_BITS;
+  nw[jzc] += jzs;
+  kzj ^= (jzw + 31) / 32;
+  kzk ^= (jzx + 31) / 32;
+  from kzl == 0 do
+    skip
+  loop
+    kzl += 1;
+    call rslot;
+    jzq ^= rs;
+    burn rs;
+    call zname;
+    call zchain;
+    kzj += 1
+  until kzj == kzk;
+  burn kzl;
+  jzy ^= jzw / 32;
+  from kzm == 0 do
+    skip
+  loop
+    kzm += 1;
+    call zbit;
+    jzy += 1
+  until jzy == kzk;
+  burn kzm;
+  burn jzy;
+  nd[jza] ^= kzh;
+  burn kzh;
+  burn kzk;
+  burn kzj;
+  burn jzx;
+  burn jzw;
+  burn jzo;
+  burn jzs;
+  burn jzc
+
+procedure wtokens
+  from jzb == 0 do
+    skip
+  loop
+    jza ^= ifo[jzb];
+    kzn ^= nbt[jza];
+    if kzn then
+      call wpebble
+    fi kzn;
+    burn kzn;
+    burn jza;
+    jzb += 1
+  until jzb >= nifo;
+  burn jzb;
+  burn jzt

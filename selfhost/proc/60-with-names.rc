@@ -1,0 +1,171 @@
+procedure rlet
+  if rph == 0 then
+    jwa ^= nd[rnode];
+    if jwa == 0 then
+      rt ^= nc[rnode];
+      call refuse_at
+    fi jwa == 0;
+    burn jwa;
+    rwe ^= rnode;
+    rwq ^= 1;
+    call rpush;
+    rwe ^= na[rnode];
+    call rpush
+  else
+    call tlocal;
+    call rbind;
+    tyn ^= nv[rnode];
+    vty[tyn] ^= tlt;
+    burn tyn;
+    burn tlt
+  fi rph == 0
+
+procedure rwlets
+  jwb ^= nb[rnode];
+  from jwc == 0 do
+    skip
+  loop
+    jwc += 1;
+    jwd ^= nk[jwb];
+    jwl += jwd == S_LET;
+    if jwd == S_LET && rph == 1 then
+      jwe ^= nt[jwb];
+      jwf ^= tid[jwe];
+      jwg ^= nv[jwb];
+      ikind[jwf] ^= K_VAR;
+      ival[jwf] ^= jwg;
+      ropen -= 1;
+      burn jwg;
+      burn jwf;
+      burn jwe
+    fi jwd == S_LET && rph == 1;
+    burn jwd;
+    jwh ^= nx[jwb];
+    burn jwb;
+    jwb <=> jwh
+  until jwb == 0;
+  burn jwc
+
+procedure rwith
+  call rwlets;
+  if rph == 0 then
+    call wlimit;
+    lim ^= nwl + 1 >= NODE_MAX;
+    if lim then
+      rt ^= nt[rnode];
+      call refuse_at
+    fi lim;
+    burn lim;
+    wl[nwl] ^= rnode;
+    nwl += 1;
+    ropen += jwl != 0;
+    rwe ^= rnode;
+    rwq ^= 1;
+    call rpush;
+    rwe ^= nc[rnode];
+    call rpush;
+    rwe ^= nb[rnode];
+    call rpush
+  else
+    ropen -= jwl != 0
+  fi rph == 0;
+  burn jwl
+
+procedure zpush
+  if jyk != 0 then
+    rwe ^= jyk;
+    rwq ^= jyl;
+    call rpush
+  fi jyk != 0;
+  burn jyk;
+  burn jyl
+
+procedure zvisit
+  call rpop;
+  jym ^= nk[rnode];
+  jyk ^= nx[rnode];
+  jyl ^= rph;
+  call zpush;
+  jyn ^= (jym == S_UPD || jym == S_SWAP || jym == S_IF || jym == S_FROM || (jym >= S_CALL && jym <= S_OUT)) + 3 * (jym == S_ASSERT) + 8 * (jym == S_LOCAL) + 10 * (jym == S_FOR) + 5 * (jym == S_LET);
+  jyd += jyn << rph;
+  burn jyn;
+  jyg ^= jyd > WITH_SAT;
+  if jyg then
+    burn jyd;
+    jyd ^= WITH_SAT
+  fi jyg;
+  burn jyg;
+  if jym == S_IF || jym == S_FROM || jym == S_LOCAL then
+    jyk ^= nb[rnode];
+    jyl ^= rph;
+    call zpush
+  fi jym == S_IF || jym == S_FROM || jym == S_LOCAL;
+  if jym == S_IF || jym == S_FROM || jym == S_FOR || jym == S_WITH then
+    jyk ^= nc[rnode];
+    jyl ^= rph;
+    call zpush
+  fi jym == S_IF || jym == S_FROM || jym == S_FOR || jym == S_WITH;
+  if jym == S_WITH then
+    jyk ^= nb[rnode];
+    jyl ^= rph + (rph < WSH_MAX);
+    call zpush
+  fi jym == S_WITH;
+  if jym == S_WITH && jyo then
+    wn2[jyp] ^= rnode;
+    jyp += 1
+  fi jym == S_WITH && jyo;
+  burn jym;
+  burn rph;
+  burn rnode
+
+procedure wsize
+  jyc ^= rsp;
+  jyk ^= nc[jyq];
+  call zpush;
+  jyk ^= nb[jyq];
+  jyl ^= 1;
+  call zpush;
+  from jyr == 0 do
+    skip
+  loop
+    jyr += 1;
+    call zvisit
+  until rsp == jyc;
+  burn jyr;
+  burn jyc
+
+procedure wlimit
+  jyi <=> rnode;
+  jys <=> rph;
+  jyo ^= 1;
+  jyq ^= jyi;
+  call wsize;
+  burn jyq;
+  burn jyo;
+  jyt ^= jyd > WITH_LIMIT;
+  burn jyd;
+  if jyp != 0 then
+    from jyu == 0 do
+      skip
+    loop
+      jyq ^= wn2[jyu];
+      wn2[jyu] ^= jyq;
+      if jyt then
+        call wsize;
+        jyv += jyd > WITH_LIMIT;
+        burn jyd
+      fi jyt;
+      burn jyq;
+      jyu += 1
+    until jyu == jyp;
+    burn jyu
+  fi jyp != 0;
+  burn jyp;
+  if jyt && jyv == 0 then
+    rt ^= nt[jyi];
+    call refuse_at
+  fi jyt && jyv == 0;
+  burn jyv;
+  burn jyt;
+  jys <=> rph;
+  jyi <=> rnode

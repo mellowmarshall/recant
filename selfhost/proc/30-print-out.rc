@@ -220,6 +220,9 @@ procedure wstep
   if wph != PH_NEXT && wk >= S_UPD && wk <= S_ASSERT then
     call wstmt
   fi wph != PH_NEXT && wk >= S_UPD && wk <= S_ASSERT;
+  if wph != PH_NEXT && (wk == S_WITH || wk == S_LET) then
+    call wwith
+  fi wph != PH_NEXT && (wk == S_WITH || wk == S_LET);
   if wph != PH_NEXT && wk >= D_CONST && wk <= D_PROC then
     call wdecl
   fi wph != PH_NEXT && wk >= D_CONST && wk <= D_PROC;

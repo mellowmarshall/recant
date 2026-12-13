@@ -1,0 +1,52 @@
+// run: [0, 0, 0, 0, 0, 0, 0] in [3] -> [3, 3, 0, 3162431569, 1813264825, 4221556850, 3132934174] out [3162431569, 1813264825, 4221556850, 3132934174] with fuel 4 with budget 4 with horizon
+
+const K0 = 0x03020100
+const K1 = 0x07060504
+const IV2 = 0x6c796765
+const IV3 = 0x74656462
+const GOLD = 0x9E3779B9
+
+n i w v0 v1 v2 v3
+
+procedure round
+  v0 += v1;
+  v1 rotl= 5;
+  v1 ^= v0;
+  v0 rotl= 16;
+  v2 += v3;
+  v3 rotl= 8;
+  v3 ^= v2;
+  v0 += v3;
+  v3 rotl= 7;
+  v3 ^= v0;
+  v2 += v1;
+  v1 rotl= 13;
+  v1 ^= v2;
+  v2 rotl= 16
+
+procedure main
+  in_exch n;
+  v0 ^= K0;
+  v1 ^= K1;
+  v2 ^= IV2 ^ K0;
+  v3 ^= IV3 ^ K1;
+  from i == 0 do
+    skip
+  loop
+    w ^= i * GOLD;
+    v3 ^= w;
+    call round;
+    call round;
+    v0 ^= w;
+    w ^= i * GOLD;
+    i += 1
+  until i == n;
+  v2 ^= 0xFF;
+  call round;
+  call round;
+  call round;
+  call round;
+  out_commit v0;
+  out_commit v1;
+  out_commit v2;
+  out_commit v3

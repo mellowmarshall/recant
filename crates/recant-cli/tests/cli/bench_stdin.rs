@@ -852,7 +852,7 @@ fn bench_help_man_and_completions_list_stdin() {
     for (shell, want) in [
         (
             "bash",
-            "\"--store --set --input --engine --iterations --warmup --fuel --budget --steps --opt --compare-opt --round-trip --zero-burn --json --markdown --save-baseline --baseline --fail-on-regression --max-regression-pct --stdin-filepath\"",
+            "\"--store --set --input --engine --against --iterations --warmup --fuel --budget --steps --opt --compare-opt --round-trip --zero-burn --json --markdown --save-baseline --baseline --fail-on-regression --max-regression-pct --stdin-filepath\"",
         ),
         (
             "fish",

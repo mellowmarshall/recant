@@ -1,0 +1,28 @@
+// run: [0, 0, 0, 0, 0] in [3] -> [3, 3, 1063713196, 0, 0] out [1063713196] with fuel 12 with budget 12 with horizon
+
+const POLY_LO = 0x6DB88320
+const TOP_BIT = 0x80000000
+
+n i reg b
+
+procedure main
+  in_exch n;
+  reg ^= 0xFFFFFFFF;
+  from i == 0 do
+    skip
+  loop
+    b ^= (i * 31 + 7) & 255;
+    reg ^= b;
+    for k = 0 to 7 do
+      reg rotr= 1;
+      if reg & TOP_BIT then
+        reg ^= POLY_LO
+      else
+        skip
+      fi reg & TOP_BIT
+    rof;
+    b ^= (i * 31 + 7) & 255;
+    i += 1
+  until i == n;
+  reg ^= 0xFFFFFFFF;
+  out_commit reg

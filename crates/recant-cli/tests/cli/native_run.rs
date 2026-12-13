@@ -99,10 +99,8 @@ fn native_refuses_the_mir_and_emu_only_options_and_other_commands() {
         assert_eq!(r.code, Exit::Usage, "{args:?}: {r:?}");
         assert!(r.err.contains(msg), "{args:?}: {r:?}");
     }
-    for cmd in ["bench", "fuzz"] {
-        let r = recant(&[cmd, &file, "--engine", "native"]);
-        assert_eq!(r.code, Exit::Usage, "{cmd}: {r:?}");
-    }
+    let r = recant(&["fuzz", &file, "--engine", "native"]);
+    assert_eq!(r.code, Exit::Usage, "{r:?}");
 }
 
 fn copier() -> (Temp, Temp, PathBuf) {

@@ -13,7 +13,7 @@ const DIR_FLAGS: [(&str, &str); 4] = [
     ("doc", "--out"),
     ("man", "--out"),
 ];
-const FILE_FLAGS: [&str; 13] = [
+const FILE_FLAGS: [&str; 14] = [
     "-o",
     "--out",
     "--budgets",
@@ -27,6 +27,7 @@ const FILE_FLAGS: [&str; 13] = [
     "--save-baseline",
     "--emit-rc",
     "--verify-ort",
+    "--against",
 ];
 const FREE_FLAGS: [&str; 23] = [
     "--commands",
@@ -169,7 +170,8 @@ fn engine_values_match_each_real_parser() {
         let want: &[&str] = match spec.name {
             "repl" => &["mir", "emu"],
             "run" | "test" => &["mir", "emu", "both", "native"],
-            "fuzz" | "bench" | "doc" => &["mir", "emu", "both"],
+            "bench" => &["mir", "emu", "both", "native"],
+            "fuzz" | "doc" => &["mir", "emu", "both"],
             other => panic!("`{other}` takes --engine: add its values to this test"),
         };
         assert_eq!(values, want, "{} --engine", spec.name);

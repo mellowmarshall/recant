@@ -159,4 +159,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_native_c_matches_every_run_line_of_spec_lang",
         &[(Parse, 390_000), (Child, 140)],
     ),
+    (
+        "tier2_native_bench_corpus_stays_near_c",
+        &[(Parse, 9_300), (Child, 5)],
+    ),
 ];

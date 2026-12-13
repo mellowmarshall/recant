@@ -90,7 +90,7 @@ fn value_kind(cmd: &str, flag: &str) -> ValueKind {
         "--out" if matches!(cmd, "doc" | "man") => ValueKind::Dir,
         "-o" | "--out" | "--budgets" | "--params" | "--vectors" | "--load" | "--script"
         | "--stdin-filepath" | "--cmos-rv32" | "--baseline" | "--save-baseline" | "--emit-rc"
-        | "--verify-ort" => ValueKind::File,
+        | "--against" | "--verify-ort" => ValueKind::File,
         _ => ValueKind::Free,
     }
 }

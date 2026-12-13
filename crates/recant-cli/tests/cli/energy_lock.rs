@@ -5,7 +5,7 @@
 //! repository of its own.
 
 use crate::support::Temp;
-use recant_cli::energy_lock::{Entry, Lock, judge, parse, parse_under, raises, render};
+use recant_cli::energy_lock::{Entry, Lock, judge, parse, parse_base, parse_under, raises, render};
 use recant_cli::energy_programs::{Costed, native};
 use recant_mir::cost::{CLASS_COUNT, CLASSES};
 use std::path::Path;
@@ -73,15 +73,25 @@ fn without_class(text: &str, name: &str) -> String {
 }
 
 #[test]
-fn a_lock_written_before_a_class_reads_it_as_0() {
+fn a_base_lock_written_before_a_class_reads_it_as_0() {
     let text = std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock");
     let old = without_class(&text, "io");
     assert!(old.contains("memory control [contract data"), "{old}");
-    assert_eq!(parse(&old), parse(&text));
-    assert_eq!(parse_under(&old), parse_under(&text));
-    assert_eq!(raises(&parse(&old).unwrap(), &committed()), Vec::new());
+    assert_eq!(parse_base(&old), parse(&text));
+    assert_eq!(raises(&parse_base(&old).unwrap(), &committed()), Vec::new());
     let renamed = old.replacen(" control ", " cycles ", 1);
-    assert!(parse(&renamed).unwrap_err().contains("no class `cycles`"));
+    assert!(
+        parse_base(&renamed)
+            .unwrap_err()
+            .contains("no class `cycles`")
+    );
+    for refused in [parse(&old).map(|_| ()), parse_under(&old).map(|_| ())] {
+        let e = refused.unwrap_err();
+        assert!(
+            e.contains("the columns line does not name class `io`"),
+            "{e}"
+        );
+    }
 }
 
 #[test]
@@ -331,6 +341,38 @@ fn the_ratchet_binary_reads_its_base_and_body_from_git() {
     assert!(ok && out.contains("nothing is locked yet"), "{out}");
     let (ok, out) = ratchet(d, &[], &[]);
     assert!(!ok && out.contains("no base"), "{out}");
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn the_ratchet_refuses_a_head_lock_that_names_too_few_classes() {
+    let dir = Temp::new("ratchet-columns-repo");
+    let d = dir.path();
+    std::fs::create_dir_all(d).expect("a directory");
+    git(d, &["init", "-q"]);
+    let text = std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock");
+    let io = CLASSES.iter().position(|c| *c == "io").expect("io");
+    let base = bumped(&committed(), |c| c[io] = 3);
+    let under = parse_under(&text).expect("the second column");
+    std::fs::write(d.join("energy.lock"), render(&base, &under)).expect("the base");
+    git(d, &["add", "energy.lock"]);
+    git(d, &["commit", "-q", "-m", "a base with io 3"]);
+    let one_class = "# PROGRAM PROCEDURE data [contract data] | unbounded REASON\np main 1\n";
+    for (head, class) in [
+        (one_class.to_string(), "erased_bits"),
+        (without_class(&text, "io"), "io"),
+    ] {
+        std::fs::write(d.join("energy.lock"), head).expect("the head");
+        let (ok, out) = ratchet(d, &["--base", "HEAD"], &[]);
+        let want = format!("the columns line does not name class `{class}`");
+        assert!(
+            !ok && out.contains(&want) && !out.contains("raise(s)"),
+            "{out}"
+        );
+    }
+    std::fs::write(d.join("energy.lock"), &text).expect("the committed lock");
+    let (ok, out) = ratchet(d, &["--base", "HEAD"], &[]);
+    assert!(ok && out.contains("0 raise(s)"), "{out}");
     std::fs::remove_dir_all(d).ok();
 }
 

@@ -8,7 +8,9 @@
 //! **Attojoules only here, in the report.** Each worst case is priced by
 //! the recant-energy parameter set (`--params`, default the stage-2 set)
 //! and labelled by it (`recant_energy::label`: CALIBRATED where the
-//! simulation gate, #23, is closed at the set's pick, else UNCALIBRATED). The counts map to the set's classes: `data` to
+//! simulation gate, #23, is closed at the set's pick, else UNCALIBRATED);
+//! the report's one label is that of the most events of each class over
+//! its priced procedures, so it names every class any figure prices. The counts map to the set's classes: `data` to
 //! `forward` (the set prices `uncompute` the same), `erased_bits / 32`
 //! to `burn`, `parks` to `park`, `memory`, `control` and `io` to theirs
 //! ([`set_counts`]);
@@ -423,12 +425,12 @@ pub(crate) fn command_with_manifest(
         .filter(|n| picked(&n.proc))
         .collect();
     let mut rows: Vec<Row> = Vec::new();
-    let mut set_label = String::new();
+    let mut every: Option<Events> = None;
     for (p, name) in c.procs() {
         let (worst, why, aj) = match c.costs.of(p) {
             Ok(e) => {
-                let (r, l) = priced(params, e).map_err(|e| fail(Exit::Usage, e))?;
-                set_label = l;
+                let (r, _) = priced(params, e).map_err(|e| fail(Exit::Usage, e))?;
+                every = Some(every.unwrap_or_default().max(*e));
                 (Some(*e), None, Some(r))
             }
             Err(u) => (
@@ -441,6 +443,10 @@ pub(crate) fn command_with_manifest(
             rows.push((name.to_string(), worst, why, aj, c.under_contract(p)));
         }
     }
+    let set_label = match every {
+        Some(e) => priced(params, &e).map_err(|e| fail(Exit::Usage, e))?.1,
+        None => String::new(),
+    };
     let notes: Vec<Note> = blame(&c)
         .into_iter()
         .filter(|n| !(a.summary && n.code == Code::StatementEvents) && picked(&n.proc))

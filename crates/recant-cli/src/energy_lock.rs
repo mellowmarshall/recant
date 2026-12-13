@@ -7,10 +7,11 @@
 //!
 //! **The format.** Comment lines start with `#`. Each other line is one
 //! procedure: `PROGRAM PROCEDURE` and either the counts, one for each class
-//! the columns line names ([`COLUMNS`], `recant_mir::cost::CLASSES` when
-//! written; a class it does not name counts 0, so a lock written before a
-//! class was added reads with that class at 0), or `unbounded` and the
-//! reason. A bounded line may add a second column (#440): [`UNDER`] and as
+//! the columns line names ([`COLUMNS`]: every class of
+//! `recant_mir::cost::CLASSES`, or [`parse`] refuses the lock), or
+//! `unbounded` and the reason. Only the ratchet's base lock may name fewer
+//! ([`parse_base`]): a class it does not name counts 0 there, so a base
+//! written before a class was added reads with that class at 0. A bounded line may add a second column (#440): [`UNDER`] and as
 //! many counts more,
 //! the procedure's worst case under the lifter's entry contract
 //! (`recant_mir::cost::under`), for a lifted `main` with a loop whose
@@ -103,20 +104,27 @@ pub fn render(lock: &Lock, under: &Under) -> String {
 }
 
 /// Read a lock file: the general counts, the ones budgets and the ratchet
-/// read (the second column is [`parse_under`]'s).
+/// read (the second column is [`parse_under`]'s). Refused: a columns line
+/// that does not name every class.
 pub fn parse(text: &str) -> Result<Lock, String> {
-    read(text).map(|(lock, _)| lock)
+    read(text, false).map(|(lock, _)| lock)
 }
 
-/// The second column of a lock file.
+/// [`parse`] for the ratchet's base lock: a class its columns line does
+/// not name counts 0.
+pub fn parse_base(text: &str) -> Result<Lock, String> {
+    read(text, true).map(|(lock, _)| lock)
+}
+
+/// The second column of a lock file, refused as [`parse`] refuses.
 pub fn parse_under(text: &str) -> Result<Under, String> {
-    read(text).map(|(_, under)| under)
+    read(text, false).map(|(_, under)| under)
 }
 
 /// The class index of each count, from the columns line of `text`
 /// ([`COLUMNS`]); without one, `CLASSES`. Refused: a class not in
-/// `CLASSES`, or one named twice.
-fn columns(text: &str) -> Result<Vec<usize>, String> {
+/// `CLASSES`, one named twice, and (unless `base`) a class not named.
+fn columns(text: &str, base: bool) -> Result<Vec<usize>, String> {
     let Some(names) = text.lines().find_map(|l| l.strip_prefix(COLUMNS)) else {
         return Ok((0..CLASSES.len()).collect());
     };
@@ -128,7 +136,12 @@ fn columns(text: &str) -> Result<Vec<usize>, String> {
         }
         ks.push(k);
     }
-    Ok(ks)
+    match CLASSES.iter().enumerate().find(|(k, _)| !ks.contains(k)) {
+        Some((_, name)) if !base => Err(format!(
+            "{PATH}: the columns line does not name class `{name}`"
+        )),
+        _ => Ok(ks),
+    }
 }
 
 /// The counts of `text`, one for each class of `cols`.
@@ -148,9 +161,9 @@ fn counts(text: &str, cols: &[usize]) -> Option<Events> {
     Some(e)
 }
 
-/// Read a lock file: both columns.
-fn read(text: &str) -> Result<(Lock, Under), String> {
-    let cols = columns(text)?;
+/// Read a lock file: both columns (`base`: [`parse_base`]'s rule).
+fn read(text: &str, base: bool) -> Result<(Lock, Under), String> {
+    let cols = columns(text, base)?;
     let of = |t: &str| counts(t, &cols);
     let mut lock = Lock::new();
     let mut under = Under::new();

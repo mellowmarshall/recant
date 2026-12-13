@@ -146,7 +146,7 @@ fn ratchet(base: Option<&str>, body: Option<&str>, lock_path: &Path) -> Result<b
     if !found {
         return Err(format!("git show {start}:{git_path} failed"));
     }
-    let old = energy_lock::parse(&old)?;
+    let old = energy_lock::parse_base(&old)?;
     let new = energy_lock::parse(
         &std::fs::read_to_string(lock_path).map_err(|e| format!("{}: {e}", lock_path.display()))?,
     )?;

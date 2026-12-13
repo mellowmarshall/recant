@@ -2,7 +2,8 @@
 //! `out_commit`, through the real `recant` binary:
 //! - `recant cost` counts `spec/lang/io/stream.rc`'s three crossings and
 //!   `spec/lang/ed2027/pipeline.rc`'s two as `io`, none as `memory`, and
-//!   prices them;
+//!   prices them; the report's label names `class io` when any of its
+//!   procedures crosses, whichever procedure comes last;
 //! - `recant profile` counts them as `io` at both levels, and `--energy`
 //!   prices each at the default set's `io` cost;
 //! - `#[budget(io <= N)]` passes at the worst case and is refused one
@@ -49,6 +50,44 @@ fn io_cost_counts_each_crossing_of_the_horizon() {
         p.out.contains(" memory=0 control=37 io=2  aJ "),
         "{}",
         p.out
+    );
+}
+
+/// The label of `recant cost FILE --summary`'s report, in both forms.
+fn labels(file: &str) -> (String, String) {
+    let c = recant(&["cost", file, "--summary"]);
+    assert_eq!(c.code, Exit::Ok, "{c:?}");
+    let head = c.out.lines().next().expect("the header").to_string();
+    let j = recant(&["cost", file, "--summary", "--json"]);
+    assert_eq!(j.code, Exit::Ok, "{j:?}");
+    let label = j.out.split("\"label\":\"").nth(1).expect("a label");
+    (head, label.split('"').next().expect("its end").to_string())
+}
+
+#[test]
+fn io_cost_labels_every_class_any_figure_prices() {
+    for (rel, io) in [("ed2027/pipeline.rc", 2), ("../bench/siphash.rc", 5)] {
+        let f = spec(rel);
+        let c = recant(&["cost", &f, "--summary"]);
+        let rows: Vec<&str> = c.out.lines().filter(|l| l.contains("  aJ ")).collect();
+        assert!(rows.len() > 1, "{rel}: more than one procedure: {}", c.out);
+        assert!(
+            rows.iter().any(|r| r.contains(&format!(" io={io}  aJ "))),
+            "{rel}"
+        );
+        assert!(
+            rows.last().expect("a row").contains(" io=0  aJ "),
+            "{rel}: {}",
+            c.out
+        );
+        let (head, json) = labels(&f);
+        assert!(head.contains(", class io, "), "{rel}: {head}");
+        assert!(json.contains(", class io, "), "{rel}: {json}");
+    }
+    let (head, json) = labels(&examples_dir().join("dot_product.rc").display().to_string());
+    assert!(
+        !head.contains("class io") && !json.contains("class io"),
+        "{head}"
     );
 }
 

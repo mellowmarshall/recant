@@ -75,18 +75,18 @@ procedure ystep
     ypl ^= nb[rnode];
     call yplace
   fi yk2 == S_SWAP;
-  if yk2 == S_FOR || yk2 == S_LOCAL || yk2 == S_BURN || yk2 == S_IN then
+  if yk2 == S_FOR || yk2 == S_LOCAL || yk2 == S_LET || yk2 == S_BURN || yk2 == S_IN then
     yv ^= nv[rnode];
     call ytest
-  fi yk2 == S_FOR || yk2 == S_LOCAL || yk2 == S_BURN || yk2 == S_IN;
-  if yk2 == S_IF || yk2 == S_FROM || yk2 == S_FOR then
+  fi yk2 == S_FOR || yk2 == S_LOCAL || yk2 == S_LET || yk2 == S_BURN || yk2 == S_IN;
+  if yk2 == S_IF || yk2 == S_FROM || yk2 == S_FOR || yk2 == S_WITH then
     rwe ^= nc[rnode];
     call rpush
-  fi yk2 == S_IF || yk2 == S_FROM || yk2 == S_FOR;
-  if yk2 == S_IF || yk2 == S_FROM || yk2 == S_LOCAL then
+  fi yk2 == S_IF || yk2 == S_FROM || yk2 == S_FOR || yk2 == S_WITH;
+  if yk2 == S_IF || yk2 == S_FROM || yk2 == S_LOCAL || yk2 == S_WITH then
     rwe ^= nb[rnode];
     call rpush
-  fi yk2 == S_IF || yk2 == S_FROM || yk2 == S_LOCAL;
+  fi yk2 == S_IF || yk2 == S_FROM || yk2 == S_LOCAL || yk2 == S_WITH;
   if yk2 == S_CALL || yk2 == S_UNCALL then
     call ycargs;
     call ycall
@@ -119,9 +119,15 @@ procedure yquery
   burn ysg;
   call yclear;
   if yhit != 0 then
-    yv ^= na[yk];
-    rt ^= nt[yv];
-    call refuse_at
+    jzd ^= yk;
+    call wctx;
+    if jzc == 0 then
+      yv ^= na[yk];
+      rt ^= nt[yv];
+      call refuse_at
+    fi jzc == 0;
+    nbt[yk] ^= 1;
+    burn jzc
   fi yhit != 0;
   burn yhit
 

@@ -198,16 +198,16 @@ procedure gstep
     yv ^= nv[rnode];
     call ytest
   fi zk4 == N_NAME || (zk4 >= S_BURN && zk4 <= S_OUT);
-  if zk4 == N_UN || zk4 == N_BIN || zk4 == N_IDX || zk4 == S_UPD || zk4 == S_SWAP || zk4 == S_IF || zk4 == S_FROM || zk4 == S_LOCAL || zk4 == S_ASSERT || zk4 == S_CALL || zk4 == S_UNCALL then
+  if zk4 == N_UN || zk4 == N_BIN || zk4 == N_IDX || zk4 == S_UPD || zk4 == S_SWAP || zk4 == S_IF || zk4 == S_FROM || zk4 == S_LOCAL || zk4 == S_ASSERT || zk4 == S_CALL || zk4 == S_UNCALL || zk4 == S_WITH || zk4 == S_LET then
     za4 ^= na[rnode];
     call gpush;
     za4 ^= nb[rnode];
     call gpush
-  fi zk4 == N_UN || zk4 == N_BIN || zk4 == N_IDX || zk4 == S_UPD || zk4 == S_SWAP || zk4 == S_IF || zk4 == S_FROM || zk4 == S_LOCAL || zk4 == S_ASSERT || zk4 == S_CALL || zk4 == S_UNCALL;
-  if zk4 == S_IF || zk4 == S_FROM || zk4 == S_FOR then
+  fi zk4 == N_UN || zk4 == N_BIN || zk4 == N_IDX || zk4 == S_UPD || zk4 == S_SWAP || zk4 == S_IF || zk4 == S_FROM || zk4 == S_LOCAL || zk4 == S_ASSERT || zk4 == S_CALL || zk4 == S_UNCALL || zk4 == S_WITH || zk4 == S_LET;
+  if zk4 == S_IF || zk4 == S_FROM || zk4 == S_FOR || zk4 == S_WITH then
     za4 ^= nc[rnode];
     call gpush
-  fi zk4 == S_IF || zk4 == S_FROM || zk4 == S_FOR;
+  fi zk4 == S_IF || zk4 == S_FROM || zk4 == S_FOR || zk4 == S_WITH;
   if zk4 == S_IF || zk4 == S_FROM || zk4 == S_LOCAL then
     za4 ^= nd[rnode];
     call gpush

@@ -1,0 +1,49 @@
+procedure wwith
+  if wph == 0 then
+    wq ^= PH_NEXT;
+    call wself
+  fi wph == 0;
+  if wk == S_LET then
+    pk ^= T_LET;
+    call putkw;
+    call putsp;
+    wtn ^= wnode;
+    call wtyp;
+    wtn ^= wnode;
+    pt ^= nt[wnode];
+    call puttok;
+    call putsp;
+    ob ^= 61;
+    call putb;
+    call putsp;
+    we ^= na[wnode];
+    call wpush
+  fi wk == S_LET;
+  if wk == S_WITH && wph == 2 then
+    ind -= 1;
+    call putnl;
+    pk ^= T_END;
+    call putkw
+  fi wk == S_WITH && wph == 2;
+  if wk == S_WITH && wph == 1 then
+    ind -= 1;
+    call putnl;
+    pk ^= T_DO;
+    call putkw;
+    ind += 1;
+    call putnl;
+    wq ^= 2;
+    call wself;
+    we ^= nc[wnode];
+    call wpush
+  fi wk == S_WITH && wph == 1;
+  if wk == S_WITH && wph == 0 then
+    pk ^= T_WITH;
+    call putkw;
+    ind += 1;
+    call putnl;
+    wq ^= 1;
+    call wself;
+    we ^= nb[wnode];
+    call wpush
+  fi wk == S_WITH && wph == 0

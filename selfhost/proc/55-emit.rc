@@ -25,6 +25,12 @@ procedure estmt
   if rk == S_LOCAL then
     call elocal
   fi rk == S_LOCAL;
+  if rk == S_WITH then
+    call ewith
+  fi rk == S_WITH;
+  if rk == S_LET then
+    call elet
+  fi rk == S_LET;
   if rk >= S_CALL then
     call esimple
   fi rk >= S_CALL

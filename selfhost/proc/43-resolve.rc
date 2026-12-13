@@ -268,6 +268,12 @@ procedure rkind
   if rk == S_LOCAL then
     call rlocal
   fi rk == S_LOCAL;
+  if rk == S_WITH then
+    call rwith
+  fi rk == S_WITH;
+  if rk == S_LET then
+    call rlet
+  fi rk == S_LET;
   if rk >= S_CALL then
     call rsimple
   fi rk >= S_CALL
@@ -316,7 +322,10 @@ procedure resolve
   call rdecls;
   nslot ^= nvar;
   call rprocs;
+  call wchecks;
   call pwrites;
   call rfiwrites;
+  call wtokens;
   call rframes;
-  call pchecks
+  call pchecks;
+  call tflush

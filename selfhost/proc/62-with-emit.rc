@@ -1,0 +1,81 @@
+procedure elet
+  if rph == 0 then
+    env ^= nv[rnode];
+    call cvn;
+    qs ^= Q_XOREQ;
+    call cputs;
+    rwq ^= 1;
+    call eself;
+    rwe ^= na[rnode];
+    call rpush
+  else
+    qs ^= Q_SEMI;
+    call cputs
+  fi rph == 0
+
+procedure ewlets
+  jxa ^= nb[rnode];
+  from jxb == 0 do
+    skip
+  loop
+    jxb += 1;
+    jxc ^= nk[jxa];
+    if jxc == S_LET then
+      exi ^= nv[jxa];
+      call ezero;
+      burn exi
+    fi jxc == S_LET;
+    burn jxc;
+    jxd ^= nx[jxa];
+    burn jxa;
+    jxa <=> jxd
+  until jxa == 0;
+  burn jxb;
+  jxa ^= nd[rnode];
+  from jxb == 0 do
+    skip
+  loop
+    jxb += 1;
+    exi ^= nv[jxa];
+    call ezero;
+    burn exi;
+    jxd ^= nx[jxa];
+    burn jxa;
+    jxa <=> jxd
+  until jxa == 0;
+  burn jxb
+
+procedure ewith
+  jxe ^= rph & 3;
+  jxf ^= (rph >> 2) + (rph == 0) * edir;
+  if jxe == 0 then
+    call ewlets;
+    rwq ^= 1 + 4 * jxf;
+    call eself;
+    burn edir;
+    elh ^= nb[rnode];
+    call elist
+  fi jxe == 0;
+  if jxe == 1 then
+    burn edir;
+    edir ^= jxf;
+    rwq ^= 2 + 4 * jxf;
+    call eself;
+    elh ^= nc[rnode];
+    call elist
+  fi jxe == 1;
+  if jxe == 2 then
+    burn edir;
+    edir ^= 1;
+    rwq ^= 3 + 4 * jxf;
+    call eself;
+    elh ^= nb[rnode];
+    call elist
+  fi jxe == 2;
+  if jxe == 3 then
+    burn edir;
+    edir ^= jxf;
+    call ewlets
+  fi jxe == 3;
+  burn jxf;
+  burn jxe

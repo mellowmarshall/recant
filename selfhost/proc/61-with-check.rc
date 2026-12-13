@@ -1,0 +1,373 @@
+procedure wfound
+  jya ^= jwy == 0;
+  if jya then
+    jwy ^= jww + 1
+  fi jya;
+  burn jya
+
+procedure wabfind
+  from jxb == 0 do
+    skip
+  loop
+    jxc ^= wab[jxb];
+    jwt += jxc == jwo;
+    burn jxc;
+    jxb += 1
+  until jxb >= jxa || jwt != 0;
+  burn jxb
+
+procedure wref
+  jwr ^= jwp == 0 && (rph == 0 || jwo < nvar);
+  if jwr && wmo != 3 then
+    jwt ^= wmk[jwo]
+  fi jwr && wmo != 3;
+  if jwp == 1 && jxa != 0 then
+    call wabfind
+  fi jwp == 1 && jxa != 0;
+  if wmo == 1 && jwr && jwt == 0 then
+    wmk[jwo] += 1;
+    wcl[jxd] ^= jwo;
+    jxd += 1
+  fi wmo == 1 && jwr && jwt == 0;
+  if wmo == 1 && jwp == 1 && jwt == 0 then
+    wab[jxa] ^= jwo;
+    jxa += 1
+  fi wmo == 1 && jwp == 1 && jwt == 0;
+  if wmo == 2 && jwq && jwt != 0 then
+    call wfound
+  fi wmo == 2 && jwq && jwt != 0;
+  if wmo == 3 && jwp == 0 && jwo >= PBASE then
+    jxc ^= qtr[jwo - PBASE];
+    qtr[jwo - PBASE] += jxc == 0;
+    burn jxc;
+    jxc ^= qtw[jwo - PBASE];
+    qtw[jwo - PBASE] += jxc == 0 && jwq;
+    burn jxc
+  fi wmo == 3 && jwp == 0 && jwo >= PBASE;
+  burn jwt;
+  burn jwr;
+  burn jwq;
+  burn jwp;
+  burn jwo
+
+procedure wplace
+  jwm ^= nk[jwl];
+  jwo ^= nv[jwl];
+  jxe ^= npa[jwl];
+  jwp ^= jwm == N_IDX && jxe == 0;
+  burn jxe;
+  call wref;
+  if jwm == N_IDX && wmo != 2 then
+    rwe ^= na[jwl];
+    rwq ^= rph;
+    call rpush
+  fi jwm == N_IDX && wmo != 2;
+  burn jwm;
+  burn jwl
+
+procedure wexpr1
+  if jwk == N_NAME then
+    jwo ^= nv[rnode];
+    call wref
+  fi jwk == N_NAME;
+  if jwk == N_UN || jwk == N_BIN then
+    rwe ^= na[rnode];
+    rwq ^= rph;
+    call rpush
+  fi jwk == N_UN || jwk == N_BIN;
+  if jwk == N_BIN then
+    rwe ^= nb[rnode];
+    rwq ^= rph;
+    call rpush
+  fi jwk == N_BIN
+
+procedure wpushx
+  if jwl != 0 && wmo != 2 then
+    rwe ^= jwl;
+    rwq ^= rph;
+    call rpush
+  fi jwl != 0 && wmo != 2;
+  burn jwl
+
+procedure wpushl
+  if jwl != 0 then
+    rwe ^= jwl;
+    rwq ^= rph;
+    call rpush
+  fi jwl != 0;
+  burn jwl
+
+procedure wargs
+  jxf ^= na[rnode];
+  from jxg == 0 do
+    skip
+  loop
+    jxg += 1;
+    jxh ^= nw[jxf];
+    jxi ^= qtr[jxh];
+    jxj ^= qtw[jxh];
+    if jxi || jxj then
+      jwm ^= nk[jxf];
+      jwo ^= nv[jxf];
+      jxe ^= npa[jxf];
+      jwp ^= jwm == N_IDX && jxe == 0;
+      burn jxe;
+      burn jwm;
+      jwq ^= jxj;
+      call wref
+    fi jxi || jxj;
+    burn jxj;
+    burn jxi;
+    burn jxh;
+    jxk ^= nx[jxf];
+    burn jxf;
+    jxf <=> jxk
+  until jxf == 0;
+  burn jxg
+
+procedure wcall
+  if rph == 0 then
+    burn jwx;
+    jwx ^= nt[rnode];
+    jwx -= 1
+  fi rph == 0;
+  jxl ^= na[rnode];
+  if jxl != 0 && wmo != 3 then
+    call wargs
+  fi jxl != 0 && wmo != 3;
+  burn jxl;
+  jxm ^= nv[rnode];
+  jxn ^= pvis[jxm];
+  if jxn == 0 && wmo != 3 then
+    pvis[jxm] ^= 1;
+    pvl[ypn] ^= jxm;
+    ypn += 1;
+    rwe ^= pbody[jxm];
+    rwq ^= 1;
+    call rpush
+  fi jxn == 0 && wmo != 3;
+  burn jxn;
+  burn jxm
+
+procedure wstmt1
+  burn jww;
+  if rph == 0 then
+    if jwk == S_UPD || jwk == S_SWAP then
+      jww ^= nt[jxo]
+    fi jwk == S_UPD || jwk == S_SWAP;
+    if jwk >= S_CALL && jwk <= S_OUT then
+      jww ^= nt[rnode];
+      jww -= 1
+    fi jwk >= S_CALL && jwk <= S_OUT;
+    if jwk == S_LET then
+      jww ^= nc[rnode]
+    fi jwk == S_LET
+  else
+    jww ^= jwx
+  fi rph == 0;
+  if jwk == S_UPD || jwk == S_SWAP then
+    jwl ^= jxo;
+    jwq ^= 1;
+    call wplace;
+    jxp ^= nb[rnode];
+    jws ^= nk[jxp];
+    if jws == N_IDX || jwk == S_SWAP then
+      jwl ^= jxp;
+      jwq ^= jwk == S_SWAP;
+      call wplace
+    else
+      jwl ^= jxp;
+      call wpushx
+    fi jws == N_IDX || jwk == S_SWAP;
+    burn jws;
+    burn jxp
+  fi jwk == S_UPD || jwk == S_SWAP;
+  if jwk == S_IF || jwk == S_FROM || jwk == S_WITH then
+    jwl ^= nc[rnode];
+    call wpushl;
+    jwl ^= nb[rnode];
+    call wpushl
+  fi jwk == S_IF || jwk == S_FROM || jwk == S_WITH;
+  if jwk == S_FOR then
+    jwl ^= nc[rnode];
+    call wpushl
+  fi jwk == S_FOR;
+  if jwk == S_LOCAL then
+    jwl ^= nb[rnode];
+    call wpushl
+  fi jwk == S_LOCAL;
+  if jwk == S_IF || jwk == S_FROM || jwk == S_LOCAL then
+    jwl ^= nd[rnode];
+    call wpushx
+  fi jwk == S_IF || jwk == S_FROM || jwk == S_LOCAL;
+  if jwk == S_IF || jwk == S_FROM || jwk == S_LOCAL || jwk == S_LET || jwk == S_ASSERT then
+    jwl ^= na[rnode];
+    call wpushx
+  fi jwk == S_IF || jwk == S_FROM || jwk == S_LOCAL || jwk == S_LET || jwk == S_ASSERT;
+  if jwk == S_LET || (jwk >= S_BURN && jwk <= S_OUT) then
+    jwo ^= nv[rnode];
+    jwq ^= jwk != S_OUT;
+    call wref
+  fi jwk == S_LET || (jwk >= S_BURN && jwk <= S_OUT);
+  if jwk >= S_BURN && jwk <= S_OUT && wmo == 1 then
+    call wfound
+  fi jwk >= S_BURN && jwk <= S_OUT && wmo == 1;
+  if jwk == S_CALL || jwk == S_UNCALL then
+    call wcall
+  fi jwk == S_CALL || jwk == S_UNCALL
+
+procedure wvisit
+  call rpop;
+  jwk ^= nk[rnode];
+  if jwk >= S_UPD then
+    jwn ^= nx[rnode];
+    if jwn != 0 then
+      rwe ^= jwn;
+      rwq ^= rph;
+      call rpush
+    fi jwn != 0;
+    burn jwn;
+    jxo ^= na[rnode];
+    call wstmt1;
+    burn jxo
+  else
+    call wexpr1
+  fi jwk >= S_UPD;
+  burn jwk;
+  burn rph;
+  burn rnode
+
+procedure wwalk
+  rwe ^= jwl;
+  call rpush;
+  burn jwl;
+  from jwj == 0 do
+    skip
+  loop
+    jwj += 1;
+    call wvisit
+  until rsp == 0;
+  burn jwj
+
+procedure wclear
+  from jxb == 0 do
+    skip
+  loop
+    jya ^= jxd != 0;
+    if jya then
+      jxd -= 1;
+      jwo ^= wcl[jxd];
+      wcl[jxd] ^= jwo;
+      wmk[jwo] -= 1;
+      burn jwo
+    fi jya;
+    burn jya;
+    jya ^= jxa != 0;
+    if jya then
+      jxa -= 1;
+      jwo ^= wab[jxa];
+      wab[jxa] ^= jwo;
+      burn jwo
+    fi jya;
+    burn jya;
+    jxb += 1
+  until jxd == 0 && jxa == 0;
+  burn jxb
+
+procedure wone
+  wmo ^= 1;
+  jwl ^= nb[jwi];
+  call wwalk;
+  call yclear;
+  jwz ^= jwy;
+  burn jwy;
+  wmo ^= 3;
+  jwl ^= nc[jwi];
+  call wwalk;
+  call yclear;
+  wmo ^= 2;
+  call wclear;
+  burn jww;
+  burn jwx;
+  jwv ^= (jwz != 0 && (jwy == 0 || jwz < jwy)) * jwz + (jwy != 0 && (jwz == 0 || jwy <= jwz)) * jwy;
+  burn jwz;
+  burn jwy;
+  jwu ^= tmin == 0 || (jwv != 0 && jwv < tmin);
+  if jwu && jwv != 0 then
+    burn tmin;
+    tmin ^= jwv
+  fi jwu && jwv != 0;
+  burn jwu;
+  burn jwv
+
+procedure wsum
+  wmo ^= 3;
+  from jwh == 0 do
+    skip
+  loop
+    jyb ^= pcnt[jwh];
+    if jyb != 0 then
+      jwl ^= pbody[jwh];
+      call wwalk
+    fi jyb != 0;
+    burn jyb;
+    jwh += 1
+  until jwh >= npr;
+  burn jwh;
+  burn wmo;
+  from jwg == 0 do
+    burn jxq;
+    call wsump;
+    jwg += 1
+  loop
+    skip
+  until jxq == 0;
+  burn jwg
+
+procedure wsump
+  from jwh == 0 do
+    skip
+  loop
+    jxf ^= arl[jwh];
+    jwm ^= nk[jxf];
+    jwo ^= nv[jxf];
+    jxe ^= npa[jxf];
+    jxh ^= nw[jxf];
+    jwp ^= (jwm == N_IDX && jxe == 1) || (jwm == N_NAME && jwo >= PBASE);
+    if jwp then
+      jxi ^= qtr[jxh];
+      jxj ^= qtr[jwo - PBASE];
+      qtr[jwo - PBASE] += jxi && !jxj;
+      jxq += jxi && !jxj;
+      burn jxj;
+      burn jxi;
+      jxi ^= qtw[jxh];
+      jxj ^= qtw[jwo - PBASE];
+      qtw[jwo - PBASE] += jxi && !jxj;
+      jxq += jxi && !jxj;
+      burn jxj;
+      burn jxi
+    fi jwp;
+    burn jwp;
+    burn jxh;
+    burn jxe;
+    burn jwo;
+    burn jwm;
+    burn jxf;
+    jwh += 1
+  until jwh >= narl;
+  burn jwh
+
+procedure wchecks
+  if nwl != 0 then
+    call wsum;
+    from jwf == 0 do
+      skip
+    loop
+      jwi ^= wl[jwf];
+      call wone;
+      burn jwi;
+      jwf += 1
+    until jwf == nwl;
+    burn jwf
+  fi nwl != 0

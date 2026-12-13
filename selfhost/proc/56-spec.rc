@@ -117,14 +117,14 @@ procedure sstep
   za4 ^= nx[rnode];
   call gpush;
   zk5 ^= nk[rnode];
-  if zk5 == S_IF || zk5 == S_FROM || zk5 == S_LOCAL then
+  if zk5 == S_IF || zk5 == S_FROM || zk5 == S_LOCAL || zk5 == S_WITH then
     za4 ^= nb[rnode];
     call gpush
-  fi zk5 == S_IF || zk5 == S_FROM || zk5 == S_LOCAL;
-  if zk5 == S_IF || zk5 == S_FROM || zk5 == S_FOR then
+  fi zk5 == S_IF || zk5 == S_FROM || zk5 == S_LOCAL || zk5 == S_WITH;
+  if zk5 == S_IF || zk5 == S_FROM || zk5 == S_FOR || zk5 == S_WITH then
     za4 ^= nc[rnode];
     call gpush
-  fi zk5 == S_IF || zk5 == S_FROM || zk5 == S_FOR;
+  fi zk5 == S_IF || zk5 == S_FROM || zk5 == S_FOR || zk5 == S_WITH;
   if zk5 == S_CALL || zk5 == S_UNCALL then
     za5 ^= na[rnode];
     if za5 != 0 then

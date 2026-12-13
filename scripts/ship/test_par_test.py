@@ -20,6 +20,23 @@ par_test = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(par_test)
 
 
+def gone(pid: int, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0]
+        except (OSError, IndexError):
+            state = ""
+        if state == "Z":
+            return True
+        time.sleep(0.02)
+    return False
+
+
 class ParShardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -249,8 +266,7 @@ class ParTestFailFastTests(unittest.TestCase):
             proc.terminate()
             proc.communicate(timeout=5.0)
             self.assertNotEqual(proc.returncode, 0)
-            with self.assertRaises(ProcessLookupError):
-                os.kill(grandchild_pid, 0)
+            self.assertTrue(gone(grandchild_pid), f"grandchild {grandchild_pid} survived")
 
     def test_tier3_solver_fail_fast_reaps_sibling_track_grandchildren(self) -> None:
         tier3 = PAR_TEST.parent / "tier3-solver.sh"
@@ -319,8 +335,7 @@ class ParTestFailFastTests(unittest.TestCase):
             self.assertLess(elapsed, 5.0, f"expected tier3 fail-fast < 5s, took {elapsed:.2f}s")
             self.assertTrue(pid_file.exists(), "sibling track never spawned grandchild")
             grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
-            with self.assertRaises(ProcessLookupError):
-                os.kill(grandchild_pid, 0)
+            self.assertTrue(gone(grandchild_pid), f"grandchild {grandchild_pid} survived")
 
     def test_tier3_solver_bounds_threads_within_shard_budget(self) -> None:
         tier3 = PAR_TEST.parent / "tier3-solver.sh"

@@ -116,7 +116,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // new and raised budgets alone (whole `aes128::encrypt_block`);
             // #1179 raised Emu, Interp, Lift, LiftIr and SmtIr by its
             // new budgets alone (whole `aes128::decrypt_block`)
-            (Emu, 730_669_000),
+            (Emu, 1_090_669_000),
             // #53 raised Interp by its differential η report's budget
             // alone (2_800_000)
             // #25 raised Emu, Interp, Query, Egraph, Compile, Lift, Core and
@@ -126,11 +126,13 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // (scoped/recursive_params.rc and scoped/recursive_fns.rc)
             // #2005 raised Compile by that sweep's raise alone (the aes.rc
             // block run lines)
-            (Interp, 154_000_000),
-            (Query, 2_617_000_000),
-            (Egraph, 3_300_000),
-            (Parse, 53_534_000),
-            (Compile, 311_962_000),
+            // #2009 raised Emu, Interp, Query, Egraph, Parse, Compile and Child
+            // by its `std/fft.rc` sweep's budget alone
+            (Interp, 188_000_000),
+            (Query, 2_656_000_000),
+            (Egraph, 3_315_000),
+            (Parse, 53_834_000),
+            (Compile, 661_962_000),
             (Lift, 800_100),
             (Deflate, 1_400_000),
             (Extern, 2_200_000),
@@ -142,7 +144,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Bank, 1_200_000),
             (Deck, 150_000_000),
             (DeckScan, 45_000_000),
-            (Child, 747),
+            (Child, 770),
         ],
     ),
 ];

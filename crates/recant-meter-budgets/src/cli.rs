@@ -169,4 +169,16 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source",
         &[(Parse, 16_000_000), (Child, 140)],
     ),
+    (
+        "tier2_stdlib_fft_q15_matches_recant_workloads_for_every_length_with_and_without_opt",
+        &[
+            (Emu, 360_000_000),
+            (Interp, 34_000_000),
+            (Query, 39_000_000),
+            (Egraph, 15_000),
+            (Parse, 300_000),
+            (Compile, 350_000_000),
+            (Child, 23),
+        ],
+    ),
 ];

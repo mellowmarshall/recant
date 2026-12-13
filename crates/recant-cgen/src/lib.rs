@@ -119,15 +119,10 @@ pub fn emit(m: &Module, msize: u32) -> Result<String, Error> {
         proc: "(module)".into(),
         why,
     })?;
-    let uses_memory = m.procs.iter().chain([&m.main]).any(|p| {
-        p.blocks
-            .iter()
-            .any(|b| b.body.iter().any(|i| matches!(i, Instr::Mem { .. })))
-    });
     let mut out = format!(
         "{RUNTIME}\n#define RC_NVARS ((size_t){})\n#define RC_MEMORY {}\n#define RC_MSIZE ((size_t){msize})\n\n",
         m.vars.len(),
-        u8::from(uses_memory)
+        u8::from(m.uses_memory())
     );
     for key in graph.keys() {
         out += &format!(

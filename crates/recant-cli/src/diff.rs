@@ -17,7 +17,6 @@ use crate::stages::{self, fail};
 use input::{DiffCache, Input};
 use recant_ast::contracts::Contracted;
 use recant_ast::runs::Run;
-use recant_mir::ir::Module;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[doc = "Arguments for recant diff."]
@@ -234,7 +233,13 @@ fn compile_side(
         cache.record_snapshot(&compiled.imports);
         compiled
     };
+    let memory = compiled.module.declared_memory(&compiled.arrays);
     let runs = crate::named_runs::runs_prepared(&i.src, &compiled.module, compiled.layout.as_ref())
+        .and_then(|rs| {
+            (rs.iter())
+                .map(|r| r.filled(&compiled.module.vars, memory))
+                .collect()
+        })
         .map_err(|e| fail(Exit::Diagnostics, format!("{}: {e}", i.display)))?;
     Ok((compiled, runs))
 }
@@ -296,26 +301,29 @@ fn starts(
 ) -> Result<(Vec<RunOpts>, Vec<RunOpts>), Exit> {
     let (bm, tm) = (&bc.module, &tc.module);
     if let Some(words) = &a.store {
-        let check = |name: &str, spec: &str, m: &Module| {
-            let n = m.vars.len();
-            if words.len() == n || (words.len() > n && stages::uses_memory(m)) {
-                Ok(())
-            } else {
-                Err(fail(
+        let side = |name: &str, spec: &str, c: &stages::CompiledNative| {
+            let (m, hint) = (&c.module, crate::args::HINT);
+            match recant_ast::runs::filled(words, &m.vars, m.declared_memory(&c.arrays)) {
+                Err(e) => Err(fail(
+                    Exit::Usage,
+                    format!("--store on {name} {spec} {e} {hint}"),
+                )),
+                Ok(s) if s.len() > m.vars.len() && !m.uses_memory() => Err(fail(
                     Exit::Usage,
                     format!(
-                        "--store on {name} {spec} has {} words; the program has {n} variables ({}) {}",
-                        words.len(),
-                        m.vars.join(" "),
-                        crate::args::HINT
+                        "--store on {name} {spec} has {}; the program has {} ({}) and no data memory {hint}",
+                        recant_ast::runs::count(s.len(), "word"),
+                        recant_ast::runs::count(m.vars.len(), "variable"),
+                        m.vars.join(" ")
                     ),
-                ))
+                )),
+                Ok(s) => Ok(vec![explicit(a, Some(s))]),
             }
         };
-        check("BASE", a.base_display(), bm)?;
-        check("TARGET", a.target_display(), tm)?;
-        let v = vec![explicit(a, Some(words.clone()))];
-        return Ok((v.clone(), v));
+        return Ok((
+            side("BASE", a.base_display(), bc)?,
+            side("TARGET", a.target_display(), tc)?,
+        ));
     }
     if !a.sets.is_empty() || (bl.is_empty() && tl.is_empty()) {
         let opts = explicit(a, None);
@@ -349,17 +357,7 @@ fn starts(
             ),
         ));
     }
-    let memory = |c: &stages::CompiledNative| {
-        if stages::uses_memory(&c.module) {
-            c.arrays
-                .iter()
-                .map(|r| r.base.saturating_add(r.len))
-                .max()
-                .unwrap_or(0) as usize
-        } else {
-            0
-        }
-    };
+    let memory = |c: &stages::CompiledNative| c.module.declared_memory(&c.arrays);
     let (base_mem, target_mem) = (memory(bc), memory(tc));
     if base_mem != target_mem
         && bl

@@ -1,0 +1,16 @@
+// A contract on main that names the declared variables: main adds x to y
+// twice, so from y == 0 it ends with y == x + x. `requires` and `ensures`
+// state that (`recant check --prove` proves them); they are erased before
+// the run, so the run lines are the program's own. The words wrap: from
+// x = 0x80000000, y ends as 0.
+//
+// run: [3, 0] -> [3, 6]
+// run: [0x80000000, 0] -> [2147483648, 0]
+
+x y
+
+procedure main
+  requires y == 0
+  ensures y == x + x
+  y += x;
+  y += x

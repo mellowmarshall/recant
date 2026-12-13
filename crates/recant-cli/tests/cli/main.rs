@@ -198,6 +198,7 @@ mod self_and_slices;
 mod selfhost;
 mod selfhost_emit;
 mod ship_select;
+mod short_stores;
 mod signed;
 mod source_budgets;
 mod stdlib;

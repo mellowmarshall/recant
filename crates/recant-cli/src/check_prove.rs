@@ -269,11 +269,7 @@ fn memory(sub: &Subject, lines: &[Run], words: usize) -> Result<Option<u32>, Str
     if !uses_memory(sub, &m) {
         return Ok(None);
     }
-    let reach = sub
-        .arrays
-        .iter()
-        .map(|r| r.base.saturating_add(r.len))
-        .max();
+    let reach = recant_ast::contracts::declared_words(&sub.arrays);
     let stated = (lines.first())
         .and_then(|r| r.start.len().checked_sub(words))
         .filter(|n| *n > 0)

@@ -264,11 +264,16 @@ impl ProgramCache {
         if !clean {
             return Ok(None);
         }
+        let memory = m.declared_memory(&parsed.contracted.arrays);
         let costed = Costed::new(id.to_string(), m, Some((src, map)));
         let source_text = costed.source.as_ref().map_or("", |(s, _)| s.as_str());
         let budgets =
             crate::source_budget::read_contracted(id, source_text, &parsed.contracted, &costed);
-        Ok(Some(ProgramBudgets { costed, budgets }))
+        Ok(Some(ProgramBudgets {
+            costed,
+            budgets,
+            memory,
+        }))
     }
 }
 

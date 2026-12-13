@@ -20,7 +20,7 @@
 use crate::support;
 
 use recant_ast::diag::Code;
-use recant_ast::runs::{Outcome, runs};
+use recant_ast::runs::{Outcome, Run, runs};
 use recant_ast::span::Lines;
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::Dir;
@@ -77,10 +77,11 @@ fn summaries_hold(name: &str, c: &wf::Checked, accepted: bool) {
 /// Run `src` as each run line says, forward and (when it finishes) back,
 /// and say each outcome is the stated one and none is `SParked`.
 fn runs_hold(name: &str, src: &str) {
-    runs_hold_with(name, None, src);
+    let runs = runs(src).unwrap_or_else(|e| panic!("{name}: {e}"));
+    runs_hold_with(name, None, src, &runs);
 }
 
-fn runs_hold_with(name: &str, path: Option<&std::path::Path>, src: &str) {
+fn runs_hold_with(name: &str, path: Option<&std::path::Path>, src: &str, runs: &[Run]) {
     let parsed = match path {
         Some(p) => recant_syntax::parse_file(p, src),
         None => recant_syntax::parse(src),
@@ -89,7 +90,7 @@ fn runs_hold_with(name: &str, path: Option<&std::path::Path>, src: &str) {
     let (m, _) = lower_mapped(&p).unwrap_or_else(|d| panic!("{name}: {d:?}"));
     let c = wf::check(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
     summaries_hold(name, &c, true);
-    for r in runs(src).unwrap_or_else(|e| panic!("{name}: {e}")) {
+    for r in runs {
         let start = r.start.clone();
         let got = run(&c, Dir::Forward, r.fuel, r.budget, &start);
         assert_ne!(got, Err(Stop::Parked), "{name}: {r:?}");
@@ -122,7 +123,7 @@ fn every_example_is_accepted_but_the_parked_stops() {
             }
             None => {
                 assert_eq!(got, [], "{}: accepted", e.file);
-                runs_hold_with(&e.file, Some(&e.path), &e.src);
+                runs_hold_with(&e.file, Some(&e.path), &e.src, &e.runs);
             }
         }
     }

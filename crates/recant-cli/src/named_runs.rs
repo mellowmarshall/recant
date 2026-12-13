@@ -1,7 +1,6 @@
 use crate::named_enum;
 use crate::named_store::{blank, slots, write};
 use crate::source_entry::library_stub;
-use crate::stages;
 use recant_ast::runs::{IoRun, Outcome, Run, runs_with_io as flat};
 use recant_mir::ir::Module;
 use recant_syntax::host_layout::Layout;
@@ -23,7 +22,7 @@ impl Names {
         Self {
             layout,
             vars: m.vars.clone(),
-            memory: stages::uses_memory(m),
+            memory: m.uses_memory(),
         }
     }
 

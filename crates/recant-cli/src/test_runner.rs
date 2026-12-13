@@ -363,6 +363,7 @@ pub(crate) fn test_source_at(
                 file.errors.push(message);
             }
         }
+        let memory = checked.module().declared_memory(&contracted.arrays);
         let mut targets = vec![vectors::Target::new(&checked, false)];
         targets.extend(optimized.as_ref().map(|o| vectors::Target::new(o, true)));
         let mut names: Option<Result<Names, String>> = None;
@@ -400,12 +401,24 @@ pub(crate) fn test_source_at(
             match parsed {
                 Err(e) => failures.push(e),
                 Ok(parsed) => {
-                    for r in parsed {
+                    for mut r in parsed {
                         if file.library {
                             failures.push(NO_MAIN.into());
                         } else {
-                            for target in &mut targets {
-                                vectors::vector(target, &r, c.engine, layout, &mut failures);
+                            match r.run.filled(&checked.module().vars, memory) {
+                                Err(e) => failures.push(e),
+                                Ok(run) => {
+                                    r.run = run;
+                                    for target in &mut targets {
+                                        vectors::vector(
+                                            target,
+                                            &r,
+                                            c.engine,
+                                            layout,
+                                            &mut failures,
+                                        );
+                                    }
+                                }
                             }
                         }
                         lines.push(r.run);

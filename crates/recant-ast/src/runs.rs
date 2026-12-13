@@ -107,6 +107,60 @@ pub fn store(s: &str) -> Result<Vec<u32>, String> {
     Ok([list_or_bare(vars, "store")?, list_or_bare(mem, "memory")?].concat())
 }
 
+/// `n` and `noun`, plural unless `n` is 1: `1 word`, `2 words`.
+pub fn count(n: usize, noun: &str) -> String {
+    match n {
+        1 => format!("1 {noun}"),
+        n => format!("{n} {noun}s"),
+    }
+}
+
+/// A flat store of a program with the variables `vars` and `memory` words
+/// of declared data memory, with the memory's left-out trailing words as 0.
+/// Every variable must have its word; the error (`has N words for V
+/// variables; ...`, after the store's name) names the ones left out.
+/// With `memory` 0 (no arrays: raw `m[e]` or no memory) the store is kept.
+pub fn filled(store: &[u32], vars: &[String], memory: usize) -> Result<Vec<u32>, String> {
+    if let Some(left) = vars.get(store.len()..).filter(|l| !l.is_empty()) {
+        return Err(format!(
+            "has {} for {}; it leaves out {}",
+            count(store.len(), "word"),
+            count(vars.len(), "variable"),
+            left.join(" ")
+        ));
+    }
+    let mut ws = store.to_vec();
+    ws.resize(ws.len().max(vars.len() + memory), 0);
+    Ok(ws)
+}
+
+impl Run {
+    /// This run with its start store and end store [`filled`] to one
+    /// length, the longest of the two and the declared memory: a left-out
+    /// memory word is 0 at the start and must be 0 at the end.
+    pub fn filled(&self, vars: &[String], memory: usize) -> Result<Run, String> {
+        let end = match &self.want {
+            Outcome::Ok(end) => end.len(),
+            Outcome::Stop(_) => 0,
+        };
+        let memory = match memory {
+            0 => 0,
+            _ => memory.max(self.start.len().max(end).saturating_sub(vars.len())),
+        };
+        let want = match &self.want {
+            Outcome::Ok(end) => {
+                Outcome::Ok(filled(end, vars, memory).map_err(|e| format!("end store {e}"))?)
+            }
+            stop => stop.clone(),
+        };
+        Ok(Run {
+            start: filled(&self.start, vars, memory).map_err(|e| format!("start store {e}"))?,
+            want,
+            ..self.clone()
+        })
+    }
+}
+
 /// The words of one list of [`store`], bracketed or bare.
 fn list_or_bare(s: &str, what: &str) -> Result<Vec<u32>, String> {
     if !s.contains(['[', ']']) {

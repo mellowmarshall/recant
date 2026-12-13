@@ -295,6 +295,26 @@ pub struct Module {
 }
 
 impl Module {
+    /// Does any procedure exchange or xor with the data memory?
+    pub fn uses_memory(&self) -> bool {
+        self.procs
+            .iter()
+            .chain([&self.main])
+            .flat_map(|p| &p.blocks)
+            .any(|b| b.body.iter().any(|i| matches!(i, Instr::Mem { .. })))
+    }
+
+    /// The data memory a store may leave out at its end
+    /// ([`recant_ast::runs::filled`], #2012): the words of the declared
+    /// `arrays` when the program uses the memory, else 0 (raw `m[e]` and no
+    /// arrays: the memory is the words the store gives).
+    pub fn declared_memory(&self, arrays: &[recant_ast::contracts::Region]) -> usize {
+        match self.uses_memory() {
+            true => recant_ast::contracts::declared_words(arrays).unwrap_or(0) as usize,
+            false => 0,
+        }
+    }
+
     #[doc = "Whether any procedure contains an I/O horizon or its inverse."]
     pub fn has_io(&self) -> bool {
         self.procs

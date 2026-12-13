@@ -192,6 +192,16 @@ impl Drop for Temp {
     }
 }
 
+/// The variables and the declared data memory of the program in `file`
+/// (#2012: a run line may leave out the memory's trailing words), or none
+/// when it does not check.
+pub fn declared(file: &Path, src: &str) -> Option<(Vec<String>, usize)> {
+    let c = recant_syntax::contracts::parse_file(file, src).ok()?;
+    let (m, _) = recant_mir::lower::lower_contracted(&c).ok()?;
+    let memory = m.declared_memory(&c.arrays);
+    Some((m.vars, memory))
+}
+
 /// A store as `--store` takes it.
 pub fn csv(ws: &[u32]) -> String {
     let ws: Vec<String> = ws.iter().map(u32::to_string).collect();

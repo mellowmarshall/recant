@@ -75,15 +75,11 @@ pub(crate) fn resolve_prepared_on(
     read: &(dyn Fn(&std::path::Path) -> std::io::Result<String> + Sync),
 ) -> Result<RunOpts, Exit> {
     if sets.is_empty() {
-        if o.store.is_some() || !stages::uses_memory(m) {
-            return Ok(o.clone());
-        }
-        let words = arrays
-            .iter()
-            .map(|r| r.base.saturating_add(r.len))
-            .max()
-            .unwrap_or(0);
-        return Ok(memory_store(m, o, words));
+        let words = m.declared_memory(arrays);
+        return match &o.store {
+            Some(s) => filled_store(side, m, o, s, words),
+            None => Ok(memory_store(m, o, words)),
+        };
     }
     let owned;
     let layout = match layout {
@@ -100,8 +96,23 @@ pub(crate) fn resolve_prepared_on(
     apply_sets(side, layout, m, sets, o)
 }
 
-fn memory_store(m: &Module, o: &RunOpts, words: u32) -> RunOpts {
-    let store = (words > 0).then(|| vec![0; m.vars.len() + words as usize]);
+fn filled_store(
+    side: &str,
+    m: &Module,
+    o: &RunOpts,
+    s: &[u32],
+    words: usize,
+) -> Result<RunOpts, Exit> {
+    let store = recant_ast::runs::filled(s, &m.vars, words)
+        .map_err(|e| fail(Exit::Usage, format!("--store {side}{e} {HINT}")))?;
+    Ok(RunOpts {
+        store: Some(store),
+        ..o.clone()
+    })
+}
+
+fn memory_store(m: &Module, o: &RunOpts, words: usize) -> RunOpts {
+    let store = (words > 0).then(|| vec![0; m.vars.len() + words]);
     RunOpts { store, ..o.clone() }
 }
 
@@ -114,7 +125,7 @@ fn apply_sets(
 ) -> Result<RunOpts, Exit> {
     let mut store = build(layout, &m.vars, sets)
         .map_err(|e| fail(Exit::Usage, format!("--set {side}{e} {HINT}")))?;
-    if !stages::uses_memory(m) {
+    if !m.uses_memory() {
         store.truncate(m.vars.len());
     }
     Ok(RunOpts {

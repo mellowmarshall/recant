@@ -22,7 +22,7 @@ use crate::cost::{FIXTURES, root, seeds};
 use crate::cost_loops::fixture;
 use recant_backend::worst::{self, Worst};
 use recant_backend::{Compiled, Target, compile_mem};
-use recant_cli::energy_programs::{Costed, LIFTED, examples, functions, ir, native};
+use recant_cli::energy_programs::{Costed, LIFTED, examples, functions, ir, native_program};
 use recant_core_model::pipeline::{Core, Outcome, UnFetch};
 use recant_core_model::timing::Timing;
 use recant_core_model::uop::Class;
@@ -281,14 +281,16 @@ fn check_example_core_runs(step: usize) {
         .enumerate()
         .filter(|(i, _)| step <= 1 || *i == 0 || *i + 1 == ids.len() || i % step == 0)
     {
-        let Some(c) = native(id, &root().join(id)).expect("readable") else {
+        let Some(program) = native_program(id, &root().join(id)).expect("readable") else {
             continue;
         };
+        let (c, memory) = (&program.costed, program.memory);
         let src = &c.source.as_ref().expect("native").0;
         let n = c.module.vars.len();
         for run in recant_ast::runs::runs(src).expect("run lines") {
+            let run = run.filled(&c.module.vars, memory).expect("every variable");
             let msize = (run.start.len() - n) as u32;
-            let Some(p) = Pisa::new(&c, msize) else {
+            let Some(p) = Pisa::new(c, msize) else {
                 continue;
             };
             p.agrees();

@@ -175,11 +175,7 @@ fn locate(input: &Input, manifest: Option<&Manifest>) -> (String, Option<PathBuf
 }
 
 fn declared(arrays: &[Region]) -> Option<u32> {
-    arrays
-        .iter()
-        .map(|r| r.base.saturating_add(r.len))
-        .max()
-        .filter(|&n| n > 0)
+    recant_ast::contracts::declared_words(arrays).filter(|&n| n > 0)
 }
 
 fn gate_budgets(
@@ -222,7 +218,7 @@ fn gate_budgets(
 }
 
 fn msize(m: &Module, given: Option<u32>, need: Option<u32>) -> Result<u32, Exit> {
-    match (need.filter(|_| stages::uses_memory(m)), given) {
+    match (need.filter(|_| m.uses_memory()), given) {
         (None, given) => stages::msize(m, given),
         (Some(req), None) => Ok(req),
         (Some(req), Some(n)) if n < req => Err(stages::fail(

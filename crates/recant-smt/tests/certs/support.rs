@@ -343,14 +343,14 @@ pub fn compiled_examples() -> Vec<Built> {
 }
 
 /// Every procedure of the examples (the tables and `main`s).
-pub const EXAMPLE_PROCEDURES: usize = 28;
+pub const EXAMPLE_PROCEDURES: usize = 29;
 /// Of those, the ones with a loop or a recursive call (in them or in a
 /// callee), which slice 1's encoder refuses: `called_loop.rc` (`count`,
 /// `main`), `fibonacci.rc` (`fib`, `main`), `rec_in_loop.rc` (`r`,
 /// `main`), `loop_stops.rc`, `nested_loops.rc` and `sum_loop.rc` `main`.
 pub const EXAMPLE_LOOPS: usize = 9;
 /// The run lines of the examples (`// run:`), with their stated results.
-pub const RUN_LINES: usize = 29;
+pub const RUN_LINES: usize = 31;
 /// The examples of spec/lang/examples/memory.
 pub const MEMORY_EXAMPLES: usize = 9;
 /// Their procedures (the tables and `main`s): `call_memory.rc` and

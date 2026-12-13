@@ -84,6 +84,8 @@ struct Checked {
     ast: Program,
     mir: Module,
     map: SourceMap,
+    /// The declared data memory a run line may leave out (#2012).
+    memory: usize,
     library: bool,
     budgets_ok: bool,
     consts: BTreeMap<String, String>,
@@ -137,6 +139,7 @@ impl Checked {
                 .unwrap_or(false)
         };
         Ok(Self {
+            memory: mir.declared_memory(&contracted.arrays),
             ast: contracted.program,
             mir,
             map,

@@ -274,7 +274,8 @@ pub fn usage() -> String {
              C.rs that FILE was made from (crates/recant-baseline/src/kernel.rs states the
              method and its limits); a function it cannot count is refused, with no figure
   --store    the start store, one word (decimal or 0x hex) per variable (default all 0);
-             a program that uses the data memory may add its words: W,W m W,W
+             a program that uses the data memory may add its words: W,W m W,W; with
+             declared arrays, left-out trailing memory words are 0
   --set PATH=VALUE  run, debug, bench, profile, analyze, diff (not with --store or --lift): set one declared
              global, struct or tuple field, or array element by name (x, p.x, t.0, grid[1][2],
              pts[1].x) to a value checked against its declared type (bool: true, false, 0 or 1;

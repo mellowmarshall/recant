@@ -50,12 +50,7 @@ fn memory(
     layout_err: Option<&str>,
     used: bool,
 ) -> Result<u32, String> {
-    let declared = sub
-        .arrays
-        .iter()
-        .map(|r| r.base.saturating_add(r.len))
-        .max();
-    if let Some(n) = declared {
+    if let Some(n) = recant_ast::contracts::declared_words(&sub.arrays) {
         return Ok(n);
     }
     let used = used || sub.clauses.iter().any(|c| reads_memory(&c.term));
@@ -111,7 +106,7 @@ pub(super) fn run(
 ) -> Result<Found, Stop> {
     let usage = |e: String| Stop(Exit::Usage, e);
     let mut sub = contracted.main_subject();
-    let uses_memory = crate::stages::uses_memory(module);
+    let uses_memory = module.uses_memory();
     let has_memory = uses_memory || sub.clauses.iter().any(|c| reads_memory(&c.term));
     let needs_names = a.named || !a.sets.is_empty() || a.named_replay.is_some();
     let (names, layout_err) = match captured_layout {

@@ -227,11 +227,7 @@ fn lower_once(
                 stages::report(file, &ds, src);
                 Exit::Diagnostics
             })?;
-    let declared = contracted
-        .arrays
-        .iter()
-        .map(|a| (a.base + a.len) as usize)
-        .max();
+    let declared = recant_ast::contracts::declared_words(&contracted.arrays).map(|n| n as usize);
     let (module, _) = recant_mir::lower::lower_contracted(&contracted).map_err(|ds| {
         stages::report(file, &ds, src);
         Exit::Diagnostics
@@ -250,7 +246,7 @@ fn memory(
     declared: Option<usize>,
     layout: Option<&recant_syntax::contracts::CapturedLayout>,
 ) -> Result<Option<usize>, Exit> {
-    if declared.is_some() || !stages::uses_memory(m) {
+    if declared.is_some() || !m.uses_memory() {
         return Ok(Some(declared.unwrap_or(0)));
     }
     let runs = crate::named_runs::runs_prepared(src, m, layout)

@@ -394,7 +394,9 @@ fn scoped_examples_run_forward_and_backward_on_both_engines() {
             }
         };
         let p = path.to_str().expect("UTF-8 path");
+        let (vars, memory) = crate::support::declared(&path, &src).expect("it checks");
         for r in recant_ast::runs::runs(&src).expect("run lines") {
+            let r = r.filled(&vars, memory).expect("every variable");
             let name = format!("{} {:?}", path.display(), r.start);
             let start = store_arg(&r.start);
             let (f, b) = (r.fuel.to_string(), r.budget.to_string());

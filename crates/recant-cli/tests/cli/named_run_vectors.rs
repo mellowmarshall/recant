@@ -174,9 +174,8 @@ fn a_named_mismatch_prints_decoded_stores() {
     let r = test(&short, &[]);
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
     assert!(
-        r.out.contains(
-            "mir forward: want { x: 2, y: 0 } (raw [2]), got { x: 2, y: 0 } (raw [2, 0])"
-        ),
+        r.out
+            .contains("end store has 1 word for 2 variables; it leaves out y"),
         "{r:?}"
     );
 }

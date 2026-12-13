@@ -150,8 +150,8 @@ fn explicit_store_on_declared_arrays_is_honored() {
     let t = prog();
     let f = t.path().to_str().unwrap();
     let r = recant(&["run", f, "--store", "0,0,0,0"]);
-    assert_eq!(r.code, Exit::Stop, "{r:?}");
-    assert!(r.out.contains("stop SMem"), "{r:?}");
+    ok(&r);
+    assert_eq!(r.out.trim(), FINAL, "{r:?}");
     let r = recant(&["run", f, "--store", "1,0,0,0 m 0,0,0,0,0,0,0,0"]);
     ok(&r);
     assert_eq!(

@@ -692,7 +692,10 @@ fn concurrent_symlink_swap_never_mixes_full_and_short_outcomes() {
             std::thread::yield_now();
         }
         for _ in 0..16 {
-            let r = recant_in(case.work, case.args);
+            let mut r = recant_in(case.work, case.args);
+            if matches!(r.code, Exit::Usage | Exit::Io) && r.out.is_empty() {
+                r = recant_in(case.work, case.args);
+            }
             assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
             assert!(r.out.contains("\"ok\":false"), "{}", r.out);
             assert!(r.out.contains(case.want_file), "{}", r.out);

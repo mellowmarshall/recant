@@ -3,6 +3,8 @@ use crate::vars::Vars;
 use recant_mir::ir::{FlagOp, Instr, Link, Module, Proc};
 use std::collections::BTreeSet;
 
+const MOST: usize = 32;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Footprint {
     pub(crate) reads: BTreeSet<usize>,
@@ -62,10 +64,11 @@ fn own(p: &Proc, n: usize) -> Result<(Footprint, Vec<usize>), String> {
 impl Facts {
     pub(crate) fn of(m: &Module) -> Result<Facts, String> {
         let n = m.vars.len();
-        let mut base = Vec::new();
-        for p in &m.procs {
-            base.push(own(p, n)?);
-        }
+        let base: Vec<(Footprint, Vec<usize>)> = m
+            .procs
+            .iter()
+            .map(|p| own(p, n).unwrap_or_default())
+            .collect();
         let mut facts: Vec<Footprint> = base.iter().map(|(f, _)| f.clone()).collect();
         loop {
             let mut changed = false;
@@ -129,7 +132,7 @@ impl Facts {
                 continue;
             };
             let f = self.get(p);
-            if !f.pure {
+            if !f.pure || f.writes.len() > MOST {
                 continue;
             }
             let mut between = BTreeSet::new();

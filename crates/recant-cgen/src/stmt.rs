@@ -7,6 +7,7 @@ use recant_mir::ir::{Dir, FlagOp, Instr, MemOp, UpdateOp};
 pub(crate) struct Body<'v> {
     vars: &'v Vars,
     facts: &'v Facts,
+    deep: bool,
     pub(crate) text: String,
     depth: usize,
     fresh: usize,
@@ -24,10 +25,11 @@ pub(crate) fn function_name(proc: Option<usize>, dir: Dir) -> String {
 }
 
 impl<'v> Body<'v> {
-    pub(crate) fn new(vars: &'v Vars, facts: &'v Facts) -> Body<'v> {
+    pub(crate) fn new(vars: &'v Vars, facts: &'v Facts, deep: bool) -> Body<'v> {
         Body {
             vars,
             facts,
+            deep,
             text: String::new(),
             depth: 1,
             fresh: 0,
@@ -47,7 +49,11 @@ impl<'v> Body<'v> {
     }
 
     pub(crate) fn nodes(&mut self, ns: &[Node<'_>]) -> Result<(), String> {
-        let pairs = self.facts.pairs(self.vars, ns);
+        let pairs = if self.deep {
+            Vec::new()
+        } else {
+            self.facts.pairs(self.vars, ns)
+        };
         let mut restore: Vec<Option<(String, Vec<usize>)>> = vec![None; ns.len()];
         for (k, n) in ns.iter().enumerate() {
             if let Some((snap, vars)) = restore[k].take() {

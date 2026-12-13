@@ -102,7 +102,7 @@ fn function(m: &Module, facts: &footprint::Facts, key: Key, deep: bool) -> Resul
     };
     let vars = vars::Vars::of(&run, m.vars.len()).map_err(fail)?;
     let tree = shape::tree(&run).map_err(fail)?;
-    let mut body = stmt::Body::new(&vars, facts);
+    let mut body = stmt::Body::new(&vars, facts, deep);
     body.nodes(&tree).map_err(fail)?;
     let enter = if deep { "    RC_ENTER();\n" } else { "" };
     Ok(format!(

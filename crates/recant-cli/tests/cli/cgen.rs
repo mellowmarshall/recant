@@ -287,3 +287,24 @@ fn native_c_restores_a_snapshot_for_an_uncall_whose_footprint_is_untouched() {
         "p touches memory"
     );
 }
+
+#[test]
+fn native_c_keeps_the_real_uncall_in_a_recursion_so_its_frames_stay_small() {
+    let names: Vec<String> = (0..64).map(|k| format!("v{k}")).collect();
+    let bumps: Vec<String> = names.iter().map(|n| format!("  {n} += 1")).collect();
+    let src = format!(
+        "{} n acc\nprocedure q\n{}\nprocedure p\n  if n == 0 then skip else\n    call q;\n    acc += v0;\n    uncall q;\n    n -= 1;\n    call p;\n    n += 1\n  fi n == 0\nprocedure main\n  call p\n",
+        names.join(" "),
+        bumps.join(";\n")
+    );
+    let file = Temp::with("deep_pair.rc", &src);
+    let (c, bin) = compile(file.path()).expect("it builds");
+    assert!(main_body(c.path(), 'f').contains("rc_p"), "main calls p");
+    let store = format!("{},3000,0", vec!["0"; 64].join(","));
+    let want = interpreted(
+        file.path(),
+        &["--store", &store, "--fuel", "10000", "--budget", "10000"],
+    );
+    assert_eq!(want.0, Some(0), "{want:?}");
+    assert_eq!(native(bin.path(), &["--store", &store]), want);
+}

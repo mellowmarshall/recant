@@ -1,0 +1,212 @@
+procedure putb
+  out_commit ob;
+  burn ob
+
+procedure putsp
+  ob ^= 32;
+  call putb
+
+procedure putkw
+  kl ^= kwl[pk];
+  pw ^= kw0[pk];
+  pn ^= (kl > 4) * 4 + (kl <= 4) * kl;
+  call putw;
+  burn pw;
+  burn pn;
+  pw ^= kw1[pk];
+  pn ^= (kl > 8) * 4 + (kl > 4 && kl <= 8) * (kl - 4);
+  call putw;
+  burn pw;
+  burn pn;
+  pw ^= kw2[pk];
+  pn ^= (kl > 8) * (kl - 8);
+  call putw;
+  burn pw;
+  burn pn;
+  burn kl;
+  burn pk
+
+procedure puttok
+  ps ^= ts[pt];
+  pl ^= tl[pt];
+  from pi == 0 do
+    skip
+  loop
+    ob ^= src[ps + pi];
+    out_commit ob;
+    burn ob;
+    pi += 1
+  until pi == pl;
+  burn pi;
+  burn pl;
+  burn ps;
+  burn pt
+
+procedure putnl
+  ob ^= 10;
+  call putb;
+  from pi == 0 do
+    skip
+  loop
+    ob ^= 32;
+    out_commit ob;
+    out_commit ob;
+    burn ob;
+    pi += 1
+  until pi >= ind;
+  burn pi
+
+procedure wpush
+  assert wsp + 1 < NODE_MAX;
+  ws[wsp] ^= we * 16 + wq;
+  wsp += 1;
+  burn we;
+  burn wq
+
+procedure wself
+  we ^= wnode;
+  call wpush
+
+procedure wnext
+  tq ^= nx[wnode];
+  if wk >= D_CONST then
+    ob ^= 10;
+    call putb
+  fi wk >= D_CONST;
+  if tq != 0 && wk < D_CONST then
+    ob ^= 59;
+    call putb;
+    call putnl
+  fi tq != 0 && wk < D_CONST;
+  if tq != 0 then
+    we ^= tq;
+    call wpush
+  fi tq != 0;
+  burn tq
+
+procedure wexpr
+  if wk <= N_NAME || wk == N_UN || (wk == N_IDX && wph == 0) then
+    pt ^= nt[wnode];
+    call puttok
+  fi wk <= N_NAME || wk == N_UN || (wk == N_IDX && wph == 0);
+  if wk == N_UN then
+    we ^= na[wnode];
+    call wpush
+  fi wk == N_UN;
+  if wk == N_BIN && wph == 0 then
+    ob ^= 40;
+    call putb
+  fi wk == N_BIN && wph == 0;
+  if wk == N_IDX && wph == 0 then
+    ob ^= 91;
+    call putb
+  fi wk == N_IDX && wph == 0;
+  if (wk == N_BIN || wk == N_IDX) && wph == 0 then
+    wq ^= 1;
+    call wself;
+    we ^= na[wnode];
+    call wpush
+  fi (wk == N_BIN || wk == N_IDX) && wph == 0;
+  if wk == N_BIN && wph == 1 then
+    call putsp;
+    pt ^= nt[wnode];
+    call puttok;
+    call putsp;
+    wq ^= 2;
+    call wself;
+    we ^= nb[wnode];
+    call wpush
+  fi wk == N_BIN && wph == 1;
+  if wk == N_BIN && wph == 2 then
+    ob ^= 41;
+    call putb
+  fi wk == N_BIN && wph == 2;
+  if wk == N_IDX && wph == 1 then
+    ob ^= 93;
+    call putb
+  fi wk == N_IDX && wph == 1
+
+procedure wdecl
+  if wk == D_PROC && wph == 0 then
+    call putnl;
+    pk ^= T_PROC;
+    call putkw;
+    call putsp
+  fi wk == D_PROC && wph == 0;
+  if (wk == D_CONST || wk == D_ARRAY) && wph == 0 then
+    pk ^= T_CONST + (wk == D_ARRAY);
+    call putkw;
+    call putsp
+  fi (wk == D_CONST || wk == D_ARRAY) && wph == 0;
+  if wph == 0 then
+    pt ^= nt[wnode];
+    call puttok
+  fi wph == 0;
+  if wk == D_CONST then
+    call putsp;
+    ob ^= 61;
+    call putb;
+    call putsp
+  fi wk == D_CONST;
+  if wk == D_ARRAY && wph == 0 then
+    ob ^= 91;
+    call putb
+  fi wk == D_ARRAY && wph == 0;
+  if wk == D_ARRAY && wph == 1 then
+    ob ^= 93;
+    call putb
+  fi wk == D_ARRAY && wph == 1;
+  if wk == D_PROC && wph == 0 then
+    ind += 1;
+    call putnl
+  fi wk == D_PROC && wph == 0;
+  if wk == D_PROC && wph == 1 then
+    ind -= 1
+  fi wk == D_PROC && wph == 1;
+  if wph == 0 then
+    wq ^= PH_NEXT;
+    call wself
+  fi wph == 0;
+  if (wk == D_ARRAY || wk == D_PROC) && wph == 0 then
+    wq ^= 1;
+    call wself
+  fi (wk == D_ARRAY || wk == D_PROC) && wph == 0;
+  if (wk == D_CONST || wk == D_ARRAY || wk == D_PROC) && wph == 0 then
+    we ^= na[wnode];
+    call wpush
+  fi (wk == D_CONST || wk == D_ARRAY || wk == D_PROC) && wph == 0
+
+procedure wstep
+  wsp -= 1;
+  wt ^= ws[wsp];
+  ws[wsp] ^= wt;
+  wnode ^= wt >> 4;
+  wph ^= wt & 15;
+  burn wt;
+  wk ^= nk[wnode];
+  if wph == PH_NEXT then
+    call wnext
+  fi wph == PH_NEXT;
+  if wph != PH_NEXT && wk <= N_IDX then
+    call wexpr
+  fi wph != PH_NEXT && wk <= N_IDX;
+  if wph != PH_NEXT && wk >= S_UPD && wk <= S_ASSERT then
+    call wstmt
+  fi wph != PH_NEXT && wk >= S_UPD && wk <= S_ASSERT;
+  if wph != PH_NEXT && wk >= D_CONST then
+    call wdecl
+  fi wph != PH_NEXT && wk >= D_CONST;
+  burn wk;
+  burn wph;
+  burn wnode
+
+procedure print
+  we ^= gh;
+  call wpush;
+  from wn == 0 do
+    skip
+  loop
+    wn += 1;
+    call wstep
+  until wsp == 0;
+  burn wn

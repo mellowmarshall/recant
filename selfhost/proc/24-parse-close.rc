@@ -1,0 +1,168 @@
+procedure ppop
+  fsp -= 1;
+  tmp ^= fnd[fsp];
+  fnd[fsp] ^= tmp;
+  burn tmp;
+  tmp ^= fph[fsp];
+  fph[fsp] ^= tmp;
+  burn tmp;
+  lh ^= fh[fsp];
+  fh[fsp] ^= lh;
+  lt ^= ft[fsp];
+  ft[fsp] ^= lt;
+  sn ^= fnode;
+  call append
+
+procedure pfi
+  want ^= T_FI;
+  call expect;
+  burn want;
+  hasx ^= cur == C_NAME || cur == C_NUM || cur == T_LP || cur == T_NOT || cur == T_TILDE || cur == T_MINUS;
+  if hasx then
+    call pexpr;
+    nd[fnode] ^= res;
+    burn res
+  fi hasx;
+  burn hasx;
+  call ppop
+
+procedure puntil
+  want ^= T_UNTIL;
+  call pexpect_expr;
+  nd[fnode] ^= res;
+  burn res;
+  call ppop
+
+procedure pdelocal
+  want ^= T_DELOCAL;
+  call expect;
+  burn want;
+  call take_name;
+  nc[fnode] ^= got;
+  burn got;
+  want ^= T_EQ;
+  call pexpect_expr;
+  nd[fnode] ^= res;
+  burn res;
+  call ppop
+
+procedure pskip_into_c
+  call new_node;
+  nk[sn] ^= S_SKIP;
+  nc[fnode] ^= sn;
+  burn sn
+
+procedure pclose
+  fnode ^= fnd[fsp - 1];
+  fphase ^= fph[fsp - 1];
+  fkind ^= nk[fnode];
+  lst ^= lh;
+  burn lh;
+  burn lt;
+  kc ^= (fkind == S_IF) * fphase + (fkind == S_FROM) * (2 + fphase) + 5 * (fkind == S_FOR) + 6 * (fkind == S_LOCAL);
+  if kc == 1 || kc == 3 then
+    nb[fnode] ^= lst;
+    hasel ^= (kc == 1 && cur == T_ELSE) || (kc == 3 && cur == T_LOOP);
+    if hasel then
+      call advance;
+      fph[fsp - 1] += 1;
+      mode ^= 1
+    else
+      call pskip_into_c;
+      if kc == 1 then
+        call pfi
+      else
+        call puntil
+      fi kc == 1
+    fi hasel;
+    burn hasel
+  fi kc == 1 || kc == 3;
+  if kc == 2 || kc == 4 || kc == 5 then
+    nc[fnode] ^= lst
+  fi kc == 2 || kc == 4 || kc == 5;
+  if kc == 2 then
+    call pfi
+  fi kc == 2;
+  if kc == 4 then
+    call puntil
+  fi kc == 4;
+  if kc == 5 then
+    want ^= T_ROF;
+    call expect;
+    burn want;
+    call ppop
+  fi kc == 5;
+  if kc == 6 then
+    nb[fnode] ^= lst;
+    call pdelocal
+  fi kc == 6;
+  burn kc;
+  burn lst;
+  burn fkind;
+  burn fphase;
+  burn fnode
+
+procedure pdecl1
+  kc ^= cur;
+  if kc != T_CONST && kc != T_ARRAY && kc != C_NAME then
+    call refuse
+  fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME;
+  call new_node;
+  sq <=> sn;
+  if kc == C_NAME then
+    nk[sq] ^= D_VAR;
+    nt[sq] ^= pp;
+    call advance
+  else
+    nk[sq] ^= D_CONST + (kc == T_ARRAY);
+    call advance;
+    call take_name;
+    nt[sq] ^= got;
+    burn got;
+    want ^= T_EQ - (kc == T_ARRAY) * 2;
+    call pexpect_expr;
+    na[sq] ^= res;
+    burn res
+  fi kc == C_NAME;
+  if kc == T_ARRAY then
+    want ^= T_RB;
+    call expect;
+    burn want
+  fi kc == T_ARRAY;
+  burn kc;
+  sn <=> sq;
+  call gappend
+
+procedure parse
+  call init_keywords;
+  call classify;
+  nn += 1;
+  cur ^= tc[0];
+  from rn3 == 0 do
+    skip
+  loop
+    rn3 += 1;
+    call pdecl1
+  until cur == T_PROC;
+  burn rn3;
+  from rn3 == 0 do
+    skip
+  loop
+    rn3 += 1;
+    want ^= T_PROC;
+    call expect;
+    burn want;
+    call new_node;
+    prn <=> sn;
+    nk[prn] ^= D_PROC;
+    call take_name;
+    nt[prn] ^= got;
+    burn got;
+    call pbody;
+    na[prn] ^= lh;
+    burn lh;
+    burn lt;
+    sn <=> prn;
+    call gappend
+  until pp == ntok;
+  burn rn3

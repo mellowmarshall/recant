@@ -1,0 +1,172 @@
+procedure prec_of
+  pr ^= (pc >= T_OROR && pc <= T_BIN_LAST) * (1 + (pc >= T_ANDAND) + (pc >= T_EQEQ) + (pc > T_CMP_LAST) + (pc >= 53) + (pc >= 54) + (pc >= 55) + (pc >= 58) + (pc >= 60))
+
+procedure xpeek
+  te ^= os[osp - 1];
+  tcode ^= tc[te >> 1];
+  tun ^= te & 1;
+  pc ^= tcode;
+  call prec_of;
+  go ^= tcode != 0 && tcode != T_LP && (tun || pr >= bp);
+  burn pr;
+  burn pc;
+  burn tun;
+  burn tcode;
+  burn te
+
+procedure xreduce
+  osp -= 1;
+  te ^= os[osp];
+  os[osp] ^= te;
+  tun ^= te & 1;
+  vsp -= 1;
+  rb ^= vs[vsp];
+  vs[vsp] ^= rb;
+  call new_node;
+  nt[sn] ^= te >> 1;
+  if tun then
+    nk[sn] ^= N_UN;
+    na[sn] ^= rb
+  else
+    vsp -= 1;
+    ra ^= vs[vsp];
+    vs[vsp] ^= ra;
+    nk[sn] ^= N_BIN;
+    na[sn] ^= ra;
+    nb[sn] ^= rb;
+    burn ra
+  fi tun;
+  vs[vsp] ^= sn;
+  vsp += 1;
+  burn sn;
+  burn rb;
+  burn tun;
+  burn te
+
+procedure xreduce_to
+  call xpeek;
+  from rn == 0 do
+    skip
+  loop
+    rn += 1;
+    call xreduce;
+    burn go;
+    call xpeek
+  until go == 0;
+  burn rn
+
+procedure xarg
+  xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM);
+  lim ^= !(osp + 1 < STK_MAX && vsp + 1 < STK_MAX);
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
+  if xa == 0 then
+    call refuse
+  fi xa == 0;
+  if xa == 1 then
+    os[osp] ^= pp * 2;
+    osp += 1;
+    pdep += 1;
+    call advance
+  fi xa == 1;
+  if xa == 2 then
+    os[osp] ^= pp * 2 + 1;
+    osp += 1;
+    call advance
+  fi xa == 2;
+  if xa == 3 then
+    nx2 ^= tc[pp + 1];
+    if nx2 == T_LB then
+      call refuse
+    fi nx2 == T_LB;
+    burn nx2;
+    call new_node;
+    nk[sn] ^= N_NAME - (cur == C_NUM);
+    nt[sn] ^= pp;
+    vs[vsp] ^= sn;
+    vsp += 1;
+    burn sn;
+    wop ^= 1;
+    call advance
+  fi xa == 3;
+  burn xa
+
+procedure xop
+  pc ^= cur;
+  call prec_of;
+  bp ^= pr;
+  burn pr;
+  burn pc;
+  xb ^= (bp != 0) + 2 * (bp == 0 && cur == T_RP && pdep != 0) + 3 * (bp == 0 && (cur != T_RP || pdep == 0));
+  if xb == 1 then
+    call xreduce_to;
+    if bp == 3 then
+      bad ^= cf[pdep];
+      if bad then
+        call refuse
+      fi bad;
+      burn bad;
+      cf[pdep] ^= 1
+    fi bp == 3;
+    if bp <= 2 then
+      tq ^= cf[pdep];
+      cf[pdep] ^= tq;
+      burn tq
+    fi bp <= 2;
+    os[osp] ^= pp * 2;
+    osp += 1;
+    wop ^= 1;
+    call advance
+  fi xb == 1;
+  if xb == 2 then
+    call xreduce_to;
+    osp -= 1;
+    te ^= os[osp];
+    os[osp] ^= te;
+    burn te;
+    tq ^= cf[pdep];
+    cf[pdep] ^= tq;
+    burn tq;
+    pdep -= 1;
+    call advance
+  fi xb == 2;
+  if xb == 3 then
+    if pdep != 0 then
+      call refuse
+    fi pdep != 0;
+    call xreduce_to;
+    tq ^= cf[0];
+    cf[0] ^= tq;
+    burn tq;
+    xdone ^= 1
+  fi xb == 3;
+  burn xb;
+  burn bp
+
+procedure pexpr
+  os[osp] ^= ntok * 2;
+  osp += 1;
+  from xn == 0 do
+    skip
+  loop
+    xn += 1;
+    xf ^= wop;
+    if xf then
+      call xop
+    else
+      call xarg
+    fi xf;
+    burn xf
+  until xdone;
+  burn xn;
+  burn xdone;
+  burn wop;
+  osp -= 1;
+  te ^= os[osp];
+  os[osp] ^= te;
+  burn te;
+  vsp -= 1;
+  res ^= vs[vsp];
+  vs[vsp] ^= res

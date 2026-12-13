@@ -1,0 +1,92 @@
+const NODE_MAX = 262144
+const STK_MAX = 65536
+const KW_LAST = 94
+const T_CONST = 1
+const T_ARRAY = 2
+const T_PROC = 3
+const T_IF = 4
+const T_THEN = 5
+const T_ELSE = 6
+const T_FI = 7
+const T_FROM = 8
+const T_DO = 9
+const T_LOOP = 10
+const T_UNTIL = 11
+const T_FOR = 12
+const T_TO = 13
+const T_ROF = 14
+const T_LOCAL = 15
+const T_DELOCAL = 16
+const T_CALL = 17
+const T_UNCALL = 18
+const T_SKIP = 19
+const T_BURN = 20
+const T_IN = 21
+const T_OUT = 22
+const T_ASSERT = 23
+const T_ROTL = 24
+const T_XOR = 28
+const T_SWAP = 29
+const T_SEMI = 30
+const T_LP = 31
+const T_RP = 32
+const T_LB = 33
+const T_RB = 34
+const T_EQ = 35
+const T_NOT = 36
+const T_TILDE = 37
+const T_OROR = 40
+const T_ANDAND = 41
+const T_EQEQ = 42
+const T_CMP_LAST = 51
+const T_MINUS = 59
+const T_BIN_LAST = 64
+const C_NAME = 100
+const C_NUM = 101
+const N_NUM = 1
+const N_NAME = 2
+const N_UN = 3
+const N_BIN = 4
+const N_IDX = 5
+const S_UPD = 10
+const S_SWAP = 11
+const S_IF = 12
+const S_FROM = 13
+const S_FOR = 14
+const S_LOCAL = 15
+const S_CALL = 16
+const S_UNCALL = 17
+const S_SKIP = 18
+const S_BURN = 19
+const S_IN = 20
+const S_OUT = 21
+const S_ASSERT = 22
+const D_CONST = 30
+const D_ARRAY = 31
+const D_VAR = 32
+const D_PROC = 33
+const PH_NEXT = 15
+
+array tc[TOK_MAX]
+array kwl[128]
+array kw0[128]
+array kw1[128]
+array kw2[128]
+array nk[NODE_MAX]
+array na[NODE_MAX]
+array nb[NODE_MAX]
+array nc[NODE_MAX]
+array nd[NODE_MAX]
+array nt[NODE_MAX]
+array nx[NODE_MAX]
+array os[STK_MAX]
+array vs[STK_MAX]
+array cf[STK_MAX]
+array fnd[STK_MAX]
+array fph[STK_MAX]
+array fh[STK_MAX]
+array ft[STK_MAX]
+array ws[NODE_MAX]
+array dig[16]
+
+ci ck cl hitc kj q0 q1 q2 t1 t2 t3 t4 pp cur want bad got res sn nn lh lt gh gt mode pdone fsp osp vsp pdep wop xdone xn xf xa xb bp te tcode tun go rn ra rb pr pc sk sc kc nx2 isidx place opc arx fnode fphase fkind hasel tmp ob pw pn pi ps pl pt pk kl ind wsp wn we wq wnode wph wk wt dv dv2 dn dq sq pq prn rn2 rn3 sm hasx lst tq bk lim dd

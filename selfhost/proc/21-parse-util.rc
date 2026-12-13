@@ -1,0 +1,151 @@
+procedure class1
+  ck ^= tk[ci];
+  cl ^= tl[ci];
+  if (ck == K_WORD || ck == K_SYMBOL) && cl <= 12 then
+    at ^= ts[ci];
+    cnt ^= (cl > 4) * 4 + (cl <= 4) * cl;
+    call pack_bytes;
+    q0 ^= w;
+    w ^= q0;
+    burn cnt;
+    at += 4;
+    cnt ^= (cl > 8) * 4 + (cl > 4 && cl <= 8) * (cl - 4);
+    call pack_bytes;
+    q1 ^= w;
+    w ^= q1;
+    burn cnt;
+    at += 4;
+    cnt ^= (cl > 8) * (cl - 8);
+    call pack_bytes;
+    q2 ^= w;
+    w ^= q2;
+    burn cnt;
+    burn at;
+    from kj == 0 do
+      skip
+    loop
+      kj += 1;
+      t1 ^= kwl[kj];
+      t2 ^= kw0[kj];
+      t3 ^= kw1[kj];
+      t4 ^= kw2[kj];
+      hitc ^= (t1 == cl && t2 == q0 && t3 == q1 && t4 == q2) * kj;
+      burn t1;
+      burn t2;
+      burn t3;
+      burn t4
+    until kj == KW_LAST || hitc != 0;
+    burn kj;
+    burn q0;
+    burn q1;
+    burn q2
+  fi (ck == K_WORD || ck == K_SYMBOL) && cl <= 12;
+  tc[ci] ^= hitc + (hitc == 0) * ((ck == K_WORD) * C_NAME + (ck == K_NUMBER) * C_NUM);
+  burn hitc;
+  burn cl;
+  burn ck
+
+procedure classify
+  from ci == 0 do
+    skip
+  loop
+    call class1;
+    ci += 1
+  until ci == ntok;
+  burn ci
+
+procedure putw
+  from pi == 0 do
+    skip
+  loop
+    ob ^= (pw >> (8 * (pn - 1 - pi))) & 255;
+    out_commit ob;
+    burn ob;
+    pi += 1
+  until pi >= pn;
+  burn pi
+
+procedure refuse
+  pw ^= 0x72656675;
+  pn ^= 4;
+  call putw;
+  burn pw;
+  pw ^= 0x73656420;
+  call putw;
+  burn pw;
+  burn pn;
+  dv ^= ts[pp];
+  dv += (pp == ntok) * nsrc;
+  from dn == 0 do
+    dig[dn] ^= dv % 10;
+    dv2 ^= dv / 10;
+    burn dv;
+    dv <=> dv2;
+    dn += 1
+  loop
+    skip
+  until dv == 0;
+  from dq == 0 do
+    skip
+  loop
+    dq += 1;
+    dn -= 1;
+    ob ^= dig[dn];
+    ob += 48;
+    out_commit ob;
+    burn ob
+  until dn == 0;
+  ob ^= 10;
+  out_commit ob;
+  assert 0
+
+procedure advance
+  cur ^= tc[pp];
+  pp += 1;
+  cur ^= tc[pp]
+
+procedure expect
+  bad ^= cur != want;
+  if bad then
+    call refuse
+  fi bad;
+  burn bad;
+  call advance
+
+procedure take_name
+  bad ^= cur != C_NAME;
+  if bad then
+    call refuse
+  fi bad;
+  burn bad;
+  got ^= pp;
+  call advance
+
+procedure new_node
+  lim ^= !(nn + 1 < NODE_MAX);
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
+  sn ^= nn;
+  nn += 1
+
+procedure append
+  if lh == 0 then
+    lh ^= sn
+  else
+    nx[lt] ^= sn
+  fi lh == sn;
+  burn lt;
+  lt ^= sn;
+  burn sn
+
+procedure gappend
+  if gh == 0 then
+    gh ^= sn
+  else
+    nx[gt] ^= sn
+  fi gh == sn;
+  burn gt;
+  gt ^= sn;
+  burn sn

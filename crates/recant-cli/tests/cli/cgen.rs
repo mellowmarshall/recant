@@ -4,14 +4,7 @@ use recant_cli::exit::Exit;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const CFLAGS: [&str; 6] = [
-    "-O2",
-    "-std=c99",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "-pedantic",
-];
+const CFLAGS: [&str; 5] = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic"];
 
 fn spec() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang")
@@ -51,6 +44,10 @@ fn build(file: &Path, args: &[&str]) -> Ran {
 }
 
 fn compile(file: &Path) -> Option<(Temp, Temp)> {
+    compile_at(file, "-O2")
+}
+
+fn compile_at(file: &Path, opt: &str) -> Option<(Temp, Temp)> {
     let (c, bin) = (Temp::new("cgen.c"), Temp::new("cgen.bin"));
     let r = build(
         file,
@@ -68,6 +65,7 @@ fn compile(file: &Path) -> Option<(Temp, Temp)> {
     assert_eq!(r.code, Exit::Ok, "{}: {r:?}", file.display());
     let cc = Command::new("cc")
         .args(CFLAGS)
+        .arg(opt)
         .arg(c.path())
         .arg("-o")
         .arg(bin.path())
@@ -221,4 +219,21 @@ fn native_c_refuses_a_malformed_word_list() {
     ] {
         assert_eq!(native(bin.path(), &args).0, Some(2), "{args:?}");
     }
+}
+
+#[test]
+fn native_c_stops_a_deep_recursion_with_large_frames_at_o0() {
+    let arms: String = (0..40)
+        .map(|k| format!("    if acc == {k} then acc += 0 else acc += 0 fi acc == {k};\n"))
+        .collect();
+    let src = format!(
+        "n acc\nprocedure main\n  call down\nprocedure down\n  if n == 0 then skip else\n{arms}    n -= 1;\n    acc += 2;\n    call down;\n    n += 1\n  fi n == 0\n"
+    );
+    let file = Temp::with("wide.rc", &src);
+    let (_c, bin) = compile_at(file.path(), "-O0").expect("it builds");
+    let want = interpreted(file.path(), &["--store", "50,100", "--fuel", "100"]);
+    assert_eq!(want, (Some(0), "[50, 200]".to_owned()));
+    assert_eq!(native(bin.path(), &["--store", "50,100"]), want);
+    let deep = native(bin.path(), &["--store", "66000,100"]);
+    assert_eq!(deep, (Some(3), "stop SFuel".to_owned()));
 }

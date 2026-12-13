@@ -103,13 +103,9 @@ fn function(m: &Module, key: Key, deep: bool) -> Result<String, Error> {
     let tree = shape::tree(&run).map_err(fail)?;
     let mut body = stmt::Body::new(&vars);
     body.nodes(&tree).map_err(fail)?;
-    let (enter, leave) = if deep {
-        ("    RC_ENTER();\n", "    RC_LEAVE();\n")
-    } else {
-        ("", "")
-    };
+    let enter = if deep { "    RC_ENTER();\n" } else { "" };
     Ok(format!(
-        "static void {}(uint32_t *restrict v)\n{{\n    (void)v;\n{enter}{}{leave}}}\n\n",
+        "static void {}(uint32_t *restrict v)\n{{\n    (void)v;\n{enter}{}}}\n\n",
         stmt::function_name(key.0, dir(key.1)),
         body.text
     ))

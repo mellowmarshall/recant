@@ -2,8 +2,8 @@ static int rc_usage(const char *argv0)
 {
     fprintf(stderr, "usage: %s [--backward] [--store W,W,...] [--input W,W,...]\n"
             "the words are decimal or 0x hexadecimal, separated by commas; --store is the\n"
-            "variables then the data memory; the program has no fuel: a recursion deeper\n"
-            "than RC_MAX_DEPTH stops with SFuel\n", argv0);
+            "variables then the data memory; the program has no fuel: a recursion that\n"
+            "uses more than RC_MAX_STACK bytes of stack stops with SFuel\n", argv0);
     return 2;
 }
 
@@ -80,6 +80,7 @@ int main(int argc, char **argv)
     const char *input = NULL;
     int i;
     size_t k;
+    rc_stack_base = (uintptr_t)&back;
     memset(v, 0, sizeof v);
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--backward") == 0) {

@@ -11,6 +11,7 @@ pub mod args;
 mod baseline;
 mod baseline_json;
 mod json;
+mod native;
 mod render;
 mod run;
 mod stats;
@@ -79,6 +80,12 @@ pub fn command(a: &Args) -> Result<Exit, Exit> {
     )?;
     let base = compiled.module;
     let start = stages::start(&base, &named)?;
+    if a.engines == [Engine::Native] {
+        if a.zero_burn {
+            crate::zero_burn_gate::refuse(name, &base)?;
+        }
+        return native::command(a, name, &base, &start);
+    }
     let mut variants: Vec<(&'static str, Module)> = Vec::new();
     match a.variants {
         Variants::Baseline => variants.push(("baseline", base)),

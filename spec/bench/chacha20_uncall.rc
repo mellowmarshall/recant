@@ -1,0 +1,111 @@
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] in [3] -> [0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4121409220, 191465110, 2435619190, 1343603513, 2176756984, 3052060051, 3338285834, 2009348368, 1649398258, 3244018386, 1927891850, 4241446952, 3480517672, 2580471181, 349017392, 459290041, 3, 3, 0] out [4121409220, 191465110, 2435619190, 1343603513, 2176756984, 3052060051, 3338285834, 2009348368, 1649398258, 3244018386, 1927891850, 4241446952, 3480517672, 2580471181, 349017392, 459290041] with fuel 12 with budget 12 with horizon
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] in [0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] out [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 12 with budget 12 with horizon
+
+const SIGMA0 = 0x61707865
+const SIGMA1 = 0x3320646e
+const SIGMA2 = 0x79622d32
+const SIGMA3 = 0x6b206574
+const DOUBLE_ROUNDS = 10
+
+struct Key { k0, k1, k2, k3, k4, k5, k6, k7 }
+struct Nonce { n0, n1, n2 }
+struct Block { w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15 }
+
+struct Key key
+counter
+struct Nonce nonce
+struct Block x
+struct Block acc
+count i
+
+procedure qr(a, b, c, d)
+  a += b;
+  d ^= a;
+  d rotl= 16;
+  c += d;
+  b ^= c;
+  b rotl= 12;
+  a += b;
+  d ^= a;
+  d rotl= 8;
+  c += d;
+  b ^= c;
+  b rotl= 7
+
+procedure double_round(struct Block s)
+  call qr(s.w0, s.w4, s.w8, s.w12);
+  call qr(s.w1, s.w5, s.w9, s.w13);
+  call qr(s.w2, s.w6, s.w10, s.w14);
+  call qr(s.w3, s.w7, s.w11, s.w15);
+  call qr(s.w0, s.w5, s.w10, s.w15);
+  call qr(s.w1, s.w6, s.w11, s.w12);
+  call qr(s.w2, s.w7, s.w8, s.w13);
+  call qr(s.w3, s.w4, s.w9, s.w14)
+
+procedure add_init(struct Block s, struct Key k, ctr, struct Nonce n)
+  s.w0 += SIGMA0;
+  s.w1 += SIGMA1;
+  s.w2 += SIGMA2;
+  s.w3 += SIGMA3;
+  s.w4 += k.k0;
+  s.w5 += k.k1;
+  s.w6 += k.k2;
+  s.w7 += k.k3;
+  s.w8 += k.k4;
+  s.w9 += k.k5;
+  s.w10 += k.k6;
+  s.w11 += k.k7;
+  s.w12 += ctr;
+  s.w13 += n.n0;
+  s.w14 += n.n1;
+  s.w15 += n.n2
+
+procedure block
+  call add_init(x, key, counter, nonce);
+  for r = 1 to DOUBLE_ROUNDS do
+    call double_round(x)
+  rof;
+  call add_init(x, key, counter, nonce)
+
+procedure main
+  in_exch count;
+  from i == 0 do
+    skip
+  loop
+    call block;
+    acc.w0 ^= x.w0;
+    acc.w1 ^= x.w1;
+    acc.w2 ^= x.w2;
+    acc.w3 ^= x.w3;
+    acc.w4 ^= x.w4;
+    acc.w5 ^= x.w5;
+    acc.w6 ^= x.w6;
+    acc.w7 ^= x.w7;
+    acc.w8 ^= x.w8;
+    acc.w9 ^= x.w9;
+    acc.w10 ^= x.w10;
+    acc.w11 ^= x.w11;
+    acc.w12 ^= x.w12;
+    acc.w13 ^= x.w13;
+    acc.w14 ^= x.w14;
+    acc.w15 ^= x.w15;
+    uncall block;
+    counter += 1;
+    i += 1
+  until i == count;
+  out_commit acc.w0;
+  out_commit acc.w1;
+  out_commit acc.w2;
+  out_commit acc.w3;
+  out_commit acc.w4;
+  out_commit acc.w5;
+  out_commit acc.w6;
+  out_commit acc.w7;
+  out_commit acc.w8;
+  out_commit acc.w9;
+  out_commit acc.w10;
+  out_commit acc.w11;
+  out_commit acc.w12;
+  out_commit acc.w13;
+  out_commit acc.w14;
+  out_commit acc.w15

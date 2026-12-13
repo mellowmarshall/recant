@@ -103,6 +103,12 @@ mod private {
         std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| format!("{}: {e}", bin.display()))
     }
+
+    pub(super) fn stamp(dir: &Path) -> Option<(u64, u64, u32, u32)> {
+        let m = std::fs::symlink_metadata(dir).ok()?;
+        m.is_dir()
+            .then(|| (m.dev(), m.ino(), m.uid(), m.permissions().mode()))
+    }
 }
 
 #[cfg(not(unix))]
@@ -122,11 +128,28 @@ mod private {
     pub(super) fn seal(_bin: &Path) -> Result<(), String> {
         Ok(())
     }
+
+    pub(super) fn stamp(dir: &Path) -> Option<(u64, u64, u32, u32)> {
+        dir.is_dir().then_some((0, 0, 0, 0))
+    }
 }
 
 #[doc = "The private cache directory, made if it is missing."]
 pub(crate) fn dir() -> Result<PathBuf, String> {
     private::dir()
+}
+
+#[doc = "The identity of a cache directory (device, inode, owner and mode on unix), or `None` when it is gone."]
+pub(crate) type Stamp = Option<(u64, u64, u32, u32)>;
+
+#[doc = "The identity of the cache directory `dir` now."]
+pub(crate) fn stamp(dir: &Path) -> Stamp {
+    private::stamp(dir)
+}
+
+#[doc = "Whether `bin` may still run: a regular file of the owner of `dir` that no one else can write."]
+pub(crate) fn trusted(bin: &Path, dir: &Path) -> bool {
+    private::trusted(bin, dir)
 }
 
 fn prune(dir: &Path) {

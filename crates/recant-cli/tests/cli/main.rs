@@ -16,6 +16,7 @@ mod arx256;
 mod bank;
 mod bench;
 mod bench_baseline;
+mod bench_native;
 mod bench_stdin;
 mod bench_zero_burn;
 mod bindgen;

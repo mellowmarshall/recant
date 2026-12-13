@@ -262,7 +262,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "bench",
-        summary: "Verify and time a program on R-MIR or PISA-T, optionally against the optimizer",
+        summary: "Verify and time a program on R-MIR, PISA-T or natively, optionally against the optimizer or C",
         choices: &[],
         flags: crate::bench::args::FLAGS,
     },
@@ -318,7 +318,8 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
         ("init", "--edition") => &["2026", "2027"],
         ("init", "--template") => &crate::init_templates::Template::NAMES,
         ("run" | "test", "--engine") => &["mir", "emu", "both", "native"],
-        ("fuzz" | "bench" | "doc", "--engine") => &["mir", "emu", "both"],
+        ("bench", "--engine") => &["mir", "emu", "both", "native"],
+        ("fuzz" | "doc", "--engine") => &["mir", "emu", "both"],
         ("repl", "--engine") => &["mir", "emu"],
         _ => &[],
     }
@@ -397,6 +398,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--budgets" => "Check entry points against a budget file",
         "--params" => "Select energy calibration parameter file",
         "--engine" => "Select execution engine",
+        "--against" => {
+            "bench --engine native: the C99 reference to time against, given the input words as decimal arguments"
+        }
         "--filter" => "Select paths containing a substring",
         "--rule" => "Select lint names or codes LINT-001 to LINT-027 (repeatable, comma-separated)",
         "--exclude" => {

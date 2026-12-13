@@ -4,8 +4,8 @@ use recant_emu::step::DEFAULT_STEPS;
 
 #[doc = "The usage line of `recant bench`."]
 pub const USAGE: &str =
-    "  recant bench FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--engine mir|emu|both]
-                      [--iterations N] [--warmup N] [--fuel N] [--budget N] [--steps N]
+    "  recant bench FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--engine mir|emu|both|native]
+                      [--against REF.c] [--iterations N] [--warmup N] [--fuel N] [--budget N] [--steps N]
                       [--opt | --compare-opt] [--round-trip] [--zero-burn] [--json | --markdown]
                       [--save-baseline FILE] [--baseline FILE [--fail-on-regression] [--max-regression-pct PCT]]
                       [--stdin-filepath PATH] (input: FILE.rc|-)
@@ -17,6 +17,7 @@ pub const FLAGS: &[&str] = &[
     "--set=",
     "--input=",
     "--engine=",
+    "--against=",
     "--iterations=",
     "--warmup=",
     "--fuel=",
@@ -104,6 +105,8 @@ pub struct Args {
     pub baseline: Option<String>,
     #[doc = "Fail when a deterministic count regresses past this threshold."]
     pub fail_on_regression: Option<Pct>,
+    #[doc = "The C reference a native bench is timed against (`--against`)."]
+    pub against: Option<String>,
 }
 
 impl Args {
@@ -121,6 +124,7 @@ impl Args {
         match self.engines.as_slice() {
             [Engine::Mir] => "mir",
             [Engine::Emu] => "emu",
+            [Engine::Native] => "native",
             _ => "both",
         }
     }
@@ -185,7 +189,32 @@ pub(crate) fn parse<'a>(
         None | Some("mir") => vec![Engine::Mir],
         Some("emu") => vec![Engine::Emu],
         Some("both") => vec![Engine::Mir, Engine::Emu],
-        Some(e) => return Err(format!("unknown engine `{e}`: mir, emu or both")),
+        Some("native") => vec![Engine::Native],
+        Some(e) => return Err(format!("unknown engine `{e}`: mir, emu, both or native")),
+    };
+    let native = engines == [Engine::Native];
+    if native {
+        let mir_emu = [
+            "--fuel",
+            "--budget",
+            "--steps",
+            "--compare-opt",
+            "--round-trip",
+            "--markdown",
+            "--save-baseline",
+            "--baseline",
+            "--fail-on-regression",
+            "--max-regression-pct",
+        ];
+        if let Some(f) = mir_emu.iter().find(|f| on(f)) {
+            return Err(format!("`{f}` is not for --engine native"));
+        }
+    } else if on("--against") {
+        return Err("`--against` requires --engine native".into());
+    }
+    let against = match val("--against") {
+        Some("") => return Err("--against: an empty file name".into()),
+        v => v.map(String::from),
     };
     let num = |f: &str, d: u32| val(f).map_or(Ok(d), |v| word(v).map_err(|e| format!("{f}: {e}")));
     let path = |f: &str| match val(f) {
@@ -248,6 +277,7 @@ pub(crate) fn parse<'a>(
         save_baseline,
         baseline,
         fail_on_regression,
+        against,
     })
 }
 

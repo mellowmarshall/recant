@@ -13,7 +13,7 @@ use recant_backend::{Compiled, compile, compile_mem};
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::trace::step_pc;
 use recant_mir::interp::{State, Stop, Streams, run_seen_io};
-use recant_mir::ir::{Dir, Instr, Module};
+use recant_mir::ir::{Dir, Module};
 use recant_mir::{lower::lower_contracted, park, wf};
 use recant_syntax::render::human_all;
 use std::path::Path;
@@ -322,7 +322,7 @@ pub fn build_under(c: &wf::Checked, msize: u32, zero: &[u32]) -> Result<Compiled
 /// that uses the data memory must give, at least 1 (with none, every
 /// access would stop), else 0.
 pub fn msize(m: &Module, given: Option<u32>) -> Result<u32, Exit> {
-    match (given, uses_memory(m)) {
+    match (given, m.uses_memory()) {
         (Some(0), true) => Err(fail(
             Exit::Usage,
             format!("--msize must be at least 1 for a module that uses memory {HINT}"),
@@ -343,25 +343,19 @@ pub fn start(m: &Module, o: &RunOpts) -> Result<Vec<u32>, Exit> {
     let n = m.vars.len();
     match &o.store {
         None => Ok(vec![0; n]),
-        Some(s) if s.len() == n || (s.len() > n && uses_memory(m)) => Ok(s.clone()),
+        Some(s) if s.len() == n || (s.len() > n && m.uses_memory()) => Ok(s.clone()),
         Some(s) => Err(fail(
             Exit::Usage,
-            format!(
-                "--store has {} words; the program has {n} variables ({}) {HINT}",
-                s.len(),
-                m.vars.join(" ")
-            ),
+            match recant_ast::runs::filled(s, &m.vars, 0) {
+                Err(e) => format!("--store {e} {HINT}"),
+                Ok(_) => format!(
+                    "--store has {} words; the program has {n} variables ({}) and no data memory {HINT}",
+                    s.len(),
+                    m.vars.join(" ")
+                ),
+            },
         )),
     }
-}
-
-/// Does any procedure of `m` exchange or xor with the data memory?
-pub fn uses_memory(m: &Module) -> bool {
-    m.procs.iter().chain([&m.main]).any(|p| {
-        p.blocks
-            .iter()
-            .any(|b| b.body.iter().any(|i| matches!(i, Instr::Mem { .. })))
-    })
 }
 
 /// Write `text` to stdout; a closed or failing stdout is [`Exit::Io`].

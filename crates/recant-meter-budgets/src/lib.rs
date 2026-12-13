@@ -123,10 +123,13 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // LiftIr by its lifted `--opt` energy test's budget alone
             // #2000 raised Parse, Compile and Core by its example-run sweep's
             // raise alone (scoped/sha2.rc and scoped/aes.rc)
+            // #2012 raised Parse by the same sweep's raise alone (it reads
+            // the declared arrays of each memory program to fill short run
+            // lines)
             (Interp, 154_000_000),
             (Query, 2_617_000_000),
             (Egraph, 3_300_000),
-            (Parse, 49_534_000),
+            (Parse, 49_644_398),
             (Compile, 311_758_000),
             (Lift, 800_100),
             (Deflate, 1_400_000),

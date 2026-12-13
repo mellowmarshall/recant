@@ -41,6 +41,15 @@ pub struct Region {
     pub len: u32,
 }
 
+/// The declared data memory of `arrays`: the words up to the end of the
+/// last one, 0 with no arrays.
+pub fn declared_words(arrays: &[Region]) -> u32 {
+    (arrays.iter())
+        .map(|r| r.base.saturating_add(r.len))
+        .max()
+        .unwrap_or(0)
+}
+
 /// The state a clause is read on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {

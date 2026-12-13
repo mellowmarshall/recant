@@ -4,7 +4,7 @@
 
 use recant_ast::runs::{Outcome, Run, runs};
 use recant_mir::interp::Stop;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// An example of spec/lang/examples.
 pub struct Example {
@@ -63,6 +63,7 @@ fn read(sub: &str) -> Vec<Example> {
                 .unwrap_or_default();
             let mut src = std::fs::read_to_string(&p).expect("readable");
             let runs = runs(&src).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let runs = filled(&p, &src, runs);
             if let Err(ds) = recant_syntax::parse_file_checked(&p, &src)
                 && ds.iter().all(|d| d.code == recant_ast::diag::Code::NoMain)
             {
@@ -83,6 +84,21 @@ fn read(sub: &str) -> Vec<Example> {
     out.sort_by(|a, b| a.file.cmp(&b.file));
     assert!(out.len() >= 4, "the examples are there: {}", out.len());
     out
+}
+
+/// `runs` with their stores filled to the declared data memory of the
+/// program at `path` (#2012), or as they are when it does not lower.
+fn filled(path: &Path, src: &str, runs: Vec<Run>) -> Vec<Run> {
+    let Ok(c) = recant_syntax::contracts::parse_file(path, src) else {
+        return runs;
+    };
+    let Ok((m, _)) = recant_mir::lower::lower_contracted(&c) else {
+        return runs;
+    };
+    let memory = m.declared_memory(&c.arrays);
+    (runs.iter())
+        .map(|r| (r.filled(&m.vars, memory)).unwrap_or_else(|e| panic!("{path:?}: {e}")))
+        .collect()
 }
 
 /// An interpreter result as a run-line outcome.

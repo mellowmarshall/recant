@@ -76,15 +76,43 @@ fn compile_at(file: &Path, opt: &str) -> Option<(Temp, Temp)> {
     Some((c, bin))
 }
 
+/// The width of the store the native program prints: its variables and,
+/// when it uses the memory, the declared memory (#2012).
+fn width(c: &str) -> usize {
+    let define = |name: &str| {
+        let line = c
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("#define {name} ")));
+        let digits = line
+            .expect("defined")
+            .trim_matches(|ch: char| !ch.is_ascii_digit());
+        digits.parse::<usize>().expect("a size")
+    };
+    define("RC_NVARS") + define("RC_MEMORY") * define("RC_MSIZE")
+}
+
+/// `o` with a store's left-out trailing words as 0, to `width` words.
+fn padded(o: &Outcome, width: usize) -> Outcome {
+    match o {
+        Outcome::Ok(ws) => {
+            let mut ws = ws.clone();
+            ws.resize(ws.len().max(width), 0);
+            Outcome::Ok(ws)
+        }
+        stop => stop.clone(),
+    }
+}
+
 fn check(file: &Path) -> usize {
     let src = std::fs::read_to_string(file).expect("read the source");
     let io = runs_with_io(&src).expect("run lines");
     if io.is_empty() {
         return 0;
     }
-    let Some((_c, bin)) = compile(file) else {
+    let Some((c, bin)) = compile(file) else {
         return 0;
     };
+    let width = width(&std::fs::read_to_string(c.path()).expect("read the C"));
     let mut checked = 0;
     for IoRun { run, input, output } in io {
         if run.want == Outcome::Stop("SFuel".into()) {
@@ -106,7 +134,7 @@ fn check(file: &Path) -> usize {
         let got = native(bin.path(), &args);
         assert_eq!(
             got,
-            (code, line(&run.want, &output)),
+            (code, line(&padded(&run.want, width), &output)),
             "{}: {args:?}",
             file.display()
         );
@@ -122,7 +150,7 @@ fn check(file: &Path) -> usize {
         if !end.is_empty() {
             back.extend(["--store", end.as_str()]);
         }
-        let want = Outcome::Ok(run.start.clone()).to_string();
+        let want = padded(&Outcome::Ok(run.start.clone()), width).to_string();
         assert_eq!(
             native(bin.path(), &back),
             (Some(0), want),

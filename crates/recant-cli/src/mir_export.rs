@@ -250,7 +250,7 @@ fn memory(
     declared: Option<usize>,
     layout: Option<&recant_syntax::contracts::CapturedLayout>,
 ) -> Result<Option<usize>, Exit> {
-    if declared.is_some() || !stages::uses_memory(m) {
+    if declared.is_some() || !m.uses_memory() {
         return Ok(Some(declared.unwrap_or(0)));
     }
     let runs = crate::named_runs::runs_prepared(src, m, layout)

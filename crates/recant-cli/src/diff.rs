@@ -298,7 +298,7 @@ fn starts(
     if let Some(words) = &a.store {
         let check = |name: &str, spec: &str, m: &Module| {
             let n = m.vars.len();
-            if words.len() == n || (words.len() > n && stages::uses_memory(m)) {
+            if words.len() == n || (words.len() > n && m.uses_memory()) {
                 Ok(())
             } else {
                 Err(fail(
@@ -350,7 +350,7 @@ fn starts(
         ));
     }
     let memory = |c: &stages::CompiledNative| {
-        if stages::uses_memory(&c.module) {
+        if c.module.uses_memory() {
             c.arrays
                 .iter()
                 .map(|r| r.base.saturating_add(r.len))

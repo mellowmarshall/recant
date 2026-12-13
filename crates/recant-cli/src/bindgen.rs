@@ -290,7 +290,7 @@ impl Kernel {
                 memory.extend((0..*len).map(|i| Cell::word(element_path(i))));
             }
         }
-        if memory.is_empty() && stages::uses_memory(m) {
+        if memory.is_empty() && m.uses_memory() {
             return Err("raw data memory needs declared fixed arrays".into());
         }
         let entry = m.procs.len() * 2;

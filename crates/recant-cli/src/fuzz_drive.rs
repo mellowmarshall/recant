@@ -111,7 +111,7 @@ pub(super) fn run(
 ) -> Result<Found, Stop> {
     let usage = |e: String| Stop(Exit::Usage, e);
     let mut sub = contracted.main_subject();
-    let uses_memory = crate::stages::uses_memory(module);
+    let uses_memory = module.uses_memory();
     let has_memory = uses_memory || sub.clauses.iter().any(|c| reads_memory(&c.term));
     let needs_names = a.named || !a.sets.is_empty() || a.named_replay.is_some();
     let (names, layout_err) = match captured_layout {

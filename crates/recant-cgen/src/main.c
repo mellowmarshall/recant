@@ -7,7 +7,8 @@ static int rc_usage(const char *argv0)
             "(with no --output-bytes, so also its output words);\n"
             "--store @F and --input @F read the word list from F;\n"
             "the words are decimal or 0x hexadecimal, separated by commas; --store is the\n"
-            "variables then the data memory; the program has no fuel: a recursion that\n"
+            "variables then the data memory (left-out trailing memory words are 0);\n"
+            "the program has no fuel: a recursion that\n"
             "uses more than RC_MAX_STACK bytes of stack stops with SFuel\n", argv0);
     return 2;
 }
@@ -193,9 +194,23 @@ int main(int argc, char **argv)
         if (!rc_list(store, &w, &n)) {
             return rc_usage(argv[0]);
         }
-        if (n < rc_vars || (n > rc_vars && !RC_MEMORY)) {
+        if (n < rc_vars) {
+            fprintf(stderr, "--store has %lu words for %lu variables; it leaves out the last %lu\n", (unsigned long)n, (unsigned long)rc_vars, (unsigned long)(rc_vars - n));
+            return 2;
+        }
+        if (n > rc_vars && !RC_MEMORY) {
             fprintf(stderr, "--store has %lu words; the program has %lu variables\n", (unsigned long)n, (unsigned long)rc_vars);
             return 2;
+        }
+        if (RC_MEMORY && rc_vars + RC_MSIZE > n) {
+            uint32_t *grown = (uint32_t *)realloc(w, (rc_vars + RC_MSIZE + 1) * sizeof *w);
+            if (grown == NULL) {
+                fputs("recant: out of memory\n", stderr);
+                return 8;
+            }
+            memset(grown + n, 0, (rc_vars + RC_MSIZE + 1 - n) * sizeof *w);
+            w = grown;
+            n = rc_vars + RC_MSIZE;
         }
         if (n > 0) {
             memcpy(v, w, rc_vars * sizeof *w);

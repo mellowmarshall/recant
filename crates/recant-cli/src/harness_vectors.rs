@@ -16,7 +16,7 @@
 //! layout is part of what the candidate must meet.
 
 use crate::exit::Exit;
-use crate::stages::{self, emulated, fail, result, uses_memory};
+use crate::stages::{self, emulated, fail, result};
 use recant_ast::runs::{Outcome, Run};
 use recant_backend::compile_mem;
 use recant_emu::machine::Dir as EmuDir;
@@ -188,7 +188,7 @@ fn one(c: &Checked, m: &Module, r: &Run) -> Option<Miss> {
     let Outcome::Ok(end) = &r.want else {
         return Some(("store", "forward", r.want.to_string(), "a stop".into()));
     };
-    let fits = |s: &[u32]| s.len() == n || (s.len() > n && uses_memory(m));
+    let fits = |s: &[u32]| s.len() == n || (s.len() > n && m.uses_memory());
     if !fits(&r.start) || end.len() != r.start.len() {
         let got = format!("{} variables ({})", n, m.vars.join(" "));
         let want = format!("{} start and {} end words", r.start.len(), end.len());

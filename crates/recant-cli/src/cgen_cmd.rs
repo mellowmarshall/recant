@@ -30,7 +30,7 @@ pub(crate) fn write(a: &BuildArgs, raw: Module, need: Option<u32>) -> Result<Exi
         raw
     };
     stages::checked(&m, |_| Ok(()))?;
-    let msize = need.filter(|_| stages::uses_memory(&m)).unwrap_or(0);
+    let msize = need.filter(|_| m.uses_memory()).unwrap_or(0);
     let c = recant_cgen::emit(&m, msize)
         .map_err(|e| stages::fail(Exit::Compile, format!("{}: {e}", a.path())))?;
     match &a.out {

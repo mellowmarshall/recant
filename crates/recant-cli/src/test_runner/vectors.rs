@@ -98,7 +98,7 @@ pub(super) fn vector(
         .start
         .len()
         .checked_sub(m.vars.len())
-        .filter(|&words| words == 0 || stages::uses_memory(m))
+        .filter(|&words| words == 0 || m.uses_memory())
         .and_then(|n| u32::try_from(n).ok())
     else {
         failures.push(format!(

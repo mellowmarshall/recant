@@ -273,7 +273,9 @@ fn stage1_c_matches_recant_run_on_arrays_and_every_operator() {
             }
             let end = got.1.trim_matches(['[', ']']).replace(", ", ",");
             let back = exec(n.bin.path(), &["--backward", "--store", &end]);
-            assert_eq!(back, (Some(0), format!("[{}]", store.replace(',', ", "))));
+            let mut start: Vec<&str> = store.split(',').collect();
+            start.resize(end.split(',').count(), "0");
+            assert_eq!(back, (Some(0), format!("[{}]", start.join(", "))));
         }
     }
 }

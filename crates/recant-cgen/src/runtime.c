@@ -20,6 +20,9 @@
 #define RC_NORETURN
 #define RC_UNUSED
 #endif
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wbool-compare"
+#endif
 
 #ifndef RC_MAX_STACK
 #define RC_MAX_STACK 524288u

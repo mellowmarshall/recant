@@ -1,0 +1,174 @@
+procedure cbyte
+  ebf ^= ebol && ob != 10;
+  if ebf then
+    from eii == 0 do
+      skip
+    loop
+      esp ^= 32;
+      out_commit esp;
+      out_commit esp;
+      burn esp;
+      eii += 1
+    until eii == eind;
+    burn eii
+  fi ebf;
+  burn ebf;
+  out_commit ob;
+  burn ebol;
+  ebol ^= ob == 10;
+  burn ob
+
+procedure cputs
+  eqo ^= so[qs];
+  eql ^= sl[qs];
+  from eqi == 0 do
+    skip
+  loop
+    eqw ^= sw[eqo + (eqi >> 2)];
+    ob ^= (eqw >> (24 - 8 * (eqi & 3))) & 255;
+    burn eqw;
+    call cbyte;
+    eqi += 1
+  until eqi == eql;
+  burn eqi;
+  burn eql;
+  burn eqo;
+  burn qs
+
+procedure cdigits
+  from edn == 0 do
+    dig[edn] ^= env % ebase;
+    edv ^= env / ebase;
+    burn env;
+    env <=> edv;
+    edn += 1
+  loop
+    skip
+  until env == 0;
+  from edq == 0 do
+    skip
+  loop
+    edq += 1;
+    edn -= 1;
+    edv ^= dig[edn];
+    dig[edn] ^= edv;
+    ob ^= edv + 48 + (edv > 9) * 39;
+    burn edv;
+    call cbyte
+  until edn == 0;
+  burn edq
+
+procedure cnum
+  ebase ^= 10;
+  call cdigits;
+  burn ebase
+
+procedure cnumx
+  ob ^= 48;
+  call cbyte;
+  ob ^= 120;
+  call cbyte;
+  ebase ^= 16;
+  call cdigits;
+  burn ebase
+
+procedure cvn
+  qs ^= Q_V;
+  call cputs;
+  call cnum
+
+procedure cvar
+  call cvn;
+  qs ^= Q_RB;
+  call cputs
+
+procedure eself
+  rwe ^= rnode;
+  call rpush
+
+procedure elist
+  if edir == 0 then
+    rwe ^= elh;
+    call rpush
+  else
+    ele ^= elh;
+    from eln == 0 do
+      skip
+    loop
+      eln += 1;
+      rwe ^= ele;
+      call rpush;
+      elx ^= nx[ele];
+      burn ele;
+      ele <=> elx
+    until ele == 0;
+    burn eln
+  fi edir == 0;
+  burn elh
+
+procedure eexpr
+  if rk == N_NUM then
+    env ^= nv[rnode];
+    call cnumx;
+    qs ^= Q_U;
+    call cputs
+  fi rk == N_NUM;
+  if rk == N_NAME then
+    env ^= nv[rnode];
+    call cvar
+  fi rk == N_NAME;
+  if rk == N_UN || rk == N_BIN then
+    etk ^= nt[rnode];
+    etv ^= tc[etk];
+    eop ^= etv - (rk == N_UN && etv == T_MINUS) * 21;
+    burn etv;
+    burn etk;
+    if rph == 0 then
+      qs ^= xpre[eop];
+      call cputs;
+      rwq ^= 1;
+      call eself;
+      rwe ^= na[rnode];
+      call rpush
+    fi rph == 0;
+    if rph == 1 && rk == N_BIN then
+      qs ^= xmid[eop];
+      call cputs;
+      rwq ^= 2;
+      call eself;
+      rwe ^= nb[rnode];
+      call rpush
+    fi rph == 1 && rk == N_BIN;
+    if rph == 2 || (rph == 1 && rk == N_UN) then
+      qs ^= xsuf[eop];
+      call cputs
+    fi rph == 2 || (rph == 1 && rk == N_UN);
+    burn eop
+  fi rk == N_UN || rk == N_BIN
+
+procedure eopof
+  etk ^= nt[rnode];
+  etv ^= tc[etk];
+  eop ^= etv ^ (edir * (etv != T_XOR));
+  burn etv;
+  burn etk
+
+procedure ehead
+  env ^= ehi;
+  call cvn;
+  qs ^= Q_ROTL1 + eop - T_ROTL;
+  call cputs;
+  if eop <= T_ROTL + 1 then
+    env ^= ehi;
+    call cnum;
+    qs ^= Q_RBC;
+    call cputs
+  fi eop <= T_ROTL + 1
+
+procedure etail
+  if eop <= T_ROTL + 1 then
+    qs ^= Q_PSEMI
+  else
+    qs ^= Q_SEMI
+  fi eop <= T_ROTL + 1;
+  call cputs

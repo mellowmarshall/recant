@@ -192,6 +192,7 @@ mod script_flag;
 mod secret;
 mod self_and_slices;
 mod selfhost;
+mod selfhost_emit;
 mod ship_select;
 mod signed;
 mod source_budgets;

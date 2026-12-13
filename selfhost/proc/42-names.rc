@@ -1,0 +1,181 @@
+procedure rpush
+  lim ^= rsp + 1 >= NODE_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  ws[rsp] ^= rwe * 16 + rwq;
+  rsp += 1;
+  burn rwe;
+  burn rwq
+
+procedure rpop
+  rsp -= 1;
+  rwt ^= ws[rsp];
+  ws[rsp] ^= rwt;
+  rnode ^= rwt >> 4;
+  rph ^= rwt & 15;
+  burn rwt
+
+procedure rlook
+  rid ^= tid[rtok];
+  rkd ^= ikind[rid]
+
+procedure rvar
+  call rlook;
+  if rkd != K_VAR then
+    rt ^= rtok;
+    call refuse_at
+  fi rkd != K_VAR;
+  rv ^= ival[rid];
+  burn rkd;
+  burn rid
+
+procedure rplace
+  rpk ^= nk[rpn];
+  rtok ^= nt[rpn];
+  if rpk == N_NAME then
+    call rvar;
+    nv[rpn] ^= rv;
+    burn rv
+  else
+    call rlook;
+    if rkd != K_ARRAY then
+      rt ^= rtok;
+      call refuse_at
+    fi rkd != K_ARRAY;
+    rv ^= ival[rid];
+    nv[rpn] ^= rv;
+    burn rv;
+    rv ^= ilen[rid];
+    nw[rpn] ^= rv;
+    burn rv;
+    burn rkd;
+    burn rid;
+    nmem += 1;
+    rwe ^= na[rpn];
+    call rpush
+  fi rpk == N_NAME;
+  burn rtok;
+  burn rpk;
+  burn rpn
+
+procedure rslot
+  lim ^= nslot + 1 >= SLOT_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  rs ^= nslot;
+  nslot += 1
+
+procedure rbind
+  rtok ^= nt[rnode];
+  call rlook;
+  if rkd != 0 then
+    rt ^= rtok;
+    call refuse_at
+  fi rkd != 0;
+  burn rkd;
+  call rslot;
+  ikind[rid] ^= K_VAR;
+  ival[rid] ^= rs;
+  nv[rnode] ^= rs;
+  burn rs;
+  burn rid;
+  burn rtok
+
+procedure runbind
+  rtok ^= nt[rnode];
+  rid ^= tid[rtok];
+  rv ^= nv[rnode];
+  ikind[rid] ^= K_VAR;
+  ival[rid] ^= rv;
+  burn rv;
+  burn rid;
+  burn rtok
+
+procedure rdecl1
+  gk ^= nk[gid];
+  rtok ^= nt[gid];
+  call rlook;
+  if (gk != D_PROC && rkd != 0) || (gk == D_PROC && rkd == K_CONST) then
+    rt ^= rtok;
+    call refuse_at
+  fi (gk != D_PROC && rkd != 0) || (gk == D_PROC && rkd == K_CONST);
+  if gk == D_VAR then
+    ikind[rid] ^= K_VAR;
+    ival[rid] ^= nvar;
+    nvar += 1
+  fi gk == D_VAR;
+  if gk == D_CONST || gk == D_ARRAY then
+    cx ^= na[gid];
+    call ceval;
+    burn cx
+  fi gk == D_CONST || gk == D_ARRAY;
+  if gk == D_CONST then
+    ikind[rid] ^= K_CONST;
+    ival[rid] ^= cres
+  fi gk == D_CONST;
+  if gk == D_ARRAY then
+    gbad ^= cres == 0 || msize + cres < msize;
+    if gbad then
+      rt ^= rtok;
+      call refuse_at
+    fi gbad;
+    burn gbad;
+    ikind[rid] ^= K_ARRAY;
+    ival[rid] ^= msize;
+    ilen[rid] ^= cres;
+    msize += cres
+  fi gk == D_ARRAY;
+  burn cres;
+  if gk == D_PROC then
+    call rproc
+  fi gk == D_PROC;
+  burn rkd;
+  burn rid;
+  burn rtok;
+  burn gk
+
+procedure rproc
+  rv ^= iproc[rid];
+  if rv != 0 then
+    rt ^= rtok;
+    call refuse_at
+  fi rv != 0;
+  burn rv;
+  iproc[rid] ^= npr + 1;
+  nv[gid] ^= npr;
+  npr += 1;
+  at ^= ts[rtok];
+  cnt ^= tl[rtok];
+  call pack_bytes;
+  gm ^= cnt == 4 && w == PACK_MAIN;
+  burn w;
+  burn cnt;
+  burn at;
+  if gm then
+    mainid ^= rid;
+    nw[gid] ^= 1
+  fi gm;
+  burn gm
+
+procedure rdecls
+  gid ^= gh;
+  from gn == 0 do
+    skip
+  loop
+    gn += 1;
+    call rdecl1;
+    gnx ^= nx[gid];
+    burn gid;
+    gid <=> gnx
+  until gid == 0;
+  burn gn;
+  if mainid == 0 then
+    rt ^= ntok;
+    call refuse_at
+  fi mainid == 0

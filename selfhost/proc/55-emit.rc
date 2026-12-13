@@ -1,0 +1,134 @@
+procedure estmt
+  if rph == 0 && edir == 0 then
+    enx ^= nx[rnode];
+    if enx != 0 then
+      rwe ^= enx;
+      call rpush
+    fi enx != 0;
+    burn enx
+  fi rph == 0 && edir == 0;
+  if rk == S_UPD then
+    call eupd
+  fi rk == S_UPD;
+  if rk == S_SWAP then
+    call eswap
+  fi rk == S_SWAP;
+  if rk == S_IF then
+    call eif
+  fi rk == S_IF;
+  if rk == S_FROM then
+    call efrom
+  fi rk == S_FROM;
+  if rk == S_FOR then
+    call efor
+  fi rk == S_FOR;
+  if rk == S_LOCAL then
+    call elocal
+  fi rk == S_LOCAL;
+  if rk >= S_CALL then
+    call esimple
+  fi rk >= S_CALL
+
+procedure estep
+  call rpop;
+  rk ^= nk[rnode];
+  if rk <= N_IDX then
+    call eexpr
+  else
+    call estmt
+  fi rk <= N_IDX;
+  burn rk;
+  burn rph;
+  burn rnode
+
+procedure ename
+  qs ^= Q_STAT;
+  call cputs;
+  egm ^= nw[eg];
+  if egm then
+    qs ^= Q_MAIN;
+    call cputs
+  else
+    qs ^= Q_PN;
+    call cputs;
+    env ^= nv[eg];
+    call cnum
+  fi egm;
+  burn egm;
+  qs ^= Q_SIGF + edir;
+  call cputs
+
+procedure efunc
+  call ename;
+  qs ^= Q_OPEN;
+  call cputs;
+  eind += 1;
+  qs ^= Q_VOID;
+  call cputs;
+  elh ^= na[eg];
+  call elist;
+  from en4 == 0 do
+    skip
+  loop
+    en4 += 1;
+    call estep
+  until rsp == 0;
+  burn en4;
+  eind -= 1;
+  qs ^= Q_CLOSE;
+  call cputs
+
+procedure eone
+  if eproto then
+    call ename;
+    qs ^= Q_SEMI;
+    call cputs
+  else
+    call efunc
+  fi eproto
+
+procedure eprocs
+  eg ^= gh;
+  from egn == 0 do
+    skip
+  loop
+    egn += 1;
+    egk ^= nk[eg];
+    if egk == D_PROC then
+      call eone;
+      edir ^= 1;
+      call eone;
+      edir ^= 1
+    fi egk == D_PROC;
+    burn egk;
+    egx ^= nx[eg];
+    burn eg;
+    eg <=> egx
+  until eg == 0;
+  burn egn
+
+procedure emit
+  call init_ctext;
+  call init_ops;
+  qs ^= Q_PRAGMA;
+  call cputs;
+  qs ^= Q_DEFN;
+  call cputs;
+  env ^= nslot;
+  call cnum;
+  qs ^= Q_DEFM;
+  call cputs;
+  env ^= nmem != 0;
+  call cnum;
+  qs ^= Q_DEFS;
+  call cputs;
+  env ^= msize;
+  call cnum;
+  qs ^= Q_DEFE;
+  call cputs;
+  eproto ^= 1;
+  call eprocs;
+  eproto ^= 1;
+  qs ^= Q_NL;
+  call cputs;
+  call eprocs

@@ -1,0 +1,23 @@
+const HASH_SIZE = 65536
+const HASH_MASK = 65535
+const ID_MAX = 65536
+const CS_MAX = 65536
+const SLOT_MAX = 1048576
+const PACK_MAIN = 0x6d61696e
+const K_VAR = 1
+const K_CONST = 2
+const K_ARRAY = 3
+
+array tid[TOK_MAX]
+array hk[HASH_SIZE]
+array hv[HASH_SIZE]
+array ikind[ID_MAX]
+array ival[ID_MAX]
+array ilen[ID_MAX]
+array iproc[ID_MAX]
+array nv[NODE_MAX]
+array nw[NODE_MAX]
+array ces[CS_MAX]
+array cvs[CS_MAX]
+
+hti hs hs2 hh hb hp hl hq hr hk2 hkv hdone hc hid nid qa qb qe qx qm qk la lb pa pb ba bb2 rt ut uv up ul ub0 ub1 ux ug ur uq uus us0 uc ud uun udg ubad uw cx cres csp cvp cie cip cpv cit cn cn2 cph ck3 ctk cid cki ca cb cr cop ctv cdz cbu cbs csv nvar nslot msize nmem npr mainid gid gk gn gnx gbad gm rsp rwe rwq rwt rnode rph rk rtok rid rkd rv rpn rpk rpk2 rs rnx rnd flo fhi fna rtk2 rid2 rn4

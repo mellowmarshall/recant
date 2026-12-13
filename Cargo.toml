@@ -57,6 +57,8 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.recant-syntax]
 opt-level = 3
+[profile.dev.package.recant-cgen]
+opt-level = 3
 [profile.dev.package.recant-core-model]
 opt-level = 3
 [profile.dev.package.recant-sim]

@@ -66,6 +66,10 @@ procedure putw
   burn pi
 
 procedure refuse
+  if vre != 0 then
+    burn pp;
+    pp ^= vre - 1
+  fi vre != 0;
   pw ^= 0x72656675;
   pn ^= 4;
   call putw;
@@ -75,7 +79,14 @@ procedure refuse
   burn pw;
   burn pn;
   dv ^= ts[pp];
-  dv += (pp == ntok) * nsrc;
+  if pp == ntok && ntok != 0 then
+    vo ^= ts[pp - 1];
+    dv += vo;
+    burn vo;
+    vo ^= tl[pp - 1];
+    dv += vo;
+    burn vo
+  fi pp == ntok && ntok != 0;
   from dn == 0 do
     dig[dn] ^= dv % 10;
     dv2 ^= dv / 10;

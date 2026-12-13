@@ -1,0 +1,175 @@
+procedure rsfind
+  vh ^= rtf[vrt];
+  vj ^= rtn[vrt];
+  from vq == 0 do
+    skip
+  loop
+    vo ^= vh + vq;
+    vm ^= fid[vo];
+    vf += (vm == vz) * (vo + 1);
+    burn vm;
+    burn vo;
+    vq += 1
+  until vq == vj || vf != 0;
+  burn vq;
+  burn vj;
+  burn vh
+
+procedure rsstep
+  vh ^= fso[vo];
+  vrs += vh * (vm != 2);
+  burn vh;
+  vh ^= fao[vo];
+  vj ^= fmo[vo];
+  vrx += vrp * vh + (1 - vrp) * vj;
+  burn vj;
+  burn vh;
+  burn vrt;
+  if vm == 3 then
+    vrt ^= fsb[vo]
+  else
+    vrt ^= fty[vo]
+  fi vm == 3;
+  if vm == 2 then
+    burn vrs;
+    vrs <=> vrx;
+    vrl ^= fln[vo];
+    burn vrc;
+    vrc ^= 2
+  fi vm == 2;
+  if vm == 1 then
+    burn vrc;
+    vrc ^= 1
+  fi vm == 1
+
+procedure rseg
+  vy ^= vtk + 2 * vi;
+  vz ^= tid[vy];
+  call rsfind;
+  if vf == 0 then
+    vrk ^= vy + 1;
+    burn vrc
+  else
+    vo ^= vf - 1;
+    vm ^= fkd[vo];
+    if vi != vp && vm != 3 then
+      vrk ^= vtk + 1;
+      burn vrc
+    else
+      call rsstep
+    fi vi != vp && vm != 3;
+    burn vm;
+    burn vo
+  fi vf == 0;
+  burn vf;
+  burn vz;
+  burn vy
+
+procedure rpath
+  vtk ^= nt[vpn];
+  vp ^= nph[vpn];
+  vd ^= tid[vtk];
+  vc ^= ikind[vd];
+  if vc != K_REC then
+    vrk ^= vtk + 1
+  else
+    vrt ^= irt[vd];
+    vrs ^= ival[vd];
+    vrx ^= irm[vd];
+    vrp ^= irp[vd];
+    vrc ^= 3;
+    from vi == 0 do
+      skip
+    loop
+      vi += 1;
+      call rseg
+    until vi == vp || vrk != 0;
+    burn vi
+  fi vc != K_REC;
+  burn vc;
+  burn vd;
+  burn vp;
+  burn vtk
+
+procedure rpdone
+  burn vrc;
+  burn vrk;
+  burn vrs;
+  burn vrx;
+  burn vrt;
+  burn vrl;
+  burn vrp
+
+procedure rpat
+  rt ^= vrk - 1 + (vrk == 0) * (rtok + 1)
+
+procedure rexpath
+  vpn ^= rnode;
+  call rpath;
+  burn vpn;
+  if vrc == 1 then
+    nv[rnode] ^= vrs;
+    rqn ^= rnode;
+    call rnote
+  else
+    call rpat;
+    call tnote;
+    ner[rnode] ^= 1
+  fi vrc == 1;
+  call rpdone
+
+procedure rpplace
+  vpn ^= rpn;
+  call rpath;
+  burn vpn;
+  vh ^= 1 + (rpk == N_IDX);
+  if vrc != vh then
+    call rpat;
+    call refuse_at
+  fi vrc != vh;
+  burn vh;
+  nv[rpn] ^= vrs;
+  if rpk == N_NAME then
+    rqn ^= rpn;
+    rqw ^= rwr;
+    call rnote
+  else
+    nw[rpn] ^= vrl;
+    ny[rpn] ^= vrt;
+    npa[rpn] ^= vrp;
+    if vrp then
+      rqn ^= rpn;
+      call rnote
+    fi vrp;
+    zrq ^= nv[gid];
+    pmem[zrq] += 1;
+    burn zrq;
+    rwe ^= na[rpn];
+    call rpush
+  fi rpk == N_NAME;
+  call rpdone
+
+procedure rsimpath
+  vpn ^= rnode;
+  call rpath;
+  burn vpn;
+  if vrc != 1 then
+    call rpat;
+    call refuse_at
+  fi vrc != 1;
+  rv ^= vrs;
+  call rpdone
+
+procedure plook
+  vh ^= pp + 1;
+  vo ^= tc[vh];
+  from vj == 0 do
+    skip
+  loop
+    burn vo;
+    vh += 2;
+    vo ^= tc[vh];
+    vj += 1
+  until vo != T_DOT;
+  burn vj;
+  burn vh

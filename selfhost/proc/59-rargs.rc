@@ -1,0 +1,211 @@
+procedure rcdup
+  zd ^= na[rnode];
+  vqk ^= nk[vlz];
+  vqx ^= nv[vlz];
+  vqa ^= npa[vlz];
+  from zj == 0 do
+    skip
+  loop
+    zt2 ^= nv[zd];
+    vqn ^= nk[zd];
+    vqb ^= npa[zd];
+    zbad += zt2 == vqx && vqn == vqk && vqb == vqa;
+    burn vqb;
+    burn vqn;
+    burn zt2;
+    zj += 1;
+    zx2 ^= nx[zd];
+    burn zd;
+    zd <=> zx2
+  until zj == vca;
+  burn vqa;
+  burn vqx;
+  burn vqk;
+  burn zd;
+  burn zj;
+  if zbad then
+    rt ^= ztok;
+    call refuse_at
+  fi zbad;
+  burn zbad
+
+procedure rcnote
+  call rcdup;
+  lim ^= narl + 1 >= CS_MAX;
+  if lim then
+    rt ^= ztok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  arl[narl] ^= vlz;
+  arp[narl] ^= zc;
+  narl += 1
+
+procedure rcleaf
+  vh ^= vlp < vns;
+  if vh then
+    nv[vlz] ^= vrs + vlp
+  else
+    vj ^= vlp - vns;
+    if vrp then
+      nv[vlz] ^= vrx + vj
+    else
+      vo ^= rtal[vpt];
+      vo += vj;
+      vm ^= alo[vo];
+      nv[vlz] ^= vrx + vm;
+      burn vm;
+      burn vo
+    fi vrp;
+    npa[vlz] ^= vrp;
+    burn vj
+  fi vh;
+  nw[vlz] ^= vpx + vlp;
+  call rcnote;
+  if vh || vrp then
+    rqn ^= vlz;
+    call rnote
+  fi vh || vrp;
+  burn vh
+
+procedure rcnext
+  call new_node;
+  nk[sn] ^= N_NAME + (vlp >= vns) * (N_IDX - N_NAME);
+  nt[sn] ^= ztok;
+  vh ^= nx[vlz];
+  nx[vlz] ^= vh;
+  nx[sn] ^= vh;
+  burn vh;
+  nx[vlz] ^= sn;
+  burn vlz;
+  vlz <=> sn
+
+procedure rcrec
+  if vrc != 3 || vrt != vpt then
+    rt ^= ztok;
+    call refuse_at
+  fi vrc != 3 || vrt != vpt;
+  vns ^= rts[vpt];
+  vna ^= rta[vpt];
+  if vns == 0 then
+    nk[zn] += N_IDX - N_NAME
+  fi vns == 0;
+  vlz ^= zn;
+  from vlp == 0 do
+    call rcleaf;
+    vlp += 1
+  loop
+    call rcnext
+  until vlp == vns + vna;
+  burn vlp;
+  vca += vns + vna;
+  burn vna;
+  burn vns;
+  zn <=> vlz;
+  burn vlz
+
+procedure rcscal
+  if vrc != 1 then
+    rt ^= ztok;
+    call refuse_at
+  fi vrc != 1;
+  nv[zn] ^= vrs;
+  tyk ^= vty[vrs];
+  tyw ^= vty[PBASE + vpx];
+  if tyk != tyw then
+    rt ^= ztok;
+    call refuse_at
+  fi tyk != tyw;
+  burn tyw;
+  burn tyk;
+  zix ^= iidx[zid];
+  nc[zn] ^= zix;
+  burn zix;
+  nw[zn] ^= vpx;
+  vlz ^= zn;
+  call rcnote;
+  burn vlz;
+  vca += 1;
+  rqn ^= zn;
+  call rnote
+
+procedure rcarg1
+  ztok ^= nt[zn];
+  zid ^= tid[ztok];
+  zkd ^= ikind[zid];
+  vb ^= nph[zn];
+  vb += zkd == K_REC || zkd == K_ARRAY || zkd == K_STYPE;
+  if vb != 0 then
+    vpn ^= zn;
+    call rpath;
+    burn vpn;
+    if vrc == 0 then
+      rt ^= vrk - 1;
+      call refuse_at
+    fi vrc == 0
+  else
+    if zkd != K_VAR then
+      rt ^= ztok;
+      call refuse_at
+    fi zkd != K_VAR;
+    vrc ^= 1;
+    vrs ^= ival[zid]
+  fi vb != 0;
+  burn vb;
+  burn zkd;
+  vpk ^= nc[vcs];
+  vpt ^= nw[vcs];
+  vpx ^= nv[vcs];
+  vpx -= PBASE;
+  if vpk == 0 then
+    call rcscal
+  fi vpk == 0;
+  if vpk != 0 && vpt != 0 then
+    call rcrec
+  fi vpk != 0 && vpt != 0;
+  burn vpx;
+  burn vpt;
+  burn vpk;
+  call rpdone;
+  burn zid;
+  burn ztok
+
+procedure rcargs
+  zc ^= nv[rnode];
+  zw ^= pcnt[zc];
+  zn ^= na[rnode];
+  from zk == 0 do
+    skip
+  loop
+    zk += 1;
+    zx ^= nx[zn];
+    burn zn;
+    zn <=> zx
+  until zn == 0;
+  if zk != zw then
+    rt ^= nt[rnode];
+    rt -= 1;
+    call refuse_at
+  fi zk != zw;
+  burn zk;
+  zn ^= na[rnode];
+  vq ^= pnode[zc];
+  vcs ^= nb[vq];
+  burn vq;
+  from zk == 0 do
+    skip
+  loop
+    call rcarg1;
+    zk += 1;
+    zx ^= nx[zn];
+    burn zn;
+    zn <=> zx;
+    vq ^= nx[vcs];
+    burn vcs;
+    vcs <=> vq
+  until zn == 0;
+  burn vcs;
+  burn vca;
+  burn zk;
+  burn zw;
+  burn zc

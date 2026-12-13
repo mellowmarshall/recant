@@ -1,0 +1,304 @@
+procedure rfdup
+  vtk ^= nt[vf];
+  vd ^= tid[vtk];
+  vj ^= rtf[vt];
+  vi ^= vj;
+  from vi == vj do
+    skip
+  loop
+    vh ^= fid[vi];
+    vok += vh == vd;
+    burn vh;
+    vi += 1
+  until vi == nfld;
+  burn vi;
+  burn vj;
+  lim ^= vok != 0 || nfld + 1 >= FLD_MAX;
+  if lim then
+    rt ^= vtk;
+    call refuse_at
+  fi lim;
+  burn lim;
+  burn vok;
+  fid[nfld] ^= vd;
+  burn vd
+
+procedure rfarr
+  cx ^= na[vf];
+  call ceval;
+  if cres == 0 then
+    rt ^= nfs[cx];
+    call refuse_at
+  fi cres == 0;
+  lim ^= nal + 1 >= LEAF_MAX;
+  if lim then
+    rt ^= vtk;
+    call refuse_at
+  fi lim;
+  burn lim;
+  fln[nfld] ^= cres;
+  alo[nal] ^= vnm;
+  nal += 1;
+  vna += 1;
+  vbig += vnm + cres < vnm;
+  vnm += cres;
+  burn cres;
+  burn cx
+
+procedure rfcopy
+  vh ^= rtsl[vu];
+  vj ^= rts[vu];
+  lim ^= nsl + vj + 1 >= LEAF_MAX;
+  burn vj;
+  vj ^= rta[vu];
+  lim += nal + vj + 1 >= LEAF_MAX;
+  burn vj;
+  if lim then
+    rt ^= vtk;
+    call refuse_at
+  fi lim;
+  burn lim;
+  vj ^= rts[vu];
+  from vq == 0 do
+    skip
+  loop
+    vo ^= sct[vh + vq];
+    sct[nsl] ^= vo;
+    burn vo;
+    nsl += 1;
+    vq += 1
+  until vq == vj;
+  burn vq;
+  burn vj;
+  burn vh;
+  vh ^= rtal[vu];
+  vj ^= rta[vu];
+  from vq == 0 do
+    skip
+  loop
+    vo ^= alo[vh + vq];
+    alo[nal] ^= vo + vnm;
+    burn vo;
+    nal += 1;
+    vq += 1
+  until vq == vj;
+  burn vq;
+  vna += vj;
+  burn vj;
+  burn vh
+
+procedure rfrec
+  vy ^= nc[vf];
+  vz ^= tid[vy];
+  vc ^= ikind[vz];
+  if vc != K_STYPE then
+    rt ^= vy;
+    call refuse_at
+  fi vc != K_STYPE;
+  vu ^= ival[vz];
+  fsb[nfld] ^= vu;
+  call rfcopy;
+  vh ^= rts[vu];
+  vns += vh;
+  burn vh;
+  vh ^= rtm[vu];
+  vj ^= rtb[vu];
+  vbig += vj + (vnm + vh < vnm);
+  vnm += vh;
+  burn vj;
+  burn vh;
+  vh ^= rtd[vu];
+  vh += 1;
+  vj ^= vh > vdep;
+  if vj then
+    vdep <=> vh
+  fi vj;
+  burn vj;
+  burn vh;
+  burn vu;
+  burn vc;
+  burn vz;
+  burn vy
+
+procedure rfield
+  call rfdup;
+  vfk ^= nk[vf];
+  vfk -= F_VAR;
+  fkd[nfld] ^= vfk + 1;
+  fso[nfld] ^= vns;
+  fao[nfld] ^= vna;
+  fmo[nfld] ^= vnm;
+  vh ^= ny[vf];
+  fty[nfld] ^= vh;
+  if vfk == 0 then
+    lim ^= nsl + 1 >= LEAF_MAX;
+    if lim then
+      rt ^= vtk;
+      call refuse_at
+    fi lim;
+    burn lim;
+    sct[nsl] ^= vh;
+    nsl += 1;
+    vns += 1
+  fi vfk == 0;
+  burn vh;
+  if vfk == 1 then
+    call rfarr
+  fi vfk == 1;
+  if vfk == 2 then
+    call rfrec
+  fi vfk == 2;
+  burn vfk;
+  burn vtk;
+  nfld += 1
+
+procedure rsdef
+  lim ^= ntype + 2 >= TY_MAX;
+  if lim then
+    rt ^= rtok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  ntype += 1;
+  vt ^= ntype;
+  rtf[vt] ^= nfld;
+  rtsl[vt] ^= nsl;
+  rtal[vt] ^= nal;
+  vdep ^= 1;
+  vf ^= na[gid];
+  from vk == 0 do
+    call rfield;
+    vk += 1;
+    vx ^= nx[vf];
+    burn vf;
+    vf <=> vx
+  loop
+    skip
+  until vf == 0;
+  rtn[vt] ^= vk;
+  burn vk;
+  lim ^= vdep > MAX_DEPTH || vns + vna > MAX_LEAVES;
+  if lim then
+    rt ^= rtok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  rts[vt] ^= vns;
+  rta[vt] ^= vna;
+  rtm[vt] ^= vnm;
+  rtb[vt] ^= vbig;
+  rtd[vt] ^= vdep;
+  burn vdep;
+  burn vbig;
+  burn vnm;
+  burn vna;
+  burn vns;
+  ikind[rid] ^= K_STYPE;
+  ival[rid] ^= vt;
+  burn vt
+
+procedure rsvar
+  vy ^= nc[gid];
+  vz ^= tid[vy];
+  vc ^= ikind[vz];
+  if vc != K_STYPE then
+    rt ^= vy;
+    call refuse_at
+  fi vc != K_STYPE;
+  vt ^= ival[vz];
+  vns ^= rts[vt];
+  vna ^= rta[vt];
+  vnm ^= rtm[vt];
+  vbig ^= rtb[vt];
+  ntot += vns + vna;
+  lim ^= ntot > MAX_TOTAL;
+  if lim then
+    rt ^= rtok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  lim ^= vbig != 0 || msize + vnm < msize;
+  if lim then
+    rt ^= rtok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  ikind[rid] ^= K_REC;
+  ival[rid] ^= nvar;
+  irt[rid] ^= vt;
+  irm[rid] ^= msize;
+  vh ^= rtsl[vt];
+  from vq == 0 do
+    skip
+  loop
+    vo ^= sct[vh + vq];
+    vty[nvar] ^= vo;
+    burn vo;
+    nvar += 1;
+    vq += 1
+  until vq == vns;
+  burn vq;
+  burn vh;
+  msize += vnm;
+  burn vbig;
+  burn vnm;
+  burn vna;
+  burn vns;
+  burn vt;
+  burn vc;
+  burn vz;
+  burn vy
+
+procedure rspar
+  vy ^= tid[vb];
+  vc ^= ikind[vy];
+  vok ^= vc == K_STYPE;
+  if vok then
+    vt ^= ival[vy];
+    nw[zn] ^= vt;
+    nv[zn] ^= PBASE + npar;
+    vns ^= rts[vt];
+    vna ^= rta[vt];
+    lim ^= npar + vns + vna + 1 >= PAR_MAX;
+    if lim then
+      rt ^= nt[zn];
+      call refuse_at
+    fi lim;
+    burn lim;
+    vh ^= rtsl[vt];
+    from vq == 0 do
+      skip
+    loop
+      vo ^= sct[vh + vq];
+      vty[PBASE + npar] ^= vo;
+      burn vo;
+      npar += 1;
+      vq += 1
+    until vq == vns;
+    burn vq;
+    burn vh;
+    npar += vna;
+    burn vna;
+    burn vns;
+    burn vt
+  fi vok;
+  burn vok;
+  burn vc;
+  burn vy
+
+procedure pbset
+  vb ^= nc[zn];
+  vt ^= nw[zn];
+  zv ^= nv[zn];
+  ikind[rid] ^= K_VAR + (vb != 0) * (K_REC - K_VAR);
+  ival[rid] ^= zv;
+  if vb != 0 then
+    irt[rid] ^= vt;
+    vh ^= rts[vt];
+    irm[rid] ^= zv + vh;
+    burn vh;
+    irp[rid] ^= 1
+  fi vb != 0;
+  burn zv;
+  burn vt;
+  burn vb

@@ -77,19 +77,25 @@ procedure xarg
     call advance
   fi xa == 2;
   if xa == 3 then
-    nx2 ^= tc[pp + 1];
-    if nx2 == T_LB then
-      call refuse
-    fi nx2 == T_LB;
-    burn nx2;
     call new_node;
     nk[sn] ^= N_NAME - (cur == C_NUM);
     nt[sn] ^= pp;
     vs[vsp] ^= sn;
     vsp += 1;
-    burn sn;
     wop ^= 1;
-    call advance
+    vn ^= cur == C_NAME && vcm == 0;
+    call advance;
+    if vn then
+      call pseg;
+      nph[sn] ^= zph;
+      burn zph
+    fi vn;
+    burn vn;
+    if cur == T_LB then
+      rt ^= nt[sn];
+      call refuse_at
+    fi cur == T_LB;
+    burn sn
   fi xa == 3;
   burn xa
 

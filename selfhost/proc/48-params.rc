@@ -11,41 +11,52 @@ procedure rparams
       call refuse_at
     fi lim;
     burn lim;
-    nv[zn] ^= PBASE + npar;
-    tyk ^= ny[zn];
-    vty[PBASE + npar] ^= tyk;
-    burn tyk;
-    npar += 1;
+    vb ^= nc[zn];
+    if vb != 0 then
+      call rspar
+    else
+      nv[zn] ^= PBASE + npar;
+      tyk ^= ny[zn];
+      vty[PBASE + npar] ^= tyk;
+      burn tyk;
+      npar += 1
+    fi vb != 0;
+    burn vb;
     zk += 1;
     zx ^= nx[zn];
     burn zn;
     zn <=> zx
   until zn == 0;
   pcnt[npr] ^= zk;
-  burn zk
+  burn zk;
+  vh ^= pfirst[npr];
+  plf[npr] ^= npar - vh;
+  burn vh
 
 procedure pbind1
   rtok ^= nt[zn];
+  vb ^= nc[zn];
+  vt ^= nw[zn];
+  if vb != 0 && vt == 0 then
+    rt ^= vb;
+    call refuse_at
+  fi vb != 0 && vt == 0;
+  burn vt;
+  burn vb;
   call rlook;
   if rkd != 0 then
     rt ^= rtok;
     call refuse_at
   fi rkd != 0;
   burn rkd;
-  ikind[rid] ^= K_VAR;
-  zv ^= nv[zn];
-  ival[rid] ^= zv;
-  burn zv;
+  call pbset;
   burn rid;
   burn rtok
 
 procedure punbind1
   rtok ^= nt[zn];
   rid ^= tid[rtok];
-  ikind[rid] ^= K_VAR;
-  zv ^= nv[zn];
-  ival[rid] ^= zv;
-  burn zv;
+  call pbset;
   burn rid;
   burn rtok
 
@@ -102,109 +113,14 @@ procedure rnote
   burn rqw;
   burn rqn
 
-procedure rcdup
-  zd ^= na[rnode];
-  from zj == 0 do
-    skip
-  loop
-    zt2 ^= nv[zd];
-    zbad += zt2 == zv;
-    burn zt2;
-    zj += 1;
-    zx2 ^= nx[zd];
-    burn zd;
-    zd <=> zx2
-  until zj == zk;
-  burn zd;
-  burn zj;
-  if zbad then
-    rt ^= ztok;
-    call refuse_at
-  fi zbad;
-  burn zbad
-
-procedure rcarg1
-  ztok ^= nt[zn];
-  zid ^= tid[ztok];
-  zkd ^= ikind[zid];
-  if zkd != K_VAR then
-    rt ^= ztok;
-    call refuse_at
-  fi zkd != K_VAR;
-  burn zkd;
-  zv ^= ival[zid];
-  nv[zn] ^= zv;
-  tyk ^= vty[zv];
-  zg ^= pfirst[zc];
-  tyw ^= vty[PBASE + zg + zk];
-  burn zg;
-  if tyk != tyw then
-    rt ^= ztok;
-    call refuse_at
-  fi tyk != tyw;
-  burn tyw;
-  burn tyk;
-  zix ^= iidx[zid];
-  nc[zn] ^= zix;
-  burn zix;
-  zg ^= pfirst[zc];
-  nw[zn] ^= zg + zk;
-  burn zg;
-  call rcdup;
-  lim ^= narl + 1 >= CS_MAX;
-  if lim then
-    rt ^= ztok;
-    call refuse_at
-  fi lim;
-  burn lim;
-  arl[narl] ^= zn;
-  arp[narl] ^= zc;
-  narl += 1;
-  rqn ^= zn;
-  call rnote;
-  burn zv;
-  burn zid;
-  burn ztok
-
-procedure rcargs
-  zc ^= nv[rnode];
-  zw ^= pcnt[zc];
-  zn ^= na[rnode];
-  from zk == 0 do
-    skip
-  loop
-    zk += 1;
-    zx ^= nx[zn];
-    burn zn;
-    zn <=> zx
-  until zn == 0;
-  if zk != zw then
-    rt ^= nt[rnode];
-    rt -= 1;
-    call refuse_at
-  fi zk != zw;
-  burn zk;
-  zn ^= na[rnode];
-  from zk == 0 do
-    skip
-  loop
-    call rcarg1;
-    zk += 1;
-    zx ^= nx[zn];
-    burn zn;
-    zn <=> zx
-  until zn == 0;
-  burn zk;
-  burn zw;
-  burn zc
-
 procedure pwpass
   from zi == 0 do
     skip
   loop
     zn2 ^= arl[zi];
     zv3 ^= nv[zn2];
-    if zv3 >= PBASE then
+    vh ^= nk[zn2];
+    if zv3 >= PBASE && vh == N_NAME then
       zg2 ^= nw[zn2];
       za ^= pwr[zg2];
       zb ^= pwr[zv3 - PBASE];
@@ -215,7 +131,8 @@ procedure pwpass
       burn zb;
       burn za;
       burn zg2
-    fi zv3 >= PBASE;
+    fi zv3 >= PBASE && vh == N_NAME;
+    burn vh;
     burn zv3;
     burn zn2;
     zi += 1
@@ -298,12 +215,23 @@ procedure gstep
   if zk4 == S_CALL || zk4 == S_UNCALL then
     call ycall
   fi zk4 == S_CALL || zk4 == S_UNCALL;
+  if zk4 == N_IDX then
+    vqa ^= npa[rnode];
+    vqb ^= nv[rnode];
+    yhit += yab != 0 && vqa == 0 && vqb + 1 == yab;
+    burn vqb;
+    burn vqa
+  fi zk4 == N_IDX;
   burn zk4;
   burn rph;
   burn rnode
 
 procedure gquery
-  wmk[zv] += 1;
+  if vm == 1 then
+    wmk[zv] += 1
+  else
+    yab ^= zv + 1
+  fi vm == 1;
   pvis[zc] ^= 1;
   pvl[ypn] ^= zc;
   ypn += 1;
@@ -317,7 +245,10 @@ procedure gquery
   until rsp == 0;
   burn yn;
   call yclear;
-  wmk[zv] -= 1;
+  if vm == 1 then
+    wmk[zv] -= 1
+  fi vm == 1;
+  burn yab;
   if yhit then
     rt ^= nt[zn];
     call refuse_at
@@ -341,9 +272,15 @@ procedure pchecks
     burn zg;
     burn zx2;
     zv ^= nv[zn];
-    if zv < nvar then
+    vh ^= nk[zn];
+    vj ^= npa[zn];
+    vm ^= (vh == N_NAME && zv < nvar) + 2 * (vh == N_IDX && vj == 0);
+    burn vj;
+    burn vh;
+    if vm != 0 then
       call gquery
-    fi zv < nvar;
+    fi vm != 0;
+    burn vm;
     burn zv;
     burn zc;
     burn zn;

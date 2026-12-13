@@ -41,6 +41,22 @@ procedure rvar
 procedure rplace
   rpk ^= nk[rpn];
   rtok ^= nt[rpn];
+  call rlook;
+  vb ^= nph[rpn];
+  vb += rkd == K_REC;
+  burn rkd;
+  burn rid;
+  if vb != 0 then
+    call rpplace
+  else
+    call rpname
+  fi vb != 0;
+  burn vb;
+  burn rtok;
+  burn rpk;
+  burn rpn
+
+procedure rpname
   if rpk == N_NAME then
     call rvar;
     nv[rpn] ^= rv;
@@ -70,10 +86,7 @@ procedure rplace
     burn zrq;
     rwe ^= na[rpn];
     call rpush
-  fi rpk == N_NAME;
-  burn rtok;
-  burn rpk;
-  burn rpn
+  fi rpk == N_NAME
 
 procedure rslot
   lim ^= nslot + 1 >= SLOT_MAX;
@@ -117,10 +130,16 @@ procedure rdecl1
   gk ^= nk[gid];
   rtok ^= nt[gid];
   call rlook;
-  if (gk != D_PROC && rkd != 0) || (gk == D_PROC && rkd == K_CONST) then
+  if (gk != D_PROC && rkd != 0) || (gk == D_PROC && (rkd == K_CONST || rkd == K_STYPE)) then
     rt ^= rtok;
     call refuse_at
-  fi (gk != D_PROC && rkd != 0) || (gk == D_PROC && rkd == K_CONST);
+  fi (gk != D_PROC && rkd != 0) || (gk == D_PROC && (rkd == K_CONST || rkd == K_STYPE));
+  if gk == D_SDEF then
+    call rsdef
+  fi gk == D_SDEF;
+  if gk == D_SVAR then
+    call rsvar
+  fi gk == D_SVAR;
   if gk == D_VAR then
     ikind[rid] ^= K_VAR;
     ival[rid] ^= nvar;
@@ -141,7 +160,8 @@ procedure rdecl1
   if gk == D_ARRAY then
     gbad ^= cres == 0 || msize + cres < msize;
     if gbad then
-      rt ^= rtok;
+      vq ^= na[gid];
+      rt ^= nfs[vq];
       call refuse_at
     fi gbad;
     burn gbad;

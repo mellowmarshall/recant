@@ -27,6 +27,9 @@ procedure pargs
     nk[sn] ^= N_NAME;
     nt[sn] ^= got;
     burn got;
+    call pseg;
+    nph[sn] ^= zph;
+    burn zph;
     call plink;
     zr += 1
   loop
@@ -47,6 +50,17 @@ procedure pparams
     call new_node;
     sq <=> sn;
     call ptype;
+    vfk ^= cur == T_STRUCT;
+    if vfk then
+      call advance;
+      if cur != C_NAME then
+        rt ^= zlp2;
+        call refuse_at
+      fi cur != C_NAME;
+      nc[sq] ^= pp;
+      call advance
+    fi vfk;
+    burn vfk;
     if cur != C_NAME then
       rt ^= zlp2;
       call refuse_at

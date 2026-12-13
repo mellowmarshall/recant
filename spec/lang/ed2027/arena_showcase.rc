@@ -1,0 +1,66 @@
+edition "2027"
+
+// std/arena.rc: two blocks of n1 and n2 words, filled and summed into out
+// through run-time slices. Mode 0 uncomputes them and releases them in
+// reverse order, the second with `recant ar.alloc`, so no bit is erased.
+// Mode 1 frees the older block (the top stays) and then the newest (the
+// top moves down to n1). Mode 2 frees the newest and resets the arena.
+// A full arena stops with SAssert before alloc writes.
+//
+// run: [0, 0, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 3, 2, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 12
+// run: [0, 0, 5, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 5, 3, 0, 0, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 12
+// run: [0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 2, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 12
+// run: [0, 0, 5, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SAssert with fuel 12
+// run: [0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SAssert with fuel 12
+// run: [0, 1, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [3, 1, 3, 2, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 12 with horizon
+// run: [0, 2, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 2, 3, 2, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 12 with horizon
+
+import "std/arena.rc" as arena
+
+ar: arena::Arena<8>
+mode: u32
+n1: u32
+n2: u32
+b1: u32
+b2: u32
+out: u32
+
+fn fill(a: &mut [u32], k: &u32) {
+  for i in 0..len(a) {
+    a[i] += k + (i as u32)
+  }
+}
+
+fn sum(a: &[u32], acc: &mut u32) {
+  for i in 0..len(a) {
+    acc += a[i]
+  }
+}
+
+fn use_blocks() {
+  cant ar.alloc(&n1, &mut b1)
+  cant ar.alloc(&n2, &mut b2)
+  cant fill(&mut ar.mem[b1..b1 + n1], &n2)
+  cant fill(&mut ar.mem[b2..b2 + n2], &n1)
+  cant sum(&ar.mem[b1..b1 + n1], &mut out)
+  cant sum(&ar.mem[b2..b2 + n2], &mut out)
+}
+
+fn main() {
+  if mode == 0 {
+    cant use_blocks()
+    recant fill(&mut ar.mem[b2..b2 + n2], &n1)
+    recant fill(&mut ar.mem[b1..b1 + n1], &n2)
+    cant ar.release(&n2, &mut b2)
+    recant ar.alloc(&n1, &mut b1)
+  } else {
+    cant use_blocks()
+    if mode == 1 {
+      cant ar.free(&n1, &mut b1)
+      cant ar.free(&n2, &mut b2)
+    } else {
+      cant ar.free(&n2, &mut b2)
+      cant ar.reset()
+    }
+  }
+}

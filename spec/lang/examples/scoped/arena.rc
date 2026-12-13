@@ -1,0 +1,74 @@
+//! A bump arena over a fixed array of N words. `alloc` takes n words at
+//! the top and puts the block's base into a zero word; the caller uses the
+//! block through a run-time slice `&mut arena.mem[base..base + n]`.
+//! `release` is `recant alloc`: it gives back the newest block after a
+//! check that its words are zero again, and erases nothing. `free` burns
+//! a block's words and its base word, and `reset` burns every used word
+//! and the top: both are priced as erasure.
+edition "2027"
+
+/// N words of memory; the words from `top` to N are zero.
+struct Arena<const N: u32> { mem: [u32; N], top: u32 }
+
+impl<const N: u32> Arena<N> {
+  /// Take n words at the top and XOR their base into the zero word base.
+  /// A full arena stops with SAssert before any write. `recant` is
+  /// `release`: it stops with SAssert before any write unless base is the
+  /// newest block and its n words are zero.
+  #[budget(erased_bits <= 0)]
+  fn alloc(&mut self, n: &u32, base: &mut u32) {
+    assert base == 0
+    assert self.top <= N
+    assert n <= N - self.top
+    base ^= self.top
+    self.top += n
+    for i in 0..N {
+      if (i as u32) >= base && (i as u32) < self.top {
+        assert self.mem[i] == 0
+      }
+    }
+    assert base + n == self.top
+  }
+  /// Give back the newest block, whose words the caller made zero again,
+  /// and clear base.
+  #[budget(erased_bits <= 0)]
+  fn release(&mut self, n: &u32, base: &mut u32) {
+    recant self.alloc(n, base)
+  }
+  /// Burn the n words at base and the base word itself. The top moves
+  /// down only when the block is the newest one; an older block stays
+  /// used until `reset`.
+  #[budget(erased_bits <= N * 32 + 32)]
+  fn free(&mut self, n: &u32, base: &mut u32) {
+    assert self.top <= N
+    assert base <= self.top
+    assert n <= self.top - base
+    for i in 0..N {
+      if (i as u32) >= base && (i as u32) - base < n {
+        local t: u32 = 0 {
+          t <=> self.mem[i]
+          burn t
+        } delocal t = 0
+      }
+    }
+    if base + n == self.top {
+      self.top -= n
+    } fi base == self.top
+    burn base
+  }
+  /// Burn every used word and the top, so the arena is empty again. The
+  /// callers' base words are theirs to clear.
+  #[budget(erased_bits <= N * 32 + 32)]
+  fn reset(&mut self) {
+    assert self.top <= N
+    for i in 0..N {
+      if (i as u32) < self.top {
+        local t: u32 = 0 {
+          t <=> self.mem[i]
+          burn t
+        } delocal t = 0
+      }
+    }
+    burn self.top
+  }
+}
